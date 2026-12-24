@@ -71,7 +71,8 @@ async function resolveLk(config: ServerConfig, forceRefresh = false): Promise<Re
   return { baseUrl, apiKey: cfg.api_key as string, apiSecret: cfg.api_secret as string };
 }
 
-function deterministicRoomName(workspaceId: string, callSessionId: string): string {
+/** The one room a call has here: its name follows from the workspace and the call. */
+export function livekitRoomName(workspaceId: string, callSessionId: string): string {
   return 'gs_' + workspaceId.slice(0, 8) + '_' + callSessionId.slice(0, 12);
 }
 
@@ -256,7 +257,7 @@ export const livekitProvider: CallProvider = {
 
   async createRoom(config, input: CreateRoomInput): Promise<CreateRoomResult> {
     const { baseUrl, apiKey, apiSecret } = await resolveLk(config, true);
-    const roomName = deterministicRoomName(input.workspaceId, input.callSessionId);
+    const roomName = livekitRoomName(input.workspaceId, input.callSessionId);
     const cfg = await loadLiveKitConfig(config, true);
     const maxParticipants = Math.max(2, Math.min(input.maxParticipants, 100));
     try {
@@ -270,12 +271,15 @@ export const livekitProvider: CallProvider = {
           name: roomName,
           empty_timeout: 300, // 5 min before LiveKit GCs an empty room
           max_participants: maxParticipants,
+          // The server's own keys come last: LiveKit sends this metadata
+          // back with every event of the room, and call_session_id is how
+          // the webhook finds the call.
           metadata: JSON.stringify({
+            ...(input.metadata || {}),
             workspace_id: input.workspaceId,
             call_session_id: input.callSessionId,
             call_type: input.callType,
             recording_enabled: input.recordingEnabled,
-            ...(input.metadata || {}),
           }),
         },
       });

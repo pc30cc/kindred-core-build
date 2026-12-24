@@ -153,8 +153,9 @@ function holdsTurnSecret(turnRaw: Record<string, unknown>): boolean {
 
 let cache: { value: CallRtcConfig; loadedAt: number } | null = null;
 
+/** The next read is of the row; the value stays as the last known one, for a read that fails. */
 export function invalidateRtcCache(): void {
-  cache = null;
+  if (cache) cache = { value: cache.value, loadedAt: 0 };
 }
 
 function stripTrailingSlash(s: string | null | undefined): string | null {
@@ -241,7 +242,14 @@ async function loadRawRtcConfig(config: ServerConfig): Promise<CallRtcConfig> {
     .eq('key', RUNTIME_KEY)
     .maybeSingle();
 
-  if (error || !data?.value) {
+  if (error) {
+    // Not "none configured": the last endpoints read, else none, and never
+    // kept, so the next call reads again.
+    console.warn('[calls] the RTC endpoints could not be read:', error.message);
+    return cache?.value ?? { ...SAFE_DEFAULT };
+  }
+
+  if (!data?.value) {
     cache = { value: { ...SAFE_DEFAULT }, loadedAt: Date.now() };
     return cache.value;
   }

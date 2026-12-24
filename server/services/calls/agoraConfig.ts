@@ -52,22 +52,30 @@ const SAFE_DEFAULT: AgoraConfig = {
 
 let cache: { value: AgoraConfig; loadedAt: number } | null = null;
 
+/** The next load reads again; the value stays as the last known one, for a read that fails. */
 export function invalidateAgoraConfigCache(): void {
-  cache = null;
+  if (cache) cache = { value: cache.value, loadedAt: 0 };
 }
 
+/** A failed read is no empty row: the last settings read, else the defaults, never kept; `strict` throws (livekitConfig.ts). */
 export async function loadAgoraConfig(
   config: ServerConfig,
   forceRefresh = false,
+  opts: { strict?: boolean } = {},
 ): Promise<AgoraConfig> {
   if (!forceRefresh && cache && Date.now() - cache.loadedAt < CACHE_TTL_MS) return cache.value;
 
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from('app_runtime_config')
     .select('value')
     .eq('key', RUNTIME_KEY)
     .maybeSingle();
+  if (error) {
+    if (opts.strict) throw new Error(error.message);
+    console.warn('[calls] the Agora settings could not be read:', error.message);
+    return cache?.value ?? { ...SAFE_DEFAULT };
+  }
 
   const raw = (data?.value as Partial<AgoraConfig>) || {};
   const merged: AgoraConfig = {
@@ -85,7 +93,7 @@ export async function saveAgoraConfig(
   next: Partial<AgoraConfig>,
 ): Promise<AgoraConfig> {
   const sb = getServiceClient(config);
-  const current = await loadAgoraConfig(config, true);
+  const current = await loadAgoraConfig(config, true, { strict: true });
   const merged: AgoraConfig = {
     ...current,
     ...next,

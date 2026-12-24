@@ -56,6 +56,10 @@ export async function enqueueJob(
  * read the same candidate would match too and run the job twice (for the SEO
  * worker, a second paid vendor call). Every claim bumps `attempts`, so it
  * doubles as the row's version.
+ *
+ * A process that runs several jobs at once gives a `workerId` of its own to
+ * every claim: with one id for all, a run that lost its lease to the same
+ * process would still pass for the holder.
  */
 export async function claimNextJob(
   config: ServerConfig,
@@ -126,10 +130,12 @@ export async function heartbeatJob(
     .update(update)
     .eq('id', args.jobId)
     .eq('locked_by', args.workerId)
+    // An ended job keeps its last holder: a late beat must not start it again.
+    .in('status', ['running', 'processing'])
     .select('cancel_requested')
     .maybeSingle();
-  // No row and no error: the job is no longer locked by this worker (its
-  // lease lapsed and another worker claimed it, or it was failed/re-queued).
+  // No row and no error: the job is no longer run by this worker (its lease
+  // lapsed and another worker claimed it, or it ended or was queued again).
   // A database error is not that — the next heartbeat tries again.
   if (!data) return { ok: false, cancelRequested: false, leaseLost: !error };
   return { ok: true, cancelRequested: !!(data as { cancel_requested: boolean }).cancel_requested };

@@ -117,12 +117,14 @@ export function parseLogLine(line) {
 
 /**
  * Whether a permanent failure's dsn is about the recipient's address: 5.1.x
- * the address, 5.2.x the mailbox, 5.4.4 a domain with no mail route. The
- * backend's own rule (isSuppressible in server/routes/emailEvents.ts), which
+ * the address, 5.2.x the mailbox, 5.4.4 a domain with no mail route; but
+ * not 5.1.7 and 5.1.8 (the sender's address) nor 5.2.3 (this message's size).
+ * The backend's own rule (isSuppressible in server/routes/emailEvents.ts), which
  * also skips the rest if they are sent; src/test/email/mailRelayBounceWatcher.test.ts
  * holds the two equal.
  */
 export function recipientFault(dsn) {
+  if (/^5\.(1\.[78]|2\.3)$/.test(dsn)) return false;
   return /^5\.[12]\./.test(dsn) || dsn === '5.4.4';
 }
 

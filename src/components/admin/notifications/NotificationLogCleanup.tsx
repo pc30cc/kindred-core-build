@@ -35,7 +35,7 @@ export function NotificationLogCleanup({
   const { t, dir } = useTranslation();
   const { locale } = useI18n();
   const days = draft.dispatch_log_retention_days;
-  const { data: stats } = useDispatchLogStats(days);
+  const { data: stats, isError, refetch } = useDispatchLogStats(days);
   const purge = usePurgeDispatchLog();
   const [confirming, setConfirming] = useState(false);
 
@@ -96,7 +96,8 @@ export function NotificationLogCleanup({
           size="sm"
           variant="outline"
           onClick={() => setConfirming(true)}
-          disabled={purge.isPending}
+          // Asked with the number of records it removes, so that number comes first.
+          disabled={purge.isPending || !stats}
         >
           {purge.isPending ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : <Eraser className="me-2 h-4 w-4" />}
           {t('admin.notifications.diagnostics.cleanup.now')}
@@ -121,6 +122,13 @@ export function NotificationLogCleanup({
           }
         />
       </FieldGrid>
+
+      {isError && !stats && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+          <p>{t('admin.notifications.diagnostics.cleanup.statsFailed')}</p>
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>{t('common.retry')}</Button>
+        </div>
+      )}
 
       {facts.length > 0 && (
         <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border lg:grid-cols-4">
@@ -150,7 +158,7 @@ export function NotificationLogCleanup({
             </AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={purge.isPending}
+              disabled={purge.isPending || !stats}
               onClick={(event) => {
                 event.preventDefault();
                 void onPurge();

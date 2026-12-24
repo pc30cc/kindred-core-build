@@ -1,6 +1,6 @@
 /**
- * The web sign-in sends the password as typed, without invisible marks: the
- * server also reads it by the Latin keys (matchTypedPassword), so a password
+ * The web sign-in sends the password as typed: the server compares it without
+ * invisible marks and by the Latin keys too (matchTypedPassword), so a password
  * with ş, ü or a Persian letter set in an app or in Profile signs in here.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -31,11 +31,7 @@ beforeEach(() => {
 });
 
 describe('the web sign-in password', () => {
-  it.each([
-    ['şifre1234', 'şifre1234'],
-    ['گذر۱۲۳۴۵', 'گذر۱۲۳۴۵'],
-    ['Pass\u200Fword\u00A01', 'Password 1'],
-  ])('is sent as typed: %s', async (typed, sent) => {
+  it.each(['şifre1234', 'گذر۱۲۳۴۵', 'Pass\u200Fword\u00A01'])('is sent as typed: %s', async (typed) => {
     const page = render(
       <QueryClientProvider client={new QueryClient()}>
         <I18nProvider initialLocale="en" initialTranslations={en}>
@@ -46,6 +42,6 @@ describe('the web sign-in password', () => {
     fireEvent.change(page.container.querySelector('#email')!, { target: { value: 'sara@example.com' } });
     fireEvent.change(page.container.querySelector('#password')!, { target: { value: typed } });
     fireEvent.submit(page.container.querySelector('form')!);
-    await waitFor(() => expect(h.signIn).toHaveBeenCalledWith({ email: 'sara@example.com', password: sent }));
+    await waitFor(() => expect(h.signIn).toHaveBeenCalledWith({ email: 'sara@example.com', password: typed }));
   });
 });

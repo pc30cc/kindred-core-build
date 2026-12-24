@@ -46,7 +46,10 @@ export type OperatorEventKind =
   // A member read the visitor's messages: `seen_at` (ISO), so the Inbox's
   // unread number drops the chat (server/services/inboxUnread.ts). Operators
   // only, never on the conversation channel, no names.
-  | 'conversation_seen';
+  | 'conversation_seen'
+  // On the operators' channel: something of the call center changed (`event`),
+  // with ids only (call_id, callback_id, entry_id) and no conversation_id.
+  | 'call_center';
 
 export interface OperatorEventPayload {
   kind: OperatorEventKind;
@@ -67,7 +70,11 @@ export interface RealtimeHandlers {
   onSeen?: (payload: Record<string, unknown>) => void;
   /** Phase 5 — operator-only events. Polling/disabled adapters are no-ops. */
   onEvent?: (payload: OperatorEventPayload) => void;
-  /** Lifecycle (optional, advisory). Adapters MAY emit. UI MAY ignore. */
+  /**
+   * Lifecycle (optional, advisory). Adapters MAY emit. UI MAY ignore.
+   * 'open' is said only while the channel is really held; an 'error' whose
+   * reason is 'refused' is the server's 403, and is not to be retried.
+   */
   onStatus?: (status: 'connecting' | 'open' | 'closed' | 'error', info?: { reason?: string }) => void;
 }
 
@@ -84,6 +91,12 @@ export interface RealtimeSubscription {
  */
 export interface ClientRealtimeProvider {
   readonly vendor: RealtimeVendor;
+  /**
+   * Set on the polling stand-in when no transport was settled: the backend
+   * could not be asked (`unreachable`: ask again), or refused this person
+   * (`refused`: final). Such an answer is never kept for the next caller.
+   */
+  readonly unsettled?: 'unreachable' | 'refused';
   subscribe(channel: string, handlers: RealtimeHandlers): Promise<RealtimeSubscription>;
 }
 

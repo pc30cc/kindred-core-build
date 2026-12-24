@@ -40,6 +40,24 @@ const SELECT = 'id, workspace_id, name, description, status, priority, schema_ve
   + 'trigger_config, audience_config, content_config, presentation_config, schedule_config, '
   + 'frequency_config, behavior_config, created_at, updated_at, published_at';
 
+/** What visitors get of a rule: the columns publishing copies, and their snapshots. */
+const PUBLISHED_KEYS = [...SMART_SNAPSHOT_CONFIG_KEYS, 'priority', 'schema_version'] as const;
+const LIST_SELECT = [SELECT, ...PUBLISHED_KEYS.map((key) => `published_${key}`)].join(', ');
+
+/**
+ * A rule for the list: the snapshots become one answer, whether what is
+ * written still waits to be published. Both sides are jsonb, whose keys come
+ * back in one order.
+ */
+function listedRule(row: RuleRow): RuleRow {
+  const rule: RuleRow = { ...row, unpublished_changes: false };
+  for (const key of PUBLISHED_KEYS) {
+    if (JSON.stringify(row[key]) !== JSON.stringify(row[`published_${key}`])) rule.unpublished_changes = true;
+    delete rule[`published_${key}`];
+  }
+  return rule;
+}
+
 /** A rule row (the SELECT columns), loosely typed. */
 type RuleRow = Record<string, unknown> & { published_version?: unknown; priority?: unknown; schema_version?: unknown };
 
@@ -141,12 +159,12 @@ workspaceSmartRulesRouter.get('/:workspaceId/smart-rules', async (req, res) => {
     const sb = getServiceClient(serverConfigOf(req));
     const { data, error } = await sb
       .from('widget_smart_rules')
-      .select(SELECT)
+      .select(LIST_SELECT)
       .eq('workspace_id', workspaceId)
       .order('priority', { ascending: false })
       .order('updated_at', { ascending: false });
     if (error) return res.status(500).json({ error: errorText(error) });
-    res.json({ rules: data || [] });
+    res.json({ rules: ((data || []) as unknown as RuleRow[]).map(listedRule) });
   } catch (err) {
     res.status(500).json({ error: errorText(err) });
   }

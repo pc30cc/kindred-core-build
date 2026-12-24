@@ -32,6 +32,7 @@ function page(overrides: Partial<SeoPageForRules>): SeoPageForRules {
     hasMixedContent: false,
     isNofollow: false,
     discoveredVia: 'link',
+    depth: 1,
     incomingInternalLinksCount: 1,
     fetchError: null,
     responseTimeMs: 200,
@@ -165,8 +166,8 @@ describe('SEO rules — links + sitemap', () => {
   it('flags broken internal links by source page, not target', () => {
     const issues = runAllRules(ctx([page({})], {
       links: [
-        { sourceUrl: 'https://example.com/', targetUrl: 'https://example.com/dead', isExternal: false, isBroken: true, httpStatus: 404 },
-        { sourceUrl: 'https://example.com/', targetUrl: 'https://google.com', isExternal: true, isBroken: false, httpStatus: null },
+        { sourceUrl: 'https://example.com/', targetUrl: 'https://example.com/dead', targetNormalizedUrl: 'https://example.com/dead', isExternal: false, isBroken: true, httpStatus: 404 },
+        { sourceUrl: 'https://example.com/', targetUrl: 'https://google.com', targetNormalizedUrl: 'https://google.com/', isExternal: true, isBroken: false, httpStatus: null },
       ],
     }));
     const issue = issues.find((i) => i.issueType === 'broken_internal_links');
@@ -219,12 +220,31 @@ describe('SEO rules — duplicate H1', () => {
 describe('SEO rules — link graph health', () => {
   it('flags indexable pages reachable only via sitemap with no internal inlinks as orphans', () => {
     const issues = runAllRules(ctx([
-      page({ url: 'https://example.com/orphan', discoveredVia: 'sitemap', incomingInternalLinksCount: 0 }),
+      page({ url: 'https://example.com/orphan', discoveredVia: 'sitemap', depth: null, incomingInternalLinksCount: 0 }),
       page({ url: 'https://example.com/linked', discoveredVia: 'sitemap', incomingInternalLinksCount: 2 }),
-      page({ url: 'https://example.com/', discoveredVia: 'start', incomingInternalLinksCount: 0 }),
+      page({ url: 'https://example.com/', discoveredVia: 'start', depth: 0, incomingInternalLinksCount: 0 }),
+      // Where the start page redirects to, and a page of a crawl that never counted links.
+      page({ url: 'https://www.example.com/', discoveredVia: 'sitemap', depth: 0, incomingInternalLinksCount: 0 }),
+      page({ url: 'https://example.com/uncounted', discoveredVia: 'sitemap', depth: null, incomingInternalLinksCount: null }),
     ]));
     const issue = issues.find((i) => i.issueType === 'orphan_pages');
     expect(issue?.affectedUrls).toEqual(['https://example.com/orphan']);
+  });
+
+  it('calls no page an orphan while a page the site shows was not visited', () => {
+    const orphan = page({
+      url: 'https://example.com/orphan', normalizedUrl: 'https://example.com/orphan', discoveredVia: 'sitemap', depth: null, incomingInternalLinksCount: 0,
+    });
+    const orphans = (over: Partial<RuleContext>) => runAllRules(ctx([page({}), orphan], over)).filter((i) => i.issueType === 'orphan_pages');
+    const link = (target: string, isExternal = false) => ({
+      sourceUrl: 'https://example.com/', targetUrl: target, targetNormalizedUrl: target, isExternal, isBroken: false, httpStatus: null,
+    });
+    expect(orphans({ sitemapUrls: ['https://example.com/orphan'], links: [link('https://elsewhere.test/', true)] })).toHaveLength(1);
+    // The link may be on the page that was not reached.
+    expect(orphans({ links: [link('https://example.com/not-reached')] })).toHaveLength(0);
+    expect(orphans({ sitemapUrls: ['https://example.com/orphan', 'https://example.com/not-reached'] })).toHaveLength(0);
+    // `sitemapUrls` is a sample: the count tells of the addresses left out of it.
+    expect(orphans({ sitemapUrls: ['https://example.com/orphan'], sitemapUrlsNotCrawledCount: 3 })).toHaveLength(0);
   });
 
   it('flags an indexable page that is also marked nofollow', () => {

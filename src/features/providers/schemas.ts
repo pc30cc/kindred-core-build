@@ -464,7 +464,7 @@ const storageVendors: ProviderVendor[] = [
       { key: 'secret_access_key', label: 'Secret Access Key', type: 'password', required: true },
       { key: 'bucket', label: 'Bucket Name', type: 'text', required: true },
       { key: 'region', label: 'Region', type: 'text', required: true, placeholder: 'us-east-1' },
-      { key: 'endpoint', label: 'Custom Endpoint', type: 'url', hint: 'For S3-compatible (MinIO, DigitalOcean Spaces, etc.)' },
+      { key: 'endpoint', label: 'Custom Endpoint', type: 'url', hint: 'For any other S3-compatible service, such as Wasabi (https://s3.<region>.wasabisys.com) or Backblaze B2 (https://s3.<region>.backblazeb2.com)' },
     ],
   },
   {
@@ -476,7 +476,7 @@ const storageVendors: ProviderVendor[] = [
       { key: 'secret_access_key', label: 'Secret Access Key', type: 'password', required: true },
       { key: 'bucket', label: 'Bucket Name', type: 'text', required: true },
       { key: 'account_id', label: 'Account ID', type: 'text', required: true },
-      { key: 'public_url', label: 'Public URL', type: 'url', hint: 'Custom domain for public access' },
+      { key: 'public_url', label: 'Public URL', type: 'url', required: true, placeholder: 'https://files.example.com', hint: 'The bucket\'s custom domain or its r2.dev address: avatars, logos and file links are served from it' },
     ],
   },
   {
@@ -592,6 +592,15 @@ const storageVendors: ProviderVendor[] = [
     ],
   },
 ];
+
+// No server driver takes what these forms ask for: Supabase Storage, Backblaze
+// B2 and Wasabi are refused on save, and Google Cloud Storage and Azure have no
+// adapter for a service account or a connection string. Shown, not available
+// yet. B2 and Wasabi work through "Amazon S3" with their own endpoint.
+const STORAGE_VENDORS_WITHOUT_DRIVER = new Set(['supabase', 'gcs', 'azure_blob', 'backblaze_b2', 'wasabi']);
+for (const vendor of storageVendors) {
+  if (STORAGE_VENDORS_WITHOUT_DRIVER.has(vendor.name)) vendor.comingSoon = true;
+}
 
 // =============================================
 // BILLING VENDORS
@@ -1362,6 +1371,9 @@ const notificationVendors: ProviderVendor[] = [
     name: 'firebase_fcm', label: 'Firebase Cloud Messaging',
     description: 'Push notifications by Google',
     docsUrl: 'https://firebase.google.com/docs/cloud-messaging',
+    // The apps' push keys live in the server's environment
+    // (server/services/push/platformSettings.ts): nothing reads a row from here.
+    comingSoon: true,
     fields: [
       { key: 'project_id', label: 'Project ID', type: 'text', required: true },
       { key: 'service_account_json', label: 'Service Account JSON', type: 'password', required: true, hint: 'Paste the full JSON key' },

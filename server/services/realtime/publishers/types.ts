@@ -10,6 +10,8 @@
  *   - channels:
  *       ws:<workspace_id>:conv:<conversation_id>   (visitor + operator)
  *       ws:<workspace_id>:inbox                    (operator-only)
+ *       ws:<workspace_id>:operators                (every member's panel;
+ *         call centre events, ids only: callCenter/realtime.ts)
  *   - envelope:
  *       { type: 'message' | 'typing' | 'seen' | 'event', payload: { ... } }
  *

@@ -369,6 +369,9 @@ describe('every compiled fallback wears the layout, as the row it stands in for 
     expect(html).toMatch(/^<!DOCTYPE html>/);
     expect(html).toContain('class="x-card x-ink x-line x-pad"');
     expect(html).toContain('this is a test message confirming your offline notification pipeline works.');
+    // The sample number is the edition's: none of Iran's abroad.
+    expect(html).toContain('447700900123');
+    expect(html).not.toContain('9121234567');
   });
 });
 

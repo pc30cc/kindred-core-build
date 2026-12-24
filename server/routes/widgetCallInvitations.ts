@@ -54,6 +54,7 @@ import {
   callErrorFromUnknown,
 } from '../services/calls/errorCodes.js';
 import { endCallSession } from '../services/calls/endSession.js';
+import { mustDb } from '../utils/mustDb.js';
 import {
   checkPlanConcurrencyCeiling,
   insertCallSessionWithinCeiling,
@@ -376,6 +377,12 @@ widgetCallInvitationsRouter.post(
           maxParticipants: cp.max_participants,
           recordingEnabled: false,
         });
+        // Stored on the call, or nobody else could join it (the operator's
+        // token is for the room the call names).
+        await mustDb(
+          await sb.from('call_sessions').update({ provider_room_id: room.providerRoomId }).eq('id', inserted.id),
+          'call_sessions.update:join.room',
+        );
       } catch (roomErr) {
         await giveBack();
         const mapped = callErrorFromUnknown(roomErr, {
@@ -385,11 +392,6 @@ widgetCallInvitationsRouter.post(
         });
         return res.status(mapped.status).json(mapped.body);
       }
-      await sb
-        .from('call_sessions')
-        .update({ provider_room_id: room.providerRoomId })
-        .eq('id', inserted.id);
-
       // Resolve visitor identity for token (same shape as /visitor-token).
       let visitorIdentity = 'visitor:' + invitation.conversation_id;
       try {

@@ -45,6 +45,11 @@ decline, or hang up — it never starts a call.
   invitation as it really is. `joined` means the visitor was faster:
   the operator goes on to connect, and the card and the timeline stay
   the join's. The visitor's decline follows the same rule.
+- A call is on once both sides are in the room. Until the visitor is
+  in it the card and the window say it waits for them
+  (`waitingForVisitor`) and no time runs; after 45 s without them (as on
+  the phone apps) the call ends, for the server too (`system_ended`). While this side is
+  reconnecting nobody is seen, so the wait starts again once it is back.
 - `FloatingOperatorCallWindow` is the single UI surface for an
   in-progress call. It hosts:
   - `VideoCallStage` for video calls
@@ -56,6 +61,17 @@ decline, or hang up — it never starts a call.
 - Hangup paths (operator clicks, network drop, LiveKit
   disconnected event) all funnel through the same end-call API so
   the visitor and the system message stay consistent.
+
+## The call center's desk
+
+The desk re-reads its live lists on timers (calls and the line every 5 s,
+callbacks 10 s, operators 15 s), and at once when the server says
+something of them changed: `publishQueueEvent`
+(`server/services/callCenter/realtime.ts`) sends an `event` envelope of
+kind `call_center` on `ws:<ws>:operators`, the presence channel every
+open panel has joined, and `refreshCallCenter`
+(`src/features/calls/callCenterLive.ts`) invalidates the lists on screen.
+Members of any role are on that channel, so an event carries ids only.
 
 ## Widget runtime call flow
 

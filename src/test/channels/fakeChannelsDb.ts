@@ -9,8 +9,9 @@
  *     UNIQUE (provider, external_account_id) WHERE external_account_id IS NOT NULL
  *   * `claim_channel_provider_account()` / `release_channel_provider_account()`
  *   * `plugin_secrets` upsert on (installation_id, secret_key)
- *   * `channel_provider_operations_inflight_unique`: one open operation of a
- *     kind per integration
+ *   * `channel_provider_operations_{change,avatar}_inflight_uq`: one open
+ *     operation of a kind per integration, a contact's photo per contact, a
+ *     message's files any number
  *   * `claim_channel_jobs()` and the claim-fenced job updates
  *
  * so the lifecycle tests exercise real ownership/rollback behaviour instead of
@@ -153,7 +154,9 @@ export class FakeChannelsDb {
     const now = new Date().toISOString();
     if (table === 'channel_provider_operations') {
       const open = (r: Row) => r.status === 'pending' || r.status === 'running';
-      if (row.integration_id && rows.some((r) => open(r) && r.integration_id === row.integration_id && r.operation === row.operation)) {
+      const inTheWay = (r: Row) => open(r) && r.integration_id === row.integration_id && r.operation === row.operation
+        && (row.operation !== 'avatar_fetch' || valueOf(r, 'request->>contact_id') === valueOf(row, 'request->>contact_id'));
+      if (row.integration_id && row.operation !== 'media_fetch' && rows.some(inTheWay)) {
         return { data: null, error: { code: UNIQUE_VIOLATION, message: 'duplicate key' } };
       }
       const created = {

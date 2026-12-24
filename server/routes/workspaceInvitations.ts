@@ -31,7 +31,7 @@ import {
 } from '../services/auth/sessions.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { hashPassword, verifyPassword } from '../services/auth/password.js';
-import { stripInvisible } from '../../shared/latinKeyboard.js';
+import { canonicalPassword } from '../../shared/latinKeyboard.js';
 import { allowedOrigins } from '../services/platformOrigins.js';
 import { getClientIp, hashIp } from '../utils/clientIp.js';
 import {
@@ -52,6 +52,7 @@ import {
   PROOF_COOKIE_NAME,
   CONTEXT_COOKIE_NAME,
 } from '../services/invitations/tokens.js';
+import { toAsciiDigits } from '../services/phoneVerification/phone.js';
 import { findIdentityById, isEmailVerified } from '../services/auth/identity.js';
 import { returnEmailQuota, takeEmailQuota, type EmailQuota, type EmailQuotaVerdict } from '../services/email/sendQuota.js';
 import {
@@ -910,6 +911,18 @@ function tokenHashOf(token: string): string {
   return sha256Hex(token);
 }
 
+/**
+ * Why an invitation could not be read, for the person who opened its link:
+ * 404 says nothing about the reason (unknown, expired, revoked, used), and is
+ * final. A read that failed, or a request still running, is not that answer.
+ */
+function publicReadFailure(res: Response, error: { message?: string } | null | undefined) {
+  const { code } = error ? mapRpcError(error.message) : { code: 'INVITATION_NOT_FOUND' };
+  if (code === 'INTERNAL_ERROR') return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  if (code === 'IDEMPOTENCY_IN_PROGRESS') return res.status(409).json({ error: code });
+  return res.status(404).json(PUBLIC_ERROR);
+}
+
 workspaceInvitationsRouter.post('/preview', requireOrigin, rejectTokenInUrl, publicLimiter, async (req, res) => {
   const parsed = tokenBody.safeParse(req.body);
   if (!parsed.success) return res.status(404).json(PUBLIC_ERROR);
@@ -919,7 +932,7 @@ workspaceInvitationsRouter.post('/preview', requireOrigin, rejectTokenInUrl, pub
     _token_hash: tokenHashOf(parsed.data.token),
     _purpose: parsed.data.purpose,
   });
-  if (error || !data) return res.status(404).json(PUBLIC_ERROR);
+  if (error || !data) return publicReadFailure(res, error);
 
   const locale = await resolveEffectiveLocale(config, workspaceIdOf(data), req.body?.locale);
   const policies = await activePolicyVersions(config, locale);
@@ -952,7 +965,7 @@ workspaceInvitationsRouter.post('/login-context', requireOrigin, rejectTokenInUr
       expires_at: new Date(Date.now() + CONTEXT_TTL_MS).toISOString(),
     },
   });
-  if (outcome.error) return res.status(404).json(PUBLIC_ERROR);
+  if (outcome.error) return publicReadFailure(res, outcome.error);
 
   res.cookie(CONTEXT_COOKIE_NAME, handle, {
     httpOnly: true,
@@ -977,7 +990,7 @@ workspaceInvitationsRouter.post('/context-preview', requireOrigin, rejectTokenIn
   const { data, error } = await getServiceClient(config).rpc('wi_preview_login_context', {
     _handle_hash: sha256Hex(String(handle)),
   });
-  if (error || !data) return res.status(404).json(PUBLIC_ERROR);
+  if (error || !data) return publicReadFailure(res, error);
   const contextLocale = await resolveEffectiveLocale(config, workspaceIdOf(data), req.body?.locale);
   const policies = await activePolicyVersions(config, contextLocale);
 
@@ -999,7 +1012,7 @@ workspaceInvitationsRouter.post('/otp/request', requireOrigin, rejectTokenInUrl,
     _token_hash: invitationHash,
     _purpose: 'manual_handoff',
   });
-  if (probeError || !probe) return res.status(404).json(PUBLIC_ERROR);
+  if (probeError || !probe) return publicReadFailure(res, probeError);
 
   const invitationId = String(field(probe, 'invitation_id'));
   // Deterministic OTP identity + code (v5.1 B.5): the code is NEVER stored and
@@ -1030,7 +1043,7 @@ workspaceInvitationsRouter.post('/otp/request', requireOrigin, rejectTokenInUrl,
     // Uniform response: never reveal invitation/account existence.
     if (mapped.code === 'OTP_RATE_LIMITED') return res.status(429).json({ error: 'OTP_RATE_LIMITED' });
     if (mapped.code === 'IDEMPOTENCY_KEY_REUSED') return res.status(409).json({ error: 'IDEMPOTENCY_KEY_REUSED' });
-    return res.status(404).json(PUBLIC_ERROR);
+    return publicReadFailure(res, outcome.error);
   }
 
   // Delivery is owned by the durable outbox worker; the OTP row and its job
@@ -1038,7 +1051,7 @@ workspaceInvitationsRouter.post('/otp/request', requireOrigin, rejectTokenInUrl,
   return res.json({ ok: true, expiresInSeconds: Math.floor(OTP_TTL_MS / 1000), replayed: outcome.replayed });
 });
 
-const otpVerifySchema = tokenBody.extend({ code: z.string().trim().regex(/^\d{6}$/) });
+const otpVerifySchema = tokenBody.extend({ code: z.string().trim().transform(toAsciiDigits).pipe(z.string().regex(/^\d{6}$/)) });
 
 workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, otpLimiter, async (req, res) => {
   const parsed = otpVerifySchema.safeParse(req.body);
@@ -1052,7 +1065,7 @@ workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, 
     _token_hash: invitationHash,
     _purpose: 'manual_handoff',
   });
-  if (probeError || !probe) return res.status(404).json(PUBLIC_ERROR);
+  if (probeError || !probe) return publicReadFailure(res, probeError);
 
   // Deterministic proof: a retry re-issues the identical HttpOnly cookie
   // instead of minting a second proof row. The raw proof is never stored.
@@ -1116,7 +1129,7 @@ workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, 
     if (mapped.code === 'OTP_INVALID') return res.status(400).json({ error: 'OTP_INVALID' });
     if (mapped.code === 'OTP_RATE_LIMITED') return res.status(429).json({ error: 'OTP_RATE_LIMITED' });
     if (mapped.code === 'IDEMPOTENCY_KEY_REUSED') return res.status(409).json({ error: 'IDEMPOTENCY_KEY_REUSED' });
-    return res.status(404).json(PUBLIC_ERROR);
+    return publicReadFailure(res, outcome.error);
   }
 
   // The proof travels ONLY in an HttpOnly cookie — never in JSON or a URL.
@@ -1132,7 +1145,8 @@ workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, 
 });
 
 const acceptNewSchema = tokenBody.extend({
-  password: z.string().min(10).max(200).refine((v) => stripInvisible(v).length >= 10),
+  // The length counts for the form that is stored.
+  password: z.string().max(200).refine((v) => canonicalPassword(v).length >= 10),
   consent: z.literal(true),
   termsVersionId: z.string().uuid(),
   privacyVersionId: z.string().uuid(),

@@ -4,7 +4,7 @@
  * Each cell shows three states: "inherit" (platform default), "allow",
  * "deny". Switching to inherit clears the workspace override row.
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Loader2, ShieldCheck } from 'lucide-react';
@@ -43,20 +43,29 @@ export function WorkspaceRolePermissionsCard({ workspaceId }: { workspaceId: str
   const { toast } = useToast();
   const [data, setData] = useState<WorkspaceRolePermissionsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const loadId = useRef(0);
   const [pending, setPending] = useState<string | null>(null);
 
-  async function load() {
+  const load = useCallback(async () => {
+    // Another workspace's settings never stay on screen while this one's load.
+    const id = ++loadId.current;
+    const isCurrent = () => loadId.current === id;
+    setData(null);
+    setLoadError(null);
     setLoading(true);
     try {
-      setData(await fetchWorkspaceRolePermissions(workspaceId));
-    } catch (e: any) {
-      toast({ title: t('settings.providersPage.permissions.loadFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' });
+      const next = await fetchWorkspaceRolePermissions(workspaceId);
+      if (isCurrent()) setData(next);
+    } catch (e) {
+      if (!isCurrent()) return;
+      setLoadError(e);
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }
+  }, [workspaceId]);
 
-  useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [workspaceId]);
+  useEffect(() => { void load(); }, [load]);
 
   async function cycle(role: RoleSlug, perm: CallPermissionKey) {
     if (!data) return;
@@ -75,7 +84,7 @@ export function WorkspaceRolePermissionsCard({ workspaceId }: { workspaceId: str
         permission_key: perm,
         granted: triToGranted(next),
       });
-    } catch (e: any) {
+    } catch (e) {
       setData(d => d && ({
         ...d,
         workspace: { ...d.workspace, [role]: { ...d.workspace[role], [perm]: prev } },
@@ -84,6 +93,20 @@ export function WorkspaceRolePermissionsCard({ workspaceId }: { workspaceId: str
     } finally {
       setPending(null);
     }
+  }
+
+  if (!loading && !data) {
+    return (
+      <Card>
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div role="alert" className="min-w-0">
+            <p className="text-sm text-destructive">{t('settings.providersPage.permissions.loadFailed')}</p>
+            <p className="text-xs text-muted-foreground break-words">{settingsErrorMessage(loadError, t)}</p>
+          </div>
+          <Button size="sm" variant="outline" onClick={() => void load()}>{t('common.retry')}</Button>
+        </CardContent>
+      </Card>
+    );
   }
 
   if (loading || !data) {

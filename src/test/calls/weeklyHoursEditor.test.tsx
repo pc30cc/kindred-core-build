@@ -125,6 +125,17 @@ describe('WeeklyHoursEditor', () => {
     expect(hoursProblem({ ...HOURS, overrides: [{ date: '2026-10-29', closed: true, intervals: [{ from: '18:00', to: '10:00' }] }] })).toBeNull();
   });
 
+  it('a dated override without its date is a problem, closed or not, and says so under its row', () => {
+    for (const date of ['', '2026-13-01', '29/10/2026']) {
+      expect(hoursProblem({ ...HOURS, overrides: [{ date, closed: true }] }), date).toBe('invalidDate');
+      expect(hoursProblem({ ...HOURS, overrides: [{ date, closed: false, intervals: [] }] }), date).toBe('invalidDate');
+    }
+    const { view } = mount({ hours: { ...HOURS, overrides: [{ date: '2026-10-29', closed: true }, { date: '', closed: true }] } });
+    const rows = [...view.container.querySelectorAll('[data-hours-override]')];
+    expect(rows[0].textContent).not.toContain(en.widgetPage.availability.invalidDate);
+    expect(rows[1].textContent).toContain(en.widgetPage.availability.invalidDate);
+  });
+
   it('a timezone this browser does not know is flagged under the select', () => {
     const { view } = mount({ hours: { ...HOURS, timezone: 'Mars/Olympus' } });
     expect(view.container.textContent).toContain(en.widgetPage.availability.invalidTimezone);

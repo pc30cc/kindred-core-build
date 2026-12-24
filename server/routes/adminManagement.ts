@@ -37,6 +37,7 @@ import { fixedDomainIds, isWebsiteRegistered, type DomainRowKey } from '../servi
 import { invalidateSignupPolicyCache } from '../services/auth/signupPolicy.js';
 import { invalidateSignupPlanCache } from '../services/billing/signupPlan.js';
 import { isParseableDate } from '../lib/dateInput.js';
+import { ilikeExact } from '../utils/ilike.js';
 import {
   attachUserDetailFaces, attachUserListFaces, attachWorkspaceDetailFaces, attachWorkspaceListFaces,
 } from '../services/admin/userFaces.js';
@@ -417,6 +418,18 @@ adminManagementRouter.delete('/workspaces/:workspaceId', async (req, res) => {
     return res.status(409).json({ error: data?.error ?? 'enqueue_failed', status: data?.status });
   }
 
+  // Without a workspace_id, so the entry outlives the workspace's own log.
+  if (data.started) {
+    await insertAuditLogRows(config, sb, {
+      workspace_id: null,
+      user_id: actorId,
+      action: 'admin.workspace.deletion_requested',
+      entity_type: 'workspace',
+      entity_id: workspaceId,
+      new_value: { job_id: data.job?.id, slug: data.job?.workspace_slug, name: data.job?.workspace_name },
+    });
+  }
+
   return res.status(202).json({ started: data.started, job: data.job });
 });
 
@@ -510,7 +523,13 @@ adminManagementRouter.get('/audit-logs', async (req, res) => {
   if (q.userId) query = query.eq('user_id', q.userId);
   if (q.workspaceId) query = query.eq('workspace_id', q.workspaceId);
   if (q.from) query = query.gte('created_at', new Date(q.from).toISOString());
-  if (q.to) query = query.lte('created_at', new Date(q.to).toISOString());
+  if (q.to) {
+    // The end is exclusive. The page sends an instant; a bare day means that
+    // whole day (UTC).
+    const end = new Date(q.to);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(q.to)) end.setUTCDate(end.getUTCDate() + 1);
+    query = query.lt('created_at', end.toISOString());
+  }
   if (q.search) {
     const s = q.search.replace(/[%,]/g, ' ');
     query = query.or(`action.ilike.%${s}%,entity_type.ilike.%${s}%,ip_address.ilike.%${s}%`);
@@ -1085,6 +1104,11 @@ const platformBrandingSchema = z.object({
   pwa_enabled: z.boolean().optional(),
   pwa_short_name: z.string().max(30).nullable().optional(),
   pwa_background_color: z.string().max(50).nullable().optional(),
+  // "Interface defaults": the values migration 104's CHECKs allow.
+  default_ui_font_size: z.enum(['xs', 'sm', 'md', 'lg', 'xl']).optional(),
+  default_ui_accent: z.enum(['blue', 'emerald', 'violet', 'amber', 'rose', 'slate']).optional(),
+  default_ui_chroma: z.enum(['color', 'mono']).optional(),
+  default_ui_skin: z.enum(['cloud', 'linen', 'graphite']).optional(),
 });
 
 adminManagementRouter.put('/platform-branding', async (req, res) => {
@@ -1401,7 +1425,7 @@ adminManagementRouter.get('/login-attempts', async (req, res) => {
   const { data, error } = await sb
     .from('login_attempts')
     .select('*')
-    .ilike('email', parsed.data.email)
+    .ilike('email', ilikeExact(parsed.data.email))
     .order('created_at', { ascending: false })
     .limit(parsed.data.limit);
   if (error) return res.status(500).json({ error: error.message });

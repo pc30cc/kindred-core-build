@@ -8,6 +8,7 @@
 
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { RuntimeSettingsReadError } from './settingsReadError.js';
 import { normalizeNodes, resolveDeploymentMode, type RealtimeProviderConfig } from './types.js';
 
 const CACHE_TTL_MS = 30_000;
@@ -22,14 +23,13 @@ const DEFAULT_CONFIG: RealtimeProviderConfig = {
   fallback_vendor: 'polling_builtin',
 };
 
-export async function loadRealtimeConfig(
-  config: ServerConfig,
-  forceRefresh = false
-): Promise<RealtimeProviderConfig> {
-  if (!forceRefresh && cache && Date.now() - cache.loadedAt < CACHE_TTL_MS) {
-    return cache.value ?? DEFAULT_CONFIG;
-  }
-
+/**
+ * The stored settings for a screen that shows them or a save that merges a
+ * change into them: read now, and a failed read throws. The lenient loader
+ * below answers with defaults instead, which a save would then write over the
+ * real settings, credentials and nodes included.
+ */
+export async function readRealtimeConfig(config: ServerConfig): Promise<RealtimeProviderConfig> {
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('app_runtime_config')
@@ -37,11 +37,7 @@ export async function loadRealtimeConfig(
     .eq('key', RUNTIME_KEY)
     .maybeSingle();
 
-  if (error) {
-    console.warn('[Realtime] failed to load config:', error.message);
-    cache = { value: null, loadedAt: Date.now() };
-    return DEFAULT_CONFIG;
-  }
+  if (error) throw new RuntimeSettingsReadError('realtime', error.message);
 
   if (!data || !data.value) {
     cache = { value: null, loadedAt: Date.now() };
@@ -49,10 +45,28 @@ export async function loadRealtimeConfig(
   }
 
   // Stored shape from existing setGlobalDefaultProvider(): { provider_name, config }
-  const raw = data.value as { provider_name?: string; config?: Partial<RealtimeProviderConfig> & { centrifugo?: any } } | RealtimeProviderConfig;
+  const raw = data.value as { provider_name?: string; config?: Partial<RealtimeProviderConfig> } | RealtimeProviderConfig;
   const merged = normalize(raw);
   cache = { value: merged, loadedAt: Date.now() };
   return merged;
+}
+
+/** For the connect and publish paths: never throws, a failed read is the defaults. */
+export async function loadRealtimeConfig(
+  config: ServerConfig,
+  forceRefresh = false
+): Promise<RealtimeProviderConfig> {
+  if (!forceRefresh && cache && Date.now() - cache.loadedAt < CACHE_TTL_MS) {
+    return cache.value ?? DEFAULT_CONFIG;
+  }
+  try {
+    return await readRealtimeConfig(config);
+  } catch (err) {
+    if (!(err instanceof RuntimeSettingsReadError)) throw err;
+    console.warn('[Realtime] failed to load config:', err.detail);
+    cache = { value: null, loadedAt: Date.now() };
+    return DEFAULT_CONFIG;
+  }
 }
 
 export function invalidateRealtimeCache(): void {
@@ -83,14 +97,14 @@ export async function saveRealtimeConfig(
 }
 
 function normalize(
-  raw: { provider_name?: string; config?: any } | RealtimeProviderConfig
+  raw: { provider_name?: string; config?: Partial<RealtimeProviderConfig> } | RealtimeProviderConfig
 ): RealtimeProviderConfig {
   // Two possible shapes:
   //   (a) modern: { vendor, enabled, fallback_policy, ... }
   //   (b) legacy: { provider_name, config: { ... } }
-  let src: any = raw;
-  if (src && 'provider_name' in src) {
-    src = { vendor: src.provider_name, ...(src.config || {}) };
+  let src = raw as Omit<Partial<RealtimeProviderConfig>, 'vendor'> & { vendor?: string };
+  if (raw && 'provider_name' in raw) {
+    src = { vendor: raw.provider_name, ...(raw.config || {}) };
   }
   const vendor = (src?.vendor === 'centrifugo' || src?.vendor === 'supabase' || src?.vendor === 'disabled' || src?.vendor === 'polling_builtin')
     ? src.vendor
@@ -110,7 +124,7 @@ function normalize(
  * and no `nodes` — it normalizes to `single_memory` with an empty registry,
  * so every existing installation keeps working with zero manual changes.
  */
-function normalizeCentrifugo(raw: any): RealtimeProviderConfig['centrifugo'] {
+function normalizeCentrifugo(raw: RealtimeProviderConfig['centrifugo']): RealtimeProviderConfig['centrifugo'] {
   if (!raw || typeof raw !== 'object') return undefined;
   const nodes = normalizeNodes(raw.nodes);
   return {

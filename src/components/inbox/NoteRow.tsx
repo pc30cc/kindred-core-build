@@ -16,7 +16,8 @@ interface Props {
   canEdit: boolean;
   isDeleting: boolean;
   isUpdating: boolean;
-  onUpdate: (body: string) => Promise<unknown>;
+  /** Saves the edited text; false when it was not saved (already said), and the editor stays open. */
+  onUpdate: (body: string) => Promise<boolean>;
   onDelete: () => void;
   t: (key: string) => string;
 }
@@ -28,8 +29,7 @@ export function NoteRow({ note, canEdit, isDeleting, isUpdating, onUpdate, onDel
   const save = async () => {
     const body = draft.trim();
     if (!body || body === note.body) { setEditing(false); return; }
-    await onUpdate(body);
-    setEditing(false);
+    if (await onUpdate(body)) setEditing(false);
   };
 
   const cancel = () => { setDraft(note.body); setEditing(false); };

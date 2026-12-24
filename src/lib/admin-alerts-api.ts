@@ -132,7 +132,8 @@ export async function fetchAlertWebhookConfig(): Promise<WebhookConfig> {
 
 export async function updateAlertWebhookConfig(input: {
   alerting_enabled?: boolean;
-  webhook_url: string | null;
+  /** Left out: the saved address stays. `null`: it is cleared. */
+  webhook_url?: string | null;
   webhook_secret?: string | null;
 }): Promise<{ ok: boolean }> {
   const headers = {};

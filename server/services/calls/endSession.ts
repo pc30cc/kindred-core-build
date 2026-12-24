@@ -16,7 +16,7 @@
  *   3. Best-effort close the provider room. Failures here NEVER throw.
  *   4. Best-effort emit a `call:ended` operator event on the per-conversation
  *      channel + workspace inbox channel. Failures NEVER throw.
- *   5. Release the operator's busy-lock (clearInCall) when applicable.
+ *   5. Release the operators' busy-lock on this call (clearInCallOf).
  *
  * The function never throws — every result is an `EndCallSummary` so the
  * route layer can return a stable response on the very first call AND on
@@ -31,7 +31,7 @@ import {
   buildMessageEnvelope,
 } from '../realtime/publish.js';
 import { recordConversationEvent } from '../conversationEvents.js';
-import { clearInCall } from './availability.js';
+import { clearInCallOf } from './availability.js';
 import {
   LIVE_CALL_STATES,
   closeQueueEntryOfEndedCall,
@@ -216,11 +216,8 @@ export async function endCallSession(
   // Nobody waits in the line for it any more.
   await closeQueueEntryOfEndedCall(config, finalRow.workspace_id, finalRow.id);
 
-  // 4. Release operator busy-lock.
-  if (input.endedBy === 'operator' && input.endedByUserId) {
-    void clearInCall(config, finalRow.workspace_id, input.endedByUserId)
-      .catch(() => { /* never block */ });
-  }
+  // 4. Release the busy-lock of whoever is still marked as in this call.
+  void clearInCallOf(config, finalRow.workspace_id, finalRow.id);
   // ...and the call-centre operator who held it, whoever ended it (calls-6).
   if (updated && finalRow.assigned_agent_id) {
     void syncAgentActiveCallCount(config, finalRow.workspace_id, finalRow.assigned_agent_id);

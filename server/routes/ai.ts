@@ -8,6 +8,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { resolveAIConfig } from '../services/ai/index.js';
+import { maySeeModelNames } from '../services/ai/modelNames.js';
 import { runtimeTestConnection, AiRuntimeError } from '../services/ai/runtimeClient.js';
 import {
   authorizeWorkspaceAccess,
@@ -91,7 +92,8 @@ aiRouter.post('/test', async (req, res) => {
 aiRouter.get('/config/:workspaceId', async (req, res) => {
   try {
     const config: ServerConfig = (req as typeof req & AiRouteRequestExtras).serverConfig;
-    if (!(await authorizeWorkspaceAccess(req, res, req.params.workspaceId))) return;
+    const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId);
+    if (!auth) return;
 
     const aiConfig = await resolveAIConfig(config, req.params.workspaceId);
     if (!aiConfig) {
@@ -100,8 +102,9 @@ aiRouter.get('/config/:workspaceId', async (req, res) => {
 
     return res.json({
       configured: true,
-      provider: aiConfig.provider,
-      model: aiConfig.model,
+      ...(await maySeeModelNames(config, auth, req.params.workspaceId)
+        ? { provider: aiConfig.provider, model: aiConfig.model }
+        : {}),
       maxTokens: aiConfig.maxTokens,
       temperature: aiConfig.temperature,
     });

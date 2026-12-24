@@ -9,7 +9,7 @@ export async function adminFetch<T>(path: string, options?: RequestInit): Promis
     headers: { 'Content-Type': 'application/json', ...options?.headers },
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || `Request failed: ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(body.error || `Request failed: ${res.status}`), { status: res.status, body });
   return body as T;
 }
 
@@ -215,16 +215,52 @@ export function useAdminWorkspaceDetail(workspaceId: string | null) {
   });
 }
 
+/**
+ * Queues the deletion (202): the server's worker empties the storage, then
+ * the database. useAdminWorkspaceDeletion follows it.
+ */
 export function useAdminDeleteWorkspace() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (workspaceId: string) =>
       adminFetch(`/api/admin/management/workspaces/${workspaceId}`, { method: 'DELETE' }),
     onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['admin-workspace-deletion'] });
       qc.invalidateQueries({ queryKey: ['admin-workspaces'] });
       qc.invalidateQueries({ queryKey: ['admin-workspace-count'] });
       qc.invalidateQueries({ queryKey: ['admin-workspace-detail'] });
     },
+  });
+}
+
+export interface AdminWorkspaceDeletionJob {
+  id: string;
+  status: 'pending' | 'storage_cleanup' | 'db_cleanup' | 'completed' | 'failed';
+  error_message: string | null;
+}
+
+/** The latest deletion job of a workspace, read again until it ends. */
+export function useAdminWorkspaceDeletion(workspaceId: string | null) {
+  return useQuery({
+    queryKey: ['admin-workspace-deletion', workspaceId],
+    queryFn: async () => {
+      const { job } = await adminFetch<{ job: AdminWorkspaceDeletionJob | null }>(
+        `/api/admin/management/workspaces/${workspaceId}/deletion-status`,
+      );
+      return job ?? null;
+    },
+    enabled: !!workspaceId,
+    refetchInterval: (q) => (['completed', 'failed'].includes(q.state.data?.status ?? '') ? false : 5_000),
+  });
+}
+
+/** Starts a failed deletion again, from where it stopped. */
+export function useAdminRetryWorkspaceDeletion() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (workspaceId: string) =>
+      adminFetch(`/api/admin/management/workspaces/${workspaceId}/deletion-retry`, { method: 'POST' }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['admin-workspace-deletion'] }),
   });
 }
 

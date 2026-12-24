@@ -8,7 +8,7 @@ import { THREAD_PAGE_SIZE, mergeNewestPage, mergeOlderPage, type ThreadCursor } 
 import { applyReactionToggle } from '../../shared/messageReactions';
 import { refreshConversations } from '@/hooks/inboxListCache';
 import {
-  fetchVisitorNetworkForConversations,
+  addVisitorNetwork,
   type VisitorNetworkProfile,
 } from '@/hooks/useVisitorNetwork';
 
@@ -117,21 +117,7 @@ async function readListPage(a: InboxListArgs, before: InboxListCursor | null): P
   // (the contact's newest session is only a legacy fallback), so a
   // returning visitor no longer makes older threads show the newest
   // visit's country.
-  // A chat locked by the plan's retention shows nothing about its visitor.
-  const ids = convos.filter((c) => !c.locked_by_retention).map((c) => c.id).filter(Boolean);
-  try {
-    const netByConv = await fetchVisitorNetworkForConversations(a.workspaceId, ids);
-    for (const c of convos) {
-      const p = netByConv[c.id] ?? null;
-      c.visitor_network = p;
-      c.visitor_os = p?.device.os ?? null;
-      c.visitor_device = p?.device.device ?? null;
-      c.visitor_country_code = p?.geo.country_code ?? null;
-      c.visitor_country_name = p?.geo.country ?? null;
-    }
-  } catch {
-    // Enrichment is decorative for the list — never block the inbox.
-  }
+  await addVisitorNetwork(a.workspaceId, convos);
 
   // An older server sends no `older`: what it answers is the list.
   return { rows: convos, older: page.older ?? null };
@@ -175,7 +161,7 @@ export function useConversations(
   const queryKey = ['conversations', workspaceId, queue, status, needsHuman, assignedToMe, scope];
   const pagesKey = inboxListPagesKey(queryKey);
   const args: InboxListArgs = { workspaceId: workspaceId!, queue, status, needsHuman, assignedToMe, scope };
-  const { data, isLoading, isPending, isPlaceholderData, isError, error, refetch } = useQuery({
+  const { data, isLoading, isPending, isPlaceholderData, isFetching, isError, error, refetch } = useQuery({
     queryKey,
     // Tab switching must feel instant: keep showing the previous tab's rows
     // while the new one loads instead of flashing the skeleton, and treat
@@ -248,7 +234,7 @@ export function useConversations(
     }
   };
   return {
-    data, isLoading, isPending, isPlaceholderData, isError, error, refetch,
+    data, isLoading, isPending, isPlaceholderData, isFetching, isError, error, refetch,
     // Only next to its own rows, not under another tab's still on screen.
     hasOlder: !!held?.older && !!data && !isPlaceholderData, loadingOlder: loadingFor === listId, loadOlder,
   };
@@ -532,30 +518,39 @@ export function applySeenToThread(qc: QueryClient, conversationId: string, paylo
  *
  * If realtime is not configured, the publish is a no-op and the
  * widget falls back to polling (already wired in runtime.js).
+ *
+ * A send that waited for something first (a reopen) names the conversation it
+ * was written in: another one may be open by the time it goes out.
  */
 export function useSendMessage(
   conversationId: string | undefined,
   workspaceId: string | undefined,
 ) {
   const qc = useQueryClient();
+  type Send = {
+    /** The conversation it is for; the open one when left out. */
+    conversationId?: string;
+    workspaceId?: string;
+    body: string;
+    senderId?: string;
+    attachmentId?: string | null;
+    postSendAction?: 'none' | 'wait_for_customer' | 'resolve';
+    /** Idempotency key — same key on retry collapses the duplicate server-side. */
+    clientMessageId?: string;
+  };
   return useMutation({
     mutationFn: async ({
+      conversationId: cid = conversationId,
+      workspaceId: wsId = workspaceId,
       body,
       attachmentId,
       postSendAction,
       clientMessageId,
-    }: {
-      body: string;
-      senderId?: string;
-      attachmentId?: string | null;
-      postSendAction?: 'none' | 'wait_for_customer' | 'resolve';
-      /** Idempotency key — same key on retry collapses the duplicate server-side. */
-      clientMessageId?: string;
-    }) => {
-      if (!conversationId || !workspaceId) throw new Error('Missing conversation or workspace');
+    }: Send) => {
+      if (!cid || !wsId) throw new Error('Missing conversation or workspace');
       const result = await conversationsApi.sendMessage({
-        workspace_id: workspaceId,
-        conversation_id: conversationId,
+        workspace_id: wsId,
+        conversation_id: cid,
         body,
         attachment_id: attachmentId ?? null,
         post_send_action: postSendAction ?? 'none',
@@ -565,10 +560,10 @@ export function useSendMessage(
       return result;
     },
 
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['messages', conversationId] });
+    onSuccess: (_sent, { conversationId: cid = conversationId, workspaceId: wsId = workspaceId }) => {
+      qc.invalidateQueries({ queryKey: ['messages', cid] });
       // Only this thread's row changed: re-read it, not every list.
-      if (workspaceId && conversationId) refreshConversations(qc, workspaceId, [conversationId]);
+      if (wsId && cid) refreshConversations(qc, wsId, [cid]);
       else qc.invalidateQueries({ queryKey: ['conversations'] });
       // A post-send action moves the thread between Open/Pending/Resolved.
       qc.invalidateQueries({ queryKey: ['inbox-tab-counts'] });

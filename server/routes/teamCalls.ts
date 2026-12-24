@@ -54,6 +54,7 @@ import { isUnreadableEntitlementReason } from '../services/billing/entitlementPa
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
 import { checkPlanConcurrencyCeiling } from '../services/calls/concurrencyLimit.js';
 import { checkPlanMonthlyMinutesCeiling } from '../services/calls/monthlyMinutesLimit.js';
+import { CALL_PLAN_UNREADABLE_BODY } from '../services/calls/planAnswers.js';
 import { resolveEffectiveCallProvider } from '../services/calls/providerResolver.js';
 import { CallProviderNotReadyError } from '../services/calls/providers/types.js';
 import { CALL_ERROR_CODES, CALL_ERROR_HTTP_STATUS, callErrorBody } from '../services/calls/errorCodes.js';
@@ -301,13 +302,14 @@ teamCallsRouter.post('/', callerLimiter, async (req, res) => {
     ]);
     // An unreadable entitlement is an outage to retry, not a plan to upgrade.
     if (isUnreadableEntitlementReason(feature.reason)) {
-      return res.status(503).json({ error: 'entitlement_status_unavailable', retryable: true });
+      return res.status(503).json(CALL_PLAN_UNREADABLE_BODY);
     }
     if (!feature.allowed) {
       return res.status(403).json({ error: 'upgrade_required', feature: 'team_calls', upgrade_required: true });
     }
     const channelAllowed = channel === 'video' ? eff.video_enabled : eff.voice_enabled;
     if (!channelAllowed) {
+      if (eff.unreadable) return res.status(503).json(CALL_PLAN_UNREADABLE_BODY);
       // Which half said no: the plan (voice_video, the channel) or the
       // platform's or workspace's switches.
       const planAllows = eff.plan.voice_video && (channel === 'video' ? eff.plan.video : eff.plan.voice);

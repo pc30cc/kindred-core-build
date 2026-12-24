@@ -7,6 +7,7 @@ import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useKBArticle, useCreateKBArticle, useUpdateKBArticle, useKBLockedText, isKBArticleLocked } from '@/hooks/useKnowledgeBase';
 import { KnowledgeBaseApiError } from '@/lib/knowledge-base-api';
+import { kbArticleSlug, kbSlugHasName } from '../../../../shared/kbArticleSlug';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -49,7 +50,9 @@ function calcSeoScore(form: FormData) {
   const seoTitle = form.title;
   tips.push({ id: 'titleLength', passed: seoTitle.length >= 30 && seoTitle.length <= 70 });
   tips.push({ id: 'excerptLength', passed: (form.excerpt || '').length >= 100 && (form.excerpt || '').length <= 170 });
-  tips.push({ id: 'cleanSlug', passed: form.slug.length > 0 && /^[a-z0-9-]+$/.test(form.slug) });
+  // Left empty, the server makes it from the title (always a clean one).
+  const slug = form.slug.trim() || kbArticleSlug(form.title);
+  tips.push({ id: 'cleanSlug', passed: kbSlugHasName(slug) && /^[\p{Ll}\p{Lo}\p{Lm}\p{M}\p{N}-]+$/u.test(slug) });
   const wordCount = stripHtmlForCount(form.content).split(/\s+/).filter(Boolean).length;
   tips.push({ id: 'wordCount', passed: wordCount >= 300 });
   tips.push({ id: 'headings', passed: /<h[23][\s>]/i.test(form.content) });
@@ -93,7 +96,8 @@ export default function ArticleEditorPage() {
     title: '', slug: '', content: '', excerpt: '', locale: activeLocales[0] || 'en', status: 'draft',
   };
   const [form, setForm] = useState<FormData>(emptyForm);
-  const [hydrated, setHydrated] = useState(isNew);
+  // The saved version the form was filled from.
+  const [loaded, setLoaded] = useState<{ form: FormData; updatedAt: string | null } | null>(null);
   // The author shown in the widget (a workspace member, or none). Sent only
   // when changed here: a new article's default is its creator (the server's),
   // an existing one keeps what it has.
@@ -106,18 +110,26 @@ export default function ArticleEditorPage() {
   })();
 
   useEffect(() => {
-    if (isNew || hydrated || !existing) return;
-    setForm({
+    if (isNew || !existing) return;
+    const updatedAt = existing.updated_at || null;
+    if (loaded) {
+      // Read again and newer than what is shown (the first copy may be an
+      // older read): shown in its place, unless the writer has begun.
+      const begun = (Object.keys(form) as Array<keyof FormData>).some((k) => form[k] !== loaded.form[k]);
+      if (begun || updatedAt === loaded.updatedAt) return;
+    }
+    const saved: FormData = {
       title: existing.title || '',
       slug: existing.slug || '',
       content: existing.content || '',
       excerpt: existing.excerpt || '',
       locale: existing.locale || activeLocales[0] || 'en',
       status: existing.status || 'draft',
-    });
-    setHydrated(true);
+    };
+    setForm(saved);
+    setLoaded({ form: saved, updatedAt });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [existing, isNew, hydrated]);
+  }, [existing, isNew]);
 
   const seoScore = useMemo(() => calcSeoScore(form), [form]);
   const wordCount = useMemo(() => stripHtmlForCount(form.content).split(/\s+/).filter(Boolean).length, [form.content]);
@@ -138,12 +150,12 @@ export default function ArticleEditorPage() {
    */
   const handleSave = async () => {
     if (locked) return;
-    const slug = form.slug || form.title.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
     // NOTE: `used_by_ai` is intentionally NOT part of the payload so editing
     // an article never overwrites the AI-consumption flag.
     const payload: KnowledgeBaseArticleInput = {
       title: form.title,
-      slug,
+      // Empty: the server makes it from the title.
+      slug: form.slug.trim(),
       content: form.content,
       excerpt: form.excerpt,
       locale: form.locale,
@@ -153,7 +165,7 @@ export default function ArticleEditorPage() {
     };
     try {
       if (id) {
-        await updateArticle.mutateAsync({ id, ...payload });
+        await updateArticle.mutateAsync({ id, ...payload, ...(loaded?.updatedAt ? { expected_updated_at: loaded.updatedAt } : {}) });
       } else {
         await createArticle.mutateAsync(payload);
       }
@@ -172,6 +184,10 @@ export default function ArticleEditorPage() {
             ? lockedText('saveBlocked')
           : err?.code === 'invalid_author'
             ? t('knowledgeBase.editor.authorInvalid')
+          : err?.code === 'slug_taken'
+            ? t('knowledgeBase.editor.slugTaken')
+          : err?.code === 'article_changed'
+            ? t('knowledgeBase.editor.articleChanged')
           : err?.upgradeRequired
             ? t('knowledgeBase.editor.quotaReached')
             : undefined;

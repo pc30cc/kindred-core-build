@@ -353,6 +353,14 @@ describe('circuit breaker and health writes', () => {
     expect(healthOf()).toBe('authentication_error');
   });
 
+  it('a WHMCS that answers again no longer carries the error of an earlier call', async () => {
+    const row = db.tables.commerce_connections[0];
+    Object.assign(row, { health: 'offline', last_error_code: 'commerce_timeout', last_error_at: '2026-09-01T00:00:00Z' });
+    await gateway.whmcsRead(turn(connection({ health: 'offline' })), servicesList());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(row).toMatchObject({ health: 'connected', last_error_code: null, last_error_at: null });
+  });
+
   it('a successful read does not write health every time', async () => {
     for (let i = 0; i < 5; i++) await gateway.whmcsRead(turn(), servicesList(alice, true));
     await new Promise((r) => setTimeout(r, 0));

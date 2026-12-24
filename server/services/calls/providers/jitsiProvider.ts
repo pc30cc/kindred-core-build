@@ -1,41 +1,24 @@
 /**
- * Phase 8A — Jitsi provider stub.
- * Mirrors the LiveKit stub but advertises Jitsi-friendly capabilities.
- * Real impl deferred to a later phase; not_ready until rtc_url is set
- * and provider id is selected as primary/secondary.
+ * Phase 8A — Jitsi provider stub. Capability flags only, never ready: there
+ * is no adapter that opens a Jitsi room or mints its token, and a saved RTC
+ * URL is LiveKit's. Reserved for a future phase, as Janus is.
  */
 import type { CallProvider } from './types.js';
 import { CallProviderNotReadyError } from './types.js';
-import { getRtcBaseUrl } from '../rtcResolver.js';
 
 export const jitsiProvider: CallProvider = {
   id: 'jitsi',
   supportsAudio: () => true,
   supportsVideo: () => true,
   supportsScreenShare: () => true,
-  supportsRecording: () => true,
+  supportsRecording: () => false,
 
-  async isReady(config) {
-    return !!(await getRtcBaseUrl(config));
-  },
-
-  async createRoom(config, input) {
-    if (!(await getRtcBaseUrl(config))) {
-      throw new CallProviderNotReadyError('jitsi', 'Jitsi RTC base URL not configured.');
-    }
-    return { providerRoomId: `gs-${input.callSessionId}` };
-  },
+  async isReady() { return false; },
+  async createRoom() { throw new CallProviderNotReadyError('jitsi', 'Jitsi adapter not implemented.'); },
   async closeRoom() { /* no-op */ },
-  async createParticipantToken(config, input) {
-    if (!(await getRtcBaseUrl(config))) {
-      throw new CallProviderNotReadyError('jitsi', 'Jitsi RTC base URL not configured.');
-    }
-    return { token: `jitsi_placeholder.${input.callSessionId}.${input.participantId}`, expiresAt: Date.now() + 600_000 };
-  },
+  async createParticipantToken() { throw new CallProviderNotReadyError('jitsi', 'Jitsi adapter not implemented.'); },
   async revokeParticipant() { /* no-op */ },
-  async startRecording() { return { recordingId: `rec_${Date.now().toString(36)}`, status: 'pending' as const }; },
-  async stopRecording(_c, recordingId) { return { recordingId, status: 'finalizing' as const }; },
-  async getRoomState(_c, providerRoomId) {
-    return { providerRoomId, active: true, participantCount: 0, startedAt: null };
-  },
+  async startRecording() { throw new CallProviderNotReadyError('jitsi', 'Jitsi adapter not implemented.'); },
+  async stopRecording(_c, recordingId) { return { recordingId, status: 'failed' as const }; },
+  async getRoomState(_c, providerRoomId) { return { providerRoomId, active: false, participantCount: 0, startedAt: null }; },
 };

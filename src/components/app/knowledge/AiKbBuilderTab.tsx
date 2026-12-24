@@ -487,11 +487,13 @@ export default function AiKbBuilderTab() {
           {activeJob.error_code && (
             <div className="text-xs text-destructive">
               {jobErrorText(activeJob.error_code)}
-              {activeJob.error_code === 'provider_unavailable' && (
+              {activeJob.error_code === 'provider_unavailable' && (isAdmin ? (
                 <a href="/admin/providers" className="mx-2 underline font-semibold">
                   {tr('job.checkProvider', 'Check AI provider')}
                 </a>
-              )}
+              ) : (
+                <>{' '}{tr('job.providerRetryHint', 'Please try again later, or contact support if this keeps happening.')}</>
+              ))}
             </div>
           )}
           {activeJob.status === 'failed' && !activeJob.error_code && (

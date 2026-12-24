@@ -67,9 +67,17 @@ export interface ClientCampaign {
   endsAt: string | null;
 }
 
-export function pickLocale(raw: unknown): Locale {
+/**
+ * The texts a reader without their own is shown, in order: the edition's
+ * first language leads. International readers never get Persian while an
+ * English or Turkish text exists.
+ */
+const fallbackLocales = (edition: string | undefined): readonly Locale[] =>
+  edition === 'international' ? ['en', 'tr', 'fa'] : ['fa', 'en'];
+
+export function pickLocale(raw: unknown, edition?: string): Locale {
   const v = String(raw || '').slice(0, 2).toLowerCase();
-  return (CAMPAIGN_LOCALES as readonly string[]).includes(v) ? (v as Locale) : 'fa';
+  return (CAMPAIGN_LOCALES as readonly string[]).includes(v) ? (v as Locale) : fallbackLocales(edition)[0];
 }
 
 const https = (v: unknown): string | null => {
@@ -98,10 +106,11 @@ export function targetsPlatform(row: Pick<CampaignRow, 'platforms'>, platform: D
   return list.length === 0 || list.includes(platform);
 }
 
-/** One locale of a row, falling back to Persian then English; null when there is nothing to say. */
+/** One locale of a row, falling back in the row's edition's order; null when there is nothing to say. */
 export function toClient(row: CampaignRow, locale: Locale): ClientCampaign | null {
   const text = (row.text ?? {}) as CampaignRow['text'];
-  const chosen = text[locale]?.title || text[locale]?.body ? text[locale] : text.fa?.title || text.fa?.body ? text.fa : text.en ?? {};
+  const said = [locale, ...fallbackLocales(row.edition)].find((l) => text[l]?.title || text[l]?.body);
+  const chosen = said ? text[said] : {};
   const title = String(chosen?.title ?? '').trim();
   const body = String(chosen?.body ?? '').trim();
   if (!title && !body) return null;

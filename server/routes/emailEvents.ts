@@ -99,13 +99,16 @@ export function enhancedStatus(text: unknown): string | undefined {
  * so does a hard bounce about the address: 5.1.x the address itself, 5.2.x
  * its mailbox, 5.4.4 a domain with no mail route, or no status at all (the
  * provider's own word that the address bounced: Resend's Permanent,
- * SendGrid's bounce or dropped "Bounced Address"). Any other status is the
+ * SendGrid's bounce or dropped "Bounced Address"). Three codes of those
+ * families are not about it (RFC 3463): 5.1.7 and 5.1.8 name the sender's
+ * address, 5.2.3 one message's size. They and any other status are the
  * receiving server refusing our sending, which says nothing about the
  * address; SendGrid's `blocked` and Resend's Transient, the same thing in
  * those providers' words, are skipped by their parsers already.
  */
 export function isSuppressible(event: EmailEvent): boolean {
   if (event.kind === 'complaint' || !event.status) return true;
+  if (/^5\.(1\.[78]|2\.3)$/.test(event.status)) return false;
   return /^5\.[12]\./.test(event.status) || event.status === '5.4.4';
 }
 

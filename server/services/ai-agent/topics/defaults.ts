@@ -189,13 +189,16 @@ export const DEFAULT_TOPICS: DefaultTopic[] = [
     // 'hükümet' are intentionally excluded from the keyword list — they're
     // common in legitimate business talk (e.g. "government/enterprise
     // customers") and would false-positive constantly at this threshold.
+    // So are 'سیاست' (also "policy": the return or privacy policy) and
+    // 'seçim' (also "selection": size or plan selection): the elections and
+    // politics they can mean are in the phrases and examples below.
     name: 'Off-topic',
     slug: 'off-topic',
     description: 'Politics, war, religion or other subjects unrelated to the business. When matched, the assistant declines with a fixed reply instead of answering — see action: "decline".',
     keywords: [
       'war','politics','political','election','president','religion','religious',
-      'savaş','siyaset','siyasi','seçim','başkan','din','dini','mezhep',
-      'جنگ','سیاست','سیاسی','انتخابات','رئیس‌جمهور','مذهب','دینی','مذهبی','جنگی',
+      'savaş','siyaset','siyasi','genel seçim','yerel seçim','cumhurbaşkan','başkan','din','dini','mezhep',
+      'جنگ','سیاسی','سیاستمدار','انتخابات','رئیس‌جمهور','مذهب','دینی','مذهبی','جنگی',
     ],
     examples: [
       'who do you support in the election', 'what do you think about the war', 'is god real',

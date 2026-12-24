@@ -24,6 +24,7 @@ import {
   confirmEmailVerificationOtp,
   EmailOtpUnavailableError,
   EmailOtpRateLimitedError,
+  EmailOtpChallengeGoneError,
 } from '../services/auth/emailOtp.js';
 import { getClientIp } from '../utils/clientIp.js';
 
@@ -274,6 +275,9 @@ function otpFailure(res: Response, err: unknown) {
   }
   if (err instanceof EmailOtpRateLimitedError) {
     return res.status(429).json({ error: 'too_many_requests' });
+  }
+  if (err instanceof EmailOtpChallengeGoneError) {
+    return res.status(409).json({ error: 'not_found' });
   }
   console.error('[auth-email] OTP error:', err);
   return res.status(500).json({ error: 'internal_error' });

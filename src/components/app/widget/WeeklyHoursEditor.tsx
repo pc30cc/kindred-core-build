@@ -26,8 +26,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/hooks/use-toast';
 import type { BusinessHoursConfig } from '@/types/models';
-import { DAY_KEYS as SUNDAY_FIRST, isValidTimeZone } from '../../../../shared/callbackSlots';
-import { intervalsProblem } from './businessHoursProblems';
+import { DAY_KEYS as SUNDAY_FIRST, dateKey, isValidTimeZone, partsInTz } from '../../../../shared/callbackSlots';
+import { intervalsProblem, isOverrideDate, overrideProblem } from './businessHoursProblems';
 
 type DayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 type Interval = { from: string; to: string };
@@ -128,8 +128,9 @@ export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay 
   };
 
   const addOverride = () => {
-    const today = new Date().toISOString().slice(0, 10);
-    const next = [...(hours.overrides || []), { date: today, closed: true }];
+    // Today where the hours are, not in UTC.
+    const today = partsInTz(new Date(), hours.timezone || 'UTC');
+    const next = [...(hours.overrides || []), { date: dateKey(today.y, today.mo, today.d), closed: true }];
     onChange({ ...hours, overrides: next });
   };
   const updateOverride = (idx: number, patch: Partial<Override>) => {
@@ -254,7 +255,7 @@ export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay 
         </div>
         <div className="space-y-2">
           {(hours.overrides || []).map((ov, idx) => {
-            const problem = ov.closed ? null : intervalsProblem(ov.intervals);
+            const problem = overrideProblem(ov);
             return (
               <div
                 key={idx}
@@ -265,6 +266,7 @@ export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay 
                   <Input
                     type="date"
                     value={ov.date}
+                    aria-invalid={isOverrideDate(ov.date) ? undefined : true}
                     onChange={(e) => updateOverride(idx, { date: e.target.value })}
                     disabled={disabled}
                     className="w-44"
@@ -318,10 +320,10 @@ export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay 
                       disabled={disabled}
                       onChange={(next) => setOverrideIntervals(idx, next)}
                     />
-                    {problem && (
-                      <p className="text-xs text-destructive" role="alert">{t(`widgetPage.availability.${problem}`)}</p>
-                    )}
                   </div>
+                )}
+                {problem && (
+                  <p className="text-xs text-destructive" role="alert">{t(`widgetPage.availability.${problem}`)}</p>
                 )}
               </div>
             );

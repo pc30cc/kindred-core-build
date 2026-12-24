@@ -79,6 +79,11 @@ export async function processPerformanceAudit(
       log('audit cancelled', { auditId: audit.id, jobId });
       return;
     }
+    if (hb.leaseLost) {
+      // Another worker runs this job now: the pages left are its own.
+      log('audit taken over', { auditId: audit.id, jobId });
+      return;
+    }
 
     const row = pending[i];
     try {
@@ -118,7 +123,11 @@ export async function processPerformanceAudit(
     }
   }
 
-  await heartbeatJob(config, { jobId, workerId, lockTtlSeconds, progress: 95, progressStage: 'saving', status: 'processing' });
+  const saving = await heartbeatJob(config, { jobId, workerId, lockTtlSeconds, progress: 95, progressStage: 'saving', status: 'processing' });
+  if (saving.leaseLost) {
+    log('audit taken over', { auditId: audit.id, jobId });
+    return;
+  }
 
   // Counted from the stored pages: an audit another worker began has pages this one never saw.
   const { count: auditedInAll } = await sb

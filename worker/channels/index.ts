@@ -41,6 +41,7 @@ import {
 } from '../../channels/providers/telegram/client.js';
 import { pollDmEvents, xAccountId } from '../../channels/providers/x/client.js';
 import { xDmEventsToBotUpdates } from '../../server/services/channels/x/toBotUpdate.js';
+import type { XDmEvent } from '../../shared/channels/xDmEvent.js';
 import {
   createGmailAdapter,
   type GmailOutboundMessage,
@@ -811,6 +812,8 @@ async function coreDownload(path: string, body: unknown): Promise<Buffer> {
 type ChannelJobPayload = {
   update?: unknown;
   self_user_id?: unknown;
+  since?: unknown;
+  last_event_id?: unknown;
   start_history_id?: unknown;
   email_message_id?: unknown;
   email_address?: unknown;
@@ -919,11 +922,15 @@ async function handleJob(job: ChannelJob): Promise<void> {
 
       // CORE OWNS EVERY CANONICAL WRITE, `channel_jobs` included — the Worker
       // never inserts its own next job row, it asks Core to.
+      const since = typeof payload.since === 'string' ? payload.since : null;
+      let lastEventId = typeof payload.last_event_id === 'string' ? payload.last_event_id : null;
       const scheduleNext = (selfUserId: string) =>
         coreCall('/internal/channels/x/reschedule-poll', {
           integration_id: job.integration_id,
           workspace_id: job.workspace_id,
           self_user_id: selfUserId,
+          since,
+          last_event_id: lastEventId,
           delay_ms: X_POLL_INTERVAL_MS,
         });
 
@@ -938,16 +945,32 @@ async function handleJob(job: ChannelJob): Promise<void> {
         // loop seeded by an earlier build carries it rounded, and would take
         // the account's own messages for a customer's.
         selfUserId = xAccountId(token) ?? selfUserId;
-        const events = await pollDmEvents(token);
-        const updates = xDmEventsToBotUpdates(events, selfUserId);
-        for (const update of updates) {
-          await coreCall('/internal/channels/process-inbound', {
-            provider: job.provider,
-            integration_id: job.integration_id,
-            workspace_id: job.workspace_id,
-            update,
-          });
-        }
+        const { newest, older, cutShort } = await pollDmEvents(token, { since, lastEventId });
+        /** Hands messages to Core in order; one it refuses holds back no other. False when that one may be taken later. */
+        const store = async (events: XDmEvent[]) => {
+          let all = true;
+          for (const update of xDmEventsToBotUpdates(events, selfUserId)) {
+            try {
+              await coreCall('/internal/channels/process-inbound', {
+                provider: job.provider,
+                integration_id: job.integration_id,
+                workspace_id: job.workspace_id,
+                update,
+              });
+            } catch (err) {
+              // No answer about the message: Core is away, and the rest waits for the next tick.
+              if (typeof (err as { status?: unknown }).status !== 'number') throw err;
+              if (isTransientCoreFailure(err)) all = false;
+              console.error('[channels-worker] x message not stored:', redactToken(String((err as Error).message)));
+            }
+          }
+          return all;
+        };
+        // The newest page comes again on every poll, so what Core refused of it
+        // is asked for again. An older page comes only while the checkpoint waits.
+        const caughtUp = await store(older);
+        await store(newest);
+        if (caughtUp && !cutShort) lastEventId = newest.at(-1)?.id ?? lastEventId;
       } catch (err) {
         // A flaky X API call or a momentary Core outage must never end the
         // poll loop — log it and keep the chain alive; the next tick retries.

@@ -7,7 +7,7 @@
  * that rule grants nothing. Every other limit is a plain number, -1 unlimited.
  */
 import { formatToman } from '@/lib/money';
-import { rialFromTomanText, tomanTextFromRial } from '@/lib/planPrice';
+import { rialFromTomanText, toAsciiDigits, tomanTextFromRial } from '@/lib/planPrice';
 import { AI_CREDIT_LIMIT_KEY, isUnlimited } from '../../shared/planLimits';
 
 export const AI_ALLOWANCE_LIMIT_KEY = AI_CREDIT_LIMIT_KEY;
@@ -41,7 +41,7 @@ export function limitValueText(key: string, stored: number, locale: string, isIr
  * amount of AI credit is refused, -1 included. null when invalid or empty.
  */
 export function limitOverrideValue(key: string, raw: string, isIran: boolean): number | null {
-  const trimmed = (raw ?? '').trim();
+  const trimmed = toAsciiDigits(raw ?? '').trim();
   if (trimmed === '') return null;
   if (isTomanLimit(key, isIran)) {
     const rial = rialFromTomanText(trimmed);

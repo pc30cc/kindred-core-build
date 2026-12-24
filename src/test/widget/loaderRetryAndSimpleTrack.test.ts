@@ -9,6 +9,8 @@
  *     (no request header; the token as `widget_token` in the JSON body) only
  *     when the bootstrap said `protocol` >= 3. Any older backend gets exactly
  *     the request it always got: JSON with X-Widget-Token.
+ *   - the page view names the visitor's language (the browser's), not the
+ *     language the widget speaks.
  *
  * @vitest-environment jsdom
  */
@@ -177,6 +179,20 @@ describe('track and visitor-presence: CORS-simple only for a backend that says p
       expect(init.headers).toEqual({ 'Content-Type': 'application/json', 'X-Widget-Token': 'tok-new' });
       expect(JSON.parse(String(init.body))).not.toHaveProperty('widget_token');
     }
+  });
+});
+
+describe('the language of a page view', () => {
+  it("is the browser's, whatever language the widget speaks and the page is written in", async () => {
+    vi.spyOn(window.navigator, 'language', 'get').mockReturnValue('de-AT');
+    await boot([current(3, { config: { ...CONFIG, locale: 'fa' } })]);
+    document.documentElement.lang = 'tr';
+    try {
+      await vi.advanceTimersByTimeAsync(2500);
+    } finally {
+      document.documentElement.removeAttribute('lang');
+    }
+    expect(JSON.parse(String((calls('/api/widget/track')[0][1] as Init).body)).language).toBe('de-AT');
   });
 });
 

@@ -29,6 +29,7 @@ const db = vi.hoisted(() => ({
   suppressions: {} as Record<string, { expires_at: string | null }>,
   runtimeError: null as string | null,
   suppressionError: null as string | null,
+  templateError: null as string | null,
   inserts: [] as Array<{ table: string; row: Row }>,
 }));
 
@@ -60,6 +61,7 @@ vi.mock('@supabase/supabase-js', () => ({
             const row = db.suppressions[filters.address as string];
             return { data: row ? { address: filters.address, ...row } : null, error: null };
           }
+          if (table === 'email_templates' && db.templateError) return { data: null, error: { message: db.templateError } };
           if (table === 'platform_branding_localized') return { data: { platform_name: 'Brand' }, error: null };
           return { data: null, error: null };
         },
@@ -84,6 +86,7 @@ beforeEach(() => {
   db.suppressions = {};
   db.runtimeError = null;
   db.suppressionError = null;
+  db.templateError = null;
   db.inserts = [];
   fetchMock = vi.fn().mockResolvedValue(ok());
   vi.stubGlobal('fetch', fetchMock);
@@ -279,6 +282,24 @@ describe('failures: an errorCode, permanent or not, and never the provider\'s ow
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     db.runtimeError = 'connection terminated';
     expect(await send()).toMatchObject({ success: false, errorCode: 'provider_error', permanent: false });
+  });
+
+  it('a template that cannot be read is transient, one that is not there permanent', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const templated = { subject: '', html: '', templateSlug: 'billing_payment_receipt' };
+    expect(await send(templated)).toMatchObject({ success: false, errorCode: 'template_missing', permanent: true });
+    db.templateError = 'canceling statement due to statement timeout';
+    const result = await send(templated);
+    expect(result).toMatchObject({ success: false, errorCode: 'provider_error', permanent: false });
+    expect(result.error).not.toContain('statement timeout');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('a mail with its own text goes out with it when its template cannot be read', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    db.templateError = 'canceling statement due to statement timeout';
+    expect((await send({ templateSlug: 'verification_code' })).success).toBe(true);
+    expect(body().subject).toBe('Hello');
   });
 
   it('isTransientEmailFailure', () => {

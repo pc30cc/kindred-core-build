@@ -462,6 +462,24 @@ describe('database backups', () => {
     expect(runs[0].status).toBe('succeeded');
   });
 
+  it('a run a restart cut off is made again in its slot, twice at most', async () => {
+    const anchor = '2026-01-01T00:00:00.000Z';
+    setSettings({ enabled: true, schedule: 'daily', hourUtc: 2, scheduleAnchor: anchor });
+    const cutOff = (minutesAgo: number) => tables.backup_runs.push({
+      id: randomUUID(), backup_id: `db-cut-${minutesAgo}`, kind: 'logical', status: 'running', encrypted: true,
+      started_at: new Date(Date.now() - minutesAgo * 60_000).toISOString(), metadata: { source: 'database_backup', trigger: 'schedule' },
+    });
+    cutOff(30);
+    expect(await svc.runScheduledBackupIfDue(config)).toBe('ran');
+    expect(await svc.runScheduledBackupIfDue(config)).toBe('idle');
+
+    // A server that goes down with every try has had its slot after the third.
+    tables.backup_runs.length = 0;
+    for (const m of [30, 20, 10]) cutOff(m);
+    expect(await svc.runScheduledBackupIfDue(config)).toBe('idle');
+    expect(tables.backup_runs.map((r) => r.error)).toEqual(['interrupted', 'interrupted', 'interrupted']);
+  });
+
   it('a schedule that cannot start records one failed run for the slot', async () => {
     setSettings({ enabled: true, destination: 'ftp', scheduleAnchor: '2026-01-01T00:00:00.000Z' });
     expect(await svc.runScheduledBackupIfDue(config)).toBe('failed');

@@ -8,6 +8,7 @@ import { BrandLockup } from '@/components/brand/BrandLogo';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
 import { useAuth } from '@/features/auth/AuthContext';
+import { authErrorText } from '@/features/auth/authErrorText';
 import { toast } from '@/lib/toast';
 import { usePlatformBrandingForLocale } from '@/hooks/usePublicBranding';
 import { LanguageSelector } from '@/components/auth/LanguageSelector';
@@ -56,7 +57,7 @@ export default function SignupPage() {
       toast.error(t('auth.mustAcceptTerms'));
       return;
     }
-    if (password.length < 6) {
+    if (password.length < 8) {
       toast.error(t('auth.passwordMinLength'));
       return;
     }
@@ -96,7 +97,7 @@ export default function SignupPage() {
           // another workspace, a platform host, or not a domain.
           toast.error(t('auth.signupFailed'), { description: settingsErrorMessage(error, t) });
         } else {
-          toast.error(t('auth.signupFailed'), { description: error.message });
+          toast.error(t('auth.signupFailed'), { description: authErrorText(error, t) });
         }
         return;
       }
@@ -117,7 +118,7 @@ export default function SignupPage() {
         const { error: retryError } = await signIn({ email: trimmedEmail, password });
         if (retryError) {
           console.error('[signup] Auto-login retry failed:', retryError.message);
-          toast.error(t('auth.signupSuccess'), { description: 'Please log in manually.' });
+          toast.error(t('auth.signupSuccess'), { description: t('auth.signupLoginManually') });
           navigate('/auth/login');
           return;
         }
@@ -141,7 +142,7 @@ export default function SignupPage() {
       }
 
     } catch (err: unknown) {
-      toast.error(t('auth.signupFailed'), { description: err instanceof Error ? err.message : undefined });
+      toast.error(t('auth.signupFailed'), { description: authErrorText(err, t) });
     } finally {
       setLoading(false);
     }

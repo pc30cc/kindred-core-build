@@ -522,6 +522,10 @@ sanitized; a `tracking_url` must be http(s).
 
 ## 10. Troubleshooting
 
+"Check connection" in the OpenCart admin reports what Web Yar found: it
+succeeds only when the store is `connected`, else it names the state below
+(the WHMCS addon's and the WooCommerce plugin's checks do the same).
+
 | Symptom | Cause / fix |
 |---|---|
 | "The store address must use https://" | The store has no https address. OpenCart 4.1: set the store URL to https (`HTTP_SERVER` / `HTTP_CATALOG` in `config.php` and `admin/config.php` for the default store, Settings → the store → Store URL for another one). OpenCart 3: `HTTPS_SERVER` / `HTTPS_CATALOG` in the same files, or the store's **SSL URL**. Then press Connect again. |

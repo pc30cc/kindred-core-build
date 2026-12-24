@@ -71,11 +71,15 @@ report() {
 report_drill() {
   local payload="$1"
   [ -n "${WEBYAR_API_BASE:-}" ] && [ -n "${BACKUP_AGENT_TOKEN:-}" ] || return 0
-  curl -sS -o /dev/null \
+  local code
+  code=$(curl -sS -o "$BACKUP_TMP/report.out" -w '%{http_code}' \
     -X POST "${WEBYAR_API_BASE%/}/api/backup-agent/drill" \
     -H 'Content-Type: application/json' \
     -H "x-backup-agent-token: ${BACKUP_AGENT_TOKEN}" \
-    --data "$payload" || log "WARNING: drill report failed"
+    --data "$payload" || echo 000)
+  if [ "$code" != "200" ]; then
+    log "WARNING: drill report failed with HTTP $code: $(head -c 300 "$BACKUP_TMP/report.out" || true)"
+  fi
 }
 
 # Guard used by every restore script: refuse to touch production.

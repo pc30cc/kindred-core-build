@@ -452,6 +452,10 @@ describe('awaiting_workspace_deletions (via a single tick)', () => {
     expect(currentJobRow().attempt_count).toBe(2); // unchanged — not a failure, just not ready
     expect(currentJobRow().locked_by).toBeNull();
     expect(currentJobRow().lease_expires_at).toBeNull();
+    // Other jobs are claimed before this one is looked at again.
+    const wait = Date.parse(String(currentJobRow().next_retry_at)) - Date.now();
+    expect(wait).toBeGreaterThan(20_000);
+    expect(wait).toBeLessThanOrEqual(30_000);
   });
 
   it('treats a remaining workspace whose LATEST deletion job is terminally failed as a failure/retry condition for the user-deletion job', async () => {
@@ -671,6 +675,35 @@ describe('purging_user (via a single tick) — multi-provider storage_scopes cle
 
     expect(currentJobRow().status).toBe('purging_user');
     expect(currentJobRow().attempt_count).toBe(1);
+  });
+
+  it('acts for the admin who retried the job, in both steps', async () => {
+    for (const [status, fn] of [['collecting_workspaces', 'enqueue_workspace_deletion'], ['purging_user', 'admin_delete_user']] as const) {
+      vi.resetModules();
+      workerMod = await import('../../../server/services/userDeletion/worker');
+      const job = baseJob({ status, retried_by: 'admin-2' });
+      db.user_deletion_jobs = [job as unknown as Row];
+      db.workspaces = [{ id: WS_A, owner_id: USER_A }];
+      rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
+      rpcHandlers.enqueue_workspace_deletion = () => ({ data: { ok: true }, error: null });
+      workerMod.startUserDeletionWorker({} as never);
+      await flush();
+      expect(rpcCalls.find((c) => c.fn === fn)?.args).toMatchObject({ _actor_user_id: 'admin-2' });
+    }
+  });
+
+  it('a deletion the person asked for themselves stays theirs when an admin retries it: only files are left to it', async () => {
+    const job = baseJob({ status: 'purging_user', requested_by: USER_A, retried_by: 'admin-2', user_email: null });
+    db.user_deletion_jobs = [job as unknown as Row];
+    db.profiles = [];
+    rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
+    runScopeCleanupTickMock.mockResolvedValueOnce({ kind: 'advance' });
+
+    workerMod.startUserDeletionWorker({} as never);
+    await flush();
+
+    expect(rpcCalls.filter((c) => c.fn === 'admin_delete_user')).toHaveLength(0);
+    expect(currentJobRow().status).toBe('completed');
   });
 
   it('real failure: admin_delete_user errors and the profile still exists — retries with backoff, not a terminal failure', async () => {

@@ -48,6 +48,14 @@ function DiffBlock({ label, value }: { label: string; value: unknown }) {
   );
 }
 
+/** The instant a chosen day starts here, `addDays` days later ('' stays ''). */
+function dayStart(day: string, addDays = 0): string {
+  if (!day) return '';
+  const [y, m, d] = day.split('-').map(Number);
+  const at = new Date(y, m - 1, d + addDays);
+  return Number.isNaN(at.getTime()) ? '' : at.toISOString();
+}
+
 export default function AdminAuditLogsPage() {
   const { t } = useTranslation();
   const [page, setPage] = useState(0);
@@ -60,7 +68,9 @@ export default function AdminAuditLogsPage() {
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const { data, isLoading, isFetching } = useAdminAuditLogs({
-    limit: PAGE_SIZE, offset: page * PAGE_SIZE, search, action, entityType, from, to,
+    limit: PAGE_SIZE, offset: page * PAGE_SIZE, search, action, entityType,
+    // Both chosen days are part of the range, in this browser's time zone.
+    from: dayStart(from), to: dayStart(to, 1),
   });
 
   const logs = useMemo(() => data?.logs ?? [], [data?.logs]);

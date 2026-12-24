@@ -95,6 +95,9 @@ export const detectFrameWidget = () => {
   return null;
 };
 
+/** Chatwoot's form takes a field's value a moment after it is typed. */
+const settle = (ms = 700) => new Promise(resolve => setTimeout(resolve, ms));
+
 export class FrameWidgetAdapter implements BridgeAdapter {
   private composer: Locator | undefined;
   /** A first form that asks for the message itself: it leaves with the form. */
@@ -179,7 +182,7 @@ export class FrameWidgetAdapter implements BridgeAdapter {
       const start = close ?? (await this.visible(frame.locator('button:not(.chat-bubble)').filter({ hasText: /گفتگو|مکالمه|پیام|چت|شروع|conversation|chat|message/i })))[0];
       if (start) await pressCovered(start).catch(() => {});
     } else if (this.kind === 'tawk-to') {
-      const start = (await this.visible(frame.locator('button.tawk-button').filter({ hasText: /(گفتگو|مکالمه)ی? جدید|شروع گفتگو|new conversation|start chat|chat now/i })))[0];
+      const start = (await this.visible(frame.getByText(/^\s*((گفتگو|مکالمه)ی? جدید|شروع گفتگو|new conversation|start chat|chat now)/i)))[0];
       if (start) await pressCovered(start).catch(() => {});
     }
   }
@@ -201,7 +204,7 @@ export class FrameWidgetAdapter implements BridgeAdapter {
     for (const { field, value } of values) await field.fill(value, { timeout: 5000 });
     await pickDepartments(frame.locator('form'));
     if (message) this.messageForm = { field: message, submit };
-    else await pressCovered(submit);
+    else { await settle(); await pressCovered(submit); }
   }
 
   async send(body: string) {
@@ -215,16 +218,28 @@ export class FrameWidgetAdapter implements BridgeAdapter {
       if (response.ok() && response.request().method() === 'POST' && postedMessage(this.kind, response.url(), response.request().postData(), body)) confirm(true);
     };
     const onSocket = (payload: string) => { if (echoedMessage(this.kind, payload, body)) confirm(true); };
+    let requested = false;
+    const onRequest = (request: { method(): string; url(): string; postData(): string | null }) => {
+      if (request.method() === 'POST' && postedMessage(this.kind, request.url(), request.postData(), body)) requested = true;
+    };
+    this.page.on('request', onRequest);
     this.page.on('response', onResponse);
     listeners.get(this.page)?.add(onSocket);
-    const timer = setTimeout(() => confirm(false), 15000);
+    const timer = setTimeout(() => confirm(false), 22000);
     try {
       await field.fill(body, { timeout: 5000 });
-      if (this.messageForm) await pressCovered(this.messageForm.submit);
-      else await field.press('Enter', { timeout: 5000 });
+      if (this.messageForm) {
+        // Pressed again only while no request with the message has left.
+        for (let press = 0; press < 3 && !requested; press++) {
+          await settle();
+          await pressCovered(this.messageForm.submit).catch(() => {});
+          for (let i = 0; i < 6 && !requested; i++) await settle(500);
+        }
+      } else await field.press('Enter', { timeout: 5000 });
       return await receipt;
     } finally {
       clearTimeout(timer);
+      this.page.off('request', onRequest);
       this.page.off('response', onResponse);
       listeners.get(this.page)?.delete(onSocket);
     }

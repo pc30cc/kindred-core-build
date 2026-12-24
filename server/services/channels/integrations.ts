@@ -213,6 +213,43 @@ export async function claimProviderAccount(
   return outcome === 'owned' ? 'owned' : 'claimed';
 }
 
+/**
+ * What earlier builds stored for an account id longer than a JavaScript
+ * number holds: X and Instagram ids have 17 to 19 digits, and reading one as a
+ * number turned 1234567890123456789 into 1234567890123456800. Null when the id
+ * survives that unchanged.
+ */
+function roundedAccountId(accountId: string): string | null {
+  if (!/^\d+$/.test(accountId)) return null;
+  const rounded = String(Number(accountId));
+  return rounded === accountId ? null : rounded;
+}
+
+/** Whether the stored id names this account, exactly or as earlier builds rounded it. */
+export function isSameProviderAccount(storedId: string, accountId: string): boolean {
+  return storedId === accountId || storedId === roundedAccountId(accountId);
+}
+
+/**
+ * Puts the exact id in place of its rounded form, if that is what is stored.
+ * Best effort: when another workspace holds the exact id, the unique index
+ * refuses the change and the row stays as it was.
+ */
+export async function correctRoundedAccountId(
+  config: ServerConfig,
+  integrationId: string,
+  accountId: string,
+): Promise<void> {
+  const rounded = roundedAccountId(accountId);
+  if (!rounded) return;
+  const { error } = await getServiceClient(config)
+    .from('channel_integrations')
+    .update({ external_account_id: accountId, updated_at: new Date().toISOString() })
+    .eq('id', integrationId)
+    .eq('external_account_id', rounded);
+  if (error) console.warn(`[channels] integration ${integrationId}: account id not corrected: ${error.message}`);
+}
+
 /** Releases ownership so another workspace may legitimately claim the bot. */
 export async function releaseProviderAccount(
   config: ServerConfig,

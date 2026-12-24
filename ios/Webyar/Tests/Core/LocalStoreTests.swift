@@ -269,9 +269,28 @@ final class LocalStoreTests: XCTestCase {
         await open.saveThread("c1", .replace([msg("a", at: 1)]), cursor: nil, fullAt: nil)
         await other.saveThread("c1", .replace([msg("b", at: 1)]), cursor: nil, fullAt: nil)
         await other.close()
-        LocalStore.removeAll(except: open.url, root: root)
+        LocalStore.removeAll(except: [open.url], root: root)
         XCTAssertTrue(FileManager.default.fileExists(atPath: open.url.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: other.url.path))
+    }
+
+    /// On a phone the caches folder is reached through a link (`/var`), and
+    /// the open file has to be recognised under either name.
+    func testClearingKeepsTheOpenFileInAFolderReachedThroughALink() async throws {
+        let real = root.appendingPathComponent("real", isDirectory: true)
+        let link = root.appendingPathComponent("link", isDirectory: true)
+        try FileManager.default.createDirectory(at: real.appendingPathComponent("stores"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let stores = link.appendingPathComponent("stores", isDirectory: true)
+        let open = LocalStore(scope: .init(userID: "u1", workspaceID: "w1"), root: stores)
+        let other = LocalStore(scope: .init(userID: "u1", workspaceID: "w2"), root: stores)
+        await open.saveThread("c1", .replace([msg("a", at: 1)]), cursor: nil, fullAt: nil)
+        await other.saveThread("c1", .replace([msg("b", at: 1)]), cursor: nil, fullAt: nil)
+        await other.close()
+        LocalStore.removeAll(except: [open.url], root: stores)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: open.url.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: other.url.path))
+        XCTAssertTrue(FolderContents.of(stores).allSatisfy { $0.path.hasPrefix(stores.path + "/") })
     }
 
     func testPruningDropsThreadsNotOpenedForAMonth() async {

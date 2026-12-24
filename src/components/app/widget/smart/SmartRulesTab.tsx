@@ -16,7 +16,7 @@ import {
   useSmartRules, useSaveSmartRule, useSetSmartRuleStatus,
   useDeleteSmartRule, useDuplicateSmartRule, useSmartRuleStats,
 } from '@/hooks/useSmartRules';
-import { createEmptySmartRule, type SmartRuleDraft, type SmartRuleRow } from '@/lib/widget/smartRules';
+import { createEmptySmartRule, withoutEmptyLanguages, type SmartRuleDraft, type SmartRuleRow } from '@/lib/widget/smartRules';
 import { SmartRuleEditor } from './SmartRuleEditor';
 import { SmartRulePreviewStudio, type SmartRulePreviewStudioProps } from './SmartRulePreviewStudio';
 import { AiProactiveNudgeCard } from './AiProactiveNudgeCard';
@@ -52,7 +52,7 @@ export function SmartRulesTab({
   const duplicate = useDuplicateSmartRule(workspaceId);
 
   const [draft, setDraft] = useState<SmartRuleDraft | null>(null);
-
+  const actionFailed = () => toast({ variant: 'destructive', description: t('widgetPage.smart.actionFailed') });
 
   const handleSave = async (status: 'draft' | 'active') => {
     if (!draft) return;
@@ -178,6 +178,11 @@ export function SmartRulesTab({
                         >
                           {t(`widgetPage.smart.statusLabel.${rule.status}` as TranslationKey)}
                         </Badge>
+                        {rule.status === 'active' && rule.unpublished_changes && (
+                          <Badge variant="outline" className="border-warning/40 bg-warning/10 text-[10px] text-warning">
+                            {t('widgetPage.smart.unpublishedChanges')}
+                          </Badge>
+                        )}
                       </div>
                       <p className="mt-1 truncate text-[11px] text-muted-foreground">
                         {t(`widgetPage.smart.trigger.${rule.trigger_config?.type}` as TranslationKey)}
@@ -206,10 +211,10 @@ export function SmartRulesTab({
                           )
                         }
                       />
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setDraft({ ...rule })}>
+                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setDraft({ ...rule, content_config: withoutEmptyLanguages(rule.content_config) })}>
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => duplicate.mutate(rule)}>
+                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => duplicate.mutate(rule, { onError: actionFailed })}>
                         <Copy className="h-3.5 w-3.5" />
                       </Button>
                       <Button
@@ -218,6 +223,7 @@ export function SmartRulesTab({
                           if (!window.confirm(t('widgetPage.smart.review.removeConfirm'))) return;
                           remove.mutate(rule.id, {
                             onSuccess: () => toast({ description: t('widgetPage.smart.deleted') }),
+                            onError: actionFailed,
                           });
                         }}
                       >

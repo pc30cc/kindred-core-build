@@ -18,7 +18,7 @@ export default function PrivacyRequestsPage() {
   const { workspace } = useActiveWorkspace();
   const { data: role } = useWorkspaceRole(workspace?.id);
   const admin = isWorkspaceAdmin(role);
-  const { data, isLoading } = usePrivacyJobs(workspace?.id, !!workspace && admin);
+  const { data, isLoading, isError } = usePrivacyJobs(workspace?.id, !!workspace && admin);
 
   if (!admin) {
     return (
@@ -47,7 +47,7 @@ export default function PrivacyRequestsPage() {
           <CardDescription>{t('privacy.requests.listDescription')}</CardDescription>
         </CardHeader>
         <CardContent className="p-0">
-          <PrivacyJobsTable jobs={data?.jobs ?? []} isLoading={isLoading} showActor />
+          <PrivacyJobsTable jobs={data?.jobs ?? []} isLoading={isLoading} isError={isError} showActor />
         </CardContent>
       </Card>
     </div>

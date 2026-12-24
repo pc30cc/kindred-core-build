@@ -5,8 +5,8 @@
  * page's, aiAgent.overview.*), and anything the dashboard does not know is
  * shown as it came rather than hidden or half-translated.
  */
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { I18nProvider } from '@/i18n';
@@ -48,9 +48,11 @@ const OVERVIEW = vi.hoisted(() => {
   };
 });
 
+const { rebuildKnowledgeIndex, toast } = vi.hoisted(() => ({ rebuildKnowledgeIndex: vi.fn(), toast: vi.fn() }));
 vi.mock('@/lib/ai-agent-api', () => ({
-  aiAgentApi: { getTrainOverview: vi.fn(async () => OVERVIEW), rebuildKnowledgeIndex: vi.fn() },
+  aiAgentApi: { getTrainOverview: vi.fn(async () => OVERVIEW), rebuildKnowledgeIndex },
 }));
+vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast }) }));
 vi.mock('@/hooks/useWorkspace', () => ({
   useActiveWorkspace: () => ({ workspace: { id: 'ws-1', slug: 'acme' }, isLoading: false, notFound: false, workspaces: [] }),
   useWorkspacePath: () => (path: string) => `/acme${path}`,
@@ -65,16 +67,20 @@ function pageText(): string {
 const fill = (text: string, params: Record<string, string>) =>
   Object.entries(params).reduce((v, [k, x]) => v.split(`{{${k}}}`).join(x), text);
 
+async function renderPage() {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <I18nProvider initialLocale="fa" initialTranslations={fa}>
+        <MemoryRouter><TrainPage /></MemoryRouter>
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  await screen.findByText(fa.aiAgent.train.title);
+}
+
 describe('Data Hub shows the server texts in Persian', () => {
   it('words the known warnings, sync lines and contract lines, and keeps unknown ones as sent', async () => {
-    render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <I18nProvider initialLocale="fa" initialTranslations={fa}>
-          <MemoryRouter><TrainPage /></MemoryRouter>
-        </I18nProvider>
-      </QueryClientProvider>,
-    );
-    await screen.findByText(fa.aiAgent.train.title);
+    await renderPage();
     const text = pageText();
     const ov = fa.aiAgent.overview;
     const train = fa.aiAgent.train;
@@ -102,5 +108,28 @@ describe('Data Hub shows the server texts in Persian', () => {
     expect(text).toContain(`${train.index.provider} ${train.index.none}`);
     expect(text).not.toContain('qna (enabled)');
     expect(text).not.toContain('noop');
+  });
+});
+
+describe('"Rebuild index" says how it ended', () => {
+  const train = fa.aiAgent.train;
+  const DONE = { ok: true, terminalState: 'completed', embeddingsGenerated: 12, embeddingFailures: 0, embeddingsPending: 0, sourcesProcessed: 4 };
+  beforeEach(() => { toast.mockClear(); });
+
+  it.each([
+    ['done', DONE, { title: train.rebuilt, description: fill(train.rebuildSummary, { embeddings: '12', sources: '4' }) }],
+    ['done, with a rest that follows', { ...DONE, ok: false, terminalState: 'deferred_provider_unavailable', embeddingFailures: 3, embeddingsPending: 5 },
+      { title: train.rebuilt, description: fill(train.rebuildLeft, { count: '8' }) }],
+    ['refused by the AI credit', { ...DONE, ok: false, terminalState: 'failed', errorCode: 'embedding_failed' },
+      { title: train.rebuildFailed, description: fa.aiAgent.overview.syncCode.ai_billing_denied, variant: 'destructive' }],
+    ['not done', { ...DONE, ok: false, terminalState: 'failed', errorCode: 'qna_query_failed' },
+      { title: train.rebuildFailed, variant: 'destructive' }],
+  ])('%s', async (_name, result, words) => {
+    rebuildKnowledgeIndex.mockResolvedValue(result);
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: train.action.rebuildIndex }));
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    const said = JSON.parse(JSON.stringify(toast.mock.calls[0][0]).replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))));
+    expect(said).toEqual(words);
   });
 });

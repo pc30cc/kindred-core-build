@@ -20,6 +20,7 @@ vi.mock('@/lib/kb-api', () => ({
     { id: 'cat-0', name: 'Category', slug: 'cat' },
     ...state.slugs.map((slug, i) => ({ id: `cat-${i + 1}`, name: `Category ${i + 1}`, slug })),
   ],
+  fetchKbCategoryArticles: async () => state.slugs.map((slug, i) => ({ title: `Article ${i}`, slug })),
   searchKbArticles: async () => state.slugs.map((slug, i) => ({ title: `Result ${i}`, slug })),
 }));
 
@@ -73,10 +74,6 @@ function mount(entry: string) {
 /** The links drawn for the given slugs, in their order. */
 async function linksFor(page: 'category' | 'search' | 'index', slugs: string[]): Promise<HTMLAnchorElement[]> {
   state.slugs = slugs;
-  vi.stubGlobal('fetch', async () => ({
-    ok: true,
-    json: async () => ({ articles: slugs.map((slug, i) => ({ title: `Article ${i}`, slug })) }),
-  }));
   const entry = page === 'category' ? '/help/en/c/cat' : page === 'search' ? '/help/en/search?q=help' : '/help/en';
   mount(entry);
   const name = page === 'category' ? /^Article \d+$/ : page === 'search' ? /^Result \d+$/ : /^Category \d+$/;
@@ -87,7 +84,6 @@ async function linksFor(page: 'category' | 'search' | 'index', slugs: string[]):
 
 afterEach(() => {
   cleanup();
-  vi.unstubAllGlobals();
 });
 
 describe.each([

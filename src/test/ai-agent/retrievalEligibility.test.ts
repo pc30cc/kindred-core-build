@@ -148,22 +148,22 @@ describe('C12 — file eligibility', () => {
 });
 
 describe('C12 — web_page eligibility', () => {
-  it('an active parent website makes its web_page chunk eligible', async () => {
+  it.each(['active', 'syncing', 'failed'])('a parent website that is %s makes its web_page chunk eligible', async (status) => {
     fakeSb = makeFakeSupabase(makeRetrievalTables({
       ai_knowledge_chunks: [makeChunkRow({ id: 'c3', workspace_id: WS_A, source_type: 'web_page', source_id: 'site-active:h1', title: 'pricing plans', content: 'pricing plans', metadata: { parent_source_id: 'site-active' } })],
-      ai_data_sources: [makeDataSourceRow({ id: 'site-active', workspace_id: WS_A, source_type: 'website', status: 'active' })],
+      ai_data_sources: [makeDataSourceRow({ id: 'site-active', workspace_id: WS_A, source_type: 'website', status })],
     }));
     const r = await retrieveHybridSources(CONFIG, q({ originalMessage: 'pricing plans', retrievalQuery: 'pricing plans' }));
     expect(r.sources.some((s) => s.source_id === 'site-active:h1')).toBe(true);
   });
 
-  it('an inactive parent website excludes its web_page chunk and increments the counter', async () => {
+  it('a paused parent website excludes its web_page chunk and increments the counter', async () => {
     fakeSb = makeFakeSupabase(makeRetrievalTables({
-      ai_knowledge_chunks: [makeChunkRow({ id: 'c4', workspace_id: WS_A, source_type: 'web_page', source_id: 'site-failed:h1', title: 'pricing plans', content: 'pricing plans', metadata: { parent_source_id: 'site-failed' } })],
-      ai_data_sources: [makeDataSourceRow({ id: 'site-failed', workspace_id: WS_A, source_type: 'website', status: 'failed' })],
+      ai_knowledge_chunks: [makeChunkRow({ id: 'c4', workspace_id: WS_A, source_type: 'web_page', source_id: 'site-paused:h1', title: 'pricing plans', content: 'pricing plans', metadata: { parent_source_id: 'site-paused' } })],
+      ai_data_sources: [makeDataSourceRow({ id: 'site-paused', workspace_id: WS_A, source_type: 'website', status: 'paused' })],
     }));
     const r = await retrieveHybridSources(CONFIG, q({ originalMessage: 'pricing plans', retrievalQuery: 'pricing plans' }));
-    expect(r.sources.some((s) => s.source_id === 'site-failed:h1')).toBe(false);
+    expect(r.sources.some((s) => s.source_id === 'site-paused:h1')).toBe(false);
     expect(r.excludedSummary?.inactive_web_page_excluded).toBe(1);
   });
 });

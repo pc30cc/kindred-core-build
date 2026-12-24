@@ -134,6 +134,8 @@ public sealed partial class VisitorsPage : Page
         var s = Host.Strings;
         var codes = _all.Select(i => (i.Visitor.Geo?.CountryCode, i.Visitor.Geo?.Country))
             .Where(c => !string.IsNullOrEmpty(c.CountryCode)).DistinctBy(c => c.CountryCode).OrderBy(c => c.Country).ToList();
+        // The picked country's last visitor is gone and the box no longer offers it: back to all of them.
+        if (_country is not null && codes.All(c => c.CountryCode != _country)) _country = null;
         var wanted = new List<string> { s["visitorsAllCountries"] };
         wanted.AddRange(codes.Select(c => c.Country is { Length: > 0 } n ? n : c.CountryCode!));
         var current = CountryFilter.Items.Cast<ComboBoxItem>().Select(i => (string)i.Content).ToList();
@@ -142,8 +144,7 @@ public sealed partial class VisitorsPage : Page
         CountryFilter.Items.Clear();
         CountryFilter.Items.Add(new ComboBoxItem { Content = wanted[0], Tag = null });
         foreach (var c in codes) CountryFilter.Items.Add(new ComboBoxItem { Content = c.Country is { Length: > 0 } n ? n : c.CountryCode, Tag = c.CountryCode });
-        var index = _country is null ? 0 : codes.FindIndex(c => c.CountryCode == _country) + 1;
-        CountryFilter.SelectedIndex = Math.Max(0, index);
+        CountryFilter.SelectedIndex = _country is null ? 0 : codes.FindIndex(c => c.CountryCode == _country) + 1;
         _suppressCountry = false;
     }
 
@@ -243,7 +244,7 @@ public sealed partial class VisitorsPage : Page
 
         DetailRows.Children.Clear();
         Row("", s["visitorCurrentPage"], v.CurrentPage, ltr: true);
-        Row("", s["visitorLocation"], VisitorText.Location(v.Geo) ?? s["visitorsUnknownLocation"]);
+        Row("", s["visitorLocation"], VisitorText.Location(v.Geo, s) ?? s["visitorsUnknownLocation"]);
         if (v.IpDisplay is { Length: > 0 } ip) Row("", s["visitorIp"], ip, ltr: true);
         var browserOs = string.Join(" · ", new[] { v.Browser, v.Os }.Where(x => !string.IsNullOrWhiteSpace(x)));
         if (browserOs.Length > 0) Row("", s["visitorBrowserOs"], browserOs, ltr: true);
@@ -414,7 +415,14 @@ public sealed partial class VisitorsPage : Page
             }
             else if (type == "select" && doc.RootElement.TryGetProperty("id", out var id) && _all.FirstOrDefault(i => i.Id == id.GetString()) is { } item)
             {
-                if (!_items.Contains(item)) { Search.Text = string.Empty; OnlineFilter.IsChecked = ChatFilter.IsChecked = false; _country = null; Filter(); }
+                if (!_items.Contains(item))
+                {
+                    Search.Text = string.Empty;
+                    OnlineFilter.IsChecked = ChatFilter.IsChecked = false;
+                    _country = null;
+                    CountryFilter.SelectedIndex = 0;
+                    Filter();
+                }
                 List.SelectedItem = item;
                 List.ScrollIntoView(item);
             }

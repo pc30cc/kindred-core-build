@@ -271,6 +271,9 @@ struct EmailDraft: Hashable, Sendable {
     var subject: String
     var body: String
     var attachments: [StagedEmailAttachment] = []
+    /// This mail's own id. The server sends one id once, so the same mail
+    /// tried again after a lost answer does not reach the customer twice.
+    var requestID: String?
 }
 
 /// The connected mailbox, from before `/mailboxes`: what a server that does
@@ -424,19 +427,12 @@ enum EmailBody {
 
     private static let numeric = try! NSRegularExpression(pattern: "&#(x[0-9a-f]+|[0-9]+);", options: .caseInsensitive)
 
+    /// What ends a line of the mail; every other tag just goes.
+    private static let lineEnds: Set<String> = ["br", "/p", "/div", "/tr", "/li", "/pre", "/h1", "/h2", "/h3", "/h4", "/h5", "/h6"]
+    private static let notWords: Set<String> = ["script", "style", "head"]
+
     static func plainText(from html: String) -> String {
-        var text = html.replacingOccurrences(
-            of: "(?s)<(script|style|head)[^>]*>.*?</\\1>",
-            with: " ",
-            options: [.regularExpression, .caseInsensitive]
-        )
-        // Tags that end a line, before the ones that do not.
-        text = text.replacingOccurrences(
-            of: "<(br|/p|/div|/tr|/li|/h[1-6])[^>]*>",
-            with: "\n",
-            options: [.regularExpression, .caseInsensitive]
-        )
-        text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        var text = withoutTags(html)
         for (entity, character) in entities {
             text = text.replacingOccurrences(of: entity, with: character, options: .caseInsensitive)
         }
@@ -468,6 +464,83 @@ enum EmailBody {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// The mail without its tags, and without what is inside a script, a
+    /// stylesheet or the head. Read once from start to end, whatever is in it:
+    /// a tag's `>` that is not there, or a closing tag there is none of, is
+    /// looked for once and never again.
+    private static func withoutTags(_ html: String) -> String {
+        // Code units rather than characters: some letters join the `<` beside
+        // them into one character.
+        let text = Array(html.utf16)
+        let lt = UInt16(0x3C), gt = UInt16(0x3E), slash = UInt16(0x2F), bang = UInt16(0x21), dash = UInt16(0x2D)
+        func isLetter(_ c: UInt16) -> Bool { (0x41...0x5A).contains(c) || (0x61...0x7A).contains(c) }
+        func isDigit(_ c: UInt16) -> Bool { (0x30...0x39).contains(c) }
+        func isBlank(_ c: UInt16) -> Bool { c == 0x20 || (0x09...0x0D).contains(c) }
+
+        /// The name of the tag at `start` (its `<`), `/` first in a closing one.
+        func name(_ start: Int) -> (String, end: Int) {
+            var i = start + 1
+            if i < text.count, text[i] == slash { i += 1 }
+            while i < text.count, isLetter(text[i]) || isDigit(text[i]) { i += 1 }
+            return (String(decoding: text[(start + 1)..<i], as: UTF16.self).lowercased(), i)
+        }
+        /// The end of the first `</wanted>` at or after `start`.
+        func closing(_ wanted: String, _ start: Int) -> Int? {
+            var i = start
+            while i + 1 < text.count {
+                if text[i] == lt, text[i + 1] == slash {
+                    let (found, end) = name(i)
+                    if found == "/" + wanted {
+                        var close = end
+                        while close < text.count, isBlank(text[close]) { close += 1 }
+                        if close < text.count, text[close] == gt { return close + 1 }
+                    }
+                    i = max(end, i + 1)
+                } else {
+                    i += 1
+                }
+            }
+            return nil
+        }
+
+        var out: [UInt16] = []
+        out.reserveCapacity(text.count)
+        var unclosed = Set<String>()
+        // After the last `>` there is no tag left to end.
+        let last = text.lastIndex(of: gt) ?? -1
+        var i = 0
+        while i < text.count {
+            guard text[i] == lt, i + 1 < last, isLetter(text[i + 1]) || text[i + 1] == slash || text[i + 1] == bang || text[i + 1] == 0x3F else {
+                out.append(text[i])
+                i += 1
+                continue
+            }
+            if text[i + 1] == bang, i + 3 < text.count, text[i + 2] == dash, text[i + 3] == dash, !unclosed.contains("!--") {
+                var end = i + 4
+                while end + 2 < text.count, !(text[end] == dash && text[end + 1] == dash && text[end + 2] == gt) { end += 1 }
+                if end + 2 < text.count {
+                    i = end + 3
+                    continue
+                }
+                unclosed.insert("!--")
+            }
+            let (tag, _) = name(i)
+            while text[i] != gt { i += 1 }
+            i += 1
+            if notWords.contains(tag), !unclosed.contains(tag) {
+                if let end = closing(tag, i) {
+                    out.append(0x20)
+                    i = end
+                } else {
+                    unclosed.insert(tag)
+                }
+            } else if lineEnds.contains(tag) {
+                out.append(0x0A)
+            }
+        }
+        return String(decoding: out, as: UTF16.self)
+    }
+
     private static let quoteOpeners: [NSRegularExpression] = [
         // "On Tue, 3 Sep 2026 at 10:04, Sara <sara@x.com> wrote:" — Gmail,
         // Apple Mail and Outlook's English, which is most of what arrives.
@@ -489,13 +562,15 @@ enum EmailBody {
     static func splitQuoted(_ text: String) -> (fresh: String, quoted: String?) {
         let lines = text.components(separatedBy: "\n")
         let start = lines.firstIndex { line in
-            if line.drop(while: { $0 == " " || $0 == "\t" }).hasPrefix(">") { return true }
-            let range = NSRange(line.startIndex..., in: line)
-            return quoteOpeners.contains { $0.firstMatch(in: line, range: range) != nil }
+            // Trimmed first: a long run of blanks must not be tried blank by blank.
+            let words = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if words.hasPrefix(">") { return true }
+            let range = NSRange(words.startIndex..., in: words)
+            return quoteOpeners.contains { $0.firstMatch(in: words, range: range) != nil }
         }
         guard let start, start > 0 else { return (text, nil) }
-        let fresh = lines[..<start].joined(separator: "\n").replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
-        guard !fresh.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return (text, nil) }
-        return (fresh, lines[start...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
+        let before = lines[..<start].joined(separator: "\n")
+        guard let end = before.lastIndex(where: { !$0.isWhitespace }) else { return (text, nil) }
+        return (String(before[...end]), lines[start...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
     }
 }

@@ -11,9 +11,11 @@
  *
  * Readers that must never fail (the apps' public config, push dispatch) take
  * the edition from getPlatformEditionOrNull and serve the defaults without a
- * read while it is unknown. Super Admin's reads and writes take it from
- * getPlatformEdition, which refuses (EditionUnavailableError, HTTP 503)
- * rather than show or write a guessed edition's row.
+ * read while it is unknown. When the row itself cannot be read, the one last
+ * read stays in force and is read again after EDITION_SETTINGS_RETRY_MS.
+ * Super Admin's reads and writes take the edition from getPlatformEdition,
+ * which refuses (EditionUnavailableError, HTTP 503) rather than show or write
+ * a guessed edition's row.
  */
 import type { Response } from 'express';
 import type { ServerConfig } from '../config.js';
@@ -29,6 +31,9 @@ export const EDITION_SETTINGS_TABLES = [
   'push_platform_settings',
 ] as const;
 export type EditionSettingsTable = (typeof EDITION_SETTINGS_TABLES)[number];
+
+/** How soon those readers read a row again after a failed read. */
+export const EDITION_SETTINGS_RETRY_MS = 5_000;
 
 /**
  * The edition's row: `{ data, error }`, `data` null while the edition has

@@ -13,22 +13,39 @@
  */
 
 // ─── Canonical public error codes ──────────────────────────────
-export type AiKbPublicErrorCode =
-  | 'crawl_failed'
-  | 'generation_failed'
-  | 'publish_failed'
-  | 'provider_unavailable'
-  | 'job_failed';
+export const AI_KB_PUBLIC_ERROR_CODES = [
+  'credits_exhausted',
+  'crawl_failed',
+  'generation_failed',
+  'publish_failed',
+  'provider_unavailable',
+  'job_failed',
+] as const;
+export type AiKbPublicErrorCode = (typeof AI_KB_PUBLIC_ERROR_CODES)[number];
+
+const STORED_CODE = new RegExp(`^(${AI_KB_PUBLIC_ERROR_CODES.join('|')}): `);
 
 /**
- * Maps an internal failure (raw text or status) onto a stable public code.
- * Returns null when there is nothing to report. Never echoes input text.
+ * A job's failure as the worker stores it (ai_kb_jobs.error_message): the
+ * public code first, then the internal text, which stays in the database.
+ */
+export function aiKbFailure(code: AiKbPublicErrorCode, text: string): string {
+  return `${code}: ${text}`;
+}
+
+/**
+ * Maps an internal failure (raw text or status) onto a stable public code:
+ * the one stored with it (aiKbFailure); a text without one (rows from before,
+ * other writers) is matched by its words. Returns null when there is nothing
+ * to report. Never echoes input text.
  */
 export function toPublicErrorCode(
   internal: { status?: string | null; errorMessage?: string | null },
 ): AiKbPublicErrorCode | null {
   const raw = (internal.errorMessage || '').toLowerCase();
   if (!raw && internal.status !== 'failed') return null;
+  const stored = STORED_CODE.exec(raw)?.[1];
+  if (stored) return stored as AiKbPublicErrorCode;
   if (/crawl|fetch|robots|dns|http/.test(raw)) return 'crawl_failed';
   if (/generat|model|prompt|token/.test(raw)) return 'generation_failed';
   if (/publish|article/.test(raw)) return 'publish_failed';
@@ -225,7 +242,8 @@ export function toPublicAiKbPage(row: AiKbPageRowLike): AiKbPagePublicDto {
     http_status: row.http_status ?? null,
     fetched_at: row.fetched_at ?? null,
     created_at: row.created_at,
-    error_code: toPublicErrorCode({ status: row.status, errorMessage: row.error_message ?? null }),
+    // A page is only crawled: whatever its reason says, that is what failed.
+    error_code: row.status === 'failed' || row.error_message ? 'crawl_failed' : null,
   };
 }
 

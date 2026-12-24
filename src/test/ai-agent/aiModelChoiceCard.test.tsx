@@ -252,10 +252,10 @@ describe('the playground', () => {
 });
 
 describe('Settings → Providers', () => {
-  it('has no AI card and never reads a stored secret', () => {
+  it('has no AI card and never reads a workspace provider row', () => {
     const src = readFileSync('src/pages/app/settings/ProvidersPage.tsx', 'utf8');
     expect(src).not.toMatch(/AIProviderCard|provider_type: 'ai'/);
     expect(src).not.toMatch(/\.secrets\b/);
-    expect(readFileSync('src/hooks/useWorkspaceProviders.ts', 'utf8')).not.toMatch(/^\s+secrets: Record<string, unknown>;\n\s+created_at/m);
+    expect(src).not.toContain('useWorkspaceProviders');
   });
 });

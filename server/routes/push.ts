@@ -12,6 +12,8 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { requireUser, serverConfigOf } from '../lib/workspaceAuth.js';
+import { readSessionToken } from '../lib/sessionTransport.js';
+import { validateSessionToken } from '../services/auth/sessions.js';
 import { registerDevice, disableDevice, touchDevice } from '../services/push/devices.js';
 import { unreadBadgeCount } from '../services/push/recipients.js';
 import { isPushConfigured } from '../services/push/fcm.js';
@@ -60,8 +62,11 @@ pushRouter.post('/devices', writeLimiter, async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'Invalid device payload' });
 
   const config: ServerConfig = serverConfigOf(req);
+  // The device is notified for as long as this session lives (devices.ts).
+  const session = await validateSessionToken(config, readSessionToken(req).token).catch(() => null);
   const result = await registerDevice(config, {
     userId,
+    sessionId: session?.sessionId ?? null,
     workspaceId: parsed.data.workspace_id ?? null,
     platform: parsed.data.platform,
     pushToken: parsed.data.push_token ?? null,

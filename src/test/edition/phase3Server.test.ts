@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   smsRow: null as Record<string, unknown> | null,
   workspace: { id: 'ws-1', owner_id: 'owner-1' } as Record<string, unknown> | null,
   phoneVerified: false,
+  phoneState: { phone: null, verified: false, hasActiveChallenge: false } as Record<string, unknown>,
   rpcCalls: [] as string[],
   rpcArgs: [] as Array<{ name: string; args: Record<string, unknown> }>,
 }));
@@ -46,7 +47,7 @@ vi.mock('../../../server/supabase.js', () => ({
       if (name === 'is_workspace_member') return { data: true, error: null };
       if (name === 'workspace_owner_phone_verified') return { data: state.phoneVerified, error: null };
       if (name === 'phone_verification_state') {
-        return { data: { phone: null, verified: false, hasActiveChallenge: false }, error: null };
+        return { data: state.phoneState, error: null };
       }
       return { data: null, error: null };
     },
@@ -69,6 +70,7 @@ beforeEach(() => {
   state.smsRow = null;
   state.workspace = { id: 'ws-1', owner_id: 'owner-1' };
   state.phoneVerified = false;
+  state.phoneState = { phone: null, verified: false, hasActiveChallenge: false };
   state.rpcCalls = [];
   state.rpcArgs = [];
 });
@@ -88,19 +90,21 @@ describe('shared/edition.ts — phase 3 switches', () => {
 });
 
 describe('invitation e-mail — expiry date', () => {
-  it('Iran (default): Jalali for Persian, as before', () => {
+  it('Iran (default): Jalali for Persian, on Tehran\'s clock', () => {
     const jalali = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
-      year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
+      year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tehran',
     }).format(new Date(DUE));
-    expect(formatExpiry('fa', DUE, 'UTC')).toBe(jalali);
-    expect(formatExpiry('fa', DUE, 'UTC', 'jalali')).toBe(jalali);
-    expect(renderInviteEmail('fa', { firstName: 'a', workspaceName: 'w', link: 'https://x', expiresAt: DUE, timeZone: 'UTC' }).text).toContain(jalali);
+    expect(formatExpiry('fa', DUE, 'Asia/Tehran')).toBe(jalali);
+    expect(formatExpiry('fa', DUE, 'Asia/Tehran', 'jalali')).toBe(jalali);
+    expect(renderInviteEmail('fa', { firstName: 'a', workspaceName: 'w', link: 'https://x', expiresAt: DUE, timeZone: 'Asia/Tehran' }).text).toContain(jalali);
   });
 
   it('International: Gregorian for Persian; other languages unchanged', () => {
     const greg = formatExpiry('fa', DUE, 'UTC', 'gregorian')!;
     expect(greg).toContain('۲۰۲۶');
     expect(greg).not.toContain('۱۴۰۵');
+    // An end told in UTC says so, in every language.
+    for (const lc of ['fa', 'en', 'tr']) expect(formatExpiry(lc, DUE, 'UTC', 'gregorian')).toContain('UTC');
     expect(formatExpiry('en', DUE, 'UTC', 'gregorian')).toBe(formatExpiry('en', DUE, 'UTC'));
     expect(
       renderInviteEmail('fa', { firstName: 'a', workspaceName: 'w', link: 'https://x', expiresAt: DUE, timeZone: 'UTC', calendar: 'gregorian' }).text,
@@ -192,6 +196,18 @@ describe('phone verification', () => {
   it('Iran: the pseudo-country ZZ stays unsupported, as before', async () => {
     await expect(phone.startVerification(CONFIG, { ...input, phone: '+12025550143', country: 'ZZ' }))
       .rejects.toMatchObject({ code: 'phone_country_not_supported' });
+  });
+
+  it('the country shown with a phone is the number\'s own; an unlisted country shows none', async () => {
+    const countryOf = async (number: string | null, stored: string | null) => {
+      state.phoneState = { phone: number, country: stored, verified: true, hasActiveChallenge: false };
+      return (await phone.getPhoneVerificationState(CONFIG, 'owner-1')).country;
+    };
+    expect(await countryOf('+989121234567', 'IR')).toBe('IR');
+    expect(await countryOf('+905301234583', 'IR')).toBe('TR');
+    expect(await countryOf('+12025550143', 'IR')).toBeNull();
+    expect(await countryOf('+12025550143', 'ZZ')).toBeNull();
+    expect(await countryOf(null, null)).toBeNull();
   });
 
   it('International: a non-member is still refused', async () => {

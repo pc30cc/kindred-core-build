@@ -30,6 +30,7 @@ let order: CommerceOrder | null = null;
 let tracking: TrackingResult | null = null;
 let failWith: string | null = null;
 const storeCalls: string[] = [];
+let trackedId: string | null = null;
 
 function linkClient() {
   const builder: Record<string, unknown> = {};
@@ -55,7 +56,7 @@ vi.mock('../../../server/services/commerce/gateway.js', async (orig) => {
       if (failWith) throw new CommerceError(failWith as never, 'scripted');
       const connector = {
         getCustomerOrders: async () => (latest ? [latest] : []),
-        getTracking: async () => tracking,
+        getTracking: async (_ctx: unknown, input: { externalOrderId: string }) => { trackedId = input.externalOrderId; return tracking; },
         getOrder: async () => {
           if (!order) throw new CommerceError('order_not_found', 'nope');
           return order;
@@ -77,6 +78,7 @@ beforeEach(() => {
   verified = true;
   failWith = null;
   storeCalls.length = 0;
+  trackedId = null;
   latest = { externalId: '48213', status: 'processing', total: money, createdAt: '2026-10-15T10:00:00Z' };
   tracking = { externalOrderId: '48213', carrier: 'Post', trackingNumber: 'RR123IR', trackingUrl: 'https://tracking.post.ir/?id=RR123IR', status: 'in transit', updatedAt: null };
   order = {
@@ -97,9 +99,9 @@ describe('order_status (the latest order) for a verified customer', () => {
 
   it('leaves the evidence, the tools used and the store calls exactly as before', async () => {
     const r = await ask('پیگیری سفارشم');
-    // The pre-card shape, byte for byte: no card field reaches the model.
+    // The order as the model gets it, its total with its unit: no card field reaches the model.
     expect(r.toolResults).toEqual([
-      { name: 'commerce.get_customer_orders', data: { external_id: '48213', status: 'processing', total: '2450000', created_at: '2026-10-15T10:00:00Z' } },
+      { name: 'commerce.get_customer_orders', data: { external_id: '48213', status: 'processing', total: '2450000', currency: 'IRT', currency_name: 'Toman', created_at: '2026-10-15T10:00:00Z' } },
       { name: 'commerce.get_tracking', data: { carrier: 'Post', tracking_number: 'RR123IR', status: 'in transit' } },
     ]);
     expect(r.toolsUsed).toEqual(['commerce.get_customer_orders', 'commerce.get_tracking']);
@@ -134,7 +136,7 @@ describe('order_lookup (an order by number) for a verified customer', () => {
     const r = await ask('وضعیت سفارش ۴۸۲۱۳');
     expect(storeCalls).toEqual(['commerce.get_order_status']);
     expect(r.toolResults).toEqual([
-      { name: 'commerce.get_order_status', data: { external_id: '48213', status: 'completed', total: '2450000' } },
+      { name: 'commerce.get_order_status', data: { external_id: '48213', status: 'completed', total: '2450000', currency: 'IRT', currency_name: 'Toman' } },
     ]);
     expect(r.orderCard).toEqual({
       v: 1, number: '48213', summary: 'کفش رانینگ، سایز ۴۲', more: 1, status: 'completed', statusLabel: null, step: 3, arrives: null, trackingUrl: null,
@@ -178,5 +180,30 @@ describe('no card', () => {
 
   it('for a question that is not about an order', async () => {
     expect(await ask('ساعت کاری فروشگاه چیه؟')).not.toHaveProperty('orderCard');
+  });
+});
+
+describe('a store that numbers its orders itself', () => {
+  it('the latest order is told and drawn by that number; its tracking is asked for by id', async () => {
+    latest = { ...latest!, externalId: '5871', number: '1042' };
+    const r = await ask('پیگیری سفارشم');
+    expect(r.toolResults[0]).toEqual({ name: 'commerce.get_customer_orders', data: { external_id: '1042', status: 'processing', total: '2450000', currency: 'IRT', currency_name: 'Toman', created_at: '2026-10-15T10:00:00Z' } });
+    expect(r.orderCard).toMatchObject({ number: '1042' });
+    expect(trackedId).toBe('5871');
+  });
+
+  it('so is an order asked for by it', async () => {
+    order = { ...order!, externalId: '5871', number: 'WC-1042' };
+    const r = await ask('وضعیت سفارش ۱۰۴۲');
+    expect(r.toolResults[0].data).toMatchObject({ external_id: 'WC-1042' });
+    expect(r.orderCard).toMatchObject({ number: 'WC-1042' });
+    expect(JSON.stringify(r)).not.toContain('5871');
+  });
+
+  it('a number the card cannot draw gives no card, never the store’s own id', async () => {
+    order = { ...order!, externalId: '5871', number: '۱۴۰۵/۱۰۴۲' };
+    const r = await ask('وضعیت سفارش ۱۰۴۲');
+    expect(r.toolResults[0].data).toMatchObject({ external_id: '۱۴۰۵/۱۰۴۲' });
+    expect(r.orderCard).toBeUndefined();
   });
 });

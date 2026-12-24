@@ -159,6 +159,75 @@ class NotificationsViewModelTest {
         assertEquals("the one that landed stays", false, prefs.pushInternalNotes)
     }
 
+    private fun scope(value: String): Pair<(NotificationPrefs) -> NotificationPrefs, NotificationPrefsUpdate> =
+        { p: NotificationPrefs -> p.copy(pushScope = value) } to NotificationPrefsUpdate(pushScope = value)
+
+    private fun NotificationsViewModel.pick(value: String) = scope(value).let { (apply, field) -> set(apply, field) }
+
+    /** The same setting changed twice, and the first change refused last: the second is what is in force. */
+    @Test
+    fun `a refused change does not undo a newer one of the same setting`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val api = StubPrefsApi(hold = gate, patchError = ApiError.Server(500, null))
+        val model = model(api)
+
+        model.pick("assigned")
+        testScheduler.advanceUntilIdle()
+        api.hold = null
+        api.patchError = null
+        model.pick("mentions")
+        testScheduler.advanceUntilIdle()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals("mentions", api.stored.pushScope)
+        assertEquals("mentions", model.state.value.prefs?.pushScope)
+    }
+
+    /** Both refused: back to what the server holds, not to the first refused value. */
+    @Test
+    fun `two refused changes of one setting go back to the saved value`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val api = StubPrefsApi(hold = gate, patchError = ApiError.Server(500, null))
+        val model = model(api)
+
+        model.pick("assigned")
+        model.pick("mentions")
+        testScheduler.advanceUntilIdle()
+        assertEquals("the newest choice shows meanwhile", "mentions", model.state.value.prefs?.pushScope)
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals("all", api.stored.pushScope)
+        assertEquals("all", model.state.value.prefs?.pushScope)
+        assertFalse(model.state.value.isSaving)
+    }
+
+    /**
+     * The second change is answered before the first reaches the server, so
+     * its answer does not carry the first. The first still shows, while it is
+     * on its way and once it is saved.
+     */
+    @Test
+    fun `an answer from before an older change keeps that change on screen`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val api = StubPrefsApi(hold = gate)
+        val model = model(api)
+
+        model.set({ it.copy(playSound = false) }, NotificationPrefsUpdate(playSound = false))
+        testScheduler.advanceUntilIdle()
+        api.hold = null
+        model.set({ it.copy(pushInternalNotes = false) }, NotificationPrefsUpdate(pushInternalNotes = false))
+        testScheduler.advanceUntilIdle()
+        assertEquals("still on its way", false, model.state.value.prefs?.playSound)
+
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(false, api.stored.playSound)
+        assertEquals(false, model.state.value.prefs?.playSound)
+        assertEquals(false, model.state.value.prefs?.pushInternalNotes)
+    }
+
     @Test
     fun `a switch set to what it already is sends nothing`() = runTest(dispatcher) {
         val api = StubPrefsApi()
@@ -186,6 +255,17 @@ class NotificationsViewModelTest {
             false,
             model.state.value.prefs?.playSound,
         )
+    }
+
+    @Test
+    fun `and over the value that was asked for`() = runTest(dispatcher) {
+        val api = StubPrefsApi(normalise = { it.copy(pushScope = "assigned") })
+        val model = model(api)
+
+        model.pick("mentions")
+        testScheduler.advanceUntilIdle()
+
+        assertEquals("assigned", model.state.value.prefs?.pushScope)
     }
 
     /**
@@ -267,6 +347,9 @@ class NotificationsViewModelTest {
 
         private var prefs = initial
 
+        /** What the server holds. */
+        val stored: NotificationPrefs get() = prefs
+
         override suspend fun notificationPrefs(): NotificationPrefs {
             loadError?.let { throw it }
             return prefs
@@ -285,6 +368,7 @@ class NotificationsViewModelTest {
             prefs = normalise(
                 prefs.copy(
                     disableAll = update.disableAll ?: prefs.disableAll,
+                    pushScope = update.pushScope ?: prefs.pushScope,
                     playSound = update.playSound ?: prefs.playSound,
                     pushInternalNotes = update.pushInternalNotes ?: prefs.pushInternalNotes,
                     quietHoursEnabled = update.quietHoursEnabled ?: prefs.quietHoursEnabled,

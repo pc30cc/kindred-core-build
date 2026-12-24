@@ -21,6 +21,8 @@ const ME = '33333333-3333-4333-8333-333333333333';
 const FRIEND = '44444444-4444-4444-8444-444444444444';
 const HIDDEN = '22222222-2222-4222-8222-222222222222';
 const OWNER = '55555555-5555-4555-8555-555555555555';
+/** A hidden member whose id has letters: a uuid may be written in either case. */
+const LETTERS = 'abcdefab-cdef-4abc-8def-abcdefabcdef';
 
 vi.mock('../../../server/lib/workspaceAuth.js', () => ({
   authorizeWorkspaceAccess: async () => ({ userId: ME, isAdmin: false, role: 'agent' }),
@@ -116,6 +118,13 @@ describe('the rule (services/teamVisibility.ts)', () => {
     expect(await areHiddenFromEachOther(config as never, WS, ME, FRIEND)).toBe(false);
   });
 
+  it('reads an id in either letter case, as the database does', async () => {
+    pairs = { data: [{ user_a: ME, user_b: LETTERS }], error: null };
+    expect(await areHiddenFromEachOther(config as never, WS, ME, LETTERS.toUpperCase())).toBe(true);
+    expect(await areHiddenFromEachOther(config as never, WS, LETTERS.toUpperCase(), ME)).toBe(true);
+    expect([...(await hiddenMembersFor(config as never, WS, LETTERS.toUpperCase()))]).toEqual([ME]);
+  });
+
   it('hides nobody before migration 295 (the table is missing)', async () => {
     pairs = { data: null, error: { code: '42P01', message: 'relation "public.workspace_member_hidden_pairs" does not exist' } };
     expect((await hiddenMembersFor(config as never, WS, ME)).size).toBe(0);
@@ -153,6 +162,18 @@ describe('the team chat', () => {
     const ok = await call('POST', '/api/team-chat/messages', { workspace_id: WS, recipient_id: FRIEND, body: 'hi' });
     expect(ok.status).toBe(200);
     expect(inserts.map((i) => i.table)).toEqual(['team_messages']);
+  });
+
+  it('keeps the rule for an id written in capitals, and stores the id as the database writes it', async () => {
+    pairs = { data: [{ user_a: ME, user_b: LETTERS }], error: null };
+    const capitals = LETTERS.toUpperCase();
+    expect((await call('GET', `/api/team-chat/thread?workspace_id=${WS}&peer_id=${capitals}`)).status).toBe(404);
+    expect((await call('POST', '/api/team-chat/messages', { workspace_id: WS, recipient_id: capitals, body: 'hi' })).status).toBe(404);
+    expect(inserts).toEqual([]);
+
+    pairs = { data: [], error: null };
+    expect((await call('POST', '/api/team-chat/messages', { workspace_id: WS, recipient_id: capitals, body: 'hi' })).status).toBe(200);
+    expect(inserts).toMatchObject([{ table: 'team_messages', values: { recipient_id: LETTERS } }]);
   });
 });
 

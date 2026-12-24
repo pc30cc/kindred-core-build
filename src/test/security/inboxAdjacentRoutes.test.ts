@@ -32,6 +32,10 @@ function fakeClient() {
         order(col: string, opts?: { ascending?: boolean }) { orderCol = col; orderAsc = opts?.ascending ?? true; return builder; },
         limit(n: number) { limitN = n; return builder; },
         insert(payload: Row) {
+          if (payload.id && rows.some((r) => r.id === payload.id)) {
+            const error = { code: '23505', message: 'duplicate key value violates unique constraint' };
+            return { select: () => ({ single: async () => ({ data: null, error }) }) };
+          }
           const inserted = { id: payload.id ?? crypto.randomUUID(), created_at: new Date().toISOString(), read_at: null, ...payload };
           rows.push(inserted);
           return { select: () => ({ single: async () => ({ data: inserted, error: null }) }) };
@@ -191,6 +195,43 @@ describe('team chat — cross-workspace isolation', () => {
 
     const foreignRead = await call('GET', `/api/team-chat/thread?workspace_id=${WS_A}&peer_id=${AGENT_A2}`, 'b-token');
     expect(foreignRead.status).toBe(403);
+  });
+
+  it('a message sent again under its id is the same message', async () => {
+    const attachment = crypto.randomUUID();
+    db.conversation_attachments = [{
+      id: attachment, workspace_id: WS_A, conversation_id: null, uploaded_by_type: 'agent', uploaded_by_id: AGENT_A1,
+      status: 'uploaded', file_name: 'note.m4a', mime_type: 'audio/mp4', size_bytes: 9,
+    }];
+    const send = (body: string, id?: string, attachmentId?: string) => call('POST', '/api/team-chat/messages', 'a1-token', {
+      workspace_id: WS_A, recipient_id: AGENT_A2, body, client_message_id: id, attachment_id: attachmentId,
+    });
+    const first = await send('', 'one-voice-note', attachment);
+    const again = await send('', 'one-voice-note', attachment);
+    expect([first.status, again.status]).toEqual([200, 200]);
+    expect(again.json.message).toEqual(first.json.message);
+    expect(again.json.message.attachment).toMatchObject({ id: attachment, kind: 'audio' });
+    expect(db.team_messages).toHaveLength(1);
+
+    // Another id, or none, is another message, whatever it says.
+    await send('ok', 'the-second-one');
+    await send('ok');
+    await send('ok');
+    expect(db.team_messages).toHaveLength(4);
+    expect((await send('ok', 'short')).status).toBe(400);
+  });
+
+  it("an id another member also used never leads to that member's message", async () => {
+    const mine = await call('POST', '/api/team-chat/messages', 'a1-token', {
+      workspace_id: WS_A, recipient_id: AGENT_A2, body: 'from one', client_message_id: 'the-same-id',
+    });
+    db.__sessions = [...db.__sessions, { token: 'a2-token', userId: AGENT_A2 }];
+    const theirs = await call('POST', '/api/team-chat/messages', 'a2-token', {
+      workspace_id: WS_A, recipient_id: AGENT_A1, body: 'from two', client_message_id: 'the-same-id',
+    });
+    expect(theirs.status).toBe(200);
+    expect(theirs.json.message).toMatchObject({ body: 'from two', sender_id: AGENT_A2 });
+    expect(theirs.json.message.id).not.toBe(mine.json.message.id);
   });
 
   it('rejects an unauthenticated request at every route', async () => {

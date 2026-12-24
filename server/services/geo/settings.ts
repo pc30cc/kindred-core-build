@@ -4,20 +4,23 @@
  * Stored as a single JSON blob under `app_runtime_config.key = 'map_geo_settings'`.
  * Edited by platform admins via /api/admin/map-geo/settings.
  *
- * Shape mirrors the seed in migration 20251204120000_geo_ip_cache_and_settings.sql.
+ * The seeded row carries a few more keys than this shape (preferred precision,
+ * a raw IP switch, map filters and labels). Nothing ever read them, so the
+ * page no longer offers them; whether a raw IP is kept is each workspace's
+ * own choice (widget_settings.store_raw_ip).
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 
 export interface MapGeoSettings {
   geo: {
+    /** Off: no visitor address is looked up, here or at a provider. */
     enabled: boolean;
     default_provider: string;
-    preferred_precision: 'country' | 'region' | 'city';
     allow_centroid_fallback: boolean;
-    min_accuracy_for_map: 'country' | 'region' | 'city';
-    store_raw_ip: boolean;
+    /** Raw IPs a workspace keeps are removed after this many days (./rawIpRetention.ts). */
     raw_ip_retention_days: number;
+    /** Off: a session's place is resolved only when an admin asks for it. */
     auto_enrich_on_session_create: boolean;
     cache_ttl_seconds: number;
   };
@@ -46,10 +49,6 @@ export interface MapGeoSettings {
     subdomains: string;
   };
   behavior: {
-    show_only_valid_coords: boolean;
-    ignore_fallback_only: boolean;
-    include_geo_labels: boolean;
-    debug_metadata: boolean;
     default_center_mode: 'auto' | 'fixed';
     default_center_lat: number;
     default_center_lng: number;
@@ -84,10 +83,7 @@ const DEFAULTS: MapGeoSettings = {
   geo: {
     enabled: true,
     default_provider: 'maxmind_local',
-    preferred_precision: 'city',
     allow_centroid_fallback: true,
-    min_accuracy_for_map: 'city',
-    store_raw_ip: false,
     raw_ip_retention_days: 7,
     auto_enrich_on_session_create: true,
     cache_ttl_seconds: 30 * 24 * 60 * 60,
@@ -117,10 +113,6 @@ const DEFAULTS: MapGeoSettings = {
     subdomains: '',
   },
   behavior: {
-    show_only_valid_coords: true,
-    ignore_fallback_only: false,
-    include_geo_labels: true,
-    debug_metadata: false,
     default_center_mode: 'auto',
     default_center_lat: 0,
     default_center_lng: 0,
@@ -195,9 +187,12 @@ export function invalidateMapGeoSettingsCache(): void {
   cached = null;
 }
 
+/** Any fields of any section: those left out stay as they are stored. */
+export type MapGeoSettingsPatch = { [Section in keyof MapGeoSettings]?: Partial<MapGeoSettings[Section]> };
+
 export async function patchMapGeoSettings(
   config: ServerConfig,
-  patch: Partial<MapGeoSettings>,
+  patch: MapGeoSettingsPatch,
 ): Promise<MapGeoSettings> {
   const sb = getServiceClient(config);
   const current = await getMapGeoSettings(config);

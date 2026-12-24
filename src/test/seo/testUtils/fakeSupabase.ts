@@ -10,6 +10,7 @@
  * Postgres instance.
  */
 import { vi } from 'vitest';
+import { fakeSeoRunStart } from './seoRunStart.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a row of any table, or a value of one, asserted on its shape
 type Loose = any;
@@ -175,6 +176,7 @@ function applyFilters(rows: Row[], filters: Filter[]): Row[] {
       switch (f.op) {
         case 'eq': return v === f.val;
         case 'neq': return v !== f.val;
+        case 'is': return (v ?? null) === f.val;
         case 'in': return Array.isArray(f.val) && f.val.includes(v);
         case 'gte': return v >= f.val;
         case 'gt': return v > f.val;
@@ -316,6 +318,7 @@ export function makeFakeSupabase(tables: FakeTables, failing: (table: string, ca
       },
       eq(c: string, v: unknown) { filters.push({ col: c, op: 'eq', val: v }); return builder; },
       neq(c: string, v: unknown) { filters.push({ col: c, op: 'neq', val: v }); return builder; },
+      is(c: string, v: unknown) { filters.push({ col: c, op: 'is', val: v }); return builder; },
       in(c: string, v: unknown[]) { filters.push({ col: c, op: 'in', val: v }); return builder; },
       gte(c: string, v: unknown) { filters.push({ col: c, op: 'gte', val: v }); return builder; },
       gt(c: string, v: unknown) { filters.push({ col: c, op: 'gt', val: v }); return builder; },
@@ -327,7 +330,11 @@ export function makeFakeSupabase(tables: FakeTables, failing: (table: string, ca
       range(a: number, b: number) { rangeSpec = [a, b]; return builder; },
       limit(n: number) { limitSpec = n; return builder; },
       insert(payload: Row | Row[]) { pendingOp = { type: 'insert', payload }; return builder; },
-      update(payload: Row) { pendingOp = { type: 'update', payload }; return builder; },
+      update(payload: Row, opts?: { count?: string }) {
+        if (opts?.count) wantCount = true;
+        pendingOp = { type: 'update', payload };
+        return builder;
+      },
       upsert(payload: Row | Row[], opts?: { onConflict?: string }) { pendingOp = { type: 'upsert', payload, onConflict: opts?.onConflict }; return builder; },
       delete() { pendingOp = { type: 'delete' }; return builder; },
       maybeSingle: () => execute('maybeSingle'),
@@ -337,5 +344,18 @@ export function makeFakeSupabase(tables: FakeTables, failing: (table: string, ca
     return builder;
   }
 
-  return { from, rpc: vi.fn(async () => ({ data: null, error: null })) };
+  function insert(name: string, row: Record<string, unknown>) {
+    const now = new Date().toISOString();
+    const inserted = { id: randomId(), created_at: now, updated_at: now, ...TABLE_DEFAULTS[name], ...row };
+    (tables[name] ??= []).push(inserted);
+    return inserted;
+  }
+
+  return {
+    from,
+    rpc: vi.fn(async (fn: string, args: Record<string, unknown> = {}) => ({
+      data: fn === 'seo_run_start' ? fakeSeoRunStart(tables, args, insert) : null,
+      error: null,
+    })),
+  };
 }

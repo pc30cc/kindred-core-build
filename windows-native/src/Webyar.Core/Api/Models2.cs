@@ -162,10 +162,10 @@ public sealed record EmailThreadDetail(
     [property: JsonPropertyName("thread")] EmailThreadSummary? Thread = null,
     [property: JsonPropertyName("messages")] IReadOnlyList<EmailMessageView>? Messages = null);
 
-public sealed record GmailConnection(
-    [property: JsonPropertyName("connected")] bool? Connected = null,
-    [property: JsonPropertyName("emailAddress")] string? EmailAddress = null,
-    [property: JsonPropertyName("status")] string? Status = null);
+/// <summary>A connected mailbox of the workspace, whoever its provider is (Gmail, Yahoo).</summary>
+public sealed record EmailMailbox(
+    [property: JsonPropertyName("provider")] string? Provider = null,
+    [property: JsonPropertyName("address")] string? Address = null);
 
 public sealed record CallInvitation(
     string Id,

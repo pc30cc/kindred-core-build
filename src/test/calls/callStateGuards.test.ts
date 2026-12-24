@@ -372,6 +372,70 @@ describe('calls-5: two operators accepting the same call', () => {
   });
 });
 
+describe('takeover: false on accept and end: a free call, or the operator\'s own', () => {
+  const send = (user: string, id: string, action: 'accept' | 'end', body: Dict = { takeover: false }) =>
+    as(user, 'call-center').post<Dict>(`/api/call-center/calls/${id}/${action}?workspaceId=${WS}`, body);
+
+  it('a call a colleague answered is refused to a team lead, whose accept or end without it is still a takeover', async () => {
+    const call = waitingCall();
+    expect((await send(A, call.id, 'accept')).status).toBe(200);
+
+    const late = await send(LEAD, call.id, 'accept');
+    expect(late.status).toBe(409);
+    expect(late.body.error).toBe('call_already_accepted');
+    expect(late.text).not.toContain('token');
+    expect((await send(LEAD, call.id, 'end')).status).toBe(409);
+    expect(callRow(call.id)).toMatchObject({ state: 'active', assigned_agent_id: A });
+    expect(h.closed).toEqual([]);
+    expect([countOf(A), countOf(LEAD)]).toEqual([1, 0]);
+
+    const takeover = await send(LEAD, call.id, 'accept', {});
+    expect(takeover.status).toBe(200);
+    expect(takeover.body.takeover).toBe(true);
+  });
+
+  it('a plain operator hears the same 409, not a permission error', async () => {
+    const call = waitingCall();
+    expect((await send(A, call.id, 'accept')).status).toBe(200);
+    const late = await send(B, call.id, 'accept');
+    expect(late.status).toBe(409);
+    expect(late.body.error).toBe('call_already_accepted');
+  });
+
+  it('an end never stops a call nobody has answered', async () => {
+    const call = waitingCall();
+    const state = callRow(call.id).state;
+    const end = await send(LEAD, call.id, 'end');
+    expect(end.status).toBe(409);
+    expect(callRow(call.id).state).toBe(state);
+    expect(h.closed).toEqual([]);
+  });
+
+  it('an end that crosses a takeover leaves the colleague\'s call and its room', async () => {
+    const call = waitingCall();
+    expect((await send(A, call.id, 'accept')).status).toBe(200);
+    // A's end read the call before the team lead took it over.
+    const before = { ...callRow(call.id) };
+    expect((await send(LEAD, call.id, 'accept', {})).status).toBe(200);
+    stale.row = before;
+    expect((await send(A, call.id, 'end')).status).toBe(409);
+    expect(callRow(call.id)).toMatchObject({ state: 'active', assigned_agent_id: LEAD });
+    expect(h.closed).toEqual([]);
+  });
+
+  it('the operator who has the call accepts it again and ends it', async () => {
+    const call = waitingCall();
+    expect((await send(A, call.id, 'accept')).status).toBe(200);
+    const again = await send(A, call.id, 'accept');
+    expect(again.status).toBe(200);
+    expect(again.body.idempotent).toBe(true);
+    expect(countOf(A)).toBe(1);
+    expect((await send(A, call.id, 'end')).status).toBe(200);
+    expect(callRow(call.id).state).toBe('ended');
+    expect(h.closed).toEqual([`room-${call.id}`]);
+  });
+});
+
 describe('calls-6: the active call count follows the calls an operator holds', () => {
   it('the visitor hanging up releases the operator, and the console\'s late /end (409) leaves them released', async () => {
     const call = waitingCall();

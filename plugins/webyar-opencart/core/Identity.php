@@ -59,7 +59,7 @@ final class Identity {
 			// Only what files the conversation under the right person.
 			'email'                => (string)$customer['email'],
 			'phone'                => (string)($customer['telephone'] ?? ''),
-			'name'                 => trim($customer['firstname'] . ' ' . $customer['lastname']),
+			'name'                 => Text::clean($customer['firstname'] . ' ' . $customer['lastname'], 120),
 			'language'             => (string)($sessionData['language'] ?? ''),
 			'currency'             => (string)($sessionData['currency'] ?? ''),
 			'issued_at'            => $now,

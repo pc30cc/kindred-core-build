@@ -4,20 +4,15 @@
  * only ever carries `{ siteId }` in its payload — everything else the SEO
  * worker needs lives in the `seo_crawls` row this module creates.
  */
-import { cooldownRetryAfterSeconds } from './cooldown.js';
 import type { ServerConfig } from '../../config.js';
 import { keyPage } from '../../lib/pagedRows.js';
 import { getServiceClient } from '../../supabase.js';
 import { readEveryRow } from './everyRow.js';
-import { enqueueJob, requestJobCancel, cancelQueuedJob, getJob } from '../jobs/queue.js';
+import { requestJobCancel, cancelQueuedJob, getJob } from '../jobs/queue.js';
 import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
 import { getCrawlPages, getCrawlLinks } from './canonicalRepository.js';
-import {
-  resolveSeoLimits,
-  countActiveWorkspaceCrawls,
-  countActiveSiteCrawls,
-  getMostRecentCrawlStart,
-} from './limits.js';
+import { resolveSeoLimits } from './limits.js';
+import { startSeoRun } from './startRun.js';
 
 export const SEO_CRAWLER_USER_AGENT = process.env.SEO_CRAWLER_USER_AGENT || 'KindredSeoBot/1.0 (+self-hosted)';
 
@@ -79,38 +74,9 @@ export async function createCrawl(
   const site = await resolveWorkspaceSite(config, args.workspaceId, args.siteId);
   const { limits } = await resolveSeoLimits(config, args.workspaceId);
 
-  const [workspaceActive, siteActive] = await Promise.all([
-    countActiveWorkspaceCrawls(config, args.workspaceId),
-    countActiveSiteCrawls(config, site.id),
-  ]);
-  if (workspaceActive >= limits.seo_workspace_concurrent_jobs) {
-    throw new CrawlLimitError('workspace_concurrency_limit', 'Workspace has reached its concurrent SEO crawl limit');
-  }
-  if (siteActive >= limits.seo_site_concurrent_jobs) {
-    throw new CrawlLimitError('site_concurrency_limit', 'This site already has a crawl in progress');
-  }
-  const crawlWait = cooldownRetryAfterSeconds(
-    await getMostRecentCrawlStart(config, site.id),
-    limits.seo_crawl_frequency_hours,
-  );
-  if (crawlWait > 0) {
-    throw new CrawlLimitError('frequency_limit', 'This site was audited too recently', crawlWait);
-  }
-
-  const job = await enqueueJob(config, {
-    workspaceId: args.workspaceId,
-    jobType: 'seo_crawl',
-    subjectType: 'seo_site',
-    subjectId: site.id,
-    createdBy: args.userId,
-    payload: { siteId: site.id },
-  });
-
-  const sb = getServiceClient(config);
-  const { data, error } = await sb
-    .from('seo_crawls')
-    .insert({
-      job_id: job.id,
+  const started = await startSeoRun<SeoCrawlRow>(config, {
+    kind: 'seo_crawl',
+    run: {
       workspace_id: args.workspaceId,
       website_id: site.id,
       canonical_url: site.canonicalUrl,
@@ -118,11 +84,22 @@ export async function createCrawl(
       respect_robots: true,
       limits,
       created_by: args.userId,
-    })
-    .select('*')
-    .single();
-  if (error || !data) throw new Error(`create_crawl_failed: ${error?.message}`);
-  return data as SeoCrawlRow;
+    },
+    host: site.canonicalHost,
+    maxWorkspace: limits.seo_workspace_concurrent_jobs,
+    maxSite: limits.seo_site_concurrent_jobs,
+    cooldownHours: limits.seo_crawl_frequency_hours,
+  });
+  switch (started.verdict) {
+    case 'started':
+      return started.run;
+    case 'workspace_concurrency_limit':
+      throw new CrawlLimitError('workspace_concurrency_limit', 'Workspace has reached its concurrent SEO crawl limit');
+    case 'site_concurrency_limit':
+      throw new CrawlLimitError('site_concurrency_limit', 'This site already has a crawl in progress');
+    default:
+      throw new CrawlLimitError('frequency_limit', 'This site was audited too recently', started.retryAfterSeconds);
+  }
 }
 
 export async function getCrawl(config: ServerConfig, workspaceId: string, crawlId: string): Promise<SeoCrawlRow | null> {

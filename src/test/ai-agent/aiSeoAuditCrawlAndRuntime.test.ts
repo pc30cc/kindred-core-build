@@ -117,7 +117,7 @@ vi.mock('../../../server/services/ai-agent/knowledgeIndex/indexer.js', () => ({
   getEmbedderForWorkspace: async () => null,
   indexSource: async () => {
     if (billingDenied) throw new Error('ai_allowance_exhausted');
-    return { chunksCreated: 1, chunksUpdated: 0, embeddingsGenerated: 0 };
+    return { ok: true, chunksCreated: 1, chunksUpdated: 0, embeddingsGenerated: 0 };
   },
 }));
 

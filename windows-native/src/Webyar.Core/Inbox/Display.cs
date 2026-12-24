@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Webyar.Core.Api;
 using Webyar.Core.Localization;
 
@@ -92,6 +93,10 @@ public static class Display
     public static string OneLine(string? text) =>
         string.Join(' ', (text ?? string.Empty).Split((char[])[' ', '\r', '\n', '\t', '\u00A0'], StringSplitOptions.RemoveEmptyEntries));
 
+    /// <summary>"Berlin, Germany": the parts that are known, with the comma of the operator's language.</summary>
+    public static string Place(Strings s, IEnumerable<string?> parts) =>
+        string.Join(s.IsRightToLeft ? "، " : ", ", parts.Where(p => !string.IsNullOrWhiteSpace(p)));
+
     /// <summary>
     /// The stamp beside a conversation: the time today, "Yesterday", the weekday
     /// within a week, otherwise the date — in the Persian calendar and digits
@@ -132,6 +137,12 @@ public static class Display
 /// <summary>The words an error shows — the same mapping as the iOS app and the Electron client.</summary>
 public static class ErrorText
 {
+    /// <summary>
+    /// Several routes answer with a code (<c>seat_locked</c>, <c>email_provider_error</c>) instead of
+    /// words. Lower case with no spaces is never a sentence, so it reads as its status.
+    /// </summary>
+    private static readonly Regex MachineCode = new("^[a-z][a-z0-9]*(?:[_.-][a-z0-9]+)*$", RegexOptions.CultureInvariant);
+
     public static string For(Exception error, Strings s, string? unauthorized = null)
     {
         if (error is not ApiException e) return s["offlineBody"];
@@ -140,7 +151,8 @@ public static class ErrorText
             ApiFailure.Transport => s["offlineBody"],
             ApiFailure.Unauthorized => unauthorized ?? s["sessionExpired"],
             ApiFailure.Decoding => s["errorUnreadableAnswer"],
-            _ when s.Language == Language.En && e.ServerMessage is { Length: > 0 } m => m,
+            _ when e.IsNotAiManaged => s["sayNowNotAiManaged"],
+            _ when s.Language == Language.En && e.ServerMessage is { Length: > 0 } m && !MachineCode.IsMatch(m) => m,
             _ => (e.Status ?? 500) switch
             {
                 400 or 422 => s["errorInvalidInput"],

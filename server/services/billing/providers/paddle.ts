@@ -3,6 +3,7 @@ import type {
 } from '../types.js';
 import crypto from 'crypto';
 import { minorFromProvider, normalizeCurrencyCode, requireSupportedCurrency } from './minorAmount.js';
+import { providerFetch, readProviderJson } from './providerHttp.js';
 
 /** Currencies a transaction may be priced in (the `billing_plans.prices` keys Paddle settles). */
 export const PADDLE_CURRENCIES = ['USD', 'EUR', 'GBP', 'TRY'] as const;
@@ -301,8 +302,13 @@ const CARD_SUBSCRIPTION_EVENTS = new Set([
   'subscription.paused', 'subscription.resumed', 'subscription.canceled',
 ]);
 
-async function paddleApi(config: BillingProviderConfig, path: string, method = 'GET', body?: unknown) {
-  const res = await fetch(`${baseUrl(config)}${path}`, {
+/**
+ * One Paddle API call (the deadline and the error text of every gateway,
+ * providerHttp.ts). Paddle's own error bodies are returned, for the caller to
+ * read (readPaddleError).
+ */
+async function paddleApi(config: BillingProviderConfig, path: string, method = 'GET', body?: unknown): Promise<unknown> {
+  const res = await providerFetch('Paddle', `${baseUrl(config)}${path}`, {
     method,
     headers: {
       'Authorization': `Bearer ${config.api_key}`,
@@ -310,7 +316,10 @@ async function paddleApi(config: BillingProviderConfig, path: string, method = '
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
-  return res.json();
+  const data = await readProviderJson('Paddle', res, `${method} ${path}`);
+  // An error status whose body names no error is still an error.
+  if (!res.ok && readPaddleError(data) === null) throw new Error(`Paddle gateway unreachable: ${method} ${path} failed (HTTP ${res.status})`);
+  return data;
 }
 
 /**
@@ -537,6 +546,8 @@ export const paddleWire: BillingProviderHandler = {
         type: 'refund_processed',
         refundId: adjustmentId,
         providerPaymentId: readString(data, 'transaction_id'),
+        // Set when a subscription (a saved card) made the transaction.
+        providerSubscriptionId: readString(data, 'subscription_id'),
         // The refund without the buyer's tax Paddle refunds with it (prices are
         // tax-exclusive): the part of the price the account is debited.
         amount: paddleAmountBeforeTax(asRecord(data?.totals)?.total, asRecord(data?.totals)?.tax, false),

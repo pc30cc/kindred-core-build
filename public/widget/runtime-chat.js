@@ -469,13 +469,15 @@
           .then(function (r) {
             if (stopped) return null;
             if (!r.ok) {
-              // Stale conversation id (closed/deleted/foreign) → drop it so
-              // the next tick re-resolves via cookie identity. Prevents
-              // infinite 403 loops on a recycled cid.
-              if (r.status === 403 && cid && opts.onConversationDenied) {
-                try { opts.onConversationDenied(cid); } catch (_) {}
-              }
-              throw new Error('poll_http_' + r.status);
+              var failed = new Error('poll_http_' + r.status);
+              if (r.status !== 403 || !cid || !opts.onConversationDenied) throw failed;
+              // The server names a conversation it refuses: it is dropped, so
+              // the next tick asks for the visitor's own. Any other 403 (the
+              // session, the page) says nothing about the conversation.
+              return r.json().catch(function () {}).then(function (body) {
+                if (!stopped && body && body.code === 'CONVERSATION_ACCESS_DENIED') opts.onConversationDenied(cid);
+                throw failed;
+              });
             }
             return r.json();
           })

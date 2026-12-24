@@ -93,6 +93,32 @@ Once the fence is lifted, deleting a session deletes its page views and
 presence (ON DELETE CASCADE) and unlinks its analytics events, calls and
 article votes; conversations and their messages stay.
 
+### The raw visitor IP (migration 327)
+Not one of the policies above: it removes an address, never a row. A
+workspace may keep its visitors' raw IP (`widget_settings.store_raw_ip`, off
+by default); how long is the platform's setting, Super Admin → Map & Geo →
+"Raw IP retention (days)" (`geo.raw_ip_retention_days`, 0–365, 7 unless
+changed). The backend clears what is older every six hours, first 15 minutes
+after boot (`server/services/geo/rawIpRetention.ts`, one replica at a time,
+through `visitor_raw_ip_clear_expired()`):
+
+- `visitor_sessions.ip_raw` of a session last seen before the period,
+- `contacts.metadata.first_ip` of a contact created before it (no longer
+  written, and left out of every contact the panel reads),
+- `identity_merges.metadata.ip` of a merge made before it.
+
+The `ip_hash` (keyed by `PLATFORM_SIGNING_SECRET`, never sent to a client), the
+resolved country and city and the rows themselves stay. `0` keeps none past
+the next pass. A pass that cannot read the setting, or finds no whole number
+of days in range there, removes nothing. An address removed cannot be brought
+back, so raise the period before it runs out, not after.
+
+The same rounds remove the rows of the two geo caches past their `expires_at`
+(`geo_ip_cache`, and `visitor_geo_cache`, which nothing writes any more): the
+place of an address is kept there for "Cache TTL (seconds)" (`geo.cache_ttl_seconds`, 30
+days unless changed), by the address's `ip_hash`. Super Admin → Map & Geo →
+"Purge expired cache rows" does it at once.
+
 ### Admin surface
 Super Admin → Data Retention (`/admin/retention`), served by
 `server/routes/adminRetention.ts` behind `requirePlatformAdmin`. Permanent and
@@ -139,3 +165,38 @@ canonical tables, and any summary already there, is left as it is.
 2. Run the SEO backfill to convergence.
 3. Review policies in Super Admin; dry-run each one before enabling.
 4. Enable the `retention` worker.
+
+## Exporting and erasing one person (privacy jobs)
+
+`server/services/privacy/`: a workspace owner or admin asks for a contact's
+export or deletion (`POST /api/privacy/jobs`), the worker does it.
+
+- What is the person's is decided in one place, `subject.ts`, for both: their
+  contact, visitor ids, e-mails, and the sessions, conversations, calls and
+  callbacks that carry them. A row that names another contact is that
+  contact's, also on a browser both used. What carries only the visitor id of
+  such a browser (a visit or chat with no contact, a nudge) is left alone while
+  another contact has that id, and the job's summary counts those ids
+  (`shared_visitor_ids_kept`). A job for a visitor id with more than one contact
+  fails: ask for the contact.
+- Every list is read to its end. A visitor id or address goes into a filter
+  only through `server/lib/filterValues.ts`.
+- An erasure clears their messages, the copies in the timeline, call and
+  callback details, what the AI kept (a run stays for the counts and its cost,
+  without its texts) and their files: uploads from the widget and every
+  channel, the profile photo, call recordings. A callback still open is
+  cancelled. Kept: a recording on legal hold (counted in the job's summary; the
+  retention sweep deletes it once the hold is lifted), the calls themselves
+  (times, minutes), operators' messages and notes without addresses and
+  numbers, billing records.
+- A file goes before its row. When storage does not delete one, the job fails
+  with every link in place; ask for the deletion again once storage works.
+- Once an erasure is done, the identity on its job and on earlier jobs about
+  the same person is emptied (`subject_email_hash` stays), and the audit log
+  only has counts (migration 404 for older rows).
+- An export is for the person: team notes are in it only when asked for, lines
+  only the team sees never, operator ids are pseudonyms. Files go in up to
+  100 MB in all (the archive is built in the API process's memory); the rest is
+  listed in `attachments_index.json` with `exported_as: null`.
+- A job whose process went away (a deploy) is marked failed within about 15
+  minutes.

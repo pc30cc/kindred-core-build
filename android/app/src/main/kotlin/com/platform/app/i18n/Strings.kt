@@ -10,7 +10,7 @@ package com.platform.app.i18n
 // product never reads the device language — the operator picks one and it
 // sticks — so locale resolution is not wanted here either.
 //
-// 465 of 485 strings are generated.
+// 471 of 491 strings are generated.
 // These are hand-written in StringsManual.kt because they are logic rather
 // than copy:
 //   resetSentDetail — takes more than a language
@@ -383,9 +383,9 @@ object Str {
     }
 
     fun pushQuietFooter(l: Language): String = when (l) {
-        Language.EN -> "Nothing arrives inside this window, except someone mentioning you by name."
-        Language.FA -> "در این بازه چیزی نمی‌رسد، مگر اینکه کسی نام شما را ببرد."
-        Language.TR -> "Bu aralıkta, biri adınızı anmadıkça hiçbir şey ulaşmaz."
+        Language.EN -> "Nothing arrives inside this window, except mentions of your name, messages from colleagues, calls, and replies from support."
+        Language.FA -> "در این بازه چیزی نمی‌رسد، مگر اینکه کسی نام شما را ببرد، همکاری پیام بدهد، تماسی بیاید یا پشتیبانی پاسخ بدهد."
+        Language.TR -> "Bu aralıkta adınızın anılması, ekip arkadaşlarınızın mesajları, aramalar ve destek yanıtları dışında hiçbir şey ulaşmaz."
     }
 
     fun pushThisDevice(l: Language): String = when (l) {
@@ -613,9 +613,9 @@ object Str {
     }
 
     fun availabilityWhenUsingAppHint(l: Language): String = when (l) {
-        Language.EN -> "On: visitors see you as available (only within your schedule, if you turn it on), and chats can be given to you automatically while the panel, the desktop app or the Android app is open. Off: you are invisible, and no chats are given to you automatically."
-        Language.FA -> "روشن: بازدیدکنندگان شما را در دسترس می‌بینند (اگر زمان‌بندی را روشن کنید، فقط در ساعت‌های آن) و تا وقتی پنل یا اپلیکیشن دسکتاپ یا اندروید باز است، گفتگو می‌تواند خودکار به شما سپرده شود. خاموش: نامرئی هستید و هیچ گفتگویی خودکار به شما سپرده نمی‌شود."
-        Language.TR -> "Açık: ziyaretçiler sizi müsait görür (programı açarsanız yalnızca program saatlerinde) ve panel, masaüstü uygulaması ya da Android uygulaması açıkken size otomatik sohbet verilebilir. Kapalı: görünmezsiniz ve size otomatik sohbet verilmez."
+        Language.EN -> "On: visitors see you as available (only within your schedule, if you turn it on), and chats can be given to you automatically while the panel or the desktop app is open; having this app open does not count. Off: you are invisible, and no chats are given to you automatically."
+        Language.FA -> "روشن: بازدیدکنندگان شما را در دسترس می‌بینند (اگر زمان‌بندی را روشن کنید، فقط در ساعت‌های آن) و تا وقتی پنل یا اپلیکیشن دسکتاپ باز است، گفتگو می‌تواند خودکار به شما سپرده شود؛ باز بودن این اپلیکیشن حساب نمی‌شود. خاموش: نامرئی هستید و هیچ گفتگویی خودکار به شما سپرده نمی‌شود."
+        Language.TR -> "Açık: ziyaretçiler sizi müsait görür (programı açarsanız yalnızca program saatlerinde) ve panel ya da masaüstü uygulaması açıkken size otomatik sohbet verilebilir; bu uygulamanın açık olması sayılmaz. Kapalı: görünmezsiniz ve size otomatik sohbet verilmez."
     }
 
     fun availabilitySchedule(l: Language): String = when (l) {
@@ -628,6 +628,12 @@ object Str {
         Language.EN -> "The hours themselves are set in the web console."
         Language.FA -> "خود ساعت‌ها را در کنسول وب تنظیم می‌کنید."
         Language.TR -> "Saatlerin kendisi web konsolundan ayarlanır."
+    }
+
+    fun availabilityLoadFailed(l: Language): String = when (l) {
+        Language.EN -> "Your availability could not be loaded."
+        Language.FA -> "وضعیت دسترس‌پذیری بارگذاری نشد."
+        Language.TR -> "Uygunluk durumunuz yüklenemedi."
     }
 
     fun availabilitySaveFailed(l: Language): String = when (l) {
@@ -772,6 +778,20 @@ object Str {
         Language.EN -> "People who talk to you are added here automatically."
         Language.FA -> "کسانی که با شما گفت‌وگو کنند خودکار این‌جا افزوده می‌شوند."
         Language.TR -> "Sizinle konuşan kişiler buraya otomatik eklenir."
+    }
+
+    /** A contact over the plan's limit: its row, in place of the name. */
+    fun contactLocked(l: Language): String = when (l) {
+        Language.EN -> "Locked contact"
+        Language.FA -> "مخاطب قفل‌شده"
+        Language.TR -> "Kilitli kişi"
+    }
+
+    /** Why, under it. Nothing about changing the plan (App Review). */
+    fun contactLockedReason(l: Language): String = when (l) {
+        Language.EN -> "Over your plan’s contact limit"
+        Language.FA -> "بیش از سقف مخاطبان پلن شما"
+        Language.TR -> "Planınızın kişi sınırının üzerinde"
     }
 
     fun noResults(l: Language): String = when (l) {
@@ -998,6 +1018,13 @@ object Str {
         Language.TR -> "En az 8 karakter kullanın."
     }
 
+    /** The server refused a password change because of the first field. */
+    fun currentPasswordWrong(l: Language): String = when (l) {
+        Language.EN -> "The current password is not right."
+        Language.FA -> "رمز عبور فعلی درست نیست."
+        Language.TR -> "Mevcut parola doğru değil."
+    }
+
     fun activeSessions(l: Language): String = when (l) {
         Language.EN -> "Signed-in devices"
         Language.FA -> "دستگاه‌های واردشده"
@@ -1100,9 +1127,9 @@ object Str {
     }
 
     fun shortcutsEmptyBody(l: Language): String = when (l) {
-        Language.EN -> "Add them in the console under Settings → Shortcuts. Everyone in the workspace can use them."
-        Language.FA -> "در کنسول، از تنظیمات ← میان‌برها اضافه‌شان کنید. همهٔ اعضای فضای کاری می‌توانند از آن‌ها استفاده کنند."
-        Language.TR -> "Konsolda Ayarlar → Kısayollar altından ekleyin. Çalışma alanındaki herkes kullanabilir."
+        Language.EN -> "Add them in the console under Settings → Canned Responses. Everyone in the workspace can use them."
+        Language.FA -> "در کنسول، از تنظیمات ← پاسخ‌های آماده اضافه‌شان کنید. همهٔ اعضای فضای کاری می‌توانند از آن‌ها استفاده کنند."
+        Language.TR -> "Konsolda Ayarlar → Hazır Yanıtlar altından ekleyin. Çalışma alanındaki herkes kullanabilir."
     }
 
     fun shortcutsUnavailableTitle(l: Language): String = when (l) {
@@ -2067,6 +2094,13 @@ object Str {
         Language.TR -> "KB"
     }
 
+    /** Ten Rial, beside an amount of money. */
+    fun toman(l: Language): String = when (l) {
+        Language.EN -> "Toman"
+        Language.FA -> "تومان"
+        Language.TR -> "Tümen"
+    }
+
     fun unitMegabytes(l: Language): String = when (l) {
         Language.EN -> "MB"
         Language.FA -> "مگابایت"
@@ -2175,6 +2209,13 @@ object Str {
         Language.EN -> "Could not send the message"
         Language.FA -> "ارسال پیام ممکن نشد"
         Language.TR -> "Mesaj gönderilemedi"
+    }
+
+    /** The AI let go of the conversation before the operator's words went. */
+    fun sayNowNotManaged(l: Language): String = when (l) {
+        Language.EN -> "The AI no longer handles this conversation. Your message was not sent."
+        Language.FA -> "این گفتگو دیگر در دست هوش مصنوعی نیست. پیام شما ارسال نشد."
+        Language.TR -> "Bu görüşme artık yapay zekâda değil. Mesajınız gönderilmedi."
     }
 
     /**

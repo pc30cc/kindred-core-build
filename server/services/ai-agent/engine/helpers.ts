@@ -143,6 +143,17 @@ export function pickPageNotIndexed(locale: string | undefined): string {
 }
 
 /**
+ * Said in place of a reply that did nothing but report an action the server
+ * did not take: it was not done, and who can help.
+ */
+export function pickActionNotDone(locale: string | undefined): string {
+  const l = (locale || 'en').toLowerCase();
+  if (l.startsWith('fa')) return 'این کار را خودم نمی‌توانم انجام بدهم. اگر بخواهید، بنویسید که با یکی از همکاران صحبت کنید تا کمکتان کند.';
+  if (l.startsWith('tr')) return 'Bunu kendim yapamıyorum. İsterseniz bir temsilciyle görüşmek istediğinizi yazın, ekibimizden biri yardımcı olsun.';
+  return "I can't do that myself. If you'd like, ask to talk to a person and a teammate will help.";
+}
+
+/**
  * The owner's hand-over line (`settings.fallback_message`) when the visitor
  * reads its language, else null (the caller then takes the built-in
  * localized line). It is one string with no language: used only in the
@@ -258,13 +269,14 @@ export async function evaluateNoAnswerHooks(args: {
       const cur = args.triggerMetaRef.get();
       args.triggerMetaRef.set({
         matched: [...cur.matched, ...trig.matchedTriggerIds.map((id, i) => ({ id, name: trig.matchedTriggerNames[i] || id }))],
-        executed: [...cur.executed, ...trig.executed.map((a, i) => ({
+        // A person holding the chat stops an action at the last moment (actionExecutor.ts).
+        executed: [...cur.executed, ...trig.executed.filter((a) => a.executed).map((a, i) => ({
           id: a.sourceId, name: a.sourceName,
           action_type: a.type === 'reply_template' ? 'send_message' : a.type,
           messageId: exec.insertedMessageIds[i] || null,
         }))],
         planned: [...cur.planned, ...trig.planned.map((a) => ({ id: a.sourceId, name: a.sourceName, action_type: a.type, reason: a.skippedReason || a.reason || null }))],
-        skipped: [...cur.skipped, ...trig.skipped.map((a) => ({ id: a.sourceId, name: a.sourceName, reason: a.skippedReason || a.reason || null }))],
+        skipped: [...cur.skipped, ...[...trig.skipped, ...trig.executed.filter((a) => !a.executed)].map((a) => ({ id: a.sourceId, name: a.sourceName, reason: a.skippedReason || a.reason || null }))],
       });
     }
     const wf = evaluateWorkflows(ctx, 'ai_no_answer');

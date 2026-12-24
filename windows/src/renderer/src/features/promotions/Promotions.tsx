@@ -4,6 +4,7 @@ import { ExternalLink, Megaphone, X } from 'lucide-react'
 import { api } from '@/api/client'
 import type { PromoCreative, Promotions } from '@/api/types'
 import { useApp, planValue } from '@/store/app'
+import { forgetWithAccount } from '@/lib/accountData'
 import { featureEnabled, limit } from '@/lib/entitlements'
 import { Button, IconButton } from '@/components/ui'
 import { useT } from '@/hooks/useT'
@@ -54,6 +55,7 @@ const usePromos = create<PromoStore>((set) => ({
     }
   },
 }))
+forgetWithAccount(() => usePromos.setState({ promotions: null, fullscreen: null }))
 
 function safeLink(url?: string | null): string | null {
   return url && /^https:\/\//i.test(url) ? url : null

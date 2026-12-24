@@ -112,7 +112,16 @@ describe('payping verifyPayment (v3)', () => {
     }
   });
 
-  it('ends a payment PayPing refuses (4xx)', async () => {
+  it('keeps the payment pending when PayPing refuses the call, not the payment (token, timeout, rate limit)', async () => {
+    for (const status of [401, 403, 408, 429]) {
+      mockFetch(status, { title: 'Unauthorized' });
+      expect(await paypingProvider.verifyPayment!(config, verifyParams), String(status)).toEqual({ verified: false, providerRef: 'pc-123', status: 'pending' });
+    }
+  });
+
+  it('ends a payment PayPing refuses (any other 4xx)', async () => {
+    mockFetch(404, {});
+    expect((await paypingProvider.verifyPayment!(config, verifyParams)).status).toBe('failed');
     mockFetch(400, { metaData: { code: 15 } });
     expect(await paypingProvider.verifyPayment!(config, verifyParams)).toEqual({ verified: false, providerRef: 'pc-123', status: 'failed' });
   });

@@ -3313,13 +3313,6 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "audit_logs_user_id_profiles_fkey"
-            columns: ["user_id"]
-            isOneToOne: false
-            referencedRelation: "profiles"
-            referencedColumns: ["id"]
-          },
-          {
             foreignKeyName: "audit_logs_workspace_id_fkey"
             columns: ["workspace_id"]
             isOneToOne: false
@@ -7240,7 +7233,7 @@ export type Database = {
         Row: {
           body: string
           created_at: string
-          created_by: string
+          created_by: string | null
           id: string
           is_active: boolean
           last_used_at: string | null
@@ -7254,7 +7247,7 @@ export type Database = {
         Insert: {
           body: string
           created_at?: string
-          created_by: string
+          created_by?: string | null
           id?: string
           is_active?: boolean
           last_used_at?: string | null
@@ -7268,7 +7261,7 @@ export type Database = {
         Update: {
           body?: string
           created_at?: string
-          created_by?: string
+          created_by?: string | null
           id?: string
           is_active?: boolean
           last_used_at?: string | null
@@ -17885,7 +17878,7 @@ export type Database = {
           acceptance_method: string
           accepted_at: string
           id: string
-          invitation_id: string
+          invitation_id: string | null
           ip: string | null
           locale: string | null
           privacy_content_hash: string
@@ -17900,7 +17893,7 @@ export type Database = {
           acceptance_method: string
           accepted_at?: string
           id?: string
-          invitation_id: string
+          invitation_id?: string | null
           ip?: string | null
           locale?: string | null
           privacy_content_hash: string
@@ -17915,7 +17908,7 @@ export type Database = {
           acceptance_method?: string
           accepted_at?: string
           id?: string
-          invitation_id?: string
+          invitation_id?: string | null
           ip?: string | null
           locale?: string | null
           privacy_content_hash?: string

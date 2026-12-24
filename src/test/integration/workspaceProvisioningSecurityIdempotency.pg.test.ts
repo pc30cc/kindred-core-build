@@ -29,7 +29,7 @@
  * as Part A): POST /api/workspaces/provision-account's route-level
  * contract — 401 unauthenticated, 403 unverified, idempotent on repeat and
  * concurrent calls, GET /api/workspaces/account still unshadowed, and
- * POST /api/workspaces (create_workspace_atomic via service_role) still
+ * POST /api/workspaces (create_workspace_within_limit via service_role) still
  * works now that authenticated has lost direct EXECUTE.
  *
  * Driven by TEST_DATABASE_URL (or the legacy CLEAN_INSTALL_DATABASE_URL) —
@@ -227,8 +227,11 @@ function makePgServiceClient(pg: PgTestClient) {
         await pg.query(`SELECT public.provision_account_on_signup($1)`, [args._user_id]);
         return { data: null, error: null };
       }
-      if (name === 'create_workspace_atomic') {
-        const r = await pg.query(`SELECT public.create_workspace_atomic($1, $2, $3, $4) AS result`, [args._account_id, args._name, args._slug, args._user_id]);
+      if (name === 'create_workspace_within_limit') {
+        const r = await pg.query(
+          `SELECT public.create_workspace_within_limit($1, $2, $3, $4) AS result`,
+          [args._account_id, args._name, args._user_id, args._max_workspaces],
+        );
         return { data: r.rows[0].result, error: null };
       }
       if (name === 'is_workspace_member') {

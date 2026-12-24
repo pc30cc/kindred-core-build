@@ -1,8 +1,8 @@
 /**
  * SEO Performance Auditing — business logic. Owns `seo_performance_audits`
  * and `seo_performance_results`; mirrors server/services/seo/backlinkService.ts's
- * shape (resolve crawl → resolve limits → check frequency → select
- * candidate pages → enqueue a background_jobs row → insert one pending
+ * shape (resolve crawl → resolve limits → select candidate pages → start
+ * the audit with its background_jobs row in one step → insert one pending
  * result row per selected page → return the created audit row).
  *
  * Unlike Backlinks (one vendor call per scan), a performance audit fetches
@@ -10,13 +10,13 @@
  * pages of the crawl, so it pre-creates one `seo_performance_results` row
  * per selected page (status='pending') for the worker to fill in.
  */
-import { cooldownRetryAfterSeconds } from './cooldown.js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { enqueueJob, requestJobCancel, cancelQueuedJob, getJob } from '../jobs/queue.js';
+import { requestJobCancel, cancelQueuedJob, getJob, hasJobEnded } from '../jobs/queue.js';
 import { getCrawl } from './crawlService.js';
 import { getCrawlPages } from './canonicalRepository.js';
-import { resolvePerformanceLimits, getMostRecentPerformanceAuditStart } from './performanceLimits.js';
+import { resolvePerformanceLimits } from './performanceLimits.js';
+import { startSeoRun } from './startRun.js';
 
 export type PerformanceAuditLimitReason = 'crawl_not_found' | 'frequency_limit' | 'module_not_available';
 
@@ -88,45 +88,27 @@ export async function createPerformanceAudit(
   if (limits.seo_performance_max_pages_per_audit <= 0) {
     throw new PerformanceAuditLimitError('module_not_available', 'Performance auditing is not available on this plan');
   }
-  const auditWait = cooldownRetryAfterSeconds(
-    await getMostRecentPerformanceAuditStart(config, args.crawlId),
-    limits.seo_performance_audit_frequency_hours,
-  );
-  if (auditWait > 0) {
-    throw new PerformanceAuditLimitError('frequency_limit', 'This crawl was audited for performance too recently', auditWait);
-  }
 
   const sb = getServiceClient(config);
   const candidates = await selectCandidatePages(config, args.crawlId, limits.seo_performance_max_pages_per_audit);
 
-  // job_id is NOT NULL + FK'd on seo_performance_audits, so the
-  // background_jobs row must exist first. Payload stays generic (just
-  // {crawlId}, for job-list observability) — the worker reads everything
-  // else from the seo_performance_audits row itself.
-  const job = await enqueueJob(config, {
-    workspaceId: args.workspaceId,
-    jobType: 'seo_performance_audit',
-    subjectType: 'seo_crawl',
-    subjectId: args.crawlId,
-    createdBy: args.userId,
-    payload: { crawlId: args.crawlId },
-  });
-
-  const { data: audit, error } = await sb
-    .from('seo_performance_audits')
-    .insert({
-      job_id: job.id,
+  const started = await startSeoRun<SeoPerformanceAuditRow>(config, {
+    kind: 'seo_performance_audit',
+    run: {
       workspace_id: args.workspaceId,
       website_id: crawl.website_id,
       crawl_id: args.crawlId,
       provider: 'pagespeed',
       max_pages: limits.seo_performance_max_pages_per_audit,
       created_by: args.userId,
-    })
-    .select('*')
-    .single();
-  if (error || !audit) throw new Error(`create_performance_audit_failed: ${error?.message}`);
-  const auditRow = audit as SeoPerformanceAuditRow;
+    },
+    cooldownHours: limits.seo_performance_audit_frequency_hours,
+  });
+  if (started.verdict === 'frequency_limit') {
+    throw new PerformanceAuditLimitError('frequency_limit', 'This crawl was audited for performance too recently', started.retryAfterSeconds);
+  }
+  if (started.verdict !== 'started') throw new Error(`create_performance_audit_failed: ${started.verdict}`);
+  const auditRow = started.run;
 
   if (candidates.length > 0) {
     const rows = candidates.map((p) => ({
@@ -138,7 +120,13 @@ export async function createPerformanceAudit(
       status: 'pending',
       audit_id: auditRow.id,
     }));
-    await sb.from('seo_performance_results').insert(rows);
+    const { error: pagesError } = await sb.from('seo_performance_results').insert(rows);
+    if (pagesError) {
+      // Without its pages the audit would end as completed with nothing in it.
+      await cancelQueuedJob(config, auditRow.job_id);
+      await sb.from('seo_performance_audits').update({ status: 'failed', error_category: 'internal_error', finished_at: new Date().toISOString() }).eq('id', auditRow.id);
+      throw new Error(`create_performance_audit_pages_failed: ${pagesError.message}`);
+    }
   }
 
   return auditRow;
@@ -184,7 +172,7 @@ export async function requestPerformanceAuditCancel(config: ServerConfig, worksp
   await requestJobCancel(config, audit.job_id);
   await cancelQueuedJob(config, audit.job_id);
   const job = await getJob(config, audit.job_id);
-  if (job && job.status === 'cancelled') {
+  if (job && hasJobEnded(job)) {
     await sb.from('seo_performance_audits').update({ status: 'cancelled', finished_at: new Date().toISOString() }).eq('id', auditId).in('status', ['queued', 'running', 'processing']);
   }
   return { ok: true };

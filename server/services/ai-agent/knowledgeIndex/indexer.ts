@@ -119,28 +119,181 @@ async function ensureIndexingRun(
   });
 }
 
+type SourceRef = Pick<IndexSourceInput, 'workspaceId' | 'sourceType' | 'sourceId'>;
+type EmbedOptions = {
+  remainingEmbedBudget?: number;
+  /** AI billing — Run owning this indexing job's embedding usage. */
+  runCtx?: import('../../ai-billing/runContext.js').AiRunContext | null;
+};
+
+/**
+ * The vectors of a source's chunks, by their index; `result` counts what
+ * became of the others.
+ *
+ * Phase 6-S5-R7 — STRICT validation: a provider may return
+ * a short/long vector, a non-array, or NaN/Infinity entries. Writing such a
+ * value produces a silently unusable index row, so anything that is not a
+ * finite vector of the provider's exact dimensionality is counted as an
+ * embedding FAILURE and never persisted.
+ */
+async function embedChunks(
+  config: ServerConfig,
+  source: SourceRef,
+  toEmbed: { i: number; content: string }[],
+  embedder: EmbeddingProvider | undefined,
+  opts: EmbedOptions | undefined,
+  result: IndexSourceResult,
+): Promise<Map<number, number[]>> {
+  const vectors: Map<number, number[]> = new Map();
+  if (!toEmbed.length || !embedder || !isUsableEmbeddingProvider(embedder)) return vectors;
+  const budget = opts?.remainingEmbedBudget ?? toEmbed.length;
+  const slice = toEmbed.slice(0, Math.max(0, budget));
+  result.embeddingsPending = toEmbed.length - slice.length;
+  if (!slice.length) return vectors;
+  const ownCtx = opts?.runCtx
+    ? null
+    : await ensureIndexingRun(config, source.workspaceId, source.sourceType, source.sourceId, embedder);
+  const embedCtx = opts?.runCtx ?? ownCtx;
+  const expected = embedder.dimensions;
+  const ownProvider = embedder.scope === 'workspace';
+  let refused = 0;
+  let takesTexts = false;
+  const embedBatch = async (batch: typeof slice): Promise<void> => {
+    let out: number[][];
+    try {
+      out = await embedder.embedTexts(batch.map((t) => t.content), { runCtx: embedCtx });
+    } catch (err) {
+      if (!TEXT_REFUSED.has(classifyAttemptError(err).cls)) throw err;
+      // One text of the batch is refused, and the whole batch with it:
+      // nothing was made or billed. Halved until that text is alone.
+      if (batch.length === 1) {
+        if (!takesTexts) {
+          // It took no text of this source so far: is it the text, or any
+          // text? A question of ours, so it is on no run of the workspace.
+          await embedder.embedTexts([PLAIN_TEXT], { runCtx: null }).catch((plainErr: unknown) => {
+            if (ownProvider && TEXT_REFUSED.has(classifyAttemptError(plainErr).cls)) result.providerRefuses = true;
+            throw plainErr;
+          });
+          takesTexts = true;
+        }
+        refused += 1;
+        console.warn('[knowledgeIndex.indexer] the provider refuses a text:', JSON.stringify({ source: source.sourceId, chunk: batch[0].i }), (err as Error | null)?.message);
+        return;
+      }
+      const half = Math.ceil(batch.length / 2);
+      await embedBatch(batch.slice(0, half));
+      await embedBatch(batch.slice(half));
+      return;
+    }
+    takesTexts = true;
+    let usable = 0;
+    batch.forEach((t, idx) => {
+      const v = Array.isArray(out) ? out[idx] : undefined;
+      if (!isValidEmbedding(v, expected)) return;
+      vectors.set(t.i, v as number[]);
+      usable += 1;
+    });
+    if (usable === batch.length) return;
+    console.warn(
+      '[knowledgeIndex.indexer] rejected invalid embeddings',
+      JSON.stringify({ expected, requested: batch.length, accepted: usable }),
+    );
+    // These vectors were made, and billed: asking the same again would be, too.
+    if (usable > 0) refused += batch.length - usable;
+    else if (ownProvider) result.providerRefuses = true;
+  };
+  try {
+    // Batch by batch, so that what one batch gave (and was billed) is
+    // kept when a later one fails.
+    for (let at = 0; at < slice.length && !result.providerRefuses; at += EMBED_BATCH_SIZE) {
+      await embedBatch(slice.slice(at, at + EMBED_BATCH_SIZE));
+    }
+  } catch (err) {
+    if (ownProvider && MODEL_REFUSED.has(classifyAttemptError(err).cls)) result.providerRefuses = true;
+    console.warn('[knowledgeIndex.indexer] embedding batch failed:', (err as Error | null)?.message);
+  } finally {
+    const missing = slice.length - vectors.size;
+    result.embeddingsGenerated = vectors.size;
+    result.embeddingsRefused = result.providerRefuses ? missing : refused;
+    result.embeddingFailures = missing - result.embeddingsRefused;
+    // Settle only the Run we opened ourselves; a caller-owned Run is
+    // settled at its own business-operation boundary.
+    if (ownCtx) {
+      try {
+        const billing = await import('../../ai-billing/runContext.js');
+        if (ownCtx.stepSeq > 0) await billing.settleAiRun(config, ownCtx);
+        else await billing.failAiRun(config, ownCtx, 'no_billable_usage');
+      } catch (e) {
+        console.warn('[ai-billing] kb index run not closed:', (e as Error | null)?.message);
+      }
+    }
+  }
+  return vectors;
+}
+
+const emptyResult = (): IndexSourceResult => ({
+  ok: true,
+  chunksCreated: 0,
+  chunksUpdated: 0,
+  chunksSkipped: 0,
+  chunksDeleted: 0,
+  embeddingsGenerated: 0,
+  embeddingFailures: 0,
+  embeddingsRefused: 0,
+  embeddingsPending: 0,
+});
+
+/** Vectors written at a time by embedStoredChunks. */
+const VECTOR_WRITES = 10;
+
+/**
+ * Embeds the chunks a source has stored without a vector, from their stored
+ * text. Only the vector is written, and only beside the text it was made of:
+ * a chunk that changed meanwhile, or got its vector, is left as it is.
+ */
+export async function embedStoredChunks(
+  config: ServerConfig,
+  source: SourceRef,
+  embedder: EmbeddingProvider,
+  opts?: EmbedOptions,
+): Promise<IndexSourceResult> {
+  const sb = getServiceClient(config);
+  const result = emptyResult();
+  const failed = (errorCode: IndexSourceErrorCode): IndexSourceResult => Object.assign(result, { ok: false, errorCode, retryable: true });
+  const { data: stored, error } = await readRowsByKey<{ id: string; chunk_index: number; content: string; content_hash: string }>('id', (after, size) => keyPage(sb
+    .from('ai_knowledge_chunks')
+    .select('id, chunk_index, content, content_hash')
+    .eq('workspace_id', source.workspaceId)
+    .eq('source_type', source.sourceType)
+    .eq('source_id', source.sourceId)
+    .eq('status', 'active')
+    .is('embedding', null), 'id', after, size));
+  if (error) return failed('chunk_read_failed');
+
+  stored.sort((a, b) => a.chunk_index - b.chunk_index);
+  const vectors = await embedChunks(config, source, stored.map((c) => ({ i: c.chunk_index, content: c.content })), embedder, opts, result);
+  const made = stored.filter((c) => vectors.has(c.chunk_index));
+  for (let at = 0; at < made.length; at += VECTOR_WRITES) {
+    const written = await Promise.all(made.slice(at, at + VECTOR_WRITES).map((c) => sb
+      .from('ai_knowledge_chunks')
+      .update({ embedding: vectorToSql(vectors.get(c.chunk_index)!), embedding_provider: embedder.name, embedding_model: embedder.model })
+      .eq('id', c.id)
+      .eq('content_hash', c.content_hash)
+      .is('embedding', null)));
+    if (written.some((w) => w.error)) return failed('chunk_write_failed');
+  }
+  result.chunksUpdated = made.length;
+  return result;
+}
+
 export async function indexSource(
   config: ServerConfig,
   input: IndexSourceInput,
   embedder?: EmbeddingProvider,
-  opts?: {
-    remainingEmbedBudget?: number;
-    /** AI billing — Run owning this indexing job's embedding usage. */
-    runCtx?: import('../../ai-billing/runContext.js').AiRunContext | null;
-  },
+  opts?: EmbedOptions,
 ): Promise<IndexSourceResult> {
   const sb = getServiceClient(config);
-  const result: IndexSourceResult = {
-    ok: true,
-    chunksCreated: 0,
-    chunksUpdated: 0,
-    chunksSkipped: 0,
-    chunksDeleted: 0,
-    embeddingsGenerated: 0,
-    embeddingFailures: 0,
-    embeddingsRefused: 0,
-    embeddingsPending: 0,
-  };
+  const result = emptyResult();
 
   // If chunks empty → mark all existing as deleted (source removed/unpublished).
   if (!input.chunks.length) {
@@ -213,97 +366,7 @@ export async function indexSource(
     if (textChanged || !prev.embedding) toEmbed.push({ i: c.index, content: c.content });
   }
 
-  // Embed in batch. Phase 6-S5-R7 — STRICT validation: a provider may return
-  // a short/long vector, a non-array, or NaN/Infinity entries. Writing such a
-  // value produces a silently unusable index row, so anything that is not a
-  // finite vector of the provider's exact dimensionality is counted as an
-  // embedding FAILURE and never persisted.
-  const vectors: Map<number, number[]> = new Map();
-  if (toEmbed.length && embedder && isUsableEmbeddingProvider(embedder)) {
-    const budget = opts?.remainingEmbedBudget ?? toEmbed.length;
-    const slice = toEmbed.slice(0, Math.max(0, budget));
-    result.embeddingsPending = toEmbed.length - slice.length;
-    if (slice.length) {
-      const ownCtx = opts?.runCtx
-        ? null
-        : await ensureIndexingRun(config, input.workspaceId, input.sourceType, input.sourceId, embedder);
-      const embedCtx = opts?.runCtx ?? ownCtx;
-      const expected = embedder.dimensions;
-      const ownProvider = embedder.scope === 'workspace';
-      let refused = 0;
-      let takesTexts = false;
-      const embedBatch = async (batch: typeof slice): Promise<void> => {
-        let out: number[][];
-        try {
-          out = await embedder.embedTexts(batch.map((t) => t.content), { runCtx: embedCtx });
-        } catch (err) {
-          if (!TEXT_REFUSED.has(classifyAttemptError(err).cls)) throw err;
-          // One text of the batch is refused, and the whole batch with it:
-          // nothing was made or billed. Halved until that text is alone.
-          if (batch.length === 1) {
-            if (!takesTexts) {
-              // It took no text of this source so far: is it the text, or any
-              // text? A question of ours, so it is on no run of the workspace.
-              await embedder.embedTexts([PLAIN_TEXT], { runCtx: null }).catch((plainErr: unknown) => {
-                if (ownProvider && TEXT_REFUSED.has(classifyAttemptError(plainErr).cls)) result.providerRefuses = true;
-                throw plainErr;
-              });
-              takesTexts = true;
-            }
-            refused += 1;
-            console.warn('[knowledgeIndex.indexer] the provider refuses a text:', JSON.stringify({ source: input.sourceId, chunk: batch[0].i }), (err as Error | null)?.message);
-            return;
-          }
-          const half = Math.ceil(batch.length / 2);
-          await embedBatch(batch.slice(0, half));
-          await embedBatch(batch.slice(half));
-          return;
-        }
-        takesTexts = true;
-        let usable = 0;
-        batch.forEach((t, idx) => {
-          const v = Array.isArray(out) ? out[idx] : undefined;
-          if (!isValidEmbedding(v, expected)) return;
-          vectors.set(t.i, v as number[]);
-          usable += 1;
-        });
-        if (usable === batch.length) return;
-        console.warn(
-          '[knowledgeIndex.indexer] rejected invalid embeddings',
-          JSON.stringify({ expected, requested: batch.length, accepted: usable }),
-        );
-        // These vectors were made, and billed: asking the same again would be, too.
-        if (usable > 0) refused += batch.length - usable;
-        else if (ownProvider) result.providerRefuses = true;
-      };
-      try {
-        // Batch by batch, so that what one batch gave (and was billed) is
-        // kept when a later one fails.
-        for (let at = 0; at < slice.length && !result.providerRefuses; at += EMBED_BATCH_SIZE) {
-          await embedBatch(slice.slice(at, at + EMBED_BATCH_SIZE));
-        }
-      } catch (err) {
-        if (ownProvider && MODEL_REFUSED.has(classifyAttemptError(err).cls)) result.providerRefuses = true;
-        console.warn('[knowledgeIndex.indexer] embedding batch failed:', (err as Error | null)?.message);
-      } finally {
-        const missing = slice.length - vectors.size;
-        result.embeddingsGenerated = vectors.size;
-        result.embeddingsRefused = result.providerRefuses ? missing : refused;
-        result.embeddingFailures = missing - result.embeddingsRefused;
-        // Settle only the Run we opened ourselves; a caller-owned Run is
-        // settled at its own business-operation boundary.
-        if (ownCtx) {
-          try {
-            const billing = await import('../../ai-billing/runContext.js');
-            if (ownCtx.stepSeq > 0) await billing.settleAiRun(config, ownCtx);
-            else await billing.failAiRun(config, ownCtx, 'no_billable_usage');
-          } catch (e) {
-            console.warn('[ai-billing] kb index run not closed:', (e as Error | null)?.message);
-          }
-        }
-      }
-    }
-  }
+  const vectors = await embedChunks(config, input, toEmbed, embedder, opts, result);
 
   // Two writes: an upsert sets every column that any of its rows names, so
   // the rows that set their vector never go with those that keep theirs.

@@ -18,6 +18,7 @@ import {
 import { aiAgentFileKey } from '../../storage/keys.js';
 import { chunkText } from '../knowledgeIndex/chunker.js';
 import { indexSource, getEmbedderForWorkspace, type IndexSourceResult } from '../knowledgeIndex/indexer.js';
+import { enqueueKnowledgeBaseCatchup } from '../knowledgeIndex/kbEvents.js';
 import { resolveAiAgentDataLimits } from '../limits.js';
 import { ANSWERING_SOURCE_STATUSES } from '../sourcePolicy.js';
 import { checkStorageUpload } from '../../billing/planStops.js';
@@ -772,6 +773,10 @@ async function finalizeIndex(
     });
     throw new IngestError(code, 400, `final_update_lost_race:${curStatus || 'unknown'}`);
   }
+
+  // What the provider or the AI credit left without a vector is embedded from
+  // the stored text by the worker's next pass; the file is not read again.
+  if (indexed.embeddingFailures > 0) await enqueueKnowledgeBaseCatchup(config, workspaceId);
 
   return {
     source: updated,

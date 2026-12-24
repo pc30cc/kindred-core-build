@@ -3,7 +3,10 @@
  *
  * Used by:
  *   - syncKnowledgeSource(): per-source hooks (publish, q&a save).
- *   - rebuildWorkspaceIndex(): admin/backfill endpoint.
+ *   - rebuildWorkspaceIndex(): admin/backfill endpoint, the worker's passes.
+ *
+ * Uploaded files and websites are read by jobs of their own (sourceWorker.ts);
+ * a rebuild only embeds what those stored without a vector.
  *
  * Cost control: per-rebuild embedding budget capped by plan tier (sane
  * defaults if no plan limits are configured). What one pass leaves without a
@@ -17,11 +20,12 @@ import { getServiceClient } from '../../../supabase.js';
 import { getWorkspacePlanInfo } from '../../../middleware/featureGating.js';
 import { chunkText, chunkQna } from './chunker.js';
 import {
-  indexSource, getEmbedderForWorkspace, type IndexSourceInput, type IndexSourceResult, type SourceType,
+  indexSource, embedStoredChunks, getEmbedderForWorkspace, type IndexSourceInput, type IndexSourceResult, type SourceType,
 } from './indexer.js';
 import { isUsableEmbeddingProvider, type EmbeddingProvider } from '../embeddings/index.js';
 import { isAllowanceExhausted } from '../../ai-billing/errors.js';
 import { getOrCreateSettings } from '../settings.js';
+import { deriveWebPageParentSourceId, isAnsweringSourceStatus } from '../sourcePolicy.js';
 import { isKbArticleLocked, resolveKbLock } from '../../knowledge-base/locks.js';
 import { readRows, readRowsByKey, keyPage } from '../../../lib/pagedRows.js';
 import { planFallbackSlug } from '../../../../shared/planLimits.js';
@@ -221,13 +225,25 @@ export interface RebuildSummary {
   embeddingFailures: number;
   /** Chunks the provider will not embed as they are: found by their words, and nothing waits for them. */
   embeddingsRefused: number;
-  /** Chunks without a vector this pass did not come to (its budget, or a provider that is down). */
+  /** Chunks without a vector this pass did not come to (its budget, a provider that is down, or a source being read right now). */
   embeddingsPending: number;
   embeddingProvider: string;
   embeddingModel: string;
   embeddingBudget: number;
   embeddingBudgetUsed: number;
   sourcesProcessed: number;
+}
+
+/** The number of embedded chunks the panel shows on a file or a website, as its last sync left it. */
+async function writeEmbeddedCount(
+  sb: ReturnType<typeof getServiceClient>, workspaceId: string, dataSourceId: string, sourceType: SourceType,
+): Promise<void> {
+  const chunks = sb.from('ai_knowledge_chunks')
+    .select('id', { count: 'exact', head: true })
+    .eq('workspace_id', workspaceId).eq('source_type', sourceType).eq('status', 'active').not('embedding', 'is', null);
+  const { count, error } = await (sourceType === 'file' ? chunks.eq('source_id', dataSourceId) : chunks.like('source_id', `${dataSourceId}:%`));
+  if (error || count === null) return;
+  await sb.from('ai_data_sources').update({ embedded_chunks: count }).eq('id', dataSourceId).eq('workspace_id', workspaceId);
 }
 
 export async function rebuildWorkspaceIndex(
@@ -485,6 +501,55 @@ export async function rebuildWorkspaceIndex(
     // `fail` keeps the FIRST code, so the precise upstream classification is
     // preserved; a block with no earlier cause is attributed to the skip itself.
     fail(reconciliationFailed ? 'chunk_reconciliation_failed' : 'reconciliation_skipped_untrusted');
+  }
+
+  // 5) Uploaded files and the pages of websites
+  //
+  // Their text is read by jobs of their own (sourceWorker.ts), never here:
+  // what such a job stored without a vector is embedded from the stored text.
+  // After the sweep, which does not depend on it.
+  if (isUsableEmbeddingProvider(embedder)) {
+    const { data: bare, error: bareError } = await readRowsByKey<{ id: string; source_type: SourceType; source_id: string }>('id', (after, size) => keyPage(sb
+      .from('ai_knowledge_chunks')
+      .select('id, source_type, source_id')
+      .eq('workspace_id', workspaceId)
+      .in('source_type', ['file', 'web_page'])
+      .eq('status', 'active')
+      .is('embedding', null), 'id', after, size));
+    if (bareError) fail('chunk_query_failed');
+    const sources = new Map<string, { sourceType: SourceType; sourceId: string; dataSourceId: string; chunks: number }>();
+    for (const { source_type: sourceType, source_id: sourceId } of bareError ? [] : bare) {
+      const key = `${sourceType}:${sourceId}`;
+      const source = sources.get(key)
+        ?? { sourceType, sourceId, dataSourceId: sourceType === 'file' ? sourceId : deriveWebPageParentSourceId(sourceId, null), chunks: 0 };
+      source.chunks += 1;
+      sources.set(key, source);
+    }
+    const embedded = new Map<string, SourceType>();
+    for (const { sourceType, sourceId, dataSourceId, chunks } of sources.values()) {
+      // Asked just before its turn: a source that is being read embeds what it
+      // lacks itself, and a text is not embedded (and billed) by both.
+      const { data: source, error } = await sb.from('ai_data_sources')
+        .select('status').eq('id', dataSourceId).eq('workspace_id', workspaceId).maybeSingle();
+      if (error) { fail('chunk_query_failed'); break; }
+      if (!isAnsweringSourceStatus(source?.status)) continue;
+      if (source?.status === 'syncing' || remainingBudget <= 0) {
+        summary.embeddingsPending += chunks;
+        continue;
+      }
+      try {
+        const result = await embedStoredChunks(config, { workspaceId, sourceType, sourceId }, embedder, { remainingEmbedBudget: remainingBudget });
+        applyIndexResult(result);
+        summary.sourcesProcessed += 1;
+        if (result.embeddingsGenerated > 0) embedded.set(dataSourceId, sourceType);
+      } catch (err) {
+        console.warn(`[ai-agent.knowledgeIndex.sync] ${sourceType} billing denial:`, errorMessage(err));
+        billingDenial = isAllowanceExhausted(err) ? 'credit' : 'billing';
+        remainingBudget = 0;
+        summary.embeddingsPending += chunks;
+      }
+    }
+    for (const [dataSourceId, sourceType] of embedded) await writeEmbeddedCount(sb, workspaceId, dataSourceId, sourceType);
   }
 
   summary.embeddingBudgetUsed = budget - remainingBudget;

@@ -15,7 +15,7 @@ import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 
 type Dict = Record<string, unknown>;
-interface ConsoleProps { callId: string; token: string; onEnd: () => Promise<void>; onEndedConfirmed: (goesOn?: boolean) => void; onAttention: () => void; onReconnect: () => Promise<unknown>; externalEndedReason: string | null }
+interface ConsoleProps { callId: string; token: string; onEnd: () => Promise<void>; onEndedConfirmed: (goesOn?: boolean) => void; onElsewhere: () => void; onAttention: () => void; onReconnect: () => Promise<unknown>; externalEndedReason: string | null }
 const h = vi.hoisted(() => ({
   queue: [] as Record<string, unknown>[],
   calls: {} as Record<string, Record<string, unknown>>,
@@ -291,6 +291,13 @@ describe('signing out during the call', () => {
     act(() => (h.console as ConsoleProps).onEndedConfirmed());
     await runBeforeSignOut();
     expect(h.end).toHaveBeenCalledTimes(1);
+  });
+
+  it('one the operator opened somewhere else is left alone', async () => {
+    await onCallA();
+    act(() => (h.console as ConsoleProps).onElsewhere());
+    await act(async () => { await runBeforeSignOut(); });
+    expect(h.end).not.toHaveBeenCalled();
   });
 
   it('a call handed to the team waits for the team', async () => {

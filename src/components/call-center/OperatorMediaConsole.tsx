@@ -93,6 +93,8 @@ export interface OperatorMediaConsoleProps {
    * call open in another tab or on their phone.
    */
   onEndedConfirmed?: (goesOn: boolean) => void;
+  /** At once when the operator opened the call in another tab or on their phone, while the console still says so. */
+  onElsewhere?: () => void;
   onError?: (error: string) => void;
   /** Something here waits for the operator: an offer to join or end again, why the call could not be joined, a visitor who does not come. */
   onAttention?: () => void;
@@ -176,7 +178,7 @@ function cameraNotice(e: unknown): string {
 export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   const {
     callId, callType, connect, token, visitorName,
-    onEnd, onReconnect, externalEndedReason, onEndedConfirmed, onError, onAttention,
+    onEnd, onReconnect, externalEndedReason, onEndedConfirmed, onElsewhere, onError, onAttention,
     toolbarSlot, statusSlot,
   } = props;
   const { t } = useTranslation();
@@ -261,6 +263,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
 
   const needsOperator = visitorLate || phase === 'error' || phase === 'reconnect_failed' || phase === 'token_expired' || phase === 'backend_end_failed';
   useEffect(() => { if (needsOperator) onAttention?.(); }, [needsOperator, onAttention]);
+  useEffect(() => { if (phase === 'elsewhere') onElsewhere?.(); }, [phase, onElsewhere]);
 
   // The call's time runs from when the visitor is in it, over reconnects.
   useEffect(() => {

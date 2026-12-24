@@ -70,10 +70,11 @@ const COLLEAGUE = 'operator:aaaaaaaaaaaaaaaa';
 const connect = { supported: true, provider: 'livekit', server_url: 'wss://lk.test', room_id: 'room-1' };
 const closed = vi.fn();
 const asks = vi.fn();
+const moved = vi.fn();
 const onReconnect = vi.fn(async () => ({ token: 'token-2', connect }));
 
 beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { cleanup(); vi.useRealTimers(); lk.rooms = []; lk.already = []; lk.refused = {}; lk.opening = null; lk.published = []; lk.captured = []; lk.turned = []; callType = 'audio'; ending = async () => {}; closed.mockClear(); asks.mockClear(); onReconnect.mockClear(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); lk.rooms = []; lk.already = []; lk.refused = {}; lk.opening = null; lk.published = []; lk.captured = []; lk.turned = []; callType = 'audio'; ending = async () => {}; closed.mockClear(); asks.mockClear(); moved.mockClear(); onReconnect.mockClear(); });
 
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const room = () => lk.rooms[lk.rooms.length - 1] as FakeRoom;
@@ -97,7 +98,7 @@ async function call(...inRoom: string[]) {
     <I18nProvider initialLocale="en" initialTranslations={en}>
       <OperatorMediaConsole
         callId="call-1" callType={callType} connect={connect} token="token-1" visitorName="Visitor"
-        onEnd={() => ending()} onReconnect={onReconnect} onEndedConfirmed={closed} onAttention={asks}
+        onEnd={() => ending()} onReconnect={onReconnect} onEndedConfirmed={closed} onElsewhere={moved} onAttention={asks}
       />
     </I18nProvider>,
   );
@@ -205,6 +206,7 @@ describe('operator console: the call opened somewhere else by the same operator'
     expect(phaseShown(en.callCenter.console.elsewhere)).toBe(true);
     expect(phaseShown(PHASE.visitor_disconnected)).toBe(false);
     expect(phaseShown(en.callCenter.console.visitorLeft)).toBe(false);
+    expect(moved).toHaveBeenCalledTimes(1);
     await wait(5_000);
     // Closed as a call that goes on: nothing about it is over.
     expect(closed.mock.calls).toEqual([[true]]);
@@ -215,6 +217,7 @@ describe('operator console: the call opened somewhere else by the same operator'
     await act(async () => { room().emit('Disconnected', 5); });
     await wait(3_000);
     expect(closed.mock.calls).toEqual([[false]]);
+    expect(moved).not.toHaveBeenCalled();
   });
 
   it('while the operator ends the call: it is ended', async () => {

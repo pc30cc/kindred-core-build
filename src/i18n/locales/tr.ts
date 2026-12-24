@@ -746,6 +746,8 @@ const tr: TranslationKeys = {
   },
   common: {
     retry: 'Tekrar dene',
+    loadFailed: 'Yüklenemedi.',
+    deleteFailed: 'Silinemedi. Lütfen tekrar deneyin.',
     serverUnreachable: 'Sunucuya ulaşılamıyor',
     serverUnreachableHint: 'İnternet bağlantınızı kontrol edin. Denemeye devam ediyoruz.',
     loading: 'Yükleniyor...',
@@ -1018,7 +1020,6 @@ const tr: TranslationKeys = {
     workspaceSettings: 'Çalışma alanı ayarları',
     inviteOperator: 'Operatör davet et',
     getHelp: 'Yardım al',
-    whatsNew: 'Yenilikler',
     search: 'Ara',
   },
   public: {
@@ -12426,6 +12427,7 @@ const tr: TranslationKeys = {
     title: 'Eklentiler',
     subtitle: 'Harici kanalları ve servisleri çalışma alanınıza bağlayın.',
     catalogEmpty: 'Henüz kullanılabilir eklenti yok.',
+    confirmUninstall: '{{name}} kaldırılsın mı? Bağlantısı kesilir ve saklanan kimlik bilgileri silinir; yeniden kullanmak için baştan bağlamanız gerekir. Konuşmalarınız korunur.',
     search: 'Eklenti ara…',
     noResults: 'Aramanızla eşleşen eklenti yok.',
     filterAll: 'Tümü',
@@ -12593,7 +12595,6 @@ const tr: TranslationKeys = {
       actions: {
         test: 'Bağlantıyı test et',
         sync: 'Şimdi eşitle',
-        rotate: 'Kimlik bilgilerini yenile',
         disconnect: 'Bağlantıyı kes',
         disconnectConfirm: 'Bu mağazanın {{brandPlugin}} bağlantısı kesilsin mi?',
       },
@@ -12763,6 +12764,8 @@ const tr: TranslationKeys = {
       accessToken: "Kalıcı erişim belirteci",
       accessTokenHint: "whatsapp_business_messaging iznine sahip bir System User belirteci.",
       businessAccountId: "WhatsApp İşletme Hesabı Kimliği",
+      appSecret: 'Uygulama Gizli Anahtarı (App Secret)',
+      appSecretHint: 'İsteğe bağlı. Meta uygulamanızın App Secret değeri (App settings > Basic). Girildiğinde yalnızca Meta’nın imzaladığı gelen mesajlar kabul edilir. Belirteci her değiştirdiğinizde yeniden girin.',
       webhookSetupTitle: "Webhook’u Meta panosunda yapılandırın",
       webhookSetupHint: "Bu geri arama adresini ve doğrulama belirtecini Meta uygulamanızın Webhooks bölümüne girin ve messages olayına abone olun.",
       callbackUrl: "Callback URL",
@@ -12863,6 +12866,7 @@ const tr: TranslationKeys = {
       applyBranding: 'Markayı uygula',
       brandingApplied: 'Bot markası güncellendi.',
       brandingUnsupported: '{{provider}} bot profili API’si sunmaz: görünen ad ve açıklamalar {{provider}} BotFather üzerinden ayarlanmalıdır. Buradaki değerler kaydedilir ve bu çalışma alanında kullanılır.',
+      operationPending: 'İstek gönderildi, ancak {{provider}} henüz onaylamadı. Bu sayfayı açık tutun; sonuç burada gösterilecek.',
       brandingFailed: 'Bot markası güncellenemedi.',
       error: {
         duplicateBot: 'Bu bot başka bir çalışma alanına bağlı. Farklı bir bot kullanın.',
@@ -13341,9 +13345,29 @@ const tr: TranslationKeys = {
       },
       errors: {
         limit_reached: 'Planınızdaki maksimum kayıtlı huni sayısına ulaştınız.',
+        invalid_name: 'Huniye bir ad verin.',
+        invalid_steps: 'Bir huni 2 ila 10 adım ister; her adımda bir sayfa adresi ya da olay adı olmalıdır.',
         generic: 'Bu rapor yüklenemedi. Lütfen tekrar deneyin.',
       },
       truncatedNotice: 'Sınırlı bir örnek gösteriliyor — bu aralıktaki trafik hacmi tek bir raporun gösterebileceğinden fazla.',
+      truncatedLatest: 'Bu aralıkta tek bir raporun sayabileceğinden fazla trafik var: rakamlar aralığın son bölümüne ait.',
+      unknown: 'Bilinmiyor',
+      notSet: 'Belirtilmemiş',
+      channel: {
+        direct: 'Doğrudan',
+        organic_search: 'Organik Arama',
+        paid_search: 'Ücretli Arama',
+        organic_social: 'Organik Sosyal',
+        paid_social: 'Ücretli Sosyal',
+        email: 'E-posta',
+        referral: 'Yönlendirme',
+        other: 'Diğer',
+      },
+      device: {
+        desktop: 'Masaüstü',
+        mobile: 'Mobil',
+        tablet: 'Tablet',
+      },
       column: {
         sessions: 'Oturumlar',
         pageviews: 'Sayfa Görüntülemeleri',
@@ -13417,11 +13441,18 @@ const tr: TranslationKeys = {
     botAnalytics: {
       dataSourceNote: 'Hangi arama motoru ve AI/LLM botlarının ziyaret ettiğini görmek için sitenizin web sunucusu veya CDN erişim günlüğünü yükleyin — çoğu bot widget\'ın JavaScript\'ini hiç çalıştırmadığından bu otomatik olarak toplanamaz.',
       errors: {
-        limit_reached: 'Bu günlük, planınızın işleyebileceği maksimum satır sayısını aşıyor.',
+        bot_import_not_in_plan: 'Planınız sunucu günlüğü yüklemeyi içermiyor.',
         bot_import_too_large: 'Bu dosya çok büyük. Lütfen daha küçük bir günlük yükleyin (15MB altı).',
         bot_import_empty: 'Bu dosya boş.',
         bot_import_no_bot_lines: 'Bu dosyada bot/crawler isteği bulunamadı. Her satırında zaman ve User-Agent bulunan ham bir erişim günlüğü olduğunu kontrol edin.',
         generic: 'Bu istek işlenemedi. Lütfen tekrar deneyin.',
+      },
+      category: {
+        ai_assistant: 'AI Asistanı / LLM',
+        search_engine: 'Arama Motoru',
+        seo_tool: 'SEO Aracı',
+        social: 'Sosyal / Bağlantı Önizleme',
+        other: 'Diğer Bot',
       },
       column: {
         visits: 'Ziyaretler',
@@ -13464,6 +13495,8 @@ const tr: TranslationKeys = {
         upload: 'Yükle ve İşle',
         uploading: 'İşleniyor…',
         uploaded: 'Günlük işlendi — {{count}} bot isteği bulundu.',
+        cutAtLimit: 'Dosyanın yalnızca ilk {{count}} satırı okundu: dosya, yükleme başına sınırdan uzun.',
+        unreadableLines: 'Okunamayan satır sayısı: {{count}}.',
         recentImports: 'Son yüklemeler',
         noImports: 'Henüz günlük yüklenmedi.',
         deleteConfirmTitle: 'Bu yükleme silinsin mi?',
@@ -13525,7 +13558,7 @@ const tr: TranslationKeys = {
         noTopicsDescription: 'Ayarlar\'da bir alıcının bir AI asistanına sorabileceği birkaç doğal soru ekleyin (örn. "küçük işletmeler için en iyi canlı sohbet yazılımı").',
         addTopics: 'Konu Ekle',
         runComplete: '{{count}} konu kontrol edildi.',
-        runPartialErrors: '{{count}} konu başarısız oldu — ayrıntılar için konsola bakın.',
+        runPartialErrors: '{{count}} konu başarısız oldu: {{names}}',
       },
       webVisibility: {
         description: 'Marka adınız veya takip edilen bir rakibin adı arandığında kendi sitenizin gerçek organik sonuçlardaki konumu; Rank Tracker\'ın kullandığı aynı sıralama takibi sağlayıcısından.',
@@ -13533,7 +13566,7 @@ const tr: TranslationKeys = {
         notConfiguredTitle: 'Web sıralama kontrolleri henüz kullanılamıyor',
         notConfigured: 'Bu platform henüz bir sıralama takibi sağlayıcısı yapılandırmadı. Bunu etkinleştirmek için lütfen destek ile iletişime geçin.',
         runComplete: '{{count}} terim kontrol edildi.',
-        runPartialErrors: '{{count}} terim başarısız oldu — ayrıntılar için konsola bakın.',
+        runPartialErrors: '{{count}} terim başarısız oldu: {{names}}',
       },
       searchDemand: {
         description: 'Marka adınızı veya takip edilen bir rakibi içeren sorgular için gerçek Google Search Console tıklamaları, gösterimleri ve konumu.',

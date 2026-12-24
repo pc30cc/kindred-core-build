@@ -368,7 +368,9 @@ export function ArtSidebar({
   const { t, dir } = useTranslation();
   const { pathname, search } = useLocation();
   const { workspace } = useActiveWorkspace();
-  const notice = useArtPlanNotice(workspace?.id);
+  const planNotice = useArtPlanNotice(workspace?.id);
+  // As PlanStatusBanner: only who can open the billing page is told.
+  const notice = nav.isWorkspaceAdmin ? planNotice : null;
   const listRef = useRef<HTMLDivElement>(null);
   useFadeY(listRef);
   // Again once the plan-gated entries arrive (the current one may be one).

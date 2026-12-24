@@ -746,6 +746,8 @@ const fa: TranslationKeys = {
   },
   common: {
     retry: 'تلاش دوباره',
+    loadFailed: 'بارگذاری نشد.',
+    deleteFailed: 'حذف نشد. دوباره تلاش کنید.',
     serverUnreachable: 'ارتباط با سرور برقرار نشد',
     serverUnreachableHint: 'اتصال اینترنت خود را بررسی کنید. دوباره تلاش می‌کنیم.',
     loading: 'در حال بارگذاری...',
@@ -1018,7 +1020,6 @@ const fa: TranslationKeys = {
     workspaceSettings: 'تنظیمات فضای کاری',
     inviteOperator: 'دعوت از اپراتور',
     getHelp: 'دریافت کمک',
-    whatsNew: 'تازه‌ها',
     search: 'جستجو',
   },
   public: {
@@ -12424,6 +12425,7 @@ const fa: TranslationKeys = {
     title: 'افزونه‌ها',
     subtitle: 'کانال‌ها و سرویس‌های بیرونی را به فضای کاری خود متصل کنید.',
     catalogEmpty: 'هنوز افزونه‌ای در دسترس نیست.',
+    confirmUninstall: '«{{name}}» حذف نصب شود؟ اتصال آن قطع و اطلاعات ورود ذخیره‌شده‌اش پاک می‌شود و برای استفادهٔ دوباره باید از ابتدا وصلش کنید. گفتگوهای شما می‌مانند.',
     search: 'جستجوی افزونه…',
     noResults: 'افزونه‌ای با این جستجو پیدا نشد.',
     filterAll: 'همه',
@@ -12591,7 +12593,6 @@ const fa: TranslationKeys = {
       actions: {
         test: 'تست اتصال',
         sync: 'همگام‌سازی اکنون',
-        rotate: 'چرخش کلید امنیتی',
         disconnect: 'قطع اتصال',
         disconnectConfirm: 'اتصال این فروشگاه به {{brand}} قطع شود؟',
       },
@@ -12761,6 +12762,8 @@ const fa: TranslationKeys = {
       accessToken: "توکن دسترسی دائمی",
       accessTokenHint: "توکن System User با دسترسی whatsapp_business_messaging.",
       businessAccountId: "شناسه حساب کسب‌وکار (WABA ID)",
+      appSecret: 'کلید مخفی برنامه (App Secret)',
+      appSecretHint: 'اختیاری. App Secret برنامهٔ متای شما (App settings > Basic). با آن فقط پیام‌هایی پذیرفته می‌شوند که متا امضا کرده باشد. هر بار که توکن را عوض می‌کنید، دوباره واردش کنید.',
       webhookSetupTitle: "تنظیم وب‌هوک در داشبورد Meta",
       webhookSetupHint: "این آدرس و توکن تأیید را در بخش Webhooks اپلیکیشن Meta وارد کنید و رویداد messages را فعال کنید.",
       callbackUrl: "Callback URL",
@@ -12861,6 +12864,7 @@ const fa: TranslationKeys = {
       applyBranding: 'اعمال برندینگ',
       brandingApplied: 'برندینگ ربات به‌روزرسانی شد.',
       brandingUnsupported: '{{provider}} امکان تغییر نام و توضیحات ربات از طریق API را ندارد؛ این موارد را باید در BotFather خودِ {{provider}} تنظیم کنید. مقادیر واردشده اینجا ذخیره می‌شوند و در همین فضای کاری استفاده می‌شوند.',
+      operationPending: 'درخواست ثبت شد، اما {{provider}} هنوز آن را تأیید نکرده است. این صفحه را باز نگه دارید؛ نتیجه همین‌جا اعلام می‌شود.',
       brandingFailed: 'به‌روزرسانی برندینگ ربات انجام نشد.',
       error: {
         duplicateBot: 'این ربات قبلاً به فضای کاری دیگری متصل شده است. از ربات دیگری استفاده کنید.',
@@ -13339,9 +13343,29 @@ const fa: TranslationKeys = {
       },
       errors: {
         limit_reached: 'به حداکثر تعداد قیف‌های ذخیره‌شده در پلن خود رسیده‌اید.',
+        invalid_name: 'برای قیف یک نام بنویسید.',
+        invalid_steps: 'قیف به ۲ تا ۱۰ مرحله نیاز دارد و هر مرحله باید آدرس صفحه یا نام رویداد داشته باشد.',
         generic: 'این گزارش بارگذاری نشد. لطفاً دوباره تلاش کنید.',
       },
       truncatedNotice: 'نمایش یک نمونه محدود — حجم ترافیک در این بازه بیشتر از چیزی است که یک گزارش می‌تواند نمایش دهد.',
+      truncatedLatest: 'ترافیک این بازه بیشتر از ظرفیت یک گزارش است؛ این ارقام مربوط به بخش پایانی بازه است.',
+      unknown: 'نامشخص',
+      notSet: 'بدون مقدار',
+      channel: {
+        direct: 'مستقیم',
+        organic_search: 'جستجوی ارگانیک',
+        paid_search: 'جستجوی پولی',
+        organic_social: 'شبکه‌های اجتماعی (ارگانیک)',
+        paid_social: 'شبکه‌های اجتماعی (تبلیغات)',
+        email: 'ایمیل',
+        referral: 'ارجاع از سایت‌های دیگر',
+        other: 'سایر',
+      },
+      device: {
+        desktop: 'دسکتاپ',
+        mobile: 'موبایل',
+        tablet: 'تبلت',
+      },
       column: {
         sessions: 'نشست‌ها',
         pageviews: 'بازدید صفحه',
@@ -13415,11 +13439,18 @@ const fa: TranslationKeys = {
     botAnalytics: {
       dataSourceNote: 'با آپلود لاگ دسترسی وب‌سرور یا CDN سایت‌تان، ببینید کدام ربات‌های موتور جستجو و هوش مصنوعی/LLM بازدید کرده‌اند — چون اکثر ربات‌ها اسکریپت ابزارک را اجرا نمی‌کنند، این داده به‌صورت خودکار قابل جمع‌آوری نیست.',
       errors: {
-        limit_reached: 'این فایل بیشتر از حداکثر تعداد خطوط قابل پردازش در پلن شماست.',
+        bot_import_not_in_plan: 'پلن شما آپلود لاگ سرور را شامل نمی‌شود.',
         bot_import_too_large: 'این فایل خیلی بزرگ است. لطفاً لاگ کوچک‌تری (زیر ۱۵ مگابایت) آپلود کنید.',
         bot_import_empty: 'این فایل خالی است.',
         bot_import_no_bot_lines: 'هیچ درخواست ربات/خزنده‌ای در این فایل یافت نشد. بررسی کنید که یک لاگ دسترسی خام باشد و هر خط آن زمان و User-Agent داشته باشد.',
         generic: 'این درخواست پردازش نشد. لطفاً دوباره تلاش کنید.',
+      },
+      category: {
+        ai_assistant: 'دستیار هوش مصنوعی / LLM',
+        search_engine: 'موتور جستجو',
+        seo_tool: 'ابزار سئو',
+        social: 'شبکه اجتماعی / پیش‌نمایش لینک',
+        other: 'ربات‌های دیگر',
       },
       column: {
         visits: 'بازدیدها',
@@ -13462,6 +13493,8 @@ const fa: TranslationKeys = {
         upload: 'آپلود و پردازش',
         uploading: 'در حال پردازش…',
         uploaded: 'لاگ پردازش شد — {{count}} درخواست ربات یافت شد.',
+        cutAtLimit: 'فقط {{count}} خط اول فایل خوانده شد: فایل از سقف هر آپلود بلندتر است.',
+        unreadableLines: 'خط‌هایی که خوانده نشدند: {{count}}.',
         recentImports: 'آپلودهای اخیر',
         noImports: 'هنوز لاگی آپلود نشده.',
         deleteConfirmTitle: 'این آپلود حذف شود؟',
@@ -13523,7 +13556,7 @@ const fa: TranslationKeys = {
         noTopicsDescription: 'چند سؤال طبیعی که یک خریدار ممکن است از یک دستیار هوش مصنوعی بپرسد (مثلاً «بهترین نرم‌افزار چت زنده برای کسب‌وکارهای کوچک») در تنظیمات اضافه کنید.',
         addTopics: 'افزودن موضوع',
         runComplete: '{{count}} موضوع بررسی شد.',
-        runPartialErrors: '{{count}} موضوع ناموفق بود — برای جزئیات کنسول را ببینید.',
+        runPartialErrors: '{{count}} موضوع ناموفق بود: {{names}}',
       },
       webVisibility: {
         description: 'رتبه واقعی و ارگانیک سایت خود شما در جستجوی نام برند شما و نام هر رقیب ردیابی‌شده، از همان ارائه‌دهنده رتبه‌یابی که Rank Tracker استفاده می‌کند.',
@@ -13531,7 +13564,7 @@ const fa: TranslationKeys = {
         notConfiguredTitle: 'بررسی رتبه وب هنوز در دسترس نیست',
         notConfigured: 'این پلتفرم هنوز ارائه‌دهنده رتبه‌یابی را پیکربندی نکرده. لطفاً برای فعال‌سازی این قابلیت با پشتیبانی تماس بگیرید.',
         runComplete: '{{count}} عبارت بررسی شد.',
-        runPartialErrors: '{{count}} عبارت ناموفق بود — برای جزئیات کنسول را ببینید.',
+        runPartialErrors: '{{count}} عبارت ناموفق بود: {{names}}',
       },
       searchDemand: {
         description: 'کلیک‌ها، نمایش‌ها و رتبه واقعی Google Search Console برای کوئری‌های حاوی نام برند شما یا یک رقیب ردیابی‌شده.',

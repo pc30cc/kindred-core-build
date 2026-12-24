@@ -36,9 +36,9 @@ export default function WebAnalyticsPage() {
   const leaf = findWebAnalyticsLeaf(subsectionKey);
 
   return (
-    <div data-section-layout="analytics" className="flex h-full min-h-0 items-stretch">
+    <div data-section-layout="analytics" className="flex h-full min-h-0 flex-col items-stretch md:flex-row">
       <WebAnalyticsSectionNav activeSubsectionKey={subsectionKey} />
-      <div data-section-content className="min-w-0 flex-1 overflow-y-auto bg-background p-6">
+      <div data-section-content className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-background p-4 md:p-6">
         {isArt && leaf && <h1 data-section-title>{t(leaf.labelKey as TranslationKey)}</h1>}
         <WebAnalyticsSection workspaceId={workspaceId} subsectionKey={subsectionKey} />
       </div>

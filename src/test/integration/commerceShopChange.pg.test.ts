@@ -14,7 +14,8 @@
  *      customer by installation id and number;
  *   P3 a sync still walking the first shop when the second is connected
  *      writes nothing to the second;
- *   P4 the record of what the assistant did stays.
+ *   P4 the record of what the assistant did stays;
+ *   P5 permissions switched at the same moment all hold, the others stay.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -164,5 +165,13 @@ suite('another shop with the same plugin', () => {
     expect(await q(`SELECT catalog_ready, last_sync_at FROM public.commerce_connections WHERE id = $1`, [third])).toEqual([{ catalog_ready: false, last_sync_at: null }]);
     await syncNow(third);
     expect(await titles(third)).toEqual(['Garden chair']);
+  });
+
+  it('P5 permissions switched at the same moment all hold, the others stay', async () => {
+    const { updateConnectionPermissions } = await import('../../../server/services/commerce/lifecycle.js');
+    const [{ id }] = await q(`UPDATE public.commerce_connections SET permissions = '{"orders": true, "tracking": true, "customer_history": true}' WHERE workspace_id = $1 RETURNING id`, [ws]);
+    await Promise.all([{ orders: false }, { customer_history: false }, { coupons: true }].map((change) => updateConnectionPermissions(config, ws, String(id), owner, change)));
+    expect(await q(`SELECT permissions FROM public.commerce_connections WHERE id = $1`, [id]))
+      .toEqual([{ permissions: { orders: false, tracking: true, customer_history: false, coupons: true } }]);
   });
 });

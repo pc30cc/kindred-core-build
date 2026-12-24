@@ -5,8 +5,8 @@
  *   both; the WooCommerce panel used to take whichever was newest);
  * - "Check connection" is one request per press, and the button stays
  *   disabled while it runs and through the cooldown;
- * - a permission switch sends the complete WHMCS section set, because the
- *   server replaces the stored object.
+ * - a permission switch sends its own section only: the server keeps the
+ *   others as they are stored.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
@@ -114,7 +114,7 @@ describe('Check connection', () => {
 });
 
 describe('permissions', () => {
-  it('a switch sends every WHMCS section, flipping only the one pressed', async () => {
+  it('a switch sends the section that was pressed, and no other', async () => {
     renderWith(<WhmcsConfigPanel workspaceId={WS} />);
     await screen.findByText('https://billing.example.com/whmcs');
     const switches = screen.getAllByRole('switch');
@@ -123,6 +123,6 @@ describe('permissions', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
     const patch = calls.find((c) => c.method === 'PATCH');
     expect(patch?.url).toBe(`/api/workspaces/${WS}/commerce/connections/conn-whmcs/permissions`);
-    expect(patch?.body).toEqual({ announcements: false, knowledgebase: false, networkstatus: false, catalog: true, services: true, domains: false, invoices: true, orders: false, tickets: false });
+    expect(patch?.body).toEqual({ services: true });
   });
 });

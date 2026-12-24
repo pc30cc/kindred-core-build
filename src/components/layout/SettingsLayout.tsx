@@ -128,17 +128,17 @@ export function SettingsLayout() {
   const HeroIcon = activeGroup?.icon ?? Settings;
 
   return (
-    <div data-section-layout="settings" className="flex h-full min-h-0">
-      {/* Settings secondary sidebar */}
-      <div data-section-nav="settings" className="w-[252px] shrink-0 border-e border-border/60 bg-gradient-to-b from-primary/[0.06] via-violet-500/[0.03] to-transparent overflow-y-auto">
+    <div data-section-layout="settings" className="flex h-full min-h-0 flex-col md:flex-row">
+      {/* Settings secondary sidebar; on a phone it stands above the page. */}
+      <div data-section-nav="settings" className="max-h-[35vh] w-full shrink-0 border-b border-border/60 bg-gradient-to-b from-primary/[0.06] via-violet-500/[0.03] to-transparent overflow-y-auto md:max-h-none md:w-[252px] md:border-b-0 md:border-e">
         {/* Header */}
-        <div data-section-nav-header className="sticky top-0 z-10 bg-background/70 backdrop-blur-xl border-b border-border/40 px-3 py-3 flex items-center gap-2.5">
+        <div data-section-nav-header className="sticky top-0 z-10 bg-background/70 backdrop-blur-xl border-b border-border/40 px-3 py-3 hidden items-center gap-2.5 md:flex">
           <button
             onClick={() => navigate(wsPath(''))}
             data-section-nav-back
-            // Art names the bare chevron (it leaves settings for the dashboard).
-            aria-label={isArt ? t('common.back') : undefined}
-            title={isArt ? t('common.back') : undefined}
+            // The bare chevron leaves settings for the dashboard.
+            aria-label={t('common.back')}
+            title={t('common.back')}
             className="p-1 rounded-lg hover:bg-accent/50 text-muted-foreground transition-colors"
           >
             <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
@@ -213,8 +213,8 @@ export function SettingsLayout() {
       </div>
 
       {/* Settings content area */}
-      <div data-section-content className="flex-1 min-w-0 overflow-y-auto">
-        <div className="max-w-4xl mx-auto px-6 py-5 space-y-5">
+      <div data-section-content className="flex-1 min-h-0 min-w-0 overflow-y-auto">
+        <div className="max-w-4xl mx-auto px-4 py-5 space-y-5 md:px-6">
           {activeItem && (
             <div data-page-hero="settings" className={cn(
               'relative overflow-hidden rounded-2xl border border-border/60 p-5 bg-gradient-to-br to-transparent',

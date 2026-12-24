@@ -285,11 +285,12 @@ export function DesktopCampaignsTab({ platform }: { platform?: DesktopPlatform }
                 </div>
                 </div>
                 <div className="flex items-center justify-end gap-2 max-sm:border-t max-sm:border-border/60 max-sm:pt-2.5">
-                  <Switch checked={c.active} onCheckedChange={(v) => toggleActive(c, v)} />
+                  <Switch aria-label={t('admin.desktopApp.campaigns.active')} checked={c.active} onCheckedChange={(v) => toggleActive(c, v)} />
                   <Button
                     size="icon"
                     variant="ghost"
                     className="rounded-full"
+                    aria-label={t('common.edit')}
                     onClick={() => {
                       const { id, created_at, updated_at, platforms, ...input } = c;
                       setEditing({
@@ -300,7 +301,7 @@ export function DesktopCampaignsTab({ platform }: { platform?: DesktopPlatform }
                   >
                     <Pencil className="h-4 w-4" />
                   </Button>
-                  <Button size="icon" variant="ghost" className="rounded-full text-destructive" onClick={() => setDeleting(c)}>
+                  <Button size="icon" variant="ghost" className="rounded-full text-destructive" aria-label={t('common.delete')} onClick={() => setDeleting(c)}>
                     <Trash2 className="h-4 w-4" />
                   </Button>
                 </div>
@@ -417,9 +418,9 @@ function CampaignEditor({
         />
         {value.kind === 'announcement' ? (
           <div className="grid gap-1.5">
-            <Label>{t('admin.desktopApp.campaigns.severityLabel')}</Label>
+            <Label htmlFor="campaign-severity">{t('admin.desktopApp.campaigns.severityLabel')}</Label>
             <Select value={value.severity} onValueChange={(severity) => set({ severity: severity as CampaignSeverity })}>
-              <SelectTrigger>
+              <SelectTrigger id="campaign-severity">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

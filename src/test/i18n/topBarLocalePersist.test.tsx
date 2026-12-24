@@ -12,6 +12,7 @@ import type { ReactNode } from 'react';
 const h = vi.hoisted(() => ({
   setLocale: vi.fn(),
   updateAccount: vi.fn(async () => ({})),
+  theme: { theme: 'light', resolvedTheme: 'light', setTheme: vi.fn() },
 }));
 
 vi.mock('@/i18n', () => ({
@@ -21,7 +22,7 @@ vi.mock('@/hooks/usePlatformRegion', () => ({
   usePanelLanguages: () => ({ locales: ['en', 'fa', 'tr'], defaultLocale: 'en', switcher: true, ready: true }),
 }));
 vi.mock('@/lib/account-api', () => ({ updateAccount: h.updateAccount }));
-vi.mock('next-themes', () => ({ useTheme: () => ({ theme: 'light', setTheme: vi.fn() }) }));
+vi.mock('next-themes', () => ({ useTheme: () => h.theme }));
 vi.mock('react-router-dom', () => ({
   Link: ({ children }: { children: ReactNode }) => <>{children}</>,
   useLocation: () => ({ pathname: '/acme/overview' }),
@@ -64,5 +65,16 @@ describe('the top bar language switch', () => {
     expect(h.setLocale).toHaveBeenCalledWith('tr');
     await Promise.resolve();
     expect(h.updateAccount).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the top bar light and dark switch', () => {
+  it('changes what is on screen on the first click, whatever the choice before', () => {
+    h.theme.theme = 'system';
+    h.theme.resolvedTheme = 'dark';
+    const { container } = render(<AppTopBar />);
+    const button = container.querySelector('.lucide-sun, .lucide-moon')!.closest('button')!;
+    fireEvent.click(button);
+    expect(h.theme.setTheme).toHaveBeenCalledWith('light');
   });
 });

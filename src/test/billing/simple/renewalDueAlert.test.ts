@@ -11,12 +11,13 @@ import express from 'express';
 
 let notice: Record<string, unknown> | null = null;
 let sub: Record<string, unknown> | null = null;
+let role = 'owner';
 
 vi.mock('../../../../server/services/billing/account/renewalNotice.js', () => ({
   renewalDueNotice: async () => notice,
 }));
 vi.mock('../../../../server/lib/workspaceAuth.js', () => ({
-  authorizeWorkspaceAccess: async () => ({ userId: 'u1' }),
+  authorizeWorkspaceAccess: async () => ({ userId: 'u1', role }),
   serverConfigOf: () => ({}),
 }));
 vi.mock('../../../../server/middleware/featureGating.js', () => ({
@@ -64,6 +65,7 @@ const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOS
 
 beforeEach(() => {
   notice = null;
+  role = 'owner';
   sub = { status: 'active', current_period_end: inDays(4), cancel_at_period_end: false };
 });
 
@@ -109,5 +111,11 @@ describe('renewal_due alert', () => {
     const kinds = (await alerts()).map((a) => a.kind);
     expect(kinds).toContain('subscription_ending');
     expect(kinds).not.toContain('renewal_due');
+  });
+
+  it.each([['owner', 1], ['admin', 1], ['agent', 0], ['viewer', 0]])('told to who opens the billing page: %s', async (who, count) => {
+    role = who;
+    notice = { days_left: 2, period_end: inDays(1.5), plan_id: 'pro', ends_on_free: false, card_past_due: true };
+    expect((await alerts()).filter((a) => a.action === '/billing')).toHaveLength(count);
   });
 });

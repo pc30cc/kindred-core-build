@@ -20,6 +20,8 @@ import { isValidYmdDate } from '../lib/dateInput.js';
 
 export const botAnalyticsRouter = Router();
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function configOf(req: Request): ServerConfig {
   return (req as Request & { serverConfig?: ServerConfig }).serverConfig as ServerConfig;
 }
@@ -104,7 +106,7 @@ botAnalyticsRouter.post('/:workspaceId/imports', requireModule('bot_analytics'),
     return res.status(400).json({ error: 'filename_and_data_required' });
   }
   if (data.length > MAX_UPLOAD_BASE64_LEN) {
-    return res.status(413).json({ error: 'file_too_large' });
+    return res.status(413).json({ error: 'bot_import_too_large' });
   }
 
   let content: string;
@@ -116,7 +118,7 @@ botAnalyticsRouter.post('/:workspaceId/imports', requireModule('bot_analytics'),
 
   const { limits } = await resolveBotAnalyticsLimits(configOf(req), workspaceId);
   if (limits.bot_analytics_max_log_lines <= 0) {
-    return res.status(403).json({ error: 'Log import not available on your current plan', upgrade_required: true });
+    return res.status(403).json({ error: 'bot_import_not_in_plan', upgrade_required: true });
   }
 
   try {
@@ -142,6 +144,7 @@ botAnalyticsRouter.delete('/:workspaceId/imports/:importId', requireModule('bot_
   const { workspaceId, importId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
+  if (!UUID_RE.test(importId)) return res.status(400).json({ error: 'invalid_import_id' });
   await deleteImport(configOf(req), workspaceId, importId);
   res.json({ ok: true });
 });

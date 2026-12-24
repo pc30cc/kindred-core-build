@@ -1,21 +1,16 @@
 /**
- * Connection lifecycle: disconnect, revoke, rotate. See
+ * Connection lifecycle: disconnect and revoke. See
  * docs/commerce/SECURITY.md and spec §54 (disconnect semantics) — revoking
  * an installation immediately loses Commerce Gateway access; historical
  * conversations/audit data are never deleted.
  */
-import { randomBytes } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { setInstallationStatus } from '../plugins/state.js';
-import { revokeInstallationSecrets, rotateInstallationSecret } from './credentials.js';
+import { revokeInstallationSecrets } from './credentials.js';
 import { writeCommerceAudit } from './audit.js';
 import { getConnectionForWorkspace } from './gateway.js';
 import { publishCacheInvalidation } from '../../lib/cacheBus.js';
-
-function base64url(input: Buffer): string {
-  return input.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
 
 export async function disconnectConnection(
   config: ServerConfig,
@@ -60,49 +55,38 @@ export async function disconnectConnection(
   });
 }
 
-export async function rotateConnectionCredential(
-  config: ServerConfig,
-  workspaceId: string,
-  connectionId: string,
-  userId: string,
-): Promise<{ installationSecret: string }> {
-  const connection = await getConnectionForWorkspace(config, workspaceId, connectionId);
-  if (!connection) throw new Error('connection not found');
+const PERMISSION_SAVE_ATTEMPTS = 5;
 
-  const newSecret = base64url(randomBytes(32));
-  await rotateInstallationSecret(config, connection.installation_id, newSecret);
-
-  const sb = getServiceClient(config);
-  await sb.from('commerce_connections').update({ rotated_at: new Date().toISOString() }).eq('id', connectionId);
-
-  await writeCommerceAudit(config, {
-    workspaceId,
-    userId,
-    action: 'commerce.connection.credential_rotated',
-    entityType: 'commerce_connection',
-    entityId: connectionId,
-  });
-
-  return { installationSecret: newSecret };
-}
-
+/**
+ * Changes the permissions named in `changes` and leaves the others as they
+ * are stored: two switches saved at once both hold.
+ */
 export async function updateConnectionPermissions(
   config: ServerConfig,
   workspaceId: string,
   connectionId: string,
   userId: string,
-  permissions: Record<string, boolean>,
+  changes: Record<string, boolean>,
 ): Promise<void> {
-  const connection = await getConnectionForWorkspace(config, workspaceId, connectionId);
-  if (!connection) throw new Error('connection not found');
-
   const sb = getServiceClient(config);
-  const { error } = await sb
-    .from('commerce_connections')
-    .update({ permissions, updated_at: new Date().toISOString() })
-    .eq('id', connectionId)
-    .eq('workspace_id', workspaceId);
-  if (error) throw new Error(`permission update failed: ${error.message}`);
+  let permissions: Record<string, unknown> | null = null;
+  for (let attempt = 0; attempt < PERMISSION_SAVE_ATTEMPTS && !permissions; attempt += 1) {
+    const connection = await getConnectionForWorkspace(config, workspaceId, connectionId);
+    if (!connection) throw new Error('connection not found');
+    const merged = { ...connection.permissions, ...changes };
+    const { data, error } = await sb
+      .from('commerce_connections')
+      .update({ permissions: merged, updated_at: new Date().toISOString() })
+      .eq('id', connectionId)
+      .eq('workspace_id', workspaceId)
+      // Only over the set that was read (compared as jsonb; a filter's value
+      // is text): when another save came between, read and merge again.
+      .eq('permissions', JSON.stringify(connection.permissions))
+      .select('id');
+    if (error) throw new Error(`permission update failed: ${error.message}`);
+    if (data?.length) permissions = merged;
+  }
+  if (!permissions) throw new Error('permission update failed: the set kept changing');
   // The order permissions decide the widget's track-order row.
   publishCacheInvalidation([`widget:${workspaceId}`]);
 

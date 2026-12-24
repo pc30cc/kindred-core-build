@@ -7,6 +7,7 @@ import { CheckCircle2, XCircle } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ReadPending } from '@/components/common/ReadPending';
 import { useTranslation } from '@/i18n';
 import { adminPluginsApi } from '@/lib/plugins-api';
 
@@ -34,10 +35,11 @@ function EnvRow({ label, hint, ok }: { label: string; hint: string; ok: boolean 
 
 export function YahooAdminSetupCard() {
   const { t } = useTranslation();
-  const { data, isLoading } = useQuery({
+  const status = useQuery({
     queryKey: ['admin', 'plugins', 'yahoo', 'env-status'],
     queryFn: () => adminPluginsApi.yahooEnvStatus(),
   });
+  const { data } = status;
 
   return (
     <Card className="space-y-1 p-4">
@@ -46,29 +48,34 @@ export function YahooAdminSetupCard() {
         <p className="mt-1 text-xs text-muted-foreground">{t('plugins.admin.yahooSetup.intro' as any)}</p>
       </div>
 
-      {isLoading ? (
-        <div className="space-y-2 pt-3">
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-10 w-full" />
-        </div>
+      {!data ? (
+        <ReadPending
+          query={status}
+          skeleton={(
+            <div className="space-y-2 pt-3">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          )}
+        />
       ) : (
         <>
           <div className="pt-2">
             <EnvRow
               label={t('plugins.admin.yahooSetup.yahooOAuthClient.label' as any)}
               hint={t('plugins.admin.yahooSetup.yahooOAuthClient.hint' as any)}
-              ok={!!data?.yahooOAuthClientConfigured}
+              ok={data.yahooOAuthClientConfigured}
             />
             <EnvRow
               label={t('plugins.admin.yahooSetup.yahooRedirectUri.label' as any)}
               hint={t('plugins.admin.yahooSetup.yahooRedirectUri.hint' as any)}
-              ok={!!data?.yahooRedirectUriConfigured}
+              ok={data.yahooRedirectUriConfigured}
             />
           </div>
 
           <div className="border-t border-border pt-3 text-xs">
-            <p className={data?.fullyConfigured ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
-              {data?.fullyConfigured
+            <p className={data.fullyConfigured ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
+              {data.fullyConfigured
                 ? t('plugins.admin.yahooSetup.allConfigured' as any)
                 : t('plugins.admin.yahooSetup.someMissing' as any)}
             </p>

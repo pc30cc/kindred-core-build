@@ -149,7 +149,25 @@ export interface TelegramProfilePatch {
   name?: string;
   short_description?: string;
   description?: string;
-  commands?: { command: string; description: string }[];
+}
+
+interface BotConnected {
+  ok: true;
+  bot: { id: number; username: string | null; firstName: string | null };
+  webhookUrl: string;
+}
+
+/** 202: taken in, and the provider has not confirmed it yet. Not a success. */
+export interface BotOperationPending {
+  ok: false;
+  pending: true;
+  operationId: string;
+}
+
+export interface BotOperationState {
+  status: 'pending' | 'running' | 'succeeded' | 'failed';
+  reason: string | null;
+  details: string | null;
 }
 
 export interface ChannelIntegrationRow {
@@ -220,7 +238,7 @@ export const pluginsApi = {
     ),
 
   telegramConnect: (workspaceId: string, botToken: string, provider = 'telegram') =>
-    jsonFetch<{ ok: true; bot: { id: number; username: string | null; firstName: string | null }; webhookUrl: string }>(
+    jsonFetch<BotConnected | BotOperationPending>(
       `/api/plugins/bot/${provider}/connect`,
       { method: 'POST', body: JSON.stringify({ workspace_id: workspaceId, bot_token: botToken }) },
     ),
@@ -233,7 +251,7 @@ export const pluginsApi = {
     workspaceId: string,
     input: { phoneNumberId: string; accessToken: string; businessAccountId?: string; appSecret?: string },
   ) =>
-    jsonFetch<{ ok: true; bot: { id: number; username: string | null; firstName: string | null }; webhookUrl: string }>(
+    jsonFetch<BotConnected | BotOperationPending>(
       '/api/plugins/bot/whatsapp/connect',
       {
         method: 'POST',
@@ -255,7 +273,7 @@ export const pluginsApi = {
     workspaceId: string,
     input: { igAccountId: string; accessToken: string; pageId?: string; appSecret?: string },
   ) =>
-    jsonFetch<{ ok: true; bot: { id: number; username: string | null; firstName: string | null }; webhookUrl: string }>(
+    jsonFetch<BotConnected | BotOperationPending>(
       '/api/plugins/bot/instagram/connect',
       {
         method: 'POST',
@@ -278,7 +296,7 @@ export const pluginsApi = {
     workspaceId: string,
     input: { apiKey: string; apiSecret: string; accessToken: string; accessTokenSecret: string },
   ) =>
-    jsonFetch<{ ok: true; bot: { id: number; username: string | null; firstName: string | null }; webhookUrl: string }>(
+    jsonFetch<BotConnected | BotOperationPending>(
       '/api/plugins/bot/x/connect',
       {
         method: 'POST',
@@ -299,7 +317,7 @@ export const pluginsApi = {
     }),
 
   telegramReconnect: (workspaceId: string, provider = 'telegram') =>
-    jsonFetch<{ ok: true }>(`/api/plugins/bot/${provider}/reconnect`, {
+    jsonFetch<{ ok: true } | BotOperationPending>(`/api/plugins/bot/${provider}/reconnect`, {
       method: 'POST',
       body: JSON.stringify({ workspace_id: workspaceId }),
     }),
@@ -311,10 +329,16 @@ export const pluginsApi = {
     }),
 
   telegramProfile: (workspaceId: string, patch: TelegramProfilePatch, provider = 'telegram') =>
-    jsonFetch<{ ok: true }>(`/api/plugins/bot/${provider}/profile`, {
+    jsonFetch<{ ok: true } | BotOperationPending>(`/api/plugins/bot/${provider}/profile`, {
       method: 'POST',
       body: JSON.stringify({ workspace_id: workspaceId, ...patch }),
     }),
+
+  /** How an operation that was answered "pending" went on. */
+  botOperation: (workspaceId: string, operationId: string, provider = 'telegram') =>
+    jsonFetch<BotOperationState>(
+      `/api/plugins/bot/${provider}/operation?workspace_id=${encodeURIComponent(workspaceId)}&operation_id=${encodeURIComponent(operationId)}`,
+    ),
 
   logs: (workspaceId: string, pluginId: string) =>
     jsonFetch<{ items: PluginLogEntry[] }>(

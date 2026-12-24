@@ -31,7 +31,18 @@ export interface BrandRadarSettings {
 /** The names a stored check is read for: the current ones, whatever they were when it ran. */
 export type TrackedNames = Pick<BrandRadarSettings, 'brandName' | 'competitorNames'>;
 
-function toSettings(row: Record<string, any>): BrandRadarSettings {
+/** A row of brand_radar_settings. */
+interface SettingsRow {
+  id: string;
+  workspace_id: string;
+  brand_name: string;
+  competitor_names: string[];
+  site_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function toSettings(row: SettingsRow): BrandRadarSettings {
   return {
     id: row.id,
     workspaceId: row.workspace_id,
@@ -92,7 +103,17 @@ export interface BrandRadarTopic {
   createdAt: string;
 }
 
-function toTopic(row: Record<string, any>): BrandRadarTopic {
+/** A row of brand_radar_topics. */
+interface TopicRow {
+  id: string;
+  workspace_id: string;
+  label: string;
+  prompt: string;
+  created_by: string | null;
+  created_at: string;
+}
+
+function toTopic(row: TopicRow): BrandRadarTopic {
   return { id: row.id, workspaceId: row.workspace_id, label: row.label, prompt: row.prompt, createdAt: row.created_at };
 }
 
@@ -121,7 +142,7 @@ export async function createTopic(
     p_created_by: args.userId,
     p_max_topics: args.maxTopics,
   });
-  const answer = data as { verdict?: string; topic?: Parameters<typeof toTopic>[0] } | null;
+  const answer = data as { verdict?: string; topic?: TopicRow } | null;
   if (answer?.verdict === 'limit_reached') throw new BrandRadarValidationError('topic_limit_reached');
   if (error || !answer?.topic) throw new Error(`brand_radar_topic_create_failed: ${error?.message}`);
   return toTopic(answer.topic);

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams, Navigate } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { applySeoHead, clearSeoHead } from '@/lib/seoHead';
 import { fetchKbCategories, fetchKbCategoryArticles, type KbArticleSummary, type KbCategory } from '@/lib/kb-api';
 import { SUPPORTED_LOCALES, type Locale, isRtl } from '@/i18n/config';
 import { KbSearchBox } from './KbSearchBox';
 import { HelpBrandHead } from './HelpBrandHead';
+import { HelpNotFound } from './HelpNotFound';
 import { HelpUnavailable } from './HelpUnavailable';
 import { HelpDefaultRedirect } from '@/components/help/HelpDefaultRedirect';
 
@@ -73,7 +74,7 @@ export default function HelpCategoryPage() {
   }, [valid, slug, cat]);
 
   if (!valid) return <HelpDefaultRedirect />;
-  if (cat === null) return <Navigate to={`/help/${valid}`} replace />;
+  if (cat === null) return <HelpNotFound locale={valid} what="category" />;
 
   return (
     <div className="container max-w-3xl py-10" dir={isRtl(valid) ? 'rtl' : 'ltr'}>

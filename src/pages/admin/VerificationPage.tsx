@@ -613,7 +613,13 @@ function PurposeEditorDialog({
           <div className="rounded-lg border p-3 space-y-3">
             <div className="flex items-center justify-between">
               <Label htmlFor="global-rl">{t('admin.verification.editor.globalRateLimitEnabled')}</Label>
-              <Switch id="global-rl" checked={form.globalRateLimitEnabled} onCheckedChange={(v) => setForm({ ...form, globalRateLimitEnabled: v })} />
+              <Switch id="global-rl" checked={form.globalRateLimitEnabled} onCheckedChange={(v) => setForm({
+                ...form,
+                globalRateLimitEnabled: v,
+                // What the two fields show is what is saved, touched or not.
+                globalRateLimitMaxPerWindow: form.globalRateLimitMaxPerWindow ?? 1,
+                globalRateLimitWindowSeconds: form.globalRateLimitWindowSeconds ?? 60,
+              })} />
             </div>
             {form.globalRateLimitEnabled && (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

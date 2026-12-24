@@ -900,6 +900,7 @@ widgetRouter.get('/poll', widgetRateLimit('poll'), async (req: Request, res: Res
       .select('id, body, sender_type, sender_id, created_at, metadata, seen_at, reply_to_message_id')
       .eq('conversation_id', activeConversationId)
       .order('created_at', { ascending: false })
+      .order('id', { ascending: false }) // as the thread's index (304): one instant, one order
       .limit(200);
 
     const baseMessages = (msgs || []).slice().reverse().filter((m) => !isInternalMessage(m)).map((m) => ({
@@ -1012,6 +1013,7 @@ widgetRouter.get('/history', widgetRateLimit('poll'), async (req: Request, res: 
     .select('id, body, sender_type, sender_id, created_at, metadata, seen_at, reply_to_message_id')
     .eq('conversation_id', conversationId)
     .order('created_at', { ascending: false })
+    .order('id', { ascending: false }) // as /poll
     .limit(200);
   if (msgsError) return res.status(500).json({ error: 'History failed' });
 
@@ -1210,6 +1212,7 @@ widgetRouter.get('/conversations', widgetRateLimit('poll'), async (req: Request,
         .select('conversation_id, body, created_at, sender_type, metadata')
         .in('conversation_id', convIds)
         .order('created_at', { ascending: false })
+        .order('id', { ascending: false }) // as the thread itself
         .limit(CONVERSATION_LIST_MESSAGE_WINDOW);
       const windowFull = (msgs || []).length >= CONVERSATION_LIST_MESSAGE_WINDOW;
       for (const m of (msgs || [])) {
@@ -4624,9 +4627,11 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
       // the email card): `visitor_id` proves it is this visitor's even with
       // no session row, and the client id finds it again on a retry (and on
       // a /message retry of the same bubble, as /message's own key).
+      // The form's own conversation names the visitor as well: it is in their
+      // list even when they have no session and left no contact.
       ...(threadKey
         ? { metadata: { source: 'offline_capture', ...(visitorId ? { visitor_id: visitorId } : {}), channel_thread_key: threadKey } }
-        : {}),
+        : visitorId ? { metadata: { visitor_id: visitorId } } : {}),
     })
     .select('id')
     .single();

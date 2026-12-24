@@ -1656,7 +1656,7 @@ const fa: TranslationKeys = {
     'callInvite.videoSent': 'دعوت تصویری ارسال شد',
     'callInvite.sentDesc': 'بازدیدکننده می‌تواند از کارت گفتگو بپیوندد.',
     'callInvite.sendFailed': 'ارسال دعوت ناموفق بود',
-    'callInvite.channelHasNoCalls': 'این مشتری از پیام‌رسان دیگری می‌نویسد، نه از سایت شما؛ دعوت به تماس به او نمی‌رسد.',
+    'callInvite.channelHasNoCalls': 'این مشتری از گفتگوی سایت شما نمی‌نویسد؛ دعوت به تماس به او نمی‌رسد.',
     'callInvite.notAllowed': 'نقش شما در این فضای کاری اجازهٔ شروع این نوع تماس را ندارد. مالک فضای کاری می‌تواند آن را مجاز کند.',
     'callInvite.cancelFailed': 'لغو دعوت ناموفق بود',
     'callInvite.timeLeft': '{{time}} باقی‌مانده',

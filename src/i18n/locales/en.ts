@@ -1656,7 +1656,7 @@ const en = {
     'callInvite.videoSent': 'Video invite sent',
     'callInvite.sentDesc': 'Visitor can join from the conversation card.',
     'callInvite.sendFailed': 'Could not send invite',
-    'callInvite.channelHasNoCalls': 'This person writes from another messenger, not from your website, so a call invitation cannot reach them.',
+    'callInvite.channelHasNoCalls': 'This person does not write from the chat on your website, so a call invitation cannot reach them.',
     'callInvite.notAllowed': 'Your role may not start this kind of call in this workspace. The workspace owner can allow it.',
     'callInvite.cancelFailed': 'Could not cancel invitation',
     'callInvite.timeLeft': '{{time}} left',

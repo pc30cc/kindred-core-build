@@ -1660,7 +1660,7 @@ const tr: TranslationKeys = {
     'callInvite.videoSent': 'Görüntülü davet gönderildi',
     'callInvite.sentDesc': 'Ziyaretçi sohbet kartından katılabilir.',
     'callInvite.sendFailed': 'Davet gönderilemedi',
-    'callInvite.channelHasNoCalls': 'Bu kişi web sitenizden değil, başka bir mesajlaşma uygulamasından yazıyor; arama daveti ona ulaşmaz.',
+    'callInvite.channelHasNoCalls': 'Bu kişi web sitenizdeki sohbetten yazmıyor; arama daveti ona ulaşmaz.',
     'callInvite.notAllowed': 'Rolünüzün bu çalışma alanında bu tür bir arama başlatma izni yok. Çalışma alanı sahibi izin verebilir.',
     'callInvite.cancelFailed': 'Davet iptal edilemedi',
     'callInvite.timeLeft': '{{time}} kaldı',

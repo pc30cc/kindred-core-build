@@ -479,7 +479,7 @@ export default function SettingsProfilePage() {
                     value={phone}
                     onChange={(e) => { setPhoneRefused(false); setPhone(e.target.value); }}
                     onBlur={savePhone}
-                    placeholder={t('account.phonePlaceholder')}
+                    placeholder={t('account.phonePlaceholder', { number: edition !== 'international' ? '+989121234567' : locale === 'tr' ? '+905551234567' : '+16281234567' })}
                     aria-invalid={phoneRefused}
                   />
                   {phoneRefused && (

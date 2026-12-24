@@ -35,12 +35,12 @@ interface Props {
 }
 
 const CHIPS = [
-  { icon: MessageSquare, label: 'Live Chat', fa: 'چت زنده' },
-  { icon: Bot, label: 'AI Agent', fa: 'دستیار هوشمند' },
-  { icon: Phone, label: 'Call Center', fa: 'مرکز تماس' },
-  { icon: BarChart3, label: 'Analytics', fa: 'تحلیل و آمار' },
-  { icon: Zap, label: 'Automation', fa: 'خودکارسازی' },
-  { icon: Sparkles, label: 'Smart Inbox', fa: 'صندوق هوشمند' },
+  { icon: MessageSquare, label: 'Live Chat', tr: 'Canlı Sohbet', fa: 'چت زنده' },
+  { icon: Bot, label: 'AI Agent', tr: 'AI Asistanı', fa: 'دستیار هوشمند' },
+  { icon: Phone, label: 'Call Center', tr: 'Çağrı Merkezi', fa: 'مرکز تماس' },
+  { icon: BarChart3, label: 'Analytics', tr: 'Analitik', fa: 'تحلیل و آمار' },
+  { icon: Zap, label: 'Automation', tr: 'Otomasyon', fa: 'خودکارسازی' },
+  { icon: Sparkles, label: 'Smart Inbox', tr: 'Akıllı Gelen Kutusu', fa: 'صندوق هوشمند' },
 ];
 
 
@@ -118,10 +118,10 @@ export function AuthHeroPanel({ title, subtitle, className }: Props) {
 
         <div dir="ltr" className="relative mt-10 w-full max-w-lg overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_15%,black_85%,transparent)]">
           <div className="animate-marquee flex w-max gap-2 pe-2">
-            {[...CHIPS, ...CHIPS].map(({ icon: Icon, label, fa }, i) => (
+            {[...CHIPS, ...CHIPS].map(({ icon: Icon, label, tr, fa }, i) => (
               <span key={i} className="glass inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium text-foreground/80">
                 <Icon className="h-3.5 w-3.5 text-primary" />
-                {isFa ? fa : label}
+                {isFa ? fa : locale === 'tr' ? tr : label}
               </span>
             ))}
           </div>

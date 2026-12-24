@@ -65,7 +65,7 @@ export const UNLIMITED_IS: Readonly<Record<string, number>> = {
   seo_keywords_workspace_concurrent_runs: 100,
   seo_rank_tracking_max_keywords: ANY_COUNT,
   seo_rank_tracking_check_frequency_hours: 24,
-  seo_performance_max_pages_per_audit: 500, // the pages an audit looks at
+  seo_performance_max_pages_per_audit: 500, // each page is a vendor's measurement
   seo_gsc_max_properties: ANY_COUNT,
   seo_explorer_max_backlinks_per_scan: 1_000,
   seo_explorer_max_keywords_per_scan: 1_000,

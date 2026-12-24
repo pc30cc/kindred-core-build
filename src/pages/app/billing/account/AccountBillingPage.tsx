@@ -401,7 +401,7 @@ export default function AccountBillingPage({ workspaceId, slug }: { workspaceId:
       </div>
 
       {view.can_manage && view.edition === 'iran' && (
-        <CardTransfersCard key={workspaceId} workspaceId={workspaceId} version={transferVersion} />
+        <CardTransfersCard workspaceId={workspaceId} version={transferVersion} />
       )}
 
       <AiCreditCard

@@ -1136,10 +1136,11 @@ function typedLimitValue(limitKey: string, text: string, isIran: boolean): numbe
 
 /**
  * A limit in the plan form: a whole number, or -1 for unlimited (never for the
- * monthly AI credit, which is 0 or more). The monthly AI credit of the Iranian edition is stored in Rial and typed in Toman (÷10
- * shown, ×10 saved, so 15 Rial reads 1.5). It is a text field, because a
- * number field reports a half typed "-1" as empty; the text stays as typed,
- * and what is no limit is marked invalid and is not saved.
+ * monthly AI credit, which is 0 or more). That credit is stored in Rial and,
+ * in the Iranian edition, typed in Toman (÷10 shown, ×10 saved, so 15 Rial
+ * reads 1.5). It is a text field, because a number field reports a half typed
+ * "-1" as empty; the text stays as typed, and what is no limit is marked
+ * invalid and is not saved.
  */
 function LimitInput({
   limitKey,

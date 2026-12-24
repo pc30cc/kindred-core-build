@@ -37,6 +37,8 @@ const api = {
   payment: vi.fn(),
 };
 vi.mock('@/lib/accountBillingApi', () => ({ accountBillingApi: api }));
+const workspace = { current: { id: 'ws-1', slug: 'acme' } };
+vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace: workspace.current, isLoading: false }) }));
 
 beforeAll(() => {
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
@@ -47,6 +49,7 @@ beforeAll(() => {
 });
 
 const AccountBillingPage = (await import('@/pages/app/billing/account/AccountBillingPage')).default;
+const BillingPage = (await import('@/pages/app/BillingPage')).default;
 
 const VIEW = {
   edition: 'international',
@@ -330,6 +333,18 @@ describe('AccountBillingPage', () => {
     renderAt('/acme/billing');
     await screen.findByTestId('account-balance');
     expect(screen.queryByText('billing.account.balance.topup')).not.toBeInTheDocument();
+  });
+
+  it('never shows one workspace the account of the one opened before it', async () => {
+    const page = () => <MemoryRouter><BillingPage /></MemoryRouter>;
+    workspace.current = { id: 'ws-1', slug: 'acme' };
+    const { rerender } = render(page());
+    await waitFor(() => expect(screen.getByTestId('account-balance')).toHaveTextContent('$25.00'));
+    api.view.mockRejectedValue(new Error('offline'));
+    workspace.current = { id: 'ws-2', slug: 'other' };
+    rerender(page());
+    expect(await screen.findByText('billing.account.errors.generic')).toBeInTheDocument();
+    expect(screen.queryByTestId('account-balance')).toBeNull();
   });
 
   describe('the pages of the history', () => {

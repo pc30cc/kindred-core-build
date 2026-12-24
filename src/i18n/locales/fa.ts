@@ -1875,6 +1875,7 @@ const fa: TranslationKeys = {
     toastNothingToExport: 'موردی برای خروجی گرفتن وجود ندارد',
     toastExported: 'خروجی گرفته شد',
     toastExportedDesc: '{{count}} مخاطب خروجی گرفته شد',
+    phoneInvalid: 'شمارهٔ تلفن معتبر وارد کنید.',
     alreadyExists: 'مخاطب دیگری با این ایمیل یا تلفن وجود دارد.',
     importFailed: 'مخاطبین وارد نشدند',
     importDoneTitle: 'ورود مخاطبین انجام شد',

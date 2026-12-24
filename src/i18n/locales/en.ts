@@ -1877,6 +1877,7 @@ const en = {
     toastNothingToExport: 'Nothing to export',
     toastExported: 'Exported',
     toastExportedDesc: '{{count}} contacts exported',
+    phoneInvalid: 'Enter a valid phone number.',
     alreadyExists: 'Another contact already has this email or phone.',
     importFailed: 'The contacts were not imported',
     importDoneTitle: 'Import finished',

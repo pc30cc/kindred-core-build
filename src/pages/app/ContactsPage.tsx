@@ -42,7 +42,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import {
   contactSaveError, getDisplayName, timeAgo,
   getCompanyFromMetadata, getLocalizedLocation, getScoreFromMetadata,
-  exportContactsToCSV, matchContacts,
+  exportContactsToCSV, matchContacts, phoneRefused,
 } from '@/features/contacts/utils';
 
 import { NETWORK_BATCH_MAX, useVisitorNetworkBatchByContact } from '@/hooks/useVisitorNetwork';
@@ -90,6 +90,7 @@ export default function ContactsPage() {
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [picked, setSelected] = useState<Set<string>>(new Set());
   const [createForm, setCreateForm] = useState({ name: '', email: '', phone: '' });
+  const [createPressed, setCreatePressed] = useState(false);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -217,7 +218,11 @@ export default function ContactsPage() {
     navigate(`/${wsSlug}/contacts/${id}`);
   };
 
+  // A phone the server would refuse is said once the button was pressed.
+  const badPhone = phoneRefused(createForm.phone);
   const handleCreate = async () => {
+    setCreatePressed(badPhone);
+    if (badPhone) return;
     try {
       await createContact.mutateAsync(createForm);
       setCreateForm({ name: '', email: '', phone: '' });
@@ -387,7 +392,8 @@ export default function ContactsPage() {
                   </div>
                   <div className="space-y-1.5">
                     <Label className="text-xs">{t('contacts.phone')}</Label>
-                    <Input value={createForm.phone} onChange={(e) => setCreateForm((p) => ({ ...p, phone: e.target.value }))} />
+                    <Input value={createForm.phone} aria-invalid={(createPressed && badPhone) || undefined} onChange={(e) => setCreateForm((p) => ({ ...p, phone: e.target.value }))} />
+                    {createPressed && badPhone && <p role="alert" className="text-xs text-destructive">{t('contacts.phoneInvalid')}</p>}
                   </div>
                 </div>
                 <DialogFooter>

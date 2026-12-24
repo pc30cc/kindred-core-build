@@ -1879,6 +1879,7 @@ const tr: TranslationKeys = {
     toastNothingToExport: 'Dışa aktarılacak kayıt yok',
     toastExported: 'Dışa aktarıldı',
     toastExportedDesc: '{{count}} kişi dışa aktarıldı',
+    phoneInvalid: 'Geçerli bir telefon numarası girin.',
     alreadyExists: 'Bu e-posta veya telefon başka bir kişide kayıtlı.',
     importFailed: 'Kişiler içe aktarılamadı',
     importDoneTitle: 'İçe aktarma tamamlandı',

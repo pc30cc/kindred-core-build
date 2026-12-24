@@ -77,6 +77,19 @@ describe('creating a contact', () => {
     expect(h.create.mock.calls[0][0]).toMatchObject({ name: 'Ada', email: null, phone: '09120000000' });
   });
 
+  it('a phone that cannot be one is said under its field and not sent', async () => {
+    const { inputs: [, , phone], create } = await form();
+    fireEvent.change(phone, { target: { value: '12' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(create);
+    expect(screen.getByRole('alert')).toHaveTextContent('contacts.phoneInvalid');
+    expect(h.create).not.toHaveBeenCalled();
+    fireEvent.change(phone, { target: { value: '09120000000' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(create);
+    await waitFor(() => expect(h.create).toHaveBeenCalledTimes(1));
+  });
+
   it('an empty form is not sent', async () => {
     const { create } = await form();
     expect(create.disabled).toBe(true);

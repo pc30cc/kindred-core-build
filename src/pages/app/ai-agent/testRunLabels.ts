@@ -235,6 +235,9 @@ export function buildTestRunLabels(t: Translate) {
     }
     if (note === 'llm_call_skipped') return t('aiAgent.adv.testRun.safety.llmCallSkipped');
     if (note === 'no_ai_provider_configured') return t('aiAgent.adv.testRun.failure.noAiProvider');
+    if (note === 'llm_call_failed') return t('aiAgent.adv.testRun.failure.llmCallFailed');
+    if (note === 'retrieval_failed') return t('aiAgent.adv.testRun.failure.retrievalFailed');
+    if (note === 'errored') return t('aiAgent.adv.testRun.failure.errored');
     return isolate(note);
   };
 

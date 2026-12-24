@@ -14,12 +14,12 @@
  *
  * Pure, no IO.
  */
+import { lowerCaseText } from '../../lib/lowerCase.js';
 import { chunkText } from './knowledgeIndex/chunker.js';
 
 /** The words of a text that count for matching: letters and digits, three or more, lowercased. */
 export function tokenize(text: string): string[] {
-  return (text || '')
-    .toLowerCase()
+  return lowerCaseText(text)
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .split(/\s+/)
     .filter((t) => t.length >= 3);
@@ -44,7 +44,7 @@ export function termCoverage(query: string, text: string): number {
   if (!text) return 0;
   const wanted = new Set(tokenize(query));
   if (wanted.size === 0) return 0;
-  const lower = text.toLowerCase();
+  const lower = lowerCaseText(text);
   let matched = 0;
   for (const word of wanted) if (hasWord(lower, word)) matched += 1;
   return matched / wanted.size;
@@ -110,7 +110,7 @@ export function cutPassage(text: string, query: PassageQuery, max: number): stri
   const added = new Set(tokenize(query.expanded || ''));
   const hits: Array<{ word: string; start: number; end: number; weight: number }> = [];
   for (const m of text.matchAll(WORD)) {
-    const word = m[0].toLowerCase();
+    const word = lowerCaseText(m[0]);
     const weight = own.has(word) ? 2 : added.has(word) ? 1 : 0;
     if (weight) hits.push({ word, start: m.index, end: m.index + m[0].length, weight });
   }

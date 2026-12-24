@@ -581,6 +581,21 @@ on offer (`server/services/ai/playgroundModel.ts`); anything else is 400
 key (one attempt, no failover). The page lists "Automatic" plus the models from
 the GET above; the hard-coded model list is gone.
 
+### Names without the key
+
+A workspace whose plan has no `ai_model_choice` is told no provider and no
+model name by any answer: the playground, the run log and inspector, the
+diagnostics, a suggested reply, the written business description, the test and
+regression tools with their CSV, `GET /api/ai/config/:ws` and the AI usage
+list. There `provider` and `model` are null or absent and a raw AI error is a
+code (`ai_call_failed`, in the test tools `llm_call_failed`,
+`retrieval_failed` or `errored`), because a provider's sentence quotes its
+model. One rule, `server/services/ai/modelNames.ts`; a new answer that carries
+either goes through it. The knowledge index names the embedding model it was
+built with, which answers nobody. The Super Admin always sees both, and the
+stored rows keep them. An AI message in a conversation carries neither (its row reaches the
+visitor's browser and the inbox): its `run_id` names the run that does.
+
 ### Settings → Providers
 
 The workspace AI card is gone (it wrote `workspace_provider_settings`, which

@@ -41,6 +41,7 @@ import { getSchemaForEdition, type ProviderVendor } from './schemas';
 import { useEdition } from '@/hooks/useEdition';
 import { ProviderConfigForm } from './ProviderConfigForm';
 import { ProviderVendorRail, type VendorState } from './ProviderVendorRail';
+import { SettingsUnread } from './SettingsUnread';
 
 const POOL_KEY = ['admin-storage-pool'];
 
@@ -158,7 +159,7 @@ export function AdminStorageProvidersPanel() {
   const [forceRemoveOpen, setForceRemoveOpen] = useState(false);
   const [removeBlockedReason, setRemoveBlockedReason] = useState<string | null>(null);
 
-  const { data: pool, isLoading } = useQuery({ queryKey: POOL_KEY, queryFn: adminGetStoragePool });
+  const { data: pool, isError, isFetching, refetch } = useQuery({ queryKey: POOL_KEY, queryFn: adminGetStoragePool });
 
   // Land on whatever actually serves traffic, not on the catalogue's first row.
   useEffect(() => {
@@ -346,6 +347,7 @@ export function AdminStorageProvidersPanel() {
   }, [t]);
 
   if (!schema) return null;
+  if (!pool) return <SettingsUnread failed={isError} retrying={isFetching} onRetry={() => void refetch()} />;
 
   return (
     <div className="space-y-4">
@@ -380,7 +382,7 @@ export function AdminStorageProvidersPanel() {
                 </span>
               </div>
               <p className="mt-1 text-sm font-medium text-foreground truncate">
-                {isLoading ? '…' : (primaryVendor?.label ?? pool?.primary ?? t('adminProviders.storage.noPrimary'))}
+                {primaryVendor?.label ?? pool?.primary ?? t('adminProviders.storage.noPrimary')}
               </p>
               <p className="mt-0.5 text-[11px] text-muted-foreground leading-relaxed">
                 {primaryEntry

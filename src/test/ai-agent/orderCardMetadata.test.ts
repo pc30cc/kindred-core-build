@@ -62,8 +62,12 @@ const BASE = {
   handoff: false, agentName: 'Nova', agentLogoUrl: null, decisionType: 'answer',
 };
 
-/** The AI row's metadata keys as they were before the order card (pinned). */
-const TODAY_KEYS = ['source', 'run_id', 'mode', 'kb_article_ids', 'qna_ids', 'confidence', 'provider', 'model', 'handoff', 'agent_name', 'decision_type', 'answer_strategy'];
+/**
+ * The AI row's metadata keys without a card (pinned). No provider and no model:
+ * the row goes to the visitor and to the inbox, and those are the run's
+ * (services/ai/modelNames.ts).
+ */
+const TODAY_KEYS = ['source', 'run_id', 'mode', 'kb_article_ids', 'qna_ids', 'confidence', 'handoff', 'agent_name', 'decision_type', 'answer_strategy'];
 
 beforeEach(() => { inserts.length = 0; published.length = 0; outbound.length = 0; });
 

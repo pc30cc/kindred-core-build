@@ -93,8 +93,8 @@ import { useColleagues } from '@/hooks/useTeamChat';
 import { useWorkspaceSections } from '@/hooks/useWorkspaceSections';
 import { aiQueueVisible, colleaguesQueueVisible, needsHumanQueueVisible } from '@/lib/planAccess';
 import {
-  getOperatorMessageSoundEnabled,
   setOperatorMessageSoundEnabled,
+  useOperatorMessageSound,
 } from '@/features/notifications/operatorMessageSound';
 import { Volume2, VolumeX, Lock } from 'lucide-react';
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
@@ -661,15 +661,7 @@ export default function InboxPage() {
   useGeoEnrichmentRealtime(workspace?.id);
 
   // Header mute toggle (per-device).
-  const [soundOn, setSoundOn] = useState<boolean>(() => getOperatorMessageSoundEnabled());
-  useEffect(() => {
-    const onChange = (e: Event) => {
-      const detail = (e as CustomEvent<{ enabled: boolean }>).detail;
-      if (detail) setSoundOn(detail.enabled);
-    };
-    window.addEventListener('operator-message-sound-changed', onChange as EventListener);
-    return () => window.removeEventListener('operator-message-sound-changed', onChange as EventListener);
-  }, []);
+  const { on: soundOn, paused: soundPaused } = useOperatorMessageSound();
 
   // Visitor presence (online/idle/offline + current page) — polling-safe via 10s refetch.
   const { data: presence } = useVisitorPresenceForConversation(workspace?.id, selectedId ?? undefined);
@@ -1565,14 +1557,13 @@ export default function InboxPage() {
               <button
                 data-inbox="list-action"
                 aria-label={soundOn ? (t('inbox.muteSound') || 'Mute message sound') : (t('inbox.unmuteSound') || 'Unmute message sound')}
-                title={soundOn ? (t('inbox.muteSound') || 'Mute message sound') : (t('inbox.unmuteSound') || 'Unmute message sound')}
-                onClick={() => {
-                  const next = !soundOn;
-                  setOperatorMessageSoundEnabled(next);
-                  setSoundOn(next);
-                }}
+                title={soundPaused
+                  ? t('notifications.disableAllHelp')
+                  : soundOn ? (t('inbox.muteSound') || 'Mute message sound') : (t('inbox.unmuteSound') || 'Unmute message sound')}
+                disabled={soundPaused}
+                onClick={() => setOperatorMessageSoundEnabled(!soundOn)}
                 className={cn(
-                  'p-2 rounded-md hover:bg-secondary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  'p-2 rounded-md hover:bg-secondary transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                   soundOn ? 'text-muted-foreground hover:text-foreground' : 'text-destructive hover:text-destructive'
                 )}
               >

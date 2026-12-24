@@ -9,7 +9,8 @@
  * Hard rules:
  *  - Workspace-scoped. Never crosses workspaces.
  *  - Never auto-approves. Never indexes pending rows.
- *  - Skips spam, ack-only, secret-bearing, or too-short messages.
+ *  - Skips spam conversations and the team's own Playground tests, and
+ *    ack-only, secret-bearing or too-short messages.
  *  - Dedupes by (workspace_id, normalized_question) across pending/approved/
  *    converted_to_qna/converted_to_kb rows.
  *  - If a real human/operator replied AFTER the AI failure in the same
@@ -18,6 +19,7 @@
  */
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
+import { isConversationSpam } from '../spamGuard.js';
 import { isAiAgentMessage, isHumanOperatorMessage } from '../handoffState.js';
 import { detectInputLanguageDetailed } from '../language.js';
 import { normalizeQuestion } from './normalize.js';
@@ -91,6 +93,8 @@ export async function generatePendingCandidates(
     .from('ai_agent_runs')
     .select('id, status, run_type, confidence, metadata, conversation_id, visitor_message_id, input_text, created_at')
     .eq('workspace_id', input.workspaceId)
+    // A test in the Playground is the team's question, not a visitor's.
+    .neq('run_type', 'playground')
     .gte('created_at', since)
     .order('created_at', { ascending: false })
     .limit(limit);
@@ -98,6 +102,12 @@ export async function generatePendingCandidates(
     console.warn('[learning.generator] runs query failed:', error.message);
     return out;
   }
+
+  const spam = new Map<string, boolean>();
+  const isSpam = async (conversationId: string) => {
+    if (!spam.has(conversationId)) spam.set(conversationId, await isConversationSpam(config, conversationId));
+    return spam.get(conversationId)!;
+  };
 
   for (const run of runs || []) {
     out.scanned += 1;
@@ -110,6 +120,8 @@ export async function generatePendingCandidates(
 
     const normalized = normalizeQuestion(question);
     if (!normalized) { out.skipped += 1; continue; }
+
+    if (run.conversation_id && await isSpam(run.conversation_id)) { out.skipped += 1; continue; }
 
     // Dedupe across all "live" statuses.
     const { data: dup } = await sb

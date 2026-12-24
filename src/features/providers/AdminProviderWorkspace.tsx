@@ -42,6 +42,7 @@ import { ProviderConfigForm } from './ProviderConfigForm';
 import { ProviderHealthBadge, ProviderHealthDot } from './ProviderHealthBadge';
 import { ProviderIcon } from './ProviderIcon';
 import { ProviderVendorRail, type VendorState } from './ProviderVendorRail';
+import { SettingsUnread } from './SettingsUnread';
 
 type Section = 'overview' | 'vendors' | 'runtime';
 type HealthMap = Record<string, { health: ProviderHealth; checkedAt: number }>;
@@ -192,7 +193,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
   const activeName = summary[type]?.active ?? null;
   const effectiveName = summary[type]?.effective ?? null;
 
-  const { data: globalConfig, isLoading: configLoading } = useQuery({
+  const { data: globalConfig, isError: configFailed, isFetching: configFetching, refetch: readConfigAgain } = useQuery({
     queryKey: ['global-provider', type],
     queryFn: () => getGlobalDefaultProvider(type),
   });
@@ -324,6 +325,18 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
 
   if (!schema) return null;
 
+  // Nothing below is true before the saved settings were read (null: none).
+  if (globalConfig === undefined) {
+    return (
+      <Card className="border-border/60">
+        <CardContent className="p-4 space-y-4">
+          <ProviderPanelHeader type={type} />
+          <SettingsUnread failed={configFailed} retrying={configFetching} onRetry={() => void readConfigAgain()} />
+        </CardContent>
+      </Card>
+    );
+  }
+
   const openVendor = (name: string) => {
     setSelectedVendor(name);
     setSection('vendors');
@@ -372,11 +385,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
               icon={ShieldCheck}
               tone={configuredVendor ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}
               label={t('adminProviders.panel.globalDefault')}
-              value={
-                configLoading
-                  ? '…'
-                  : configuredVendorSchema?.label ?? configuredVendor ?? t('adminProviders.panel.usingFallback')
-              }
+              value={configuredVendorSchema?.label ?? configuredVendor ?? t('adminProviders.panel.usingFallback')}
             />
             <StatCell
               icon={Server}

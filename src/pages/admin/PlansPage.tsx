@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -306,8 +306,9 @@ function usePlatformLocales() {
   return useQuery({
     queryKey: ['platform-settings-locales'],
     queryFn: async () => {
-      const data = await fetchPlatformPublicConfig().then((c) => c.region, () => null);
-      return { locales: (data?.active_locales || ['en']) as string[] };
+      // A failed read is an error (the query retries it), never "English only".
+      const { region } = await fetchPlatformPublicConfig();
+      return { locales: (region?.active_locales || ['en']) as string[] };
     },
   });
 }
@@ -384,7 +385,12 @@ function buildFormFromRegistry(
     entitlements,
     limits,
     provider_price_ids: plan?.provider_price_ids || {},
-    localized: Object.fromEntries(locales.map((l) => [l, existingLocalized[l] || { name: '', description: '' }])),
+    // The server replaces the whole column: a language the panel does not offer
+    // now keeps its stored texts by going back with the others.
+    localized: {
+      ...existingLocalized,
+      ...Object.fromEntries(locales.map((l) => [l, existingLocalized[l] || { name: '', description: '' }])),
+    },
     legacyEntitlements,
     legacyLimits,
     locked_data_retention_days: typeof retention === 'number' && retention > 0 ? String(retention) : '',
@@ -477,12 +483,17 @@ function PlanFormDialog({
     buildFormFromRegistry(capabilities, locales, plan, aiAllowanceCurrencies(edition.edition, undefined)),
   );
   const [priceDrafts, setPriceDrafts] = useState<PriceDrafts>(() => priceDraftsFrom(form.prices));
+  /** What the admin typed in each limit field, until the form closes. */
+  const [limitDrafts, setLimitDrafts] = useState<Record<string, string>>({});
   const [activeSection, setActiveSection] = useState('general');
   const [issues, setIssues] = useState<PlanValidationIssue[]>([]);
   const createPlan = useCreatePlan();
   const updatePlan = useUpdatePlan();
   const isEdit = !!plan?.id;
-  const isPending = createPlan.isPending || updatePlan.isPending;
+  // From the click to the end of the save: the check before it takes time too.
+  const submittingRef = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
+  const isPending = submitting || createPlan.isPending || updatePlan.isPending;
 
   // Partition capabilities by type. Deprecated / non-plan-configurable keys
   // (e.g. the legacy `remove_powered_by` inverse) never render a toggle —
@@ -502,6 +513,18 @@ function PlanFormDialog({
   const limitsByGroup = useMemo(() => groupCapabilities(byType.limit), [byType.limit]);
 
   async function handleSubmit() {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      await submitPlan();
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  async function submitPlan() {
     if (!form.name || !form.slug) {
       toast.error(t('admin.plans.validation.nameSlugRequired'));
       return;
@@ -512,6 +535,11 @@ function PlanFormDialog({
     if (badPrice) {
       setActiveSection('pricing');
       toast.error(t('admin.plans.validation.invalidPrice'));
+      return;
+    }
+    if (byType.limit.some((cap) => cap.key in limitDrafts && typedLimitValue(cap.key, limitDrafts[cap.key], edition.isIran) === null)) {
+      setActiveSection('limits');
+      toast.error(t('admin.plans.console.invalidLimit'));
       return;
     }
     if (Object.entries(form.ai_allowance).some(([cur, text]) => aiAllowanceValue(text, cur) === null)) {
@@ -579,7 +607,11 @@ function PlanFormDialog({
       prices: { ...f.prices, [cur]: { ...f.prices[cur], [interval]: planPriceFromDisplay(value, cur) } },
     }));
   }
-  function setLimit(key: string, val: number) {
+  /** Keeps the typed text; text that is no limit (a lone "-") leaves the stored value as it was. */
+  function setLimit(key: string, text: string) {
+    setLimitDrafts((d) => ({ ...d, [key]: text }));
+    const val = typedLimitValue(key, text, edition.isIran);
+    if (val === null) return;
     setForm((f) => ({
       ...f,
       limits: { ...f.limits, [key]: val },
@@ -846,20 +878,18 @@ function PlanFormDialog({
                             </Badge>
                           )}
                         </div>
-                        {isTomanLimit(cap.key, edition.isIran) ? (
-                          <TomanLimitInput
-                            limitKey={cap.key}
-                            label={`${capName(cap, locale)} (${tomanLabel(locale)})`}
-                            value={form.limits[cap.key] ?? 0}
-                            onChange={(rial) => setLimit(cap.key, rial)}
-                          />
-                        ) : (
-                          <Input
-                            type="number"
-                            value={form.limits[cap.key] ?? 0}
-                            onChange={(e) => setLimit(cap.key, parseInt(e.target.value) || 0)}
-                          />
-                        )}
+                        <LimitInput
+                          limitKey={cap.key}
+                          label={
+                            isTomanLimit(cap.key, edition.isIran)
+                              ? `${capName(cap, locale)} (${tomanLabel(locale)})`
+                              : capName(cap, locale)
+                          }
+                          isIran={edition.isIran}
+                          value={form.limits[cap.key] ?? 0}
+                          draft={limitDrafts[cap.key]}
+                          onChange={(text) => setLimit(cap.key, text)}
+                        />
                         {capText(cap, locale) && <p className="text-[10px] text-muted-foreground">{capText(cap, locale)}</p>}
                       </div>
                     ))}
@@ -1088,47 +1118,104 @@ function PlanFormDialog({
   );
 }
 
+/** A limit typed in the plan form: limitOverrideValue, with an empty field read as 0. */
+function typedLimitValue(limitKey: string, text: string, isIran: boolean): number | null {
+  return text.trim() === '' ? 0 : limitOverrideValue(limitKey, text, isIran);
+}
+
 /**
- * The monthly AI credit limit in the plan form (Iranian edition): stored Rial,
- * typed Toman (÷10 shown, ×10 saved, so 15 Rial reads 1.5), -1 unlimited. The
- * text typed stays as typed (no re-derivation on each keystroke); what is not
- * an amount, a negative other than -1, or finer than a whole Rial is marked
- * invalid and leaves the stored value as it was. An empty field is 0.
+ * A limit in the plan form: a whole number, or -1 for unlimited. The monthly
+ * AI credit of the Iranian edition is stored in Rial and typed in Toman (÷10
+ * shown, ×10 saved, so 15 Rial reads 1.5). It is a text field, because a
+ * number field reports a half typed "-1" as empty; the text stays as typed,
+ * and what is no limit is marked invalid and is not saved.
  */
-function TomanLimitInput({
+function LimitInput({
   limitKey,
   label,
+  isIran,
   value,
+  draft,
   onChange,
 }: {
   limitKey: string;
   label: string;
+  isIran: boolean;
   value: number;
-  onChange: (rial: number) => void;
+  /** The text typed so far; undefined until the field is edited. */
+  draft: string | undefined;
+  onChange: (text: string) => void;
 }) {
-  const parse = (text: string) => (text.trim() === '' ? 0 : limitOverrideValue(limitKey, text, true));
-  const [draft, setDraft] = useState(() => limitFieldText(limitKey, value, true));
-  // A value set from outside (another plan opened, a reset) replaces the draft.
-  useEffect(() => {
-    setDraft((d) => (parse(d) === value ? d : limitFieldText(limitKey, value, true)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value, limitKey]);
-  const invalid = parse(draft) === null;
+  const invalid = draft !== undefined && typedLimitValue(limitKey, draft, isIran) === null;
   return (
     <Input
       type="text"
-      inputMode="decimal"
+      inputMode={isTomanLimit(limitKey, isIran) ? 'decimal' : undefined}
       dir="ltr"
       aria-label={label}
       aria-invalid={invalid || undefined}
-      value={draft}
-      onChange={(e) => {
-        const text = e.target.value;
-        setDraft(text);
-        const rial = parse(text);
-        if (rial !== null) onChange(rial);
-      }}
+      value={draft ?? limitFieldText(limitKey, value, isIran)}
+      onChange={(e) => onChange(e.target.value)}
     />
+  );
+}
+
+/**
+ * Picks one workspace of all: the list holds the newest 50, so what is typed
+ * searches on the server (name, slug, owner's email). The picked workspace
+ * stays in the list while a search leaves it out.
+ */
+function WorkspacePicker({
+  value,
+  onChange,
+  fallbackLabel,
+}: {
+  value: string;
+  onChange: (id: string) => void;
+  /** The name of a workspace picked from outside (a link) and not listed. */
+  fallbackLabel?: string;
+}) {
+  const { t } = useTranslation();
+  const [search, setSearch] = useState('');
+  const { data, isLoading } = useAdminWorkspaces(50, 0, useDeferredValue(search.trim()));
+  const workspaces = data ?? [];
+  const labelOf = (w: { name: string; slug: string }) => `${w.name} (${w.slug})`;
+  const [picked, setPicked] = useState<{ id: string; label: string } | null>(null);
+  const pick = (id: string) => {
+    const w = workspaces.find((x) => x.id === id);
+    if (w) setPicked({ id, label: labelOf(w) });
+    onChange(id);
+  };
+  const listed = !value || workspaces.some((w) => w.id === value);
+  return (
+    <div className="space-y-1.5">
+      <Label>{t('admin.plans.workspace')}</Label>
+      <Input
+        type="search"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder={t('admin.workspacesPage.search')}
+        aria-label={t('admin.workspacesPage.search')}
+      />
+      <Select value={value} onValueChange={pick}>
+        <SelectTrigger>
+          <SelectValue placeholder={t('admin.plans.selectWorkspace')} />
+        </SelectTrigger>
+        <SelectContent>
+          {!listed && (
+            <SelectItem value={value}>{(picked?.id === value && picked.label) || fallbackLabel || value}</SelectItem>
+          )}
+          {workspaces.map((w) => (
+            <SelectItem key={w.id} value={w.id}>
+              {labelOf(w)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {!isLoading && data && workspaces.length === 0 && (
+        <p className="text-xs text-muted-foreground">{t('admin.workspacesPage.empty')}</p>
+      )}
+    </div>
   );
 }
 
@@ -1136,7 +1223,6 @@ function TomanLimitInput({
 function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition[] }) {
   const { t, locale } = useTranslation();
   const { isIran } = useEdition();
-  const { data: workspaces } = useAdminWorkspaces();
   const [workspaceId, setWorkspaceId] = useState<string>('');
   const { data, loading, error, reload } = useWorkspaceEffectiveEntitlements(workspaceId || null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -1145,14 +1231,22 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
   const [limitOvIds, setLimitOvIds] = useState<Record<string, { id: string; value: number }>>({});
   const [limitDrafts, setLimitDrafts] = useState<Record<string, string>>({});
 
+  const clearOverrideIds = () => {
+    setModuleOvIds({});
+    setChannelOvIds({});
+    setLimitOvIds({});
+  };
+
+  // What was typed and which overrides exist belong to one workspace.
+  useEffect(() => {
+    clearOverrideIds();
+    setLimitDrafts({});
+  }, [workspaceId]);
+
   // Load override IDs (needed for DELETE) whenever workspace or effective data changes.
   useEffect(() => {
     let cancelled = false;
-    if (!workspaceId) {
-      setModuleOvIds({});
-      setChannelOvIds({});
-      return;
-    }
+    if (!workspaceId) return;
     fetchWorkspaceOverrides(workspaceId)
       .then((res) => {
         if (cancelled) return;
@@ -1165,11 +1259,16 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
         );
       })
       .catch(() => {
-        /* non-fatal — clear UI just won't appear */
+        if (cancelled) return;
+        // Unknown ids: no Clear button, and the reason said.
+        clearOverrideIds();
+        toast.error(t('admin.plans.console.overridesLoadFailed'));
       });
     return () => {
       cancelled = true;
     };
+    // `t` only words the error.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId, data]);
 
   const moduleCaps = capabilities.filter((c) => c.type === 'module');
@@ -1408,19 +1507,7 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
       <CardContent className="space-y-4">
         <div className="flex gap-2 items-end flex-wrap">
           <div className="w-full sm:w-auto sm:min-w-[280px]">
-            <Label>{t('admin.plans.workspace')}</Label>
-            <Select value={workspaceId} onValueChange={setWorkspaceId}>
-              <SelectTrigger>
-                <SelectValue placeholder={t('admin.plans.selectWorkspace')} />
-              </SelectTrigger>
-              <SelectContent>
-                {(workspaces || []).map((w) => (
-                  <SelectItem key={w.id} value={w.id}>
-                    {w.name} ({w.slug})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <WorkspacePicker value={workspaceId} onChange={setWorkspaceId} />
           </div>
           <Button variant="outline" size="sm" disabled={!workspaceId || loading} onClick={reload}>
             <RefreshCw className={`w-3.5 h-3.5 me-1.5 ${loading ? 'animate-spin' : ''}`} />{' '}
@@ -2122,6 +2209,7 @@ export default function AdminPlansPage() {
   // The linked workspace may be outside the first page of workspaces: its name comes from its billing account.
   const linkedListed = !linkedWorkspaceId || (workspaces || []).some((w) => w.id === linkedWorkspaceId);
   const { data: linkedAccount } = useAdminAccount(linkedListed ? null : linkedWorkspaceId);
+  const linkedWorkspace = (workspaces || []).find((w) => w.id === linkedWorkspaceId) ?? linkedAccount?.workspace;
   const openBillingSettings = () => {
     setEditPlan(null);
     setShowCreate(false);
@@ -2523,27 +2611,11 @@ export default function AdminPlansPage() {
           <AdminPanel icon={Shield} title={t('admin.plans.assign.title')} description={t('admin.plans.assign.description')}>
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
               <div className="min-w-0 space-y-1.5">
-                <Label>{t('admin.plans.workspace')}</Label>
-                <Select
+                <WorkspacePicker
                   value={assignForm.workspaceId}
-                  onValueChange={(v) => setAssignForm((f) => ({ ...f, workspaceId: v }))}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder={t('admin.plans.selectWorkspace')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {!linkedListed && (
-                      <SelectItem value={linkedWorkspaceId}>
-                        {linkedAccount ? `${linkedAccount.workspace.name} (${linkedAccount.workspace.slug})` : linkedWorkspaceId}
-                      </SelectItem>
-                    )}
-                    {(workspaces || []).map((w) => (
-                      <SelectItem key={w.id} value={w.id}>
-                        {w.name} ({w.slug})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  onChange={(v) => setAssignForm((f) => ({ ...f, workspaceId: v }))}
+                  fallbackLabel={linkedWorkspaceId === assignForm.workspaceId && linkedWorkspace ? `${linkedWorkspace.name} (${linkedWorkspace.slug})` : undefined}
+                />
               </div>
               <div className="min-w-0 space-y-1.5">
                 <Label>{t('admin.plans.plan')}</Label>

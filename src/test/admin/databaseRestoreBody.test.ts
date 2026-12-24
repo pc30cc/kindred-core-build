@@ -18,7 +18,7 @@ vi.mock('../../../server/supabase.js', () => ({
   getServiceClient: () => ({
     rpc: async (fn: string, args: Record<string, unknown>) => {
       if (fn === 'has_role') return { data: args._user_id === 'admin', error: null };
-      if (fn === 'admin_restore_database') restored.push(args._payload as (typeof restored)[number]);
+      if (fn === 'admin_restore_backup') restored.push(args._payload as (typeof restored)[number]);
       return { data: null, error: null };
     },
     from: () => {
@@ -50,6 +50,7 @@ afterAll(() => { server.close(); });
 
 const ROWS = 60_000;
 const backup = JSON.stringify({
+  confirm: 'RESTORE',
   payload: { version: 1, tables: { visits: Array.from({ length: ROWS }, (_, i) => ({ id: i, a: 1, b: 2, c: null, d: true, e: 0.5, f: [] })) } },
 });
 

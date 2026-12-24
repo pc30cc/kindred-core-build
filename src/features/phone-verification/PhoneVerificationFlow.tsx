@@ -4,6 +4,7 @@
  * the super admin only and is never surfaced here.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { toAsciiDigits } from '@/lib/asciiDigits';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -54,13 +55,6 @@ function errorCode(err: unknown): string {
 function formatClock(totalSeconds: number): string {
   const seconds = Math.max(0, Math.ceil(totalSeconds));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-}
-
-/** Persian/Arabic-Indic digits → ASCII. */
-function toAsciiDigits(value: string): string {
-  return value
-    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
-    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660));
 }
 
 interface Props {

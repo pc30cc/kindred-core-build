@@ -34,6 +34,7 @@ import {
   type LiveKitConfigPatch,
   type LiveKitTestResult,
 } from '@/lib/admin-calls-api';
+import { keepTypedFields } from './typedFields';
 import { Server, Loader2, Save, ShieldCheck, Info, CheckCircle2, AlertTriangle, Plug } from 'lucide-react';
 
 function ReadinessBadge({ ok, label }: { ok: boolean; label: string }) {
@@ -44,6 +45,10 @@ function ReadinessBadge({ ok, label }: { ok: boolean; label: string }) {
     </Badge>
   );
 }
+
+/** The text fields that save when they lose focus. */
+const TYPED_FIELDS = ['rtc_url', 'ws_url', 'region', 'turn_domain', 'egress_url'] as const;
+const TYPED_STORAGE_FIELDS = ['bucket', 'region', 'endpoint'] as const;
 
 export function LiveKitSelfHostedProviderPanel() {
   const { toast } = useToast();
@@ -99,7 +104,14 @@ export function LiveKitSelfHostedProviderPanel() {
     setSaving(true);
     try {
       const r = await updateLiveKitConfig(patch);
-      setCfg(r.livekit);
+      setCfg((cur) =>
+        cur && {
+          ...keepTypedFields(r.livekit, cur, saved, patch, TYPED_FIELDS),
+          recording_storage: keepTypedFields(
+            r.livekit.recording_storage, cur.recording_storage, saved?.recording_storage, patch.recording_storage, TYPED_STORAGE_FIELDS,
+          ),
+        },
+      );
       setSaved(r.livekit);
       if ('api_key' in patch) setApiKeyEdit('');
       if ('api_secret' in patch) setApiSecretEdit('');

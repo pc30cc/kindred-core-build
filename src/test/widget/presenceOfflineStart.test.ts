@@ -242,6 +242,8 @@ describe('default, the team away at load', () => {
     expect(await status([])).toBe('online');
     expect(await status([nobody])).toBe('offline');
     expect(await status([queue, ai])).toBe('offline');
+    // The AI's own "our team isn't online", before routing writes a row.
+    expect(await status([row('m3', 2, 'ai', { source: 'ai_agent', reason: 'nobody_online' })])).toBe('offline');
     expect(await status([row('m2', 1, 'system', { kind: 'routing_in_queue', reason: 'all_busy' })])).toBe('online');
     expect(await status([row('m2', 1, 'system', { kind: 'routing_in_queue' })])).toBe('online');
     expect(await status([nobody, row('m4', 3, 'system', { kind: 'routing_agent_joined', agent_name: 'Sara' })])).toBe('online');

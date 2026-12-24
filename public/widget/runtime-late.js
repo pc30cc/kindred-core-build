@@ -983,7 +983,7 @@
     api.wrap('messagesHtml', function (orig, s, extra, view) {
       var i = view && q ? queuedRow(s.messages || []) : -1;
       if (i >= 0 && q.cid === String(chatStore.get().conversationId) && (s.messages[i].__id || i) === q.row) {
-        view.queue = { at: i, position: q.position, waitMinutes: q.waitMinutes };
+        view.queue = { at: i, position: q.position, waitMinutes: q.waitMinutes, away: s.messages[i].metadata.reason === 'nobody_online' };
       }
       return orig(s, extra, view);
     });

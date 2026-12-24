@@ -43,6 +43,8 @@ vi.mock('@/hooks/useEdition', () => ({ useEdition: () => ({ isInternational: tru
 
 const { PhoneVerificationFlow } = await import('@/features/phone-verification/PhoneVerificationFlow');
 
+const { usePhoneVerificationStatus } = await import('@/features/phone-verification/hooks');
+
 const CTX = { purpose: 'widget_access' as const, workspaceId: '11111111-1111-1111-1111-111111111111' };
 const CHALLENGE = '22222222-2222-2222-2222-222222222222';
 
@@ -110,6 +112,29 @@ describe('"Didn\'t get the code?"', () => {
     expect(toast).toHaveBeenCalledWith({ title: 'phoneVerification.callStarted' });
     // The next round offers "Send SMS instead" / "Call me again" once the countdown ends.
     expect(screen.getByTestId('phone-new-code-in')).toBeInTheDocument();
+  });
+
+  it('the status that then names the new code does not turn the call back into an SMS', async () => {
+    api.status.mockResolvedValue({ ...status(true), activeChallengeId: CHALLENGE, challengeExpiresInSeconds: 300, resendAfterSeconds: 0 });
+    // As the screens around it do: the flow follows the cached status.
+    function Host() {
+      const { data } = usePhoneVerificationStatus(CTX);
+      return data ? (
+        <PhoneVerificationFlow
+          context={CTX}
+          initialPhoneMasked={data.phoneMasked}
+          initialChallengeId={data.activeChallengeId}
+          initialChallengeExpiresInSeconds={data.challengeExpiresInSeconds}
+          initialResendAfterSeconds={data.resendAfterSeconds}
+        />
+      ) : null;
+    }
+    render(<Host />, { wrapper });
+    await click(await screen.findByTestId('phone-call-me'));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: 'phoneVerification.callStarted' }));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.getByTestId('phone-code-sent-to')).toHaveTextContent('phoneVerification.sentByCall');
+    expect(api.delivery).toHaveBeenCalled();
   });
 
   it('only "Resend code" where the platform cannot call', async () => {

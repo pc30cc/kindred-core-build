@@ -476,7 +476,7 @@ export default function SettingsProfilePage() {
               {t('account.changePassword')}
             </Button>
           </div>
-          <div className="flex items-start justify-between gap-4 px-6 py-4">
+          <div className="flex flex-col items-start gap-3 px-6 py-4 sm:flex-row sm:justify-between sm:gap-4">
             <div>
               <p className="text-sm font-medium text-foreground">{t('account.twoStep')}</p>
               <p className="mt-0.5 text-xs text-muted-foreground">

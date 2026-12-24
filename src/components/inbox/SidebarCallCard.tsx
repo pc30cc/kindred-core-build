@@ -264,7 +264,11 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName }: Si
           'inbox.callSurface.visitorConnectFailed',
           'Visitor failed to connect',
         );
-      case 'failed':    return surface.errorMessage && !isMachineText(surface.errorMessage)
+      case 'failed':
+        if (surface.errorMessage === 'device_missing') return t('inbox.callSurface.deviceMissing');
+        if (surface.errorMessage === 'device_denied') return t('inbox.callSurface.deviceDenied');
+        if (surface.errorMessage === 'device_busy') return t('inbox.callSurface.deviceBusy');
+        return surface.errorMessage && !isMachineText(surface.errorMessage)
         ? `${t('inbox.callSurface.terminalFailed') || 'Could not connect.'} ${surface.errorMessage}`
         : (t('inbox.callSurface.terminalFailed') || 'Could not connect.');
       default: return null;

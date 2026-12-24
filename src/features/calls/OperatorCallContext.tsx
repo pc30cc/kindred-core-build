@@ -63,6 +63,14 @@ import { deskCallMedia, holdDeskCall, keepDeskCallMedia } from './deskCallMemory
 
 const ReturnToChatCall = lazy(() => import('./ReturnToChatCall'));
 
+/** The browser's names for a microphone or camera that did not open, as the surface's code. */
+const DEVICE_ERRORS: Record<string, 'device_missing' | 'device_denied' | 'device_busy' | undefined> = {
+  NotFoundError: 'device_missing',
+  OverconstrainedError: 'device_missing',
+  NotAllowedError: 'device_denied',
+  NotReadableError: 'device_busy',
+};
+
 export type SurfacePhase = 'idle' | 'waiting' | 'connecting' | 'connected' | 'terminal';
 export type TerminalStatus =
   | 'expired'
@@ -100,6 +108,7 @@ export interface OperatorCallSurface {
   invitation: CallInvitation | null;
   channel: InvitationChannel;
   terminalStatus: TerminalStatus;
+  /** A DEVICE_ERRORS code, else what the call's library said. */
   errorMessage: string | null;
   /** Conversation id this surface belongs to (matches invitation). */
   conversationId: string | null;
@@ -748,7 +757,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
         rtDebug('call', 'connected', { invitation_id: inv.id, channel: inv.channel });
         setSurface((prev) => prev.phase === 'connecting' ? { ...prev, phase: 'connected' } : prev);
       } catch (caught) {
-        const err = caught as { message?: string } | null;
+        const err = caught as { name?: string; message?: string } | null;
         if (cancelled || hungUpInvitationIdRef.current === inv.id) return;
         liveConnectPendingRef.current = false;
         startedConnectInvitationIdRef.current = null;
@@ -766,7 +775,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
           ...prev,
           phase: 'terminal',
           terminalStatus: 'failed',
-          errorMessage: err?.message || String(err),
+          errorMessage: DEVICE_ERRORS[err?.name ?? ''] ?? (err?.message || String(err)),
         }));
       }
     })();

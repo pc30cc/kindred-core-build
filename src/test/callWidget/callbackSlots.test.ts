@@ -12,6 +12,7 @@ import {
   isBookableSlot,
   isoWithOffset,
   type BusinessHours,
+  tzWallToUtc,
 } from '../../../shared/callbackSlots';
 
 // Monday 19 October 2026, 09:30 in Tehran (UTC+03:30, no daylight saving).
@@ -164,6 +165,15 @@ describe('helpers', () => {
   it('writes an instant with a zone\'s offset', () => {
     expect(isoWithOffset(new Date('2026-10-23T13:00:00Z'), 'Asia/Tehran')).toBe('2026-10-23T16:30:00+03:30');
     expect(isoWithOffset(new Date('2026-07-01T12:00:00Z'), 'America/New_York')).toBe('2026-07-01T08:00:00-04:00');
+  });
+  it('finds the instant of a wall time on the day the clocks change, before and after it', () => {
+    const at = (y: number, mo: number, d: number, h: number, zone: string) => tzWallToUtc(y, mo, d, h, 0, zone).toISOString();
+    // Sydney goes back at 3:00 on 2027-04-04, New York forward at 2:00 on 2027-03-14.
+    expect(at(2027, 4, 4, 0, 'Australia/Sydney')).toBe('2027-04-03T13:00:00.000Z');
+    expect(at(2027, 4, 4, 1, 'Australia/Sydney')).toBe('2027-04-03T14:00:00.000Z');
+    expect(at(2027, 4, 4, 9, 'Australia/Sydney')).toBe('2027-04-03T23:00:00.000Z');
+    expect(at(2027, 3, 14, 1, 'America/New_York')).toBe('2027-03-14T06:00:00.000Z');
+    expect(at(2027, 3, 14, 5, 'America/New_York')).toBe('2027-03-14T09:00:00.000Z');
   });
   it('knows when hours have an interval', () => {
     expect(callbackHoursHaveInterval(TEHRAN)).toBe(true);

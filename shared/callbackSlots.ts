@@ -106,9 +106,9 @@ export function partsInTz(date: Date, timeZone: string): {
 
 /**
  * Find the wall-clock UTC instant corresponding to (y, mo, d, h, min) in tz.
- * Two-pass approximation: build a UTC guess, measure tz offset at that guess,
- * subtract. Good enough for hour-boundary checks; DST edges land on the next
- * resolvable boundary which is the desired UX behavior.
+ * Build a UTC guess, measure the zone's offset there, subtract, and once more
+ * when a clock change lies between. A time the day does not have (a
+ * daylight-saving gap) lands on the next resolvable boundary.
  */
 export function tzWallToUtc(y: number, mo: number, d: number, h: number, min: number, tz: string): Date {
   const guess = new Date(Date.UTC(y, mo - 1, d, h, min, 0));
@@ -117,7 +117,14 @@ export function tzWallToUtc(y: number, mo: number, d: number, h: number, min: nu
   const observedUtcGuess = Date.UTC(observed.y, observed.mo - 1, observed.d, observed.h, observed.min, 0);
   const targetUtcGuess = Date.UTC(y, mo - 1, d, h, min, 0);
   const diffMs = targetUtcGuess - observedUtcGuess;
-  return new Date(guess.getTime() + diffMs);
+  const instant = new Date(guess.getTime() + diffMs);
+  // Near a clock change the offset there is another one: once more from there,
+  // kept when the zone then shows the time asked for (a gap has no such time).
+  const wallOf = (at: Date) => { const p = partsInTz(at, tz); return Date.UTC(p.y, p.mo - 1, p.d, p.h, p.min, 0); };
+  const off = targetUtcGuess - wallOf(instant);
+  if (off === 0) return instant;
+  const refined = new Date(instant.getTime() + off);
+  return wallOf(refined) === targetUtcGuess ? refined : instant;
 }
 
 export function dateKey(y: number, mo: number, d: number): string {
@@ -222,9 +229,8 @@ export function isoWithOffset(date: Date, tz: string): string {
 
 /**
  * The instant a wall time in `tz` names, or null when that day has no such
- * time (a daylight-saving gap). tzWallToUtc's estimate, refined against what
- * the zone shows: it is exact for every time that exists, near a transition
- * too (the chat's resolver keeps its own approximation).
+ * time (a daylight-saving gap): tzWallToUtc's instant, checked against what
+ * the zone shows.
  */
 function wallInstant(y: number, mo: number, d: number, h: number, min: number, tz: string): number | null {
   const target = Date.UTC(y, mo - 1, d, h, min, 0);

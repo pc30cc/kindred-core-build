@@ -3,6 +3,7 @@ import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useAiAgentAnalytics, useAiAgentRuns } from '@/hooks/useAiAgent';
 import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useTranslation } from '@/i18n';
+import { formatDateTime } from '@/lib/date';
 import { aiAgentApi } from '@/lib/ai-agent-api';
 import { runReasonKey } from '@/lib/ai-agent/runReason';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -223,14 +224,15 @@ export default function AnalyticsPage() {
           ) : (
             <div className="divide-y">
               {runs.slice(0, 30).map((r) => (
-                <div key={r.id} className="py-2.5 flex items-start gap-3 text-sm">
+                <div key={r.id} className="py-2.5 flex flex-wrap items-start gap-x-3 gap-y-1.5 text-sm sm:flex-nowrap">
                   <Badge variant="outline" className="shrink-0">{runTypeLabels[r.run_type] || humanizeCode(r.run_type)}</Badge>
                   <Badge variant="secondary" className="shrink-0">{statusLabels[r.status] || humanizeCode(r.status)}</Badge>
-                  <div className="flex-1 min-w-0">
+                  {/* On a phone under the badges and the date, on its own line. */}
+                  <div className="order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1">
                     <p className="truncate text-foreground">{r.input_text || <span className="text-muted-foreground">—</span>}</p>
                     {r.output_text && <p className="truncate text-xs text-muted-foreground mt-0.5">{r.output_text}</p>}
                   </div>
-                  <span className="text-xs text-muted-foreground shrink-0">{new Date(r.created_at).toLocaleString()}</span>
+                  <span className="ms-auto text-xs text-muted-foreground shrink-0">{formatDateTime(r.created_at)}</span>
                 </div>
               ))}
             </div>

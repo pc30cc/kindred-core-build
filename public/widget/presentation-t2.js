@@ -1155,7 +1155,7 @@
     function teamHeaderHtml(online) {
       var stack = online ? stackHtml(28) : '';
       return whoHtml(stack || storeAvatarHtml(40, online ? '' : 'off'), workspaceName,
-        '<span class="st">' + esc(online ? replyTimeText(true) : L('away')) + '</span>');
+        '<span class="st"><b>' + esc(online ? replyTimeText(true) : L('away')) + '</b></span>');
     }
 
     /**

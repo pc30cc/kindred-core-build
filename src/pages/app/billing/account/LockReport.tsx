@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Download, Loader2, Lock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
+import { cn } from '@/lib/utils';
 import { capabilityLabel } from '@/lib/capability-i18n';
 import { accountBillingApi, type LockReport as LockReportData, type LockedExportJob } from '@/lib/accountBillingApi';
 import { API_BASE } from '@/lib/apiBase';
@@ -151,6 +152,10 @@ export default function LockReport({
   }
   const credits = report.ai_credits;
   const creditsChange = credits.current !== null && credits.target !== null && credits.current !== credits.target;
+  // More monthly credit locks nothing: said beside the report, not in its list. A negative amount is unlimited.
+  const amount = (value: number | null) => (value !== null && value < 0 ? Infinity : value ?? 0);
+  const creditsFall = creditsChange && amount(credits.target) < amount(credits.current);
+  const locksNothing = lines.length === 0 && !creditsFall;
   // The monthly AI credit as the billing page shows the wallet: money in the
   // account currency; without a rate, in the wallet's own unit, named.
   const aiAmount = (wallet: number, minor: number | null | undefined) =>
@@ -158,33 +163,37 @@ export default function LockReport({
       ? money(minor, locale, credits.currency)
       : money(wallet, locale, credits.unit || AI_WALLET_UNIT);
 
+  const creditsLine = creditsChange && t('billing.locks.report.aiCredits', {
+    current: aiAmount(credits.current ?? 0, credits.current_minor),
+    target: aiAmount(credits.target ?? 0, credits.target_minor),
+  });
+
   const dataLocked = data && (report.kb_article.locked + report.contact.locked + report.member.locked + report.conversation.locked) > 0;
   // What is deleted, and from when: only data that locks (articles, contacts, chats).
   const deletable = data && (report.kb_article.locked + report.contact.locked + report.conversation.locked) > 0;
   const retention = report.locked_data_retention_days;
 
   return (
-    <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm" data-testid="lock-report">
-      <p className="flex items-center gap-1.5 font-medium">
-        <Lock className="h-4 w-4 shrink-0 text-amber-600" aria-hidden />
-        {t(variant === 'now' ? 'billing.locks.report.titleNow' : 'billing.locks.report.title')}
-      </p>
+    <div
+      className={cn('space-y-2 rounded-md border p-3 text-sm', locksNothing ? 'border-border' : 'border-amber-500/40 bg-amber-500/5')}
+      data-testid="lock-report"
+    >
+      {!locksNothing && (
+        <p className="flex items-center gap-1.5 font-medium">
+          <Lock className="h-4 w-4 shrink-0 text-amber-600" aria-hidden />
+          {t(variant === 'now' ? 'billing.locks.report.titleNow' : 'billing.locks.report.title')}
+        </p>
+      )}
       {!data && <p className="text-xs text-muted-foreground" data-testid="lock-report-preview">{t('billing.locks.report.preview')}</p>}
-      {lines.length === 0 && !creditsChange ? (
+      {locksNothing ? (
         <p className="text-muted-foreground" data-testid="lock-report-nothing">{t('billing.locks.report.nothing')}</p>
       ) : (
         <ul className="space-y-1.5">
           {lines.map((line) => <li key={line.key} data-testid={`lock-report-${line.key}`}>{line.node}</li>)}
-          {creditsChange && (
-            <li data-testid="lock-report-ai">
-              {t('billing.locks.report.aiCredits', {
-                current: aiAmount(credits.current ?? 0, credits.current_minor),
-                target: aiAmount(credits.target ?? 0, credits.target_minor),
-              })}
-            </li>
-          )}
+          {creditsFall && <li data-testid="lock-report-ai">{creditsLine}</li>}
         </ul>
       )}
+      {creditsChange && !creditsFall && <p data-testid="lock-report-ai">{creditsLine}</p>}
       {dataLocked && <p className="text-xs text-muted-foreground">{t('billing.locks.report.oldestFirst')}</p>}
       {deletable && (
         <p className="text-xs text-muted-foreground" data-testid="lock-report-retention">

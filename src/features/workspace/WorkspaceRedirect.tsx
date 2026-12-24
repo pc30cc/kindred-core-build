@@ -114,7 +114,13 @@ export function WorkspaceRedirect() {
   }
 
   if (workspaces?.length) {
-    return <Navigate to={`/${workspaces[0].slug}${legacySuffix}${location.search}`} replace />;
+    // The workspace named (`?workspace=`, after an invitation), when it is one of theirs.
+    const query = new URLSearchParams(location.search);
+    const named = query.get('workspace');
+    query.delete('workspace');
+    const { slug } = workspaces.find((w) => w.id === named) ?? workspaces[0];
+    const search = named ? (query.toString() && `?${query}`) : location.search;
+    return <Navigate to={`/${slug}${legacySuffix}${search}`} replace />;
   }
 
   // The list could not be read: that says nothing about the account.

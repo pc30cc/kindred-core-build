@@ -1239,3 +1239,8 @@ html.native-app [data-selectable='true'] {
 @media (prefers-reduced-motion: reduce) {
   .wy-spinner .wy-spinner-cw, .wy-spinner .wy-spinner-ccw { animation: none; }
 }
+
+/* The open setup checklist (SetupChecklist.tsx) lies over the page's lower
+   corner: room under the end of what scrolls. */
+html[data-checklist='open'] [data-shell='main']:not(.overflow-hidden)::after,
+html[data-checklist='open'] [data-section-content]::after { content: ''; display: block; height: 26rem; }

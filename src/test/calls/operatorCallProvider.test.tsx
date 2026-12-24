@@ -290,6 +290,12 @@ describe('a call this side cannot join', () => {
     expect(h.end).toHaveBeenCalledWith('call-1', 'failed');
   });
 
+  it('a microphone the browser does not find or may not use is named by a code, not by its English words', async () => {
+    h.connect.mockRejectedValue(new DOMException('Requested device not found', 'NotFoundError'));
+    await joined();
+    expect(api.surface).toMatchObject({ phase: 'terminal', errorMessage: 'device_missing' });
+  });
+
   it('nothing to end when no call was found', async () => {
     h.getInvitation.mockResolvedValue({ invitation: { ...INVITATION, status: 'joined' } });
     await joined();

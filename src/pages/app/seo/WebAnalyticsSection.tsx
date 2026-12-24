@@ -358,7 +358,7 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
       </Card>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <OverviewTrafficSourcesCard workspaceId={workspaceId} range={range} />
         <OverviewPagesCard workspaceId={workspaceId} range={range} />
         <OverviewGeographyCard workspaceId={workspaceId} range={range} />

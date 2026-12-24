@@ -289,6 +289,7 @@
 /* Its words in a box of their own: a long name ends in an ellipsis (the
    line's anonymous text cannot), and the typing dots after it stay. */
 .st b { min-width: 0; overflow: hidden; font-weight: inherit; text-overflow: ellipsis; }
+.st > b:only-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.25; }
 .st.typ { color: var(--a-ink); }
 .st.typ i { flex: none; width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: t2-wave 1.2s ease-in-out infinite; }
 .st.typ i:nth-of-type(2), .typing-dots i:nth-child(2) { animation-delay: .15s; }

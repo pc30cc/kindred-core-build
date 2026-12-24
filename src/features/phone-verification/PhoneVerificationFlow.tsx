@@ -95,10 +95,13 @@ export function PhoneVerificationFlow({
   const [expiresIn, setExpiresIn] = useState<number>(initialChallengeExpiresInSeconds ?? 0);
   const [attemptsLeft, setAttemptsLeft] = useState<number | null>(initialRemainingAttempts);
   const [expired, setExpired] = useState(false);
-  // How the current code went out, and when (for the delivery watch). A code
-  // rehydrated after a reload has no known send time and is not watched.
-  const [channel, setChannel] = useState<PhoneDeliveryChannel>('sms');
-  const [sentAt, setSentAt] = useState<number | null>(null);
+  // How the code this screen sent went out, and when (for the delivery watch).
+  // It speaks for that code only: one rehydrated after a reload, or sent from
+  // another tab, has no known send time and is not watched.
+  const [sent, setSent] = useState<{ challengeId: string; channel: PhoneDeliveryChannel; at: number } | null>(null);
+  const sentHere = sent && sent.challengeId === challengeId ? sent : null;
+  const channel: PhoneDeliveryChannel = sentHere?.channel ?? 'sms';
+  const sentAt = sentHere?.at ?? null;
 
   // The same cached status query the surrounding screen already made: whether
   // a voice call can carry the code, and how the first code goes out.
@@ -129,8 +132,6 @@ export function PhoneVerificationFlow({
       setChallengeId(initialChallengeId);
       setMaskedPhone(initialPhoneMasked ?? null);
       setCode('');
-      setChannel('sms');
-      setSentAt(null);
     }
     setCooldown(initialResendAfterSeconds);
     setExpiresIn(initialChallengeExpiresInSeconds ?? 0);
@@ -188,8 +189,7 @@ export function PhoneVerificationFlow({
     setAttemptsLeft(null);
     setExpired(false);
     setCode('');
-    setChannel(via);
-    setSentAt(Date.now());
+    setSent({ challengeId: res.challengeId, channel: via, at: Date.now() });
     toast({ title: t(via === 'call' ? 'phoneVerification.callStarted' : 'phoneVerification.codeSent') });
   };
 
@@ -250,7 +250,7 @@ export function PhoneVerificationFlow({
       setExpired(false);
       setAttemptsLeft(null);
       setExpiresIn(0);
-      setSentAt(null);
+      setSent(null);
     };
     cancel.mutate(
       { challengeId: id },

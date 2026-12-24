@@ -109,6 +109,14 @@ describe('InvitePage transport recovery and request-id hygiene', () => {
     expect(calls[3].requestId).not.toBe(firstId);
   });
 
+  it('a reload, which has no link any more, asks for the link again and does not call the invitation invalid', async () => {
+    window.history.replaceState(null, '', '/invite');
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: 'INVITATION_NOT_FOUND' }, 404)));
+    render(<InvitePage />);
+    expect(await screen.findByText(en.invite.openAgainTitle)).toBeInTheDocument();
+    expect(screen.queryByText(en.invite.invalidTitle)).toBeNull();
+  });
+
   it('says the password rule before it is sent', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ...PREVIEW_OK, preview: { ...PREVIEW_OK.preview, requires_otp: false } })));
     render(<InvitePage />);

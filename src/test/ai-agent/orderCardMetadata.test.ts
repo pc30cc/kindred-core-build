@@ -49,6 +49,8 @@ vi.mock('../../../server/services/channels/telegram/offlineDelivery.js', () => (
 vi.mock('../../../server/services/ai-agent/settings.js', () => ({ resolveWorkspaceAgentLogoUrl: async () => null }));
 
 const { insertAiMessage } = await import('../../../server/services/ai-agent/responder.js');
+const { pickHandoffOfflineMessage } = await import('../../../server/services/ai-agent/runtime/templates.js');
+const { visitorMessageMetadata } = await import('../../../server/services/realtime/publish.js');
 const { systemMessageText } = await import('../../../src/lib/systemMessageText.js');
 
 const CONFIG = {} as ServerConfig;
@@ -80,6 +82,14 @@ describe('the AI row’s metadata', () => {
       expect(row.metadata).not.toHaveProperty('kind');
     }
     expect(inserts[0]).toEqual(inserts[1]);
+  });
+
+  it('the away message says so in the row, for the widget\'s header; no other text does', async () => {
+    for (const locale of ['fa', 'tr', 'en']) {
+      for (const contact of [true, false]) await insertAiMessage(CONFIG, { ...BASE, body: pickHandoffOfflineMessage(locale, contact) });
+    }
+    expect(inserts.map((row) => (row.metadata as Loose).reason)).toEqual(Array(6).fill('nobody_online'));
+    expect(visitorMessageMetadata(inserts[0].metadata as Loose).reason).toBe('nobody_online');
   });
 
   it('with a card: kind and order added, nothing else changes', async () => {

@@ -103,6 +103,15 @@ export function pickHandoffOfflineMessage(
   return map.en;
 }
 
+const HANDOFF_OFFLINE_TEXTS: ReadonlySet<string> = new Set(
+  [HANDOFF_OFFLINE_WITH_CONTACT, HANDOFF_OFFLINE_NO_CONTACT].flatMap((texts) => Object.values(texts)),
+);
+
+/** Whether a message is one of those: it tells the visitor that nobody of the team is online. */
+export function isHandoffOfflineMessage(body: string): boolean {
+  return HANDOFF_OFFLINE_TEXTS.has(body.trim());
+}
+
 /**
  * Never promise a callback the workspace has no way to make (spec: don't
  * say "we'll call you" if pre-chat collects no email/phone). Contact

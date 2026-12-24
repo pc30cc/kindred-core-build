@@ -41,6 +41,7 @@ type FlowState =
   | 'loading'
   | 'unavailable'
   | 'invalid'
+  | 'open_link_again'
   | 'otp_required'
   | 'ready'
   | 'accepting'
@@ -103,6 +104,8 @@ interface InviteApiBody {
   error?: string;
   loginPath?: string;
   session?: string;
+  /** The workspace just joined. */
+  workspace_id?: string | null;
 }
 
 /**
@@ -134,6 +137,12 @@ async function postJson(path: string, body: unknown, timeoutMs = 30_000) {
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/** The panel, in the workspace just joined (WorkspaceRedirect reads `workspace`). */
+function openJoined(workspaceId?: string | null) {
+  const to = workspaceId ? `/app?workspace=${encodeURIComponent(workspaceId)}` : '/app';
+  setTimeout(() => { window.location.href = to; }, 1200);
 }
 
 export default function InvitePage() {
@@ -215,14 +224,16 @@ export default function InvitePage() {
       policiesLocaleRef.current = locale;
       suggestLocale(data.locale ?? null);
     };
-    const continueSignedIn = async () => {
+    const continueSignedIn = async (otherwise: FlowState = 'invalid') => {
       const { ok, data, notYet } = await readInvitation();
-      if (!ok || !data?.preview) { setState(notYet ? 'unavailable' : 'invalid'); return; }
+      if (!ok || !data?.preview) { setState(notYet ? 'unavailable' : otherwise); return; }
       show(data);
       setExistingContinuation(true);
       setState(user ? 'ready' : 'account_exists_login_required');
     };
-    if (!tokenRef.current) { await continueSignedIn(); return; }
+    // Reloaded: the link's token left the address on the first visit. That
+    // says nothing about the invitation; its link still opens it.
+    if (!tokenRef.current) { await continueSignedIn('open_link_again'); return; }
 
     const { ok, data, notYet } = await readInvitation();
     if (!ok || !data?.preview) { setState(notYet ? 'unavailable' : 'invalid'); return; }
@@ -291,7 +302,7 @@ export default function InvitePage() {
       return;
     }
     setState('accepted');
-    setTimeout(() => { window.location.href = '/app'; }, 1200);
+    openJoined(data?.workspace_id);
   };
 
   const requestOtp = async () => {
@@ -405,7 +416,7 @@ export default function InvitePage() {
       return;
     }
     setState('accepted');
-    setTimeout(() => { window.location.href = '/app'; }, 1200);
+    openJoined(data?.workspace_id);
   };
 
   const isRtl = dir === 'rtl';
@@ -476,6 +487,15 @@ export default function InvitePage() {
       t('invite.invalidTitle'),
       t('invite.invalidBody'),
       // Used already, for one: its person has a panel, or an account to sign in with.
+      <Button className="w-full" onClick={() => navigate(user ? '/app' : '/auth/login')}>
+        {t(user ? 'invite.goToPanel' : 'invite.goToLogin')}
+      </Button>);
+  }
+
+  if (state === 'open_link_again') {
+    return card(<MailCheck className="h-8 w-8 text-primary" />,
+      t('invite.openAgainTitle'),
+      t('invite.openAgainBody'),
       <Button className="w-full" onClick={() => navigate(user ? '/app' : '/auth/login')}>
         {t(user ? 'invite.goToPanel' : 'invite.goToLogin')}
       </Button>);

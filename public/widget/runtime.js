@@ -9814,8 +9814,11 @@
       for (var i = msgs.length - 1; i >= 0; i--) {
         var meta = msgs[i].metadata || {};
         if (msgs[i].senderType === 'agent' || meta.kind === 'routing_agent_joined' || meta.kind === 'conversation_transferred') break;
-        if (meta.kind !== 'routing_in_queue' && meta.kind !== 'routing_no_agent_available') continue;
-        if (meta.kind === 'routing_in_queue' && meta.reason !== 'nobody_online') break;
+        // The routing's rows, and the AI's own "our team isn't online".
+        if (meta.kind !== 'routing_no_agent_available' && meta.reason !== 'nobody_online') {
+          if (meta.kind === 'routing_in_queue') break;
+          continue;
+        }
         var labels = (ctx.config.availability || {}).labels || {};
         return Object.assign({}, s, { status: 'offline', label: labels.offline || t('availOffline') });
       }

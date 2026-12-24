@@ -360,7 +360,7 @@ export default function OverviewPage() {
                 </span>
                 <div className="min-w-0">
                   <div className="text-lg font-bold leading-none tabular-nums text-foreground">{typeof s.value === 'number' ? <NumberTicker value={s.value} format={(n) => fmt(n)} /> : '—'}</div>
-                  <div className="mt-1 truncate text-[11px] font-medium text-muted-foreground">{s.label}</div>
+                  <div className="mt-1 line-clamp-2 text-[11px] font-medium leading-tight text-muted-foreground">{s.label}</div>
                 </div>
               </div>
 
@@ -512,7 +512,7 @@ export default function OverviewPage() {
               ].map((m) => (
                 <div key={m.label} className="rounded-2xl border border-border/50 bg-card/70 px-2.5 py-2.5 text-center backdrop-blur">
                   <div className="text-sm font-bold tabular-nums text-foreground">{m.value}</div>
-                  <div className="mt-0.5 truncate text-[10px] text-muted-foreground">{m.label}</div>
+                  <div className="mt-0.5 line-clamp-2 text-[10px] leading-tight text-muted-foreground">{m.label}</div>
                 </div>
               ))}
             </div>

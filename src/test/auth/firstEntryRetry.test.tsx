@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 
@@ -40,5 +40,29 @@ describe('the verify-your-email screen of the first entry', () => {
     fireEvent.click(screen.getByRole('button', { name: en.workspaceRedirect.tryAgain }));
     await settle();
     expect(provisions()).toBe(2);
+  });
+});
+
+describe('/app for somebody with several workspaces', () => {
+  const Where = () => { const { pathname, search } = useLocation(); return <output>{pathname + search}</output>; };
+  const goes = (from: string) => {
+    list.data = [{ id: 'w1', slug: 'own' }, { id: 'w2', slug: 'joined' }];
+    render(
+      <MemoryRouter initialEntries={[from]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <I18nProvider initialLocale="en" initialTranslations={en}><Once /><Where /></I18nProvider>
+      </MemoryRouter>,
+    );
+    const at = screen.getByRole('status').textContent;
+    list.data = [];
+    cleanup();
+    return at;
+  };
+  /** The redirect stands on /app only, as its route has it. */
+  const Once = () => (useLocation().pathname.startsWith('/app') ? <WorkspaceRedirect /> : null);
+
+  it('opens the workspace named after an invitation, else the usual one', () => {
+    expect(goes('/app?workspace=w2')).toBe('/joined');
+    expect(goes('/app?workspace=somebody-elses')).toBe('/own');
+    expect(goes('/app/billing?callback=true')).toBe('/own/billing?callback=true');
   });
 });

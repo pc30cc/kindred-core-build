@@ -14,6 +14,7 @@ import {
 import { ensureOutboundIntent } from '../channels/outbound.js';
 import { maybeQueueTelegramOfflineScreen } from '../channels/telegram/offlineDelivery.js';
 import { resolveWorkspaceAgentLogoUrl, type AgentSettings } from './settings.js';
+import { isHandoffOfflineMessage } from './runtime/templates.js';
 import type { OrderStatusCard } from './commerce-tools/orderCard.js';
 
 export interface InsertAiMessageInput {
@@ -84,6 +85,8 @@ export async function insertAiMessage(
       decision_type: input.decisionType ?? null,
       ...(input.requiresBusinessKnowledge === undefined ? {} : { requires_business_knowledge: input.requiresBusinessKnowledge }),
     },
+    // The widget's header stops promising an answer in minutes above it (runtime.js headerPresence).
+    ...(isHandoffOfflineMessage(input.body) ? { reason: 'nobody_online' } : {}),
     ...(offlineScreenQueued ? { channel_delivery_skip: 'true', telegram_offline_screen: true } : {}),
     // Only templates that draw the card read these; every other reader (the
     // default widget, the inbox, channels, the apps) shows the body.

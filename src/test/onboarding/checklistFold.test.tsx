@@ -59,3 +59,12 @@ describe('the setup checklist', () => {
     expect(drawn()).toBe('checklist-pill');
   });
 });
+
+it('asks the page for room under its end while it is open, and only then', () => {
+  const view = mount(1400);
+  expect(document.documentElement.dataset.checklist).toBe('open');
+  view.unmount();
+  expect(document.documentElement.dataset.checklist).toBeUndefined();
+  mount(390);
+  expect(document.documentElement.dataset.checklist).toBeUndefined();
+});

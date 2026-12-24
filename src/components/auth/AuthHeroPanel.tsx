@@ -46,7 +46,7 @@ const CHIPS = [
 
 /** Light aurora showcase panel for auth screens — same language as the WebYar landing hero. */
 export function AuthHeroPanel({ title, subtitle, className }: Props) {
-  const { locale } = useTranslation();
+  const { t, locale } = useTranslation();
   const isFa = locale === 'fa';
   // The International edition shows its own caller in the phone: the same
   // AI-generated woman and room as the Iranian edition's clip, without a
@@ -78,7 +78,7 @@ export function AuthHeroPanel({ title, subtitle, className }: Props) {
                 key={international ? 'intl' : 'iran'}
                 src={international ? '/auth-media/caller-woman-respok.mp4' : '/auth-media/caller-woman.mp4'}
                 poster={international ? callerWomanIntl : callerWoman}
-                title="Video call"
+                title={t('teamCall.callVideo')}
                 className="absolute inset-0 h-full w-full object-cover object-top"
               />
               <div className="absolute inset-0 bg-gradient-to-b from-background/40 via-transparent to-background/70" />
@@ -87,7 +87,7 @@ export function AuthHeroPanel({ title, subtitle, className }: Props) {
                 <div dir="ltr" className="mt-1.5 text-[10px] text-foreground/80">02:14</div>
               </div>
               <div className="absolute bottom-20 end-3 h-20 w-14 overflow-hidden rounded-xl border-2 border-foreground/30 shadow-lg">
-                <LoopVideo src="/auth-media/operator-man.mp4" poster={operatorMan} title="Operator" className="h-full w-full object-cover" />
+                <LoopVideo src="/auth-media/operator-man.mp4" poster={operatorMan} title={t('inbox.operator')} className="h-full w-full object-cover" />
               </div>
               <div className="absolute inset-x-0 bottom-6 flex justify-center gap-2.5">
                 {[MicOff, Camera, Video].map((I, i) => (

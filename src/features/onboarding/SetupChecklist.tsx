@@ -125,6 +125,14 @@ export function SetupChecklist({
     setOpen((current) => (current && steps[current] ? firstOpen : current));
   }, [firstOpen, steps]);
 
+  // While the card is open the page keeps room under its end (index.css), so
+  // what stands last there can be scrolled out from under it.
+  useEffect(() => {
+    if (folded) return undefined;
+    document.documentElement.dataset.checklist = 'open';
+    return () => { delete document.documentElement.dataset.checklist; };
+  }, [folded]);
+
   const fold = (next: boolean) => {
     setFolded(next);
     writeFolded(workspaceId, next);

@@ -49,8 +49,17 @@ describe('disconnectMember', () => {
     expect(sent.map((s) => s.url)).toEqual(['http://two.test/api']);
   });
 
+  it('still closes a connection opened just before the platform was saved onto polling', async () => {
+    cfg.value = { ...cfg.value, vendor: 'polling_builtin', saved_at: Date.now() - 60_000 };
+    expect(await disconnectMember(config, 'u1')).toBe(true);
+    expect(sent).toHaveLength(1);
+  });
+
   it('sends nothing on another transport, and never throws', async () => {
     cfg.value = { ...cfg.value, vendor: 'polling_builtin' };
+    expect(await disconnectMember(config, 'u1')).toBe(false);
+    // Saved long ago: no socket from before is left.
+    cfg.value = { ...cfg.value, saved_at: Date.now() - 3 * 60 * 60_000 };
     expect(await disconnectMember(config, 'u1')).toBe(false);
     cfg.value = { broken: true };
     expect(await disconnectMember(config, 'u1')).toBe(false);

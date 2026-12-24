@@ -180,8 +180,9 @@ export async function loadControlPlane(
     .maybeSingle();
   if (error) {
     console.warn('[realtime/control-plane] load failed:', error.message);
-    cache = { value: DEFAULT_CONTROL_PLANE, loadedAt: Date.now() };
-    return DEFAULT_CONTROL_PLANE;
+    // The last policy read stands (a lock above all), not the default.
+    cache = { value: cache?.value ?? DEFAULT_CONTROL_PLANE, loadedAt: Date.now() };
+    return cache.value;
   }
   const merged = normalize(data?.value ?? {});
   cache = { value: merged, loadedAt: Date.now() };

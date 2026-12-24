@@ -101,7 +101,7 @@ export async function loadFailoverState(
       .maybeSingle();
     if (error) {
       console.warn('[realtime/failoverState] load failed:', error.message);
-      cache = { value: { ...FALLBACK_STATE }, loadedAt: Date.now() };
+      cache = { value: cache?.value ?? { ...FALLBACK_STATE }, loadedAt: Date.now() }; // the last one read stands
       return cache.value;
     }
     const value = normalize(data);
@@ -109,7 +109,7 @@ export async function loadFailoverState(
     return value;
   } catch (err) {
     console.warn('[realtime/failoverState] load threw:', err?.message);
-    cache = { value: { ...FALLBACK_STATE }, loadedAt: Date.now() };
+    cache = { value: cache?.value ?? { ...FALLBACK_STATE }, loadedAt: Date.now() }; // the last one read stands
     return cache.value;
   }
 }

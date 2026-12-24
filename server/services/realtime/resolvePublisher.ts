@@ -66,7 +66,19 @@ async function fetchWorkspaceOverride(
 }
 
 const centrifugoPublisher = (config: ServerConfig) =>
-  new CentrifugoPublisher(async () => (await resolveCentrifugoApiEndpoints(config)).map((e) => e.driver));
+  new CentrifugoPublisher(async () =>
+    (await resolveCentrifugoApiEndpoints(config, { earlierSockets: true })).map((e) => e.driver));
+
+/** `publisher`, with a copy to the transport the clients were on before; nobody waits for the copy. */
+function withEarlierSockets(publisher: ServerRealtimePublisher, earlier: ServerRealtimePublisher): ServerRealtimePublisher {
+  return {
+    vendor: publisher.vendor,
+    publish(channel, envelope) {
+      void earlier.publish(channel, envelope).catch(() => undefined);
+      return publisher.publish(channel, envelope);
+    },
+  };
+}
 
 async function buildPublisher(
   config: ServerConfig,
@@ -110,15 +122,12 @@ export async function resolvePublisher(
     // 2. The transport in use now, the same answer the clients get.
     const vendor = await resolveActiveVendor(config);
     publisher = await buildPublisher(config, vendor);
-    if (publisher.vendor === 'noop') {
-      // Polling by a lock or a failover while Centrifugo is still set up:
-      // clients that joined before the switch keep their socket until it
-      // closes, so what is published still reaches them.
-      const earlier = vendor === 'polling_builtin' ? await getCentrifugoDriver(config) : null;
-      if (earlier) publisher = new NoopPublisher(centrifugoPublisher(config));
-      source = 'fallback';
-    } else {
-      source = 'global_default';
+    source = publisher.vendor === 'noop' ? 'fallback' : 'global_default';
+    // Another transport by a lock, a failover or a saved change: clients that
+    // joined Centrifugo before it keep their socket until it closes, so what
+    // is published still reaches them.
+    if (vendor !== 'centrifugo' && (await resolveCentrifugoApiEndpoints(config, { earlierSockets: true })).length) {
+      publisher = withEarlierSockets(publisher, centrifugoPublisher(config));
     }
   }
 

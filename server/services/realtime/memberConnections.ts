@@ -13,7 +13,6 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { resolveCentrifugoApiEndpoints } from './apiEndpoints.js';
-import { loadRealtimeConfig } from './store.js';
 
 /** 4000-4499: Centrifugo's range for "connect again" (4500 and up would end the client). */
 const RIGHTS_CHANGED = { code: 4100, reason: 'rights changed' };
@@ -24,9 +23,7 @@ const MAX_ENDPOINTS = 3;
 export async function disconnectMember(config: ServerConfig, userId: string): Promise<boolean> {
   if (!userId) return false;
   try {
-    const cfg = await loadRealtimeConfig(config);
-    if (!cfg.enabled || cfg.vendor !== 'centrifugo') return false;
-    for (const endpoint of (await resolveCentrifugoApiEndpoints(config)).slice(0, MAX_ENDPOINTS)) {
+    for (const endpoint of (await resolveCentrifugoApiEndpoints(config, { earlierSockets: true })).slice(0, MAX_ENDPOINTS)) {
       const result = await endpoint.driver.disconnect(`op_${userId}`, RIGHTS_CHANGED);
       if (result.ok) return true;
       console.warn('[realtime] closing a member\'s connections failed:', endpoint.id, result.error);

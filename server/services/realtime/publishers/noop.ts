@@ -17,14 +17,7 @@ import type {
 export class NoopPublisher implements ServerRealtimePublisher {
   readonly vendor = 'noop' as const;
 
-  /**
-   * `earlier`: the transport clients were on before the platform was switched
-   * to polling. Those still connected get a copy; nobody waits for it.
-   */
-  constructor(private readonly earlier?: ServerRealtimePublisher) {}
-
-  async publish(channel: string, envelope: ConversationEventEnvelope): Promise<PublishResult> {
-    void this.earlier?.publish(channel, envelope);
+  async publish(_channel: string, _envelope: ConversationEventEnvelope): Promise<PublishResult> {
     return { ok: false, reason: 'realtime_disabled_or_unsupported' };
   }
 }

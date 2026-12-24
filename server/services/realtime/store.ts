@@ -34,8 +34,10 @@ export async function loadRealtimeConfig(
     return await readRealtimeConfig(config);
   } catch (err) {
     console.warn('[Realtime] failed to load config:', err instanceof Error ? err.message : err);
-    cache = { value: null, loadedAt: Date.now() };
-    return DEFAULT_CONFIG;
+    // The last one read stands: a read that fails once must not move every
+    // client to polling and back.
+    cache = { value: cache?.value ?? null, loadedAt: Date.now() };
+    return cache.value ?? DEFAULT_CONFIG;
   }
 }
 
@@ -47,7 +49,7 @@ export async function loadRealtimeConfig(
 export async function readRealtimeConfig(config: ServerConfig): Promise<RealtimeProviderConfig> {
   const { data, error } = await getServiceClient(config)
     .from('app_runtime_config')
-    .select('value')
+    .select('value, updated_at')
     .eq('key', RUNTIME_KEY)
     .maybeSingle();
   if (error) throw new Error(error.message);
@@ -55,6 +57,8 @@ export async function readRealtimeConfig(config: ServerConfig): Promise<Realtime
   // Stored shape from existing setGlobalDefaultProvider(): { provider_name, config }
   const raw = data?.value as { provider_name?: string; config?: Partial<RealtimeProviderConfig> & { centrifugo?: any } } | RealtimeProviderConfig | undefined;
   const value = raw ? normalize(raw) : null;
+  const savedAt = Date.parse(String((data as { updated_at?: string } | null)?.updated_at ?? ''));
+  if (value && Number.isFinite(savedAt)) value.saved_at = savedAt;
   cache = { value, loadedAt: Date.now() };
   return value ?? DEFAULT_CONFIG;
 }
@@ -74,10 +78,11 @@ export async function saveRealtimeConfig(
   next: RealtimeProviderConfig
 ): Promise<void> {
   const sb = getServiceClient(config);
+  const { saved_at: _readOnly, ...stored } = next;
   // Persist using the same shape as setGlobalDefaultProvider for forward compatibility.
   const value = {
     provider_name: next.vendor,
-    config: next,
+    config: stored,
   };
   const { error } = await sb
     .from('app_runtime_config')

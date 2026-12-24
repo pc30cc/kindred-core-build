@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db: Record<string, Record<string, unknown> | null> = {};
+let unreadable = false;
 
 vi.mock('../../../server/supabase.js', () => ({
   getServiceClient: () => ({
@@ -14,7 +15,9 @@ vi.mock('../../../server/supabase.js', () => ({
       const q = {
         select: () => q,
         eq: (c: string, v: unknown) => { if (c === 'key') key = String(v); return q; },
-        maybeSingle: async () => ({ data: db[key] ?? null, error: null }),
+        maybeSingle: async () => (unreadable
+          ? { data: null, error: { message: 'timeout' } }
+          : { data: db[key] ?? null, error: null }),
       };
       return q;
     },
@@ -35,6 +38,7 @@ const lock = (provider: string | null) => { db.realtime_control_plane = { value:
 beforeEach(async () => {
   for (const k of Object.keys(db)) delete db[k];
   published.length = 0;
+  unreadable = false;
   db.default_realtime_provider = {
     value: {
       provider_name: 'centrifugo',
@@ -92,5 +96,44 @@ describe('the transport in use', () => {
     const result = await publisher.publish('ws:ws1:inbox', { type: 'x' } as never);
     expect(result.ok).toBe(false);
     await vi.waitFor(() => expect(published).toEqual(['ws:ws1:inbox']));
+  });
+
+  it('reaches them after a saved change too, until their tokens are over', async () => {
+    const saved = (minutesAgo: number) => {
+      const row = db.default_realtime_provider!;
+      (row.value as { provider_name: string }).provider_name = 'polling_builtin';
+      row.updated_at = new Date(Date.now() - minutesAgo * 60_000).toISOString();
+      invalidateRealtimeCache();
+    };
+    saved(1);
+    await vi.dynamicImportSettled();
+    expect((await resolveActiveTransport(config)).effective_vendor).toBe('polling_builtin');
+    await (await resolvePublisher(config, 'ws1')).publish('ws:ws1:inbox', { type: 'x' } as never);
+    await vi.waitFor(() => expect(published).toEqual(['ws:ws1:inbox']));
+    saved(130);
+    await vi.dynamicImportSettled();
+    invalidatePublisherCache();
+    await (await resolvePublisher(config, 'ws1')).publish('ws:ws1:inbox', { type: 'x' } as never);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(published).toHaveLength(1);
+  });
+
+  it('stays what it was while the settings cannot be read', async () => {
+    lock('polling_builtin');
+    expect((await resolveActiveTransport(config)).effective_vendor).toBe('polling_builtin');
+    unreadable = true;
+    vi.useFakeTimers({ now: Date.now() + 60_000, toFake: ['Date'] });
+    try {
+      expect((await resolveActiveTransport(config)).effective_vendor).toBe('polling_builtin');
+      unreadable = false;
+      vi.setSystemTime(Date.now() + 60_000);
+      lock(null);
+      expect((await resolveActiveTransport(config)).effective_vendor).toBe('centrifugo');
+      unreadable = true;
+      vi.setSystemTime(Date.now() + 60_000);
+      expect((await resolveActiveTransport(config)).effective_vendor).toBe('centrifugo');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

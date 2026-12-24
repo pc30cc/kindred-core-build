@@ -20,6 +20,22 @@ import { memberLockedUserIds } from './predicates.js';
 
 const PAGE = 1000;
 
+/** Whose connections were closed for their paused seat, by workspace: once per pause, not at every run. */
+const closedFor = new Map<string, Set<string>>();
+
+/** A paused seat reads nothing any more, live connections included. */
+function closeConnectionsOf(config: ServerConfig, workspaceId: string, locked: string[]): void {
+  const before = closedFor.get(workspaceId);
+  const now = new Set(locked);
+  if (now.size) closedFor.set(workspaceId, now);
+  else closedFor.delete(workspaceId);
+  for (const userId of locked) {
+    if (before?.has(userId)) continue;
+    // Not closed (Centrifugo did not answer): the next run asks again.
+    void disconnectMember(config, userId).then((closed) => { if (!closed) now.delete(userId); });
+  }
+}
+
 /** Who holds each open or pending chat of these members now: the release only returns the chats. */
 async function holdersOf(config: ServerConfig, workspaceId: string, userIds: string[]): Promise<Map<string, string>> {
   const holders = new Map<string, string>();
@@ -48,8 +64,7 @@ export async function releaseLockedAgentChats(config: ServerConfig, workspaceId:
   let holders = new Map<string, string>();
   try {
     const locked = [...await memberLockedUserIds(config, workspaceId)];
-    // A paused seat reads nothing any more, live connections included.
-    for (const userId of locked) void disconnectMember(config, userId);
+    closeConnectionsOf(config, workspaceId, locked);
     if (locked.length) holders = await holdersOf(config, workspaceId, locked);
   } catch (e) {
     console.warn('[billing-locks] reading who holds the chats failed:', e instanceof Error ? e.message : e);

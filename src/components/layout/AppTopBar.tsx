@@ -34,13 +34,14 @@ export function AppTopBar() {
   const { t: tRaw, locale, setLocale } = useI18n();
   const { locales: allowedLocales, switcher: canSwitchLanguage } = usePanelLanguages();
   const t = tRaw as unknown as (key: string) => string;
-  const { theme, setTheme } = useTheme();
+  const { theme, resolvedTheme, setTheme } = useTheme();
   const wsPath = useWorkspacePath();
   const location = useLocation();
   const isInbox = /\/inbox(\/|$|\?)/.test(location.pathname);
   const isMobile = useIsMobile();
 
-  const isDark = theme === 'dark';
+  // What is on screen: while the theme is "system" that is the device's.
+  const isDark = (resolvedTheme ?? theme) === 'dark';
 
   // The operator's language, as Settings → Interface saves it: what the
   // server writes for them (push, mail, the native apps' system lines)

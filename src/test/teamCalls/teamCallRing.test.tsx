@@ -660,6 +660,22 @@ describe('answer and decline', () => {
     await waitFor(() => expect(sent('POST', '/api/team-calls/c1/hangup')).toHaveLength(1));
   });
 
+  it('a member taken out of the room sees the call over at once, with nothing read or sent', async () => {
+    h.route = (r) => (r.path.endsWith('/token')
+      ? { status: 200, body: TOKEN }
+      : { status: 200, body: { call: r.path.endsWith('/accept') || live.connect.mock.calls.length ? call({ state: 'active' }) : call() } });
+    mount();
+    await emit('ringing');
+    fireEvent.click(await screen.findByRole('button', { name: 'Answer' }));
+    const card = () => document.querySelector('[data-team-call="window"]');
+    await waitFor(() => expect(card()).toHaveAttribute('data-team-call-phase', 'active'));
+    const before = h.requests.length;
+    act(() => { (live.opts as { onRemoved(): void }).onRemoved(); });
+    expect(card()).toHaveAttribute('data-team-call-phase', 'ended');
+    expect(card()).toHaveTextContent('Call ended');
+    expect(h.requests).toHaveLength(before);
+  });
+
   it('Decline declines and stops the ring', async () => {
     h.route = (r) => (r.path.endsWith('/decline')
       ? { status: 200, body: { call: call({ state: 'ended', outcome: 'declined' }) } }
@@ -908,6 +924,7 @@ describe('the error words', () => {
     expect(words(err(403, { error: 'not_a_member' }))).toMatch(/active member/);
     expect(words(err(503, { error: 'entitlement_status_unavailable' }))).toMatch(/plan can't be checked/);
     expect(words(err(503, { error: 'provider_not_ready' }))).toMatch(/aren't set up/);
+    expect(words(err(503, { error: 'provider_unreachable' }))).toMatch(/aren't available right now/);
     expect(words(err(0, { error: 'network' }))).toMatch(/No connection/);
     expect(words(err(500, { error: 'internal_error' }))).toBe("The call couldn't be placed. Try again.");
     expect(words(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }))).toMatch(/microphone/);

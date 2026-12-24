@@ -6810,6 +6810,7 @@ export type Database = {
           sla_breached: boolean
           state: Database["public"]["Enums"]["call_queue_state"]
           updated_at: string
+          visitor_seen_at: string | null
           visitor_session_id: string | null
           workspace_id: string
         }
@@ -6843,6 +6844,7 @@ export type Database = {
           sla_breached?: boolean
           state?: Database["public"]["Enums"]["call_queue_state"]
           updated_at?: string
+          visitor_seen_at?: string | null
           visitor_session_id?: string | null
           workspace_id: string
         }
@@ -6876,6 +6878,7 @@ export type Database = {
           sla_breached?: boolean
           state?: Database["public"]["Enums"]["call_queue_state"]
           updated_at?: string
+          visitor_seen_at?: string | null
           visitor_session_id?: string | null
           workspace_id?: string
         }

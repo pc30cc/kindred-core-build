@@ -747,6 +747,13 @@ export function TeamCallProvider({
     } catch { /* the room check ends it */ }
   }, [finish]);
 
+  const removedFromRoom = useCallback(() => {
+    // Their place in the workspace may be gone with it, and the realtime
+    // channel too: the room is the first to say so.
+    const s = sessionRef.current;
+    if (s?.phase === 'connecting' || s?.phase === 'active') finish(s, s.call, { key: 'teamCall.ended' });
+  }, [finish]);
+
   const dismiss = useCallback(() => {
     const s = sessionRef.current;
     if (s?.phase === 'ended') setSession(null);
@@ -773,9 +780,10 @@ export function TeamCallProvider({
     hangUp,
     markJoined,
     failJoin,
+    removedFromRoom,
     dismiss,
     ringShown,
-  }), [session, placeCall, answer, decline, hangUp, markJoined, failJoin, dismiss, ringShown]);
+  }), [session, placeCall, answer, decline, hangUp, markJoined, failJoin, removedFromRoom, dismiss, ringShown]);
 
   return (
     <TeamCallContext.Provider value={value}>

@@ -15,6 +15,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  DisconnectReason,
   Room,
   RoomEvent,
   Track,
@@ -30,7 +31,8 @@ import {
   type VideoCaptureOptions,
 } from 'livekit-client';
 import { computeCanSwitchCamera, enumerateCameras, type CameraDevice, type CameraFacing } from '@/features/calls/cameraFacing';
-import { callRoomOptions, precaptureLocalMedia, publishPrecaptured } from '@/lib/livekit-tuning';
+import { callRoomOptions, leaveWithPage, precaptureLocalMedia, publishPrecaptured } from '@/lib/livekit-tuning';
+import { remoteDevices, type RemoteDevices } from '@/features/calls/remoteDevices';
 
 /**
  * Client-side defensive re-normalization of the LiveKit ws_url.
@@ -121,6 +123,8 @@ export interface RemoteMediaEntry {
    *  Use audioTrack/videoTrack with the LiveKit attach/detach API instead. */
   audio?: MediaStreamTrack | null;
   video?: MediaStreamTrack | null;
+  /** Whether their microphone and camera are on: a muted track is still here above. */
+  devices?: RemoteDevices;
 }
 
 export type LiveKitDisconnectReason =
@@ -156,6 +160,8 @@ export interface UseLiveKitCallOptions {
   onRemoteParticipantSeen?: (info: { identity: string; source: 'participant_connected' | 'track_subscribed' | 'snapshot' }) => void;
   onRemoteParticipantDisconnected?: (info: { identity: string }) => void;
   onRemoteTrackSubscribed?: (info: { identity: string; kind: string; trackSid?: string }) => void;
+  /** The server took this person out of the room (not a lost connection, nor the room closing). Stable: read once, when connecting. */
+  onRemoved?: () => void;
 }
 
 export interface UseLiveKitCallApi {
@@ -201,7 +207,7 @@ export interface UseLiveKitCallApi {
 }
 
 export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCallApi {
-  const { publishMic = true, publishCamera = false, cameraOptional = false, onRemoteParticipantSeen, onRemoteParticipantDisconnected, onRemoteTrackSubscribed } = opts;
+  const { publishMic = true, publishCamera = false, cameraOptional = false, onRemoteParticipantSeen, onRemoteParticipantDisconnected, onRemoteTrackSubscribed, onRemoved } = opts;
   const roomRef = useRef<Room | null>(null);
   // Re-entrancy guard. While a connect attempt is in flight OR a room is
   // already active, a second connect() call must NOT spin up a second Room
@@ -252,6 +258,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
         videoTrack: null,
         audio: null,
         video: null,
+        devices: remoteDevices(p.trackPublications),
       };
       p.trackPublications.forEach((pub: RemoteTrackPublication) => {
         const t = pub.track as RemoteTrack | undefined;
@@ -321,6 +328,9 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
         console.debug('[livekit] TrackSubscriptionStatusChanged', pub.kind, p.identity, status);
         refreshRemotes();
       })
+      // The other side switched a device on or off: what is shown of it follows.
+      .on(RoomEvent.TrackPublished, () => refreshRemotes())
+      .on(RoomEvent.TrackUnpublished, () => refreshRemotes())
       .on(RoomEvent.LocalTrackPublished, (pub: LocalTrackPublication) => {
         if (pub.kind === Track.Kind.Audio) setMicEnabled(true);
         if (pub.kind === Track.Kind.Video) { setCameraEnabled(true); refreshLocalVideo(); }
@@ -354,8 +364,9 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
     room.on(RoomEvent.Disconnected, (reason?: unknown) => {
       // eslint-disable-next-line no-console
       console.warn('[livekit] room emitted Disconnected', { reason });
+      if (onRemoved && reason === DisconnectReason.PARTICIPANT_REMOVED) onRemoved();
     });
-  }, [refreshRemotes, refreshLocalVideo, onRemoteParticipantSeen, onRemoteParticipantDisconnected, onRemoteTrackSubscribed]);
+  }, [refreshRemotes, refreshLocalVideo, onRemoteParticipantSeen, onRemoteParticipantDisconnected, onRemoteTrackSubscribed, onRemoved]);
 
   const connect = useCallback(async (input: {
     wsUrl: string;
@@ -387,6 +398,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
     setError(null);
     setState('connecting');
     const room = new Room(callRoomOptions());
+    leaveWithPage(room);
     // Open the devices now, while the room connects (one prompt, no wait for
     // the handshake). Whatever is not published is stopped on every exit.
     const capturePreset = presetForQuality(videoQualityRef.current);
@@ -441,7 +453,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
               if (!pub && !over()) await room.localParticipant.setMicrophoneEnabled(true);
               setMicEnabled(true);
             })()
-          : Promise.resolve(),
+          : setMicEnabled(false),
         publishCamera
           ? (async () => {
               try {
@@ -459,7 +471,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
                 refreshLocalVideo();
               }
             })()
-          : Promise.resolve(),
+          : setCameraEnabled(false),
       ]);
       precaptured.dispose();
       // Re-check after the (potentially long) device-publish phase too —

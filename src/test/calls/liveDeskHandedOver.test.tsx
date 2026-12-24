@@ -1,8 +1,9 @@
 /**
  * The Live Desk and a call in progress a colleague handed over
  * (GET /api/call-center/queue `handed_over`, and the rows of `queue` with
- * `accepted_at`): it is on the desk, it is answered like a new call, it is
- * never declined, and its clock runs from the hand-over.
+ * `accepted_at`): it is on the desk, it is answered like a new call, only one
+ * handed to this operator by name is declined, and its clock runs from the
+ * hand-over.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -16,12 +17,14 @@ const state = vi.hoisted(() => ({
   queue: [] as Record<string, unknown>[],
   handedOver: undefined as Record<string, unknown>[] | undefined,
   accept: null as unknown as ReturnType<typeof vi.fn>,
+  reject: vi.fn(async () => ({ ok: true })),
+  capabilities: undefined as Record<string, unknown> | undefined,
 }));
 
 vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace: { id: 'ws-1' }, notFound: false }) }));
 vi.mock('@/lib/call-center-api', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/call-center-api')>();
-  return { ...real, callCenterApi: { ...real.callCenterApi, acceptCall: (...a: unknown[]) => state.accept(...a) } };
+  return { ...real, callCenterApi: { ...real.callCenterApi, acceptCall: (...a: unknown[]) => state.accept(...a), rejectCall: state.reject } };
 });
 const rows = () => [...state.queue, ...(state.handedOver ?? [])];
 vi.mock('@/hooks/useCallCenter', () => ({
@@ -32,6 +35,7 @@ vi.mock('@/hooks/useCallCenter', () => ({
   },
   useCallCenterQueue: () => ({ data: { queue: state.queue, handed_over: state.handedOver }, isLoading: false }),
   useCallCenterOverview: () => ({ data: undefined }),
+  useCallCenterCapabilities: () => ({ data: state.capabilities }),
   useCallCenterSettings: () => ({ data: undefined }),
 }));
 vi.mock('@/hooks/useVisitorNetwork', () => ({ useVisitorNetworkBatchBySession: () => ({ data: undefined, isPending: false }) }));
@@ -82,14 +86,18 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('a call in progress handed over', { timeout: 30_000 }, () => {
-  it('to this operator by name: answered from the desk, never declined or ended from outside', async () => {
+  it('to this operator by name: answered or declined from the desk, never ended from outside', async () => {
     state.handedOver = [entry('c1', 'Sara Ahmadi', 'active', { state: 'offered', accepted_at: ago(500), last_routing_at: ago(5) })];
     mount();
     await screen.findAllByText('Sara Ahmadi');
     expect(screen.getByText(en.callCenter.events.call_transferred)).toBeTruthy();
     // The row and the call's own header.
     await waitFor(() => expect(answers()).toHaveLength(2));
-    expect(declines()).toHaveLength(0);
+    // Whatever their role: it is theirs to refuse, and goes to the others.
+    state.capabilities = { viewer_may_operate: true, viewer_may_decline_for_all: false };
+    expect(declines()).toHaveLength(2);
+    fireEvent.click(declines()[0]);
+    await waitFor(() => expect(state.reject).toHaveBeenCalledWith('ws-1', 'c1'));
     expect(screen.queryByRole('button', { name: en.callCenter.queue.end, hidden: true })).toBeNull();
     // Its clock runs from the hand-over, not from the visitor's call.
     expect(screen.getAllByText(/^0:[0-5]\d$/).length).toBeGreaterThan(0);

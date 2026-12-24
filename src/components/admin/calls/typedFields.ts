@@ -2,7 +2,8 @@
  * The provider cards save field by field while the rest of the form stays
  * open. The answer to one save fills the form without touching a text that is
  * still being typed: a field takes the answer only when it holds what was
- * sent, or what was already saved.
+ * sent, or what was already saved. After a refusal the stored values are the
+ * answer: the refused text goes, one still being typed stays.
  */
 type Fields = Record<string, unknown>;
 

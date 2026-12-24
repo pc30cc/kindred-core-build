@@ -324,6 +324,8 @@ export async function missUnansweredCalls(
     callIds?: string[];
     createdBefore?: string;
     entrySources?: readonly string[];
+    /** Only while the call is still this operator's to answer (null: everyone's). */
+    ringsFor?: string | null;
     reason: string;
   },
 ): Promise<Array<{ id: string; workspace_id: string }>> {
@@ -344,6 +346,7 @@ export async function missUnansweredCalls(
   if (args.workspaceId) q = q.eq('workspace_id', args.workspaceId);
   if (args.callIds) q = q.in('id', args.callIds);
   if (args.createdBefore) q = q.lt('created_at', args.createdBefore);
+  if (args.ringsFor !== undefined) q = args.ringsFor === null ? q.is('assigned_agent_id', null) : q.eq('assigned_agent_id', args.ringsFor);
   const { data, error } = await q.select('id, workspace_id');
   if (error || !data) return [];
   const rows = data as Array<{ id: string; workspace_id: string }>;
@@ -394,6 +397,79 @@ export async function sweepStalePendingCalls(config: ServerConfig, now: number =
     reason: 'stale_pending',
   });
   return rows.length;
+}
+
+/** The visitor's page asking for its call's status is noted at most this often. */
+const VISITOR_SEEN_EVERY_MS = 30_000;
+/** A waiting visitor whose page asked nothing for this long has left (a tab in the background asks once a minute). */
+export const VISITOR_LEFT_MS = 150_000;
+/** An operator who is answering a call has this long to be in it (the accept makes its room and token). */
+const BEING_ANSWERED_MS = 30_000;
+const LEFT_CALLS_BATCH = 100;
+
+/** The visitor waiting in this place of the line is there now. Best-effort: never holds up their answer. */
+export async function noteVisitorSeen(
+  config: ServerConfig,
+  entry: { id: string; visitor_seen_at: string | null },
+  now: number = Date.now(),
+): Promise<void> {
+  if (entry.visitor_seen_at && now - Date.parse(entry.visitor_seen_at) < VISITOR_SEEN_EVERY_MS) return;
+  try {
+    const { error } = await getServiceClient(config)
+      .from('call_queue_entries')
+      .update({ visitor_seen_at: new Date(now).toISOString() })
+      .eq('id', entry.id)
+      .in('state', ['queued', 'offered']);
+    if (error) console.warn('[callQueue] a waiting visitor was not noted:', error.message);
+  } catch (err) {
+    console.warn('[callQueue] a waiting visitor was not noted:', err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * A call-centre call whose visitor closed the page while it waited is missed:
+ * the page asks for the call's status as long as it is open (another page of
+ * the site goes on asking). Only a call that waits for its first answer and
+ * has a note of its visitor; one that an operator is answering at this moment
+ * (the claim of the accept: the call is theirs and not yet its entry, or its
+ * time to answer has just started again) is left alone. Returns how many.
+ */
+export async function missLeftCalls(config: ServerConfig, now: number = Date.now()): Promise<number> {
+  const sb = getServiceClient(config);
+  const { data, error } = await sb
+    .from('call_queue_entries')
+    .select('id, workspace_id, conversation_id, channel, call_session_id, assigned_agent_id, last_routing_at')
+    .in('entry_source', CALL_CENTER_ENTRY_SOURCES as string[])
+    .in('state', ['queued', 'offered'])
+    .is('accepted_at', null)
+    .not('call_session_id', 'is', null)
+    .lt('visitor_seen_at', new Date(now - VISITOR_LEFT_MS).toISOString())
+    .limit(LEFT_CALLS_BATCH);
+  if (error || !data) return 0;
+  let missed = 0;
+  for (const entry of data as Array<Pick<QueueEntry, 'id' | 'workspace_id' | 'conversation_id' | 'channel' | 'call_session_id'>
+    & { assigned_agent_id: string | null; last_routing_at: string | null }>) {
+    const callId = entry.call_session_id as string;
+    if (entry.last_routing_at && now - Date.parse(entry.last_routing_at) < BEING_ANSWERED_MS) continue;
+    // The call first: an answer in between keeps it, and its place with it.
+    const moved = await missUnansweredCalls(config, {
+      workspaceId: entry.workspace_id,
+      callIds: [callId],
+      ringsFor: entry.assigned_agent_id,
+      reason: 'visitor_left',
+    });
+    if (!moved.length) continue;
+    missed += 1;
+    void cancelRing(config, { workspaceId: entry.workspace_id, callSessionId: callId, reason: 'cancelled' });
+    await sb
+      .from('call_queue_entries')
+      .update({ state: 'missed', ended_at: new Date(now).toISOString(), ended_reason: 'visitor_left' })
+      .eq('id', entry.id)
+      .in('state', ['queued', 'offered']);
+    await publishQueueEvent(config, entry.workspace_id, 'queue_changed', { entry_id: entry.id });
+    await writeTimelineEvent(config, entry, 'call_missed', { entry_id: entry.id, reason: 'visitor_left' });
+  }
+  return missed;
 }
 
 /**

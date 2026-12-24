@@ -1,14 +1,16 @@
 /**
  * Super Admin → Voice & Video, the provider cards (LiveKit, Agora): every text
  * field saves when it loses focus, only what changed is sent, and the answer
- * to one save leaves a text still being typed in another field alone.
+ * to one save leaves a text still being typed in another field alone. A
+ * refused value goes back to the stored one, and egress without a store for
+ * the recordings is said.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 
-const api = vi.hoisted(() => ({ agora: {} as Record<string, unknown>, livekit: {} as Record<string, unknown>, puts: [] as unknown[], answers: [] as Array<() => void> }));
+const api = vi.hoisted(() => ({ agora: {} as Record<string, unknown>, livekit: {} as Record<string, unknown>, puts: [] as unknown[], answers: [] as Array<() => void>, refuse: null as string | null }));
 vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn(), useToast: () => ({ toast: vi.fn() }) }));
 vi.mock('@/lib/admin-calls-api', async (orig) => {
   const merge = (cur: Record<string, unknown>, patch: Record<string, unknown>) => {
@@ -19,7 +21,9 @@ vi.mock('@/lib/admin-calls-api', async (orig) => {
     return next;
   };
   /** The server's answer waits until the test lets it through. */
-  const held = <T,>(value: () => T) => new Promise<T>((resolve) => { api.answers.push(() => resolve(value())); });
+  const held = <T,>(value: () => T) => new Promise<T>((resolve, reject) => {
+    api.answers.push(() => (api.refuse ? reject(new Error(api.refuse)) : resolve(value())));
+  });
   return {
     ...(await orig<typeof import('@/lib/admin-calls-api')>()),
     fetchAgoraConfig: async () => ({ agora: api.agora }),
@@ -41,6 +45,7 @@ import { LiveKitSelfHostedProviderPanel } from '@/components/admin/calls/LiveKit
 beforeEach(() => {
   api.puts = [];
   api.answers = [];
+  api.refuse = null;
   api.agora = {
     enabled: true, app_id: 'app-1', app_certificate_present: true, token_secret_present: false, region: 'eu', webhook_url: null,
     recording_config: { enabled: true, storage_vendor: 's3', storage_bucket: 'calls' },
@@ -117,5 +122,47 @@ describe('LiveKit', () => {
       { ws_url: 'wss://signal2.example.test' },
       { recording_storage: { bucket: 'recordings' } },
     ]));
+  });
+});
+
+describe('a refused value', () => {
+  it('goes back to the stored one; a text still being typed stays', async () => {
+    api.refuse = 'rtc_url: Invalid url';
+    show(<LiveKitSelfHostedProviderPanel />);
+    const rtc = await box('wss://sfu.example.test');
+    const ws = await box('wss://signal.example.test');
+    type(rtc, 'not an address');
+    fireEvent.blur(rtc);
+    type(ws, 'wss://signal2.example.test');
+    await answer();
+    expect([rtc.value, ws.value]).toEqual(['wss://sfu.example.test', 'wss://signal2.example.test']);
+    cleanup();
+    show(<AgoraExternalProviderPanel />);
+    const appId = await box('app-1');
+    type(appId, 'x'.repeat(200));
+    fireEvent.blur(appId);
+    await answer();
+    expect(appId.value).toBe('app-1');
+  });
+});
+
+describe('egress', () => {
+  const warning = () => screen.queryByText(en.admin.voiceVideo.livekit.egressNoStore);
+
+  it('on without a store: said; with one, or off: nothing to say', async () => {
+    show(<LiveKitSelfHostedProviderPanel />);
+    await box('calls');
+    expect(warning()).toBeNull();
+    cleanup();
+    const store = api.livekit.recording_storage as object;
+    api.livekit = { ...api.livekit, recording_storage: { ...store, secret_key_present: false } };
+    show(<LiveKitSelfHostedProviderPanel />);
+    await box('calls');
+    expect(warning()).not.toBeNull();
+    cleanup();
+    api.livekit = { ...api.livekit, egress_enabled: false };
+    show(<LiveKitSelfHostedProviderPanel />);
+    await box('wss://sfu.example.test');
+    expect(warning()).toBeNull();
   });
 });

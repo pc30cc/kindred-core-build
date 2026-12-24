@@ -83,6 +83,13 @@ describe('callback time window', () => {
   });
 });
 
+describe('the phone to call back', () => {
+  it('typed in Persian digits, it is stored as it is dialled', async () => {
+    expect((await request({ phone: '۰۹۱۲ ۳۴۵ ۶۷۸۹' })).status).toBe(200);
+    expect(db.callback_requests[0].contact_phone).toBe('0912 345 6789');
+  });
+});
+
 describe('callback slots', () => {
   it('slots off: any time in the window, hours stored or not, no grid check', async () => {
     Object.assign(db.call_center_settings[0], { callback_slots_enabled: false });

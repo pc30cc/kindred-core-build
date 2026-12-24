@@ -100,7 +100,8 @@ export function LiveKitSelfHostedProviderPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function save(patch: LiveKitConfigPatch) {
+  /** Whether it was saved. */
+  async function save(patch: LiveKitConfigPatch): Promise<boolean> {
     setSaving(true);
     try {
       const r = await updateLiveKitConfig(patch);
@@ -121,9 +122,18 @@ export function LiveKitSelfHostedProviderPanel() {
       // Stale once config changes — force a fresh probe.
       setTestResult(null);
       toast({ title: t('admin.voiceVideo.livekit.saved' as TranslationKey) });
+      return true;
     } catch (e: unknown) {
+      setCfg((cur) =>
+        cur && saved && {
+          ...keepTypedFields(saved, cur, saved, patch, TYPED_FIELDS),
+          recording_storage: keepTypedFields(
+            saved.recording_storage, cur.recording_storage, saved.recording_storage, patch.recording_storage, TYPED_STORAGE_FIELDS,
+          ),
+        },
+      );
       toast({ title: t('admin.voiceVideo.livekit.saveFailed' as TranslationKey), description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
-      throw e;
+      return false;
     } finally {
       setSaving(false);
     }
@@ -146,12 +156,8 @@ export function LiveKitSelfHostedProviderPanel() {
       pendingPatch.egress_url = currentEgress || null;
     }
     if (Object.keys(pendingPatch).length > 0) {
-      try {
-        await save(pendingPatch);
-      } catch {
-        // save() already toasted; abort the test so we don't probe with stale data.
-        return;
-      }
+      // save() already toasted; abort the test so we don't probe with stale data.
+      if (!(await save(pendingPatch))) return;
     }
     if (!currentRtc) {
       toast({
@@ -193,6 +199,9 @@ export function LiveKitSelfHostedProviderPanel() {
 
   // Mirror of livekitProvider.isReady() in the backend.
   const ready = cfg.enabled && cfg.api_key_present && cfg.api_secret_present && !!cfg.rtc_url;
+  // What a recording needs to be written anywhere (livekitProvider.startRecording).
+  const store = saved?.recording_storage;
+  const hasStore = !!store?.bucket && store.access_key_present && store.secret_key_present;
   // For the Test button: trust the *typed* RTC URL too (we'll auto-save before probing).
   const canTest = cfg.enabled && cfg.api_key_present && cfg.api_secret_present && !!(cfg.rtc_url ?? '').trim();
 
@@ -478,6 +487,12 @@ export function LiveKitSelfHostedProviderPanel() {
           </div>
           <Switch checked={cfg.egress_enabled} onCheckedChange={(v) => save({ egress_enabled: v })} disabled={saving} />
         </div>
+        {cfg.egress_enabled && !hasStore && (
+          <p role="status" className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-2.5 text-xs text-foreground">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
+            {t('admin.voiceVideo.livekit.egressNoStore' as TranslationKey)}
+          </p>
+        )}
         {cfg.egress_enabled && (
           <div>
             <Label>{t('admin.voiceVideo.livekit.egressUrl' as TranslationKey)}</Label>

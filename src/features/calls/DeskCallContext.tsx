@@ -10,11 +10,13 @@
  *
  * One call at a time: another caller is answered once this one is over.
  *
+ * After a reload the call is offered again on every page (ReturnToDeskCall).
+ *
  * The console comes with the call (`Console`), from the desk's own chunk: the
- * panel's start does not load it.
+ * panel's start does not load it, nor the way back to a call.
  */
 import {
-  createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type ComponentType, type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -25,6 +27,9 @@ import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import type { OperatorConnectInfo } from '@/components/call-center/OperatorMediaConsole';
 import { dropNoteDrafts, noteDraftOf } from '@/features/calls/callNoteDrafts';
+import { forgetLeftDeskCall, holdDeskCall, keepLeftDeskCall, leftDeskCall, onLeftDeskCall } from '@/features/calls/deskCallMemory';
+
+const ReturnToDeskCall = lazy(() => import('@/features/calls/ReturnToDeskCall'));
 
 export interface DeskCall {
   workspaceId: string;
@@ -47,11 +52,13 @@ export interface DeskCallConsoleProps {
   onAttention: () => void;
 }
 
+export type DeskCallStart = (call: DeskCall, Console: ComponentType<DeskCallConsoleProps>) => void;
+
 interface DeskCallValue {
   call: DeskCall | null;
   /** The call that ended and waits for its notes at its workspace's desk. */
   wrapUp: { workspaceId: string; callId: string } | null;
-  start: (call: DeskCall, Console: ComponentType<DeskCallConsoleProps>) => void;
+  start: DeskCallStart;
   closeWrapUp: () => void;
   /** The desk is left: its wrap-up closes too, unless a note in it is not saved. */
   leaveWrapUp: () => void;
@@ -115,9 +122,14 @@ export function DeskCallProvider({ children }: { children: ReactNode }) {
     if (el && !placeRef.current) el.appendChild(stage);
   }, [stage]);
 
+  /** The call this browser was in when the page was opened, or is in in another tab. */
+  const [left, setLeft] = useState(leftDeskCall);
+  useEffect(() => onLeftDeskCall(() => setLeft(leftDeskCall())), []);
+
   const start = useCallback<DeskCallValue['start']>((call, Console) => {
     setWrapUp(null);
     setSmall(false);
+    setLeft(null);
     // Never over a call that is on.
     setActive((cur) => cur ?? { call, Console });
   }, []);
@@ -132,8 +144,19 @@ export function DeskCallProvider({ children }: { children: ReactNode }) {
   const onToken = useCallback<DeskCallConsoleProps['onToken']>((token, connect) => {
     setActive((cur) => cur && { ...cur, call: { ...cur.call, token, connect } });
   }, []);
+  const slug = active?.call.slug ?? '';
+  useEffect(() => {
+    if (!callId || !callWorkspaceId) return;
+    keepLeftDeskCall({ workspaceId: callWorkspaceId, slug, callId });
+    return holdDeskCall(callId);
+  }, [callId, callWorkspaceId, slug]);
+  const putAway = useCallback(() => {
+    if (left) forgetLeftDeskCall(left.callId);
+    setLeft(null);
+  }, [left]);
   const onOver = useCallback((goesOn: boolean) => {
     setActive(null);
+    if (callId && !goesOn) forgetLeftDeskCall(callId);
     // Its notes are asked for at the desk, not on another page, and once it
     // is over; a note left unsaved waits there.
     if (callId && callWorkspaceId && ((placeRef.current && !goesOn) || noteDraftOf(callId).trim())) {
@@ -159,6 +182,11 @@ export function DeskCallProvider({ children }: { children: ReactNode }) {
   return (
     <DeskCallContext.Provider value={value}>
       {children}
+      {left && !active && (
+        <Suspense fallback={null}>
+          <ReturnToDeskCall key={left.callId} left={left} start={start} onDone={putAway} />
+        </Suspense>
+      )}
       {active && (
         <>
           <DeskCallWindow call={active.call} hidden={docked} small={small} onSize={setSmall} bodyRef={setWindow} />

@@ -444,6 +444,8 @@ export interface CallCenterOverview {
   answered_today?: number | null;
   answer_rate?: number | null;
   avg_handle_seconds?: number | null;
+  /** The month's call minutes are used up, and no new call is taken: their number. Absent from an older server. */
+  minutes_used_up?: { limit: number } | null;
   provider: { provider: string; ready: boolean; error?: string };
   recording?: RecordingCapability;
 }
@@ -462,6 +464,8 @@ export interface CallSession {
   /** The site the widget ran on (the request's Origin); `page_url` is linked only on it. */
   origin?: string | null;
   created_at: string;
+  /** When the visitor was first in the call. Not on every projection. */
+  connected_at?: string | null;
   ended_at: string | null;
   duration_seconds: number | null;
   end_reason: string | null;
@@ -536,6 +540,10 @@ export interface CallCenterCapabilities {
   workspace_enabled: boolean;
   workspace_call_center_visible: boolean;
   platform_callback_enabled: boolean;
+  /** This member may answer calls and be available for them (absent from an older backend). */
+  viewer_may_operate?: boolean;
+  /** Their Decline ends a waiting call for the whole team; without it a call is only put away on their own desk. */
+  viewer_may_decline_for_all?: boolean;
   settings_exists: boolean;
   effective: CallCenterEffectiveCaps;
   recording?: RecordingCapability;
@@ -678,6 +686,8 @@ export const callCenterApi = {
       call: CallSession;
       events: CallEvent[];
       rating: { rating: number; comment: string | null; created_at: string } | null;
+      /** The server's time of the answer (absent from an older backend). */
+      server_time?: string;
     }>(
       `/api/call-center/calls/${callId}?workspaceId=${encodeURIComponent(workspaceId)}`,
     ),

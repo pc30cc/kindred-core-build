@@ -348,11 +348,11 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
                   ? <VideoWaitingTile previewStream={preview.stream} previewState={preview.state} />
                   : <AudioWaitingTile previewStream={preview.stream} previewState={preview.state} />}
                 <div className="flex items-center justify-between gap-2">
-                  <Badge className="h-5 px-1.5 text-[10px] font-semibold gap-1 border bg-warning/10 border-warning/30 text-warning">
+                  <Badge className="h-5 shrink-0 whitespace-nowrap px-1.5 text-[10px] font-semibold gap-1 border bg-warning/10 border-warning/30 text-warning">
                     <Loader2 className="w-2.5 h-2.5 animate-spin" aria-hidden="true" />
                     <span aria-live="polite" className="tabular-nums">{remainingLabel}</span>
                   </Badge>
-                  <span className="text-[10px] text-muted-foreground truncate">
+                  <span className="min-w-0 truncate text-[10px] text-muted-foreground">
                     {contactName
                       ? (t('inbox.callInvite.waitingFor', { name: contactName }) || `Waiting for ${contactName}…`)
                       : (t('inbox.callInvite.waitingForVisitor') || 'Waiting for visitor…')}

@@ -67,7 +67,7 @@ function LevelStat({
 }
 
 export default function CallCenterOverviewPage() {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const { workspace } = useActiveWorkspace();
   const { data: overview } = useCallCenterOverview(workspace?.id);
   const { data: settings } = useCallCenterSettings(workspace?.id);
@@ -83,11 +83,14 @@ export default function CallCenterOverviewPage() {
   const wsEnabled = !!settings?.settings?.enabled;
   const providerReady = !!overview?.provider?.ready;
 
+  const minutesUsedUp = overview?.minutes_used_up ?? null;
+
   let statusTone: Tone = 'success';
   let statusText = t('callCenter.overview.operationsLive');
   if (!platformOk) { statusTone = 'danger'; statusText = t('callCenter.overview.serviceDisabled'); }
   else if (!wsEnabled) { statusTone = 'warning'; statusText = t('callCenter.overview.workspaceOffline'); }
   else if (!providerReady) { statusTone = 'warning'; statusText = t('callCenter.overview.callsServiceDegraded'); }
+  else if (minutesUsedUp) { statusTone = 'warning'; statusText = t('callCenter.overview.minutesUsedUp'); }
 
   const queue = queueData?.queue || [];
   const recentQueue = queue.slice(0, 6);
@@ -166,6 +169,11 @@ export default function CallCenterOverviewPage() {
               {t('callCenter.overview.liveWallboard')}
             </div>
             <div className="mt-0.5 truncate text-xl font-semibold leading-tight">{statusText}</div>
+            {minutesUsedUp && platformOk && wsEnabled && providerReady && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t('callCenter.overview.minutesUsedUpHint', { limit: minutesUsedUp.limit.toLocaleString(locale) })}
+              </p>
+            )}
           </div>
           <div data-banner-actions className="flex items-center gap-2">
             {/* The switch is the workspace owner's (masthead; owner, 2026-11-28):

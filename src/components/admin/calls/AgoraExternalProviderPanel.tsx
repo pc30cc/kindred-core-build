@@ -90,6 +90,14 @@ export function AgoraExternalProviderPanel() {
       if ('token_secret' in patch) setTokenSecretEdit('');
       toast({ title: t('admin.voiceVideo.agora.saved' as TranslationKey) });
     } catch (e: unknown) {
+      setCfg((cur) =>
+        cur && saved && {
+          ...keepTypedFields(saved, cur, saved, patch, TYPED_FIELDS),
+          recording_config: keepTypedFields(
+            saved.recording_config, cur.recording_config, saved.recording_config, patch.recording_config, TYPED_STORAGE_FIELDS,
+          ),
+        },
+      );
       toast({ title: t('admin.voiceVideo.agora.saveFailed' as TranslationKey), description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
     } finally {
       setSaving(false);

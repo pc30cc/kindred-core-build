@@ -56,6 +56,8 @@ function providerLabel(p: CallProviderId): string {
 const TURN_TTL_DEFAULT_SECONDS = 6 * 3600;
 const TURN_TTL_MIN_SECONDS = 600;
 const TURN_TTL_MAX_SECONDS = 24 * 3600;
+/** What the server takes (server/routes/adminCalls.ts). */
+const NUMBER_LIMITS = { max_participants: { min: 1, max: 100 }, retention_default_days: { min: 0, max: 3650 } } as const;
 const MAX_RELAY_COUNTRIES = 60;
 /** A country code, not copy: the same in every language. */
 const RELAY_COUNTRIES_PLACEHOLDER = 'IR';
@@ -258,8 +260,9 @@ export function CallControlPlanePanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function saveCp(patch: Partial<CallControlPlane>) {
-    if (!cp) return;
+  /** Whether it was saved. */
+  async function saveCp(patch: Partial<CallControlPlane>): Promise<boolean> {
+    if (!cp) return false;
     setSaving(true);
     try {
       const r = await updateCallControlPlane(patch);
@@ -267,11 +270,32 @@ export function CallControlPlanePanel() {
       // A save answers with the settings only: the readiness already read stays.
       if (r.readiness) setReadiness(r.readiness);
       toast({ title: t('admin.voiceVideo.control.saved') });
+      return true;
     } catch (e: unknown) {
       toast({ title: t('admin.voiceVideo.control.saveFailed'), description: errorText(e), variant: 'destructive' });
+      return false;
     } finally {
       setSaving(false);
     }
+  }
+
+  /** A number field saves when it is left; a value that is not taken gives the field back what is stored. */
+  async function saveNumber(field: HTMLInputElement, key: 'max_participants' | 'retention_default_days') {
+    if (!cp) return;
+    const stored = cp[key];
+    const n = Number(asciiDigits(field.value.trim()));
+    const { min, max } = NUMBER_LIMITS[key];
+    if (field.value.trim() !== '' && n === stored) return;
+    if (field.value.trim() === '' || !Number.isInteger(n) || n < min || n > max) {
+      toast({
+        title: t('admin.voiceVideo.control.saveFailed'),
+        description: t('admin.voiceVideo.control.numberOutOfRange', { min, max }),
+        variant: 'destructive',
+      });
+    } else if (await saveCp({ [key]: n })) {
+      return;
+    }
+    field.value = String(stored);
   }
 
   async function saveNet() {
@@ -410,13 +434,9 @@ export function CallControlPlanePanel() {
               <Label>{t('admin.voiceVideo.control.maxParticipants')}</Label>
               <Input
                 type="number"
-                min={1}
-                max={100}
+                {...NUMBER_LIMITS.max_participants}
                 defaultValue={cp.max_participants}
-                onBlur={(e) => {
-                  const n = parseInt(e.target.value, 10);
-                  if (!isNaN(n) && n !== cp.max_participants) saveCp({ max_participants: n });
-                }}
+                onBlur={(e) => { void saveNumber(e.currentTarget, 'max_participants'); }}
               />
             </div>
           </div>
@@ -730,13 +750,9 @@ export function CallControlPlanePanel() {
               <Label>{t('admin.voiceVideo.control.retentionDays')}</Label>
               <Input
                 type="number"
-                min={0}
-                max={3650}
+                {...NUMBER_LIMITS.retention_default_days}
                 defaultValue={cp.retention_default_days}
-                onBlur={(e) => {
-                  const n = parseInt(e.target.value, 10);
-                  if (!isNaN(n) && n !== cp.retention_default_days) saveCp({ retention_default_days: n });
-                }}
+                onBlur={(e) => { void saveNumber(e.currentTarget, 'retention_default_days'); }}
               />
             </div>
           </div>

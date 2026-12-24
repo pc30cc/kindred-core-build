@@ -12,7 +12,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import type { LocalVideoTrack, RemoteAudioTrack, RemoteVideoTrack } from 'livekit-client';
-import { Loader2, WifiOff } from 'lucide-react';
+import { Loader2, MicOff, VideoOff, WifiOff } from 'lucide-react';
 import type { useLiveKitCall } from '@/hooks/useLiveKitCall';
 import {
   CALL_VIDEO_ORIENTATION_CORRECTION_MODE,
@@ -21,7 +21,10 @@ import {
   logCallVideoOrientation,
 } from './videoOrientation';
 import { applyVideoOrientationClass } from './videoOrientation';
+import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
+import { OperatorSilhouette } from '@/components/ui/avatar-glyphs';
+import { useDeviceOff } from './remoteDevices';
 
 type Remote = ReturnType<typeof useLiveKitCall>['remote'];
 
@@ -30,6 +33,52 @@ interface VideoStageProps {
   /** Visual size variant. Floating window uses `large`. */
   size?: 'small' | 'large';
   debugOrientation?: boolean;
+  /** Whose picture it is, while their camera is off (a colleague's photo); the person silhouette without one. */
+  face?: ReactNode;
+}
+
+/** The other side's microphone is off: they are not lost, only muted. `quiet` is drawn while it is on. */
+function RemoteMuted({ entry, className, quiet = null }: { entry?: Remote[number]; className?: string; quiet?: ReactNode }) {
+  const { t } = useTranslation();
+  if (!useDeviceOff(entry?.devices?.mic ?? 'unknown')) return <>{quiet}</>;
+  return (
+    <span role="status" data-remote-muted className={cn('inline-flex items-center gap-1.5 rounded-full bg-call-stage/80 px-2.5 py-1 text-[11px] font-medium text-call-stage-foreground', className)}>
+      <MicOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      {t('inbox.callSurface.remoteMuted' as never)}
+    </span>
+  );
+}
+
+/** What covers the picture when there is none: the camera that is off, or a line that is not there yet. */
+function NoPicture({ entry, face, pausedLabel }: { entry: Remote[number]; face?: ReactNode; pausedLabel: string }) {
+  const { t } = useTranslation();
+  const cam = entry.devices?.cam ?? 'unknown';
+  const off = useDeviceOff(cam);
+  // Still opening: whoever has a face to show shows it meanwhile.
+  if (off || (face && cam === 'none')) {
+    return (
+      <div data-remote-camera={off ? 'off' : 'opening'} className="absolute inset-0 z-[2] flex flex-col items-center justify-center gap-2 bg-call-stage text-call-stage-foreground/80">
+        {face ?? (
+          <span className="flex h-16 w-16 items-center justify-center rounded-full bg-call-stage-foreground/10 text-call-stage-foreground/70">
+            <OperatorSilhouette />
+          </span>
+        )}
+        {off && (
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium">
+            <VideoOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {t('inbox.callSurface.remoteCameraOff' as never)}
+          </span>
+        )}
+      </div>
+    );
+  }
+  if (entry.videoTrack) return null;
+  return (
+    <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-call-stage/70 text-call-stage-foreground/80">
+      <WifiOff className="w-5 h-5" aria-hidden="true" />
+      <span className="text-[11px] font-medium">{pausedLabel}</span>
+    </div>
+  );
 }
 
 function OrientationDebugOverlay({ role, videoRef }: { role: string; videoRef: RefObject<HTMLVideoElement> }) {
@@ -48,7 +97,7 @@ function OrientationDebugOverlay({ role, videoRef }: { role: string; videoRef: R
   );
 }
 
-export function VideoCallStage({ remote, size = 'small' }: VideoStageProps) {
+export function VideoCallStage({ remote, size = 'small', face }: VideoStageProps) {
   const { t } = useTranslation();
   // The locale files store this under `inbox` as a flat dotted key; a miss
   // falls back to English rather than printing the key path.
@@ -112,7 +161,8 @@ export function VideoCallStage({ remote, size = 'small' }: VideoStageProps) {
       for (const r of remote) {
         const el = videoRefs.current[r.participantSid];
         const tr = r.videoTrack;
-        if (!el || !tr) continue;
+        // A camera that is off sends nothing: there is nothing to attach again.
+        if (!el || !tr || r.devices?.cam === 'off') { delete lastTimes[r.participantSid]; continue; }
         const ms = (tr as unknown as { mediaStreamTrack?: MediaStreamTrack }).mediaStreamTrack;
         if (!ms || ms.readyState !== 'live') continue;
         const now = Date.now();
@@ -233,12 +283,8 @@ export function VideoCallStage({ remote, size = 'small' }: VideoStageProps) {
             onResize={(e) => applyVideoOrientationClass(e.currentTarget, 'operator-remote', 'call-video')}
           />
           <OrientationDebugOverlay role="operator-remote" videoRef={{ current: videoRefs.current[r.participantSid] }} />
-          {!r.videoTrack && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-call-stage/70 text-call-stage-foreground/80">
-              <WifiOff className="w-5 h-5" aria-hidden="true" />
-              <span className="text-[11px] font-medium">{videoPausedLabel}</span>
-            </div>
-          )}
+          <NoPicture entry={r} face={face} pausedLabel={videoPausedLabel} />
+          <RemoteMuted entry={r} className={cn('absolute start-3 z-[3]', size === 'large' ? 'top-16' : 'top-3')} />
           <audio
             ref={(el) => { audioRefs.current[r.participantSid] = el; }}
             autoPlay
@@ -364,7 +410,7 @@ export function AudioCallStage({ remote, face }: { remote: Remote; face?: ReactN
           </div>
         )}
       </div>
-      <div className="flex items-end gap-1 h-8" aria-hidden="true">
+      <RemoteMuted entry={remote[0]} quiet={<div className="flex items-end gap-1 h-8" aria-hidden="true">
         {[0, 1, 2, 3, 4, 5, 6].map((i) => (
           <span
             key={i}
@@ -375,7 +421,7 @@ export function AudioCallStage({ remote, face }: { remote: Remote; face?: ReactN
             }}
           />
         ))}
-      </div>
+      </div>} />
       <style>{`@keyframes gs-eq { 0% { height: 20%; opacity: .55 } 100% { height: 100%; opacity: 1 } }`}</style>
       {remote.map((r) => (
         <audio

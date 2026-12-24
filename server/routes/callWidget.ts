@@ -22,6 +22,7 @@ import {
   type WorkspaceCallCenterSettings,
 } from '../services/callCenter/settings.js';
 import { signWidgetSession, verifyWidgetSession } from '../services/callCenter/widgetSession.js';
+import { isUnansweredHandOver } from '../services/callCenter/handOvers.js';
 import { memoCallWidgetBootstrap } from '../services/callCenter/bootstrapCache.js';
 import { loadPublicCallPresence, operatorOwnName } from '../services/callCenter/publicPresence.js';
 import { issuePresenceTicket, readPresenceTicket } from '../services/callCenter/presenceTicket.js';
@@ -30,7 +31,7 @@ import { takeAnonymousCallBootstrap } from '../services/widget/security.js';
 import { resolveEffectiveCallProvider, resolveCallProvider } from '../services/calls/providerResolver.js';
 import { clearInCallOf } from '../services/calls/availability.js';
 import { LIVE_CALL_STATES, isLiveCallState, isTerminalCallState, syncAgentActiveCallCount } from '../services/calls/callStateGuards.js';
-import { cancelEntry } from '../services/calls/queue.js';
+import { cancelEntry, noteVisitorSeen } from '../services/calls/queue.js';
 import { clientAddressKey, takeCallRequest, giveBackCallRequest, mayRingForVisitor } from '../services/calls/callRequestLimiter.js';
 import type { CallProviderId } from '../services/calls/providers/types.js';
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
@@ -101,6 +102,7 @@ import { fileURLToPath } from 'url';
 import { serverConfigOf } from '../lib/workspaceAuth.js';
 import { cancelRing } from '../services/push/callRing.js';
 import { notifyCallbackRequest } from '../services/push/index.js';
+import { toAsciiDigits } from '../services/phoneVerification/phone.js';
 
 export const callWidgetRouter = Router();
 
@@ -1623,7 +1625,7 @@ callWidgetRouter.get('/calls/:id/status', async (req, res) => {
   // What the visitor's widget reads, and nothing more: not the provider nor
   // its room (the join token names them, to this visitor only).
   const { data: call } = await sb.from('call_sessions')
-    .select('id,state,ended_at,end_reason,call_type,recording_enabled,recording_state,assigned_agent_id,started_at,duration_seconds')
+    .select('id,state,ended_at,end_reason,call_type,recording_enabled,recording_state,assigned_agent_id,started_at,duration_seconds,metadata')
     .eq('id', req.params.id).maybeSingle();
   if (!call) return res.status(404).json({ error: 'not_found' });
   // The operator's own name, or null: never their e-mail or any part of it
@@ -1647,9 +1649,10 @@ callWidgetRouter.get('/calls/:id/status', async (req, res) => {
   const callState = String(call.state || '');
   if (call && !['cancelled', 'ended', 'missed', 'failed', 'active', 'ringing', 'connecting'].includes(callState)) {
     const { data: entry } = await sb.from('call_queue_entries')
-      .select('id,created_at,workspace_id,channel,priority,state')
+      .select('id,created_at,workspace_id,channel,priority,state,visitor_seen_at')
       .eq('call_session_id', req.params.id).maybeSingle();
     if (entry && ['queued', 'offered'].includes(String(entry.state || ''))) {
+      void noteVisitorSeen(config, { id: String(entry.id), visitor_seen_at: entry.visitor_seen_at as string | null });
       const { data: activeRows } = await sb.from('call_queue_entries')
         .select('id,created_at,priority')
         .eq('workspace_id', entry.workspace_id)
@@ -1674,7 +1677,8 @@ callWidgetRouter.get('/calls/:id/status', async (req, res) => {
   res.json({
     call: {
       id: call.id,
-      state: call.state,
+      // Handed over, and no colleague took it: missed, so the widget offers its callback.
+      state: isUnansweredHandOver(call) ? 'missed' : call.state,
       ended_at: call.ended_at,
       end_reason: call.end_reason,
       call_type: call.call_type,
@@ -2005,7 +2009,8 @@ callWidgetRouter.post('/callbacks/request', async (req, res) => {
     status: 'requested',
     contact_id: cbIdentity?.contactId ?? null,
     visitor_session_id: cbIdentity?.visitorSessionId ?? null,
-    contact_phone: parsed.data.phone || null,
+    // Typed on a Persian keyboard too: stored as it is dialled, like the contact's.
+    contact_phone: parsed.data.phone ? toAsciiDigits(parsed.data.phone) : null,
     contact_email: parsed.data.email || null,
     notes: parsed.data.message || parsed.data.subject || null,
     scheduled_for: scheduledFor,

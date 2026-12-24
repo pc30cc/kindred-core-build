@@ -7,7 +7,8 @@
  * in-call marker cleared and the operators (only) told; a call whose room has
  * someone in it, whose provider cannot be asked, that showed life recently,
  * or a colleague call stays as it is; a second pass or a late room_finished
- * bills nothing again.
+ * bills nothing again. And a chat's call the visitor is alone in ends after 45
+ * seconds without a member of the workspace (visitorAloneSweep.ts).
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -354,5 +355,47 @@ suite('stale active calls (staleActiveSweep.ts)', () => {
     await event(id, 'lk.participant_left', 20, { identity: 'visitor:v1' });
     const { runStaleActiveSweepOnce } = await import('../../../server/services/calls/staleActiveSweep.js');
     expect(await runStaleActiveSweepOnce(config)).toEqual({ checked: 1, ended: 1, kept: 0 });
+  });
+
+  it('a chat\'s call the visitor is alone in for 45 seconds ends; one a member is in, or was a moment ago, goes on', async () => {
+    const MEMBER = 'operator:0123456789abcdef';
+    /** A chat call the visitor is in; the member left `leftSec` seconds ago (null: is in it, undefined: never came). */
+    const chatCall = async (leftSec: number | null | undefined, fields: Partial<Parameters<typeof call>[0]> = {}, room: string[] = ['visitor:v1']) => {
+      const id = await call({ ageMin: 5, connectedMin: 3, conversationId: conversation, ...fields });
+      fake.rooms.set(String((await stateOf(id)).provider_room_id), room);
+      const joined = async (identity: string, type: string, left: number | null) => q(
+        `INSERT INTO public.call_participants (call_session_id, participant_type, provider_participant_id, joined_at, left_at)
+         VALUES ($1, $2, $3, now() - interval '3 minutes', now() - make_interval(secs => $4::float8))`, [id, type, identity, left]);
+      await joined('visitor:v1', 'visitor', null);
+      if (leftSec !== undefined) await joined(MEMBER, 'operator', leftSec);
+      return id;
+    };
+    const alone = await chatCall(50);
+    const neverCame = await chatCall(undefined);
+    // The recorder is not a member.
+    const recorded = await chatCall(50, {}, ['visitor:v1', 'EG_abc']);
+    const goesOn = [
+      await chatCall(null),
+      await chatCall(30),
+      await chatCall(undefined, { connectedMin: 0.5 }),
+      // Their return was not recorded; the room shows them.
+      await chatCall(50, {}, ['visitor:v1', MEMBER]),
+      // Nobody at all: the room's own end.
+      await chatCall(50, {}, []),
+      await chatCall(50, { entrySource: 'call_widget' }),
+    ];
+    const unasked = await chatCall(50);
+    const { endChatCallsLeftToTheVisitor } = await import('../../../server/services/calls/visitorAloneSweep.js');
+    // Before the room that does not answer: a provider that failed once is not asked again in the pass.
+    fake.unreachable.add(String((await stateOf(unasked)).provider_room_id));
+    await q(`UPDATE public.call_sessions SET connected_at = connected_at - interval '1 minute' WHERE id = $1`, [unasked]);
+    const room = String((await stateOf(alone)).provider_room_id);
+    expect(await endChatCallsLeftToTheVisitor(config)).toBe(3);
+    for (const id of [alone, neverCame, recorded]) {
+      expect(await stateOf(id)).toMatchObject({ state: 'ended', ended_by: 'system', end_reason: 'system_ended' });
+    }
+    expect(fake.closed).toContain(room);
+    expect(fake.operatorEvents.map((e) => e.payload)).toContainEqual(expect.objectContaining({ kind: 'call:ended', call_session_id: alone, ended_by: 'system' }));
+    for (const id of [...goesOn, unasked]) expect((await stateOf(id)).state).toBe('active');
   });
 });

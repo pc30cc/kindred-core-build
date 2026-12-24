@@ -130,16 +130,16 @@ suite('a channel file sent more than once', () => {
   it('O3: is left to the process that took it over', async () => {
     const { ws, send, rows, counted } = await message(10);
     // The other process takes the row while this one's file is on its way.
-    await q(`CREATE FUNCTION public.test_take_over() RETURNS trigger LANGUAGE plpgsql AS $$
+    await q(`CREATE FUNCTION public.test_other_process() RETURNS trigger LANGUAGE plpgsql AS $$
              BEGIN
                UPDATE public.conversation_attachments SET storage_path = 'workspace/' || workspace_id || '/attachments/other.jpg' WHERE storage_path = NEW.file_key;
                RETURN NEW;
              END $$`);
-    await q(`CREATE TRIGGER test_take_over AFTER INSERT ON public.storage_usage_logs FOR EACH ROW WHEN (NEW.operation = 'upload') EXECUTE FUNCTION public.test_take_over()`);
+    await q(`CREATE TRIGGER test_other_process AFTER INSERT ON public.storage_usage_logs FOR EACH ROW WHEN (NEW.operation = 'upload') EXECUTE FUNCTION public.test_other_process()`);
     try {
       await expect(send()).rejects.toThrow('attachment_row_update_failed');
     } finally {
-      await q(`DROP FUNCTION public.test_take_over() CASCADE`);
+      await q(`DROP FUNCTION public.test_other_process() CASCADE`);
     }
     expect(await rows()).toMatchObject([{ status: 'uploading', storage_path: `workspace/${ws}/attachments/other.jpg` }]);
     expect(objects(ws)).toEqual([]);

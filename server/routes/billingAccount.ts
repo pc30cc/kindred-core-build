@@ -435,7 +435,8 @@ billingAccountRouter.get('/account/:workspaceId/payments/:paymentId', async (req
       net_minor: payment.net_minor,
       tax_minor: payment.tax_minor,
       ledger_id: payment.ledger_id,
-      failure_reason: payment.failure_reason,
+      // A gateway's own words stay with the platform, as at the checkout below.
+      failure_reason: auth.isAdmin ? payment.failure_reason : payment.failure_reason?.replace(/^checkout_failed:.*$/s, 'checkout_failed') ?? null,
       purpose_result: payment.purpose_result,
     });
   } catch (e) {

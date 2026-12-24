@@ -25,6 +25,7 @@ const ZIBAL_103 = 'Zibal error: 103: merchant is inactive: درگاه غیرفع
 const h = vi.hoisted(() => ({
   isAdmin: false,
   attempts: [] as Array<{ status: string; failure_reason: string | null }>,
+  reason: null as string | null,
   paymentsRead: 0,
   createCheckoutSession: vi.fn(),
   failed: [] as Array<{ id: string; reason: string }>,
@@ -75,7 +76,7 @@ vi.mock('../../../../server/services/billing/account/index.js', () => ({
   },
   getBillingSettings: async () => ({ vat_percent: {} }),
   patchAccountPayment: async () => undefined,
-  readAccountPayment: async () => null,
+  readAccountPayment: async (_c: unknown, id: string) => ({ id, workspace_id: WS, status: 'failed', failure_reason: h.reason }),
 }));
 vi.mock('../../../../server/services/billing/account/gateways.js', () => ({
   accountGateways: async () => [],
@@ -138,6 +139,21 @@ describe('the gateway refused the checkout', () => {
     h.failed = [];
     expect((await topup()).json).toMatchObject({ error: 'CHECKOUT_PROVIDER_ERROR', details: { provider: 'zibal', providerMessage: ZIBAL_103 } });
     expect(h.failed).toEqual([{ id: PAY, reason: `checkout_failed: ${ZIBAL_103}` }]);
+  });
+
+  it('the attempt read back names the reason as a code; the gateway\'s own words again for a platform admin only', async () => {
+    const port = (server.address() as import('node:net').AddressInfo).port;
+    const reasonOf = async (stored: string | null) => {
+      h.reason = stored;
+      const res = await fetch(`http://127.0.0.1:${port}/api/billing/account/${WS}/payments/${PAY}`);
+      return ((await res.json()) as { failure_reason: string | null }).failure_reason;
+    };
+    const words = `checkout_failed: ${ZIBAL_103}\nsecond line`;
+    expect(await reasonOf(words)).toBe('checkout_failed');
+    expect(await reasonOf('card_declined')).toBe('card_declined');
+    expect(await reasonOf(null)).toBeNull();
+    h.isAdmin = true;
+    expect(await reasonOf(words)).toBe(words);
   });
 
   it('a checkout without the reference it must be bound to answers 424 too', async () => {

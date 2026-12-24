@@ -1,22 +1,17 @@
 /**
- * X (Twitter) DM channel — pure logic that can be verified without a live
- * X API credential: OAuth 1.0a request signing and the DM-event → Bot-API
- * translator. (Everything else — send/poll — is a thin network client
- * exercised the same way Instagram/WhatsApp's are: manually, against a real
- * connected account, since there is no sandboxed X API to run in CI.)
+ * X (Twitter) DM channel, piece by piece: OAuth 1.0a request signing, the two
+ * kinds of credential, the files a message comes with, and the DM-event →
+ * Bot-API translator. The connection as a whole: xConnection.test.ts.
  */
 import { createHmac } from 'node:crypto';
-import { describe, it, expect } from 'vitest';
-import {
-  buildOAuth1Header,
-  parseXCredential,
-  percentEncode,
-  redactXToken,
-} from '../../../channels/providers/x/client.js';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { buildOAuth1Header, downloadFile, percentEncode, pollDmEvents } from '../../../channels/providers/x/client.js';
+import { parseXCredential, redactXToken, serializeXCredential, type XOAuth1Credential } from '../../../shared/channels/xCredential.js';
 import { xDmEventsToBotUpdates } from '../../../server/services/channels/x/toBotUpdate.js';
 import type { XDmEvent } from '../../../shared/channels/xDmEvent.js';
 
-const CRED = {
+const CRED: XOAuth1Credential = {
+  kind: 'oauth1',
   apiKey: 'consumer-key',
   apiSecret: 'consumer-secret',
   accessToken: 'user-token',
@@ -43,8 +38,8 @@ describe('X OAuth 1.0a signing', () => {
   });
 
   it('produces a header whose signature independently re-derives to the same value', () => {
-    const url = 'https://api.twitter.com/2/dm_conversations/123/messages';
-    const header = buildOAuth1Header(CRED, 'POST', url, { foo: 'bar baz' }, null);
+    const url = 'https://api.x.com/2/dm_conversations/123/messages';
+    const header = buildOAuth1Header(CRED, 'POST', url, { foo: 'bar baz' });
     const params = parseHeader(header);
 
     expect(params.oauth_consumer_key).toBe(CRED.apiKey);
@@ -75,30 +70,32 @@ describe('X OAuth 1.0a signing', () => {
   });
 
   it('a different consumer secret produces a different signature', () => {
-    const url = 'https://api.twitter.com/2/users/me';
-    const a = parseHeader(buildOAuth1Header(CRED, 'GET', url, null, null)).oauth_signature;
-    const b = parseHeader(buildOAuth1Header({ ...CRED, apiSecret: 'different' }, 'GET', url, null, null))
+    const url = 'https://api.x.com/2/users/me';
+    const a = parseHeader(buildOAuth1Header(CRED, 'GET', url)).oauth_signature;
+    const b = parseHeader(buildOAuth1Header({ ...CRED, apiSecret: 'different' }, 'GET', url))
       .oauth_signature;
     expect(a).not.toBe(b);
   });
 
   it('query params change the signature (they are part of the signature base)', () => {
-    const url = 'https://api.twitter.com/2/dm_events';
-    const a = parseHeader(buildOAuth1Header(CRED, 'GET', url, { max_results: '50' }, null)).oauth_signature;
-    const b = parseHeader(buildOAuth1Header(CRED, 'GET', url, { max_results: '10' }, null)).oauth_signature;
+    const url = 'https://api.x.com/2/dm_events';
+    const a = parseHeader(buildOAuth1Header(CRED, 'GET', url, { max_results: '50' })).oauth_signature;
+    const b = parseHeader(buildOAuth1Header(CRED, 'GET', url, { max_results: '10' })).oauth_signature;
     expect(a).not.toBe(b);
   });
 });
 
 describe('X credential parsing', () => {
-  it('parses a complete envelope', () => {
+  it('reads both kinds: the tokens of a sign-in, and the four keys of an older connection', () => {
+    const signedIn = { kind: 'oauth2' as const, clientId: 'c', clientSecret: 's', accessToken: 'a', refreshToken: 'r', expiresAt: 5 };
+    expect(parseXCredential(serializeXCredential(signedIn))).toEqual(signedIn);
     const cred = parseXCredential(JSON.stringify({
       api_key: 'k', api_secret: 's', access_token: 't', access_token_secret: 'ts',
     }));
-    expect(cred).toEqual({ apiKey: 'k', apiSecret: 's', accessToken: 't', accessTokenSecret: 'ts' });
+    expect(cred).toEqual({ kind: 'oauth1', apiKey: 'k', apiSecret: 's', accessToken: 't', accessTokenSecret: 'ts' });
   });
 
-  it('rejects a JSON envelope missing any of the four fields', () => {
+  it('rejects an envelope with a part missing', () => {
     expect(() => parseXCredential(JSON.stringify({ api_key: 'k', api_secret: 's', access_token: 't' })))
       .toThrow(/missing/);
   });
@@ -107,9 +104,50 @@ describe('X credential parsing', () => {
     expect(() => parseXCredential('not-json')).toThrow(/JSON envelope/);
   });
 
-  it('redacts an OAuth1 access token shape from log output', () => {
+  it('takes a token out of what is logged', () => {
     const text = `token=${'a'.repeat(40)}-${'b'.repeat(30)} rest`;
     expect(redactXToken(text)).toBe('token=[REDACTED_ACCESS_TOKEN] rest');
+  });
+});
+
+describe('X files', () => {
+  const signedIn = serializeXCredential({ kind: 'oauth2', clientId: 'c', clientSecret: 's', accessToken: 'the-token', refreshToken: 'r', expiresAt: 5 });
+  const requests: Array<{ url: string; authorization: string | null }> = [];
+  const answerWith = (body: string) =>
+    vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
+      requests.push({ url: String(input), authorization: new Headers(init.headers).get('authorization') });
+      return new Response(body);
+    });
+  afterEach(() => {
+    requests.length = 0;
+    vi.unstubAllGlobals();
+  });
+
+  it('a video is the file of a size we can keep, not its still picture', async () => {
+    const variant = (bit_rate: number) => ({ bit_rate, content_type: 'video/mp4', url: `https://video.twimg.com/${bit_rate}.mp4` });
+    answerWith(JSON.stringify({
+      data: [{ id: '10', event_type: 'MessageCreate', sender_id: '7', dm_conversation_id: '1-7', attachments: { media_keys: ['7_1', '3_2'] } }],
+      includes: { media: [
+        { media_key: '7_1', type: 'video', preview_image_url: 'https://pbs.twimg.com/still.jpg', variants: [{ content_type: 'application/x-mpegURL', url: 'https://video.twimg.com/l.m3u8' }, variant(2_176_000), variant(832_000), variant(256_000)] },
+        { media_key: '3_2', type: 'photo', url: 'https://pbs.twimg.com/photo.jpg' },
+      ] },
+    }));
+    const [event] = await pollDmEvents(signedIn, null);
+    expect(event.mediaUrls).toEqual([
+      { kind: 'video', url: 'https://video.twimg.com/832000.mp4' },
+      { kind: 'photo', url: 'https://pbs.twimg.com/photo.jpg' },
+    ]);
+  });
+
+  it('a picture only the two people may see is read through the API, and the token goes nowhere else', async () => {
+    vi.mock('node:dns/promises', () => ({ lookup: async () => [{ address: '93.184.216.34', family: 4 }] }));
+    answerWith('bytes');
+    await downloadFile(signedIn, 'https://ton.twitter.com/1.1/ton/data/dm/11/22/picture.jpg', 100);
+    await downloadFile(signedIn, 'https://pbs.twimg.com/photo.jpg', 100);
+    expect(requests).toEqual([
+      { url: 'https://api.x.com/2/dm_conversations/media/11/22/picture.jpg', authorization: 'Bearer the-token' },
+      { url: 'https://pbs.twimg.com/photo.jpg', authorization: null },
+    ]);
   });
 });
 

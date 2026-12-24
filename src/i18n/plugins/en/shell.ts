@@ -118,7 +118,7 @@ export const pluginsShellEn = {
     bodyNotConnected: 'If you no longer want to set up {{name}}, take it out of this workspace.',
     action: 'Remove plugin',
     confirmTitle: 'Remove {{name}} from this workspace?',
-    confirmBody: 'The connection and the settings of this plugin are deleted. To use it again, you set it up from the start.',
+    confirmBody: 'Its connection ends. To use this plugin again, you install it and connect it anew.',
     confirmBodyNotConnected: 'Nothing is connected yet, so nothing is lost. You can install it again whenever you like.',
     confirm: 'Remove plugin',
     cancel: 'Cancel',

@@ -122,9 +122,8 @@ function covers(row: CommerceConnectionRow, pagePath: string | null | undefined)
 /**
  * The connections a page can belong to: those of its host. One that no longer
  * works gives way to a working one of its family at the same address (the
- * site was connected again). A disconnected one keeps only the pages under
- * its own address, and only from its own family: a billing system on the host
- * of a shop that is gone answers as if the shop had never been there.
+ * site was connected again), and a disconnected one keeps only the pages
+ * under its own address.
  */
 function claimsOf(
   rows: readonly CommerceConnectionRow[],
@@ -137,9 +136,8 @@ function claimsOf(
   const working = onHost.filter(isConnectionOn);
   return onHost.filter((r) => {
     if (isConnectionOn(r)) return true;
-    const gone = isDisconnected(r);
-    if (gone && !covers(r, pagePath)) return false;
-    return !working.some((o) => (familyOf(o) === familyOf(r) ? basePathOf(o) === basePathOf(r) : gone));
+    if (isDisconnected(r) && !covers(r, pagePath)) return false;
+    return !working.some((o) => familyOf(o) === familyOf(r) && basePathOf(o) === basePathOf(r));
   });
 }
 
@@ -178,12 +176,15 @@ export function selectConnection(rows: readonly CommerceConnectionRow[], input: 
     if (bound) return { connection: bound, reason: 'bound' };
   }
 
-  const page = connectionForPage(rows, input.pageOrigin, input.pagePath);
+  // A disconnected one holds its pages back from its own family only: once the
+  // shop is gone, the billing system answers as if it had never been there.
+  const sites = rows.filter((r) => !isDisconnected(r) || familyOf(r) === input.family);
+  const page = connectionForPage(sites, input.pageOrigin, input.pagePath);
   if (page.row) return familyOf(page.row) === input.family ? ofPage(page.row) : { connection: null, reason: 'other_site' };
   if (page.ambiguous) {
     // Two connections on this host and the path did not settle it: only a
     // family with exactly one of them there is unambiguous.
-    const sameFamily = claimsOf(rows, input.pageOrigin, input.pagePath).filter((r) => familyOf(r) === input.family);
+    const sameFamily = claimsOf(sites, input.pageOrigin, input.pagePath).filter((r) => familyOf(r) === input.family);
     return sameFamily.length === 1 ? ofPage(sameFamily[0]) : { connection: null, reason: 'ambiguous' };
   }
 

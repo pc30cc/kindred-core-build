@@ -111,13 +111,14 @@ const guide: PluginGuide = {
   ],
   remove: [
     'The Instagram account is disconnected from this workspace, and its token and App secret are deleted from our servers.',
-    'Earlier chats and messages stay in the Inbox. Nothing is deleted on Instagram either.',
+    'Earlier chats, messages and your settings stay. Nothing is deleted on Instagram either.',
     'The app you created at Meta stays. If you no longer need it, delete it under [My Apps](https://developers.facebook.com/apps).',
   ],
   limits: [
     'The customer has to write first, and you can answer for 24 hours after their last message. This is Instagram’s rule.',
     'Only one-to-one direct messages come in. Comments, group chats and reactions do not reach the Inbox.',
-    'You receive text, photos, audio, videos and PDFs up to 25 MB. Word, Excel and zip files do not arrive.',
+    'You receive text, and photos, audio, videos and PDFs up to 25 MB. Word, Excel and zip files do not arrive; the chat only says that the customer sent a file.',
+    'Instagram does not send the customer’s username with a message. In the Inbox you see an ID number instead of a name, with their profile photo.',
     'From the Inbox you can send JPG or PNG images up to 8 MB and PDFs up to 25 MB.',
     'Instagram does not accept long messages. A reply of more than about 1,000 characters is sent as several messages in a row.',
     'One Instagram account per workspace, and one workspace per account.',
@@ -177,6 +178,14 @@ const guide: PluginGuide = {
     {
       title: 'Does the AI assistant answer on Instagram too?',
       body: 'Yes, if your plan includes it and it is switched on. In the **Messages** section you choose whether the AI assistant answers first or only the team does.',
+    },
+    {
+      title: 'How do customers open the menu?',
+      body: 'By writing `/menu`. If the AI assistant answers first, `/new` opens it. The menu does not open by itself, so mention it in your Instagram bio or in a reply.',
+    },
+    {
+      title: 'What is the difference between switching off, disconnecting and removing?',
+      body: 'Switching off is for a while: the connection stays, and nothing is received or sent. Disconnecting deletes the token, so that you can connect another account. Removing does the same and also takes the plugin out of this workspace. Your chats and settings stay in all three cases.',
     },
   ],
 };

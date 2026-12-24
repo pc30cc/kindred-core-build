@@ -65,7 +65,7 @@ export async function readPluginSecret(
     .maybeSingle();
   if (error) throw new Error(`plugin secret read failed: ${error.message}`);
   if (!data) return null;
-  return decryptPluginSecret(data as any, config.pluginSecretsMasterKey);
+  return decryptPluginSecret(data as SecretEnvelope, config.pluginSecretsMasterKey);
 }
 
 export async function hasPluginSecret(

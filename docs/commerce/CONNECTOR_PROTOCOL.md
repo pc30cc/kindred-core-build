@@ -9,7 +9,7 @@ returns:
 ```json
 {
   "protocol_version": "webyar-commerce/1",
-  "connector_version": "1.0.0",
+  "connector_version": "1.2.6",
   "woocommerce_version": "9.4.1",
   "wordpress_version": "6.7.1",
   "hpos_enabled": true,
@@ -29,6 +29,27 @@ present before calling the corresponding route; an absent capability
 produces `commerce_permission_denied` (or, if genuinely unsupported by
 the installed connector version, `connector_outdated`), never a raw 404
 surfaced to the AI.
+
+What a handshake finds is written to the connection and answered to whoever
+asked for the check (`runCapabilityHandshake`); a check that works clears the
+last error. The panel's words for each code: `shared/plugins/errorCodes.ts`.
+
+| The store's answer | `health` | code |
+|---|---|---|
+| as expected | `connected` | none |
+| 401/403, or no key on file | `authentication_error` | `commerce_permission_denied` |
+| 404 (WooCommerce, WHMCS): the site is there, the plugin is not active | `offline` | `store_plugin_inactive` |
+| network, 5xx, not JSON, too slow | `offline` | `commerce_live_unavailable`, `commerce_invalid_response`, `commerce_timeout` |
+| an unknown protocol | `protocol_mismatch` | `protocol_mismatch` |
+| WHMCS tables the addon cannot read | `degraded` | `schema_unsupported` |
+| OpenCart: another base URL or store id | `stale_origin` | `store_stale_origin` |
+
+`POST …/connections/:id/test` answers 200 with `health`, or 424 with the code,
+`health` and `checkedAt` (not 502: Cloudflare replaces that body); 429
+`check_rate_limited`; 409 `plugin_paused` while the store is switched off. The
+store's own signed `POST /api/commerce/connection/test` answers WHMCS and
+OpenCart the same way; WooCommerce gets 200 once its request is accepted,
+since it shows any other status as a refused request.
 
 ## Plugin REST surface (narrow, schema-defined — no generic proxy)
 
@@ -168,6 +189,12 @@ produces **no state change** — this is what makes out-of-order delivery
 (an older event arriving after a newer one, e.g. after the initial sync
 races a live update) safe.
 
+Refusals: 401 for any signature that does not verify (the plugin then tells
+its admin that the key is refused), 403 `commerce_not_connected` once the
+store is disconnected. A store switched off in Plugins gets
+`{ ok: true, status: 'ignored' }`: the event is dropped, and the full sync of
+switching it on makes up for it.
+
 ## Sync
 
 - **Initial sync**: paginated (`per_page=50`, bounded), resumable via
@@ -175,11 +202,16 @@ races a live update) safe.
   version-aware on upsert (never overwrites a newer row with an older
   page's stale data — same `entity_version` comparison as events).
 - **Incremental sync / reconciliation**: bounded query by
-  `modified_after=<last_cursor>`, not a full catalog re-read.
+  `modified_after=<last_cursor>`, not a full catalog re-read. The 15-minute
+  pass handshakes every indexed store that is not switched off or disconnected
+  (also one whose first handshake never finished, or that refused our key or
+  protocol), and queues a sync only for one that can be read.
 - **Concurrency**: a Postgres advisory-lock-style lease row
   (`commerce_sync_jobs.leased_until`) prevents two sync runs for the same
   connection from running simultaneously; a crashed worker's lease expires
-  and is reclaimed rather than blocking forever.
+  and is reclaimed rather than blocking forever. A run confirms its lease
+  before each write: a job deleted by a switch, a disconnect or a new pairing
+  writes nothing more.
 - Before `catalog_ready = true`, `commerce.search_products` returns a
   deterministic `catalog_syncing` result — never an empty-looking "no
   products" answer.

@@ -72,7 +72,8 @@ import {
   requestProviderOperation,
   type ProviderOperation,
 } from '../operations.js';
-import { seedPollLoop, stopPollLoop } from '../jobs.js';
+import { stopPollLoop } from '../jobs.js';
+import { startXPolling } from '../x/polling.js';
 import { setInstallationStatus } from '../../plugins/state.js';
 
 /**
@@ -110,15 +111,11 @@ function setupWarningPatch(integration: ChannelIntegration, warning: string | nu
   };
 }
 
-/** X has no push: a connected account is read by a self-rescheduling loop. */
-async function startPolling(config: ServerConfig, integration: ChannelIntegration, selfUserId: string): Promise<void> {
-  if (!findBotProvider(integration.provider)?.supportsPolling || !selfUserId) return;
-  await seedPollLoop(getServiceClient(config), {
-    provider: integration.provider,
-    jobType: 'x_poll_dm_events',
-    workspaceId: integration.workspace_id,
-    integrationId: integration.id,
-    payload: { self_user_id: selfUserId },
+/** X has no push: a connected account is read by a self-rescheduling loop (../x/polling.ts). */
+async function startPolling(config: ServerConfig, integration: ChannelIntegration, options: { goOn: boolean }): Promise<void> {
+  if (!findBotProvider(integration.provider)?.supportsPolling) return;
+  await startXPolling(config, integration.id, options).catch((err) => {
+    console.error('[channels] could not start reading messages:', err instanceof Error ? err.message : err);
   });
 }
 
@@ -454,14 +451,9 @@ export async function applyConnectSuccess(
     console.error('[channels] could not switch the connected plugin on:', err instanceof Error ? err.message : err);
   });
 
-  // X has no push webhook on accessible API tiers, so a freshly connected
-  // integration needs its inbox kept fresh by the Worker's self-rescheduling
-  // poll loop (see `worker/channels/index.ts`, job type `x_poll_dm_events`)
-  // — seed the first tick here, once, right after the credential is live.
-  // A reconnect replaces the loop rather than starting a second one beside it.
-  await startPolling(config, integration, String(report.botId)).catch((err) => {
-    console.error('[channels] failed to seed x poll job:', err instanceof Error ? err.message : err);
-  });
+  // An account that was connected all along is read from where it stopped:
+  // signing in again is how a withdrawn access is put right.
+  await startPolling(config, integration, { goOn: snapshotOf(operation).had_working_integration });
 
   await completeOperation(config, operation.id, {
     status: 'succeeded',
@@ -724,9 +716,7 @@ export async function applyWebhookRepairResult(
       ...(signatureRefused ? {} : { last_error_code: null, last_error_at: null }),
       ...setupWarningPatch(integration, report.setupWarning ?? null),
     });
-    await startPolling(config, integration, integration.external_account_id ?? '').catch((err) => {
-      console.error('[channels] failed to restart polling:', err instanceof Error ? err.message : err);
-    });
+    await startPolling(config, integration, { goOn: true });
     await completeOperation(config, operation.id, {
       status: 'succeeded',
       result: { repaired: true, webhook_url: report.webhookUrl ?? null },

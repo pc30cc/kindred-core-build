@@ -42,6 +42,8 @@ import {
   redactToken,
 } from '../../channels/providers/telegram/client.js';
 import { pollDmEvents } from '../../channels/providers/x/client.js';
+import { parseXCredential } from '../../shared/channels/xCredential.js';
+import { isNewerXEvent, xEventIdAt } from '../../shared/channels/xDmEvent.js';
 import { xDmEventsToBotUpdates } from '../../server/services/channels/x/toBotUpdate.js';
 import {
   createGmailAdapter,
@@ -58,7 +60,9 @@ import {
   type YahooParsedMessage,
 } from '../../channels/mail/yahoo/client.js';
 import { YAHOO_REFRESH_TOKEN_KEY } from '../../shared/channels/yahooKeys.js';
-import { botApiFor } from './botApi.js';
+import { botApiFor, providerErrorCode } from './botApi.js';
+import { freshXCredential } from './xAccessToken.js';
+import { HOLD_BACK_MS, xPollTrouble, type XPollTrouble } from './xPoll.js';
 import {
   OUTBOUND_MEDIA_MAX_BYTES,
   fetchOutboundMediaCandidate,
@@ -91,11 +95,10 @@ const POLL_INTERVAL_MS = parseInt(process.env.CHANNELS_POLL_INTERVAL_MS || '1500
 // first customer message, a reply or a connect somebody is watching can wait
 // (about 6 s with the jitter): Core only inserts the row, nothing wakes us.
 const MAX_IDLE_POLL_MS = parseInt(process.env.CHANNELS_MAX_IDLE_POLL_MS || '5000', 10);
-// X has no push webhook on accessible API tiers (see `shared/channels/botProviders.ts`),
-// so the Worker polls `GET /2/dm_events` on this cadence instead. Kept
-// conservative by default to stay well inside typical per-account DM rate
-// limits; raise it only against a verified quota.
-const X_POLL_INTERVAL_MS = parseInt(process.env.CHANNELS_X_POLL_INTERVAL_MS || '60000', 10);
+// X does not call us with new messages, so the Worker asks `GET /2/dm_events`
+// on this cadence. X answers 15 times in 15 minutes per account: never below a
+// minute against X itself, and a little above it leaves room for a second page.
+const X_POLL_INTERVAL_MS = parseInt(process.env.CHANNELS_X_POLL_INTERVAL_MS || '65000', 10);
 // Yahoo Mail has no push webhook for third-party IMAP apps either, so the
 // Worker polls IMAP on this cadence — the user chose 60-90s for this
 // feature; 75s splits the difference.
@@ -512,11 +515,14 @@ async function isSwitchedOff(installationId: string): Promise<boolean> {
  * Resolves a provider credential for an integration. Read-only, server-side.
  * `send` is for what goes out to a customer: refused while the plugin is
  * switched off, where connecting, repairing and checking it still work.
+ * `refused` is a credential the provider would not take: X's tokens end, and
+ * the next one is answered then (./xAccessToken.ts).
  */
 async function resolveIntegrationToken(
   integrationId: string,
   secretKey: string,
   purpose: CredentialPurpose | 'send' = 'use',
+  refused?: string,
 ): Promise<string> {
   const { data: integration, error } = await sb
     .from('channel_integrations')
@@ -533,6 +539,10 @@ async function resolveIntegrationToken(
   }
   if (purpose === 'send' && (await isSwitchedOff(integration.installation_id))) {
     throw Object.assign(new Error('plugin_paused'), { permanent: true, notSentBecause: 'plugin_paused' });
+  }
+
+  if (secretKey === botProvider('x').secretKeys.live && purpose !== 'disconnect') {
+    return freshXCredential({ sb, masterKey, installationId: integration.installation_id, secretKey }, refused);
   }
 
   const { data: secret, error: secretError } = await sb
@@ -587,6 +597,18 @@ async function reportOutbound(
     }
     throw err;
   }
+}
+
+/** Tells Core why a screen or a button could not be sent. */
+async function reportRefusedAction(job: ChannelJob, err: TelegramApiError): Promise<void> {
+  if (!job.integration_id) return;
+  await coreCall('/internal/channels/outbound-result', {
+    provider: job.provider,
+    integration_id: job.integration_id,
+    workspace_id: job.workspace_id,
+    outcome: 'failed',
+    error_code: providerErrorCode(job.provider, err),
+  });
 }
 
 /**
@@ -813,6 +835,8 @@ async function coreDownload(path: string, body: unknown): Promise<Buffer> {
 type ChannelJobPayload = {
   update?: unknown;
   self_user_id?: unknown;
+  since?: unknown;
+  failures?: unknown;
   start_history_id?: unknown;
   email_message_id?: unknown;
   email_address?: unknown;
@@ -878,10 +902,11 @@ async function handleJob(job: ChannelJob): Promise<void> {
   // Protocol translation lives behind this dispatcher; handlers below stay
   // dialect-agnostic (Telegram Bot API and WhatsApp Cloud alike).
   const api = isBotDialectJob ? botApiFor(job.provider) : (null as unknown as ReturnType<typeof botApiFor>);
-  const credential = async (integrationId: string, purpose: 'use' | 'send' = 'use') => ({
-    token: await resolveIntegrationToken(integrationId, botProvider(job.provider).secretKeys.live, purpose),
-    apiRoot: botProvider(job.provider).apiRoot,
-  });
+  const credential = async (integrationId: string, purpose: 'use' | 'send' = 'use') => {
+    const { secretKeys, apiRoot } = botProvider(job.provider);
+    const resolve = (refused?: string) => resolveIntegrationToken(integrationId, secretKeys.live, purpose, refused);
+    return { token: await resolve(), apiRoot, renew: resolve };
+  };
 
   switch (job.job_type) {
     // ── Inbound ───────────────────────────────────────────────────────
@@ -904,44 +929,67 @@ async function handleJob(job: ChannelJob): Promise<void> {
       return;
     }
 
-    // ── X inbound (self-rescheduling poll, no webhook available) ──────
+    // ── X inbound (self-rescheduling poll, X does not call us) ─────────
     case 'x_poll_dm_events': {
       if (!job.integration_id) throw Object.assign(new Error('poll job without integration'), { permanent: true });
-
-      // CORE OWNS EVERY CANONICAL WRITE, `channel_jobs` included — the Worker
-      // never inserts its own next job row, it asks Core to.
-      const scheduleNext = (selfUserId: string) =>
-        coreCall('/internal/channels/x/reschedule-poll', {
-          integration_id: job.integration_id,
-          workspace_id: job.workspace_id,
-          self_user_id: selfUserId,
-          delay_ms: X_POLL_INTERVAL_MS,
-        });
-
       const selfUserId = String(payload.self_user_id ?? '');
-      // Integration disconnected/removed: `credential()` throws a permanent
-      // error here, this case propagates it unmodified, and the loop ends —
-      // no `scheduleNext` call is reached.
-      const token = await credential(job.integration_id);
+      let since = typeof payload.since === 'string' ? payload.since : null;
+      let received = false;
+      let oldKeys = false;
+      let failures = 0;
+      let trouble: XPollTrouble | null = null;
 
       try {
-        const events = await pollDmEvents(token);
-        const updates = xDmEventsToBotUpdates(events, selfUserId);
-        for (const update of updates) {
-          await coreCall('/internal/channels/process-inbound', {
-            provider: job.provider,
-            integration_id: job.integration_id,
-            workspace_id: job.workspace_id,
-            update,
-          });
+        // Disconnected, or removed: a permanent error, and the loop ends here.
+        const account = await credential(job.integration_id);
+        oldKeys = parseXCredential(account.token).kind === 'oauth1';
+        let heldBack = false;
+        for (const event of await pollDmEvents(account, since)) {
+          const [update] = xDmEventsToBotUpdates([event], selfUserId);
+          try {
+            if (update) {
+              await coreCall('/internal/channels/process-inbound', {
+                provider: job.provider,
+                integration_id: job.integration_id,
+                workspace_id: job.workspace_id,
+                update,
+              });
+              received = true;
+            }
+          } catch (err) {
+            console.error('[channels-worker] x message not taken over:', redactToken(String((err as Error).message)));
+            // Core is not there: the rest waits with this one.
+            if (typeof (err as { status?: unknown }).status !== 'number') break;
+            // This one is read again, while the ones after it go on (Core
+            // takes each only once); but not for ever.
+            heldBack ||= isTransientCoreFailure(err) && isNewerXEvent(event.id, xEventIdAt(Date.now() - HOLD_BACK_MS));
+          }
+          if (!heldBack) since = event.id;
         }
       } catch (err) {
-        // A flaky X API call or a momentary Core outage must never end the
-        // poll loop — log it and keep the chain alive; the next tick retries.
-        console.error('[channels-worker] x poll failed:', redactToken(String((err as Error).message)));
+        if ((err as { permanent?: unknown }).permanent === true) throw err;
+        failures = (Number(payload.failures) || 0) + 1;
+        trouble = xPollTrouble(err, failures, X_POLL_INTERVAL_MS);
+        console.error(`[channels-worker] x poll failed (${failures} in a row):`, redactToken(String((err as Error).message)));
       }
 
-      await scheduleNext(selfUserId);
+      // CORE OWNS EVERY CANONICAL WRITE, `channel_jobs` included: it keeps
+      // what this look came to and queues the next one.
+      await coreCall('/internal/channels/x/reschedule-poll', {
+        integration_id: job.integration_id,
+        workspace_id: job.workspace_id,
+        self_user_id: selfUserId,
+        delay_ms: trouble?.delayMs ?? X_POLL_INTERVAL_MS,
+        since,
+        received,
+        error_code: trouble?.errorCode ?? null,
+        failures,
+        old_keys: oldKeys,
+      }).catch((err: unknown) => {
+        // Nobody would start the loop again: this job waits for Core instead
+        // of using its retries up. Reading the same again does no harm.
+        throw isTransientCoreFailure(err) ? Object.assign(err as Error, { infrastructure: true }) : err;
+      });
       return;
     }
 
@@ -1156,7 +1204,8 @@ async function handleJob(job: ChannelJob): Promise<void> {
     case 'whatsapp_outbound_message': {
       if (!job.integration_id) throw Object.assign(new Error('outbound job without integration'), { permanent: true });
       const chatId = payload.chat_id;
-      const text = String(payload.text ?? '').slice(0, 4096);
+      // The other clients cut a long text into the messages their provider takes.
+      const text = String(payload.text ?? '').slice(0, bot?.dialect === 'telegram-bot' ? 4096 : undefined);
       const messageId: string | null = payload.message_id ?? null;
       if (!chatId || !text.trim()) return; // nothing deliverable
 
@@ -1177,7 +1226,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
         sent = await api.sendMessage(token, { chatId, text });
       } catch (err) {
         if (err instanceof TelegramApiError && !err.retryable) {
-          await reportOutbound(job, messageId, 'failed', null, `${job.provider}_${err.httpStatus}`);
+          await reportOutbound(job, messageId, 'failed', null, providerErrorCode(job.provider, err));
         }
         throw err;
       }
@@ -1292,7 +1341,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
         await markOutboundProgress(job, { [OUTBOUND_SENT]: new Date().toISOString() });
       } catch (err) {
         if (err instanceof TelegramApiError && !err.retryable) {
-          await reportOutbound(job, messageId, 'failed', null, `${job.provider}_${err.httpStatus}`);
+          await reportOutbound(job, messageId, 'failed', null, providerErrorCode(job.provider, err));
         }
         throw err;
       }
@@ -1319,7 +1368,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
       if (!actions.length) return;
       const sending: OperationContext = {
         ...operationContext(),
-        resolveToken: (integrationId, secretKey) => resolveIntegrationToken(integrationId, secretKey, 'send'),
+        resolveToken: (integrationId, secretKey, _purpose, refused) => resolveIntegrationToken(integrationId, secretKey, 'send', refused),
       };
       await executeOutboundActions(sending, job.integration_id, actions, job.provider);
       return;
@@ -1432,15 +1481,22 @@ async function processBatch(): Promise<number> {
           'failed',
           null,
           notSentBecause(err) ??
-            (telegramError ? `${job.provider}_${telegramError.httpStatus}` : `${job.provider}_retries_exhausted`),
+            (telegramError ? providerErrorCode(job.provider, telegramError) : `${job.provider}_retries_exhausted`),
         ).catch((reportErr) => {
           console.error(`[channels-worker] outbound failure report failed for job ${job.id}:`, reportErr);
+        });
+      } else if (telegramError && job.job_type === 'provider_outbound_action') {
+        // A menu or an away screen has no message row, but a withdrawn token
+        // or a missing permission must show on the plugin's page all the same.
+        await reportRefusedAction(job, telegramError).catch((reportErr) => {
+          console.error(`[channels-worker] action failure report failed for job ${job.id}:`, (reportErr as Error)?.message || reportErr);
         });
       } else if (outcome === 'failed' && operationIdOf(job) && !isCoreGone(err, 'unknown_operation')) {
         // Core would wait for this operation for ever, and refuse the next
         // one of its kind as already running (a connect that died here could
         // never be tried again). One that Core no longer has waits for nothing.
-        await reportOperationFailure(operationContext(), operationIdOf(job)!, message).catch((reportErr) => {
+        const providerCode = telegramError && providerErrorCode(job.provider, telegramError);
+        await reportOperationFailure(operationContext(), operationIdOf(job)!, message, providerCode).catch((reportErr) => {
           console.error(`[channels-worker] operation failure report failed for job ${job.id}:`, (reportErr as Error)?.message || reportErr);
         });
       }

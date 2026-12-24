@@ -15,7 +15,7 @@ import { formatDateTime } from '@/lib/date';
 import { PluginApiError, pluginsApi, waitForOperation, type BotProviderId, type TelegramStatus } from '@/lib/plugins-api';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
-import { botProvider, type BotProviderDescriptor } from '../../../../shared/channels/botProviders';
+import { botProvider, hasManualWebhook, type BotProviderDescriptor } from '../../../../shared/channels/botProviders';
 import { pluginErrorKeyOf, type PluginErrorKey } from '../../../../shared/plugins/errorCodes';
 import { WEBHOOK_NOT_CONFIRMED, isPluginConnected } from '../../../../shared/plugins/state';
 import { GuideList } from '../GuideText';
@@ -27,7 +27,7 @@ import { SetupGuide, SetupSteps } from '../SetupGuide';
 import { ConfirmDialog, CopyField, FactList } from '../ui';
 import { CheckResult } from './CheckResult';
 import { ConnectProgress, CredentialForm } from './CredentialForm';
-import { accountLabel, accountLink, hasManualWebhook, webhookWorks } from './messenger';
+import { accountLabel, accountLink, webhookWorks } from './messenger';
 import { RefusalNotice } from './RefusalNotice';
 import { useBotConnect, type BotConnect } from './useBotConnect';
 import { WebhookAddress } from './WebhookAddress';
@@ -88,7 +88,7 @@ function SetUp({ workspaceId, name, status, canSetUp, bot, connect }: ViewProps)
                   disabled={!canSetUp}
                 />
               ),
-              webhook: hasManualWebhook(bot) && <WebhookAddress integration={integration} />,
+              webhook: hasManualWebhook(bot.id) && <WebhookAddress integration={integration} />,
             }
       }
     />
@@ -183,7 +183,7 @@ function Connected({ workspaceId, plugin, name, status, canSetUp, onChanged, bot
     <div className="space-y-4">
       {!replacing && <ConnectProgress name={name} connect={connect} />}
       {problem && <RefusalNotice tone="warning" refusal={words(problem)} action={remedy()} />}
-      {hasManualWebhook(bot) && !receives && <OpenSteps pluginId={bot.id} integration={integration} />}
+      {hasManualWebhook(bot.id) && !receives && <OpenSteps pluginId={bot.id} integration={integration} />}
 
       <Panel className="space-y-5 sm:p-5">
         <SectionHeading
@@ -213,7 +213,7 @@ function Connected({ workspaceId, plugin, name, status, canSetUp, onChanged, bot
         {link && <CopyField label={t('plugins.messenger.account.link')} value={link} hint={t('plugins.messenger.account.linkHint')} />}
       </Panel>
 
-      {hasManualWebhook(bot) && receives && (
+      {hasManualWebhook(bot.id) && receives && (
         <Panel className="space-y-5 sm:p-5">
           <SectionHeading icon={Webhook} title={t('plugins.messenger.webhook.title')} />
           <WebhookAddress integration={integration} />
@@ -241,10 +241,10 @@ function Connected({ workspaceId, plugin, name, status, canSetUp, onChanged, bot
               </Button>
             </div>
             {check.error && <RefusalNotice refusal={words(check.error)} />}
-            {check.data && <CheckResult result={check.data} bot={bot} name={name} lastInboundAt={integration?.lastInboundAt} words={words} />}
+            {check.data && <CheckResult result={check.data} bot={bot} name={name} words={words} />}
           </>
         )}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4 first-of-type:border-t-0 first-of-type:pt-0">
+        <div className={cn('flex flex-wrap items-center justify-between gap-3', canSetUp && 'border-t border-border/60 pt-4')}>
           <p className="min-w-0 flex-1 basis-56 text-sm leading-relaxed text-muted-foreground">{t('plugins.messenger.disconnect.hint', { provider: name })}</p>
           <Button
             variant="outline"

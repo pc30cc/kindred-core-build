@@ -161,7 +161,7 @@ export async function requestProviderOperation(
     // The partial unique index guarantees a single in-flight operation of a
     // kind per integration — a double click is a no-op, never a double
     // provider mutation.
-    if ((error as any).code === '23505') throw new InFlightOperationError(input.operation);
+    if ((error as { code?: string }).code === '23505') throw new InFlightOperationError(input.operation);
     throw new Error(`provider operation create failed: ${error.message}`);
   }
 

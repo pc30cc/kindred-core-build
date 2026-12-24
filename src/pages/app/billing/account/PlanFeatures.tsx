@@ -39,7 +39,10 @@ const FEATURE_KEYS = [
   'telegram',
   'whatsapp',
   'instagram',
+  'x',
   'email',
+  'gmail',
+  'yahoomail',
   'sms',
   'bale',
   'ai_assistant',
@@ -47,6 +50,9 @@ const FEATURE_KEYS = [
   'ai_operator_assist',
   'ai_advanced_tools',
   'ai_model_choice',
+  'commerce',
+  'commerce_orders',
+  'commerce_customer_history',
   'knowledge_base',
   'help_center',
   'call_center',
@@ -63,6 +69,14 @@ const FEATURE_KEYS = [
   'audit_logs',
   'priority_support',
 ] as const;
+
+/** What gives nothing without its module: the mailboxes open in the Email Inbox, the rest reads a connected store. */
+const NEEDS_MODULE: Partial<Record<(typeof FEATURE_KEYS)[number], string>> = {
+  gmail: 'email_inbox',
+  yahoomail: 'email_inbox',
+  commerce_orders: 'commerce',
+  commerce_customer_history: 'commerce',
+};
 
 /** The "Powered by" credit's items, after the features (see creditItem). */
 const CREDIT_KEYS = ['no_powered_by', 'widget_powered_by_toggle'] as const;
@@ -134,6 +148,8 @@ export default function PlanFeatures({
   for (const key of FEATURE_KEYS) {
     if (entitlements[key] !== true) continue;
     if (key === 'bale' && !editionFeatures.bale) continue;
+    const module = NEEDS_MODULE[key];
+    if (module && entitlements[module] !== true) continue;
     items.push(t(`billing.plans.feat.${key}` as TranslationKey));
   }
   const credit = creditItem(entitlements);

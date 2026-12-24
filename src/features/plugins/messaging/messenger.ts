@@ -33,11 +33,6 @@ export function accountLabel(provider: string, username: string | null | undefin
 /** A handle or a number inside a sentence keeps its own direction (first-strong isolate), also in Persian. */
 export const isolated = (text: string): string => `\u2068${text}\u2069`;
 
-/** Whether the owner enters the callback address in the provider's own dashboard (WhatsApp, Instagram). */
-export function hasManualWebhook(bot: BotProviderDescriptor): boolean {
-  return !bot.supportsWebhookRegistration && !bot.supportsPolling;
-}
-
 /** The provider has called that address, or messages arrive at it: nothing is left to enter there. */
 export function webhookWorks(integration: TelegramStatus['integration']): boolean {
   return !!(integration?.webhookVerifiedAt || integration?.lastInboundAt);

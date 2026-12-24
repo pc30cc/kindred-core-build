@@ -45,6 +45,14 @@ dependencies beyond the autoloader — native PHP crypto
 fallback), WordPress APIs, WooCommerce CRUD, and Action Scheduler (already
 a WooCommerce dependency, not a new one).
 
+## What the owner allows
+
+Products, prices, stock, orders, order status, tracking and customer history
+are switches on the store's page in Plugins. A price or a stock level that is
+switched off is left out of what the assistant receives, from the index and
+live, and a stated budget then no longer filters the list. Coupons are not
+offered: nothing reads them.
+
 ## Tracking abstraction
 
 `TrackingResolver` checks known common tracking meta keys first (the
@@ -75,22 +83,24 @@ scheduled Action Scheduler jobs, transients (including the replay-guard
 cache), and the locally stored encrypted installation credential. It never
 touches WooCommerce's own product/order data. If the uninstall request
 cannot reach Web Yar to revoke server-side (network down during
-uninstall), local secret deletion still happens — the server-side
-installation is left to go stale via `last_seen_at` and is treated as
-`offline` after the heartbeat grace window, then eligible for admin
-revocation.
+uninstall), local secret deletion still happens — the next check marks the
+connection `offline` (`store_plugin_inactive`), and the owner disconnects it
+in Plugins.
+
+Disconnecting, from either side, destroys the key and deletes Web Yar's copy
+of the catalogue at once; conversations stay. Connecting the same store again
+keeps what the assistant was allowed; connecting another one replaces the
+first (one WooCommerce store per workspace). Switching the store off in
+Plugins keeps the connection and the copy (ARCHITECTURE.md, "Switched off,
+replaced, disconnected").
 
 ## Staging / clone protection
 
-The plugin records the WordPress `siteurl` it was paired against. On every
-signed request it includes that recorded origin; Web Yar's Commerce
-Gateway compares it to the approved origin on file
-(`commerce_connections.approved_origin`) and to the request's actual
-resolved network origin. A mismatch (cloned database, `siteurl` changed,
-staging copy) flips the connection to `stale_origin` and refuses live
-reads/event ingestion until the owner explicitly reconnects — a
-production credential can never silently start acting on behalf of a
-staging clone.
+Web Yar only ever calls the origin approved at pairing
+(`commerce_connections.approved_origin`), so a cloned or staging site is never
+read. The WooCommerce plugin does not report its own address, so a copy that
+still holds the key can send events; clear the plugin's settings on a staging
+copy. Only OpenCart is checked for a changed address (`stale_origin`).
 
 ## Updates and who may change the Web Yar URL (1.2.5+)
 

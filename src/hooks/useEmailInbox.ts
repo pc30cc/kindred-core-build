@@ -63,13 +63,15 @@ export function threadBodyVersion(thread: Pick<EmailThreadSummary, 'messageCount
   return thread.messageCount != null ? `${thread.messageCount}|${thread.lastMessageAt ?? ''}` : null;
 }
 
+/** Switched off, disconnected or revoked; or the plan no longer has the Email Inbox. */
+const CLOSED = ['email_not_connected', 'plan_locked'];
+
 /**
- * The server says this mailbox is not open now (switched off, disconnected,
- * revoked): drop what this device kept, and ask what became of it, so the
+ * The server says this mailbox is not open now: drop what this device kept, and ask what became of it, so the
  * page can say it.
  */
 function onNotConnected(qc: QueryClient, workspaceId: string | undefined, scope: string | null, err: unknown): void {
-  if (!(err instanceof PluginApiError) || err.code !== 'email_not_connected') return;
+  if (!(err instanceof PluginApiError) || !err.code || !CLOSED.includes(err.code)) return;
   if (scope) void clearEmailCache(scope);
   void qc.invalidateQueries({ queryKey: pluginCatalogKey(workspaceId) });
 }

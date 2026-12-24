@@ -112,7 +112,7 @@ const guide: PluginGuide = {
   ],
   remove: [
     'Numaranın bu çalışma alanıyla bağlantısı kesilir; erişim belirteci ve App secret sunucularımızdan silinir.',
-    'Önceki sohbetler ve mesajlar Gelen Kutusu’nda kalır.',
+    'Önceki sohbetler, mesajlar ve ayarlarınız kalır.',
     'Meta’daki uygulamanız, numaranız ve WhatsApp hesabınız olduğu gibi kalır. Artık gerekmiyorsa belirteci **System users** bölümünde iptal edin, uygulamayı da Meta’da silin.',
   ],
   limits: [
@@ -121,7 +121,7 @@ const guide: PluginGuide = {
     'Önce müşterinin yazması gerekir. Buradan sohbet başlatamaz, toplu mesaj veya reklam gönderemezsiniz.',
     'Meta, her numara için ayda 1.000 yanıtı ücretsiz iletir, kalanı ödeme yönteminizden alır. Ödeme yöntemi eklemediyseniz bu sayıdan sonra gönderim durur.',
     'Buraya bağlı bir numara aynı anda WhatsApp veya WhatsApp Business uygulamasında çalışmaz.',
-    'Müşteriden 25 MB’a kadar fotoğraf, ses, MP4 video, PDF ve metin dosyası gelir. Word, Excel ve zip dosyaları, konumlar ve kişi kartları gelmez.',
+    'Müşteriden 25 MB’a kadar fotoğraf, ses, MP4 video, PDF ve metin dosyası gelir. Word, Excel ve zip dosyaları gelmez; sohbette yalnızca müşterinin bir dosya gönderdiği yazar. Konumlar ve kişi kartları da gelmez.',
     'Gelen Kutusu’ndan 25 MB’a kadar PDF ve metin dosyası, 5 MB’a kadar JPG veya PNG görsel gönderebilirsiniz. WhatsApp daha büyük görselleri kabul etmez.',
   ],
   privacy: [
@@ -183,6 +183,14 @@ const guide: PluginGuide = {
     {
       title: 'İşletmemi Meta’da doğrulatmam gerekir mi?',
       body: 'Başlamak ve müşterilere yanıt vermek için hayır. Meta ileride hesabınız için **Business verification** isterse bunu Meta’nın işletme ayarlarında yaparsınız.',
+    },
+    {
+      title: 'Müşteriler menüyü nasıl açar?',
+      body: '`/menu` yazarak. Önce yapay zekâ asistanı yanıtlıyorsa `/new` yazınca açılır. Menü kendiliğinden açılmaz; bunu WhatsApp profilinizde veya bir yanıtta belirtin.',
+    },
+    {
+      title: 'Kapatmak, bağlantıyı kesmek ve kaldırmak arasındaki fark nedir?',
+      body: 'Kapatmak geçicidir: bağlantı kalır, yalnızca hiçbir şey alınmaz ve gönderilmez. Bağlantıyı kesmek belirteci siler; böylece başka bir numara bağlayabilirsiniz. Kaldırmak aynısını yapar ve eklentiyi de bu çalışma alanından çıkarır. Üçünde de sohbetleriniz ve ayarlarınız kalır.',
     },
   ],
 };

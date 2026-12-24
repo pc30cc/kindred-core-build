@@ -41,7 +41,7 @@ async function credential(
 ): Promise<BotCredential> {
   const secretKey = slot === 'pending' ? provider.secretKeys.pending : provider.secretKeys.live;
   const token = await ctx.resolveToken(integrationId, secretKey, purpose);
-  return { token, apiRoot: provider.apiRoot };
+  return { token, apiRoot: provider.apiRoot, renew: (refused) => ctx.resolveToken(integrationId, secretKey, purpose, refused) };
 }
 
 function descriptorFor(operation: { provider: string }): BotProviderDescriptor {
@@ -78,8 +78,11 @@ export type OperationContext = {
   coreGet: (path: string) => Promise<any>;
   /** Streams raw provider bytes to Core over the internal boundary. */
   coreUpload: (path: string, bytes: Uint8Array, contentType: string) => Promise<any>;
-  /** Decrypts a credential for an integration. Never leaves the worker. */
-  resolveToken: (integrationId: string, secretKey: string, purpose?: CredentialPurpose) => Promise<string>;
+  /**
+   * Decrypts a credential for an integration. Never leaves the worker.
+   * `refused`: one the provider did not take, where it can be renewed (X).
+   */
+  resolveToken: (integrationId: string, secretKey: string, purpose?: CredentialPurpose, refused?: string) => Promise<string>;
 };
 
 export class PermanentOperationError extends Error {
@@ -165,11 +168,16 @@ export async function executeProviderOperation(
  * back and frees the integration for the next one; an operation it already
  * closed is left as it is.
  */
-export async function reportOperationFailure(ctx: OperationContext, operationId: string, message: string): Promise<void> {
+export async function reportOperationFailure(
+  ctx: OperationContext,
+  operationId: string,
+  message: string,
+  providerCode: string | null = null,
+): Promise<void> {
   await ctx.corePost('/internal/channels/operation-result', {
     operation_id: operationId,
     status: 'failed',
-    error_code: 'provider_operation_failed',
+    error_code: pluginErrorKeyOf(providerCode) ? providerCode : 'provider_operation_failed',
     error_message: redactToken(message).slice(0, 500),
   });
 }

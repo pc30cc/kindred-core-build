@@ -24,11 +24,14 @@ import {
   type ReplyNowEligibility,
   type SayNowAttribution,
 } from '@/lib/ai-agent-api';
+import { useReplyRefused } from '@/features/plugins/useReplyRefused';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 
 interface Props {
   conversationId: string;
+  /** The conversation's channel (`metadata.channel`). */
+  channel?: string;
   dir?: 'ltr' | 'rtl';
   /** Pending AI question this guidance answers, when the operator chose one. */
   answeringRequestId?: string | null;
@@ -48,6 +51,7 @@ function randomKey(): string {
 
 export function GuidanceComposer({
   conversationId,
+  channel,
   dir = 'ltr',
   answeringRequestId = null,
   onClearAnsweringRequest,
@@ -55,6 +59,7 @@ export function GuidanceComposer({
   className,
 }: Props) {
   const { t } = useTranslation();
+  const replyRefused = useReplyRefused(channel);
   const [body, setBody] = useState('');
   const [kind, setKind] = useState<GuidanceKind>('direction');
   // vNext default for the composer: steer only the very next reply.
@@ -120,12 +125,8 @@ export function GuidanceComposer({
       setBody('');
       toast({ title: t('inbox.guidance.sayNowSent') });
       onChanged?.();
-    } catch (e: any) {
-      toast({
-        title: t('inbox.guidance.sayNowFailed'),
-        description: e?.message || 'unknown',
-        variant: 'destructive',
-      });
+    } catch (error) {
+      replyRefused(error, t('inbox.guidance.sayNowFailed'));
     } finally {
       setSending(false);
     }
@@ -146,12 +147,8 @@ export function GuidanceComposer({
       onClearAnsweringRequest?.();
       onChanged?.();
       toast({ title: t('inbox.guidance.saved') });
-    } catch (e: any) {
-      toast({
-        title: t('inbox.guidance.saveFailed'),
-        description: e?.message || 'unknown',
-        variant: 'destructive',
-      });
+    } catch (error) {
+      replyRefused(error, t('inbox.guidance.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -184,12 +181,8 @@ export function GuidanceComposer({
         });
       }
       void loadEligibility();
-    } catch (e: any) {
-      toast({
-        title: t('inbox.guidance.replyNowFailed'),
-        description: e?.message || 'unknown',
-        variant: 'destructive',
-      });
+    } catch (error) {
+      replyRefused(error, t('inbox.guidance.replyNowFailed'));
       void loadEligibility();
     } finally {
       setGenerating(false);

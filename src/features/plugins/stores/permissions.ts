@@ -28,7 +28,7 @@ const row = (key: string, rest: Partial<StorePermission> = {}): StorePermission 
 
 const ORDER_KEYS = ['orders', 'order_status', 'customer_history'] as const;
 
-const SHOP: readonly StorePermission[] = [row('products'), row('prices'), row('stock')];
+const SHOP: readonly StorePermission[] = [row('products'), row('prices', { unset: true }), row('stock')];
 const TRACKING = row('tracking', { plan: ['orders'], needs: 'orders' });
 
 export const STORE_PERMISSIONS: Record<StoreProvider, readonly StorePermission[]> = {
@@ -60,3 +60,7 @@ export function allow({ stored }: StorePermission, permissions: Permissions, all
 /** Whether the plan has what this row needs. */
 export const isInPlan = ({ plan }: StorePermission, features: StoreFeatures): boolean =>
   plan.length === 0 || plan.some((feature) => features[feature]);
+
+/** What a shop is connected with unless its owner decides otherwise on the approve page: what any visitor can see there too. */
+export const startingPermissions = (provider: StoreProvider): Permissions =>
+  permissionsOf(STORE_PERMISSIONS[provider], { products: true, prices: true, stock: true });

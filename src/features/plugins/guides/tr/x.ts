@@ -69,7 +69,7 @@ const guide: PluginGuide = {
     {
       title: 'Değerleri buraya girin ve X ile giriş yapın',
       body: [
-        '**Client ID** ve **Client Secret** değerlerini bu sayfaya girin ve X ile devam etme düğmesine basın.',
+        '**Client ID** ve **Client Secret** değerlerini bu sayfaya girin ve **X ile devam et** düğmesine basın.',
         'X’in sayfasında işletmenizin hesabıyla giriş yapın ve erişimi onaylayın.',
         'Bu sayfaya kendiliğinden dönersiniz. İşlemi aynı tarayıcıda ve 15 dakika içinde tamamlayın.',
       ],
@@ -90,12 +90,12 @@ const guide: PluginGuide = {
   ],
   turnOff: [
     'Yeni mesajlar okunmaz ve buradan yanıt gitmez; ne ekipten ne de yapay zekâ asistanından. X krediniz de kullanılmaz.',
-    'Bu sürede gelen mesajlar X’in kendisinde kalır.',
+    'Bu sürede gelen mesajlar yalnızca X’te kalır, yeniden açtığınızda da buraya gelmez.',
     'Hesap bağlı kalır; ayarlarınız ve önceki sohbetler de durur. Açtığınızda, yeniden giriş yapmadan çalışır.',
   ],
   remove: [
     'X hesabının bu çalışma alanıyla bağlantısı kesilir ve erişim anahtarları sunucularımızdan silinir.',
-    'Önceki sohbetler ve mesajlar Gelen Kutusu’nda kalır. X’te de hiçbir şey silinmez.',
+    'Önceki sohbetler, mesajlar ve ayarlarınız kalır. X’te de hiçbir şey silinmez.',
     'X’teki uygulamanız ve krediniz kalır. Erişimi tamamen kapatmak için uygulamayı [X’in bağlı uygulamalar sayfasından](https://x.com/settings/connected_apps) kaldırın.',
   ],
   limits: [
@@ -107,7 +107,7 @@ const guide: PluginGuide = {
     'Gelen Kutusu’ndan 5 MB’a kadar görseller görsel olarak gider. Diğer dosyalar mesajın içinde bağlantı olarak gönderilir.',
   ],
   privacy: [
-    'Yazan herkesin X’teki adı, kullanıcı adı ve profil fotoğrafı, mesajlarıyla birlikte bu çalışma alanında saklanır.',
+    'Yazan herkesin X’teki kullanıcı adı ve profil fotoğrafı, mesajları ve dosyalarıyla birlikte bu çalışma alanında saklanır.',
     'Yalnızca direkt mesajlar okunur. Hesabınızda paylaşım yapmayız, kimseyi takip etmeyiz ve engellemeyiz.',
     '**Client Secret** ve erişim anahtarları şifrelenir ve bir daha kimseye gösterilmez.',
   ],
@@ -122,7 +122,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Mesajlar kesildi ve kredinin bittiği yazıyor',
-      body: 'X konsolunda **Billing**, ardından **Credits** sayfasına gidin ve kredi alın. Harcama sınırı koyduysanız dolup dolmadığına bakın. Sonrasında mesajlar kendiliğinden yeniden gelir.',
+      body: 'X konsolunda **Billing**, ardından **Credits** sayfasına gidin ve kredi alın. Harcama sınırı koyduysanız dolup dolmadığına bakın. Sonrasında mesajlar kendiliğinden yeniden gelir; bu arada yazılanlar da ulaşır.',
     },
     {
       title: 'Biri yazmış, ama mesajı Gelen Kutusu’nda yok',
@@ -157,6 +157,10 @@ const guide: PluginGuide = {
     {
       title: 'Yapay zekâ asistanı X’te de yanıt verir mi?',
       body: 'Planınızda varsa ve açıksa evet. X, yanıtların otomatik olduğunun belli olmasını ister: bunu hesabın profil açıklamasına yazın ve hesabı **Settings**, **Your account**, ardından **Automation** bölümünde otomatik olarak işaretleyin.',
+    },
+    {
+      title: 'Kapatmak, bağlantıyı kesmek ve kaldırmak arasındaki fark nedir?',
+      body: 'Kapatmak geçicidir: bağlantı kalır, yalnızca hiçbir şey alınmaz ve gönderilmez. Bağlantıyı kesmek erişim anahtarlarını siler; böylece başka bir hesap bağlayabilirsiniz. Kaldırmak aynısını yapar ve eklentiyi de bu çalışma alanından çıkarır. Üçünde de sohbetleriniz ve ayarlarınız kalır.',
     },
   ],
 };

@@ -50,6 +50,7 @@ import {
 import { useInboxRealtime } from '@/hooks/useInboxRealtime';
 import { useKeepScrollOnPrepend } from '@/hooks/useKeepScrollOnPrepend';
 import { useKeepThreadSeen } from '@/features/notifications/keepThreadSeen';
+import { useReplyRefused } from '@/features/plugins/useReplyRefused';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { MessageAttachmentView } from '@/components/inbox/MessageAttachmentView';
 import { contactDisplayName, type ContactDisplayT } from '@/lib/contact-display';
@@ -104,7 +105,7 @@ interface TimelineConversation {
     metadata?: { os?: string | null; device?: string | null } | null;
   } | null;
   visitor_status?: string | null;
-  metadata?: { ai_state?: string | null } | null;
+  metadata?: { ai_state?: string | null; channel?: string | null } | null;
   ai_state?: string | null;
   visitor_os?: string | null;
   visitor_device?: string | null;
@@ -140,6 +141,7 @@ export default function MobileConversationPage() {
 
   const { data: messages, isLoading, hasOlder, loadingOlder, loadOlder } = useConversationMessages(conversationId);
   const sendMessage = useSendMessage(conversationId, workspace?.id);
+  const replyRefused = useReplyRefused(conversation?.metadata?.channel);
   const updateConversation = useUpdateConversation();
   const markSeen = useMarkConversationSeen();
 
@@ -305,9 +307,19 @@ export default function MobileConversationPage() {
     const body = draft.trim();
     const attachmentId = pending?.id ?? null;
     if ((!body && !attachmentId) || sendMessage.isPending || pending?.uploading) return;
+    const sent = pending;
     setDraft('');
-    clearPending();
-    sendMessage.mutate({ body, attachmentId });
+    setPending(null);
+    sendMessage.mutate({ body, attachmentId }, {
+      onSuccess: () => {
+        if (sent?.previewUrl) URL.revokeObjectURL(sent.previewUrl);
+      },
+      onError: (error) => {
+        setDraft((typed) => [body, typed].filter(Boolean).join('\n'));
+        setPending((next) => next ?? sent);
+        replyRefused(error);
+      },
+    });
   };
 
   const insertEmoji = (emoji: string) => {

@@ -17,7 +17,8 @@ import http from 'node:http';
 import cookieParser from 'cookie-parser';
 import crypto from 'node:crypto';
 
-type Row = Record<string, any>;
+type Row = Record<string, unknown>;
+interface Answer { status: number; json: { connections?: Row[] } & Row }
 const db: Record<string, Row[]> = {};
 /** Every write, by table: what a request that must not get through is measured by. */
 const writes: Array<{ table: string; verb: string; payload?: Row }> = [];
@@ -29,7 +30,7 @@ function fakeClient() {
       const filters: Array<(r: Row) => boolean> = [];
       let projection: string[] | null = null;
       const project = (r: Row) => (projection ? Object.fromEntries(projection.map((c) => [c, r[c]])) : r);
-      const builder: any = {
+      const builder = {
         select(cols?: string) {
           if (cols && !cols.startsWith('*')) projection = cols.split(',').map((c) => c.trim());
           return builder;
@@ -40,8 +41,8 @@ function fakeClient() {
         },
         update(payload: Row) { writes.push({ table, verb: 'update', payload }); return builder; },
         delete() { writes.push({ table, verb: 'delete' }); return builder; },
-        eq(col: string, val: any) { filters.push((r: Row) => r[col] === val); return builder; },
-        neq(col: string, val: any) { filters.push((r: Row) => r[col] !== val); return builder; },
+        eq(col: string, val: unknown) { filters.push((r: Row) => r[col] === val); return builder; },
+        neq(col: string, val: unknown) { filters.push((r: Row) => r[col] !== val); return builder; },
         is(col: string, val: null) { filters.push((r: Row) => (r[col] ?? null) === val); return builder; },
         order: () => builder,
         limit: () => builder,
@@ -50,14 +51,14 @@ function fakeClient() {
           const matched = rows.filter((r) => filters.every((f) => f(r)));
           return { data: matched[0] ? project(matched[0]) : null, error: null };
         },
-        then(resolve: any) {
+        then(resolve: (value: { data: Row[]; error: null; count: number }) => unknown): unknown {
           const matched = rows.filter((r) => filters.every((f) => f(r))).map(project);
           return resolve({ data: matched, error: null, count: matched.length });
         },
       };
       return builder;
     },
-    rpc: async (fn: string, params: Record<string, any>) => {
+    rpc: async (fn: string, params: Record<string, unknown>) => {
       if (fn === 'is_workspace_member') {
         return {
           data: (db.workspace_members || []).some((m) => m.workspace_id === params._workspace_id && m.user_id === params._user_id),
@@ -89,7 +90,7 @@ const { commerceConnectionsRouter } = await import('../../../server/routes/comme
 
 const app = express();
 app.use((req, _res, next) => {
-  (req as any).serverConfig = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k', corsOrigins: ['*'], selfHostBillingUnlimited: true };
+  (req as express.Request & { serverConfig?: unknown }).serverConfig = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k', corsOrigins: ['*'], selfHostBillingUnlimited: true };
   next();
 });
 app.use(cookieParser());
@@ -97,9 +98,9 @@ app.use(express.json());
 app.use('/api/workspaces', commerceConnectionsRouter);
 
 const server = http.createServer(app).listen(0);
-const port = () => (server.address() as any).port;
+const port = () => (server.address() as import('node:net').AddressInfo).port;
 
-function call(p: string, token: string | null, method = 'GET', body?: Row): Promise<{ status: number; json: any }> {
+function call(p: string, token: string | null, method = 'GET', body?: Row): Promise<Answer> {
   const headers: Record<string, string> = {};
   if (token) headers.cookie = `gs_session=${token}`;
   if (body) headers['content-type'] = 'application/json';
@@ -108,7 +109,7 @@ function call(p: string, token: string | null, method = 'GET', body?: Row): Prom
       let d = '';
       res.on('data', (c) => (d += c));
       res.on('end', () => {
-        let json: any = {};
+        let json: Answer['json'];
         try { json = JSON.parse(d || '{}'); } catch { json = { raw: d }; }
         resolve({ status: res.statusCode || 0, json });
       });
@@ -141,7 +142,7 @@ describe('commerce connections — tenant isolation', () => {
   it('a member reads their own workspace connection list, containing only their own connection', async () => {
     const res = await call(`/api/workspaces/${WS_A}/commerce/connections`, 'a-token');
     expect(res.status).toBe(200);
-    expect(res.json.connections.map((c: any) => c.id)).toEqual([CONN_A]);
+    expect(res.json.connections!.map((c) => c.id)).toEqual([CONN_A]);
   });
 
   it('a member of workspace A cannot list workspace B connections', async () => {

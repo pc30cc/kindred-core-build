@@ -1,16 +1,169 @@
 import type { PluginGuide } from '../types';
 
 const guide: PluginGuide = {
-  benefits: [],
-  requirements: [],
-  steps: [],
-  check: [],
-  turnOff: [],
-  remove: [],
-  limits: [],
-  privacy: [],
-  problems: [],
-  faq: [],
+  benefits: [
+    {
+      title: 'Gerçek ürünlerinizden yanıtlar',
+      body: 'Yapay zekâ asistanı ürünü bulur; fiyat, stok, renk, beden ve alıcı yorumlarını ürünün bağlantısıyla birlikte yanıtlar.',
+    },
+    {
+      title: '“Siparişim nerede?” anında yanıtlanır',
+      body: 'Mağazanızda oturum açmış müşteri, siparişinin durumunu ve takip kodunu sohbette hemen öğrenir.',
+    },
+    {
+      title: 'Kod yazmadan mağazada sohbet',
+      body: 'Eklenti sohbet aracını mağazada kendisi gösterir ve oturum açmış müşteriyi tanır.',
+    },
+    {
+      title: 'Yalnızca okur, neyi okuyacağını siz seçersiniz',
+      body: 'Asistanın neleri okuyabileceğine siz karar verirsiniz. Hiçbir ürünü veya siparişi değiştirmez.',
+    },
+  ],
+  requirements: [
+    'WordPress 6.0, WooCommerce 8.0 ve PHP 7.4 veya üstü. WooCommerce etkin olmalı.',
+    'Site `https://` ile açılmalı. WordPress’te **Settings → General** sayfasındaki **WordPress Address** ile **Site Address** aynı olmalı.',
+    'Kalıcı bağlantılar **Plain** seçeneğinde olmamalı (**Settings → Permalinks**).',
+    'WordPress, `example.com/shop` gibi bir klasörde değil, alan adının veya alt alan adının kendisinde kurulu olmalı.',
+    'WordPress yöneticisi olmalı ve bu tarayıcıda {{brand}} hesabınıza bu çalışma alanının sahibi veya yöneticisi olarak giriş yapmış olmalısınız.',
+  ],
+  steps: [
+    {
+      title: 'WordPress eklentisini indirin',
+      body: ['Dosyayı açmayın. WordPress’e olduğu gibi, `zip` dosyası olarak yüklenir.'],
+      slot: 'download',
+    },
+    {
+      title: 'WordPress’te kurup etkinleştirin',
+      body: [
+        'WordPress yönetiminde eklentiler bölümünden yeni eklenti ekleyip dosya yükleme sayfasını açın (**Plugins → Add Plugin → Upload Plugin**).',
+        'Dosyayı seçin, kurma düğmesine (**Install Now**), ardından etkinleştirme düğmesine (**Activate Plugin**) basın.',
+      ],
+    },
+    {
+      title: 'Eklentiye panelin adresini verin',
+      body: [
+        'WordPress’in yan menüsünde **{{label}}** sayfasını açın.',
+        'Aşağıdaki adresi kopyalayıp **{{label}} URL** alanına yapıştırın.',
+        '**Advanced settings** bölümünü olduğu gibi bırakın.',
+      ],
+      slot: 'address',
+    },
+    {
+      title: 'Mağazayı bağlayın',
+      body: [
+        '**Connect to {{label}}** düğmesine basın. {{brand}} onay sayfası açılır.',
+        'Bu çalışma alanını seçin, asistanın neleri okuyabileceğini belirleyin ve **Onayla ve bağlan** düğmesine basın. Bunun için on dakikanız var.',
+        'WordPress’e geri dönersiniz; orada **Store connected** yazar.',
+      ],
+    },
+    {
+      title: 'Sohbeti mağazada gösterin',
+      body: [
+        'Aynı WordPress sayfasında **Show the chat widget in the store** kutusunu işaretleyip **Save** düğmesine basın.',
+        'Temanıza daha önce elle sohbet kodu eklediyseniz onu kaldırın. O kod durdukça asistan oturum açmış müşteriyi tanımaz.',
+      ],
+    },
+    {
+      title: 'Ürünlerinizin okunmasını bekleyin',
+      body: [
+        'Bu sayfaya dönün. Ürünleriniz ilk kez okunur ve kaç ürün olduğunu burada görürsünüz.',
+        'Büyük bir mağaza daha uzun sürer. Bitene kadar asistan bütün ürünleri bilmeyebilir.',
+      ],
+    },
+  ],
+  check: [
+    'Bu sayfada mağaza **Sağlıklı** görünür ve ürün sayısı yazar.',
+    'Sitenizde sohbeti açıp bir ürünün fiyatını veya stoğunu sorun.',
+    'Siparişlere izin verdiyseniz mağazada bir müşteri olarak oturum açıp “Son siparişim nerede?” diye sorun.',
+  ],
+  turnOff: [
+    'Yapay zekâ asistanı mağazayı okumayı hemen bırakır ve oturum açmış müşterileri tanımaz.',
+    'Bağlantı, ayarlar ve okunmuş ürünler kalır. Yeniden açtığınızda ürünler baştan okunur.',
+    'Sohbet sitenizde görünmeye devam eder. Kaldırmak için WordPress’te sohbet aracının işaretini kaldırın.',
+  ],
+  remove: [
+    'Mağazanın bağlantısı kesilir ve buraya kopyalanan ürünler silinir. Mağazanızda hiçbir şey değişmez.',
+    'Konuşmalarınız ve kişileriniz kalır.',
+    'İşi WordPress’te de tamamlayın: **{{label}}** sayfasını açın, **Disconnect** düğmesine basın, sonra eklentiyi devre dışı bırakıp silin. O zamana kadar sohbet sitenizde kalır.',
+  ],
+  update: [
+    'Kendiliğinden: WordPress’in eklentiler sayfasında bu eklenti için otomatik güncellemeyi açın (**Enable auto-updates**).',
+    'Elle: yeni sürümü indirin, ilk seferdeki gibi WordPress’e yükleyin ve **Replace current with uploaded** düğmesine basın. Bağlantı ve ayarlar kalır.',
+  ],
+  hideChat: [
+    'WordPress’te **{{label}}** sayfasını açın, **Show the chat widget in the store** işaretini kaldırın ve **Save** düğmesine basın.',
+    'Mağaza bağlı kalır; sohbeti istediğiniz zaman yeniden gösterebilirsiniz.',
+  ],
+  limits: [
+    'Bir çalışma alanına bir WooCommerce mağazası bağlanır. Başka bir mağaza bağlarsanız öncekinin yerini alır.',
+    'Asistan yalnızca okur. Sipariş vermez, iptal etmez, para iadesi yapmaz ve kupon oluşturmaz.',
+    'Sipariş bilgisi yalnızca mağazanızda oturum açmış müşteriye söylenir. Üye olmadan alışveriş yapan biri sohbette sipariş durumunu öğrenemez.',
+    'Yayınlanmamış ürünler ve kupon kodları okunmaz.',
+    'Fiyat, stok ve ürün değişiklikleri genellikle hemen gelir. Ayrıca değişiklikleri 15 dakikada bir okuruz.',
+    'Birden çok siteli WordPress ağında eklentiyi her sitede ayrı ayrı etkinleştirin.',
+  ],
+  privacy: [
+    'Asistan hızlı yanıt versin diye yayınlanmış ürünlerinizin bilgileri buraya kopyalanır. Bağlantıyı kesince silinir.',
+    'Siparişler kopyalanmaz. Müşteri kendi siparişini sorduğunda bilgi o anda mağazadan okunur.',
+    'Oturum açmış müşterinin adı, e-postası ve telefonu sohbetle birlikte gelir; ekibiniz kiminle konuştuğunu bilir.',
+    'WordPress şifreleri ve kart bilgileri hiçbir zaman okunmaz. Bağlantı anahtarı şifrelenir.',
+  ],
+  problems: [
+    {
+      title: 'WordPress bağlantı isteğinin reddedildiğini söylüyor (kod 400)',
+      body: 'Üç şeye bakın: adres alanında tam olarak `{{appUrl}}` yazmalı, site `https://` ile açılmalı ve WordPress’te **WordPress Address** ile **Site Address** aynı olmalı. Sonra yeniden bağlanın.',
+    },
+    {
+      title: 'WordPress bağlanamadığını söylüyor (Could not connect)',
+      body: 'Sitenizin sunucusu bize ulaşamıyor. Barındırma şirketinizden `{{appUrl}}` adresine giden bağlantılara izin vermesini isteyin.',
+    },
+    {
+      title: 'Onay sayfası açılmıyor veya süresi dolmuş',
+      body: 'Önce bu tarayıcıda panele giriş yapın. Sonra WordPress’te bağlanma düğmesine yeniden basın ve on dakika içinde onaylayın.',
+    },
+    {
+      title: 'Mağaza “Ulaşılamıyor” görünüyor',
+      body: 'Sitenin dışarıdan açıldığını kontrol edin. Sonra sitenizin `/wp-json/` adresini tarayıcıda açın; bir web sayfası değil, düz metin görmelisiniz. Başka bir sayfa çıkıyorsa bir güvenlik eklentisi, Cloudflare veya bakım modu bizi engelliyordur. O adrese orada izin verin.',
+    },
+    {
+      title: 'Mağazanın bağlantı anahtarı kabul edilmiyor',
+      body: 'Genellikle yedekten dönünce veya site taşınınca olur ya da sunucunun saati 5 dakikadan fazla kaymıştır. Saati düzeltin, sonra WordPress’te **Disconnect** düğmesine basıp yeniden bağlanın.',
+    },
+    {
+      title: 'Sohbet sitede görünmüyor',
+      body: 'WordPress’te sohbet kutusunun işaretli ve kaydedilmiş olduğuna bakın. Panelde **Widget → Alan adları** bölümünde bir listeniz varsa mağazanın alan adı da orada olmalı. Son olarak sitenin önbelleğini temizleyin.',
+    },
+    {
+      title: 'Asistan, oturum açmış müşteriden giriş yapmasını istiyor',
+      body: 'Ya daha önce elle eklediğiniz sohbet kodu hâlâ temadadır ya da sitenin önbelleği ona ziyaretçi sayfasını gösteriyordur. Kodu kaldırın ve hesap sayfalarını önbelleğin dışında tutun.',
+    },
+    {
+      title: 'Asistan yeni bir ürünü bilmiyor',
+      body: 'Ürünün yayında olduğuna bakın. Sonra bu sayfada **Şimdi eşitle** düğmesine basın ve bitmesini bekleyin.',
+    },
+  ],
+  faq: [
+    {
+      title: 'Sohbet kodunu siteme ayrıca eklemem gerekir mi?',
+      body: 'Hayır. Eklenti sohbeti kendisi gösterir. Yanında elle eklenmiş bir kod bırakmayın.',
+    },
+    {
+      title: 'Biri başkasının siparişini görebilir mi?',
+      body: 'Hayır. Yalnızca mağazanızda oturum açmış müşteriye kendi siparişi söylenir. Sohbete sipariş numarası, e-posta veya telefon yazmak yetmez.',
+    },
+    {
+      title: 'Birden fazla WooCommerce mağazası bağlayabilir miyim?',
+      body: 'Her çalışma alanında bir tane. Diğer mağazayı başka bir çalışma alanına bağlayın.',
+    },
+    {
+      title: 'Eklentiyi WordPress’te devre dışı bırakır veya silersem ne olur?',
+      body: 'Sohbet sitenizden kalkar ama mağaza burada bağlı kalır ve bir süre sonra “Ulaşılamıyor” görünür. Önce bağlantıyı kesin, sonra eklentiyi silin.',
+    },
+    {
+      title: 'Eklenti ödeme sayfamı yavaşlatır mı?',
+      body: 'Hayır. Alışveriş ve ödeme sırasında mağazanızın sunucusu bizi beklemez. Ürün değişiklikleri arka planda gönderilir, sohbet aracı da sayfadan ayrı yüklenir.',
+    },
+  ],
 };
 
 export default guide;

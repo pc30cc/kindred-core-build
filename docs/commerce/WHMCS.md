@@ -1,6 +1,6 @@
 # WHMCS Connector
 
-Status: addon **1.1.0**, read-only. Tested on the isolated WHMCS 9.0.1 /
+Status: addon **1.2.3**, read-only. Tested on the isolated WHMCS 9.0.1 /
 PHP 8.3 installation and its MariaDB schema (see §Testing).
 
 A signed-in WHMCS client can ask the Web Yar widget about **their own**
@@ -17,7 +17,7 @@ server/services/commerce/connectors/whmcs.ts          signed client for the addo
 server/services/commerce/whmcs/{identity,gateway,cache,guard,normalize}.ts
 server/services/ai-agent/commerce-tools/whmcs{Intent,Runner}.ts   AI stage
 shared/commerce/whmcs.ts                   contract shared by server and UI
-src/components/plugins/WhmcsConfigPanel.tsx          Plugins → WHMCS
+src/features/plugins/stores/                Plugins → WHMCS (the panel all three stores share)
 ```
 
 ## 1. Installation (merchant)
@@ -34,8 +34,10 @@ HTTPS on the WHMCS System URL, and the Web Yar `commerce` plan module.
    earlier saved addresses remain a fallback. Click **Connect to Web Yar**. Log in, pick the workspace, approve. You land
    back in WHMCS with a *Connected* status.
 5. Web Yar → **Plugins → WHMCS**: turn on the account sections the assistant
-   may read. **Only the public catalogue is on after pairing**; services,
+   may read. **Only the public catalogue is on after the first pairing**; services,
    domains, invoices, orders, tickets and the three new content sources start off.
+   Connecting the same WHMCS again keeps the sections as they were; a different
+   one replaces it (one per workspace) and starts from these defaults.
 6. Super Admin → **Plugins → WHMCS** has a master switch, an AI switch and
    nine section switches. They apply before cache reads and merchant requests.
    Workers refresh the cached policy within 15 seconds. Maintenance mode also stops AI reads.
@@ -53,7 +55,8 @@ then enable the desired sources in the workspace. No content migration is needed
 **Uninstall**: *Addon Modules → Web Yar → Deactivate* drops the addon's own
 `mod_webyar_*` tables only. No WHMCS client, service, domain, invoice, order
 or ticket data is touched. Disconnecting from the Web Yar side revokes the
-installation credential; WHMCS data is likewise untouched.
+installation credential and ends the visitors' sign-ins; WHMCS data is likewise
+untouched. The switch in Plugins stops every read and keeps the connection.
 
 Customer data has no background sync, heartbeat or polling. Addon release
 checks run separately through WHMCS cron. The Web Yar sync worker's reconcile sweep explicitly
@@ -361,6 +364,7 @@ Web Yar memory (bounded by the cache caps above: ≤ 8 MB plus limiter maps).
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | Health *Authentication error* | secret mismatch (reinstalled addon, restored DB) | Addons → Web Yar → Connect again |
+| Check says `store_plugin_inactive` | the site answers 404 at the addon's address: addon folder removed, or the System URL changed | upload the addon again, or Connect again |
 | Health *Unreachable* | System URL offline, firewall, not HTTPS | open `<SystemURL>/modules/addons/webyar/api.php` from outside (it should answer JSON 405/401, not HTML) |
 | Health *Needs attention*, `schema_unsupported` | addon tables missing or a WHMCS table lacks a column | deactivate + activate the addon; check the WHMCS version |
 | Assistant says "sign in" although signed in | widget injection off, a page cache served a guest page, or assertion clock skew > 60 s | enable injection; exclude client-area pages from caching; fix server time (NTP) |

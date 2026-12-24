@@ -58,6 +58,7 @@ import {
   type TelegramMediaOutcome,
 } from '../services/channels/telegram/mediaIngest.js';
 import { markAvatarChecked } from '../services/channels/telegram/avatarSync.js';
+import { continueXPolling } from '../services/channels/x/polling.js';
 import { botJobType, enqueueChannelJob, enqueueNextPoll, queueMetrics } from '../services/channels/jobs.js';
 import { BOT_PROVIDER_IDS } from '../../shared/channels/botProviders.js';
 import { processInboundMessage } from '../services/channels/inboundProcessing.js';
@@ -322,40 +323,41 @@ internalChannelsRouter.post('/process-inbound', async (req: Request, res) => {
 
 /**
  * POST /x/reschedule-poll — the ONLY way the X poll loop advances to its
- * next tick. X has no push webhook on accessible API tiers (see
- * `shared/channels/botProviders.ts`, `supportsPolling`), so the Worker polls
- * `GET /2/dm_events` itself, but — CORE OWNS EVERY CANONICAL WRITE, `channel_jobs`
- * included — it asks Core to enqueue the next tick rather than writing the
- * job row itself.
- *
- * While the workspace has X switched off there is no next tick: the loop
- * ends here, and switching it on seeds a new one (plugins/lifecycle.ts).
+ * next look. The Channels Worker reads X itself (X does not call us), and —
+ * CORE OWNS EVERY CANONICAL WRITE, `channel_jobs` included — tells Core what
+ * the look came to instead of queueing the next one. What Core does with it:
+ * services/channels/x/polling.ts.
  */
 const rescheduleXPollSchema = z.object({
   integration_id: z.string().uuid(),
   workspace_id: z.string().uuid(),
   self_user_id: z.string().min(1).max(64),
-  delay_ms: z.number().int().min(1_000).max(600_000).optional(),
+  delay_ms: z.number().int().min(1_000).max(3_600_000).optional(),
+  since: z.string().regex(/^\d{1,32}$/).nullish(),
+  received: z.boolean().optional(),
+  error_code: z.string().regex(/^x_\w{1,60}$/).nullish(),
+  failures: z.number().int().min(0).max(1_000_000).optional(),
+  old_keys: z.boolean().optional(),
 });
 
 internalChannelsRouter.post('/x/reschedule-poll', async (req: Request, res) => {
   const parsed = rescheduleXPollSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_payload' });
+  const { data } = parsed;
 
   try {
-    const config = serverConfigOf(req);
-    if (await isPluginPaused(config, parsed.data.workspace_id, 'x')) return res.json({ ok: true, paused: true });
-    const sb = getServiceClient(config);
-    // At most one waiting run per integration: a forked loop merges back.
-    const { enqueued } = await enqueueNextPoll(sb, {
-      provider: 'x',
-      jobType: 'x_poll_dm_events',
-      workspaceId: parsed.data.workspace_id,
-      integrationId: parsed.data.integration_id,
-      payload: { self_user_id: parsed.data.self_user_id },
-      availableAt: new Date(Date.now() + (parsed.data.delay_ms ?? 60_000)),
+    const next = await continueXPolling(serverConfigOf(req), {
+      integrationId: data.integration_id,
+      workspaceId: data.workspace_id,
+      selfUserId: data.self_user_id,
+      delayMs: data.delay_ms ?? 65_000,
+      since: data.since ?? null,
+      received: data.received === true,
+      errorCode: data.error_code ?? null,
+      failures: data.failures ?? 0,
+      oldKeys: data.old_keys === true,
     });
-    res.json({ ok: true, ...(enqueued ? {} : { already_scheduled: true }) });
+    res.json({ ok: true, next });
   } catch (err) {
     console.error('[internal-channels] x reschedule-poll failed:', err instanceof Error ? err.message : err);
     res.status(500).json({ error: 'reschedule_failed' });
@@ -370,7 +372,8 @@ const outboundResultSchema = z.object({
   provider: z.enum(BOT_PROVIDER_IDS),
   integration_id: z.string().uuid(),
   workspace_id: z.string().uuid(),
-  message_id: z.string().uuid(),
+  /** None for a screen or a button that was refused: it has no message row. */
+  message_id: z.string().uuid().optional(),
   outcome: z.enum(['sent', 'failed']),
   external_message_id: z.union([z.string(), z.number()]).nullable().optional(),
   error_code: z.string().max(120).nullable().optional(),
@@ -390,6 +393,10 @@ internalChannelsRouter.post('/outbound-result', async (req: Request, res) => {
 
   try {
     const config = serverConfigOf(req);
+    if (!data.message_id) {
+      if (data.outcome === 'failed') await recordOutboundRefusal(config, data.integration_id, data.error_code);
+      return res.json({ ok: true });
+    }
     const sb = getServiceClient(config);
 
     const { data: existingRow, error: readError } = await sb

@@ -94,13 +94,13 @@ const guide: PluginGuide = {
   ],
   remove: [
     'The bot is disconnected from this workspace and its token is deleted from our servers.',
-    'Earlier chats and messages stay in the Inbox.',
+    'Earlier chats and messages stay in the Inbox. The bot’s settings and texts are kept too, so you do not write them again if you connect it later.',
     'The bot itself is not deleted on Bale, and its link stays.',
   ],
   limits: [
     'The customer has to write to the bot first. You cannot start a chat from here.',
-    'You receive photos, audio, MP4 videos, PDFs and text files up to 20 MB, which is Bale’s limit for bots. Word, Excel and zip files do not arrive.',
-    'From the Inbox you can send images, PDFs and text files up to 25 MB.',
+    'You receive photos, audio, MP4 videos, PDFs and text files up to 20 MB, which is Bale’s limit for bots. Word, Excel and zip files do not arrive; the chat only says that the customer sent a file.',
+    'From the Inbox you can send images up to 10 MB, and PDFs and text files up to 25 MB.',
     'Stickers, locations, contacts and polls do not reach the Inbox.',
     'The bot is made for private chats with each customer. Do not add it to groups.',
     'One Bale bot per workspace, and one workspace per bot.',
@@ -132,8 +132,8 @@ const guide: PluginGuide = {
       body: 'Its token was replaced or revoked in Bale’s BotFather. Get the new token and replace it in the **Connection** section. Your chats and settings stay as they are.',
     },
     {
-      title: 'A customer’s file is missing from the chat',
-      body: 'It was larger than 20 MB, its type is not accepted, or your plan’s storage is full. Ask the customer to send it as an image or a smaller PDF.',
+      title: 'The chat says a customer’s file could not be received',
+      body: 'It was larger than 20 MB, its type is not accepted, or your plan’s storage is full. The message itself says which. Ask the customer to send the file as an image or a smaller PDF.',
     },
   ],
   faq: [
@@ -156,6 +156,14 @@ const guide: PluginGuide = {
     {
       title: 'Does the AI assistant answer on Bale too?',
       body: 'Yes, if your plan includes it and it is switched on. In the **Messages** section you choose whether the AI assistant answers first or only the team does.',
+    },
+    {
+      title: 'How do customers open the menu?',
+      body: 'By pressing **Start** or writing `/menu`. If the AI assistant answers first, it greets them itself, and `/new` opens the menu.',
+    },
+    {
+      title: 'What is the difference between switching off, disconnecting and removing?',
+      body: 'Switching off is for a while: the connection stays, and nothing is received or sent. Disconnecting deletes the token, so that you can connect another bot. Removing does the same and also takes the plugin out of this workspace. Your chats and settings stay in all three cases.',
     },
   ],
 };

@@ -69,7 +69,7 @@ const guide: PluginGuide = {
     {
       title: 'Enter the values here and sign in with X',
       body: [
-        'Enter the **Client ID** and **Client Secret** on this page and press the button to continue with X.',
+        'Enter the **Client ID** and **Client Secret** on this page and press **Continue with X**.',
         'On X’s page, sign in with your business’s account and authorize the app.',
         'You come back to this page by yourself. Do it in the same browser and finish within 15 minutes.',
       ],
@@ -90,12 +90,12 @@ const guide: PluginGuide = {
   ],
   turnOff: [
     'New messages are not read and no reply goes out from here, neither from the team nor from the AI assistant. Your X credits are not used either.',
-    'Messages that arrive in the meantime stay on X itself.',
+    'Messages that arrive in the meantime stay on X only and do not come here after you switch it on again.',
     'The account stays connected, and your settings and earlier chats stay too. Switch it on and it works again, without signing in anew.',
   ],
   remove: [
     'The X account is disconnected from this workspace, and its access keys are deleted from our servers.',
-    'Earlier chats and messages stay in the Inbox. Nothing is deleted on X either.',
+    'Earlier chats, messages and your settings stay. Nothing is deleted on X either.',
     'Your app and credits at X stay. To close the access completely, remove the app under [X’s connected apps](https://x.com/settings/connected_apps).',
   ],
   limits: [
@@ -107,7 +107,7 @@ const guide: PluginGuide = {
     'From the Inbox, images up to 5 MB are sent as images. Other files go out as a link in the message.',
   ],
   privacy: [
-    'For everyone who writes, we store their name, username and profile photo on X in this workspace, together with their messages.',
+    'For everyone who writes, we store their username and profile photo on X in this workspace, together with their messages and files.',
     'Only direct messages are read. We do not post anything on your account, and we do not follow or block anyone.',
     'The **Client Secret** and the access keys are encrypted and never shown to anyone again.',
   ],
@@ -122,7 +122,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Messages stopped coming and it says the credits have run out',
-      body: 'In X’s console, go to **Billing**, then **Credits**, and buy credits. If you set a spending limit, check that it has not been reached. After that, messages come in again by themselves.',
+      body: 'In X’s console, go to **Billing**, then **Credits**, and buy credits. If you set a spending limit, check that it has not been reached. After that, messages come in again by themselves, including those written in the meantime.',
     },
     {
       title: 'Someone wrote to you, but the message is not in the Inbox',
@@ -157,6 +157,10 @@ const guide: PluginGuide = {
     {
       title: 'Does the AI assistant answer on X too?',
       body: 'Yes, if your plan includes it and it is switched on. X wants people to know that replies are automatic: say so in the account’s bio, and label the account under **Settings**, **Your account**, then **Automation**.',
+    },
+    {
+      title: 'What is the difference between switching off, disconnecting and removing?',
+      body: 'Switching off is for a while: the connection stays, and nothing is received or sent. Disconnecting deletes the access keys, so that you can connect another account. Removing does the same and also takes the plugin out of this workspace. Your chats and settings stay in all three cases.',
     },
   ],
 };

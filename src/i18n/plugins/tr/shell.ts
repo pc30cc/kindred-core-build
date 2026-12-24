@@ -119,7 +119,7 @@ export const pluginsShellTr: typeof pluginsShellEn = {
     bodyNotConnected: '{{name}} kurulumundan vazgeçtiyseniz onu bu çalışma alanından çıkarın.',
     action: 'Eklentiyi kaldır',
     confirmTitle: '{{name}} bu çalışma alanından kaldırılsın mı?',
-    confirmBody: 'Bu eklentinin bağlantısı ve ayarları silinir. Yeniden kullanmak için baştan kurmanız gerekir.',
+    confirmBody: 'Bu eklentinin bağlantısı sonlandırılır. Yeniden kullanmak için kurup baştan bağlamanız gerekir.',
     confirmBodyNotConnected: 'Henüz bir hesap bağlı olmadığı için hiçbir şey kaybolmaz. İstediğiniz zaman yeniden kurabilirsiniz.',
     confirm: 'Eklentiyi kaldır',
     cancel: 'Vazgeç',

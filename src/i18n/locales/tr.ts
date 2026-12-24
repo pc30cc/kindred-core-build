@@ -511,6 +511,10 @@ const tr: TranslationKeys = {
       feat: {
         chat_widget: 'Web sitesi sohbet widget’ı',
         telegram: 'Telegram', whatsapp: 'WhatsApp', instagram: 'Instagram', x: 'X (Twitter)', bale: 'Bale', sms: 'SMS', email: 'E-posta',
+        gmail: 'Gmail', yahoomail: 'Yahoo Mail',
+        commerce: 'Mağazanızı bağlayın (WooCommerce, WHMCS, OpenCart)',
+        commerce_orders: 'Yapay zekâ asistanı: müşterinin siparişi ve teslimatı',
+        commerce_customer_history: 'Yapay zekâ asistanı: müşterinin önceki siparişleri',
         omnichannel: 'Çok kanallı gelen kutusu',
         ai_assistant: 'YZ asistanı',
         ai_kb_builder: 'YZ bilgi bankası oluşturucu',
@@ -1303,6 +1307,12 @@ const tr: TranslationKeys = {
     reactionTeamOne: 'bir ekip arkadaşı',
     reactionTeam: '{{count}} ekip arkadaşı',
     reactionFailed: 'Tepki kaydedilemedi',
+    replyRefused: {
+      notSent: 'Yanıtınız gönderilmedi.',
+      kept: 'Yazdıklarınız hâlâ burada.',
+      askOwner: 'Bunu çalışma alanının sahibine veya bir yöneticisine iletin.',
+      openPlugin: 'Eklentiyi aç',
+    },
     loadOlder: 'Önceki mesajları yükle',
     today: 'Bugün',
     yesterday: 'Dün',
@@ -2769,10 +2779,10 @@ const tr: TranslationKeys = {
       step3: 'Kodu yapıştırıp kaydedin ve PrestaShop önbelleğini temizleyin.',
     },
     woocommerce: {
-      step1: 'WooCommerce WordPress temasını miras alır — kodunuz yoksa bir snippet eklentisi kurun.',
-      step2: 'Eklentiyi açın ve "Body footer" snippet\u2019i ekleyin.',
+      step1: 'Mağazanız WordPress temanızı kullanır. Üst ve alt bilgiye kod ekleyen bir eklentiniz yoksa bir tane kurun.',
+      step2: 'O eklentide </body> öncesine eklenen kod kutusunu açın; genellikle adı Footer’dır.',
       step3: 'Kodu yapıştırıp kaydedin.',
-      step4: 'Bir ürün veya mağaza sayfasını açıp widget\u2019ı doğrulayın.',
+      step4: 'Sohbet kutusunu görmek için bir ürün sayfasını açın.',
     },
     opencart: {
       step1: 'OpenCart yönetiminde Design → Theme Editor bölümünü açıp common/footer.twig dosyasını seçin.',

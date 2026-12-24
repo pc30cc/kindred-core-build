@@ -169,8 +169,9 @@ unchanged, with these OpenCart specifics:
   browser only ever carries `state` and the single-use `code`.
 - **Consent-screen permissions are stored.** `/approve` used to accept the
   owner's choices and drop them. They are now stored on the pairing request
-  and applied at exchange, for WooCommerce too. A provider with its own
-  permission defaults (WHMCS) keeps them.
+  and applied at exchange, for WooCommerce too, when the store is connected for
+  the first time; the same store connected again keeps what was set. A provider
+  with its own permission defaults (WHMCS) keeps them.
 - **Credentials at rest (store side).** The installation secret is
   AES-256-GCM encrypted with a random key kept in `DIR_STORAGE/webyar/local.key`,
   outside the database (OpenCart recommends moving `storage/` out of the web
@@ -182,10 +183,15 @@ unchanged, with these OpenCart specifics:
   copied shop cannot introduce customers, because the identity bind checks the
   browser `Origin` against the approved origin. The handshake (pairing or a
   manual check) marks the connection `stale_origin` when the store reports a
-  different base URL or store id; the owner must reconnect.
+  different base URL or store id; nothing is read from it until the owner
+  reconnects.
 - **Reconnect.** "Reconnect" in the OpenCart admin re-pairs. A new installation
   id invalidates every session reference issued before it: those references are
   AEAD-bound to the installation id.
+- **Switching off and disconnecting are per store.** Each connected store has
+  its own switch in Plugins; the workspace's other stores never answer on the
+  pages of one that is off or gone (ARCHITECTURE.md, "Switched off, replaced,
+  disconnected").
 
 OpenCart core shares customer accounts across all stores of an installation;
 there is no core setting to restrict this, and `customer.store_id` only records
@@ -467,7 +473,8 @@ sanitized; a `tracking_url` must be http(s).
   - the circuit opens after 3 transport failures in 60 s, for 30 s;
   - while open, calls fail fast with no network traffic (measured: 0 calls, about 1 ms).
 - **Health**: written only on transitions (degraded ↔ connected), at most once
-  per 10 minutes while failing, never on a successful read. No heartbeat. The
+  per 10 minutes while failing, never on a successful read. A read that works
+  clears the last error, a refused key's included. No heartbeat. The
   manual check is rate limited to once a minute across replicas
   (`last_health_check_at`).
 - **Audit**:

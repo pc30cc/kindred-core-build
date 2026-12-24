@@ -244,7 +244,7 @@ function ThreadList({
   );
 
   return (
-    <div data-email="list" className="flex h-full w-[360px] min-w-0 shrink-0 flex-col border-e border-border">
+    <div data-email="list" className={cn('flex h-full w-full min-w-0 shrink-0 flex-col border-e border-border md:w-[360px]', activeThreadId && 'max-md:hidden')}>
       <div data-email="list-search" className="flex items-center gap-2 border-b border-border p-3">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -809,10 +809,16 @@ function ThreadView({
   row: { isRead: boolean; isStarred: boolean; version: string | null } | null;
 }) {
   const { t, dir } = useTranslation();
-  const isArt = isArtFamilyTheme(usePanelTheme().theme);
   const navigate = useNavigate();
   const wsPath = useWorkspacePath();
   const { data, isError, refetch } = useEmailThread(workspaceId, scope, threadId, row, mailbox);
+  const { nameOf } = usePluginNames();
+  const { words } = usePluginErrors(nameOf(pluginIdOfMailbox(mailbox)));
+  // Why one of ours was not delivered, in words: the server sends its code.
+  const messages = useMemo(() => {
+    const reasonOf = (code: string) => `${words(code).title}. ${words(code).body}`;
+    return (data?.messages ?? []).map((message) => (message.deliveryError ? { ...message, deliveryError: reasonOf(message.deliveryError) } : message));
+  }, [data?.messages, words]);
   const setRead = useSetEmailThreadRead(workspaceId, scope, mailbox);
   const setStarred = useSetEmailThreadStarred(workspaceId, scope, mailbox);
 
@@ -836,7 +842,7 @@ function ThreadView({
     );
   }
 
-  const { thread, messages } = data;
+  const { thread } = data;
   const lastInbound = [...messages].reverse().find((m) => m.direction === 'inbound');
   const replyTo = lastInbound ? [parseAddress(lastInbound.fromAddress).email] : (thread.participants[0] ? [parseAddress(thread.participants[0].email).email] : []);
   // An email may come without a subject, but none is sent without one.
@@ -845,20 +851,18 @@ function ThreadView({
   return (
     <div data-email="reader" className="flex min-w-0 flex-1 flex-col">
       <div data-email="reader-header" className="flex items-center gap-2 border-b border-border px-4 py-3">
-        {/* Art on a phone: the reader replaces the list, so it needs a way back. */}
-        {isArt && (
-          <Button
-            variant="ghost"
-            size="icon"
-            data-email="back"
-            className="h-9 w-9 shrink-0 md:hidden"
-            aria-label={t('artInbox.backToEmails')}
-            title={t('artInbox.backToEmails')}
-            onClick={() => navigate(wsPath('/email'))}
-          >
-            {dir === 'rtl' ? <ChevronRight className="h-5 w-5" /> : <ChevronLeft className="h-5 w-5" />}
-          </Button>
-        )}
+        {/* On a phone the reader replaces the list, so it needs a way back. */}
+        <Button
+          variant="ghost"
+          size="icon"
+          data-email="back"
+          className="h-9 w-9 shrink-0 md:hidden"
+          aria-label={t('artInbox.backToEmails')}
+          title={t('artInbox.backToEmails')}
+          onClick={() => navigate(wsPath('/email'))}
+        >
+          {dir === 'rtl' ? <ChevronRight className="h-5 w-5" /> : <ChevronLeft className="h-5 w-5" />}
+        </Button>
         <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-foreground">{thread.subject || t('emailInbox.noSubject')}</h2>
         <Button
           variant="ghost"
@@ -1041,7 +1045,7 @@ function MailClient({ workspaceId, plugins, signingIn }: { workspaceId: string; 
       {shown ? (
         <div
           data-email="page"
-          // On a phone the open thread replaces the list (Art: inbox.css).
+          // On a phone the open thread replaces the list.
           data-email-thread-open={threadId ? 'true' : 'false'}
           className="flex min-h-0 flex-1 flex-col"
         >
@@ -1080,7 +1084,7 @@ function MailClient({ workspaceId, plugins, signingIn }: { workspaceId: string; 
                 row={openRowView}
               />
             ) : (
-              <div data-email="empty" className="flex flex-1 items-center justify-center text-sm text-muted-foreground">{t('emailInbox.selectThread')}</div>
+              <div data-email="empty" className="hidden flex-1 md:flex items-center justify-center text-sm text-muted-foreground">{t('emailInbox.selectThread')}</div>
             )}
           </div>
         </div>

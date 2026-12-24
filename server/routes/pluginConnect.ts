@@ -22,15 +22,7 @@ import {
 } from '../services/channels/integrations.js';
 import { TelegramConnectError, connectResultOf, requestTelegramConnect } from '../services/channels/telegram/setup.js';
 import { InFlightOperationError, awaitOperation } from '../services/channels/operations.js';
-import { botProvider } from '../../shared/channels/botProviders.js';
-
-/**
- * The owner enters the callback address in the provider's own dashboard
- * (WhatsApp, Instagram). X has none: it is polled.
- */
-export function hasManualWebhook(provider: string): boolean {
-  return !botProvider(provider).supportsWebhookRegistration && !botProvider(provider).supportsPolling;
-}
+import { UPSTREAM_FAILURE_STATUS } from '../services/billing/account/index.js';
 
 /** The channel's row, created on first use: its public id is part of the callback address. */
 export async function ensureIntegration(
@@ -75,15 +67,22 @@ export async function channelsWorkerOffline(config: ServerConfig): Promise<boole
 }
 
 const statusOf = (code: string): number =>
-  code === 'duplicate_bot' ? 409 : code === 'not_configured' ? 503 : 502;
+  code === 'duplicate_bot' ? 409 : code === 'not_configured' ? 503 : UPSTREAM_FAILURE_STATUS;
 
 /** Connects the workspace's account at `provider` with `credential`, and answers the request. */
 export async function connectChannel(
   req: Request,
   res: Response,
-  input: { workspaceId: string; provider: string; credential: string; userId: string },
+  input: {
+    workspaceId: string;
+    provider: string;
+    credential: string;
+    userId: string;
+    /** WhatsApp: the PIN a number is registered with. Not part of the credential, and never answered or logged. */
+    registrationPin?: string | null;
+  },
 ): Promise<void> {
-  const { workspaceId, provider, credential, userId } = input;
+  const { workspaceId, provider, credential, userId, registrationPin } = input;
   const failed = (status: number, reason: string, details?: string) =>
     void res.status(status).json({ error: 'connect_failed', reason, ...(details ? { details } : {}) });
 
@@ -102,7 +101,7 @@ export async function connectChannel(
 
     const availability = await resolvePluginAvailability(config, workspaceId, provider);
     if (availability.ok === false) {
-      return void res.status(403).json({ error: 'Plugin unavailable', reason: availability.reason });
+      return void res.status(403).json({ error: availability.reason, reason: availability.reason });
     }
 
     // Nobody would carry the connect out: say so now instead of leaving the
@@ -123,7 +122,7 @@ export async function connectChannel(
     // Core cannot reach the provider: the handshake is executed by the
     // Channels Worker. We wait a bounded time so the UI stays synchronous when
     // the worker is healthy, and report "in progress" when it is not.
-    const operation = await requestTelegramConnect(config, integration, credential, userId);
+    const operation = await requestTelegramConnect(config, integration, credential, userId, { registrationPin });
     const settled = await awaitOperation(config, operation.id);
 
     if (settled?.status === 'failed') {
@@ -156,6 +155,7 @@ export async function connectChannel(
       bot: result.bot,
       verifiedAt: result.verifiedAt,
       webhookUrl: result.webhookUrl,
+      setupWarning: result.setupWarning,
       operationId: operation.id,
     });
   } catch (err) {
@@ -167,6 +167,6 @@ export async function connectChannel(
     }
     const message = redactSecrets(err instanceof Error ? err.message : 'unknown error') ?? 'unknown error';
     console.error(`[plugins] ${provider} connect failed:`, message);
-    failed(502, 'unexpected_error', message);
+    failed(500, 'unexpected_error', message);
   }
 }

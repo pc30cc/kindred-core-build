@@ -392,6 +392,8 @@ async function hasAiEntitlement(config: ServerConfig, workspaceId: string): Prom
       config.supabaseServiceRoleKey,
       workspaceId,
       TELEGRAM_AI_MODULE_KEY,
+      // An install without plan limits has the assistant too, as its page says.
+      { selfHostBillingUnlimited: config.selfHostBillingUnlimited === true },
     );
     return result.allowed === true;
   } catch {

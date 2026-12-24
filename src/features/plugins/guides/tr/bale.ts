@@ -94,13 +94,13 @@ const guide: PluginGuide = {
   ],
   remove: [
     'Botun bu çalışma alanıyla bağlantısı kesilir ve belirteci sunucularımızdan silinir.',
-    'Önceki sohbetler ve mesajlar Gelen Kutusu’nda kalır.',
+    'Önceki sohbetler ve mesajlar Gelen Kutusu’nda kalır. Botun ayarları ve metinleri de saklanır; ileride yeniden bağlarsanız baştan yazmanız gerekmez.',
     'Botun kendisi Bale’den silinmez, bağlantısı da kalır.',
   ],
   limits: [
     'Önce müşterinin bota yazması gerekir. Buradan sohbet başlatamazsınız.',
-    'Müşteriden 20 MB’a kadar fotoğraf, ses, MP4 video, PDF ve metin dosyası gelir; bu sınırı botlar için Bale koyar. Word, Excel ve zip dosyaları gelmez.',
-    'Gelen Kutusu’ndan 25 MB’a kadar görsel, PDF ve metin dosyası gönderebilirsiniz.',
+    'Müşteriden 20 MB’a kadar fotoğraf, ses, MP4 video, PDF ve metin dosyası gelir; bu sınırı botlar için Bale koyar. Word, Excel ve zip dosyaları gelmez; sohbette yalnızca müşterinin bir dosya gönderdiği yazar.',
+    'Gelen Kutusu’ndan 10 MB’a kadar görsel, 25 MB’a kadar PDF ve metin dosyası gönderebilirsiniz.',
     'Çıkartma, konum, kişi kartı ve anket Gelen Kutusu’na gelmez.',
     'Bot, her müşteriyle özel sohbet içindir. Gruplara eklemeyin.',
     'Bir çalışma alanına bir Bale botu bağlanır ve bir bot yalnızca bir çalışma alanında çalışır.',
@@ -132,8 +132,8 @@ const guide: PluginGuide = {
       body: 'Belirteç Bale’nin BotFather’ında değiştirilmiş veya iptal edilmiştir. Yeni belirteci alın ve **Bağlantı** bölümünde değiştirin. Sohbetleriniz ve ayarlarınız olduğu gibi kalır.',
     },
     {
-      title: 'Müşterinin dosyası sohbette yok',
-      body: 'Dosya 20 MB’tan büyüktür, türü kabul edilmiyordur ya da planınızın depolama alanı doludur. Müşteriden görsel veya daha küçük bir PDF olarak göndermesini isteyin.',
+      title: 'Müşterinin dosyasının alınamadığı yazıyor',
+      body: 'Dosya 20 MB’tan büyüktür, türü kabul edilmiyordur ya da planınızın depolama alanı doludur; nedeni mesajın içinde yazar. Müşteriden dosyayı görsel veya daha küçük bir PDF olarak göndermesini isteyin.',
     },
   ],
   faq: [
@@ -156,6 +156,14 @@ const guide: PluginGuide = {
     {
       title: 'Yapay zekâ asistanı Bale’de de yanıt verir mi?',
       body: 'Planınızda varsa ve açıksa evet. **Mesajlar** bölümünde önce yapay zekâ asistanının mı yoksa yalnızca ekibin mi yanıtlayacağını seçersiniz.',
+    },
+    {
+      title: 'Müşteriler menüyü nasıl açar?',
+      body: '**Start** (Başlat) düğmesine basarak veya `/menu` yazarak. Önce yapay zekâ asistanı yanıtlıyorsa müşteriyi kendisi karşılar; menü `/new` yazınca açılır.',
+    },
+    {
+      title: 'Kapatmak, bağlantıyı kesmek ve kaldırmak arasındaki fark nedir?',
+      body: 'Kapatmak geçicidir: bağlantı kalır, yalnızca hiçbir şey alınmaz ve gönderilmez. Bağlantıyı kesmek belirteci siler; böylece başka bir bot bağlayabilirsiniz. Kaldırmak aynısını yapar ve eklentiyi de bu çalışma alanından çıkarır. Üçünde de sohbetleriniz ve ayarlarınız kalır.',
     },
   ],
 };

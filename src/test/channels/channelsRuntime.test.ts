@@ -99,6 +99,12 @@ describe('worker boundary', () => {
     expect(switchUses).toEqual(['select']);
   });
 
+  it('a first message, reply or connect after a quiet spell waits seconds, not half a minute', () => {
+    const ceiling = /CHANNELS_MAX_IDLE_POLL_MS \|\| '(\d+)'/.exec(workerSource)?.[1];
+    expect(Number(ceiling)).toBeGreaterThan(0);
+    expect(Number(ceiling)).toBeLessThanOrEqual(5_000);
+  });
+
   it('reports delivery outcomes through Core, not by direct message updates', () => {
     expect(workerSource).toContain('/internal/channels/outbound-result');
   });

@@ -245,7 +245,7 @@ function InstallGuide({ platform, plugin, snippet, onLeave }: {
 
   return (
     <>
-      <DialogHeader>
+      <DialogHeader className="text-start">
         <DialogTitle className="flex items-center gap-3">
           <PluginLogo id={platform.id} size="sm" />
           <span>{t('integrationsPage.installOn')} {platform.name}</span>

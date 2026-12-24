@@ -102,3 +102,33 @@ export const storesApi = {
   setPermissions: (workspaceId: string, storeId: string, permissions: Record<string, boolean>) =>
     pluginFetch<unknown>(`${storesPath(workspaceId)}/${storeId}/permissions`, { method: 'PATCH', body: JSON.stringify(permissions) }),
 };
+
+/** A shop's request to be connected, as its owner sees it before approving (server/routes/commerce/pairing.ts). */
+export interface PairingRequest {
+  redirectUri: string;
+  requestedOrigin: string;
+  providerType: StoreProvider;
+  storeUrl: string | null;
+  /** Too late or used; `used` tells the two apart. */
+  expired: boolean;
+  used: boolean;
+}
+
+/** What approving would do in one workspace. */
+export interface PairingTarget {
+  /** Why it cannot be connected there now (shared/plugins/errorCodes.ts). */
+  blocked: string | null;
+  /** The connected store that gives way. */
+  replaces: { name: string | null; url: string } | null;
+  /** This store has been connected there before: its permissions stay. */
+  reconnects: boolean;
+}
+
+const pairingPath = (state: string) => `/api/commerce/pairing/${encodeURIComponent(state)}`;
+
+export const pairingApi = {
+  read: (state: string) => pluginFetch<PairingRequest>(pairingPath(state)),
+  target: (state: string, workspaceId: string) => pluginFetch<PairingTarget>(`${pairingPath(state)}/workspaces/${workspaceId}`),
+  approve: (state: string, workspaceId: string, permissions: Record<string, boolean>) =>
+    pluginFetch<{ redirectUrl: string }>(`${pairingPath(state)}/approve`, { method: 'POST', body: JSON.stringify({ workspaceId, permissions }) }),
+};

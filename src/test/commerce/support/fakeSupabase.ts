@@ -28,6 +28,8 @@ export interface OpLog {
 export interface FakeDb {
   tables: Record<string, Row[]>;
   ops: OpLog[];
+  /** Writes and reads the database refuses: `<verb> <table>`. */
+  failing: Set<string>;
   /** Unique constraints: table → list of column tuples. */
   unique: Record<string, string[][]>;
   client: { from: (table: string) => Builder; rpc: (fn: string, args?: unknown) => Promise<{ data: unknown; error: unknown }> };
@@ -116,6 +118,7 @@ class Builder implements PromiseLike<{ data: unknown; error: unknown; count?: nu
 
   private execute(): { data: unknown; error: unknown; count?: number } {
     this.db.ops.push({ table: this.table, verb: this.verb });
+    if (this.db.failing.has(`${this.verb} ${this.table}`)) return { data: null, error: { message: 'database away' } };
     switch (this.verb) {
       case 'select': {
         const rows = this.matching();
@@ -180,6 +183,7 @@ export function createFakeDb(seed: Record<string, Row[]> = {}): FakeDb {
   const db: FakeDb = {
     tables: Object.fromEntries(Object.entries(seed).map(([k, v]) => [k, v.map((r) => ({ ...r }))])),
     ops: [],
+    failing: new Set(),
     unique: {
       commerce_nonce_cache: [['installation_id', 'direction', 'nonce']],
       commerce_customer_links: [],

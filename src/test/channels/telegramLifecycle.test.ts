@@ -60,6 +60,10 @@ vi.mock('../../../server/services/channels/operations.js', async (importOriginal
       operation.error_code = outcome.errorCode ?? null;
       operation.error_message = outcome.errorMessage ?? null;
     },
+    latestOperation: async (_config: unknown, integrationId: string, kind: string) =>
+      [...ops.values()].reverse().find((op) => op.integration_id === integrationId && op.operation === kind) ?? null,
+    // Nothing here is ever abandoned: its worker always answers.
+    releaseAbandonedOperation: async () => false,
   };
 });
 
@@ -269,7 +273,9 @@ describe('atomic token replacement', () => {
     await expect(readPluginSecret(config, 'inst_one', TELEGRAM_BOT_TOKEN_KEY)).resolves.toBe(TOKEN_A);
     expect(db.secret('inst_one', TELEGRAM_BOT_TOKEN_PENDING_KEY)).toBeUndefined();
     expect(db.integration('int_one')!.status).toBe('connected');
-    expect(db.integration('int_one')!.last_error_code).toBe('set_webhook_failed');
+    // The connection that works has no error of its own: the refusal is the operation's.
+    expect(db.integration('int_one')!.last_error_code).toBeNull();
+    expect([...ops.values()].at(-1)).toMatchObject({ status: 'failed', error_code: 'set_webhook_failed' });
   });
 
   it('restores the old bot webhook when verification reports a different URL', async () => {

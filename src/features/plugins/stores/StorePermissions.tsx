@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import { ShieldCheck } from 'lucide-react';
 import { SectionHeading } from '@/features/calls/callCenterUi';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { useGuideParams } from '../guides/params';
 import { usePluginErrors } from '../pluginErrors';
 import { usePluginNames } from '../pluginNames';
 import { storesApi, type StoreConnection, type StoreFeatures, type StoreProvider } from './api';
@@ -20,6 +21,7 @@ export function StorePermissions({ workspaceId, provider, store, features, readO
   const { t } = useTranslation();
   const { nameOf } = usePluginNames();
   const { toastError } = usePluginErrors(nameOf(provider));
+  const params = useGuideParams(provider);
   const save = useMutation({
     // One after the other: each sends every switch, so the last one pressed is the one that stays.
     scope: { id: `store-permissions:${store.id}` },
@@ -34,7 +36,7 @@ export function StorePermissions({ workspaceId, provider, store, features, readO
     <section className="space-y-4 border-t border-border/70 pt-5">
       <div className="space-y-2">
         <SectionHeading icon={ShieldCheck} title={t('plugins.stores.permissions.title')} />
-        <p className="text-sm leading-relaxed text-muted-foreground">{t(`plugins.${provider}.permissions.description` as TranslationKey)}</p>
+        <p className="text-sm leading-relaxed text-muted-foreground">{t(`plugins.${provider}.permissions.description` as TranslationKey, { ...params })}</p>
       </div>
       <PermissionList provider={provider} permissions={permissions} features={features} disabled={readOnly} onChange={(next) => save.mutate(next)} />
     </section>

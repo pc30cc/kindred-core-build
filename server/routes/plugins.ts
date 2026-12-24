@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { authorizeWorkspaceAccess, requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
 import { redactSecrets } from '../lib/redactSecrets.js';
 import { isProviderStopped, planLockedBody } from '../services/billing/planStops.js';
+import { UPSTREAM_FAILURE_STATUS } from '../services/billing/account/index.js';
 import { PLUGIN_REGISTRY, getPluginDefinition } from '../plugins/registry.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { isChannelAllowedInEdition } from '../../shared/edition.js';
@@ -30,7 +31,8 @@ import { isPluginConfigured, resolvePluginAvailability } from '../services/plugi
 import { listPluginCatalog } from '../services/plugins/catalog.js';
 import { removePlugin, setPluginEnabled } from '../services/plugins/lifecycle.js';
 import { hasPluginSecret } from '../services/plugins/secrets.js';
-import { botProvider, isBotProvider } from '../../shared/channels/botProviders.js';
+import { botProvider, hasManualWebhook, isBotProvider } from '../../shared/channels/botProviders.js';
+import { channelProblemOf } from '../../shared/plugins/state.js';
 import { deriveChannelWebhookSecret } from '../../shared/channels/webhookSecret.js';
 import { resolveAppBaseUrl } from '../services/invitations/tokens.js';
 import {
@@ -57,7 +59,9 @@ import {
 import { isYahooError } from '../services/channels/yahoo/types.js';
 
 import { buildWebhookUrl, getIntegrationById, getIntegrationForInstallation } from '../services/channels/integrations.js';
+import { isMetaSignedDialect, resolveMetaAppSecrets } from '../services/channels/metaSignature.js';
 import {
+  TelegramConnectError,
   requestTelegramDiagnostics,
   requestTelegramDisconnect,
   requestTelegramProfileSync,
@@ -65,7 +69,7 @@ import {
   telegramDiagnosticsView,
 } from '../services/channels/telegram/setup.js';
 import { InFlightOperationError, awaitOperation, getOperation, latestOperation } from '../services/channels/operations.js';
-import { parseTelegramSettings, sanitizeTelegramSettingsForSave, resolveTelegramHandlingMode, buildTelegramCommandList } from '../services/channels/telegram/settings.js';
+import { defaultTelegramSettings, parseTelegramSettings, sanitizeTelegramSettingsForSave, resolveTelegramHandlingMode, buildTelegramCommandList } from '../services/channels/telegram/settings.js';
 import { resolveTelegramReplyLocale } from '../services/channels/telegram/runtime.js';
 
 import { isAutoAnswerAllowedForWorkspace } from '../services/ai-agent/platformGuards.js';
@@ -74,7 +78,7 @@ import { getOrCreateSettings } from '../services/ai-agent/settings.js';
 import { getServiceClient } from '../supabase.js';
 import { queueMetrics } from '../services/channels/jobs.js';
 import { xSignInView } from '../services/channels/x/signIn.js';
-import { channelsWorkerOffline, connectChannel, ensureIntegration, hasManualWebhook } from './pluginConnect.js';
+import { channelsWorkerOffline, connectChannel, ensureIntegration } from './pluginConnect.js';
 import { pluginXSignInRouter } from './pluginXSignIn.js';
 
 export const pluginsRouter = Router();
@@ -90,7 +94,7 @@ async function requireManager(req: Request, res: Response, workspaceId: string) 
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return null;
   if (!auth.isAdmin && !MANAGE_ROLES.includes(auth.role ?? '')) {
-    res.status(403).json({ error: 'Insufficient workspace role' });
+    res.status(403).json({ error: 'insufficient_permissions' });
     return null;
   }
   return auth;
@@ -115,7 +119,7 @@ async function refuseIfStopped(req: Request, res: Response, workspaceId: string,
 
 pluginsRouter.get('/catalog', async (req, res) => {
   const workspaceId = String(req.query.workspace_id || '');
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id is required' });
+  if (!workspaceId) return res.status(400).json({ error: 'invalid_request' });
   // Plugin catalog is an owner/admin surface (matches the sidebar gating).
   const auth = await requireManager(req, res, workspaceId);
   if (!auth) return;
@@ -124,7 +128,7 @@ pluginsRouter.get('/catalog', async (req, res) => {
     res.json({ items: await listPluginCatalog(serverConfigOf(req), workspaceId) });
   } catch (err) {
     console.error('[plugins] catalog failed:', err);
-    res.status(500).json({ error: 'Failed to load plugin catalog' });
+    res.status(500).json({ error: 'unexpected_error' });
   }
 });
 
@@ -137,7 +141,7 @@ const installSchema = z.object({
 
 pluginsRouter.post('/install', async (req, res) => {
   const parsed = installSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: 'Invalid request' });
+  if (!parsed.success) return res.status(400).json({ error: 'invalid_request' });
   const { workspace_id: workspaceId, plugin_id: pluginId } = parsed.data;
 
   const auth = await requireManager(req, res, workspaceId);
@@ -146,7 +150,7 @@ pluginsRouter.post('/install', async (req, res) => {
   try {
     const config = serverConfigOf(req);
     const availability = await resolvePluginAvailability(config, workspaceId, pluginId);
-    if (availability.ok === false) return res.status(403).json({ error: 'Plugin unavailable', reason: availability.reason });
+    if (availability.ok === false) return res.status(403).json({ error: availability.reason, reason: availability.reason });
     // A store connects itself from the shop's own admin (routes/commerce/pairing.ts),
     // which writes its installation: a row made here would stand for nothing.
     if (availability.def.category === 'commerce') return res.status(400).json({ error: 'installed_from_store' });
@@ -165,7 +169,7 @@ pluginsRouter.post('/install', async (req, res) => {
     res.json({ installation: { id: installation.id, pluginId, status: installation.status } });
   } catch (err) {
     console.error('[plugins] install failed:', err);
-    res.status(500).json({ error: 'Failed to install plugin' });
+    res.status(500).json({ error: 'unexpected_error' });
   }
 });
 
@@ -180,7 +184,7 @@ const switchSchema = installSchema.extend({ connection_id: z.string().uuid().nul
 for (const enabled of [true, false]) {
   pluginsRouter.post(enabled ? '/enable' : '/disable', async (req, res) => {
     const parsed = switchSchema.safeParse(req.body);
-    if (!parsed.success || !getPluginDefinition(parsed.data.plugin_id)) return res.status(400).json({ error: 'Invalid request' });
+    if (!parsed.success || !getPluginDefinition(parsed.data.plugin_id)) return res.status(400).json({ error: 'invalid_request' });
     const { workspace_id: workspaceId, plugin_id: pluginId, connection_id: connectionId } = parsed.data;
 
     const auth = await requireManager(req, res, workspaceId);
@@ -190,14 +194,14 @@ for (const enabled of [true, false]) {
       const config = serverConfigOf(req);
       if (enabled) {
         const availability = await resolvePluginAvailability(config, workspaceId, pluginId);
-        if (availability.ok === false) return res.status(403).json({ error: 'Plugin unavailable', reason: availability.reason });
+        if (availability.ok === false) return res.status(403).json({ error: availability.reason, reason: availability.reason });
       }
       const result = await setPluginEnabled(config, { workspaceId, pluginId, enabled, userId: auth.userId, connectionId });
       if (result.ok === false) return res.status(409).json({ error: result.reason });
       res.json({ ok: true });
     } catch (err) {
       console.error('[plugins] switch failed:', err);
-      res.status(500).json({ error: 'Failed to switch the plugin' });
+      res.status(500).json({ error: 'unexpected_error' });
     }
   });
 }
@@ -209,7 +213,7 @@ for (const enabled of [true, false]) {
  */
 pluginsRouter.post('/uninstall', async (req, res) => {
   const parsed = installSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: 'Invalid request' });
+  if (!parsed.success) return res.status(400).json({ error: 'invalid_request' });
   const { workspace_id: workspaceId, plugin_id: pluginId } = parsed.data;
 
   const auth = await requireManager(req, res, workspaceId);
@@ -220,7 +224,7 @@ pluginsRouter.post('/uninstall', async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     console.error('[plugins] uninstall failed:', err);
-    res.status(500).json({ error: 'Failed to uninstall plugin' });
+    res.status(500).json({ error: 'unexpected_error' });
   }
 });
 
@@ -231,7 +235,7 @@ pluginsRouter.post('/uninstall', async (req, res) => {
 pluginsRouter.get('/operations/:operationId', async (req, res) => {
   const workspaceId = String(req.query.workspace_id || '');
   const operationId = String(req.params.operationId || '');
-  if (!z.string().uuid().safeParse(operationId).success || !workspaceId) return res.status(400).json({ error: 'Invalid request' });
+  if (!z.string().uuid().safeParse(operationId).success || !workspaceId) return res.status(400).json({ error: 'invalid_request' });
   const auth = await requireManager(req, res, workspaceId);
   if (!auth) return;
   try {
@@ -245,7 +249,7 @@ pluginsRouter.get('/operations/:operationId', async (req, res) => {
     });
   } catch (err) {
     console.error('[plugins] operation read failed:', err);
-    res.status(500).json({ error: 'Failed to read the operation' });
+    res.status(500).json({ error: 'unexpected_error' });
   }
 });
 
@@ -267,6 +271,15 @@ function botProviderOf(req: Request, res: Response): string | null {
 
 const botPaths = (suffix: string) => [`/telegram/${suffix}`, `/bot/:provider/${suffix}`];
 
+/** Answers a check, a repair, a disconnect or a new profile that could not even be started. */
+function refuseChannelWork(res: Response, provider: string, err: unknown, code: string): void {
+  if (err instanceof InFlightOperationError) return void res.status(409).json({ error: 'operation_in_flight' });
+  if (err instanceof TelegramConnectError) {
+    return void res.status(err.code === 'not_configured' ? 503 : 409).json({ error: err.code });
+  }
+  console.error(`[plugins] ${provider} ${code}:`, redactSecrets(err instanceof Error ? err.message : String(err)));
+  res.status(500).json({ error: code });
+}
 
 const telegramConnectSchema = z.object({
   workspace_id: z.string().uuid(),
@@ -275,15 +288,18 @@ const telegramConnectSchema = z.object({
 
 /**
  * WhatsApp Cloud is not a bot-token provider: a connection is a phone number
- * id plus a permanent access token (optionally the WABA id). Both are stored
- * in the SAME encrypted credential slot as a JSON envelope, so the whole
- * credential lifecycle (stage → promote → destroy) stays provider-neutral.
+ * id, the WhatsApp Business account it belongs to and a permanent access
+ * token. They are stored in the SAME encrypted credential slot as a JSON
+ * envelope, so the whole credential lifecycle (stage → promote → destroy)
+ * stays provider-neutral. The PIN is not one of them: it registers the number
+ * once, and is kept only while the connect runs.
  */
 const whatsappConnectSchema = z.object({
   workspace_id: z.string().uuid(),
   phone_number_id: z.string().min(5).max(64).regex(/^\d+$/, 'Invalid phone number id'),
   access_token: z.string().min(20).max(512),
-  business_account_id: z.string().max(64).optional().nullable(),
+  business_account_id: z.string().min(5).max(64).regex(/^\d+$/, 'Invalid business account id'),
+  pin: z.string().regex(/^\d{6}$/, 'Invalid PIN').optional().nullable(),
   /** Optional Meta App Secret: enables X-Hub-Signature-256 webhook verification. */
   app_secret: z.string().max(256).optional().nullable(),
 });
@@ -298,16 +314,16 @@ const instagramConnectSchema = z.object({
   workspace_id: z.string().uuid(),
   ig_account_id: z.string().min(5).max(64).regex(/^\d+$/, 'Invalid Instagram account id'),
   access_token: z.string().min(20).max(512),
-  page_id: z.string().max(64).optional().nullable(),
+  page_id: z.string().max(64).regex(/^\d*$/, 'Invalid Page id').optional().nullable(),
   /** Optional Meta App Secret: enables X-Hub-Signature-256 webhook verification. */
   app_secret: z.string().max(256).optional().nullable(),
 });
 
-/** Normalizes a connect body into the credential string for `provider`. */
+/** Normalizes a connect body into the credential string for `provider`, and what goes beside it. */
 function parseConnectCredential(
   provider: string,
   body: unknown,
-): { workspaceId: string; credential: string } | null {
+): { workspaceId: string; credential: string; registrationPin?: string | null } | null {
   if (botProvider(provider).credentialKind === 'instagram_graph') {
     const parsed = instagramConnectSchema.safeParse(body);
     if (!parsed.success) return null;
@@ -329,9 +345,10 @@ function parseConnectCredential(
       credential: JSON.stringify({
         phone_number_id: parsed.data.phone_number_id,
         access_token: parsed.data.access_token,
-        business_account_id: parsed.data.business_account_id || null,
+        business_account_id: parsed.data.business_account_id,
         ...(parsed.data.app_secret?.trim() ? { app_secret: parsed.data.app_secret.trim() } : {}),
       }),
+      registrationPin: parsed.data.pin,
     };
   }
   // Nothing is pasted for X: it is connected on its own sign-in page (./pluginXSignIn.ts).
@@ -346,18 +363,17 @@ pluginsRouter.post(botPaths('connect'), async (req, res) => {
   if (!provider) return;
   const parsed = parseConnectCredential(provider, req.body);
   if (!parsed) return res.status(400).json({ error: 'invalid_credentials' });
-  const { workspaceId, credential } = parsed;
 
-  const auth = await requireManager(req, res, workspaceId);
+  const auth = await requireManager(req, res, parsed.workspaceId);
   if (!auth) return;
-  await connectChannel(req, res, { workspaceId, provider, credential, userId: auth.userId });
+  await connectChannel(req, res, { ...parsed, provider, userId: auth.userId });
 });
 
 pluginsRouter.get(botPaths('status'), async (req, res) => {
   const provider = botProviderOf(req, res);
   if (!provider) return;
   const workspaceId = String(req.query.workspace_id || '');
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id is required' });
+  if (!workspaceId) return res.status(400).json({ error: 'invalid_request' });
   const auth = await requireManager(req, res, workspaceId);
   if (!auth) return;
 
@@ -369,6 +385,8 @@ pluginsRouter.get(botPaths('status'), async (req, res) => {
     }
     const integration = await getIntegrationForInstallation(config, installation.id);
     const connect = integration ? await latestOperation(config, integration.id, 'connect').catch(() => null) : null;
+    const bot = botProvider(provider);
+    const manualWebhook = hasManualWebhook(provider);
     const telegramSettings = parseTelegramSettings(installation.settings);
     const { aiAvailable } = await resolveTelegramHandlingMode(config, workspaceId, telegramSettings.handlingMode, provider);
     // Why an "enabled" AI can still stay silent: the assistant is gated by the
@@ -397,13 +415,14 @@ pluginsRouter.get(botPaths('status'), async (req, res) => {
       // `bot_token` never lives in this object — it is stored separately,
       // encrypted, and never read back (see `hasToken` below).
       settings: telegramSettings,
+      defaults: defaultTelegramSettings(),
       aiAvailable,
       aiAgent: aiAgentDiagnostics,
-      hasToken: await hasPluginSecret(config, installation.id, botProvider(provider).secretKeys.live),
+      hasToken: await hasPluginSecret(config, installation.id, bot.secretKeys.live),
       // A connect the worker has not finished yet (the page was left meanwhile).
       connecting: connect && (connect.status === 'pending' || connect.status === 'running') ? { operationId: connect.id } : null,
       // Only for a provider with a sign-in page of its own (X).
-      signIn: botProvider(provider).secretKeys.signIn ? await xSignInView(config, installation.id) : null,
+      signIn: bot.secretKeys.signIn ? await xSignInView(config, installation.id) : null,
 
       integration: integration
         ? {
@@ -419,29 +438,32 @@ pluginsRouter.get(botPaths('status'), async (req, res) => {
             // X has no callback URL at all (it is polled, not pushed — see
             // `supportsPolling`), so neither field applies there.
             webhookUrl:
-              config.publicChannelsBaseUrl && !botProvider(provider).supportsPolling
+              config.publicChannelsBaseUrl && !bot.supportsPolling
                 ? buildWebhookUrl(config, provider, integration.public_integration_id)
                 : null,
             // Providers whose callback URL is registered in their OWN
             // dashboard (WhatsApp Cloud) need the verify token shown once so
             // the operator can paste it into the Meta app configuration.
             verifyToken:
-              !botProvider(provider).supportsWebhookRegistration &&
-              !botProvider(provider).supportsPolling &&
-              config.channelsWebhookSigningKey
+              manualWebhook && config.channelsWebhookSigningKey
                 ? deriveChannelWebhookSecret(
                     config.channelsWebhookSigningKey,
                     provider,
                     integration.public_integration_id,
                   )
                 : null,
-            managesWebhookExternally: hasManualWebhook(provider),
+            managesWebhookExternally: manualWebhook,
+            problem: channelProblemOf(integration, { manualWebhook }),
+            // Whether Meta's signature is checked; the App secret itself is never answered.
+            signatureChecked: isMetaSignedDialect(bot.dialect)
+              ? (await resolveMetaAppSecrets(config, integration).catch(() => [])).length > 0
+              : undefined,
           }
         : null,
     });
   } catch (err) {
-    console.error('[plugins] telegram status failed:', err);
-    res.status(500).json({ error: 'Failed to load Telegram status' });
+    console.error(`[plugins] ${provider} status failed:`, err);
+    res.status(500).json({ error: 'unexpected_error' });
   }
 });
 
@@ -450,19 +472,15 @@ pluginsRouter.post(botPaths('diagnostics'), async (req, res) => {
   if (!provider) return;
 
   const workspaceId = String(req.body?.workspace_id || '');
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id is required' });
+  if (!workspaceId) return res.status(400).json({ error: 'invalid_request' });
   const auth = await requireManager(req, res, workspaceId);
   if (!auth) return;
 
   try {
     const config = serverConfigOf(req);
     const installation = await getInstallation(config, workspaceId, provider);
-    if (!installation) return res.status(404).json({ error: 'Telegram is not installed' });
-    if (await channelsWorkerOffline(config)) {
-      return res
-        .status(503)
-        .json({ error: 'worker_offline', reason: 'channels_worker_offline' });
-    }
+    if (!installation || installation.status === 'uninstalled') return res.status(404).json({ error: 'not_installed' });
+    if (await channelsWorkerOffline(config)) return res.status(503).json({ error: 'channels_worker_offline' });
 
     // Provider probe runs in the worker; Core only compares what comes back.
     let operation = null as Awaited<ReturnType<typeof requestTelegramDiagnostics>> | null;
@@ -473,9 +491,7 @@ pluginsRouter.post(botPaths('diagnostics'), async (req, res) => {
     }
     res.json(await telegramDiagnosticsView(config, installation.id, operation));
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'unknown error';
-    console.error('[plugins] telegram diagnostics failed:', message);
-    res.status(502).json({ error: 'Diagnostics failed', details: message });
+    refuseChannelWork(res, provider, err, 'diagnostics_failed');
   }
 });
 
@@ -488,7 +504,7 @@ pluginsRouter.post(botPaths('reconnect'), async (req, res) => {
   const provider = botProviderOf(req, res);
   if (!provider) return;
   const workspaceId = String(req.body?.workspace_id || '');
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id is required' });
+  if (!workspaceId) return res.status(400).json({ error: 'invalid_request' });
   const auth = await requireManager(req, res, workspaceId);
   if (!auth) return;
 
@@ -497,13 +513,8 @@ pluginsRouter.post(botPaths('reconnect'), async (req, res) => {
   try {
     const config = serverConfigOf(req);
     const installation = await getInstallation(config, workspaceId, provider);
-    if (!installation) return res.status(404).json({ error: 'not_installed' });
-    if (await channelsWorkerOffline(config)) {
-      return res
-        .status(503)
-        .json({ error: 'repair_failed', reason: 'channels_worker_offline' });
-    }
-
+    if (!installation || installation.status === 'uninstalled') return res.status(404).json({ error: 'not_installed' });
+    if (await channelsWorkerOffline(config)) return res.status(503).json({ error: 'channels_worker_offline' });
 
     const operation = await requestTelegramWebhookRepair(config, installation.id, auth.userId);
     const settled = await awaitOperation(config, operation.id, 15_000);
@@ -512,13 +523,12 @@ pluginsRouter.post(botPaths('reconnect'), async (req, res) => {
     }
     if (settled.status === 'failed') {
       return res
-        .status(502)
+        .status(UPSTREAM_FAILURE_STATUS)
         .json({ error: 'repair_failed', reason: settled.error_code || 'repair_failed', operationId: operation.id });
     }
     res.json({ ok: true, operationId: operation.id });
   } catch (err) {
-    console.error('[plugins] telegram reconnect failed:', err);
-    res.status(502).json({ error: 'repair_failed', reason: 'unexpected_error' });
+    refuseChannelWork(res, provider, err, 'repair_failed');
   }
 });
 
@@ -530,7 +540,7 @@ pluginsRouter.post(botPaths('disconnect'), async (req, res) => {
   const provider = botProviderOf(req, res);
   if (!provider) return;
   const workspaceId = String(req.body?.workspace_id || '');
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id is required' });
+  if (!workspaceId) return res.status(400).json({ error: 'invalid_request' });
   const auth = await requireManager(req, res, workspaceId);
   if (!auth) return;
 
@@ -544,8 +554,7 @@ pluginsRouter.post(botPaths('disconnect'), async (req, res) => {
     const { operation } = await requestTelegramDisconnect(config, installation.id, auth.userId);
     res.json({ ok: true, operationId: operation?.id ?? null });
   } catch (err) {
-    console.error('[plugins] telegram disconnect failed:', err);
-    res.status(502).json({ error: 'disconnect_failed' });
+    refuseChannelWork(res, provider, err, 'disconnect_failed');
   }
 });
 
@@ -573,7 +582,8 @@ pluginsRouter.post(botPaths('profile'), async (req, res) => {
   try {
     const config = serverConfigOf(req);
     const installation = await getInstallation(config, parsed.data.workspace_id, provider);
-    if (!installation) return res.status(404).json({ error: 'not_installed' });
+    if (!installation || installation.status === 'uninstalled') return res.status(404).json({ error: 'not_installed' });
+    if (await channelsWorkerOffline(config)) return res.status(503).json({ error: 'channels_worker_offline' });
 
     const operation = await requestTelegramProfileSync(config, installation.id, {
       name: parsed.data.name,
@@ -587,7 +597,7 @@ pluginsRouter.post(botPaths('profile'), async (req, res) => {
     const settled = await awaitOperation(config, operation.id, 15_000);
     if (settled?.status === 'failed') {
       return res
-        .status(502)
+        .status(UPSTREAM_FAILURE_STATUS)
         .json({ error: 'profile_update_failed', reason: settled.error_code, operationId: operation.id });
     }
     if (settled?.status !== 'succeeded') {
@@ -595,11 +605,24 @@ pluginsRouter.post(botPaths('profile'), async (req, res) => {
     }
     res.json({ ok: true, applied: settled.result?.applied ?? [], operationId: operation.id });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'unknown error';
-    console.error('[plugins] telegram profile failed:', message);
-    res.status(502).json({ error: 'profile_update_failed' });
+    refuseChannelWork(res, provider, err, 'profile_update_failed');
   }
 });
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * A save holds only what was changed, down to one text of one language: the
+ * rest of what is saved stays. `saved` is complete, so a key it does not have
+ * is not a setting.
+ */
+function mergeSettings(saved: unknown, change: unknown): unknown {
+  if (change === undefined) return saved;
+  if (!isRecord(saved)) return change;
+  if (!isRecord(change)) return saved;
+  return Object.fromEntries(Object.entries(saved).map(([key, value]) => [key, mergeSettings(value, change[key])]));
+}
 
 const settingsSchema = z.object({
   workspace_id: z.string().uuid(),
@@ -609,7 +632,8 @@ const settingsSchema = z.object({
 
 pluginsRouter.put('/settings', async (req, res) => {
   const parsed = settingsSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: 'Invalid request' });
+  // Only messengers have settings of their own here.
+  if (!parsed.success || !isBotProvider(parsed.data.plugin_id)) return res.status(400).json({ error: 'invalid_request' });
   const { workspace_id: workspaceId, plugin_id: pluginId, settings } = parsed.data;
 
   const auth = await requireManager(req, res, workspaceId);
@@ -619,34 +643,31 @@ pluginsRouter.put('/settings', async (req, res) => {
   try {
     const config = serverConfigOf(req);
     const installation = await getInstallation(config, workspaceId, pluginId);
-    if (!installation) return res.status(404).json({ error: 'Plugin is not installed' });
-    // Settings never carry credentials.
-    delete settings.bot_token;
+    if (!installation || installation.status === 'uninstalled') return res.status(404).json({ error: 'not_installed' });
 
-    let toPersist: Record<string, unknown> = settings;
-    if (isBotProvider(pluginId)) {
-      // Deep-merge onto the existing (already-defaulted) settings so a
-      // partial save (e.g. only the `fa` locale) never wipes other locales,
-      // and downgrade ai_first → human_only when the AI entitlement is gone.
-      const merged = parseTelegramSettings({ ...parseTelegramSettings(installation.settings), ...settings });
-      toPersist = await sanitizeTelegramSettingsForSave(config, workspaceId, merged, pluginId);
-    }
-
-    await updateInstallationSettings(config, installation.id, toPersist);
+    // AI first falls back to the team when the plan has no AI any more.
+    const saved = await sanitizeTelegramSettingsForSave(
+      config,
+      workspaceId,
+      parseTelegramSettings(mergeSettings(parseTelegramSettings(installation.settings), settings)),
+      pluginId,
+    );
+    await updateInstallationSettings(config, installation.id, saved);
 
     // Telegram's NATIVE command list (the "Menu" button next to the input)
     // lives on the provider, not in our settings row. Re-sync it on every
     // save so retired/disabled entries disappear from the client instead of
     // lingering until someone opens the branding form.
-    if (isBotProvider(pluginId)) {
+    if (botProvider(pluginId).supportsCommands) {
       void (async () => {
         try {
-          const parsedSettings = parseTelegramSettings(toPersist);
           const { fallbackLocale } = await resolveTelegramReplyLocale(config, null);
           await requestTelegramProfileSync(config, installation.id, {
-            commands: buildTelegramCommandList(parsedSettings, fallbackLocale),
+            commands: buildTelegramCommandList(saved, fallbackLocale),
           }, auth.userId);
         } catch (syncErr) {
+          // Not connected yet: the connect that follows has nothing to sync either.
+          if (syncErr instanceof TelegramConnectError) return;
           console.warn(
             '[plugins] telegram command sync skipped:',
             syncErr instanceof Error ? syncErr.message : syncErr,
@@ -655,11 +676,10 @@ pluginsRouter.put('/settings', async (req, res) => {
       })();
     }
 
-    res.json({ ok: true, settings: isBotProvider(pluginId) ? toPersist : undefined });
-
+    res.json({ ok: true, settings: saved });
   } catch (err) {
     console.error('[plugins] settings update failed:', err);
-    res.status(500).json({ error: 'Failed to update plugin settings' });
+    res.status(500).json({ error: 'unexpected_error' });
   }
 });
 
@@ -731,7 +751,7 @@ pluginsRouter.get('/logs', async (req, res) => {
   const workspaceId = String(req.query.workspace_id || '');
   const pluginId = String(req.query.plugin_id || '');
   if (!/^[0-9a-f-]{36}$/i.test(workspaceId) || !getPluginDefinition(pluginId)) {
-    return res.status(400).json({ error: 'Invalid request' });
+    return res.status(400).json({ error: 'invalid_request' });
   }
 
   const auth = await requireManager(req, res, workspaceId);
@@ -766,7 +786,7 @@ pluginsRouter.get('/logs', async (req, res) => {
     res.json({ items });
   } catch (err) {
     console.error('[plugins] workspace logs failed:', err);
-    res.status(500).json({ error: 'Failed to load plugin logs' });
+    res.status(500).json({ error: 'unexpected_error' });
   }
 });
 
@@ -1056,7 +1076,7 @@ function gmailErrorStatus(code: string): number {
       return 429;
     case 'gmail_timeout':
     case 'gmail_network_error':
-      return 502;
+      return UPSTREAM_FAILURE_STATUS;
     default:
       return 500;
   }
@@ -1133,7 +1153,7 @@ async function finishMailConsent(req: Request, res: Response, provider: MailOAut
 
 pluginsRouter.get('/gmail/connection', async (req, res) => {
   const workspaceId = String(req.query.workspace_id || '');
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id is required' });
+  if (!workspaceId) return res.status(400).json({ error: 'invalid_request' });
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
   try {
@@ -1146,12 +1166,12 @@ pluginsRouter.get('/gmail/connection', async (req, res) => {
 
 pluginsRouter.post('/gmail/oauth/start', async (req, res) => {
   const workspaceId = String(req.body?.workspace_id || '');
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id is required' });
+  if (!workspaceId) return res.status(400).json({ error: 'invalid_request' });
   const auth = await requireManager(req, res, workspaceId);
   if (!auth) return;
   try {
     const availability = await resolvePluginAvailability(serverConfigOf(req), workspaceId, 'gmail');
-    if (availability.ok === false) return res.status(403).json({ error: 'Plugin unavailable', reason: availability.reason });
+    if (availability.ok === false) return res.status(403).json({ error: availability.reason, reason: availability.reason });
     const result = await startGmailOAuth(serverConfigOf(req), workspaceId, auth.userId, mailReturnOf(req));
     res.json(result);
   } catch (err) {
@@ -1189,7 +1209,7 @@ pluginsRouter.post('/gmail/oauth/complete', async (req, res) => {
 
 pluginsRouter.post('/gmail/disconnect', async (req, res) => {
   const workspaceId = String(req.body?.workspace_id || '');
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id is required' });
+  if (!workspaceId) return res.status(400).json({ error: 'invalid_request' });
   const auth = await requireManager(req, res, workspaceId);
   if (!auth) return;
   try {
@@ -1219,7 +1239,7 @@ function yahooErrorStatus(code: string): number {
       return 409;
     case 'yahoo_timeout':
     case 'yahoo_network_error':
-      return 502;
+      return UPSTREAM_FAILURE_STATUS;
     default:
       return 500;
   }
@@ -1235,7 +1255,7 @@ function sendYahooError(res: Response, err: unknown) {
 
 pluginsRouter.get('/yahoo/connection', async (req, res) => {
   const workspaceId = String(req.query.workspace_id || '');
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id is required' });
+  if (!workspaceId) return res.status(400).json({ error: 'invalid_request' });
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
   try {
@@ -1248,12 +1268,12 @@ pluginsRouter.get('/yahoo/connection', async (req, res) => {
 
 pluginsRouter.post('/yahoo/oauth/start', async (req, res) => {
   const workspaceId = String(req.body?.workspace_id || '');
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id is required' });
+  if (!workspaceId) return res.status(400).json({ error: 'invalid_request' });
   const auth = await requireManager(req, res, workspaceId);
   if (!auth) return;
   try {
     const availability = await resolvePluginAvailability(serverConfigOf(req), workspaceId, 'yahoomail');
-    if (availability.ok === false) return res.status(403).json({ error: 'Plugin unavailable', reason: availability.reason });
+    if (availability.ok === false) return res.status(403).json({ error: availability.reason, reason: availability.reason });
     const result = await startYahooOAuth(serverConfigOf(req), workspaceId, auth.userId, mailReturnOf(req));
     res.json(result);
   } catch (err) {
@@ -1289,7 +1309,7 @@ pluginsRouter.post('/yahoo/oauth/complete', async (req, res) => {
 
 pluginsRouter.post('/yahoo/disconnect', async (req, res) => {
   const workspaceId = String(req.body?.workspace_id || '');
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id is required' });
+  if (!workspaceId) return res.status(400).json({ error: 'invalid_request' });
   const auth = await requireManager(req, res, workspaceId);
   if (!auth) return;
   try {

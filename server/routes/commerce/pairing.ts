@@ -32,8 +32,19 @@ function serverConfigOf(req: Request): ServerConfig {
   return (req as Request & { serverConfig: ServerConfig }).serverConfig;
 }
 
-// Pairing is a low-volume, security-sensitive flow — bound attempts hard.
-const pairingLimiter = rateLimit({ windowMs: 60_000, max: 20, standardHeaders: true, legacyHeaders: false });
+/**
+ * Every route has a budget of its own, per address and minute. Connecting one
+ * store costs one register and one exchange (from the shop's server), one
+ * approve, and a read of the page for each time it is opened plus one for each
+ * workspace looked at: together they ran an honest owner with two shops into
+ * a shared limit. A state is 24 random bytes or more, so the reads give a
+ * guesser nothing at any rate; register writes a row and looks the shop's
+ * name up, and stays low.
+ */
+const perMinute = (max: number) =>
+  rateLimit({ windowMs: 60_000, max, standardHeaders: true, legacyHeaders: false, message: { error: 'rate_limited' } });
+const SUBMITS_PER_MINUTE = 20;
+const READS_PER_MINUTE = 120;
 
 const registerSchema = z.object({
   state: z.string().min(16).max(200),
@@ -51,7 +62,7 @@ const registerSchema = z.object({
   platformVersion: z.string().max(20).optional(),
 }).strict();
 
-commercePairingRouter.post('/register', pairingLimiter, async (req, res) => {
+commercePairingRouter.post('/register', perMinute(SUBMITS_PER_MINUTE), async (req, res) => {
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_request' });
   try {
@@ -72,7 +83,7 @@ commercePairingRouter.post('/register', pairingLimiter, async (req, res) => {
   }
 });
 
-commercePairingRouter.get('/:state', pairingLimiter, async (req, res) => {
+commercePairingRouter.get('/:state', perMinute(READS_PER_MINUTE), async (req, res) => {
   try {
     const view = await getPairingRequest(serverConfigOf(req), req.params.state);
     if (!view) return res.status(404).json({ error: 'not_found' });
@@ -95,7 +106,7 @@ commercePairingRouter.get('/:state', pairingLimiter, async (req, res) => {
 });
 
 /** What approving would do in one workspace: whether it can, and which store gives way. */
-commercePairingRouter.get('/:state/workspaces/:workspaceId', pairingLimiter, async (req, res) => {
+commercePairingRouter.get('/:state/workspaces/:workspaceId', perMinute(READS_PER_MINUTE), async (req, res) => {
   const { state, workspaceId } = req.params;
   if (!z.string().uuid().safeParse(workspaceId).success) return res.status(400).json({ error: 'invalid_request' });
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
@@ -116,7 +127,7 @@ const approveSchema = z.object({
 }).strict();
 
 /** Called by the authenticated Web Yar "authorize this store" page. */
-commercePairingRouter.post('/:state/approve', pairingLimiter, async (req, res) => {
+commercePairingRouter.post('/:state/approve', perMinute(SUBMITS_PER_MINUTE), async (req, res) => {
   const config = serverConfigOf(req);
   const parsed = approveSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_request' });
@@ -150,7 +161,7 @@ const exchangeSchema = z.object({
   codeVerifier: z.string().min(32).max(400),
 }).strict();
 
-commercePairingRouter.post('/exchange', pairingLimiter, async (req, res) => {
+commercePairingRouter.post('/exchange', perMinute(SUBMITS_PER_MINUTE), async (req, res) => {
   const parsed = exchangeSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_request' });
 

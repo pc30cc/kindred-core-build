@@ -204,7 +204,12 @@ export function fakeServiceClient(db: FakeServiceDb) {
       gt: (c: string, v: unknown) => { filters.push((r) => String(r[c]) > String(v)); return b; },
       gte: (c: string, v: unknown) => { filters.push((r) => String(r[c]) >= String(v)); return b; },
       lte: (c: string, v: unknown) => { filters.push((r) => String(r[c]) <= String(v)); return b; },
-      is: (c: string, v: unknown) => { filters.push((r) => (r[c] ?? null) === v); return b; },
+      // Also on a jsonb text field (`payload->>key`).
+      is: (c: string, v: unknown) => {
+        const [col, key] = c.split('->>');
+        filters.push((r) => ((key ? (r[col] as Row | null)?.[key] : r[col]) ?? null) === v);
+        return b;
+      },
       contains: (c: string, v: Record<string, unknown>) => { filters.push((r) => contains(r[c], v)); return b; },
       // Only `not(col, 'is', null)` filters; any other form is ignored, as before.
       not: (c?: string, op?: string, v?: unknown) => {

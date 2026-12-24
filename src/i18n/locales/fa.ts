@@ -511,6 +511,10 @@ const fa: TranslationKeys = {
       feat: {
         chat_widget: 'ویجت گفتگوی سایت',
         telegram: 'تلگرام', whatsapp: 'واتساپ', instagram: 'اینستاگرام', x: 'ایکس (توییتر)', bale: 'بله', sms: 'پیامک', email: 'ایمیل',
+        gmail: 'جیمیل', yahoomail: 'یاهو میل',
+        commerce: 'اتصال فروشگاه (ووکامرس، WHMCS و OpenCart)',
+        commerce_orders: 'دستیار هوشمند: سفارش مشتری و وضعیت ارسال آن',
+        commerce_customer_history: 'دستیار هوشمند: سفارش‌های قبلی مشتری',
         omnichannel: 'صندوق ورودی چندکاناله',
         ai_assistant: 'دستیار هوش مصنوعی',
         ai_kb_builder: 'ساخت خودکار پایگاه دانش',
@@ -1299,6 +1303,12 @@ const fa: TranslationKeys = {
     reactionTeamOne: 'یک همکار',
     reactionTeam: '{{count}} همکار',
     reactionFailed: 'واکنش ثبت نشد',
+    replyRefused: {
+      notSent: 'پاسخ شما ارسال نشد.',
+      kept: 'آنچه نوشته‌اید سر جایش است.',
+      askOwner: 'موضوع را با مالک یا یکی از مدیران این فضای کاری در میان بگذارید.',
+      openPlugin: 'باز کردن افزونه',
+    },
     loadOlder: 'نمایش پیام‌های قبلی',
     today: 'امروز',
     yesterday: 'دیروز',
@@ -2765,10 +2775,10 @@ const fa: TranslationKeys = {
       step3: 'اسنیپت را بچسبانید، ذخیره کنید و کش PrestaShop را پاک کنید.',
     },
     woocommerce: {
-      step1: 'WooCommerce از قالب وردپرس ارث‌بری می‌کند — اگر افزونه snippet ندارید نصب کنید.',
-      step2: 'افزونه را باز کنید و یک snippet «Body footer» اضافه کنید.',
-      step3: 'اسنیپت را قرار دهید و ذخیره کنید.',
-    step4: 'یک صفحه محصول یا فروشگاه را باز کنید تا چت‌باکس را ببینید.',
+      step1: 'فروشگاه شما از قالب وردپرس استفاده می‌کند. اگر افزونه‌ای برای افزودن کد به سربرگ و پابرگ سایت ندارید، یکی نصب کنید.',
+      step2: 'در آن افزونه، کادر کدِ پیش از ‎</body>‎ را باز کنید؛ معمولاً نامش Footer است.',
+      step3: 'اسنیپت را بچسبانید و ذخیره کنید.',
+      step4: 'صفحهٔ یکی از محصولات را باز کنید تا چت‌باکس را ببینید.',
     },
     opencart: {
       step1: 'در مدیریت OpenCart به Design → Theme Editor بروید و common/footer.twig را انتخاب کنید.',

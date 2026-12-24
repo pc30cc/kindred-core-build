@@ -94,14 +94,15 @@ vi.mock('../../../server/services/commerce/signing.js', async (orig) => {
   return { ...real };
 });
 
-const { commercePluginActionsRouter } = await import('../../../server/routes/commerce/pluginActions.js');
+/** Loaded afresh for every test, and its request budgets with it. */
+let actions: express.Router;
 
 const app = express();
 app.use((req, _res, next) => {
   (req as express.Request & { serverConfig?: unknown }).serverConfig = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k', corsOrigins: ['*'] };
   next();
 });
-app.use('/api/commerce/connection', commercePluginActionsRouter);
+app.use('/api/commerce/connection', (req, res, next) => actions(req, res, next));
 const server = http.createServer(app).listen(0);
 const port = () => (server.address() as import('node:net').AddressInfo).port;
 
@@ -139,7 +140,9 @@ async function post(path: string, headers: Record<string, string>) {
   return { status: res.status, body: await res.json().catch(() => null) };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.resetModules();
+  ({ commercePluginActionsRouter: actions } = await import('../../../server/routes/commerce/pluginActions.js'));
   for (const k of Object.keys(db)) delete db[k];
   handshakes.length = 0;
   syncs.length = 0;

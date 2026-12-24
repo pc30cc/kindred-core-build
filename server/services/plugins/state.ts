@@ -46,7 +46,7 @@ export async function listPlatformState(config: ServerConfig): Promise<PluginPla
   const sb = getServiceClient(config);
   const { data, error } = await sb.from('plugin_platform_state').select('*');
   if (error) throw new Error(`plugin_platform_state read failed: ${error.message}`);
-  const byId = new Map((data ?? []).map((r: any) => [r.plugin_id, r as PluginPlatformState]));
+  const byId = new Map(((data ?? []) as PluginPlatformState[]).map((row) => [row.plugin_id, row] as const));
   return PLUGIN_REGISTRY.map((p) => byId.get(p.id) ?? DEFAULT_STATE(p.id));
 }
 

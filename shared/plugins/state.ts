@@ -135,18 +135,22 @@ export const INVALID_SIGNATURE = 'invalid_signature';
  * that went out; one visitor who blocked the bot is not that. Webhooks with a
  * wrong signature are refused until the App secret is put right. Where the
  * callback address is entered at the provider by hand (WhatsApp, Instagram),
- * nothing arrives until that is done, however valid the credential is. And a
+ * nothing arrives until that is done, however valid the credential is. A
  * connect may have left a step open there (`metadata.setup_warning`), which a
- * message that arrives settles.
+ * message that arrives settles. X is read by us, so a reading that fails
+ * (`x_poll_…`) is a problem until one succeeds, and an account still on the
+ * old keys (`metadata.x_old_keys`) has to sign in before X stops taking them.
  */
 export function channelProblemOf(row: ChannelRow, options: { manualWebhook: boolean }): string | null {
   const code = row.last_error_code;
   if (row.status === 'error') return code || 'unexpected_error';
   if (code === INVALID_SIGNATURE) return code;
   if (isConnectionErrorCode(code) && isAfter(row.last_error_at, row.last_outbound_at)) return pluginErrorKeyOf(code);
+  if (code?.startsWith('x_poll_')) return pluginErrorKeyOf(code);
   if (options.manualWebhook && !row.webhook_verified_at && !row.last_inbound_at) return WEBHOOK_NOT_CONFIRMED;
   const { setup_warning: warning, setup_warning_at: since } = row.metadata ?? {};
   if (typeof warning === 'string' && typeof since === 'string' && isAfter(since, row.last_inbound_at)) return warning;
+  if (row.metadata?.x_old_keys === true) return 'x_keys_retiring';
   return null;
 }
 

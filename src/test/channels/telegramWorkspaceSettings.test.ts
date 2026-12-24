@@ -7,20 +7,21 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ServerConfig } from '../../../server/config.js';
 
-const moduleAccess = vi.fn(async () => ({ allowed: true }) as any);
+const moduleAccess = vi.fn(async (..._args: unknown[]) => ({ allowed: true }));
 
 vi.mock('../../../server/middleware/featureGating.js', async (importOriginal) => {
-  const actual = await importOriginal<any>().catch(() => ({}));
-  return { ...actual, checkModuleAccess: (...args: any[]) => moduleAccess(...(args as [])) };
+  const actual = await importOriginal<Record<string, unknown>>().catch(() => ({}));
+  return { ...actual, checkModuleAccess: (...args: unknown[]) => moduleAccess(...args) };
 });
 
 // The Super Admin master switch lives on the plugin platform state; stub it
 // so entitlement gating can be tested without a database.
-const platformPolicy = vi.fn(async () => ({ policy: {} }) as any);
+const platformPolicy = vi.fn(async (..._args: unknown[]): Promise<{ policy: Record<string, unknown> }> => ({ policy: {} }));
 vi.mock('../../../server/services/plugins/state.js', async (importOriginal) => {
-  const actual = await importOriginal<any>().catch(() => ({}));
-  return { ...actual, getPlatformState: (...args: any[]) => platformPolicy(...(args as [])) };
+  const actual = await importOriginal<Record<string, unknown>>().catch(() => ({}));
+  return { ...actual, getPlatformState: (...args: unknown[]) => platformPolicy(...args) };
 });
 
 const settings = await import('../../../server/services/channels/telegram/settings.js');
@@ -36,13 +37,13 @@ const {
   messageKeyForCommand,
 } = settings;
 
-const config: any = { supabaseUrl: 'https://x.supabase.co', supabaseServiceRoleKey: 'service' };
+const config = { supabaseUrl: 'https://x.supabase.co', supabaseServiceRoleKey: 'service' } as ServerConfig;
 
 beforeEach(() => {
   moduleAccess.mockReset();
-  moduleAccess.mockResolvedValue({ allowed: true } as any);
+  moduleAccess.mockResolvedValue({ allowed: true });
   platformPolicy.mockReset();
-  platformPolicy.mockResolvedValue({ policy: {} } as any);
+  platformPolicy.mockResolvedValue({ policy: {} });
 });
 
 describe('settings parsing', () => {
@@ -71,7 +72,7 @@ describe('settings parsing', () => {
     expect(parsed.profile.name).toBe('Support');
     expect(parsed.locales.fa.welcome).toBe('سلام');
     expect(parsed.commands.start).toBe('شروع');
-    expect((parsed as any).somethingElse).toBeUndefined();
+    expect(parsed).not.toHaveProperty('somethingElse');
   });
 
   it('rejects an invalid handling mode', () => {
@@ -101,15 +102,23 @@ describe('AI entitlement gating', () => {
   });
 
   it('downgrades ai_first to human_only when the Super Admin switch is off', async () => {
-    platformPolicy.mockResolvedValue({ policy: { aiEnabled: false } } as any);
+    platformPolicy.mockResolvedValue({ policy: { aiEnabled: false } });
     const res = await resolveTelegramHandlingMode(config, 'ws1', 'ai_first');
     expect(res).toEqual({ mode: 'human_only', aiAvailable: false });
   });
 
   it('downgrades ai_first to human_only when the plan does not include AI', async () => {
-    moduleAccess.mockResolvedValue({ allowed: false } as any);
+    moduleAccess.mockResolvedValue({ allowed: false });
     const res = await resolveTelegramHandlingMode(config, 'ws1', 'ai_first');
     expect(res).toEqual({ mode: 'human_only', aiAvailable: false });
+  });
+
+  it('an install without plan limits has the assistant, as its own page says', async () => {
+    moduleAccess.mockImplementation(async (...args) => ({
+      allowed: (args[4] as { selfHostBillingUnlimited?: boolean } | undefined)?.selfHostBillingUnlimited === true,
+    }));
+    expect((await resolveTelegramHandlingMode({ ...config, selfHostBillingUnlimited: true }, 'ws1', 'ai_first')).mode).toBe('ai_first');
+    expect((await resolveTelegramHandlingMode(config, 'ws1', 'ai_first')).mode).toBe('human_only');
   });
 
   it('fails closed when the entitlement lookup throws', async () => {
@@ -119,7 +128,7 @@ describe('AI entitlement gating', () => {
   });
 
   it('persists only the downgraded value', async () => {
-    moduleAccess.mockResolvedValue({ allowed: false } as any);
+    moduleAccess.mockResolvedValue({ allowed: false });
     const saved = await sanitizeTelegramSettingsForSave(config, 'ws1', {
       ...defaultTelegramSettings(),
       handlingMode: 'ai_first',

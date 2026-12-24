@@ -11,7 +11,8 @@
  *     job: it is not requeued for free every 30 s, resending each time;
  *   - a media reply whose second file failed resumes at that file;
  *   - a provider operation that no longer exists fails, it is not requeued;
- *   - a deployment problem hands the rest of the claimed batch back at once.
+ *   - a deployment problem hands the rest of the claimed batch back at once;
+ *   - a plugin switched off meanwhile: nothing is sent, and the message says so.
  */
 import type { AddressInfo } from 'node:net';
 import express from 'express';
@@ -95,6 +96,9 @@ function startCore(): Promise<{ url: string; close: () => Promise<void> }> {
 
 type JobRow = Record<string, any>;
 
+/** What the worker's last look at the plugin's switch answers. */
+const plugin = { answer: { data: { status: 'installed' }, error: null } as { data: { status: string } | null; error: { message: string } | null } };
+
 /** channel_jobs as the worker sees it: claims, fenced updates, and the credential reads. */
 function fakeDb() {
   const jobs = new Map<string, JobRow>();
@@ -103,6 +107,7 @@ function fakeDb() {
     const state: { op: string; values?: any; filters: Array<[string, unknown]>; returning: boolean } = { op: 'select', filters: [], returning: false };
     const run = async (single: boolean) => {
       if (table === 'channel_integrations') return { data: { installation_id: 'inst', status: 'connected' }, error: null };
+      if (table === 'workspace_plugin_installations') return plugin.answer;
       if (table === 'plugin_secrets') return { data: { algorithm: 'aes', nonce: 'n', ciphertext: 'c', auth_tag: 't' }, error: null };
       if (table !== 'channel_jobs' || state.op !== 'update') return { data: single ? null : [], error: null };
       const matched = [...jobs.values()].filter((row) => state.filters.every(([col, value]) => row[col] === value));
@@ -189,6 +194,7 @@ describe('chat replies reach the customer once', () => {
     provider.media = [];
     provider.mediaFailures = [];
     provider.nextId = 100;
+    plugin.answer = { data: { status: 'installed' }, error: null };
     __channelsWorkerTesting.configure({ sb: db.client, coreBaseUrl: server.url, coreSecret: SECRET });
   });
 
@@ -266,6 +272,33 @@ describe('chat replies reach the customer once', () => {
     expect(provider.media.filter((m) => m.caption)).toHaveLength(1);
     expect(reports()).toEqual([expect.objectContaining({ outcome: 'sent', external_message_id: provider.nextId })]);
     expect(db.jobs.get('job-6')).toMatchObject({ status: 'succeeded' });
+  });
+
+  it('switched off since it was queued: a reply and a file are refused, a screen is dropped, and none is tried again', async () => {
+    plugin.answer = { data: { status: 'disabled' }, error: null };
+    db.add(textJob('job-10'));
+    db.add(mediaJob('job-11'));
+    db.add({
+      id: 'job-12', provider: 'telegram', job_type: 'provider_outbound_action', workspace_id: WORKSPACE_ID, integration_id: INTEGRATION_ID,
+      payload: { actions: [{ kind: 'send_message', chatId: '42', text: 'Menu' }] },
+    });
+    await __channelsWorkerTesting.processBatch();
+    expect([provider.texts, provider.media]).toEqual([[], []]);
+    expect(reports().filter((report) => report.message_id)).toEqual([
+      expect.objectContaining({ outcome: 'failed', error_code: 'plugin_paused' }),
+      expect.objectContaining({ outcome: 'failed', error_code: 'plugin_paused' }),
+    ]);
+
+    plugin.answer = { data: { status: 'installed' }, error: null };
+    await __channelsWorkerTesting.processBatch();
+    expect([provider.texts, provider.media]).toEqual([[], []]);
+  });
+
+  it('a switch that cannot be read stops nothing', async () => {
+    plugin.answer = { data: null, error: { message: 'connection lost' } };
+    db.add(textJob('job-13'));
+    await __channelsWorkerTesting.processBatch();
+    expect(provider.texts).toHaveLength(1);
   });
 
   it('a provider operation that no longer exists fails instead of looping', async () => {

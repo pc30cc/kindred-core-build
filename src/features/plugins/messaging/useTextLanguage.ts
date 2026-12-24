@@ -11,5 +11,5 @@ export function useTextLanguage(bot: BotProviderDescriptor) {
   const { allowedLocales } = usePlatformRegion();
   const [picked, setPicked] = useState<Locale>(locale);
   const locales = textLocales(bot, allowedLocales);
-  return { locales, current: locales.includes(picked) ? picked : locales[0], setCurrent: setPicked };
+  return { locales, current: locales.includes(picked) ? picked : locales[0], onChange: setPicked };
 }

@@ -86,7 +86,9 @@ export async function insertAiMessage(
     decision_type: input.decisionType ?? null,
     answer_strategy: { decision_type: input.decisionType ?? null },
     ...(offlineScreenQueued ? { channel_delivery_skip: 'true', telegram_offline_screen: true } : {}),
-    ...(stopped ? { channel_delivery_skip: 'true' } : {}),
+    ...(stopped
+      ? { channel_delivery_skip: 'true', channel_delivery: 'failed', channel_delivery_error: stopped }
+      : {}),
     // Only templates that draw the card read these; every other reader (the
     // default widget, the inbox, channels, the apps) shows the body.
     ...(input.orderCard ? { kind: 'order_status', order: input.orderCard } : {}),

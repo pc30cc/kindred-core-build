@@ -31,6 +31,7 @@ import { getIntegrationForInstallation, type ChannelIntegration } from '../chann
 import { seedPollLoop, stopPollLoop } from '../channels/jobs.js';
 import { cancelStoppedDeliveries } from '../channels/outbound.js';
 import { requestTelegramDisconnect } from '../channels/telegram/setup.js';
+import { startXPolling } from '../channels/x/polling.js';
 import { disconnectYahoo } from '../channels/yahoo/oauth.js';
 import { getProviderDescriptor, type ProviderDescriptor } from '../commerce/connectors/registry.js';
 import { disconnectConnection, followStoreSwitch } from '../commerce/lifecycle.js';
@@ -63,26 +64,29 @@ async function liveStoreConnections(
   return (data ?? []) as StoreConnection[];
 }
 
-/** The loop that reads this account, where the provider has no push. */
-function pollLoopOf(integration: ChannelIntegration): Parameters<typeof seedPollLoop>[1] | null {
-  const common = { provider: integration.provider, workspaceId: integration.workspace_id, integrationId: integration.id };
+/** The loop that reads this account, where the provider has no push, starts or ends with the switch. */
+async function followSwitch(config: ServerConfig, integration: ChannelIntegration, wasOff: boolean, enabled: boolean): Promise<void> {
+  const sb = getServiceClient(config);
   if (findBotProvider(integration.provider)?.supportsPolling) {
-    return { ...common, jobType: 'x_poll_dm_events', payload: { self_user_id: integration.external_account_id } };
-  }
-  if (integration.provider === 'yahoo') {
+    // Messages of the pause are not received, as on every messenger.
+    if (enabled) await startXPolling(config, integration.id, { goOn: !wasOff });
+    else await stopPollLoop(sb, integration.id, 'x_poll_dm_events');
+  } else if (integration.provider === 'yahoo') {
+    if (!enabled) return stopPollLoop(sb, integration.id, 'yahoo_poll_inbox');
     const uid = (value: unknown) => (typeof value === 'number' ? value : null);
-    return {
-      ...common,
+    await seedPollLoop(sb, {
+      provider: integration.provider,
       jobType: 'yahoo_poll_inbox',
+      workspaceId: integration.workspace_id,
+      integrationId: integration.id,
       // From where it stopped, so the mail of the pause is read too.
       payload: {
         email_address: integration.external_account_id,
         since_uid: uid(integration.metadata?.yahoo_last_uid),
         spam_since_uid: uid(integration.metadata?.yahoo_last_spam_uid),
       },
-    };
+    });
   }
-  return null;
 }
 
 export type SetPluginEnabledResult = { ok: true } | { ok: false; reason: 'not_connected' };
@@ -119,9 +123,7 @@ export async function setPluginEnabled(
   if (!installation || !integration || !isChannelLinked(integration)) return { ok: false, reason: 'not_connected' };
 
   await setInstallationStatus(config, installation.id, status);
-  const loop = pollLoopOf(integration);
-  if (loop && enabled) await seedPollLoop(getServiceClient(config), loop);
-  if (loop && !enabled) await stopPollLoop(getServiceClient(config), integration.id, loop.jobType);
+  await followSwitch(config, integration, installation.status === 'disabled', enabled);
   if (!enabled) {
     // Never undoes the switch: the worker refuses whatever is left.
     await cancelStoppedDeliveries(config, { workspaceId, integrationId: integration.id, reason: 'plugin_paused' })

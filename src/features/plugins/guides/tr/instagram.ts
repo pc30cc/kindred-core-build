@@ -111,13 +111,14 @@ const guide: PluginGuide = {
   ],
   remove: [
     'Instagram hesabının bu çalışma alanıyla bağlantısı kesilir; erişim belirteci ve App secret sunucularımızdan silinir.',
-    'Önceki sohbetler ve mesajlar Gelen Kutusu’nda kalır. Instagram’da da hiçbir şey silinmez.',
+    'Önceki sohbetler, mesajlar ve ayarlarınız kalır. Instagram’da da hiçbir şey silinmez.',
     'Meta’da oluşturduğunuz uygulama kalır. Artık gerekmiyorsa [My Apps](https://developers.facebook.com/apps) sayfasından silin.',
   ],
   limits: [
     'Önce müşterinin yazması gerekir ve son mesajından sonra 24 saat içinde yanıt verebilirsiniz. Bu Instagram’ın kuralıdır.',
     'Yalnızca bire bir direkt mesajlar gelir. Yorumlar, grup sohbetleri ve ifadeler Gelen Kutusu’na gelmez.',
-    'Müşteriden 25 MB’a kadar metin, fotoğraf, ses, video ve PDF gelir. Word, Excel ve zip dosyaları gelmez.',
+    'Müşteriden metin ve 25 MB’a kadar fotoğraf, ses, video ve PDF gelir. Word, Excel ve zip dosyaları gelmez; sohbette yalnızca müşterinin bir dosya gönderdiği yazar.',
+    'Instagram, müşterinin kullanıcı adını mesajla birlikte göndermez. Gelen Kutusu’nda ad yerine bir kimlik numarası ve profil fotoğrafını görürsünüz.',
     'Gelen Kutusu’ndan 8 MB’a kadar JPG veya PNG görsel ve 25 MB’a kadar PDF gönderebilirsiniz.',
     'Instagram uzun mesajları kabul etmez. Yaklaşık 1.000 karakterden uzun bir yanıt, art arda birkaç mesaj olarak gider.',
     'Bir çalışma alanına bir Instagram hesabı bağlanır ve bir hesap yalnızca bir çalışma alanında çalışır.',
@@ -177,6 +178,14 @@ const guide: PluginGuide = {
     {
       title: 'Yapay zekâ asistanı Instagram’da da yanıt verir mi?',
       body: 'Planınızda varsa ve açıksa evet. **Mesajlar** bölümünde önce yapay zekâ asistanının mı yoksa yalnızca ekibin mi yanıtlayacağını seçersiniz.',
+    },
+    {
+      title: 'Müşteriler menüyü nasıl açar?',
+      body: '`/menu` yazarak. Önce yapay zekâ asistanı yanıtlıyorsa `/new` yazınca açılır. Menü kendiliğinden açılmaz; bunu Instagram biyografinizde veya bir yanıtta belirtin.',
+    },
+    {
+      title: 'Kapatmak, bağlantıyı kesmek ve kaldırmak arasındaki fark nedir?',
+      body: 'Kapatmak geçicidir: bağlantı kalır, yalnızca hiçbir şey alınmaz ve gönderilmez. Bağlantıyı kesmek belirteci siler; böylece başka bir hesap bağlayabilirsiniz. Kaldırmak aynısını yapar ve eklentiyi de bu çalışma alanından çıkarır. Üçünde de sohbetleriniz ve ayarlarınız kalır.',
     },
   ],
 };

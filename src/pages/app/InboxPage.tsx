@@ -82,6 +82,7 @@ import { MessageAttachmentView, humanSize } from '@/components/inbox/MessageAtta
 import { ChannelBadge, ChannelIdentityCard, resolveChannelKey } from '@/components/inbox/ChannelBadge';
 import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
 import { ContactDrawer } from '@/features/contacts/ContactDrawer';
+import { useReplyRefused } from '@/features/plugins/useReplyRefused';
 import { threadOnScreen, useKeepThreadSeen } from '@/features/notifications/keepThreadSeen';
 import { PresenceBadge, PresenceDot } from '@/components/inbox/PresenceIndicator';
 import { formatTime, formatLongDate, formatRelative, formatDateTime } from '@/lib/date';
@@ -480,6 +481,8 @@ export default function InboxPage() {
     toast({ title: t('inbox.reactionFailed'), variant: 'destructive' });
   });
   const sendMessage = useSendMessage(selectedId ?? undefined, workspace?.id);
+  const selectedIdRef = useRef(selectedId);
+  useEffect(() => { selectedIdRef.current = selectedId; }, [selectedId]);
   const updateConv = useUpdateConversation();
   const deleteAll = useDeleteAllConversations();
   const markSeen = useMarkConversationSeen();
@@ -682,6 +685,7 @@ export default function InboxPage() {
   /* Human Guidance UX — guidance surfaces (composer mode switch + sidebar
      viewer) exist only while the AI still owns the conversation. */
   const aiManagedConversation = metaOf(selected).ai_state === 'ai_managed';
+  const replyRefused = useReplyRefused(metaOf(selected).channel);
 
 
 
@@ -1112,6 +1116,7 @@ export default function InboxPage() {
     // publish + React-Query invalidate (in useSendMessage.onSuccess) will
     // reconcile the message into the thread within milliseconds.
     const draftBody = message;
+    const draftAttachment = att;
     const draftAttachmentId = hasAttachment ? att.attachmentId : null;
     // One idempotency key per logical message. It survives a failed attempt so
     // that retrying the restored draft can never deliver the message twice.
@@ -1154,10 +1159,12 @@ export default function InboxPage() {
             });
           }
         },
-        onError: () => {
+        onError: (error) => {
           // Restore draft on failure so the operator can retry without
-          // losing what they typed.
+          // losing what they typed (the file with it, in its own conversation).
           setMessage(draftBody);
+          if (hasAttachment && selectedIdRef.current === selectedId) setAtt(draftAttachment);
+          replyRefused(error);
         },
       },
     );
@@ -2797,7 +2804,10 @@ export default function InboxPage() {
                         },
                         {
                           onSuccess: () => resolve(true),
-                          onError: () => resolve(false),
+                          onError: (error) => {
+                            replyRefused(error);
+                            resolve(false);
+                          },
                         },
                       );
                     });
@@ -2844,6 +2854,7 @@ export default function InboxPage() {
               {selectedId && aiManagedConversation ? (
                 <GuidanceComposer
                   conversationId={selectedId}
+                  channel={metaOf(selected).channel}
                   dir={dir as 'ltr' | 'rtl'}
                   answeringRequestId={guidanceRequestId}
                   onClearAnsweringRequest={() => setGuidanceRequestId(null)}

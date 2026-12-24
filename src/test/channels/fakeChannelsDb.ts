@@ -179,7 +179,12 @@ export class FakeChannelsDb {
           },
           update(patch: any) {
             const filters: Array<(row: any) => boolean> = [];
+            let returning = false;
             const runner: any = {
+              select() {
+                returning = true;
+                return runner;
+              },
               eq(col: string, value: unknown) {
                 filters.push((row) => row[col] === value);
                 return runner;
@@ -202,7 +207,7 @@ export class FakeChannelsDb {
                   }
                   Object.assign(row, patch);
                 }
-                resolve({ data: null, error: null });
+                resolve({ data: returning ? targets.map((row) => ({ ...row })) : null, error: null });
               },
             };
             return runner;

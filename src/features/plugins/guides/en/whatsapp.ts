@@ -112,7 +112,7 @@ const guide: PluginGuide = {
   ],
   remove: [
     'The number is disconnected from this workspace, and its token and App secret are deleted from our servers.',
-    'Earlier chats and messages stay in the Inbox.',
+    'Earlier chats, messages and your settings stay.',
     'Your app, number and WhatsApp account at Meta stay as they are. If you no longer need them, revoke the token under **System users** and delete the app at Meta.',
   ],
   limits: [
@@ -121,7 +121,7 @@ const guide: PluginGuide = {
     'The customer has to write first. You cannot start a chat or send bulk or marketing messages from here.',
     'Meta delivers 1,000 replies per number and month for free and charges your payment method for the rest. Without a payment method, sending stops after those.',
     'A number connected here does not work in WhatsApp or the WhatsApp Business app at the same time.',
-    'You receive photos, audio, MP4 videos, PDFs and text files up to 25 MB. Word, Excel and zip files, locations and contacts do not arrive.',
+    'You receive photos, audio, MP4 videos, PDFs and text files up to 25 MB. Word, Excel and zip files do not arrive; the chat only says that the customer sent a file. Locations and contacts do not arrive either.',
     'From the Inbox you can send PDFs and text files up to 25 MB, and JPG or PNG images up to 5 MB. WhatsApp does not accept larger images.',
   ],
   privacy: [
@@ -183,6 +183,14 @@ const guide: PluginGuide = {
     {
       title: 'Do I have to verify my business with Meta?',
       body: 'Not to start and to answer customers. If Meta asks for **Business verification** later, you do it in Meta’s business settings.',
+    },
+    {
+      title: 'How do customers open the menu?',
+      body: 'By writing `/menu`. If the AI assistant answers first, `/new` opens it. The menu does not open by itself, so mention it in your WhatsApp profile or in a reply.',
+    },
+    {
+      title: 'What is the difference between switching off, disconnecting and removing?',
+      body: 'Switching off is for a while: the connection stays, and nothing is received or sent. Disconnecting deletes the token, so that you can connect another number. Removing does the same and also takes the plugin out of this workspace. Your chats and settings stay in all three cases.',
     },
   ],
 };

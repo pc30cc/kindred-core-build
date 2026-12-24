@@ -13,25 +13,27 @@ export type WorkspaceRole = 'owner' | 'admin' | 'agent' | string;
 // Backed by GET /api/workspaces/:workspaceId/role (gs_session cookie) —
 // direct supabase.from('workspace_members') relied on RLS scoped to
 // auth.uid(), which is NULL without a Supabase Auth session.
+export const workspaceRoleQuery = (workspaceId: string | undefined, userId: string | undefined) => ({
+  queryKey: ['workspace-role', workspaceId, userId],
+  queryFn: async (): Promise<WorkspaceRole | null> => {
+    const res = await fetch(`${API_BASE}/api/workspaces/${workspaceId}/role`, {
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ error: res.statusText }));
+      throw new Error(body.error || `API error: ${res.status}`);
+    }
+    const { role } = await res.json();
+    return (role as WorkspaceRole) ?? null;
+  },
+  enabled: !!workspaceId && !!userId,
+  staleTime: 60_000,
+});
+
 export function useWorkspaceRole(workspaceId: string | undefined) {
   const { user } = useAuth();
-  return useQuery({
-    queryKey: ['workspace-role', workspaceId, user?.id],
-    queryFn: async (): Promise<WorkspaceRole | null> => {
-      const res = await fetch(`${API_BASE}/api/workspaces/${workspaceId}/role`, {
-        credentials: 'include',
-        cache: 'no-store',
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({ error: res.statusText }));
-        throw new Error(body.error || `API error: ${res.status}`);
-      }
-      const { role } = await res.json();
-      return (role as WorkspaceRole) ?? null;
-    },
-    enabled: !!workspaceId && !!user?.id,
-    staleTime: 60_000,
-  });
+  return useQuery(workspaceRoleQuery(workspaceId, user?.id));
 }
 
 export function isWorkspaceAdmin(role: WorkspaceRole | null | undefined): boolean {

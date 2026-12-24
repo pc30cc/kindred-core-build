@@ -24,7 +24,14 @@ const DEFAULT_TIMEOUT_MS = 15_000;
  * provider-specific — capability differences live in
  * `shared/channels/botProviders.ts`.
  */
-export type BotCredential = string | { token: string; apiRoot?: string | null };
+export type BotCredential =
+  | string
+  | {
+      token: string;
+      apiRoot?: string | null;
+      /** X only, whose tokens end: the next credential, for one the provider has just refused. */
+      renew?: (refused: string) => Promise<string>;
+    };
 
 function credentialParts(credential: BotCredential): { token: string; apiRoot: string } {
   if (typeof credential === 'string') return { token: credential, apiRoot: TELEGRAM_API_ROOT };

@@ -509,6 +509,10 @@ const en = {
       feat: {
         chat_widget: 'Website chat widget',
         telegram: 'Telegram', whatsapp: 'WhatsApp', instagram: 'Instagram', x: 'X (Twitter)', bale: 'Bale', sms: 'SMS', email: 'Email',
+        gmail: 'Gmail', yahoomail: 'Yahoo Mail',
+        commerce: 'Connect your store (WooCommerce, WHMCS, OpenCart)',
+        commerce_orders: 'AI assistant: a customer’s order and its delivery',
+        commerce_customer_history: 'AI assistant: a customer’s earlier orders',
         omnichannel: 'Omnichannel inbox',
         ai_assistant: 'AI assistant',
         ai_kb_builder: 'AI knowledge base builder',
@@ -1299,6 +1303,12 @@ const en = {
     reactionTeamOne: 'a teammate',
     reactionTeam: '{{count}} teammates',
     reactionFailed: "Couldn't save the reaction",
+    replyRefused: {
+      notSent: 'Your reply was not sent.',
+      kept: 'What you wrote is still here.',
+      askOwner: 'Ask the owner or an admin of this workspace about it.',
+      openPlugin: 'Open the plugin',
+    },
     loadOlder: "Load earlier messages",
     today: 'Today',
     yesterday: 'Yesterday',
@@ -2779,10 +2789,10 @@ const en = {
       step3: 'Paste the snippet, save, and clear the PrestaShop cache.',
     },
     woocommerce: {
-      step1: 'WooCommerce inherits from your WordPress theme — install a header/footer snippet plugin if you do not have one.',
-      step2: 'Open the plugin and choose to add a "Body footer" snippet.',
+      step1: 'Your store wears your WordPress theme. If you have no plugin that adds code to the header and footer, install one.',
+      step2: 'In that plugin, open the box for code before </body>, usually called Footer.',
       step3: 'Paste the snippet and save.',
-      step4: 'Open any product or shop page to verify the chatbox loads.',
+      step4: 'Open any product page to see the chatbox.',
     },
     opencart: {
       step1: 'In your OpenCart admin, open Design → Theme Editor and choose common/footer.twig.',

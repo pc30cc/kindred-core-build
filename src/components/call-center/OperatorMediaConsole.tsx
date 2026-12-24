@@ -832,7 +832,10 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
         {wantVideo ? (
           <>
             {!hasRemoteVideo && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center text-center gap-3 pointer-events-none">
+              // Beside the operator's own picture where the stage is narrow
+              // (under 40rem, whatever the window: the console floats too);
+              // on a wider one the picture is clear of the middle.
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center gap-3 pointer-events-none pl-3 pr-[clamp(0.75rem,calc((40rem-100%)*99),9.5rem)]">
                 <div data-console="remote-face" className={cn(
                   'h-20 w-20 rounded-full flex items-center justify-center text-2xl font-semibold transition-all',
                   remoteSpeaking ? 'bg-success/35 ring-2 ring-success/60 scale-105' : 'bg-call-stage-muted',

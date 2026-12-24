@@ -90,14 +90,15 @@ export const selfHostedAuthProvider: AuthProvider = {
       // session; the server runs the identical security flow and returns the
       // opaque token in the body instead of a cookie.
       const native = isNativePlatform();
-      const { ok, json } = await postJson('/api/auth/login', {
+      const { ok, status, json } = await postJson('/api/auth/login', {
         email,
         password,
         ...(native ? { client: 'mobile' as const } : {}),
       });
       if (!ok) {
         const message = json?.error || 'Login failed';
-        const err = new Error(message) as Error & { passwordSetupRequired?: boolean };
+        const err: Error & { status?: number; passwordSetupRequired?: boolean } = new Error(message);
+        err.status = status;
         if (json?.passwordSetupRequired) err.passwordSetupRequired = true;
         return { session: null, error: err };
       }
@@ -160,6 +161,17 @@ export const selfHostedAuthProvider: AuthProvider = {
     if (!res.ok) throw new Error(`Session check failed (HTTP ${res.status})`);
     const body = await res.json();
     return mapSession(body?.user);
+  },
+
+  async currentUserId() {
+    try {
+      const res = await authFetch(`${API_BASE}/api/auth/session`, { cache: 'no-store' });
+      if (!res.ok) return undefined;
+      const body = await res.json();
+      return typeof body?.user?.id === 'string' ? body.user.id : null;
+    } catch {
+      return undefined;
+    }
   },
 
   async resetPasswordRequest(email: string) {

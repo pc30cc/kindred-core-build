@@ -264,7 +264,8 @@ export function CallControlPlanePanel() {
     try {
       const r = await updateCallControlPlane(patch);
       setCp(r.control_plane);
-      setReadiness(r.readiness ?? {});
+      // A save answers with the settings only: the readiness already read stays.
+      if (r.readiness) setReadiness(r.readiness);
       toast({ title: t('admin.voiceVideo.control.saved') });
     } catch (e: unknown) {
       toast({ title: t('admin.voiceVideo.control.saveFailed'), description: errorText(e), variant: 'destructive' });

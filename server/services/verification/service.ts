@@ -11,7 +11,8 @@
  *
  * Every mutating function's FIRST actions are `assertChannelAllowed`
  * (dormancy gate) and `assertPolicyBindings` (auth/subject/tenant
- * enforcement) — both purely in-process, before any database call. A
+ * enforcement) — both purely in-process, before any database call; the
+ * Super Admin's switch and numbers are read right after. A
  * disabled purpose or a binding violation therefore creates zero challenge
  * rows, zero delivery attempts, and sends nothing, by construction. The
  * database independently re-enforces both — `gv_is_purpose_enabled` before
@@ -50,11 +51,13 @@ import { getServiceClient } from '../../supabase.js';
 import { sendEmail, sendPlatformEmail, type SendResult } from '../email/index.js';
 import { localNumbers } from '../email/layout.js';
 import { sendSmsVerification } from '../sms/index.js';
-import { toProviderFormat } from '../phoneVerification/phone.js';
+import { toAsciiDigits, toProviderFormat } from '../phoneVerification/phone.js';
 import { getPlatformEdition } from '../platformRegion.js';
 import {
   assertChannelAllowed,
   assertPolicyBindings,
+  isAdminManagedVerificationPurpose,
+  withStoredSettings,
   VerificationPurposeDisabledError,
   VerificationScopeMismatchError,
   type ConsumeProofInput,
@@ -64,6 +67,7 @@ import {
   type RequestChallengeResult,
   type ResendChallengeInput,
   type RevokeChallengeInput,
+  type StoredPurposeSettings,
   type SafeVerificationStatus,
   type VerificationLocale,
   type VerifyChallengeInput,
@@ -284,12 +288,13 @@ async function sendOtpDirect(
   }
 }
 
-function shapeRequestResult(result: Record<string, unknown>): RequestChallengeResult {
+function shapeRequestResult(result: Record<string, unknown>, policy: PurposePolicy): RequestChallengeResult {
   return {
     handle: String(result.handle),
     generation: Number(result.generation),
     expiresAt: String(result.expiresAt),
     resendAvailableAt: String(result.resendAvailableAt),
+    codeLength: policy.otpLength,
     // Absent on a soft `stale_attempt_token` finalize rejection (this
     // attempt was superseded before it could record what actually
     // happened) and, defensively, on any other shape that omits it —
@@ -471,7 +476,7 @@ async function runDelivery(
   if (prep.status === 'replayed') {
     // This exact request already finished (committed) — never contact the
     // provider again for it. Return the cached result as-is.
-    return shapeRequestResult(prep.result!);
+    return shapeRequestResult(prep.result!, policy);
   }
 
   // 'fresh' (the ordinary path) or 'resume' (a PRIOR attempt with this
@@ -539,20 +544,45 @@ async function runDelivery(
   // did not go out. Applied or not, returning `fin.result` as-is is
   // correct either way.
   const fin = finData as { applied: boolean; alreadyFinalized: boolean; reason?: string; result: Record<string, unknown> };
-  return shapeRequestResult(fin.result);
+  return shapeRequestResult(fin.result, policy);
+}
+
+/**
+ * The policy as the Super Admin saved it (Verification & OTP): the numbers
+ * of the purpose's settings row and, for sending a code, its switch. A code
+ * that was already sent can still be entered after the switch goes off. A
+ * row nobody has saved yet (revision 1, as 099 seeded it) says nothing, and
+ * a purpose without one (`commerce_order_lookup`) keeps its own policy. A
+ * failed read fails the request: it never sends past a switch it could not see.
+ */
+async function applyStoredSettings(
+  config: ServerConfig,
+  purpose: string,
+  policy: PurposePolicy,
+  step: 'send' | 'verify',
+): Promise<PurposePolicy> {
+  if (!isAdminManagedVerificationPurpose(purpose)) return policy;
+  const { data, error } = await getServiceClient(config)
+    .from('verification_purpose_settings').select('*').eq('purpose', purpose).maybeSingle();
+  if (error) throw new Error(error.message);
+  const row = data as (StoredPurposeSettings & { revision: number }) | null;
+  if (!row || Number(row.revision) <= 1) return policy;
+  if (step === 'send' && !row.admin_enabled) throw new VerificationPurposeDisabledError(purpose);
+  return withStoredSettings(policy, row);
 }
 
 export async function requestVerificationChallenge(
   config: ServerConfig,
   input: RequestChallengeInput,
 ): Promise<RequestChallengeResult> {
-  const policy = assertChannelAllowed(input.purpose, input.channel);
-  assertPolicyBindings(input.purpose, policy, {
+  const shipped = assertChannelAllowed(input.purpose, input.channel);
+  assertPolicyBindings(input.purpose, shipped, {
     subjectKind: input.subjectKind,
     subjectRef: input.subjectRef,
     workspaceId: input.workspaceId,
     authenticatedUserId: input.requester.authenticatedUserId,
   });
+  const policy = await applyStoredSettings(config, input.purpose, shipped, 'send');
 
   const prepared = await prepareRequestArgs(config, input, policy);
   return runDelivery(
@@ -565,13 +595,14 @@ export async function resendVerificationChallenge(
   config: ServerConfig,
   input: ResendChallengeInput,
 ): Promise<RequestChallengeResult> {
-  const policy = assertChannelAllowed(input.purpose, input.channel);
-  assertPolicyBindings(input.purpose, policy, {
+  const shipped = assertChannelAllowed(input.purpose, input.channel);
+  assertPolicyBindings(input.purpose, shipped, {
     subjectKind: input.subjectKind,
     subjectRef: input.subjectRef,
     workspaceId: input.workspaceId,
     authenticatedUserId: input.requester.authenticatedUserId,
   });
+  const policy = await applyStoredSettings(config, input.purpose, shipped, 'send');
 
   const prepared = await prepareResendArgs(config, input, policy);
   return runDelivery(
@@ -609,12 +640,13 @@ export async function verifyVerificationChallenge(
   config: ServerConfig,
   input: VerifyChallengeInput,
 ): Promise<VerifyChallengeResult> {
-  const policy = assertChannelAllowed(input.purpose, input.channel);
-  assertPolicyBindings(input.purpose, policy, {
+  const shipped = assertChannelAllowed(input.purpose, input.channel);
+  assertPolicyBindings(input.purpose, shipped, {
     subjectRef: input.subjectRef,
     workspaceId: input.workspaceId,
     authenticatedUserId: input.requester.authenticatedUserId,
   });
+  const policy = await applyStoredSettings(config, input.purpose, shipped, 'verify');
 
   const sb = getServiceClient(config);
 
@@ -633,7 +665,7 @@ export async function verifyVerificationChallenge(
 
   const candidateDigest = candidateOtpDigest(
     { purpose: input.purpose, channel: input.channel, challengeHandle: input.handle, generation: chal.generation, destinationHash: chal.destination_hash },
-    input.code,
+    toAsciiDigits(input.code), // typed on a Persian or Arabic keyboard
     chal.key_version,
   );
 

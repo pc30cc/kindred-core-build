@@ -5,7 +5,9 @@
  * worker needs lives in the `seo_crawls` row this module creates.
  */
 import type { ServerConfig } from '../../config.js';
+import { keyPage } from '../../lib/pagedRows.js';
 import { getServiceClient } from '../../supabase.js';
+import { readEveryRow } from './everyRow.js';
 import { requestJobCancel, cancelQueuedJob, getJob } from '../jobs/queue.js';
 import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
 import { getCrawlPages, getCrawlLinks } from './canonicalRepository.js';
@@ -47,6 +49,8 @@ export interface SeoCrawlRow {
   score_breakdown: unknown;
   robots_summary: unknown;
   sitemap_summary: unknown;
+  /** The limit that left a part of the site unseen, null when none did (`TruncationReason`). */
+  truncated_by: string | null;
   cancel_requested: boolean;
   error_message: string | null;
   error_category: string | null;
@@ -181,8 +185,11 @@ export async function listCrawlPages(config: ServerConfig, workspaceId: string, 
   const limit = Math.min(Math.max(filters.limit ?? 50, 1), 200);
   const offset = Math.max(filters.offset ?? 0, 0);
 
+  // Only an address that answered with something of its own can be indexed.
+  const answered = (status: unknown) => typeof status === 'number' && status >= 200 && status < 300;
   let rows = (await getCrawlPages(config, crawlId)).map((entry) => ({
     ...entry.page,
+    is_indexable: entry.page.is_indexable !== false && answered(entry.page.http_status),
     id: entry.legacyPageId,
     url_id: entry.urlId,
     url: entry.url,
@@ -193,12 +200,14 @@ export async function listCrawlPages(config: ServerConfig, workspaceId: string, 
     const base = { '2xx': 200, '3xx': 300, '4xx': 400, '5xx': 500 }[filters.httpStatusClass];
     rows = rows.filter((r) => typeof r.http_status === 'number' && (r.http_status as number) >= base && (r.http_status as number) < base + 100);
   }
-  if (typeof filters.indexable === 'boolean') rows = rows.filter((r) => (r.is_indexable !== false) === filters.indexable);
+  if (typeof filters.indexable === 'boolean') rows = rows.filter((r) => r.is_indexable === filters.indexable);
   if (filters.search) {
     const needle = filters.search.toLowerCase();
     rows = rows.filter((r) => String(r.url || '').toLowerCase().includes(needle));
   }
-  rows.sort((a, b) => ((a.depth as number) ?? 0) - ((b.depth as number) ?? 0));
+  // Nearest to the start page first; pages no link leads to (no depth) last.
+  const depthOf = (row: Record<string, unknown>) => (row.depth as number | null | undefined) ?? Number.MAX_SAFE_INTEGER;
+  rows.sort((a, b) => depthOf(a) - depthOf(b));
 
   return { pages: rows.slice(offset, offset + limit), total: rows.length };
 }
@@ -211,22 +220,28 @@ export interface IssueListFilters {
   offset?: number;
 }
 
+const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
+
 export async function listCrawlIssues(config: ServerConfig, workspaceId: string, crawlId: string, filters: IssueListFilters = {}) {
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(filters.limit ?? 50, 1), 200);
   const offset = Math.max(filters.offset ?? 0, 0);
-  let query = sb
-    .from('seo_issues')
-    .select('*', { count: 'exact' })
-    .eq('workspace_id', workspaceId)
-    .eq('crawl_id', crawlId);
-  if (filters.severity) query = query.eq('severity', filters.severity);
-  if (filters.category) query = query.eq('category', filters.category);
-  if (filters.status) query = query.eq('status', filters.status);
-
-  const { data, count, error } = await query.order('severity', { ascending: true }).order('affected_count', { ascending: false }).range(offset, offset + limit - 1);
-  if (error) throw new Error(`list_issues_failed: ${error.message}`);
-  return { issues: data || [], total: count || 0 };
+  type Issue = Record<string, unknown> & { id: string; severity: string; affected_count: number };
+  // One row per kind of issue, some thirty at most, and a severity is a word:
+  // the order is made here.
+  const issues = await readEveryRow<Issue>('seo_issues', 'id', (after, size) => {
+    let query = sb
+      .from('seo_issues')
+      .select('*')
+      .eq('workspace_id', workspaceId)
+      .eq('crawl_id', crawlId);
+    if (filters.severity) query = query.eq('severity', filters.severity);
+    if (filters.category) query = query.eq('category', filters.category);
+    if (filters.status) query = query.eq('status', filters.status);
+    return keyPage(query, 'id', after, size);
+  });
+  issues.sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || b.affected_count - a.affected_count);
+  return { issues: issues.slice(offset, offset + limit), total: issues.length };
 }
 
 export async function getIssueAffectedUrls(config: ServerConfig, workspaceId: string, crawlId: string, issueId: string, opts: { limit?: number; offset?: number } = {}) {

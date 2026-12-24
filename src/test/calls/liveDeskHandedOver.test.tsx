@@ -47,6 +47,7 @@ vi.mock('@/features/calls/OperatorRecordingControls', () => ({
   RecordingToolbarButton: () => null,
 }));
 
+const { DeskCallProvider } = await import('@/features/calls/DeskCallContext');
 const LiveQueuePage = (await import('@/pages/app/call-center/LiveQueuePage')).default;
 
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
@@ -64,7 +65,7 @@ function mount() {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
-        <I18nProvider initialLocale="en" initialTranslations={en}><LiveQueuePage /></I18nProvider>
+        <I18nProvider initialLocale="en" initialTranslations={en}><DeskCallProvider><LiveQueuePage /></DeskCallProvider></I18nProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );

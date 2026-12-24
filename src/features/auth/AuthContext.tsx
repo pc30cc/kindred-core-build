@@ -4,6 +4,7 @@ import { selfHostedAuthProvider } from '@/providers/selfHosted/auth';
 import { unregisterNativePush } from '@/lib/push/nativePush';
 import { toast } from '@/lib/toast';
 import { clearEmailCache } from '@/lib/emailCache';
+import { useSessionAcrossTabs } from './useSessionAcrossTabs';
 
 interface AuthContextValue {
   user: AuthUser | null;
@@ -18,6 +19,8 @@ interface AuthContextValue {
   signOut: () => Promise<void>;
   resetPasswordRequest: AuthProvider['resetPasswordRequest'];
   updatePassword: AuthProvider['updatePassword'];
+  /** Ask the server again whose session this is (a password reset ends them). */
+  refreshSession: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -39,11 +42,14 @@ export function AuthContextProvider({
   const [isLoading, setIsLoading] = useState(true);
   const [sessionUnreachable, setSessionUnreachable] = useState(false);
   const retryNow = useRef<() => void>(() => {});
+  const askAgain = useRef<() => Promise<void>>(async () => {});
 
   // Signed out is what the server answers, never a check that failed: that
-  // one is asked again, while the page the person opened waits.
+  // one is asked again, while the page the person opened waits. A refresh
+  // that fails waits the same way, and only the last check's answer counts.
   useEffect(() => {
     let settled = false;
+    let latest = 0;
     let failures = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const settle = (s: AuthSession | null) => {
@@ -53,32 +59,43 @@ export function AuthContextProvider({
       setIsLoading(false);
       setSessionUnreachable(false);
     };
-    const check = () => {
+    const check = (): Promise<void> => {
       clearTimeout(timer);
-      provider.getSession().then(
-        (s) => { if (!settled) settle(s); },
+      const mine = ++latest;
+      return provider.getSession().then(
+        (s) => { if (!settled && mine === latest) settle(s); },
         () => {
-          if (settled) return;
+          if (settled || mine !== latest) return;
+          setIsLoading(true);
           failures += 1;
           if (failures >= UNREACHABLE_AFTER) setSessionUnreachable(true);
-          clearTimeout(timer);
           timer = setTimeout(check, SESSION_RETRY_MS[Math.min(failures, SESSION_RETRY_MS.length) - 1]);
         },
       );
     };
-    retryNow.current = () => { if (!settled) check(); };
+    retryNow.current = () => { if (!settled) void check(); };
+    askAgain.current = () => {
+      settled = false;
+      failures = 0;
+      return check();
+    };
 
     const unsubscribe = provider.onAuthStateChange(settle);
-    check();
+    void check();
 
     return () => {
       settled = true;
       clearTimeout(timer);
+      askAgain.current = async () => {};
       unsubscribe();
     };
   }, [provider]);
 
   const retrySession = useCallback(() => retryNow.current(), []);
+  const refreshSession = useCallback(() => askAgain.current(), []);
+
+  const handleGone = useCallback(() => setSession(null), []);
+  useSessionAcrossTabs({ provider, userId: session?.user.id ?? null, isLoading, onSignedOut: handleGone });
 
   const handleSignOut = useCallback(async () => {
     // Native only: retire THIS device's push token first, while the session
@@ -113,6 +130,7 @@ export function AuthContextProvider({
         signOut: handleSignOut,
         resetPasswordRequest: provider.resetPasswordRequest.bind(provider),
         updatePassword: provider.updatePassword.bind(provider),
+        refreshSession,
       }}
     >
       {children}
@@ -128,7 +146,7 @@ export function useAuth() {
     return {
       user: null, session: null, isLoading: true, sessionUnreachable: false, retrySession: () => {},
       signUp: noop, signIn: noop, signOut: async () => {},
-      resetPasswordRequest: noop, updatePassword: noop,
+      resetPasswordRequest: noop, updatePassword: noop, refreshSession: async () => {},
     } as unknown as AuthContextValue;
   }
   return ctx;

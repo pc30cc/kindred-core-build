@@ -29,6 +29,7 @@ import {
   adminGetSmsProvider, adminSaveSmsProvider, adminDeleteSmsProvider, adminTestSmsProvider,
   type AdminSmsProviderInfo, type AdminSmsTestResult,
 } from '@/lib/api';
+import { SettingsUnread } from './SettingsUnread';
 
 const VERIFY_TEMPLATE_PATTERN = /^[A-Za-z0-9]{1,64}$/;
 
@@ -312,14 +313,16 @@ export function AdminSmsProviderCard() {
             <Smartphone className="h-4 w-4 text-primary" />
             SMS Provider
           </CardTitle>
-          <div className="flex items-center gap-1.5">
-            <Badge variant={info?.configured ? 'default' : 'outline'} className="text-[10px]">
-              {info?.configured ? 'Configured' : 'Not Configured'}
-            </Badge>
-            <Badge variant={info?.enabled ? 'default' : 'secondary'} className="text-[10px]">
-              {info?.enabled ? 'Enabled' : 'Disabled'}
-            </Badge>
-          </div>
+          {info && (
+            <div className="flex items-center gap-1.5">
+              <Badge variant={info.configured ? 'default' : 'outline'} className="text-[10px]">
+                {info.configured ? 'Configured' : 'Not Configured'}
+              </Badge>
+              <Badge variant={info.enabled ? 'default' : 'secondary'} className="text-[10px]">
+                {info.enabled ? 'Enabled' : 'Disabled'}
+              </Badge>
+            </div>
+          )}
         </div>
       </CardHeader>
 
@@ -328,6 +331,8 @@ export function AdminSmsProviderCard() {
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading…
           </div>
+        ) : !info ? (
+          <SettingsUnread failed onRetry={() => void load()} />
         ) : (
           <>
             <div className="space-y-1.5 text-xs">

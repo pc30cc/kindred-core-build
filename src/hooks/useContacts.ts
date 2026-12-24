@@ -4,6 +4,7 @@ import type { RealtimeSubscription } from '@/realtime/types';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Contact } from '@/types/models';
 import { contactsApi, isPlanLockedError, type ContactLockFields } from '@/lib/contacts-api';
+import { shouldRetryQuery } from '@/lib/queryRetry';
 
 /** A contact as the list returns it: `locked` when over the plan's limit (redacted). */
 export type ListedContact = Contact & ContactLockFields;
@@ -63,7 +64,7 @@ export function useContact(id: string | undefined) {
     enabled: !!id,
     // A contact locked by the plan (403 contact_locked) stays locked until an
     // upgrade or a delete: no retries, and a slower re-check.
-    retry: (count, err) => !isPlanLockedError(err) && count < 3,
+    retry: (count, err) => !isPlanLockedError(err) && shouldRetryQuery(count, err),
     refetchInterval: (q) => (isPlanLockedError(q.state.error) ? 60_000 : 10_000),
   });
   useContactUpdates(query.data?.workspace_id);
@@ -75,7 +76,7 @@ export function useContactConversations(contactId: string | undefined) {
     queryKey: ['contact-conversations', contactId],
     queryFn: () => contactsApi.getConversations(contactId!),
     enabled: !!contactId,
-    retry: (count, err) => !isPlanLockedError(err) && count < 3,
+    retry: (count, err) => !isPlanLockedError(err) && shouldRetryQuery(count, err),
   });
 }
 

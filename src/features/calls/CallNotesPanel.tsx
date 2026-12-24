@@ -9,7 +9,6 @@
  * Ctrl/Cmd+Enter submits — an operator wrapping up a call should not have to
  * reach for the mouse.
  */
-import { useState } from 'react';
 import { Loader2, StickyNote } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -17,6 +16,7 @@ import { toast } from '@/hooks/use-toast';
 import { useTranslation } from '@/i18n';
 import { useAddCallNote, useCallCenterCallNotes } from '@/hooks/useCallCenter';
 import { formatDateTime } from '@/lib/date';
+import { noteDraftOf, useNoteDraft } from '@/features/calls/callNoteDrafts';
 
 const NOTE_MAX = 2000;
 
@@ -31,7 +31,7 @@ export function CallNotesPanel({
   compact?: boolean;
 }) {
   const { t } = useTranslation();
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useNoteDraft(callId);
   const { data, isLoading } = useCallCenterCallNotes(workspaceId, callId);
   const add = useAddCallNote(workspaceId, callId);
   const notes = data?.notes || [];
@@ -41,7 +41,8 @@ export function CallNotesPanel({
     if (!value || add.isPending) return;
     try {
       await add.mutateAsync(value);
-      setDraft('');
+      // What was typed meanwhile is a note of its own.
+      if (noteDraftOf(callId).trim() === value) setDraft('');
       toast({ title: t('callCenter.notes.saved') });
     } catch (e: unknown) {
       toast({

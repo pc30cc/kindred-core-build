@@ -17,6 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { MapPin, Map as MapIcon, ShieldCheck, Cloud, Server, Power, AlertTriangle, CheckCircle2, ArrowRightLeft } from 'lucide-react';
 import { getGlobalDefaultProvider } from '@/providers';
 import { getVendorSchema } from './schemas';
+import { SettingsUnread } from './SettingsUnread';
 
 type Deployment = 'selfhosted' | 'external' | 'builtin' | 'disabled' | 'unknown';
 
@@ -24,13 +25,13 @@ function deploymentBadge(d: Deployment) {
   switch (d) {
     case 'selfhosted':
       return (
-        <Badge className="bg-emerald-500/15 text-emerald-400 border-emerald-500/30 text-[10px] h-5">
+        <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 text-[10px] h-5">
           <Server className="h-3 w-3 me-1" /> Self-hosted
         </Badge>
       );
     case 'external':
       return (
-        <Badge className="bg-sky-500/15 text-sky-400 border-sky-500/30 text-[10px] h-5">
+        <Badge className="bg-sky-500/15 text-sky-700 dark:text-sky-400 border-sky-500/30 text-[10px] h-5">
           <Cloud className="h-3 w-3 me-1" /> Cloud / External
         </Badge>
       );
@@ -42,7 +43,7 @@ function deploymentBadge(d: Deployment) {
       );
     case 'disabled':
       return (
-        <Badge className="bg-amber-500/15 text-amber-400 border-amber-500/30 text-[10px] h-5">
+        <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 text-[10px] h-5">
           <Power className="h-3 w-3 me-1" /> Disabled
         </Badge>
       );
@@ -82,7 +83,7 @@ function StatusRow({
           <span className="text-muted-foreground text-[10px]">({vendorName})</span>
         </div>
         {fallbackReason && (
-          <div className="mt-1.5 flex items-center gap-1 text-[11px] text-amber-400">
+          <div className="mt-1.5 flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400">
             <AlertTriangle className="h-3 w-3" />
             {fallbackReason}
           </div>
@@ -112,7 +113,7 @@ function ComboCard({
       <div className="flex items-center justify-between mb-1.5">
         <span className="text-xs font-semibold text-foreground">{title}</span>
         {recommended && (
-          <Badge className="bg-emerald-500/15 text-emerald-400 border-emerald-500/30 text-[9px] h-4">
+          <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 text-[9px] h-4">
             <CheckCircle2 className="h-3 w-3 me-1" /> Recommended
           </Badge>
         )}
@@ -134,14 +135,27 @@ function ComboCard({
 }
 
 export function VisitorIntelligenceSection() {
-  const { data: geoCfg } = useQuery({
+  const geo = useQuery({
     queryKey: ['global-provider', 'geo_enrichment'],
     queryFn: () => getGlobalDefaultProvider('geo_enrichment'),
   });
-  const { data: mapCfg } = useQuery({
+  const map = useQuery({
     queryKey: ['global-provider', 'map_tiles'],
     queryFn: () => getGlobalDefaultProvider('map_tiles'),
   });
+
+  const geoCfg = geo.data;
+  const mapCfg = map.data;
+  if (geoCfg === undefined || mapCfg === undefined) {
+    const unread = [geo, map].filter((q) => q.data === undefined);
+    return (
+      <SettingsUnread
+        failed={unread.some((q) => q.isError)}
+        retrying={unread.some((q) => q.isFetching)}
+        onRetry={() => unread.forEach((q) => void q.refetch())}
+      />
+    );
+  }
 
   // Geo: when nothing is set, system uses centroid fallback automatically.
   const geoVendorName = geoCfg?.provider_name ?? 'centroid';

@@ -157,8 +157,10 @@ adminDatabaseRouter.get('/backup', async (req, res) => {
 
 
 // ─── Restore ─────────────────────────────────────────────────────────────
-// admin_restore_database (331) loads every table of the file or changes
-// nothing: a table that cannot be loaded is an error here, never a success.
+// admin_restore_backup (412) loads every table of the file, after its structure
+// when it is asked to, or changes nothing: a table that cannot be loaded is an
+// error here, never a success. The current data goes, so the request says that
+// this is meant, as /purge's does.
 
 /**
  * Whether this database ran migrations the file was made without. Its
@@ -179,48 +181,46 @@ async function structureIsNewerThan(sb: SupabaseClient, actorId: string, tables:
 adminDatabaseRouter.post('/restore', async (req, res) => {
   const actorId = await requirePlatformAdmin(req, res);
   if (!actorId) return;
-  const payload = req.body?.payload;
+  if (req.body?.confirm !== 'RESTORE') {
+    return res.status(400).json({ error: 'Confirmation required' });
+  }
+  const payload = req.body.payload;
   if (!payload || typeof payload !== 'object' || !payload.tables || typeof payload.tables !== 'object') {
     return res.status(400).json({ error: 'Invalid backup payload' });
   }
-  // The mark older versions left in an export that stopped half way: refused
-  // before the structure step below touches anything.
+  // The mark older versions left in an export that stopped half way.
   if ('__error__' in payload.tables) {
     return res.status(400).json({ error: 'backup_incomplete' });
   }
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
 
-  // Full dumps carry the DDL: rebuild the structure first, then load the rows.
-  let schemaResult: unknown = null;
+  // Full dumps carry the DDL: the structure is rebuilt first, then the rows
+  // are loaded, in one transaction.
+  const hasStructure = Array.isArray(payload.schema) && payload.schema.length > 0;
   let schemaKept = false;
-  if (Array.isArray(payload.schema) && payload.schema.length > 0) {
+  if (hasStructure) {
     try {
       schemaKept = await structureIsNewerThan(sb, actorId, payload.tables);
     } catch (err) {
       return res.status(500).json({ error: (err as Error).message });
     }
   }
-  if (Array.isArray(payload.schema) && payload.schema.length > 0 && !schemaKept) {
-    const { data: applied, error: schemaError } = await sb.rpc('admin_apply_schema', {
-      _actor_user_id: actorId,
-      _statements: payload.schema,
-    });
-    if (schemaError) return res.status(500).json({ error: schemaError.message });
-    schemaResult = applied;
-  }
 
-  const { data, error } = await sb.rpc('admin_restore_database', {
+  const { data, error } = await sb.rpc('admin_restore_backup', {
     _actor_user_id: actorId,
     _payload: payload,
+    _with_structure: hasStructure && !schemaKept,
   });
   if (error) return res.status(500).json({ error: error.message });
   // Rows the file holds twice, and rows whose parent it does not hold (331).
-  const { skipped = {}, adjusted = {} } = (data ?? {}) as { skipped?: Record<string, number>; adjusted?: Record<string, number> };
+  const { schema = null, skipped = {}, adjusted = {} } = (data ?? {}) as {
+    schema?: unknown; skipped?: Record<string, number>; adjusted?: Record<string, number>;
+  };
   if (Object.keys({ ...skipped, ...adjusted }).length > 0) {
     console.warn('[admin-database] restore: rows not loaded as they were:', JSON.stringify({ skipped, adjusted }));
   }
-  res.json({ ok: true, result: data, schema: schemaResult, schemaKept });
+  res.json({ ok: true, result: data, schema, schemaKept });
 });
 
 

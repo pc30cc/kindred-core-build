@@ -7,6 +7,7 @@ import { BrandLockup } from '@/components/brand/BrandLogo';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
 import { useAuth } from '@/features/auth/AuthContext';
+import { authErrorText } from '@/features/auth/authErrorText';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { toast } from '@/lib/toast';
@@ -75,7 +76,9 @@ export default function LoginPage() {
     setLoading(true);
     setSetupRequired(false);
     try {
-      const { error } = await signIn({ email: normalizeEmail(email), password: stripInvisible(password) });
+      // The password as typed: the server knows the forms it may be stored in
+      // (shared/latinKeyboard.ts).
+      const { error } = await signIn({ email: normalizeEmail(email), password });
       if (error) {
         // Migrated account with no first-party password yet — the backend
         // answers 403 { passwordSetupRequired: true }. Surface the real
@@ -87,13 +90,13 @@ export default function LoginPage() {
           });
           return;
         }
-        toast.error(t('auth.loginFailed'), { description: error.message });
+        toast.error(t('auth.loginFailed'), { description: authErrorText(error, t) });
         return;
       }
       toast.success(t('auth.welcomeBack'));
       navigate(destination);
     } catch (err: unknown) {
-      toast.error(t('auth.loginFailed'), { description: err instanceof Error ? err.message : undefined });
+      toast.error(t('auth.loginFailed'), { description: authErrorText(err, t) });
     } finally {
       setLoading(false);
     }
@@ -206,7 +209,7 @@ export default function LoginPage() {
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
                       className="text-muted-foreground hover:text-foreground transition-colors p-1 -mr-1"
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
                       tabIndex={-1}
                     >
                       {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -218,8 +221,6 @@ export default function LoginPage() {
                       type={showPassword ? 'text' : 'password'}
                       placeholder="••••••••"
                       value={password}
-                      // Kept as typed: a password may hold any letter. The
-                      // server also reads it by the Latin keys it was typed on.
                       onChange={(e) => setPassword(e.target.value)}
                       onFocus={() => setFocused('password')}
                       onBlur={() => setFocused(null)}

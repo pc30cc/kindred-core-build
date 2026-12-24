@@ -67,7 +67,11 @@ export interface RealtimeHandlers {
   onSeen?: (payload: Record<string, unknown>) => void;
   /** Phase 5 — operator-only events. Polling/disabled adapters are no-ops. */
   onEvent?: (payload: OperatorEventPayload) => void;
-  /** Lifecycle (optional, advisory). Adapters MAY emit. UI MAY ignore. */
+  /**
+   * Lifecycle (optional, advisory). Adapters MAY emit. UI MAY ignore.
+   * 'open' is said only while the channel is really held; an 'error' whose
+   * reason is 'refused' is the server's 403, and is not to be retried.
+   */
   onStatus?: (status: 'connecting' | 'open' | 'closed' | 'error', info?: { reason?: string }) => void;
 }
 
@@ -84,6 +88,12 @@ export interface RealtimeSubscription {
  */
 export interface ClientRealtimeProvider {
   readonly vendor: RealtimeVendor;
+  /**
+   * Set on the polling stand-in when no transport was settled: the backend
+   * could not be asked (`unreachable`: ask again), or refused this person
+   * (`refused`: final). Such an answer is never kept for the next caller.
+   */
+  readonly unsettled?: 'unreachable' | 'refused';
   subscribe(channel: string, handlers: RealtimeHandlers): Promise<RealtimeSubscription>;
 }
 

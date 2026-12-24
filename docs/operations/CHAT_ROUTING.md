@@ -34,7 +34,10 @@ only while unassigned).
   app icon's badge, no realtime conversation or inbox channel (403
   `inbox_not_allowed`), no contact's conversations
   (`GET /api/contacts/:id/conversations`, 403 `inbox_not_allowed`; the
-  contact itself stays readable), and no unread digest email.
+  contact itself stays readable), and no unread digest email. The AI
+  section's reads that carry what visitors wrote (its run log, overview,
+  diagnostics and learning list) are for the owner and admins only, as the
+  section is in the panel (403 `owner_or_admin_required`).
 - Supervisors (`owner`, `admin`, `team_lead`) see "All conversations" and may
   move anyone's chat. Everyone else may take an unassigned chat or transfer
   their own. The list's `assigned_to_me` takes the caller's own id; a
@@ -106,7 +109,10 @@ widget's leave-a-message form is routed too (no visitor notice: the form
 confirmed it), waiting for the ticker when nobody can take it. The away
 thread's first message while the visitor has a live conversation joins that
 one as its next message: routed (or left to the AI that answers it) like any
-other, again with no notice, since the away card told the visitor. If the
+other, again with no notice, since the away card told the visitor. On a bot
+channel (Telegram, Bale, WhatsApp, Instagram, X) a message nobody is there to
+answer gets the plugin's away screen, once in ten minutes (45 seconds while
+"close writing" is on), and is routed all the same: the chat waits. If the
 visitor is asked the pre-chat form (the form they actually get: the Super
 Admin's policy, the plan and the workspace's own, timing not "never"; never
 on a channel), routing waits for it, once per conversation, and routes
@@ -259,6 +265,9 @@ arriving at the same moment spread out instead of all landing on one person.
   colleague it names, whatever their scope and quiet hours
   (`server/services/noteMentions.ts`: a member's full name, or `@` and the
   first name).
+  The web panel (its chime, and a browser banner in the background) is as
+  silent as the phones for spam and while the AI answers a chat nobody holds,
+  and rings once when the AI hands it over and routing gave it to nobody new.
 - Every assignment and unassignment is a timeline event with its method
   (`auto`, `round_robin`, `last_agent`, `owner_fallback`, `timeout_reassign`,
   `take_over`, `first_reply`, `manual`, `manual_claim`, and the release
@@ -459,7 +468,7 @@ per channel.
   | Website widget | «گفتگو به پایان رسید» and, where the template's rating is on, the card (when they ever wrote) | Within 60 s: back into that conversation, the line retracted. Later: a new conversation (the gated, counted branch) |
   | Telegram, Bale | Nothing | Within 600 s: back into that conversation. Later: a new conversation, which the bot treats as a first contact (the away screen, the department question again) |
   | WhatsApp, Instagram | Nothing | As Telegram. An operator who reopens it and answers more than 24 h after the customer's last message may be refused by Meta (no templates; out of scope) |
-  | X | Nothing | As Telegram (DMs are polled every 60 s, which the 600 s grace covers) |
+  | X | Nothing | As Telegram (DMs are polled every 60 s, which the 600 s grace covers), without the department question or the menu: X shows no buttons |
   | Platform support | The app's own end, from the status: closed from open or pending; a resolved one still reads resolved, with its resolve date (below) | Naming it within 600 s of a close from open or pending: back into it. Later, or a resolved one: refused with `conversation_ended`, as before; the app offers a new conversation |
   | Email inbox | Not a conversation; nothing changes | Nothing changes |
 
@@ -573,9 +582,7 @@ per channel.
   `conversations_count` like any other; that path has no `max_conversations`
   gate (`docs/CONVERSATION_LIMIT_POLICY.md`).
 - **Out of scope** (owner, 2026-10-26; not built): a notice or a rating on a
-  channel; WhatsApp templates; a window per channel; the Telegram department
-  picker's key that hard-codes `telegram:` (a defect from before the close,
-  unrelated to it).
+  channel; WhatsApp templates; a window per channel.
 
 ## Rollout checklist
 

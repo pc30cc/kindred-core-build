@@ -3,28 +3,27 @@
  *
  * Privacy export ZIPs contain raw subject PII and are intentionally
  * resolved through their OWN storage policy — separate from the normal
- * attachment storage provider. This card lets a platform admin set:
- *
- *   - which storage provider holds privacy export artifacts
- *   - whether to fall back to the workspace's attachment storage when
- *     no privacy-export-specific provider is set
+ * attachment storage provider. This card lets a platform admin set which
+ * storage provider holds privacy export artifacts.
  *
  * The selected provider may be any vendor the storage subsystem already
  * supports (local, s3, bunny_storage, …). Provider-specific credentials
  * are stored in app_runtime_config under key 'privacy_export_storage'. The
  * server never sends them back: a stored one shows as saved, and saving
- * with it left blank keeps it (server/routes/adminManagement.ts).
+ * with it left blank keeps it (server/routes/adminManagement.ts). A policy
+ * that could not be loaded is never shown as another one: a save would put
+ * the form over it.
  * Workspace-level overrides live in provider_configs with provider_type
  * 'privacy_export_storage'.
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from '@/i18n';
 import { ShieldAlert, Save, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -37,13 +36,11 @@ type Provider = 'local' | 's3' | 'cloudflare_r2' | 'minio' | 'do_spaces' | 'bunn
 interface PolicyValue {
   provider: Provider;
   config: Record<string, string | undefined>;
-  allow_attachment_fallback: boolean;
 }
 
 const DEFAULT_VALUE: PolicyValue = {
   provider: 'local',
   config: { local_path: '/var/lib/privacy-exports' },
-  allow_attachment_fallback: false,
 };
 
 const PROVIDER_FIELDS: Record<Provider, Array<{ key: string; label: string; placeholder?: string; secret?: boolean }>> = {
@@ -85,33 +82,32 @@ const PROVIDER_FIELDS: Record<Provider, Array<{ key: string; label: string; plac
 };
 
 export function PrivacyExportStorageCard() {
+  const { t } = useTranslation();
   const [value, setValue] = useState<PolicyValue>(DEFAULT_VALUE);
-  // Credentials the server holds for the stored provider (`config.<field>`).
-  const [savedSecrets, setSavedSecrets] = useState<{ provider: Provider; fields: string[] } | null>(null);
-  const [loading, setLoading] = useState(true);
+  // The stored policy's provider, and the credentials the server holds for it
+  // (`config.<field>`); null while no policy is stored.
+  const [stored, setStored] = useState<{ provider: Provider; secrets: string[] } | null>(null);
+  const [state, setState] = useState<'loading' | 'failed' | 'ready'>('loading');
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    (async () => {
+  const load = useCallback(async () => {
+    try {
       const loaded = await adminFetch<{ value: unknown; secretKeysSet?: string[] }>(
         '/api/admin/management/runtime-config/privacy_export_storage',
-      ).catch(() => ({ value: null, secretKeysSet: [] }));
-      if (loaded.value && typeof loaded.value === 'object' && !Array.isArray(loaded.value)) {
-        const v = loaded.value as Record<string, unknown>;
-        const provider = (v.provider as Provider) || 'local';
-        setValue({
-          provider,
-          config: (v.config as Record<string, string | undefined>) || {},
-          allow_attachment_fallback: Boolean(v.allow_attachment_fallback),
-        });
-        setSavedSecrets({
-          provider,
-          fields: (loaded.secretKeysSet ?? []).filter((p) => p.startsWith('config.')).map((p) => p.slice(7)),
-        });
-      }
-      setLoading(false);
-    })();
+      );
+      const v = (loaded.value ?? {}) as { provider?: Provider; config?: Record<string, string | undefined> };
+      setValue(v.provider ? { provider: v.provider, config: v.config || {} } : DEFAULT_VALUE);
+      setStored(v.provider ? {
+        provider: v.provider,
+        secrets: (loaded.secretKeysSet ?? []).filter((p) => p.startsWith('config.')).map((p) => p.slice(7)),
+      } : null);
+      setState('ready');
+    } catch {
+      setState('failed');
+    }
   }, []);
+
+  useEffect(() => { void load(); }, [load]);
 
   const onSave = async () => {
     setSaving(true);
@@ -129,13 +125,15 @@ export function PrivacyExportStorageCard() {
       });
       return;
     }
-    setSaving(false);
     toast({ title: 'Privacy export storage updated' });
+    // What is stored now, and which credentials are: the former provider's went.
+    await load();
+    setSaving(false);
   };
 
   const fields = PROVIDER_FIELDS[value.provider] || [];
   const isSaved = (key: string) =>
-    savedSecrets?.provider === value.provider && savedSecrets.fields.includes(key) && !value.config[key];
+    stored?.provider === value.provider && stored.secrets.includes(key) && !value.config[key];
 
   return (
     <Card className="border-warning/30">
@@ -156,22 +154,32 @@ export function PrivacyExportStorageCard() {
           <AlertDescription className="text-xs space-y-0.5 mt-1">
             <p>1. Workspace privacy-export override (if configured)</p>
             <p>2. Platform default below</p>
-            <p>3. Attachment storage fallback (only if explicitly allowed)</p>
-            <p>4. Otherwise the export job fails with a clear error — never silently writes to /tmp.</p>
+            <p>3. Otherwise the export job fails with a clear error — never silently writes to /tmp.</p>
           </AlertDescription>
         </Alert>
 
-        {loading ? (
+        {state === 'loading' ? (
           <div className="text-sm text-muted-foreground flex items-center gap-2">
             <Loader2 className="w-4 h-4 animate-spin" /> Loading…
           </div>
+        ) : state === 'failed' ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+            {t('adminProviders.privacyExport.loadFailed')}
+            <Button variant="outline" size="sm" onClick={() => { setState('loading'); void load(); }}>
+              {t('common.retry')}
+            </Button>
+          </div>
         ) : (
           <>
+            {!stored && (
+              <p className="text-sm text-warning">{t('adminProviders.privacyExport.nothingSaved')}</p>
+            )}
+
             <div className="space-y-2">
               <Label>Provider</Label>
               <Select
                 value={value.provider}
-                onValueChange={(v) => setValue({ ...value, provider: v as Provider, config: {} })}
+                onValueChange={(v) => setValue({ provider: v as Provider, config: {} })}
               >
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -191,7 +199,7 @@ export function PrivacyExportStorageCard() {
                   <Label className="text-xs">{f.label}</Label>
                   <Input
                     type={f.secret ? 'password' : 'text'}
-                    placeholder={isSaved(f.key) ? 'Saved — leave blank to keep it' : f.placeholder}
+                    placeholder={isSaved(f.key) ? t('adminProviders.privacyExport.savedKey') : f.placeholder}
                     value={value.config[f.key] ?? ''}
                     onChange={(e) =>
                       setValue({ ...value, config: { ...value.config, [f.key]: e.target.value } })
@@ -199,21 +207,6 @@ export function PrivacyExportStorageCard() {
                   />
                 </div>
               ))}
-            </div>
-
-            <div className="flex items-start justify-between gap-4 rounded-md border p-3">
-              <div className="space-y-0.5">
-                <Label className="text-sm">Allow attachment-storage fallback</Label>
-                <p className="text-xs text-muted-foreground">
-                  When enabled, a workspace with no privacy-export-specific provider
-                  may fall back to its general attachment storage. Off by default to
-                  keep PII isolated.
-                </p>
-              </div>
-              <Switch
-                checked={value.allow_attachment_fallback}
-                onCheckedChange={(v) => setValue({ ...value, allow_attachment_fallback: v })}
-              />
             </div>
 
             <div className="flex justify-end">

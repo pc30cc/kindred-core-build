@@ -15,6 +15,11 @@
  *     DNS/IP on every redirect hop (SSRF + DNS-rebinding protection) — see
  *     seoFetch.ts's header comment for the full guarantee list.
  *
+ * One address, one page: an address that only redirects is kept as the
+ * redirect it is, and the page it leads to is audited once, under its own
+ * address, however many addresses lead there. `pagesCrawled` and the plan's
+ * page limit count pages, not redirects.
+ *
  * Limits (`SeoCrawlLimits`, plan-resolved, never trusted from the client)
  * bound pages, depth, wall-clock duration, per-response bytes, total bytes,
  * per-request timeout and inter-request delay — no single site can occupy a
@@ -23,14 +28,17 @@
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import type { SeoCrawlLimits } from '../limits.js';
-import { seoFetch } from './seoFetch.js';
+import { isSafeOutboundUrl } from '../../../../shared/net/hostGuard.js';
+import { seoFetch, type SeoFetchResult } from './seoFetch.js';
 import { parseHtml } from './htmlParse.js';
-import { fetchRobotsInfo, type RobotsInfo } from './robotsInfo.js';
-import { discoverAndFetchSitemaps, type SitemapResult } from './sitemap.js';
+import { locateSite, type RobotsInfo } from './robotsInfo.js';
+import { discoverAndFetchSitemaps } from './sitemap.js';
 import { getRobotsRules, isPathAllowedByRobots } from '../../ai-agent/crawler/robots.js';
 import { canonicalize, isSameDomain, normalizeHost } from '../../ai-agent/crawler/urlRules.js';
 import { heartbeatJob } from '../../jobs/queue.js';
-import { persistPage, type LinkEdgeInput } from '../canonicalRepository.js';
+import { persistPage, REDIRECT_EXTERNAL, type LinkEdgeInput } from '../canonicalRepository.js';
+import { mustSucceed } from '../everyRow.js';
+import { storable } from '../storable.js';
 
 type DiscoveredVia = 'start' | 'link' | 'sitemap';
 
@@ -49,7 +57,8 @@ export interface CrawlSiteArgs {
   workerId: string;
 }
 
-export type TruncationReason = 'max_pages' | 'max_duration' | 'max_total_bytes' | null;
+/** The limit that left a part of the site unseen (`seo_crawls.truncated_by`), null when none did. */
+export type TruncationReason = 'max_pages' | 'max_depth' | 'max_duration' | 'max_total_bytes' | null;
 
 export interface SitemapCoverage {
   sitemapCount: number;
@@ -63,21 +72,31 @@ export interface SitemapCoverage {
 }
 
 const SITEMAP_SAMPLE_CAP = 5000;
+/** Addresses a crawl remembers having had no room for; past this many, some surely stayed out. */
+const LEFT_OUT_CAP = 10_000;
+/** All the sitemaps of a crawl, whatever its plan: the addresses in them stay in memory until it ends. */
+const SITEMAPS_MAX_BYTES = 50 * 1024 * 1024;
 
 export interface CrawlSiteResult {
   pagesDiscovered: number;
   pagesCrawled: number;
   pagesFailed: number;
+  /** Addresses that were not read as a page: closed by robots.txt, or only a redirect to one. */
   pagesSkipped: number;
   robotsSummary: RobotsInfo;
   sitemapSummary: SitemapCoverage;
+  /** The address the visit began at: what clicks are counted from. */
+  startUrl: string;
+  /** Why the first address that gave no page gave none, null when all did. */
+  firstFailure: string | null;
   cancelled: boolean;
   truncatedBy: TruncationReason;
 }
 
 interface QueueItem {
   url: string;
-  depth: number;
+  /** Links followed since the start page, or since the sitemap address the walk went on from. */
+  level: number;
   discoveredVia: DiscoveredVia;
 }
 
@@ -90,22 +109,31 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   const limits = args.limits;
   const canonicalHost = normalizeHost(new URL(args.canonicalUrl).hostname);
   const siteId = args.websiteId || (await resolveWebsiteId(sb, args.crawlId));
-  const deadline = Date.now() + limits.seo_max_duration_seconds * 1000;
+  const startedAt = Date.now();
+  const deadline = startedAt + limits.seo_max_duration_seconds * 1000;
 
-  const robotsSummary = await fetchRobotsInfo(args.canonicalUrl, args.userAgent);
+  const { url: siteUrl, robots: robotsSummary } = await locateSite(args.canonicalUrl, args.userAgent);
   const robotsRules = args.respectRobots
-    ? await getRobotsRules(args.canonicalUrl, args.userAgent)
+    ? await getRobotsRules(siteUrl, args.userAgent)
     : { allow: [], disallow: [] };
 
-  const sitemapResults = await discoverAndFetchSitemaps({
+  // Sitemaps get at most half of the crawl's time and bytes: whatever they are
+  // like, there is room left to read pages.
+  const found = await discoverAndFetchSitemaps({
     canonicalHost,
-    canonicalUrl: args.canonicalUrl,
+    canonicalUrl: siteUrl,
     userAgent: args.userAgent,
     robotsDeclaredSitemaps: robotsSummary.sitemaps,
+    maxBytes: Math.min(SITEMAPS_MAX_BYTES, limits.seo_max_total_bytes / 2),
+    deadline: (startedAt + deadline) / 2,
   });
+  const sitemapResults = found.sitemaps;
+  // What an earlier attempt at this crawl wrote is replaced, not added to.
+  const { error: clearError } = await sb.from('seo_sitemaps').delete().eq('crawl_id', args.crawlId);
+  if (clearError) throw new Error(`seo_sitemaps_clear_failed: ${clearError.message}`);
   if (sitemapResults.length) {
-    await sb.from('seo_sitemaps').insert(
-      sitemapResults.map((sm) => ({
+    const { error } = await sb.from('seo_sitemaps').insert(
+      storable(sitemapResults.map((sm) => ({
         crawl_id: args.crawlId,
         workspace_id: args.workspaceId,
         url: sm.url,
@@ -114,44 +142,58 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
         http_status: sm.httpStatus,
         url_count: sm.urlCount,
         error_message: sm.errorMessage,
-      })),
+      }))),
     );
+    mustSucceed('seo_sitemaps', error);
   }
 
-  const sitemapUrls = new Set<string>();
-  for (const sm of sitemapResults) {
-    for (const raw of sm.urls) {
-      const c = canonicalize(raw);
-      if (c.ok && c.url && isSameDomain(c.url, canonicalHost)) sitemapUrls.add(c.url);
-    }
-  }
+  const sitemapUrls = new Set(sitemapResults.flatMap((sm) => sm.urls));
 
   const seen = new Set<string>();
+  // Addresses of the site a limit left no room for, but for the ones robots.txt
+  // closes: those would not have been read either. One that is visited after
+  // all, because others turned out to be no pages, is taken out again.
+  const leftOut = new Map<string, 'max_pages' | 'max_depth'>();
+  const leaveOut = (url: string, limit: 'max_pages' | 'max_depth') => {
+    if (!seen.has(url) && leftOut.size < LEFT_OUT_CAP && isOpenToCrawlers(url, robotsRules)) leftOut.set(url, limit);
+  };
+  /** True for the one that comes first: every address is visited once. */
+  const claim = (url: string): boolean => {
+    if (seen.has(url)) return false;
+    seen.add(url);
+    leftOut.delete(url);
+    return true;
+  };
   const queue: QueueItem[] = [];
-  const rootCanon = canonicalize(args.canonicalUrl);
-  const rootUrl = rootCanon.ok && rootCanon.url ? rootCanon.url : args.canonicalUrl;
-  seen.add(rootUrl);
-  queue.push({ url: rootUrl, depth: 0, discoveredVia: 'start' });
+  const rootUrl = canonicalize(siteUrl).url ?? siteUrl;
+  claim(rootUrl);
+  queue.push({ url: rootUrl, level: 0, discoveredVia: 'start' });
 
   // Seed additional sitemap-declared URLs so pages with no internal inlink
   // (orphans from a link-graph perspective) still get audited.
   const sitemapSeedBudget = Math.max(0, limits.seo_max_pages_per_crawl - queue.length);
   let seeded = 0;
   for (const u of sitemapUrls) {
-    if (seeded >= sitemapSeedBudget) break;
-    if (seen.has(u)) continue;
-    seen.add(u);
-    queue.push({ url: u, depth: 0, discoveredVia: 'sitemap' });
+    if (seeded >= sitemapSeedBudget) { leaveOut(u, 'max_pages'); continue; }
+    if (!claim(u)) continue;
+    queue.push({ url: u, level: 0, discoveredVia: 'sitemap' });
     seeded++;
   }
+
+  // Clicks from the start page, as far as the walk knows them by now: what the
+  // depth limit counts. A sitemap address has none until a page links to it,
+  // and its links are followed from there meanwhile. The figure that is kept is
+  // worked out on the finished link graph (finalizeCanonicalLinkGraph).
+  const clicks = new Map<string, number>([[rootUrl, 0]]);
 
   const crawledNormalizedUrls = new Set<string>();
   let pagesCrawled = 0;
   let pagesFailed = 0;
   let pagesSkipped = 0;
-  let totalBytes = 0;
+  let totalBytes = found.bytesRead;
+  let firstFailure: string | null = null;
   let cancelled = false;
-  let truncatedBy: TruncationReason = null;
+  let truncatedBy: TruncationReason = found.truncatedBy;
 
   while (queue.length && pagesCrawled < limits.seo_max_pages_per_crawl) {
     if (Date.now() > deadline) { truncatedBy = 'max_duration'; break; }
@@ -174,32 +216,43 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
     const batchSize = Math.max(1, Math.min(limits.seo_crawl_concurrency, limits.seo_max_pages_per_crawl - pagesCrawled));
     const batch = queue.splice(0, batchSize);
 
-    const outcomes = await Promise.all(batch.map((item) => processPage(args, item, canonicalHost, robotsRules, siteId)));
+    const outcomes = await Promise.all(batch.map((item) => processPage(args, item, clicks.get(item.url) ?? null, canonicalHost, robotsRules, siteId, claim)));
 
     for (let i = 0; i < outcomes.length; i++) {
       const outcome = outcomes[i];
       const item = batch[i];
+      totalBytes += outcome.responseBytes;
+      firstFailure ??= outcome.failure ?? null;
+      const known = clicks.get(item.url);
+      // The page a redirect leads to is as far as the address redirecting.
+      if (known !== undefined && (clicks.get(outcome.normalizedUrl) ?? Infinity) > known) clicks.set(outcome.normalizedUrl, known);
       if (outcome.status === 'skipped') { pagesSkipped++; continue; }
       if (outcome.status === 'failed') { pagesFailed++; continue; }
 
       pagesCrawled++;
-      totalBytes += outcome.responseBytes;
       crawledNormalizedUrls.add(outcome.normalizedUrl);
+      if (outcome.normalizedUrl !== item.url) pagesSkipped++;
 
-      if (item.depth < limits.seo_max_depth) {
+      if (known !== undefined) {
         for (const link of outcome.internalLinks) {
-          if (seen.has(link)) continue;
-          if (pagesCrawled + queue.length >= limits.seo_max_pages_per_crawl) break;
-          seen.add(link);
-          queue.push({ url: link, depth: item.depth + 1, discoveredVia: 'link' });
+          if ((clicks.get(link) ?? Infinity) > known + 1) clicks.set(link, known + 1);
         }
+      }
+      const level = known ?? item.level;
+      for (const link of outcome.internalLinks) {
+        if (level >= limits.seo_max_depth) leaveOut(link, 'max_depth');
+        else if (pagesCrawled + queue.length >= limits.seo_max_pages_per_crawl) leaveOut(link, 'max_pages');
+        else if (claim(link)) queue.push({ url: link, level: level + 1, discoveredVia: 'link' });
       }
     }
 
     if (limits.seo_crawl_delay_ms > 0 && queue.length) await sleep(limits.seo_crawl_delay_ms);
   }
 
-  if (!cancelled && truncatedBy === null && queue.length > 0) truncatedBy = 'max_pages';
+  if (!cancelled && truncatedBy === null) {
+    if (queue.length > 0 || [...leftOut.values()].includes('max_pages')) truncatedBy = 'max_pages';
+    else if (leftOut.size > 0) truncatedBy = 'max_depth';
+  }
 
   const validSitemaps = sitemapResults.filter((s) => s.status === 'valid');
   const sitemapSummary: SitemapCoverage = {
@@ -219,24 +272,52 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
     pagesSkipped,
     robotsSummary,
     sitemapSummary,
+    startUrl: rootUrl,
+    firstFailure,
     cancelled,
     truncatedBy,
   };
 }
 
+/** True when the redirects end at a public page of another site (`seoFetch` never opens it). */
+function redirectsToAnotherSite(res: SeoFetchResult, canonicalHost: string): boolean {
+  if (res.error !== 'redirect_blocked' || !res.redirectChain.length || isSameDomain(res.finalUrl, canonicalHost)) return false;
+  // The outbound check asks for https; a page served over http is a working link too.
+  return isSafeOutboundUrl(res.finalUrl.replace(/^http:/i, 'https:'));
+}
+
 interface PageOutcome {
   status: 'crawled' | 'failed' | 'skipped';
+  /** The address asked for, or the page's own when that one only redirects to it. */
   normalizedUrl: string;
   responseBytes: number;
   internalLinks: string[];
+  /** Why there is no page, as the report keeps it (`fetch_error`). */
+  failure?: string;
+}
+
+/** Whether a robots meta tag or header says it; `none` is short for both (`max-image-preview: none` is not that one). */
+function robotsSay(value: string, directive: 'noindex' | 'nofollow'): boolean {
+  return value.includes(directive) || /(?<!preview\s*:\s*)\bnone\b/.test(value);
+}
+
+/** A robots.txt rule is a prefix of the path and its query (`Disallow: /?s=`). */
+function isOpenToCrawlers(address: string, rules: { allow: string[]; disallow: string[] }): boolean {
+  let path = '/';
+  try { const u = new URL(address); path = u.pathname + u.search; } catch { /* keep default */ }
+  return isPathAllowedByRobots(path, rules);
 }
 
 async function processPage(
   args: CrawlSiteArgs,
   item: QueueItem,
+  /** Clicks from the start page, null when no link has led here so far. */
+  depth: number | null,
   canonicalHost: string,
   robotsRules: { allow: string[]; disallow: string[] },
   siteId: string | null,
+  /** Takes an address for this visit; false when it is another one's already. */
+  claim: (url: string) => boolean,
 ): Promise<PageOutcome> {
   const limits = args.limits;
   const normalizedForDefense = canonicalize(item.url);
@@ -248,12 +329,13 @@ async function processPage(
     return { status: 'skipped', normalizedUrl: url, responseBytes: 0, internalLinks: [] };
   }
 
-  let path = '/';
-  try { path = new URL(url).pathname || '/'; } catch { /* keep default */ }
-  if (!isPathAllowedByRobots(path, robotsRules)) {
-    await persist(args, url, url, { discovered_via: item.discoveredVia, depth: item.depth, fetch_error: 'robots_blocked', is_indexable: false }, siteId, []);
-    return { status: 'skipped', normalizedUrl: url, responseBytes: 0, internalLinks: [] };
-  }
+  /** Records an address robots.txt closes to crawlers; false when it is open. */
+  const closed = async (address: string): Promise<boolean> => {
+    if (isOpenToCrawlers(address, robotsRules)) return false;
+    await persist(args, address, address, { discovered_via: item.discoveredVia, depth, fetch_error: 'robots_blocked', is_indexable: false }, siteId, []);
+    return true;
+  };
+  if (await closed(url)) return { status: 'skipped', normalizedUrl: url, responseBytes: 0, internalLinks: [], failure: 'robots_blocked' };
 
   const res = await seoFetch(url, {
     userAgent: args.userAgent,
@@ -262,31 +344,51 @@ async function processPage(
     isUrlAllowed: (candidate) => isSameDomain(candidate, canonicalHost),
   });
 
+  const xRobotsTag = (res.headers?.['x-robots-tag'] || '').toLowerCase();
+
   if (!res.ok || !res.html) {
+    const failure = redirectsToAnotherSite(res, canonicalHost) ? REDIRECT_EXTERNAL : res.error || 'fetch_failed';
     await persist(args, url, res.finalUrl || url, {
       discovered_via: item.discoveredVia,
-      depth: item.depth,
+      depth,
+      // A file (a PDF) is indexed too, unless its header says not to.
+      is_indexable: !robotsSay(xRobotsTag, 'noindex'),
       http_status: res.status ?? null,
       response_time_ms: res.responseTimeMs,
       redirect_chain: res.redirectChain,
-      fetch_error: res.error || 'fetch_failed',
+      fetch_error: failure,
     }, siteId, []);
-    return { status: 'failed', normalizedUrl: url, responseBytes: res.contentLength || 0, internalLinks: [] };
+    return { status: 'failed', normalizedUrl: url, responseBytes: res.contentLength || 0, internalLinks: [], failure };
+  }
+
+  // Where the redirects led, when that is another address of the site and not
+  // the same one written differently (a slash at the end, a tracking code).
+  const landing = res.redirectChain.length ? canonicalize(res.finalUrl).url ?? url : url;
+  if (landing !== url) {
+    await persist(args, url, res.finalUrl, {
+      discovered_via: item.discoveredVia,
+      depth,
+      http_status: res.redirectChain[0].status,
+      response_time_ms: res.responseTimeMs,
+      redirect_chain: res.redirectChain,
+    }, siteId, []);
+    const elsewhere = { status: 'skipped' as const, normalizedUrl: landing, responseBytes: res.contentLength || 0, internalLinks: [] };
+    if (!claim(landing)) return elsewhere;
+    if (await closed(landing)) return { ...elsewhere, failure: 'robots_blocked' };
   }
 
   const parsed = parseHtml(res.html, res.finalUrl || url);
   const isHttps = new URL(res.finalUrl || url).protocol === 'https:';
   const hasMixedContent = isHttps && /\s(?:src|href)\s*=\s*["']http:\/\//i.test(res.html);
-  const metaRobotsLower = (parsed.metaRobots || '').toLowerCase();
-  const xRobotsTag = (res.headers?.['x-robots-tag'] || '').toLowerCase();
-  const isNoindex = metaRobotsLower.includes('noindex') || xRobotsTag.includes('noindex');
-  const isNofollow = metaRobotsLower.includes('nofollow') || xRobotsTag.includes('nofollow');
+  const robotsValues = `${(parsed.metaRobots || '').toLowerCase()}, ${xRobotsTag}`;
+  const isNoindex = robotsSay(robotsValues, 'noindex');
+  const isNofollow = robotsSay(robotsValues, 'nofollow');
 
   let canonicalStatus: 'missing' | 'self' | 'points_elsewhere' | 'invalid' = 'missing';
   if (parsed.canonicalUrl) {
     const canon = canonicalize(parsed.canonicalUrl);
     if (!canon.ok || !canon.url) canonicalStatus = 'invalid';
-    else canonicalStatus = canon.url === url ? 'self' : 'points_elsewhere';
+    else canonicalStatus = canon.url === landing ? 'self' : 'points_elsewhere';
   }
 
   const internalLinks: string[] = [];
@@ -309,14 +411,15 @@ async function processPage(
     });
   }
 
-  await persist(args, url, res.finalUrl || url, {
+  await persist(args, landing, res.finalUrl || url, {
     discovered_via: item.discoveredVia,
-    depth: item.depth,
+    depth,
     http_status: res.status ?? null,
     content_type: res.contentType || null,
-    response_time_ms: res.responseTimeMs,
+    // The redirects, and the time they took, are the other address's.
+    response_time_ms: landing === url ? res.responseTimeMs : res.lastHopMs ?? res.responseTimeMs,
     response_bytes: res.contentLength || null,
-    redirect_chain: res.redirectChain,
+    redirect_chain: landing === url ? res.redirectChain : [],
     title: parsed.title,
     title_length: parsed.title?.length ?? null,
     meta_description: parsed.metaDescription,
@@ -347,7 +450,7 @@ async function processPage(
     crawled_at: new Date().toISOString(),
   }, siteId, linkRows);
 
-  return { status: 'crawled', normalizedUrl: url, responseBytes: res.contentLength || 0, internalLinks };
+  return { status: 'crawled', normalizedUrl: landing, responseBytes: res.contentLength || 0, internalLinks };
 }
 
 /**

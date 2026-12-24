@@ -1,7 +1,7 @@
 /**
  * AI Agent — Playground engine.
  *
- * Phase 1: same backend pipeline that real auto-reply will use in Phase 2,
+ * The knowledge and the strategy of an answer to a visitor (previewTurn.ts),
  * but with run_type='playground' and NO message insertion into any
  * conversation. Safe to call from the operator UI.
  */
@@ -9,9 +9,14 @@ import type { ServerConfig } from '../../config.js';
 import { executeAICompletionWithConfig, resolveAIConfig } from '../ai/index.js';
 import type { AIConfig } from '../../../shared/ai/types.js';
 import { getOrCreateSettings } from './settings.js';
-import { retrieveSources } from './retrieval.js';
 import { buildSystemPrompt, buildUserPrompt } from './prompt.js';
-import { decide, postValidateAnswer, type DecisionAction } from './policy.js';
+import { postValidateAnswer } from './policy.js';
+import {
+  decidePreview, loadPreviewSources, previewSourceRows,
+  type PreviewAction, type PreviewSourceRow,
+} from './previewTurn.js';
+import { loadAiAgentRuntimeConfig } from './runtimeConfig.js';
+import { detectTopics } from './topics/detector.js';
 import { logRun } from './logs.js';
 
 export interface PlaygroundInput {
@@ -28,16 +33,9 @@ export interface PlaygroundInput {
 }
 
 export interface PlaygroundResult {
-  action: DecisionAction;
+  action: PreviewAction;
   answer: string | null;
-  retrievedArticles: Array<{
-    id: string;
-    kind: 'qna' | 'kb_article';
-    title: string;
-    slug?: string | null;
-    locale?: string | null;
-    score: number;
-  }>;
+  retrievedArticles: PreviewSourceRow[];
   confidence: number;
   provider: string | null;
   model: string | null;
@@ -57,28 +55,22 @@ export async function runPlayground(
     : settings;
 
   const aiConfig = input.modelConfig ?? (await resolveAIConfig(config, input.workspaceId));
-  const sources = await retrieveSources(
-    config,
-    input.workspaceId,
-    input.question,
-    input.locale,
-    5,
-  );
+  const runtimeCfg = await loadAiAgentRuntimeConfig(config, input.workspaceId).catch(() => null);
+  const { sources, hybridUsed } = await loadPreviewSources(config, {
+    workspaceId: input.workspaceId,
+    question: input.question,
+    locale: input.locale,
+  });
 
-  const decision = decide({
+  const { strategy, ...decision } = decidePreview({
     settings: effectiveSettings,
     question: input.question,
     sources,
+    hybridUsed,
+    topicMatched: detectTopics(input.question, runtimeCfg?.topics || []).detectedTopics.length > 0,
   });
 
-  const retrievedSummary = sources.map((s) => ({
-    id: s.id,
-    kind: s.kind,
-    title: s.title,
-    slug: s.slug ?? null,
-    locale: s.locale ?? null,
-    score: Number(s.score.toFixed(3)),
-  }));
+  const retrievedSummary = previewSourceRows(sources);
 
   // Branches that don't need an LLM call
   if (decision.action !== 'answer') {
@@ -89,7 +81,7 @@ export async function runPlayground(
       status: decision.action === 'handoff' ? 'handoff' : 'no_answer',
       inputText: input.question,
       outputText: null,
-      skipReason: decision.reason ?? null,
+      skipReason: decision.reason,
       provider: aiConfig?.provider ?? null,
       model: aiConfig?.model || null,
       kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
@@ -136,7 +128,7 @@ export async function runPlayground(
   }
 
   const systemPrompt = buildSystemPrompt(effectiveSettings, input.locale);
-  const userPrompt = buildUserPrompt(input.question, sources);
+  const userPrompt = buildUserPrompt(input.question, sources, strategy, { conflictDetected: strategy.conflictDetected });
 
   try {
     const result = await executeAICompletionWithConfig(config, aiConfig, {
@@ -144,11 +136,14 @@ export async function runPlayground(
       prompt: userPrompt,
       systemPrompt,
       maxTokens: 600,
-      temperature: settings.answer_guidance === 'creative' ? 0.6 : settings.answer_guidance === 'balanced' ? 0.4 : 0.2,
+      temperature: effectiveSettings.answer_guidance === 'creative' ? 0.6 : effectiveSettings.answer_guidance === 'balanced' ? 0.4 : 0.2,
       billing: { entryPoint: 'agent_playground' },
     });
 
-    const valid = postValidateAnswer(result.text);
+    const valid = postValidateAnswer(result.text, {
+      groundingMode: strategy.groundingMode,
+      escalateOnUncertainty: settings.handoff_when_no_kb_match !== false,
+    });
     if (!valid.ok) {
       const runId = await logRun(config, {
         workspaceId: input.workspaceId,

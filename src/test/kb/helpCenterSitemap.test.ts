@@ -92,6 +92,14 @@ describe('the help center sitemap', () => {
     expect(res.text).toContain('/help/en/c/start</loc>');
   });
 
+  it('writes a slug in another alphabet encoded', async () => {
+    h.tables.knowledge_base_categories[0].slug = 'خرید';
+    h.tables.knowledge_base_articles = [{ id: '1', workspace_id: WS, status: 'published', locale: 'fa', slug: 'راهنمای-خرید', updated_at: null }];
+    const { text } = await sitemap();
+    expect(text).toContain(`/help/en/c/${encodeURIComponent('خرید')}</loc>`);
+    expect(text).toContain(`/help/fa/a/${encodeURIComponent('راهنمای-خرید')}</loc>`);
+  });
+
   it('a small help center is one read', async () => {
     h.tables.knowledge_base_articles = articles(3);
     expect(slugsIn((await sitemap()).text)).toEqual(['a-0', 'a-1', 'a-2']);

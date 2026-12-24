@@ -4,28 +4,30 @@
  * Fires a soft 2-note Web Audio chime when a visitor writes in a
  * conversation that is this operator's to answer: their own, an unassigned
  * one, or — for a supervisor watching "All conversations" — anyone's (the
- * banner's rule, passesScope). It used to chime for every visitor message in
+ * banner's rule, concernsOperator: never spam, nor what the AI is answering).
+ * It used to chime for every visitor message in
  * the workspace, a colleague's chats included. Listens for the
  * `inbox:new-message` CustomEvent that `useInboxListRealtime` dispatches,
  * from the app shell, so it rings on every page, not only on the Inbox.
  *
- * Settings precedence (most authoritative first):
- *   1. localStorage `operator_message_sound_enabled` (per-device override).
- *      '0' / 'false' → muted regardless of server prefs.
- *      '1' / 'true'  → on regardless of server prefs.
- *   2. Server NotificationPrefs.disable_all       → muted
- *   3. Server NotificationPrefs.play_sound        → on/off
- *   4. Server NotificationPrefs.quiet_hours_*     → muted in window
- *   5. Server NotificationPrefs.push_scope        → which conversations
+ * What silences it (most authoritative first):
+ *   1. NotificationPrefs.disable_all ("Pause everything") and quiet_hours_*
+ *      (in the window): always.
+ *   2. localStorage `operator_message_sound_enabled`, the Inbox's speaker
+ *      button: this device's own choice, on ('on') or off ('0'), instead of
+ *   3. NotificationPrefs.play_sound, the account's. Changing that one in
+ *      Settings forgets this device's choice. A '1' stored by an earlier
+ *      version meant only "not muted here", so it is no choice.
+ *   4. NotificationPrefs.push_scope: which conversations.
  *
  * Throttle: at most one chime per 1.5s (rapid bursts collapse).
  * Autoplay: AudioContext is created lazily and resumed on the first user
  * gesture; until then the chime is silently dropped (browser policy).
  */
-import { useEffect, useRef } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import type { NotificationPrefs } from '@/lib/notifications-api';
-import { passesScope, resolveAssignee } from './operatorBrowserNotification';
+import { useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { fetchNotificationPrefs, type NotificationPrefs } from '@/lib/notifications-api';
+import { concernsOperator, resolveHolder } from './operatorBrowserNotification';
 
 const LS_KEY = 'operator_message_sound_enabled';
 const THROTTLE_MS = 1500;
@@ -53,24 +55,49 @@ function ensureAudioCtx(): AudioContext | null {
 function readLocalOverride(): boolean | null {
   try {
     const v = window.localStorage.getItem(LS_KEY);
-    if (v === null) return null;
     if (v === '0' || v === 'false') return false;
-    if (v === '1' || v === 'true') return true;
-    return null;
+    return v === 'on' ? true : null;
   } catch {
     return null;
   }
 }
 
-/** Per-device mute toggle (used by the inbox header icon). */
-export function getOperatorMessageSoundEnabled(): boolean {
-  const local = readLocalOverride();
-  if (local !== null) return local;
-  return true; // default ON — server prefs may still mute it.
+/** This device's own choice; null forgets it, and the account's setting applies. */
+export function setOperatorMessageSoundEnabled(enabled: boolean | null): void {
+  try {
+    if (enabled === null) window.localStorage.removeItem(LS_KEY);
+    else window.localStorage.setItem(LS_KEY, enabled ? 'on' : '0');
+  } catch { /* swallow */ }
+  try { window.dispatchEvent(new CustomEvent('operator-message-sound-changed')); } catch { /* swallow */ }
 }
-export function setOperatorMessageSoundEnabled(enabled: boolean): void {
-  try { window.localStorage.setItem(LS_KEY, enabled ? '1' : '0'); } catch { /* swallow */ }
-  try { window.dispatchEvent(new CustomEvent('operator-message-sound-changed', { detail: { enabled } })); } catch { /* swallow */ }
+
+/** Whether a sound may play at all outside quiet hours: the device's choice, else the account's. */
+function soundIsOn(prefs: NotificationPrefs | null | undefined): boolean {
+  if (prefs?.disable_all) return false;
+  return readLocalOverride() ?? prefs?.play_sound ?? true;
+}
+
+/**
+ * The Inbox's speaker button: `on` is what the chime will do, not only what
+ * was pressed here. `paused` when "Pause everything" is on, which no device
+ * overrides.
+ */
+export function useOperatorMessageSound(): { on: boolean; paused: boolean } {
+  // The entry the shell reads (useOperatorInboxAlerts) and Settings writes.
+  const { data } = useQuery<{ prefs: NotificationPrefs }>({
+    queryKey: ['notification-prefs'], queryFn: fetchNotificationPrefs, enabled: false,
+  });
+  const [, setChanges] = useState(0);
+  useEffect(() => {
+    const onChange = () => setChanges((n) => n + 1);
+    window.addEventListener('operator-message-sound-changed', onChange);
+    window.addEventListener('storage', onChange); // pressed in another tab
+    return () => {
+      window.removeEventListener('operator-message-sound-changed', onChange);
+      window.removeEventListener('storage', onChange);
+    };
+  }, []);
+  return { on: soundIsOn(data?.prefs), paused: !!data?.prefs?.disable_all };
 }
 
 function isInQuietHours(prefs: NotificationPrefs | null | undefined): boolean {
@@ -126,19 +153,9 @@ export function playOperatorChime(): void {
   playChime();
 }
 
-/**
- * Whether the operator's sound settings let the chime ring now (the device's
- * own switch, then "disable all", "play a sound" and quiet hours).
- */
+/** Whether the operator's sound settings let the chime ring now. */
 export function chimeAllowedByPrefs(prefs: NotificationPrefs | null | undefined): boolean {
-  const local = readLocalOverride();
-  if (local === false) return false;
-  if (prefs) {
-    if (prefs.disable_all) return false;
-    if (!prefs.play_sound) return false;
-    if (isInQuietHours(prefs)) return false;
-  }
-  return true;
+  return soundIsOn(prefs) && !isInQuietHours(prefs);
 }
 
 /**
@@ -185,10 +202,10 @@ export function useOperatorMessageChime(
       // Whose conversation it is: a colleague's chats are theirs.
       const { viewerId, othersVisible } = optionsRef.current;
       const conversationId = detail.conversation_id ? String(detail.conversation_id) : '';
-      const assignee = conversationId
-        ? await resolveAssignee(qc, wsRef.current, conversationId)
+      const holder = conversationId
+        ? await resolveHolder(qc, wsRef.current, conversationId)
         : undefined;
-      if (!passesScope(prefs?.push_scope ?? 'all', assignee, viewerId, othersVisible?.() ?? false)) return;
+      if (!concernsOperator(prefs?.push_scope ?? 'all', holder, viewerId, othersVisible?.() ?? false)) return;
 
       playOperatorChime();
     };

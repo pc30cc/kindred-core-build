@@ -175,7 +175,10 @@ Combined 8 non-test files, all **THIRD-PARTY or generic**:
   authenticated key with a real Supabase JWT. They remain as a defense-in-
   depth layer that would only matter if something somehow presented a
   live Supabase Auth JWT again — a path this closure pass has audited and
-  closed (item 9). They are not deleted because dropping RLS policies is
+  closed (item 9). That is about this application only: a Supabase project
+  whose Data API is on applies the same policies to that API's callers, so a
+  project used as the database closes it (`docs/DATABASE.md` §3c, step 4).
+  They are not deleted because dropping RLS policies is
   out of scope for an auth-migration pass and touches database security
   posture unrelated to GoTrue specifically.
 

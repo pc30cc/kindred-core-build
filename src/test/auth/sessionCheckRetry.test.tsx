@@ -22,8 +22,13 @@ function Where() {
   return <span data-testid="where">{useLocation().pathname}</span>;
 }
 function SignIn() {
-  const { signIn, user } = useAuth();
-  return <button onClick={() => void signIn({ email: 'op@test.local', password: 'x' })}>{user ? 'signed in' : 'sign in'}</button>;
+  const { signIn, user, isLoading, refreshSession } = useAuth();
+  return (
+    <>
+      <button onClick={() => void signIn({ email: 'op@test.local', password: 'x' })}>{user && !isLoading ? 'signed in' : 'sign in'}</button>
+      <button onClick={() => void refreshSession()}>refresh</button>
+    </>
+  );
 }
 
 const mount = (path = '/ws_1/inbox') => render(
@@ -118,5 +123,24 @@ describe('a session check that fails', () => {
     late({ status: 200, body: { user: null } });
     await wait(0);
     expect(screen.getByText('signed in')).toBeTruthy();
+  });
+
+  it('a refresh that fails is asked again too, and who was signed in before it no longer counts', async () => {
+    answer = async () => ({ status: 200, body: USER });
+    mount('/auth/login');
+    await wait(0);
+    expect(screen.getByText('signed in')).toBeTruthy();
+
+    answer = async () => ({ status: 503, body: {} });
+    fireEvent.click(screen.getByText('refresh'));
+    await wait(0);
+    expect(screen.getByText('sign in')).toBeTruthy();
+
+    answer = async () => ({ status: 200, body: { user: null } });
+    await wait(1_000);
+    expect(checks).toBe(3);
+    expect(screen.getByText('sign in')).toBeTruthy();
+    await wait(60_000);
+    expect(checks).toBe(3);
   });
 });

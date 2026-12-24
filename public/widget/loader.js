@@ -563,23 +563,42 @@
     } catch (_) { /* no fetch — stay anonymous */ }
   }
 
-  // WHMCS retains the conversation at logout; eager store contexts rotate
-  // on logout. Both commit the subject only after a successful bootstrap.
-  function commerceSubjectChanged(workspaceId) {
+  // Who is signed in, as this page says it. A shop whose page carries only an
+  // assertion (WooCommerce) names its customer inside it: read here to tell two
+  // people apart, never as proof. Anything unreadable says nothing. Its mark
+  // has a key of its own, since a shop and a WHMCS on one address number their
+  // people separately.
+  function commerceSubject() {
     var subject = attr("data-commerce-subject");
+    var assertion = attr("data-commerce-assertion");
+    if (subject || !assertion || attr("data-commerce-context-url")) return subject;
+    try {
+      var id = JSON.parse(atob(assertion.split(".")[0].replace(/-/g, "+").replace(/_/g, "/"))).external_customer_id;
+      return id ? "u" + id : null;
+    } catch (_) { return null; }
+  }
+  function commerceSubjectKey(workspaceId) {
+    return "gs:csub:" + workspaceId + (attr("data-commerce-subject") ? "" : ":store");
+  }
+
+  // WHMCS and WooCommerce retain the conversation at logout; eager store
+  // contexts rotate on logout. All commit the subject only after a successful
+  // bootstrap.
+  function commerceSubjectChanged(workspaceId) {
+    var subject = commerceSubject();
     var eager = attr("data-commerce-context-eager") === "true";
     if (!subject || !workspaceId || (!eager && subject.charAt(0) !== "u")) return false;
     var previous = null;
-    try { previous = window.localStorage.getItem("gs:csub:" + workspaceId); } catch (_) { return eager; }
+    try { previous = window.localStorage.getItem(commerceSubjectKey(workspaceId)); } catch (_) { return eager; }
     return (!previous && eager)
       || (!!previous && previous.charAt(0) === "u" && previous !== subject);
   }
 
   function rememberCommerceSubject(workspaceId) {
-    var subject = attr("data-commerce-subject");
+    var subject = commerceSubject();
     if (!subject || !workspaceId) return;
     if (subject.charAt(0) !== "u" && attr("data-commerce-context-eager") !== "true") return;
-    try { window.localStorage.setItem("gs:csub:" + workspaceId, subject); } catch (_) {}
+    try { window.localStorage.setItem(commerceSubjectKey(workspaceId), subject); } catch (_) {}
   }
 
   function getApiBase() {
@@ -871,8 +890,8 @@
     // nudge can appear before the heavy runtime bundle is fetched: its
     // visitor side arrives with its engine (startSmart).
     try {
-      if (config.smart && config.smart.enabled &&
-          config.smart.rules && config.smart.rules.length) {
+      var smart = config.smart;
+      if (smart && smart.enabled && ((smart.rules && smart.rules.length) || (smart.aiProactive && smart.aiProactive.enabled))) {
         startSmart(config);
       }
     } catch (e) { warn("smart init failed", e); }
@@ -2639,7 +2658,7 @@
   // surfaces, the AI proactive nudge) arrives with its engine: it is
   // src/lib/widget/smartClient.js, appended to smart-engine.js by
   // scripts/build-smart-engine.mjs, so only a site whose workspace has
-  // active rules downloads it, in the request it makes for the engine. It
+  // active rules or the AI nudge downloads it, in the request it makes for the engine. It
   // reads the loader's state through `host`.
   function startSmart(config) {
     if (smartStarted) return;
@@ -3206,7 +3225,8 @@
       utm_campaign: trackQuery.utm_campaign || null,
       utm_term: trackQuery.utm_term || null,
       utm_content: trackQuery.utm_content || null,
-      language: (configData.locale || document.documentElement.lang || navigator.language || null),
+      // The visitor's language, not the one the widget speaks.
+      language: (navigator.language || document.documentElement.lang || configData.locale || null),
     }, tokenNow())
       .then(function (r) { return r.json(); })
       .then(function (data) {

@@ -12,6 +12,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { readRows } from '../../lib/pagedRows.js';
+import { carriesCredential } from '../../lib/credentialShapes.js';
 import { csvFile } from '../../../shared/csv.js';
 import { recordAiAgentDebugEvent } from './debugEvents.js';
 import {
@@ -99,6 +100,7 @@ function tzOffsetMinutes(date: Date, tz: string): number {
   return (asUTC - date.getTime()) / 60000;
 }
 
+/** `day` may run past the month's end: it is a calendar day, whatever the zone's offset. */
 function utcFromWallClock(year: number, month1: number, day: number, h: number, m: number, tz: string): Date {
   const naiveUtc = Date.UTC(year, month1 - 1, day, h, m, 0);
   let guess = new Date(naiveUtc);
@@ -207,35 +209,29 @@ export async function computeNextRunAt(
     return { next_run_at: new Date(from.getTime() + ms), resolved_timezone: tz, warning };
   }
 
-  if (schedule.frequency === 'daily') {
-    const t = partsInTz(from, tz);
-    let candidate = utcFromWallClock(t.year, t.month, t.day, hhmm.h, hhmm.m, tz);
-    if (candidate.getTime() <= from.getTime()) {
-      const tomorrow = new Date(Date.UTC(t.year, t.month - 1, t.day) + 86_400_000);
-      const tt = partsInTz(tomorrow, tz);
-      candidate = utcFromWallClock(tt.year, tt.month, tt.day, hhmm.h, hhmm.m, tz);
+  const t = partsInTz(from, tz);
+  /** The first `time_of_day` after `from`, `daysAhead` calendar days from today or `stepDays` later. */
+  const firstAfter = (daysAhead: number, stepDays: number): Date => {
+    let days = daysAhead;
+    let candidate = utcFromWallClock(t.year, t.month, t.day + days, hhmm.h, hhmm.m, tz);
+    // A run is never planned in the past: a schedule left there is due again on every poll.
+    while (candidate.getTime() <= from.getTime()) {
+      days += stepDays;
+      candidate = utcFromWallClock(t.year, t.month, t.day + days, hhmm.h, hhmm.m, tz);
     }
-    return { next_run_at: candidate, resolved_timezone: tz, warning };
+    return candidate;
+  };
+
+  if (schedule.frequency === 'daily') {
+    return { next_run_at: firstAfter(0, 1), resolved_timezone: tz, warning };
   }
 
   // weekly
   const meta = (schedule.metadata || {}) as Record<string, unknown>;
   const targetWeekday = typeof meta.weekday === 'number' && meta.weekday >= 0 && meta.weekday <= 6
     ? (meta.weekday as number) : null;
-  const t = partsInTz(from, tz);
-  let candidate = utcFromWallClock(t.year, t.month, t.day, hhmm.h, hhmm.m, tz);
-  if (targetWeekday == null) {
-    if (candidate.getTime() <= from.getTime()) {
-      candidate = new Date(candidate.getTime() + 7 * 86_400_000);
-    }
-  } else {
-    let daysAhead = (targetWeekday - t.weekday + 7) % 7;
-    if (daysAhead === 0 && candidate.getTime() <= from.getTime()) daysAhead = 7;
-    const target = new Date(Date.UTC(t.year, t.month - 1, t.day) + daysAhead * 86_400_000);
-    const tt = partsInTz(target, tz);
-    candidate = utcFromWallClock(tt.year, tt.month, tt.day, hhmm.h, hhmm.m, tz);
-  }
-  return { next_run_at: candidate, resolved_timezone: tz, warning };
+  const daysAhead = targetWeekday == null ? 0 : (targetWeekday - t.weekday + 7) % 7;
+  return { next_run_at: firstAfter(daysAhead, 7), resolved_timezone: tz, warning };
 }
 
 export async function listRegressionSchedules(
@@ -529,8 +525,13 @@ export async function runRegressionBatch(
   if (batch.status === 'queued') {
     await sb.from('ai_agent_regression_batches')
       .update({ status: 'running', started_at: new Date().toISOString() })
-      .eq('id', batchId);
+      .eq('id', batchId).eq('status', 'queued');
   }
+
+  // Progress and the end are written while the batch runs, never over a cancel
+  // and its record (cancelRegressionBatch).
+  const whileRunning = (patch: Record<string, unknown>) => sb.from('ai_agent_regression_batches')
+    .update(patch).eq('id', batchId).eq('status', 'running');
 
   // Resolve schedule config (or defaults).
   let includeEnabledOnly = true;
@@ -557,31 +558,31 @@ export async function runRegressionBatch(
   // Hard guard: a retry batch must NEVER fall back to the full enabled-case set.
   if (retryIds !== null) {
     if (retryIds.length === 0) {
-      await sb.from('ai_agent_regression_batches').update({
+      await whileRunning({
         status: 'failed',
         finished_at: new Date().toISOString(),
         last_error: 'no_retry_cases_found',
-      }).eq('id', batchId);
+      });
       return { ok: false, total: 0, passed: 0, failed: 0, errored: 0, error: 'no_retry_cases_found' };
     }
     q = q.in('id', retryIds);
   }
   const { data: cases, error: casesErr } = await q.order('created_at', { ascending: true }).limit(maxCases);
   if (casesErr) {
-    await sb.from('ai_agent_regression_batches').update({
+    await whileRunning({
       status: 'failed',
       finished_at: new Date().toISOString(),
       last_error: `cases_query_failed:${casesErr.message}`,
-    }).eq('id', batchId);
+    });
     return { ok: false, total: 0, passed: 0, failed: 0, errored: 0, error: casesErr.message };
   }
   const list = cases || [];
   if (retryIds !== null && list.length === 0) {
-    await sb.from('ai_agent_regression_batches').update({
+    await whileRunning({
       status: 'failed',
       finished_at: new Date().toISOString(),
       last_error: 'no_retry_cases_found',
-    }).eq('id', batchId);
+    });
     return { ok: false, total: 0, passed: 0, failed: 0, errored: 0, error: 'no_retry_cases_found' };
   }
   const startedAtMs = Date.now();
@@ -589,22 +590,18 @@ export async function runRegressionBatch(
   baseMeta.current_case_index = 0;
   baseMeta.current_test_case_id = null;
   baseMeta.last_progress_at = new Date().toISOString();
-  await sb.from('ai_agent_regression_batches').update({
-    total_cases: list.length, metadata: baseMeta,
-  }).eq('id', batchId);
+  await whileRunning({ total_cases: list.length, metadata: baseMeta });
 
   let passed = 0, failed = 0, errored = 0;
   let cancelled = false;
   for (let i = 0; i < list.length; i++) {
     const tc = list[i];
     // Cooperative cancellation: re-check status before each case.
-    if (i > 0 && i % 1 === 0) {
-      const { data: cur } = await sb
-        .from('ai_agent_regression_batches')
-        .select('status,metadata')
-        .eq('id', batchId).maybeSingle();
-      if (cur?.status === 'cancelled') { cancelled = true; break; }
-    }
+    const { data: cur } = await sb
+      .from('ai_agent_regression_batches')
+      .select('status')
+      .eq('id', batchId).maybeSingle();
+    if (cur?.status === 'cancelled') { cancelled = true; break; }
     try {
       let result: DryRunResult;
       try {
@@ -703,9 +700,7 @@ export async function runRegressionBatch(
       };
       if (total % 5 === 0 || total === list.length || i === 0) {
         const passRate = total > 0 ? passed / total : null;
-        await sb.from('ai_agent_regression_batches').update({
-          passed, failed, errored, pass_rate: passRate, metadata: progressMeta,
-        }).eq('id', batchId);
+        await whileRunning({ passed, failed, errored, pass_rate: passRate, metadata: progressMeta });
       }
     } catch (caseErr) {
       // Last-resort: don't abort whole batch.
@@ -738,22 +733,29 @@ export async function runRegressionBatch(
     duration_ms: Date.now() - startedAtMs,
     avg_case_duration_ms: total > 0 ? Math.round((Date.now() - startedAtMs) / total) : 0,
   };
-  if (cancelled) {
-    // Preserve cancellation status; just update counters + final metadata.
-    await sb.from('ai_agent_regression_batches').update({
-      passed, failed, errored, pass_rate: passRate,
+  if (!cancelled) {
+    const { data: completed, error: completeError } = await whileRunning({
+      status: 'completed',
+      passed, failed, errored,
+      pass_rate: passRate,
       finished_at: new Date().toISOString(),
       metadata: finalMeta,
-    }).eq('id', batchId);
+    }).select('id').maybeSingle();
+    if (completeError) throw new Error(completeError.message);
+    // Cancelled during the last case.
+    cancelled = !completed;
+  }
+  if (cancelled) {
+    // The status stays, and so does who cancelled it and when: only the
+    // counters and the progress are added.
+    const { data: cur } = await sb.from('ai_agent_regression_batches').select('metadata').eq('id', batchId).maybeSingle();
+    await sb.from('ai_agent_regression_batches').update({
+      passed, failed, errored, pass_rate: passRate, total_cases: list.length,
+      finished_at: new Date().toISOString(),
+      metadata: { ...((cur?.metadata as Record<string, unknown> | null) || {}), ...finalMeta },
+    }).eq('id', batchId).eq('status', 'cancelled');
     return { ok: true, total, passed, failed, errored, error: 'cancelled' };
   }
-  await sb.from('ai_agent_regression_batches').update({
-    status: 'completed',
-    passed, failed, errored,
-    pass_rate: passRate,
-    finished_at: new Date().toISOString(),
-    metadata: finalMeta,
-  }).eq('id', batchId);
 
   // E11 — internal alert event for failed scheduled batches.
   // Self-host only: writes to ai_agent_debug_events. NO external webhook,
@@ -804,7 +806,10 @@ export async function cancelRegressionBatch(
     .in('status', ['queued', 'running'])
     .select('status').maybeSingle();
   if (error) return { ok: false, status: cur.status as RegressionBatch['status'], error: error.message };
-  return { ok: true, status: (upd?.status as RegressionBatch['status']) || 'cancelled' };
+  if (upd) return { ok: true, status: 'cancelled' };
+  // It ended since the read above.
+  const { data: ended } = await sb.from('ai_agent_regression_batches').select('status').eq('id', batchId).maybeSingle();
+  return { ok: true, status: (ended?.status as RegressionBatch['status']) || 'completed', idempotent: true };
 }
 
 export async function retryFailedRegressionBatch(
@@ -883,6 +888,8 @@ interface OverviewRunRow {
 export async function getRegressionOverview(
   config: ServerConfig,
   workspaceId: string,
+  /** How a failure reason is written (services/ai/modelNames.ts). */
+  reasonOf: (reason: string) => string = String,
 ): Promise<RegressionOverview> {
   const sb = getServiceClient(config);
   const now = Date.now();
@@ -939,7 +946,8 @@ export async function getRegressionOverview(
     for (const r of (runs || []) as OverviewRunRow[]) {
       if (r.status === 'errored') erroredRunsCount += 1;
       for (const reason of (r.failure_reasons || []) as string[]) {
-        const key = String(reason).split(':')[0] || String(reason);
+        const text = reasonOf(String(reason));
+        const key = text.split(':')[0] || text;
         counts.set(key, (counts.get(key) || 0) + 1);
       }
       const seen = new Set<string>();
@@ -969,14 +977,15 @@ export async function getRegressionOverview(
   };
 }
 
-// E11.1 — strip any value/key containing storage paths, URLs, tokens, or
-// credentials. Defense-in-depth so titles or future fields cannot leak file
-// URLs / signed URLs / secrets into exported CSV.
-const FORBIDDEN_RX = /(storage_path|storage_url|signed_url|public_url|token|secret|password|credential|api_key|access_key|bucket|x-amz|\/storage\/v1\/object)/i;
+// E11.1 — strip any key that names a storage path, URL, token or credential,
+// and any value that carries one (lib/credentialShapes.ts: by its shape, so a
+// title such as "Reset your password" stays). Defense-in-depth so titles or
+// future fields cannot leak file URLs / signed URLs / secrets into exported CSV.
+const FORBIDDEN_KEY_RX = /(storage_path|storage_url|signed_url|public_url|token|secret|password|credential|api_key|access_key|bucket|x-amz|\/storage\/v1\/object)/i;
 function sanitizeString(s: string): string {
   if (!s) return s;
-  if (FORBIDDEN_RX.test(s)) return '[redacted]';
-  // Strip any URL-ish path that looks like an object path even without keywords above.
+  if (carriesCredential(s)) return '[redacted]';
+  // Strip any URL-ish path that looks like an object path even without a shape above.
   if (/https?:\/\/\S+/i.test(s) && /\/(storage|object|sign)\//i.test(s)) return '[redacted]';
   return s;
 }
@@ -987,7 +996,7 @@ function sanitizeValue(v: unknown): unknown {
   if (typeof v === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-      if (FORBIDDEN_RX.test(k)) { out[k] = '[redacted]'; continue; }
+      if (FORBIDDEN_KEY_RX.test(k)) { out[k] = '[redacted]'; continue; }
       out[k] = sanitizeValue(val);
     }
     return out;
@@ -1015,6 +1024,8 @@ interface CsvRunRow {
 export async function exportRegressionBatchCsv(
   config: ServerConfig,
   batchId: string,
+  /** How a failure reason is written (services/ai/modelNames.ts). */
+  reasonOf: (reason: string) => string = String,
 ): Promise<{ workspaceId: string; filename: string; csv: string } | null> {
   const sb = getServiceClient(config);
   const { data: batch } = await sb.from('ai_agent_regression_batches').select('id,workspace_id,created_at').eq('id', batchId).maybeSingle();
@@ -1042,7 +1053,7 @@ export async function exportRegressionBatchCsv(
       csvValue(tc.expected_behavior || ''),
       csvValue(r.actual_status),
       csvValue(r.confidence ?? ''),
-      csvValue(r.failure_reasons || []),
+      csvValue((r.failure_reasons || []).map(reasonOf)),
       csvValue(types),
       csvValue(titles),
       csvValue(r.created_at),

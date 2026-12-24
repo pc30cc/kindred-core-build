@@ -59,6 +59,7 @@ export interface FakeQuery extends PromiseLike<Result> {
   gt(col?: string, value?: unknown): FakeQuery;
   lt(col?: string, value?: unknown): FakeQuery;
   limit(n: number): FakeQuery;
+  range(from: number, to: number): FakeQuery;
   maybeSingle(): Promise<One>;
   single(): Promise<One>;
 }
@@ -68,6 +69,7 @@ function builder(table: string): FakeQuery {
   let op: Op = 'select';
   let payload: Row | Row[] | null = null;
   let limitN: number | null = null;
+  let offset = 0;
   const rows = () => (db[table] ||= []);
   const exec = (): Result => {
     log.push(`${op} ${table}`);
@@ -81,6 +83,7 @@ function builder(table: string): FakeQuery {
     let matched = rows().filter((r) => filters.every((f) => f(r)));
     if (op === 'update') { matched.forEach((r) => Object.assign(r, payload)); return { data: matched, error: null }; }
     if (op === 'delete') { db[table] = rows().filter((r) => !matched.includes(r)); return { data: matched, error: null }; }
+    if (offset) matched = matched.slice(offset);
     if (limitN != null) matched = matched.slice(0, limitN);
     return { data: matched, error: null };
   };
@@ -103,6 +106,7 @@ function builder(table: string): FakeQuery {
     gt: (c, v) => filter((r) => { const d = compare(get(r, c as string), v); return d != null && d > 0; }),
     lt: (c, v) => filter((r) => { const d = compare(get(r, c as string), v); return d != null && d < 0; }),
     limit: (n) => { limitN = n; return b; },
+    range: (from, to) => { offset = from; limitN = to - from + 1; return b; },
     maybeSingle: async () => ({ data: exec().data[0] ?? null, error: null }),
     single: async () => ({ data: exec().data[0] ?? null, error: null }),
     // Runs when awaited, like a PostgREST builder.

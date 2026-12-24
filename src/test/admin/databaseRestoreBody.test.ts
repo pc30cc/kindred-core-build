@@ -13,16 +13,22 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 const restored = vi.hoisted(() => [] as Array<{ tables: Record<string, unknown[]> }>);
+/** What reached the database, in order: the function called, or the row of the change trail. */
+const trail = vi.hoisted(() => [] as Array<string | Record<string, unknown>>);
+const failing = vi.hoisted(() => ({ fn: '' }));
 
 vi.mock('../../../server/supabase.js', () => ({
   getServiceClient: () => ({
     rpc: async (fn: string, args: Record<string, unknown>) => {
       if (fn === 'has_role') return { data: args._user_id === 'admin', error: null };
+      if (fn.startsWith('admin_') || fn === failing.fn) trail.push(fn);
+      if (fn === failing.fn) return { data: null, error: { message: 'no' } };
+      if (fn === 'admin_purge_database') return { data: { scope: args._scope, rows_deleted: { contacts: 3, audit_logs: 4 } }, error: null };
       if (fn === 'admin_restore_backup') restored.push(args._payload as (typeof restored)[number]);
-      return { data: null, error: null };
+      return { data: fn === 'admin_restore_backup' ? { restored: { visits: 2 } } : null, error: null };
     },
-    from: () => {
-      const q: Record<string, unknown> = { maybeSingle: async () => ({ data: null, error: null }), insert: async () => ({ error: null }) };
+    from: (table: string) => {
+      const q: Record<string, unknown> = { maybeSingle: async () => ({ data: null, error: null }), insert: async (row: Record<string, unknown>) => { if (table === 'audit_logs') trail.push(row); return { error: null }; } };
       for (const m of ['select', 'eq', 'is', 'order', 'limit']) q[m] = () => q;
       return q;
     },
@@ -60,7 +66,7 @@ const restore = (token?: string) => fetch(`http://127.0.0.1:${(server.address() 
   body: backup,
 });
 
-beforeEach(() => { restored.length = 0; });
+beforeEach(() => { restored.length = 0; trail.length = 0; failing.fn = ''; });
 
 describe('restoring a JSON backup', () => {
   it('a Super Admin’s is read whole, however many values it lists', async () => {
@@ -80,5 +86,35 @@ describe('restoring a JSON backup', () => {
       parse.mockRestore();
     }
     expect(restored).toHaveLength(0);
+  });
+});
+
+describe('the change trail after a purge or a restore', () => {
+  const post = (path: string, body: unknown) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/admin/database${path}`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer admin' }, body: JSON.stringify(body),
+  });
+
+  it.each(['data', 'full'])('a purge (%s) leaves one row, written once the tables are empty', async (scope) => {
+    expect((await post('/purge', { scope, confirm: 'DELETE' })).status).toBe(200);
+    expect(trail).toEqual(['admin_purge_database', expect.objectContaining({
+      action: 'admin.database.purged', entity_type: 'database', user_id: 'admin', workspace_id: null,
+      new_value: { scope, rows: 7, rows_by_table: { contacts: 3, audit_logs: 4 } },
+    })]);
+  });
+
+  it('a restore leaves one row, with the moment of the backup and never what it holds', async () => {
+    const body = { confirm: 'RESTORE', payload: { exported_at: '2026-12-01T00:00:00Z', tables: { visits: [{ id: 'private' }] } } };
+    expect((await post('/restore', body)).status).toBe(200);
+    expect(trail).toEqual(['admin_restore_backup', expect.objectContaining({
+      action: 'admin.database.restored', user_id: 'admin',
+      new_value: { backup_taken_at: '2026-12-01T00:00:00Z', with_structure: false, rows: 2, rows_by_table: { visits: 2 } },
+    })]);
+    expect(JSON.stringify(trail)).not.toContain('private');
+  });
+
+  it('one that failed changed nothing and leaves none', async () => {
+    failing.fn = 'admin_purge_database';
+    expect((await post('/purge', { scope: 'data', confirm: 'DELETE' })).status).toBe(500);
+    expect(trail).toEqual(['admin_purge_database']);
   });
 });

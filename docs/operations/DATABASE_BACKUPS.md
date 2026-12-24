@@ -223,6 +223,9 @@ Super Admin → Database's two deletions (`admin_purge_database`, 331):
   connections go: providers, `app_runtime_config`, the settings of the payment
   gateways and the alert webhook. Download the full database first.
 
+Either one, and a restore, leaves one row in the emptied audit log once it is
+done: who, when, which scope and how many rows of which table.
+
 Which table is which is written in four functions, `admin_reset_operational_tables`,
 `admin_reset_settings_tables`, `admin_reset_identity_tables` and
 `admin_reset_permanent_tables`. **A migration that adds a table to `public`

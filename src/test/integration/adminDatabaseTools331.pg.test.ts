@@ -436,7 +436,10 @@ suite('331, 331b, 412 — Super Admin → Database (the whole chain, the real ro
     const db = chain.db;
     const asIs = await restore({ payload: file });
     expect(asIs).toMatchObject({ status: 200, body: { schema: { failed_count: 0 }, schemaKept: false } });
-    expect(await contents(db)).toEqual({ ...before, ...Object.fromEntries(Object.entries(await contents(db)).filter(([t]) => t.endsWith('_archive'))) });
+    // But for the row that says so, in the change trail.
+    expect((await db.query(`SELECT user_id, action, new_value ->> 'with_structure' AS structure FROM audit_logs`)).rows)
+      .toEqual([{ user_id: admin, action: 'admin.database.restored', structure: 'true' }]);
+    expect(await contents(db)).toEqual({ ...before, ...Object.fromEntries(Object.entries(await contents(db)).filter(([t]) => t.endsWith('_archive') || t === 'audit_logs')) });
 
     // Life goes on after the backup, and the database is updated.
     const later = randomUUID();
@@ -457,7 +460,7 @@ suite('331, 331b, 412 — Super Admin → Database (the whole chain, the real ro
     expect((await db.query(`SELECT to_regclass('public.older_structure') AS t`)).rows[0].t).toBeNull();
     expect(res.body.result).toMatchObject({ restored: { workspaces: 2, conversations: 1, conversation_messages: 1, workspace_domains: 1 }, skipped: {}, adjusted: {} });
 
-    const changed = ['_schema_migrations', 'backup_runs', 'billing_account_cards', 'billing_revenue_archive', 'billing_ledger_archive'];
+    const changed = ['_schema_migrations', 'audit_logs', 'backup_runs', 'billing_account_cards', 'billing_revenue_archive', 'billing_ledger_archive'];
     const after = await contents(db);
     expect(Object.fromEntries(Object.entries(after).filter(([t]) => !changed.includes(t))))
       .toEqual(Object.fromEntries(Object.entries(before).filter(([t]) => !changed.includes(t))));

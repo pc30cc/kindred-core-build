@@ -42,7 +42,7 @@ vi.mock('@/hooks/useSeo', () => ({
 }));
 
 beforeAll(() => {
-  (global as any).ResizeObserver = (global as any).ResizeObserver || class {
+  globalThis.ResizeObserver ??= class {
     observe() {} unobserve() {} disconnect() {}
   };
 });

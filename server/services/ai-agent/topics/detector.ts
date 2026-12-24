@@ -14,15 +14,9 @@
  *  - Return topics whose confidence >= topic.confidence_threshold,
  *    sorted by confidence desc.
  */
+import { detectInputLanguage } from '../language.js';
 import { lowerCaseText } from '../../../lib/lowerCase.js';
 import type { TopicRecord, DetectedTopic, DetectionResult } from './types.js';
-
-function detectScript(text: string): 'fa' | 'tr' | 'en' | 'other' {
-  if (/[\u0600-\u06FF]/.test(text)) return 'fa';
-  if (/[çğıöşüÇĞİÖŞÜ]/.test(text)) return 'tr';
-  if (/[a-zA-Z]/.test(text)) return 'en';
-  return 'other';
-}
 
 function normalize(text: string): string {
   return lowerCaseText(text)
@@ -117,7 +111,7 @@ export function exampleHit(textNorm: string, exNorm: string): boolean {
 
 
 export function detectTopics(message: string, topics: TopicRecord[]): DetectionResult {
-  const language = detectScript(message);
+  const language = detectInputLanguage(message);
   const textNorm = normalize(message);
   const out: DetectedTopic[] = [];
 

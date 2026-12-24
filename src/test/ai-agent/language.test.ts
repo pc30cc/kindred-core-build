@@ -90,10 +90,7 @@ describe('C14 — PHASE 2 FIX: Persian vs Arabic classification matrix', () => {
 
   it('Turkish remains unaffected by the Persian/Arabic fix', () => {
     const d = decideResponseLanguage({ visitorText: 'şifremi nasıl sıfırlarım fiyatlar nedir', widgetLocale: 'en' });
-    // Pinned as pre-existing (Phase 1) behavior, not part of this fix's
-    // scope: the Latin-script char-counting bias toward 'en' for
-    // diacritic-containing Turkish text is unchanged.
-    expect(['tr', 'en']).toContain(d.inputLanguage);
+    expect(d.inputLanguage).toBe('tr');
   });
 
   it('English remains unaffected', () => {

@@ -378,7 +378,8 @@
     /** This design's own copy, `{name}` placeholders filled with plain text. */
     function L(key, vars) {
       if (key === 'away' && noticeOnly()) key = 'off';
-      var s = D[key] != null ? D[key] : (DICT.en[key] || '');
+      // The owner's own word first (Core's `config.words`).
+      var s = (config.words || {})[key] || D[key] || DICT.en[key] || '';
       for (var k in vars || {}) {
         if (Object.prototype.hasOwnProperty.call(vars, k)) s = s.split('{' + k + '}').join(String(vars[k]));
       }

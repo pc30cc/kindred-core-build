@@ -411,7 +411,15 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
   thread is drawn, the composer hidden). The availability itself is read
   again while the panel is open (`GET /api/widget/availability`), so a
   template drawing it from `config.availability` and the presence store
-  follows it. And, above a thread whose history did not come, Core's own
+  follows it. The status labels the owner wrote in the visitor's language
+  (`availability.labels.own`) and the offline message stand in
+  `config.words` under the templates' names for them (`online`, `on`,
+  `off`, `away`, `awayEmail`, `awayT`; `ownWords` in `runtime.js`): a
+  template with words of its own reads that map first. A text of the owner's
+  set in a line of the widget's comes with its own direction in it
+  (`ownText`: isolates, only when it differs from the widget's); a block that
+  is the owner's text alone gets it from `runtime.css`. And, above a thread
+  whose history did not come, Core's own
   line with its Retry (`.wy-empty` with a `.wy-btn-outline`, in the chat
   frame, the composer staying): a template's stylesheet styles both classes.
 - What else every chat template gets from Core (2026-10, round C3):

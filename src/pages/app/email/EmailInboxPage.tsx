@@ -48,6 +48,7 @@ import { API_BASE } from '@/lib/apiBase';
 import { htmlToPlainText, mailTypedSince } from '@/lib/emailText';
 import { parseAddress, readRecipients, replyRecipients } from '@/lib/emailReply';
 import { placeMailPictures, readMailPictures, type MailPictures } from '@/lib/emailPictures';
+import { randomUuid } from '@/lib/uuid';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   completeMailOAuth,
@@ -463,7 +464,7 @@ function ReplyComposer({
     if (!plainText || onItsWay) return;
     // One id per reply, kept across retries until it goes out, so a retry
     // after a timeout cannot send it twice.
-    const clientRequestId = requestId ?? crypto.randomUUID();
+    const clientRequestId = requestId ?? randomUuid();
     patch({ sending: true, requestId: clientRequestId });
     try {
       await sendEmailMutation.mutateAsync({
@@ -1052,7 +1053,7 @@ function ComposeDialog({ workspaceId, scope, mailbox, open, onOpenChange }: { wo
       return;
     }
     // Kept until it goes out: a retry cannot send it twice.
-    const clientRequestId = requestId ?? crypto.randomUUID();
+    const clientRequestId = requestId ?? randomUuid();
     patch({ sending: true, requestId: clientRequestId });
     try {
       await sendEmailMutation.mutateAsync({

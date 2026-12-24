@@ -8,5 +8,5 @@ const SERVER_TAGS: Record<string, string> = {
 };
 
 export function tagLabel(tag: string, t: (key: string) => string): string {
-  return Object.hasOwn(SERVER_TAGS, tag) ? t(SERVER_TAGS[tag]) : tag;
+  return Object.prototype.hasOwnProperty.call(SERVER_TAGS, tag) ? t(SERVER_TAGS[tag]) : tag;
 }

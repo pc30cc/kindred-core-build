@@ -21,6 +21,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cloneElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import en from '@/i18n/locales/en';
@@ -90,6 +91,11 @@ vi.mock('@/hooks/useEntitlements', async (orig) => ({
 vi.mock('@/hooks/useAiWalletSummary', () => ({ useAiWalletSummary: () => ({ data: null }) }));
 vi.mock('@/hooks/useEdition', async (orig) => ({ ...(await orig<typeof import('@/hooks/useEdition')>()), useEdition: () => ({ isIran: true }) }));
 vi.mock('@/themes/art/charts/useArtCharts', () => ({ useArtCharts: () => null }));
+// jsdom has no layout: the chart gets a size, so its axis is drawn.
+vi.mock('recharts', async (orig) => ({
+  ...(await orig<typeof import('recharts')>()),
+  ResponsiveContainer: ({ children }: { children: React.ReactElement }) => cloneElement(children, { width: 900, height: 240 }),
+}));
 vi.mock('@/components/magic/NumberTicker', () => ({
   NumberTicker: ({ value, format }: { value: number; format: (n: number) => string }) => <span>{format(value)}</span>,
 }));
@@ -97,7 +103,7 @@ vi.mock('@/components/magic/NumberTicker', () => ({
 const { default: OperatorActivityPage } = await import('@/pages/app/settings/OperatorActivityPage');
 const { default: OverviewPage } = await import('@/pages/app/OverviewPage');
 const { UserMenu } = await import('@/components/layout/UserMenu');
-const { I18nProvider } = await import('@/i18n');
+const { I18nProvider, useI18n } = await import('@/i18n');
 const { summaryRows } = await import('@/lib/operator-activity-export');
 const { operatorAvailabilityStatus } = await import('@/lib/ai-agent/assistant');
 const { myOperatorStatus, manualChoiceOf } = await import('@/lib/myOperatorStatus');
@@ -375,5 +381,24 @@ describe('the dashboard\'s header', () => {
     expect(heading?.className).toContain('sr-only');
     expect(hero.querySelector('[data-hero-actions]')).not.toBeNull();
     expect(hero.querySelector('[data-hero-aside]') !== null).toBe(role === 'owner');
+  });
+});
+
+// The page stays mounted when the panel's language changes, so the days on
+// the chart's axis are written while it is drawn.
+describe('the conversations chart', () => {
+  it('names its days in the language of the moment', async () => {
+    const Switch = () => {
+      const { setLocale } = useI18n();
+      return <button type="button" onClick={() => setLocale('fa')}>fa</button>;
+    };
+    state.role = 'agent';
+    state.conversations = [];
+    mountWith(<><Switch /><OverviewPage /></>);
+    const days = () => [...document.querySelectorAll('.recharts-xAxis .recharts-cartesian-axis-tick-value')].map((d) => d.textContent ?? '');
+    await waitFor(() => expect(days().length).toBeGreaterThan(5));
+    expect(days().join(' ')).toMatch(/^[A-Za-z0-9 ]+$/);
+    fireEvent.click(screen.getByText('fa'));
+    await waitFor(() => expect(days().join(' ')).toMatch(/^[۰-۹\p{Script=Arabic}\u200c ]+$/u));
   });
 });

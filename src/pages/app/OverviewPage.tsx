@@ -208,16 +208,12 @@ export default function OverviewPage() {
     cutoff.setDate(cutoff.getDate() - 13);
     const anchor = latest.getTime() >= cutoff.getTime() ? now : latest;
 
-    const days: { key: string; label: string; value: number }[] = [];
+    const days: { key: string; value: number }[] = [];
     for (let i = 13; i >= 0; i--) {
       const d = new Date(anchor);
       d.setHours(0, 0, 0, 0);
       d.setDate(d.getDate() - i);
-      days.push({
-        key: localKey(d),
-        label: d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }),
-        value: 0,
-      });
+      days.push({ key: localKey(d), value: 0 });
     }
     const idx = new Map(days.map((d, i) => [d.key, i]));
     for (const d of dates) {
@@ -226,6 +222,9 @@ export default function OverviewPage() {
     }
     return days;
   }, [list]);
+
+  /** A day of the chart, in the panel's language of the moment. */
+  const dayLabel = (key: string) => new Date(`${key}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
   const planLocalized = (effective?.plan?.localized || {}) as Record<string, { name?: string | null } | null | undefined>;
   const planName =
@@ -428,9 +427,10 @@ export default function OverviewPage() {
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
-                <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} interval="preserveStartEnd" />
+                <XAxis dataKey="key" tickFormatter={dayLabel} tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} interval="preserveStartEnd" />
                 <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} width={36} />
                 <ReTooltip
+                  labelFormatter={dayLabel}
                   contentStyle={{
                     background: 'hsl(var(--popover))',
                     border: '1px solid hsl(var(--border))',

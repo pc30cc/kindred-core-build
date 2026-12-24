@@ -63,6 +63,12 @@ function metaContent(metas: Attributes[], wanted: string): string | null {
   return metas.find((meta) => metaNames(meta).includes(wanted) && meta.has('content'))?.get('content')?.trim() ?? null;
 }
 
+/** What every robots tag says, together: a theme and a plugin may each write one, and search engines obey them all. */
+function robotsDirectives(metas: Attributes[]): string | null {
+  return metas.filter((meta) => metaNames(meta).includes('robots'))
+    .map((meta) => meta.get('content')?.trim()).filter(Boolean).join(', ') || null;
+}
+
 /** The attributes that name what a browser loads for an element. */
 const LOADED_BY: Record<string, readonly string[]> = {
   img: ['src', 'srcset'], source: ['src', 'srcset'], video: ['src', 'poster'], audio: ['src'], track: ['src'],
@@ -105,7 +111,7 @@ export function parseHtml(html: string, baseUrl: string): ParsedPage {
 
   const metas = Array.from(startTags(markup, 'meta'), attributesOf);
   const metaDescription = metaContent(metas, 'description');
-  const metaRobots = metaContent(metas, 'robots');
+  const metaRobots = robotsDirectives(metas);
 
   let canonicalUrl: string | null = null;
   for (const tag of startTags(markup, 'link')) {

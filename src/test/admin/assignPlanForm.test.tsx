@@ -1,7 +1,8 @@
 /**
  * Super Admin → Plans → Assign plan: the form shows what the workspace runs
  * now and when the new period ends, takes a length and an end date of its
- * own, and asks before it cuts a running period or replaces a paid one.
+ * own, and asks before it cuts a running period or replaces a paid one. It
+ * sends what it asked about, and asks again when another plan runs by then.
  */
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
@@ -17,6 +18,8 @@ const inDays = (n: number) => new Date(Date.now() + n * DAY).toISOString();
 
 const m = vi.hoisted(() => ({
   assign: vi.fn(),
+  revoke: vi.fn(),
+  refetch: vi.fn(),
   subscriptions: { data: [] as unknown[] | undefined, isError: false },
 }));
 
@@ -30,12 +33,13 @@ vi.mock('@/hooks/usePlans', () => {
   const mutation = () => ({ mutateAsync: vi.fn(), isPending: false });
   return {
     useAdminPlans: () => ({ data: [plan('p-free', 'Free', true), plan('p-pro', 'Pro'), plan('p-biz', 'Business')], isLoading: false }),
-    useAdminSubscriptions: () => m.subscriptions,
+    isSubscriptionChanged: (e: unknown) => e instanceof Error && e.message === 'SUBSCRIPTION_CHANGED',
+    useAdminSubscriptions: () => ({ ...m.subscriptions, refetch: m.refetch }),
     useCreatePlan: mutation,
     useUpdatePlan: mutation,
     useDeletePlan: mutation,
     useAssignPlan: () => ({ mutateAsync: m.assign, isPending: false }),
-    useRevokePlan: mutation,
+    useRevokePlan: () => ({ mutateAsync: m.revoke, isPending: false }),
   };
 });
 vi.mock('@/hooks/useAdmin', () => ({ useAdminWorkspaces: () => ({ data: [{ id: WS, name: 'Aa', slug: 'aa' }], isLoading: false }) }));
@@ -68,6 +72,7 @@ vi.mock('@/components/ui/select', () => ({
 import AdminPlansPage from '@/pages/admin/PlansPage';
 import { endsEarlier, runningPeriod } from '@/pages/admin/assignPlanExpiry';
 import type { SubscriptionRow } from '@/hooks/usePlans';
+import { subscriptionMark } from '../../../shared/planAssignment';
 import { __resetEditionForTests } from '@/lib/edition';
 
 const a = en.admin.plans.assign;
@@ -97,6 +102,8 @@ beforeAll(() => {
 });
 beforeEach(() => {
   m.assign.mockReset().mockResolvedValue({});
+  m.revoke.mockReset().mockResolvedValue({});
+  m.refetch.mockReset();
   m.subscriptions = { data: [], isError: false };
   localStorage.clear();
   __resetEditionForTests();
@@ -109,7 +116,7 @@ describe('assign plan form', () => {
     fireEvent.change(intervalSelect, { target: { value: 'yearly' } });
     press();
     await waitFor(() => expect(m.assign).toHaveBeenCalledTimes(1));
-    expect(m.assign.mock.calls[0][0]).toEqual({ workspaceId: WS, planId: 'p-biz', interval: 'yearly', expiresAt: undefined });
+    expect(m.assign.mock.calls[0][0]).toEqual({ workspaceId: WS, planId: 'p-biz', interval: 'yearly', expiresAt: undefined, seen: 'none' });
   });
 
   it('shows the running plan and the new end, and sends the end date chosen', async () => {
@@ -156,6 +163,50 @@ describe('assign plan form', () => {
     press();
     expect(await screen.findByRole('alertdialog')).toHaveTextContent(a.unknown);
     expect(m.assign).not.toHaveBeenCalled();
+  });
+
+  it('a plan bought after the page was read: the list is read again and the question asked with it', async () => {
+    const bought = subscription({ current_period_end: inDays(30), metadata: { source: 'simple_billing', change: 'purchase' } });
+    m.assign.mockRejectedValueOnce(new Error('SUBSCRIPTION_CHANGED'));
+    m.refetch.mockResolvedValue({ isSuccess: true, data: [bought] });
+    openForm();
+    press();
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent(a.changed);
+    expect(dialog).toHaveTextContent(a.confirmPaid);
+    expect(m.assign).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: en.admin.users.confirmAction }));
+    await waitFor(() => expect(m.assign).toHaveBeenCalledTimes(2));
+    expect(m.assign.mock.calls.map(([sent]) => sent.seen)).toEqual(['none', subscriptionMark(bought)]);
+  });
+
+  it('a list that cannot be read again is said, and the answer then names no subscription', async () => {
+    m.assign.mockRejectedValueOnce(new Error('SUBSCRIPTION_CHANGED'));
+    m.refetch.mockResolvedValue({ isSuccess: false, data: [] });
+    openForm();
+    press();
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent(a.unknown);
+    fireEvent.click(within(dialog).getByRole('button', { name: en.admin.users.confirmAction }));
+    await waitFor(() => expect(m.assign).toHaveBeenCalledTimes(2));
+    expect(m.assign.mock.calls[1][0].seen).toBeUndefined();
+  });
+
+  it('a revoke names what it asked about, and asks again about another one', async () => {
+    const shownSub = subscription({});
+    const bought = subscription({ plan_id: 'p-biz', metadata: { source: 'simple_billing', change: 'upgrade' } });
+    m.subscriptions.data = [shownSub];
+    m.revoke.mockRejectedValueOnce(new Error('SUBSCRIPTION_CHANGED'));
+    m.refetch.mockResolvedValue({ isSuccess: true, data: [bought] });
+    openForm();
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /Subscriptions/ }));
+    fireEvent.click(await screen.findByRole('button', { name: en.admin.plans.revoke }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: en.admin.users.confirmAction }));
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toHaveTextContent(a.changed));
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(a.confirmPaid);
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: en.admin.users.confirmAction }));
+    await waitFor(() => expect(m.revoke).toHaveBeenCalledTimes(2));
+    expect(m.revoke.mock.calls.map(([sent]) => sent)).toEqual([shownSub, bought].map((s) => ({ workspaceId: WS, seen: subscriptionMark(s) })));
   });
 
   it('takes no end that has passed', () => {

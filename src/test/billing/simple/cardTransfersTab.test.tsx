@@ -9,16 +9,17 @@ import en from '@/i18n/locales/en';
 import type { AdminCardTransfer } from '@/lib/adminSimpleBillingApi';
 
 vi.mock('@/i18n', () => {
-  const t = (key: string) => {
+  const t = (key: string, vars?: Record<string, string>) => {
     const value = key.split('.').reduce<unknown>((n, p) => (n as Record<string, unknown> | undefined)?.[p], en);
-    return typeof value === 'string' ? value : key;
+    return typeof value === 'string' ? value.replace(/\{\{(\w+)\}\}/g, (_, k: string) => vars?.[k] ?? '') : key;
   };
   return { useTranslation: () => ({ t, locale: 'en', dir: 'ltr' }) };
 });
 vi.mock('@/hooks/useEdition', () => ({ useEdition: () => ({ isIran: true }) }));
-vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 const api = vi.hoisted(() => ({
   getCardTransferSettings: vi.fn(), putCardTransferSettings: vi.fn(), listCardTransfers: vi.fn(), cardTransferReceipt: vi.fn(),
+  approveCardTransfer: vi.fn(),
 }));
 vi.mock('@/lib/adminSimpleBillingApi', () => ({ adminSimpleBillingApi: api }));
 
@@ -31,6 +32,7 @@ vi.mock('@/pages/admin/finance/FinanceConfigTabs', () => ({ GatewaysTab: () => n
 
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { toast } from '@/lib/toast';
 import CardTransfersTab from '@/pages/admin/finance/CardTransfersTab';
 import AdminFinancePage from '@/pages/admin/FinancePage';
 
@@ -105,6 +107,38 @@ describe('card transfers: the queue', () => {
     expect(screen.queryByText(text.cardTransfer.empty)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: text.common.retry }));
     expect(await screen.findByTestId('ct-row-a')).toBeTruthy();
+  });
+});
+
+describe('card transfers: a request another admin approved first', () => {
+  const approve = async () => {
+    render(<CardTransfersTab />);
+    fireEvent.click(within(await screen.findByTestId('ct-row-a')).getByTestId('ct-approve'));
+    fireEvent.click(screen.getByTestId('ct-approve-confirm'));
+    await waitFor(() => expect(api.listCardTransfers).toHaveBeenCalledTimes(2));
+  };
+
+  it('is told with what was booked for it, never as a new credit, and the list is read again', async () => {
+    api.approveCardTransfer.mockResolvedValue({ replayed: true, ledger_id: 'l', receipt_number: 'W2026-000007', balance_minor: null, net_minor: 1_800_000 });
+    await approve();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.info).toHaveBeenCalledTimes(1);
+    const said = String(vi.mocked(toast.info).mock.calls[0][0]);
+    expect(said).toMatch(/^Already approved: .*180,000.* was credited — receipt W2026-000007$/);
+  });
+
+  it('says so without an amount when the booking could not be read', async () => {
+    api.approveCardTransfer.mockResolvedValue({ replayed: true, ledger_id: null, receipt_number: null, balance_minor: null, net_minor: null });
+    await approve();
+    expect(toast.info).toHaveBeenCalledWith(text.cardTransfer.alreadyApprovedPlain);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('a first approval says what it credited, as before', async () => {
+    api.approveCardTransfer.mockResolvedValue({ replayed: false, ledger_id: 'l', receipt_number: 'W2026-000008', balance_minor: 1, net_minor: 1_000_000 });
+    await approve();
+    expect(toast.success).toHaveBeenCalledWith('Credited — receipt W2026-000008');
+    expect(toast.info).not.toHaveBeenCalled();
   });
 });
 

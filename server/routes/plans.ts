@@ -31,7 +31,7 @@ import { authorizeWorkspaceAccess, requirePlatformAdmin } from '../lib/workspace
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { entitlementsForEdition, isChannelAllowedInEdition, isCurrencyAllowedInEdition, type Edition } from '../../shared/edition.js';
 import { PLAN_RETENTION_DAYS } from '../../shared/simpleBillingAdmin.js';
-import { adminAssignmentEnd } from '../../shared/planAssignment.js';
+import { SUBSCRIPTION_CHANGED, adminAssignmentEnd, subscriptionMark } from '../../shared/planAssignment.js';
 import { readForRecord, recordAdminChange } from '../services/auditLog.js';
 import { readRows } from '../lib/pagedRows.js';
 import { AI_CREDIT_LIMIT_KEY, AI_CREDIT_NOT_UNLIMITED, FALLBACK_CONVERSATION_BASIS, aiCreditOf, planAiAllowance } from '../../shared/planLimits.js';
@@ -787,7 +787,30 @@ const assignSchema = z.object({
   interval: z.enum(['monthly', 'yearly']).default('monthly'),
   /** Only 'active': a Super Admin assignment is a running period. */
   status: z.string().nullish(),
+  /** The mark of the subscription the admin was asked about (subscriptionMark); without it nothing is compared. */
+  seen: z.string().max(300).nullish(),
 });
+
+/**
+ * Whether the workspace's subscription is still the one the admin was asked
+ * about; answers the request (409 SUBSCRIPTION_CHANGED, or 500 when it could
+ * not be read) and returns false when it is not.
+ */
+async function stillAsSeen(res: Response, supabase: SupabaseClient, workspaceId: string, seen: unknown): Promise<boolean> {
+  if (typeof seen !== 'string') return true;
+  const { data, error } = await supabase
+    .from('workspace_subscriptions')
+    .select('plan_id, status, current_period_start, current_period_end, trial_end')
+    .eq('workspace_id', workspaceId)
+    .maybeSingle();
+  if (error) {
+    res.status(500).json({ error: 'Request failed' });
+    return false;
+  }
+  if (subscriptionMark(data) === seen) return true;
+  res.status(409).json({ error: SUBSCRIPTION_CHANGED, message: 'The workspace has another subscription than the one shown' });
+  return false;
+}
 
 /**
  * POST /api/plans/admin/assign — Super Admin puts a workspace on a plan with
@@ -797,8 +820,9 @@ const assignSchema = z.object({
  *      from now to the end) and its plan_change_log row (change
  *      'admin_assign', the admin as actor);
  *   2. billing_account_admin_replaced (afterAdminAssignment): a prepayment of
- *      the replaced period's next period returns to the balance, and a change
- *      the customer had scheduled no longer applies;
+ *      the replaced period's next period returns to the balance, a change the
+ *      customer had scheduled no longer applies, and what is left of the
+ *      replaced period's own AI credit ends (446);
  *   3. billing_account_grant_month: the month's AI credit, at once (it is
  *      idempotent per month, so the hourly job does not grant it again);
  *   4. the entitlement-change funnel.
@@ -833,6 +857,7 @@ plansRouter.post('/admin/assign', async (req, res) => {
     .maybeSingle();
   if (planError) return res.status(500).json({ error: 'Request failed' });
   if (!plan) return res.status(404).json({ error: 'UNKNOWN_PLAN' });
+  if (!(await stillAsSeen(res, supabase, workspaceId, parsed.data.seen))) return;
 
   const before = await subscriptionForRecord(supabase, workspaceId);
   const { error: writeError } = await supabase.rpc('billing_account_write_subscription', {
@@ -899,10 +924,11 @@ plansRouter.post('/admin/assign', async (req, res) => {
 
 plansRouter.post('/admin/revoke', async (req, res) => {
   const { url, key } = getConfig(req);
-  const { workspaceId } = req.body;
+  const { workspaceId, seen } = req.body;
   if (!workspaceId) return res.status(400).json({ error: 'Missing workspaceId' });
 
   const supabase = serviceClientFor(url, key);
+  if (!(await stillAsSeen(res, supabase, workspaceId, seen))) return;
   const before = await subscriptionForRecord(supabase, workspaceId);
 
   // Log revocation

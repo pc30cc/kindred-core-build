@@ -35,10 +35,11 @@ import {
   useAdminSubscriptions,
   useAssignPlan,
   useRevokePlan,
+  isSubscriptionChanged,
 } from '@/hooks/usePlans';
 import type { PlanRow, SubscriptionRow } from '@/hooks/usePlans';
 import { PRICING_GROUPS, pricingGroupOf, type PricingGroup } from '../../../shared/pricingGroup';
-import { adminAssignmentEnd, type AssignmentInterval } from '../../../shared/planAssignment';
+import { adminAssignmentEnd, subscriptionMark, type AssignmentInterval } from '../../../shared/planAssignment';
 import { assignExpiresAt, assignmentQuestion, paidPeriodWarnings, planName, runningPeriod, runningPeriodText } from './assignPlanExpiry';
 import { useAdminWorkspaces } from '@/hooks/useAdmin';
 import { fetchPlatformPublicConfig } from '@/lib/platformPublicConfig';
@@ -161,6 +162,8 @@ interface Assignment {
   planId: string;
   interval: AssignmentInterval;
   expiresAt?: string;
+  /** The subscription the admin was asked about (subscriptionMark); missing when it could not be read. */
+  seen?: string;
 }
 const EMPTY_ASSIGN_FORM = { workspaceId: '', planId: '', interval: 'monthly' as AssignmentInterval, endsOn: '' };
 
@@ -2177,7 +2180,7 @@ export default function AdminPlansPage() {
   const edition = useEdition();
   const shownCurrencies = CURRENCIES.filter((cur) => edition.allowsCurrency(cur));
   const { data: plans, isLoading } = useAdminPlans();
-  const { data: subscriptions, isError: subscriptionsFailed } = useAdminSubscriptions();
+  const { data: subscriptions, isError: subscriptionsFailed, refetch: readSubscriptions } = useAdminSubscriptions();
   const { data: workspaces } = useAdminWorkspaces();
   const { data: platformConfig } = usePlatformLocales();
   const deletePlan = useDeletePlan();
@@ -2203,7 +2206,7 @@ export default function AdminPlansPage() {
   /** The action waiting for the admin's confirmation: a plan to deactivate, a subscription to revoke, or an assignment over a running period. */
   const [pending, setPending] = useState<
     | { kind: 'deactivate'; plan: AdminPlan }
-    | { kind: 'revoke'; sub: AdminSubscription }
+    | { kind: 'revoke'; sub: AdminSubscription; changed?: boolean }
     | { kind: 'assign'; assignment: Assignment; question: string; warnings: string[] }
     | null
   >(null);
@@ -2329,12 +2332,15 @@ export default function AdminPlansPage() {
 
   // The assign form: the period it would replace, and the one it would open.
   const dateText = (d: Date) => d.toLocaleDateString(locale);
-  const assignSub = subList.find((sub) => sub.workspace_id === assignForm.workspaceId);
   const isOnFree = (sub: AdminSubscription | undefined) => Boolean(sub?.plan_id && planById.get(sub.plan_id)?.is_free);
-  const runningIsFree = isOnFree(assignSub);
-  const running = runningPeriod(assignSub, runningIsFree);
-  const runningPlan = assignSub ? subPlanName(assignSub) : '';
-  const runningText = runningPeriodText(t, locale, running, runningPlan);
+  const subOf = (rows: AdminSubscription[] | undefined, workspaceId: string) => rows?.find((sub) => sub.workspace_id === workspaceId);
+  /** What runs in a workspace, in the words the form and its question use. */
+  const runningIn = (sub: AdminSubscription | undefined) => {
+    const runningIsFree = isOnFree(sub);
+    return { running: runningPeriod(sub, runningIsFree), runningIsFree, runningPlan: sub ? subPlanName(sub) : '' };
+  };
+  const shownRunning = runningIn(subOf(subList, assignForm.workspaceId));
+  const runningText = runningPeriodText(t, locale, shownRunning.running, shownRunning.runningPlan);
   const chosenEnd = assignExpiresAt(assignForm.endsOn, null);
   const newEnd = chosenEnd ? new Date(chosenEnd) : adminAssignmentEnd(new Date(), assignForm.interval);
   const newEndPassed = !(newEnd.getTime() > Date.now());
@@ -2342,18 +2348,31 @@ export default function AdminPlansPage() {
   /** Asks first when the assignment would cut a running period, or replace one the customer paid for. */
   function handleAssign() {
     if (!assignForm.workspaceId || !assignForm.planId || newEndPassed) return;
-    const assignment: Assignment = {
+    askAssign({
       workspaceId: assignForm.workspaceId,
       planId: assignForm.planId,
       interval: assignForm.interval,
       expiresAt: chosenEnd,
-    };
+    }, subscriptions, false);
+  }
+
+  /** The assignment as judged against `rows` (undefined: they could not be read); `changed`: another plan runs than the one shown before. */
+  function askAssign(asked: Assignment, rows: AdminSubscription[] | undefined, changed: boolean) {
+    const sub = subOf(rows, asked.workspaceId);
+    const assignment = { ...asked, seen: rows ? subscriptionMark(sub) : undefined };
     const ask = assignmentQuestion(t, locale, {
-      known: subscriptions !== undefined, running, runningIsFree, runningPlan,
-      newPlan: planName(planById.get(assignment.planId), locale), newEnd,
+      known: rows !== undefined, changed, ...runningIn(sub),
+      newPlan: planName(planById.get(assignment.planId), locale),
+      newEnd: assignment.expiresAt ? new Date(assignment.expiresAt) : adminAssignmentEnd(new Date(), assignment.interval),
     });
     if (!ask) return void runAssign(assignment);
     setPending({ kind: 'assign', assignment, ...ask });
+  }
+
+  /** The list as it is now, or undefined when it cannot be read. */
+  async function freshSubscriptions(): Promise<AdminSubscription[] | undefined> {
+    const read = await readSubscriptions();
+    return read.isSuccess ? read.data : undefined;
   }
 
   async function runAssign(assignment: Assignment) {
@@ -2367,15 +2386,22 @@ export default function AdminPlansPage() {
         setSearchParams(params, { replace: true });
       }
     } catch (e) {
+      if (isSubscriptionChanged(e)) return askAssign(assignment, await freshSubscriptions(), true);
       toast.error(errorText(e) ?? t('admin.plans.messages.actionFailed'));
     }
   }
 
-  async function handleRevoke(wsId: string) {
+  async function handleRevoke(sub: AdminSubscription) {
     try {
-      await revokePlan.mutateAsync(wsId);
+      await revokePlan.mutateAsync({ workspaceId: sub.workspace_id, seen: subscriptionMark(sub) });
       toast.success(t('admin.plans.messages.revoked'));
     } catch (e) {
+      if (isSubscriptionChanged(e)) {
+        const now = subOf(await freshSubscriptions(), sub.workspace_id);
+        if (now) return setPending({ kind: 'revoke', sub: now, changed: true });
+        toast.error(t('admin.plans.assign.changed'));
+        return;
+      }
       toast.error(errorText(e) ?? t('admin.plans.messages.actionFailed'));
     }
   }
@@ -2384,7 +2410,7 @@ export default function AdminPlansPage() {
     const action = pending;
     setPending(null);
     if (action?.kind === 'deactivate') void handleDelete(action.plan.id);
-    if (action?.kind === 'revoke') void handleRevoke(action.sub.workspace_id);
+    if (action?.kind === 'revoke') void handleRevoke(action.sub);
     if (action?.kind === 'assign') void runAssign(action.assignment);
   }
 
@@ -2769,7 +2795,10 @@ export default function AdminPlansPage() {
           confirmShown?.kind === 'assign'
             ? confirmShown.warnings
             : confirmShown?.kind === 'revoke'
-              ? paidPeriodWarnings(t, runningPeriod(confirmShown.sub, isOnFree(confirmShown.sub)))
+              ? [
+                ...(confirmShown.changed ? [t('admin.plans.assign.changed')] : []),
+                ...paidPeriodWarnings(t, runningPeriod(confirmShown.sub, isOnFree(confirmShown.sub))),
+              ]
               : []
         }
         destructive

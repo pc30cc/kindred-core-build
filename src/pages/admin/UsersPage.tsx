@@ -40,7 +40,9 @@ import {
   useAdminProfiles, useAdminProfileCount, useAdminUserDetail,
   useAdminUserRoles, useAssignRole, useRemoveRole, adminFetch } from '@/hooks/useAdmin';
 import type { AdminPhoneStatusFilter } from '@/hooks/useAdmin';
-import { useAdminPlans, useAdminSubscriptions, useAssignPlan, useRevokePlan, useWorkspacePlan } from '@/hooks/usePlans';
+import {
+  isSubscriptionChanged, useAdminPlans, useAdminSubscriptions, useAssignPlan, useRevokePlan, useWorkspacePlan, type SubscriptionRow,
+} from '@/hooks/usePlans';
 import { usePanelLanguages } from '@/hooks/usePlatformRegion';
 import {
   adminSendResetLink, adminChangePassword, adminBlockUser, adminGetUserStatus, adminImpersonateUser,
@@ -65,7 +67,7 @@ import UserBillingAccountsCard from '@/components/admin/UserBillingAccountsCard'
 import {
   assignExpiresAt, assignExpiryPrefill, assignmentQuestion, paidPeriodWarnings, planName, runningPeriod, runningPeriodText, type ExpiryPrefill,
 } from './assignPlanExpiry';
-import { adminAssignmentEnd } from '../../../shared/planAssignment';
+import { adminAssignmentEnd, subscriptionMark } from '../../../shared/planAssignment';
 import {
   ConfirmDialog, Field, HeaderFigure, PlanFigure, Section, SettingRow, StatusPill, SummaryCard,
   WorkspaceBadge, type Tone,
@@ -1456,11 +1458,13 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [revokeOpen, setRevokeOpen] = useState(false);
+  /** A revoke was refused: another plan runs than the one asked about. */
+  const [revokeChanged, setRevokeChanged] = useState(false);
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
   const [expiryPrefill, setExpiryPrefill] = useState<ExpiryPrefill | null>(null);
   /** An assignment waiting for the admin's answer; `asking` false keeps the text while the dialog closes. */
-  const [ask, setAsk] = useState({ asking: false, question: '', warnings: [] as string[] });
+  const [ask, setAsk] = useState({ asking: false, question: '', warnings: [] as string[], seen: undefined as string | undefined });
 
   const sub = planData?.subscription;
   const plan = planData?.plan;
@@ -1469,12 +1473,16 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
   // What an assignment or a revoke replaces, as on Super Admin → Plans: the
   // admin list says whether the period was paid for, which the card's own
   // read (a member may see it) does not.
-  const { data: subscriptions, isLoading: subscriptionsLoading } = useAdminSubscriptions({ enabled: dialogOpen || revokeOpen });
-  const runningSub = subscriptions?.find((row) => row.workspace_id === workspace.id);
+  const { data: subscriptions, isLoading: subscriptionsLoading, refetch: readSubscriptions } = useAdminSubscriptions({ enabled: dialogOpen || revokeOpen });
+  const subIn = (rows: SubscriptionRow[] | undefined) => rows?.find((row) => row.workspace_id === workspace.id);
+  /** What an answer is about: sent along, so another plan that runs by then is asked about again. */
+  const seenIn = (rows: SubscriptionRow[] | undefined) => (rows ? subscriptionMark(subIn(rows)) : undefined);
   const planById = (id: string | null | undefined) => allPlans?.find((pl) => pl.id === id);
-  const runningIsFree = Boolean(planById(runningSub?.plan_id)?.is_free);
-  const running = runningPeriod(runningSub, runningIsFree);
-  const runningPlan = planName(planById(runningSub?.plan_id) ?? runningSub?.billing_plans, locale);
+  const runningIn = (row: SubscriptionRow | undefined) => {
+    const runningIsFree = Boolean(planById(row?.plan_id)?.is_free);
+    return { running: runningPeriod(row, runningIsFree), runningIsFree, runningPlan: planName(planById(row?.plan_id) ?? row?.billing_plans, locale) };
+  };
+  const { running, runningPlan } = runningIn(subIn(subscriptions));
   const chosenEnd = assignExpiresAt(expiresAt, expiryPrefill);
   // Without a date, the server's default: one month on.
   const newEnd = chosenEnd ? new Date(chosenEnd) : adminAssignmentEnd(new Date(), 'monthly');
@@ -1494,20 +1502,32 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
   /** Asks first when the assignment would cut a running period, or replace one the customer paid for. */
   const handleSave = () => {
     if (!selectedPlanId || newEndPassed) return;
-    const question = assignmentQuestion(t, locale, {
-      known: subscriptions !== undefined, running, runningIsFree, runningPlan,
-      newPlan: planName(planById(selectedPlanId), locale), newEnd,
-    });
-    if (question) setAsk({ asking: true, ...question });
-    else void runAssign();
+    askAssign(subscriptions, false);
   };
 
-  const runAssign = async () => {
+  const askAssign = (rows: SubscriptionRow[] | undefined, changed: boolean) => {
+    const seen = seenIn(rows);
+    const question = assignmentQuestion(t, locale, {
+      known: rows !== undefined, changed, ...runningIn(subIn(rows)),
+      newPlan: planName(planById(selectedPlanId), locale), newEnd,
+    });
+    if (question) setAsk({ asking: true, seen, ...question });
+    else void runAssign(seen);
+  };
+
+  /** The list as it is now, or undefined when it cannot be read. */
+  const freshSubscriptions = async () => {
+    const read = await readSubscriptions();
+    return read.isSuccess ? read.data : undefined;
+  };
+
+  const runAssign = async (seen: string | undefined) => {
     try {
-      await assignPlan.mutateAsync({ workspaceId: workspace.id, planId: selectedPlanId, expiresAt: chosenEnd });
+      await assignPlan.mutateAsync({ workspaceId: workspace.id, planId: selectedPlanId, expiresAt: chosenEnd, seen });
       toast.success(t('admin.users.planAssigned'));
       setDialogOpen(false);
     } catch (err) {
+      if (isSubscriptionChanged(err)) return askAssign(await freshSubscriptions(), true);
       toast.error(err.message || t('admin.users.planAssignFailed'));
     }
   };
@@ -1515,9 +1535,20 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
   const handleRevoke = async () => {
     setRevokeOpen(false);
     try {
-      await revokePlan.mutateAsync(workspace.id);
+      await revokePlan.mutateAsync({ workspaceId: workspace.id, seen: seenIn(subscriptions) });
       toast.success(t('admin.users.planRevoked'));
     } catch (err) {
+      if (isSubscriptionChanged(err)) {
+        const rows = await freshSubscriptions();
+        void refetch();
+        if (rows && !subIn(rows)) {
+          toast.error(t('admin.plans.assign.changed'));
+          return;
+        }
+        setRevokeChanged(true);
+        setRevokeOpen(true);
+        return;
+      }
       toast.error(err.message || t('admin.users.planRevokeFailed'));
     }
   };
@@ -1551,7 +1582,7 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
                 size="sm"
                 variant="ghost"
                 className="h-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                onClick={() => setRevokeOpen(true)}
+                onClick={() => { setRevokeChanged(false); setRevokeOpen(true); }}
                 disabled={revokePlan.isPending}
               >
                 {t('admin.users.revokePlan')}
@@ -1614,7 +1645,10 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
         onOpenChange={setRevokeOpen}
         title={t('admin.users.revokeConfirmTitle')}
         description={t('admin.users.revokeConfirm')}
-        warnings={!subscriptions && !subscriptionsLoading ? [t('admin.plans.assign.unknown')] : paidPeriodWarnings(t, running)}
+        warnings={[
+          ...(revokeChanged ? [t('admin.plans.assign.changed')] : []),
+          ...(!subscriptions && !subscriptionsLoading ? [t('admin.plans.assign.unknown')] : paidPeriodWarnings(t, running)),
+        ]}
         destructive
         onConfirm={handleRevoke}
       />
@@ -1626,7 +1660,7 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
         description={ask.question}
         warnings={ask.warnings}
         destructive
-        onConfirm={() => void runAssign()}
+        onConfirm={() => void runAssign(ask.seen)}
       />
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>

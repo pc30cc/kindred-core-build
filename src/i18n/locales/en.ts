@@ -2828,7 +2828,7 @@ const en = {
     accent: 'Accent colour',
     accentHelper: 'Used for buttons, links and active elements.',
     accentMonoNote: 'Accent colours are disabled in monochrome mode.',
-    accent_blue: 'Blue',
+    accent_blue: 'Teal',
     accent_emerald: 'Emerald',
     accent_violet: 'Violet',
     accent_amber: 'Amber',

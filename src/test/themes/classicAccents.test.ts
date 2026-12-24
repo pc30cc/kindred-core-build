@@ -85,6 +85,20 @@ describe('text reads on what an accent colours', () => {
   }
 });
 
+describe('an accent is the colour people choose', () => {
+  /** The hue of #RRGGBB, in degrees. */
+  const hueOf = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+    const max = Math.max(r, g, b);
+    const d = max - Math.min(r, g, b);
+    return 60 * (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4);
+  };
+  it.each(ACCENTS)('%s: its swatch has the hue the panel then wears', (accent) => {
+    const primary = Number(worn({ accent, mode: 'light' })['--primary'].split(' ')[0]);
+    expect(Math.abs(primary - hueOf(UI_ACCENT_SWATCH[accent]))).toBeLessThan(8);
+  });
+});
+
 describe('the focus ring stands out', () => {
   const rows: Array<[string, string]> = [['--ring', '--background'], ['--ring', '--card'], ['--sidebar-ring', '--sidebar-background']];
   const looks: Look[] = [

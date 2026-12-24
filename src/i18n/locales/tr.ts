@@ -2818,7 +2818,7 @@ const tr: TranslationKeys = {
     accent: 'Vurgu rengi',
     accentHelper: 'Düğmeler, bağlantılar ve etkin öğeler için kullanılır.',
     accentMonoNote: 'Tek renk modunda vurgu rengi seçilemez.',
-    accent_blue: 'Mavi',
+    accent_blue: 'Turkuaz',
     accent_emerald: 'Yeşil',
     accent_violet: 'Mor',
     accent_amber: 'Kehribar',

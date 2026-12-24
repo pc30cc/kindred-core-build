@@ -2814,7 +2814,7 @@ const fa: TranslationKeys = {
     accent: 'رنگ اصلی پنل',
     accentHelper: 'رنگ دکمه‌ها، لینک‌ها و عناصر فعال پنل.',
     accentMonoNote: 'در حالت تک‌رنگ، انتخاب رنگ غیرفعال است.',
-    accent_blue: 'آبی',
+    accent_blue: 'فیروزه‌ای',
     accent_emerald: 'سبز',
     accent_violet: 'بنفش',
     accent_amber: 'کهربایی',

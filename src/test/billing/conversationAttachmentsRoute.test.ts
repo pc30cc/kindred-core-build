@@ -20,6 +20,8 @@ const state: {
   updates: Array<{ table: string; patch: Row }>;
   uploadCalled: boolean;
   gateAllow: boolean;
+  /** The database does not take the row's "uploaded". */
+  keepFails: boolean;
 } = {
   attachmentRow: null,
   isMember: null,
@@ -27,6 +29,7 @@ const state: {
   updates: [],
   uploadCalled: false,
   gateAllow: true,
+  keepFails: false,
 };
 
 const sbMock = {
@@ -52,9 +55,10 @@ const sbMock = {
         return { data: null, error: null };
       },
       update: (patch: Row) => ({
-        eq: async () => {
+        eq: () => {
           state.updates.push({ table, patch });
-          return { data: null, error: null };
+          const answer = { data: null, error: state.keepFails && patch.status === "uploaded" ? { message: "write failed" } : null };
+          return Object.assign(Promise.resolve(answer), { select: async () => answer });
         },
       }),
     };
@@ -187,5 +191,16 @@ describe("conversationAttachments POST /:id/upload — entitlement cleanup", () 
     expect(state.updates.some((u) => u.patch.status === "failed")).toBe(false);
     expect(state.updates.some((u) => u.patch.status === "uploaded")).toBe(true);
     expect((get().jsonBody as { status?: string } | undefined)?.status).toBe("uploaded");
+  });
+
+  it("a file whose row was not saved as uploaded is not answered as uploaded", async () => {
+    state.keepFails = true;
+    const { req, res, get } = makeReqRes({
+      workspace_id: "22222222-2222-2222-2222-222222222222",
+      data: Buffer.from("hello world!").toString("base64"),
+    });
+    await getHandler("post", "/:id/upload")(req, res, () => {});
+    state.keepFails = false;
+    expect(get()).toEqual({ statusCode: 500, jsonBody: { error: "Upload failed" } });
   });
 });

@@ -26,8 +26,8 @@ type Row = Record<string, unknown>;
 
 interface UpdateBuilder {
   eq: (col: string, val: unknown) => UpdateBuilder;
-  select: () => { maybeSingle: () => Promise<{ data: Row | null; error: null }> };
-  then: (resolve: (v: { data: null; error: null }) => void) => void;
+  select: () => { maybeSingle: () => Promise<{ data: Row | null; error: { message: string } | null }> };
+  then: (resolve: (v: { data: null; error: { message: string } | null }) => void) => void;
 }
 
 interface MockQueryBuilder {
@@ -43,6 +43,8 @@ interface MockQueryBuilder {
 }
 
 const db: Record<string, Row[]> = {};
+/** Tables whose updates the database refuses. */
+const refusedUpdates = new Set<string>();
 
 vi.mock('../../../server/supabase.js', () => ({
   getServiceClient: () => ({
@@ -70,12 +72,13 @@ vi.mock('../../../server/supabase.js', () => ({
             eq(col, val) { scoped.push((r) => r[col] === val); return updateBuilder; },
             select: () => ({
               maybeSingle: async () => {
-                const matched = rows.filter((r) => scoped.every((f) => f(r)));
+                const matched = refusedUpdates.has(table) ? [] : rows.filter((r) => scoped.every((f) => f(r)));
                 for (const r of matched) Object.assign(r, patch);
-                return { data: matched[0] ?? null, error: null };
+                return refusedUpdates.has(table) ? { data: null, error: { message: 'write failed' } } : { data: matched[0] ?? null, error: null };
               },
             }),
             then: (resolve) => {
+              if (refusedUpdates.has(table)) { resolve({ data: null, error: { message: 'write failed' } }); return; }
               const matched = rows.filter((r) => scoped.every((f) => f(r)));
               for (const r of matched) Object.assign(r, patch);
               resolve({ data: null, error: null });
@@ -89,7 +92,8 @@ vi.mock('../../../server/supabase.js', () => ({
             const c = orderCol;
             matched = [...matched].sort((a, b) => (a[c] === b[c] ? 0 : ((a[c] as string) > (b[c] as string) ? 1 : -1) * (orderAsc ? 1 : -1)));
           }
-          return { data: matched[0] ?? null, error: null };
+          // A copy, as the real client gives it: not the row the next write changes.
+          return { data: matched[0] ? { ...matched[0] } : null, error: null };
         },
         then(resolve) {
           const matched = rows.filter((r) => filters.every((f) => f(r)));
@@ -182,6 +186,7 @@ let sessionA: string;
 
 beforeEach(() => {
   for (const key of Object.keys(db)) delete db[key];
+  refusedUpdates.clear();
   uploadForOwnerMock.mockClear();
   deleteForOwnerMock.mockClear();
   uploadFileMock.mockClear();
@@ -323,5 +328,36 @@ describe('DELETE /api/account/avatar', () => {
 
     const profile = profileRow();
     expect(profile.avatar_url).toBeNull();
+  });
+});
+
+describe('a photo or a logo whose row was not saved', () => {
+  const WS = crypto.randomUUID();
+  const KEY = `users/${USER_A}/avatar/y.png`;
+  const LOGO = `workspace/${WS}/branding/2026/01/logo.png`;
+  const branding = () => db.workspace_branding[0];
+  beforeEach(() => {
+    profileRow().avatar_storage_key = KEY;
+    db.workspace_members = [{ user_id: USER_A, workspace_id: WS, role: 'owner', suspended_at: null, created_at: '2025-01-01' }];
+    db.workspace_branding = [{ workspace_id: WS, logo_url: null, logo_storage_key: LOGO }];
+  });
+  const icon = { workspaceId: WS, data: PNG_B64, contentType: 'image/png' };
+  const cases: Array<[string, string, string, string, unknown]> = [
+    ['replacing the photo', 'profiles', 'POST', '/api/account/avatar', { data: PNG_B64, contentType: 'image/png' }],
+    ['removing the photo', 'profiles', 'DELETE', '/api/account/avatar', undefined],
+    ['replacing the logo', 'workspace_branding', 'POST', '/api/account/workspace-icon', icon],
+    ['removing the logo', 'workspace_branding', 'DELETE', `/api/account/workspace-icon?workspaceId=${WS}`, undefined],
+  ];
+
+  it.each(cases)('%s: the file it still names is kept, and the answer is not a success', async (_name, table, method, path, body) => {
+    refusedUpdates.add(table);
+    expect((await call(method, path, 'token-a', body)).status).toBe(500);
+    expect(deleteForOwnerMock).not.toHaveBeenCalled();
+    expect([profileRow().avatar_storage_key, branding().logo_storage_key]).toEqual([KEY, LOGO]);
+  });
+
+  it.each(cases)('%s once saved: the earlier file goes', async (_name, table, method, path, body) => {
+    expect((await call(method, path, 'token-a', body)).status).toBe(200);
+    expect(deleteForOwnerMock.mock.calls.map((c) => c[2])).toEqual([table === 'profiles' ? KEY : LOGO]);
   });
 });

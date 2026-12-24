@@ -409,13 +409,15 @@ widgetAttachmentsRouter.post('/:id/upload', widgetRateLimit('upload'), async (re
       return res.status(502).json({ error: result.error || 'Upload failed' });
     }
 
-    await sb.from('conversation_attachments')
+    const { error: keepError } = await sb.from('conversation_attachments')
       .update({
         status: 'uploaded',
         finalized_at: new Date().toISOString(),
         ...(result.provider ? { storage_provider: result.provider } : {}),
       })
       .eq('id', row.id);
+    // A row that still says "uploading" can never be sent with a message.
+    if (keepError) throw keepError;
 
     return res.json({ attachment_id: row.id, status: 'uploaded' });
   } catch (err: unknown) {

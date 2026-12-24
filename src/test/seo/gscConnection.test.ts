@@ -107,6 +107,15 @@ describe('a failed refresh of the access token', () => {
   });
 });
 
+it('a disconnect the database did not take is not answered as done', async () => {
+  fakeSb = makeFakeSupabase(tables, (table, call) => table === 'seo_gsc_connections' && call === 'delete');
+  expect(await codeOf(gsc.disconnectGsc(config, ws))).toBe('gsc_provider_error');
+  expect(tables.seo_gsc_connections).toHaveLength(1);
+  fakeSb = makeFakeSupabase(tables);
+  await gsc.disconnectGsc(config, ws);
+  expect(tables.seo_gsc_connections).toHaveLength(0);
+});
+
 it('a sign-in code Google no longer takes is an expired sign-in, not a withdrawn grant', async () => {
   const adapter = createGoogleAdapter({ clientId: 'c', clientSecret: 's', redirectUri: 'r' }, {
     fetchImpl: (async () => json(400, { error: 'invalid_grant', error_description: 'Malformed auth code.' })) as never,

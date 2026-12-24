@@ -76,9 +76,8 @@ the handoff's boards). Decisions, deviations and rollout:
 as `operator:<opaque reference>` (or `admin:`, `internal:`) with their profile
 name only (`server/services/calls/operatorIdentity.ts`): never put a
 user id or an e-mail in a LiveKit identity, name or metadata (the visitor
-sees them). The desktop apps' side of that is
-`docs/call-widget-handoff/desktop-transfer-handover.patch`, for their next
-release.
+sees them). After a transfer the desktop apps step out when the identity the
+transfer's answer names (`assigned_participant_identity`) is in the room.
 
 ## Avatars: a silhouette or the workspace mark, never a letter (owner, 2026-10-24)
 
@@ -913,6 +912,11 @@ over unchanged. A full disk stops Postgres too.
     `email_templates`, the dry run and the run's log:
     `/root/webyar-migrate-310/` (RESPOK's dry run:
     `/root/respok-migrate-310/`). RESPOK by its migrator on push.
+  - A migration that adds a table to `public` also names it in one of the four
+    purge lists of 331 (`admin_reset_operational_tables`, `…_settings_…`,
+    `…_identity_…`, `…_permanent_…`: what Super Admin → Database deletes and
+    what it keeps); the guard is
+    `src/test/integration/adminDatabaseTools331.pg.test.ts`.
   - Since 269, deleted payments and ledger rows are copied to the append-only
     `billing_revenue_archive` and `billing_ledger_archive` (revenue reports
     include them). Never drop, empty or untrigger them; a CI rule forbids it.

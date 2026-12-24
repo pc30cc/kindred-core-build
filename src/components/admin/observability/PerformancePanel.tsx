@@ -11,9 +11,10 @@ import {
 } from '@/lib/admin-perf-api';
 import { Activity, Cpu, Gauge, MemoryStick } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { isolateLtr } from '@/lib/bidi';
 
 function formatBytes(n: number): string {
-  if (!n || n <= 0) return '0 B';
+  if (!n || n <= 0) return isolateLtr('0 B');
   const units = ['B', 'KB', 'MB', 'GB'];
   let i = 0;
   let v = n;
@@ -21,7 +22,7 @@ function formatBytes(n: number): string {
     v /= 1024;
     i += 1;
   }
-  return `${v.toFixed(1)} ${units[i]}`;
+  return isolateLtr(`${v.toFixed(1)} ${units[i]}`);
 }
 
 function latencyTone(ms: number): string {

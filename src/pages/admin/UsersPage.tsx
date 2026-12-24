@@ -61,6 +61,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { copyText } from '@/lib/clipboard';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { isolateLtr } from '@/lib/bidi';
 import UserBillingAccountsCard from '@/components/admin/UserBillingAccountsCard';
 import { assignExpiresAt, assignExpiryPrefill, type ExpiryPrefill } from './assignPlanExpiry';
 import {
@@ -872,7 +873,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
                 {p.created_at && (
                   <span className="inline-flex items-center gap-1.5" title={format(new Date(p.created_at), 'yyyy-MM-dd HH:mm')}>
                     <Calendar className="h-3.5 w-3.5" />
-                    {t('admin.users.joinedOn', { date: format(new Date(p.created_at), 'yyyy-MM-dd') })}
+                    {t('admin.users.joinedOn', { date: isolateLtr(format(new Date(p.created_at), 'yyyy-MM-dd')) })}
                   </span>
                 )}
                 {authStatus && (

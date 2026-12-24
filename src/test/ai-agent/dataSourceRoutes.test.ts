@@ -227,6 +227,14 @@ describe('a new website', () => {
   });
 });
 
+it('the knowledge status carries a file\'s own state and error', async () => {
+  Object.assign(source(FILE), { status: 'failed', last_error: 'pdf_parse_failed' });
+  const res = await request(app).get('/knowledge/customer-summary').query({ workspaceId: WS });
+  expect(res.body.items).toContainEqual(expect.objectContaining({
+    source_id: FILE, eligible: false, reason: 'no_active_chunks', status: 'failed', last_error: 'pdf_parse_failed',
+  }));
+});
+
 describe('retry-failed-job', () => {
   it.each([['completed'], ['cancelled'], [null]])('is refused when the latest job is %s', async (status) => {
     if (status) jobs().push(job({ status: 'failed' }), job({ status }));

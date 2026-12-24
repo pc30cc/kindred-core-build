@@ -1788,6 +1788,8 @@ knowledgeRouter.get('/knowledge/customer-summary', async (req: Request, res: Res
       eligible: !!it.eligible,
       reason: it.reason,
       updated_at: it.last_indexed_at || null,
+      // A file's or website's own state, so one that failed is not taken for one that waits.
+      ...(it.source_type === 'file' || it.source_type === 'website' ? { status: it.status, last_error: it.last_error } : {}),
     }));
     return res.json({ items });
   } catch (err) {

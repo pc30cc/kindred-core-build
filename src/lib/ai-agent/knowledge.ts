@@ -173,7 +173,7 @@ export interface QnaEntry {
 export const knowledgeApi = {
   knowledgeCustomerSummary: (workspaceId: string) =>
     jsonFetch(`/api/ai-agent/knowledge/customer-summary?workspaceId=${workspaceId}`) as Promise<{
-      items: Array<{ source_type: string; title: string; eligible: boolean; reason: string; updated_at: string | null }>;
+      items: Array<{ source_type: string; title: string; eligible: boolean; reason: string; updated_at: string | null; status?: string | null; last_error?: string | null }>;
     }>,
   // Q&A
   listQna: (workspaceId: string, page: { q?: string; locale?: string; offset?: number; limit?: number } = {}) => {

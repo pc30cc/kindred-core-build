@@ -17,7 +17,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n, useTranslation } from '@/i18n';
 import type { Locale } from '@/i18n/config';
-import { readableError } from '@/lib/errorText';
 import { usePanelLanguages } from '@/hooks/usePlatformRegion';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -571,7 +570,7 @@ function ChangePasswordDialog({
       } else if (msg.toLowerCase().includes('current password')) {
         setError(t('account.passwordCurrentWrong'));
       } else {
-        setError(readableError(err, t('account.saveError')));
+        setError(settingsErrorMessage(err, t, t('account.saveError')));
       }
     },
   });

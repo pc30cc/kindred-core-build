@@ -69,11 +69,6 @@ export function reauthWithPassword(password: string) {
   });
 }
 
-/** The server has nowhere to put an export: the person writes to support, trying again changes nothing. */
-export function isExportUnavailable(e: unknown): boolean {
-  return (e as { code?: string } | null)?.code === 'EXPORT_UNAVAILABLE';
-}
-
 // ─── Jobs ──────────────────────────────────────────────────────────
 export function listJobs(workspaceId?: string) {
   const qs = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : '';

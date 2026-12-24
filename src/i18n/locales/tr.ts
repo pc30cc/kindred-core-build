@@ -676,6 +676,7 @@ const tr: TranslationKeys = {
     saving: 'Kaydediliyor…',
     createFailed: 'Oluşturma başarısız',
     updateFailed: 'Güncelleme başarısız',
+    duplicateShortcut: 'Bu kısayol bu dilde zaten kullanılıyor. Başka bir kısayol seçin.',
     deleteFailed: 'Yanıt silinemedi',
     deleteTitle: 'Bu hazır yanıt silinsin mi?',
     deleteDescription: 'Bu işlem /{{shortcut}} — “{{title}}” yanıtını kalıcı olarak siler. Geri alınamaz.',
@@ -2444,6 +2445,7 @@ const tr: TranslationKeys = {
     errors: {
       network: 'Bağlantı yok. İnternetinizi kontrol edip tekrar deneyin.',
       generic: 'Bir sorun oluştu. Lütfen tekrar deneyin.',
+      invalidField: '“{{field}}” alanını kontrol edin: bu değer kaydedilemez.',
       forbidden: 'Bunu değiştirme izniniz yok.',
       session: 'Oturumunuz sona erdi. Yeniden giriş yapın.',
       phoneVerification: 'Önce çalışma alanı sahibinin telefon numarasını doğrulayın.',
@@ -8642,6 +8644,13 @@ const tr: TranslationKeys = {
       deleteQueued: 'Silme sıraya alındı',
       deleteQueuedDesc: 'Silme işi sıraya alındı ve arka planda çalışacak.',
       failed: 'Gizlilik işlemi başarısız oldu',
+    },
+    errors: {
+      reauthRequired: 'Şifre onayının süresi doldu. Yeniden deneyin ve şifrenizi girin.',
+      tooMany: 'Bu çalışma alanında çok fazla gizlilik talebi var. Daha sonra yeniden deneyin.',
+      notReady: 'Dosya henüz hazır değil.',
+      expired: 'Bu dosyanın süresi doldu. Yeni bir talep oluşturun.',
+      downloadLimit: 'Bu dosya artık indirilemez, indirme sınırına ulaşıldı. Yeni bir talep oluşturun.',
     },
   },
   aiAgent: {

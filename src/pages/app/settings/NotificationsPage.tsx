@@ -38,6 +38,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from '@/hooks/use-toast';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { cn } from '@/lib/utils';
 import {
   AlertTriangle,
@@ -219,7 +220,7 @@ function EmailSection() {
     onSuccess: (resp) => qc.setQueryData(['notification-email-prefs'], resp),
     onError: (err: Error) => {
       qc.invalidateQueries({ queryKey: ['notification-email-prefs'] });
-      toast({ title: t('notifications.saveFailed'), description: err.message, variant: 'destructive' });
+      toast({ title: t('notifications.saveFailed'), description: settingsErrorMessage(err, t), variant: 'destructive' });
     },
   });
 
@@ -306,7 +307,7 @@ export default function SettingsNotificationsPage() {
       if (data?.prefs) setPrefs(data.prefs);
       toast({
         title: t('notifications.saveFailed'),
-        description: err.message,
+        description: settingsErrorMessage(err, t),
         variant: 'destructive',
       });
     },

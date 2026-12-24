@@ -674,6 +674,7 @@ const en = {
     saving: 'Saving…',
     createFailed: 'Create failed',
     updateFailed: 'Update failed',
+    duplicateShortcut: 'This shortcut is already used in this language. Choose another one.',
     deleteFailed: 'The response was not deleted',
     deleteTitle: 'Delete this canned response?',
     deleteDescription: 'This permanently removes /{{shortcut}} — “{{title}}”. This action cannot be undone.',
@@ -2454,6 +2455,7 @@ const en = {
     errors: {
       network: 'No connection. Check your internet and try again.',
       generic: 'Something went wrong. Please try again.',
+      invalidField: 'Check “{{field}}”: this value cannot be saved.',
       forbidden: 'You do not have permission to change this.',
       session: 'Your session has ended. Sign in again.',
       phoneVerification: 'Verify the workspace owner\'s phone number first.',
@@ -8659,6 +8661,13 @@ const en = {
       deleteQueued: 'Deletion queued',
       deleteQueuedDesc: 'The deletion job has been queued and will run in the background.',
       failed: 'Privacy action failed',
+    },
+    errors: {
+      reauthRequired: 'The password confirmation has expired. Try again and enter your password.',
+      tooMany: 'Too many privacy requests in this workspace. Try again later.',
+      notReady: 'The file is not ready yet.',
+      expired: 'This file has expired. Make a new request.',
+      downloadLimit: 'This file cannot be downloaded any more times. Make a new request.',
     },
   },
   aiAgent: {

@@ -28,6 +28,7 @@ import { useUiPreferences } from '@/features/ui-preferences/UiPreferencesContext
 import { UI_ACCENT_SWATCH, UI_FONT_SIZE_PX, type UiChroma, type UiFontSize, type UiPreferences, type UiSkin } from '@/lib/ui-preferences';
 import { updateAccount } from '@/lib/account-api';
 import { toast } from '@/hooks/use-toast';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { usePanelTheme } from '@/themes/usePanelTheme';
 
 const LOCALE_FLAGS: Record<Locale, string> = {
@@ -96,7 +97,7 @@ export default function InterfacePage() {
     } catch (err) {
       toast({
         title: t('account.saveError'),
-        description: err instanceof Error ? err.message : '',
+        description: settingsErrorMessage(err, t),
         variant: 'destructive',
       });
     } finally {

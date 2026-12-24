@@ -104,7 +104,8 @@ class TeamThreadViewModel(
 
     /**
      * The message still without an answer: it may have arrived with only its
-     * answer lost, so sent again unchanged it is the same one.
+     * answer lost, so sent again unchanged it is the same one. Once its words
+     * are gone from the box, the same words written anew are another message.
      */
     private var attempt: Attempt? = null
     private var unsentJob: Job? = null
@@ -130,6 +131,7 @@ class TeamThreadViewModel(
         this.peerId = peerId
         _state.value = TeamThreadState.Loading
         _draft.value = ""
+        attempt = null
         opening++
         followUnsent(UnsentStore.team(workspaceId, peerId))
         load()
@@ -159,6 +161,7 @@ class TeamThreadViewModel(
 
     fun setDraft(value: String) {
         _draft.value = value
+        if (value.isBlank()) attempt = null
     }
 
     fun dismissSendError() {

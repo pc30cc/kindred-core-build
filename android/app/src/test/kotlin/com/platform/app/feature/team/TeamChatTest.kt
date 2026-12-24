@@ -366,6 +366,12 @@ class TeamChatTest {
         assertEquals(last, say("سلام"))
         assertNotEquals("the same words once more are a message of their own", last, say("سلام"))
         assertEquals(listOf("سلام", "سلام"), api.sent)
+
+        // One that failed and was taken out of the box: written again, it is another.
+        api.failing = true
+        val dropped = say("باشه")
+        team.setDraft("")
+        assertNotEquals(dropped, say("باشه"))
     }
 
     @Test

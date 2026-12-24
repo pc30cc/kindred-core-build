@@ -110,6 +110,24 @@ class WorkspaceRowsTest {
     }
 
     @Test
+    fun `a read that fails after they left says nothing`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val slow = object : ServerApi by SampleApi() {
+            override suspend fun liveVisitors(workspaceId: String, includeOffline: Boolean): List<LiveVisitor> {
+                gate.await()
+                error("refused")
+            }
+        }
+        val visitors = VisitorsViewModel(slow) { Language.EN }.apply { bind("ws-1") }
+        val read = launch { visitors.load() }
+        runCurrent()
+        visitors.unbind()
+        gate.complete(Unit)
+        read.join()
+        assertFalse(visitors.state.value.failed)
+    }
+
+    @Test
     fun `the colleagues go`() = runTest(dispatcher) {
         val colleagues = ColleaguesViewModel(SampleApi()) { Language.EN }
         colleagues.bind("ws-1")

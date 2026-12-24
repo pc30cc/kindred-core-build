@@ -269,7 +269,7 @@ class VisitorsViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            if (_state.value.visitors.isEmpty()) _state.update { it.copy(loading = false, failed = true) }
+            if (workspaceId == ws && _state.value.visitors.isEmpty()) _state.update { it.copy(loading = false, failed = true) }
         }
     }
 

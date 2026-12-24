@@ -53,8 +53,10 @@ export function mailTypedSince(sent: string, now: string): string {
     rest = now.slice(sent.length);
   } else if (lastLine && now.startsWith(lastLine)) {
     const added = now.slice(lastLine.length);
-    // "Monday" that became "Mondays" was changed, not added to.
-    if (!/^[\p{L}\p{N}\p{M}\p{Cf}]/u.test(added)) rest = `<p>${added.trimStart()}`;
+    // "Monday" that became "Mondays" was changed, not added to; after a space
+    // or on an empty line a new word began.
+    const newWord = /(?:\s|&nbsp;|<p[^>]*>|<br[^>]*>)$/.test(lastLine);
+    if (newWord || !/^[\p{L}\p{N}\p{M}\p{Cf}]/u.test(added)) rest = `<p>${added.trimStart()}`;
   }
   return htmlToPlainText(rest) ? rest : '';
 }

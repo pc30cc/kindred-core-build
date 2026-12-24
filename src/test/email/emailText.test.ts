@@ -34,6 +34,8 @@ describe('mailTypedSince', () => {
     ['an empty line', '<p>Hi</p>', '<p>Hi</p><p></p>', ''],
     ['another paragraph', '<p>Hi</p>', '<p>Hi</p><p>One more</p>', '<p>One more</p>'],
     ['words on the last line', '<p>Hi</p>', '<p>Hi one more</p>', '<p>one more</p>'],
+    ['words after a last space', '<p>Hi </p>', '<p>Hi one more</p>', '<p>one more</p>'],
+    ['words on an empty last line', '<p>Hi</p><p></p>', '<p>Hi</p><p>One more</p>', '<p>One more</p>'],
     ['a list after it', '<ul><li><p>a</p></li></ul>', '<ul><li><p>a</p></li></ul><p>b</p>', '<p>b</p>'],
     ['the last word changed', '<p>Monday</p>', '<p>Mondays</p>', '<p>Mondays</p>'],
     ['a joined letter', '<p>\u0645\u06cc</p>', '<p>\u0645\u06cc\u200c\u0631\u0633\u062f</p>', '<p>\u0645\u06cc\u200c\u0631\u0633\u062f</p>'],

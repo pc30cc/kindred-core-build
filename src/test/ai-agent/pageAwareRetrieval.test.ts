@@ -111,6 +111,19 @@ describe('C13 — different host', () => {
   });
 });
 
+describe('what the page adds to the score', () => {
+  it.each([
+    ['https://example.com/pricing', 0.55], ['https://example.com/pricing?ref=x', 0.44], ['https://example.com/features', 0.1925],
+    ['https://another-site.example/pricing', 0], [null, 0],
+  ])('is told beside it: %s', async (url, share) => {
+    const question = { originalMessage: 'pricing information', retrievalQuery: 'pricing information' };
+    const [page] = (await retrieveHybridSources(CONFIG, q(url, question))).sources;
+    const [plain] = (await retrieveHybridSources(CONFIG, q(null, question))).sources;
+    expect(page.page_share).toBeCloseTo(share, 4);
+    expect(page.final_score - page.page_share!).toBeCloseTo(plain.final_score, 3);
+  });
+});
+
 describe('C13 — trailing slash normalization', () => {
   it('/pricing and /pricing/ canonicalize to the same path (exact match)', async () => {
     const r = await retrieveHybridSources(CONFIG, q('https://example.com/pricing/'));

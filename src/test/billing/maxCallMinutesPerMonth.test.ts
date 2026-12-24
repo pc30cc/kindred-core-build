@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Phase: max_call_minutes_per_month — Final Activation.
  *

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * RESTRICTED-NETWORK ENTRYPOINT COVERAGE — AI Playground.
  *

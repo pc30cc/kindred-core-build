@@ -102,6 +102,8 @@ final class AppModel {
     /// Raised when `pendingColleague` is set, for a Colleagues page already on screen.
     @ObservationIgnored let colleagueRequests = Signal<String>()
     @ObservationIgnored private var teamWatcher: TeamWatcher?
+    /// Mails that did not go out after their mailbox was gone, for the one opened next (EmailModel).
+    @ObservationIgnored var unsentMail = UnsentMail()
 
     // MARK: Shell state
 
@@ -492,6 +494,7 @@ final class AppModel {
         pendingConversation = nil
         pendingCall = nil
         pendingOpen = nil
+        unsentMail = UnsentMail()
         handedCall = nil
         handedCallError = nil
         stopRinging()

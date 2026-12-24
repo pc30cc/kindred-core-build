@@ -90,11 +90,11 @@ describe('a provider screen that could not read its settings', () => {
     expect(screen.queryByRole('button', { name: en.adminProviders.storage.saveAndAdd })).toBeNull();
   });
 
-  it('the geo and map section claims no fallback', async () => {
+  it('the geo and map section says where both are set, whatever is saved here', async () => {
     answer = () => down;
     show(<VisitorIntelligenceSection />);
-    await screen.findByText(p.settingsLoadFailed);
-    expect(page()).not.toMatch(/centroid|OpenStreetMap/i);
+    await screen.findByText(en.adminProviders.geoSource.note);
+    expect(page()).not.toMatch(/Active:/);
   });
 
   it.each([

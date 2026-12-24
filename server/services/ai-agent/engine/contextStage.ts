@@ -19,7 +19,7 @@ import { getConversationState } from '../conversationState.js';
 import { getOperatorAvailability } from '../availability.js';
 import { decideResponseLanguage, detectInputLanguage } from '../language.js';
 import { detectTopics } from '../topics/detector.js';
-import type { TopicAction } from '../topics/types.js';
+import type { DetectedTopic, TopicAction } from '../topics/types.js';
 import { buildRoutingMetadata } from '../runtime/routingRuntime.js';
 import { buildTriggerMetadata } from '../runtime/triggerRuntime.js';
 import { buildToolMetadata } from '../runtime/toolRuntime.js';
@@ -58,6 +58,13 @@ export interface PageContextMeta {
   intent_override: string | null;
 }
 
+/** The turn's topics for the run log and the automations; `topTopic` is absent when none were looked for. */
+export interface DetectedTopicsMeta {
+  detectedTopics: Array<Pick<DetectedTopic, 'slug' | 'name' | 'confidence' | 'matchedKeywords' | 'matchedExamples' | 'action'>>;
+  topTopic?: Pick<DetectedTopic, 'slug' | 'name' | 'confidence'> | null;
+  language?: string;
+}
+
 export interface ContextStageResult {
   sb: ReturnType<typeof getServiceClient>;
   locale: string;
@@ -65,7 +72,7 @@ export interface ContextStageResult {
   workspaceName: string | null;
   inputLanguage: string;
   languageMeta: Record<string, unknown>;
-  detectedTopicsMeta: Record<string, unknown>;
+  detectedTopicsMeta: DetectedTopicsMeta;
   topTopicSlug: string | null;
   /**
    * Action of the top-detected topic. The ONLY value the engine treats as a
@@ -170,7 +177,7 @@ export async function runContextStage(
   };
 
   // Pass C1 — deterministic topic detection from configured ai_agent_topics.
-  let detectedTopicsMeta: Record<string, unknown> = { detectedTopics: [] };
+  let detectedTopicsMeta: DetectedTopicsMeta = { detectedTopics: [] };
   let topTopicSlug: string | null = null;
   let topTopicAction: TopicAction | null = null;
   let humanRequestFromTopics = false;

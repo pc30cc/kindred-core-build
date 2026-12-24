@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * GoTrue-off closure (item 7) — inbox-adjacent routes that must not be
  * assumed safe just because the main inbox is migrated: team chat

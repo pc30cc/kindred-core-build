@@ -64,8 +64,8 @@ export function createRealActionRunner(ctx: ExecutorContext & { locale?: string 
           return { ok: true, reason: 'search_kb_marker' };
         }
         return { ok: false, reason: 'no_executor' };
-      } catch (err: any) {
-        console.warn('[ai-agent.actions] runner failed:', err?.message || err);
+      } catch (err: unknown) {
+        console.warn('[ai-agent.actions] runner failed:', (err as Error)?.message || err);
         return { ok: false, reason: 'execution_error' };
       }
     },

@@ -15,6 +15,18 @@ import type { ServerConfig } from '../../config.js';
 import { expandQuery, type TopicKey } from './queryExpansion.js';
 import { loadConversationContext, type ContextTurn } from './conversationContext.js';
 
+/** A turn of the thread, as the rules below read it. */
+interface RecentMessage {
+  id?: string;
+  body: string;
+  sender_type: string;
+  metadata?: {
+    answer_strategy?: { decision_type?: string };
+    decision_type?: string;
+    source?: string;
+  } | null;
+}
+
 export interface BuildRetrievalQueryInput {
   config: ServerConfig;
   workspaceId: string;
@@ -139,7 +151,7 @@ export async function buildRetrievalQuery(
     contextTurns = loaded.turns;
     conversationContextUsed = loaded.used;
     conversationTurnsUsed = loaded.turnsUsed;
-    const recent: Array<any> = loaded.allTurns.map((t: ContextTurn) => ({
+    const recent: RecentMessage[] = loaded.allTurns.map((t: ContextTurn) => ({
       id: t.id,
       body: t.text,
       sender_type: t.role === 'assistant' ? 'ai' : t.role,
@@ -148,29 +160,29 @@ export async function buildRetrievalQuery(
 
     // Look at the most recent assistant message — was it a clarifying question?
     const lastAssistant = [...recent].reverse().find(
-      (m: any) => m.sender_type === 'ai' || m.sender_type === 'agent' || m.sender_type === 'assistant' || m.sender_type === 'operator',
+      (m) => m.sender_type === 'ai' || m.sender_type === 'agent' || m.sender_type === 'assistant' || m.sender_type === 'operator',
     );
-    const lastAssistantMeta = (lastAssistant as any)?.metadata || {};
+    const lastAssistantMeta = lastAssistant?.metadata || {};
     const decisionType =
       lastAssistantMeta?.answer_strategy?.decision_type
       || lastAssistantMeta?.decision_type
       || lastAssistantMeta?.source;
     if (decisionType === 'ask_clarifying_question') {
       previousAiAskedClarification = true;
-      clarificationQuestion = ((lastAssistant as any)?.body || '').toString().trim() || null;
+      clarificationQuestion = (lastAssistant?.body || '').toString().trim() || null;
     }
 
     // Pull the previous visitor message if the AI just asked a clarifying
     // question — the current visitor message may only carry the missing
     // detail (e.g. "plan fiyat" after "Which pricing info?").
     const visitorMessages = recent.filter(
-      (m: any) => m.sender_type === 'visitor' || m.sender_type === 'contact' || m.sender_type === 'user',
+      (m) => m.sender_type === 'visitor' || m.sender_type === 'contact' || m.sender_type === 'user',
     );
     // The previous visitor message: `recent` may or may not already include
     // the current message depending on insert ordering, so match by text.
     const priorVisitor = [...visitorMessages]
       .reverse()
-      .map((m: any) => ((m?.body || '').toString().trim()))
+      .map((m) => ((m?.body || '').toString().trim()))
       .find((t: string) => t && t !== current) || null;
 
     if (previousAiAskedClarification && priorVisitor) {
@@ -192,7 +204,7 @@ export async function buildRetrievalQuery(
     // If the AI asked clarification, also fold its question text in — it
     // anchors the topic the visitor is now answering.
     if (previousAiAskedClarification && lastAssistant) {
-      const aiBody = ((lastAssistant as any).body || '').toString().trim();
+      const aiBody = (lastAssistant.body || '').toString().trim();
       if (aiBody) {
         augmented = `${augmented} ${aiBody}`.trim();
         contextMessagesUsed = Math.max(contextMessagesUsed, 1) + 1;

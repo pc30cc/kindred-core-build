@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Admin security dashboard routes (security_events / ip_blocklist /
  * admin_security_stats) — proves the whole surface requires a real
@@ -62,6 +63,10 @@ vi.mock('../../../server/supabase.js', () => ({
           },
         }),
         insert: (row: Record<string, unknown>) => {
+          // ip_blocklist_ip_address_key: one row per address.
+          if (db.ips.some((r) => (r as unknown as Record<string, unknown>).ip_address === row.ip_address)) {
+            return Promise.resolve({ error: { code: '23505', message: 'duplicate key value' } });
+          }
           db.ips.push({ id: `ip-${db.ips.length + 1}`, created_at: new Date().toISOString(), ...row } as IpRow);
           return Promise.resolve({ error: null });
         },
@@ -232,6 +237,13 @@ describe('admin security dashboard — authorization', () => {
       expect(r).toEqual({ status: 400, json: { error: 'invalid_ip' } });
     }
     expect(db.ips).toHaveLength(0);
+  });
+
+  it('an address that is on the list already is a 409 that says so', async () => {
+    const block = () => call('POST', '/api/admin/security/blocked-ips', { cookieToken: ADMIN_TOKEN, body: { ip: '9.9.9.9', reason: 'abuse' } });
+    expect((await block()).status).toBe(200);
+    expect(await block()).toEqual({ status: 409, json: { error: 'ip_already_blocked' } });
+    expect(db.ips).toHaveLength(1);
   });
 
   it('rejects a non-admin block/resolve write even with a well-formed body', async () => {

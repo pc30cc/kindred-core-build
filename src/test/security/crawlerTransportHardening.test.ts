@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * P0/P1 — the crawl deadline must cover body streaming, and the connection
  * must be pinned to DNS answers that passed validation (rebinding defence).

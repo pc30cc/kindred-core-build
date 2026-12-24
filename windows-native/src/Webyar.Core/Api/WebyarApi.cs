@@ -298,14 +298,18 @@ public sealed partial class WebyarApi
     /// Hands a live call to another operator or to a department. The call stays
     /// up: the new operator joins the same room, and the one handing it on
     /// leaves without ending it. The reason goes only when there is one.
+    /// Returns the room identity the colleague will join under (operators join
+    /// as an opaque <c>operator:&lt;reference&gt;</c>, which the server names), or
+    /// null when it names none: nobody picked yet, or a server from before that.
     /// </summary>
-    public Task TransferCallAsync(string workspaceId, string callId, string? toAgentId, string? toDepartmentId, string? reason, CancellationToken ct = default)
+    public async Task<string?> TransferCallAsync(string workspaceId, string callId, string? toAgentId, string? toDepartmentId, string? reason, CancellationToken ct = default)
     {
         var body = new Dictionary<string, object?> { ["workspaceId"] = workspaceId };
         if (!string.IsNullOrEmpty(toAgentId)) body["to_agent_id"] = toAgentId;
         if (!string.IsNullOrEmpty(toDepartmentId)) body["to_department_id"] = toDepartmentId;
         if (!string.IsNullOrWhiteSpace(reason)) body["reason"] = reason.Trim();
-        return _client.SendAsync(HttpMethod.Post, $"/api/call-center/calls/{Uri.EscapeDataString(callId)}/transfer", body, [Q("workspaceId", workspaceId)], ct);
+        var result = await _client.SendAsync<CallTransferResult?>(HttpMethod.Post, $"/api/call-center/calls/{Uri.EscapeDataString(callId)}/transfer", [Q("workspaceId", workspaceId)], body, ct).ConfigureAwait(false);
+        return result?.AssignedParticipantIdentity is { Length: > 0 } identity ? identity : null;
     }
 
     public Task<RealtimeSubscribe> RealtimeInboxSubscribeAsync(string workspaceId, CancellationToken ct = default) =>

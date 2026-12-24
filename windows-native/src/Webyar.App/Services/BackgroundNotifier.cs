@@ -77,7 +77,7 @@ public sealed class BackgroundNotifier : IDisposable
         foreach (var c in NotificationRules.ToAnnounce(fresh, prefs, _host.User?.Id, onScreen))
         {
             var name = Display.ContactName(c.Contacts, s, c.ContactId ?? c.Id);
-            var body = prefs.PushPreview ? Display.Preview(c.LastMessage, s) : s["newMessage"];
+            var body = prefs.PushPreview ? Display.Preview(c.LastMessage, _host.User?.Id, c.Contacts?.Name, s) : s["newMessage"];
             _host.Notifier.Show(
                 s.Get("newMessageFrom", "name", name),
                 body.Length > 0 ? body : s["newMessage"],

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Domain changes must be a settings edit, not a redeploy: CORS origins come
  * from `platform_domains` first, with CORS_ORIGINS as a static fallback.

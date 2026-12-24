@@ -18,12 +18,16 @@ let TABLES: Record<string, Row[]> = {};
 /** Around each update, to change a row just before or after it. */
 let duringWrite: (patch: Row, write: () => Row[]) => Row[] = (_patch, write) => write();
 
+/** Whether this read (its table and columns) or write fails, as when the database does not answer. */
+let unanswered: (table: string, columns: string | null) => boolean = () => false;
+
 /** The parts of the service client these paths use, over TABLES. */
 function fakeClient() {
   return {
     from(table: string) {
       const filters: Array<(r: Row) => boolean> = [];
       let patch: Row | null = null;
+      let columns = '';
       let first = 0;
       let cap = Infinity;
       const rows = () => {
@@ -34,7 +38,7 @@ function fakeClient() {
       const run = () => (patch ? duringWrite(patch, rows) : rows());
       const where = (f: (r: Row) => boolean) => { filters.push(f); return q; };
       const q = {
-        select: () => q,
+        select: (c = '') => { columns = c; return q; },
         order: () => q,
         or: (expression: string) => (expression.startsWith('status.eq.queued')
           ? where((r) => r.status === 'queued' || (r.status === 'running' && String(r.lock_expires_at) < new Date().toISOString()))
@@ -52,7 +56,9 @@ function fakeClient() {
         update: (p: Row) => { patch = p; return q; },
         upsert: async () => ({ data: null, error: null }),
         insert: async (r: Row) => { (TABLES[table] ||= []).push(r); return { data: null, error: null }; },
-        maybeSingle: async () => ({ data: run()[0] ?? null, error: null }),
+        maybeSingle: async () => (unanswered(table, patch ? null : columns)
+          ? { data: null, error: { message: 'connection terminated' } }
+          : { data: run()[0] ?? null, error: null }),
         then: (resolve: (v: { data: Row[]; error: null; count: number }) => unknown) => {
           const found = run();
           return resolve({ data: found, error: null, count: found.length });
@@ -63,8 +69,10 @@ function fakeClient() {
   };
 }
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient() }));
+const PLAN = { ai_kb_max_pages: 50, ai_kb_max_depth: 3, ai_kb_file_count: 5, ai_kb_file_size_mb: 5 };
+let plan = PLAN;
 vi.mock('../../../server/services/ai-agent/limits.js', () => ({
-  resolveAiAgentDataLimits: async () => ({ limits: { ai_kb_max_pages: 50, ai_kb_max_depth: 3 } }),
+  resolveAiAgentDataLimits: async () => ({ limits: plan }),
 }));
 vi.mock('../../../server/services/ai-agent/crawler/robots.js', () => ({
   getRobotsRules: async () => ({ allow: [], disallow: [] }),
@@ -125,7 +133,7 @@ vi.mock('../../../server/services/ai-agent/files/parsers.js', () => ({
 const { processOne } = await import('../../../server/services/ai-agent/sourceWorker.js');
 const { cancelSourceSyncJob, claimNextSourceSyncJob, failSourceSyncJob, releaseStrandedSources } =
   await import('../../../server/services/ai-agent/sourceJobs.js');
-const { resumeAiFile } = await import('../../../server/services/ai-agent/files/fileIngestion.js');
+const { resumeAiFile, resolveFileLimits } = await import('../../../server/services/ai-agent/files/fileIngestion.js');
 const { buildTrainOverview } = await import('../../../server/services/ai-agent/train.js');
 const { isFileSourceAllowed, isWebsiteSourceAllowed } = await import('../../../server/services/ai-agent/sourcePolicy.js');
 const { urlHash } = await import('../../../server/services/ai-agent/crawler/urlRules.js');
@@ -152,6 +160,8 @@ const owner = {
 };
 
 beforeEach(() => {
+  plan = PLAN;
+  unanswered = () => false;
   duringWrite = (_patch, write) => write();
   onFetch = () => {};
   siteDown = false;
@@ -199,6 +209,28 @@ describe('a sync that ends well', () => {
     expect(source()).toMatchObject({ status: 'active', last_error: null });
     expect(source().last_synced_at).not.toBe(LAST_SYNC);
     expect(job().status).toBe('completed');
+  });
+});
+
+describe('how much of a site a plan reads', () => {
+  it.each([
+    ['fewer pages than the source asks for', { ai_kb_max_pages: 2 }, {}, 2],
+    ['unlimited pages and depth (-1): what the source asks for', { ai_kb_max_pages: -1, ai_kb_max_depth: -1 }, {}, 4],
+    ['unlimited, and a source without a page count or depth of its own', { ai_kb_max_pages: -1, ai_kb_max_depth: -1 }, { max_pages: -1, crawl_depth: -1 }, 4],
+  ])('%s', async (_name, limits, asked, pages) => {
+    plan = { ...PLAN, ...limits };
+    Object.assign(source(), asked);
+    await processOne(CONFIG);
+    expect(fetched).toHaveLength(pages);
+  });
+
+  it('an unlimited file size (-1) is what the platform takes, a smaller one holds', async () => {
+    plan = { ...PLAN, ai_kb_file_size_mb: -1 };
+    const open = await resolveFileLimits(CONFIG, WS);
+    expect(open.maxFileSizeMB).toBe(50);
+    expect(open.effectiveMaxFileSizeMB).toBe(open.transportMaxFileSizeMB);
+    plan = PLAN;
+    expect(await resolveFileLimits(CONFIG, WS)).toMatchObject({ maxFileSizeMB: 5, effectiveMaxFileSizeMB: 5 });
   });
 });
 
@@ -415,6 +447,45 @@ describe('a file that is read again', () => {
     expect(source()).toMatchObject({ status: 'active', last_error: 'index_failed' });
     expect(chunks('active')).toBe(1);
     expect(job()).toMatchObject({ status: 'failed', last_error: 'index_failed' });
+  });
+
+  let parsed = false;
+  // A database that does not answer once, at each step of the read.
+  it.each<[string, (table: string, columns: string | null) => boolean]>([
+    ['its status', (t, c) => t === 'ai_data_sources' && c === 'id, source_type, workspace_id, status'],
+    ['its job', (t, c) => t === 'ai_source_sync_jobs' && c === 'id, status, job_type, locked_by'],
+    ['its row', (t, c) => t === 'ai_data_sources' && c === '*'],
+    ['its end', (t, c) => t === 'ai_data_sources' && c === null && parsed],
+  ])('%s not answered: the job waits for another try, which reads the file', async (_what, at) => {
+    let left = 1;
+    parsed = false;
+    onParse = () => { parsed = true; };
+    unanswered = (t, c) => at(t, c) && left-- > 0;
+    await ingest();
+    expect(left).toBeLessThan(1);
+    expect(job()).toMatchObject({ status: 'queued', last_error: 'sync_interrupted' });
+    expect(chunks('active')).toBe(1);
+    await processOne(CONFIG);
+    expect(job().status).toBe('completed');
+    expect(source()).toMatchObject({ status: 'active', last_error: null });
+  });
+
+  it('a failure whose status read is not answered is tried again too, then ends with the reason', async () => {
+    stored = { success: false, error: 'http_500' };
+    unanswered = (t, c) => t === 'ai_data_sources' && !!c?.includes('metadata, last_synced_at');
+    await ingest();
+    expect(job()).toMatchObject({ status: 'queued', last_error: 'sync_interrupted' });
+    await processOne(CONFIG);
+    await processOne(CONFIG);
+    expect(job().status).toBe('failed');
+    expect(source()).toMatchObject({ status: 'active', last_error: 'sync_interrupted' });
+  });
+
+  it('read, with its last look not answered: done', async () => {
+    unanswered = (_t, c) => c === 'status';
+    await ingest();
+    expect(job().status).toBe('completed');
+    expect(source().status).toBe('active');
   });
 
   it('paused while it is read: it stays paused', async () => {

@@ -124,6 +124,16 @@ interface FallbackEntry {
   expiresAt: number;
 }
 
+/** A row of the shared circuit-breaker table. */
+interface FallbackRow {
+  scope: string;
+  reason: string | null;
+  roster: unknown;
+  roster_complete: boolean;
+  handoff_until: string;
+  expires_at: string;
+}
+
 interface RealtimeSnapshot {
   users: Set<string>;
   at: number;
@@ -160,7 +170,7 @@ async function loadFallbackState(
         .select('scope, reason, roster, roster_complete, handoff_until, expires_at')
         .gte('expires_at', new Date(now).toISOString());
       const next = new Map<string, FallbackEntry>();
-      for (const row of (data || []) as Array<Record<string, any>>) {
+      for (const row of (data || []) as FallbackRow[]) {
         next.set(String(row.scope), {
           scope: String(row.scope),
           reason: row.reason ?? null,

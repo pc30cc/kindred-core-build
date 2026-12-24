@@ -9,7 +9,8 @@
  *        → the leave-a-message answer + message_id; the same id again within
  *          24 h answers the same ids with nothing inserted, pushed or mailed.
  *        Without client_message_id (the leave-a-message form) the request is
- *        checked, stored and answered exactly as before.
+ *        checked, stored and answered exactly as before; the conversation
+ *        names its visitor, so it is in their list without a session too.
  *        Either may name the department the visitor chose: stored on the
  *        message, as POST /message does.
  *   The owners' mail (`offline_message_received`): the visitor's name, address
@@ -216,15 +217,21 @@ const leave = (body: Row) => call('POST', '/api/widget/offline-messages', { work
 const tick = () => new Promise((r) => setTimeout(r, 20));
 
 describe('POST /offline-messages without client_message_id (the leave-a-message form): exactly as before', () => {
-  it('a conversation tagged offline with no metadata, the message with its two keys, no message_id in the answer', async () => {
+  it('a conversation tagged offline that names its visitor, the message with its two keys, no message_id in the answer', async () => {
     const res = await leave({ message: 'سلام، قیمت؟', locale: 'fa', honeypot: '' });
     expect(res.status).toBe(200);
     expect(Object.keys(res.body).sort()).toEqual(['captured', 'conversation_id', 'ok', 'transitioning']);
     const conv = state.db.inserts.find((i) => i.table === 'conversations')!.row;
-    expect(conv).not.toHaveProperty('metadata');
+    expect(conv.metadata).toEqual({ visitor_id: 'visitor-1' });
     expect(conv).toMatchObject({ tags: ['offline'], subject: 'Offline message', status: 'open' });
     const msg = state.db.inserts.find((i) => i.table === 'conversation_messages')!.row;
     expect(msg.metadata).toEqual({ source: 'offline_capture', visitor_id: 'visitor-1' });
+  });
+
+  it('without a visitor id there is none to name', async () => {
+    state.visitor = null;
+    expect((await leave({ message: 'سلام' })).status).toBe(200);
+    expect(state.db.inserts.find((i) => i.table === 'conversations')!.row).not.toHaveProperty('metadata');
   });
 
   it('a message is what a chat message may be (V-32): one character is taken, a blank one refused (400 invalid_payload)', async () => {
@@ -520,6 +527,25 @@ describe('the away thread of a visitor who is not tracked (no session, no contac
     const polled = await poll();
     expect(polled.body.conversation_id).toBe(id);
     expect((polled.body.messages as Row[]).map((m) => m.text)).toEqual(['سلام، قیمت؟', 'بفرمایید']);
+  });
+
+  it('one left with the form too', async () => {
+    const id = (await leave({ message: 'سلام، قیمت؟' })).body.conversation_id as string;
+    state.db.tables.conversations![0].updated_at = new Date(NOW).toISOString();
+    expect(((await list()).body.conversations as Row[]).map((c) => c.id)).toEqual([id]);
+    expect((await poll()).body.conversation_id).toBe(id);
+  });
+
+  it('messages of one instant keep one order, in the poll and in the history', async () => {
+    const id = await answered();
+    const at = new Date(NOW + 2000).toISOString();
+    const reply = (n: number) => ({
+      id: `00000000-0000-4000-8000-00000000000${n}`, conversation_id: id, sender_type: 'agent', sender_id: SARA, body: `m${n}`, metadata: {}, created_at: at,
+    });
+    state.db.tables.conversation_messages!.push(reply(2), reply(3), reply(1));
+    const texts = (res: { body: Body }) => (res.body.messages as Row[]).map((m) => m.text).slice(-3);
+    expect(texts(await poll())).toEqual(['m1', 'm2', 'm3']);
+    expect(texts(await call('GET', `/api/widget/history?workspace_id=${WS}&conversation_id=${id}`))).toEqual(['m1', 'm2', 'm3']);
   });
 
   it('reading it is recorded', async () => {

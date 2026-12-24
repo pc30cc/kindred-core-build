@@ -65,6 +65,9 @@ import { endCallSession, type EndCallReason } from '../services/calls/endSession
 import { buildTokenNetworkBundle, issueParticipantToken } from '../services/calls/participantToken.js';
 import { TEAM_CALL_ENTRY_SOURCE } from '../services/calls/teamCall.js';
 import { requireUser as requireSessionUser, authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
+import { authorizeInboxAccess } from '../lib/inboxAccess.js';
+import { callActionRefusal } from '../services/calls/permissions.js';
+import type { CallActionKey } from '../../shared/callPermissions.js';
 import { mustDb } from '../utils/mustDb.js';
 import { isMemberParticipantType, publicMemberName } from '../services/calls/operatorIdentity.js';
 import {
@@ -109,16 +112,23 @@ function errMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-// ─── auth helper — delegates to the central first-party session helper ────
-async function requireWorkspaceMember(
-  req: Request,
+/**
+ * Whether the member may take a call action (services/calls/permissions.ts: the
+ * workspace's own setting for their role). A platform admin always may. False
+ * when the refusal has been written.
+ */
+async function mayTakeCallAction(
   res: Response,
-  _config: ServerConfig,
+  config: ServerConfig,
   workspaceId: string,
-): Promise<{ userId: string } | null> {
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
-  if (!auth) return null;
-  return { userId: auth.userId };
+  member: { userId: string; isAdmin: boolean },
+  action: CallActionKey,
+): Promise<boolean> {
+  if (member.isAdmin) return true;
+  const refusal = await callActionRefusal(config, workspaceId, member.userId, action);
+  if (!refusal) return true;
+  res.status(refusal.status).json(refusal.body);
+  return false;
 }
 
 /**
@@ -181,7 +191,7 @@ async function loadSessionWithMembership(
       }
     }
   }
-  return { session, userId: auth.userId, sb };
+  return { session, userId: auth.userId, isAdmin: auth.isAdmin, sb };
 }
 
 /** A call that is over takes no token, accept or invite (it would come back, and bill again). */
@@ -343,8 +353,14 @@ callsRouter.post('/create', async (req, res) => {
   try {
     const body = createSchema.parse(req.body);
     const config: ServerConfig = (req as ReqWithConfig).serverConfig;
-    const auth = await requireWorkspaceMember(req, res, config, body.workspace_id);
+    // A chat's call is made by a role that answers chats, allowed to start
+    // this kind of call.
+    const auth = await authorizeInboxAccess(req, res, body.workspace_id);
     if (!auth) return;
+    if (!(await mayTakeCallAction(
+      res, config, body.workspace_id, auth,
+      body.call_type === 'video' ? 'can_start_video_call' : 'can_start_audio_call',
+    ))) return;
 
     const cp = await loadCallControlPlane(config);
     if (!cp.enabled) {
@@ -780,6 +796,9 @@ callsRouter.get('/:id/state', async (req, res) => {
 callsRouter.post('/:id/recording/start', async (req, res) => {
   const ctx = await loadSessionWithMembership(req, res, (req as unknown as ReqWithConfig).serverConfig, req.params.id);
   if (!ctx) return;
+  if (!(await mayTakeCallAction(
+    res, (req as unknown as ReqWithConfig).serverConfig, ctx.session.workspace_id, ctx, 'can_record_calls',
+  ))) return;
   if (refuseFinishedCall(res, ctx.session)) return;
   // One recording at a time: asked again, the start answers with the one
   // there is (and no limit is counted for it).
@@ -802,6 +821,11 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
     );
     if (!eff.recording_enabled) {
       if (eff.unreadable) return res.status(503).json(CALL_PLAN_UNREADABLE_BODY);
+      // The plan has recording but a Voice & Video switch is off: nothing to
+      // upgrade, recording is off here (as the call center's route says it).
+      if (eff.plan.voice_video && eff.plan.call_recording) {
+        return res.status(409).json({ error: 'recording_disabled' });
+      }
       return res.status(403).json({
         error: 'plan_forbidden',
         capability: 'call_recording',
@@ -985,6 +1009,9 @@ const stopSchema = z.object({ recording_id: z.string().min(1) });
 callsRouter.post('/:id/recording/stop', async (req, res) => {
   const ctx = await loadSessionWithMembership(req, res, (req as unknown as ReqWithConfig).serverConfig, req.params.id);
   if (!ctx) return;
+  if (!(await mayTakeCallAction(
+    res, (req as unknown as ReqWithConfig).serverConfig, ctx.session.workspace_id, ctx, 'can_record_calls',
+  ))) return;
   try {
     const body = stopSchema.parse(req.body);
     // Only this call's recording (audit 2026-11-04, calls-10): the provider's

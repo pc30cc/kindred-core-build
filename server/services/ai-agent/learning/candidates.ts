@@ -36,6 +36,19 @@ export interface MaybeCreateCandidateResult {
   reason?: string;
 }
 
+/** The columns read of a message and of an AI run. */
+interface ThreadMessage {
+  id: string;
+  body: string | null;
+  sender_type: string | null;
+  sender_id: string | null;
+  metadata: Record<string, unknown> | null;
+}
+interface RecentRun {
+  status: string | null;
+  metadata: { answer_strategy?: { decision_type?: string } } | null;
+}
+
 /**
  * Called after an operator message is inserted in the inbox. Best-effort:
  * any failure is logged and swallowed.
@@ -54,8 +67,8 @@ export async function maybeCreateLearningCandidateFromOperatorReply(
       .eq('workspace_id', input.workspaceId)
       .maybeSingle();
     if (!settings) return { created: false, reason: 'no_settings' };
-    if ((settings as any).learning_enabled === false) return { created: false, reason: 'learning_disabled' };
-    if ((settings as any).auto_create_learning_candidates === false) return { created: false, reason: 'auto_create_disabled' };
+    if (settings.learning_enabled === false) return { created: false, reason: 'learning_disabled' };
+    if (settings.auto_create_learning_candidates === false) return { created: false, reason: 'auto_create_disabled' };
 
     // 2. Spam guard.
     if (await isConversationSpam(config, input.conversationId)) {
@@ -80,7 +93,7 @@ export async function maybeCreateLearningCandidateFromOperatorReply(
     let visitorMessageId: string | null = null;
     let visitorBody = '';
     for (let i = ordered.length - 1; i >= 0; i -= 1) {
-      const m: any = ordered[i];
+      const m: ThreadMessage = ordered[i];
       if (m.id === input.operatorMessageId) continue;
       const st = (m.sender_type || '').toLowerCase();
       if (st === 'contact' || st === 'visitor' || st === 'user_visitor') {
@@ -101,7 +114,7 @@ export async function maybeCreateLearningCandidateFromOperatorReply(
       .eq('conversation_id', input.conversationId)
       .order('created_at', { ascending: false })
       .limit(10);
-    const aiSignalled = (runs || []).some((r: any) => {
+    const aiSignalled = (runs || []).some((r: RecentRun) => {
       const status = (r.status || '').toLowerCase();
       const decision = r?.metadata?.answer_strategy?.decision_type || '';
       if (['no_answer','handoff','failed','suggested'].includes(status)) return true;
@@ -157,9 +170,9 @@ export async function maybeCreateLearningCandidateFromOperatorReply(
       return { created: false, reason: error.message };
     }
     return { created: true, candidateId: inserted.id };
-  } catch (err: any) {
-    console.warn('[ai-agent.learning] candidate hook failed:', err?.message || err);
-    return { created: false, reason: err?.message || 'unknown' };
+  } catch (err: unknown) {
+    console.warn('[ai-agent.learning] candidate hook failed:', (err as Error)?.message || err);
+    return { created: false, reason: (err as Error)?.message || 'unknown' };
   }
 }
 

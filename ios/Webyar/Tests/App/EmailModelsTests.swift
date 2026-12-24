@@ -167,6 +167,20 @@ final class EmailInboxModelTests: XCTestCase {
         XCTAssertEqual(reads, 0)
     }
 
+    func testAnOperatorLeftWithNoWorkspaceHasNoMail() async {
+        let (model, _) = await bound([thread("t1", unread: true)])
+        await model.track(nil)
+        XCTAssertEqual(model.state, .loading)
+        XCTAssertNil(model.thread("t1"))
+        XCTAssertNil(model.address)
+        XCTAssertEqual(model.unread, 0)
+        XCTAssertTrue(model.mailboxes.isEmpty && model.folders.isEmpty)
+        // Added again, it is read anew.
+        await model.bind("w1")
+        XCTAssertEqual(model.state.threads?.map(\.id), ["t1"])
+        XCTAssertEqual(model.address, "shop@acme.com")
+    }
+
     func testAnotherMailboxOpensOnItsInbox() async {
         let (model, server) = await bound([thread("t1")])
         await server.set(threads: [thread("y1"), thread("y2")], provider: "yahoo")

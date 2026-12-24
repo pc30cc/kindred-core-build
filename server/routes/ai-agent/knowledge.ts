@@ -32,6 +32,7 @@ import {
   IngestError,
 } from '../../services/ai-agent/files/fileIngestion.js';
 import { SUPPORTED_MIMES, isSupportedMime } from '../../services/ai-agent/files/parsers.js';
+import { underPlanLimit } from '../../../shared/planLimits.js';
 import { authorizeMember, authorizeOwnerOrAdmin, isOwnerOrAdmin, requireWorkspace } from './shared.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 import { errorMessage } from '../../lib/errorMessage.js';
@@ -1079,8 +1080,8 @@ knowledgeRouter.post('/data-sources/website', async (req: Request, res: Response
 
   // Cap user input by plan limits at create time.
   const { limits } = await resolveAiAgentDataLimits(config, workspaceId);
-  const cappedMaxPages = Math.min(max_pages, limits.ai_kb_max_pages);
-  const cappedDepth = Math.min(crawl_depth, limits.ai_kb_max_depth);
+  const cappedMaxPages = underPlanLimit(max_pages, limits.ai_kb_max_pages);
+  const cappedDepth = underPlanLimit(crawl_depth, limits.ai_kb_max_depth);
 
   const { data, error } = await sb
     .from('ai_data_sources')
@@ -1129,8 +1130,8 @@ knowledgeRouter.patch('/data-sources/:id', async (req: Request, res: Response) =
   const patch: Record<string, unknown> = { ...parsed.data };
   if (patch.crawl_depth !== undefined || patch.max_pages !== undefined) {
     const { limits } = await resolveAiAgentDataLimits(config, existing.workspace_id);
-    if (patch.crawl_depth !== undefined) patch.crawl_depth = Math.min(Number(patch.crawl_depth), limits.ai_kb_max_depth);
-    if (patch.max_pages !== undefined) patch.max_pages = Math.min(Number(patch.max_pages), limits.ai_kb_max_pages);
+    if (patch.crawl_depth !== undefined) patch.crawl_depth = underPlanLimit(Number(patch.crawl_depth), limits.ai_kb_max_depth);
+    if (patch.max_pages !== undefined) patch.max_pages = underPlanLimit(Number(patch.max_pages), limits.ai_kb_max_pages);
   }
   const { data, error } = await sb
     .from('ai_data_sources')

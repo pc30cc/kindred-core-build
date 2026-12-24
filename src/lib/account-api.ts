@@ -13,7 +13,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   };
   const res = await fetch(`${API_BASE}${path}`, { credentials: 'include', ...init, headers });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error((body as any)?.error || `Request failed: ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error((body as { error?: string } | null)?.error || `Request failed: ${res.status}`), { status: res.status });
   return body as T;
 }
 

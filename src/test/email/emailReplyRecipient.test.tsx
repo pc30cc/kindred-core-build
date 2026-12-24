@@ -2,11 +2,12 @@
  * A reply goes to the person the mail is with: the address the last received
  * mail asks to be answered at (Reply-To), else its sender; in a thread nobody
  * answered, whom our last mail was to; never the connected mailbox itself.
+ * What is written while a mail is on its way stays in the box.
  *
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { EmailMessageView } from '@/lib/emailInbox-api';
@@ -168,5 +169,57 @@ describe('Email Inbox: attaching to a reply', () => {
     pick(input, new File(['x'], 'invoice.pdf', { type: 'application/pdf' }));
     expect(await screen.findByText('invoice.pdf')).toBeTruthy();
     expect(input.value).toBe('');
+  });
+});
+
+describe('Email Inbox: what is written while a mail is on its way', () => {
+  const box = () => screen.getByLabelText('editor') as HTMLTextAreaElement;
+  const write = (html: string) => fireEvent.change(box(), { target: { value: html } });
+  function hold() {
+    let done = () => {};
+    state.send.mockImplementationOnce(() => new Promise((resolve) => { done = () => resolve({ messageId: 'sent-1' }); }));
+    return () => act(async () => { done(); });
+  }
+  const attach = (name: string) => fireEvent.change(document.querySelector('[data-email="composer"] input[type="file"]')!, {
+    target: { files: [new File(['x'], name)] },
+  });
+
+  it('stays in the reply, a file attached meanwhile with it; what went leaves', async () => {
+    openThread([mail({})], ['customer@example.com']);
+    attach('sent.pdf');
+    await screen.findByText('sent.pdf');
+    const arrive = hold();
+    await reply('<p>ok</p>');
+    write('<p>ok</p><p>and Friday?</p>');
+    attach('next.pdf');
+    await screen.findByText('next.pdf');
+    await arrive();
+    expect(box().value).toBe('<p>and Friday?</p>');
+    expect(screen.queryByText('sent.pdf')).toBeNull();
+    expect(screen.getByText('next.pdf')).toBeTruthy();
+  });
+
+  it('a reply nothing was added to leaves the box empty', async () => {
+    openThread([mail({})], ['customer@example.com']);
+    const arrive = hold();
+    await reply('<p>ok</p>');
+    await arrive();
+    expect(box().value).toBe('');
+  });
+
+  it('keeps the new mail open with it, and with whom it is to', async () => {
+    openThread([ours(['team@shop.example'])], []);
+    fireEvent.click(document.querySelector('[data-email="bar"] button')!);
+    const dialog = await screen.findByRole('dialog');
+    const to = () => dialog.querySelectorAll('input')[0];
+    fireEvent.change(to(), { target: { value: 'ali@example.com' } });
+    write('<p>hi</p>');
+    const arrive = hold();
+    fireEvent.click(Array.from(dialog.querySelectorAll('button')).find((b) => b.querySelector('.lucide-send'))!);
+    await waitFor(() => expect(state.send).toHaveBeenCalledTimes(1));
+    write('<p>hi</p><p>one more thing</p>');
+    await arrive();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect([to().value, box().value]).toEqual(['ali@example.com', '<p>one more thing</p>']);
   });
 });

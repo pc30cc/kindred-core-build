@@ -11,7 +11,9 @@ const state: {
   attachmentRow: any;
   updates: Array<{ table: string; patch: any }>;
   gateAllow: boolean;
-} = { attachmentRow: null, updates: [], gateAllow: true };
+  /** The database does not take the row's "uploaded". */
+  keepFails: boolean;
+} = { attachmentRow: null, updates: [], gateAllow: true, keepFails: false };
 
 const sbMock = {
   from: (table: string) => {
@@ -26,7 +28,8 @@ const sbMock = {
       update: (patch: any) => ({
         eq: () => {
           state.updates.push({ table, patch });
-          const answer = { data: [state.attachmentRow], error: null };
+          const failed = state.keepFails && patch.status === "uploaded";
+          const answer = failed ? { data: null, error: { message: "write failed" } } : { data: [state.attachmentRow], error: null };
           return Object.assign(Promise.resolve(answer), { select: async () => answer });
         },
       }),
@@ -56,11 +59,13 @@ vi.mock("../../../server/services/billing/usageResolvers.js", () => ({
   usageFnForLimit: () => () => 0,
 }));
 
-const { uploadFileMock } = vi.hoisted(() => ({
+const { uploadFileMock, deleteFileMock } = vi.hoisted(() => ({
   uploadFileMock: vi.fn(async () => ({ success: true })),
+  deleteFileMock: vi.fn(async () => ({ success: true })),
 }));
 vi.mock("../../../server/services/storage/index.js", () => ({
   uploadFile: uploadFileMock,
+  deleteFile: deleteFileMock,
   downloadFile: vi.fn(),
 }));
 
@@ -118,7 +123,9 @@ describe("widgetAttachments POST /:id/upload — entitlement cleanup", () => {
     };
     state.updates = [];
     state.gateAllow = true;
+    state.keepFails = false;
     uploadFileMock.mockReset();
+    deleteFileMock.mockClear();
     uploadFileMock.mockImplementation(async () => ({ success: true }));
   });
 
@@ -147,5 +154,15 @@ describe("widgetAttachments POST /:id/upload — entitlement cleanup", () => {
     expect(state.updates.some((u) => u.patch.status === "failed")).toBe(false);
     expect(state.updates.some((u) => u.patch.status === "uploaded")).toBe(true);
     expect(get().jsonBody?.status).toBe("uploaded");
+  });
+
+  it("a file whose row was not saved as uploaded is not answered as uploaded", async () => {
+    state.keepFails = true;
+    const { req, res, get } = makeReqRes({ data: Buffer.from("hello world!").toString("base64") });
+    await getHandler("post", "/:id/upload")(req, res, () => {});
+    expect(get()).toEqual({ statusCode: 500, jsonBody: { error: "Upload failed" } });
+    // Tried twice; the file is taken out again, and the row still waits for it.
+    expect(state.updates.map((u) => u.patch.status)).toEqual(["uploaded", "uploaded"]);
+    expect(deleteFileMock).toHaveBeenCalledTimes(1);
   });
 });

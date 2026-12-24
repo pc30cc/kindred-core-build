@@ -26,6 +26,7 @@ import { crawlWebsiteSource } from './crawler/crawlWebsiteSource.js';
 import { enqueueKnowledgeBaseCatchup } from './knowledgeIndex/kbEvents.js';
 import { normalizeHost, DEFAULT_INCLUDE, DEFAULT_EXCLUDE } from './crawler/urlRules.js';
 import { runFileIngestJob, IngestError, logFileEvent } from './files/fileIngestion.js';
+import { underPlanLimit } from '../../../shared/planLimits.js';
 
 const WORKER_ID =
   process.env.AI_KB_WORKER_ID ||
@@ -231,24 +232,26 @@ async function runJob(config: ServerConfig, job: SourceSyncJob): Promise<void> {
   const sb = getServiceClient(config);
 
   // Load source.
-  const { data: source } = await sb
+  const { data: source, error: sourceError } = await sb
     .from('ai_data_sources')
     .select('*')
     .eq('id', job.source_id)
     .maybeSingle();
+  if (sourceError) throw new Error('sync_interrupted');
   if (!source) throw new Error('source_not_found');
   if (source.workspace_id !== job.workspace_id) throw new Error('workspace_mismatch');
   if (source.status === 'deleted') throw new SyncStopped('source_deleted');
   if (source.status === 'paused') throw new SyncStopped('source_paused');
 
   // Resolve workspace registered domain (must exist for any website crawl).
-  const { data: domainRow } = await sb
+  const { data: domainRow, error: domainError } = await sb
     .from('workspace_domains')
     .select('domain')
     .eq('workspace_id', job.workspace_id)
     .order('is_primary', { ascending: false })
     .limit(1)
     .maybeSingle();
+  if (domainError) throw new Error('sync_interrupted');
   const registeredHost = domainRow?.domain
     ? normalizeHost(String(domainRow.domain).replace(/^https?:\/\//, '').replace(/\/.*$/, ''))
     : null;
@@ -256,8 +259,9 @@ async function runJob(config: ServerConfig, job: SourceSyncJob): Promise<void> {
 
   // Resolve plan limits and cap source config.
   const { limits } = await resolveAiAgentDataLimits(config, job.workspace_id);
-  const maxPages = Math.max(1, Math.min(source.max_pages || 50, limits.ai_kb_max_pages));
-  const maxDepth = Math.max(1, Math.min(source.crawl_depth || 2, limits.ai_kb_max_depth));
+  // A source keeps a positive page count and depth; one that has neither gets the defaults.
+  const maxPages = Math.max(1, underPlanLimit(source.max_pages > 0 ? source.max_pages : 50, limits.ai_kb_max_pages));
+  const maxDepth = Math.max(1, underPlanLimit(source.crawl_depth > 0 ? source.crawl_depth : 2, limits.ai_kb_max_depth));
 
   // last_error stays until the sync succeeds: a cancel must find it as it was.
   const { data: begun, error: beginError } = await sb.from('ai_data_sources')
@@ -381,10 +385,12 @@ async function runFileIngestJobWrapper(config: ServerConfig, job: SourceSyncJob)
     // Race-safe pre-completion guards. Admin may have paused/deleted/cancelled
     // between finalizeIndex returning and our complete call.
     const sb = getServiceClient(config);
-    const { data: jobRow } = await sb
+    // A row that cannot be read stops nothing: completing holds on its own to
+    // the job this worker still runs.
+    const { data: jobRow, error: jobError } = await sb
       .from('ai_source_sync_jobs').select('status').eq('id', job.id).maybeSingle();
     const jobStatus = (jobRow as { status?: string } | null)?.status;
-    if (jobStatus !== 'running') {
+    if (!jobError && jobStatus !== 'running') {
       await logFileEvent(config, {
         workspaceId: job.workspace_id, sourceId: job.source_id,
         status: 'file_ingest_completion_skipped_job_cancelled',
@@ -396,10 +402,10 @@ async function runFileIngestJobWrapper(config: ServerConfig, job: SourceSyncJob)
       });
       return;
     }
-    const { data: srcRow } = await sb
+    const { data: srcRow, error: srcError } = await sb
       .from('ai_data_sources').select('status').eq('id', job.source_id).maybeSingle();
     const srcStatus = (srcRow as { status?: string } | null)?.status;
-    if (srcStatus !== 'active') {
+    if (!srcError && srcStatus !== 'active') {
       const evt = srcStatus === 'deleted' ? 'file_ingest_completion_skipped_source_deleted'
                : srcStatus === 'paused'  ? 'file_ingest_completion_skipped_source_paused'
                : 'file_ingest_completion_skipped_source_not_active';

@@ -186,6 +186,9 @@ public sealed record CallToken(
 
 public sealed record TurnServer(IReadOnlyList<string>? Urls = null, string? Username = null, string? Credential = null);
 
+/// <summary>A transfer's answer: whom the call went to, and the room identity they will join under.</summary>
+public sealed record CallTransferResult(string? AssignedAgentId = null, string? AssignedParticipantIdentity = null);
+
 public static class ConversationPriorities
 {
     public const string Low = "low";

@@ -54,7 +54,11 @@ export default function AdminSecurityPage() {
         setBlockReason('');
       },
       onError: (err) => {
-        toast.error(t(err.message === 'invalid_ip' ? 'admin.security.blocklist.invalidIp' : 'admin.security.blocklist.blockFailed'));
+        toast.error(t(
+          err.message === 'invalid_ip' ? 'admin.security.blocklist.invalidIp'
+            : err.message === 'ip_already_blocked' ? 'admin.security.blocklist.alreadyBlocked'
+              : 'admin.security.blocklist.blockFailed',
+        ));
       },
     });
   };
@@ -193,7 +197,7 @@ export default function AdminSecurityPage() {
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => resolveEvent.mutate(ev.id)}
+                          onClick={() => resolveEvent.mutate(ev.id, { onError: () => toast.error(t('admin.security.resolveFailed')) })}
                           disabled={resolveEvent.isPending}
                           className="whitespace-nowrap"
                         >
@@ -268,7 +272,7 @@ export default function AdminSecurityPage() {
                         : <StatusPill tone="danger">{t('admin.security.blocklist.permanent')}</StatusPill>}
                     </TableCell>
                     <TableCell className="text-end">
-                      <Button size="sm" variant="outline" className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => unblockIP.mutate(ip.id)}>
+                      <Button size="sm" variant="outline" className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => unblockIP.mutate(ip.id, { onError: () => toast.error(t('admin.security.blocklist.unblockFailed')) })}>
                         {t('admin.security.blocklist.unblock')}
                       </Button>
                     </TableCell>

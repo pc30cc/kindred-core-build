@@ -14,6 +14,7 @@ struct EmailDetail: View {
             if model.selectedId == nil {
                 EmptyState(systemImage: "envelope.open", title: s["noEmailSelected"], message: s["noEmailSelectedBody"])
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .safeAreaInset(edge: .top, spacing: 0) { notice }
             } else {
                 thread
             }
@@ -23,6 +24,15 @@ struct EmailDetail: View {
             EmailComposeSheet(model: model)
                 .environment(app)
                 .appEnvironment(app)
+        }
+    }
+
+    @ViewBuilder
+    private var notice: some View {
+        if let n = model.notice {
+            Banner(severity: n.severity, message: n.message, onClose: { model.notice = nil })
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
         }
     }
 
@@ -47,11 +57,7 @@ struct EmailDetail: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 EmailHeader(model: model)
-                if let n = model.notice {
-                    Banner(severity: n.severity, message: n.message, onClose: { model.notice = nil })
-                        .padding(.horizontal, 14)
-                        .padding(.top, 8)
-                }
+                notice
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -305,6 +311,8 @@ struct EmailComposeSheet: View {
     @State private var picking = false
     @State private var sending = false
     @State private var error: String?
+    /// Which compose window this is, for a mail that ends after it was closed.
+    @State private var window = UUID()
 
     var body: some View {
         let s = app.strings
@@ -372,6 +380,17 @@ struct EmailComposeSheet: View {
         }
         .frame(width: 640)
         .frame(minHeight: 520)
+        .onAppear {
+            guard let unsent = model.composeOpened(window) else { return }
+            to = unsent.to
+            cc = unsent.cc
+            bcc = unsent.bcc
+            subject = unsent.subject
+            text = unsent.text
+            files = unsent.files
+            showCopies = !cc.isEmpty || !bcc.isEmpty
+        }
+        .onDisappear { model.composeClosed(window) }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { urls.forEach(stage) }
         }
@@ -421,11 +440,12 @@ struct EmailComposeSheet: View {
         guard canSend else { return }
         sending = true
         error = nil
+        let draft = NewMailDraft(to: to, cc: cc, bcc: bcc, subject: subject, text: text, files: files)
+        let window = self.window
         Task {
-            let failure = await model.sendNew(to: EmailAddress.parse(to), cc: EmailAddress.parse(cc), bcc: EmailAddress.parse(bcc),
-                                              subject: subject.trimmingCharacters(in: .whitespaces),
-                                              body: text.trimmingCharacters(in: .whitespacesAndNewlines),
-                                              attachments: files.compactMap(\.staged))
+            let failure = await model.sendNew(draft, from: window)
+            // Closed meanwhile: the one open now, if any, is another mail's.
+            guard model.composeWindow == window else { return }
             sending = false
             if let failure { error = failure } else { dismiss() }
         }

@@ -23,6 +23,18 @@ describe('ProcessCollector', () => {
     expect(Number.isFinite(snap.event_loop_lag_ms)).toBe(true);
   });
 
+  it('event-loop lag is the delay beyond the interval it is measured at', () => {
+    const c = new ProcessCollector();
+    const lagAt = (meanMs: number) => {
+      Object.assign(c, { elDelay: { mean: meanMs * 1e6 } });
+      return c.snapshotNow().event_loop_lag_ms;
+    };
+    expect(lagAt(20)).toBe(0);
+    expect(lagAt(19.9)).toBe(0);
+    expect(lagAt(95.5)).toBe(75.5);
+    expect(lagAt(NaN)).toBe(0);
+  });
+
   it('queryTrend always returns a fresh latest snapshot, not a stale trend entry', () => {
     const c = new ProcessCollector();
     c.startTrendSampler(60_000);
@@ -43,6 +55,17 @@ describe('ProcessCollector', () => {
     vi.advanceTimersByTime((PROCESS_TREND_CAPACITY + 50) * 60_000);
     const trend = c.queryTrend('24h');
     expect(trend.samples.length).toBe(PROCESS_TREND_CAPACITY);
+    c.stopTrendSampler();
+  });
+
+  it('queryTrend returns the samples of the range that was asked for', () => {
+    const c = new ProcessCollector();
+    c.startTrendSampler(60_000);
+    vi.advanceTimersByTime(3 * 3_600_000);
+    const hour = c.queryTrend('1h');
+    expect(hour.samples).toHaveLength(61);
+    expect(hour.samples[0].occurred_at).toBe(hour.since);
+    expect(c.queryTrend('24h').samples).toHaveLength(180);
     c.stopTrendSampler();
   });
 

@@ -1,8 +1,8 @@
 /**
  * AI Agent — Playground engine.
  *
- * The knowledge and the strategy of an answer to a visitor (previewTurn.ts),
- * but with run_type='playground' and NO message insertion into any
+ * The knowledge, the strategy (previewTurn.ts) and the prompt
+ * (promptInputs.ts) of an answer to a visitor, but with run_type='playground' and NO message insertion into any
  * conversation. Safe to call from the operator UI.
  */
 import type { ServerConfig } from '../../config.js';
@@ -15,8 +15,8 @@ import {
   decidePreview, loadPreviewSources, previewSourceRows,
   type PreviewAction, type PreviewSourceRow,
 } from './previewTurn.js';
-import { loadAiAgentRuntimeConfig } from './runtimeConfig.js';
-import { detectTopics } from './topics/detector.js';
+import { loadPromptInputs } from './promptInputs.js';
+import { resolveClarificationPolicy } from './clarification.js';
 import { logRun } from './logs.js';
 
 export interface PlaygroundInput {
@@ -55,7 +55,9 @@ export async function runPlayground(
     : settings;
 
   const aiConfig = input.modelConfig ?? (await resolveAIConfig(config, input.workspaceId));
-  const runtimeCfg = await loadAiAgentRuntimeConfig(config, input.workspaceId).catch(() => null);
+  const { promptOptions, topicMatched } = await loadPromptInputs(config, {
+    workspaceId: input.workspaceId, settings: effectiveSettings, message: input.question, locale: input.locale,
+  });
   const { sources, hybridUsed } = await loadPreviewSources(config, {
     workspaceId: input.workspaceId,
     question: input.question,
@@ -67,7 +69,7 @@ export async function runPlayground(
     question: input.question,
     sources,
     hybridUsed,
-    topicMatched: detectTopics(input.question, runtimeCfg?.topics || []).detectedTopics.length > 0,
+    topicMatched,
   });
 
   const retrievedSummary = previewSourceRows(sources);
@@ -127,8 +129,11 @@ export async function runPlayground(
     };
   }
 
-  const systemPrompt = buildSystemPrompt(effectiveSettings, input.locale);
-  const userPrompt = buildUserPrompt(input.question, sources, strategy, { conflictDetected: strategy.conflictDetected });
+  const systemPrompt = buildSystemPrompt(effectiveSettings, input.locale, promptOptions);
+  const userPrompt = buildUserPrompt(input.question, sources, strategy, {
+    conflictDetected: strategy.conflictDetected,
+    clarifyingQuestionAllowed: resolveClarificationPolicy(effectiveSettings, 0).canAskNow,
+  });
 
   try {
     const result = await executeAICompletionWithConfig(config, aiConfig, {

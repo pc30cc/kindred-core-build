@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Frontend operability test — Recording Retention admin panel.
  *
@@ -84,7 +85,7 @@ describe('RecordingRetentionPanel', () => {
   });
 
   it('legal-hold toggle hits the correct endpoint with the correct body', async () => {
-    let calls: Array<{ url: string; init?: RequestInit }> = [];
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
     vi.spyOn(global, 'fetch' as any).mockImplementation(async (url: any, init?: any) => {
       calls.push({ url: String(url), init });
       if (String(url).includes('/legal-hold')) {

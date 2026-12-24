@@ -59,6 +59,9 @@ export interface RecentExplorerLookupRow {
   created_at: string;
 }
 
+/** A scan's row as it is read, its workspace embedded. */
+type ExplorerScanRead = Omit<RecentExplorerLookupRow, 'workspace_name' | 'kind' | 'result_count'> & { workspaces: { name: string } | null };
+
 export async function listRecentExplorerLookupsAcrossWorkspaces(config: ServerConfig, limit = 20): Promise<RecentExplorerLookupRow[]> {
   const sb = getServiceClient(config);
   const capped = Math.min(Math.max(limit, 1), 100);
@@ -77,7 +80,7 @@ export async function listRecentExplorerLookupsAcrossWorkspaces(config: ServerCo
   if (keywordScans.error) throw new Error(`list_recent_explorer_keyword_scans_failed: ${keywordScans.error.message}`);
 
   const rows: RecentExplorerLookupRow[] = [
-    ...((backlinkScans.data || []) as any[]).map((row) => ({
+    ...((backlinkScans.data || []) as unknown as Array<ExplorerScanRead & { total_backlinks: number | null }>).map((row) => ({
       id: row.id,
       workspace_id: row.workspace_id,
       workspace_name: row.workspaces?.name ?? null,
@@ -87,7 +90,7 @@ export async function listRecentExplorerLookupsAcrossWorkspaces(config: ServerCo
       result_count: row.total_backlinks,
       created_at: row.created_at,
     })),
-    ...((keywordScans.data || []) as any[]).map((row) => ({
+    ...((keywordScans.data || []) as unknown as Array<ExplorerScanRead & { total_keywords: number | null }>).map((row) => ({
       id: row.id,
       workspace_id: row.workspace_id,
       workspace_name: row.workspaces?.name ?? null,

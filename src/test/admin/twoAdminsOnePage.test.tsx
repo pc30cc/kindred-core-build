@@ -127,7 +127,7 @@ describe('Branding', () => {
 });
 
 describe('the plan editor', () => {
-  it('saves what was changed over the plan as it is stored by then: a price set meanwhile stays', async () => {
+  const openPlan = async () => {
     const { default: PlansPage } = await import('@/pages/admin/PlansPage');
     show(<PlansPage />);
     await waitFor(() => expect(document.querySelector('button[aria-haspopup="dialog"]')).toBeTruthy());
@@ -137,7 +137,11 @@ describe('the plan editor', () => {
       return found!;
     });
     fireEvent.click(edit);
-    const dialog = await screen.findByRole('dialog');
+    return screen.findByRole('dialog');
+  };
+
+  it('saves what was changed over the plan as it is stored by then: a price set meanwhile stays', async () => {
+    const dialog = await openPlan();
     fireEvent.click(within(dialog).getByRole('button', { name: en.admin.plans.form.sections.pricing }));
     fireEvent.change(await waitFor(() => {
       const field = document.getElementById('plan-price-USD-yearly');
@@ -153,5 +157,30 @@ describe('the plan editor', () => {
       trial_days: 5, limits: { max_agents: 8 },
       prices: { USD: { monthly: 3900, yearly: 30000 }, TRY: { monthly: 95000, yearly: 900000 } },
     });
+  }, 20_000);
+
+  it('what was emptied is saved empty, and a save that changes nothing sends nothing', async () => {
+    stored.plan = { ...stored.plan, description: 'For teams', locked_data_retention_days: 60 };
+    const update = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole('button', { name: en.admin.plans.form.updatePlan }));
+    const dialog = await openPlan();
+    fireEvent.change(within(dialog).getByDisplayValue('For teams'), { target: { value: '' } });
+    fireEvent.change(within(dialog).getByTestId('plan-locked-retention'), { target: { value: '' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: en.admin.plans.form.sections.pricing }));
+    fireEvent.change(await waitFor(() => {
+      const field = document.getElementById('plan-price-USD-monthly');
+      expect(field).toBeTruthy();
+      return field!;
+    }), { target: { value: '' } });
+    update(dialog);
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(Object.keys(puts[0]).sort()).toEqual(['description', 'locked_data_retention_days', 'prices']);
+    expect(puts[0]).toMatchObject({
+      description: '', locked_data_retention_days: null,
+      prices: { USD: { monthly: 0, yearly: 29000 }, TRY: { monthly: 90000, yearly: 900000 } },
+    });
+    cleanup();
+    puts = [];
+    update(await openPlan());
+    await waitFor(() => expect(puts).toEqual([{}]));
   }, 20_000);
 });

@@ -48,6 +48,8 @@ export type InboxListRow = Conversation & {
   contacts: {
     name: string | null;
     email: string | null;
+    /** With the server that sends it (searched, not shown). */
+    phone?: string | null;
     avatar_url: string | null;
     visitor_code: string | null;
     metadata: Record<string, unknown> | null;
@@ -749,6 +751,8 @@ export function useUpdateConversation() {
 export function useMarkConversationSeen() {
   const qc = useQueryClient();
   return useMutation({
+    // Nobody waits for this one: read without a network, told once it is back.
+    networkMode: 'online',
     // Server route (POST /:id/seen) reimplements the previous
     // mark_conversation_seen RPC's logic directly — that RPC checked
     // is_workspace_member(workspace_id, auth.uid()) internally, which

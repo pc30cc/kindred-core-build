@@ -9583,6 +9583,27 @@
 
     notify.attach(panel);
 
+    /**
+     * The team's presence as the chat's header words it: the store's, but
+     * away once this thread's own line has said that nobody is online, until
+     * a person writes or joins. The hours and the operators' own status say
+     * the team is open; the header must not promise an answer in minutes
+     * right above "nobody is online".
+     */
+    ctx.headerPresence = function () {
+      var s = presenceStore.get();
+      var msgs = (s.status === 'online' || s.status === 'away') && chatStore.get().messages || [];
+      for (var i = msgs.length - 1; i >= 0; i--) {
+        var meta = msgs[i].metadata || {};
+        if (msgs[i].senderType === 'agent' || meta.kind === 'routing_agent_joined' || meta.kind === 'conversation_transferred') break;
+        if (meta.kind !== 'routing_in_queue' && meta.kind !== 'routing_no_agent_available') continue;
+        if (meta.kind === 'routing_in_queue' && meta.reason !== 'nobody_online') break;
+        var labels = (ctx.config.availability || {}).labels || {};
+        return Object.assign({}, s, { status: 'offline', label: labels.offline || t('availOffline') });
+      }
+      return s;
+    };
+
     // Phase 5 — presence indicator: keep header dot/label in sync with presenceStore.
     // They are in the chat frame, built detached: a panel query finds nothing.
     var presenceDot = chatQ('[data-presence-dot]');
@@ -9596,8 +9617,10 @@
       presenceWrap.className = 'presence sr-only status-' + status;
       presenceLabel.textContent = s.label || '';
     }
-    presenceStore.subscribe(renderPresence);
-    renderPresence(presenceStore.get());
+    function paintPresence() { renderPresence(ctx.headerPresence()); }
+    presenceStore.subscribe(paintPresence);
+    chatStore.subscribe(paintPresence);
+    paintPresence();
 
     // LIFECYCLE CONTRACT: init() ONLY mounts. It never opens the panel.
     // A silent Smart Engagement preload must leave the widget closed; the

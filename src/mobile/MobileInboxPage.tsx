@@ -216,6 +216,8 @@ export default function MobileInboxPage() {
 
                     <div className="mt-0.5 flex items-start gap-2">
                       <p
+                        // A person's words in their own direction; the panel's sentences in its.
+                        dir={systemText || attachmentText ? undefined : 'auto'}
                         className={cn(
                           'line-clamp-2 flex-1 text-[14px] leading-snug',
                           unread > 0 ? 'text-foreground' : 'text-muted-foreground',

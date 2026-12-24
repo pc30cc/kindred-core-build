@@ -32,7 +32,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
-import { Trash2 } from 'lucide-react';
+import { Phone, Trash2 } from 'lucide-react';
 import { useAuth } from '@/features/auth/AuthContext';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
@@ -100,6 +100,8 @@ import {
 import { Volume2, VolumeX, Lock } from 'lucide-react';
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
 import { useLinkedConversation } from '@/hooks/useLinkedConversation';
+import { useLeftConversation } from '@/hooks/useLeftConversation';
+import { usePhoneThreadHistory } from '@/hooks/usePhoneThreadHistory';
 import { useStickToBottom } from '@/hooks/useStickToBottom';
 import { useKeepScrollOnPrepend } from '@/hooks/useKeepScrollOnPrepend';
 import { usePanelTheme } from '@/themes/usePanelTheme';
@@ -114,6 +116,10 @@ import { SystemNoticeRow } from '@/components/inbox/SystemNoticeRow';
 // emails.
 import { isPlaceholderSubject } from '../../../shared/conversationSubject';
 import { MessageReactionChips, ReactionPickerButton } from '@/components/inbox/MessageReactions';
+import { PreviewWords } from '@/components/inbox/PreviewWords';
+import { getUnconfirmedIdentifier } from '@/features/contacts/utils';
+import { matchesInboxSearch } from '@/lib/inboxSearch';
+import { tagLabel } from '@/lib/conversationTags';
 
 const API_BASE = RESOLVED_API_BASE || '';
 const ALLOWED_OPERATOR_MIMES = new Set([
@@ -298,6 +304,8 @@ export default function InboxPage() {
   // conversation, tab, filter or scope is chosen.
   const [linkedId, setLinkedId] = useState<string | null>(null);
 
+  // The state of the page's history entry (usePhoneThreadHistory, below).
+  const entryState = useRef<{ current: unknown } | null>(null);
   const updateUrl = useCallback((updates: Record<string, string | null>) => {
     setLinkedId(null);
     // Always derive from the latest URL. Portal-hosted tab clicks can happen
@@ -310,7 +318,7 @@ export default function InboxPage() {
         else next.set(k, v);
       }
       return next;
-    }, { replace: true });
+    }, { replace: true, state: entryState.current?.current });
   }, [setSearchParams]);
 
   const setFilter = useCallback((s: FilterStatus) => {
@@ -353,10 +361,10 @@ export default function InboxPage() {
   const { text: message, setText: setMessage, attachment: att, removeAttachment, retryUpload } = composer;
   const [search, setSearch] = useState('');
   const isArt = isArtFamilyTheme(usePanelTheme().theme);
-  // Art: below 1024px the details are a drawer over the thread, so they wait
-  // to be asked for instead of covering every conversation that is opened.
+  // Below 1024px the details are a drawer over the thread, so they wait to be
+  // asked for instead of covering the conversation that is opened.
   const [showSidebar, setShowSidebar] = useState(
-    () => !(isArt && typeof window !== 'undefined' && !window.matchMedia('(min-width: 1024px)').matches),
+    () => typeof window === 'undefined' || window.matchMedia('(min-width: 1024px)').matches,
   );
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('info');
   const [showMobileList, setShowMobileList] = useState(true);
@@ -408,6 +416,15 @@ export default function InboxPage() {
     return () => mq.removeEventListener('change', handler);
   }, []);
 
+  // On the small layout the thread covers the list: Back closes it.
+  const { linkState, keepState } = usePhoneThreadHistory({
+    phone: !isDesktop,
+    threadId: selectedId && !showMobileList && extraChip !== 'colleagues' ? selectedId : null,
+    onOpen: useCallback((id: string) => { setSelectedId(id); setLinkedId(id); setShowMobileList(false); }, []),
+    onClose: useCallback(() => { setSelectedId(null); setShowMobileList(true); }, []),
+  });
+  entryState.current = keepState;
+
   // Resizable right details panel (desktop only)
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     const saved = Number(localStorage.getItem('inbox.sidebarWidth'));
@@ -457,8 +474,9 @@ export default function InboxPage() {
   const pendingScrollConvRef = useRef<string | null>(null);
 
   // Deep link: /inbox?c=<conversationId> — open that conversation directly
-  // (e.g. coming from the contact detail page). We switch to the "all"
-  // status filter, so the list shows it when it is in this queue and scope.
+  // (e.g. coming from the contact detail page). Without a status of its own
+  // the "all" filter is taken, so the list shows it when it is in this queue
+  // and scope.
   const deepLinkConvId = searchParams.get('c');
   useEffect(() => {
     if (!deepLinkConvId) return;
@@ -472,10 +490,11 @@ export default function InboxPage() {
     pendingScrollConvRef.current = deepLinkConvId;
     const next = new URLSearchParams(searchParams);
     next.delete('c');
-    next.set('status', 'all');
+    // A link that names its box keeps it.
+    if (!next.has('status')) next.set('status', 'all');
     // Nor may a department filter hide it.
     next.delete('department');
-    setSearchParams(next, { replace: true });
+    setSearchParams(next, { replace: true, state: linkState(deepLinkConvId) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deepLinkConvId]);
 
@@ -530,6 +549,7 @@ export default function InboxPage() {
   // may be in another chat by then (hence mutateAsync, heard for every call).
   const changeConversation = (change: Omit<Parameters<typeof updateConv.mutateAsync>[0], 'workspace_id'>) => {
     if (!workspace?.id) return;
+    if (change.status) movedByMe(change.id);
     updateConv.mutateAsync({ ...change, workspace_id: workspace.id }).catch((err: unknown) => {
       toast({ title: t('inbox.actionFailed'), description: lockedReason(t, err), variant: 'destructive' });
     });
@@ -537,6 +557,22 @@ export default function InboxPage() {
   const deleteAll = useDeleteAllConversations();
   const markSeen = useMarkConversationSeen();
   const { data: isGlobalAdmin } = useIsGlobalAdmin();
+
+  // The team as the Inbox names its members (src/lib/operatorName.ts):
+  // colleagues from the directory, and the reader.
+  const { data: profile } = useProfile();
+  const { data: colleagueDir } = useColleagues(workspace?.id);
+  const operatorById = useMemo(() => {
+    const map = new Map<string, KnownOperator>();
+    for (const c of colleagueDir?.colleagues ?? []) map.set(c.user_id, { full_name: c.full_name, email: c.email });
+    if (user?.id) map.set(user.id, { full_name: profile?.full_name ?? null, email: profile?.email ?? user.email ?? null });
+    return map;
+  }, [colleagueDir, user?.id, user?.email, profile?.full_name, profile?.email]);
+  const { movedByMe, left: conversationLeft, notFound: linkNotFound } = useLeftConversation({
+    workspaceId: workspace?.id,
+    viewerId: user?.id,
+    nameOf: useCallback((id: string) => operatorDisplayName({ known: operatorById.get(id) }, t), [operatorById, t]),
+  });
 
   // Phase 7 — Mark conversation as seen the moment an operator selects it.
   // Honest semantics: this only fires on real user selection, never on
@@ -673,6 +709,14 @@ export default function InboxPage() {
   // Visitor presence (online/idle/offline + current page) — polling-safe via 10s refetch.
   const { data: presence } = useVisitorPresenceForConversation(workspace?.id, selectedId ?? undefined);
 
+  const typedEmail = rawSelected?.contacts ? getUnconfirmedIdentifier(rawSelected.contacts, 'email') : null;
+  const typedPhone = rawSelected?.contacts ? getUnconfirmedIdentifier(rawSelected.contacts, 'phone') : null;
+  const presenceMark = presence && presence.status !== 'unknown' ? (
+    <span data-inbox="presence" className="absolute -bottom-0.5 -end-0.5 rounded-full bg-card p-[1.5px] shadow-sm">
+      <PresenceDot state={presence.status as 'online' | 'idle' | 'offline'} size={12} />
+    </span>
+  ) : null;
+
   // A take-over that did not go through. 409 (`already_assigned`): routing
   // or a colleague assigned the conversation first — said as such, and the
   // lists are read again to show who has it.
@@ -743,6 +787,11 @@ export default function InboxPage() {
   // return to the list on mobile. We keep selection if the conversation
   // is in an active call (handled by the snapshot fallback above), or was
   // opened by a link and is still being read, or lives in another list.
+  // One that left the very list it was open in was moved by somebody: the
+  // operator is told, unless it was their own doing (useLeftConversation).
+  const listView = JSON.stringify([workspace?.id, queue, filter, extraChip, scope]);
+  const heldIn = useRef<{ id: string; view: string } | null>(null);
+  const draftKept = !!message.trim() || att.status !== 'idle';
   useEffect(() => {
     if (linkedId && linkedId !== selectedId) setLinkedId(null);
     if (!selectedId) return;
@@ -752,12 +801,18 @@ export default function InboxPage() {
     const inList = conversations.some(c => c.id === selectedId);
     // In a list read since the link: from here on it is a row like any other.
     if (inList && linkedId && !isFetchingConvos) setLinkedId(null);
-    if (inList) return;
+    if (inList) {
+      heldIn.current = { id: selectedId, view: listView };
+      return;
+    }
     if (linkHeld && (isLinkPending || linkedRows?.length)) return;
     if (activeCallConversationId === selectedId) return;
+    if (linkHeld && linkedRows) linkNotFound();
+    else if (heldIn.current?.id === selectedId && heldIn.current.view === listView) void conversationLeft(selectedId, draftKept);
+    heldIn.current = null;
     setSelectedId(null);
     setShowMobileList(true);
-  }, [conversations, isStaleConvos, isFetchingConvos, selectedId, activeCallConversationId, linkedId, linkHeld, isLinkPending, linkedRows]);
+  }, [conversations, isStaleConvos, isFetchingConvos, selectedId, activeCallConversationId, linkedId, linkHeld, isLinkPending, linkedRows, listView, draftKept, conversationLeft, linkNotFound]);
 
   // Deep-link scroll: once the target conversation is rendered in the list,
   // bring it into view (centered) so the operator lands right on it.
@@ -816,7 +871,6 @@ export default function InboxPage() {
 
   // ─── Phase 6 — Canned responses integration ───
   // Locale used to rank: profile preferred locale → UI locale → 'en'.
-  const { data: profile } = useProfile();
   const operatorLocale: CannedLocale = useMemo(() => {
     const candidates = [profile?.preferred_locale, (typeof window !== 'undefined' ? localStorage.getItem('app-locale') : null)];
     for (const c of candidates) {
@@ -1019,6 +1073,7 @@ export default function InboxPage() {
   const reopenSelected = useCallback(async (): Promise<boolean> => {
     if (!workspace?.id || !selectedId) return false;
     setReopeningId(selectedId);
+    movedByMe(selectedId);
     try {
       // One the AI held with nobody on it (the system's inactivity close
       // leaves the AI's hold as it was; only the Closed tab lists it):
@@ -1051,7 +1106,7 @@ export default function InboxPage() {
     } finally {
       setReopeningId((id) => (id === selectedId ? null : id));
     }
-  }, [workspace?.id, selectedId, selected, updateConv, qc, t, filter, setFilter, takeOverFailed]);
+  }, [workspace?.id, selectedId, selected, updateConv, qc, t, filter, setFilter, takeOverFailed, movedByMe]);
 
   // The open conversation's own send; one of another conversation is not waited for.
   const sending = sendMessage.isPending && sendMessage.variables?.conversationId === selectedId;
@@ -1086,6 +1141,7 @@ export default function InboxPage() {
       return;
     }
     flushPendingTrackUse(target.conversationId, draft.text);
+    movedByMe(target.conversationId);
     try {
       // `mutateAsync`: every send hears its own answer, also when the next
       // one is already on its way.
@@ -1138,6 +1194,7 @@ export default function InboxPage() {
     const clientMessageId = failed?.conversationId === target.conversationId && failed.text === text
       ? failed.clientMessageId : newClientMessageId();
     failedSuggestionRef.current = null;
+    movedByMe(target.conversationId);
     try {
       await sendMessage.mutateAsync({ ...target, body: text, attachmentId: null, clientMessageId, postSendAction: action ?? sendAction });
       return true;
@@ -1168,16 +1225,7 @@ export default function InboxPage() {
      server-side HEAD counts, not from the (filter-scoped) conversation list.
      This also keeps tab widths stable while switching filters. */
   const { data: tabCounts } = useInboxTabCounts(workspace?.id, scope);
-  const { data: colleagueDir } = useColleagues(workspace?.id);
   const colleagueUnread = colleagueDir?.total_unread ?? 0;
-  // The team as the Inbox names its members (src/lib/operatorName.ts):
-  // colleagues from the directory, and the reader.
-  const operatorById = useMemo(() => {
-    const map = new Map<string, KnownOperator>();
-    for (const c of colleagueDir?.colleagues ?? []) map.set(c.user_id, { full_name: c.full_name, email: c.email });
-    if (user?.id) map.set(user.id, { full_name: profile?.full_name ?? null, email: profile?.email ?? user.email ?? null });
-    return map;
-  }, [colleagueDir, user?.id, user?.email, profile?.full_name, profile?.email]);
   const stableCounts: Record<string, number> = tabCounts ?? {};
 
   /* Live tabs: when a tab's counter grows (new conversation/message landed in
@@ -1224,9 +1272,7 @@ export default function InboxPage() {
         if (ch !== channelParam) return false;
       }
       if (!matchesDepartmentFilter(c, departmentParam)) return false;
-      if (!search) return true;
-      const name = conversationTitle(c, t, locale);
-      return name.toLowerCase().includes(search.toLowerCase());
+      return matchesInboxSearch(search, conversationTitle(c, t, locale), c.contacts);
     });
 
     // Actionable first: threads where the customer is waiting for US
@@ -1502,9 +1548,9 @@ export default function InboxPage() {
 
         {/* Header */}
         <div data-inbox="list-header" className="p-3 border-b border-border space-y-2.5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Inbox data-inbox="list-icon" className="w-[18px] h-[18px] text-primary" />
+          <div className="flex flex-wrap items-center justify-between gap-y-2">
+            <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+              <Inbox data-inbox="list-icon" className="w-[18px] h-[18px] shrink-0 text-primary" />
               <h2 className="text-[15px] font-bold text-foreground">{t('inbox.title') || 'Inbox'}</h2>
               <span data-inbox="list-count" className="text-[11px] bg-primary/15 text-primary px-1.5 py-0.5 rounded-full font-semibold tabular-nums">
                 {listedCount}
@@ -1519,7 +1565,7 @@ export default function InboxPage() {
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1">
+            <div className="ms-auto flex min-w-0 max-w-full items-center gap-1">
               <DepartmentFilter
                 options={departmentOptions}
                 value={departmentParam}
@@ -1533,7 +1579,7 @@ export default function InboxPage() {
                 data-active={filter === 'all'}
                 title={t('inbox.all') || 'All'}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11.5px] font-medium cursor-pointer transition-colors',
+                  'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-1 text-[11.5px] font-medium cursor-pointer transition-colors',
                   filter === 'all'
                     ? 'border-primary/40 bg-primary/10 text-primary'
                     : 'border-border/60 bg-muted/40 text-muted-foreground hover:bg-muted/70 hover:text-foreground',
@@ -1754,7 +1800,8 @@ export default function InboxPage() {
                     )} />
                   )}
                   <div className="flex items-start gap-3">
-                    {/* Avatar — gradient initials, online dot driven by status */}
+                    {/* Avatar — a dot on it means presence, which the list does not
+                        know: the status is a chip in the row. */}
                     <div className="relative shrink-0">
                       <ContactAvatar
                         name={conv.contacts?.name}
@@ -1771,11 +1818,6 @@ export default function InboxPage() {
                           : 'ring-border/50'
                         }
                       />
-                      {/* Status dot — small, neutral; uses semantic status color */}
-                      <span className={cn(
-                        'absolute -bottom-0.5 -end-0.5 w-3 h-3 rounded-full border-2 border-card',
-                        statusDots[conv.status ?? 'open'],
-                      )} />
                     </div>
 
                     {/* Content */}
@@ -1846,12 +1888,12 @@ export default function InboxPage() {
                               t,
                             );
                             const prefix = !last ? '' :
-                              last.sender_type === 'agent' ? `${agentLabel}: `
-                              : (last.sender_type === 'ai' || last.sender_type === 'bot') ? `${t('inbox.previewAi') || 'AI'}: `
+                              last.sender_type === 'agent' ? `${agentLabel}:`
+                              : (last.sender_type === 'ai' || last.sender_type === 'bot') ? `${t('inbox.previewAi') || 'AI'}:`
                               : '';
                             // The body as written (a code «A1234» keeps its
                             // Latin digits in the Persian panel, I-04).
-                            if (last?.body) return <>{prefix}<span data-latin-digits="">{last.body}</span></>;
+                            if (last?.body) return <PreviewWords prefix={prefix}>{last.body}</PreviewWords>;
                             // Attachment-only turn: describe the media instead
                             // of falling through to "no messages yet". A whole
                             // sentence, not `prefix` + a verb fragment — the
@@ -1877,7 +1919,7 @@ export default function InboxPage() {
                             }
                             return isPlaceholderSubject(conv.subject)
                               ? (t('inbox.noMessages') || 'No messages yet')
-                              : conv.subject;
+                              : <PreviewWords>{conv.subject}</PreviewWords>;
 
                           })()}
                         </p>
@@ -1999,6 +2041,7 @@ export default function InboxPage() {
                                 // operator can reply right away.
                                 setSelectedId(conv.id);
                                 setShowMobileList(false);
+                                movedByMe(conv.id);
                                 try {
                                   await aiAgentApi.takeOverConversation(workspace.id, conv.id, true);
                                   toast({ title: t('inbox.takenOverTitle') || 'Taken over', description: t('inbox.takenOverDesc') || 'AI will stop auto-replying.' });
@@ -2145,8 +2188,8 @@ export default function InboxPage() {
           <>
             {/* ── Chat Header — Desktop ── */}
             <div data-inbox="chat-header" className="hidden md:flex px-4 py-2.5 border-b border-border items-center justify-between shrink-0 bg-card/50">
-              <div className="flex items-center gap-2.5">
-                <div className="relative">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="relative shrink-0">
                   <ContactAvatar
                     name={selected.contacts?.name}
                     email={selected.contacts?.email}
@@ -2157,20 +2200,14 @@ export default function InboxPage() {
                     countryName={localizedCountryName(selected?.visitor_country_code, locale, selected?.visitor_country_name)}
                     size="md"
                   />
-                  {presence && presence.status !== 'unknown' ? (
-                    <span className="absolute -bottom-0.5 -end-0.5 rounded-full bg-card p-[1.5px] shadow-sm">
-                      <PresenceDot state={presence.status as 'online' | 'idle' | 'offline'} size={12} />
-                    </span>
-                  ) : (
-                    <div className={cn('absolute -bottom-0.5 -end-0.5 w-3 h-3 rounded-full border-2 border-card', statusDots[selected.status ?? 'open'])} />
-                  )}
+                  {presenceMark}
                 </div>
-                <div>
+                <div className="min-w-0">
                   <button
                     type="button"
                     onClick={openContactProfile}
                     disabled={!selected?.contact_id || !contactsInPlan || contactLocked}
-                    className="text-[14.5px] font-bold text-foreground hover:text-primary transition-colors disabled:hover:text-foreground disabled:cursor-default text-start"
+                    className="block max-w-full truncate text-[14.5px] font-bold text-foreground hover:text-primary transition-colors disabled:hover:text-foreground disabled:cursor-default text-start"
                     title={contactLocked ? t('inbox.locked.contactHidden') : (t('inbox.openContact') || 'View contact')}
                   >
                     {conversationTitle(selected, t, locale)}
@@ -2188,9 +2225,16 @@ export default function InboxPage() {
                       return <ChannelBadge channel={ch} t={t} clientPlatform={app} size="xs" />;
                     })()}
                     {selected.contacts?.email && <span data-latin-digits="" className="truncate">{selected.contacts.email}</span>}
+                    {/* What they typed themselves, where nothing confirmed is known. */}
+                    {!selected.contacts?.email && (typedEmail || typedPhone) && (
+                      <span data-inbox="typed-address" className="flex min-w-0 items-center gap-1">
+                        <bdi data-latin-digits="" className="truncate">{typedEmail || typedPhone}</bdi>
+                        <span className="shrink-0 whitespace-nowrap">({t('inbox.notConfirmed')})</span>
+                      </span>
+                    )}
                     {presence && presence.status !== 'unknown' && (
                       <>
-                        {selected.contacts?.email && <span className="opacity-30">•</span>}
+                        {(selected.contacts?.email || typedEmail || typedPhone) && <span className="opacity-30">•</span>}
                         <PresenceBadge
                           state={presence.status as 'online' | 'idle' | 'offline'}
                           title={presence.current_page || undefined}
@@ -2207,7 +2251,7 @@ export default function InboxPage() {
                   </div>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
                 {metaOf(selected).ai_state === 'ai_managed' && (
                   <>
                     <Badge variant="secondary" className="text-[11px] gap-1">
@@ -2219,6 +2263,7 @@ export default function InboxPage() {
                       className="h-8 px-3 text-[11.5px] font-semibold"
                       onClick={async () => {
                         if (!workspace?.id || !selectedId) return;
+                        movedByMe(selectedId);
                         try {
                           await aiAgentApi.takeOverConversation(workspace.id, selectedId, true);
                           toast({ title: t('inbox.takenOverTitle') || 'Conversation taken over', description: t('inbox.takenOverDesc') || 'AI will stop auto-replying.' });
@@ -2254,6 +2299,7 @@ export default function InboxPage() {
                       className="h-8 px-3 text-[11.5px] font-semibold"
                       onClick={async () => {
                         if (!workspace?.id || !selectedId) return;
+                        movedByMe(selectedId);
                         try {
                           await aiAgentApi.takeOverConversation(workspace.id, selectedId, true);
                           toast({ title: t('inbox.takenOverTitle') || 'Conversation taken over', description: t('inbox.takenOverDesc') || 'Assigned to you.' });
@@ -2593,7 +2639,7 @@ export default function InboxPage() {
                     <div className={cn('max-w-[82%] sm:max-w-[75%] flex flex-col min-w-0', isAgent ? 'items-end' : 'items-start')}>
                       <div className={cn('flex items-center gap-1 min-w-0 max-w-full', isAgent ? 'flex-row-reverse' : 'flex-row')}>
                       <div dir={dir} data-inbox="bubble" data-from={isAgent ? 'agent' : 'contact'} className={cn(
-                        'text-[14px] leading-[1.7]',
+                        'min-w-0 text-[14px] leading-[1.7]',
                         (() => {
                           const m = msg as { attachment?: unknown; attachments?: unknown[] | null };
                           const hasAtt = !!(m.attachment || (m.attachments && m.attachments.length));
@@ -2634,7 +2680,7 @@ export default function InboxPage() {
                             // interface only (I-04), so an order code «A1234»
                             // stays copyable.
                             return raw ? (
-                              <p data-latin-digits="" className={cn((msg as { attachment?: unknown }).attachment ? 'mt-2' : '', 'whitespace-pre-wrap break-words')}>{raw}</p>
+                              <p dir="auto" data-latin-digits="" className={cn((msg as { attachment?: unknown }).attachment ? 'mt-2' : '', 'whitespace-pre-wrap break-words')}>{raw}</p>
                             ) : null;
                           }
                           const qText = quoteLines.join('\n').trim();
@@ -2649,10 +2695,10 @@ export default function InboxPage() {
                                   ? 'bg-background/70 border-primary/60 text-muted-foreground'
                                   : 'bg-background/70 border-primary/60 text-muted-foreground',
                               )}>
-                                {qAuthor && <div data-latin-digits="" className="font-semibold text-[11px] mb-0.5 opacity-90">{qAuthor}</div>}
-                                <div data-latin-digits="" className="line-clamp-3 whitespace-pre-wrap break-words">{qBody}</div>
+                                {qAuthor && <div dir="auto" data-latin-digits="" className="break-words font-semibold text-[11px] mb-0.5 opacity-90">{qAuthor}</div>}
+                                <div dir="auto" data-latin-digits="" className="line-clamp-3 whitespace-pre-wrap break-words">{qBody}</div>
                               </div>
-                              {rest && <p data-latin-digits="" className="whitespace-pre-wrap break-words">{rest}</p>}
+                              {rest && <p dir="auto" data-latin-digits="" className="whitespace-pre-wrap break-words">{rest}</p>}
                             </>
                           );
                         })()}
@@ -2857,7 +2903,7 @@ export default function InboxPage() {
                   <div className="flex-1 min-w-0">
                     <div className="text-[12px] font-medium text-foreground truncate">{att.fileName}</div>
                     <div className="text-[10px] text-muted-foreground flex items-center gap-1.5">
-                      <span>{humanSize(att.sizeBytes)}</span>
+                      <span>{humanSize(att.sizeBytes, locale)}</span>
                       <span className="opacity-40">•</span>
                       <span className={cn(
                         att.status === 'error' ? 'text-destructive' :
@@ -3190,10 +3236,7 @@ export default function InboxPage() {
                         size="lg"
                         ringClassName="ring-2 ring-primary/20"
                       />
-                      <div className={cn(
-                        'absolute -bottom-0.5 -end-0.5 w-3 h-3 rounded-full border-2 border-card',
-                        statusDots[selected.status ?? 'open']
-                      )} />
+                      {presenceMark}
                     </div>
                     <div className="min-w-0 flex-1">
                       <button
@@ -3222,6 +3265,7 @@ export default function InboxPage() {
                         className="h-8 flex-1 px-2 text-[11.5px] font-semibold"
                         onClick={async () => {
                           if (!workspace?.id || !selectedId) return;
+                          movedByMe(selectedId);
                           try {
                             await conversationsApi.unmarkSpam({ workspace_id: workspace.id, conversation_id: selectedId });
                             toast({ title: t('inbox.removedFromSpam') || 'Removed from spam' });
@@ -3241,6 +3285,7 @@ export default function InboxPage() {
                         className="h-8 flex-1 px-2 text-[11.5px] font-semibold text-muted-foreground hover:text-warning hover:border-warning/40"
                         onClick={async () => {
                           if (!workspace?.id || !selectedId) return;
+                          movedByMe(selectedId);
                           try {
                             await conversationsApi.markSpam({ workspace_id: workspace.id, conversation_id: selectedId });
                             toast({
@@ -3319,7 +3364,7 @@ export default function InboxPage() {
 
                 {/* Contact Details (Art leaves the card out when there is no email:
                     its rows join the profile card, inbox.css). */}
-                {(!isArt || !!selected.contacts?.email) && (
+                {(!isArt || !!(selected.contacts?.email || typedEmail || typedPhone)) && (
                 <div data-inbox-fact="email" className="rounded-xl border border-border/50 bg-card/60 divide-y divide-border/20">
                   {selected.contacts?.email && (
                     <div className="flex items-center gap-2.5 px-3 py-2.5 group/row hover:bg-secondary/20">
@@ -3333,6 +3378,15 @@ export default function InboxPage() {
                       </button>
                     </div>
                   )}
+                  {([[Mail, 'contacts.emailUnconfirmed', typedEmail], [Phone, 'contacts.phoneUnconfirmed', typedPhone]] as const).map(([Icon, label, value]) => value && (
+                    <div key={label} data-inbox="typed-row" className="flex items-center gap-2.5 px-3 py-2.5">
+                      <Icon className="w-4 h-4 text-muted-foreground shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11px] text-muted-foreground">{t(label)}</div>
+                        <div data-latin-digits="" dir="ltr" className="truncate text-[12.5px] font-medium text-foreground rtl:text-right">{value}</div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
                 )}
 
@@ -3368,7 +3422,7 @@ export default function InboxPage() {
                     </div>
                     <div className="bg-secondary/30 rounded-lg py-2 px-2 text-center border border-border/20">
                       <div className="text-[13px] font-extrabold text-foreground">{selected.created_at ? timeAgo(selected.created_at) : '—'}</div>
-                      <div className="text-[11px] text-muted-foreground">{t('inbox.duration') || 'Duration'}</div>
+                      <div className="text-[11px] text-muted-foreground">{t('inbox.started')}</div>
                     </div>
                   </div>
                 </div>
@@ -3378,7 +3432,7 @@ export default function InboxPage() {
                   <div className="flex flex-wrap gap-1.5">
                     {selected.tags.map((tag: string) => (
                       <span key={tag} data-latin-digits="" className="text-xs px-2 py-1 rounded-lg bg-secondary/40 text-muted-foreground border border-border/40 font-medium">
-                        <Hash className="w-3 h-3 inline text-primary/50" />{tag}
+                        <Hash className="w-3 h-3 inline text-primary/50" />{tagLabel(tag, t)}
                       </span>
                     ))}
                   </div>
@@ -3414,6 +3468,7 @@ export default function InboxPage() {
                   locale={locale}
                   tags={selected.tags ?? []}
                   onMutate={(vars) => changeConversation({ id: selectedId!, ...vars })}
+                  onAssign={() => movedByMe(selectedId!)}
                   isPending={updateConv.isPending}
                   t={t}
                   dir={dir}

@@ -92,9 +92,24 @@ public class InboxTests
         // The server's anonCodeFrom, checked against the web's JS.
         Assert.Equal("WE0A", Display.LegacyCode("3f483f7d-91e2-425e-ba80-b11a814f2f36"));
 
-        Assert.Equal("You sent a photo", Display.Preview(new MessagePreview("", SenderType: SenderTypes.Agent, AttachmentKind: "image"), En));
-        Assert.Equal("Sara sent a photo", Display.Preview(new MessagePreview(null, SenderType: SenderTypes.Contact, SenderName: "Sara", AttachmentKind: "image"), En));
-        Assert.Equal("a b", Display.Preview(new MessagePreview("a\n b"), En));
+        Assert.Equal("a b", Display.Preview(new MessagePreview("a\n b"), "u1", "Ali", En));
+    }
+
+    /// <summary>"You" is the reader alone, and everyone else is named.</summary>
+    [Fact]
+    public void A_file_is_yours_only_when_you_sent_it()
+    {
+        string Line(string json, Strings? s = null) =>
+            Display.Preview(System.Text.Json.JsonSerializer.Deserialize<MessagePreview>(json, Json.Options), "u1", "Ali", s ?? En);
+        Assert.Equal("You sent a photo", Line("""{"body":"","sender_type":"agent","sender_id":"u1","sender_name":"Me","attachment_kind":"image"}"""));
+        Assert.Equal("Sara sent a photo", Line("""{"body":"","sender_type":"agent","sender_id":"u2","sender_name":"Sara","attachment_kind":"image"}"""));
+        const string nameless = """{"body":"","sender_type":"agent","sender_id":"u2","sender_name":null,"attachment_kind":"image"}""";
+        Assert.Equal("Colleague sent a photo", Line(nameless));
+        Assert.Contains("همکار", Line(nameless, Fa));
+        Assert.Contains("İş arkadaşı", Line(nameless, new Strings(Language.Tr)));
+        Assert.Equal("AI sent a file", Line("""{"body":"","sender_type":"ai","sender_id":null,"attachment_kind":"file"}"""));
+        // The visitor's own name, which the message does not carry.
+        Assert.Equal("Ali sent a voice message", Line("""{"body":"","sender_type":"contact","sender_id":null,"sender_name":null,"attachment_kind":"audio"}"""));
     }
 
     [Fact]

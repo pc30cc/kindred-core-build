@@ -11,9 +11,10 @@ import { Avatar } from '@/components/Avatar'
 import { Button, Dialog, EmptyState, ErrorState, IconButton, Skeleton, Spinner, TextArea, TextField } from '@/components/ui'
 import { cx } from '@/lib/cx'
 import { createSendIds } from '@/lib/sendIds'
+import { useMailDraft } from './mailDrafts'
 
-/** One mail goes out under one id, however often it is tried. */
-const sendIds = createSendIds()
+/** One mail goes out under one id, however often it is tried. A day: one refused waits in its box until the operator comes back to it. */
+const sendIds = createSendIds(24 * 60 * 60_000)
 
 function people(thread: EmailThreadSummary, mailbox: string | null | undefined): string {
   const all = (thread.participants ?? []).map((p) => p.email)
@@ -153,8 +154,7 @@ function EmailThread({ summary, workspaceId, mailbox, onChanged }: { summary: Em
   const [data, setData] = useState<{ thread: EmailThreadSummary; messages: EmailMessageView[] } | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
   const [starred, setStarred] = useState(!!summary.isStarred)
-  const [reply, setReply] = useState('')
-  const [sending, setSending] = useState(false)
+  const { draft: { body: reply }, sending, write, clear, setSending } = useMailDraft(workspaceId, summary.id)
 
   const load = useCallback(async () => {
     try {
@@ -188,7 +188,7 @@ function EmailThread({ summary, workspaceId, mailbox, onChanged }: { summary: Em
       const mail = { threadId: summary.id, to: replyTo, subject, body: reply.trim() }
       await api.sendEmail(workspaceId, mail, sendIds.idFor(workspaceId, mail))
       sendIds.sent(workspaceId, mail)
-      setReply('')
+      clear()
       toast.success(t('emailSent'))
       await load()
       onChanged()
@@ -242,7 +242,7 @@ function EmailThread({ summary, workspaceId, mailbox, onChanged }: { summary: Em
           {t('emailTo')}: <bdi>{replyTo.join(', ')}</bdi>
         </div>
         <div className="flex items-end gap-2">
-          <TextArea rows={3} value={reply} onChange={(e) => setReply(e.target.value)} placeholder={t('emailReplyPlaceholder')} dir="auto" onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && void send()} />
+          <TextArea rows={3} value={reply} onChange={(e) => write({ body: e.target.value })} placeholder={t('emailReplyPlaceholder')} dir="auto" onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && void send()} />
           <Button variant="primary" icon={ArrowUp} loading={sending} disabled={!reply.trim()} onClick={send}>
             {t('emailSend')}
           </Button>
@@ -305,10 +305,7 @@ function EmailMessage({ message: m }: { message: EmailMessageView }) {
 function ComposeDialog({ open, onClose, workspaceId, onSent }: { open: boolean; onClose: () => void; workspaceId: string; onSent: () => void }) {
   const t = useT()
   const language = useApp((s) => s.language)
-  const [to, setTo] = useState('')
-  const [subject, setSubject] = useState('')
-  const [body, setBody] = useState('')
-  const [sending, setSending] = useState(false)
+  const { draft: { to, subject, body }, sending, write, clear, setSending } = useMailDraft(workspaceId)
   const recipients = to.split(/[,;\s]+/).map((s) => s.trim()).filter((s) => /.+@.+\..+/.test(s))
 
   async function send() {
@@ -318,9 +315,7 @@ function ComposeDialog({ open, onClose, workspaceId, onSent }: { open: boolean; 
       await api.sendEmail(workspaceId, mail, sendIds.idFor(workspaceId, mail))
       sendIds.sent(workspaceId, mail)
       toast.success(t('emailSent'))
-      setTo('')
-      setSubject('')
-      setBody('')
+      clear()
       onClose()
       onSent()
     } catch (e) {
@@ -346,9 +341,9 @@ function ComposeDialog({ open, onClose, workspaceId, onSent }: { open: boolean; 
       }
     >
       <div className="space-y-3 p-5">
-        <TextField placeholder={t('emailTo')} dir="ltr" value={to} onChange={(e) => setTo(e.target.value)} autoFocus />
-        <TextField placeholder={t('emailSubject')} dir="auto" value={subject} onChange={(e) => setSubject(e.target.value)} />
-        <TextArea rows={10} placeholder={t('emailReplyPlaceholder')} dir="auto" value={body} onChange={(e) => setBody(e.target.value)} />
+        <TextField placeholder={t('emailTo')} dir="ltr" value={to} onChange={(e) => write({ to: e.target.value })} autoFocus />
+        <TextField placeholder={t('emailSubject')} dir="auto" value={subject} onChange={(e) => write({ subject: e.target.value })} />
+        <TextArea rows={10} placeholder={t('emailReplyPlaceholder')} dir="auto" value={body} onChange={(e) => write({ body: e.target.value })} />
       </div>
     </Dialog>
   )

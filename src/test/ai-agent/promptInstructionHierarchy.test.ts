@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * P1 — sources are data only; the visitor message is a legitimate user
  * instruction that may not override system/workspace rules.

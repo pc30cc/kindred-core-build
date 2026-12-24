@@ -3,29 +3,46 @@ namespace Webyar.Core.Inbox;
 /// <summary>
 /// The mailbox has one composer for every thread and for new mail. This keeps
 /// what belongs to which draft: a send's result touches the boxes only while
-/// they still hold the draft it was for, and the text of a mail that did not go
-/// out waits for its thread.
+/// they still hold the draft it was for.
 /// </summary>
-/// <typeparam name="TDraft">A draft as the page writes it down.</typeparam>
-public sealed class MailComposer<TDraft>
-    where TDraft : class
+public sealed class MailComposer
 {
-    private readonly Dictionary<string, TDraft> _unsent = [];
-
     /// <summary>The draft in the boxes; note it before a send.</summary>
     public int Current { get; private set; }
 
-    /// <summary>Another draft takes the boxes: a thread opened or left, a new mail, a discard.</summary>
+    /// <summary>Another draft takes the boxes: a thread opened or left, a new mail, a discard, the page left.</summary>
     public void Turn() => Current++;
 
     /// <summary>Whether the boxes still hold the draft noted before a send.</summary>
     public bool Holds(int draft) => draft == Current;
+}
 
-    /// <summary>Keeps a draft that was not sent, for its thread (null for new mail).</summary>
-    public void Keep(string? threadId, TDraft draft) => _unsent[threadId ?? string.Empty] = draft;
+/// <summary>
+/// The mails that did not go out, each for its thread in its workspace (null
+/// for new mail). They are the session's, not a page's: the mailbox opened
+/// next hands them back.
+/// </summary>
+/// <typeparam name="TDraft">A draft as the page writes it down.</typeparam>
+public sealed class UnsentMail<TDraft>
+    where TDraft : class
+{
+    private readonly List<(string Workspace, string? Thread, TDraft Draft)> _drafts = [];
 
-    /// <summary>The kept draft of a thread, handed back once.</summary>
-    public TDraft? Take(string? threadId) => _unsent.Remove(threadId ?? string.Empty, out var draft) ? draft : null;
+    /// <summary>Keeps a draft that was not sent. One already waiting for the same thread stays too.</summary>
+    public void Keep(string workspaceId, string? threadId, TDraft draft) => _drafts.Add((workspaceId, threadId, draft));
+
+    /// <summary>The draft waiting longest for a thread, handed back once.</summary>
+    public TDraft? Take(string workspaceId, string? threadId)
+    {
+        var i = _drafts.FindIndex(d => d.Workspace == workspaceId && d.Thread == threadId);
+        if (i < 0) return null;
+        var draft = _drafts[i].Draft;
+        _drafts.RemoveAt(i);
+        return draft;
+    }
+
+    /// <summary>Sign-out: nothing one operator wrote is there for the next.</summary>
+    public void Clear() => _drafts.Clear();
 }
 
 public static class MailDraftText

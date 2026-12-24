@@ -99,13 +99,13 @@ export function isVisitorsOwnUpload(
 
 /**
  * One attachment row with the uploader column, or (before 301) without it:
- * `legacy` says the column is not there yet.
+ * `legacy` says the column is not there yet, `failed` that nothing is known.
  */
 async function readAttachmentRow<T>(
   config: ServerConfig,
   attachmentId: string,
   columns: string,
-): Promise<{ row: (T & UploaderRow) | null; legacy: boolean }> {
+): Promise<{ row: (T & UploaderRow) | null; legacy: boolean; failed?: boolean }> {
   const sb = getServiceClient(config);
   const first = await sb
     .from('conversation_attachments')
@@ -113,13 +113,13 @@ async function readAttachmentRow<T>(
     .eq('id', attachmentId)
     .maybeSingle();
   if (!first.error) return { row: (first.data as unknown as (T & UploaderRow) | null) ?? null, legacy: false };
-  if (!isMissingColumnError(first.error, [UPLOADER_COLUMN])) return { row: null, legacy: false };
+  if (!isMissingColumnError(first.error, [UPLOADER_COLUMN])) return { row: null, legacy: false, failed: true };
   const second = await sb
     .from('conversation_attachments')
     .select(`${columns}, uploaded_by_type`)
     .eq('id', attachmentId)
     .maybeSingle();
-  return { row: (second.data as unknown as (T & UploaderRow) | null) ?? null, legacy: true };
+  return { row: (second.data as unknown as (T & UploaderRow) | null) ?? null, legacy: true, failed: !!second.error };
 }
 
 // Mounted BEFORE the parent widgetRouter's own enforceWidgetToken/
@@ -742,6 +742,33 @@ export async function enrichMessagesWithReplyTo(
     if (!parent) return { ...m, reply_to_message_id: null, reply_to: null };
     return { ...m, reply_to: parent };
   });
+}
+
+/**
+ * Whether a visitor's message may still carry this file: this signed visitor's
+ * own stored upload that no other message carries (a resend finds it on its
+ * own message, told by the client's id of it). Throws when that cannot be
+ * read, so a failed read is never told as a lost file.
+ */
+export async function visitorFileSendable(
+  config: ServerConfig,
+  file: { attachmentId: string; workspaceId: string; visitorId: string | null; clientMessageId: string | null },
+): Promise<boolean> {
+  const { row, legacy, failed } = await readAttachmentRow<{ workspace_id: string; status: string; message_id: string | null }>(
+    config, file.attachmentId, 'id, workspace_id, status, message_id',
+  );
+  if (failed) throw new Error('attachment_read_failed');
+  if (!row || row.workspace_id !== file.workspaceId || !isVisitorsOwnUpload(row, file.visitorId, legacy, true)) return false;
+  if (row.status === 'uploaded') return true;
+  if (!row.message_id || !file.clientMessageId) return false;
+  const { data, error } = await getServiceClient(config)
+    .from('conversation_messages')
+    .select('id')
+    .eq('id', row.message_id)
+    .filter('metadata->>client_message_id', 'eq', file.clientMessageId)
+    .maybeSingle();
+  if (error) throw new Error('attachment_read_failed');
+  return !!data;
 }
 
 /**

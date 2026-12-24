@@ -11,7 +11,9 @@
  *      (workspace, entry point, operation key) to reconcile later.
  *
  * In ENFORCED the same failures are never swallowed — the caller fails closed
- * before any billable provider call.
+ * before any billable provider call. The one that comes after the call, usage
+ * that could not be written (`record_usage`), is reported here in both modes,
+ * and its run reads `usage_not_recorded` (runContext.ts).
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';

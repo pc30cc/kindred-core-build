@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * failoverHealth.ts was repointed from direct Supabase selects on
  * realtime_metric_events / perf_request_samples to synchronous reads

@@ -4,10 +4,8 @@
  * Runs ONLY inside the AI Runtime deployable — Core sends texts + a resolved
  * provider config and receives vectors back; it never contacts the provider.
  */
-import { redactSecrets } from '../../../shared/security/redactSecrets.js';
 import { PROVIDER_BASE_URLS, isOpenAICompatible } from './catalog.js';
-import { requestJsonWithRetry } from './executor.js';
-import { readProviderErrorMessage } from '../../../shared/ai/parse.js';
+import { ProviderHttpError, requestJsonWithRetry } from './executor.js';
 import type { HttpFetch } from '../../../shared/ai/types.js';
 
 export interface EmbedProviderConfig {
@@ -48,11 +46,9 @@ export async function embedTexts(
     fetchImpl,
   );
 
-  if (!res.ok) {
-    throw new Error(
-      `embedding_provider_error: ${redactSecrets(readProviderErrorMessage(res.data) || res.statusText)}`,
-    );
-  }
+  // Typed like a completion's failure: Core tells a refused text or a model the
+  // vendor does not have from a provider that is down.
+  if (!res.ok) throw new ProviderHttpError('Embedding provider', res);
 
   const rows = ((res.data as { data?: unknown } | null | undefined)?.data as
     | Array<{ embedding?: unknown } | null | undefined>

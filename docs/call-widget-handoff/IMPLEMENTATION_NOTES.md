@@ -329,9 +329,8 @@ named by their profile name or, from the macOS and Windows apps, by their e-mail
   before the deploy; a database error there now answers non-2xx, so LiveKit retries the event.
 - `POST /api/call-center/calls/:id/transfer` also answers `assigned_participant_identity` (null while a department has
   nobody picked yet), for the desktop apps to wait for that identity before stepping out after a transfer. The apps'
-  side is not in this release (the owner holds app releases for now): it is kept as
-  `docs/call-widget-handoff/desktop-transfer-handover.patch` (macOS and Windows, with a fallback to
-  `operator:<user id>` against an older server), for the next desktop release.
+  side followed in a later desktop release (macOS `CallTransferTarget`, Windows `Handover.Joined`, with a fallback to
+  `operator:<user id>` against an older server).
 - Pinned by `src/test/calls/operatorParticipantIdentity.test.ts` and
   `src/test/callWidget/operatorIdentityPrivacy.test.ts` (no user id, e-mail or `@` in any claim of the operator's or
   the visitor's tokens; the token's subject is `operator:` + the status's `assigned_agent_id`).
@@ -386,13 +385,12 @@ Both last seconds and fix themselves on a reload:
   of those operators is neither set nor cleared until the next deploy. Rare, and only while deploying: a console that
   takes a fresh token in the middle of a call is two participants for LiveKit (old and new identity), and a late
   `participant_left` of the old one can release the operator's in-call lock while they are still in the call.
-- The desktop apps (macOS and Windows, both brands) are not changed in this release: a merge that touches `macos/` or
-  `windows-native/` publishes all four apps automatically, and the owner holds app releases for now. Their transfer
-  step-out is kept as `docs/call-widget-handoff/desktop-transfer-handover.patch` (written in round 6b, not yet compiled:
-  apply it with `git apply` in the next desktop release, whose `desktop-native.yml` and `macos.yml` builds must pass).
-  Until then an installed app no longer steps out on its own after a transfer to a named colleague (on macOS also after
-  a department transfer where the server picked someone): the operator presses Leave, which shows after every
-  transfer. The call itself is not affected; iOS, Android and the web dashboard need no release.
+- The desktop apps (macOS and Windows, both brands) were not changed in this release: a merge that touches `macos/` or
+  `windows-native/` publishes all four apps automatically, and the owner held app releases then. Their transfer
+  step-out came with a later desktop release (December 2026). An app installed from before it does not step out on its
+  own after a transfer to a named colleague (on macOS also after a department transfer where the server picked someone):
+  the operator presses Leave, which shows after every transfer. The call itself is not affected; iOS, Android and the
+  web dashboard needed no release.
 - Read-only counts the owner sees before the merge (both databases, `SELECT` only): rows with a non-empty
   `business_hours`; rows whose `widget_position` is `bottom-left` / `left` (E1 moves them from the right to the left);
   rows whose `widget_theme` has a `primary` or `accent` (they keep their colours, D24).
@@ -424,10 +422,10 @@ below are ones the shipped clients already handle):
   minted: of two operators accepting at once, one gets it, the other `409 call_already_accepted`. `/assign` and
   `/transfer` of a call another operator holds need an elevated role, as a takeover does.
 - `/api/calls/:id/*` on a call-centre call follows the console's rule (`services/callCenter/callOwnership.ts`): an
-  operator role, and the call held by the caller (or offered to them, or handed over by them and not taken yet, or an
-  elevated role). `/token` is always the caller's own: `participant_id` is ignored, `participant_type: 'visitor'` is
-  refused (`403 visitor_token_not_allowed`), and a call that is over answers `409 call_not_active`. `/recording/stop`
-  stops only an egress of that call.
+  operator role, and the call held by the caller (or offered to them, or handed to the team while they are on it and not
+  taken yet, or an elevated role). `/token` is always the caller's own: `participant_id` is ignored,
+  `participant_type: 'visitor'` is refused (`403 visitor_token_not_allowed`), and a call that is over answers
+  `409 call_not_active`. `/recording/stop` stops only an egress of that call.
 - `call_center_agent_presence.active_call_count` is set from the call-centre calls the operator holds (ringing,
   connecting, active) on every accept, end, reject, cancel, transfer and `room_finished`, instead of counted up and down.
 - Round robin takes turns in the order of the operators' priority, then id. A department's last pick is in
@@ -442,9 +440,12 @@ below are ones the shipped clients already handle):
   its queue entry is `offered` (one operator) or `queued` (the whole team), with `accepted_at` kept, which tells it from
   a new call: the ticker neither offers it, nor passes it on, nor misses it, and it counts among the active calls, not
   the waiting ones. `GET /queue` answers it in the additive `handed_over` for the operator it was given to by name, and
-  in `queue` for everyone but the one who handed it over when it went to a department nobody was picked in; then every
-  other available phone rings too. A department's pick is never the operator handing the call over. Answering it is an
-  ordinary accept. Until someone does, the operator who handed it to the team may still end it. The end of a call, by
+  in `queue` for everyone but the operator on it when it went to a department nobody was picked in; then every other
+  available phone rings too. The operator on it is `call_sessions.transfer_from_agent_id`: whoever answered it last and
+  stays in the room until a colleague comes, not the lead who moved their call nor a colleague who passed it on
+  unanswered (`routing.ts operatorOnCall`; who moved it is the actor in `call_events`). A department's pick is never
+  that operator, nor the one handing the call over. Answering it is an ordinary accept. Until someone does, the
+  operator on a call handed to the team may still end, record and rejoin it. The end of a call, by
   whatever way, takes its entry out of the line (`callStateGuards.ts closeQueueEntryOfEndedCall`), and `GET /queue`
   never lists a call that is over.
 - The call an operator answered at the web panel's Live Desk is kept above the routes (`src/features/calls/

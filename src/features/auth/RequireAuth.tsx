@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/features/auth/AuthContext';
-import { BrandLoaderScreen } from '@/components/brand/BrandLoader';
+import { SessionCheckScreen } from './SessionCheckScreen';
 import { loginPathFor } from './loginPath';
 
 export function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -12,7 +12,7 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
   const wasSignedIn = useRef(false);
   if (user) wasSignedIn.current = true;
 
-  if (isLoading) return <BrandLoaderScreen />;
+  if (isLoading) return <SessionCheckScreen />;
 
   if (!user) return <Navigate to={wasSignedIn.current ? '/auth/login' : loginPathFor(location)} replace />;
   return <>{children}</>;

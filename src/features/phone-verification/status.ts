@@ -27,3 +27,20 @@ export const PHONE_STATUS_LABEL_KEY: Record<PhoneStatus, string> = {
   unverified: 'phoneVerification.statusUnverified',
   no_phone: 'phoneVerification.statusNoPhone',
 };
+
+/**
+ * What a whole number (`+` and the country code first) is sent with as its
+ * country: `ZZ`, server/services/phoneVerification/phone.ts ANY_E164_COUNTRY.
+ */
+export const WHOLE_NUMBER = 'ZZ';
+
+/** The server's refusal of a typed number, in words; any other failure as it came. */
+export function phoneSaveError(
+  err: unknown,
+  t: (key: 'phoneVerification.errors.phone_invalid' | 'phoneVerification.errors.phone_country_not_supported') => string,
+): string {
+  const message = err instanceof Error ? err.message : '';
+  return message === 'phone_invalid' || message === 'phone_country_not_supported'
+    ? t(`phoneVerification.errors.${message}`)
+    : message;
+}

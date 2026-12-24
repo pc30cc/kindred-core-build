@@ -21,6 +21,7 @@ import { getServiceClient } from '../supabase.js';
 import { runSloEvaluation } from '../services/observability/sloEvaluator.js';
 import { runEnforcementCycle } from '../services/observability/enforcementEngine.js';
 import { overrideActiveAction } from '../services/observability/autoActions.js';
+import { workspaceOfScope } from '../services/observability/autoActionsCache.js';
 
 export const adminEnforcementRouter = Router();
 
@@ -128,9 +129,11 @@ adminEnforcementRouter.get('/active', async (req, res) => {
       .eq('state', 'active')
       .gt('expires_at', new Date().toISOString())
       .order('started_at', { ascending: false })
-      .limit(50);
+      .limit(1000);
     if (error) return res.status(500).json({ error: error.message });
-    res.json({ active: data || [] });
+    // The platform's own first: they never leave the list for one workspace's.
+    const rank = (a: { details: Record<string, unknown> }) => (workspaceOfScope(a.details) === null ? 0 : 1);
+    res.json({ active: [...(data || [])].sort((a, b) => rank(a) - rank(b)).slice(0, 200) });
   } catch (err) {
     res.status(500).json({ error: (err as Error)?.message || 'Failed to load active actions' });
   }

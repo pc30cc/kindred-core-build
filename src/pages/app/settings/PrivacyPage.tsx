@@ -3,11 +3,12 @@
  *
  * - Export my data: creates a user-subject export (re-auth required).
  * - Delete my account: creates a user-subject delete (re-auth + typed confirm).
- *   Backend blocks self-delete while the user owns an account; we surface that
- *   message inline.
+ *   Backend blocks self-delete while the user owns a workspace; we surface that
+ *   message inline. Their session ends with the account, and the page goes to
+ *   the sign-in.
  * - History list: this user's user-subject jobs.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useTranslation } from '@/i18n';
 import { useCreatePrivacyJob, usePrivacyJobs } from '@/hooks/usePrivacyJobs';
@@ -24,9 +25,11 @@ type Pending = { kind: 'export' | 'delete' } | null;
 
 export default function PrivacyPage() {
   const { t } = useTranslation();
-  const { user } = useAuth();
+  const { user, refreshSession } = useAuth();
   const create = useCreatePrivacyJob();
-  const { data, isLoading, isError } = usePrivacyJobs(undefined, !!user);
+  const { data, isLoading, isError, error } = usePrivacyJobs(undefined, !!user);
+  const signedOut = (error as { status?: number } | null)?.status === 401;
+  useEffect(() => { if (signedOut) void refreshSession(); }, [signedOut, refreshSession]);
 
   const [pending, setPending] = useState<Pending>(null);
   const [reauthOpen, setReauthOpen] = useState(false);

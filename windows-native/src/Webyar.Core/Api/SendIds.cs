@@ -7,13 +7,13 @@ namespace Webyar.Core.Api;
 /// anything changed is a new one: under the old id the server could answer
 /// with what it already sent.
 ///
-/// An id is forgotten an hour after its last try: the same words by then
-/// are something said again, not that send repeated.
+/// An id is forgotten a while after its last try (an hour, unless told
+/// otherwise): the same words by then are something said again, not that send
+/// repeated.
 /// </summary>
-public sealed class SendIds(TimeProvider? clock = null)
+public sealed class SendIds(TimeProvider? clock = null, TimeSpan? keep = null)
 {
-    private static readonly TimeSpan Keep = TimeSpan.FromHours(1);
-
+    private readonly TimeSpan _keep = keep ?? TimeSpan.FromHours(1);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly Dictionary<string, (string Id, DateTimeOffset At)> _open = [];
 
@@ -21,7 +21,7 @@ public sealed class SendIds(TimeProvider? clock = null)
     public string For(params string?[] content)
     {
         var now = _clock.GetUtcNow();
-        foreach (var old in _open.Where(e => now - e.Value.At > Keep).Select(e => e.Key).ToList()) _open.Remove(old);
+        foreach (var old in _open.Where(e => now - e.Value.At > _keep).Select(e => e.Key).ToList()) _open.Remove(old);
         var key = Key(content);
         var id = _open.TryGetValue(key, out var known) ? known.Id : Guid.NewGuid().ToString();
         _open[key] = (id, now);

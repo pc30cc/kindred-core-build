@@ -746,6 +746,8 @@ const tr: TranslationKeys = {
   },
   common: {
     retry: 'Tekrar dene',
+    serverUnreachable: 'Sunucuya ulaşılamıyor',
+    serverUnreachableHint: 'İnternet bağlantınızı kontrol edin. Denemeye devam ediyoruz.',
     loading: 'Yükleniyor...',
     error: 'Bir hata oluştu',
     save: 'Kaydet',
@@ -7179,7 +7181,7 @@ const tr: TranslationKeys = {
 
       enforcement: {
         flagsUpdated: "Güvenlik kontrolleri güncellendi", updateFailed: "Güncelleme başarısız", ruleUpdated: "Kural güncellendi", ruleUpdateFailed: "Kural güncellenemedi", cycleComplete: "Yaptırım döngüsü tamamlandı", cycleSummary: "{{triggered}} işlem tetiklendi · {{opened}} SLO ihlali açıldı", cycleFailed: "Yaptırım döngüsü başarısız", actionOverridden: "İşlem elle sonlandırıldı", overrideFailed: "İşlem sonlandırılamadı", disabled: "Yaptırım devre dışı", live: "Yaptırım etkin", dryRunBadge: "Deneme modu", running: "Çalışıyor…", evaluateNow: "Şimdi değerlendir", action: "İşlem", rule: "Kural", started: "Başlangıç", expires: "Bitiş", endNow: "Şimdi sonlandır", trigger: "Tetikleyici", scope: "Kapsam", state: "Durum", time: "Zaman", mode: "Mod", resolved: "Çözüldü", applied: "Uygulandı", triggerTypes: { slo_breach: "SLO ihlali", health_score: "Sağlık puanı", alert_rate: "Uyarı oranı" },
-        safety: { title: "Güvenlik kontrolleri", description: "Acil durdurma, deneme modu ve platform genelindeki etkin işlem sınırı.", killSwitch: "Acil durdurma", killSwitchHint: "Tüm yaptırım etkinleştirmelerini kapatır.", dryRun: "Deneme modu", dryRunHint: "Kararları uygulamadan kaydeder.", maxConcurrent: "En fazla eşzamanlı işlem", maxConcurrentHint: "Aynı anda etkin olabilecek yaptırım işlemi sınırı." },
+        safety: { title: "Güvenlik kontrolleri", description: "Acil durdurma, deneme modu ve etkin işlem sınırı.", killSwitch: "Acil durdurma", killSwitchHint: "Tüm yaptırım etkinleştirmelerini kapatır.", dryRun: "Deneme modu", dryRunHint: "Kararları uygulamadan kaydeder.", maxConcurrent: "En fazla eşzamanlı işlem", maxConcurrentHint: "Aynı anda etkin olabilecek yaptırım işlemi sınırı; platformda veya tek bir çalışma alanında." },
         tabs: { active: "Etkin işlemler ({{count}})", rules: "Kurallar ({{count}})", breaches: "Açık ihlaller ({{count}})", history: "Geçmiş", normalizations: "Normalleştirmeler ({{count}})" },
         active: { title: "Şu anda etkin", description: "Yaptırım motorunun oluşturduğu ve TTL süresi devam eden işlemler.", empty: "Etkin yaptırım işlemi yok." },
         rules: { title: "Yaptırım kuralları", description: "Yerleşik kuralları etkinleştirin; bekleme, TTL ve önceliklerini ayarlayın.", builtin: "Yerleşik", priorityShort: "Öncelik", cooldown: "Bekleme süresi (saniye)", ttl: "TTL (saniye)", priority: "Öncelik (0–1000)", empty: "Tanımlanmış yaptırım kuralı yok." },
@@ -7821,6 +7823,7 @@ const tr: TranslationKeys = {
       saveChanges: 'Değişiklikleri kaydet',
       userUpdated: 'Kullanıcı güncellendi.',
       userUpdateFailed: 'Kullanıcı güncellenemedi.',
+      phoneNotSaved: 'Diğer değişiklikler kaydedildi, ancak telefon numarası kaydedilmedi: {{reason}}',
       markEmailVerified: 'E-postayı doğrulanmış işaretle',
       markEmailUnverified: 'E-posta doğrulamasını kaldır',
       emailVerificationUpdated: 'E-posta doğrulama durumu güncellendi.',
@@ -8408,7 +8411,7 @@ const tr: TranslationKeys = {
       historyTitle: 'Taleplerim',
       historyDescription: 'Geçmiş dışa aktarma ve silme taleplerinizin durumu.',
       ownsAccountTitle: 'Hesap silinemez',
-      ownsAccountDescription: 'Bir veya daha fazla hesabın sahibisiniz. Hesabınızı silmeden önce sahipliği başka bir üyeye devredin.',
+      ownsAccountDescription: 'Bir veya daha fazla çalışma alanının sahibisiniz. Hesabınızı silmeden önce sahipliği başka bir üyeye devredin.',
     },
     contact: {
       title: 'Gizlilik işlemleri',

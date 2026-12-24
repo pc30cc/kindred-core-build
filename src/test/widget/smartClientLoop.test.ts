@@ -50,7 +50,7 @@ const doms: JSDOM[] = [];
 afterEach(() => { while (doms.length) doms.pop()!.window.close(); });
 
 interface Visit {
-  rules?: Dict[]; ai?: boolean; answer?: () => Promise<unknown>; url?: string;
+  rules?: Dict[]; ai?: boolean; aiConfig?: Dict; answer?: () => Promise<unknown>; url?: string;
   /** When the page opened (UTC ms), if not now. */
   at?: number;
   /** Before the engine starts: the browser this page runs in. */
@@ -141,7 +141,7 @@ function visit(opts: Visit = {}) {
     } };
   }
   if (opts.runtime) runtimeArrives();
-  win.__gs_smart_start(host, { smart: { rules: opts.rules || [], aiProactive: { enabled: !!opts.ai, mode: 'active' } } });
+  win.__gs_smart_start(host, { smart: { rules: opts.rules || [], aiProactive: { enabled: !!opts.ai, mode: 'active', ...opts.aiConfig } } });
   return {
     advance, flush, posts,
     /** The computer sleeps: time passes, no timer runs meanwhile. */
@@ -187,6 +187,27 @@ describe('an AI nudge request that failed', () => {
 
   it('an answered one is asked once, as before', async () => {
     const page = visit({ ai: true });
+    await page.advance(20_000);
+    expect(page.evaluations()).toHaveLength(1);
+  });
+});
+
+describe('when an AI nudge is asked for', () => {
+  it('in a conversation only when the workspace lets it (its "stop once a conversation starts" is off)', async () => {
+    const runtime = { conversationActive: true };
+    const stops = visit({ ai: true, runtime });
+    await stops.advance(20_000);
+    expect(stops.evaluations()).toHaveLength(0);
+    const goesOn = visit({ ai: true, aiConfig: { duringConversation: true }, runtime });
+    await goesOn.advance(20_000);
+    expect(goesOn.evaluations()).toHaveLength(1);
+  });
+
+  it('not while the panel is open, and again once it was closed', async () => {
+    const page = visit({ ai: true, runtime: { widgetOpen: true } });
+    await page.advance(20_000);
+    expect(page.evaluations()).toHaveLength(0);
+    page.reports({ widgetOpen: false });
     await page.advance(20_000);
     expect(page.evaluations()).toHaveLength(1);
   });

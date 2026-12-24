@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 /**

@@ -10,7 +10,7 @@
  * decline, an answered call completed — with its effects (realtime, the rung
  * phones stopped). Other members' calls and calls already over are left
  * alone. In the route, it runs only once the password and owner checks have
- * passed, and before the account is deleted.
+ * passed, and before the account is deleted (services/userDeletion/ownAccount.ts).
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -138,11 +138,14 @@ describe('deleting an account ends its colleague calls', () => {
     const handler = route.slice(route.indexOf("accountRouter.delete('/'"));
     const password = handler.indexOf("'Password is incorrect'");
     const owner = handler.indexOf("'owns_workspaces'");
-    const end = handler.indexOf('endTeamCallsOfMember(config, user.id)');
-    const deletion = handler.indexOf("rpc('delete_own_account'");
     expect(password).toBeGreaterThan(-1);
     expect(owner).toBeGreaterThan(password);
-    expect(end).toBeGreaterThan(owner);
-    expect(deletion).toBeGreaterThan(end);
+    expect(handler.indexOf('deleteOwnAccount(config, user.id)')).toBeGreaterThan(owner);
+
+    const service = readFileSync(join(process.cwd(), 'server/services/userDeletion/ownAccount.ts'), 'utf8');
+    const deletion = service.slice(service.indexOf('export async function deleteOwnAccount('));
+    const end = deletion.indexOf('endTeamCallsOfMember(config, userId)');
+    expect(end).toBeGreaterThan(-1);
+    expect(deletion.indexOf("rpc('delete_own_account'")).toBeGreaterThan(end);
   });
 });

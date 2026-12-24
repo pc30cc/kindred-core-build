@@ -12,6 +12,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   ChevronLeft,
   ChevronRight,
@@ -48,6 +49,8 @@ import {
 } from '@/hooks/useConversations';
 import { useLinkedConversation } from '@/hooks/useLinkedConversation';
 import { toastSendFailed, useComposerDraft } from '@/hooks/useComposerDraft';
+import { refreshConversations } from '@/hooks/inboxListCache';
+import { useInboxListRealtime } from '@/hooks/useInboxListRealtime';
 import { useInboxRealtime } from '@/hooks/useInboxRealtime';
 import { useKeepScrollOnPrepend } from '@/hooks/useKeepScrollOnPrepend';
 import { useKeepThreadSeen } from '@/features/notifications/keepThreadSeen';
@@ -132,6 +135,15 @@ export default function MobileConversationPage() {
   // in no list this phone holds.
   const { data: opened } = useLinkedConversation(workspace?.id, conversationId ?? null);
   const conversation = (opened as unknown as TimelineConversation[] | undefined)?.[0];
+
+  // Its row follows the workspace's news (this screen has no list and no app
+  // shell to do it). Deleted meanwhile: back to the list, as the desktop Inbox.
+  const queryClient = useQueryClient();
+  useInboxListRealtime(workspace?.id);
+  const deleted = opened?.length === 0;
+  useEffect(() => {
+    if (deleted) navigate(`/${slug}/inbox`, { replace: true });
+  }, [deleted, navigate, slug]);
 
   const { data: messages, isLoading, hasOlder, loadingOlder, loadOlder } = useConversationMessages(conversationId);
   const sendMessage = useSendMessage(conversationId, workspace?.id);
@@ -292,6 +304,8 @@ export default function MobileConversationPage() {
       // again when the server can no longer send it.
       const lostFile = taken.restore(isAttachmentUnavailable(err) ? t('inbox.attachNotSent') : undefined);
       toastSendFailed(t, err, { lostFile });
+      // Read again: the conversation may be gone.
+      refreshConversations(queryClient, target.workspaceId, [target.conversationId]);
     }
   };
 

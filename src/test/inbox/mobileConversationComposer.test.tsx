@@ -3,7 +3,8 @@
  * reads its conversation by id, whichever list it was opened from: the
  * visitor is named, and files, voice notes and emoji are offered only once it
  * is known that the operator answers there, not the AI. A reply that is not
- * sent is back in its own conversation with its file, and says so.
+ * sent is back in its own conversation with its file, and says so. A
+ * conversation deleted meanwhile is left for the list.
  *
  * @vitest-environment jsdom
  */
@@ -15,6 +16,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 type Send = { conversation_id: string; body: string; attachment_id: string | null; client_message_id: string };
 const net = vi.hoisted(() => ({
   conversation: null as Record<string, unknown> | null,
+  deleted: false,
   sends: [] as Array<{ args: unknown; ok: () => void; fail: (code: string) => void }>,
 }));
 const toastSpy = vi.hoisted(() => vi.fn());
@@ -30,6 +32,7 @@ vi.mock('@/lib/conversations-api', async (orig) => {
         conversations: net.conversation && net.conversation.ai_state !== 'ai_managed' ? [net.conversation] : [],
       }),
       getConversation: async () => {
+        if (net.deleted) throw new Error('conversation_not_found');
         if (!net.conversation) throw new Error('bad gateway');
         return { conversation: net.conversation };
       },
@@ -50,6 +53,14 @@ vi.mock('@/i18n', () => ({ useTranslation: () => ({ t: (k: string) => k, dir: 'r
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
 vi.mock('@/hooks/useWorkspace', () => ({ useCurrentWorkspace: () => ({ id: 'ws-1', slug: 'shop', name: 'Shop' }) }));
 vi.mock('@/hooks/useInboxRealtime', () => ({ useInboxRealtime: () => undefined }));
+// The workspace's inbox channel, as the list hook hears it.
+const push = vi.hoisted(() => ({ event: null as null | ((payload: Record<string, unknown>) => void) }));
+vi.mock('@/realtime/keepSubscribed', () => ({
+  keepSubscribed: (_ws: string, channel: string, handlers: { onEvent?: (p: Record<string, unknown>) => void }) => {
+    if (channel === 'ws:ws-1:inbox') push.event = handlers.onEvent ?? null;
+    return () => { push.event = null; };
+  },
+}));
 vi.mock('@/hooks/use-toast', () => ({ toast: toastSpy, useToast: () => ({ toast: toastSpy, toasts: [] }) }));
 vi.mock('@/hooks/useVisitorNetwork', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
@@ -69,7 +80,10 @@ function open() {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/shop/inbox/c-1']}>
-        <Routes><Route path="/:slug/inbox/:conversationId" element={<MobileConversationPage />} /></Routes>
+        <Routes>
+          <Route path="/:slug/inbox" element={<p>the list</p>} />
+          <Route path="/:slug/inbox/:conversationId" element={<MobileConversationPage />} />
+        </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -86,6 +100,7 @@ const sent = (n: number) => net.sends[n].args as Send;
 
 beforeEach(() => {
   net.conversation = conversation(null);
+  net.deleted = false;
   net.sends.length = 0;
   toastSpy.mockReset();
   clearComposerDrafts();
@@ -155,5 +170,33 @@ describe('a reply that is not sent', () => {
     expect(toastSpy).toHaveBeenCalledTimes(1);
     open();
     expect(box().value).toBe('one moment');
+  });
+});
+
+describe('a conversation deleted meanwhile', () => {
+  it('is left for the list when every conversation is deleted elsewhere', async () => {
+    open();
+    await screen.findByText('Mina');
+    net.deleted = true;
+    act(() => push.event!({ kind: 'conversations_deleted', workspace_id: 'ws-1', conversation_id: null }));
+    expect(await screen.findByText('the list', undefined, { timeout: 4000 })).toBeTruthy();
+  });
+
+  it('is left when a reply finds it gone, and stays open while it cannot be read', async () => {
+    open();
+    await screen.findByText('Mina');
+    type('hello');
+    await send();
+    net.conversation = null;
+    await act(async () => { net.sends[0].fail('bad gateway'); });
+    act(() => push.event!({ kind: 'conversations_deleted', workspace_id: 'ws-1', conversation_id: null }));
+    await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
+    expect(screen.getByText('Mina')).toBeTruthy();
+
+    net.deleted = true;
+    await send();
+    await act(async () => { net.sends[1].fail('Conversation not found in workspace'); });
+    expect(await screen.findByText('the list')).toBeTruthy();
+    expect(toastSpy).toHaveBeenCalled();
   });
 });

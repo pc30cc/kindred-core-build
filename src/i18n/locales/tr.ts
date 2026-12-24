@@ -9544,6 +9544,7 @@ const tr: TranslationKeys = {
       updated: 'Aday güncellendi',
       approved: 'Öğrenilmiş yanıt olarak onaylandı',
       convertedQna: 'S&C\'ye dönüştürüldü',
+      convertedQnaExisting: 'S&C\'ye dönüştürüldü. Bu soru zaten vardı; artık bu yanıtı kullanıyor.',
       convertedKb: 'Bilgi bankası taslağı olarak kaydedildi',
       publishedKb: 'Bilgi bankası makalesi olarak yayınlandı',
       rejected: 'Aday reddedildi',

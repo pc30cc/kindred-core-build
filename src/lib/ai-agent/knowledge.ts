@@ -219,7 +219,7 @@ export const knowledgeApi = {
   convertLearningCandidateToQna: (id: string, patch: { question?: string; answer?: string; locale?: string } = {}) =>
     jsonFetch(`/api/ai-agent/learning-candidates/${id}/convert-to-qna`, {
       method: 'POST', body: JSON.stringify(patch),
-    }) as Promise<{ ok: boolean; qna_id: string }>,
+    }) as Promise<{ ok: boolean; qna_id: string; deduped?: boolean; answer_replaced?: boolean }>,
   convertLearningCandidateToKbV2: (id: string, body: { title?: string; answer?: string; locale?: string; publish?: boolean } = {}) =>
     jsonFetch(`/api/ai-agent/learning-candidates/${id}/convert-to-kb`, {
       method: 'POST', body: JSON.stringify(body),

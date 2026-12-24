@@ -9561,6 +9561,7 @@ const en = {
       updated: 'Candidate updated',
       approved: 'Approved as a learned answer',
       convertedQna: 'Converted to Q&A',
+      convertedQnaExisting: 'Converted to Q&A. This question was already in Q&A; it now has this answer.',
       convertedKb: 'Saved as a knowledge base draft',
       publishedKb: 'Published as a knowledge base article',
       rejected: 'Candidate rejected',

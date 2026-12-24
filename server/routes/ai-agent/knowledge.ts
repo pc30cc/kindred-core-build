@@ -807,11 +807,28 @@ async function convertCandidateToQna(
   const locale = ((body.locale ?? cand.locale ?? 'en') as string).trim().toLowerCase() || 'en';
   const normalized = normalizeQuestion(question);
   let qnaId: string | null = null;
-  let duplicate = false;
+  // The entry that already asks this question, as it was: the reviewed answer
+  // replaces its answer, so the assistant says what the reviewer approved.
+  let before: { answer: string; enabled: boolean } | null = null;
   if (normalized) {
     const hit = await findQnaByQuestion(config, { workspaceId: cand.workspace_id, locale, normalized });
     if (hit.error) return { status: 500, payload: { error: hit.error } };
-    if (hit.id) { qnaId = hit.id; duplicate = true; }
+    if (hit.id) {
+      const { data: held, error: readErr } = await sb.from('ai_agent_qna').select('answer, enabled')
+        .eq('id', hit.id).eq('workspace_id', cand.workspace_id).maybeSingle();
+      if (readErr) return { status: 500, payload: { error: readErr.message } };
+      if (held) {
+        before = held as { answer: string; enabled: boolean };
+        qnaId = hit.id;
+      }
+    }
+  }
+  const duplicate = before !== null;
+  const answerReplaced = before !== null && (before.answer.trim() !== answer || !before.enabled);
+  if (answerReplaced) {
+    const { error: upErr } = await sb.from('ai_agent_qna').update({ answer, enabled: true })
+      .eq('id', qnaId).eq('workspace_id', cand.workspace_id);
+    if (upErr) return { status: 500, payload: { error: upErr.message } };
   }
   if (!qnaId) {
     const { data: qna, error: qErr } = await sb
@@ -828,13 +845,17 @@ async function convertCandidateToQna(
     metadata: { ...(cand.metadata || {}), converted_qna_id: qnaId, deduped_to_existing: duplicate },
   });
   if (!saved) {
-    if (!duplicate) await sb.from('ai_agent_qna').delete().eq('id', qnaId);
+    // The conversion did not happen: the Q&A is again what it was.
+    if (!before) await sb.from('ai_agent_qna').delete().eq('id', qnaId);
+    else if (answerReplaced) {
+      await sb.from('ai_agent_qna').update(before).eq('id', qnaId).eq('workspace_id', cand.workspace_id);
+    }
     return { status: 500, payload: { error: 'candidate_update_failed' } };
   }
   const { count: removedStale } = await sb.from('ai_knowledge_chunks').delete({ count: 'exact' })
     .eq('workspace_id', cand.workspace_id).eq('source_type', 'learned_qna').eq('source_id', cand.id);
   syncKnowledgeSource(config, { workspaceId: cand.workspace_id, sourceType: 'qna', sourceId: qnaId }).catch(() => {});
-  return { status: 200, payload: { ok: true, qna_id: qnaId, deduped: duplicate, removed_stale_chunks: removedStale ?? 0 } };
+  return { status: 200, payload: { ok: true, qna_id: qnaId, deduped: duplicate, answer_replaced: answerReplaced, removed_stale_chunks: removedStale ?? 0 } };
 }
 
 async function convertCandidateToKb(

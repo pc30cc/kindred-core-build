@@ -630,12 +630,14 @@ export function TeamCallProvider({
       stopTeamRingback('place_failed');
       const s = sessionRef.current;
       if (s && s.key === key) setSession(null);
-      // Refused because a colleague's call got here first: that one rings.
+      // The ring heard meanwhile rings now. A refusal because of that very
+      // ring needs no words; any other reason is still said.
       const held = heldRingRef.current;
       heldRingRef.current = null;
       if (held) await consider(held, 'ringing');
       const now = sessionRef.current;
-      if (held && now?.call?.id === held && now.phase === 'incoming') return;
+      if (err instanceof TeamCallApiError && err.code === 'caller_busy'
+        && held && now?.call?.id === held && now.phase === 'incoming') return;
       const name = peerDisplayName(input.peer, fallbackName());
       toast.error(tRef.current(teamCallErrorKey(err), { name }));
     }

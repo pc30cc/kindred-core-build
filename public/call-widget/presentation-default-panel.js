@@ -971,9 +971,9 @@
      */
     var opening = [];
     function opMuted(c) {
-      var r = c.lkRoom;
+      var op = c.lkRoom && c.lkRoom.remoteParticipants.values().next().value;
       var a = pubs(c).filter(function (b) { return b.kind === 'audio'; });
-      if (a.length || !r || !r.remoteParticipants.size || opening[0] !== r) opening = [r, Date.now()];
+      if (a.length || !op || opening[0] !== op) opening = [op, Date.now()];
       return a.length ? a.every(function (b) { return b.isMuted; }) : Date.now() - opening[1] > 6e3;
     }
     /** The operator's crossed microphone, beside the call's time. */

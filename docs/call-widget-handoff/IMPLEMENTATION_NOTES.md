@@ -448,13 +448,14 @@ below are ones the shipped clients already handle):
   operator on a call handed to the team may still end, record and rejoin it. The end of a call, by
   whatever way, takes its entry out of the line (`callStateGuards.ts closeQueueEntryOfEndedCall`), and `GET /queue`
   never lists a call that is over.
-- A call handed over that nobody takes (`services/callCenter/handOvers.ts`, on the queue ticker): one colleague has 45 s,
-  or refuses it (`POST /calls/:id/reject`, which answers `{ ok: true }` to them alone), and it is everyone's; 60 s later
-  the operator still in the room has it again (`assigned_agent_id` back on them, which the widget reads as no transfer
-  after all), and with nobody of the team in the room it ends. The minutes the visitor talked count; the widget's status
-  answers `missed`, so any engine shows "no operator now" with its callback. A room that cannot be read is left for a
-  later pass. The operator who handed it over at the web desk leaves the room when the colleague is in it, as the
-  desktop apps do, and is told when they have the call again.
+- A call handed over that nobody takes (`services/callCenter/handOvers.ts`, on the queue ticker): one colleague has 45
+  s, or refuses it (`POST /calls/:id/reject`, which answers `{ ok: true }` to them alone, with `offered_since`, the time
+  of the offer the others now have, which their own desk leaves out), and it is everyone's; 60 s later the operator
+  still in the room has it again (`assigned_agent_id` back on them, which the widget reads as no transfer after all),
+  and with nobody of the team in the room it ends. The minutes the visitor talked count; the widget's status answers
+  `missed`, so any engine shows "no operator now" with its callback. A room that cannot be read is left for a later
+  pass. The operator who handed it over at the web desk leaves the room when the colleague is in it, as the desktop apps
+  do, and is told when they have the call again.
 - The call an operator answered at the web panel's Live Desk is kept above the routes (`src/features/calls/
   DeskCallContext.tsx`, mounted by `AppLayout` around the shell): one console, shown at the desk and, on every other
   page or in another workspace, in a small window with the way back. No row, page or workspace opened meanwhile takes
@@ -611,11 +612,12 @@ new setting; a widget file cached from before works with the new server, and the
 - **Hang-up while the browser asks for the microphone or the camera**: what the prompt then hands over is closed at
   once, and no device is asked for again. LiveKit's client would hold it for 15 s: every way it opens a device goes
   through the local participant's `createTracks`, which the engine wraps per room.
-- **The operator's microphone and camera**: a muted operator is marked (`operator_muted`: beside their role on the
-  voice layout, an icon beside their name on 09, an icon beside the time on Sf and Sg), and with their camera off the
-  call shows D32, their face, and Sf when minimised. An operator in the room without any sound track counts as muted
-  after the 6 s a microphone has to open, as in the operator panel (`src/features/calls/remoteDevices.ts`). The panel reads it from the publications of the engine's room at each render, so it is right for a visitor
-  who joins later too; the operator's `<video>` stays on the page, out of sight, because one taken off it stops.
+- **The operator's microphone and camera**: a muted operator is marked (`operator_muted`: beside their role on the voice
+  layout, an icon beside their name on 09, an icon beside the time on Sf and Sg), and with their camera off the call
+  shows D32, their face, and Sf when minimised. An operator in the room without any sound track counts as muted after
+  the 6 s a microphone has to open, as in the operator panel (`src/features/calls/remoteDevices.ts`). The panel reads it
+  from the publications of the engine's room at each render, so it is right for a visitor who joins later too; the
+  operator's `<video>` stays on the page, out of sight, because one taken off it stops.
 - **The media client** is asked for when the call begins to wait, never on a page load without a call. It is loaded once
   and serves the call that waits for it when it arrives (`connectStatus` `loading_media_client`), so a visitor who hangs
   up and calls again while it loads is connected; a call that is over never is.

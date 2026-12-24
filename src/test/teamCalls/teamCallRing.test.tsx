@@ -830,7 +830,10 @@ describe('placing a call', () => {
     expect(sound.stopRingback).not.toHaveBeenCalled();
   });
 
-  it('refused because a colleague called at the same moment: their call rings instead', async () => {
+  it.each([
+    ['refused because a colleague called at the same moment: their call rings instead', 'caller_busy'],
+    ['refused for another reason while a colleague calls: their call rings, and the reason is said', 'callee_not_found'],
+  ])('%s', async (_name, code) => {
     let refuse: () => void = () => {};
     const placed = new Promise<void>((r) => { refuse = r; });
     const answer = vi.mocked(fetch).getMockImplementation()!;
@@ -839,7 +842,7 @@ describe('placing a call', () => {
       return answer(input, init);
     });
     h.route = (r) => (r.method === 'POST' && r.path === '/api/team-calls'
-      ? { status: 409, body: { error: 'caller_busy' } }
+      ? { status: code === 'caller_busy' ? 409 : 404, body: { error: code } }
       : { status: 200, body: { call: call({ id: 'c2' }) } });
     mount();
     fireEvent.click(screen.getByTestId('place'));
@@ -847,7 +850,8 @@ describe('placing a call', () => {
     expect(screen.getByTestId('place')).toHaveTextContent('placing');
     act(() => refuse());
     expect(await screen.findByRole('alertdialog')).toHaveTextContent('Daniel Carter');
-    expect(toastSpy.error).not.toHaveBeenCalled();
+    if (code === 'caller_busy') expect(toastSpy.error).not.toHaveBeenCalled();
+    else await waitFor(() => expect(toastSpy.error).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
     await waitFor(() => expect(sent('POST', '/api/team-calls/c2/decline')).toHaveLength(1));
   });

@@ -495,7 +495,7 @@ export default function LiveQueuePage() {
     try {
       const { offered_since: since } = await callCenterApi.rejectCall(workspace.id, callId);
       // The offer they refused, and the one the others have from now on.
-      if (refused) putCallsAway([...putAway, ...[refused.last_routing_at, since].map((at) => handOverOffer(callId, at))]);
+      if (refused) putCallsAway([...putAway, ...[refused.last_routing_at, since].filter(Boolean).map((at) => handOverOffer(callId, at))]);
       qc.invalidateQueries({ queryKey: ['call-center'] });
     } catch (e: unknown) {
       toast({

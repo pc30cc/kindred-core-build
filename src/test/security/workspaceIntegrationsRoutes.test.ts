@@ -323,12 +323,14 @@ describe('GET /:workspaceId/contacts/:contactId/calls — tenant isolation', () 
     db.call_sessions = [
       row('answered', { state: 'ended', started_at: at(95), connected_at: at(97), ended_at: at(200) }),
       row('connected', { state: 'active', connected_at: at(12) }),
+      // Its room was opened anew during the call.
+      row('reopened', { state: 'active', started_at: at(600), connected_at: at(20) }),
       row('missed', { state: 'missed', ended_at: at(45) }),
       row('waiting', { state: 'ringing' }),
     ];
     const res = await call('GET', `/api/workspace-integrations/${WS_A}/contacts/contact-1/calls`, 'owner-a-token');
     expect(Object.fromEntries((res.json.calls as Row[]).map((c) => [c.id, c.wait_seconds])))
-      .toEqual({ answered: 95, connected: 12, missed: 45, waiting: null });
+      .toEqual({ answered: 95, connected: 12, reopened: 20, missed: 45, waiting: null });
   });
 
   it('a contact belonging to a DIFFERENT workspace 404s, even under a valid workspaceId the caller owns', async () => {

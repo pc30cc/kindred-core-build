@@ -15,7 +15,8 @@
  *                  └─ 'failed' / expired 'running' → conditional re-claim,
  *                     single winner via UPDATE ... RETURNING
  *   complete() → status='completed' + memoized result (bounded by expires_at)
- *   fail()     → status='failed' (retryable; never silently deleted)
+ *   fail()     → status='failed' (retryable; never silently deleted), with
+ *                the refusal, for a duplicate that is waiting for the outcome
  *
  * No database transaction is held open across the AI provider call.
  */
@@ -140,19 +141,23 @@ export async function completeReplyNowClaim(
   }
 }
 
-export async function failReplyNowClaim(config: ServerConfig, scope: ClaimScope): Promise<void> {
+export async function failReplyNowClaim(
+  config: ServerConfig,
+  scope: ClaimScope,
+  refusal: unknown = null,
+): Promise<void> {
   try {
     const sb = getServiceClient(config);
     await sb
       .from('ai_agent_reply_now_claims')
-      .update({ status: 'failed', result: null, updated_at: new Date().toISOString() })
+      .update({ status: 'failed', result: refusal, updated_at: new Date().toISOString() })
       .eq('claim_key', buildClaimKey(scope));
   } catch (err: any) {
     console.warn('[ai-agent.replyNow] claim fail failed:', err?.message || err);
   }
 }
 
-/** Reads a completed result, used while polling a claim owned by a peer. */
+/** Reads a finished turn's result, used while polling a claim owned by a peer. */
 export async function readReplyNowClaim<T = unknown>(
   config: ServerConfig,
   scope: ClaimScope,

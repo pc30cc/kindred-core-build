@@ -34,7 +34,10 @@ only while unassigned).
   app icon's badge, no realtime conversation or inbox channel (403
   `inbox_not_allowed`), no contact's conversations
   (`GET /api/contacts/:id/conversations`, 403 `inbox_not_allowed`; the
-  contact itself stays readable), and no unread digest email.
+  contact itself stays readable), and no unread digest email. The AI
+  section's reads that carry what visitors wrote (its run log, overview,
+  diagnostics and learning list) are for the owner and admins only, as the
+  section is in the panel (403 `owner_or_admin_required`).
 - Supervisors (`owner`, `admin`, `team_lead`) see "All conversations" and may
   move anyone's chat. Everyone else may take an unassigned chat or transfer
   their own. The list's `assigned_to_me` takes the caller's own id; a
@@ -123,7 +126,10 @@ transfer, a take-over or a claim that raced the wait's own start). Until such
 a run, those leave the flag; since 287 it no longer holds the inactivity
 close back on a conversation somebody holds. A claim that fails (a database blip) is retried
 by the ticker. If the plan cannot be read for a moment, the stored mode
-stands rather than Manual.
+stands rather than Manual. If the workspace's settings, members or
+departments cannot be read, the last answer stands (departments and members);
+with none, nothing is decided or told: a chat keeps its operator, and one
+nobody holds waits for the ticker.
 
 **Who gets it**, in this order:
 
@@ -262,6 +268,9 @@ arriving at the same moment spread out instead of all landing on one person.
   colleague it names, whatever their scope and quiet hours
   (`server/services/noteMentions.ts`: a member's full name, or `@` and the
   first name).
+  The web panel (its chime, and a browser banner in the background) is as
+  silent as the phones for spam and while the AI answers a chat nobody holds,
+  and rings once when the AI hands it over and routing gave it to nobody new.
 - Every assignment and unassignment is a timeline event with its method
   (`auto`, `round_robin`, `last_agent`, `owner_fallback`, `timeout_reassign`,
   `take_over`, `first_reply`, `manual`, `manual_claim`, and the release

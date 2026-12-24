@@ -32,7 +32,7 @@ import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n';
 import {
   useProviderSummary, useRegisteredProviders, providerRegistry,
-  getGlobalDefaultProvider, setGlobalDefaultProvider, removeGlobalDefaultProvider,
+  getGlobalDefaultProvider, getBillingGatewayConfig, setGlobalDefaultProvider, removeGlobalDefaultProvider,
   testProviderConnection, getFallbackLog,
   type ProviderTypeKey, type ProviderHealth,
 } from '@/providers';
@@ -42,6 +42,7 @@ import { ProviderConfigForm } from './ProviderConfigForm';
 import { ProviderHealthBadge, ProviderHealthDot } from './ProviderHealthBadge';
 import { ProviderIcon } from './ProviderIcon';
 import { ProviderVendorRail, type VendorState } from './ProviderVendorRail';
+import { SettingsUnread } from './SettingsUnread';
 
 type Section = 'overview' | 'vendors' | 'runtime';
 type HealthMap = Record<string, { health: ProviderHealth; checkedAt: number }>;
@@ -192,7 +193,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
   const activeName = summary[type]?.active ?? null;
   const effectiveName = summary[type]?.effective ?? null;
 
-  const { data: globalConfig, isLoading: configLoading } = useQuery({
+  const { data: globalConfig, isError: configFailed, isFetching: configFetching, refetch: readConfigAgain } = useQuery({
     queryKey: ['global-provider', type],
     queryFn: () => getGlobalDefaultProvider(type),
   });
@@ -215,6 +216,22 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
   // saved, never filled in (they never reach the browser).
   const savedSecretKeys = useMemo(() => new Set(globalConfig?.secretKeysSet ?? []), [globalConfig]);
 
+  // Several billing gateways are active at once and each keeps its own saved
+  // settings, so the form shows the selected gateway's, never a blank one: a
+  // save replaces every setting that is not a credential. Nothing is kept
+  // between two openings (gcTime), so the form never starts from an old copy.
+  // Every other type stores one vendor only: the configured one, above.
+  const isBilling = type === 'billing';
+  const gateway = useQuery({
+    queryKey: ['billing-gateway', selectedVendor],
+    queryFn: () => getBillingGatewayConfig(selectedVendor),
+    enabled: isBilling && !!selectedVendor,
+    gcTime: 0,
+  });
+  const formSource = isBilling
+    ? gateway.data
+    : configuredVendor === selectedVendor ? globalConfig : undefined;
+
   const saveConfig = useMutation({
     mutationFn: async ({ vendor, config }: { vendor: string; config: Record<string, string> }) => {
       const result = await setGlobalDefaultProvider(type, vendor, config);
@@ -226,6 +243,8 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
         description: t('adminProviders.panel.savedDesc', { vendor: vars.vendor }),
       });
       qc.invalidateQueries({ queryKey: ['global-provider', type] });
+      // Reset, not only refetched: the form opens on what was just saved.
+      if (isBilling) void qc.resetQueries({ queryKey: ['billing-gateway', vars.vendor] });
       setSection('overview');
     },
     onError: (err: Error) => {
@@ -313,16 +332,32 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
   const fallbackEvents = getFallbackLog().filter((e) => e.type === type).slice().reverse();
 
   const initialValues = useMemo(() => {
-    if (!configuredVendor || configuredVendor !== selectedVendor) return {};
-    const raw = (globalConfig?.config ?? {}) as Record<string, unknown>;
+    const raw = (formSource?.config ?? {}) as Record<string, unknown>;
     const mapped: Record<string, string> = {};
     for (const [k, v] of Object.entries(raw)) {
       mapped[k] = typeof v === 'boolean' ? String(v) : String(v ?? '');
     }
     return mapped;
-  }, [configuredVendor, selectedVendor, globalConfig]);
+  }, [formSource]);
 
   if (!schema) return null;
+
+  const readAgain = () => {
+    void readConfigAgain();
+    if (gateway.isError) void gateway.refetch();
+  };
+
+  // Nothing below is true before the saved settings were read (null: none).
+  if (globalConfig === undefined) {
+    return (
+      <Card className="border-border/60">
+        <CardContent className="p-4 space-y-4">
+          <ProviderPanelHeader type={type} />
+          <SettingsUnread failed={configFailed} retrying={configFetching} onRetry={readAgain} />
+        </CardContent>
+      </Card>
+    );
+  }
 
   const openVendor = (name: string) => {
     setSelectedVendor(name);
@@ -372,11 +407,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
               icon={ShieldCheck}
               tone={configuredVendor ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}
               label={t('adminProviders.panel.globalDefault')}
-              value={
-                configLoading
-                  ? '…'
-                  : configuredVendorSchema?.label ?? configuredVendor ?? t('adminProviders.panel.usingFallback')
-              }
+              value={configuredVendorSchema?.label ?? configuredVendor ?? t('adminProviders.panel.usingFallback')}
             />
             <StatCell
               icon={Server}
@@ -658,12 +689,14 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                           {t('adminProviders.panel.comingSoonDesc')}
                         </p>
                       </div>
+                    ) : isBilling && !gateway.data ? (
+                      <SettingsUnread failed={gateway.isError} retrying={gateway.isFetching} onRetry={() => void gateway.refetch()} />
                     ) : (
                       <ProviderConfigForm
                         key={`${type}:${activeVendorSchema.name}:${configuredVendor ?? ''}`}
                         vendor={activeVendorSchema}
                         initialValues={initialValues}
-                        savedSecretKeys={activeVendorSchema.name === configuredVendor ? [...savedSecretKeys] : undefined}
+                        savedSecretKeys={formSource?.secretKeysSet}
                         dense
                         hideVendorHeader
                         isPending={saveConfig.isPending}

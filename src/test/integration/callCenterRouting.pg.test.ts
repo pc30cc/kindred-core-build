@@ -122,6 +122,17 @@ suite('call-centre routing on PostgreSQL', { timeout: 60_000 }, () => {
     fake.rings.length = 0;
   });
 
+  it('the overview counts how today\'s calls were served', async () => {
+    const call = (state: string, seconds: number | null, connected = seconds !== null) => q(
+      `INSERT INTO public.call_sessions (workspace_id, provider, call_type, context_type, state, entry_source, initiated_by_type, connected_at, duration_seconds)
+       VALUES ($1, 'livekit', 'audio', 'internal', $2, 'call_widget', 'visitor', CASE WHEN $4 THEN now() END, $3)`, [ws, state, seconds, connected]);
+    await call('ended', 200); await call('ended', 280); await call('active', null, true);
+    await call('missed', null); await call('ended', 0, false); await call('pending', null);
+    const { status, body } = await as(ann).get<Row>(`/api/call-center/overview?workspaceId=${ws}`);
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ today_calls: 6, answered_today: 3, answer_rate: 60, avg_handle_seconds: 240 });
+  });
+
   it('round robin without a department takes turns', async () => {
     const picks = [];
     for (let i = 0; i < 4; i++) picks.push((await callRow(await routedCall())).assigned_agent_id);
@@ -161,6 +172,19 @@ suite('call-centre routing on PostgreSQL', { timeout: 60_000 }, () => {
     expect((await endCallSession(config, { callId: id, reason: 'visitor_ended', endedBy: 'visitor' })).ok).toBe(true);
     expect(await entryOf(id)).toMatchObject({ state: 'cancelled', ended_reason: 'call_ended' });
     expect(await desk(bob)).toEqual({ queue: [], handed: [] });
+  });
+
+  it('an offer nobody took goes back to the line by its own offer time, as the database holds it', async () => {
+    const { offerEntry, reapStaleOffers } = await import('../../../server/services/calls/queue.js');
+    const id = await routedCall();
+    const { id: entryId } = await one(`SELECT id FROM public.call_queue_entries WHERE call_session_id = $1`, [id]);
+    const offer = await offerEntry(config, entryId as string, ann);
+    expect(await reapStaleOffers(config)).toEqual({ requeued: 0, missed: 0 });
+    // To the microsecond, which a JavaScript date does not hold.
+    await q(`UPDATE public.call_queue_entries SET last_offer_expires_at = date_trunc('second', now()) - interval '1 second' + interval '123456 microseconds'
+              WHERE id = $1`, [offer.id]);
+    expect(await reapStaleOffers(config)).toEqual({ requeued: 1, missed: 0 });
+    expect(await entryOf(id)).toMatchObject({ state: 'queued', offered_to_user_id: null });
   });
 
   it('a visitor who is in the line again for a newer call: the hand-over stands, and that call keeps its place', async () => {

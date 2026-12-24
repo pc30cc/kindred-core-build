@@ -137,7 +137,7 @@ export async function fetchUpcomingCallbacks(): Promise<UpcomingCallbacksRespons
 
 export async function updateCallControlPlane(
   patch: Partial<CallControlPlane>,
-): Promise<CallControlPlaneResponse> {
+): Promise<Pick<CallControlPlaneResponse, 'control_plane'> & Partial<CallControlPlaneResponse>> {
   const res = await fetch(`${API_BASE}/api/admin/calls/control-plane`, {credentials: 'include', 
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },

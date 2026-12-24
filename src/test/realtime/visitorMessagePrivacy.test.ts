@@ -117,6 +117,11 @@ describe('visitorMessageMetadata / visitorMessagePayload', () => {
     expect(meta.agent_id).toBe(SARA);
   });
 
+  it('an AI reply stored with its model: the visitor is not told which one answered', () => {
+    const meta = { source: 'ai_agent', run_id: 'r-1', confidence: 0.8, provider: 'vendor-x', model: 'model-x', agent_name: 'Nova' };
+    expect(visitorMessageMetadata(meta)).toEqual({ source: 'ai_agent', run_id: 'r-1', confidence: 0.8, agent_name: 'Nova' });
+  });
+
   it('the payload: sender_id out, metadata cleaned, the rest as it is', () => {
     const payload = { id: 'm', sender_id: SARA, metadata: { agent_id: SARA, agent_name: 'Sara' }, text: 'x' };
     expect(visitorMessagePayload(payload)).toEqual({ id: 'm', metadata: { agent_name: 'Sara' }, text: 'x' });

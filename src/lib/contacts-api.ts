@@ -128,7 +128,7 @@ export const contactsApi = {
   async list(workspaceId: string) {
     const res = await fetch(`${API_BASE}/api/contacts?workspace_id=${encodeURIComponent(workspaceId)}`, {credentials: 'include', headers: {} });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || `List failed: ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(json.error || `List failed: ${res.status}`), { status: res.status });
     return json.contacts;
   },
 
@@ -136,14 +136,14 @@ export const contactsApi = {
     const res = await fetch(`${API_BASE}/api/contacts/${encodeURIComponent(id)}`, {credentials: 'include', headers: {} });
     if (res.status === 404) return null;
     const json = await res.json();
-    if (!res.ok) throw planLockedErrorOf(res.status, json) ?? new Error(json.error || `Get failed: ${res.status}`);
+    if (!res.ok) throw planLockedErrorOf(res.status, json) ?? Object.assign(new Error(json.error || `Get failed: ${res.status}`), { status: res.status });
     return json.contact;
   },
 
   async getConversations(contactId: string) {
     const res = await fetch(`${API_BASE}/api/contacts/${encodeURIComponent(contactId)}/conversations`, {credentials: 'include', headers: {} });
     const json = await res.json();
-    if (!res.ok) throw planLockedErrorOf(res.status, json) ?? new Error(json.error || `Get conversations failed: ${res.status}`);
+    if (!res.ok) throw planLockedErrorOf(res.status, json) ?? Object.assign(new Error(json.error || `Get conversations failed: ${res.status}`), { status: res.status });
     return json.conversations;
   },
 

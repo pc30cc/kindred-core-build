@@ -137,9 +137,8 @@ describe('what the visitor channel may carry is what the widget reads', () => {
     expect(withEventEnvelope).toEqual([
       // call:incoming, which the widget's drivers act on (it rings the visitor).
       'server/routes/calls.ts',
-      // ws:<ws>:queue (operators' call queue), not a conversation channel.
-      'server/services/calls/callbacks.ts',
-      'server/services/calls/queue.ts',
+      // ws:<ws>:operators (the call center's events), not a conversation channel.
+      'server/services/callCenter/realtime.ts',
       // This module: publishOperatorEvent, team, support and visitor events.
       'server/services/realtime/publish.ts',
       'server/services/webAnalytics/eventsService.ts',
@@ -148,8 +147,8 @@ describe('what the visitor channel may carry is what the widget reads', () => {
     ]);
     expect(read('server/services/widget/visitorWake.ts')).toContain('buildVisitorPresenceChannelName(workspaceId, sid)');
     expect(read('server/services/widget/visitorWake.ts')).not.toMatch(/buildChannelName\(/);
-    expect(read('server/services/calls/queue.ts')).toContain('return `ws:${workspaceId}:queue`;');
-    expect(read('server/services/calls/callbacks.ts')).toContain('return `ws:${workspaceId}:queue`;');
+    expect(read('server/services/callCenter/realtime.ts')).toContain('publish(buildOperatorPresenceChannelName(workspaceId), {');
+    expect(read('server/services/callCenter/realtime.ts')).not.toMatch(/buildChannelName\(/);
     // eventsService's `type: 'event'` is a funnel step, not an envelope.
     expect(read('server/services/webAnalytics/eventsService.ts')).not.toMatch(/publish/);
   });

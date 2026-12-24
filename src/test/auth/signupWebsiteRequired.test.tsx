@@ -104,8 +104,8 @@ describe('signup page: a refused website', () => {
     expect(auth.signIn).not.toHaveBeenCalled();
   });
 
-  it('any other failure keeps its message', async () => {
+  it('any other failure is said in the words of the panel', async () => {
     await signUpWith('Failed to create account');
-    expect(toastError).toHaveBeenCalledWith(en.auth.signupFailed, { description: 'Failed to create account' });
+    expect(toastError).toHaveBeenCalledWith(en.auth.signupFailed, { description: en.auth.errGeneric });
   });
 });

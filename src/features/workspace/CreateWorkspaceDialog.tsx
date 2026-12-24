@@ -14,7 +14,7 @@ import { toast } from '@/lib/toast';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { isDomainRefusal, settingsErrorMessage } from '@/lib/settingsErrors';
-import { useWorkspaceCapacity, type WorkspaceCapacity } from './useWorkspaceCapacity';
+import { useWorkspaceCapacity } from './useWorkspaceCapacity';
 
 interface CreateWorkspaceDialogProps {
   open: boolean;
@@ -26,21 +26,28 @@ interface CreateWorkspaceDialogProps {
 export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: CreateWorkspaceDialogProps) {
   const [name, setName] = useState('');
   const navigate = useNavigate();
-  const { data: account } = useAccount();
+  // The shell keeps this dialog mounted while it is closed.
+  const { data: account, isLoading: accountLoading, refetch: readAccountAgain } = useAccount(open);
   const createWorkspace = useCreateWorkspace();
   const { t, dir } = useTranslation();
 
   // Plan capacity is resolved server-side (max_workspaces is an
   // account-level cap enforced at creation), so the dialog only mirrors it.
-  const { data: fetchedCapacity, isLoading: capacityLoading } = useWorkspaceCapacity(open);
-  const [override, setOverride] = useState<WorkspaceCapacity | null>(null);
-  const capacity = override ?? fetchedCapacity ?? null;
+  const { data: capacity, isLoading: capacityLoading } = useWorkspaceCapacity(open);
 
   const locked = capacity ? !capacity.canCreate : false;
+  // A member who joined by invitation has no account a workspace could belong to.
+  const noAccount = account === null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !account?.id || locked) return;
+    if (!name.trim() || locked) return;
+    if (!account?.id) {
+      // The account could not be read: nothing was created, and it is read again.
+      toast.error(t('workspaceCreate.failed'));
+      void readAccountAgain();
+      return;
+    }
 
     try {
       const newWsId = await createWorkspace.mutateAsync({
@@ -63,7 +70,6 @@ export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: Creat
           description: t('workspaceCreate.verifyRequiredDesc'),
         });
       } else if (msg.includes('workspace_limit_reached')) {
-        setOverride(capacity ? { ...capacity, canCreate: false } : null);
         toast.error(t('workspaceCreate.limitTitle'));
       } else if (isDomainRefusal(err)) {
         toast.error(settingsErrorMessage(err, t));
@@ -94,7 +100,7 @@ export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: Creat
           </div>
 
           {/* Plan usage */}
-          <div className="mt-4 rounded-lg border border-border/60 bg-background/70 backdrop-blur-sm px-3 py-2.5">
+          {!noAccount && <div className="mt-4 rounded-lg border border-border/60 bg-background/70 backdrop-blur-sm px-3 py-2.5">
             {capacityLoading && !capacity ? (
               <Skeleton className="h-4 w-40" />
             ) : capacity ? (
@@ -112,11 +118,21 @@ export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: Creat
             ) : (
               <p className="text-[12px] text-muted-foreground">{t('workspaceCreate.checking')}</p>
             )}
-          </div>
+          </div>}
         </div>
 
         <div className="px-6 py-5">
-          {locked ? (
+          {noAccount ? (
+            <div className="text-center space-y-3 py-2">
+              <h3 className="text-sm font-semibold">{t('workspaceCreate.ownerOnlyTitle')}</h3>
+              <p className="text-[13px] text-muted-foreground leading-relaxed max-w-sm mx-auto">
+                {t('workspaceCreate.ownerOnlyDesc')}
+              </p>
+              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+                {t('workspaceCreate.cancel')}
+              </Button>
+            </div>
+          ) : locked ? (
             <div className="text-center space-y-3 py-2">
               <div className="mx-auto h-12 w-12 rounded-full bg-destructive/10 text-destructive flex items-center justify-center">
                 <Lock className="h-5 w-5" />
@@ -167,7 +183,7 @@ export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: Creat
                 <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                   {t('workspaceCreate.cancel')}
                 </Button>
-                <Button type="submit" disabled={!name.trim() || createWorkspace.isPending}>
+                <Button type="submit" disabled={!name.trim() || accountLoading || createWorkspace.isPending}>
                   {createWorkspace.isPending && <Loader2 className="h-4 w-4 animate-spin me-2" />}
                   {t('workspaceCreate.submit')}
                 </Button>

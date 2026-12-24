@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { aiAgentApi, type TestCase, type TestRun } from '@/lib/ai-agent-api';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useTranslation } from '@/i18n';
@@ -17,6 +17,9 @@ import { isolate, useTestRunLabels, type TestRunLabels } from './testRunLabels';
 
 const BEHAVIORS = ['answer','no_answer','handoff','clarification'] as const;
 const SOURCE_TYPES = ['','qna','learned_qna','kb_article','web_page','file','business_profile'] as const;
+
+/** "Run all" answers in one request, one test after another. A longer list does not fit in one and runs as a batch. */
+const MAX_TESTS_IN_ONE_REQUEST = 10;
 
 interface FormState {
   id?: string;
@@ -104,6 +107,7 @@ function StatusBadge({ s, labels }: { s?: string; labels: TestRunLabels }) {
 export default function TestCasesPage() {
   const { workspace } = useActiveWorkspace();
   const wsPath = useWorkspacePath();
+  const navigate = useNavigate();
   const { t } = useTranslation();
   const labels = useTestRunLabels();
   const wsId = workspace?.id;
@@ -182,6 +186,11 @@ export default function TestCasesPage() {
         description: capped ? `${counts} ${capped}` : counts,
       });
     },
+    onError: (e: unknown) => {
+      // The tests that ran before the answer was lost are in the list.
+      invalidateAll();
+      toast({ title: t('aiAgent.adv.testCases.toast.errored'), description: labels.error(e), variant: 'destructive' });
+    },
   });
   const seedMut = useMutation({
     mutationFn: () => aiAgentApi.seedRecommendedTests(wsId!),
@@ -197,6 +206,16 @@ export default function TestCasesPage() {
   });
 
   const summary = summaryQ.data;
+  const batchMut = useMutation({
+    mutationFn: () => aiAgentApi.runRegressionNow(wsId!),
+    onSuccess: () => {
+      toast({ title: t('aiAgent.adv.regression.toast.batchQueued'), description: t('aiAgent.adv.regression.toast.batchQueuedDesc') });
+      qc.invalidateQueries({ queryKey: ['ai-agent', 'regression-batches', wsId] });
+      navigate(wsPath('/ai-agent/regression-runs'));
+    },
+    onError: (e: unknown) => toast({ title: t('aiAgent.adv.regression.toast.enqueueFailed'), description: labels.error(e), variant: 'destructive' }),
+  });
+  const runAll = (summary?.enabled_cases ?? 0) > MAX_TESTS_IN_ONE_REQUEST ? batchMut : bulkMut;
   const seedLabel = t('aiAgent.adv.testCases.seed');
 
   return (
@@ -212,7 +231,7 @@ export default function TestCasesPage() {
           <Button variant="outline" onClick={() => seedMut.mutate()} disabled={seedMut.isPending}>
             <Sparkles className="h-4 w-4 me-1" /> {seedLabel}
           </Button>
-          <Button variant="outline" onClick={() => bulkMut.mutate()} disabled={bulkMut.isPending}>
+          <Button variant="outline" onClick={() => runAll.mutate()} disabled={runAll.isPending}>
             <Play className="h-4 w-4 me-1" /> {t('aiAgent.adv.testCases.runAll')}
           </Button>
           <Button onClick={() => setForm({ ...emptyForm })}>

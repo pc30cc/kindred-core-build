@@ -24,7 +24,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(body.error || `API error: ${res.status}`);
+    throw Object.assign(new Error(body.error || `API error: ${res.status}`), { status: res.status });
   }
   return res.json();
 }
@@ -1141,7 +1141,7 @@ export function restoreDatabaseBackup(payload: unknown) {
     '/api/admin/database/restore',
     {
       method: 'POST',
-      body: JSON.stringify({ payload }),
+      body: JSON.stringify({ payload, confirm: 'RESTORE' }),
     },
   );
 }

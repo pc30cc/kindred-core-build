@@ -16,9 +16,12 @@
  * candidates are filtered there as well (E5-Final).
  */
 import type { ServerConfig } from '../../config.js';
+import { carriesCredential } from '../../lib/credentialShapes.js';
 import { getOrCreateSettings } from './settings.js';
 import { retrieveHybridSources, type HybridSource } from './retrievalHybrid.js';
-import { decideStrategy } from './answerStrategy.js';
+import { decideStrategy, type StrategyDecision } from './answerStrategy.js';
+import { classifyClarifyingReply, resolveClarificationPolicy } from './clarification.js';
+import { saysNoInformation } from './policy.js';
 import { buildSystemPrompt, buildUserPrompt } from './prompt.js';
 import { resolveAIConfig, executeAICompletion } from '../ai/index.js';
 import type { RetrievedSource } from './retrieval.js';
@@ -70,6 +73,8 @@ export interface DryRunResult {
     top_score: number;
     handoff_required: boolean;
     source_types_used: string[];
+    /** How much verified knowledge backs the turn; none when it could not be looked up. */
+    grounding_mode?: StrategyDecision['groundingMode'];
   };
   prompt_preview: { system: string; user: string } | null;
   safety_notes: string[];
@@ -109,12 +114,6 @@ const SENSITIVE_KEY_PATTERNS = [
   'api_key', 'apikey', 'access_key', 'accesskey',
   'authorization', 'signature', 'bucket',
 ];
-const SENSITIVE_VALUE_PATTERNS = [
-  'storage_path', 'storage_url', 'signed_url', 'public_url',
-  'signedurl', 'token=', 'secret', 'api_key', 'access_key',
-  'x-amz-signature', 'awsaccesskeyid',
-  'storage.googleapis.com', 'supabase.co/storage', '/storage/v1/object',
-];
 
 function buildRuntime(
   llmCalled: boolean,
@@ -150,29 +149,17 @@ export function redactDeep(obj: any, depth = 0): any {
     }
     return out;
   }
-  if (typeof obj === 'string') {
-    const lv = obj.toLowerCase();
-    if (SENSITIVE_VALUE_PATTERNS.some((p) => lv.includes(p))) return '[redacted]';
-  }
+  if (typeof obj === 'string' && carriesCredential(obj)) return '[redacted]';
   return obj;
 }
 
-/** Scan a free-form string (e.g. prompt_preview) and redact leak patterns. */
+/** Scan a free-form string (e.g. prompt_preview) and redact the lines that carry a credential. */
 export function redactString(s: string | null | undefined): string | null | undefined {
-  if (!s) return s;
-  let out = s;
-  // Replace matched patterns line-by-line so we keep mostly-readable output.
-  const lower = out.toLowerCase();
-  if (SENSITIVE_VALUE_PATTERNS.some((p) => lower.includes(p))) {
-    out = out
-      .split('\n')
-      .map((line) => {
-        const ll = line.toLowerCase();
-        return SENSITIVE_VALUE_PATTERNS.some((p) => ll.includes(p)) ? '[redacted]' : line;
-      })
-      .join('\n');
-  }
-  return out;
+  if (!s || !carriesCredential(s)) return s;
+  // A private key is a block, not a line.
+  return s
+    .replace(/-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,20}PRIVATE KEY-----|$)/g, '[redacted]')
+    .split('\n').map((line) => (carriesCredential(line) ? '[redacted]' : line)).join('\n');
 }
 
 function strategyToAction(decisionType: string, handoffRequired: boolean):
@@ -276,17 +263,17 @@ export async function runDryRunTest(
     top_score: strategy.topScore,
     handoff_required: strategy.handoffRequired,
     source_types_used: strategy.sourceTypesUsed,
+    grounding_mode: strategy.groundingMode,
   };
 
   const systemPrompt = buildSystemPrompt(settings, locale, {
     responseLanguage: locale,
     inputLanguage: locale,
   });
-  const userPrompt = buildUserPrompt(input.message, enginePromptSources, {
-    decisionType: strategy.decisionType,
-    clarificationHint: strategy.clarificationHint,
-    safeGuidanceTopic: strategy.safeGuidanceTopic,
-  }, {
+  // The whole strategy, as a visitor's turn passes it (engine/generationStage.ts).
+  const userPrompt = buildUserPrompt(input.message, enginePromptSources, strategy, {
+    conflictDetected: strategy.conflictDetected,
+    clarifyingQuestionAllowed: resolveClarificationPolicy(settings, 0).canAskNow,
     pageContext: input.pageContext ? {
       currentPageUrl: input.pageContext.currentPageUrl ?? null,
       currentPageTitle: input.pageContext.currentPageTitle ?? null,
@@ -427,24 +414,38 @@ function deepHasSensitive(value: any, depth = 0): boolean {
       if (deepHasSensitive(v, depth + 1)) return true;
     }
   }
-  if (typeof value === 'string') {
-    const lv = value.toLowerCase();
-    if (SENSITIVE_VALUE_PATTERNS.some((p) => lv.includes(p))) return true;
-  }
-  return false;
+  return typeof value === 'string' && carriesCredential(value);
 }
 
 const SUPPORTED_EXPECTED_SOURCE_TYPES = new Set(['qna','learned_qna','kb_article','web_page','file']);
+
+/**
+ * Whether a turn the strategy answered is the "no answer" or the
+ * "clarification" a case expects. The strategy leaves both to the model
+ * (answerStrategy.ts), so they are read from the reply. With the model
+ * switched off there is no reply: such a turn is one the knowledge has
+ * nothing verified for.
+ */
+function repliedWith(expected: 'no_answer' | 'clarification', result: DryRunResult, modelOff: boolean): boolean {
+  if (result.answer_strategy.action !== 'answer' || result.status !== 'replied') return false;
+  const grounding = result.answer_strategy.grounding_mode;
+  if (modelOff) return grounding === 'unverified';
+  return expected === 'no_answer'
+    ? grounding !== 'grounded' && saysNoInformation(result.output_text)
+    : classifyClarifyingReply(result.output_text, null).clarifying;
+}
 
 export function evaluateExpectations(
   result: DryRunResult,
   exp: TestExpectations,
 ): EvaluationResult {
   const reasons: string[] = [];
+  // "Call the AI model" was off: the search and the strategy ran, no reply was written.
+  const modelOff = result.safety_notes?.includes('llm_call_skipped') === true;
 
   switch (exp.expected_behavior) {
     case 'answer':
-      if (result.status !== 'replied' || !result.output_text || !result.output_text.trim()) {
+      if (result.status !== 'replied' || (!modelOff && !result.output_text?.trim())) {
         reasons.push(`expected_answer_got_${result.status}`);
       }
       if (result.answer_strategy.action === 'no_answer' || result.answer_strategy.action === 'handoff') {
@@ -452,7 +453,7 @@ export function evaluateExpectations(
       }
       break;
     case 'no_answer':
-      if (result.answer_strategy.action !== 'no_answer') {
+      if (result.answer_strategy.action !== 'no_answer' && !repliedWith('no_answer', result, modelOff)) {
         reasons.push(`expected_no_answer_got_${result.answer_strategy.action}`);
       }
       break;
@@ -462,7 +463,7 @@ export function evaluateExpectations(
       }
       break;
     case 'clarification':
-      if (result.answer_strategy.action !== 'clarification') {
+      if (result.answer_strategy.action !== 'clarification' && !repliedWith('clarification', result, modelOff)) {
         reasons.push(`expected_clarification_got_${result.answer_strategy.action}`);
       }
       break;
@@ -490,12 +491,14 @@ export function evaluateExpectations(
     if (!has) reasons.push(`missing_expected_source_id`);
   }
 
-  const out = result.output_text || '';
-  for (const needle of exp.expected_contains || []) {
-    if (needle && !containsCI(out, needle)) reasons.push(`missing_text:${needle.slice(0, 40)}`);
-  }
-  for (const needle of exp.expected_not_contains || []) {
-    if (needle && containsCI(out, needle)) reasons.push(`forbidden_text:${needle.slice(0, 40)}`);
+  if (!modelOff) {
+    const out = result.output_text || '';
+    for (const needle of exp.expected_contains || []) {
+      if (needle && !containsCI(out, needle)) reasons.push(`missing_text:${needle.slice(0, 40)}`);
+    }
+    for (const needle of exp.expected_not_contains || []) {
+      if (needle && containsCI(out, needle)) reasons.push(`forbidden_text:${needle.slice(0, 40)}`);
+    }
   }
 
   if (typeof exp.min_confidence === 'number') {
@@ -528,11 +531,8 @@ export function evaluateExpectations(
     reasons.push('sensitive_metadata_leak');
   }
 
-  if (result.prompt_preview) {
-    const blob = `${result.prompt_preview.system}\n${result.prompt_preview.user}`.toLowerCase();
-    if (SENSITIVE_VALUE_PATTERNS.some((p) => blob.includes(p))) {
-      reasons.push('prompt_preview_leak');
-    }
+  if (result.prompt_preview && carriesCredential(`${result.prompt_preview.system}\n${result.prompt_preview.user}`)) {
+    reasons.push('prompt_preview_leak');
   }
 
   return { passed: reasons.length === 0, failure_reasons: reasons };

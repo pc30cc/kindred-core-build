@@ -33,7 +33,7 @@ import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { callCenterApi, waitingSince } from '@/lib/call-center-api';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from '@/hooks/use-toast';
 import {
   Phone, Video, Globe, Headphones, RadioTower, Inbox, PhoneOff,
@@ -43,7 +43,9 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Link, useParams } from 'react-router-dom';
-import OperatorMediaConsole, { type OperatorConnectInfo } from '@/components/call-center/OperatorMediaConsole';
+import { DeskCallConsole } from '@/features/calls/DeskCallConsole';
+import { DeskCallSlot, useDeskCall } from '@/features/calls/DeskCallContext';
+import { useAuth } from '@/features/auth/AuthContext';
 import { useTranslation } from '@/i18n';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { contactDisplayName } from '@/lib/contact-display';
@@ -52,9 +54,6 @@ import {
   callEventLabel, callStateLabel, endReasonLabel,
   recordingReasonLabel, recordingStateLabel,
 } from '@/features/calls/callLabels';
-import {
-  RecordingStatusStrip, RecordingToolbarButton, useOperatorRecording,
-} from '@/features/calls/OperatorRecordingControls';
 import { TransferCallDialog } from '@/features/calls/TransferCallDialog';
 import { CallNotesPanel } from '@/features/calls/CallNotesPanel';
 import {
@@ -252,15 +251,17 @@ export default function LiveQueuePage() {
   const [channelFilter, setChannelFilter] = useState<'all' | 'voice' | 'video'>('all');
   const [sortMode, setSortMode] = useState<'wait_desc' | 'wait_asc'>('wait_desc');
   const [contextTab, setContextTab] = useState<'contact' | 'timeline' | 'notes'>('contact');
-  const [accepted, setAccepted] = useState<{
-    callId: string;
-    token: string;
-    connect: OperatorConnectInfo;
-    callType: string;
-  } | null>(null);
-  /** The call whose wrap-up card is open after the console unmounts. */
-  const [wrapUpCallId, setWrapUpCallId] = useState<string | null>(null);
-  const { data: detail } = useCallCenterCall(workspace?.id, selectedCallId);
+  // The call this operator is on goes on above the page (DeskCallContext):
+  // the desk only shows it, whatever is selected, opened or left here.
+  const { user } = useAuth();
+  const { call: deskCall, wrapUp, start: startCall, closeWrapUp, leaveWrapUp } = useDeskCall();
+  const accepted = deskCall?.workspaceId === workspace?.id ? deskCall : null;
+  const wrapUpCallId = wrapUp && wrapUp.workspaceId === workspace?.id ? wrapUp.callId : null;
+  useEffect(() => leaveWrapUp, [leaveWrapUp]);
+  /** The call the desk is about: the one that is on, then its wrap-up, else the selected row. */
+  const pinnedCallId = accepted?.callId ?? wrapUpCallId;
+  const shownCallId = pinnedCallId ?? selectedCallId;
+  const { data: detail } = useCallCenterCall(workspace?.id, shownCallId);
   const [, force] = useState(0);
   useEffect(() => { const timer = setInterval(() => force((n) => n + 1), 1000); return () => clearInterval(timer); }, []);
 
@@ -319,14 +320,20 @@ export default function LiveQueuePage() {
     } catch { /* swallow */ }
   }, [rawQueue, settingsBundle]);
 
-  // Faster status sync while in active console
-  useEffect(() => {
-    if (!accepted?.callId) return;
-    const timer = setInterval(() => {
-      qc.invalidateQueries({ queryKey: ['call-center'] });
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [accepted?.callId, qc]);
+  /**
+   * A call in progress that is this operator's and is not open here (the page
+   * was reloaded, or they answered on another device): answering it again
+   * joins its room.
+   */
+  const { data: activeCalls } = useCallCenterCalls(
+    workspace?.id, { status: 'active', limit: 200 }, { refetchInterval: 10_000 },
+  );
+  const callToReturnTo = deskCall || !user?.id ? null : (activeCalls?.calls ?? []).find(
+    (c) => c.state === 'active' && c.assigned_agent_id === user.id
+      && !rawQueue.some((q) => q.call_session_id === c.id)
+      // The list is read less often than the call on screen, which may be over.
+      && !(detail?.call.id === c.id && detail.call.state !== 'active'),
+  ) ?? null;
 
   const queue = useMemo(() => {
     const q = rawQueue.filter((entry) => {
@@ -370,7 +377,7 @@ export default function LiveQueuePage() {
   useGeoEnrichmentRealtime(workspace?.id);
   const selectedSessionId =
     (detail?.call as { visitor_session_id?: string | null } | undefined)?.visitor_session_id
-    || rawQueue.find((q) => q.call_session_id === selectedCallId)?.call_session?.visitor_session_id
+    || rawQueue.find((q) => q.call_session_id === shownCallId)?.call_session?.visitor_session_id
     || null;
   const selectedProfile = selectedSessionId ? networkBySession?.[selectedSessionId] ?? null : null;
   // The caller's page, linked only on the site the call came from
@@ -392,14 +399,6 @@ export default function LiveQueuePage() {
 
   // Auto-select first queue item — done in effect, not during render
   useEffect(() => {
-    // While a call is accepted (or its wrap-up is open), keep the selection
-    // pinned so the media console / wrap-up stays mounted even after the
-    // queue drops the entry.
-    const pinned = accepted?.callId || wrapUpCallId;
-    if (pinned) {
-      if (selectedCallId !== pinned) setSelectedCallId(pinned);
-      return;
-    }
     if (queue.length === 0) {
       if (selectedCallId) setSelectedCallId(null);
       return;
@@ -408,26 +407,32 @@ export default function LiveQueuePage() {
     if (!stillThere) {
       setSelectedCallId(queue[0]?.call_session_id ?? null);
     }
-  }, [queue, selectedCallId, accepted?.callId, wrapUpCallId]);
+  }, [queue, selectedCallId]);
 
-  const activeCallId = accepted?.callId ?? null;
-  const callIsConnected = !!detail && ['active', 'ringing', 'connecting'].includes(detail.call.state);
-  const recording = useOperatorRecording(workspace?.id, activeCallId, callIsConnected);
-
+  // One call at a time: a second answer would leave the first visitor alone.
+  const answeringRef = useRef(false);
+  const cannotAnswer = !!deskCall || busy !== null;
   async function accept(callId: string) {
-    if (!workspace) return;
+    if (!workspace || deskCall || answeringRef.current) return;
+    answeringRef.current = true;
     setBusy(callId);
     try {
       const r = await callCenterApi.acceptCall(workspace.id, callId);
-      const connect = (r as { connect?: OperatorConnectInfo }).connect;
-      // The queue row is the authoritative source for the call type at accept
-      // time — `detail` may still be pointing at a different selection.
-      const queued = rawQueue.find((q) => q.call_session_id === callId)?.call_session;
-      const callType = queued?.call_type || detail?.call?.call_type || 'voice';
+      const connect = r.connect;
+      // The row that was answered is the authoritative source for the call
+      // type: `detail` may be of another selection.
+      const row = rawQueue.find((q) => q.call_session_id === callId)?.call_session
+        ?? (callToReturnTo?.id === callId ? callToReturnTo : detail?.call.id === callId ? detail.call : null);
       if (connect && r.token) {
-        setWrapUpCallId(null);
-        setAccepted({ callId, token: r.token, connect, callType });
-        setSelectedCallId(callId);
+        startCall({
+          workspaceId: workspace.id,
+          slug: slug ?? '',
+          callId,
+          callType: row?.call_type || 'voice',
+          visitorName: row?.visitor_name || row?.visitor_email || row?.visitor_phone || null,
+          token: r.token,
+          connect,
+        }, DeskCallConsole);
         if (!connect.supported) {
           toast({
             title: t('callCenter.desk.acceptedNoMedia'),
@@ -443,7 +448,7 @@ export default function LiveQueuePage() {
         description: e instanceof Error ? e.message : String(e),
         variant: 'destructive',
       });
-    } finally { setBusy(null); }
+    } finally { answeringRef.current = false; setBusy(null); }
   }
 
   async function reject(callId: string) {
@@ -475,25 +480,6 @@ export default function LiveQueuePage() {
     }
   }
 
-  const endFromConsole = useCallback(async () => {
-    const id = accepted?.callId;
-    if (!id || !workspace) { setAccepted(null); return; }
-    // Backend-first; throw on failure so the console shows Retry.
-    await callCenterApi.endCall(workspace.id, id);
-    qc.invalidateQueries({ queryKey: ['call-center'] });
-    // Do NOT clear `accepted` here — OperatorMediaConsole shows the
-    // "Call ended" state briefly and then calls onEndedConfirmed.
-  }, [accepted?.callId, workspace, qc]);
-
-  const reconnectFromConsole = useCallback(async (): Promise<{ token: string; connect: OperatorConnectInfo } | null> => {
-    if (!workspace || !accepted?.callId) return null;
-    const r = await callCenterApi.acceptCall(workspace.id, accepted.callId);
-    const c = (r as { connect?: OperatorConnectInfo }).connect;
-    if (!c || !r.token) return null;
-    setAccepted({ callId: accepted.callId, token: r.token, connect: c, callType: accepted.callType });
-    return { token: r.token, connect: c };
-  }, [workspace, accepted?.callId, accepted?.callType]);
-
   const callMeta = (detail?.call as { metadata?: Record<string, unknown> } | undefined)?.metadata || {};
   const preCall = (callMeta.pre_call_form || callMeta.preCallForm) as Record<string, unknown> | null;
   const recordingMeta = callMeta.recording as { state?: string } | undefined;
@@ -504,23 +490,6 @@ export default function LiveQueuePage() {
     && rawQueue.some((q) => q.call_session_id === detail.call.id && !!q.accepted_at);
   const canAnswer = !!detail && (detail.call.state === 'pending' || handedOverToMe);
 
-  // Detect external end from backend state for the active console call
-  const externalEndedReason = useMemo<
-    'ended_by_visitor' | 'ended_by_operator' | 'cancelled' | 'failed' | null
-  >(() => {
-    if (!accepted || !detail || detail.call.id !== accepted.callId) return null;
-    const s = detail.call.state;
-    const reason = (detail.call as { end_reason?: string | null }).end_reason;
-    if (s === 'ended') {
-      if (reason === 'visitor_ended' || reason === 'visitor_cancelled') return 'ended_by_visitor';
-      if (reason === 'operator_ended') return 'ended_by_operator';
-      return 'ended_by_visitor';
-    }
-    if (s === 'cancelled') return 'cancelled';
-    if (s === 'missed' || s === 'failed') return 'failed';
-    return null;
-  }, [accepted, detail]);
-
   const visitorLabel = detail
     ? detail.call.visitor_name
       || detail.call.visitor_email
@@ -529,7 +498,9 @@ export default function LiveQueuePage() {
     : '';
   return (
     <TooltipProvider delayDuration={200}>
-    <div data-page="call-center-live" className="flex h-full flex-col gap-3">
+    {/* Three columns share one screen's height from `lg` up; below it they lie
+        under each other, as tall as they are, and the page scrolls. */}
+    <div data-page="call-center-live" className="flex flex-col gap-3 lg:h-full">
       {/* ── Top rail ───────────────────────────────────────────────────
           Identity of the room on the left, the numbers that decide what an
           operator does next on the right. Everything else on this page is
@@ -591,7 +562,7 @@ export default function LiveQueuePage() {
         </div>
       </Panel>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[340px_minmax(0,1fr)_340px]">
+      <div className="grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[340px_minmax(0,1fr)_340px]">
         {/* ── Queue ──────────────────────────────────────────────────── */}
         <Panel flush className="flex min-h-0 flex-col overflow-hidden">
           <div className="border-b border-border/60 bg-muted/20 px-3 pb-2 pt-3">
@@ -662,6 +633,21 @@ export default function LiveQueuePage() {
           </div>
 
           <div className="flex-1 space-y-2 overflow-y-auto p-2">
+            {callToReturnTo && (
+              <div role="status" data-return-to-call className="space-y-2 rounded-xl border border-warning/40 bg-warning/10 p-3">
+                <div className="text-xs font-semibold">{t('callCenter.desk.callStillOn')}</div>
+                <div className="truncate text-sm font-medium">
+                  {callToReturnTo.visitor_name || callToReturnTo.visitor_email || callToReturnTo.visitor_phone
+                    || t('callCenter.common.anonymousVisitor')}
+                </div>
+                <p className="text-[11px] text-muted-foreground">{t('callCenter.desk.callStillOnHint')}</p>
+                <Button size="sm" className="h-7 w-full text-xs" onClick={() => accept(callToReturnTo.id)} disabled={cannotAnswer}>
+                  {busy === callToReturnTo.id
+                    ? <Loader2 className="h-3 w-3 animate-spin" />
+                    : <><PhoneCall className="me-1 h-3 w-3" />{t('callCenter.desk.returnToCall')}</>}
+                </Button>
+              </div>
+            )}
             {isLoading && <PanelSkeleton rows={3} />}
 
             {!isLoading && queue.length === 0 && rawQueue.length === 0 && (
@@ -691,7 +677,7 @@ export default function LiveQueuePage() {
               const c = q.call_session ?? null;
               const since = waitingSince(q);
               const tone = urgencyTone(since);
-              const isSel = selectedCallId === q.call_session_id;
+              const isSel = shownCallId === q.call_session_id;
               const isAccepted = accepted?.callId === q.call_session_id;
               const waitSec = elapsedSince(since);
               const slaPct = Math.min(100, (waitSec / SLA_BREACH_SECONDS) * 100);
@@ -712,12 +698,14 @@ export default function LiveQueuePage() {
               return (
                 <div
                   key={q.id}
-                  onClick={() => setSelectedCallId(q.call_session_id)}
+                  onClick={() => { if (!pinnedCallId) setSelectedCallId(q.call_session_id); }}
                   className={cn(
-                    'group relative cursor-pointer overflow-hidden rounded-xl border bg-card transition-all',
+                    'group relative overflow-hidden rounded-xl border bg-card transition-all',
                     isSel
                       ? 'border-primary/60 shadow-[var(--shadow-glow)]'
-                      : 'border-border/70 hover:border-primary/40 hover:bg-muted/30',
+                      : 'border-border/70',
+                    !pinnedCallId && 'cursor-pointer',
+                    !pinnedCallId && !isSel && 'hover:border-primary/40 hover:bg-muted/30',
                   )}
                 >
                   {/* Urgency edge */}
@@ -808,7 +796,8 @@ export default function LiveQueuePage() {
                       <Button
                         size="sm" className="h-7 flex-1 text-xs"
                         onClick={(e) => { e.stopPropagation(); accept(q.call_session_id); }}
-                        disabled={busy === q.call_session_id || isAccepted}
+                        disabled={cannotAnswer}
+                        title={deskCall && !isAccepted ? t('callCenter.desk.finishCallFirst') : undefined}
                       >
                         {busy === q.call_session_id
                           ? <Loader2 className="h-3 w-3 animate-spin" />
@@ -825,8 +814,8 @@ export default function LiveQueuePage() {
         </Panel>
 
         {/* ── The call ───────────────────────────────────────────────── */}
-        <div className="min-h-0 space-y-3 overflow-y-auto">
-          {!detail ? (
+        <div className={cn('min-h-0 space-y-3 overflow-y-auto', accepted && 'max-lg:order-first')}>
+          {!detail ? !accepted && (
             <Panel flush className="border-dashed">
               <EmptyState
                 className="py-20"
@@ -912,7 +901,7 @@ export default function LiveQueuePage() {
                             {t('callCenter.desk.decline')}
                           </Button>
                         )}
-                        <Button onClick={() => accept(detail.call.id)} disabled={busy === detail.call.id}>
+                        <Button onClick={() => accept(detail.call.id)} disabled={cannotAnswer}>
                           {busy === detail.call.id
                             ? <Loader2 className="me-1.5 h-4 w-4 animate-spin" />
                             : <PhoneCall className="me-1.5 h-4 w-4" />}
@@ -936,45 +925,7 @@ export default function LiveQueuePage() {
                 </div>
               </Panel>
 
-              {/* Media console — every live control lives in its toolbar. */}
-              {accepted && accepted.callId === detail.call.id ? (
-                <OperatorMediaConsole
-                  callId={accepted.callId}
-                  callType={accepted.callType}
-                  connect={accepted.connect}
-                  token={accepted.token}
-                  visitorName={detail.call.visitor_name || detail.call.visitor_email || detail.call.visitor_phone || null}
-                  onEnd={endFromConsole}
-                  onReconnect={reconnectFromConsole}
-                  externalEndedReason={externalEndedReason}
-                  onEndedConfirmed={() => {
-                    setWrapUpCallId(accepted.callId);
-                    setAccepted(null);
-                  }}
-                  toolbarSlot={({ isLive }) => (
-                    <>
-                      <RecordingToolbarButton rec={recording} />
-                      {isLive && (
-                        <TransferCallDialog
-                          workspaceId={workspace?.id}
-                          callId={accepted.callId}
-                          enabled={transferEnabled}
-                          variant="console"
-                        />
-                      )}
-                    </>
-                  )}
-                  statusSlot={
-                    // Only take a row of the operator's screen when recording
-                    // is actually in play: available for this call, already
-                    // captured, or failed and needing attention. A workspace
-                    // with recording switched off gets no strip at all.
-                    recording.effective || recording.hasArtifact || recording.state === 'failed'
-                      ? <RecordingStatusStrip rec={recording} recordingsHref={`${base}/recordings`} />
-                      : null
-                  }
-                />
-              ) : wrapUpCallId === detail.call.id ? (
+              {accepted ? null : wrapUpCallId === detail.call.id ? (
                 /* Wrap-up — the few seconds after hang-up when an operator
                    records what the call was about. */
                 <Panel glow className="space-y-3">
@@ -983,7 +934,7 @@ export default function LiveQueuePage() {
                     title={t('callCenter.desk.wrapUp')}
                     hint={t('callCenter.desk.wrapUpHint')}
                     action={
-                      <Button size="sm" variant="ghost" onClick={() => setWrapUpCallId(null)}>
+                      <Button size="sm" variant="ghost" onClick={closeWrapUp}>
                         {t('callCenter.desk.closeWrapUp')}
                       </Button>
                     }
@@ -999,7 +950,7 @@ export default function LiveQueuePage() {
                     hint={t('callCenter.queue.mediaIdleHint')}
                     action={
                       canAnswer ? (
-                        <Button size="sm" onClick={() => accept(detail.call.id)} disabled={busy === detail.call.id}>
+                        <Button size="sm" onClick={() => accept(detail.call.id)} disabled={cannotAnswer}>
                           <PhoneCall className="me-1.5 h-3.5 w-3.5" /> {t('callCenter.queue.acceptNow')}
                         </Button>
                       ) : undefined
@@ -1009,6 +960,9 @@ export default function LiveQueuePage() {
               )}
             </>
           )}
+          {/* Media console — every live control lives in its toolbar. Its place
+              does not depend on the panels above. */}
+          {accepted && <DeskCallSlot />}
         </div>
 
         {/* ── Context ────────────────────────────────────────────────── */}

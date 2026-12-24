@@ -6,6 +6,7 @@ export {
   syncProvidersFromDB,
   setGlobalDefaultProvider,
   getGlobalDefaultProvider,
+  getBillingGatewayConfig,
   removeGlobalDefaultProvider,
   getAllGlobalDefaults,
   testProviderConnection,

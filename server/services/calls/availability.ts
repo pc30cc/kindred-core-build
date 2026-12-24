@@ -113,10 +113,16 @@ export async function markInCall(
   invalidateAvailabilityCache(workspaceId);
 }
 
+/**
+ * The operator left this call's room. The marker goes only while it still
+ * names this call (a compare-and-set on `active_call_session_id`): an
+ * operator who took a newer call meanwhile is in that one.
+ */
 export async function clearInCall(
   config: ServerConfig,
   workspaceId: string,
   userId: string,
+  callSessionId: string,
 ): Promise<void> {
   const sb = getServiceClient(config);
   // We deliberately keep the manual status; just flip in_call off.
@@ -129,7 +135,8 @@ export async function clearInCall(
       updated_at: new Date().toISOString(),
     })
     .eq('workspace_id', workspaceId)
-    .eq('user_id', userId);
+    .eq('user_id', userId)
+    .eq('active_call_session_id', callSessionId);
   if (error) console.warn('[availability] clearInCall failed:', error.message);
   invalidateAvailabilityCache(workspaceId);
 }
@@ -143,11 +150,10 @@ export function isEligible(row: AvailabilityRow, channel: 'audio' | 'video'): bo
 }
 
 /**
- * Clear the in-call marker of every operator whose marker still points at
- * this call (a compare-and-set on `active_call_session_id`): a marker that
- * has moved on to a newer call is left alone. For the system's late ends
- * (staleConnectingSweep.ts, staleActiveSweep.ts), which come long after the operator may have
- * taken another call. Never throws.
+ * The call is over: clear the in-call marker of every operator whose marker
+ * still names it. One that has moved on to a newer call is left alone: an
+ * end can come long after the operator took another call (LiveKit's webhook,
+ * staleConnectingSweep.ts, staleActiveSweep.ts). Never throws.
  */
 export async function clearInCallOf(
   config: ServerConfig,

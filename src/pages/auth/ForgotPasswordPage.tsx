@@ -5,6 +5,7 @@ import { BrandLockup } from '@/components/brand/BrandLogo';
 import { AuthHeroPanel } from '@/components/auth/AuthHeroPanel';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
+import { authErrorText } from '@/features/auth/authErrorText';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { toast } from '@/lib/toast';
@@ -31,7 +32,7 @@ export default function ForgotPasswordPage() {
       setSent(true);
       toast.success(t('auth.forgotSent'));
     } catch (err) {
-      toast.error(t('auth.error'), { description: (err as Error | null)?.message });
+      toast.error(t('auth.error'), { description: authErrorText(err, t) });
     }
     setLoading(false);
   };

@@ -2,10 +2,10 @@
 // VISITOR INTELLIGENCE SECTION
 //
 // Visibility & guidance layer for Geo Enrichment + Map Tiles providers.
-// Does NOT duplicate provider configuration — it surfaces the active vendor
-// for each, classifies it as self-hosted / cloud / built-in, indicates when
-// the system is currently relying on the centroid fallback, and shows the
-// recommended self-host vs simple combinations.
+// Does NOT duplicate provider configuration — it surfaces the active geo
+// vendor (self-hosted / cloud / built-in, or the centroid fallback), says
+// where the map's tiles come from, and shows the recommended self-host vs
+// simple combinations.
 //
 // The actual "Configure" buttons remain on the underlying AdminProviderCard
 // instances rendered alongside this section.
@@ -14,9 +14,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { MapPin, Map as MapIcon, ShieldCheck, Cloud, Server, Power, AlertTriangle, CheckCircle2, ArrowRightLeft } from 'lucide-react';
+import { MapPin, Map as MapIcon, ShieldCheck, Cloud, Server, Power, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { getGlobalDefaultProvider } from '@/providers';
+import { useI18n } from '@/i18n';
 import { getVendorSchema } from './schemas';
+import { SettingsUnread } from './SettingsUnread';
 
 type Deployment = 'selfhosted' | 'external' | 'builtin' | 'disabled' | 'unknown';
 
@@ -134,14 +136,14 @@ function ComboCard({
 }
 
 export function VisitorIntelligenceSection() {
-  const { data: geoCfg } = useQuery({
+  const { t } = useI18n();
+  const { data: geoCfg, isError, isFetching, refetch } = useQuery({
     queryKey: ['global-provider', 'geo_enrichment'],
     queryFn: () => getGlobalDefaultProvider('geo_enrichment'),
   });
-  const { data: mapCfg } = useQuery({
-    queryKey: ['global-provider', 'map_tiles'],
-    queryFn: () => getGlobalDefaultProvider('map_tiles'),
-  });
+  if (geoCfg === undefined) {
+    return <SettingsUnread failed={isError} retrying={isFetching} onRetry={() => void refetch()} />;
+  }
 
   // Geo: when nothing is set, system uses centroid fallback automatically.
   const geoVendorName = geoCfg?.provider_name ?? 'centroid';
@@ -156,42 +158,6 @@ export function VisitorIntelligenceSection() {
       : geoVendorName === 'centroid' || geoVendorName === 'none'
         ? 'Using centroid fallback — country-level precision only. Enable MaxMind Local in Super Admin → Map & Geo for city-level self-hosted accuracy.'
         : 'External provider — only consulted when MaxMind Local (Map & Geo) returns no result.';
-
-  // Map tiles: default when unset is osm_public.
-  const mapVendorName = mapCfg?.provider_name ?? 'osm_public';
-  const mapSchema = getVendorSchema('map_tiles', mapVendorName);
-  const mapDeployment: Deployment =
-    (mapSchema?.deployment as Deployment) ??
-    (mapVendorName === 'osm' || mapVendorName === 'osm_public' ? 'builtin' : 'unknown');
-  const mapLabel = mapSchema?.label ?? mapVendorName;
-  const mapFallback =
-    mapVendorName === 'osm' || mapVendorName === 'osm_public'
-      ? 'Using public OpenStreetMap tiles. For production self-host, configure TileServer GL or OpenMapTiles.'
-      : mapVendorName === 'none'
-        ? 'Map canvas disabled — visitors are listed without geographic display.'
-        : undefined;
-
-  // Detect a silent fallback caused by missing required config (e.g. tileserver
-  // selected but `tile_url` not set). The map config endpoint enforces this at
-  // request time; here we approximate it by checking for the presence of the
-  // most-essential field in the stored config so admins see a warning *before*
-  // visitors hit the map page.
-  const mapMissing = (() => {
-    if (!mapCfg) return null;
-    const cfg = (mapCfg.config ?? {}) as Record<string, any>;
-    if (mapVendorName === 'tileserver_selfhosted' || mapVendorName === 'openmaptiles_selfhosted' || mapVendorName === 'custom') {
-      if (!cfg.tile_url) return 'tile_url';
-    }
-    if (mapVendorName === 'maptiler' && !cfg.api_key) return 'api_key';
-    if (mapVendorName === 'mapbox' && !cfg.access_token) return 'access_token';
-    return null;
-  })();
-  const mapEffectiveLabel = mapMissing
-    ? `${mapLabel} → OpenStreetMap (public)`
-    : mapLabel;
-  const mapFallbackComputed = mapMissing
-    ? `Configured provider "${mapLabel}" is missing required field "${mapMissing}" — silently falling back to public OSM tiles. Visitors page will show a "Fallback" badge.`
-    : mapFallback;
 
   return (
     <Card className="bg-card border-border">
@@ -218,24 +184,15 @@ export function VisitorIntelligenceSection() {
           <StatusRow
             icon={MapIcon}
             title="Map Tiles"
-            vendorName={mapVendorName}
-            vendorLabel={mapEffectiveLabel}
-            deployment={mapMissing ? 'builtin' : mapDeployment}
-            fallbackReason={mapFallbackComputed}
+            vendorName="map-geo"
+            // The visitor map takes its tiles from Map & Geo's tile URL
+            // (server/services/maptiles), never from a platform-wide vendor
+            // saved in this section, so no saved vendor is called active here.
+            vendorLabel={t('adminProviders.mapTilesSource.label')}
+            deployment="unknown"
+            fallbackReason={t('adminProviders.mapTilesSource.note')}
           />
         </div>
-
-        {mapMissing && (
-          <div className="flex items-start gap-2 p-2.5 rounded-md border border-warning/30 bg-warning/5 text-[11px]">
-            <ArrowRightLeft className="h-3.5 w-3.5 text-warning mt-0.5 shrink-0" />
-            <div className="text-foreground">
-              <strong className="text-warning">Silent fallback active.</strong>{' '}
-              Configured: <code className="font-mono">{mapVendorName}</code>{' '}
-              · Effective: <code className="font-mono">osm_public</code>{' '}
-              · Reason: missing <code className="font-mono">{mapMissing}</code>.
-            </div>
-          </div>
-        )}
 
         <div className="space-y-2">
           <h4 className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
@@ -262,8 +219,7 @@ export function VisitorIntelligenceSection() {
         </div>
 
         <div className="text-[11px] text-muted-foreground border-t border-border pt-2 leading-relaxed">
-          <strong className="text-foreground">Resolution order</strong> · workspace override → platform default → centroid fallback (geo) / OSM public (tiles) → explicit none.
-          When a configured provider is missing required fields, the system silently falls back and surfaces a <strong>Fallback</strong> badge on the map and a warning here.
+          <strong className="text-foreground">Resolution order</strong> · geo: workspace override → platform default → centroid fallback; tiles: Map &amp; Geo tile URL → workspace override → tiles not configured.
           Operators can re-enrich recent visitor sessions from the Visitors page header (admin role only).
         </div>
       </CardContent>

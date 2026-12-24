@@ -127,8 +127,8 @@ async function executeSendMessage(
     });
     if (!inserted.id) return { messageId: null, stopAi: false, reason: 'send_message_failed' };
     return { messageId: inserted.id, stopAi: !continueAi, reason: isQuestion ? 'ask_question' : 'send_message' };
-  } catch (err: any) {
-    console.warn('[ai-agent.runtime.workflowExecutor] send_message failed:', err?.message || err);
+  } catch (err: unknown) {
+    console.warn('[ai-agent.runtime.workflowExecutor] send_message failed:', (err as Error)?.message || err);
     return { messageId: null, stopAi: false, reason: 'send_message_failed' };
   }
 }
@@ -184,8 +184,8 @@ async function executeMarkPriority(
       .eq('id', ctx.conversationId).eq('workspace_id', ctx.workspaceId);
     if (error) throw error;
     return { ok: true, priority: desired };
-  } catch (err: any) {
-    console.warn('[ai-agent.runtime.workflowExecutor] mark_priority failed:', err?.message || err);
+  } catch (err: unknown) {
+    console.warn('[ai-agent.runtime.workflowExecutor] mark_priority failed:', (err as Error)?.message || err);
     return { ok: false, priority: desired };
   }
 }
@@ -221,9 +221,9 @@ async function executeInternalNote(
       }
       return { ok: false, noteId: null, reason: error.message };
     }
-    return { ok: true, noteId: (data as any)?.id || null, reason: 'add_internal_note' };
-  } catch (err: any) {
-    console.warn('[ai-agent.runtime.workflowExecutor] add_internal_note failed:', err?.message || err);
+    return { ok: true, noteId: data?.id || null, reason: 'add_internal_note' };
+  } catch (err: unknown) {
+    console.warn('[ai-agent.runtime.workflowExecutor] add_internal_note failed:', (err as Error)?.message || err);
     return { ok: false, noteId: null, reason: 'add_internal_note_failed' };
   }
 }
@@ -237,8 +237,8 @@ async function executeAddTag(
   try {
     const added = await addConversationTag(ctx.config, { workspaceId: ctx.workspaceId, conversationId: ctx.conversationId, tag });
     return { ok: added.ok, tag, reason: added.reason === 'tag_added' ? 'add_tag' : added.reason };
-  } catch (err: any) {
-    console.warn('[ai-agent.runtime.workflowExecutor] add_tag failed:', err?.message || err);
+  } catch (err: unknown) {
+    console.warn('[ai-agent.runtime.workflowExecutor] add_tag failed:', (err as Error)?.message || err);
     return { ok: false, tag, reason: 'add_tag_failed' };
   }
 }
@@ -371,10 +371,10 @@ export async function executeMatchedWorkflows(
           base.reason = `no_executor_for:${step.actionType}`;
           out.plannedActions.push(base);
         }
-      } catch (err: any) {
-        console.warn('[ai-agent.runtime.workflowExecutor] step crashed:', err?.message || err);
+      } catch (err: unknown) {
+        console.warn('[ai-agent.runtime.workflowExecutor] step crashed:', (err as Error)?.message || err);
         base.capability = 'skipped';
-        base.reason = `executor_crash:${err?.message || 'unknown'}`;
+        base.reason = `executor_crash:${(err as Error)?.message || 'unknown'}`;
         out.skippedActions.push(base);
       }
     }

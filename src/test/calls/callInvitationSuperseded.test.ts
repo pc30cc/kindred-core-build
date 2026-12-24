@@ -1,7 +1,8 @@
 /**
  * One waiting call invitation in a chat: a newer one cancels the earlier,
  * and its card, the visitor's page and the operator who waits on it are told,
- * as for every other end of an invitation.
+ * as for every other end of an invitation. A read of it that fails is not
+ * taken for an invitation that is gone.
  *
  * The real service over ../callWidget/fakeDb.ts; realtime is recorded.
  */
@@ -9,9 +10,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, fakeClient } from '../callWidget/fakeDb';
 
 type Row = Record<string, unknown>;
+const reads = vi.hoisted(() => ({ fail: false }));
 const told = vi.hoisted(() => [] as Array<{ to: 'visitor' | 'operators'; invitation: unknown; status: unknown }>);
 
-vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient }));
+const failingRead = { from: () => failingRead, select: () => failingRead, eq: () => failingRead, maybeSingle: async () => ({ data: null, error: { message: 'timeout' } }) };
+vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => (reads.fail ? failingRead : fakeClient) }));
 vi.mock('../../../server/services/realtime/publish.js', () => ({
   buildMessageEnvelope: (m: unknown) => m,
   publishConversationEvent: async (_c: unknown, _ws: string, _conv: string, m: { metadata: Row }) => {
@@ -22,7 +25,7 @@ vi.mock('../../../server/services/realtime/publish.js', () => ({
   },
 }));
 
-const { createInvitation } = await import('../../../server/services/calls/invitations.js');
+const { createInvitation, getInvitationById } = await import('../../../server/services/calls/invitations.js');
 
 const invite = async (operatorUserId: string, conversationId = 'conv-1') => {
   const r = await createInvitation({} as never, { workspaceId: 'ws-1', conversationId, operatorUserId, channel: 'audio' });
@@ -33,6 +36,7 @@ const cardOf = (invitationId: string) => db.conversation_messages
   .map((m) => m.metadata as Row).find((m) => m.invitation_id === invitationId)!;
 
 beforeEach(() => {
+  reads.fail = false;
   told.length = 0;
   db.conversations = ['conv-1', 'conv-2'].map((id) => ({ id, workspace_id: 'ws-1', contact_id: null, visitor_session_id: null }));
   db.profiles = [];
@@ -72,4 +76,12 @@ describe('a second invitation while one waits', () => {
     expect(cardOf(first.id).status).toBe('declined');
     expect(told.map((t) => t.status)).toEqual(['pending', 'pending']);
   });
+});
+
+it('an invitation that cannot be read is an error, one that is gone is null', async () => {
+  const { id } = await invite('op-1');
+  expect(await getInvitationById({} as never, id)).toMatchObject({ id, status: 'pending' });
+  expect(await getInvitationById({} as never, 'gone')).toBeNull();
+  reads.fail = true;
+  await expect(getInvitationById({} as never, id)).rejects.toThrow('timeout');
 });

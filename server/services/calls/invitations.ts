@@ -580,17 +580,22 @@ export async function sweepExpiredInvitations(
   return { expired: count };
 }
 
-/** Public reader for routes. */
+/**
+ * Public reader for routes. Null means there is no such invitation, which ends
+ * the wait of the operator who reads it (OperatorCallContext.tsx), so a read
+ * that failed throws instead.
+ */
 export async function getInvitationById(
   config: ServerConfig,
   invitationId: string,
 ): Promise<CallInvitationRow | null> {
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from('call_invitations')
     .select('*')
     .eq('id', invitationId)
     .maybeSingle();
+  if (error) throw new Error(`call invitation not read: ${error.message}`);
   return (data as CallInvitationRow | null) ?? null;
 }
 

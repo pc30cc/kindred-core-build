@@ -184,7 +184,7 @@ export class FrameWidgetAdapter implements BridgeAdapter {
       const start = close ?? (await this.visible(frame.locator('button:not(.chat-bubble)').filter({ hasText: /گفتگو|مکالمه|پیام|چت|شروع|conversation|chat|message/i })))[0];
       if (start) await pressCovered(start).catch(() => {});
     } else if (this.kind === 'tawk-to') {
-      const start = (await this.visible(frame.getByText(/^\s*((ایجاد |شروع )?(گفتگو|مکالمه)ی? جدید|شروع گفتگو|new conversation|start chat|chat now)/i)))[0];
+      const start = (await this.visible(frame.getByText(/^\s*((ایجاد |شروع )?(گفت\u200c?و?\u200c?گو|مکالمه)ی? (جدید|تازه)|شروع گفتگو|new conversation|start chat|chat now)/i)))[0];
       if (start) await pressCovered(start).catch(() => {});
     }
   }

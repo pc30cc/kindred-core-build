@@ -413,6 +413,60 @@ class TeamChatTest {
     }
 
     /**
+     * An upload can take minutes: what the colleague writes meanwhile is read
+     * as it arrives, and what is on its way still ends up there, once.
+     */
+    @Test
+    fun `the thread is read while a send is on its way`() = runTest(dispatcher) {
+        val real = SampleApi()
+        val upload = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        var incoming: TeamMessage? = null
+        val team = TeamThreadViewModel(
+            object : ServerApi by real {
+                override suspend fun teamThread(workspaceId: String, peerId: String): TeamThreadResponse {
+                    val base = real.teamThread(workspaceId, peerId)
+                    return incoming?.let { base.copy(messages = base.messages + it) } ?: base
+                }
+
+                override suspend fun uploadAttachment(
+                    conversationId: String?, workspaceId: String, fileName: String, mimeType: String, bytes: ByteArray,
+                ): String {
+                    upload.await()
+                    return real.uploadAttachment(conversationId, workspaceId, fileName, mimeType, bytes)
+                }
+
+                override suspend fun sendTeamMessage(workspaceId: String, recipientId: String, body: String, attachmentId: String?) {
+                    real.sendTeamMessage(workspaceId, recipientId, body, attachmentId)
+                    answer.await()
+                }
+            },
+        ) { Language.FA }
+        fun messages() = (team.state.value as TeamThreadState.Loaded).messages
+        team.open("ws-1", "u-2")
+        testScheduler.advanceUntilIdle()
+        val before = messages().size
+
+        val poll = backgroundScope.launch { team.pollWhileVisible() }
+        team.sendAttachment(ByteArray(4), "a.pdf", "application/pdf")
+        incoming = TeamMessage(id = "tm-new", senderId = "u-2", recipientId = "u-1", body = "هستی؟", createdAt = Instant.now())
+        testScheduler.advanceTimeBy(11_000)
+        assertTrue(team.sending.value)
+        assertTrue("held back until the upload ends", messages().any { it.id == "tm-new" })
+
+        // Stored, but its answer still on the way: read as it is, not twice.
+        upload.complete(Unit)
+        testScheduler.advanceTimeBy(11_000)
+        assertTrue(team.sending.value)
+        assertEquals(before + 2, messages().size)
+        answer.complete(Unit)
+        testScheduler.runCurrent()
+        assertFalse(team.sending.value)
+        assertEquals(before + 2, messages().size)
+        poll.cancel()
+    }
+
+    /**
      * Back on screen — through the notification a message raised while the
      * phone was in a pocket — the thread is read at once. Nobody was
      * listening for the signal while it was paused, and the notification

@@ -257,12 +257,12 @@ class TeamThreadViewModel(
             pollMs = POLL_MILLIS,
             wanted = { signal -> peerId?.let(signal::involves) == true },
             immediately = returning,
-        ) {
-            // Not while a send is in flight: the reload that follows the send
-            // is the authoritative one, and a poll landing in between puts the
-            // pre-send transcript back for a moment.
-            if (!_sending.value) reload()
-        }
+            // While a send is in flight too: an upload can take minutes, and
+            // what the colleague writes meanwhile is read as it arrives. The
+            // read after the send is newer than any of these ([shown]), so
+            // none of them can take the message just sent off the screen.
+            refresh = ::reload,
+        )
     }
 
     fun send() {

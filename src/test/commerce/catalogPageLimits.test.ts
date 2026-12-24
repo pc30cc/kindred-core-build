@@ -269,7 +269,7 @@ describe('a walk that would not end', () => {
 describe('a product the index does not take', () => {
   const refused = (code?: string) => Object.assign(new Error('product index upsert failed'), { code });
 
-  it.each(['22P02', '22003', '22021', '23502', '23514'])('for what it says (%s) is passed over, and still counts as met', async (code) => {
+  it.each(['22P02', '22003', '22021', '23502', '23514', '54000'])('for what it says (%s) is passed over, and still counts as met', async (code) => {
     shop = { count: 3, weight: 0 };
     refusal = (id) => (id === '2' ? refused(code) : null);
     await runSyncJobOnce(CONFIG, job());

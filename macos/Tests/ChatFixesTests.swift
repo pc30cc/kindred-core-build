@@ -98,8 +98,14 @@ final class ChatFixesTests: XCTestCase {
         box.keepDraft("say this ", file: nil)
         box.said("say this")
         XCTAssertTrue(box.isEmpty)
+        // What was added while the AI was writing is the next message, without the words it said.
         box.keepDraft("say this and more", file: nil)
         box.said("say this")
-        XCTAssertEqual(box.takeDraft().text, "say this and more")
+        XCTAssertEqual(box.takeDraft().text, "and more")
+        for changed in ["say it", "say thisle", "first, say this"] {
+            box.keepDraft(changed, file: nil)
+            box.said("say this")
+            XCTAssertEqual(box.takeDraft().text, changed)
+        }
     }
 }

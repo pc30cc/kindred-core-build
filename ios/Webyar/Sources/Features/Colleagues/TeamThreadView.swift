@@ -97,12 +97,17 @@ final class TeamThreadViewModel {
     }
 
     /// Quietly, without blanking the thread — this runs on a timer.
+    ///
+    /// While a send is in flight too: an upload can take minutes, and what the
+    /// colleague writes meanwhile is read as it arrives. The read after the
+    /// send is newer than any of these, so none of them can take the message
+    /// just sent off the screen.
     func poll(workspaceID: String?, peerID: String) async {
-        guard let workspaceID, !isSending else { return }
+        guard let workspaceID else { return }
         readSeq += 1
         let mine = readSeq
         guard let response = try? await api.teamThread(workspaceID: workspaceID, peerID: peerID),
-              mine == readSeq, !isSending
+              mine == readSeq
         else { return }
         me = response.me
         state = .loaded(response.messages)

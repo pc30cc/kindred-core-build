@@ -18,12 +18,14 @@ final class DisplayedPriceTest extends TestCase {
 		$GLOBALS['__webyar_test_products'] = array();
 		$GLOBALS['__webyar_test_filters']  = array();
 		$GLOBALS['__webyar_test_options']  = array();
+		$GLOBALS['__webyar_test_rates']    = array();
 		$this->shop( 'incl' );
 	}
 
 	protected function tearDown(): void {
 		$GLOBALS['__webyar_test_options'] = array();
 		$GLOBALS['__webyar_test_filters'] = array();
+		$GLOBALS['__webyar_test_rates']   = array();
 		WC()->customer                    = null;
 	}
 
@@ -108,12 +110,77 @@ final class DisplayedPriceTest extends TestCase {
 
 	public function test_what_counts_as_such_a_change(): void {
 		ProductReader::register_price_hooks();
-		foreach ( array( 'update_option_woocommerce_tax_display_shop', 'update_option_woocommerce_currency', 'woocommerce_tax_rate_updated' ) as $hook ) {
+		foreach ( array( 'update_option_woocommerce_tax_display_shop', 'update_option_woocommerce_currency' ) as $hook ) {
 			update_option( ProductReader::PRICES_SINCE_OPTION, 1 );
 			$before = time();
 			do_action( $hook, 'a', 'b', 'c' );
 			$this->assertGreaterThanOrEqual( $before, get_option( ProductReader::PRICES_SINCE_OPTION ), $hook );
 		}
+	}
+
+	/** As if the last change of every price was a while ago. */
+	private function settle(): void {
+		update_option( ProductReader::PRICES_SINCE_OPTION, time() - 600 );
+	}
+
+	public function test_a_rate_written_for_a_shopper_elsewhere_changes_no_price(): void {
+		ProductReader::register_price_hooks();
+		new WC_Product( array( 'id' => 5, 'taxable' => true, 'date_modified' => '2026-01-01T00:00:00+00:00' ) );
+		$this->changed_since( '' );
+		$this->settle();
+
+		// A tax service keeps the rate of every shopper's address, from inside the checkout.
+		$options                        = $GLOBALS['__webyar_test_options'];
+		$GLOBALS['__webyar_test_rates'] = array( '' => array( 'DE' => 0.19, 'FR' => 0.21 ) );
+		do_action( 'woocommerce_tax_rate_added', 7, array( 'tax_rate_country' => 'FR' ) );
+		do_action( 'woocommerce_tax_rate_updated', 7, array( 'tax_rate_country' => 'FR' ) );
+		$this->assertSame( $options, $GLOBALS['__webyar_test_options'], 'nothing is written in the shopper\'s request' );
+		$this->assertSame( array(), $this->changed_since( gmdate( 'c', time() - 60 ) ) );
+	}
+
+	/** @dataProvider own_rates */
+	public function test_a_rate_of_the_shops_own_country_changes_every_product_once( array $rates ): void {
+		update_option( 'woocommerce_price_num_decimals', 0 );
+		$product = new WC_Product( array( 'id' => 5, 'taxable' => true, 'date_modified' => '2026-01-01T00:00:00+00:00' ) );
+		$this->changed_since( '' );
+		$this->settle();
+		$this->assertSame( array(), $this->changed_since( gmdate( 'c', time() - 60 ) ) );
+
+		$GLOBALS['__webyar_test_rates'] = $rates;
+		$changed                        = time();
+		$this->assertSame( array( '5' ), $this->changed_since( gmdate( 'c', $changed - 60 ) ) );
+		$this->assertGreaterThanOrEqual( $changed, strtotime( ProductReader::to_canonical( $product )['updatedAt'] ) );
+		$this->settle();
+		$this->assertSame( array(), $this->changed_since( gmdate( 'c', time() - 60 ) ), 'once' );
+	}
+
+	public static function own_rates(): array {
+		return array(
+			'the standard rate'           => array( array( '' => array( 'DE' => 0.16 ) ) ),
+			'by a hair, without decimals' => array( array( '' => array( 'DE' => 0.19001 ) ) ),
+			'of another tax class'        => array( array( 'reduced-rate' => array( 'DE' => 0.07 ) ) ),
+			'gone'                        => array( array( '' => array( 'FR' => 0.2 ) ) ),
+		);
+	}
+
+	public function test_only_the_first_page_of_a_walk_looks_at_the_rates(): void {
+		foreach ( array( 5, 6 ) as $id ) {
+			new WC_Product( array( 'id' => $id, 'taxable' => true, 'date_modified' => '2026-01-01T00:00:00+00:00' ) );
+		}
+		$this->changed_since( '' );
+		$this->settle();
+		$since                          = get_option( ProductReader::PRICES_SINCE_OPTION );
+		$GLOBALS['__webyar_test_rates'] = array( '' => array( 'DE' => 0.16 ) );
+		( new CatalogController() )->export( new WP_REST_Request( array( 'page' => 2, 'per_page' => 1 ) ) );
+		$this->assertSame( $since, get_option( ProductReader::PRICES_SINCE_OPTION ), 'a walk under way is not cut anew' );
+	}
+
+	public function test_a_tax_rule_that_needs_a_product_of_the_shop_does_not_stop_the_export(): void {
+		new WC_Product( array( 'id' => 5, 'taxable' => true, 'date_modified' => '2026-01-01T00:00:00+00:00' ) );
+		add_filter( 'woocommerce_product_is_taxable', static function ( $taxable, $product ) {
+			return '' !== wc_get_product( $product->get_id() )->get_name() && $taxable;
+		}, 10, 2 );
+		$this->assertSame( array( '5' ), $this->changed_since( '' ) );
 	}
 
 	public function test_a_shop_updating_to_this_build_sends_its_taxed_prices_once(): void {

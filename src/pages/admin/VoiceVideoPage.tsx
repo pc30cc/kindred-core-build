@@ -52,7 +52,7 @@ import { AgoraExternalProviderPanel } from '@/components/admin/calls/AgoraExtern
 import { LiveKitSelfHostedProviderPanel } from '@/components/admin/calls/LiveKitSelfHostedProviderPanel';
 import { RecordingRetentionPanel } from '@/components/admin/calls/RecordingRetentionPanel';
 import { useAdminWorkspaces } from '@/hooks/useAdmin';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { callbacksApi } from '@/lib/callbacks-api';
 import { useTranslation, type TranslationKey } from '@/i18n';
 
@@ -423,7 +423,7 @@ function QueueSlaTab() {
   return (
     <AdminPanel icon={Timer} tone="warning" title={t('admin.voiceVideo.queueSla.title')} description={t('admin.voiceVideo.queueSla.description')}>
       {!cp ? (
-        <Loading />
+        cpQuery.isError ? <p className="text-sm text-destructive">{t('admin.voiceVideo.loadFailed')}</p> : <Loading />
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile icon={Timer} label={t('admin.voiceVideo.queueSla.offerTimeout')} value={secs(cp.queue_offer_timeout_seconds ?? 25)} hint={t('admin.voiceVideo.queueSla.offerHint')} />
@@ -623,7 +623,10 @@ export default function VoiceVideoPage() {
   const { t } = useTranslation();
   // Controlled, so "Open RTC, TURN and network settings" on the Providers tab
   // can move to the Channels tab, where those settings live.
-  const [tab, setTab] = useState('overview');
+  // A link can name the tab it opens (?tab=recordings).
+  const [params] = useSearchParams();
+  const asked = params.get('tab');
+  const [tab, setTab] = useState<string>(TABS.find(([value]) => value === asked)?.[0] ?? 'overview');
   return (
     <div className="space-y-6">
       <AdminPageHeader icon={Video} title={t('admin.voiceVideo.title')} description={t('admin.voiceVideo.subtitle')} />

@@ -19,7 +19,7 @@ import {
 } from '@/components/admin/settings/SettingsFields';
 import { NotificationPanel, NotificationNote } from './NotificationPanel';
 import {
-  TEMPLATE_EVENT_TYPES, useDeviceFleet, useSendTestNotification,
+  TEMPLATE_EVENT_TYPES, useDeviceFleet, useSendTestNotification, transportReady,
   type PushEventType, type PushPlatformSettings, type TransportStatus,
 } from '@/hooks/useAdminNotifications';
 
@@ -40,6 +40,13 @@ function TransportRow({ label, children }: { label: string; children: ReactNode 
   );
 }
 
+function LoadedPill({ loaded, missingTone }: { loaded: boolean; missingTone: 'neutral' | 'danger' }) {
+  const { t } = useTranslation();
+  return loaded
+    ? <StatusPill tone="success" icon={CheckCircle2}>{t('admin.notifications.status.loaded')}</StatusPill>
+    : <StatusPill tone={missingTone} icon={XCircle}>{t('admin.notifications.status.notLoaded')}</StatusPill>;
+}
+
 export function NotificationStatusTab({
   transport,
   draft,
@@ -53,6 +60,7 @@ export function NotificationStatusTab({
 }) {
   const { t } = useTranslation();
   const fleet = useDeviceFleet();
+  const ready = transportReady(transport);
   const test = useSendTestNotification();
   const [eventType, setEventType] = useState<PushEventType>('new_message');
   const [locale, setLocale] = useState('en');
@@ -117,18 +125,19 @@ export function NotificationStatusTab({
 
       <NotificationPanel
         icon={Server}
-        tone={transport.configured ? 'success' : 'danger'}
+        tone={ready ? 'success' : 'danger'}
         heading={t('admin.notifications.status.transport')}
         caption={t('admin.notifications.status.transportHint')}
       >
         <div className="divide-y rounded-xl border">
           <TransportRow label={t('admin.notifications.status.credentials')}>
-            {transport.configured ? (
-              <StatusPill tone="success" icon={CheckCircle2}>{t('admin.notifications.status.loaded')}</StatusPill>
-            ) : (
-              <StatusPill tone="danger" icon={XCircle}>{t('admin.notifications.status.notLoaded')}</StatusPill>
-            )}
+            <LoadedPill loaded={transport.configured} missingTone={ready ? 'neutral' : 'danger'} />
           </TransportRow>
+          {transport.apns && (
+            <TransportRow label={t('admin.notifications.status.apns')}>
+              <LoadedPill loaded={transport.apns.configured} missingTone={ready ? 'neutral' : 'danger'} />
+            </TransportRow>
+          )}
           <TransportRow label={t('admin.notifications.status.firebaseProject')}>
             <bdi dir="ltr" data-latin-digits="" className="font-mono text-[12.5px] [overflow-wrap:anywhere]">{transport.projectId ?? '—'}</bdi>
           </TransportRow>
@@ -136,7 +145,7 @@ export function NotificationStatusTab({
             <bdi dir="ltr" data-latin-digits="" className="font-mono text-[12.5px] [overflow-wrap:anywhere]">{transport.clientEmailMasked ?? '—'}</bdi>
           </TransportRow>
         </div>
-        {!transport.configured && (
+        {!ready && (
           <NotificationNote tone="danger">{t('admin.notifications.status.transportMissingHint')}</NotificationNote>
         )}
       </NotificationPanel>
@@ -199,7 +208,7 @@ export function NotificationStatusTab({
           />
         </FieldGrid>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <Button className="shrink-0" onClick={runTest} disabled={test.isPending || !transport.configured || !active}>
+          <Button className="shrink-0" onClick={runTest} disabled={test.isPending || !ready || !active}>
             {test.isPending && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
             {t('admin.notifications.status.sendTest')}
           </Button>

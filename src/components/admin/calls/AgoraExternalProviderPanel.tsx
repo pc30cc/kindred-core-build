@@ -29,7 +29,12 @@ import {
   type AgoraConfigPublicView,
   type AgoraConfigPatch,
 } from '@/lib/admin-calls-api';
+import { keepTypedFields } from './typedFields';
 import { Cloud, ExternalLink, Loader2, Save, ShieldAlert } from 'lucide-react';
+
+/** The text fields that save when they lose focus. */
+const TYPED_FIELDS = ['app_id', 'region', 'webhook_url'] as const;
+const TYPED_STORAGE_FIELDS = ['storage_vendor', 'storage_bucket'] as const;
 
 export function AgoraExternalProviderPanel() {
   const { toast } = useToast();
@@ -37,6 +42,8 @@ export function AgoraExternalProviderPanel() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [cfg, setCfg] = useState<AgoraConfigPublicView | null>(null);
+  /** The last config the server confirmed: what a blur compares with, since `cfg` already holds the typed text. */
+  const [saved, setSaved] = useState<AgoraConfigPublicView | null>(null);
 
   // Local-only secret edit buffers. We never seed them from the server.
   const [appCertEdit, setAppCertEdit] = useState<string>('');
@@ -47,6 +54,7 @@ export function AgoraExternalProviderPanel() {
     try {
       const r = await fetchAgoraConfig();
       setCfg(r.agora);
+      setSaved(r.agora);
     } catch (e: unknown) {
       toast({
         title: t('admin.voiceVideo.agora.loadFailed' as TranslationKey),
@@ -68,7 +76,15 @@ export function AgoraExternalProviderPanel() {
     setSaving(true);
     try {
       const r = await updateAgoraConfig(patch);
-      setCfg(r.agora);
+      setCfg((cur) =>
+        cur && {
+          ...keepTypedFields(r.agora, cur, saved, patch, TYPED_FIELDS),
+          recording_config: keepTypedFields(
+            r.agora.recording_config, cur.recording_config, saved?.recording_config, patch.recording_config, TYPED_STORAGE_FIELDS,
+          ),
+        },
+      );
+      setSaved(r.agora);
       // Clear secret edit buffers after a successful save.
       if ('app_certificate' in patch) setAppCertEdit('');
       if ('token_secret' in patch) setTokenSecretEdit('');
@@ -143,7 +159,7 @@ export function AgoraExternalProviderPanel() {
               onChange={(e) => setCfg({ ...cfg, app_id: e.target.value })}
               onBlur={(e) => {
                 const v = e.target.value.trim();
-                if (v !== (cfg.app_id ?? '')) save({ app_id: v || null });
+                if (v !== (saved?.app_id ?? '')) save({ app_id: v || null });
               }}
               placeholder={t('admin.voiceVideo.agora.appIdPlaceholder' as TranslationKey)}
             />
@@ -155,7 +171,7 @@ export function AgoraExternalProviderPanel() {
               onChange={(e) => setCfg({ ...cfg, region: e.target.value })}
               onBlur={(e) => {
                 const v = e.target.value.trim();
-                if (v !== (cfg.region ?? '')) save({ region: v || null });
+                if (v !== (saved?.region ?? '')) save({ region: v || null });
               }}
               placeholder={t('admin.voiceVideo.agora.regionPlaceholder' as TranslationKey)}
             />
@@ -245,7 +261,7 @@ export function AgoraExternalProviderPanel() {
             onChange={(e) => setCfg({ ...cfg, webhook_url: e.target.value })}
             onBlur={(e) => {
               const v = e.target.value.trim();
-              if (v !== (cfg.webhook_url ?? '')) save({ webhook_url: v || null });
+              if (v !== (saved?.webhook_url ?? '')) save({ webhook_url: v || null });
             }}
             placeholder="https://your-host/api/calls/agora/webhook"
           />
@@ -261,7 +277,7 @@ export function AgoraExternalProviderPanel() {
           </div>
           <Switch
             checked={cfg.recording_config.enabled}
-            onCheckedChange={(v) => save({ recording_config: { ...cfg.recording_config, enabled: v } })}
+            onCheckedChange={(v) => save({ recording_config: { enabled: v } })}
             disabled={saving}
           />
         </div>
@@ -280,9 +296,9 @@ export function AgoraExternalProviderPanel() {
                 }
                 onBlur={(e) => {
                   const v = e.target.value.trim();
-                  if (v !== (cfg.recording_config.storage_vendor ?? '')) {
+                  if (v !== (saved?.recording_config.storage_vendor ?? '')) {
                     save({
-                      recording_config: { ...cfg.recording_config, storage_vendor: v || null },
+                      recording_config: { storage_vendor: v || null },
                     });
                   }
                 }}
@@ -301,9 +317,9 @@ export function AgoraExternalProviderPanel() {
                 }
                 onBlur={(e) => {
                   const v = e.target.value.trim();
-                  if (v !== (cfg.recording_config.storage_bucket ?? '')) {
+                  if (v !== (saved?.recording_config.storage_bucket ?? '')) {
                     save({
-                      recording_config: { ...cfg.recording_config, storage_bucket: v || null },
+                      recording_config: { storage_bucket: v || null },
                     });
                   }
                 }}

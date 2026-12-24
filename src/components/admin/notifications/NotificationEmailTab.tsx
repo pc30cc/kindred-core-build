@@ -126,6 +126,10 @@ export function NotificationEmailTab() {
       qc.invalidateQueries({ queryKey: ['notification-email-prefs'] });
     },
     onError: (err: Error) => {
+      // Back to what is saved: a refetch that answers the same data changes
+      // nothing on the page, so it cannot be left to it.
+      const stored = qc.getQueryData<AdminEmailState>(['admin-notification-email'])?.settings;
+      if (stored) setLocal(stored);
       qc.invalidateQueries({ queryKey: ['admin-notification-email'] });
       toast({
         title: t('admin.notifications.common.saveFailed'),

@@ -189,6 +189,7 @@ export function publicSubscription(sub: WorkspaceSubscriptionRow | null) {
     plan_id: sub.plan_id ?? null,
     billing_interval: sub.billing_interval ?? null,
     trial_end: sub.trial_end ?? null,
+    current_period_start: sub.current_period_start ?? null,
     current_period_end: sub.current_period_end ?? null,
     cancel_at_period_end: sub.cancel_at_period_end ?? null,
     past_due_since: sub.past_due_since ?? null,

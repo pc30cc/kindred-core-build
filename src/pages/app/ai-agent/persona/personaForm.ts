@@ -255,7 +255,7 @@ export function serverValues(s: AgentSettings, ctx: PersonaContext): PersonaValu
     stop_on_handoff: s.stop_on_handoff !== false,
     pause_auto_reply_after_human_reply: s.pause_auto_reply_after_human_reply !== false,
     max_replies_per_conversation: String(s.max_replies_per_conversation ?? 3),
-    max_replies_per_hour: String(s.max_replies_per_hour ?? 20),
+    max_replies_per_hour: String(s.max_replies_per_hour ?? 200),
     allowed_locales: effectiveLocales(s.allowed_locales, ctx.platformLocales),
     learning_enabled: s.learning_enabled !== false,
     auto_create_learning_candidates: s.auto_create_learning_candidates !== false,

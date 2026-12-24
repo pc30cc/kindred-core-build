@@ -170,7 +170,7 @@ function defaults(workspaceId: string): Omit<AgentSettings, 'id' | 'created_at' 
     fallback_message: DEFAULT_AI_FALLBACK_MESSAGE,
     handoff_keywords: DEFAULT_HANDOFF_KEYWORDS,
     max_replies_per_conversation: 3,
-    max_replies_per_hour: 20,
+    max_replies_per_hour: 200,
     allowed_locales: ['en','tr','fa'],
     show_sources_to_operator: true,
     show_sources_to_visitor: false,

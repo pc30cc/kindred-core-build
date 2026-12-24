@@ -30,6 +30,8 @@ const h = vi.hoisted(() => ({
   edition: 'international' as 'iran' | 'international',
   /** What a list read (await on the query) answers. */
   list: [] as Row[],
+  /** The stored plan cannot be read. */
+  unreadable: false,
   admin: true,
   planChanged: vi.fn(async () => ({ ok: true, backgrounded: false, skipped: true })),
 }));
@@ -58,7 +60,7 @@ function planClient() {
           payload = patch;
           return b;
         },
-        maybeSingle: async () => ({ data: h.plans.find((p) => p.id === filterId) ?? null, error: null }),
+        maybeSingle: async () => (h.unreadable ? { data: null, error: { message: 'statement timeout' } } : { data: h.plans.find((p) => p.id === filterId) ?? null, error: null }),
         single: async () => {
           if (mode === 'insert') {
             const row = { id: 'new-plan', ...payload };
@@ -161,6 +163,7 @@ function call(method: string, path: string, body?: unknown, token: string | null
 const PLAN_ID = 'plan-1';
 
 beforeEach(() => {
+  h.unreadable = false;
   h.edition = 'international';
   h.admin = true;
   h.inserts.length = 0;
@@ -256,6 +259,12 @@ describe('PUT /api/plans/admin/:planId', () => {
     // Without IRR nothing is mirrored.
     await call('PUT', `/api/plans/admin/${PLAN_ID}`, { ai_allowance: { USD: 500 } });
     expect(h.updates[2].patch).not.toHaveProperty('limits');
+  });
+
+  it('a stored plan that cannot be read is an error, and its limits stay', async () => {
+    h.unreadable = true;
+    expect((await call('PUT', `/api/plans/admin/${PLAN_ID}`, { ai_allowance: { IRR: 5_000_000 } })).status).toBe(500);
+    expect(h.updates).toEqual([]);
   });
 
   it('the plan form\'s whole payload passes', async () => {

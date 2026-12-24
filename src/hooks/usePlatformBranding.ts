@@ -38,7 +38,11 @@ export function useUpdatePlatformBranding() {
       );
       return branding;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['platform_branding'] }),
+    onSuccess: (saved) => {
+      // What was stored is known: a failed re-read never brings the old row back.
+      if (saved) qc.setQueryData(['platform_branding'], saved);
+      return qc.invalidateQueries({ queryKey: ['platform_branding'] });
+    },
   });
 }
 
@@ -194,6 +198,9 @@ export function useUpdatePlatformDomains() {
       );
       return domains;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['platform_domains'] }),
+    onSuccess: (saved) => {
+      if (saved) qc.setQueryData(['platform_domains'], saved);
+      return qc.invalidateQueries({ queryKey: ['platform_domains'] });
+    },
   });
 }

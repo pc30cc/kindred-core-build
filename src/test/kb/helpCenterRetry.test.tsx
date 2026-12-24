@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 
-vi.mock('@/lib/seoHead', () => ({ applySeoHead: () => {} }));
+vi.mock('@/lib/seoHead', () => ({ applySeoHead: () => {}, clearSeoHead: () => {} }));
 // The head's own test: helpCenterSpaBrandHead.test.tsx.
 vi.mock('@/pages/public/kb/HelpBrandHead', () => ({ HelpBrandHead: () => null }));
 

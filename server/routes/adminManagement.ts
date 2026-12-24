@@ -21,6 +21,7 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { isAiRoutingProtectedKey } from '../../shared/ai/modelRouting.js';
 import { insertAuditLogRows } from '../services/auditLog.js';
@@ -37,6 +38,7 @@ import { fixedDomainIds, isWebsiteRegistered, type DomainRowKey } from '../servi
 import { invalidateSignupPolicyCache } from '../services/auth/signupPolicy.js';
 import { invalidateSignupPlanCache } from '../services/billing/signupPlan.js';
 import { isParseableDate } from '../lib/dateInput.js';
+import { readCountedPage } from '../lib/pageParams.js';
 import { ilikeExact } from '../utils/ilike.js';
 import {
   attachUserDetailFaces, attachUserListFaces, attachWorkspaceDetailFaces, attachWorkspaceListFaces,
@@ -537,9 +539,7 @@ adminManagementRouter.get('/audit-logs', async (req, res) => {
     query = query.or(`action.ilike.%${s}%,entity_type.ilike.%${s}%,ip_address.ilike.%${s}%`);
   }
 
-  const { data, error, count } = await query
-    .order('created_at', { ascending: false })
-    .range(q.offset, q.offset + q.limit - 1);
+  const { data, error, count } = await readCountedPage(query.order('created_at', { ascending: false }), q.offset, q.limit);
   if (error) return res.status(500).json({ error: error.message });
 
   const logs = data || [];
@@ -971,16 +971,13 @@ function isKnownTimeZone(zone: string): boolean {
 
 const platformSettingsSchema = z.object({
   default_locale: z.string().min(2).max(10).optional(),
-  active_locales: z.array(z.string().min(2).max(10)).min(1).optional(),
+  active_locales: boundedArray(z.string().min(2).max(10), 50, 1).optional(),
   // An IANA zone the runtime knows (Super Admin → Branding → General picks
   // from them); anything else would break the schedules that fall back to it.
   timezone: z.string().min(1).max(100).refine(isKnownTimeZone, 'Unknown time zone').optional(),
   site_mode: z.string().min(1).max(50).optional(),
   region_mode: z.string().min(1).max(50).optional(),
   region_currency: z.string().max(20).nullable().optional(),
-  maintenance_mode: z.boolean().optional(),
-  maintenance_message: z.string().max(2000).nullable().optional(),
-  locale_billing_providers: z.record(z.string()).optional(),
   // Signup verification policy — see server/services/auth/signupPolicy.ts.
   signup_verification_method: z.enum(['link', 'otp']).optional(),
   signup_verification_gate: z.enum(['before', 'after']).optional(),

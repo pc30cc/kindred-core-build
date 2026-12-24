@@ -36,6 +36,7 @@
  */
 import express, { type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { authorizeWorkspaceAccessFor, isSeatLocked, requireUser, serverConfigOf } from '../lib/workspaceAuth.js';
@@ -272,14 +273,14 @@ onboardingRouter.get('/', async (req: Request, res: Response) => {
   }
 });
 
-const goalsSchema = z.array(z.enum(ONBOARDING_GOALS)).max(ONBOARDING_GOALS.length);
+const goalsSchema = boundedArray(z.enum(ONBOARDING_GOALS), ONBOARDING_GOALS.length);
 
 const updateSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('tour'),
     outcome: z.enum(['completed', 'skipped']),
     goals: goalsSchema.optional(),
-    tips: z.array(z.enum(ONBOARDING_TIPS)).max(ONBOARDING_TIPS.length).optional(),
+    tips: boundedArray(z.enum(ONBOARDING_TIPS), ONBOARDING_TIPS.length).optional(),
   }),
   z.object({ action: z.literal('goals'), goals: goalsSchema }),
   z.object({ action: z.literal('tip'), tip: z.enum(ONBOARDING_TIPS) }),

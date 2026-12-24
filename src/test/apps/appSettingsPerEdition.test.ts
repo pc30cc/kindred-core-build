@@ -386,6 +386,20 @@ describe('mobile app settings', () => {
     expect(JSON.stringify(res.body.settings)).not.toMatch(/webyar/i);
   });
 
+  it('checks one value of a pair beside the stored other one', async () => {
+    state.edition = 'iran';
+    state.tables.mobile_app_settings = [{ ...webyarRow(), android_min_sdk: 26, android_target_sdk: 35, android_firebase_app_id: '1:123456789012:android:0123456789abcdef', android_firebase_sender_id: '123456789012' }];
+    const before = snapshot('mobile_app_settings', 'iran');
+    const put = (body: Row) => request(app()).put('/api/admin/mobile-app/settings').send(body);
+    for (const [body, path] of [[{ android_min_sdk: 36 }, 'android_min_sdk'], [{ android_target_sdk: 25 }, 'android_min_sdk'], [{ android_firebase_sender_id: '999999999999' }, 'android_firebase_sender_id']] as const) {
+      const res = await put(body);
+      expect([body, res.status, res.body.issues?.map((i: Row) => i.path)]).toEqual([body, 400, [path]]);
+    }
+    expect(snapshot('mobile_app_settings', 'iran')).toEqual(before);
+    expect((await put({ android_min_sdk: 28 })).status).toBe(200);
+    expect((await put({ android_firebase_sender_id: null })).status).toBe(200);
+  }, 15_000);
+
   it("the first save abroad creates RESPOK's row with RESPOK's identity, and leaves WebYar's alone", async () => {
     state.tables.mobile_app_settings = [webyarRow()];
     const iranBefore = snapshot('mobile_app_settings', 'iran');
@@ -438,6 +452,18 @@ describe('mobile app settings', () => {
     expect(res.body.error).toContain('ios_app_support_url: https, mailto: or tel: required');
     expect(res.body.issues.map((i: { path: string }) => i.path)).toEqual(['ads_max_per_day', 'ios_app_support_url']);
     expect(writes()).toEqual([]);
+  });
+
+  it('a promotion keeps a link the app can open: a bare domain gets https, another scheme is refused', async () => {
+    state.tables.mobile_app_settings = [webyarRow()];
+    const save = (cta_url: string) => request(app()).put('/api/admin/mobile-app/settings')
+      .send({ ads_banner: { cta_url, image_url: '', text: { en: { title: 'Hi' } } } });
+    expect((await save('example.com/pricing')).status).toBe(200);
+    expect(rowOf('mobile_app_settings', 'iran')?.ads_banner)
+      .toEqual({ cta_url: 'https://example.com/pricing', image_url: null, text: { en: { title: 'Hi' } } });
+    const refused = await save('http://example.com/pricing');
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toContain('ads_banner.cta_url: ');
   });
 
   it('the Iranian edition is exactly as before', async () => {

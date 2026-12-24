@@ -12,6 +12,7 @@ import { Wrench, Link2, Clock, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { fromLocalInput, toLocalInput } from '@/lib/localDateTime';
 import {
   SettingsSection, FieldGrid, TextField, TextAreaField, SwitchField,
 } from '@/components/admin/settings/SettingsFields';
@@ -22,11 +23,9 @@ import {
   type MacosAppSettings,
 } from '@/hooks/useMacosApp';
 import {
-  fromLocalInput,
   hasMaintenanceMessage,
   isHttpsOrEmpty,
   isValidDateOrEmpty,
-  toLocalInput,
 } from './macosModel';
 import { MacosNote } from './MacosNote';
 import { cn } from '@/lib/utils';

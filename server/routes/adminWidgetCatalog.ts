@@ -22,6 +22,7 @@
 import { Router } from 'express';
 import type { Request } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
@@ -65,14 +66,14 @@ const nameText = z.string().max(CHAT_TEMPLATE_NAME_MAX * 4).nullable().optional(
 
 export const widgetCatalogSchema = z.object({
   defaultId: z.string().min(1).max(32),
-  templates: z.array(z.object({
+  templates: boundedArray(z.object({
     id: z.string().min(1).max(32),
     enabled: z.boolean(),
     order: z.number().int().min(0).max(CHAT_TEMPLATE_ORDER_MAX).optional(),
     name: z.object({ fa: nameText, en: nameText, tr: nameText }).strict().optional(),
     // Checked per key and value by shared/chatTemplateCatalog.ts.
     options: z.record(z.string(), z.unknown()).optional(),
-  }).strict()).min(1).max(16),
+  }).strict(), 16, 1),
 }).strict();
 
 /** What the page edits: each value an option may take (the first is the code's default). */

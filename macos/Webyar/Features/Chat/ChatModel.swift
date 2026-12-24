@@ -112,7 +112,7 @@ final class ChatOutbox {
 
     /// `now` without the words that went out at its start. Words changed since stay whole: which of
     /// them went is the operator's to tell.
-    private static func typed(since sent: String, in now: String) -> String {
+    nonisolated static func typed(since sent: String, in now: String) -> String {
         let text = now.drop(while: \.isWhitespace)
         guard !sent.isEmpty, text.hasPrefix(sent) else { return now }
         let rest = text.dropFirst(sent.count)

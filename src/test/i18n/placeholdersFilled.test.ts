@@ -115,8 +115,8 @@ describe('values in translated texts', () => {
   });
 
   it('a text with values is never shown without them', () => {
-    // These two show the braces on purpose: they tell the admin what to write.
-    const aboutBraces = new Set(['admin.notifications.templates.variables', 'admin.mapGeo.tiles.urlTemplateHint']);
+    // These show the braces on purpose: they tell the admin what to write.
+    const aboutBraces = new Set(['admin.notifications.templates.variables', 'admin.mapGeo.tiles.urlTemplateHint', 'admin.mapGeo.tiles.unknownPlaceholder']);
     const wrong: string[] = [];
     for (const { where, key, hasParams, params, filled } of all) {
       if (aboutBraces.has(key)) continue;

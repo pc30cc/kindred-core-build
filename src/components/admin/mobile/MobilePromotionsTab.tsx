@@ -26,6 +26,7 @@ import {
   SettingsSection, FieldGrid, TextField, TextAreaField, SwitchField,
 } from '@/components/admin/settings/SettingsFields';
 import type { MobileAppSettings } from '@/hooks/useMobileApp';
+import { isValidUrl, normalizeUrl } from '@/components/admin/settings/links';
 import { pacingInvalid } from './fieldRules';
 
 const LOCALES = ['en', 'fa', 'tr'] as const;
@@ -54,6 +55,13 @@ export function MobilePromotionsTab({
     set({ [slot]: { ...creative(slot), [key]: value } } as Partial<MobileAppSettings>);
   };
 
+  /** The address as it will be saved: the app opens https links only. */
+  const completeUrl = (slot: Slot, key: 'cta_url' | 'image_url') => {
+    const typed = creative(slot)[key] ?? '';
+    const complete = normalizeUrl(typed) ?? '';
+    if (complete !== typed) setShared(slot, key, complete);
+  };
+
   const setText = (
     slot: Slot,
     locale: Locale,
@@ -76,8 +84,8 @@ export function MobilePromotionsTab({
     creative(slot).text?.[locale]?.[key] ?? '';
 
   const hasExternalLink = LOCALES.length > 0 && (
-    /^https:\/\//i.test(creative('ads_banner').cta_url ?? '')
-    || /^https:\/\//i.test(creative('ads_fullscreen').cta_url ?? '')
+    /^https:\/\//i.test(normalizeUrl(creative('ads_banner').cta_url) ?? '')
+    || /^https:\/\//i.test(normalizeUrl(creative('ads_fullscreen').cta_url) ?? '')
   );
 
   const localeLabel: Record<Locale, string> = { en: 'English', fa: 'فارسی', tr: 'Türkçe' };
@@ -89,6 +97,8 @@ export function MobilePromotionsTab({
         hint={t('admin.mobileApp.promotions.ctaUrlHint') as string}
         value={creative(slot).cta_url ?? ''}
         onChange={(v) => setShared(slot, 'cta_url', v)}
+        onBlur={() => completeUrl(slot, 'cta_url')}
+        invalid={!isValidUrl(creative(slot).cta_url)}
         placeholder="https://"
         dir="ltr"
       />
@@ -97,6 +107,8 @@ export function MobilePromotionsTab({
         hint={t('admin.mobileApp.promotions.imageUrlHint') as string}
         value={creative(slot).image_url ?? ''}
         onChange={(v) => setShared(slot, 'image_url', v)}
+        onBlur={() => completeUrl(slot, 'image_url')}
+        invalid={!isValidUrl(creative(slot).image_url)}
         placeholder="https://"
         dir="ltr"
       />

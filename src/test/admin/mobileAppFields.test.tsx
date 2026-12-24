@@ -5,7 +5,7 @@
  */
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { I18nProvider } from '@/i18n';
 import type { MobileAppSettings } from '@/hooks/useMobileApp';
 
@@ -64,5 +64,22 @@ describe('a value the server would refuse is red where it was typed', () => {
     expect(await red(MobileIdentityTab, all('https://'))).toEqual(Object.fromEntries(links.map((key) => [key, false])));
     expect(await red(MobileReviewTab, { account_deletion_url: 'example.com/delete' })).toEqual({ account_deletion_url: true });
     expect(await red(MobileReviewTab, { account_deletion_url: 'https://example.com/delete' })).toEqual({ account_deletion_url: false });
+  }, 15_000);
+
+  it('the link and the picture of a promotion: https, and a bare domain is completed when it is left', async () => {
+    const show = (cta_url: string) => {
+      const set = vi.fn();
+      const draft = { ...(MOBILE_APP_DEFAULTS as unknown as MobileAppSettings), ads_banner: { cta_url } } as MobileAppSettings;
+      render(<I18nProvider initialLocale="en"><MobilePromotionsTab draft={draft} set={set} /></I18nProvider>);
+      return set;
+    };
+    show('http://example.com/pricing');
+    expect((await screen.findByDisplayValue('http://example.com/pricing')).className).toContain('border-destructive');
+    cleanup();
+    const set = show('example.com/pricing');
+    const field = await screen.findByDisplayValue('example.com/pricing');
+    expect(field.className).not.toContain('border-destructive');
+    fireEvent.blur(field);
+    expect(set).toHaveBeenCalledWith({ ads_banner: { cta_url: 'https://example.com/pricing' } });
   }, 15_000);
 });

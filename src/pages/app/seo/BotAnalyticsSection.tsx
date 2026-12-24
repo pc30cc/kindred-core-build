@@ -41,6 +41,7 @@ import { useArtCharts } from '@/themes/art/charts/useArtCharts';
 import { ArtTrend } from '@/themes/art/charts/ArtTrend';
 import { ArtBarList } from '@/themes/art/charts/ArtBarList';
 import { prettyUrl } from '@/lib/prettyUrl';
+import { limitIsUnlimited } from '@/lib/planLimitLabel';
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip,
 } from 'recharts';
@@ -494,8 +495,8 @@ function ImportLogButton({ workspaceId }: { workspaceId: string }) {
               onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
               className="text-xs file:me-3 file:rounded-md file:border-0 file:bg-muted file:px-3 file:py-1.5 file:text-xs file:font-medium"
             />
-            {maxLines > 0 && (
-              <p className="text-[11px] text-muted-foreground">{t('seo.botAnalytics.import.maxLinesNote', { count: maxLines })}</p>
+            {maxLines !== 0 && (
+              <p className="text-[11px] text-muted-foreground">{limitIsUnlimited(limitsData, 'bot_analytics_max_log_lines') ? t('seo.limits.unlimitedHint') : t('seo.botAnalytics.import.maxLinesNote', { count: maxLines })}</p>
             )}
           </div>
 

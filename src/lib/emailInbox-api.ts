@@ -33,6 +33,8 @@ export interface EmailAttachmentView {
   url: string | null;
   /** Signed-in API path for the file (`/api/email-inbox/...`); Gmail attachments have only this. */
   downloadPath?: string;
+  /** The mail had this file and it could not be stored: `filename` says so, and there is nothing to download. */
+  missing?: boolean;
 }
 
 export interface EmailMessageView {

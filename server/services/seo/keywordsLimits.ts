@@ -27,11 +27,12 @@ export const SEO_KEYWORDS_PLAN_KEYS = [
 
 export interface ResolvedSeoKeywordsLimits {
   limits: SeoKeywordsLimits;
+  unlimited: string[];
   planSlug: string | null;
   planName: string | null;
 }
 
 export async function resolveKeywordsLimits(config: ServerConfig, workspaceId: string): Promise<ResolvedSeoKeywordsLimits> {
   const info = await readServicePlanInfo(config, workspaceId);
-  return { ...servicePlanIdentity(info), limits: registryLimits(info, SEO_KEYWORDS_PLAN_KEYS) };
+  return { ...servicePlanIdentity(info), ...registryLimits(info, SEO_KEYWORDS_PLAN_KEYS) };
 }

@@ -351,15 +351,18 @@ export default function LiveQueuePage() {
   }, [rawQueue, settingsBundle]);
 
   /**
-   * A call in progress that is this operator's and is not open here (the page
-   * was reloaded, or they answered on another device): answering it again
-   * joins its room.
+   * A call in progress that is this operator's, or that they handed over and
+   * no colleague has taken yet, and is not open here (the page was reloaded,
+   * or they answered on another device): answering it again joins its room.
    */
   const { data: activeCalls } = useCallCenterCalls(
     workspace?.id, { status: 'active', limit: 200 }, { refetchInterval: 10_000 },
   );
-  const callToReturnTo = deskCall || !user?.id ? null : (activeCalls?.calls ?? []).find(
-    (c) => c.state === 'active' && c.assigned_agent_id === user.id
+  const handedOverByMe = (data?.still_on ?? []).flatMap((q) => q.call_session ?? []);
+  const callToReturnTo = deskCall || !user?.id ? null : [
+    ...(activeCalls?.calls ?? []).filter((c) => c.assigned_agent_id === user.id), ...handedOverByMe,
+  ].find(
+    (c) => c.state === 'active'
       && !rawQueue.some((q) => q.call_session_id === c.id)
       // The list is read less often than the call on screen, which may be over.
       && !(detail?.call.id === c.id && detail.call.state !== 'active'),
@@ -442,12 +445,13 @@ export default function LiveQueuePage() {
   // One call at a time: a second answer would leave the first visitor alone.
   const answeringRef = useRef(false);
   const cannotAnswer = !!deskCall || busy !== null;
-  async function accept(callId: string) {
+  /** `back`: into a call that is theirs already, never one a colleague has by now. */
+  async function accept(callId: string, back = false) {
     if (!workspace || deskCall || answeringRef.current) return;
     answeringRef.current = true;
     setBusy(callId);
     try {
-      const r = await callCenterApi.acceptCall(workspace.id, callId);
+      const r = await callCenterApi.acceptCall(workspace.id, callId, back);
       const connect = r.connect;
       // The row that was answered is the authoritative source for the call
       // type: `detail` may be of another selection.
@@ -689,7 +693,7 @@ export default function LiveQueuePage() {
                     || t('callCenter.common.anonymousVisitor')}
                 </div>
                 <p className="text-[11px] text-muted-foreground">{t('callCenter.desk.callStillOnHint')}</p>
-                <Button size="sm" className="h-7 w-full text-xs max-md:h-11" onClick={() => accept(callToReturnTo.id)} disabled={cannotAnswer}>
+                <Button size="sm" className="h-7 w-full text-xs max-md:h-11" onClick={() => accept(callToReturnTo.id, true)} disabled={cannotAnswer}>
                   {busy === callToReturnTo.id
                     ? <Loader2 className="h-3 w-3 animate-spin" />
                     : <><PhoneCall className="me-1 h-3 w-3" />{t('callCenter.desk.returnToCall')}</>}

@@ -2,8 +2,8 @@
  * The way back to a call the operator is still in, on every page of the
  * panel: after a reload the visitor is alone in it until the operator is back.
  * Drawn by DeskCallProvider for the call this browser was in (deskCallMemory),
- * and shown only while the server says it is on and theirs, and no tab has it
- * open. On its workspace's Live Desk the desk leads back itself.
+ * and shown only while the server says it is on and theirs (or handed over by
+ * them and not taken by a colleague yet), and no tab has it open. On its workspace's Live Desk the desk leads back itself.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -13,6 +13,7 @@ import { useTranslation } from '@/i18n';
 import { useAuth } from '@/features/auth/AuthContext';
 import { callCenterApi, type CallSession } from '@/lib/call-center-api';
 import { callActionErrorMessage } from '@/features/calls/callLabels';
+import { handOverOf } from '@/features/calls/handOver';
 import { deskCallIsHeld, type LeftDeskCall } from '@/features/calls/deskCallMemory';
 import { ReturnToCallCard } from '@/features/calls/ReturnToCallCard';
 import type { DeskCallStart } from '@/features/calls/DeskCallContext';
@@ -38,9 +39,10 @@ export default function ReturnToDeskCall({ left, start, onDone }: {
   const look = useCallback(async (isCurrent: () => boolean) => {
     if (await deskCallIsHeld(callId)) { if (isCurrent()) setRow(null); return; }
     try {
-      const { call } = await callCenterApi.getCall(workspaceId, callId);
+      const { call, events } = await callCenterApi.getCall(workspaceId, callId);
       if (!isCurrent()) return;
-      if (call.state === 'active' && call.assigned_agent_id === userId) setRow(call);
+      const waits = call.transfer_from_agent_id === userId && handOverOf(call, events, userId) === 'waiting';
+      if (call.state === 'active' && (call.assigned_agent_id === userId || waits)) setRow(call);
       else onDone();
     } catch (e) {
       // Gone, or not to be seen by this account; anything else is asked again.

@@ -110,15 +110,15 @@ export function computeOperatorState(
 export { PRESENCE_HEARTBEAT_MS, PRESENCE_LIVENESS_MS } from './operatorPresenceSource.js';
 
 /**
- * The source of a beat that names none: the desktop and phone apps, and
- * panels from before migration 282b. Such a client never sends a beacon, so
- * its part of the lease only expires.
+ * The source of a beat that names none: the desktop apps, and panels from
+ * before migration 282b. Such a client never says that it leaves, so its part
+ * of the lease only expires. (The Android app names itself, `app-<uuid>`.)
  */
 export const LEGACY_PRESENCE_SOURCE = '_';
 
 const PRESENCE_SOURCE_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
-/** A panel tab's source id as the client sent it, or null when it is not one. */
+/** A panel tab's or an app's source id as the client sent it, or null when it is not one. */
 export function presenceSourceOf(value: unknown): string | null {
   return typeof value === 'string' && PRESENCE_SOURCE_RE.test(value) ? value : null;
 }
@@ -143,8 +143,8 @@ export function __resetPresenceSourcesProbe(): void {
 /**
  * Records a live-presence lease beat: one row per (workspace, operator), no
  * history. Since migration 282b the row also records which source beat
- * (`source`: a panel tab's id, else LEGACY_PRESENCE_SOURCE), so the beacon of
- * a tab that went away ends only that tab's part (endOperatorPresenceSource).
+ * (`source`: a panel tab's or an app's id, else LEGACY_PRESENCE_SOURCE), so the
+ * leave of one that went away ends only its own part (endOperatorPresenceSource).
  * Before 282b — the function is missing — the plain upsert, as always.
  */
 export async function recordOperatorPresenceBeat(
@@ -182,7 +182,7 @@ export async function recordOperatorPresenceBeat(
 }
 
 /**
- * A panel tab went away (its beacon, R-11): its part of the operator's lease
+ * A panel tab or an app went away (its leave, R-11): its part of the operator's lease
  * ends now instead of in up to PRESENCE_LIVENESS_MS. 'present': another tab
  * or app of theirs beat within the window, so they are still here; 'gone':
  * nothing else holds the lease, so routing and teammates no longer see them

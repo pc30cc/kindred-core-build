@@ -41,6 +41,14 @@ struct ReplyDraft {
         text.trimmingCharacters(in: .whitespacesAndNewlines) == other.text.trimmingCharacters(in: .whitespacesAndNewlines)
             && attachments.map(\.id) == other.attachments.map(\.id)
     }
+
+    /// What stays of it once `sent` has gone out: the words and the files added since.
+    func added(since sent: ReplyDraft) -> ReplyDraft {
+        var left = self
+        left.text = ChatOutbox.typed(since: sent.text.trimmingCharacters(in: .whitespacesAndNewlines), in: text)
+        left.attachments.removeAll { file in sent.attachments.contains { $0.id == file.id } }
+        return left
+    }
 }
 
 /// Half-written replies, each kept for its own thread while another one is open.
@@ -53,9 +61,9 @@ struct ReplyDrafts {
 
     mutating func take(_ thread: String) -> ReplyDraft? { byThread.removeValue(forKey: thread) }
 
-    /// It went after its thread was left: let go of, unless it was changed since.
+    /// It went after its thread was left: only what was added since stays.
     mutating func sent(_ draft: ReplyDraft, in thread: String) {
-        if byThread[thread]?.isSameMail(as: draft) == true { byThread[thread] = nil }
+        if let kept = byThread[thread] { keep(kept.added(since: draft), for: thread) }
     }
 
     /// It failed after its thread was left: there again, unless something newer already is.
@@ -85,6 +93,16 @@ struct ReplyDrafts {
 struct NewMailDraft {
     var to = "", cc = "", bcc = "", subject = "", text = ""
     var files: [OutgoingAttachment] = []
+
+    /// What stays of it once `sent` has gone out: the words and the files added since, or all of it when
+    /// it is for someone else by then. Nil when that is nothing.
+    func added(since sent: NewMailDraft) -> NewMailDraft? {
+        guard to == sent.to, cc == sent.cc, bcc == sent.bcc, subject == sent.subject else { return self }
+        var left = self
+        left.text = ChatOutbox.typed(since: sent.text.trimmingCharacters(in: .whitespacesAndNewlines), in: text)
+        left.files.removeAll { file in sent.files.contains { $0.id == file.id } }
+        return left.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && left.files.isEmpty ? nil : left
+    }
 }
 
 /// Mails that had not gone out when the place they were written in was gone: a new one's window closed,
@@ -360,7 +378,12 @@ final class EmailModel {
     /// The open thread is being left: what is in its reply box waits for it.
     private func keepReply() {
         guard let id = selectedId else { return }
-        replyDrafts.keep(ReplyDraft(mode: replyMode, text: replyText, attachments: replyAttachments, addresses: replyAddresses), for: id)
+        replyDrafts.keep(written, for: id)
+    }
+
+    /// What the reply box holds now.
+    private var written: ReplyDraft {
+        ReplyDraft(mode: replyMode, text: replyText, attachments: replyAttachments, addresses: replyAddresses)
     }
 
     private func openThread(_ id: String, markRead: Bool) async {
@@ -530,8 +553,11 @@ final class EmailModel {
                                subject: subject, body: body, attachments: staged)
                 // Only the thread it was written in: another one may be open, with its own draft, by now.
                 if selectedId == threadId {
-                    replyText = ""
-                    replyAttachments = []
+                    // Words and files added while it was on its way are the next mail.
+                    let left = written.added(since: draft)
+                    replyText = left.text
+                    replyAttachments = left.attachments
+                    addressesKept = !left.isEmpty
                     notice = (.success, s["emailSent"])
                     await openThread(threadId, markRead: false)
                 } else {

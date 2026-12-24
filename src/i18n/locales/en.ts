@@ -4771,19 +4771,6 @@ const en = {
         title: 'Global kill-switch',
         hint: 'When off, no workspace can see or use the Call Center.',
       },
-      disabledMessage: {
-        label: 'Disabled message',
-        hint: 'Shown in the widget when the Call Center is disabled. Provide per-locale text.',
-        defaultLocale: 'Default',
-        advancedJson: 'Advanced JSON editor',
-        jsonError: 'JSON error:',
-        placeholder: 'Call center is currently unavailable.',
-        placeholders: {
-          en: "Call center is currently unavailable.",
-          fa: "مرکز تماس در حال حاضر در دسترس نیست.",
-          tr: "Çağrı merkezi şu anda kullanılamıyor.",
-        },
-      },
       featureToggles: {
         title: 'Feature toggles',
         core: 'Core',
@@ -4914,7 +4901,6 @@ const en = {
         saved: 'Saved',
         cacheInvalidated: 'Cache invalidated',
         saveFailed: 'Save failed',
-        invalidJson: 'Disabled message JSON is invalid',
       },
     },
   },

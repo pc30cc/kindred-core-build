@@ -4753,19 +4753,6 @@ const fa: TranslationKeys = {
         title: 'کلید قطع کلی',
         hint: 'وقتی خاموش است، هیچ فضای کاری نمی‌تواند مرکز تماس را ببیند یا استفاده کند.',
       },
-      disabledMessage: {
-        label: 'پیام غیرفعال بودن',
-        hint: 'وقتی مرکز تماس غیرفعال است در ویجت نشان داده می‌شود. متن هر زبان را وارد کنید.',
-        defaultLocale: 'پیش‌فرض',
-        advancedJson: 'ویرایشگر پیشرفتهٔ JSON',
-        jsonError: 'خطای JSON:',
-        placeholder: 'مرکز تماس در حال حاضر در دسترس نیست.',
-        placeholders: {
-          en: "Call center is currently unavailable.",
-          fa: "مرکز تماس در حال حاضر در دسترس نیست.",
-          tr: "Çağrı merkezi şu anda kullanılamıyor.",
-        },
-      },
       featureToggles: {
         title: 'کلیدهای ویژگی',
         core: 'هسته',
@@ -4896,7 +4883,6 @@ const fa: TranslationKeys = {
         saved: 'ذخیره شد',
         cacheInvalidated: 'کش پاک شد',
         saveFailed: 'ذخیره ناموفق',
-        invalidJson: 'JSON پیام غیرفعال نامعتبر است',
       },
     },
   },

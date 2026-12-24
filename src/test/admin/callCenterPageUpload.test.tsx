@@ -14,7 +14,8 @@ import en from '@/i18n/locales/en';
 const api = vi.hoisted(() => ({
   settings: {} as Record<string, unknown>, saved: [] as Array<Record<string, unknown>>, reads: 0, listAnswers: Promise.resolve(),
 }));
-vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn(), useToast: () => ({ toast: vi.fn() }) }));
+const toast = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/use-toast', () => ({ toast, useToast: () => ({ toast: vi.fn() }) }));
 vi.mock('@/lib/call-center-api', async (orig) => {
   const actual = await orig<typeof import('@/lib/call-center-api')>();
   return {
@@ -48,11 +49,12 @@ import AdminCallCenterPage from '@/pages/admin/CallCenterPage';
 const words = en.callCenter.adminPage;
 let client: QueryClient;
 beforeEach(() => {
+  toast.mockClear();
   api.saved = [];
   api.reads = 0;
   api.listAnswers = Promise.resolve();
   api.settings = {
-    call_center_enabled: true, disabled_message: {}, ringback_enabled: false, ringback_mode: 'tone', ringback_music_path: null,
+    call_center_enabled: true, disabled_message: { tr: 'Closed' }, max_queue_size_per_workspace: 50, ringback_enabled: false, ringback_mode: 'tone', ringback_music_path: null,
     ringback_music_url: null, ringback_queue_audio_paths: { 1: 'one.mp3' }, max_concurrent_calls_per_workspace: 5,
   };
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -66,9 +68,15 @@ async function openPage() {
       <I18nProvider initialLocale="en" initialTranslations={en}><MemoryRouter><AdminCallCenterPage /></MemoryRouter></I18nProvider>
     </QueryClientProvider>,
   );
-  return screen.findByPlaceholderText(words.disabledMessage.placeholders.tr);
+  await screen.findByRole('tab', { name: words.tabs.limits });
 }
-const openAndType = async () => fireEvent.change(await openPage(), { target: { value: 'Closed today' } });
+const queueSize = () => screen.getByLabelText(words.limits.maxQueue) as HTMLInputElement;
+/** One unsaved change: the queue's size, on the limits tab. */
+async function openAndType(value = '12') {
+  await openPage();
+  tab(words.tabs.limits);
+  fireEvent.change(queueSize(), { target: { value } });
+}
 const files = () => Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]'));
 const upload = (input: HTMLInputElement) => act(async () => {
   fireEvent.change(input, { target: { files: [new File(['x'], 'x.mp3', { type: 'audio/mpeg' })] } });
@@ -86,10 +94,10 @@ describe('uploading an audio file', () => {
     tab(words.tabs.ringback);
     await upload(files()[0]);
     await upload(files()[3]);
-    // The uploads are stored already: only the message is left to save.
-    expect(await saveNow()).toEqual({ disabled_message: { tr: 'Closed today' } });
+    // The uploads are stored already: only the limit is left to save.
+    expect(await saveNow()).toEqual({ max_queue_size_per_workspace: 12 });
     expect(api.settings).toMatchObject({
-      disabled_message: { tr: 'Closed today' },
+      max_queue_size_per_workspace: 12,
       ringback_mode: 'music', ringback_enabled: true, ringback_music_path: 'm.mp3',
       ringback_queue_audio_paths: { 1: 'one.mp3', 2: 'q.mp3' },
     });
@@ -101,25 +109,10 @@ describe('uploading an audio file', () => {
     await readAgain();
     tab(words.tabs.limits);
     expect(await screen.findByDisplayValue('9')).toBeTruthy();
-    tab(words.tabs.kill);
-    expect((screen.getByPlaceholderText(words.disabledMessage.placeholders.tr) as HTMLTextAreaElement).value).toBe('Closed today');
+    expect(queueSize().value).toBe('12');
     tab(words.tabs.ringback);
-    expect(await saveNow()).toEqual({ disabled_message: { tr: 'Closed today' } });
+    expect(await saveNow()).toEqual({ max_queue_size_per_workspace: 12 });
     expect(api.settings).toMatchObject({ max_concurrent_calls_per_workspace: 9 });
-  });
-
-  it('keeps a JSON text that is not finished yet', async () => {
-    await openPage();
-    fireEvent.click(screen.getByRole('button', { name: words.disabledMessage.advancedJson }));
-    const json = () => document.querySelector('textarea')!;
-    fireEvent.change(json(), { target: { value: '{"tr": "Closed' } });
-    api.settings = { ...api.settings, disabled_message: { tr: 'Another text' }, max_concurrent_calls_per_workspace: 9 };
-    await readAgain();
-    tab(words.tabs.limits);
-    expect(await screen.findByDisplayValue('9')).toBeTruthy();
-    tab(words.tabs.kill);
-    fireEvent.click(screen.getByRole('button', { name: words.disabledMessage.advancedJson }));
-    expect(json().value).toBe('{"tr": "Closed');
   });
 
   it('after a save nothing is left waiting: the page shows what is read next', async () => {
@@ -145,7 +138,7 @@ describe('saving', () => {
     // Saved in another window; this one has read nothing since.
     api.settings = { ...api.settings, call_center_enabled: false, max_concurrent_calls_per_workspace: 9 };
     tab(words.tabs.ringback);
-    expect(await saveNow()).toEqual({ disabled_message: { tr: 'Closed today' } });
+    expect(await saveNow()).toEqual({ max_queue_size_per_workspace: 12 });
     expect(api.settings).toMatchObject({ call_center_enabled: false, max_concurrent_calls_per_workspace: 9 });
     // And the page shows it from the read that follows.
     tab(words.tabs.limits);
@@ -164,5 +157,22 @@ describe('saving', () => {
     fireEvent.click(screen.getByRole('button', { name: words.ringback.saveBtn }));
     await waitFor(() => expect(api.saved).toHaveLength(2));
     expect(api.saved[1]).toEqual({ max_concurrent_calls_per_workspace: 7 });
+  });
+
+  it('a limit left empty is asked for by name, never saved as 0', async () => {
+    await openAndType('');
+    expect(queueSize().value).toBe('');
+    tab(words.tabs.ringback);
+    fireEvent.click(screen.getByRole('button', { name: words.ringback.saveBtn }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      variant: 'destructive', description: expect.stringContaining(words.limits.maxQueue),
+    })));
+    expect(api.saved).toEqual([]);
+  });
+
+  it('offers no text a visitor never sees, and leaves the stored one alone', async () => {
+    await openPage();
+    expect(screen.queryByDisplayValue('Closed')).toBeNull();
+    expect(document.querySelector('textarea')).toBeNull();
   });
 });

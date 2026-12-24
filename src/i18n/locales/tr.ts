@@ -4757,19 +4757,6 @@ const tr: TranslationKeys = {
         title: 'Genel kapatma anahtarı',
         hint: 'Kapalıyken hiçbir çalışma alanı Çağrı Merkezini göremez veya kullanamaz.',
       },
-      disabledMessage: {
-        label: 'Devre dışı mesajı',
-        hint: 'Çağrı Merkezi devre dışıyken widget\'ta gösterilir. Her dil için metin girin.',
-        defaultLocale: 'Varsayılan',
-        advancedJson: 'Gelişmiş JSON düzenleyici',
-        jsonError: 'JSON hatası:',
-        placeholder: 'Çağrı merkezi şu anda kullanılamıyor.',
-        placeholders: {
-          en: "Call center is currently unavailable.",
-          fa: "مرکز تماس در حال حاضر در دسترس نیست.",
-          tr: "Çağrı merkezi şu anda kullanılamıyor.",
-        },
-      },
       featureToggles: {
         title: 'Özellik anahtarları',
         core: 'Temel',
@@ -4900,7 +4887,6 @@ const tr: TranslationKeys = {
         saved: 'Kaydedildi',
         cacheInvalidated: 'Önbellek temizlendi',
         saveFailed: 'Kaydedilemedi',
-        invalidJson: 'Devre dışı mesajı JSON\'u geçersiz',
       },
     },
   },

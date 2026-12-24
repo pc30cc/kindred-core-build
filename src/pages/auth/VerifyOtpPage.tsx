@@ -10,13 +10,14 @@
  * it belongs to; the address is never taken from the URL.
  */
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
 import { useAuth } from '@/features/auth/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { LanguageSelector } from '@/components/auth/LanguageSelector';
 import { ShieldCheck, Loader2, RefreshCw, Home } from 'lucide-react';
+import { inAppRedirect } from '@/lib/inAppRedirect';
 import { toast } from '@/lib/toast';
 import { startEmailOtp, resendEmailOtp, verifyEmailOtp, EmailOtpError, type EmailOtpChallenge } from '@/lib/emailOtp';
 
@@ -30,6 +31,8 @@ function secondsUntil(iso: string | undefined): number {
 export default function VerifyOtpPage() {
   const { t, locale, dir } = useTranslation();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const destination = inAppRedirect(params.get('redirect'), '/app');
   const { user } = useAuth();
 
   const [challenge, setChallenge] = useState<EmailOtpChallenge | null>(null);
@@ -62,9 +65,9 @@ export default function VerifyOtpPage() {
       const next = isResend && challenge
         ? await resendEmailOtp(challenge.handle, locale)
         : await startEmailOtp(locale);
-      if ((next as any).alreadyVerified) {
+      if (next.alreadyVerified) {
         toast.success(t('auth.emailAlreadyVerified'));
-        window.location.href = '/app';
+        window.location.href = destination;
         return;
       }
       setChallenge(next);
@@ -100,7 +103,7 @@ export default function VerifyOtpPage() {
       toast.success(t('auth.otpVerified'));
       // Full reload so the session's verified flag (and the workspace the
       // gate may have been withholding) are re-resolved from the server.
-      window.location.href = '/app';
+      window.location.href = destination;
     } catch (err) {
       requestIdRef.current = crypto.randomUUID();
       const codeStr = err instanceof EmailOtpError ? err.code : 'unknown';
@@ -173,7 +176,7 @@ export default function VerifyOtpPage() {
               variant="ghost"
               size="sm"
               className="text-muted-foreground gap-1.5"
-              onClick={() => navigate('/app')}
+              onClick={() => navigate(destination)}
             >
               <Home className="w-4 h-4" />
               {t('auth.otpLater')}

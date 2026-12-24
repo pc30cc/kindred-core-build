@@ -159,7 +159,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Müşteriler menüyü nasıl açar?',
-      body: '**Start** (Başlat) düğmesine basarak veya `/menu` yazarak. Önce yapay zekâ asistanı yanıtlıyorsa müşteriyi kendisi karşılar; menü `/new` yazınca açılır.',
+      body: '**شروع** (Başlat) düğmesine basarak veya `/menu` yazarak. Önce yapay zekâ asistanı yanıtlıyorsa müşteriyi kendisi karşılar; menü `/new` yazınca açılır.',
     },
     {
       title: 'Kapatmak, bağlantıyı kesmek ve kaldırmak arasındaki fark nedir?',

@@ -5,9 +5,12 @@
  * one is, so a draft is kept in the query cache: going to the guide and back
  * loses nothing. Only the changes are kept, text by text, so what a colleague
  * saves meanwhile stays. Never a credential.
+ *
+ * It is read from the cache here, not with useQuery, which tells of a change
+ * a moment later: a field whose value comes late puts the caret at its end.
  */
-import { useCallback, useMemo } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
 export type DraftPart = 'settings' | 'profile';
 
@@ -26,12 +29,27 @@ function laidOver(base: unknown, over: unknown): unknown {
 
 export const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
+const DRAFT = 'plugin-draft';
+const readers = new Set<() => void>();
+function subscribe(read: () => void) {
+  readers.add(read);
+  return () => void readers.delete(read);
+}
+
 function useEdits<T>(workspaceId: string, provider: string, part: DraftPart) {
   const client = useQueryClient();
-  const queryKey = useMemo(() => ['plugin-draft', provider, workspaceId, part], [provider, workspaceId, part]);
-  const { data } = useQuery<Edits<T> | null>({ queryKey, queryFn: () => null, enabled: false, initialData: null, gcTime: Infinity });
-  const setEdits = useCallback((edits: Edits<T> | null) => void client.setQueryData(queryKey, edits), [client, queryKey]);
-  return [data, setEdits] as const;
+  const queryKey = useMemo(() => [DRAFT, provider, workspaceId, part], [provider, workspaceId, part]);
+  const edits = useSyncExternalStore(subscribe, () => client.getQueryData<Edits<T>>(queryKey) ?? null);
+  const setEdits = useCallback(
+    (next: Edits<T> | null) => {
+      // No query watches a draft, so it would be thrown away after a while.
+      client.setQueryDefaults([DRAFT], { gcTime: Infinity });
+      client.setQueryData(queryKey, next);
+      readers.forEach((read) => read());
+    },
+    [client, queryKey],
+  );
+  return [edits, setEdits] as const;
 }
 
 export function useDraft<T extends object>(workspaceId: string, provider: string, part: DraftPart, saved: T) {

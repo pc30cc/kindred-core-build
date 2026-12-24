@@ -12,6 +12,7 @@ import { Mail, Loader2, ArrowRight, ArrowLeft } from 'lucide-react';
 import { usePlatformBrandingForLocale } from '@/hooks/usePublicBranding';
 import { LanguageSelector } from '@/components/auth/LanguageSelector';
 import { sendResetEmail } from '@/lib/auth-email-api';
+import { withRedirect } from '@/lib/inAppRedirect';
 
 export default function ForgotPasswordPage() {
   const [params] = useSearchParams();
@@ -89,7 +90,7 @@ export default function ForgotPasswordPage() {
             )}
 
             <div className="pt-2 text-center">
-              <Link to="/auth/login" className="text-sm text-primary hover:underline font-medium inline-flex items-center gap-1">
+              <Link to={withRedirect('/auth/login', params.get('redirect'))} className="text-sm text-primary hover:underline font-medium inline-flex items-center gap-1">
                 <BackIcon className="w-3 h-3" /> {t('auth.backToLogin')}
               </Link>
             </div>

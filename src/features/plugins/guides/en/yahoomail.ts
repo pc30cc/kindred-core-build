@@ -31,7 +31,7 @@ const guide: PluginGuide = {
     {
       title: 'Allow access',
       body: [
-        'Sign in with the address your customers write to, and agree to reading and sending emails.',
+        'Yahoo asks whether this panel may read and send your emails. Agree to it.',
         'Your browser comes back to this page by itself. Finish the sign-in within 15 minutes and in this same browser.',
       ],
     },

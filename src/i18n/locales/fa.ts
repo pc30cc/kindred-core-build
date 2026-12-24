@@ -1309,6 +1309,7 @@ const fa: TranslationKeys = {
       askOwner: 'موضوع را با مالک یا یکی از مدیران این فضای کاری در میان بگذارید.',
       openPlugin: 'باز کردن افزونه',
     },
+    notDelivered: 'به مشتری نرسید',
     loadOlder: 'نمایش پیام‌های قبلی',
     today: 'امروز',
     yesterday: 'دیروز',

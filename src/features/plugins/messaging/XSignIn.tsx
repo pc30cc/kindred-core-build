@@ -11,8 +11,8 @@ import { pluginsApi, type TelegramStatus } from '@/lib/plugins-api';
 import { usePluginErrors, type PluginErrorWords } from '../pluginErrors';
 import { GuideText } from '../GuideText';
 import { ConnectField, CopyField, Notice } from '../ui';
-import { pastedValue } from './CredentialForm';
 import { RefusalNotice } from './RefusalNotice';
+import { pastedValue, useTyped, type Typed } from './typed';
 
 /** The address X sends the browser back to: the owner enters it in their app there. */
 export function XCallbackAddress({ signIn }: { signIn: TelegramStatus['signIn'] }) {
@@ -21,10 +21,11 @@ export function XCallbackAddress({ signIn }: { signIn: TelegramStatus['signIn'] 
   return <CopyField label={t('plugins.x.address.label')} value={signIn.callbackUrl} hint={<GuideText>{t('plugins.x.address.hint')}</GuideText>} />;
 }
 
-export function XSignIn({ workspaceId, name, signIn, disabled = false, withAddress = false }: {
+export function XSignIn({ workspaceId, name, signIn, typed, disabled = false, withAddress = false }: {
   workspaceId: string;
   name: string;
   signIn: TelegramStatus['signIn'];
+  typed?: Typed;
   disabled?: boolean;
   /** Show the callback address with the fields; the set-up steps have it in a step of its own. */
   withAddress?: boolean;
@@ -33,8 +34,9 @@ export function XSignIn({ workspaceId, name, signIn, disabled = false, withAddre
   const { words } = usePluginErrors(name);
   const storedApp = signIn?.clientId ?? null;
   const [anotherApp, setAnotherApp] = useState(false);
-  const [clientId, setClientId] = useState('');
-  const [clientSecret, setClientSecret] = useState('');
+  const own = useTyped();
+  const [{ clientId = '', clientSecret = '' }, setValues] = typed ?? own;
+  const enter = (key: string) => (value: string) => setValues((current) => ({ ...current, [key]: value }));
   const [checked, setChecked] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [refusal, setRefusal] = useState<PluginErrorWords | null>(null);
@@ -81,7 +83,7 @@ export function XSignIn({ workspaceId, name, signIn, disabled = false, withAddre
             hint={<GuideText>{t('plugins.x.field.clientId.hint')}</GuideText>}
             error={checked ? problemOf(app.clientId) : null}
             value={clientId}
-            onChange={setClientId}
+            onChange={enter('clientId')}
             maxLength={512}
             disabled={leaving || disabled}
           />
@@ -90,7 +92,7 @@ export function XSignIn({ workspaceId, name, signIn, disabled = false, withAddre
             hint={<GuideText>{t('plugins.x.field.clientSecret.hint')}</GuideText>}
             error={checked ? problemOf(app.clientSecret) : null}
             value={clientSecret}
-            onChange={setClientSecret}
+            onChange={enter('clientSecret')}
             secret
             maxLength={512}
             disabled={leaving || disabled}

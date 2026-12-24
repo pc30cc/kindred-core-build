@@ -15,6 +15,7 @@ import SignupStepAccount from '@/components/auth/SignupStepAccount';
 import SignupStepCompany from '@/components/auth/SignupStepCompany';
 import { fetchSignupPolicy } from '@/lib/emailOtp';
 import { isDomainRefusal, settingsErrorMessage } from '@/lib/settingsErrors';
+import { inAppRedirect, withRedirect } from '@/lib/inAppRedirect';
 import { useSignupEnabled } from '@/hooks/useSignupEnabled';
 import { Button } from '@/components/ui/button';
 
@@ -118,7 +119,7 @@ export default function SignupPage() {
         if (retryError) {
           console.error('[signup] Auto-login retry failed:', retryError.message);
           toast.error(t('auth.signupSuccess'), { description: 'Please log in manually.' });
-          navigate('/auth/login');
+          navigate(withRedirect('/auth/login', params.get('redirect')));
           return;
         }
       }
@@ -133,9 +134,9 @@ export default function SignupPage() {
       if (policy.gate === 'after') {
         // Gate `after` always lands in the workspace; the bottom banner
         // drives verification (code dialog in OTP mode, resend in link mode).
-        navigate('/app');
+        navigate(inAppRedirect(params.get('redirect'), '/app'));
       } else if (policy.method === 'otp') {
-        navigate('/auth/verify-otp');
+        navigate(withRedirect('/auth/verify-otp', params.get('redirect')));
       } else {
         navigate(`/auth/check-email?email=${encodeURIComponent(trimmedEmail)}`);
       }
@@ -226,7 +227,7 @@ export default function SignupPage() {
                 <div className="pt-1 text-center">
                   <p className="text-sm text-muted-foreground">
                     {t('auth.hasAccount')}{' '}
-                    <Link to="/auth/login" className="text-primary hover:underline font-semibold">
+                    <Link to={withRedirect('/auth/login', params.get('redirect'))} className="text-primary hover:underline font-semibold">
                       {t('auth.login')}
                     </Link>
                   </p>

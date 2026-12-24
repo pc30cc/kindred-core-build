@@ -1313,6 +1313,7 @@ const tr: TranslationKeys = {
       askOwner: 'Bunu çalışma alanının sahibine veya bir yöneticisine iletin.',
       openPlugin: 'Eklentiyi aç',
     },
+    notDelivered: 'İletilmedi',
     loadOlder: 'Önceki mesajları yükle',
     today: 'Bugün',
     yesterday: 'Dün',

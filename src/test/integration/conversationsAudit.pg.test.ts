@@ -14,6 +14,8 @@
  *       start, rows written in the same instant included.
  *   F6  the notes and the timeline keep the plan's retention lock.
  *   F7  a message never describes another workspace's file.
+ *   F8  a reply with a file leaves for a messenger as one delivery, and a
+ *       messenger that is switched off is refused before anything is written.
  *   +   the contacts list (and its "N contacts") sees every contact.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
@@ -323,5 +325,42 @@ suite('the operator conversations API, rows past DATABASE_MAX_ROWS (audit 2026-1
     const list = await request(app).get(`/api/conversations?workspace_id=${ws}`).set(as(a));
     const row = (list.body.conversations as Row[]).find((r) => r.id === cid)!;
     expect(JSON.stringify(row)).not.toContain('application/pdf');
+  });
+
+  it('F8 a reply with a file is one delivery to a messenger, its text the caption; switched off, nothing is written', async () => {
+    const installation = String((await one(
+      `INSERT INTO public.workspace_plugin_installations (workspace_id, plugin_id, installed_by) VALUES ($1, 'telegram', $2) RETURNING id`, [ws, owner])).id);
+    const integration = String((await one(
+      `INSERT INTO public.channel_integrations (workspace_id, installation_id, provider, public_integration_id, external_account_id, status)
+       VALUES ($1, $2, 'telegram', $3, '700', 'connected') RETURNING id`, [ws, installation, randomUUID()])).id);
+    const cid = await conversation({ assigned: a });
+    await q(`UPDATE public.conversations SET metadata = $2 WHERE id = $1`, [
+      cid, JSON.stringify({ channel: 'telegram', channel_integration_id: integration, channel_chat_id: '55' }),
+    ]);
+    const send = (body: Row) => request(app).post('/api/conversations/send-message').set(as(a)).send({ workspace_id: ws, conversation_id: cid, ...body });
+    const deliveries = () => q(`SELECT job_type, status, payload->>'text' AS text, jsonb_array_length(payload->'attachments') AS files
+                                FROM public.channel_jobs WHERE integration_id = $1 ORDER BY created_at`, [integration]);
+
+    const file = randomUUID();
+    await q(`INSERT INTO public.conversation_attachments (id, workspace_id, conversation_id, storage_provider, storage_path, file_name, mime_type, size_bytes, uploaded_by_type, uploaded_by_id, status)
+             VALUES ($1, $2, $3, 'local', $4, 'invoice.pdf', 'application/pdf', 10, 'agent', $5, 'uploaded')`,
+    [file, ws, cid, `workspace/${ws}/attachments/${file}`, a]);
+    expect((await send({ body: 'Your invoice', attachment_id: file })).status).toBe(200);
+    expect(await deliveries()).toEqual([{ job_type: 'telegram_outbound_media', status: 'pending', text: 'Your invoice', files: 1 }]);
+    const { metadata } = await one(`SELECT metadata FROM public.conversation_messages WHERE conversation_id = $1 AND sender_type = 'agent'`, [cid]);
+    // Held back only until its file was bound: it counts as the team's answer.
+    expect(metadata).toMatchObject({ attachment_id: file });
+    expect(metadata).not.toHaveProperty('channel_delivery_skip');
+
+    // A file that is not there: the text goes by itself.
+    expect((await send({ body: 'See the file', attachment_id: randomUUID() })).status).toBe(200);
+    expect((await deliveries())[1]).toMatchObject({ job_type: 'telegram_outbound_message', text: 'See the file' });
+
+    const { setInstallationStatus } = await import('../../../server/services/plugins/state.js');
+    await setInstallationStatus((await import('../../../server/config.js')).loadConfig(), installation, 'disabled');
+    const refused = await send({ body: 'Are you there?' });
+    expect([refused.status, refused.body]).toEqual([403, { error: 'plugin_paused' }]);
+    expect((await one(`SELECT count(*)::int AS n FROM public.conversation_messages WHERE conversation_id = $1 AND sender_type = 'agent'`, [cid])).n).toBe(2);
+    expect(await deliveries()).toHaveLength(2);
   });
 });

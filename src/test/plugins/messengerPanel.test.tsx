@@ -10,8 +10,9 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { GUIDE_LOADERS } from '@/features/plugins/guides';
 import { MessagingPanel } from '@/features/plugins/messaging/MessagingPanel';
-import { canSetUp, type PluginPanelSection } from '@/features/plugins/panel';
+import { canSetUp, pluginSectionsOf, type PluginPanelSection } from '@/features/plugins/panel';
 import type { Locale } from '@/i18n/config';
 import type { BotProviderId, PluginCatalogItem, TelegramStatus } from '@/lib/plugins-api';
 import { defaultTelegramSettings } from '../../../server/services/channels/telegram/settings';
@@ -109,6 +110,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -191,7 +193,7 @@ describe('connecting', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: m.connect.submit }).disabled).toBe(true);
     expect(world.toasts).toEqual([]);
 
-    await act(async () => finish({ body: { operation: { id: 'op1', status: 'succeeded', errorCode: null } } }));
+    await act(async () => finish({ body: { id: 'op1', status: 'succeeded', errorCode: null } }));
     await waitFor(() => expect(world.toasts).toEqual([fill(text.page.connected, { name: text.bale.name })]));
     expect(server.sent).toHaveLength(1);
   });
@@ -203,9 +205,23 @@ describe('connecting', () => {
     await screen.findByText(fill(m.connect.finishing.title, { provider: text.telegram.name }));
 
     server.status = statusOf('telegram', false);
-    await act(async () => finish({ body: { operation: { id: 'op9', status: 'failed', errorCode: 'duplicate_account' } } }));
+    await act(async () => finish({ body: { id: 'op9', status: 'failed', errorCode: 'duplicate_account' } }));
     await screen.findByText(text.errors.duplicate_account.title);
     expect(server.sent).toEqual([]);
+  });
+});
+
+describe('while the written guide is still loading', () => {
+  it('can be filled in, and nothing is lost when the steps arrive', async () => {
+    const guide = await GUIDE_LOADERS.en.instagram();
+    let arrive = (_: typeof guide) => {};
+    vi.spyOn(GUIDE_LOADERS.en, 'instagram').mockReturnValue(new Promise((resolve) => { arrive = resolve; }));
+    show('instagram', 'setup');
+    type(await field(text.instagram.field.page_id.label), '102290129340398');
+    expect(screen.queryByText(text.guide.steps)).toBeNull();
+    arrive(guide);
+    await screen.findByText(text.guide.steps);
+    expect((await field(text.instagram.field.page_id.label)).value).toBe('102290129340398');
   });
 });
 
@@ -323,6 +339,14 @@ describe('the messages and the menu', () => {
     }]]);
   });
 
+  it('shows what is typed at once, so the caret stays where it is', async () => {
+    show('telegram', 'active', { section: 'messages' });
+    const input = await welcome();
+    type(input, 'Hello');
+    expect(input.value).toBe('Hello');
+    expect(save().disabled).toBe(false);
+  });
+
   it('keeps what was typed when saving fails, and says why', async () => {
     server.answers['/settings'] = { status: 503, body: { error: 'service_not_ready' } };
     show('telegram', 'active', { section: 'messages' });
@@ -409,7 +433,7 @@ describe('every page, in every language', () => {
     '%s %s shows no key, placeholder or code',
     async (locale, id) => {
       for (const [state, section] of PAGES) {
-        if (id === 'x' && section === 'menu') continue;
+        if (!pluginSectionsOf(plugin(id, state)).includes(section)) continue;
         const { container, unmount } = show(id, state, {
           section, locale, status: statusOf(id, isPluginConnected(state), state === 'attention' ? { problem: 'credential_rejected' } : {}),
         });

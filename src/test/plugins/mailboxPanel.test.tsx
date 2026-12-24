@@ -141,6 +141,8 @@ describe('MailboxPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog.textContent).toContain('Your emails stay at Yahoo.');
+    // It is off already: "switch it off instead" would send them nowhere.
+    expect(dialog.textContent).not.toContain('switch it off');
     expect(api.sent).toEqual([]);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());

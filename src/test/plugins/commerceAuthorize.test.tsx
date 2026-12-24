@@ -13,8 +13,10 @@ import type { PairingRequest, PairingTarget, StoreProvider } from '@/features/pl
 import { backToShop, leaveTo } from '@/features/plugins/stores/leave';
 import { I18nProvider } from '@/i18n';
 import type { Locale } from '@/i18n/config';
-import { inAppRedirect } from '@/lib/inAppRedirect';
 import CommerceAuthorizePage from '@/pages/CommerceAuthorizePage';
+import ForgotPasswordPage from '@/pages/auth/ForgotPasswordPage';
+import LoginPage from '@/pages/auth/LoginPage';
+import SignupPage from '@/pages/auth/SignupPage';
 import { TRANSLATIONS } from './pluginsPages';
 
 const auth = vi.hoisted(() => ({ user: null as { id: string } | null }));
@@ -53,8 +55,10 @@ beforeEach(() => {
   approval = { status: 200, body: { redirectUrl: `${WORDPRESS}&code=abc`, replaces: null } };
   calls = [];
   vi.mocked(leaveTo).mockClear();
-  // What Radix's switches and list ask of a browser, and jsdom does not have.
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  // What these pages ask of a browser, and jsdom does not have.
+  const observer = class { observe() {} unobserve() {} disconnect() {} };
+  vi.stubGlobal('ResizeObserver', observer);
+  vi.stubGlobal('IntersectionObserver', observer);
   Element.prototype.scrollIntoView = () => {};
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), 'http://localhost').pathname;
@@ -87,8 +91,12 @@ function open(path = `/commerce/authorize?state=${STATE}`, locale: Locale = 'en'
         <MemoryRouter initialEntries={[path]}>
           <Routes>
             <Route path="/commerce/authorize" element={<RequireAuth comeBack><CommerceAuthorizePage /></RequireAuth>} />
-            <Route path="*" element={<Address />} />
+            <Route path="/auth/login" element={<LoginPage />} />
+            <Route path="/auth/signup" element={<SignupPage />} />
+            <Route path="/auth/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="*" element={null} />
           </Routes>
+          <Address />
         </MemoryRouter>
       </I18nProvider>
     </QueryClientProvider>,
@@ -234,13 +242,30 @@ describe('the way back to the shop', () => {
 });
 
 describe('signing in first', () => {
-  it('comes back to this very request', async () => {
+  const back = `/commerce/authorize?state=${STATE}`;
+  const login = `/auth/login?redirect=${encodeURIComponent(back)}`;
+  const address = () => screen.getByTestId('address').textContent;
+
+  it('goes to the sign-in page, and comes back to this very request', async () => {
     auth.user = null;
-    open();
-    const address = (await screen.findByTestId('address')).textContent ?? '';
-    expect(address.startsWith('/auth/login?redirect=')).toBe(true);
-    // As the sign-in page reads it.
-    expect(inAppRedirect(new URLSearchParams(address.split('?')[1]).get('redirect'), '/app')).toBe(`/commerce/authorize?state=${STATE}`);
+    const page = open();
+    await waitFor(() => expect(address()).toBe(login));
+    page.unmount();
+    auth.user = { id: 'me' };
+    open(login);
+    await waitFor(() => expect(address()).toBe(back));
+  });
+
+  it.each(['/auth/signup', '/auth/forgot-password'])('is not forgotten on the way through %s', async (page) => {
+    auth.user = null;
+    const { container } = open(login);
+    const link = (to: string) => container.querySelector<HTMLAnchorElement>(`a[href^="${to}"]`);
+    await waitFor(() => expect(link(page)).not.toBeNull());
+    fireEvent.click(link(page));
+    await waitFor(() => expect(address()).toBe(login.replace('/auth/login', page)));
+    await waitFor(() => expect(link('/auth/login')).not.toBeNull());
+    fireEvent.click(link('/auth/login'));
+    await waitFor(() => expect(address()).toBe(login));
   });
 });
 

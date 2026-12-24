@@ -1309,6 +1309,7 @@ const en = {
       askOwner: 'Ask the owner or an admin of this workspace about it.',
       openPlugin: 'Open the plugin',
     },
+    notDelivered: 'Not delivered',
     loadOlder: "Load earlier messages",
     today: 'Today',
     yesterday: 'Yesterday',

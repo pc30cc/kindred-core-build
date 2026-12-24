@@ -207,6 +207,13 @@ describe('chat replies reach the customer once', () => {
     expect(db.jobs.get('job-1')!.payload[OUTBOUND_SENT]).toBeTruthy();
   });
 
+  it('hands a long reply to the provider’s client whole: cutting it is the client’s work', async () => {
+    const text = 'word '.repeat(2000).trim();
+    db.add(textJob('job-long', { text }));
+    await __channelsWorkerTesting.processBatch();
+    expect(provider.texts).toEqual([expect.objectContaining({ text })]);
+  });
+
   it('a report Core does not take (500) is retried without sending again', async () => {
     db.add(textJob('job-2'));
     core.results = [{ status: 500, body: { error: 'outbound_result_failed' } }];

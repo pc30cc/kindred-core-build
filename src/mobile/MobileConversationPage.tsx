@@ -50,6 +50,8 @@ import {
 import { useInboxRealtime } from '@/hooks/useInboxRealtime';
 import { useKeepScrollOnPrepend } from '@/hooks/useKeepScrollOnPrepend';
 import { useKeepThreadSeen } from '@/features/notifications/keepThreadSeen';
+import { ReplyNotDelivered } from '@/features/plugins/ReplyNotDelivered';
+import { isReplyUndelivered } from '@/features/plugins/replyDelivery';
 import { useReplyRefused } from '@/features/plugins/useReplyRefused';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { MessageAttachmentView } from '@/components/inbox/MessageAttachmentView';
@@ -520,7 +522,7 @@ export default function MobileConversationPage() {
                     )}
                     <span className="mt-1 flex items-center justify-end gap-1 text-[11px] text-muted-foreground">
                       {formatTime(m.created_at)}
-                      {isOutbound &&
+                      {isOutbound && !isReplyUndelivered(m.metadata) &&
                         (isReadByVisitor(m, conversation?.visitor_last_read_at) ? (
                           <CheckCheck className="h-3.5 w-3.5 text-primary" />
                         ) : (
@@ -529,6 +531,7 @@ export default function MobileConversationPage() {
                     </span>
                   </div>
                 </div>
+                {isOutbound && <ReplyNotDelivered metadata={m.metadata} channel={conversation?.metadata?.channel} className="px-1" />}
                 {/* Reactions, shown (reacting is the desktop inbox's). */}
                 {m.reactions?.length ? (
                   <div className="px-1">

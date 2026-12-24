@@ -108,7 +108,12 @@ describe.each(EVERY)('%s in %s', (id, lang) => {
   });
 
   it('is in its own language', () => {
-    expect(wrong(guide, (text) => /[\u0600-\u06ff]/.test(text.replace(/`[^`]*`/g, '')) !== (lang === 'fa') && !/^OpenCart [\d.]+$/.test(text))).toEqual([]);
+    if (lang === 'fa') {
+      expect(wrong(guide, (text) => !/[\u0600-\u06ff]/.test(text) && !/^OpenCart [\d.]+$/.test(text))).toEqual([]);
+    } else {
+      // Bale's own buttons are Persian, and quoted as they are.
+      expect(wrong(guide, (text) => /[\u0600-\u06ff]/.test(text.replace(/\*\*[^*]+\*\*|«[^»]+»/g, '')))).toEqual([]);
+    }
   });
 });
 
@@ -126,7 +131,7 @@ it.each(GUIDE_PLUGIN_IDS)('%s: the three languages say the same things', (id) =>
 it.each(GUIDE_PLUGIN_IDS)('%s: Persian in our own words', (id) => {
   // A name on somebody's screen (in ** **) is quoted as it is written there.
   const prose = (text: string) => text.replace(/\*\*[^*]+\*\*/g, '');
-  const unwanted = /ورک‌?\s?اسپیس|پلاگین|آپدیت|پیست|سوالات|هوش مصنوعی|ه‌ی(?![\u0600-\u06ff])|[يك]|می (?=[\u0600-\u06ff])/;
+  const unwanted = /ورک‌?\s?اسپیس|پلاگین|آپدیت|پیست|سوالات|هوش مصنوعی|ه‌ی(?![\u0600-\u06ff])|[يك]|(?<![\u0600-\u06ff\u200c])ن?می (?=[\u0600-\u06ff])/;
   expect(wrong(guides[id].fa, (text) => unwanted.test(prose(text)))).toEqual([]);
 });
 
@@ -137,10 +142,10 @@ function quotes(id: GuidePluginId, lang: Lang, names: readonly string[]) {
 }
 
 describe.each(LANGS)('names on the screen, in %s', (lang) => {
-  const { nav, plugins, commerceAuthorize, sidebar } = PANEL[lang] as typeof en & { sidebar?: Record<string, string> };
+  const { nav, plugins, commerceAuthorize } = PANEL[lang];
 
   it.each(['gmail', 'yahoomail'] as const)('%s quotes the panel', (id) => {
-    quotes(id, lang, [plugins.state.active, plugins.mailbox.reconnect, (nav ?? sidebar).emailInbox]);
+    quotes(id, lang, [plugins.state.active, plugins.mailbox.reconnect, nav.emailInbox]);
     if (id === 'gmail') quotes(id, lang, [plugins.gmail.connect]);
     else quotes(id, lang, [plugins.state.attention]);
   });

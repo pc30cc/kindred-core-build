@@ -18,15 +18,8 @@
 
 import { createHash } from 'node:crypto';
 import { TelegramApiError, mediaDownloadError, type BotCredential } from '../telegram/client.js';
-import {
-  callGraph,
-  isAccountSubscribed,
-  readMetaCredential,
-  sendInOrder,
-  splitText,
-  subscribeAccount,
-  type GraphCaller,
-} from '../meta/graph.js';
+import { callGraph, isAccountSubscribed, readMetaCredential, subscribeAccount, type GraphCaller } from '../meta/graph.js';
+import { sendInOrder, splitText } from '../replyParts.js';
 import {
   BoundedFetchError,
   assertPublicHttpUrl,

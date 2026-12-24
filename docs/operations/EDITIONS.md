@@ -442,7 +442,7 @@ that names the product, write a token, never "Webyar"** (and add the line to
 the fixture only if it replaces an existing Iranian string). The Plugins
 section's texts were written new on 2026-12-24 and live outside the locale
 files, in `src/i18n/plugins/<locale>/` and `src/features/plugins/guides/`:
-the same rule, without the fixture; `phase5Brand.test.tsx` and
+the same rule, without the fixture; `src/test/i18nBrandNeutral.test.ts` and
 `src/test/plugins/pluginGuides.test.ts` check them.
 
 Deliberately left as they are, because they are names of real things, not the

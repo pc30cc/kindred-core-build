@@ -16,6 +16,7 @@ import { botProvider } from '../../../../shared/channels/botProviders';
 import { GuideText } from '../GuideText';
 import { ConnectField, Notice } from '../ui';
 import { RefusalNotice } from './RefusalNotice';
+import { pastedValue, useTyped, type Typed } from './typed';
 import type { BotConnect } from './useBotConnect';
 
 interface CredentialField {
@@ -57,26 +58,19 @@ function fieldsOf(provider: BotProviderId): readonly CredentialField[] {
   }
 }
 
-/** The value as the provider wrote it: Latin digits, and none of the spaces or direction marks a copy brings along. */
-export function pastedValue(value: string): string {
-  return value
-    .replace(/[\u200b-\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
-    .replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0))
-    .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660))
-    .trim();
-}
-
-export function CredentialForm({ provider, name, connect, submitLabel, disabled = false, onConnected }: {
+export function CredentialForm({ provider, name, connect, submitLabel, typed, disabled = false, onConnected }: {
   provider: BotProviderId;
   name: string;
   connect: BotConnect;
   submitLabel: string;
+  typed?: Typed;
   disabled?: boolean;
   onConnected?: () => void;
 }) {
   const { t } = useTranslation();
   const fields = fieldsOf(provider);
-  const [values, setValues] = useState<Record<string, string>>({});
+  const own = useTyped();
+  const [values, setValues] = typed ?? own;
   const [checked, setChecked] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const [refusedAt, setRefusedAt] = useState(0);

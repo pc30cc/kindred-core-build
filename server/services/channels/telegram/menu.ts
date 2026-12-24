@@ -258,12 +258,15 @@ export async function listFaqItems(
 /** A Q&A or article row as selected (the service client is untyped). */
 type MenuRow = Record<string, unknown>;
 
+/** What one message holds: a longer screen is refused, and the button that asked for it does nothing. */
+const MESSAGE_LIMIT = 4096;
+
 function toFaqEntry(row: MenuRow): FaqEntry {
-  return {
-    id: String(row.id),
-    question: String(row.question ?? '').slice(0, 500),
-    answer: String(row.answer ?? '').slice(0, 4000),
-  };
+  const question = String(row.question ?? '').slice(0, 500);
+  const answer = String(row.answer ?? '');
+  // The question stands above its answer, with an empty line between them.
+  const room = MESSAGE_LIMIT - question.length - 2;
+  return { id: String(row.id), question, answer: answer.length > room ? `${answer.slice(0, room - 1)}…` : answer };
 }
 
 export function buildFaqList(

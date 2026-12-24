@@ -20,7 +20,7 @@
 
 import { createHmac, randomBytes } from 'node:crypto';
 import { TelegramApiError, mediaDownloadError, type BotCredential } from '../telegram/client.js';
-import { sendInOrder, splitText } from '../meta/graph.js';
+import { sendInOrder, splitText } from '../replyParts.js';
 import { isNewerXEvent, type XDmEvent } from '../../../shared/channels/xDmEvent.js';
 import {
   parseXCredential,

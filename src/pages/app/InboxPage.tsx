@@ -82,6 +82,7 @@ import { MessageAttachmentView, humanSize } from '@/components/inbox/MessageAtta
 import { ChannelBadge, ChannelIdentityCard, resolveChannelKey } from '@/components/inbox/ChannelBadge';
 import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
 import { ContactDrawer } from '@/features/contacts/ContactDrawer';
+import { ReplyNotDelivered } from '@/features/plugins/ReplyNotDelivered';
 import { useReplyRefused } from '@/features/plugins/useReplyRefused';
 import { threadOnScreen, useKeepThreadSeen } from '@/features/notifications/keepThreadSeen';
 import { PresenceBadge, PresenceDot } from '@/components/inbox/PresenceIndicator';
@@ -2711,6 +2712,9 @@ export default function InboxPage() {
                           align={isAgent ? 'end' : 'start'}
                         />
                       ) : null}
+                      {isAgent && (
+                        <ReplyNotDelivered metadata={meta} channel={metaOf(selected).channel} showReason={showMeta} className="text-start" />
+                      )}
                       {/* Name + time strip below the LAST bubble of a streak */}
                       {showMeta && (
                         <div className={cn(

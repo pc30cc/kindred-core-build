@@ -22,7 +22,7 @@ const guide: PluginGuide = {
   requirements: [
     'OpenCart `4.1.x` or `3.0.5.x`, and PHP 8.1 or newer. The version is at the bottom of the OpenCart admin page.',
     'The store’s address starts with `https://`.',
-    'Your OpenCart user may change extensions.',
+    'Your OpenCart user is allowed to change extensions.',
     'You are signed in to {{brand}} in this browser as the owner or an admin of this workspace.',
   ],
   steps: [

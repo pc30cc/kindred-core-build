@@ -159,7 +159,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'How do customers open the menu?',
-      body: 'By pressing **Start** or writing `/menu`. If the AI assistant answers first, it greets them itself, and `/new` opens the menu.',
+      body: 'By pressing **شروع** (Start) or writing `/menu`. If the AI assistant answers first, it greets them itself, and `/new` opens the menu.',
     },
     {
       title: 'What is the difference between switching off, disconnecting and removing?',

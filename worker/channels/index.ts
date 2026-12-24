@@ -1204,8 +1204,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
     case 'whatsapp_outbound_message': {
       if (!job.integration_id) throw Object.assign(new Error('outbound job without integration'), { permanent: true });
       const chatId = payload.chat_id;
-      // The other clients cut a long text into the messages their provider takes.
-      const text = String(payload.text ?? '').slice(0, bot?.dialect === 'telegram-bot' ? 4096 : undefined);
+      const text = String(payload.text ?? '');
       const messageId: string | null = payload.message_id ?? null;
       if (!chatId || !text.trim()) return; // nothing deliverable
 

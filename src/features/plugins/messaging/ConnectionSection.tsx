@@ -29,6 +29,7 @@ import { CheckResult } from './CheckResult';
 import { ConnectProgress, CredentialForm } from './CredentialForm';
 import { accountLabel, accountLink, webhookWorks } from './messenger';
 import { RefusalNotice } from './RefusalNotice';
+import { useTyped } from './typed';
 import { useBotConnect, type BotConnect } from './useBotConnect';
 import { WebhookAddress } from './WebhookAddress';
 import { XCallbackAddress, XSignIn } from './XSignIn';
@@ -58,6 +59,8 @@ function SetUp({ workspaceId, name, status, canSetUp, bot, connect }: ViewProps)
   const { t } = useTranslation();
   const { words } = usePluginErrors(name);
   const params = useGuideParams(bot.id);
+  // The steps are drawn anew around the form when the guide arrives.
+  const typed = useTyped();
   const integration = status.integration;
   // An attempt that failed while nobody was looking.
   const refusal = connect.refusal ?? (integration?.lastErrorCode ? words(integration.lastErrorCode) : null);
@@ -74,7 +77,7 @@ function SetUp({ workspaceId, name, status, canSetUp, bot, connect }: ViewProps)
               connect: (
                 <div className="space-y-4">
                   <ConnectProgress name={name} connect={connect} />
-                  <XSignIn workspaceId={workspaceId} name={name} signIn={status.signIn} disabled={!canSetUp || connect.step !== 'idle'} />
+                  <XSignIn workspaceId={workspaceId} name={name} signIn={status.signIn} typed={typed} disabled={!canSetUp || connect.step !== 'idle'} />
                 </div>
               ),
             }
@@ -85,6 +88,7 @@ function SetUp({ workspaceId, name, status, canSetUp, bot, connect }: ViewProps)
                   name={name}
                   connect={{ ...connect, refusal }}
                   submitLabel={t('plugins.messenger.connect.submit')}
+                  typed={typed}
                   disabled={!canSetUp}
                 />
               ),

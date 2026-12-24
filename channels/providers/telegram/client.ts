@@ -9,8 +9,10 @@
 
 import { redactToken } from '../../../shared/channels/redact.js';
 import { BoundedFetchError, fetchBytesBounded } from '../../../shared/net/boundedFetch.js';
+import { TelegramApiError } from '../apiError.js';
+import { sendInOrder, splitText } from '../replyParts.js';
 
-export { redactToken };
+export { redactToken, TelegramApiError };
 
 const TELEGRAM_API_ROOT = 'https://api.telegram.org';
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -39,24 +41,6 @@ function credentialParts(credential: BotCredential): { token: string; apiRoot: s
     token: credential.token,
     apiRoot: (credential.apiRoot || TELEGRAM_API_ROOT).replace(/\/+$/, ''),
   };
-}
-
-export class TelegramApiError extends Error {
-  constructor(
-    message: string,
-    readonly httpStatus: number,
-    readonly errorCode: number | null,
-    readonly retryAfterSeconds: number | null,
-    readonly retryable: boolean,
-    /**
-     * The code to store and show (shared/plugins/errorCodes.ts) where the HTTP
-     * status says too little: Meta answers 400 to nearly everything.
-     */
-    readonly reason: string | null = null,
-  ) {
-    super(message);
-    this.name = 'TelegramApiError';
-  }
 }
 
 /**
@@ -191,26 +175,38 @@ export async function getWebhookInfo(botToken: BotCredential): Promise<TelegramW
   return callTelegram<TelegramWebhookInfo>(botToken, 'getWebhookInfo');
 }
 
+/** What the Bot API takes in one message and in one caption. Counted in UTF-16 units, never fewer than it counts. */
+const TEXT_LIMIT = 4096;
+const CAPTION_LIMIT = 1024;
+const units = (character: string) => character.length;
+
+/** A text longer than one message goes out as several, the keyboard under the last. */
 export async function sendMessage(
   botToken: BotCredential,
   input: {
     chatId: number | string;
     text: string;
     replyToMessageId?: number;
-    /** Telegram formatting mode. Only pass it for text we generated ourselves. */
+    /** Telegram formatting mode. Only pass it for text we generated ourselves: it is never cut, which could break its markup. */
     parseMode?: 'HTML' | 'MarkdownV2';
     /** Inline / reply keyboard payload, already shaped for the Bot API. */
     replyMarkup?: Record<string, unknown>;
   },
 ): Promise<{ message_id: number }> {
-  return callTelegram(botToken, 'sendMessage', {
-    chat_id: input.chatId,
-    text: input.text,
-    reply_to_message_id: input.replyToMessageId,
-    parse_mode: input.parseMode,
-    reply_markup: input.replyMarkup,
-    disable_web_page_preview: true,
-  });
+  const parts = input.parseMode || input.text.length <= TEXT_LIMIT ? [input.text] : splitText(input.text, TEXT_LIMIT, units);
+  const sent = await sendInOrder(
+    parts.map((text, index) => () =>
+      callTelegram<{ message_id: number }>(botToken, 'sendMessage', {
+        chat_id: input.chatId,
+        text,
+        reply_to_message_id: index === 0 ? input.replyToMessageId : undefined,
+        parse_mode: input.parseMode,
+        reply_markup: index === parts.length - 1 ? input.replyMarkup : undefined,
+        disable_web_page_preview: true,
+      }),
+    ),
+  );
+  return sent[sent.length - 1];
 }
 
 /**
@@ -325,11 +321,25 @@ export async function sendMedia(
   input: { chatId: number | string; kind: string; url: string; caption?: string | null },
 ): Promise<{ message_id: number }> {
   const { method, field } = telegramMediaMethod(input.kind);
-  return callTelegram(botToken, method, {
-    chat_id: input.chatId,
-    [field]: input.url,
-    caption: input.caption ? input.caption.slice(0, 1024) : undefined,
-  });
+  return sendCaptioned(botToken, input, (caption) =>
+    callTelegram(botToken, method, { chat_id: input.chatId, [field]: input.url, caption }),
+  );
+}
+
+/** The file with what fits in its caption; the rest of the text follows it. Answers the file's own id. */
+async function sendCaptioned(
+  botToken: BotCredential,
+  input: { chatId: number | string; caption?: string | null },
+  sendFile: (caption: string | undefined) => Promise<{ message_id: number }>,
+): Promise<{ message_id: number }> {
+  const text = (input.caption ?? '').trim();
+  const [caption] = splitText(text, CAPTION_LIMIT, units);
+  const rest = text.slice(caption?.length ?? 0).trim();
+  const [file] = await sendInOrder([
+    () => sendFile(caption),
+    ...(rest ? [() => sendMessage(botToken, { chatId: input.chatId, text: rest })] : []),
+  ]);
+  return file;
 }
 
 /**
@@ -352,12 +362,20 @@ export async function sendMediaBytes(
   },
   timeoutMs = 60_000,
 ): Promise<{ message_id: number }> {
+  return sendCaptioned(botToken, input, (caption) => uploadFile(botToken, { ...input, caption }, timeoutMs));
+}
+
+async function uploadFile(
+  botToken: BotCredential,
+  input: Parameters<typeof sendMediaBytes>[1],
+  timeoutMs: number,
+): Promise<{ message_id: number }> {
   const { token, apiRoot } = credentialParts(botToken);
   const { method, field } = telegramMediaMethod(input.kind);
 
   const form = new FormData();
   form.append('chat_id', String(input.chatId));
-  if (input.caption) form.append('caption', input.caption.slice(0, 1024));
+  if (input.caption) form.append('caption', input.caption);
   const bytes = input.bytes;
   const buf = bytes instanceof Uint8Array
     ? bytes.slice().buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)

@@ -20,7 +20,7 @@
 import type { XDmEvent } from '../../../../shared/channels/xDmEvent.js';
 import { sameAccountId } from '../../../../shared/channels/accountId.js';
 
-type BotUpdate = Record<string, any>;
+type BotUpdate = { update_id: string; message: Record<string, unknown> };
 
 /** Stable numeric-ish message id for an opaque X DM event id (a snowflake string). */
 function shortMessageId(id: string): number {
@@ -41,7 +41,7 @@ export function xDmEventsToBotUpdates(events: XDmEvent[], selfUserId: string): B
     if (!event.dmConversationId || !event.senderId) continue;
     if (sameAccountId(event.senderId, selfUserId)) continue;
 
-    const attachments: Record<string, any> = {};
+    const attachments: Record<string, unknown> = {};
     for (const media of event.mediaUrls) {
       if (media.kind === 'photo') {
         attachments.photo = [{ file_id: media.url, file_size: null }];

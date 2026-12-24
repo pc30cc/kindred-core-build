@@ -73,6 +73,8 @@ function ConnectedMailbox({ workspaceId, plugin, account, onChanged }: PluginPan
   const { toastError } = usePluginErrors(name);
   const { id, mailbox } = mailPluginOf(plugin.id);
   const [asking, setAsking] = useState(false);
+  // Off already, or stopped by the plan: there is no switch to turn off.
+  const running = plugin.state === 'active' || plugin.state === 'attention';
 
   const disconnect = useMutation({
     mutationFn: () => disconnectMailbox(workspaceId, mailbox),
@@ -120,7 +122,7 @@ function ConnectedMailbox({ workspaceId, plugin, account, onChanged }: PluginPan
         open={asking}
         onOpenChange={setAsking}
         title={t('plugins.mailbox.disconnectTitle', { name })}
-        description={t('plugins.mailbox.disconnectBody')}
+        description={`${t('plugins.mailbox.disconnectBody')}${running ? ` ${t('plugins.mailbox.switchOffInstead')}` : ''}`}
         confirmLabel={t('plugins.mailbox.disconnect')}
         cancelLabel={t('plugins.mailbox.cancel')}
         destructive

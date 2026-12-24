@@ -171,8 +171,8 @@ describe('X DM events → Bot-API updates', () => {
 
   it('translates a text DM into a Bot-API message keyed by the conversation id', () => {
     const [update] = xDmEventsToBotUpdates([baseEvent], 'self-1');
-    expect(update.message.chat.id).toBe('dm-conv-1');
-    expect(update.message.from.id).toBe('user-42');
+    expect(update.message.chat).toMatchObject({ id: 'dm-conv-1' });
+    expect(update.message.from).toMatchObject({ id: 'user-42' });
     expect(update.message.text).toBe('Hello there');
   });
 

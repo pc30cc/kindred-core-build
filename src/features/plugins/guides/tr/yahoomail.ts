@@ -31,7 +31,7 @@ const guide: PluginGuide = {
     {
       title: 'Erişime izin verin',
       body: [
-        'Müşterilerinizin yazdığı adresle oturum açın ve e-postaları okuma ve gönderme iznini kabul edin.',
+        'Yahoo, bu panelin e-postalarınızı okumasına ve göndermesine izin verip vermediğinizi sorar. Kabul edin.',
         'Tarayıcınız bu sayfaya kendiliğinden döner. Oturum açmayı 15 dakika içinde ve aynı tarayıcıda tamamlayın.',
       ],
     },

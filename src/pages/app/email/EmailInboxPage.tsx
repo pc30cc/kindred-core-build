@@ -649,13 +649,15 @@ function LatestMessageHeader({ message }: { message: EmailMessageView }) {
         <div className="flex min-w-0 items-baseline gap-2">
           <span dir="auto" className="truncate text-sm font-semibold text-foreground">{from.name}</span>
           <span dir="ltr" className="hidden truncate text-xs text-muted-foreground sm:inline">&lt;{from.email}&gt;</span>
-          <DeliveryStatusBadge message={message} />
+          {/* On a phone it has its own line: beside the date it left no room for the name. */}
+          <span className="hidden shrink-0 sm:inline-flex"><DeliveryStatusBadge message={message} /></span>
           <span className="ms-auto shrink-0 text-xs text-muted-foreground">{fullDate(message.sentAt, locale)}</span>
         </div>
         <div dir="auto" className="mt-0.5 truncate text-xs text-muted-foreground">
           {t('emailInbox.to')}: {formatAddresses(message.toAddresses)}
           {message.ccAddresses.length > 0 && ` · Cc: ${formatAddresses(message.ccAddresses)}`}
         </div>
+        <div className="mt-1 flex empty:hidden sm:hidden"><DeliveryStatusBadge message={message} /></div>
       </div>
     </div>
   );

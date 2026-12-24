@@ -13,15 +13,8 @@
  */
 
 import { TelegramApiError, mediaDownloadError, type BotCredential } from '../telegram/client.js';
-import {
-  callGraph,
-  isAccountSubscribed,
-  readMetaCredential,
-  sendInOrder,
-  splitText,
-  subscribeAccount,
-  type GraphCaller,
-} from '../meta/graph.js';
+import { callGraph, isAccountSubscribed, readMetaCredential, subscribeAccount, type GraphCaller } from '../meta/graph.js';
+import { sendInOrder, splitText } from '../replyParts.js';
 import { assertPublicHttpUrl, fetchBytesBounded } from '../../../shared/net/boundedFetch.js';
 import { pluginErrorKeyOf } from '../../../shared/plugins/errorCodes.js';
 

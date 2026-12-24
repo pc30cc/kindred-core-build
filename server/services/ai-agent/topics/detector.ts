@@ -20,7 +20,7 @@
  */
 import { detectInputLanguage } from '../language.js';
 import { lowerCaseText } from '../../../lib/lowerCase.js';
-import type { TopicRecord, DetectedTopic, DetectionResult } from './types.js';
+import type { TopicAction, TopicRecord, DetectedTopic, DetectionResult } from './types.js';
 
 function normalize(text: string): string {
   return lowerCaseText(text)
@@ -127,12 +127,17 @@ function exampleAsWritten(textNorm: string, exNorm: string): boolean {
 const DEFAULT_THRESHOLD = 0.65;
 
 /**
- * The topics that say something about the turn beyond their name. The ones
- * left out must not decide whether the knowledge is searched, how the answer
- * is graded, or whether the off-topic check runs.
+ * The topics that say something about the turn beyond their name: all but a
+ * label that one plain sign found, which must not decide whether the
+ * knowledge is searched or how the answer is graded.
  */
-export function topicEvidence<T extends { labelAlone?: boolean }>(topics: readonly T[]): T[] {
-  return topics.filter((t) => !t.labelAlone);
+export function topicEvidence<T extends { oneSign?: boolean; action: TopicAction }>(topics: readonly T[]): T[] {
+  return topics.filter((t) => !(t.oneSign && t.action === 'label_only'));
+}
+
+/** Whether the turn is checked for being off-topic: one word of a topic ("card", "plan") is no proof that it is not. */
+export function needsOffTopicCheck(topics: ReadonlyArray<{ oneSign?: boolean }>): boolean {
+  return topics.every((t) => t.oneSign);
 }
 
 /** `allowedLocales`: the languages the workspace answers in, for the message's own (language.ts DetectOptions). */
@@ -197,7 +202,7 @@ export function detectTopics(message: string, topics: TopicRecord[], allowedLoca
         matchedExamples,
         action: t.action,
         actionJson: t.action_json || {},
-        ...(labels && !bySigns ? { labelAlone: true } : {}),
+        ...(bySigns ? {} : { oneSign: true }),
       },
     });
   }

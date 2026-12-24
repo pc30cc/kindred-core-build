@@ -8,7 +8,7 @@
  * one plain sign changes nothing the visitor gets.
  */
 import { describe, expect, it } from 'vitest';
-import { detectTopics, topicEvidence } from '../../../server/services/ai-agent/topics/detector.js';
+import { detectTopics, needsOffTopicCheck, topicEvidence } from '../../../server/services/ai-agent/topics/detector.js';
 import { DEFAULT_TOPICS } from '../../../server/services/ai-agent/topics/defaults.js';
 import type { TopicRecord } from '../../../server/services/ai-agent/topics/types.js';
 import { resolveHumanRequestSignal } from '../../../server/services/ai-agent/humanRequest.js';
@@ -110,7 +110,7 @@ describe('the Turkish capital dotted I is an i', () => {
 
 describe('everyday sentences', () => {
   /** The topics found, in their order; a star is a label that one plain sign found. */
-  const found = (text: string) => detectTopics(text, defaults).detectedTopics.map((t) => `${t.slug}${t.labelAlone ? '*' : ''}`);
+  const found = (text: string) => detectTopics(text, defaults).detectedTopics.map((t) => `${t.slug}${t.oneSign && t.action === 'label_only' ? '*' : ''}`);
 
   it.each<[string, string[]]>([
     // About a topic, with one word of it.
@@ -163,8 +163,16 @@ describe('everyday sentences', () => {
     ['Bu ürün kaç beden?', []],
   ])('%s', (text, expected) => {
     expect(found(text)).toEqual(expected);
-    // Such a label is no evidence for the search, the grading, the prompt or the off-topic check.
+    // Such a label is no evidence for the search, the grading or the prompt.
     expect(topicEvidence(detectTopics(text, defaults).detectedTopics).map((t) => t.slug)).toEqual(expected.filter((slug) => !slug.endsWith('*')));
+  });
+
+  it('one word of a topic does not end the off-topic check; two signs do', () => {
+    const checked = (text: string) => needsOffTopicCheck(detectTopics(text, defaults).detectedTopics);
+    expect(checked('Was the red card in the final right?')).toBe(true);
+    expect(checked('یه سوال داشتم')).toBe(true);
+    expect(checked('Who will win the match tonight?')).toBe(true);
+    expect(checked('What is the price of the pro plan?')).toBe(false);
   });
 
   it('one word finds an owner\'s own topic, and an example as it stands does too', () => {

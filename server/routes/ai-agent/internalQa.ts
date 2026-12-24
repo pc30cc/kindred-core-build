@@ -750,7 +750,8 @@ async function seedRecommendedCases(config: ServerConfig, workspaceId: string, u
   const readCases = () => sb.from('ai_agent_test_cases')
     .select('input_message,expected_behavior,expected_source_type,expected_source_id')
     .eq('workspace_id', workspaceId);
-  const { data: existing } = await readCases();
+  const { data: existing, error: existingError } = await readCases();
+  if (existingError) return { error: existingError.message };
   const dedupKey = (m: string, b: string, st: string | null, sid: string | null) =>
     `${m.toLowerCase().trim()}|${b}|${st || ''}|${sid || ''}`;
   type CaseKey = { input_message: string; expected_behavior: string; expected_source_type: string | null; expected_source_id: string | null };
@@ -865,7 +866,8 @@ async function seedRecommendedCases(config: ServerConfig, workspaceId: string, u
     return { inserted: 0, skipped: skippedReasons.length, created: [], skipped_reasons: skippedReasons };
   }
   // The reads above take a while: what somebody else added meanwhile is not added again.
-  const { data: now } = await readCases();
+  const { data: now, error: nowError } = await readCases();
+  if (nowError) return { error: nowError.message };
   const there = new Set((now || []).map(keyOf));
   const fresh = toInsert.filter((c) => !there.has(keyOf(c)));
   if (!fresh.length) return { inserted: 0, skipped: skippedReasons.length + toInsert.length, created: [], skipped_reasons: skippedReasons };

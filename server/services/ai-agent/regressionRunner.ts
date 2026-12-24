@@ -420,10 +420,6 @@ export async function getRegressionBatchDetail(
   return { batch: batch as RegressionBatch, runs: sortedRuns, retryChildren: (children || []) as RetryChildBatch[] };
 }
 
-/**
- * Atomically claim a batch for execution: only succeeds if status is still
- * 'queued'. Returns the batch row or null if another worker won the race.
- */
 /** A batch still to finish of the same tests: `retryOf`, or the whole set of the schedule. */
 async function unfinishedBatch(
   sb: SupabaseClient,
@@ -451,6 +447,10 @@ export function runRegressionNow(
       ?? await enqueueRegressionBatch(config, { ...args, triggerType: 'manual' })));
 }
 
+/**
+ * Atomically claim a batch for execution: only succeeds if status is still
+ * 'queued'. Returns the batch row or null if another worker won the race.
+ */
 export async function claimQueuedBatch(
   sb: SupabaseClient,
   batchId: string,

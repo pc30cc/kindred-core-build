@@ -60,7 +60,7 @@ export interface PageContextMeta {
 
 /** The turn's topics for the run log and the automations; `topTopic` is absent when none were looked for. */
 export interface DetectedTopicsMeta {
-  detectedTopics: Array<Pick<DetectedTopic, 'slug' | 'name' | 'confidence' | 'matchedKeywords' | 'matchedExamples' | 'action' | 'labelAlone'>>;
+  detectedTopics: Array<Pick<DetectedTopic, 'slug' | 'name' | 'confidence' | 'matchedKeywords' | 'matchedExamples' | 'action' | 'oneSign'>>;
   topTopic?: Pick<DetectedTopic, 'slug' | 'name' | 'confidence'> | null;
   language?: string;
 }
@@ -206,7 +206,7 @@ export async function runContextStage(
           matchedKeywords: t.matchedKeywords,
           matchedExamples: t.matchedExamples,
           action: t.action,
-          ...(t.labelAlone ? { labelAlone: true } : {}),
+          ...(t.oneSign ? { oneSign: true } : {}),
         })),
         topTopic: top ? { slug: top.slug, name: top.name, confidence: top.confidence } : null,
         language: det.language,

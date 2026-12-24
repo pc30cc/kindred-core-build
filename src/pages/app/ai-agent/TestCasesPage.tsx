@@ -151,6 +151,7 @@ export default function TestCasesPage() {
   const { run: runSave } = useOneAtATime();
   // Every run is billed: a double click starts one (a refusal is said by the mutation's onError).
   const { run: runOnce } = useOneAtATime();
+  const { run: runAllOnce } = useOneAtATime();
   const { run: seedOnce } = useOneAtATime();
   const saveMut = useMutation({
     mutationFn: async ({ id, payload }: { id?: string; payload: Partial<TestCase> }) => {
@@ -250,7 +251,7 @@ export default function TestCasesPage() {
           <Button variant="outline" onClick={() => void seedOnce(() => seedMut.mutateAsync()).catch(() => {})} disabled={seedMut.isPending}>
             <Sparkles className="h-4 w-4 me-1" /> {seedLabel}
           </Button>
-          <Button variant="outline" onClick={() => void runOnce<unknown>(() => runAll.mutateAsync()).catch(() => {})} disabled={runAll.isPending}>
+          <Button variant="outline" onClick={() => void runAllOnce<unknown>(() => runAll.mutateAsync()).catch(() => {})} disabled={runAll.isPending}>
             <Play className="h-4 w-4 me-1" /> {t('aiAgent.adv.testCases.runAll')}
           </Button>
           <Button onClick={() => setForm({ ...emptyForm })}>

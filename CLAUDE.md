@@ -76,8 +76,9 @@ the handoff's boards). Decisions, deviations and rollout:
 as `operator:<opaque reference>` (or `admin:`, `internal:`) with their profile
 name only (`server/services/calls/operatorIdentity.ts`): never put a
 user id or an e-mail in a LiveKit identity, name or metadata (the visitor
-sees them). After a transfer the desktop apps step out when the identity the
-transfer's answer names (`assigned_participant_identity`) is in the room.
+sees them). The desktop apps' side of that is
+`docs/call-widget-handoff/desktop-transfer-handover.patch`, for their next
+release.
 
 ## Avatars: a silhouette or the workspace mark, never a letter (owner, 2026-10-24)
 

@@ -47,6 +47,11 @@ export type BotProviderDescriptor = {
   apiVersion?: string;
   /** Bot API root; the token is appended as `/bot<token>/<method>`. */
   apiRoot: string;
+  /**
+   * A file goes out as a link in the message's text (all, or those the
+   * provider takes no upload of): the customer opens it, not the provider.
+   */
+  writesFileLinks?: boolean;
   /** Accepted shape of a bot credential. */
   tokenPattern: RegExp;
   /**
@@ -260,6 +265,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     keyboardStyle: 'none',
     maxButtonsPerScreen: 0,
     credentialKind: 'x_dm',
+    writesFileLinks: true,
     planChannelKey: 'x',
     secretKeys: secretKeys('x'),
     supportsPolling: true,

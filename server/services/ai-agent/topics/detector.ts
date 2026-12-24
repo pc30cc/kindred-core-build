@@ -43,9 +43,9 @@ function isLatinToken(s: string): boolean {
 /**
  * What a Persian word may carry and still be that word: a plural, a
  * possessive, "is", or the object marker, written onto it ("قیمتهاتون",
- * "مشکلات", "خرابه", "قیمتو"). "جنگل" is not "جنگ" with an ending.
+ * "مشکلاتم", "خرابه", "قیمتو"). "جنگل" is not "جنگ" with an ending.
  */
-const PERSIAN_ENDING = '(?:ها|ا)?(?:یی|ی?(?:مون|تون|شون|مان|تان|شان|م|ت|ش)|ی)?(?:ه|و|رو|را)?';
+const PERSIAN_ENDING = '(?:ها|ات|ا)?(?:یی|ی?(?:مون|تون|شون|مان|تان|شان|م|ت|ش)|ی)?(?:ه|و|رو|را)?';
 
 /**
  * Whether a keyword is in the message as a word of it, not as letters inside

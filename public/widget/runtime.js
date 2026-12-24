@@ -6313,7 +6313,6 @@
       var noChat = !!(deps.noChat && deps.noChat());
       var vm = {
         rtl: isRtl(),
-        hideChatCta: noChat,
         state: (view === 'article' && currentArticle) ? 'article' : view,
         query: currentQuery,
         article: currentArticle
@@ -6329,7 +6328,7 @@
         // while an article is open; the rating shown is the one this
         // visitor actually submitted in this session.
         feedback: (view === 'article' && currentArticle)
-          ? { enabled: true, rating: articleRatings[currentArticle.slug] || null, noChat: noChat }
+          ? { enabled: true, rating: articleRatings[currentArticle.slug] || null, noChat: noChat || undefined }
           : { enabled: false, rating: null },
         results: (s.searchResults || []).map(function (a) {
           return { slug: a.slug, title: a.title, excerpt: a.excerpt };
@@ -6345,6 +6344,7 @@
           };
         }),
       };
+      if (noChat) vm.hideChatCta = true;
       ext('kbVm', vm);
       return vm;
     }

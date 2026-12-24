@@ -8453,6 +8453,7 @@ const en = {
       loadFailed: 'The requests could not be loaded.',
       cancelFailed: 'The request was not cancelled',
       cancelTooLate: 'It has already started, so it can no longer be cancelled.',
+      severalContacts: 'This visitor belongs to more than one contact. Make the request for the contact itself.',
       forbiddenTitle: 'Admin access required',
       forbiddenDescription: 'Only workspace owners and admins can view privacy requests.',
     },

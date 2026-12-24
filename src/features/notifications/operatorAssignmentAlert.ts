@@ -18,7 +18,7 @@
  */
 import { useEffect, useRef } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import type { NotificationPrefs } from '@/lib/notifications-api';
 import { holderQueryKey, isBeingWatched, isWithinQuietHours, notificationIcon, type ConversationHolder } from './operatorBrowserNotification';
 import { chimeAllowedByPrefs, playOperatorChime } from './operatorMessageSound';

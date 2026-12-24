@@ -11,7 +11,7 @@ import en from '@/i18n/locales/en';
 
 vi.mock('@/lib/api', () => ({ API_BASE: '' }));
 const toastError = vi.hoisted(() => vi.fn());
-vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: { error: toastError, success: vi.fn() } }));
 
 import AdminSecurityPage from '@/pages/admin/SecurityPage';
 

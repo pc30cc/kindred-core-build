@@ -8436,6 +8436,7 @@ const tr: TranslationKeys = {
       loadFailed: 'Talepler yüklenemedi.',
       cancelFailed: 'Talep iptal edilemedi',
       cancelTooLate: 'İşlem başladığı için artık iptal edilemez.',
+      severalContacts: 'Bu ziyaretçi birden fazla kişiye ait. Talebi kişinin kendisi için oluşturun.',
       forbiddenTitle: 'Yönetici erişimi gerekli',
       forbiddenDescription: 'Yalnızca çalışma alanı sahipleri ve yöneticileri gizlilik taleplerini görebilir.',
     },

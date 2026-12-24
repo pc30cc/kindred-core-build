@@ -457,7 +457,7 @@ describe('workspace deletion — async, storage-aware enqueue', () => {
     expect(db.workspace_deletion_jobs).toHaveLength(1); // never a second row
   });
 
-  it('writes one platform audit entry per deletion, naming the workspace', async () => {
+  it('writes one entry in the platform log per deletion, naming the workspace', async () => {
     db.audit_logs = [];
     await call('DELETE', `/api/admin/management/workspaces/${WS_A}`, 'admin-token');
     await call('DELETE', `/api/admin/management/workspaces/${WS_A}`, 'admin-token'); // already under way

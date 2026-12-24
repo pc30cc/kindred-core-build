@@ -22,7 +22,7 @@
  * existing role/permission system.
  */
 import { useMemo, useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useRequestIdBook } from '@/features/invitations/requestIds';
 import { InvitationManagement } from '@/features/invitations/InvitationManagement';
@@ -121,6 +121,19 @@ interface WorkspaceMemberRow extends SeatLockable {
  */
 const isCustomerFacingRole = isRoutableChatRole;
 
+/**
+ * Reads again everything that shows departments or who is in them. The member
+ * lines take their departments from the member list, not from the departments.
+ */
+function invalidateDepartments(qc: QueryClient, wsId: string | undefined) {
+  for (const key of [
+    'workspace-departments', 'ws-departments-list', 'ws-members',
+    'department-members', 'ws-department-member-assignments',
+  ]) {
+    qc.invalidateQueries({ queryKey: [key, wsId] });
+  }
+}
+
 export default function TeamDepartmentsPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
@@ -141,10 +154,7 @@ export default function TeamDepartmentsPage() {
   const [editingDept, setEditingDept] = useState<Department | null>(null);
   const [membersFor, setMembersFor] = useState<Department | null>(null);
 
-  const invalidateDepts = () => {
-    qc.invalidateQueries({ queryKey: ['workspace-departments', wsId] });
-    qc.invalidateQueries({ queryKey: ['ws-departments-overview', wsId] });
-  };
+  const invalidateDepts = () => invalidateDepartments(qc, wsId);
 
   const toggleEnabled = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
@@ -914,8 +924,7 @@ function MemberDepartmentsDialog({
     },
     onSuccess: () => {
       toast.success(t('teamDept.toastDeptsUpdated'));
-      queryClient.invalidateQueries({ queryKey: ['ws-departments-overview', workspaceId] });
-      queryClient.invalidateQueries({ queryKey: ['ws-department-member-assignments', workspaceId, memberUserId] });
+      invalidateDepartments(queryClient, workspaceId);
       onClose();
     },
     onError: (e: Error) => toast.error(e.message),

@@ -111,6 +111,13 @@ The Channels Worker polls IMAP (`yahoo_poll_inbox`, every 75 s;
   every mail read. When newer mail is still waiting, the next poll follows
   after 5 s, so a backlog is worked off in turns with every other channel's
   jobs. A connection lost half-way keeps what was read before it.
+- **One mail never stops a mailbox.** A mail Core could not store for a passing
+  reason (a 5xx, no answer) holds the checkpoint and is read again. One that can
+  never be stored is passed over: the parser refuses its bytes, or the database
+  refuses what it says (`mail_not_storable`, 422). The worker's log line says
+  how many and which UIDs, never what is in them. A message id over 1,000 bytes
+  is stored as one made from it (`<sha256@long-id.invalid>`), wherever it is
+  named, because the unique indexes take no longer ones.
 - **The spam folder** has its own checkpoint. Only replies are read from it;
   the headers of up to 250 mails are looked at in one poll.
 - **A checkpoint is two numbers:** the folder's last UID and the UIDVALIDITY it

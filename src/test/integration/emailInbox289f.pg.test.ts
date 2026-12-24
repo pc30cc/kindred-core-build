@@ -14,6 +14,9 @@
  *     arrive at the same moment;
  *   - /yahoo/upsert-thread-message keeps a spam-folder message only when it
  *     answers one of the mailbox's threads;
+ *   - a mail whose message ids are longer than an index entry is stored once
+ *     and answered like any other; one the database refuses for what it holds
+ *     is told apart (422) from a database that cannot answer just now (500);
  *   - a stored mail keeps where it asks to be answered (383), and a database
  *     without that column still stores and shows the mail;
  *   - /mail/outbound-attachment serves only a file of that very message.
@@ -23,7 +26,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { createFullChainDatabase, type FullChainDatabase } from './fullChainDatabase';
@@ -290,6 +293,52 @@ suite('289f — Email Inbox replies queued once, with their files checked (real 
     expect(thread.is_read).toBe(false);
     expect(new Date(thread.last_message_at as string).toISOString()).toBe('2026-10-01T10:00:05.000Z');
   }, 30_000);
+
+  it('stores a mail whose message ids no index entry can hold, once, and its answers with it', async () => {
+    const longId = () => `<${randomBytes(2_000).toString('hex')}@example.test>`;
+    const [root, own] = [longId(), longId()];
+    const receive = (id: string, extra: Record<string, unknown>, body: Record<string, unknown> = {}) => post('/yahoo/upsert-thread-message', {
+      integration_id: integration, workspace_id: ws, subject: 'Long ids', participants: [{ email: 'customer@example.test' }], ...body,
+      message: { external_message_id: id, from_address: 'customer@example.test', text_body: 'hello', sent_at: new Date().toISOString(), ...extra },
+    });
+
+    const first = await receive(root, {});
+    expect(first).toMatchObject({ status: 200, json: { is_new_message: true } });
+    expect((await receive(root, {})).json).toEqual({ ...first.json, is_new_message: false });
+    // An answer that cites the long id, by either header, is in the same thread.
+    expect((await receive(own, { in_reply_to: root, references: [root] })).json).toMatchObject({ thread_id: first.json!.thread_id, is_new_message: true });
+    expect((await receive('<short@example.test>', { in_reply_to: own }, { reply_only: true })).json).toMatchObject({ thread_id: first.json!.thread_id });
+  });
+
+  it('answers 422 to a mail refused for what it holds, and 500 when the database cannot answer', async () => {
+    const receive = async () => {
+      const { status, json } = await post('/yahoo/upsert-thread-message', {
+        integration_id: integration, workspace_id: ws, subject: 'Refused',
+        message: { external_message_id: `<${randomUUID()}@example.test>`, from_address: 'customer@example.test', text_body: 'private words' },
+      });
+      return [status, json?.error];
+    };
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const [table, code, answer] of [
+        ['email_threads', '22021', [422, 'mail_not_storable']],
+        ['email_messages', '54000', [422, 'mail_not_storable']],
+        ['email_messages', '53100', [500, 'yahoo_upsert_failed']],
+      ] as const) {
+        await q(`CREATE FUNCTION public.z_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused: private words' USING ERRCODE = '${code}'; END $$`);
+        await q(`CREATE TRIGGER z_refuse BEFORE INSERT ON public.${table} FOR EACH ROW EXECUTE FUNCTION public.z_refuse()`);
+        try {
+          logged.mockClear();
+          expect(await receive()).toEqual(answer);
+          if (answer[0] === 422) expect(JSON.stringify(logged.mock.calls)).not.toContain('private words');
+        } finally {
+          await q('DROP FUNCTION public.z_refuse() CASCADE');
+        }
+      }
+    } finally {
+      logged.mockRestore();
+    }
+  });
 
   it('keeps where a mail asks to be answered, and works without the column (383)', async () => {
     const receive = async (id: string) => {

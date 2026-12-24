@@ -4392,6 +4392,7 @@ const tr: TranslationKeys = {
     queue: {
       liveDesk: 'Canlı Masa',
       livePolling: 'Canlı · 5sn yenileme',
+      notLive: 'Canlı değil · yeniden deneniyor',
       chips: {
         waiting: 'Bekleyen',
         active: 'Aktif',

@@ -5,6 +5,8 @@ import { Panel, SectionHeading } from '@/features/calls/callCenterUi';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { ReadPending } from '@/components/common/ReadPending';
+import { pollState } from '@/lib/queryRetry';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -150,13 +152,15 @@ export default function CallCenterSettingsPage() {
   const { workspace } = useActiveWorkspace();
   const { allowedLocales: regionLocales, canSwitchLanguage: regionMultilingual } = usePlatformRegion();
   const { slug } = useParams();
-  const { data, isLoading } = useCallCenterSettings(workspace?.id);
+  const settings = useCallCenterSettings(workspace?.id);
+  const { data } = settings;
   const update = useUpdateCallCenterSettings(workspace?.id);
-  const { data: allDepartments = [] } = useQuery({
+  const departmentList = useQuery({
     queryKey: ['workspace-departments', workspace?.id],
     queryFn: () => listDepartments(workspace!.id),
     enabled: !!workspace?.id,
   });
+  const allDepartments = departmentList.data ?? [];
   // Only departments that have at least one Call Center channel enabled
   // can route Call Center traffic. Disabled departments are excluded
   // entirely from the default-department picker.
@@ -217,15 +221,21 @@ export default function CallCenterSettingsPage() {
   useUnsavedChanges(dirty);
 
   // Who is available now (the Availability tab): the widget is offline while nobody is.
-  const { data: presenceData } = useCallCenterAgentPresence(workspace?.id);
+  const presence = useCallCenterAgentPresence(workspace?.id);
+  const { data: presenceData } = presence;
 
-  if (isLoading || !s) {
+  if (!s) {
     return (
-      <div className="space-y-5">
-        <Skeleton className="h-10 w-72 rounded-lg" />
-        <SkeletonForm fields={5} />
-        <SkeletonCard lines={4} />
-      </div>
+      <ReadPending
+        query={settings}
+        skeleton={(
+          <div className="space-y-5">
+            <Skeleton className="h-10 w-72 rounded-lg" />
+            <SkeletonForm fields={5} />
+            <SkeletonCard lines={4} />
+          </div>
+        )}
+      />
     );
   }
 
@@ -701,9 +711,9 @@ export default function CallCenterSettingsPage() {
         >
           <span
             data-cc-available-now={availableNow ?? ''}
-            className={cn('text-sm font-medium', availableNow === 0 ? 'text-warning' : 'text-success')}
+            className={cn('text-sm font-medium', availableNow === 0 ? 'text-warning' : availableNow === null ? 'text-muted-foreground' : 'text-success')}
           >
-            {availableNow === null ? '…' : availableNow === 0
+            {availableNow === null ? (pollState(presence).isError ? '—' : '…') : availableNow === 0
               ? t('callCenter.settingsPage.noneAvailableNow')
               : t('callCenter.settingsPage.availableNowCount', { count: availableNow })}
           </span>
@@ -746,7 +756,8 @@ export default function CallCenterSettingsPage() {
       <Section
         title={t('callCenter.settingsPage.departmentsRouting')}
         description={t('callCenter.settingsPage.departmentsRoutingHint')}>
-        {ccDepartments.length === 0 && (
+        {!departmentList.data && <ReadPending query={departmentList} skeleton={<Skeleton className="h-10 rounded-lg" />} />}
+        {departmentList.data && ccDepartments.length === 0 && (
           <div className="flex gap-2 items-start text-xs p-3 rounded bg-warning/10 border border-warning/30">
             <AlertCircle className="h-4 w-4 text-warning mt-0.5" />
             <span>
@@ -757,7 +768,7 @@ export default function CallCenterSettingsPage() {
             </span>
           </div>
         )}
-        <Row label={t('callCenter.settingsPage.defaultDepartment')} hint={t('callCenter.settingsPage.defaultDepartmentHint')}>
+        {departmentList.data && <Row label={t('callCenter.settingsPage.defaultDepartment')} hint={t('callCenter.settingsPage.defaultDepartmentHint')}>
           <Select
             value={s.default_department_id || '__none__'}
             onValueChange={(v) => setS({ ...s, default_department_id: v === '__none__' ? null : v })}
@@ -770,7 +781,7 @@ export default function CallCenterSettingsPage() {
               ))}
             </SelectContent>
           </Select>
-        </Row>
+        </Row>}
         {/* The widget's department picker: the bootstrap sends the departments
             only while the platform allows departments and this is on. */}
         <Row

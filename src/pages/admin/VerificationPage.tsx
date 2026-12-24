@@ -19,6 +19,7 @@ import {
   Pencil, Info, Check, Minus,
 } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { formatPattern as format } from '@/lib/date';
 import {
   useVerificationOverview, useVerificationPurpose, useUpdatePurposeSettings, useResetPurposeSettings,
@@ -123,7 +124,7 @@ export default function AdminVerificationPage() {
             </div>
           </div>
         </div>
-      ) : (
+      ) : overview.data && (
         <div role="status" className="flex items-start gap-3 rounded-xl border border-warning/40 bg-warning/5 p-4 shadow-sm">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-warning/15 text-warning"><ShieldOff className="h-4 w-4" /></span>
           <div className="min-w-0 text-sm">
@@ -142,6 +143,8 @@ export default function AdminVerificationPage() {
         </AdminTabsList>
 
         <TabsContent value="overview" className="mt-0 space-y-4">
+          {/* Nothing about the deployment is known until it answers. */}
+          {overview.isError && !overview.data ? <LoadFailed onRetry={() => void overview.refetch()} /> : (<>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <ReadinessTile
               icon={Database}
@@ -171,14 +174,15 @@ export default function AdminVerificationPage() {
             tone="violet"
             title={t('admin.verification.readiness.crypto')}
             description={t('admin.verification.readiness.title')}
-            action={<StatusPill tone={cryptoTone}>{cryptoText}</StatusPill>}
+            action={readiness && <StatusPill tone={cryptoTone}>{cryptoText}</StatusPill>}
           >
             <dl className="grid gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-3">
-              <KeyFigure label={t('admin.verification.readiness.currentKeyVersion')} value={readiness?.currentKeyVersion ?? t('admin.verification.readiness.none')} />
+              <KeyFigure label={t('admin.verification.readiness.currentKeyVersion')} value={!readiness ? '—' : readiness.currentKeyVersion ?? t('admin.verification.readiness.none')} />
               <KeyFigure label={t('admin.verification.readiness.stableIndexVersion')} value={readiness?.stableIndexKeyVersion ?? '—'} />
-              <KeyFigure label={t('admin.verification.readiness.configuredVersions')} value={readiness?.configuredKeyVersions.length ? readiness.configuredKeyVersions.join(', ') : t('admin.verification.readiness.none')} />
+              <KeyFigure label={t('admin.verification.readiness.configuredVersions')} value={!readiness ? '—' : readiness.configuredKeyVersions.length ? readiness.configuredKeyVersions.join(', ') : t('admin.verification.readiness.none')} />
             </dl>
           </AdminPanel>
+          </>)}
         </TabsContent>
 
         <TabsContent value="purposes" className="mt-0">
@@ -197,7 +201,9 @@ export default function AdminVerificationPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {overview.isLoading && (
+                {overview.isError && !overview.data ? (
+                  <TableRow><TableCell colSpan={8}><LoadFailed onRetry={() => void overview.refetch()} /></TableCell></TableRow>
+                ) : !overview.data && (
                   <TableRow><TableCell colSpan={8} className="py-8 text-center text-muted-foreground">{t('admin.verification.preview.loading')}</TableCell></TableRow>
                 )}
                 {purposes.map((o) => (
@@ -347,7 +353,10 @@ export default function AdminVerificationPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {(audit.data?.rows ?? []).length === 0 && (
+                {audit.isError && !audit.data && (
+                  <TableRow><TableCell colSpan={5}><LoadFailed onRetry={() => void audit.refetch()} /></TableCell></TableRow>
+                )}
+                {audit.data?.rows.length === 0 && (
                   <TableRow><TableCell colSpan={5} className="py-10 text-center text-sm text-muted-foreground">
                     <History className="mx-auto mb-2 h-8 w-8 opacity-50" />
                     {t('admin.verification.audit.noRows')}

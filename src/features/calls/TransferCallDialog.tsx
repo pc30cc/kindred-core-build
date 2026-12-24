@@ -19,7 +19,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { ReadPending } from '@/components/common/ReadPending';
 import { cn } from '@/lib/utils';
+import { pollState } from '@/lib/queryRetry';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation } from '@/i18n';
 import {
@@ -28,7 +30,7 @@ import {
 import { useAuth } from '@/features/auth/AuthContext';
 import type { CallCenterAgentPresence, CallCenterPresenceStatus } from '@/lib/call-center-api';
 import { agentLabel } from '@/features/calls/handOver';
-import { TONE_DOT, type Tone } from '@/features/calls/callCenterUi';
+import { PanelSkeleton, TONE_DOT, type Tone } from '@/features/calls/callCenterUi';
 
 /** Presence → the module's shared status vocabulary. */
 const PRESENCE_TONE: Record<CallCenterPresenceStatus | string, Tone> = {
@@ -60,8 +62,10 @@ export function TransferCallDialog({
   const [departmentId, setDepartmentId] = useState<string | null>(null);
   const [reason, setReason] = useState('');
 
-  const { data: presenceData } = useCallCenterAgentPresence(open ? workspaceId : undefined);
-  const { data: departmentsData } = useCallCenterDepartments(open ? workspaceId : undefined);
+  const presence = useCallCenterAgentPresence(open ? workspaceId : undefined);
+  const { data: presenceData } = presence;
+  const departmentList = useCallCenterDepartments(open ? workspaceId : undefined);
+  const { data: departmentsData } = departmentList;
   const transfer = useTransferCall(workspaceId);
 
   // Never offer the call back to the operator who is already handling it.
@@ -145,7 +149,9 @@ export function TransferCallDialog({
           </TabsList>
 
           <TabsContent value="agent" className="mt-3">
-            {agents.length === 0 ? (
+            {!presenceData ? (
+              <ReadPending query={pollState(presence)} skeleton={<PanelSkeleton rows={3} />} />
+            ) : agents.length === 0 ? (
               <p className="text-sm text-muted-foreground py-6 text-center">
                 {t('callCenter.transfer.noAgents')}
               </p>
@@ -178,7 +184,9 @@ export function TransferCallDialog({
           </TabsContent>
 
           <TabsContent value="department" className="mt-3">
-            {departments.length === 0 ? (
+            {!departmentsData ? (
+              <ReadPending query={departmentList} skeleton={<PanelSkeleton rows={3} />} />
+            ) : departments.length === 0 ? (
               <p className="text-sm text-muted-foreground py-6 text-center">
                 {t('callCenter.transfer.noDepartments')}
               </p>

@@ -21,6 +21,8 @@ import {
   type AutoActionEvent,
 } from '@/lib/admin-auto-actions-api';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { ReadPending } from '@/components/common/ReadPending';
+import { pollState } from '@/lib/queryRetry';
 import { refusalText } from '@/lib/refusedFields';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -215,8 +217,9 @@ export default function AutoActionsPanel() {
         </Button>
       </div>
 
-      <AdminPanel icon={Shield} tone="warning" title={t('admin.observability.autoActions.activeActions' as TranslationKey, { count: active.length })}>
-          {active.length === 0 && (
+      <AdminPanel icon={Shield} tone="warning" title={t('admin.observability.autoActions.activeActions' as TranslationKey, { count: activeQ.data ? active.length : '—' })}>
+          {!activeQ.data && <ReadPending query={pollState(activeQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} />}
+          {activeQ.data && active.length === 0 && (
             <p className="text-muted-foreground text-sm">{t('admin.observability.autoActions.noActive' as TranslationKey)}</p>
           )}
           {active.length > 0 && (
@@ -255,10 +258,11 @@ export default function AutoActionsPanel() {
 
       <AdminPanel icon={ListChecks} title={t('admin.observability.autoActions.definitions' as TranslationKey)}>
         <div className="space-y-3">
-          {defsQ.isLoading && (
-            <p className="text-muted-foreground text-sm">
-              {t('admin.observability.autoActions.loadingDefinitions' as TranslationKey)}
-            </p>
+          {!defsQ.data && (
+            <ReadPending
+              query={defsQ}
+              skeleton={<p className="text-muted-foreground text-sm">{t('admin.observability.autoActions.loadingDefinitions' as TranslationKey)}</p>}
+            />
           )}
           {(defsQ.data?.definitions || []).map((d) => (
             <DefinitionRow key={d.id} def={d} />
@@ -297,7 +301,12 @@ export default function AutoActionsPanel() {
                   </TableCell>
                 </TableRow>
               ))}
-              {!eventsQ.isLoading && (eventsQ.data?.events.length ?? 0) === 0 && (
+              {!eventsQ.data && (
+                <TableRow>
+                  <TableCell colSpan={6}><ReadPending query={pollState(eventsQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} /></TableCell>
+                </TableRow>
+              )}
+              {eventsQ.data?.events.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={6} className="text-center text-muted-foreground text-sm">
                     {t('admin.observability.autoActions.noEvents' as TranslationKey)}

@@ -19,6 +19,8 @@ import {
   type AlertRule,
 } from '@/lib/admin-alerts-api';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { ReadPending } from '@/components/common/ReadPending';
+import { pollState } from '@/lib/queryRetry';
 import { refusalText } from '@/lib/refusedFields';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -298,8 +300,11 @@ export default function AlertsPanel() {
       <div className="grid gap-4 md:grid-cols-2">
         <AdminPanel icon={ListChecks} title={t('admin.observability.alerts.rules' as TranslationKey)}>
           <div className="space-y-3">
-            {rulesQ.isLoading && (
-              <p className="text-muted-foreground text-sm">{t('admin.observability.alerts.loadingRules' as TranslationKey)}</p>
+            {!rulesQ.data && (
+              <ReadPending
+                query={rulesQ}
+                skeleton={<p className="text-muted-foreground text-sm">{t('admin.observability.alerts.loadingRules' as TranslationKey)}</p>}
+              />
             )}
             {(rulesQ.data?.rules || []).map((r) => (
               <RuleRow key={r.id} rule={r} />
@@ -345,7 +350,12 @@ export default function AlertsPanel() {
                   </TableCell>
                 </TableRow>
               ))}
-              {!eventsQ.isLoading && (eventsQ.data?.events.length ?? 0) === 0 && (
+              {!eventsQ.data && (
+                <TableRow>
+                  <TableCell colSpan={7}><ReadPending query={pollState(eventsQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} /></TableCell>
+                </TableRow>
+              )}
+              {eventsQ.data?.events.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={7} className="text-center text-muted-foreground text-sm">
                     {t('admin.observability.alerts.noEvents' as TranslationKey)}

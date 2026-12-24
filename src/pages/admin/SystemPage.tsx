@@ -20,10 +20,13 @@ import SystemDegradedBanner from '@/components/admin/observability/SystemDegrade
 import EffectivePolicyPanel from '@/components/admin/observability/EffectivePolicyPanel';
 import { fetchSla, fetchWorkspaceHealth } from '@/lib/admin-reliability-api';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { ReadPending } from '@/components/common/ReadPending';
+import { pollState } from '@/lib/queryRetry';
 
 export default function AdminSystemPage() {
   const { t } = useTranslation();
-  const { data: config } = useAdminRuntimeConfig();
+  const configQ = useAdminRuntimeConfig();
+  const config = configQ.data;
   const summary = useQuery({
     queryKey: ['admin-metrics-summary', '1h'],
     queryFn: () => fetchMetricsSummary('1h'),
@@ -104,6 +107,13 @@ export default function AdminSystemPage() {
         )}
       />
       <SystemDegradedBanner />
+
+      {/* No answer is not "no alerts". */}
+      {!activeAlertsQ.data && pollState(activeAlertsQ).isError && (
+        <AdminPanel icon={AlertTriangle} tone="warning" title={t('admin.dashboard.alerts.title')}>
+          <ReadPending query={pollState(activeAlertsQ)} skeleton={null} />
+        </AdminPanel>
+      )}
 
       {activeAlerts.length > 0 && (
         <AdminPanel
@@ -208,9 +218,9 @@ export default function AdminSystemPage() {
         action={<PanelLink to="/admin/observability">{t('admin.system.drillDown')}</PanelLink>}
       >
         <div className="grid grid-cols-3 gap-2 sm:gap-3">
-          <HealthCount tone="success" label={t('admin.common.healthy')} value={healthQ.data?.counts.healthy ?? 0} />
-          <HealthCount tone="warning" label={t('admin.system.warning')} value={healthQ.data?.counts.warning ?? 0} />
-          <HealthCount tone="danger" label={t('admin.system.atRisk')} value={healthQ.data?.counts.at_risk ?? 0} />
+          <HealthCount tone="success" label={t('admin.common.healthy')} value={healthQ.data?.counts.healthy ?? '—'} />
+          <HealthCount tone="warning" label={t('admin.system.warning')} value={healthQ.data?.counts.warning ?? '—'} />
+          <HealthCount tone="danger" label={t('admin.system.atRisk')} value={healthQ.data?.counts.at_risk ?? '—'} />
         </div>
       </AdminPanel>
 
@@ -223,13 +233,13 @@ export default function AdminSystemPage() {
           description={k('realtimeHint')}
           action={<PanelLink to="/admin/observability">{t('admin.system.drillDown')}</PanelLink>}
         >
-          {summary.isLoading && (
-            <p className="text-muted-foreground text-sm">{t('admin.common.loading')}</p>
-          )}
-          {summary.error && !summary.isLoading && (
-            <p className="text-destructive text-sm">{t('admin.system.metricsUnavailable')}</p>
-          )}
-          {!summary.isLoading && !summary.error && (
+          {!summary.data ? (
+            <ReadPending
+              query={pollState(summary)}
+              title={t('admin.system.metricsUnavailable')}
+              skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading')}</p>}
+            />
+          ) : (
             <ul className="divide-y">
               {summaryRows.map((r) => (
                 <li key={r.metric} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
@@ -255,16 +265,17 @@ export default function AdminSystemPage() {
             </div>
           ) : undefined}
         >
-          {perfSummaryQ.isLoading && (
-            <p className="text-muted-foreground text-sm">{t('admin.common.loading')}</p>
+          {!perfSummaryQ.data && (
+            <ReadPending
+              query={pollState(perfSummaryQ)}
+              title={t('admin.system.performanceUnavailable')}
+              skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading')}</p>}
+            />
           )}
-          {(perfSummaryQ.error || perfProcessQ.error) && !perfSummaryQ.isLoading && (
-            <p className="text-destructive text-sm">{t('admin.system.performanceUnavailable')}</p>
-          )}
-          {!perfSummaryQ.isLoading && !perfSummaryQ.error && !perfProcessQ.error && perfRows.length === 0 && (
+          {perfSummaryQ.data && perfRows.length === 0 && (
             <p className="text-muted-foreground text-sm">{t('admin.system.noPerformance')}</p>
           )}
-          {!perfSummaryQ.error && !perfProcessQ.error && perfRows.length > 0 && (
+          {perfRows.length > 0 && (
             <ul className="divide-y">
               {perfRows.map((r) => (
                 <li key={`${r.route_group}|${r.method}`} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
@@ -280,6 +291,7 @@ export default function AdminSystemPage() {
         </AdminPanel>
 
         <AdminPanel className="lg:col-span-2" icon={Settings2} tone="neutral" title={t('admin.system.runtimeConfig')} description={k('runtimeHint')}>
+          {!config && <ReadPending query={configQ} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading')}</p>} />}
           {config?.length === 0 && <p className="text-muted-foreground text-sm">{t('admin.system.noRuntimeConfig')}</p>}
           {/* The server leaves every credential out of these values and
               lists it in secretKeysSet: what is set shows, never its value. */}
@@ -320,7 +332,7 @@ const HEALTH_TONE = {
   danger: 'border-destructive/30 bg-destructive/5 text-destructive',
 } as const;
 
-function HealthCount({ tone, label, value }: { tone: keyof typeof HEALTH_TONE; label: string; value: number }) {
+function HealthCount({ tone, label, value }: { tone: keyof typeof HEALTH_TONE; label: string; value: number | string }) {
   return (
     <div className={`min-w-0 rounded-xl border px-3 py-2.5 ${HEALTH_TONE[tone]}`}>
       <div className="truncate text-xs font-medium">{label}</div>

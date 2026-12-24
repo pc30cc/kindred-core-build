@@ -568,7 +568,7 @@ export async function routeIncomingCall(
   await sb.from('call_events').insert({
     call_session_id: args.callSessionId,
     event_type: 'call_routed',
-    actor_type: 'system',
+    actor_type: 'internal',
     actor_id: args.actorId || null,
     payload: {
       department_id: departmentId,
@@ -672,7 +672,7 @@ export async function passOnUnansweredPicks(config: ServerConfig, now: number = 
     await sb.from('call_events').insert({
       call_session_id: entry.call_session_id,
       event_type: 'call_routed',
-      actor_type: 'system',
+      actor_type: 'internal',
       actor_id: null,
       payload: { agent_id: null, previous_agent_id: entry.assigned_agent_id, reason: 'pick_unanswered' },
     });

@@ -1186,8 +1186,10 @@ async function handleJob(job: ChannelJob): Promise<void> {
 
         const lastUid = pollCheckpoint(inbox.lastUid, heldBack.inbox);
         const spamLastUid = pollCheckpoint(spam?.lastUid ?? null, heldBack.spam);
-        // Sooner only while it gets on: a mail held back waits the usual time.
-        if ((inbox.more && lastUid !== null && lastUid !== sinceUid) || (spam?.more && spamLastUid !== null && spamLastUid !== spamSinceUid)) {
+        // Sooner only while it gets on: a mail held back, in either folder,
+        // waits the usual time, or its tries would be gone in a minute.
+        const waiting = heldBack.inbox.length + heldBack.spam.length > 0;
+        if (!waiting && ((inbox.more && lastUid !== null && lastUid !== sinceUid) || (spam?.more && spamLastUid !== null && spamLastUid !== spamSinceUid))) {
           nextPollMs = YAHOO_BACKLOG_INTERVAL_MS;
         }
         const moved: Record<string, number | null> = {};

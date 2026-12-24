@@ -276,7 +276,7 @@ export function toYahooParsedMessage(uid: number, parsed: ParsedMail, receivedAt
       filename: att.filename || 'attachment',
       contentType: att.contentType || 'application/octet-stream',
       sizeBytes: att.size ?? att.content?.byteLength ?? 0,
-      contentId: att.cid || att.contentId || null,
+      contentId: withoutNul(att.cid || att.contentId) || null,
       content: att.content,
     })),
   };

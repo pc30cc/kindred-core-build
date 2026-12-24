@@ -960,21 +960,24 @@ async function threadCitedBy(
 ): Promise<{ id: string; last_message_at: string | null } | null> {
   const cited = Array.from(new Set([data.message.in_reply_to, ...(data.message.references ?? [])].filter(Boolean) as string[])).slice(0, 50);
   if (!cited.length) return null;
-  const { data: messages } = await sb
+  const { data: messages, error: messagesError } = await sb
     .from('email_messages')
     .select('thread_id')
     .eq('workspace_id', data.workspace_id)
     .in('external_message_id', cited)
     .limit(50);
+  // A failed read is not "no thread of ours": the poll would pass the reply for good.
+  if (messagesError) throw writeFailure(messagesError, 'cited messages unreadable');
   const threadIds = Array.from(new Set(((messages ?? []) as Array<{ thread_id: string }>).map((m) => m.thread_id)));
   if (!threadIds.length) return null;
-  const { data: thread } = await sb
+  const { data: thread, error: threadError } = await sb
     .from('email_threads')
     .select('id, last_message_at')
     .eq('integration_id', data.integration_id)
     .in('id', threadIds)
     .limit(1)
     .maybeSingle();
+  if (threadError) throw writeFailure(threadError, 'cited thread unreadable');
   return (thread as { id: string; last_message_at: string | null } | null) ?? null;
 }
 
@@ -1036,12 +1039,16 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
 
     const mailTime = storedMailTime(data.message.sent_at);
 
-    const threadByRoot = async () => (await sb
-      .from('email_threads')
-      .select('id, last_message_at')
-      .eq('integration_id', data.integration_id)
-      .eq('external_thread_id', externalThreadId)
-      .maybeSingle()).data;
+    const threadByRoot = async () => {
+      const { data: thread, error } = await sb
+        .from('email_threads')
+        .select('id, last_message_at')
+        .eq('integration_id', data.integration_id)
+        .eq('external_thread_id', externalThreadId)
+        .maybeSingle();
+      if (error) throw writeFailure(error, 'thread unreadable');
+      return thread;
+    };
     let existingThread = await threadByRoot() ?? (data.reply_only ? await threadCitedBy(sb, data) : null);
     if (data.reply_only && !existingThread) {
       return res.json({ thread_id: null, message_id: null, is_new_message: false, accepted: false, reason: 'not_a_reply' });

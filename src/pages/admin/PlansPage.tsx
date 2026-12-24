@@ -365,6 +365,10 @@ function buildFormFromRegistry(
   // granted: ai_allowance.IRR. Without this a plan whose limit was never
   // written showed the default 0, and saving it wiped the plan's credit.
   if (typeof storedAiAllowance.IRR === 'number' && knownKeys.has(AI_ALLOWANCE_LIMIT_KEY)) limits[AI_ALLOWANCE_LIMIT_KEY] = storedAiAllowance.IRR;
+  // An amount is never negative: a -1 stored before that rule grants nothing, and
+  // the plan can still be saved.
+  if (Number(limits[AI_ALLOWANCE_LIMIT_KEY]) < 0) limits[AI_ALLOWANCE_LIMIT_KEY] = 0;
+  if (storedAiAllowance.IRR < 0) storedAiAllowance.IRR = 0;
   const retention = plan?.locked_data_retention_days;
   return {
     name: plan?.name || '',
@@ -554,11 +558,6 @@ function PlanFormDialog({
       return;
     }
     const payload = formToPayload(form);
-    if (Number(payload.limits[AI_ALLOWANCE_LIMIT_KEY]) < 0) {
-      setActiveSection('limits');
-      toast.error(t('admin.plans.form.creditNotUnlimited'));
-      return;
-    }
     // Soft validation
     try {
       const v = await validatePlanPayload({ entitlements: payload.entitlements, limits: payload.limits });

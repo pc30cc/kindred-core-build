@@ -261,6 +261,19 @@ suite('289f — Email Inbox replies queued once, with their files checked (real 
     });
     expect(answer.json).toMatchObject({ thread_id: ours.thread_id, is_new_message: true });
     expect(await q(`SELECT 1 FROM public.email_messages WHERE external_message_id = '<spam-1@spam.test>'`)).toHaveLength(0);
+
+    // Whether it answers one of ours could not be read: the poll asks again, it does not pass the reply.
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await q('ALTER TABLE public.email_messages RENAME TO email_messages_away');
+    try {
+      expect((await post('/yahoo/upsert-thread-message', {
+        integration_id: integration, workspace_id: ws, subject: 'Re: Spam reply', reply_only: true,
+        message: message('<answer-2@example.test>', { in_reply_to: ours.external_message_id }),
+      })).status).toBe(500);
+    } finally {
+      await q('ALTER TABLE public.email_messages_away RENAME TO email_messages');
+      logged.mockRestore();
+    }
   });
 
   it('two messages of one new thread at the same moment are both kept, in that thread', async () => {

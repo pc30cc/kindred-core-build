@@ -68,6 +68,7 @@ const CDN = 'https://cdn.example.test/platform/brand';
 const ROW = {
   id: 'row-1', logo_url: null, favicon_url: null, pwa_icon_url: null, primary_color: '#3B82F6', secondary_color: '#6366F1',
   pwa_enabled: true, pwa_short_name: null, pwa_background_color: '#ffffff', created_at: null, updated_at: 't0',
+  default_ui_font_size: 'md', default_ui_accent: 'blue', default_ui_chroma: 'color', default_ui_skin: 'cloud',
 };
 const uploads = (over: Record<string, unknown> = {}) => ({
   logo_light: null, logo_dark: null, logo_png_light: null, logo_png_dark: null, logo_png_width: null, logo_png_height: null,
@@ -115,7 +116,10 @@ describe('the card keeps what was not saved yet', () => {
     await waitFor(() => expect(srv.calls.some((c) => c.method === 'PUT')).toBe(true));
     const put = srv.calls.find((c) => c.method === 'PUT')!.body as Record<string, unknown>;
     expect(put.primary_color).toBe('#112233');
-    for (const field of ['logo_url', 'favicon_url', 'pwa_icon_url']) expect(put, field).not.toHaveProperty(field);
+    // Nor the interface defaults, which are another tab's to save.
+    for (const field of ['logo_url', 'favicon_url', 'pwa_icon_url', 'default_ui_font_size', 'default_ui_accent', 'default_ui_chroma', 'default_ui_skin']) {
+      expect(put, field).not.toHaveProperty(field);
+    }
   });
 });
 

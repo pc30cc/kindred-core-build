@@ -1,5 +1,5 @@
 /**
- * In-app six-digit email verification dialog.
+ * In-app email verification dialog.
  *
  * Used by the "email not verified" bar when the platform's signup
  * verification METHOD is `otp` and the GATE is `after`: the user is already
@@ -18,7 +18,7 @@ import { ShieldCheck, Loader2, RefreshCw } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { startEmailOtp, resendEmailOtp, verifyEmailOtp, EmailOtpError, type EmailOtpChallenge } from '@/lib/emailOtp';
 
-const CODE_LENGTH = 6;
+const DEFAULT_CODE_LENGTH = 6;
 
 function secondsUntil(iso: string | undefined): number {
   if (!iso) return 0;
@@ -35,6 +35,7 @@ export function EmailOtpDialog({ open, onOpenChange }: Props) {
   const { user } = useAuth();
 
   const [challenge, setChallenge] = useState<EmailOtpChallenge | null>(null);
+  const codeLength = challenge?.codeLength ?? DEFAULT_CODE_LENGTH;
   const [code, setCode] = useState('');
   const [starting, setStarting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -94,7 +95,7 @@ export function EmailOtpDialog({ open, onOpenChange }: Props) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!challenge || code.length !== CODE_LENGTH || submitting) return;
+    if (!challenge || code.length !== codeLength || submitting) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -138,19 +139,19 @@ export function EmailOtpDialog({ open, onOpenChange }: Props) {
           <form onSubmit={handleSubmit} className="space-y-4">
             <Input
               value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, CODE_LENGTH))}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, codeLength))}
               inputMode="numeric"
               autoComplete="one-time-code"
               autoFocus
               dir="ltr"
-              placeholder="------"
+              placeholder={'-'.repeat(codeLength)}
               className="h-14 text-center text-2xl font-bold tracking-[0.5em]"
             />
             {error && <p className="text-sm text-destructive">{error}</p>}
             <Button
               type="submit"
               className="h-11 w-full text-base font-semibold"
-              disabled={submitting || code.length !== CODE_LENGTH || !challenge}
+              disabled={submitting || code.length !== codeLength || !challenge}
             >
               {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : t('auth.otpVerifyButton' as any)}
             </Button>

@@ -11,6 +11,11 @@
 --   4. remaining version-1 pending invitations revoked
 --   5. every remaining plaintext token value erased
 --   6. proofs asserted
+--
+-- One transaction: a step that fails leaves the database as it was, and the
+-- file can be run again.
+
+BEGIN;
 
 -- ---------- 0. final version-1 status synchronization ----------
 UPDATE public.workspace_invitations
@@ -86,7 +91,8 @@ ALTER TABLE public.workspace_invitations ALTER COLUMN token DROP DEFAULT;
 -- ---------- 4. revoke remaining legacy pending invitations ----------
 UPDATE public.workspace_invitations
 SET status = 'revoked', revoked_at = COALESCE(revoked_at, now()),
-    revoked_reason = COALESCE(revoked_reason, 'legacy_fence')
+    revoked_reason = COALESCE(revoked_reason, 'legacy_fence'),
+    token = NULL -- the guard above refuses an update that keeps one
 WHERE invitation_flow_version = 1 AND status = 'pending';
 
 -- ---------- 5. erase every remaining plaintext token ----------
@@ -115,3 +121,5 @@ BEGIN
   END IF;
 END
 $verify$;
+
+COMMIT;

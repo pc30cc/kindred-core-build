@@ -8,12 +8,14 @@
  * grant to do so; see 099's own verify block). Reads go straight to the
  * table via a plain SELECT (service_role has SELECT there).
  *
- * NOTHING here can activate a purpose: `effectiveEnabled` is always
- * computed by the database's own `gv_admin_effective_enabled`, which ANDs
- * in `gv_admin_consumer_implemented`/`gv_admin_deployment_allowlisted`
- * (both hardcoded empty in 099) and `gv_is_purpose_enabled` (hardcoded
- * empty in 098) — this file cannot make it return anything but false in
- * this pass, no matter what admin_enabled is set to.
+ * What is saved here is what service.ts sends with: the switch decides
+ * whether a code goes out and the numbers replace the shipped policy's
+ * (`default_locale` is stored and not applied: a code goes out in the
+ * person's own language). The switch alone cannot activate a purpose:
+ * `effectiveEnabled` is always computed by the database's own
+ * `gv_admin_effective_enabled`, which ANDs in
+ * `gv_admin_consumer_implemented`/`gv_admin_deployment_allowlisted` and
+ * `gv_is_purpose_enabled`, each naming the purposes a migration opened.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';

@@ -283,7 +283,7 @@ const TEST_ONLY_GV_IS_PURPOSE_ENABLED_SQL = `
   CREATE OR REPLACE FUNCTION public.gv_is_purpose_enabled(_purpose text) RETURNS boolean
   LANGUAGE sql IMMUTABLE SECURITY DEFINER SET search_path = public, pg_temp
   AS $function$
-    SELECT _purpose = ANY(ARRAY[${ALL_PURPOSES.map((p) => `'${p}'`).join(',')}]::text[]);
+    SELECT _purpose = ANY(ARRAY[${[...ALL_PURPOSES, 'commerce_order_lookup'].map((p) => `'${p}'`).join(',')}]::text[]);
   $function$;
 `;
 
@@ -2282,5 +2282,67 @@ suite('Generic Verification Core v1 — real PostgreSQL acceptance', () => {
 
     const proofs = await db.query(`SELECT count(*)::int AS n FROM public.verification_proofs WHERE challenge_id = $1`, [c.id]);
     expect(proofs.rows[0].n).toBe(0);
+  });
+
+  it('a guest order\'s code is issued and verified', async () => {
+    platformEmailSendMock.mockResolvedValue({ success: true, provider: 'resend', id: 'order' });
+    emailSendMock.mockResolvedValue({ success: true, provider: 'resend', id: 'order' });
+    const { workspaceId } = await insertWorkspace();
+    const order = {
+      purpose: 'commerce_order_lookup' as const, channel: 'email' as const, subjectRef: 'connection-1:1001', workspaceId,
+      requester: { ipAddress: '203.0.113.20' },
+    };
+    const sent = await svc.requestVerificationChallenge(config, {
+      ...order, destination: 'buyer@example.test', subjectKind: 'commerce_order', idempotencyKey: newIdempotencyKey(),
+    });
+    const text = platformEmailSendMock.mock.calls.at(-1)?.[1]?.text ?? emailSendMock.mock.calls.at(-1)?.[1]?.text;
+    const verified = await svc.verifyVerificationChallenge(config, { ...order, handle: sent.handle, code: extractCode(String(text)), requestId: newRequestId() });
+    expect(verified).toMatchObject({ ok: true });
+  });
+
+  // ── Super Admin → Verification & OTP decides what a live purpose does ──
+  const signup = (n: number) => ({
+    purpose: 'signup_email' as const, channel: 'email' as const, destination: `set${n}@example.test`, subjectKind: 'user' as const,
+    subjectRef: `00000000-0000-4000-8000-0000000005${n}`, idempotencyKey: newIdempotencyKey(),
+    requester: { ipAddress: `203.0.113.${n}`, authenticatedUserId: `00000000-0000-4000-8000-0000000005${n}` },
+  });
+  const save = (patch: string) => db.query(`UPDATE public.verification_purpose_settings SET ${patch}, revision = revision + 1 WHERE purpose = 'signup_email'`);
+
+  it('SET1: a purpose switched off sends and resends nothing, and a code sent before can still be entered', async () => {
+    platformEmailSendMock.mockResolvedValue({ success: true, provider: 'resend', id: 'set1' });
+    const first = await svc.requestVerificationChallenge(config, signup(10));
+    const code = extractCode(String(platformEmailSendMock.mock.calls.at(-1)?.[1]?.text ?? ''));
+    const sent = platformEmailSendMock.mock.calls.length;
+    const { purpose, channel, subjectRef, requester } = signup(10);
+    await save('admin_enabled = false');
+    try {
+      await expect(svc.requestVerificationChallenge(config, signup(11))).rejects.toThrow(/not enabled|disabled/i);
+      await expect(svc.resendVerificationChallenge(config, {
+        handle: first.handle, purpose, channel, subjectKind: 'user', subjectRef, requester, idempotencyKey: newIdempotencyKey(),
+      })).rejects.toThrow(/not enabled|disabled/i);
+      expect(platformEmailSendMock.mock.calls.length).toBe(sent);
+      const verified = await svc.verifyVerificationChallenge(config, { handle: first.handle, code, purpose, channel, subjectRef, requester, requestId: newRequestId() });
+      expect(verified.ok).toBe(true);
+    } finally {
+      await save('admin_enabled = true');
+    }
+  });
+
+  it('SET2: the saved numbers are the ones a code is made with', async () => {
+    platformEmailSendMock.mockResolvedValue({ success: true, provider: 'resend', id: 'set2' });
+    await save('otp_length = 8, otp_ttl_seconds = 120, resend_cooldown_seconds = 90, max_verification_attempts = 2');
+    try {
+      const req = await svc.requestVerificationChallenge(config, signup(12));
+      const row = await db.query<{ ttl: number; cooldown: number; max_attempts: number }>(
+        `SELECT round(extract(epoch FROM expires_at - created_at))::int AS ttl,
+                resend_cooldown_seconds AS cooldown, max_attempts
+           FROM public.verification_challenges WHERE handle = $1`, [req.handle]);
+      expect(row.rows[0]).toEqual({ ttl: 120, cooldown: 90, max_attempts: 2 });
+      // The screens draw their field from this.
+      expect(req.codeLength).toBe(8);
+      expect(extractCode(String(platformEmailSendMock.mock.calls.at(-1)?.[1]?.text ?? ''))).toHaveLength(8);
+    } finally {
+      await save('otp_length = 6, otp_ttl_seconds = 600, resend_cooldown_seconds = 60, max_verification_attempts = 5');
+    }
   });
 });

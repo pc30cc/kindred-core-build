@@ -21,7 +21,9 @@
  */
 import { createHash } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
+import { keyPage } from '../../lib/pagedRows.js';
 import { getServiceClient } from '../../supabase.js';
+import { mustSucceed, readEveryRow } from './everyRow.js';
 
 export type UrlChangeType = 'new' | 'changed' | 'unchanged' | 'removed' | 'restored';
 
@@ -62,7 +64,8 @@ export function computeObservationHash(f: ObservationFields, payload: Record<str
   return createHash('sha256').update(parts.join('\u0000')).digest('hex');
 }
 
-// Timing/discovery metrics belong to the crawl, not the content identity.
+// Timing/discovery metrics belong to the crawl, not the content identity: the
+// crawl's own membership row keeps the ones that are read back.
 const VOLATILE_PAGE_FIELDS = new Set(['id', 'crawl_id', 'workspace_id', 'created_at', 'updated_at', 'crawled_at', 'response_time_ms', 'response_bytes', 'html_size_bytes', 'depth', 'discovered_via', 'incoming_internal_links_count']);
 
 function stableValue(value: unknown): unknown {
@@ -103,7 +106,7 @@ export async function upsertSeoUrl(
   const sb = getServiceClient(config);
   const urlHash = hashUrl(args.normalizedUrl);
 
-  const { data: existing } = await sb
+  const { data: existing, error: readError } = await sb
     .from('seo_urls')
     .select('id')
     .eq('workspace_id', args.workspaceId)
@@ -111,6 +114,7 @@ export async function upsertSeoUrl(
     .eq('url_hash', urlHash)
     .maybeSingle();
 
+  mustSucceed('seo_urls', readError);
   if (existing) return (existing as { id: string }).id;
 
   const { data, error } = await sb
@@ -139,7 +143,7 @@ async function previousObservation(
   crawlId: string,
 ): Promise<{ id: string; observation_hash: string; change_type: UrlChangeType } | null> {
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from('seo_crawl_observations')
     .select('id, observation_hash, change_type, observed_at, crawl_id')
     .eq('url_id', urlId)
@@ -147,6 +151,7 @@ async function previousObservation(
     .order('observed_at', { ascending: false })
     .limit(1)
     .maybeSingle();
+  mustSucceed('seo_crawl_observations', error);
   return (data as { id: string; observation_hash: string; change_type: UrlChangeType } | null) ?? null;
 }
 
@@ -171,7 +176,7 @@ export async function recordObservation(args: RecordObservationArgs): Promise<Re
   const observationWritten = changeType !== 'unchanged';
 
   if (observationWritten) {
-    const { data } = await sb
+    const { data, error } = await sb
       .from('seo_crawl_observations')
       .upsert(
         {
@@ -198,10 +203,12 @@ export async function recordObservation(args: RecordObservationArgs): Promise<Re
       )
       .select('id')
       .maybeSingle();
+    // Without it the URL would be in this crawl with nothing to say of it.
+    mustSucceed('seo_crawl_observations', error);
     observationId = (data as { id: string } | null)?.id ?? null;
   }
 
-  await sb.from('seo_crawl_url_membership').upsert(
+  const { error: membershipError } = await sb.from('seo_crawl_url_membership').upsert(
     {
       crawl_id: crawlId,
       url_id: urlId,
@@ -213,13 +220,20 @@ export async function recordObservation(args: RecordObservationArgs): Promise<Re
       observation_id: observationId,
       effective_observation_id: observationId ?? prev?.id ?? null,
       observed_at: observedAt,
+      // Measured by this crawl, whether or not the content changed.
+      discovered_via: (args.payload?.discovered_via as string | undefined) ?? null,
+      depth: (args.payload?.depth as number | undefined) ?? null,
+      response_time_ms: (args.payload?.response_time_ms as number | undefined) ?? null,
+      incoming_internal_links_count: fields.incomingInternalLinksCount ?? null,
     },
     { onConflict: 'crawl_id,url_id' },
   );
+  // Without its row the URL would be missing from this crawl without a word.
+  if (membershipError) throw new Error(`seo_canonical_write_failed: ${membershipError.message}`);
 
   const effectiveObservationId = observationId ?? prev?.id ?? null;
 
-  await sb
+  const { error: urlError } = await sb
     .from('seo_urls')
     .update({
       last_seen_at: observedAt,
@@ -230,6 +244,7 @@ export async function recordObservation(args: RecordObservationArgs): Promise<Re
       current_observation_id: effectiveObservationId,
     })
     .eq('id', urlId);
+  mustSucceed('seo_urls', urlError);
 
   return { urlId, changeType, observationId, effectiveObservationId, observationWritten };
 }
@@ -247,32 +262,26 @@ export async function finalizeCrawlUrlModel(
   const sb = getServiceClient(config);
   const observedAt = new Date().toISOString();
 
-  const present = new Set<string>();
-  const CHUNK = 1000;
-  for (let from = 0; ; from += CHUNK) {
-    const { data, error } = await sb
-      .from('seo_crawl_url_membership')
-      .select('url_id')
-      .eq('crawl_id', args.crawlId)
-      .range(from, from + CHUNK - 1);
-    if (error || !data || data.length === 0) break;
-    for (const row of data as { url_id: string }[]) present.add(row.url_id);
-    if (data.length < CHUNK) break;
-  }
+  // Not the ones an earlier attempt at this crawl recorded as removed.
+  const present = new Set((await readEveryRow<{ url_id: string }>('seo_crawl_url_membership', 'url_id', (after, size) => keyPage(sb
+    .from('seo_crawl_url_membership')
+    .select('url_id')
+    .eq('crawl_id', args.crawlId)
+    .neq('state', 'removed'), 'url_id', after, size))).map((row) => row.url_id));
 
-  const { data: active } = await sb
+  const active = await readEveryRow<{ id: string }>('seo_urls', 'id', (after, size) => keyPage(sb
     .from('seo_urls')
-    .select('id, normalized_url')
+    .select('id')
     .eq('workspace_id', args.workspaceId)
     .eq('site_id', args.siteId)
-    .eq('is_active', true);
+    .eq('is_active', true), 'id', after, size));
 
-  const gone = ((active || []) as { id: string }[]).filter((u) => !present.has(u.id));
+  const gone = active.filter((u) => !present.has(u.id));
   if (gone.length === 0) return { removed: 0 };
 
   for (let i = 0; i < gone.length; i += 500) {
     const chunk = gone.slice(i, i + 500);
-    const { data: inserted } = await sb
+    const { data: inserted, error: observationError } = await sb
       .from('seo_crawl_observations')
       .upsert(
         chunk.map((u) => ({
@@ -290,11 +299,12 @@ export async function finalizeCrawlUrlModel(
         { onConflict: 'crawl_id,url_id' },
       )
       .select('id, url_id');
+    mustSucceed('seo_crawl_observations', observationError);
 
     const byUrl = new Map<string, string>();
     for (const row of ((inserted || []) as { id: string; url_id: string }[])) byUrl.set(row.url_id, row.id);
 
-    await sb.from('seo_crawl_url_membership').upsert(
+    const { error: membershipError } = await sb.from('seo_crawl_url_membership').upsert(
       chunk.map((u) => ({
         crawl_id: args.crawlId,
         url_id: u.id,
@@ -310,9 +320,10 @@ export async function finalizeCrawlUrlModel(
       { onConflict: 'crawl_id,url_id' },
     );
 
-    for (const u of chunk) {
-      await sb.from('seo_urls').update({ is_active: false, disappeared_at: observedAt }).eq('id', u.id);
-    }
+    mustSucceed('seo_crawl_url_membership', membershipError);
+
+    const { error: urlError } = await sb.from('seo_urls').update({ is_active: false, disappeared_at: observedAt }).in('id', chunk.map((u) => u.id));
+    mustSucceed('seo_urls', urlError);
   }
 
   return { removed: gone.length };
@@ -324,12 +335,10 @@ export async function compareCrawlUrlSets(
   args: { workspaceId: string; crawlId: string; previousCrawlId: string },
 ): Promise<{ discovered: number; removed: number; changed: number; unchanged: number; total: number }> {
   const sb = getServiceClient(config);
-  const [{ data: cur }, { data: prev }] = await Promise.all([
-    sb.from('seo_crawl_url_membership').select('url_id, state, changed').eq('crawl_id', args.crawlId).eq('workspace_id', args.workspaceId),
-    sb.from('seo_crawl_url_membership').select('url_id').eq('crawl_id', args.previousCrawlId).eq('workspace_id', args.workspaceId),
-  ]);
-  const current = (cur || []) as { url_id: string; state: UrlChangeType; changed: boolean }[];
-  const prevIds = new Set(((prev || []) as { url_id: string }[]).map((r) => r.url_id));
+  const members = (crawlId: string) => readEveryRow<{ url_id: string; state: UrlChangeType }>('seo_crawl_url_membership', 'url_id', (after, size) => keyPage(
+    sb.from('seo_crawl_url_membership').select('url_id, state').eq('crawl_id', crawlId).eq('workspace_id', args.workspaceId), 'url_id', after, size));
+  const [current, previous] = await Promise.all([members(args.crawlId), members(args.previousCrawlId)]);
+  const prevIds = new Set(previous.map((r) => r.url_id));
   const currentIds = new Set(current.filter((r) => r.state !== 'removed').map((r) => r.url_id));
 
   return {

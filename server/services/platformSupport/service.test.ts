@@ -698,6 +698,18 @@ describe('files', () => {
     expect(applyInboundConversationLifecycle).toHaveBeenCalledTimes(1);
   });
 
+  it('is no message while its file could not be recorded, and goes through when sent again', async () => {
+    const { userId } = operator();
+    await say(userId, 'hello');
+    db.failUpdates = { conversation_attachments: 2 };
+    await rejects(sendFile(userId, 'file-0012'), 500, 'attachment_failed');
+    expect(messages()).toHaveLength(1);
+    expect(vi.mocked(deleteFile).mock.calls).toEqual([[config, 'ws-support', db.table('conversation_attachments')[0].storage_path]]);
+    const { item } = await sendFile(userId, 'file-0012');
+    expect(item.attachments).toHaveLength(1);
+    expect(messages()).toHaveLength(2);
+  });
+
   it('whose first send lands during the second one\'s upload keeps the first copy only', async () => {
     const { userId } = operator();
     let first: Awaited<ReturnType<typeof sendFile>> | null = null;

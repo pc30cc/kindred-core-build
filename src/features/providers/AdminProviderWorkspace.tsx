@@ -212,9 +212,12 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
   // What serves the type: the saved vendor first (useProviderStates.ts).
   const effectiveName = providerTypeState(type, configuredVendor ? { [type]: configuredVendor } : {}, summary).serving;
   // The database the server really runs on; what is saved here does not choose it.
-  const usedDatabase = useSavedProviders(type === 'database').data?.database;
+  const savedProviders = useSavedProviders(type === 'database').data;
+  const usedDatabase = savedProviders?.database;
   const servingNow = usedDatabase
     ? schema?.vendors.find((v) => v.name === usedDatabase)?.label ?? usedDatabase
+    // Not read yet, or the read failed: that is not "not set".
+    : type === 'database' && !savedProviders ? '—'
     : notInUse ? null : effectiveName;
   // The browser can test the runtimes it holds; it has no test for the others.
   const hasRuntime = providers.some((p) => p.name !== 'stub');

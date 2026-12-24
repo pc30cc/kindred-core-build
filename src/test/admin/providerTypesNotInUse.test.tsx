@@ -99,6 +99,21 @@ describe('the provider types nothing reads', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it('a database that was not read is not said to be unset', async () => {
+    saved.value = null;
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })));
+    try {
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <I18nProvider initialLocale="en" initialTranslations={en}><MemoryRouter><AdminProviderWorkspace type="database" /></MemoryRouter></I18nProvider>
+        </QueryClientProvider>,
+      );
+      const cell = (await screen.findByText(p.runtimeProvider)).closest('div')!.parentElement!;
+      expect(cell.textContent).toContain('—');
+      expect(cell.textContent).not.toContain(en.adminProviders.status.none);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('with nothing saved, ask for no vendor that would become the default', async () => {
     saved.value = null;
     render(

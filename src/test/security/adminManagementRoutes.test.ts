@@ -617,6 +617,15 @@ describe('the mail provider', () => {
     expect(await states(resend)).toEqual({ saved: { database: 'supabase' } });
     vi.stubEnv('RESEND_API_KEY', 're_key');
     expect(await states(resend)).toEqual({ saved: { email: 'resend', database: 'supabase' } });
+    // A row of an earlier shape sends too.
+    expect(await states({ provider: 'resend', config: resend.config })).toEqual({ saved: { email: 'resend', database: 'supabase' } });
+  });
+
+  it('a realtime row of an earlier shape is named as well', async () => {
+    db.app_runtime_config = [];
+    await states(null);
+    db.app_runtime_config = [{ key: 'default_realtime_provider', value: { vendor: 'centrifugo', enabled: true } }];
+    expect((await call('GET', '/api/admin/management/provider-states', 'admin-token')).json).toEqual({ saved: { realtime: 'centrifugo', database: 'supabase' } });
   });
 
   it('the database is the one the server runs on, whatever was saved', async () => {

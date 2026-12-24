@@ -660,14 +660,16 @@ adminManagementRouter.get('/provider-states', async (req, res) => {
     const rows = new Map(((data ?? []) as Array<{ key: string; value: unknown }>).map((row) => [row.key, row.value]));
     const saved: Record<string, string> = {};
     for (const type of SAVED_PROVIDER_TYPES) {
-      const name = (rows.get(`default_${type}_provider`) as Record<string, unknown> | null | undefined)?.provider_name;
+      const row = rows.get(`default_${type}_provider`) as Record<string, unknown> | null | undefined;
+      // An older realtime row names its vendor at the top (services/realtime/store.ts).
+      const name = row?.provider_name ?? (type === 'realtime' ? row?.vendor : undefined);
       if (typeof name === 'string' && name && name !== 'disabled') saved[type] = name;
     }
     // A mail provider is one only when it can send, its blank fields filled
-    // from the environment as a send fills them.
-    if (saved.email && emailProviderReadiness(
-      decodeEmailProviderRow(rows.get('default_email_provider'), config.pluginSecretsMasterKey),
-    ) !== 'configured') delete saved.email;
+    // from the environment as a send fills them, whichever way its row names it.
+    const mail = decodeEmailProviderRow(rows.get('default_email_provider'), config.pluginSecretsMasterKey);
+    if (mail && emailProviderReadiness(mail) === 'configured') saved.email = mail.provider_name;
+    else delete saved.email;
     const head = readStoredRouting(rows.get(AI_MODEL_ROUTING_KEY) ?? null)?.chain[0];
     if (head) saved.ai = head.provider;
     if (sms.configured && sms.enabled) saved.sms = sms.providerName;

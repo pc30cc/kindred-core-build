@@ -43,6 +43,7 @@ const h = vi.hoisted(() => ({
   vendor: 'centrifugo',
   requests: [] as Array<{ method: string; path: string; body: Record<string, unknown> }>,
   planOn: true,
+  chatOn: false,
   route: (() => ({ status: 404, body: { error: 'not_found' } })) as (req: { method: string; path: string; body: Record<string, unknown> }) => { status: number; body: unknown },
 }));
 const ringtone = vi.hoisted(() => ({ playing: false, listeners: new Set<() => void>() }));
@@ -88,7 +89,7 @@ vi.mock('@/realtime', () => ({
 }));
 vi.mock('@/features/calls/callSound', () => sound);
 vi.mock('@/hooks/useEntitlements', () => ({
-  usePlanAccess: () => ({ status: h.planOn ? 'ready' : 'loading', feature: (k: string) => h.planOn && k === 'team_calls', module: () => h.planOn, channel: () => h.planOn, limit: () => null }),
+  usePlanAccess: () => ({ status: h.planOn ? 'ready' : 'loading', feature: (k: string) => (k === 'team_calls' && h.planOn) || (k === 'inbox_team_chat' && h.chatOn), module: () => h.planOn, channel: () => h.planOn, limit: () => null }),
 }));
 vi.mock('@/lib/toast', () => ({ toast: toastSpy }));
 vi.mock('@/hooks/useLiveKitCall', () => ({
@@ -169,6 +170,7 @@ beforeEach(() => {
   h.requests = [];
   h.route = () => ({ status: 404, body: { error: 'not_found' } });
   h.planOn = true;
+  h.chatOn = false;
   live.state = 'idle';
   live.opts = null;
   live.connect.mockClear();
@@ -216,6 +218,19 @@ describe('the ring', () => {
     mount();
     await new Promise((r) => setTimeout(r, 30));
     expect(h.channels.has(CHANNEL)).toBe(false);
+  });
+
+  it('listens for the team chat too, and passes a colleague\'s message on to the panel\'s notices', async () => {
+    h.planOn = false;
+    h.chatOn = true;
+    const heard = vi.fn();
+    const onMessage = (e: Event) => heard((e as CustomEvent).detail);
+    window.addEventListener('team-chat:message', onMessage);
+    mount();
+    await waitFor(() => expect(h.channels.has(CHANNEL)).toBe(true));
+    act(() => { h.channels.get(CHANNEL)!.onEvent?.({ kind: 'team_message', workspace_id: 'ws-1', message_id: 'm1', sender_id: 'u2', recipient_id: 'u1' }); });
+    window.removeEventListener('team-chat:message', onMessage);
+    expect(heard).toHaveBeenCalledWith(expect.objectContaining({ message_id: 'm1', sender_id: 'u2' }));
   });
 
   it('a video ring offers Answer with video and without', async () => {

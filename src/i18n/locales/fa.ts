@@ -965,6 +965,7 @@ const fa: TranslationKeys = {
     importContactsDesc: 'مخاطبین موجود را به فضای کاری خود بیاورید.',
   },
   nav: {
+    pages: 'صفحه‌ها',
     overview: 'نمای کلی',
     dashboard: 'داشبورد',
     menu: 'منو',
@@ -2673,6 +2674,7 @@ const fa: TranslationKeys = {
     assignedTitle: 'گفتگویی به شما سپرده شد',
     assignedBody: 'یک بازدیدکننده منتظر پاسخ شماست.',
     assignedOpen: 'باز کردن',
+    teamMessage: 'پیام تازه از همکار',
     handoffTitle: 'نیاز به اپراتور',
     handoffBody: 'هوش مصنوعی این گفتگو را به تیم شما سپرد.',
   },

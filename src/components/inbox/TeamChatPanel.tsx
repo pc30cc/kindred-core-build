@@ -34,6 +34,7 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { PreviewWords } from '@/components/inbox/PreviewWords';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
+import { setOpenTeamThread } from '@/features/notifications/teamChatAlert';
 import { useTeamPresence, presenceMap } from '@/hooks/useTeamPresence';
 import { PRESENCE_DOT_CLASS, presenceHintKey, presenceLabelKey, presenceLabelOf, presenceStateOf } from '@/lib/presenceState';
 import {
@@ -64,12 +65,16 @@ function clock(sec: number): string {
   return `${m}:${s < 10 ? '0' : ''}${s}`;
 }
 
-export default function TeamChatPanel() {
+export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
+  /** The thread a notice leads to; `onPeerOpened` says it is open. */
+  openPeerId?: string | null;
+  onPeerOpened?: () => void;
+} = {}) {
   const { t, dir, locale } = useTranslation();
   const { user } = useAuth();
   const workspace = useCurrentWorkspace();
   const [search, setSearch] = useState('');
-  const [peerId, setPeerId] = useState<string | null>(null);
+  const [peerId, setPeerId] = useState<string | null>(openPeerId ?? null);
   // The thread's rows, and the box they scroll in (the ScrollArea's own).
   const rowsRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLElement | null>(null);
@@ -98,6 +103,18 @@ export default function TeamChatPanel() {
   // The message being written, with its file: each colleague has their own.
   const composer = useComposerDraft({ box: 'team', workspaceId: workspace?.id, threadId: peerId, allowedMimes: ALLOWED_TEAM_MIMES });
   const { text: draft, setText: setDraft, attachment: att } = composer;
+
+  useEffect(() => {
+    if (!openPeerId) return;
+    setPeerId(openPeerId);
+    onPeerOpened?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openPeerId]);
+  // No notice for the thread in front of the member.
+  useEffect(() => {
+    setOpenTeamThread(peerId);
+    return () => setOpenTeamThread(null);
+  }, [peerId]);
 
   const colleagues = dirData?.colleagues ?? [];
   const peer: Colleague | undefined = colleagues.find(c => c.user_id === peerId);

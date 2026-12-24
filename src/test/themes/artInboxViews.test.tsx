@@ -20,13 +20,13 @@ vi.mock('@/hooks/useAdmin', () => ({ useIsGlobalAdmin: () => ({ data: false }) }
 vi.mock('@/hooks/useConversations', () => ({
   useInboxCounts: () => ({ data: {} }), useInboxTabCounts: () => ({ data: {} }), useInboxUnread: () => ({ data: {} }),
 }));
-vi.mock('@/hooks/useTeamChat', () => ({ useColleagues: () => ({ data: undefined }) }));
+vi.mock('@/hooks/useTeamChat', () => ({ useColleagues: () => ({ data: undefined }), useTeamNews: () => true }));
 vi.mock('@/hooks/useWorkspaceSections', () => ({
   useWorkspaceSections: () => ({ ready: true, roleKnown: true, isAdmin: true, plan: {}, visible: () => true }),
 }));
 vi.mock('@/lib/planAccess', () => ({
   aiQueueVisible: () => true, channelInboxVisible: () => true, colleaguesQueueVisible: () => true,
-  needsHumanQueueVisible: () => true, teamChatPageVisible: () => true,
+  needsHumanQueueVisible: () => true, teamChatPageVisible: () => true, teamNewsVisible: () => true,
 }));
 vi.mock('@/lib/plugins-api', () => ({ pluginsApi: { catalog: async () => ({ items: [{ id: 'p1', slug: 'telegram' }] }) } }));
 
@@ -41,6 +41,14 @@ async function currentViews(path: string): Promise<string[]> {
   await waitFor(() => expect(result.current.queues.some((q) => q.key === 'channel:telegram')).toBe(true));
   return [...result.current.inboxTabs, ...result.current.queues].filter((v) => v.active).map((v) => v.key);
 }
+
+it('gives the Inbox entry the colleagues\' own mark, beside its count', () => {
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/shop']}>{children}</MemoryRouter></QueryClientProvider>
+  );
+  const { result } = renderHook(() => useArtNav(), { wrapper });
+  expect(result.current.primary.filter((i) => i.teamNews)).toMatchObject([{ key: 'inbox', badge: 0, teamNews: 'notifications.teamMessage' }]);
+});
 
 describe('the inbox view marked as current', () => {
   it.each([

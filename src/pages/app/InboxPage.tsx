@@ -1508,7 +1508,7 @@ export default function InboxPage() {
         style={isArt && isDesktop ? ({ '--art-inbox-list': `${listWidth}px` } as CSSProperties) : undefined}
       >
         {topBarSummary}
-        <div className="flex-1 min-h-0 flex"><TeamChatPanel /></div>
+        <div className="flex-1 min-h-0 flex"><TeamChatPanel openPeerId={searchParams.get('peer')} onPeerOpened={() => updateUrl({ peer: null })} /></div>
       </div>
     );
   }

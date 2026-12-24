@@ -963,6 +963,7 @@ const en = {
     importContactsDesc: 'Bring existing contacts into your workspace.',
   },
   nav: {
+    pages: 'Pages',
     overview: 'Overview',
     dashboard: 'Dashboard',
     menu: 'Menu',
@@ -2687,6 +2688,7 @@ const en = {
     assignedTitle: 'A conversation was assigned to you',
     assignedBody: 'A visitor is waiting for your answer.',
     assignedOpen: 'Open',
+    teamMessage: 'New message from a colleague',
     handoffTitle: 'Needs a person',
     handoffBody: 'The AI handed this conversation to your team.',
   },

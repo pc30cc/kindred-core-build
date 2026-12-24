@@ -537,7 +537,7 @@ export default function InboxPage() {
   );
   const conversations = listedConversations as InboxConversation[] | undefined;
   // How many are listed; "+" while the list goes on past the pages read.
-  const listedCount = `${conversations?.length || 0}${listHasOlder ? '+' : ''}`;
+  const listedCount = conversations ? `${conversations.length}${listHasOlder ? '+' : ''}` : '—';
   const linkHeld = !!linkedId && linkedId === selectedId;
   const { data: linkedRows, isPending: isLinkPending } = useLinkedConversation(workspace?.id, linkHeld ? linkedId : null);
   const rawSelected = conversations?.find((c) => c.id === selectedId)

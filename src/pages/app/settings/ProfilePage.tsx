@@ -64,6 +64,7 @@ import {
   Trash2,
   UserRound,
 } from 'lucide-react';
+import { ReadPending } from '@/components/common/ReadPending';
 import { SkeletonAvatar, SkeletonForm, SkeletonCard, Skeleton } from '@/components/common/Skeletons';
 
 function splitName(full: string | null | undefined): { first: string; last: string } {
@@ -89,10 +90,11 @@ export default function SettingsProfilePage() {
   const qc = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const { data: me, isLoading } = useQuery({
+  const account = useQuery({
     queryKey: ['account', 'me'],
     queryFn: fetchAccountMe,
   });
+  const me = account.data;
 
   // Local form state — initialized from server, autosaved on blur/change.
   const initial = useMemo(() => {
@@ -277,21 +279,28 @@ export default function SettingsProfilePage() {
 
   const [pwOpen, setPwOpen] = useState(false);
 
-  if (isLoading) {
+  // The fields save themselves: they open once what is stored is read, never
+  // empty after a read that failed.
+  if (!me) {
     return (
-      <div className="space-y-5">
-        <div className="rounded-xl border border-border/60 bg-card p-5">
-          <div className="flex items-center gap-4">
-            <SkeletonAvatar size={72} />
-            <div className="min-w-0 flex-1 space-y-2">
-              <Skeleton className="h-4 w-40" />
-              <Skeleton className="h-3 w-56" />
+      <ReadPending
+        query={account}
+        skeleton={
+          <div className="space-y-5">
+            <div className="rounded-xl border border-border/60 bg-card p-5">
+              <div className="flex items-center gap-4">
+                <SkeletonAvatar size={72} />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Skeleton className="h-4 w-40" />
+                  <Skeleton className="h-3 w-56" />
+                </div>
+              </div>
             </div>
+            <SkeletonForm fields={4} />
+            <SkeletonCard lines={3} />
           </div>
-        </div>
-        <SkeletonForm fields={4} />
-        <SkeletonCard lines={3} />
-      </div>
+        }
+      />
     );
   }
 

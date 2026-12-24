@@ -9,6 +9,8 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
+import { ReadPending } from '@/components/common/ReadPending';
+import { SkeletonCard } from '@/components/common/Skeletons';
 import { toast } from '@/hooks/use-toast';
 import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { Copy, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
@@ -46,7 +48,8 @@ export function SmartRulesTab({
   studioKbArticles, studioKbCategories,
 }: SmartRulesTabProps) {
   const { t, dir } = useTranslation();
-  const { data: rules } = useSmartRules(workspaceId);
+  const ruleList = useSmartRules(workspaceId);
+  const rules = ruleList.data;
   const { data: stats } = useSmartRuleStats(workspaceId);
   const save = useSaveSmartRule(workspaceId);
   const { run: runSave } = useOneAtATime();
@@ -132,7 +135,9 @@ export function SmartRulesTab({
       {/* AI Proactive Nudge — extends this same Smart Engagement surface, never a second engine. */}
       <AiProactiveNudgeCard workspaceId={workspaceId} smartEngagementEnabled={masterEnabled} />
 
-      {list.length === 0 ? (
+      {!rules ? (
+        <ReadPending query={ruleList} skeleton={<SkeletonCard lines={3} />} />
+      ) : list.length === 0 ? (
         <Card className="card-elevated overflow-hidden">
           <CardContent className="flex flex-col items-center gap-5 p-10 text-center">
             <div className="relative">

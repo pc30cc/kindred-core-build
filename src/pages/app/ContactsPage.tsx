@@ -255,8 +255,8 @@ export default function ContactsPage() {
   };
 
   const activeFilters = (filterTag ? 1 : 0) + (filterHasEmail ? 1 : 0) + (filterHasPhone ? 1 : 0);
-  const withEmail = contacts?.filter((c) => c.email).length || 0;
-  const withPhone = contacts?.filter((c) => c.phone).length || 0;
+  const withEmail = contacts?.filter((c) => c.email).length ?? '—';
+  const withPhone = contacts?.filter((c) => c.phone).length ?? '—';
 
   return (
     <div data-page="contacts" className="flex flex-col h-full bg-background" dir={dir}>
@@ -270,7 +270,7 @@ export default function ContactsPage() {
                 {t('contacts.title')}
               </h1>
             </div>
-            <Badge variant="secondary" className="text-xs">{filtered.length}</Badge>
+            <Badge variant="secondary" className="text-xs">{contacts ? filtered.length : '—'}</Badge>
           </div>
 
           <div data-page-actions className="flex items-center gap-2 flex-wrap">
@@ -432,7 +432,7 @@ export default function ContactsPage() {
         {/* Stat strip */}
         <div data-page-stats className="flex items-center gap-4 mt-3 text-xs text-muted-foreground">
           <div className="flex items-center gap-1.5">
-            <Users className="w-3.5 h-3.5" /><span>{t('contacts.statTotal', { count: String(contacts?.length || 0) })}</span>
+            <Users className="w-3.5 h-3.5" /><span>{t('contacts.statTotal', { count: String(contacts?.length ?? '—') })}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <Mail className="w-3.5 h-3.5" /><span>{t('contacts.statWithEmail', { count: String(withEmail) })}</span>
@@ -591,7 +591,7 @@ export default function ContactsPage() {
                       <span dir="ltr" className="block truncate rtl:text-right" data-latin-digits="">{c.email || '—'}</span>
                     </td>
                     <td data-col="source" className="max-lg:hidden p-3">
-                      <SourceBadge info={channels?.[c.id]} metadata={(c as { metadata?: Record<string, unknown> | null }).metadata} t={t} />
+                      <SourceBadge read={!!channels} info={channels?.[c.id]} metadata={(c as { metadata?: Record<string, unknown> | null }).metadata} t={t} />
                     </td>
                     <td data-col="location" className="max-md:hidden p-3 text-muted-foreground">
                       {identityLoading(c.id) ? (
@@ -798,10 +798,13 @@ function EmptyState({ t, hasContacts, readOnly, canCreate, canImport, onAdd, onI
 }
 
 function SourceBadge({
+  read,
   info,
   metadata,
   t,
 }: {
+  /** Whether the origins are read: until then none is called unknown. */
+  read: boolean;
   info?: { chat: boolean; call: boolean; calls: number };
   metadata?: Record<string, unknown> | null;
   t: (k: TranslationKey, v?: Record<string, string | number>) => string;
@@ -812,6 +815,7 @@ function SourceBadge({
   if (channel !== 'widget') {
     return <ChannelBadge channel={channel} t={t as (k: string) => string} clientPlatform={resolveClientPlatform(metadata)} />;
   }
+  if (!read) return <span className="text-muted-foreground/50 text-xs">—</span>;
   if (!info || (!info.chat && !info.call)) {
     return <span className="text-muted-foreground/50 italic text-xs">{t('contacts.sourceUnknown')}</span>;
   }

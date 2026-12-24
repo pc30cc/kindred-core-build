@@ -31,6 +31,7 @@ import {
 import { ContactPrivacyActions } from '@/components/privacy/ContactPrivacyActions';
 import { ContactEditDialog, type ContactEditValues } from '@/features/contacts/ContactEditDialog';
 
+import { ReadPending } from '@/components/common/ReadPending';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { ChannelBadge, ChannelIdentityCard, resolveChannelKey } from '@/components/inbox/ChannelBadge';
 import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
@@ -48,6 +49,9 @@ import { isPlaceholderSubject } from '../../../shared/conversationSubject';
 import { missingFilesText, type MissingFile } from '../../../shared/channels/missingFile';
 
 type LabelT = (k: TranslationKey) => string;
+
+/** The chats or the calls, on their way. */
+const readingRows = <div className="flex justify-center py-16"><Loader2 className="w-5 h-5 animate-spin text-muted-foreground" /></div>;
 
 /**
  * Conversation subjects are sometimes persisted with an English default
@@ -108,10 +112,12 @@ export default function ContactDetailPage() {
   // A contact's chats are the Inbox's (shared/chatRoles.ts): the server hands
   // them to nobody else, so a member without one sees no count and no tab.
   const mayReadChats = inboxAllowed(role);
-  const { data: conversations } = useContactConversations(mayReadChats && !roleLoading ? readId : undefined);
+  const chatList = useContactConversations(mayReadChats && !roleLoading ? readId : undefined);
+  const conversations = chatList.data;
   // Where the contact comes from is no secret of the Inbox's: the list says it too.
   const { data: channels } = useContactChannels(mayReadChats ? undefined : workspace?.id);
-  const { data: calls } = useContactCalls(workspace?.id, readId);
+  const callsRead = useContactCalls(workspace?.id, readId);
+  const calls = callsRead.data;
   const { data: ipState } = useContactIp(readId);
   const updateMutation = useUpdateContact();
   const deleteMutation = useDeleteContact();
@@ -267,7 +273,11 @@ export default function ContactDetailPage() {
   const hasChat = mayReadChats
     ? (conversations ?? []).some((c: { id: string }) => !callList.some((call) => call.conversation_id === c.id))
     : channels?.[contact.id]?.chat === true;
-  const sourceLabel = hasCalls && hasChat
+  // Told once both sides are read: "unknown" is an answer, not a failed read.
+  const sourceRead = !!calls && !!(mayReadChats ? conversations : channels);
+  const sourceLabel = !sourceRead
+    ? '—'
+    : hasCalls && hasChat
     ? t('contacts.sourceBoth')
     : hasCalls
       ? t('contacts.sourceCall')
@@ -299,8 +309,8 @@ export default function ContactDetailPage() {
           </p>
         </div>
         <div className="hidden sm:flex items-center gap-3 text-[11px] text-muted-foreground shrink-0">
-          {mayReadChats && <span className="inline-flex items-center gap-1"><MessageSquare className="w-3.5 h-3.5" />{conversations?.length ?? 0}</span>}
-          <span className="inline-flex items-center gap-1"><PhoneCall className="w-3.5 h-3.5" />{callList.length}</span>
+          {mayReadChats && <span className="inline-flex items-center gap-1"><MessageSquare className="w-3.5 h-3.5" />{conversations?.length ?? '—'}</span>}
+          <span className="inline-flex items-center gap-1"><PhoneCall className="w-3.5 h-3.5" />{calls?.length ?? '—'}</span>
           {contact.updated_at && (
             <span className="inline-flex items-center gap-1"><Clock className="w-3.5 h-3.5" />{formatRelative(contact.updated_at)}</span>
           )}
@@ -446,10 +456,10 @@ export default function ContactDetailPage() {
                               </div>
                             </div>
                           ) : (
-                            <Row icon={Globe} label={t('contacts.ipAddress')} value={ipValue || t('contacts.ipUnavailable')} />
+                            <Row icon={Globe} label={t('contacts.ipAddress')} value={ipState ? ipValue || t('contacts.ipUnavailable') : null} />
                           )}
-                          {mayReadChats && <Row icon={MessageSquare} label={t('contacts.tabChats')} value={String(conversations?.length ?? 0)} />}
-                          <Row icon={PhoneCall} label={t('contacts.tabCalls')} value={String(callList.length)} />
+                          {mayReadChats && <Row icon={MessageSquare} label={t('contacts.tabChats')} value={conversations && String(conversations.length)} />}
+                          <Row icon={PhoneCall} label={t('contacts.tabCalls')} value={calls && String(calls.length)} />
                           <Row icon={Activity} label={t('contacts.colSource')} value={sourceLabel} />
                         </div>
                       )}
@@ -461,7 +471,9 @@ export default function ContactDetailPage() {
                   <Card className="border-border/70">
                     <CardContent className="p-0">
                       <ScrollArea className="max-h-[500px]">
-                        {!conversations?.length ? (
+                        {!conversations ? (
+                          <ReadPending query={chatList} skeleton={readingRows} />
+                        ) : !conversations.length ? (
                           <div className="text-center py-16 text-muted-foreground">
                             <MessageSquare className="w-10 h-10 mx-auto mb-2 text-muted-foreground/30" />
                             <p className="text-sm">{t('contacts.noConversations')}</p>
@@ -556,7 +568,9 @@ export default function ContactDetailPage() {
                         </div>
                       )}
                       <ScrollArea className="max-h-[500px]">
-                        {!hasCalls ? (
+                        {!calls ? (
+                          <ReadPending query={callsRead} skeleton={readingRows} />
+                        ) : !hasCalls ? (
                           <div className="text-center py-16 text-muted-foreground">
                             <PhoneCall className="w-10 h-10 mx-auto mb-2 text-muted-foreground/30" />
                             <p className="text-sm">{t('contacts.noCalls')}</p>

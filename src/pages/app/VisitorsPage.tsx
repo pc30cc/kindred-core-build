@@ -370,7 +370,7 @@ export default function VisitorsPage() {
             </div>
             <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
               <span>{t('visitors.activeSessions')}</span>
-              <span>{t('visitors.visitorsCount', { count: String(filtered.length) })}</span>
+              <span>{t('visitors.visitorsCount', { count: live.data ? String(filtered.length) : '—' })}</span>
             </div>
           </div>
 
@@ -387,7 +387,7 @@ export default function VisitorsPage() {
                   </div>
                 ))}
               </div>
-            ) : live.isError ? (
+            ) : live.isError && !live.data ? (
               <div className="p-8 text-center">
                 <AlertTriangle className="w-8 h-8 text-destructive/60 mx-auto mb-2" />
                 <p className="text-sm font-medium text-foreground mb-1">{t('visitors.errorTitle')}</p>
@@ -581,7 +581,7 @@ export default function VisitorsPage() {
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-lg font-bold text-foreground leading-none tabular-nums">{s.value}</span>
+                        <span className="text-lg font-bold text-foreground leading-none tabular-nums">{live.data ? s.value : '—'}</span>
                         {s.pulse && <span className="h-1.5 w-1.5 rounded-full bg-success animate-pulse" />}
                       </div>
                       <div className="text-[10px] text-muted-foreground mt-0.5 truncate">{s.label}</div>
@@ -589,7 +589,7 @@ export default function VisitorsPage() {
                   </div>
                 ))}
               </div>
-              {mapConfig.data?.enabled && !mapConfig.data?.fallback_no_map && filteredMarkers.length === 0 && !map.isLoading && (
+              {mapConfig.data?.enabled && !mapConfig.data?.fallback_no_map && filteredMarkers.length === 0 && map.data && (
                 <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
                   <div className="bg-card/90 border border-border rounded-lg px-4 py-3 text-center shadow-sm pointer-events-auto max-w-xs">
                     <Users className="w-6 h-6 text-muted-foreground/40 mx-auto mb-1" />

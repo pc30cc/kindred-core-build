@@ -122,7 +122,8 @@ export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: Creat
                 )}
               </>
             ) : (
-              <p className="text-[12px] text-muted-foreground">{t('workspaceCreate.checking')}</p>
+              // Not read: the server still decides when the workspace is created.
+              <p className="text-[12px] text-muted-foreground">{t('common.loadFailed')}</p>
             )}
           </div>}
         </div>

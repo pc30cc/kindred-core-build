@@ -188,7 +188,7 @@ export default function SettingsCannedResponsesPage() {
           <div className="p-12 flex items-center justify-center text-muted-foreground">
             <Loader2 className="h-5 w-5 animate-spin me-2" /> {t('canned.loading')}
           </div>
-        ) : list.isError ? (
+        ) : list.isError && !list.data ? (
           <div className="p-8 text-sm text-destructive">
             {t('canned.loadFailed', { error: settingsErrorMessage(list.error, t) })}
           </div>

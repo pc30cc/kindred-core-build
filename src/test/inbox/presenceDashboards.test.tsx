@@ -88,7 +88,8 @@ vi.mock('@/hooks/useWorkspaceMembers', async (orig) => ({
 vi.mock('@/hooks/usePlans', async (orig) => ({ ...(await orig<typeof import('@/hooks/usePlans')>()), useWorkspaceUsage: () => ({ data: null }) }));
 vi.mock('@/hooks/useEntitlements', async (orig) => ({
   ...(await orig<typeof import('@/hooks/useEntitlements')>()),
-  useWorkspaceEffectiveEntitlements: () => ({ data: null }),
+  // Read, and naming no limit.
+  useWorkspaceEffectiveEntitlements: () => ({ data: { plan: null, entitlements: {} } }),
 }));
 vi.mock('@/hooks/useVisitors', () => ({
   // The live list: who was here in the last half hour, this one since yesterday.

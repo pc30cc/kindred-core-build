@@ -10,7 +10,9 @@
  *   · an auto action or an enforcement action an admin ended is not started
  *     again for what was going on then (416d, autoActions.ts,
  *     enforcementEngine.ts);
- *   · the built-in heap alert compares the heap with its limit (416f).
+ *   · the built-in heap alert compares the heap with its limit (416f);
+ *   · a target one workspace missed is answered in that workspace only, for as
+ *     long as it is measured (enforcementEngine.ts, sloEvaluator.ts).
  *
  * 416e (an SEO run ends with its job) is in seoRunStart.pg.test.ts.
  *
@@ -19,9 +21,17 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
+import express from 'express';
 import { createFullChainDatabase, type FullChainDatabase } from './fullChainDatabase';
 import { applyMigrationSql } from './pgMigrationChain';
+
+vi.mock('../../../server/lib/workspaceAuth.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/lib/workspaceAuth.js')>()),
+  authorizeWorkspaceAccess: async () => ({ userId: '33333333-3333-4333-8333-333333333333', isAdmin: false, role: 'owner' }),
+}));
 
 const DSN = process.env.TEST_DATABASE_URL;
 const suite = DSN ? describe : describe.skip;
@@ -180,6 +190,110 @@ suite('416 — reliability figures and overridden actions', () => {
     expect(rows.find((r) => r.id === left)).toMatchObject({ status: 'failed', error_category: 'internal_error', ended: true });
     expect(rows.find((r) => r.id === runs)).toMatchObject({ status: 'running' });
     expect(rows.find((r) => r.id === done)).toMatchObject({ status: 'completed', error_category: null });
+  });
+
+  describe('a target a workspace missed', () => {
+    const hourAgo = (h: number) => `date_trunc('hour', now()) - interval '${h} hours'`;
+    /** One late first reply in an hour of the workspace. */
+    const lateHour = (ws: string, h: number) => q(
+      `INSERT INTO public.business_metrics_hourly (workspace_id, bucket_hour, first_response_time_p95) VALUES ($1, ${hourAgo(h)}, 720)`, [ws]);
+    const pass = async () => {
+      const { runSloEvaluation } = await import('../../../server/services/observability/sloEvaluator.js');
+      const { runEnforcementCycle } = await import('../../../server/services/observability/enforcementEngine.js');
+      return { slo: await runSloEvaluation(config), enforcement: await runEnforcementCycle(config) };
+    };
+    const breaches = async () => Object.fromEntries((await q(`SELECT scope_key, state, consecutive_breaches FROM public.slo_breach_events`))
+      .map((b) => [b.scope_key, `${b.state} ${b.consecutive_breaches}`]));
+    const policy = async (workspaceId?: string) => {
+      const { resolveEffectivePolicy } = await import('../../../server/services/realtime/effectivePolicy.js');
+      const p = await resolveEffectivePolicy(config, { workspaceId, callChannels: null });
+      return [p.throttle_new_conversations, p.slow_mode_messages];
+    };
+    const connect = async (path: string, ws: string): Promise<Row> => {
+      const { realtimeRouter } = await import('../../../server/routes/realtime.js');
+      const { createSessionToken } = await import('../../../server/services/widget/security.js');
+      const app = express();
+      app.use((req, _res, next) => { Object.assign(req, { serverConfig: config }); next(); });
+      app.use(express.json());
+      app.use(realtimeRouter);
+      const server = http.createServer(app).listen(0, '127.0.0.1');
+      await new Promise((done) => server.once('listening', done));
+      try {
+        const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/${path}`, {
+          method: 'POST', headers: { 'content-type': 'application/json', 'x-widget-token': createSessionToken(ws, '') }, body: JSON.stringify({ workspace_id: ws }),
+        });
+        return await res.json() as Row;
+      } finally {
+        server.close();
+      }
+    };
+    const [a, b, calm] = [randomUUID(), randomUUID(), randomUUID()];
+
+    beforeAll(async () => {
+      const owner = randomUUID();
+      await q(`INSERT INTO public.profiles (id, email, full_name) VALUES ($1, $2, 'Owner')`, [owner, `o-${owner.slice(0, 8)}@example.test`]);
+      for (const ws of [a, b, calm]) {
+        await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Acme', $2, $3)`, [ws, `ws-${ws.slice(0, 8)}`, owner]);
+      }
+    });
+    beforeEach(() => q('DELETE FROM public.business_metrics_hourly'));
+
+    it('is answered once it missed two hours, for each such workspace and nobody else', async () => {
+      await lateHour(a, 2);
+      await lateHour(b, 2);
+      expect((await pass()).enforcement.triggered).toBe(0);
+      // The same hour, read again.
+      expect((await pass()).slo).toMatchObject({ opened: 0, bumped: 0 });
+      expect(await breaches()).toEqual({ [a]: 'open 1', [b]: 'open 1' });
+
+      await lateHour(a, 1);
+      await lateHour(b, 1);
+      expect((await pass()).enforcement.triggered).toBe(4);
+      expect(await breaches()).toEqual({ [a]: 'open 2', [b]: 'open 2' });
+      expect(await policy(a)).toEqual([true, true]);
+      expect(await policy(b)).toEqual([true, true]);
+      expect(await policy(calm)).toEqual([false, false]);
+      expect(await policy()).toEqual([false, false]);
+      // What the widget and the panel are told when they connect.
+      const told = async (path: string, ws: string) => {
+        const p = (await connect(path, ws)).effective_policy as Row;
+        return [p.throttle_new_conversations, p.slow_mode_messages];
+      };
+      for (const path of ['connect', 'operator-connect']) {
+        expect(await told(path, a), path).toEqual([true, true]);
+        expect(await told(path, calm), path).toEqual([false, false]);
+      }
+      // Each has its own cooldown.
+      expect((await pass()).enforcement).toMatchObject({ triggered: 0, skipped_cooldown: 2 });
+    });
+
+    it('is answered although other workspaces have all the actions the limit allows', async () => {
+      await q(`INSERT INTO public.auto_action_events (definition_id, action_slug, action_type, state, expires_at, details)
+               SELECT d.id, d.slug, d.action_type, 'active', now() + interval '20 minutes', $1
+                 FROM public.auto_action_definitions d, generate_series(1, 10) WHERE d.action_type = 'slow_mode_messages'`,
+        [JSON.stringify({ scope_type: 'workspace', scope_key: calm })]);
+      await lateHour(a, 2);
+      await pass();
+      await lateHour(a, 1);
+      expect((await pass()).enforcement).toMatchObject({ triggered: 2, skipped_max_concurrent: false });
+      expect(await policy(a)).toEqual([true, true]);
+    });
+
+    it('ends, and is no reason to act, once the workspace is measured no more', async () => {
+      await lateHour(a, 2);
+      await pass();
+      await q(`UPDATE public.slo_breach_events SET consecutive_breaches = 5, last_breach_at = now() - interval '4 hours'`);
+      await q('DELETE FROM public.business_metrics_hourly');
+      const { runEnforcementCycle } = await import('../../../server/services/observability/enforcementEngine.js');
+      expect((await runEnforcementCycle(config)).triggered).toBe(0);
+      expect((await pass()).slo.resolved).toBe(1);
+      expect(await breaches()).toEqual({ [a]: 'resolved 5' });
+
+      // A later miss is a first one again.
+      await lateHour(a, 1);
+      expect((await pass()).enforcement.triggered).toBe(0);
+      expect(await q(`SELECT consecutive_breaches FROM public.slo_breach_events WHERE state = 'open'`)).toEqual([{ consecutive_breaches: 1 }]);
+    });
   });
 
   describe('an action an admin ended', () => {

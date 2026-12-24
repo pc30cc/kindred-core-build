@@ -3492,7 +3492,7 @@ widgetRouter.put('/action', widgetRateLimit('default'), perfHttpMiddleware('widg
       // Phase 5C.1 — suppress typing entirely while the
       // disable_typing_temporarily auto-action is active. We still
       // return 200 ok so the widget never sees an error or retries.
-      if (isActionActive('disable_typing_temporarily')) {
+      if (isActionActive('disable_typing_temporarily', workspaceId)) {
         emitLog(config, 'info', 'auto_action_effect_applied', {
           action_type: 'disable_typing_temporarily',
           workspace_id: workspaceId,

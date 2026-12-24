@@ -252,6 +252,7 @@ export default function EnforcementPanel() {
                     <TableRow>
                       <TableHead>{t('admin.observability.enforcement.action' as TranslationKey)}</TableHead>
                       <TableHead>{t('admin.observability.enforcement.rule' as TranslationKey)}</TableHead>
+                      <TableHead>{t('admin.observability.enforcement.scope' as TranslationKey)}</TableHead>
                       <TableHead>{t('admin.observability.enforcement.started' as TranslationKey)}</TableHead>
                       <TableHead>{t('admin.observability.enforcement.expires' as TranslationKey)}</TableHead>
                       <TableHead></TableHead>
@@ -262,6 +263,9 @@ export default function EnforcementPanel() {
                       <TableRow key={a.id}>
                         <TableCell data-primary className="font-mono text-xs max-md:[overflow-wrap:anywhere]">{a.action_type}</TableCell>
                         <TableCell data-label={t('admin.observability.enforcement.rule' as TranslationKey)} className="text-xs">{a.trigger_rule_slug || '—'}</TableCell>
+                        <TableCell data-label={t('admin.observability.enforcement.scope' as TranslationKey)} className="text-xs">
+                          {String(a.details?.scope_type ?? 'platform')}:{String(a.details?.scope_key ?? 'platform').slice(0, 12)}
+                        </TableCell>
                         <TableCell data-label={t('admin.observability.enforcement.started' as TranslationKey)} className="text-xs">{fmtTime(a.started_at, locale)}</TableCell>
                         <TableCell data-label={t('admin.observability.enforcement.expires' as TranslationKey)} className="text-xs">{fmtTime(a.expires_at, locale)}</TableCell>
                         <TableCell>

@@ -249,7 +249,8 @@ realtimeRouter.post('/connect', async (req, res) => {
 
     const [resolved, effective_policy] = await Promise.all([
       resolveRealtimeProvider(config),
-      resolveEffectivePolicy(config),
+      // Not the call channels: this answer has never carried them.
+      resolveEffectivePolicy(config, { workspaceId: parsed.data.workspace_id, callChannels: null }),
     ]);
 
     // Phase 6C — force_polling overrides any vendor selection so the
@@ -822,7 +823,8 @@ realtimeRouter.post('/operator-connect', perfHttpMiddleware('realtime.operator_c
     // (re)connect without a separate round-trip.
     const [resolved, effective_policy] = await Promise.all([
       resolveRealtimeProvider(config),
-      resolveEffectivePolicy(config),
+      // Not the call channels: this answer has never carried them.
+      resolveEffectivePolicy(config, { workspaceId: parsed.data.workspace_id, callChannels: null }),
     ]);
 
     // If policy says force polling, short-circuit BEFORE we mint a

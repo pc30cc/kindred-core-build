@@ -103,3 +103,40 @@ it('on polling, a row the server still calls pending does not bring a run-out in
   await vi.advanceTimersByTimeAsync(5_000);
   expect(card().classList.contains('ci-status-pending')).toBe(true);
 });
+
+/** A thread on polling whose history and polls answer this invitation. */
+function polled(leftMs: number) {
+  const row = invite(leftMs);
+  return boot({
+    chat: 'real', hint: { tab: 'chat', conversationId: 'c1' }, conversations: [{ id: 'c1' }],
+    api: (url) => {
+      if (url.includes('/api/realtime/connect')) return { body: { vendor: 'polling_builtin' } };
+      if (/api\/widget\/(history|poll)/.test(url)) return { body: { conversation_id: 'c1', status: 'open', messages: [row] } };
+      return undefined;
+    },
+  });
+}
+
+it('a page opened after the end shows it as run out at once', async () => {
+  const h = polled(-5_000);
+  const seen = new Set<string>();
+  for (let i = 0; i < 20; i++) {
+    await vi.advanceTimersByTimeAsync(100);
+    const card = h.q('[data-ci-card="inv-1"]');
+    if (card) seen.add(/ci-status-(\w+)/.exec(card.className)![1]);
+  }
+  expect([...seen]).toEqual(['expired']);
+});
+
+it('one being joined when its time ends stays the answer\'s to change', async () => {
+  // The call module never comes in: the join gives up after 8 seconds.
+  (win as Record<string, unknown>).__gs_call = undefined;
+  (win as Record<string, unknown>).__gs_call_ready = new Promise(() => {});
+  const h = polled(8_000);
+  await vi.advanceTimersByTimeAsync(5_000);
+  h.q<HTMLButtonElement>('[data-ci-action="join"]')!.click();
+  await vi.advanceTimersByTimeAsync(6_500);
+  expect(h.q('[data-ci-action="join"]')?.getAttribute('aria-busy')).toBe('true');
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(h.q('[data-ci-card="inv-1"]')!.classList.contains('ci-status-expired')).toBe(true);
+});

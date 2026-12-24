@@ -56,6 +56,11 @@ vi.mock('../../../server/supabase.js', () => ({
             return result;
           },
         }),
+        upsert: (row: Row, { onConflict }: { onConflict: string }) => {
+          let kept = rows.find((r) => r[onConflict] === row[onConflict]);
+          if (kept) Object.assign(kept, row); else rows.push(kept = row);
+          return { select: () => ({ single: async () => ({ data: kept, error: null }) }) };
+        },
         insert: (row: Row) => Promise.resolve({ error: null }).then(() => { rows.push(row); return { error: null }; }),
         delete: () => ({
           eq: (col: string, val: any) => {

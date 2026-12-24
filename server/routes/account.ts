@@ -211,7 +211,8 @@ accountRouter.patch('/me', async (req, res) => {
         .update(updates)
         .eq('id', user.id);
       if (profileErr) {
-        return res.status(500).json({ error: profileErr.message });
+        console.error('[account] profile update failed:', profileErr.message);
+        return res.status(500).json({ error: 'profile_update_failed' });
       }
     }
 
@@ -236,7 +237,8 @@ accountRouter.patch('/me', async (req, res) => {
 
     return res.json({ success: true, profile: (await hydrateUserAvatars(config, profile ? [profile] : []))[0] ?? null });
   } catch (err: unknown) {
-    return res.status(500).json({ error: errorMessage(err, 'Failed to update profile') });
+    console.error('[account] profile update failed:', errorMessage(err, 'unknown'));
+    return res.status(500).json({ error: 'profile_update_failed' });
   }
 });
 

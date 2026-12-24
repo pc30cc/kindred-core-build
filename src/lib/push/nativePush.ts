@@ -19,6 +19,7 @@ import { isNativePlatform, getNativePlatform } from '@/lib/native';
 import { authFetch } from '@/lib/authFetch';
 import { API_BASE } from '@/lib/apiBase';
 import { conversationsApi, newClientMessageId } from '@/lib/conversations-api';
+import { randomUuid } from '@/lib/uuid';
 import { SHIPS_IRAN_KIT } from '../../../shared/buildBrand';
 
 const DEVICE_ID_KEY = 'push.deviceId';
@@ -66,7 +67,7 @@ function deviceId(): string {
     /* storage unavailable */
   }
   if (!id) {
-    id = `${getNativePlatform()}-${crypto.randomUUID()}`;
+    id = `${getNativePlatform()}-${randomUuid()}`;
     try {
       localStorage.setItem(DEVICE_ID_KEY, id);
     } catch {

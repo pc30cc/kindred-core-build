@@ -12,9 +12,9 @@ const written = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 vi.mock('../../../server/supabase.js', () => ({
   getServiceClient: () => ({
     from: () => ({
-      update: (patch: Record<string, unknown>) => {
+      upsert: (patch: Record<string, unknown>) => {
         written.push(patch);
-        return { eq: () => ({ select: () => ({ single: async () => ({ data: patch, error: null }) }) }) };
+        return { select: () => ({ single: async () => ({ data: patch, error: null }) }) };
       },
     }),
   }),

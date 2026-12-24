@@ -21,8 +21,9 @@ vi.mock('@/hooks/useConversations', () => ({
   useInboxCounts: () => ({ data: {} }), useInboxTabCounts: () => ({ data: {} }), useInboxUnread: () => ({ data: {} }),
 }));
 vi.mock('@/hooks/useTeamChat', () => ({ useColleagues: () => ({ data: undefined }), useTeamNews: () => true }));
+const member = vi.hoisted(() => ({ inboxAllowed: true }));
 vi.mock('@/hooks/useWorkspaceSections', () => ({
-  useWorkspaceSections: () => ({ ready: true, roleKnown: true, isAdmin: true, plan: {}, visible: () => true }),
+  useWorkspaceSections: () => ({ ready: true, roleKnown: true, isAdmin: true, plan: {}, visible: () => true, ...member }),
 }));
 vi.mock('@/lib/planAccess', () => ({
   aiQueueVisible: () => true, channelInboxVisible: () => true, colleaguesQueueVisible: () => true,
@@ -48,6 +49,18 @@ it('gives the Inbox entry the colleagues\' own mark, beside its count', () => {
   );
   const { result } = renderHook(() => useArtNav(), { wrapper });
   expect(result.current.primary.filter((i) => i.teamNews)).toMatchObject([{ key: 'inbox', badge: 0, teamNews: 'notifications.teamMessage' }]);
+});
+
+it('offers no view of the inbox to a role without one, on its page', () => {
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/shop/inbox']}>{children}</MemoryRouter></QueryClientProvider>
+  );
+  const { result, rerender } = renderHook(() => useArtNav(), { wrapper });
+  expect(result.current.queues.length).toBeGreaterThan(0);
+  member.inboxAllowed = false;
+  rerender();
+  expect(result.current).toMatchObject({ onInbox: false, queues: [], inboxTabs: [] });
+  member.inboxAllowed = true;
 });
 
 describe('the inbox view marked as current', () => {

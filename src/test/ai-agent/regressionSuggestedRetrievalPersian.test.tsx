@@ -398,6 +398,8 @@ describe('The retrieval debugger in Persian', () => {
     mount(<RetrievalDebuggerPage />, '/acme/ai-agent/debug/retrieval?message=kargo', 'tr');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: tr.aiAgent.adv.retrievalDebug.form.run })); });
     await screen.findByText(tr.aiAgent.adv.retrievalDebug.recommendation.needs_clarification);
+    // Nothing named a language in the address: the search starts in the panel's.
+    expect(api.debugRetrieval).toHaveBeenCalledWith(expect.objectContaining({ locale: 'tr' }));
   });
 });
 

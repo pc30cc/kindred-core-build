@@ -10,6 +10,7 @@ import { getServiceClient } from '../../supabase.js';
 import { getOrCreateSettings } from './settings.js';
 import { promptGuidanceRules } from './prompt.js';
 import { getKnowledgeIndexStatus } from './knowledgeIndex/sync.js';
+import { ANSWERING_SOURCE_STATUSES } from './sourcePolicy.js';
 import type { TopicRecord } from './topics/types.js';
 import type { RuntimeEvaluationContext } from './runtime/types.js';
 import type { ToolRequest } from './runtime/toolRuntime.js';
@@ -79,6 +80,7 @@ export async function buildOverview(config: ServerConfig, workspaceId: string) {
     guidance, routing, topics, workflows, triggers, tools, qna,
     pendingLearning, dataSources, activeChunks, embeddedChunks,
     aiRuns24, handoffs24, noAns24, replies24, failed24,
+    kbArticles, learnedAnswers,
   ] = await Promise.all([
     countQ('ai_agent_guidance_rules'),
     countQ('ai_agent_routing_rules'),
@@ -88,7 +90,8 @@ export async function buildOverview(config: ServerConfig, workspaceId: string) {
     countQ('ai_agent_tools'),
     countQ('ai_agent_qna'),
     countQ('ai_agent_learning_candidates', [['status', 'pending']]),
-    countQ('ai_data_sources'),
+    // A paused or deleted one says nothing.
+    countQ('ai_data_sources').in('status', [...ANSWERING_SOURCE_STATUSES]),
     sb.from('ai_knowledge_chunks').select('*', { count: 'exact', head: true })
       .eq('workspace_id', workspaceId).eq('status', 'active'),
     sb.from('ai_knowledge_chunks').select('*', { count: 'exact', head: true })
@@ -103,6 +106,8 @@ export async function buildOverview(config: ServerConfig, workspaceId: string) {
       .eq('workspace_id', workspaceId).eq('status', 'replied').gte('created_at', since24),
     sb.from('ai_agent_runs').select('*', { count: 'exact', head: true })
       .eq('workspace_id', workspaceId).eq('status', 'failed').gte('created_at', since24),
+    countQ('knowledge_base_articles', [['status', 'published']]).eq('used_by_ai', true),
+    countQ('ai_agent_learning_candidates', [['status', 'approved']]),
   ]);
 
   // Recent runs
@@ -242,8 +247,9 @@ export async function buildOverview(config: ServerConfig, workspaceId: string) {
 
   // Warnings
   const warnings: OverviewWarning[] = [];
-  if (settings.enabled && counts.qna === 0 && counts.dataSources === 0) {
-    warnings.push({ code: 'no_knowledge_sources', severity: 'warn', message: 'AI Agent is enabled but no Q&A or data sources are configured.' });
+  // Published help articles and approved learned answers are knowledge too; a count that could not be read is not "none".
+  if (settings.enabled && [qna, dataSources, kbArticles, learnedAnswers].every((c) => !c.error && !c.count)) {
+    warnings.push({ code: 'no_knowledge_sources', severity: 'warn', message: 'AI Agent is enabled but it has no Q&A, article or data source to answer from.' });
   }
   if (counts.activeChunks > 0 && counts.embeddedChunks === 0) {
     warnings.push({ code: 'no_embedded_chunks', severity: 'warn', message: 'Knowledge chunks exist but none are embedded yet. Rebuild the knowledge index.' });
@@ -276,6 +282,7 @@ export async function buildOverview(config: ServerConfig, workspaceId: string) {
       .select('id,name,last_synced_at,source_type')
       .eq('workspace_id', workspaceId)
       .eq('source_type', 'website')
+      .in('status', [...ANSWERING_SOURCE_STATUSES])
       .is('last_synced_at', null)
       .limit(1);
     if (stale && stale.length > 0) {

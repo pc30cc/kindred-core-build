@@ -227,6 +227,11 @@ describe('Install: the code names the platform\'s API address', () => {
     await open(en.widgetPage.tabs.install);
     await until(() => expect(copies()).toHaveLength(3));
     expect(snippets(view)).toContain('https://api.test');
+    // Copy stands above its code, never over the first line.
+    for (const copy of copies()) {
+      expect(copy.className).not.toMatch(/(?:^|\s)absolute(?:\s|$)/);
+      expect(copy.parentElement!.nextElementSibling!.tagName).toBe('PRE');
+    }
     // What a site with a Content-Security-Policy adds, from the same addresses.
     const csp = screen.getByTestId('widget-csp').textContent!;
     expect(csp).toContain("style-src https://cdn.test 'unsafe-inline';");

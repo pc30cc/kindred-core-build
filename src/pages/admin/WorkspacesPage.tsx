@@ -35,6 +35,7 @@ import {
   useAdminWorkspaceDetail, useAdminDeleteWorkspace, useAdminUserDetail,
   useAdminWorkspaceDeletion, useAdminRetryWorkspaceDeletion,
 } from '@/hooks/useAdmin';
+import { useRoleLabel } from '@/hooks/useRoleLabel';
 import type { AdminPhoneStatusFilter, AdminWorkspaceRow } from '@/hooks/useAdmin';
 import { PhoneStatusCell } from '@/features/phone-verification/PhoneStatusCell';
 import { AdminPhoneVerificationCard } from '@/features/phone-verification/AdminPhoneVerificationCard';
@@ -71,17 +72,6 @@ const PHONE_FILTERS: { value: AdminPhoneStatusFilter; key: TranslationKey; icon:
 function localeName(loc: string | null | undefined): string | null {
   if (!loc) return null;
   return loc === 'fa' ? 'فارسی' : loc === 'tr' ? 'Türkçe' : loc === 'en' ? 'English' : loc;
-}
-
-/** A workspace role in the admin's language, or as stored when unknown. */
-function useRoleLabel() {
-  const { t } = useTranslation();
-  return (role: string | null | undefined) => {
-    if (!role) return '—';
-    const key = `invitations.roles.${role}`;
-    const label = t(key as TranslationKey);
-    return label && label !== key ? label : role;
-  };
 }
 
 function useCopy() {

@@ -1,6 +1,7 @@
 /**
  * Linking a Search Console site and disconnecting the account each say when
  * they did not happen, from the first link and from the bar above the report.
+ * A full plan changes its property in one step; permissions are words.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -13,7 +14,7 @@ const text = (key: string): string =>
   key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], en) as string ?? key;
 const { toast, api } = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn() },
-  api: { link: vi.fn(), disconnect: vi.fn(), properties: [] as unknown[] },
+  api: { link: vi.fn(), disconnect: vi.fn(), properties: [] as unknown[], max: 3 },
 }));
 
 vi.mock('@/i18n', () => ({ useTranslation: () => ({ t: text, dir: 'ltr', locale: 'en' }) }));
@@ -35,10 +36,10 @@ vi.mock('@/lib/seo-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/seo-api')>()),
   linkGscProperty: api.link,
   disconnectGsc: api.disconnect,
-  getGscLimits: async () => ({ limits: { seo_gsc_max_properties: 3 } }),
+  getGscLimits: async () => ({ limits: { seo_gsc_max_properties: api.max } }),
   getGscConnection: async () => ({ connection: { connected: true, status: 'active', lastError: null, googleAccountEmail: null }, platformConfigured: true }),
   listGscProperties: async () => ({ properties: api.properties }),
-  listGscAvailableSites: async () => ({ sites: [{ siteUrl: 'https://one.example/' }, { siteUrl: 'https://two.example/' }] }),
+  listGscAvailableSites: async () => ({ sites: [{ siteUrl: 'https://one.example/', permissionLevel: 'siteOwner' }, { siteUrl: 'https://two.example/', permissionLevel: 'siteNewLevel' }] }),
   queryGscSearchAnalytics: async () => ({ rows: [] }),
 }));
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -56,6 +57,7 @@ const errors = en.seo.gsc.errors;
 beforeEach(() => {
   for (const spy of [toast.success, toast.error, api.link, api.disconnect]) spy.mockReset();
   api.properties = [];
+  api.max = 3;
 });
 
 describe('Search Console actions', () => {
@@ -74,6 +76,29 @@ describe('Search Console actions', () => {
     open();
     fireEvent.click(await screen.findByRole('button', { name: 'pick https://two.example/' }));
     await waitFor(() => expect(toast.success.mock.calls).toEqual([[en.seo.gsc.property.linked]]));
+  });
+
+  it('a site takes the place of the linked one when the plan has no room for another', async () => {
+    api.properties = linked;
+    api.max = 1;
+    api.link.mockResolvedValue({ property: { id: 'p2' } });
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'pick https://two.example/' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(en.seo.gsc.property.linked));
+    expect(api.link).toHaveBeenCalledWith('ws-1', 'https://two.example/', undefined, 'p1');
+  });
+
+  it('names the permission in words, and one it does not know not at all', async () => {
+    open();
+    expect(await screen.findByText(en.seo.gsc.permission.owner)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/siteOwner|siteNewLevel/);
+  });
+
+  it('a refusal is told in the page\'s words only', async () => {
+    api.link.mockRejectedValue(new SeoApiError(403, { error: 'gsc_property_forbidden', detail: 'Google 403 @ https://vendor.example' }));
+    open();
+    fireEvent.click((await screen.findAllByRole('button', { name: en.seo.gsc.pickProperty.link }))[0]);
+    await waitFor(() => expect(toast.error.mock.calls).toEqual([[errors.gsc_property_forbidden]]));
   });
 
   it.each([['the first link', [], false], ['the report', linked, true]])('a disconnect that failed says so, from %s', async (_from, properties, asks) => {

@@ -268,6 +268,9 @@ atomically once a deployment opts in.
   `max(created_at) FOR (destination_hash, purpose, channel) > now() - cooldown`
   before creating a new challenge row. Floor: `PLATFORM_MAXIMUMS.resendCooldownSecondsMin`
   (a policy may not set a *shorter* cooldown than this, even via override).
+  A sign-up request refused by it is answered the caller's own live challenge
+  instead (same user, same address, still enterable), a read that sends
+  nothing and moves no count; its handle verifies only for that signed-in user.
 - **Verification-attempt limiting**: each wrong code increments
   `verification_challenges.attempt_count`; reaching `max_attempts` locks the
   challenge (`status = 'locked'`) — no further attempt, correct or not, can

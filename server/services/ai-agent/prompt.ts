@@ -292,7 +292,7 @@ export function buildSystemPrompt(
   if (ext.max_answer_length === 'short') lines.push('Keep answers under 2 short sentences.');
   else if (ext.max_answer_length === 'long') lines.push('You may give a thorough multi-paragraph answer when useful.');
   else lines.push('Keep answers concise: 1–4 sentences.');
-  lines.push('Output plain text. Do not use markdown headings, bullet lists, or code fences unless absolutely needed.');
+  lines.push('Output plain text, no Markdown: the chat shows the characters as they are. No ** around words, no headings, no code fences, and no [text](address) links: write the name, then the bare address. Use a list only when the answer really is one.');
 
   // ── vNext — private operator guidance (distinct trusted provenance) ────
   const guidanceBlock = (opts.operatorGuidanceBlock || '').trim();

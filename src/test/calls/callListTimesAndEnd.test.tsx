@@ -27,7 +27,7 @@ const h = vi.hoisted(() => ({
   settings: undefined as unknown,
 }));
 vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace: { id: 'ws-1' }, notFound: false }) }));
-vi.mock('@/hooks/useWorkspaceRole', () => ({ useWorkspaceRole: () => ({ data: 'agent' }) }));
+vi.mock('@/hooks/useWorkspaceRole', async (original) => ({ ...(await original<object>()), useWorkspaceRole: () => ({ data: 'agent' }) }));
 vi.mock('@/hooks/useCallCenter', () => ({
   useCallCenterCalls: () => ({ data: { calls: h.calls } }),
   useCallCenterCallLog: () => ({ data: {}, calls: h.live ? [h.live] : [], hasNextPage: false }),
@@ -173,7 +173,7 @@ describe('ending a live call from the call log', () => {
     h.end.mockRejectedValue(Object.assign(new Error('Another operator has this call'), { code: 'call_assigned_to_another_operator' }));
     await press();
     expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({
-      title: en.callCenter.desk.endFailed, description: 'Another operator has this call', variant: 'destructive',
+      title: en.callCenter.desk.endFailed, description: en.callCenter.callErrors.call_assigned_to_another_operator, variant: 'destructive',
     }));
   });
 

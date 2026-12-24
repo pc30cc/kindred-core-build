@@ -14,7 +14,7 @@
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { readFileSync } from 'node:fs';
 
@@ -49,6 +49,23 @@ beforeAll(() => {
 });
 beforeEach(() => h.toast.mockClear());
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it('the days are listed from Monday, and stored by their number (0 = Sunday)', () => {
+  let current = ready();
+  function Editor() {
+    const [value, setValue] = useState(current);
+    current = value;
+    return <SmartRuleEditor value={value} locales={['en']} localeLabels={LOCALES} onChange={setValue} onCancel={() => {}} onSave={() => {}} />;
+  }
+  render(<Editor />);
+  fireEvent.click(screen.getAllByRole('button', { name: /^4/ })[0]);
+  const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const days = screen.getAllByRole('button').filter((b) => names.includes(b.textContent || ''));
+  expect(days.map((b) => b.textContent)).toEqual(names);
+  fireEvent.click(days[0]);
+  fireEvent.click(days[6]);
+  expect(current.schedule_config.weekdays).toEqual([1, 0]);
+});
 
 describe('the languages of a message', () => {
   let current: SmartRuleDraft;
@@ -204,6 +221,17 @@ describe('saving a rule', () => {
     expect(writes.map((w) => w.method)).toEqual(['PATCH']);
     expect(writes[0].body).toMatchObject({ name: 'Pricing, new' });
     expect(writes[0].body).not.toHaveProperty('status');
+  });
+
+  it('two clicks at once save it once', async () => {
+    open([stored('active')]);
+    fireEvent.click([...(await screen.findByText('Pricing help')).closest('.card-elevated')!.querySelectorAll('button')].slice(-3)[0]);
+    fireEvent.change(screen.getByDisplayValue('Pricing help'), { target: { value: 'Pricing, new' } });
+    fireEvent.click(screen.getAllByRole('button', { name: /^5/ })[0]);
+    const button = screen.getByRole('button', { name: /save draft/i });
+    act(() => { button.click(); button.click(); });
+    await waitFor(() => expect(h.toast).toHaveBeenCalled());
+    expect(writes).toHaveLength(1);
   });
 
   it('a live rule is not taken down on the way to its next version', async () => {

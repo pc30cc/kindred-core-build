@@ -126,7 +126,9 @@ describe('language', () => {
 describe('an emptied name', () => {
   it('is not saved, and the page does not say it was', async () => {
     await mount();
-    expect(screen.getByText(A.autoSaved)).toBeTruthy();
+    // Nothing is saved yet: the page says how it saves, not that it did.
+    expect(screen.queryByText(A.autoSaved)).toBeNull();
+    expect(screen.getByText(A.savesItself)).toBeTruthy();
     type('firstName', ' ');
     fireEvent.blur(field('firstName'));
     await settle();

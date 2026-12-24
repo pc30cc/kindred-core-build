@@ -13,8 +13,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   };
   const res = await fetch(`${API_BASE}${path}`, { credentials: 'include', ...init, headers });
   const body = await res.json().catch(() => ({}));
-  const refusal = body as { error?: string; code?: string } | null;
-  if (!res.ok) throw Object.assign(new Error(refusal?.error || `Request failed: ${res.status}`), { status: res.status, code: refusal?.code });
+  const refusal = body as { error?: string; code?: string; details?: unknown } | null;
+  if (!res.ok) throw Object.assign(new Error(refusal?.error || `Request failed: ${res.status}`), { status: res.status, code: refusal?.code, details: refusal?.details });
   return body as T;
 }
 

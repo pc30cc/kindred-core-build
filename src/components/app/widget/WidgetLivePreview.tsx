@@ -867,6 +867,20 @@ export function WidgetLivePreview({
       return v && v !== key ? v : t(fallbackKey);
     }
 
+    // The workspace's privacy line, by the widget's own rule (runtime.js
+    // privacyLine) and where Core puts it: before 'before', or at the end.
+    function privacyInto(scope, before) {
+      var line = GS_PREVIEW.prechat.privacy;
+      var make = window.__gs_runtime && window.__gs_runtime.privacyLine;
+      if (line && scope && typeof make === 'function') scope.insertBefore(make(line, t), before || null);
+    }
+    // Its link opens nothing here (a middle click neither).
+    ['click', 'auxclick'].forEach(function (type) {
+      document.addEventListener(type, function (e) {
+        if (e.target && e.target.closest && e.target.closest('[data-prechat-privacy] a')) e.preventDefault();
+      });
+    });
+
     var R = mod.create({
       t: t,
       escapeHtml: escapeHtml,
@@ -949,6 +963,8 @@ export function WidgetLivePreview({
         typeof R.prechatStepBoxHtml === 'function' && keys.length;
       if (!steps) {
         body.innerHTML = R.prechatFormHtml(identity, {}, GS_PREVIEW.locale);
+        var fieldsEl = body.querySelector('.prechat-fields');
+        if (fieldsEl) privacyInto(fieldsEl.parentNode, fieldsEl.nextSibling);
       } else {
         var open = keys[keys.length - 1];
         var log = [];
@@ -971,6 +987,7 @@ export function WidgetLivePreview({
             key: open, n: keys.length, total: keys.length, optional: !pc.required[open], value: '',
             prefix: open === 'phone' ? GS_PREVIEW.steps.phonePrefix : '', busy: false, error: false,
           }));
+          privacyInto(stepsBar.previousElementSibling, null);
         }
       }
     } else if (view === 'kb') {
@@ -995,6 +1012,9 @@ export function WidgetLivePreview({
             status: 'offline', offlineMode: off.mode, liveChatEnabled: true,
             introLabel: off.message || undefined,
           });
+          var fbBtn = body.querySelector('[data-fb-submit]');
+          var fbRow = fbBtn && (fbBtn.parentNode !== body && !fbBtn.parentNode.querySelector('[data-fb]') ? fbBtn.parentNode : fbBtn);
+          if (fbRow) privacyInto(fbRow.parentNode, fbRow);
         } else {
           body.innerHTML = R.chatFrameHtml(GS_PREVIEW.shellVm);
           var offHost = body.querySelector('[data-chat-messages]');

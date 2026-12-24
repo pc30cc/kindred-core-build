@@ -4,7 +4,8 @@
  * Lets a workspace owner/admin pick a dedicated storage provider for THIS
  * workspace's privacy export artifacts, overriding the platform default.
  * Backend resolution order (in server/services/privacy/storageResolver.ts):
- *   1) workspace override (this card)
+ *   1) workspace override (this card), once it has what its provider needs
+ *      (shared/privacyStorage.ts)
  *   2) platform default (Admin → Providers → Privacy Export Storage)
  *   3) otherwise the export job fails with a clear error
  *
@@ -35,6 +36,8 @@ import {
   useClearWorkspacePrivacyStorage,
   type PrivacyStorageProvider,
 } from '@/hooks/useWorkspacePrivacyStorage';
+import { missingPrivacyStorageFields } from '../../../shared/privacyStorage';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 interface FieldDef { key: string; label: TranslationKey; placeholder?: string; secret?: boolean; }
 
@@ -76,24 +79,34 @@ const PROVIDER_FIELDS: Record<PrivacyStorageProvider, FieldDef[]> = {
 };
 
 export function WorkspacePrivacyStorageCard({ workspaceId }: { workspaceId: string }) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const { data: existing, isLoading, isError, isFetching, refetch } = useWorkspacePrivacyStorage(workspaceId);
   const upsert = useUpsertWorkspacePrivacyStorage(workspaceId);
   const clear = useClearWorkspacePrivacyStorage(workspaceId);
 
   const [provider, setProvider] = useState<PrivacyStorageProvider>('s3');
   const [config, setConfig] = useState<Record<string, string>>({});
+  // A save was asked for: the empty fields it needs are named.
+  const [asked, setAsked] = useState(false);
 
   // The form is the stored row of this workspace, or empty: never what was
   // typed for another one.
   useEffect(() => {
     setProvider(existing?.provider_name ?? 's3');
     setConfig((existing?.config || {}) as Record<string, string>);
+    setAsked(false);
   }, [existing, workspaceId]);
+  const stored = (existing?.config || {}) as Record<string, string>;
+  useUnsavedChanges(!clear.isPending && (existing?.provider_name === provider
+    ? Object.keys({ ...stored, ...config }).some((key) => (config[key] ?? '') !== (stored[key] ?? ''))
+    : Object.values(config).some(Boolean)));
 
   const fields = PROVIDER_FIELDS[provider] || [];
   const isSaved = (key: string) =>
     existing?.provider_name === provider && !!existing.secretSet?.[key] && !config[key];
+  const missing: string[] = missingPrivacyStorageFields(provider, (key) => !!config[key]?.trim() || isSaved(key));
+  const labelsOf = (keys: string[]) => (PROVIDER_FIELDS[existing?.provider_name ?? provider] ?? [])
+    .filter((f) => keys.includes(f.key)).map((f) => t(f.label)).join(locale === 'fa' ? '، ' : ', ');
 
   // Why, in the panel's language, never the server's words.
   const reasonOf = (e: unknown) => ((e as { code?: string }).code === 'invalid_storage_config'
@@ -101,6 +114,11 @@ export function WorkspacePrivacyStorageCard({ workspaceId }: { workspaceId: stri
     : settingsErrorMessage(e, t));
 
   const onSave = () => {
+    setAsked(true);
+    if (missing.length) {
+      document.getElementById(`privacy-storage-${missing[0]}`)?.focus();
+      return;
+    }
     upsert.mutate(
       { provider_name: provider, config },
       {
@@ -157,11 +175,19 @@ export function WorkspacePrivacyStorageCard({ workspaceId }: { workspaceId: stri
           </div>
         ) : (
           <>
+            {!!existing?.missing?.length && (
+              <Alert role="status">
+                <AlertTitle className="text-xs">{t('settings.providersPage.storage.notComplete')}</AlertTitle>
+                <AlertDescription className="text-xs">
+                  {t('settings.providersPage.storage.notCompleteHint', { fields: labelsOf(existing.missing) })}
+                </AlertDescription>
+              </Alert>
+            )}
             <div className="space-y-2">
               <Label className="text-xs" htmlFor="privacy-storage-provider">{t('settings.providersPage.storage.provider')}</Label>
               <Select
                 value={provider}
-                onValueChange={(v) => { setProvider(v as PrivacyStorageProvider); setConfig({}); }}
+                onValueChange={(v) => { setProvider(v as PrivacyStorageProvider); setConfig({}); setAsked(false); }}
               >
                 <SelectTrigger id="privacy-storage-provider"><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -185,7 +211,14 @@ export function WorkspacePrivacyStorageCard({ workspaceId }: { workspaceId: stri
                     placeholder={isSaved(f.key) ? t('adminProviders.privacyExport.savedKey') : f.placeholder}
                     value={config[f.key] ?? ''}
                     onChange={(e) => setConfig({ ...config, [f.key]: e.target.value })}
+                    aria-invalid={asked && missing.includes(f.key)}
+                    className={asked && missing.includes(f.key) ? 'border-destructive' : undefined}
                   />
+                  {asked && missing.includes(f.key) && (
+                    <p role="alert" className="text-xs text-destructive">
+                      {t('settings.providersPage.storage.fieldRequired', { field: t(f.label) })}
+                    </p>
+                  )}
                 </div>
               ))}
             </div>

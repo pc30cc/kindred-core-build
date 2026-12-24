@@ -63,7 +63,7 @@ it('a failed read of the imports is not "no imports yet"', async () => {
   await expect(hasAnyImport(config, 'ws-1')).rejects.toThrow();
 });
 
-it('a bot log upload is refused by its cause: too large a file, or a plan without uploads', async () => {
+it('a bot log upload is refused by its cause: too large a file, an empty one, or a plan without uploads', async () => {
   const layer = (botAnalyticsRouter as unknown as { stack: Layer[] }).stack.find((l) => l.route?.methods.post && l.route.path.endsWith('/imports'))!;
   const upload = async (data: string) => {
     const answer = { status: 200, body: null as unknown };
@@ -72,6 +72,7 @@ it('a bot log upload is refused by its cause: too large a file, or a plan withou
     return answer;
   };
   expect(await upload('A'.repeat(21 * 1024 * 1024 + 1))).toEqual({ status: 413, body: { error: 'bot_import_too_large' } });
+  expect(await upload('')).toEqual({ status: 400, body: { error: 'bot_import_empty' } });
   state.maxLines = 0;
   expect(await upload('QQ==')).toEqual({ status: 403, body: { error: 'bot_import_not_in_plan', upgrade_required: true } });
 });

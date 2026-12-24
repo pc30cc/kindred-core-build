@@ -58,6 +58,7 @@ import {
   type ChatTemplateLocale,
   type ChatTemplateOptions,
 } from '../../../../shared/chatTemplateCatalog';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 /** The default names in every language, for the name fields' placeholders. */
 const DEFAULT_NAMES: Record<ChatTemplateLocale, Record<string, string>> = {
@@ -133,6 +134,7 @@ export function WidgetCatalogSection() {
 
   const saved = useMemo(() => (data ? draftOf(data) : null), [data]);
   const dirty = !!draft && !!saved && !sameDraft(draft, saved);
+  useUnsavedChanges(dirty);
   // What the preview's template reads: the drafted option defaults, cleaned
   // as the server cleans them (a topic row still being typed is left out).
   const previewOptions = useMemo(() => {

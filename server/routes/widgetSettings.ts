@@ -39,7 +39,13 @@ import { invalidatePlatformPublicConfig } from '../services/platformPublicConfig
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { changedFieldProblems } from '../../shared/platformFields.js';
 import { PLATFORM_TUNING_RANGES } from '../../shared/platformTuning.js';
-import { getChatTemplateCatalog, getWidgetPlatformSnapshot, getWorkspaceWidgetSnapshot } from '../services/widget/configSnapshot.js';
+import {
+  aiAgentWhileTeamIs,
+  bootstrapAvailability,
+  getChatTemplateCatalog,
+  getWidgetPlatformSnapshot,
+  getWorkspaceWidgetSnapshot,
+} from '../services/widget/configSnapshot.js';
 import { prechatPolicyInputs } from '../services/widget/prechatEffective.js';
 import {
   PRECHAT_FIELDS,
@@ -241,7 +247,8 @@ widgetSettingsRouter.get('/:workspaceId/availability', async (req, res) => {
  * built-in one in `?locale=`, shared/widgetTextDefaults.ts, the rule GET
  * /config uses), and whether the AI agent's own greeting replaces the
  * message (`ai_greeting`: every template then draws no welcome; /config's
- * aiAgent.suppressGreeting, from the same cached snapshots).
+ * aiAgent.suppressGreeting, from the same cached snapshots, so with an AI
+ * that answers only while the team is away it is the answer of this moment).
  */
 widgetSettingsRouter.get('/:workspaceId/welcome', async (req, res) => {
   const config = serverConfigOf(req);
@@ -255,9 +262,12 @@ widgetSettingsRouter.get('/:workspaceId/welcome', async (req, res) => {
       getWidgetPlatformSnapshot(config),
       getWorkspaceWidgetSnapshot(config, workspaceId),
     ]);
+    const whileTeamIs = await aiAgentWhileTeamIs(config, snapshot, async () => (
+      await bootstrapAvailability(config, workspaceId, snapshot, locale, new Date(), null)
+    ).state);
     return res.json({
       default_text: resolveWelcomeMessage(null, platform.widget?.default_welcome_message, locale),
-      ai_greeting: snapshot.aiAgent?.suppressGreeting === true,
+      ai_greeting: (whileTeamIs ?? snapshot.aiAgent)?.suppressGreeting === true,
     });
   } catch (err) {
     console.error('[widget-settings] welcome failed:', err instanceof Error ? err.message : err);

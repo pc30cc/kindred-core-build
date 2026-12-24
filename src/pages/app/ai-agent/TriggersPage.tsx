@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { aiAgentApi, type MessageTriggerRecord, type MessageTriggerEvent, type MessageTriggerAction } from '@/lib/ai-agent-api';
 import { AiPageHeader } from '@/components/ai-agent/AiPageHeader';
@@ -85,8 +86,15 @@ export default function MessageTriggersPage() {
   async function test(rule: MessageTriggerRecord) {
     try {
       const r = await aiAgentApi.testMessageTrigger(rule.id);
-      // The note is the server's own text, shown as it comes.
-      toast({ title: t('aiAgent.triggers.toast.dryRun'), description: r.note });
+      const live = r.eventRuntimeEnabled && r.actionRuntimeEnabled;
+      toast({
+        title: t('aiAgent.triggers.toast.dryRun'),
+        // Both run, yet the rule does not: it has no message to send.
+        description: live ? t(r.runtimeExecutionEnabled ? 'aiAgent.triggers.toast.dryRunLive' : 'aiAgent.triggers.toast.dryRunNoMessage')
+          : r.actionRuntimeEnabled ? t('aiAgent.triggers.toast.dryRunEvent')
+            : r.eventRuntimeEnabled ? t('aiAgent.triggers.toast.dryRunAction')
+              : t('aiAgent.triggers.toast.dryRunNeither'),
+      });
     } catch (e) { toast({ title: t('aiAgent.triggers.toast.testFailed'), description: messageOf(e), variant: 'destructive' }); }
   }
 
@@ -187,9 +195,9 @@ function TriggerDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
     name: '', description: '',
     event_type: LIVE_DEFAULT_EVENT,
     action_type: 'send_message' as MessageTriggerAction,
-    message: '', delay_seconds: 0, enabled: false,
+    message: '', continueAi: true, delay_seconds: 0, enabled: false,
   });
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, run } = useOneAtATime();
 
   useEffect(() => {
     if (editing) {
@@ -197,17 +205,19 @@ function TriggerDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
         name: editing.name, description: editing.description || '',
         event_type: editing.event_type, action_type: editing.action_type,
         message: String(editing.action_json?.message || ''),
+        // A stored message without the field stops the AI (triggerRuntime.ts),
+        // and the form says so; only a message written from now on starts on.
+        continueAi: editing.action_type !== 'send_message' || editing.action_json?.continue_ai === true,
         delay_seconds: editing.delay_seconds, enabled: editing.enabled,
       });
     } else {
-      setForm({ name: '', description: '', event_type: LIVE_DEFAULT_EVENT, action_type: 'send_message', message: '', delay_seconds: 0, enabled: false });
+      setForm({ name: '', description: '', event_type: LIVE_DEFAULT_EVENT, action_type: 'send_message', message: '', continueAi: true, delay_seconds: 0, enabled: false });
     }
   }, [editing, open]);
 
   async function save() {
     if (!form.name.trim()) { toast({ title: t('aiAgent.triggers.toast.nameRequired'), variant: 'destructive' }); return; }
     if (form.action_type === 'send_message' && !form.message.trim()) { toast({ title: t('aiAgent.triggers.toast.messageRequired'), variant: 'destructive' }); return; }
-    setSaving(true);
     try {
       // action_json round-trip: send_message always reflects the live
       // Message field (the only editable payload this dialog exposes for
@@ -220,7 +230,7 @@ function TriggerDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
       const actionChanged = editing ? form.action_type !== editing.action_type : false;
       let action_json: Record<string, unknown>;
       if (form.action_type === 'send_message') {
-        action_json = { message: form.message };
+        action_json = { message: form.message, continue_ai: form.continueAi };
       } else if (!editing || actionChanged) {
         action_json = {};
       } else {
@@ -239,7 +249,6 @@ function TriggerDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
       else await aiAgentApi.createMessageTrigger({ workspaceId, ...payload });
       onSaved();
     } catch (e) { toast({ title: t('aiAgent.triggers.toast.saveFailed'), description: messageOf(e), variant: 'destructive' }); }
-    finally { setSaving(false); }
   }
 
   return (
@@ -294,6 +303,16 @@ function TriggerDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
               <Label>{t('aiAgent.triggers.dialog.message')}</Label>
               <Textarea rows={3} value={form.message} onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))}
                 placeholder={t('aiAgent.triggers.dialog.messagePlaceholder')} />
+              {/* After "the AI could not answer" there is no answer left to give. */}
+              {form.event_type !== 'ai_no_answer' && (
+                <div className="flex items-start gap-3 pt-1.5">
+                  <Switch id="trigger-continue-ai" checked={form.continueAi} onCheckedChange={(b) => setForm((f) => ({ ...f, continueAi: b }))} aria-describedby="trigger-continue-ai-hint" />
+                  <div className="space-y-0.5">
+                    <Label htmlFor="trigger-continue-ai">{t('aiAgent.triggers.dialog.continueAi')}</Label>
+                    <p id="trigger-continue-ai-hint" className="text-xs text-muted-foreground">{t('aiAgent.triggers.dialog.continueAiHint')}</p>
+                  </div>
+                </div>
+              )}
             </div>
           )}
           <div className="grid grid-cols-2 gap-3">
@@ -317,7 +336,7 @@ function TriggerDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>{t('aiAgent.triggers.dialog.cancel')}</Button>
-          <Button onClick={save} disabled={saving}>
+          <Button onClick={() => run(save)} disabled={saving}>
             {saving && <Loader2 className="h-4 w-4 me-1.5 animate-spin" />}
             {editing ? t('aiAgent.triggers.dialog.saveChanges') : t('aiAgent.triggers.dialog.create')}
           </Button>

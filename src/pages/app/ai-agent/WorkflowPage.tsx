@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { aiAgentApi, type WorkflowRecord, type WorkflowPreviewResult } from '@/lib/ai-agent-api';
 import { AiPageHeader } from '@/components/ai-agent/AiPageHeader';
@@ -228,7 +229,7 @@ function WorkflowDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
   const [triggerType, setTriggerType] = useState('topic_detected');
   const [triggerExtra, setTriggerExtra] = useState(''); // topic slug
   const [steps, setSteps] = useState<Step[]>([]);
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, run } = useOneAtATime();
   const [preview, setPreview] = useState<WorkflowPreviewResult | null>(null);
   const [previewing, setPreviewing] = useState(false);
 
@@ -270,14 +271,12 @@ function WorkflowDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
 
   async function save() {
     if (!name.trim()) { toast({ title: t('aiAgent.workflow.toast.nameRequired'), variant: 'destructive' }); return; }
-    setSaving(true);
     try {
       const draft = buildDraft();
       if (editing) await aiAgentApi.updateWorkflow(editing.id, draft);
       else await aiAgentApi.createWorkflow({ workspaceId, ...draft });
       onSaved();
     } catch (e) { toast({ title: t('aiAgent.workflow.toast.saveFailed'), description: messageOf(e), variant: 'destructive' }); }
-    finally { setSaving(false); }
   }
 
   /** What does not run yet is listed, not offered. */
@@ -413,7 +412,7 @@ function WorkflowDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>{t('aiAgent.workflow.dialog.cancel')}</Button>
-          <Button onClick={save} disabled={saving}>
+          <Button onClick={() => run(save)} disabled={saving}>
             {saving && <Loader2 className="h-4 w-4 me-1.5 animate-spin" />}
             {editing ? t('aiAgent.workflow.dialog.saveChanges') : t('aiAgent.workflow.dialog.create')}
           </Button>

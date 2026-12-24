@@ -16,6 +16,7 @@ import { MapTilesPreview } from '@/components/admin/MapTilesPreview';
 import { unknownTilePlaceholders } from '../../../shared/mapTiles';
 import { tileAddressProblem } from '../../../shared/platformFields';
 import { fieldProblemText, refusalText } from '@/lib/refusedFields';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 /**
  * Tile provider presets — all free / no-key sources, picked for visual
@@ -273,6 +274,7 @@ export default function MapGeoPage() {
     if (!draft || !settings) return false;
     return JSON.stringify(draft[section]) !== JSON.stringify(settings[section]);
   };
+  useUnsavedChanges(!!draft && (Object.keys(draft) as (keyof MapGeoSettings)[]).some(isDirty));
 
   /** Revert one tab's draft back to the last persisted state. */
   const resetSection = (section: keyof MapGeoSettings) => {

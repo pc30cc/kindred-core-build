@@ -70,6 +70,7 @@ export interface RuleContext {
   sitemaps: SeoSitemapForRules[];
   /** Sitemap-declared URLs that were also crawled in this run (bounded sample; see crawlSite.ts). */
   sitemapUrls: string[];
-  crawledButMissingFromSitemapCount: number;
+  /** The pages read (their normalized addresses) that no sitemap names. */
+  crawledButMissingFromSitemap: string[];
   sitemapUrlsNotCrawledCount: number;
 }

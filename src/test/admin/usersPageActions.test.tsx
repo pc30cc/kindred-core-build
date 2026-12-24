@@ -9,7 +9,9 @@
  *   - an address that is not one, or somebody else's, is said in a sentence;
  *   - the person's sent emails say which ones are never listed there;
  *   - the plan card: a plan that could not be read is no "no subscription",
- *     and a paid period shows its start.
+ *     and a paid period shows its start; its assign dialog asks what Super
+ *     Admin → Plans asks before it cuts or replaces a running period, and a
+ *     revoke says that the period was paid for.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -34,14 +36,19 @@ import AdminUsersPage from '@/pages/admin/UsersPage';
 const ID = '11111111-1111-4111-8111-111111111111';
 const WS = '22222222-2222-4222-8222-222222222222';
 const u = en.admin.users;
+const PLANS = [{ id: 'p', name: 'Startup', slug: 'startup' }, { id: 'f', name: 'Free', slug: 'free', is_free: true }];
 const PROFILE = { id: ID, email: 'user@test.local', full_name: 'Some User', company_name: null, website_domain: null, preferred_locale: 'en', created_at: '2026-01-01T00:00:00Z' };
 
 let calls: string[] = [];
+let subscriptions: () => Response;
 let phone: Promise<unknown>;
 let plan: () => Response;
 let saved: () => Response;
 let refusal: string | null;
 let roles: Array<{ role: string }>;
+/** Answers of assign and revoke, one after the other; then they succeed. */
+let refusals: Response[] = [];
+let sent: Array<Record<string, unknown>> = [];
 const json = (body: unknown, code = 200) => new Response(JSON.stringify(body), { status: code, headers: { 'Content-Type': 'application/json' } });
 
 beforeAll(() => {
@@ -49,8 +56,11 @@ beforeAll(() => {
 });
 beforeEach(() => {
   calls = [];
+  refusals = [];
+  sent = [];
   phone = Promise.resolve({ phone: '+905551112233', country: 'TR', verified: true });
   plan = () => json({ plan: null, subscription: null });
+  subscriptions = () => json({ subscriptions: [] });
   saved = () => json({ success: true });
   refusal = null;
   roles = [];
@@ -60,6 +70,7 @@ beforeEach(() => {
     const path = String(url).replace(/^.*?\/api\//, '/').replace(/\?.*$/, '');
     // The sign-in state is read with a POST.
     if (path === '/admin/user-status') return json({});
+    if (path === '/plans/admin/assign' || path === '/plans/admin/revoke') { sent.push(JSON.parse(String(init?.body))); if (refusals.length) { calls.push(`${method} ${path}`); return refusals.shift()!; } }
     if (method !== 'GET') { calls.push(`${method} ${path}`); if (refusal) return json({ error: refusal, code: refusal }, 409); return path.endsWith('/profile') ? saved() : json({ success: true }); }
     if (path === '/admin/management/users/count') return json({ count: 1 });
     if (path === '/admin/management/users') return json({ profiles: [PROFILE], users: [PROFILE] });
@@ -68,7 +79,8 @@ beforeEach(() => {
     if (path.endsWith('/roles')) return json({ roles });
     if (path.endsWith('/messages')) return json({ emails: [], sms: [] });
     if (path === `/plans/workspace/${WS}`) return plan();
-    if (path.startsWith('/plans/admin')) return json({ plans: [] });
+    if (path === '/plans/admin/subscriptions') return subscriptions();
+    if (path.startsWith('/plans/admin')) return json({ plans: PLANS });
     return json({});
   }));
 });
@@ -241,6 +253,118 @@ describe('the plan card', () => {
     const label = await screen.findByText(u.periodStart);
     expect(label.parentElement!.textContent).toContain('2026-06-01');
     expect(screen.queryByText(u.trialEnd)).toBeNull();
+  });
+});
+
+describe('assigning and revoking over a running period', () => {
+  const a = en.admin.plans.assign;
+  const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
+  const runs = (end: string, change: string) => {
+    const row = { workspace_id: WS, status: 'active', plan_id: 'p', current_period_start: inDays(-3), current_period_end: end, metadata: { source: 'simple_billing', change } };
+    plan = () => json({ plan: PLANS[0], subscription: publicSubscription(row) });
+    subscriptions = () => json({ subscriptions: [{ id: 's', ...row }] });
+  };
+  const card = async () => {
+    open(`/admin/users?user=${ID}`);
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: new RegExp(u.tabWorkspaces) }));
+    const change = await screen.findByRole('button', { name: u.changePlan });
+    await waitFor(() => expect(change).toBeEnabled());
+    return change;
+  };
+  const dialogOf = async () => {
+    fireEvent.click(await card());
+    const dialog = await screen.findByRole('dialog');
+    return { save: within(dialog).getByRole('button', { name: u.save }), end: dialog.querySelector<HTMLInputElement>('input[type="date"]')!, dialog };
+  };
+  const ready = (save: HTMLElement) => waitFor(() => expect(save).toBeEnabled());
+
+  it('a period the customer paid for: asked first, sent on the answer', async () => {
+    runs(inDays(200), 'purchase');
+    const { save } = await dialogOf();
+    await ready(save);
+    fireEvent.click(save);
+    const ask = await screen.findByRole('alertdialog');
+    expect(ask).toHaveTextContent(a.confirmTitle);
+    expect(ask).toHaveTextContent(a.confirmPaid);
+    // The dialog keeps the period's own end, so nothing is cut.
+    expect(ask).not.toHaveTextContent(a.confirmEarlier);
+    expect(calls).toEqual([]);
+    fireEvent.click(within(ask).getByRole('button', { name: u.confirmAction }));
+    await waitFor(() => expect(calls).toEqual(['POST /plans/admin/assign']));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(u.planAssigned));
+  });
+
+  it('an earlier end: asked first, and a refusal of the question sends nothing', async () => {
+    runs(inDays(200), 'admin_assign');
+    const { save, end } = await dialogOf();
+    await ready(save);
+    fireEvent.change(end, { target: { value: inDays(20).slice(0, 10) } });
+    fireEvent.click(save);
+    const ask = await screen.findByRole('alertdialog');
+    expect(ask).toHaveTextContent(a.confirmEarlier);
+    expect(ask).not.toHaveTextContent(a.confirmPaid);
+    fireEvent.click(within(ask).getByRole('button', { name: u.cancelAction }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(calls).toEqual([]);
+  });
+
+  it('nothing cut: assigned at once; an end that has passed is not taken', async () => {
+    runs(inDays(20), 'admin_assign');
+    const { save, end, dialog } = await dialogOf();
+    await ready(save);
+    fireEvent.change(end, { target: { value: inDays(-2).slice(0, 10) } });
+    expect(dialog).toHaveTextContent(a.endPassed);
+    expect(save).toBeDisabled();
+    fireEvent.change(end, { target: { value: inDays(90).slice(0, 10) } });
+    fireEvent.click(save);
+    await waitFor(() => expect(calls).toEqual(['POST /plans/admin/assign']));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('a running plan that could not be read: asked first', async () => {
+    runs(inDays(20), 'admin_assign');
+    subscriptions = () => json({ error: 'Request failed' }, 500);
+    const { save } = await dialogOf();
+    await ready(save);
+    fireEvent.click(save);
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent(a.unknown);
+    expect(calls).toEqual([]);
+  });
+
+  it('a plan bought after the list was read: asked with the fresh one, for an assignment and for a revoke', async () => {
+    const changed = () => json({ error: 'SUBSCRIPTION_CHANGED' }, 409);
+    runs(inDays(20), 'admin_assign');
+    const { save, end } = await dialogOf();
+    await ready(save);
+    fireEvent.change(end, { target: { value: inDays(90).slice(0, 10) } });
+    refusals = [changed()];
+    runs(inDays(30), 'purchase');
+    fireEvent.click(save);
+    const ask = await screen.findByRole('alertdialog');
+    expect(ask).toHaveTextContent(a.changed);
+    expect(ask).toHaveTextContent(a.confirmPaid);
+    fireEvent.click(within(ask).getByRole('button', { name: u.confirmAction }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(u.planAssigned));
+    expect(sent).toHaveLength(2);
+    expect(sent[0].seen).not.toBe(sent[1].seen);
+
+    refusals = [changed()];
+    fireEvent.click(await screen.findByRole('button', { name: u.revokePlan }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: u.confirmAction }));
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toHaveTextContent(a.changed));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: u.confirmAction }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(u.planRevoked));
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('a revoke says that the period was paid for', async () => {
+    runs(inDays(200), 'renewal');
+    await card();
+    fireEvent.click(screen.getByRole('button', { name: u.revokePlan }));
+    const ask = await screen.findByRole('alertdialog');
+    expect(ask).toHaveTextContent(u.revokeConfirm);
+    await waitFor(() => expect(ask).toHaveTextContent(a.confirmPaid));
+    expect(calls).toEqual([]);
   });
 });
 

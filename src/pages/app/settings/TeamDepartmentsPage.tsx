@@ -363,13 +363,14 @@ export default function TeamDepartmentsPage() {
           ) : (
             <div className="divide-y divide-border/60">
               {departments.map((d) => (
-                <div key={d.id} className="p-4 flex items-center gap-4 hover:bg-muted/30 transition-colors">
-                  <div className="flex-1 min-w-0">
+                <div key={d.id} data-department-row className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4 hover:bg-muted/30 transition-colors sm:flex-nowrap">
+                  {/* A phone: the name and its channels take the first line alone, the buttons the next. */}
+                  <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
                     <div className="flex items-center gap-2">
                       <span className="font-medium text-foreground truncate">{d.name}</span>
                       {!d.enabled && <Badge variant="outline" className="text-[10px]">{t('teamDept.disabledBadge')}</Badge>}
                     </div>
-                    <div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-muted-foreground">
                       {d.chat_enabled && <span className="flex items-center gap-1"><MessageSquare className="h-3 w-3" /> {t('teamDept.chLiveChat')}</span>}
                       {d.tickets_enabled && <span className="flex items-center gap-1"><MessageSquare className="h-3 w-3" /> {t('teamDept.chTickets')}</span>}
                       {d.audio_enabled && <span className="flex items-center gap-1"><Phone className="h-3 w-3" /> {t('teamDept.chWidgetVoice')}</span>}
@@ -383,17 +384,20 @@ export default function TeamDepartmentsPage() {
                       )}
                     </div>
                   </div>
-                  <Button variant="ghost" size="sm" onClick={() => setMembersFor(d)}>
+                  {/* Each names its department: read out, "Edit" alone is every row's. */}
+                  <Button variant="ghost" size="sm" aria-label={`${t('teamDept.membersBtn')}: ${d.name}`} onClick={() => setMembersFor(d)}>
                     <Users className="h-4 w-4 me-1" /> {t('teamDept.membersBtn')}
                   </Button>
                   <Switch
                     checked={d.enabled}
+                    aria-label={`${t('teamDept.deptEnabled')}: ${d.name}`}
                     onCheckedChange={(v) => toggleEnabled.mutate({ id: d.id, enabled: v })}
                   />
-                  <Button variant="ghost" size="sm" onClick={() => setEditingDept(d)}>{t('teamDept.editBtn')}</Button>
+                  <Button variant="ghost" size="sm" aria-label={`${t('teamDept.editBtn')}: ${d.name}`} onClick={() => setEditingDept(d)}>{t('teamDept.editBtn')}</Button>
                   <Button
                     variant="ghost"
                     size="icon"
+                    aria-label={`${t('common.delete')}: ${d.name}`}
                     onClick={() => { if (confirm(t('teamDept.deleteDeptConfirm', { name: d.name }))) removeDept.mutate(d.id); }}
                   >
                     <Trash2 className="h-4 w-4 text-destructive" />
@@ -502,25 +506,28 @@ export default function TeamDepartmentsPage() {
                       <p className="text-xs text-muted-foreground truncate">{m.profile?.email}</p>
                     </div>
 
-                    {/* Department membership */}
-                    <button
-                      type="button"
-                      onClick={() => setEditDeptsFor({
-                        userId: m.user_id,
-                        name: m.profile?.full_name || m.profile?.email || 'member',
-                      })}
-                      title={userDepts.length ? userDepts.join(', ') : t('teamDept.noDeptTooltip')}
-                      className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-background/40 px-2.5 py-1 text-[10px] text-muted-foreground hover:text-foreground hover:border-border transition-colors max-w-[200px]"
-                    >
-                      <Building2 className="w-3 h-3 shrink-0" />
-                      <span className="truncate">
-                        {userDepts.length === 0
-                          ? t('teamDept.generalPool')
-                          : userDepts.length === 1
-                            ? userDepts[0]
-                            : `${userDepts[0]} +${userDepts.length - 1}`}
-                      </span>
-                    </button>
+                    {/* Department membership. A phone: a line of its own, as the owner and you have no menu. */}
+                    <div className="order-last basis-full ps-[3.25rem] md:order-none md:basis-auto md:ps-0">
+                      <button
+                        type="button"
+                        onClick={() => setEditDeptsFor({
+                          userId: m.user_id,
+                          name: m.profile?.full_name || m.profile?.email || 'member',
+                        })}
+                        title={userDepts.length ? userDepts.join(', ') : t('teamDept.noDeptTooltip')}
+                        aria-label={`${t('teamDept.manageDepartments')}: ${memberName}, ${userDepts.length ? userDepts.join(', ') : t('teamDept.generalPool')}`}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-background/40 px-2.5 py-1 text-[10px] text-muted-foreground hover:text-foreground hover:border-border transition-colors max-w-[200px]"
+                      >
+                        <Building2 className="w-3 h-3 shrink-0" />
+                        <span className="truncate">
+                          {userDepts.length === 0
+                            ? t('teamDept.generalPool')
+                            : userDepts.length === 1
+                              ? userDepts[0]
+                              : `${userDepts[0]} +${userDepts.length - 1}`}
+                        </span>
+                      </button>
+                    </div>
 
                     {/* Chat routing — everyone here, the owner and you included. */}
                     <div className="order-last basis-full ps-[3.25rem] md:order-none md:basis-auto md:ps-0">
@@ -538,7 +545,7 @@ export default function TeamDepartmentsPage() {
                     {!isOwner && !isCurrent && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="h-8 w-8">
+                          <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`${t('common.actions')}: ${memberName}`}>
                             <Settings2 className="h-4 w-4" />
                           </Button>
                         </DropdownMenuTrigger>
@@ -606,13 +613,13 @@ export default function TeamDepartmentsPage() {
 
       {/* Dialogs */}
       {showCreateDept && wsId && (
-        <DepartmentDialog mode="create" workspaceId={wsId}
+        <DepartmentDialog mode="create" departments={departments} workspaceId={wsId}
           ccPlatformEnabled={ccPlatformEnabled} ccEnabled={ccEnabled} planCaps={planCaps}
           ccBusy={updateCc.isPending || !ccSettings} onToggleCc={toggleCallCenter}
           onClose={() => setShowCreateDept(false)} onSaved={invalidateDepts} />
       )}
       {editingDept && wsId && (
-        <DepartmentDialog mode="edit" department={editingDept} workspaceId={wsId}
+        <DepartmentDialog mode="edit" department={editingDept} departments={departments} workspaceId={wsId}
           ccPlatformEnabled={ccPlatformEnabled} ccEnabled={ccEnabled} planCaps={planCaps}
           ccBusy={updateCc.isPending || !ccSettings} onToggleCc={toggleCallCenter}
           onClose={() => setEditingDept(null)} onSaved={invalidateDepts} />
@@ -648,7 +655,7 @@ function ToggleRow({
   return (
     <div className="flex items-center justify-between gap-4">
       <Label className={`text-xs ${disabled ? 'text-muted-foreground' : 'text-foreground'}`}>{label}</Label>
-      <Switch checked={checked} onCheckedChange={onChange} disabled={disabled} />
+      <Switch checked={checked} onCheckedChange={onChange} disabled={disabled} aria-label={label} />
     </div>
   );
 }
@@ -677,6 +684,9 @@ function ListReading({ failed, onRetry }: { failed: boolean; onRetry: () => void
   );
 }
 
+/** Two departments with this in common read the same to the team and to visitors. */
+const sameName = (name: string) => name.replace(/[\s\u200c]+/g, '').toLowerCase();
+
 type DeptPlanCaps = {
   loaded: boolean;
   chat: boolean;
@@ -690,11 +700,13 @@ type DeptPlanCaps = {
 };
 
 function DepartmentDialog({
-  mode, department, workspaceId, onClose, onSaved,
+  mode, department, departments, workspaceId, onClose, onSaved,
   ccPlatformEnabled, ccEnabled, ccBusy, onToggleCc, planCaps,
 }: {
   mode: 'create' | 'edit';
   department?: Department;
+  /** The workspace's departments: a second one with the same name is not saved. */
+  departments: Department[];
   workspaceId: string;
   onClose: () => void;
   onSaved: () => void;
@@ -724,6 +736,10 @@ function DepartmentDialog({
   );
 
 
+  // One that already shares its name keeps it while its other settings change.
+  const nameTaken = sameName(form.name) !== '' && sameName(form.name) !== sameName(department?.name ?? '')
+    && departments.some((d) => d.id !== department?.id && sameName(d.name) === sameName(form.name));
+
   const save = useMutation({
     mutationFn: () => mode === 'create'
       ? createDepartment(workspaceId, form)
@@ -749,7 +765,9 @@ function DepartmentDialog({
               maxLength={64}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               placeholder={t('teamDept.namePlaceholder')}
+              aria-invalid={nameTaken}
             />
+            {nameTaken && <p role="alert" className="text-xs text-destructive">{t('teamDept.nameTaken')}</p>}
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs">{t('teamDept.sortOrder')}</Label>
@@ -841,7 +859,7 @@ function DepartmentDialog({
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>{t('teamDept.cancel')}</Button>
-          <Button onClick={() => save.mutate()} disabled={!form.name.trim() || save.isPending}>
+          <Button onClick={() => save.mutate()} disabled={!form.name.trim() || nameTaken || save.isPending}>
             {save.isPending && <Loader2 className="h-4 w-4 me-2 animate-spin" />} {t('teamDept.save')}
           </Button>
         </DialogFooter>

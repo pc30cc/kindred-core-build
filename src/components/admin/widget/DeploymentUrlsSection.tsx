@@ -35,6 +35,7 @@ import type { WidgetPlatformSettings } from '@/hooks/useWidgetPlatformSettings';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { fieldProblemText } from '@/lib/refusedFields';
 import { changedFieldProblems } from '../../../../shared/platformFields';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 interface Props {
   settings: WidgetPlatformSettings;
@@ -155,6 +156,7 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
       (draft.embed_footer_comment || '') !== (settings.embed_footer_comment || '')
     );
   }, [draft, settings]);
+  useUnsavedChanges(isDirty);
 
   // Addresses typed here that no snippet could use; one stored earlier may stay.
   const problems = changedFieldProblems(draft, settings as unknown as Record<string, unknown>);

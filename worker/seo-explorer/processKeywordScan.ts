@@ -77,7 +77,8 @@ export async function processExplorerKeywordScan(
   const totalTrafficEstimate = rows.reduce((sum, r) => sum + (r.traffic_estimate || 0), 0);
 
   await completeRun(sb, 'seo_explorer_keyword_scans', scan.id, {
-    total_keywords: rows.length,
+    // The domain's own number of keywords; the rows, and the traffic, are of the plan's part of them.
+    total_keywords: result.totalCount > result.items.length ? Math.min(Math.round(result.totalCount), MAX_INTEGER) : rows.length,
     total_traffic_estimate: Math.min(totalTrafficEstimate, MAX_INTEGER),
   });
 

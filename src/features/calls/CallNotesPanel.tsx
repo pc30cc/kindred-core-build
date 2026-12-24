@@ -25,10 +25,13 @@ export function CallNotesPanel({
   callId,
   /** Compact variant for the wrap-up card; the context tab uses the full one. */
   compact = false,
+  /** Notes are written by the operator roles (the server refuses the others): the rest read them. */
+  readOnly = false,
 }: {
   workspaceId: string | undefined;
   callId: string;
   compact?: boolean;
+  readOnly?: boolean;
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useNoteDraft(callId);
@@ -55,7 +58,7 @@ export function CallNotesPanel({
 
   return (
     <div className="space-y-3">
-      <div className="space-y-2">
+      {!readOnly && <div className="space-y-2">
         <Textarea
           value={draft}
           onChange={(e) => setDraft(e.target.value.slice(0, NOTE_MAX))}
@@ -85,7 +88,7 @@ export function CallNotesPanel({
             {add.isPending ? t('callCenter.notes.saving') : t('callCenter.notes.add')}
           </Button>
         </div>
-      </div>
+      </div>}
 
       {isLoading ? (
         <div className="h-12 rounded-md bg-muted/40 animate-pulse" />

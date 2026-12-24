@@ -5,6 +5,8 @@
  * endpoint answers a withdrawn grant with 400 invalid_grant, which is
  * `revoked`; a timeout, a rate limit or a 5xx fails that one call and leaves
  * the connection as it is. A stored result is kept only while it can be served.
+ * Only a site the account can read is offered; one it may not read says so,
+ * and a linked property can give its place to another.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeFakeSupabase, type FakeTables } from './testUtils/fakeSupabase.js';
@@ -35,6 +37,7 @@ let run = 0;
 
 /** What the token endpoint answers; everything else is a working Search Console. */
 let token: () => Response | Promise<Response>;
+let search: () => Response;
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 const granted = () => json(200, { access_token: 'access', expires_in: 3600 });
 
@@ -52,11 +55,15 @@ beforeEach(() => {
   };
   fakeSb = makeFakeSupabase(tables);
   token = granted;
+  search = () => json(200, { rows: [{ keys: ['q'], clicks: 1, impressions: 2, ctr: 0.5, position: 3 }] });
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   vi.stubGlobal('fetch', async (url: string) => {
     if (String(url).startsWith('https://oauth2.googleapis.com/token')) return token();
-    if (String(url).endsWith('/sites')) return json(200, { siteEntry: [{ siteUrl: 'sc-domain:example.test' }] });
-    return json(200, { rows: [{ keys: ['q'], clicks: 1, impressions: 2, ctr: 0.5, position: 3 }] });
+    if (String(url).endsWith('/sites')) return json(200, { siteEntry: [
+      { siteUrl: 'sc-domain:example.test', permissionLevel: 'siteOwner' },
+      { siteUrl: 'https://unverified.example.test/', permissionLevel: 'siteUnverifiedUser' },
+    ] });
+    return search();
   });
 });
 
@@ -146,5 +153,33 @@ describe('stored Search Analytics results', () => {
     refreshEveryHours = 72;
     await gsc.querySearchAnalytics(config, ws, PROPERTY, query);
     expect(kept()).toEqual(['old-3h', 'old-50h', 'old-other']);
+  });
+});
+
+describe('the properties of the account', () => {
+  const QUERY = { startDate: '2026-01-01', endDate: '2026-01-28', dimensions: ['query' as const] };
+  const refusal = (message: string, reason: string) => () => json(403, { error: { code: 403, message, errors: [{ reason }] } });
+
+  it('one it never verified is not offered', async () => {
+    expect((await gsc.discoverAvailableSites(config, ws)).map((s) => s.siteUrl)).toEqual(['sc-domain:example.test']);
+  });
+
+  it('one it may not read is told apart from a connection that failed', async () => {
+    search = refusal("User does not have sufficient permission for site 'sc-domain:example.test'.", 'forbidden');
+    expect(await codeOf(gsc.querySearchAnalytics(config, ws, PROPERTY, QUERY))).toBe('gsc_property_forbidden');
+    search = refusal('Search Console API has not been used in project 1 before or it is disabled.', 'accessNotConfigured');
+    expect(await codeOf(gsc.querySearchAnalytics(config, ws, PROPERTY, QUERY))).toBe('gsc_auth_failed');
+  });
+
+  it('a linked one gives its place to another, and nothing read for it stays', async () => {
+    Object.assign(tables.seo_gsc_properties[0], { is_primary: true });
+    await gsc.querySearchAnalytics(config, ws, PROPERTY, QUERY);
+    expect(tables.seo_gsc_query_cache).toHaveLength(1);
+    const property = await gsc.replaceProperty(config, ws, PROPERTY, 'https://two.example.test/', null);
+    expect(property).toMatchObject({ siteUrl: 'https://two.example.test/', isPrimary: true });
+    expect(property.id).not.toBe(PROPERTY);
+    expect([tables.seo_gsc_properties.length, tables.seo_gsc_query_cache.length]).toEqual([1, 0]);
+    // Only a property of this workspace.
+    expect(await codeOf(gsc.replaceProperty(config, 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', property.id, 'https://three.example.test/', null))).toBe('gsc_property_not_found');
   });
 });

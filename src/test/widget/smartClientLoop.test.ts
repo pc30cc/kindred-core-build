@@ -213,6 +213,44 @@ describe('when an AI nudge is asked for', () => {
   });
 });
 
+describe('the limits of an AI nudge, page after page', () => {
+  const nudge = (n: number) => () => Promise.resolve({ ok: true, json: () => Promise.resolve({ decision: 'show', nudgeId: `n-${n}`, message: 'سوالی هست؟', topic: 'shoes', cta: { label: '', action: 'open_chat' } }) });
+  const LIMITS = { maxPerSession: 1, cooldownSeconds: 120, stopAfterDismiss: true };
+  /** The next page of the site in the same tab, `ms` after the one before it. */
+  const nextPage = (from: ReturnType<typeof visit>, at: number, aiConfig: Dict = LIMITS) => {
+    const kept = JSON.stringify(from.session());
+    return visit({ ai: true, aiConfig, at, url: 'https://shop.example/bags', browser: (win) => win.sessionStorage.setItem(SESSION, kept) });
+  };
+
+  it('once the visit had its nudge the next page does not ask again', async () => {
+    const first = visit({ ai: true, aiConfig: LIMITS, at: 1e12, answer: nudge(1) });
+    await first.advance(20_000);
+    expect(first.bubbles()).toHaveLength(1);
+    const second = nextPage(first, 1e12 + 5 * 60_000);
+    await second.advance(60_000);
+    expect(second.evaluations()).toHaveLength(0);
+  });
+
+  it('the gap between two of them holds on the next page too', async () => {
+    const limits = { maxPerSession: 3, cooldownSeconds: 120, stopAfterDismiss: false };
+    const first = visit({ ai: true, aiConfig: limits, at: 1e12, answer: nudge(1) });
+    await first.advance(20_000);
+    const second = nextPage(first, 1e12 + 40_000, limits);
+    await second.advance(60_000);
+    expect(second.evaluations()).toHaveLength(0);
+    await second.advance(60_000);
+    expect(second.evaluations()).toHaveLength(1);
+  });
+
+  it('half an hour later it is another visit: the page asks, and the server judges', async () => {
+    const first = visit({ ai: true, aiConfig: LIMITS, at: 1e12, answer: nudge(1) });
+    await first.advance(20_000);
+    const second = nextPage(first, 1e12 + 31 * 60_000);
+    await second.advance(20_000);
+    expect(second.evaluations()).toHaveLength(1);
+  });
+});
+
 describe('a message meant for the panel, while the runtime loads', () => {
   for (const mode of ['announcement', 'home_card', 'chat_message'] as const) {
     it(`${mode}: one surface, one bubble, one "shown", however long it takes`, async () => {

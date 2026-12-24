@@ -13,12 +13,13 @@ import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
 import { getCrawlPages, getCrawlLinks } from './canonicalRepository.js';
 import { resolveSeoLimits } from './limits.js';
 import { startSeoRun } from './startRun.js';
+import { readLatestRuns, type LatestRuns } from './latestRun.js';
 import { SEO_RULES } from './rules/checks.js';
 import { readCountedPage } from '../../lib/pageParams.js';
 
 export const SEO_CRAWLER_USER_AGENT = process.env.SEO_CRAWLER_USER_AGENT || 'KindredSeoBot/1.0 (+self-hosted)';
 
-export type CrawlLimitReason = 'workspace_concurrency_limit' | 'site_concurrency_limit' | 'frequency_limit';
+export type CrawlLimitReason = 'workspace_concurrency_limit' | 'site_concurrency_limit' | 'frequency_limit' | 'no_pages_in_plan';
 
 export class CrawlLimitError extends Error {
   reason: CrawlLimitReason;
@@ -75,6 +76,7 @@ export async function createCrawl(
 ): Promise<SeoCrawlRow> {
   const site = await resolveWorkspaceSite(config, args.workspaceId, args.siteId);
   const { limits } = await resolveSeoLimits(config, args.workspaceId);
+  if (limits.seo_max_pages_per_crawl === 0) throw new CrawlLimitError('no_pages_in_plan', 'The plan includes no audit pages');
 
   const started = await startSeoRun<SeoCrawlRow>(config, {
     kind: 'seo_crawl',
@@ -115,17 +117,8 @@ export async function getCrawl(config: ServerConfig, workspaceId: string, crawlI
   return (data as SeoCrawlRow | null) ?? null;
 }
 
-export async function getLatestCrawlForSite(config: ServerConfig, workspaceId: string, siteId: string): Promise<SeoCrawlRow | null> {
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('seo_crawls')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .eq('website_id', siteId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return (data as SeoCrawlRow | null) ?? null;
+export function getLatestCrawlForSite(config: ServerConfig, workspaceId: string, siteId: string): Promise<LatestRuns<SeoCrawlRow>> {
+  return readLatestRuns<SeoCrawlRow>(config, 'seo_crawls', { workspace_id: workspaceId, website_id: siteId });
 }
 
 export async function listCrawlsForSite(

@@ -86,6 +86,14 @@ const header = () => document.querySelector('[data-save-status]')!.textContent;
 const sent = (n: number) => waitFor(() => expect(server.patches).toHaveLength(n), { timeout: 3000 });
 const release = () => act(async () => { server.hold = false; for (const go of server.held.splice(0)) go(); });
 
+it('says that something was saved only once it was', async () => {
+  mount();
+  await ready();
+  expect(header()).toBe(en.account.savesItself);
+  type(0, '10:00');
+  await waitFor(() => expect(header()).toBe(en.account.autoSaved), { timeout: 3000 });
+});
+
 describe('an edit made while a save travels', () => {
   it('stays on screen, and is what the server ends up with', async () => {
     mount();

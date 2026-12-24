@@ -53,6 +53,8 @@ describe('GatewaysReadinessCard', () => {
   it('names the missing setting and links to the provider settings', () => {
     render(<MemoryRouter><GatewaysReadinessCard /></MemoryRouter>);
     expect(screen.getByTestId('gateway-settings-problem').textContent).toBe('Paddle: Webhook Secret Key is empty.');
+    // The gateway's own words keep their own digits (src/lib/persian-digits.ts).
+    expect(screen.getByTestId('gateway-settings-problem')).toHaveAttribute('data-latin-digits');
     const link = screen.getByText('Settings incomplete').closest('a');
     expect(link?.getAttribute('href')).toBe('/admin/providers?type=billing&provider=paddle');
   });

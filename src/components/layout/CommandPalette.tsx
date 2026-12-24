@@ -9,6 +9,7 @@ import {
   CommandDialog, CommandEmpty, CommandGroup, CommandInput,
   CommandItem, CommandList,
 } from '@/components/ui/command';
+import { DialogTitle } from '@/components/ui/dialog';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useWorkspacePath } from '@/hooks/useWorkspace';
 import { useIsGlobalAdmin } from '@/hooks/useAdmin';
@@ -95,6 +96,7 @@ export function CommandPalette() {
 
   return (
     <CommandDialog open={open} onOpenChange={setOpen} filter={matchFolded}>
+      <DialogTitle className="sr-only">{t('common.searchEverything')}</DialogTitle>
       <CommandInput placeholder={t('common.searchEverything') || 'Search…'} />
       <CommandList>
         <CommandEmpty>{t('common.noResults') || 'No results'}</CommandEmpty>

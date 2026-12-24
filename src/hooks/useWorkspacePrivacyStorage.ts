@@ -24,6 +24,8 @@ export interface WsPrivacyStorageRow {
   config: Record<string, string | undefined>;
   /** The keys the server holds; one sent blank keeps the stored one. */
   secretSet?: Record<string, boolean>;
+  /** What it still lacks (shared/privacyStorage.ts); with any, the platform's storage is in use. */
+  missing?: string[];
   created_at: string;
   updated_at: string;
 }

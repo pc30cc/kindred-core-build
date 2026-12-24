@@ -328,11 +328,12 @@ describe('callback hours (Availability)', () => {
     expect(document.querySelector('[data-callback-hours]')).toBeNull();
   });
 
-  it('turning slots on with no hours yet: the edition default hours (Iran: Tehran, Saturday first) are sent with it', async () => {
+  it('turning slots on with no hours yet: the edition default hours (Iran: Tehran, Saturday to Wednesday) are sent with it', async () => {
     mount();
     openTab(S.tabs.availability);
     const section = document.querySelector<HTMLElement>('[data-callback-hours]')!;
-    expect([...section.querySelectorAll('[data-hours-day]')].map((d) => d.getAttribute('data-hours-day'))[0]).toBe('sat');
+    // Listed in the language's order (English: from Monday).
+    expect([...section.querySelectorAll('[data-hours-day]')].map((d) => d.getAttribute('data-hours-day'))[0]).toBe('mon');
     for (const c of section.querySelectorAll<HTMLInputElement>('input[type="time"]')) expect(c.disabled).toBe(true);
     fireEvent.click(section.querySelector<HTMLElement>('[data-callback-slots]')!);
     for (const c of section.querySelectorAll<HTMLInputElement>('input[type="time"]')) expect(c.disabled).toBe(false);

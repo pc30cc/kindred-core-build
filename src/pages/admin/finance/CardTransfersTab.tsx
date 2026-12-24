@@ -237,7 +237,13 @@ function ApproveDialog({ item, onClose, onDone }: { item: AdminCardTransfer | nu
     setBusy(true);
     try {
       const r = await adminSimpleBillingApi.approveCardTransfer(item.id, netMinor !== item.net_minor ? netMinor : undefined);
-      toast.success(t(`${K}.approved` as never, { receipt: r.receipt_number ?? '—' }));
+      // Another admin was first: nothing was credited now, and their amount stands.
+      if (r.replayed) {
+        toast.info(t(`${K}.${r.net_minor ? 'alreadyApproved' : 'alreadyApprovedPlain'}` as never, {
+          amount: r.net_minor ? money(r.net_minor, locale, item.currency) : '',
+          receipt: r.receipt_number ?? '—',
+        }));
+      } else toast.success(t(`${K}.approved` as never, { receipt: r.receipt_number ?? '—' }));
       onDone();
     } catch (e) {
       toast.error(errorText(e));

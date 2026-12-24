@@ -90,7 +90,7 @@ export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: Creat
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent dir={dir} className="sm:max-w-lg p-0 overflow-hidden gap-0">
+      <DialogContent dir={dir} className="sm:max-w-lg p-0 gap-0">
         {/* Header band */}
         <div className="relative px-6 pt-6 pb-5 bg-gradient-to-b from-primary/10 to-transparent border-b border-border/60">
           <div className="flex items-start gap-3">

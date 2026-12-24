@@ -17,6 +17,7 @@ import { RecordingRetentionPanel } from '@/components/admin/calls/RecordingReten
 import { useTranslation } from '@/i18n';
 import { Link } from 'react-router-dom';
 import { refusalText } from '@/lib/refusedFields';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 function DiagRow({ label, value, mono, ok }: { label: string; value: string; mono?: boolean; ok?: boolean }) {
   return (
@@ -138,6 +139,8 @@ export default function AdminCallCenterPage() {
     }
   }, [data?.settings]);
 
+  useUnsavedChanges(Object.keys(unsaved(draft, base.current)).length > 0);
+
   if (isLoading || !data) return <p className="text-sm text-muted-foreground">{t('callCenter.common.loading')}</p>;
 
   async function save() {
@@ -150,6 +153,8 @@ export default function AdminCallCenterPage() {
     try {
       if (Object.keys(changes).length) await update.mutateAsync(changes);
       base.current = { ...base.current, ...changes };
+      // Drawn again, so the page knows that nothing waits any more.
+      setDraft((d) => ({ ...d }));
       toast({ title: t('callCenter.adminPage.toasts.saved'), description: t('callCenter.adminPage.toasts.cacheInvalidated') + '.' });
     } catch (err) {
       refused(err);

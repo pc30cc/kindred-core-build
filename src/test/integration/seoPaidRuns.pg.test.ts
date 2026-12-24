@@ -112,6 +112,16 @@ suite('paid SEO lookups, from the request to the stored result', () => {
 
   const explorer = () => import('../../../server/services/seo/siteExplorerService.js');
 
+  it("a keyword lookup stores the domain's own number of keywords beside the plan's part of them", async () => {
+    const { createExplorerKeywordScan } = await explorer();
+    vendor.results = [{ total_count: 65, items: [ranked('shoes', 10), ranked('boots', 5)] }];
+    const scan = await createExplorerKeywordScan(config, { workspaceId: ws, domain: 'rival.test', userId: owner });
+    await tick(config);
+    expect(await count('seo_explorer_keywords', 'scan_id', scan.id)).toBe(2);
+    expect(await one(`SELECT total_keywords, total_traffic_estimate FROM public.seo_explorer_keyword_scans WHERE id = $1`, [scan.id]))
+      .toEqual({ total_keywords: 65, total_traffic_estimate: 15 });
+  });
+
   it('a keyword lookup keeps a fractional traffic estimate, and the next lookup may start', async () => {
     const { createExplorerKeywordScan, createExplorerCompetitorScan } = await explorer();
     vendor.items = [ranked('shoes', 79.8), ranked('boots', 12.345), ranked('shoes', 79.8)];

@@ -16,7 +16,8 @@ import { usePlatformBrandingForLocale } from '@/hooks/usePublicBranding';
 import { LanguageSelector } from '@/components/auth/LanguageSelector';
 import { cn } from '@/lib/utils';
 import { useSignupEnabled } from '@/hooks/useSignupEnabled';
-import { inAppRedirect } from '@/lib/inAppRedirect';
+import { useSignInDestination } from '@/features/auth/loginPath';
+import { SessionEndedNote } from '@/features/auth/SessionEndedNote';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -47,13 +48,14 @@ export default function LoginPage() {
   const { signIn, user, isLoading: authLoading } = useAuth();
   const brand = usePlatformBrandingForLocale(locale);
   const isRtl = dir === 'rtl';
-  const destination = params.get('invited') === '1' ? '/invite' : inAppRedirect(params.get('redirect'), '/app');
+  const { sessionEnded, destinationFor } = useSignInDestination();
+  const invited = params.get('invited') === '1';
 
   useEffect(() => {
     if (user && !authLoading) {
-      navigate(destination, { replace: true });
+      navigate(invited ? '/invite' : destinationFor(user.id), { replace: true });
     }
-  }, [user, authLoading, navigate, destination]);
+  }, [user, authLoading, navigate, invited, destinationFor]);
 
   const [email, setEmail] = useState('');
   const signupEnabled = useSignupEnabled();
@@ -78,7 +80,7 @@ export default function LoginPage() {
     try {
       // The password as typed: the server knows the forms it may be stored in
       // (shared/latinKeyboard.ts).
-      const { error } = await signIn({ email: normalizeEmail(email), password });
+      const { error, session } = await signIn({ email: normalizeEmail(email), password });
       if (error) {
         // Migrated account with no first-party password yet — the backend
         // answers 403 { passwordSetupRequired: true }. Surface the real
@@ -94,7 +96,7 @@ export default function LoginPage() {
         return;
       }
       toast.success(t('auth.welcomeBack'));
-      navigate(destination);
+      navigate(invited ? '/invite' : destinationFor(session?.user.id));
     } catch (err: unknown) {
       toast.error(t('auth.loginFailed'), { description: authErrorText(err, t) });
     } finally {
@@ -164,6 +166,8 @@ export default function LoginPage() {
               <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">{t('auth.loginTitle')}</h1>
               <p className="text-muted-foreground">{t('auth.loginSubtitle')}</p>
             </div>
+
+            {sessionEnded && <SessionEndedNote />}
 
             <form onSubmit={handleLogin} className="space-y-5">
               <div className="space-y-2">

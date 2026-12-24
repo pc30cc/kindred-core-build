@@ -22,6 +22,7 @@
  * Each data call mints/reuses a short-lived in-memory access token (best
  * effort, per server process; a restart just costs one extra refresh call).
  */
+import { randomUUID } from 'node:crypto';
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { randomToken, sha256Hex } from '../../invitations/tokens.js';
@@ -349,10 +350,10 @@ export async function listProperties(config: ServerConfig, workspaceId: string):
   return (data || []).map(toPropertyInfo);
 }
 
-/** Google Search Console sites available to the connected account, for the "pick a property" step. */
+/** The sites the connected account can read, for the "pick a property" step: one it never verified has no data to show. */
 export async function discoverAvailableSites(config: ServerConfig, workspaceId: string): Promise<GoogleSiteEntry[]> {
   const { accessToken } = await resolveActiveConnection(config, workspaceId);
-  return adapter().listSites(accessToken);
+  return (await adapter().listSites(accessToken)).filter((site) => site.permissionLevel !== 'siteUnverifiedUser');
 }
 
 export class GscLimitError extends GscError {
@@ -381,6 +382,34 @@ export async function linkProperty(
       website_id: websiteId,
       is_primary: existing.length === 0,
     })
+    .select('id, site_url, permission_level, is_primary, website_id, created_at')
+    .single();
+  if (error || !data) throw new GscError('gsc_provider_error');
+  return toPropertyInfo(data);
+}
+
+/**
+ * Puts another site in the place of a linked property: the number linked stays
+ * what it was, so a full plan can change its choice. The row gets a new id, so
+ * nothing read for the site before is ever shown as this one's.
+ */
+export async function replaceProperty(
+  config: ServerConfig,
+  workspaceId: string,
+  propertyId: string,
+  siteUrl: string,
+  websiteId: string | null,
+): Promise<GscPropertyInfo> {
+  await loadProperty(config, workspaceId, propertyId);
+  const { row } = await resolveActiveConnection(config, workspaceId);
+  const sb = getServiceClient(config);
+  const { error: cacheError } = await sb.from('seo_gsc_query_cache').delete().eq('property_id', propertyId);
+  if (cacheError) throw new GscError('gsc_provider_error');
+  const { data, error } = await sb
+    .from('seo_gsc_properties')
+    .update({ id: randomUUID(), connection_id: row.id, site_url: siteUrl, permission_level: null, website_id: websiteId, created_at: new Date().toISOString() })
+    .eq('workspace_id', workspaceId)
+    .eq('id', propertyId)
     .select('id, site_url, permission_level, is_primary, website_id, created_at')
     .single();
   if (error || !data) throw new GscError('gsc_provider_error');

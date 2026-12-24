@@ -1,7 +1,8 @@
 /**
  * The realtime drivers and the `event` envelope (issue #340, g2): both
  * drivers hand a `message_reactions` event to the runtime's hook
- * (`hooks.onReaction`, runtime.js → ext('reaction')), keep `call:incoming`
+ * (`hooks.onReaction`, runtime.js → ext('reaction')) and a `chat_team` one to
+ * `hooks.onTeam`, keep `call:incoming`
  * and `call:ended` for the call sidecar, and drop every other kind (the
  * visitor channel carries only the kinds WIDGET_EVENT_FIELDS lists, and a
  * stray operator kind must still do nothing).
@@ -22,6 +23,7 @@ beforeEach(() => { for (const k of Object.keys(w)) if (k.startsWith('__gs')) del
 afterEach(() => { for (const k of Object.keys(w)) if (k.startsWith('__gs')) delete w[k]; });
 
 const REACTION = { kind: 'message_reactions', conversation_id: 'c1', message_id: 'm1', reactions: [{ emoji: '❤️', count: 1, visitor: true }], at: 5 };
+const TEAM = { kind: 'chat_team', conversation_id: 'c1', team: true };
 
 function hooks() {
   const seen: Array<[string, unknown]> = [];
@@ -31,13 +33,13 @@ function hooks() {
     seen, calls,
     hooks: {
       onConnectionState() {}, onMessage: (e: unknown) => seen.push(['message', e]), onTyping: (e: unknown) => seen.push(['typing', e]),
-      onPresence() {}, onReaction: (p: unknown) => seen.push(['reaction', p]), onReconnect() {}, onSubscribed() {},
+      onPresence() {}, onReaction: (p: unknown) => seen.push(['reaction', p]), onTeam: (p: unknown) => seen.push(['team', p]), onReconnect() {}, onSubscribed() {},
     },
   };
 }
 
 describe('the Supabase driver', () => {
-  it('hands message_reactions to the hook, calls to the sidecar, drops the rest', async () => {
+  it('hands message_reactions and chat_team to the hooks, calls to the sidecar, drops the rest', async () => {
     const WS = '11111111-1111-4111-8111-111111111111';
     const CID = '22222222-2222-4222-8222-222222222222';
     const topic = `ws:${WS}:conv:${CID}:MAC0123456789abcdefghijklmnopqrstu`;
@@ -71,28 +73,29 @@ describe('the Supabase driver', () => {
     for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
     expect(typeof handlers.event).toBe('function');
     handlers.event({ payload: REACTION });
+    handlers.event({ payload: TEAM });
     handlers.event({ payload: { kind: 'call:ended', call_id: 'k1' } });
     handlers.event({ payload: { kind: 'note_added', note: 'private' } });
     handlers.event({ payload: { kind: 'conversation_updated' } });
-    expect(h.seen).toEqual([['reaction', REACTION]]);
+    expect(h.seen).toEqual([['reaction', REACTION], ['team', TEAM]]);
     expect(h.calls).toEqual([['ended', { kind: 'call:ended', call_id: 'k1' }]]);
   });
 });
 
 describe('the Centrifugo driver', () => {
-  it('hands message_reactions to the hook, calls to the sidecar, drops the rest', () => {
+  it('hands message_reactions and chat_team to the hooks, calls to the sidecar, drops the rest', () => {
     const src = read('public/widget/runtime-rt-centrifugo.js');
     const branch = src.slice(src.indexOf("if (data && data.type === 'event') {"), src.indexOf("} else if (data && data.type === 'message' && hooks.onMessage)"));
     // The `event` branch alone, run as the driver runs it for a pushed frame.
     const run = new Function('data', 'hooks', 'window', branch + '}');
     const h = hooks();
-    for (const payload of [REACTION, { kind: 'call:incoming', id: 'i1' }, { kind: 'note_added' }, { kind: 'tags_changed' }]) {
+    for (const payload of [REACTION, TEAM, { kind: 'call:incoming', id: 'i1' }, { kind: 'note_added' }, { kind: 'tags_changed' }]) {
       run({ type: 'event', payload }, h.hooks, window);
     }
-    expect(h.seen).toEqual([['reaction', REACTION]]);
+    expect(h.seen).toEqual([['reaction', REACTION], ['team', TEAM]]);
     expect(h.calls).toEqual([['incoming', { kind: 'call:incoming', id: 'i1' }]]);
     // A driver without the hook (an older runtime) ignores it.
-    expect(() => run({ type: 'event', payload: REACTION }, {}, window)).not.toThrow();
+    for (const payload of [REACTION, TEAM]) expect(() => run({ type: 'event', payload }, {}, window)).not.toThrow();
   });
 });
 

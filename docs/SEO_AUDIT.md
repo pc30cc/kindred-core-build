@@ -342,7 +342,8 @@ server/index.ts (Backend API process)
   vendor call: it is throttled to one check per keyword per hour, counted
   from the keyword's last check, and one at a time (429 `frequency_limit`
   with `retryAfterSeconds`; audit 2026-11-04). A website also asks for no
-  more keywords by hand within an hour than its plan tracks.
+  more keywords by hand within an hour than its plan tracks (429
+  `site_checks_used`).
 - **The clock is the keyword's, not its row's** (migration 390c). When a
   keyword was last asked for is kept per workspace, host, keyword and device
   in `seo_rank_check_times`, so a keyword (or its website) removed and added
@@ -368,13 +369,19 @@ server/index.ts (Backend API process)
 
 The plan cooldowns are checked when a run is started, before any job is
 queued, and a run inside one is refused with 429 `frequency_limit` and
-`retryAfterSeconds`. The plan's number of open runs, the cooldown, the job and
+`retryAfterSeconds`. On a plan whose `seo_max_pages_per_crawl` is 0 an audit is
+refused with 403 `no_pages_in_plan`. The plan's number of open runs, the cooldown, the job and
 the run's row are one step in the database, one start at a time per workspace
 (`seo_run_start()`, migration 390c, called by `server/services/seo/startRun.ts`),
 so requests sent together start no more runs than one after another. Each
 cooldown counts from the last run of its kind started for the same subject,
 whatever its outcome (a website is its host: removed and added again it keeps
-the clock of its last run):
+the clock of its last run). One outcome waits less: a run that failed for a
+cause of ours or the vendor's (our account refused or out of credit, the
+provider off, its error or its silence, a fault of our own) holds the next one
+back for an hour at most (migration 441, whose list names each
+`error_category`; a new one is added to that list or is the customer's,
+`src/test/seo/latestRuns.test.ts`). The cooldowns:
 `seo_crawl_frequency_hours` (a site's audits), `seo_backlinks_scan_frequency_hours`
 (a site's backlink scans), `seo_keywords_lookup_frequency_hours` (a site's
 keyword lookups), `seo_performance_audit_frequency_hours` (a crawl's
@@ -384,6 +391,15 @@ and Web Brand Radar runs, each on its own; Brand Radar also never runs twice
 at once). A value of 0 or -1 waits for nothing. Site Explorer's holds for its
 three lookups (backlinks, keywords, competing domains), each with its own
 clock per domain.
+
+### What the pages show while the newest run is no result
+
+The `latest` reads of audits, backlink scans, keyword lookups and performance
+audits answer the newest run and, as `completed`, the newest that completed.
+The page keeps that last result under a line on the newest run while it is
+queued or running, or once it failed or was cancelled. Backlinks, Keywords and
+History are drawn whatever the audit's state, also for a site never audited; a
+completed audit of the history opens its own report.
 
 ### What the vendor's figures cover
 

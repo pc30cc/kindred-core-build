@@ -72,7 +72,8 @@ describe('smart scenario preview', () => {
 
 
     expect(doc).toContain('R.shellHtml(GS_PREVIEW.shellVm)');
-    expect(doc).toContain('R.homeHtml(GS_PREVIEW.homeVm)');
+    expect(doc).toContain('var homeVm = GS_PREVIEW.homeVm;');
+    expect(doc).toContain('R.homeHtml(homeVm)');
     expect(doc).toContain('R.smartSurfaceHtml(surface)');
   });
 

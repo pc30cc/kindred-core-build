@@ -32,6 +32,23 @@ export function errorText(t: Translate, err: unknown, section?: 'models' | 'rout
   return err instanceof Error ? err.message : String(err);
 }
 
+const PRICE_FIELDS = ['input', 'output', 'cachedInput', 'embedding'] as const;
+
+/** A refused price: the field it is about by its own label, when the server names one. */
+export function priceErrorText(t: Translate, err: unknown): string {
+  const field = err instanceof AiModelsApiError ? PRICE_FIELDS.find((f) => f === err.field) : undefined;
+  if (field && err instanceof AiModelsApiError && (err.code === 'missing_field' || err.code === 'invalid_field')) {
+    return t(`adminAiModels.price.${err.code}`, { field: t(`adminAiModels.price.${field}`) });
+  }
+  return errorText(t, err, 'models');
+}
+
+/** A model list the provider did not give: its own words when the server passes them on. */
+export function syncRefusal(t: Translate, err: unknown): { text: string } | { said: string } {
+  const said = err instanceof AiModelsApiError ? err.body?.message : undefined;
+  return typeof said === 'string' && said.trim() ? { said } : { text: errorText(t, err) };
+}
+
 /** Re-reads the overview after a write (every tab reads it). */
 export function useRefreshOverview(): () => Promise<void> {
   const qc = useQueryClient();

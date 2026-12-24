@@ -212,3 +212,50 @@ describe('a refusal, in words', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('settings.errors.forbidden'));
   });
 });
+
+describe('a department on a phone', () => {
+  it('its name and channels take a line of their own, the buttons the next', async () => {
+    await mount();
+    const row = document.querySelector('[data-department-row]')!;
+    expect(row.className).toMatch(/(?:^|\s)flex-wrap(?:\s|$)/);
+    expect(row.className).toMatch(/(?:^|\s)sm:flex-nowrap(?:\s|$)/);
+    expect(row.firstElementChild!.textContent).toContain('Sales');
+    expect(row.firstElementChild!.className).toMatch(/(?:^|\s)basis-full(?:\s|$)/);
+    expect(row.firstElementChild!.lastElementChild!.className).toMatch(/(?:^|\s)flex-wrap(?:\s|$)/);
+  });
+});
+
+describe('the buttons of a row, read out', () => {
+  it('each names its department or its member', async () => {
+    await mount();
+    for (const [role, name] of [
+      ['button', 'teamDept.membersBtn: Sales'], ['switch', 'teamDept.deptEnabled: Sales'], ['button', 'teamDept.editBtn: Sales'], ['button', 'common.delete: Sales'],
+      ['button', 'teamDept.manageDepartments: Sara, teamDept.generalPool'], ['button', 'common.actions: Sara'],
+    ] as const) expect(screen.getByRole(role, { name })).toBeTruthy();
+  });
+
+  it('a phone keeps the way to a member\'s departments', async () => {
+    await mount();
+    expect(pill().className).not.toMatch(/(?:^|\s)hidden(?:\s|$)/);
+    expect(pill().parentElement!.className).toMatch(/(?:^|\s)basis-full(?:\s|$)/);
+  });
+});
+
+describe('a department\'s name', () => {
+  const save = () => screen.getByRole('button', { name: 'teamDept.save' });
+  const name = () => screen.getByPlaceholderText('teamDept.namePlaceholder');
+
+  it('is not given twice: spaces and letter case make no other name', async () => {
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'first department' }));
+    await screen.findByRole('dialog', { name: 'teamDept.dlgNewDept' });
+    for (const taken of ['Sales', '  sales ', 'SA LES']) {
+      fireEvent.change(name(), { target: { value: taken } });
+      expect(screen.getByRole('alert')).toHaveTextContent('teamDept.nameTaken');
+      expect(save()).toBeDisabled();
+    }
+    fireEvent.change(name(), { target: { value: 'Sales EU' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(save()).toBeEnabled();
+  });
+});

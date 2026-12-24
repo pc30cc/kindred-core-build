@@ -21,6 +21,7 @@ import { realtimeControlApi, type RealtimeControlBundle, type RealtimeControlSet
 import FailoverStatePanel from './FailoverStatePanel';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { refusalText } from '@/lib/refusedFields';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 const PROVIDER_LABEL: Record<RealtimeProviderId, string> = {
   centrifugo: 'Centrifugo',
@@ -155,6 +156,7 @@ export default function RealtimeControlPanel() {
     [draft, serverSettings],
   );
   const dirty = Object.keys(patch).length > 0;
+  useUnsavedChanges(dirty);
 
   const save = useMutation({
     mutationFn: (patch: Partial<RealtimeControlSettings>) => realtimeControlApi.update(patch),

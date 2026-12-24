@@ -81,12 +81,12 @@ describe('the contacts import', () => {
     const sent = await importFile(
       `name\n${Array.from({ length: rows }, (_, i) => `P${i}`).join('\n')}`,
       200, { ok: true, inserted: CONTACT_ROW_LIMITS.rows, skipped_duplicates: 0 },
-      [403, { error: 'Plan limit reached' }],
+      [409, { error: 'contact_exists', field: 'email' }],
     );
     expect(await screen.findByText(text(en.contacts.importDoneCount, CONTACT_ROW_LIMITS.rows))).toBeTruthy();
     expect(sent.map((request) => request.contacts.length)).toEqual([CONTACT_ROW_LIMITS.rows, 2]);
     expect(screen.getByText(text(en.contacts.importWizard.partial, 2))).toBeTruthy();
-    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: 'Plan limit reached', variant: 'destructive' }));
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: en.contacts.alreadyExists, variant: 'destructive' }));
   });
 
   it('reads an address the way the API does', () => {
@@ -116,11 +116,11 @@ describe('the contacts import', () => {
     expect(contactSaveError(one, ((k: string) => k) as never)).toBe(says);
   });
 
-  it('keeps any other error’s own words', () => {
+  it('never shows the server’s own words', () => {
     const t = (key: string) => `t:${key}`;
     expect(contactSaveError(new Error('contact_exists'), t as never)).toBe('t:contacts.alreadyExists');
-    expect(contactSaveError(new Error('Plan limit reached'), t as never)).toBe('Plan limit reached');
-    expect(contactSaveError('?', t as never)).toBeUndefined();
+    expect(contactSaveError(new Error('Plan limit reached'), t as never)).toBe('t:settings.errors.generic');
+    expect(contactSaveError('?', t as never)).toBe('t:settings.errors.generic');
   });
 });
 

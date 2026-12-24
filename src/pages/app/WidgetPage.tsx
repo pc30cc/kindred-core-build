@@ -105,6 +105,24 @@ function isValidDomain(d: string): boolean {
 
 const WIDGET_TAB_IDS: ReadonlySet<string> = new Set(WIDGET_TABS.map((tab) => tab.v));
 
+/** A code to paste, its Copy button on a line of its own: nothing covers the first line of the code. */
+function CopyableCode({ code, copied, onCopy, testId }: { code: string; copied: boolean; onCopy: () => void; testId?: string }) {
+  const { t } = useTranslation();
+  return (
+    <div className="overflow-hidden rounded-lg border border-border bg-muted">
+      <div className="flex justify-end border-b border-border p-1.5">
+        <Button size="sm" variant="outline" onClick={onCopy}>
+          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+          <span className="ms-1 text-xs">{copied ? t('common.copied') : t('common.copy')}</span>
+        </Button>
+      </div>
+      <pre dir="ltr" data-testid={testId} className="overflow-x-auto whitespace-pre p-4 text-start font-mono text-xs">
+        {code}
+      </pre>
+    </div>
+  );
+}
+
 function WidgetPageContent() {
   const { t, dir, locale } = useTranslation();
   const { isInternational, edition } = useEdition();
@@ -604,7 +622,7 @@ function WidgetPageContent() {
             </div>
           </div>
 
-          <TabsList className="mt-4 flex h-auto w-full flex-wrap items-center justify-start gap-1 rounded-full border border-border/70 bg-secondary/40 p-1">
+          <TabsList className="mt-4 flex h-auto w-full flex-wrap items-center justify-start gap-1 rounded-3xl border border-border/70 bg-secondary/40 p-1 sm:rounded-full">
             {WIDGET_TABS.map(({ v, icon: Icon }) => (
               <TabsTrigger
                 key={v}
@@ -617,7 +635,7 @@ function WidgetPageContent() {
                 )}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">{t(`widgetPage.tabs.${v}` as Parameters<typeof t>[0])}</span>
+                <span>{t(`widgetPage.tabs.${v}` as Parameters<typeof t>[0])}</span>
                 {!tabAllowed(v) && (
                   <Lock className="h-3 w-3 shrink-0 opacity-70" aria-label={t('plan.locked.upgradeHint')} />
                 )}
@@ -1426,15 +1444,7 @@ function WidgetPageContent() {
                 </CardHeader>
                 <CardContent>
                   <EmbedCodeReady urls={urls} query={platformQuery}>
-                  <div className="relative">
-                    <pre dir="ltr" className="bg-muted rounded-lg p-4 text-xs overflow-x-auto font-mono whitespace-pre border border-border text-start">
-                      {windowEmbedCode}
-                    </pre>
-                    <Button size="sm" variant="outline" className="absolute top-2 end-2" onClick={() => handleCopy('window')}>
-                      {copiedVariant === 'window' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      <span className="ms-1 text-xs">{copiedVariant === 'window' ? t('common.copied') : t('common.copy')}</span>
-                    </Button>
-                  </div>
+                  <CopyableCode code={windowEmbedCode} copied={copiedVariant === 'window'} onCopy={() => handleCopy('window')} />
                   </EmbedCodeReady>
                 </CardContent>
               </Card>
@@ -1450,15 +1460,7 @@ function WidgetPageContent() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <div className="relative">
-                    <pre dir="ltr" className="bg-muted rounded-lg p-4 text-xs overflow-x-auto font-mono whitespace-pre border border-border text-start">
-                      {scriptTagEmbedCode}
-                    </pre>
-                    <Button size="sm" variant="outline" className="absolute top-2 end-2" onClick={() => handleCopy('script')}>
-                      {copiedVariant === 'script' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      <span className="ms-1 text-xs">{copiedVariant === 'script' ? t('common.copied') : t('common.copy')}</span>
-                    </Button>
-                  </div>
+                  <CopyableCode code={scriptTagEmbedCode} copied={copiedVariant === 'script'} onCopy={() => handleCopy('script')} />
                   {urls.hasMissing && (
                     <p className="text-xs text-warning mt-3 flex items-center gap-1.5">
                       <Info className="h-3.5 w-3.5" />
@@ -1478,15 +1480,7 @@ function WidgetPageContent() {
                   <CardDescription>{t('widgetPage.install.cspDescription')}</CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <div className="relative">
-                    <pre dir="ltr" data-testid="widget-csp" className="bg-muted rounded-lg p-4 text-xs overflow-x-auto font-mono whitespace-pre border border-border text-start">
-                      {cspLines}
-                    </pre>
-                    <Button size="sm" variant="outline" className="absolute top-2 end-2" onClick={() => handleCopy('csp')}>
-                      {copiedVariant === 'csp' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      <span className="ms-1 text-xs">{copiedVariant === 'csp' ? t('common.copied') : t('common.copy')}</span>
-                    </Button>
-                  </div>
+                  <CopyableCode testId="widget-csp" code={cspLines} copied={copiedVariant === 'csp'} onCopy={() => handleCopy('csp')} />
                 </CardContent>
               </Card>
               )}

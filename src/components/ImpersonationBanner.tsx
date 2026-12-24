@@ -4,6 +4,7 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { useTranslation } from '@/i18n';
 import { fetchImpersonator, stopImpersonation, type Impersonator } from '@/lib/impersonationApi';
 import { toast } from '@/lib/toast';
+import { leaveFreely } from '@/features/unsaved/unsavedChanges';
 
 const BANNER_HEIGHT = 44;
 
@@ -54,6 +55,7 @@ export function ImpersonationBanner() {
     setLeaving(true);
     try {
       const { redirect } = await stopImpersonation();
+      leaveFreely();
       window.location.replace(redirect || '/admin/users');
     } catch {
       toast.error(t('impersonation.returnFailed'));

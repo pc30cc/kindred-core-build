@@ -102,6 +102,7 @@ function VisualIdentitySection() {
   const [form, setForm] = useState<Partial<PlatformBranding>>({});
   const stillHeld = useStillHeld(form);
   const [dirty, setDirty] = useState(false);
+  useUnsavedChanges(dirty);
 
   // A refetch never overwrites edits not saved yet.
   useEffect(() => { if (branding && !dirty) setForm(branding); }, [branding, dirty]);
@@ -231,6 +232,7 @@ function UiDefaultsSection() {
   const [form, setForm] = useState<Record<string, string>>({});
   const stillHeld = useStillHeld(form);
   const [dirty, setDirty] = useState(false);
+  useUnsavedChanges(dirty);
 
   // A refetch never overwrites edits not saved yet.
   useEffect(() => {
@@ -391,6 +393,7 @@ import { PANEL_LOCALES, isPanelLocale, panelLanguagesFor } from '../../../shared
 import { PLATFORM_PUBLIC_CONFIG_QUERY_KEY } from '@/lib/platformPublicConfig';
 import { TimeZoneSelect } from '@/components/common/TimeZoneSelect';
 import type { PlatformRegionSettings } from '@/hooks/usePlatformRegion';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 const REGION_META: Record<RegionMode, { flag: string; languages: string }> = {
   multi: {
@@ -445,6 +448,7 @@ function SettingsSection() {
   // Verification & OTP (SignupDeliveryCard) — never written from here, so
   // saving general settings can't overwrite it with a stale value.
   const [settingsDirty, setSettingsDirty] = useState(false);
+  useUnsavedChanges(settingsDirty || dirtyLocales.size > 0);
   // What is being edited, for the reads below: they fill the form only where
   // nothing waits to be saved.
   const editing = useRef({ settings: settingsDirty, forms, locales: dirtyLocales });
@@ -885,6 +889,7 @@ function DomainUrlsSection() {
   const [form, setForm] = useState<Partial<PlatformDomains>>({});
   const stillHeld = useStillHeld(form);
   const [dirty, setDirty] = useState(false);
+  useUnsavedChanges(dirty);
 
   // A refetch never overwrites edits not saved yet.
   useEffect(() => { if (domains && !dirty) setForm(domains); }, [domains, dirty]);

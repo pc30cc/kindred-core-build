@@ -77,7 +77,7 @@ export function useEmailOtp({ active, onVerified }: { active: boolean; onVerifie
       }
       if (account) keepOtpChallenge(account, next);
       show(next);
-      if (again && next.delivered) toast.success(t('auth.otpResent'));
+      if (again && next.delivered && !next.alreadySent) toast.success(t('auth.otpResent'));
     } catch (err) {
       setError(describe(err));
     }

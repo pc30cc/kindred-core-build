@@ -11,9 +11,10 @@
  * AFTER the canonical widget-token + origin auth gate has already run.
  * Every input here is treated as untrusted EXCEPT `workspaceId` (resolved
  * by the caller via resolveWorkspaceId against the verified token) and
- * `trustedSessionKey` (derived by the caller from the verified token's
- * nonce — see session.ts). `sessionId`/`visitorId` are client-supplied and
- * used ONLY for display/analytics columns, never for enforcement.
+ * `trustedSessionKey` (the visitor's visit, resolved by the caller from what
+ * the server signed and stored — see session.ts). `sessionId` is
+ * client-supplied; it and `visitorId` are used ONLY for display/analytics
+ * columns, never for enforcement.
  */
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
@@ -37,12 +38,13 @@ import {
   type SmartEvalContext,
 } from '../../../../src/lib/widget/smartEngine.js';
 import { cutText } from '../../../../shared/cutText.js';
+import { plainAnswer } from '../../ai-agent/plainAnswer.js';
 
 export interface NudgeEvaluateInput {
   workspaceId: string;
-  /** Trusted server-derived session lineage — see session.ts. Never client-controlled. */
+  /** The trusted key of the visitor's visit — see session.ts. Never client-controlled. */
   trustedSessionKey: string;
-  /** Client-supplied, display/analytics only — never used for enforcement. */
+  /** Display/analytics only — never used for enforcement. */
   visitorId: string | null;
   sessionId: string | null;
   locale: string;
@@ -205,8 +207,8 @@ export async function evaluateAiProactiveNudge(
 ): Promise<NudgeEvaluateResult> {
   const { workspaceId, trustedSessionKey } = input;
   if (!trustedSessionKey) {
-    // Should never happen — the route always derives this from the
-    // verified widget token before calling in. Fail closed regardless.
+    // Should never happen — the route always resolves this before calling
+    // in. Fail closed regardless.
     emitMetric(config, { metric: 'ai_nudge.suppressed', workspaceId, source: 'widget', tags: { reason: 'missing_trusted_session' } });
     return SUPPRESS;
   }
@@ -472,7 +474,7 @@ export async function evaluateAiProactiveNudge(
     return SUPPRESS;
   }
 
-  const message = cutText(decision.message, policy.maxMessageLength);
+  const message = cutText(plainAnswer(decision.message), policy.maxMessageLength);
   const cta = nudgeCta(decision.cta && decision.cta.action !== 'none' ? decision.cta.label : '');
 
   // ─── Persist as GENERATED, not shown. The browser only earns a "shown"

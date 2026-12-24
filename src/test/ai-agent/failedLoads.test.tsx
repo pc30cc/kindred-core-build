@@ -241,6 +241,50 @@ describe('an action the server refused', () => {
   });
 });
 
+describe('two clicks at once', () => {
+  const twice = async (name: string, all = false) => {
+    const button = all ? (await screen.findAllByRole('button', { name })).at(-1)! : await screen.findByRole('button', { name });
+    await waitFor(() => expect(button).toBeEnabled());
+    await act(async () => { button.click(); button.click(); await new Promise((done) => setTimeout(done, 20)); });
+  };
+  const sent = (name: string) => api.calls.filter((c) => c === name).length;
+
+  it('the ready tools are added once', async () => {
+    api.answers.listTools = () => ({ items: [], defaultInternalTools: ['a', 'b'].map((name) => ({ name, description: name, risk_level: 'low' })) });
+    api.answers.listToolServers = () => ({ items: [] });
+    api.answers.createTool = async (input) => {
+      await new Promise((done) => setTimeout(done, 1));
+      return (input as { name: string }).name === 'b' ? { item: {}, existed: true } : { item: {} };
+    };
+    await open('IntegrationsPage');
+    await twice(A.integrations.internal.addDefaults);
+    await waitFor(() => expect(toastSpy).toHaveBeenCalled());
+    expect(sent('createTool')).toBe(2);
+    // One was there already, so one was added.
+    expect(toastSpy.mock.calls[0][0].title).toBe(A.integrations.internal.seeded.replace('{{count}}', '1'));
+  });
+
+  it('the default routing rules are added once', async () => {
+    api.answers.listRouting = () => ({ items: [] });
+    api.answers.createRouting = () => ({ item: {} });
+    await open('RoutingPage');
+    await twice(A.routing.empty.addDefaults);
+    await waitFor(() => expect(toastSpy).toHaveBeenCalled());
+    const names = api.sent.filter((c) => c.name === 'createRouting').map((c) => (c.args[0] as { name: string }).name);
+    expect(names.length).toBeGreaterThan(0);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it('a test case is saved once', async () => {
+    api.answers.listTestCases = () => ({ items: [CASE] });
+    api.answers.updateTestCase = () => ({ item: CASE });
+    await open('TestCasesPage');
+    fireEvent.click(await screen.findByRole('button', { name: A.adv.testCases.actions.edit }));
+    await twice(A.adv.testCases.form.save);
+    expect(sent('updateTestCase')).toBe(1);
+  });
+});
+
 describe('suggested tests: the totals', () => {
   it("are the workspace's, whichever tab is open", async () => {
     api.answers.listSuggestedTestCases = () => ({ items: [SUGGESTION], counts: { pending: 1, converted: 4, rejected: 7 } });

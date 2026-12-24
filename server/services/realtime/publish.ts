@@ -348,10 +348,30 @@ export const WIDGET_EVENT_FIELDS: Readonly<Record<string, readonly string[]>> = 
   // ms: the widget keeps the newest). The same for every reader, so no
   // `mine`; never who reacted.
   message_reactions: ['kind', 'conversation_id', 'message_id', 'reactions', 'at'],
+  // The team has the chat (`team`), or the AI has it again: the widget's
+  // "thinking" row ends, or may come. Made here from the operators' own events
+  // (teamHasChat); never who has it.
+  chat_team: ['kind', 'conversation_id', 'team'],
 };
+
+/**
+ * What an operator event says of who answers the chat: true, the team has it
+ * (taken over, assigned, handed over, or the AI let go of it); false, the AI
+ * has it (again); null, nothing.
+ */
+function teamHasChat(payload: OperatorEventPayload): boolean | null {
+  if (payload.kind === 'ai_human_takeover' || payload.kind === 'ai_handoff_requested') return true;
+  if (payload.kind !== 'conversation_updated') return null;
+  if (payload.reason === 'ai_managed') return false;
+  if (payload.reason === 'ai_not_answering' || payload.reason === 'platform_ai_disabled_main_inbox_restore') return true;
+  const changes = payload.changes as { assigned_to?: { to?: unknown } | null } | null | undefined;
+  return changes?.assigned_to?.to ? true : null;
+}
 
 /** The visitor's copy of an operator event, or null when the widget has no use for its kind. */
 export function widgetEventPayload(payload: OperatorEventPayload): Record<string, unknown> | null {
+  const team = payload.conversation_id ? teamHasChat(payload) : null;
+  if (team !== null) return { kind: 'chat_team', conversation_id: payload.conversation_id, team };
   const fields = Object.prototype.hasOwnProperty.call(WIDGET_EVENT_FIELDS, payload.kind)
     ? WIDGET_EVENT_FIELDS[payload.kind]
     : null;
@@ -370,7 +390,8 @@ export function widgetEventPayload(payload: OperatorEventPayload): Record<string
  *      conversation's events from it), the contacts and mailbox pages and the
  *      apps all listen there.
  *   2. The per-conversation channel, only for a kind the visitor's widget
- *      acts on, cut down to the fields it reads (WIDGET_EVENT_FIELDS).
+ *      acts on, cut down to the fields it reads (WIDGET_EVENT_FIELDS); a
+ *      change of who answers goes as `chat_team`, without who.
  *      `skipConversationChannel` leaves even that out.
  *
  * Both publishes are best-effort and independent. The inbox list and its

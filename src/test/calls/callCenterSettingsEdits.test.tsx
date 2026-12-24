@@ -12,6 +12,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 import type { CallCenterWorkspaceSettings } from '@/lib/call-center-api';
+import { hasUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 type Row = Record<string, unknown>;
 const h = vi.hoisted(() => ({
@@ -167,5 +168,15 @@ describe('call center settings read again while they are edited', () => {
     fireEvent.click(saveButton()!);
     await waitFor(() => expect(h.puts[1]).toEqual({ display_name: 'Second' }));
     await waitFor(() => expect(saveButton()).toBeNull());
+  });
+
+  it('leaving asks only while something is unsaved', async () => {
+    await mount();
+    expect(hasUnsavedChanges()).toBe(false);
+    type('My new desk');
+    expect(hasUnsavedChanges()).toBe(true);
+    fireEvent.click(saveButton()!);
+    await waitFor(() => expect(saveButton()).toBeNull());
+    expect(hasUnsavedChanges()).toBe(false);
   });
 });

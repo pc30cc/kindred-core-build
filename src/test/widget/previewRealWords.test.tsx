@@ -4,7 +4,7 @@
  * dictionary of public/widget/runtime.js, which it loads: no copy that
  * drifts), in the real states: the offline behaviour the workspace chose,
  * whether the team is online now, the chat switched off, the pre-chat form
- * the server asks, the welcome the server sends (none while the AI agent
+ * the server asks (and the privacy line on it), the welcome the server sends (none while the AI agent
  * greets), the owner's composer text, the button's pulse played twice, the
  * colour as a readable accent with its ink.
  *
@@ -189,6 +189,38 @@ describe('the real states', () => {
     const { panel } = paint('default', { view: 'prechat', prechat: null });
     expect(panel.querySelector('[data-prechat="name"], #prechat-name, [data-field="name"]')).not.toBeNull();
     expect(panel.querySelectorAll('[aria-required="true"]').length).toBe(2);
+  });
+
+  it('the visitor\'s forms carry the workspace\'s privacy line, as the widget draws it, and its link opens nothing here', () => {
+    const row = { ask_name: true, ask_email: true, ask_phone: false, privacy_notice_enabled: true, privacy_notice_text: null, privacy_policy_url: 'https://shop.test/privacy', privacy_consent_required: true };
+    const forms: Array<['default' | 't1' | 't2', Props]> = [
+      ['default', { view: 'prechat' }], ['t1', { view: 'prechat' }], ['t2', { view: 'prechat' }],
+      ['t1', { view: 'prechat', templateOptions: { prechatMode: 'steps' } }],
+      ['default', { view: 'offline', settings: { widget_language: 'fa', offline_mode: 'capture_message' } }],
+    ];
+    for (const [id, props] of forms) {
+      const at = `${id} ${JSON.stringify(props)}`;
+      const { doc, panel, words } = paint(id, { ...props, prechat: row as never });
+      const line = panel.querySelector('[data-prechat-privacy]')!;
+      expect(line, at).not.toBeNull();
+      expect(text(line), at).toContain(words('prechatPrivacy'));
+      expect(text(line.querySelector('.prechat-privacy__consent')), at).toBe(words('privacyConsentLabel'));
+      const button = panel.querySelector('[data-prechat-submit], [data-fb-submit]');
+      if (button) expect(line.compareDocumentPosition(button) & 4, at).toBeTruthy();
+      const link = line.querySelector('a')!;
+      expect(text(link), at).toBe(words('privacyPolicyLink'));
+      expect(link.getAttribute('href'), at).toBe('https://shop.test/privacy');
+      const View = doc.defaultView as unknown as { MouseEvent: typeof MouseEvent };
+      const press = new View.MouseEvent('click', { bubbles: true, cancelable: true });
+      link.dispatchEvent(press);
+      expect(press.defaultPrevented, at).toBe(true);
+    }
+    // The owner's own sentence, no link, no box.
+    const own = paint('default', { view: 'prechat', prechat: { ...row, privacy_notice_text: 'فقط برای پاسخ', privacy_policy_url: 'http://shop.test', privacy_consent_required: false } as never });
+    expect(text(own.panel.querySelector('[data-prechat-privacy]'))).toBe('فقط برای پاسخ');
+    expect(own.panel.querySelector('[data-prechat-privacy] a, [data-prechat-privacy] input')).toBeNull();
+    // Off: none.
+    expect(paint('default', { view: 'prechat', prechat: { ...row, privacy_notice_enabled: false } as never }).panel.querySelector('[data-prechat-privacy]')).toBeNull();
   });
 
   it('the pre-chat form follows the Super Admin\'s policy and the plan, as the server asks it', () => {

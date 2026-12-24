@@ -31,6 +31,13 @@ const HANDOFF: Record<ContentLocale, string> = {
   tr: 'Tamam — sizi bir temsilciye bağlıyorum.',
 };
 
+/** The server's hand-over line when nothing can answer (runtime/templates.ts `no_answer_handoff`). */
+const FALLBACK: Record<ContentLocale, string> = {
+  en: 'Let me connect you with a teammate for a more accurate answer.',
+  fa: 'برای پاسخ دقیق‌تر، شما را به یک کارشناس وصل می‌کنم.',
+  tr: 'Daha doğru bir yanıt için sizi bir temsilciye bağlıyorum.',
+};
+
 const HANDOFF_PRECHAT: Record<ContentLocale, string> = {
   en: 'So our team can help you faster, please complete your info below.',
   fa: 'برای اینکه اپراتورهای ما بتوانند بهتر به شما پاسخگو باشند لطفا اطلاعات خودتان را تکمیل کنید.',
@@ -52,6 +59,10 @@ export function defaultIntro(code: string, agentName: string): string {
 
 export function defaultHandoffMessage(code: string): string {
   return HANDOFF[contentLocale(code)];
+}
+
+export function defaultFallbackMessage(code: string): string {
+  return FALLBACK[contentLocale(code)];
 }
 
 export function defaultHandoffPrechatMessage(code: string): string {

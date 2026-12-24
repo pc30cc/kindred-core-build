@@ -75,6 +75,16 @@ export function chatHolder(
   return handoffWaits(chat.metadata) ? 'waiting' : null;
 }
 
+/**
+ * Whether the visitor waits for the team rather than the AI, from the row
+ * alone (GET /poll and /history `with_team`): someone has the chat, or it was
+ * handed over.
+ */
+export function chatIsWithTeam(chat: { assigned_to: string | null; metadata?: Metadata | null }): boolean {
+  return !!chat.assigned_to
+    || chatHolder({ assignedTo: null, metadata: chat.metadata || {}, personHasWritten: false }) !== null;
+}
+
 /** The same, for the state a turn read at its start. */
 export function holderOfState(state: ConversationState, settings?: HoldSwitches | null): ChatHolder | null {
   return chatHolder({

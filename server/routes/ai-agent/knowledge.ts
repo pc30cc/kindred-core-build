@@ -1496,6 +1496,7 @@ knowledgeRouter.get('/files/limits', async (req: Request, res: Response) => {
     .neq('status', 'deleted');
   return res.json({
     maxFiles: limits.maxFiles,
+    maxFilesUnlimited: limits.maxFilesUnlimited,
     maxFileSizeMB: limits.maxFileSizeMB,
     effectiveMaxFileSizeMB: limits.effectiveMaxFileSizeMB,
     storageProvider: limits.storageProvider,

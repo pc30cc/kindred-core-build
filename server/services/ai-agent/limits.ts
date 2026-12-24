@@ -42,6 +42,8 @@ export const AI_AGENT_DATA_PLAN_KEYS = [
 
 export interface ResolvedAiAgentLimits {
   limits: AiAgentDataLimits;
+  /** The keys of `limits` the plan does not limit. */
+  unlimited: string[];
   planSlug: string | null;
   planName: string | null;
 }
@@ -51,7 +53,7 @@ export async function resolveAiAgentDataLimits(
   workspaceId: string,
 ): Promise<ResolvedAiAgentLimits> {
   const info = await readServicePlanInfo(config, workspaceId);
-  const limits = registryLimits(info, AI_AGENT_DATA_PLAN_KEYS);
+  const { limits, unlimited } = registryLimits(info, AI_AGENT_DATA_PLAN_KEYS);
   return {
     ...servicePlanIdentity(info),
     limits: {
@@ -61,6 +63,7 @@ export async function resolveAiAgentDataLimits(
       ai_kb_file_count: limits.ai_kb_file_count,
       ai_kb_file_size_mb: limits.ai_kb_file_size_mb,
     },
+    unlimited: unlimited.map((key) => key.replace('ai_agent_web_source_', 'ai_kb_')),
   };
 }
 

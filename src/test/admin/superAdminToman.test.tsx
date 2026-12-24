@@ -72,7 +72,9 @@ describe('the monthly AI credit limit (Rial) in the Iranian edition', () => {
     expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, 5_000_000, 'en', true)).toBe('500,000 Toman');
     expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, 15, 'en', true)).toBe('1.5 Toman');
     expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, 5_000_000, 'fa', true)).toBe('۵۰۰٬۰۰۰ تومان');
-    expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, -1, 'en', true)).toBe('∞');
+    // An amount is never unlimited: a -1 stored before that rule grants nothing.
+    expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, -1, 'en', true)).toBe('0 Toman');
+    expect(limitValueText('max_agents', -1, 'en', true)).toBe('∞');
     // Every other limit is a plain number; the International edition never shows Toman.
     expect(limitValueText('max_agents', 5, 'en', true)).toBe('5');
     expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, 5_000_000, 'en', false)).toBe('5,000,000');
@@ -82,9 +84,11 @@ describe('the monthly AI credit limit (Rial) in the Iranian edition', () => {
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '500000', true)).toBe(5_000_000);
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '1.5', true)).toBe(15);
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '۵۰۰٬۰۰۰', true)).toBe(5_000_000);
-    expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '-1', true)).toBe(-1);
+    expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '-1', true)).toBeNull();
+    expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '-1', false)).toBeNull();
+    expect(limitOverrideValue('max_agents', '-1', true)).toBe(-1);
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, 'x', true)).toBeNull();
-    // Only exactly -1 is unlimited; another negative, or a fraction of a Rial, is refused, not rounded.
+    // A negative, or a fraction of a Rial, is refused, not rounded.
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '-0.1', true)).toBeNull();
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '-5', true)).toBeNull();
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '1.55', true)).toBeNull();

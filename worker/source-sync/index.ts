@@ -21,6 +21,7 @@
 
 import os from 'node:os';
 import { envFlagEnabled, type ServerConfig } from '../../server/config.js';
+import { selfHostBillingUnlimited } from '../../server/services/billing/selfHostMode.js';
 import { workerDatabaseConfig } from '../../server/db/index.js';
 import { WEBSITE_JOB_TYPES } from '../../server/services/ai-agent/limits.js';
 import { processOne, getWorkerInfo } from '../../server/services/ai-agent/sourceWorker.js';
@@ -47,7 +48,7 @@ function buildConfig(): ServerConfig {
     corsOrigins: [],
     rateLimitWindowMs: 60_000,
     rateLimitMax: 100,
-    selfHostBillingUnlimited: false,
+    selfHostBillingUnlimited: selfHostBillingUnlimited(),
     // Logging switches. These workers build their ServerConfig by hand
     // instead of calling loadConfig(), so without these three lines the
     // request-path logging flags would silently NOT reach the writers this

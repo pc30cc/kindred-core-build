@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
 import { aiAgentApi, type DataSource, type SourceSyncLog } from '@/lib/ai-agent-api';
+import { limitLabel } from '@/lib/planLimitLabel';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -185,9 +186,9 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
           {limits && (
             <>
               <span>{t('aiAgent.webPages.plan')} <span className="text-foreground">{limits.planName || limits.planSlug || t('aiAgent.webPages.planFree')}</span></span>
-              <span>{t('aiAgent.webPages.maxPagesPerSource')} <span className="text-foreground">{limits.limits.ai_kb_max_pages}</span></span>
-              <span>{t('aiAgent.webPages.maxDepth')} <span className="text-foreground">{limits.limits.ai_kb_max_depth}</span></span>
-              <span>{t('aiAgent.webPages.syncJobsThisMonth')} <span className="text-foreground">{limits.jobs_used_this_month}/{limits.limits.ai_kb_jobs_per_month}</span></span>
+              <span>{t('aiAgent.webPages.maxPagesPerSource')} <span className="text-foreground">{limitLabel(limits, 'ai_kb_max_pages', t('aiAgent.kbBuilder.plan.unlimited'))}</span></span>
+              <span>{t('aiAgent.webPages.maxDepth')} <span className="text-foreground">{limitLabel(limits, 'ai_kb_max_depth', t('aiAgent.kbBuilder.plan.unlimited'))}</span></span>
+              <span>{t('aiAgent.webPages.syncJobsThisMonth')} <span className="text-foreground">{limits.jobs_used_this_month}/{limitLabel(limits, 'ai_kb_jobs_per_month', t('aiAgent.kbBuilder.plan.unlimited'))}</span></span>
               {limits.bypass && (
                 <Badge variant="outline" className="text-[10px] border-primary/40 text-primary">{t('aiAgent.webPages.adminBypassActive')}</Badge>
               )}

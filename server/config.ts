@@ -3,6 +3,7 @@
 
 import { assertDistinctSigningKey } from '../shared/channels/webhookSecret.js';
 import { DIRECT_DATABASE_BASE_URL, dataDriver, databaseMode } from './db/index.js';
+import { selfHostBillingUnlimited } from './services/billing/selfHostMode.js';
 import { MIN_PLATFORM_SIGNING_SECRET_LENGTH, platformSigningSecret } from './lib/platformSecret.js';
 
 
@@ -392,7 +393,7 @@ export function loadConfig(): ServerConfig {
     rateLimitWindowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '60000', 10),
     rateLimitMax: parseInt(process.env.RATE_LIMIT_MAX || '100', 10),
     initialAdminEmail: process.env.INITIAL_ADMIN_EMAIL?.trim().toLowerCase() || undefined,
-    selfHostBillingUnlimited: process.env.SELF_HOST_BILLING_MODE === 'unlimited',
+    selfHostBillingUnlimited: selfHostBillingUnlimited(),
     observabilityReportingTickersEnabled: envFlagEnabled('OBSERVABILITY_REPORTING_TICKERS'),
     realtimeFailoverTickerEnabled: envFlagEnabled('REALTIME_FAILOVER_TICKER'),
     productAnalyticsLoggingEnabled: envFlagEnabled('PRODUCT_ANALYTICS_LOGGING'),

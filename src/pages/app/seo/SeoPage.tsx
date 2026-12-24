@@ -33,6 +33,7 @@ import { Progress } from '@/components/ui/progress';
 import { SkeletonStats, SkeletonTable } from '@/components/common/Skeletons';
 import { PlanLockedOverlay } from '@/components/plan/PlanLockedOverlay';
 import { prettyUrl } from '@/lib/prettyUrl';
+import { limitIsUnlimited } from '@/lib/planLimitLabel';
 import {
   Radar, RefreshCw, AlertTriangle, CheckCircle2, XCircle, ArrowLeft, ExternalLink, Link2, Lock,
   Globe2, TrendingUp, Sparkles, ShieldCheck, Copy,
@@ -300,7 +301,7 @@ function SiteAuditSection({ workspaceId, siteId, subsectionKey }: { workspaceId:
           <h3 className="text-lg font-semibold">{t('seo.empty.neverCrawledTitle')}</h3>
           <p className="max-w-md text-sm text-muted-foreground">{t('seo.empty.neverCrawledDescription')}</p>
           {limitsData && (
-            <p className="text-xs text-muted-foreground">{t('seo.limits.maxPages', { count: limitsData.limits.seo_max_pages_per_crawl })}</p>
+            <p className="text-xs text-muted-foreground">{limitIsUnlimited(limitsData, 'seo_max_pages_per_crawl') ? t('seo.limits.unlimitedHint') : t('seo.limits.maxPages', { count: limitsData.limits.seo_max_pages_per_crawl })}</p>
           )}
           <Button onClick={handleStart} disabled={startCrawl.isPending} className="gap-2">
             <Radar className="h-4 w-4" /> {t('seo.empty.neverCrawledCta')}
@@ -927,7 +928,7 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
   const results = (resultsData?.results || []).filter((r) => r.status === 'completed');
 
   const maxPages = limitsData?.limits.seo_performance_max_pages_per_audit ?? 0;
-  const moduleAvailable = maxPages > 0;
+  const moduleAvailable = maxPages !== 0;
 
   const stats = useMemo(() => {
     const avg = (key: 'performance_score' | 'accessibility_score' | 'best_practices_score' | 'seo_score') => {
@@ -1224,7 +1225,7 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
   const backlinks = backlinksData?.backlinks || [];
 
   const maxPerScan = limitsData?.limits.seo_backlinks_max_per_scan ?? 0;
-  const moduleAvailable = maxPerScan > 0;
+  const moduleAvailable = maxPerScan !== 0;
 
   const dofollowCount = scan?.dofollow_count ?? 0;
   const nofollowCount = scan?.nofollow_count ?? 0;
@@ -1501,7 +1502,7 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
   const results = resultsData?.results || [];
 
   const maxPerLookup = limitsData?.limits.seo_keywords_max_per_lookup ?? 0;
-  const moduleAvailable = maxPerLookup > 0;
+  const moduleAvailable = maxPerLookup !== 0;
 
   const [seedInput, setSeedInput] = useState('');
   const [showForm, setShowForm] = useState(false);
@@ -1557,7 +1558,7 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
           placeholder={t('seo.keywords.seedInputPlaceholder')}
           className="min-h-[100px]"
         />
-        <p className="text-xs text-muted-foreground">{t('seo.keywords.seedInputHint', { max: maxPerLookup })}</p>
+        <p className="text-xs text-muted-foreground">{limitIsUnlimited(limitsData, 'seo_keywords_max_per_lookup') ? t('seo.limits.unlimitedHint') : t('seo.keywords.seedInputHint', { max: maxPerLookup })}</p>
         <div className="flex gap-2">
           <Button onClick={handleRun} disabled={startRun.isPending || !seedInput.trim()} className="gap-2">
             <Search className="h-4 w-4" /> {t('seo.keywords.runLookup')}
@@ -1794,7 +1795,7 @@ function RankTrackingTab({ workspaceId, siteId }: { workspaceId: string; siteId:
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const maxKeywords = limitsData?.limits.seo_rank_tracking_max_keywords ?? 0;
-  const moduleAvailable = maxKeywords > 0;
+  const moduleAvailable = maxKeywords !== 0;
 
   const stats = useMemo(() => {
     const withPosition = keywords.filter((k) => k.last_position !== null);
@@ -1935,7 +1936,7 @@ function RankTrackingOverviewTab({ workspaceId, siteId }: { workspaceId: string;
   const { data: limitsData } = useRankTrackingLimits(workspaceId);
   const { data, isLoading } = useRankTrackingOverview(workspaceId, siteId);
   const maxKeywords = limitsData?.limits.seo_rank_tracking_max_keywords ?? 0;
-  const moduleAvailable = maxKeywords > 0;
+  const moduleAvailable = maxKeywords !== 0;
 
   if (isLoading) return <div className="mt-4"><SkeletonStats count={4} /></div>;
 
@@ -2050,7 +2051,7 @@ function RankTrackingLandscapeTab({ workspaceId, siteId }: { workspaceId: string
   const { data: limitsData } = useRankTrackingLimits(workspaceId);
   const { data, isLoading } = useRankTrackingLandscape(workspaceId, siteId, 90);
   const maxKeywords = limitsData?.limits.seo_rank_tracking_max_keywords ?? 0;
-  const moduleAvailable = maxKeywords > 0;
+  const moduleAvailable = maxKeywords !== 0;
   const points = data?.points || [];
 
   if (isLoading) return <div className="mt-4"><SkeletonStats count={2} /></div>;
@@ -2143,7 +2144,7 @@ function RankTrackingCompetitorsTab({ workspaceId, siteId }: { workspaceId: stri
   const { data: limitsData } = useRankTrackingLimits(workspaceId);
   const { data, isLoading } = useRankTrackingCompetitors(workspaceId, siteId);
   const maxKeywords = limitsData?.limits.seo_rank_tracking_max_keywords ?? 0;
-  const moduleAvailable = maxKeywords > 0;
+  const moduleAvailable = maxKeywords !== 0;
   const rows = data?.rows || [];
 
   if (isLoading) return <div className="mt-4"><SkeletonStats count={4} /></div>;

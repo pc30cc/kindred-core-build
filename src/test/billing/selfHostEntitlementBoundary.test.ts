@@ -15,7 +15,7 @@
  * or a stale-schema-cache PGRST202 included) fails closed with a 503. Those
  * cases are what keep a hosted install from ever being unlocked by an error.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 
 const rpcMock = vi.fn();
 const counterRowMock = vi.fn();
@@ -46,7 +46,20 @@ vi.mock("@supabase/supabase-js", () => ({
   }),
 }));
 
-import { requireLimit, requireFeature, clearEntitlementCache } from "../../../server/middleware/featureGating";
+import {
+  checkChannelAccess,
+  checkEntitlementFromDB,
+  checkModuleAccess,
+  clearEntitlementCache,
+  getWorkspacePlanInfo,
+  requireFeature,
+  requireLimit,
+} from "../../../server/middleware/featureGating";
+import type { ServerConfig } from "../../../server/config";
+import { resolveAiKbLimits } from "../../../server/services/ai-kb/limits";
+import { resolveSeoLimits } from "../../../server/services/seo/limits";
+import { resolveRankTrackingLimits } from "../../../server/services/seo/rankTrackingLimits";
+import { checkPlanConcurrencyCeiling } from "../../../server/services/calls/concurrencyLimit";
 import { usageFnForLimit } from "../../../server/services/billing/usageResolvers";
 
 type Middleware = ReturnType<typeof requireLimit>;
@@ -230,5 +243,44 @@ describe("requireLimit/requireFeature — explicit self-host billing-less bounda
     await mw(req, res, next);
     expect(next).not.toHaveBeenCalled();
     expect(getResult().statusCode).toBe(503);
+  });
+});
+
+/**
+ * The services behind the gates ask without a flag of their own (the AI
+ * assistant, calls, recordings, channels, the SEO tools, the knowledge
+ * builder): the install's mode is the default of every one of these readers.
+ */
+describe("SELF_HOST_BILLING_MODE=unlimited is the default of every plan reader", () => {
+  const config = { supabaseUrl: "http://stub", supabaseServiceRoleKey: "stub-key" } as unknown as ServerConfig;
+  beforeEach(() => {
+    rpcMock.mockReset();
+    rpcMock.mockResolvedValue({ data: { allowed: false, plan: "free", reason: "plan" }, error: null });
+    clearEntitlementCache();
+    vi.stubEnv("SELF_HOST_BILLING_MODE", "unlimited");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("features, limits, modules and channels are open without asking the database", async () => {
+    expect(await checkEntitlementFromDB("http://stub", "k", "shu-m", "call_recording")).toMatchObject({ allowed: true, limit: -1 });
+    expect((await checkModuleAccess("http://stub", "k", "shu-m", "ai_assistant")).allowed).toBe(true);
+    expect((await checkChannelAccess("http://stub", "k", "shu-m", "voice")).allowed).toBe(true);
+    expect(await checkPlanConcurrencyCeiling(config, "shu-m")).toMatchObject({ allowed: true, limit: -1 });
+    expect(rpcMock).not.toHaveBeenCalled();
+  });
+
+  it("the services that enforce their own limits are unlimited", async () => {
+    expect((await getWorkspacePlanInfo("http://stub", "k", "shu-m")).limits.max_contacts).toBe(-1);
+    const rank = await resolveRankTrackingLimits(config, "shu-m");
+    expect(rank.unlimited).toContain("seo_rank_tracking_max_keywords");
+    expect(rank.limits.seo_rank_tracking_max_keywords).toBeGreaterThan(1_000);
+    expect((await resolveSeoLimits(config, "shu-m")).limits.seo_max_duration_seconds).toBe(3600);
+    expect((await resolveAiKbLimits(config, "shu-m")).unlimited).toEqual(["maxPages", "maxDepth", "jobsPerMonth"]);
+  });
+
+  it("a caller's own answer wins, and without the mode the plan decides", async () => {
+    expect((await checkEntitlementFromDB("http://stub", "k", "shu-m", "call_recording", { selfHostBillingUnlimited: false })).allowed).toBe(false);
+    vi.unstubAllEnvs();
+    expect((await checkModuleAccess("http://stub", "k", "shu-m", "ai_assistant")).allowed).toBe(false);
   });
 });

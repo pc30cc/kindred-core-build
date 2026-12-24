@@ -596,10 +596,10 @@ export default function ContactDetailPage() {
                                       <Timer className="w-3 h-3" />
                                       {t('contacts.callDuration')}: {formatDuration(call.duration_seconds)}
                                     </span>
-                                    <span className="inline-flex items-center gap-1">
+                                    {call.wait_seconds != null && <span className="inline-flex items-center gap-1">
                                       <Hourglass className="w-3 h-3" />
                                       {t('contacts.callWait')}: {formatDuration(call.wait_seconds)}
-                                    </span>
+                                    </span>}
                                     <span className="inline-flex items-center gap-1">
                                       <UserIcon className="w-3 h-3" />
                                       {call.agent_name || t('contacts.callNoAgent')}

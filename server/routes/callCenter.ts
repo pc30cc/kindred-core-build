@@ -67,6 +67,7 @@ import {
   assignCallToAgent, transferCall, RoutingException,
 } from '../services/callCenter/routing.js';
 import { refuseHandOver } from '../services/callCenter/handOvers.js';
+import { callWaitSeconds, type CallWaitTimes } from '../services/calls/callWait.js';
 import { usedUpCallMinutes } from '../services/callCenter/monthMinutes.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { callActionRefusal } from '../services/calls/permissions.js';
@@ -785,6 +786,7 @@ callCenterRouter.get('/calls', async (req, res) => {
     for (const c of calls) {
       const r = map.get(c.id);
       c.rating = r ? { rating: r.rating, comment: r.comment, created_at: r.created_at } : null;
+      c.wait_seconds = callWaitSeconds(c as CallWaitTimes);
     }
   }
   res.json({ calls });
@@ -814,7 +816,7 @@ callCenterRouter.get('/calls/:id', async (req, res) => {
   // participant events, stored as lk.*, whom the router picked, the assignment every accept also records).
   const timeline = (events || []).filter((e) => !isInternalCallEvent((e as { event_type?: string | null }).event_type));
   // `server_time`: the console counts the call's time from `connected_at` on the operator's own clock.
-  res.json({ call, events: timeline, rating: rating || null, server_time: new Date().toISOString() });
+  res.json({ call: { ...call, wait_seconds: callWaitSeconds(call) }, events: timeline, rating: rating || null, server_time: new Date().toISOString() });
 });
 
 /** Events the server records for itself and operators never need to read. */

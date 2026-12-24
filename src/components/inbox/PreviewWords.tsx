@@ -8,7 +8,7 @@ import type { ReactNode } from 'react';
 export function PreviewWords({ prefix, children }: { prefix?: string; children: ReactNode }) {
   return (
     <span className="flex min-w-0">
-      {prefix && <span className="me-1 max-w-[50%] shrink-0 truncate">{prefix}</span>}
+      {prefix && <span className="me-1 max-w-[50%] shrink-0 truncate">{`${prefix} `}</span>}
       <span dir="auto" data-latin-digits="" className="min-w-0 truncate">{children}</span>
     </span>
   );

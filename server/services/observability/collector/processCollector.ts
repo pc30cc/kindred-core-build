@@ -96,7 +96,7 @@ export class ProcessCollector {
       }
       this.trendCursor = (this.trendCursor + 1) % PROCESS_TREND_CAPACITY;
     }, intervalMs);
-    if (typeof (this.timer as any)?.unref === 'function') (this.timer as any).unref();
+    if (typeof this.timer?.unref === 'function') this.timer.unref();
   }
 
   stopTrendSampler(): void {

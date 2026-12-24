@@ -31,7 +31,7 @@ export async function insertAuditLogRows(
   rows: AuditLogRow | AuditLogRow[],
 ): Promise<{ error: { message: string } | null }> {
   if (config.complianceAuditLoggingEnabled === false) return { error: null };
-  const { error } = await sb.from('audit_logs').insert(rows as any);
+  const { error } = await sb.from('audit_logs').insert(rows);
   return { error: error ? { message: error.message } : null };
 }
 

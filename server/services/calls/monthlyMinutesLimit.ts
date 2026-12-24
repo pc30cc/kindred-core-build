@@ -63,8 +63,8 @@ export async function checkPlanMonthlyMinutesCeiling(
       workspaceId,
       'max_call_minutes_per_month',
     );
-  } catch (err: any) {
-    return { allowed: false, reason: 'usage_unavailable', detail: `entitlement_lookup_failed:${err?.message || 'unknown'}` };
+  } catch (err) {
+    return { allowed: false, reason: 'usage_unavailable', detail: `entitlement_lookup_failed:${(err as { message?: string } | null)?.message || 'unknown'}` };
   }
 
   // A plan that could not be read is an outage to try again, not a plan without calls.

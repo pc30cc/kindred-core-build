@@ -39,6 +39,20 @@ export interface ImportSummary {
   createdAt: string;
 }
 
+/** A `bot_log_imports` row, as listImports reads it. */
+interface BotLogImportRow {
+  id: string;
+  filename: string;
+  format: string;
+  total_lines: number;
+  matched_bot_lines: number;
+  unparsed_lines: number | null;
+  truncated: boolean | null;
+  date_range_start: string | null;
+  date_range_end: string | null;
+  created_at: string;
+}
+
 export async function createImport(
   config: ServerConfig,
   args: { workspaceId: string; userId: string; filename: string; content: string; maxLines: number },
@@ -125,7 +139,7 @@ export async function listImports(config: ServerConfig, workspaceId: string): Pr
     .order('created_at', { ascending: false })
     .limit(50);
   if (error) throw new Error(`list_bot_imports_failed: ${error.message}`);
-  return ((data || []) as Array<Record<string, any>>).map((row) => ({
+  return ((data || []) as BotLogImportRow[]).map((row) => ({
     id: row.id,
     filename: row.filename,
     format: row.format,

@@ -74,9 +74,9 @@ describe('ProcessCollector', () => {
     c.startTrendSampler(60_000);
     // Two ticks with different used/total pairs.
     const spy = vi.spyOn(process, 'memoryUsage');
-    spy.mockReturnValueOnce({ rss: 1, heapTotal: 100, heapUsed: 10, external: 0, arrayBuffers: 0 } as any);
+    spy.mockReturnValueOnce({ rss: 1, heapTotal: 100, heapUsed: 10, external: 0, arrayBuffers: 0 });
     vi.advanceTimersByTime(60_000);
-    spy.mockReturnValueOnce({ rss: 1, heapTotal: 200, heapUsed: 190, external: 0, arrayBuffers: 0 } as any);
+    spy.mockReturnValueOnce({ rss: 1, heapTotal: 200, heapUsed: 190, external: 0, arrayBuffers: 0 });
     vi.advanceTimersByTime(60_000);
     spy.mockRestore();
 

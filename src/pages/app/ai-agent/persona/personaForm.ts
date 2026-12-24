@@ -394,10 +394,12 @@ export function buildPatch(edits: Edits, s: AgentSettings, ctx: PersonaContext):
         changed.push(k);
       }
     } else if (k === 'custom_system_instruction') {
-      // Typed text replaces the saved instruction. An emptied field sends
-      // nothing, so the saved one stays (Remove is the way to clear it).
+      // Typed text replaces the saved instruction. A saved one is never shown
+      // (`before` is empty), so an emptied field sends nothing and it stays
+      // (Remove is the way to clear it). An older instruction is shown, and
+      // emptying its field clears it (settings.ts mergeInstructions).
       const text = String(value).trim();
-      if (text && text !== String(before).trim()) {
+      if (text !== String(before).trim()) {
         instructions[k] = text;
         changed.push(k);
       }

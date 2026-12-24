@@ -138,6 +138,14 @@ describe('the full reply', () => {
     expect((await play('hello there')).action).toBe('answer');
   });
 
+  it('looks up what a visitor\'s turn looks up, and a nearest passage hands nothing over there either', async () => {
+    state.hybrid = [source({ final_score: 0.24 })];
+    expect((await play('What is your name?')).action).toBe('answer');
+    state.hybridInput = null;
+    await play('hello there');
+    expect(state.hybridInput).toBeNull();
+  });
+
   it('reads the keyword index when the search itself fails, as the runtime does', async () => {
     state.hybridFails = true;
     const result = await play('opening hours');
@@ -173,6 +181,11 @@ describe('the analysis', () => {
       id: 'page-1', kind: 'kb_article', sourceType: 'web_page', title: 'Shipping times', slug: null, locale: 'en', score: 0.8,
     }]);
     expect(state.completions).toHaveLength(0);
+  });
+
+  it('a nearest passage hands nothing over here either', async () => {
+    state.hybrid = [source({ final_score: 0.24 })];
+    expect((await analyse('What is your name?')).finalAction).toBe('answer');
   });
 
   it('a greeting is an answer, a request for a person a handoff', async () => {

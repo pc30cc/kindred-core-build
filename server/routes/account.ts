@@ -30,6 +30,7 @@ import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { uploadFile, deleteFile, uploadForOwner, deleteForOwner } from '../services/storage/index.js';
 import { createStorageUrlResolver, hydrateUserAvatars } from '../services/storage/urlResolver.js';
 import { userAvatarKey, workspaceBrandingKey } from '../services/storage/keys.js';
+import { imageTypeOfBytes } from '../services/storage/imageBytes.js';
 import { resolveVisitorGeo } from '../services/geo/index.js';
 import { hashIp, getClientIp } from '../utils/clientIp.js';
 import { issueVerificationEmail } from '../services/auth-email.js';
@@ -40,11 +41,11 @@ import { findIdentityById } from '../services/auth/identity.js';
 import { hashPassword, verifyPassword, InvalidPasswordError } from '../services/auth/password.js';
 import { forgetLoginFailures } from '../middleware/security.js';
 import { SESSION_COOKIE_NAME, validateSessionToken, revokeSession, revokeAllSessions, listActiveSessions } from '../services/auth/sessions.js';
-import { runInBackground } from '../services/jobs/background.js';
-import { endTeamCallsOfMember } from '../services/calls/teamCallLifecycle.js';
+import { deleteOwnAccount, legacyAvatarFile } from '../services/userDeletion/ownAccount.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { disableOtherDevices } from '../services/push/devices.js';
 import { storeWebsite, websiteEdit } from '../services/ownerWebsite.js';
+import { disconnectMember } from '../services/realtime/memberConnections.js';
 
 export const accountRouter = Router();
 
@@ -114,22 +115,6 @@ async function requireUser(req: Request, res: Response, next: NextFunction) {
 }
 
 accountRouter.use(requireUser);
-
-// ── Helper: get user's primary workspace ──────────────────────────
-// Only used now as a fallback for cleaning up pre-migration avatar objects
-// (see cleanupPreviousAvatar) — new avatar uploads no longer depend on
-// workspace membership at all.
-async function getUserPrimaryWorkspaceId(config: ServerConfig, userId: string): Promise<string | null> {
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('workspace_members')
-    .select('workspace_id, created_at')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: true })
-    .limit(1)
-    .maybeSingle();
-  return (data as { workspace_id?: string } | null)?.workspace_id ?? null;
-}
 
 // ── GET /api/account/me ───────────────────────────────────────────
 accountRouter.get('/me', async (req, res) => {
@@ -241,14 +226,6 @@ const avatarSchema = z.object({
   fileName: z.string().max(160).optional(),
 });
 
-function extFromContentType(ct: string): string {
-  const m = ct.toLowerCase();
-  if (m.includes('png')) return 'png';
-  if (m.includes('webp')) return 'webp';
-  if (m.includes('gif')) return 'gif';
-  return 'jpg';
-}
-
 interface ProfileRow {
   id: string;
   email: string;
@@ -324,19 +301,6 @@ async function cleanupPreviousAvatar(
   if (legacy) await deleteFile(config, legacy.workspaceId, legacy.key, { allowLegacyKey: true }).catch(() => undefined);
 }
 
-/** The object of an avatar only its old `avatars/<userId>/...` URL names, and the workspace it was written through. */
-async function legacyAvatarFile(
-  config: ServerConfig,
-  userId: string,
-  avatarUrl: string | null | undefined,
-): Promise<{ workspaceId: string; key: string } | null> {
-  if (!avatarUrl) return null;
-  const idx = avatarUrl.indexOf(`/avatars/${userId}/`);
-  if (idx < 0) return null;
-  const workspaceId = await getUserPrimaryWorkspaceId(config, userId);
-  return workspaceId ? { workspaceId, key: avatarUrl.slice(idx + 1) } : null; // without the leading slash
-}
-
 accountRouter.post('/avatar', async (req, res) => {
   try {
     const config = (req as AuthedRequest).serverConfig;
@@ -353,17 +317,18 @@ accountRouter.post('/avatar', async (req, res) => {
     if (buffer.length > 10 * 1024 * 1024) {
       return res.status(413).json({ error: 'Avatar must be smaller than 10 MB' });
     }
+    const image = imageTypeOfBytes(buffer);
+    if (!image) return res.status(415).json({ error: 'unsupported_image_type' });
 
     const existingProfile = await ensureProfileRow(config, user);
 
-    const ext = extFromContentType(parsed.data.contentType);
-    const fileKey = userAvatarKey({ userId: user.id, ext });
+    const fileKey = userAvatarKey({ userId: user.id, ext: image.ext });
 
     const result = await uploadForOwner(config, {
       owner: { kind: 'user', userId: user.id },
       fileKey,
       data: buffer,
-      contentType: parsed.data.contentType,
+      contentType: image.mime,
     });
 
     if (!result.success || !result.url) {
@@ -507,6 +472,7 @@ accountRouter.post('/change-password', async (req, res) => {
     if (rpcErr) {
       return res.status(500).json({ error: rpcErr.message });
     }
+    void disconnectMember(config, user.id);
     // Their other devices sign in again with the new password: none waits
     // for a lock the old one started.
     forgetLoginFailures(user.email);
@@ -789,6 +755,7 @@ accountRouter.delete('/security/sessions/:id', async (req, res) => {
     }
 
     await revokeSession(config, sessionId, 'logout');
+    void disconnectMember(config, user.id);
     return res.json({ success: true });
   } catch (err: unknown) {
     console.error('[account/security] revoke error:', err);
@@ -914,7 +881,7 @@ accountRouter.post('/workspace-icon', async (req, res) => {
       return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten().fieldErrors });
     }
 
-    const { workspaceId, contentType } = parsed.data;
+    const { workspaceId } = parsed.data;
     // Also answers 403 seat_locked for a seat the plan paused (simple billing
     // phase 4). Storage over the limit takes no new file (the icon counts
     // toward storage_mb), only while billing locks are on.
@@ -925,17 +892,18 @@ accountRouter.post('/workspace-icon', async (req, res) => {
     if (buffer.length > 5 * 1024 * 1024) {
       return res.status(413).json({ error: 'Icon must be smaller than 5 MB' });
     }
+    const image = imageTypeOfBytes(buffer);
+    if (!image) return res.status(415).json({ error: 'unsupported_image_type' });
 
     if (!(await storageUploadAllowed(config, workspaceId, res))) return;
 
-    const ext = extFromContentType(contentType);
-    const fileKey = workspaceBrandingKey({ workspaceId, fileName: `icon-${Date.now()}.${ext}` });
+    const fileKey = workspaceBrandingKey({ workspaceId, fileName: `icon-${Date.now()}.${image.ext}` });
 
     const result = await uploadForOwner(config, {
       owner: { kind: 'workspace', workspaceId },
       fileKey,
       data: buffer,
-      contentType,
+      contentType: image.mime,
     });
     if (!result.success || !result.url) {
       return res.status(500).json({ error: result.error || 'Upload failed' });
@@ -1053,7 +1021,8 @@ accountRouter.get('/provider-defaults', async (req, res) => {
  * phone should be able to do behind a password field. The response names the
  * workspaces so the operator knows exactly what to hand over first.
  *
- * WHAT ACTUALLY GOES. Everything personal, in ONE transaction:
+ * WHAT ACTUALLY GOES (services/userDeletion/ownAccount.ts, which the privacy
+ * page's "Delete my account" uses too). Everything personal, in ONE transaction:
  * `delete_own_account` (migration 316) deletes the account's own rows —
  * credentials, sessions, push devices, workspace memberships with their
  * details and consents, preferences, roles, phone verifications — then the
@@ -1063,7 +1032,9 @@ accountRouter.get('/provider-defaults', async (req, res) => {
  * reference to them (`conversations.assigned_to`, `canned_responses.created_by`,
  * …) is cleared, so a customer's thread and the team's saved replies survive
  * the operator who happened to write them, unattributed, and the audit log
- * keeps its rows as they were written (migration 316b).
+ * keeps its rows and the id in them (migration 316b), without the network
+ * address. Their open chats go back to routing, as a removed member's do
+ * (migration 413).
  *
  * THEIR FILES (users/<id>/ in storage: the photo, the exports of their data)
  * go through a job that transaction leaves the deletion worker (migration
@@ -1105,42 +1076,14 @@ accountRouter.delete('/', async (req: Request, res: Response) => {
       return res.status(409).json({ error: 'owns_workspaces', workspaces });
     }
 
-    // Their colleague calls end now, while the account the calls name still
-    // exists: the colleague's phones stop ringing, or the colleague is not
-    // left in an empty room (docs/operations/TEAM_CALLS.md). After the
-    // password and owner checks, so a refused deletion never touches a call.
-    // Best effort: a failed read never keeps an account somebody asked to
-    // delete.
-    try {
-      await endTeamCallsOfMember(config, user.id);
-    } catch (err) {
-      console.warn('[account] delete: ending team calls failed', errorMessage(err, 'unknown'));
-    }
-
-    // A photo from before the key column is outside users/<id>/, and only
-    // these rows say where it is.
-    const { data: photo } = await sb.from('profiles').select('avatar_url').eq('id', user.id).maybeSingle();
-    const legacyPhoto = await legacyAvatarFile(config, user.id, photo?.avatar_url);
-
-    const { data, error: deleteErr } = await sb.rpc('delete_own_account', { _user_id: user.id });
-    if (deleteErr) throw new Error(`delete_own_account failed: ${deleteErr.message}`);
-    const result = data as { ok?: boolean; error?: string } | null;
-    if (!result?.ok) {
-      if (result?.error === 'owns_workspaces') {
-        // One became theirs since the check above.
-        return res.status(409).json({ error: 'owns_workspaces', workspaces: await ownedWorkspaces() });
-      }
-      if (result?.error === 'last_platform_admin') {
-        return res.status(409).json({ error: 'last_platform_admin' });
-      }
-      // Already gone (a second tap): deleted is what was asked for.
-      if (result?.error !== 'user_not_found') throw new Error(`delete_own_account refused: ${result?.error ?? 'unknown'}`);
-    }
-
-    // Their name leaves every widget's team stack now, on every process.
-    publishCacheInvalidation([`user:${user.id}`]);
-    if (legacyPhoto) {
-      runInBackground('account-delete', () => deleteFile(config, legacyPhoto.workspaceId, legacyPhoto.key, { allowLegacyKey: true }));
+    // After the password and owner checks, so a refused deletion never
+    // touches one of their calls.
+    const deleted = await deleteOwnAccount(config, user.id);
+    if (deleted.ok !== true) {
+      // A workspace may have become theirs since the check above.
+      return deleted.error === 'owns_workspaces'
+        ? res.status(409).json({ error: 'owns_workspaces', workspaces: await ownedWorkspaces() })
+        : res.status(409).json({ error: deleted.error });
     }
     return res.json({ deleted: true });
   } catch (err) {

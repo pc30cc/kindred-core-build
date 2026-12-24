@@ -5,12 +5,13 @@
  * rule server/routes/auth.ts already applies to login/signup emails
  * elsewhere in this codebase, kept here as a small self-contained function
  * rather than importing route code). Phone normalization REUSES the
- * existing, already-tested `normalizePhoneToE164`/`maskE164` from
+ * existing, already-tested `normalizePhoneForEdition`/`maskE164` from
  * server/services/phoneVerification/phone.ts — a pure, stateless utility
  * with no coupling to that subsystem's tables/RPCs, exactly the kind of
  * "safe low-level extraction" the task asked for.
  */
-import { normalizePhoneToE164, maskE164 } from '../phoneVerification/phone.js';
+import type { Edition } from '../../../shared/edition.js';
+import { normalizePhoneForEdition, maskE164 } from '../phoneVerification/phone.js';
 import type { VerificationChannel } from './types.js';
 
 export interface NormalizedDestination {
@@ -30,11 +31,20 @@ function normalizeEmail(raw: string): NormalizedDestination {
   return { ok: true, normalized: trimmed, masked: `${maskedLocal}@${domain}` };
 }
 
-/** `country` is only consulted for `channel: 'sms'`; ignored for email. */
-export function normalizeDestination(channel: VerificationChannel, raw: string, country?: string): NormalizedDestination {
+/**
+ * `edition` is only consulted for `channel: 'sms'`; ignored for email. A
+ * number without its country code is an Iranian one in the Iranian edition
+ * (the default); in International it is refused, since nothing says whose
+ * number it is.
+ */
+export function normalizeDestination(
+  channel: VerificationChannel,
+  raw: string,
+  edition: Edition | null = 'iran',
+): NormalizedDestination {
   if (channel === 'email') return normalizeEmail(raw);
 
-  const result = normalizePhoneToE164(raw, country ?? 'IR');
+  const result = normalizePhoneForEdition(raw, edition, edition === 'international' ? undefined : 'IR');
   if (result.ok === true) {
     return { ok: true, normalized: result.e164, masked: maskE164(result.e164) ?? undefined };
   }

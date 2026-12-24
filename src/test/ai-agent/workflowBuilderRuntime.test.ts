@@ -103,6 +103,14 @@ describe('a condition step', () => {
     expect(evaluate(steps, { prechat: { email: 'a@example.com' } }).ran).toEqual(['handoff']);
   });
 
+  it('the preview asks for no e-mail when the condition does', () => {
+    const plan = (visitorEmail: string | null) => previewWorkflow({
+      workflowDraft: draft([condition('visitor_email_exists', false), step('handoff')]), sampleMessage: 'x', sampleContext: { visitorEmail },
+    }).plannedActions.length;
+    expect([plan(null), plan('a@example.com')]).toEqual([1, 0]);
+    expect(evaluate([condition('visitor_email_exists', false), step('handoff')], { prechat: { email: null } }).ran).toEqual(['handoff']);
+  });
+
   it('the preview stops where the runtime stops', () => {
     const preview = previewWorkflow({
       workflowDraft: draft([step('add_tag', { tag: 'a' }), condition('language_equals', 'tr'), step('handoff')]),

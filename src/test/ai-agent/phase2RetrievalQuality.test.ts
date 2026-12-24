@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Phase 2.4 / 2.5 / 2.6 / 2.7 — retrieval diversity, grounding discipline,
  * confidence quality and conflicting-source handling. Pure-module tests.
@@ -124,6 +125,9 @@ describe('2.7 — conflicting sources in Persian, in Turkish and with grouped nu
     ['refund days beside delivery days', 'ارسال ۳ روزه است. بازگشت کالا تا ۷ روز ممکن است.', 'ارسال ۳ روزه است. بازگشت کالا تا ۱۴ روز ممکن است.', 'policy_days', 'refund', ['14', '7']],
     ['refund days in Turkish', 'İade süresi 14 gün.', 'İade için 30 gün', 'policy_days', 'refund', ['14', '30']],
     ['a plan in lira', 'Pro paketi aylık 1.500 TL', 'Pro paketi aylık 1.750,00 TL', 'price', 'pro', ['1500', '1750']],
+    ['return windows beside the days the money takes', 'مهلت مرجوعی ۷ روز است و مبلغ ظرف ۳ روز واریز می‌شود.', 'مهلت مرجوعی ۱۴ روز است و مبلغ ظرف ۳ روز واریز می‌شود.', 'policy_days', 'refund', ['14', '7']],
+    ['a list with a line for each plan', 'Plans\nPro $49\nBusiness $99', 'Plans\nPro $59\nBusiness $99', 'price', 'pro', ['49', '59']],
+    ['a list with a sentence for each plan', 'Plans. Business: $99. Pro: $49.', 'Plans. Business: $89. Pro: $49.', 'price', 'business', ['89', '99']],
   ])('flags %s', (_name, a, b, field, entity, values) => {
     expect(conflict(a, b)).toEqual([{ field, entity, values, sourceIds: ['s1', 's2'] }]);
   });
@@ -144,8 +148,27 @@ describe('2.7 — conflicting sources in Persian, in Turkish and with grouped nu
     ['delivery days beside refund days, in English', 'Ships in 3 days. Free returns within 14 days.', 'Free returns within 14 days. Delivery takes 5 days.'],
     ['delivery days beside refund days, in Turkish', 'Kargo 3 gün, iade süresi 14 gün.', 'İade süresi 14 gün, kargo 5 gün.'],
     ['calendar days and working days', 'بازگشت وجه تا ۷ روز ممکن است.', 'وجه پس از بازگشت ظرف ۳ روز کاری واریز می‌شود.'],
+    ['a return window and the days the money takes', 'مهلت مرجوعی ۷ روز است.', 'بازگشت وجه حداکثر ظرف ۳ روز به حساب شما انجام می‌شود.'],
+    ['a return window and a payout counted from the return', 'مهلت مرجوعی ۷ روز است.', 'حداکثر ظرف ۳ روز پس از مرجوعی، وجه شما واریز می‌شود.'],
+    ['a return window and the payout of a cancelled order', 'بازگشت کالا تا ۷ روز ممکن است.', 'در صورت لغو سفارش، مبلغ ظرف ۲ روز بازگشت داده می‌شود.'],
+    ['a return window and the days the money takes, in Turkish', 'İade süresi 14 gündür. Yani 14 gün.', 'İade tutarı 3 gün içinde hesabınıza yatırılır.'],
+    ['a return window and a fee paid back, in Turkish', 'İade süresi 14 gün.', 'Ücret 3 gün içinde iade edilir.'],
+    ['a return window and the days the money takes, in English', 'You have 30 days to return an item.', 'Your refund is paid within 5 days.'],
+    ['a page with the price above the name', '۴۹۰٬۰۰۰ تومان\nپلن پایه\n۹۹۰٬۰۰۰ تومان\nپلن حرفه‌ای\n۱٬۹۹۰٬۰۰۰ تومان\nپلن تجاری', 'پلن حرفه‌ای ماهانه ۹۹۰٬۰۰۰ تومان است.'],
+    ['the same on one line', '۴۹۰٬۰۰۰ تومان پلن پایه ۹۹۰٬۰۰۰ تومان پلن حرفه‌ای ۱٬۹۹۰٬۰۰۰ تومان پلن تجاری', 'پلن حرفه‌ای ماهانه ۹۹۰٬۰۰۰ تومان است.'],
   ])('does not flag %s', (_name, a, b) => {
     expect(conflict(a, b)).toEqual([]);
+  });
+
+  it('answers a return question for sure when the other source tells when the money arrives', () => {
+    const d = decideStrategy({
+      settings: SETTINGS, question: 'چند روز برای مرجوع کردن کالا وقت دارم؟', clarificationAttemptCount: 0, topics: [],
+      sources: [
+        src({ id: 's1', title: 'مرجوعی', content: 'مهلت مرجوعی ۷ روز است.' }),
+        src({ id: 's2', title: 'بازگشت وجه', content: 'بازگشت وجه حداکثر ظرف ۳ روز به حساب شما انجام می‌شود.', score: 0.85 }),
+      ] as never,
+    });
+    expect(d).toMatchObject({ decisionType: 'answer', reason: 'strong_kb_match', conflictDetected: false });
   });
 });
 

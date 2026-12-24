@@ -1142,6 +1142,9 @@ class AppState(
         if (_selectedWorkspace.value == null) return
         entitlementsRetry?.cancel()
         _selectedWorkspace.value = null
+        // Before the plan goes: a lock lifted by it would start the socket
+        // and the reads again for the workspace just left.
+        hooks.workspaceLeft()
         setEntitlements(EntitlementsState.Loading)
         _access.value = WorkspaceAccess.UNKNOWN
         planLoadedAt = null

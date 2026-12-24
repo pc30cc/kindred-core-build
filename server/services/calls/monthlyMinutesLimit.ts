@@ -67,10 +67,12 @@ export async function checkPlanMonthlyMinutesCeiling(
     return { allowed: false, reason: 'usage_unavailable', detail: `entitlement_lookup_failed:${err?.message || 'unknown'}` };
   }
 
+  // A plan that could not be read is an outage to try again, not a plan without calls.
+  if (isUnreadableEntitlementReason(ent.reason)) {
+    return { allowed: false, reason: 'usage_unavailable', detail: `entitlement_unreadable:${ent.reason}` };
+  }
   if (!ent.allowed) {
-    // Could not be read: to try again, not a plan without the key.
-    const reason = isUnreadableEntitlementReason(ent.reason) ? 'usage_unavailable' : 'plan_forbidden';
-    return { allowed: false, reason, plan: ent.plan, detail: ent.reason };
+    return { allowed: false, reason: 'plan_forbidden', plan: ent.plan, detail: ent.reason };
   }
 
   const limit = typeof ent.limit === 'number' ? ent.limit : -1;
@@ -93,5 +95,6 @@ export function planMinutesDenialBody(decision: PlanMinutesDecision, opts: { vis
     capability: 'max_call_minutes_per_month',
     ...(opts.visitor ? {} : { limit: decision.limit, used: decision.used, plan: decision.plan }),
     upgrade_required: decision.reason === 'plan_limit_reached' || decision.reason === 'plan_forbidden',
+    ...(decision.reason === 'usage_unavailable' ? { retryable: true } : {}),
   };
 }

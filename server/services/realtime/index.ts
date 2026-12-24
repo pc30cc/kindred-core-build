@@ -149,20 +149,7 @@ export async function resolveRealtimeProvider(
     if (!supabaseRealtimeAvailable(config)) {
       return fallbackOrFail(cfg, 'Supabase Realtime is not configured (SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and SUPABASE_ANON_KEY)');
     }
-    return {
-      effective_vendor: 'supabase',
-      source: 'global_default',
-      capabilities: {
-        supportsRealtime: true,
-        supportsTyping: false,
-        supportsPresence: false,
-        supportsHistoryLoad: true,
-        supportsReconnectSignals: true,
-      },
-      public_config: {},
-      fallback_policy: cfg.fallback_policy,
-      health: { status: 'healthy', checked_at: Date.now(), message: 'Supabase Realtime' },
-    };
+    return supabaseTransport(cfg, 'global_default');
   }
 
   // polling_builtin
@@ -190,6 +177,11 @@ function fallbackOrFail(
       health: { status: 'down', checked_at: Date.now(), message: reason },
     };
   }
+  return pollingTransport(cfg, reason);
+}
+
+/** Polling in place of the configured vendor. */
+export function pollingTransport(cfg: RealtimeProviderConfig, reason: string): ResolvedRealtimeProvider {
   return {
     effective_vendor: 'polling_builtin',
     source: 'fallback',
@@ -197,6 +189,27 @@ function fallbackOrFail(
     public_config: {},
     fallback_policy: cfg.fallback_policy,
     health: { status: 'degraded', checked_at: Date.now(), message: reason },
+  };
+}
+
+/** Supabase Realtime, where this install has it (supabaseRealtimeAvailable). */
+export function supabaseTransport(
+  cfg: RealtimeProviderConfig,
+  source: ResolvedRealtimeProvider['source'],
+): ResolvedRealtimeProvider {
+  return {
+    effective_vendor: 'supabase',
+    source,
+    capabilities: {
+      supportsRealtime: true,
+      supportsTyping: false,
+      supportsPresence: false,
+      supportsHistoryLoad: true,
+      supportsReconnectSignals: true,
+    },
+    public_config: {},
+    fallback_policy: cfg.fallback_policy,
+    health: { status: 'healthy', checked_at: Date.now(), message: 'Supabase Realtime' },
   };
 }
 

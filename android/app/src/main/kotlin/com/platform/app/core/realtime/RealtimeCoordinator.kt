@@ -7,6 +7,7 @@ import com.platform.app.core.sync.RealtimeHealth
 import com.platform.app.core.sync.SyncCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
@@ -34,6 +35,8 @@ class RealtimeCoordinator(
     private val sync: SyncCoordinator,
     private val appScope: CoroutineScope,
     private val diag: Diag = Diag.Android,
+    /** Beats for as long as the app is in front with a workspace, whatever the socket does. */
+    private val activity: OperatorActivity? = null,
 ) {
     private val foreground = MutableStateFlow(false)
     private val workspace = MutableStateFlow<String?>(null)
@@ -62,7 +65,11 @@ class RealtimeCoordinator(
                     val running = clientFactory(sink)
                     client = running
                     try {
-                        running.run(ws)
+                        coroutineScope {
+                            val beats = activity?.let { launch { it.run(ws) } }
+                            running.run(ws)
+                            beats?.join()
+                        }
                     } finally {
                         if (client === running) client = null
                         diag.info("Realtime", "stopped for workspace ${Diag.id(ws)}")

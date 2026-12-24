@@ -111,6 +111,13 @@ The Channels Worker polls IMAP (`yahoo_poll_inbox`, every 75 s;
   every mail read. When newer mail is still waiting, the next poll follows
   after 5 s, so a backlog is worked off in turns with every other channel's
   jobs. A connection lost half-way keeps what was read before it.
+- **One mail never stops a mailbox.** A mail Core could not store for a passing
+  reason (a 5xx, no answer) holds the checkpoint and is read again. One that can
+  never be stored is passed over: the parser refuses its bytes, or the database
+  refuses what it says (`mail_not_storable`, 422). The worker's log line says
+  how many and which UIDs, never what is in them. A message id over 1,000 bytes
+  is stored as one made from it (`<sha256@long-id.invalid>`), wherever it is
+  named, because the unique indexes take no longer ones.
 - **The spam folder** has its own checkpoint. Only replies are read from it;
   the headers of up to 250 mails are looked at in one poll.
 - **A checkpoint is two numbers:** the folder's last UID and the UIDVALIDITY it
@@ -119,6 +126,12 @@ The Channels Worker polls IMAP (`yahoo_poll_inbox`, every 75 s;
   anew, its old checkpoint says nothing and the folder is read as at the first
   poll: its newest 25 mails, those already stored recognised by their
   Message-ID.
+- **A mail's files** are kept whatever their type, received or attached to a
+  mail being written (Word, Excel, HEIC, an unknown one). In the storage a type
+  outside its own list is `application/octet-stream`, and a page or a script is
+  stored under a name that does not say so; the file's own name and type stay
+  on its `email_attachments` row, and it is served as a download. Every other
+  upload of the platform keeps the storage's list (`ALLOWED_TYPES`).
 - **A mail's time** is when Yahoo received it (INTERNALDATE), as Gmail's is,
   and never later than now. A thread's `last_message_at` only moves forward.
 - **One row, one address.** The stored mail belongs to the

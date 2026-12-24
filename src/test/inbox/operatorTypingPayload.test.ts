@@ -24,7 +24,8 @@ const state = vi.hoisted(() => ({
   tables: {} as Record<string, Row[]>,
   profileReads: 0,
   failProfiles: false,
-  suppressed: false,
+  /** true: on the whole platform; an id: in that workspace. */
+  suppressed: false as boolean | string,
   userId: '',
   published: [] as Array<{ ws: string; cid: string; envelope: { type: string; payload: Record<string, unknown> } }>,
 }));
@@ -54,7 +55,7 @@ vi.mock('../../../server/lib/workspaceAuth.js', async (orig) => ({
   authorizeWorkspaceAccess: async () => ({ userId: state.userId, isAdmin: false, role: 'agent' }),
 }));
 vi.mock('../../../server/services/observability/autoActionsCache.js', () => ({
-  isActionActive: (a: string) => a === 'disable_typing_temporarily' && state.suppressed,
+  isActionActive: (a: string, ws?: string) => a === 'disable_typing_temporarily' && (state.suppressed === true || state.suppressed === ws),
 }));
 vi.mock('../../../server/services/storage/urlResolver.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/storage/urlResolver.js')>()),
@@ -175,6 +176,12 @@ describe('operator typing payload', () => {
     expect(res.body).toEqual({ ok: true, published: false, reason: 'auto_action_suppressed' });
     expect(state.published).toHaveLength(0);
     expect(state.profileReads).toBe(0);
+
+    // The same when it is for this workspace only, and not when it is another's.
+    state.suppressed = WS;
+    expect((await typing()).body).toMatchObject({ published: false });
+    state.suppressed = crypto.randomUUID();
+    expect((await typing()).body).toMatchObject({ published: true });
   });
 });
 

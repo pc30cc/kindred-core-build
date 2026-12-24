@@ -155,7 +155,7 @@ export async function runAiBillingRecoveryLeased(
 interface IdRow { id: string }
 interface PendingRunRow { id: string; sell_multiplier: string | number | null }
 interface UsageCostRow { provider_cost_usd: string | number; internal_cost_irr: string | number }
-interface OrphanRunRow { id: string; reservation_id: string | null }
+interface OrphanRunRow { id: string; reservation_id: string | null; unresolved_reason: string | null }
 interface UsageSourceRow {
   component_type: string;
   rate_card_version_id: string | null;
@@ -262,7 +262,7 @@ export async function runAiBillingRecovery(config: ServerConfig): Promise<Recove
   // 3. Orphaned RUNNING runs
   const { data: orphans } = await sb
     .from('ai_runs')
-    .select('id, reservation_id')
+    .select('id, reservation_id, unresolved_reason')
     .eq('status', 'RUNNING')
     .lt('started_at', cutoff)
     .order('updated_at', { ascending: true })
@@ -289,7 +289,7 @@ export async function runAiBillingRecovery(config: ServerConfig): Promise<Recove
     }
     await sb
       .from('ai_runs')
-      .update({ status: 'CANCELLED', unresolved_reason: 'orphaned_run', finished_at: new Date().toISOString() })
+      .update({ status: 'CANCELLED', unresolved_reason: run.unresolved_reason || 'orphaned_run', finished_at: new Date().toISOString() })
       .eq('id', run.id)
       .eq('status', 'RUNNING');
     report.closedRuns += 1;

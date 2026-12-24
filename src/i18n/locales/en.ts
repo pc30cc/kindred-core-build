@@ -744,6 +744,8 @@ const en = {
   },
   common: {
     retry: 'Retry',
+    serverUnreachable: "Can't reach the server",
+    serverUnreachableHint: 'Check your internet connection. We keep trying.',
     loading: 'Loading...',
     error: 'Something went wrong',
     save: 'Save',
@@ -1447,6 +1449,7 @@ const en = {
     'timeline.method.member_removed': 'The operator left the team',
     'timeline.method.member_suspended': 'The operator was suspended',
     'timeline.method.member_role_changed': 'The operator\'s new role does not receive conversations',
+    'timeline.method.seat_locked': 'The operator\'s seat is paused by the plan',
     'timeline.source.widget': 'Website chat',
     'timeline.source.telegram': 'Telegram',
     'timeline.source.bale': 'Bale',
@@ -7200,7 +7203,7 @@ const en = {
 
       enforcement: {
         flagsUpdated: "Safety controls updated", updateFailed: "Update failed", ruleUpdated: "Rule updated", ruleUpdateFailed: "Rule update failed", cycleComplete: "Enforcement cycle complete", cycleSummary: "Triggered: {{triggered}} · SLO breaches opened: {{opened}}", cycleFailed: "Enforcement cycle failed", actionOverridden: "Action ended manually", overrideFailed: "Could not end action", disabled: "Enforcement disabled", live: "Enforcement active", dryRunBadge: "Dry run", running: "Running…", evaluateNow: "Evaluate now", action: "Action", rule: "Rule", started: "Started", expires: "Expires", endNow: "End now", trigger: "Trigger", scope: "Scope", state: "State", time: "Time", mode: "Mode", resolved: "Resolved", applied: "Applied", triggerTypes: { slo_breach: "SLO breach", health_score: "Health score", alert_rate: "Alert rate" },
-        safety: { title: "Safety controls", description: "Kill switch, dry-run mode and the platform-wide active-action limit.", killSwitch: "Kill switch", killSwitchHint: "Disables all enforcement activations.", dryRun: "Dry-run mode", dryRunHint: "Records decisions without applying them.", maxConcurrent: "Maximum concurrent actions", maxConcurrentHint: "Limit for simultaneous active enforcement actions." },
+        safety: { title: "Safety controls", description: "Kill switch, dry-run mode and the active-action limit.", killSwitch: "Kill switch", killSwitchHint: "Disables all enforcement activations.", dryRun: "Dry-run mode", dryRunHint: "Records decisions without applying them.", maxConcurrent: "Maximum concurrent actions", maxConcurrentHint: "Limit for enforcement actions active at once, on the platform or in any one workspace." },
         tabs: { active: "Active actions ({{count}})", rules: "Rules ({{count}})", breaches: "Open breaches ({{count}})", history: "History", normalizations: "Normalizations ({{count}})" },
         active: { title: "Currently active", description: "Actions created by the enforcement engine that are still within their TTL.", empty: "No active enforcement actions." },
         rules: { title: "Enforcement rules", description: "Enable built-in rules and adjust their cooldown, TTL and priority.", builtin: "Built in", priorityShort: "Priority", cooldown: "Cooldown (seconds)", ttl: "TTL (seconds)", priority: "Priority (0–1000)", empty: "No enforcement rules are defined." },
@@ -7842,6 +7845,7 @@ const en = {
       saveChanges: 'Save changes',
       userUpdated: 'User updated.',
       userUpdateFailed: 'Could not update user.',
+      phoneNotSaved: 'The other changes were saved, but not the phone number: {{reason}}',
       markEmailVerified: 'Mark email verified',
       markEmailUnverified: 'Mark email unverified',
       emailVerificationUpdated: 'Email verification updated.',
@@ -8430,7 +8434,7 @@ const en = {
       historyTitle: 'My requests',
       historyDescription: 'Status of your past export and deletion requests.',
       ownsAccountTitle: 'Cannot delete account',
-      ownsAccountDescription: 'You own one or more accounts. Transfer ownership to another member before deleting your account.',
+      ownsAccountDescription: 'You own one or more workspaces. Transfer ownership to another member before deleting your account.',
     },
     contact: {
       title: 'Privacy actions',

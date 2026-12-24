@@ -16,6 +16,15 @@ describe('parseOpenAIChatCompletion', () => {
     expect(parsed.usage).toEqual({ promptTokens: 11, completionTokens: 7, totalTokens: 18 });
   });
 
+  it.each([
+    ['OpenAI and most vendors', { prompt_tokens_details: { cached_tokens: 4096 } }],
+    ['DeepSeek', { prompt_cache_hit_tokens: 4096, prompt_cache_miss_tokens: 1404 }],
+  ])('reads how many prompt tokens came from the cache: %s', (_vendor, detail) => {
+    const usage = { prompt_tokens: 5500, completion_tokens: 900, total_tokens: 6400, ...detail };
+    expect(parseOpenAIChatCompletion({ choices: [{ message: { content: 'hi' } }], usage }).usage)
+      .toEqual({ promptTokens: 5500, completionTokens: 900, totalTokens: 6400, cachedInputTokens: 4096 });
+  });
+
   it('prefers tool call arguments and passes the raw JSON string through untouched', () => {
     const args = '{"city":"Tehran"}';
     const parsed = parseOpenAIChatCompletion({
@@ -71,6 +80,16 @@ describe('parseGeminiGenerateContent', () => {
     });
     expect(parsed.text).toBe('merhaba');
     expect(parsed.usage).toEqual({ promptTokens: 9, completionTokens: 4, totalTokens: 13 });
+  });
+
+  it('counts thinking as output, as Gemini bills it, and the cached part of the prompt', () => {
+    const parsed = parseGeminiGenerateContent({
+      candidates: [{ content: { parts: [{ text: 'merhaba' }] } }],
+      usageMetadata: {
+        promptTokenCount: 100, cachedContentTokenCount: 60, candidatesTokenCount: 20, thoughtsTokenCount: 800, totalTokenCount: 920,
+      },
+    });
+    expect(parsed.usage).toEqual({ promptTokens: 100, completionTokens: 820, totalTokens: 920, cachedInputTokens: 60 });
   });
 
   it('returns empty text for a function-call part with no text', () => {

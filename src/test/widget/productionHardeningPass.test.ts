@@ -94,7 +94,7 @@ describe('visitor message send idempotency (server/routes/widget.ts)', () => {
     expect(widgetRoute).toContain('if (!duplicate && convId && insertedMsg?.id)');
     expect(widgetRoute).toContain('if (!duplicate && data.attachment_id && insertedMsg?.id)');
     expect(widgetRoute).toContain('if (insertedMsg && !duplicate)');
-    expect(widgetRoute).toContain('if (!duplicate && insertedMsg?.id && convId && !platformAiOff)');
+    expect(widgetRoute).toContain('if (!duplicate && insertedMsg?.id && convId && !platformAiOff && messageBody.trim())');
   });
 });
 

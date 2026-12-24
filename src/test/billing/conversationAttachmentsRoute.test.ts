@@ -57,8 +57,11 @@ const sbMock = {
       update: (patch: Row) => ({
         eq: () => {
           state.updates.push({ table, patch });
-          const answer = { data: null, error: state.keepFails && patch.status === "uploaded" ? { message: "write failed" } : null };
-          return Object.assign(Promise.resolve(answer), { select: async () => answer });
+          const error = state.keepFails && patch.status === "uploaded" ? { message: "write failed" } : null;
+          // The row is there: an update that asks for what it changed gets it.
+          return Object.assign(Promise.resolve({ data: null, error }), {
+            select: async () => ({ data: error ? null : [{ id: state.attachmentRow?.id }], error }),
+          });
         },
       }),
     };

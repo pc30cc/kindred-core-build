@@ -20,8 +20,9 @@ type Row = Record<string, any>;
 type Tap = { id: string; title: string };
 
 const settings = parseTelegramSettings({
-  // Longer than the 20 characters either provider shows of a button.
-  commandLocales: { en: { guides: 'Guides for setting up your new shop' } },
+  // Longer than the 20 characters either provider shows of a button, the second
+  // (behind its icon and a space) with an emoji on the 20th and 21st.
+  commandLocales: { en: { guides: 'Guides for setting up your new shop', faq: 'Answers for shops💬 and orders' } },
 });
 
 const whatsapp = {
@@ -44,7 +45,9 @@ const textOf = (update: Row) => normalizeTelegramUpdate(update, { workspaceId: '
 
 describe.each([['WhatsApp', whatsapp], ['Instagram', instagram]] as const)('a tapped button on %s', (_name, provider) => {
   it('of the main menu is the command its label names, however long the label', () => {
-    const commands = provider.buttons(buildMainMenu(settings, 'en', 'en').replyMarkup)
+    const buttons = provider.buttons(buildMainMenu(settings, 'en', 'en').replyMarkup);
+    expect(buttons[1].title).toBe('❓ Answers for shops');
+    const commands = buttons
       .map((button) => provider.tap(button))
       .map((updates) => {
         expect(updates).toHaveLength(1);

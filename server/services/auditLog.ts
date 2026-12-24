@@ -34,3 +34,23 @@ export async function insertAuditLogRows(
   const { error } = await sb.from('audit_logs').insert(rows as any);
   return { error: error ? { message: error.message } : null };
 }
+
+/**
+ * The same write for a caller that has nothing to do about a failure: it is
+ * logged with the action it lost, and never thrown. A row about no workspace
+ * (a platform setting) says `workspace_id: null`, one about no person
+ * (something a shop or the platform did by itself) `user_id: null`.
+ */
+export async function recordAudit(
+  config: ServerConfig,
+  sb: ServiceClient,
+  rows: AuditLogRow | AuditLogRow[],
+): Promise<void> {
+  const action = String([rows].flat()[0]?.action ?? 'unknown');
+  try {
+    const { error } = await insertAuditLogRows(config, sb, rows);
+    if (error) console.warn(`[audit_logs] ${action} was not recorded:`, error.message);
+  } catch (err) {
+    console.warn(`[audit_logs] ${action} was not recorded:`, err instanceof Error ? err.message : err);
+  }
+}

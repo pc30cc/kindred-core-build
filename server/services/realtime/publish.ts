@@ -72,11 +72,11 @@ export async function publishConversationEvent(
     }
     // Phase 5b — also fan out `message` envelopes to the workspace inbox
     // channel so the operator's conversation list updates instantly even
-    // when the affected conversation is not currently open. The list has no
-    // periodic poll, so without this it would only refresh on mount, tab
-    // switch or the operator's own actions. The widget runtime never
-    // subscribes to the inbox channel, so this is purely operator-facing
-    // and safe.
+    // when the affected conversation is not currently open. While its socket
+    // is up the list has no periodic poll, so without this it would only
+    // refresh on mount, tab switch or the operator's own actions. The widget
+    // runtime never subscribes to the inbox channel, so this is purely
+    // operator-facing and safe.
     if (event.type === 'message') {
       try {
         const inboxChannel = buildInboxChannelName(workspaceId);
@@ -189,11 +189,16 @@ export const OPERATOR_ID_METADATA_KEYS: readonly string[] = [
 ];
 
 /**
- * The model that wrote an AI reply. New AI messages are stored without them
- * (responder.ts; services/ai/modelNames.ts); older rows carry both, and the
- * visitor is told neither.
+ * How the AI came to an answer (ai-agent/responder.ts, limitHandoff.ts): the
+ * team's own records (the run, the articles used, a used-up allowance; the
+ * model on older rows, which new AI messages are stored without:
+ * services/ai/modelNames.ts). The visitor gets the answer; the widget reads
+ * none of these.
  */
-const AI_MODEL_METADATA_KEYS: readonly string[] = ['provider', 'model'];
+const AI_INTERNAL_METADATA_KEYS: readonly string[] = [
+  'run_id', 'provider', 'model', 'confidence', 'kb_article_ids', 'qna_ids', 'mode',
+  'answer_strategy', 'decision_type', 'limit_handoff', 'limit_reason',
+];
 
 /**
  * Metadata keys that hold the NAME the visitor's sentence shows (a join's
@@ -212,7 +217,7 @@ function notAVisitorName(key: string, value: unknown): boolean {
 
 /**
  * A message's metadata as the visitor gets it: without
- * OPERATOR_ID_METADATA_KEYS and AI_MODEL_METADATA_KEYS, and without a name
+ * OPERATOR_ID_METADATA_KEYS and AI_INTERNAL_METADATA_KEYS, and without a name
  * key that holds no name (above). The same object when nothing goes (so such a
  * row answers exactly as it always did), else a shallow copy, keys in their
  * order.
@@ -220,7 +225,7 @@ function notAVisitorName(key: string, value: unknown): boolean {
 export function visitorMessageMetadata<T>(metadata: T): T {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return metadata;
   const meta = metadata as Record<string, unknown>;
-  const drop = (key: string) => OPERATOR_ID_METADATA_KEYS.includes(key) || AI_MODEL_METADATA_KEYS.includes(key)
+  const drop = (key: string) => OPERATOR_ID_METADATA_KEYS.includes(key) || AI_INTERNAL_METADATA_KEYS.includes(key)
     || notAVisitorName(key, meta[key]);
   if (!Object.keys(meta).some(drop)) return metadata;
   const out: Record<string, unknown> = {};

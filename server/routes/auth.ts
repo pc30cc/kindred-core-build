@@ -462,7 +462,7 @@ authSecurityRouter.post('/signup', authRateLimiter, async (req, res) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error('[auth] Signup error:', message, err);
-    return res.status(500).json({ error: message || 'Internal error' });
+    return res.status(500).json({ error: 'Internal error' });
   }
 });
 
@@ -621,7 +621,8 @@ async function resolveImpersonator(
  * `gs_impersonator`, when switching from one user to another) must be the
  * token's creator, and still a platform admin. The admin's session is then
  * parked in `gs_impersonator` and `gs_session` becomes a fresh, 8-hour
- * session of the target user.
+ * session of the target user, which ends with the admin's own session and
+ * with the admin's role (migration 413c).
  */
 const impersonateRedeemSchema = z.object({ token: z.string().min(1).max(512) });
 
@@ -692,6 +693,7 @@ authSecurityRouter.post('/impersonate', sessionActionRateLimiter, async (req, re
       ipAddress: getClientIp(req) || null,
       userAgent: (req.headers['user-agent'] as string | undefined) || null,
       ttlMs: IMPERSONATION_SESSION_TTL_MS,
+      impersonatorSessionId: adminSession.sessionId,
     });
     setImpersonationCookies(res, session, { token: adminToken, expiresAt: adminSession.expiresAt });
     await logSecurityEvent(req, 'admin_impersonation', 'warn', {

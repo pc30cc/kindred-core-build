@@ -17,6 +17,8 @@ export interface RetrievedSource {
   slug?: string | null;
   locale?: string | null;
   score: number;
+  /** What the page the visitor is on adds to `score` (retrievalHybrid.ts): it ranks a source, it proves none. */
+  page_share?: number;
 }
 
 /**

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * `commerce_connections.catalog_ready` is the assistant's only guard against
  * answering from an index that has not been filled yet: gateway.ts refuses

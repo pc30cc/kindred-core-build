@@ -164,6 +164,14 @@ describe('bootstrap presence', () => {
     expect(ops[0]).toEqual({ name: null, avatar_url: null });
   });
 
+  it('an e-mail address typed as the profile\'s name is no name', async () => {
+    db.profiles[0].full_name = 'sara@shop.example';
+    setStyle('card');
+    const { body } = await view();
+    expect(body.presence?.operators?.[0]).toEqual({ name: null, avatar_url: null });
+    expect(JSON.stringify(body)).not.toContain('sara@');
+  });
+
   it('a profile change during a load is not kept (any spelling of the user id)', async () => {
     setStyle('card');
     const { loadPublicCallPresence } = await import('../../../server/services/callCenter/publicPresence.js');

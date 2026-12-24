@@ -60,10 +60,14 @@ export async function enqueueJob(
  * A process that runs several jobs at once gives a `workerId` of its own to
  * every claim: with one id for all, a run that lost its lease to the same
  * process would still pass for the holder.
+ *
+ * A job whose workers died on every attempt it has is not claimed but failed
+ * for good. No worker holds it, so `onGivenUp` gets it, once, to close what
+ * people see of it (the run's own row).
  */
 export async function claimNextJob(
   config: ServerConfig,
-  args: { jobTypes: string[]; workerId: string; lockTtlSeconds: number },
+  args: { jobTypes: string[]; workerId: string; lockTtlSeconds: number; onGivenUp?: (job: BackgroundJob) => Promise<void> },
 ): Promise<BackgroundJob | null> {
   const sb = getServiceClient(config);
   const nowIso = new Date().toISOString();
@@ -81,11 +85,16 @@ export async function claimNextJob(
 
   const candRow = cand as { id: string; status: JobStatus; attempts: number; max_attempts: number };
   if (candRow.attempts >= candRow.max_attempts) {
-    await sb
+    let giveUp = sb
       .from('background_jobs')
       .update({ status: 'failed', finished_at: nowIso, error_category: 'limit_exceeded', error_message: 'max_attempts_exceeded' })
       .eq('id', candRow.id)
-      .in('status', ['queued', 'running', 'processing']);
+      .eq('status', candRow.status)
+      .eq('attempts', candRow.attempts);
+    // Its worker may have come back and renewed the lease since the read.
+    if (candRow.status !== 'queued') giveUp = giveUp.lt('lock_expires_at', nowIso);
+    const { data: givenUp } = await giveUp.select('*').maybeSingle();
+    if (givenUp) await args.onGivenUp?.(givenUp as BackgroundJob);
     return null;
   }
 

@@ -89,7 +89,7 @@ extension TestAPIBase {
     func unregisterPushDevice(deviceID: String) async throws { throw APIError.transport }
     func deleteAccount(password: String) async throws -> AccountDeletion { throw APIError.transport }
     func notificationPrefs() async throws -> NotificationPrefs { throw APIError.transport }
-    func updateNotificationPrefs(_ prefs: NotificationPrefs) async throws -> NotificationPrefs { throw APIError.transport }
+    func updateNotificationPrefs(_ changes: NotificationPrefsUpdate) async throws -> NotificationPrefs { throw APIError.transport }
     func mobileAppConfig() async throws -> MobileAppConfig { throw APIError.transport }
     /// Nothing known about the role or the AI and call-center switches, as when
     /// every read behind it failed.

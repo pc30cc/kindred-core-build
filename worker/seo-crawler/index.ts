@@ -34,6 +34,7 @@ import { randomUUID } from 'node:crypto';
 import { loadConfig } from '../../server/config.js';
 import { claimNextJob, heartbeatJob, completeJob, failJob, acknowledgeJobCancel } from '../../server/services/jobs/queue.js';
 import { keepLease } from '../../server/services/jobs/lease.js';
+import type { BackgroundJob } from '../../server/services/jobs/types.js';
 import { getServiceClient } from '../../server/supabase.js';
 import { crawlSite } from '../../server/services/seo/crawler/crawlSite.js';
 import { SiteUnreadableError } from '../../server/services/seo/crawler/unreadableSite.js';
@@ -71,10 +72,17 @@ const WORKER_ID = process.env.WORKER_ID || `seo-crawler-${process.pid}-${Math.ra
  * other's queries and their 120 s leases lapsed (server/services/jobs/inFlight.ts).
  */
 const MAX_CONCURRENT_JOBS = intFromEnv(process.env.SEO_WORKER_MAX_CONCURRENT, 2, 1, 10);
-const JOB_TYPES = [
-  'seo_crawl', 'seo_backlink_scan', 'seo_keyword_research', 'seo_performance_audit',
-  'seo_explorer_backlink_scan', 'seo_explorer_keyword_scan', 'seo_explorer_competitor_scan',
-];
+/** The kinds of job this worker takes, each with the table of its runs. */
+const RUN_TABLES: Record<string, string> = {
+  seo_crawl: 'seo_crawls',
+  seo_backlink_scan: 'seo_backlink_scans',
+  seo_keyword_research: 'seo_keyword_research_runs',
+  seo_performance_audit: 'seo_performance_audits',
+  seo_explorer_backlink_scan: 'seo_explorer_backlink_scans',
+  seo_explorer_keyword_scan: 'seo_explorer_keyword_scans',
+  seo_explorer_competitor_scan: 'seo_explorer_competitor_scans',
+};
+const JOB_TYPES = Object.keys(RUN_TABLES);
 
 function log(event: string, data: Record<string, unknown> = {}) {
   try { console.log(`[seo-crawler-worker] ${event}`, JSON.stringify(data)); }
@@ -251,6 +259,25 @@ async function runRow<T>(config: ReturnType<typeof loadConfig>, sb: ReturnType<t
   return null;
 }
 
+/** The pages an audit that failed did not get to. */
+async function closePendingPages(sb: ReturnType<typeof getServiceClient>, auditId: string): Promise<void> {
+  await sb.from('seo_performance_results').update({ status: 'unavailable' }).eq('audit_id', auditId).eq('status', 'pending');
+}
+
+/**
+ * Closes the run of a job the queue gave up: the workers that had it died
+ * without writing how it ended, and an open run takes one of the workspace's
+ * places.
+ */
+async function closeGivenUpRun(sb: ReturnType<typeof getServiceClient>, job: BackgroundJob): Promise<void> {
+  const table = RUN_TABLES[job.job_type];
+  log('job given up', { jobId: job.id, jobType: job.job_type, attempts: job.attempts });
+  await recordFailedAttempt(sb, table, job.id, job.status, { category: 'internal_error', message: job.error_message || 'max_attempts_exceeded' });
+  if (table !== 'seo_performance_audits') return;
+  const { data: audit } = await sb.from(table).select('id').eq('job_id', job.id).maybeSingle();
+  if (audit) await closePendingPages(sb, (audit as { id: string }).id);
+}
+
 let shuttingDown = false;
 let inFlight = 0;
 
@@ -308,9 +335,7 @@ async function tickPerformanceAudit(config: ReturnType<typeof loadConfig>, sb: R
     if (!ownedFailure(failed)) return;
     await recordFailedAttempt(sb, 'seo_performance_audits', jobId, failed.finalStatus, { category, message });
     // A job that is queued again still has these pages to audit.
-    if (failed.finalStatus !== 'queued') {
-      await sb.from('seo_performance_results').update({ status: 'unavailable' }).eq('audit_id', audit.id).eq('status', 'pending');
-    }
+    if (failed.finalStatus !== 'queued') await closePendingPages(sb, audit.id);
   }
 }
 
@@ -361,6 +386,7 @@ export async function tick(config: ReturnType<typeof loadConfig>): Promise<boole
   if (shuttingDown) return false;
   // Every slot busy: counts as work, so the poll does not back off meanwhile.
   if (inFlight >= MAX_CONCURRENT_JOBS) return true;
+  const sb = getServiceClient(config);
   // The slot is taken before the claim, so two intervals cannot both pass the
   // check while one claim is still in flight.
   inFlight++;
@@ -368,7 +394,10 @@ export async function tick(config: ReturnType<typeof loadConfig>): Promise<boole
   const workerId = `${WORKER_ID}:${randomUUID()}`;
   let job: Awaited<ReturnType<typeof claimNextJob>>;
   try {
-    job = await claimNextJob(config, { jobTypes: JOB_TYPES, workerId, lockTtlSeconds: LOCK_TTL_SECONDS });
+    job = await claimNextJob(config, {
+      jobTypes: JOB_TYPES, workerId, lockTtlSeconds: LOCK_TTL_SECONDS,
+      onGivenUp: (givenUp) => closeGivenUpRun(sb, givenUp),
+    });
   } catch (err) {
     inFlight--;
     throw err;
@@ -378,7 +407,6 @@ export async function tick(config: ReturnType<typeof loadConfig>): Promise<boole
     return false;
   }
 
-  const sb = getServiceClient(config);
   const letGo = keepLease(config, { jobId: job.id, workerId, lockTtlSeconds: LOCK_TTL_SECONDS });
   try {
     if (job.job_type === 'seo_backlink_scan') await tickBacklinkScan(config, sb, job.id, workerId);

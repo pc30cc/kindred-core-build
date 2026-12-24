@@ -81,6 +81,7 @@ interface CallSessionRow {
   department_id?: string | null;
   call_type?: Channel | null;
   assigned_agent_id?: string | null;
+  transfer_from_agent_id?: string | null;
   state?: string | null;
   connected_at?: string | null;
 }
@@ -281,16 +282,16 @@ async function lastWorkspacePick(config: ServerConfig, workspaceId: string): Pro
 
 /**
  * The operator a call goes to by the mode, or null for everyone (broadcast,
- * or nobody available). [exceptUserId] is never picked: the operator handing
- * the call over.
+ * or nobody available). [exceptUserIds] are never picked: the operator on the
+ * call and the one handing it over.
  */
 export async function pickAgentForDepartment(
   config: ServerConfig,
-  args: { workspaceId: string; departmentId: string | null; mode: RoutingMode; exceptUserId?: string | null },
+  args: { workspaceId: string; departmentId: string | null; mode: RoutingMode; exceptUserIds?: readonly string[] },
 ): Promise<string | null> {
   const { workspaceId, departmentId, mode } = args;
   const { agents, presence } = await fetchEligibleAgents(config, workspaceId, departmentId);
-  const canTake = (a: AgentRow) => a.user_id !== args.exceptUserId && isAvailable(presence.get(a.user_id), a);
+  const canTake = (a: AgentRow) => !args.exceptUserIds?.includes(a.user_id) && isAvailable(presence.get(a.user_id), a);
   const available = agents.filter(canTake);
   if (!available.length) return null;
   if (mode === 'broadcast') return null;
@@ -371,9 +372,36 @@ async function updateEntryOfCall(
   await write({});
 }
 
-/** A call an operator already answered, changing hands. */
+/** A call an operator already answered, changing hands (null: to everyone, whoever had it). */
 function changesHands(call: CallSessionRow, previousAgentId: string | null, agentId: string | null): boolean {
-  return !isUnansweredCall(call) && !isTerminalCallState(call.state) && previousAgentId !== agentId;
+  return !isUnansweredCall(call) && !isTerminalCallState(call.state) && (agentId === null || previousAgentId !== agentId);
+}
+
+/**
+ * Who is on a call in progress: the operator it is assigned to or, when it was
+ * handed over and nobody has answered it since, the one who was on it before
+ * (`transfer_from_agent_id`): they are in the room until a colleague comes.
+ * Null for a call nobody has answered yet. Who moved the call, a lead or a
+ * colleague passing it on, is in its `call_events`.
+ */
+async function operatorOnCall(config: ServerConfig, workspaceId: string, call: CallSessionRow): Promise<string | null> {
+  if (isUnansweredCall(call)) return null;
+  const assigned = call.assigned_agent_id || null;
+  const before = call.transfer_from_agent_id || null;
+  if (!assigned || !before) return assigned ?? before;
+  const { data, error } = await getServiceClient(config)
+    .from('call_queue_entries')
+    .select('state, accepted_at, offered_to_user_id')
+    .eq('call_session_id', call.id)
+    .eq('workspace_id', workspaceId)
+    .maybeSingle();
+  if (error) throw error;
+  // Answered once, but not by the one it is assigned to now: it is in the line
+  // for them, or, when it could not be (updateEntryOfCall), its entry still
+  // names whoever answered it last (an accept writes both).
+  const entry = data as { state?: string | null; accepted_at?: string | null; offered_to_user_id?: string | null } | null;
+  const answeredByThem = entry?.state === 'accepted' && (entry.offered_to_user_id ?? assigned) === assigned;
+  return entry?.accepted_at && !answeredByThem ? before : assigned;
 }
 
 export async function assignCallToAgent(
@@ -398,9 +426,12 @@ export async function assignCallToAgent(
       });
     } catch (e) { asRouting(e); }
   }
+  const onCall = changesHands(call, previousAgentId, args.agentId)
+    ? await operatorOnCall(config, args.workspaceId, call)
+    : null;
   const { error } = await sb
     .from('call_sessions')
-    .update({ assigned_agent_id: args.agentId })
+    .update({ assigned_agent_id: args.agentId, ...(onCall ? { transfer_from_agent_id: onCall } : {}) })
     .eq('id', args.callSessionId)
     .eq('workspace_id', args.workspaceId);
   if (error) throw error;
@@ -651,7 +682,7 @@ export async function passOnUnansweredPicks(config: ServerConfig, now: number = 
       workspaceId: entry.workspace_id,
       callSessionId: entry.call_session_id,
       agentId: null,
-      exceptUserId: entry.assigned_agent_id,
+      exceptUserIds: [entry.assigned_agent_id],
       channel: entry.channel === 'video' ? 'video' : 'audio',
     });
   }
@@ -681,8 +712,10 @@ export async function transferCall(
     throw new RoutingException('call_not_active', 409);
   }
   const channel: Channel = call.call_type || 'audio';
-  /** Who is on the call now (or, of a waiting call, who passes it on). */
-  const handedOverBy = previousAgentId ?? args.actorId;
+  /** Who is on the call now: they stay on it until a colleague answers. */
+  const onCall = await operatorOnCall(config, args.workspaceId, call);
+  /** Neither they nor whoever had it, or passes it on, get it back. */
+  const notTo = [...new Set([onCall, previousAgentId ?? args.actorId])].filter((id): id is string => !!id);
   if (args.toDepartmentId) {
     try { await assertDepartmentInWorkspace(config, args.workspaceId, args.toDepartmentId); }
     catch (e) { asRouting(e); }
@@ -731,7 +764,7 @@ export async function transferCall(
       if (!args.toAgentId) {
         assignedAgentId = await pickAgentForDepartment(config, {
           workspaceId: args.workspaceId, departmentId: targetDept, mode,
-          exceptUserId: handedOverBy,
+          exceptUserIds: notTo,
         });
       }
     }
@@ -741,7 +774,7 @@ export async function transferCall(
       .update({
         assigned_agent_id: assignedAgentId,
         department_id: departmentId,
-        transfer_from_agent_id: args.fromAgentId,
+        transfer_from_agent_id: onCall ?? args.fromAgentId,
         transfer_to_agent_id: args.toAgentId || null,
         transfer_to_department_id: args.toDepartmentId || null,
         transfer_reason: args.reason || null,
@@ -776,13 +809,13 @@ export async function transferCall(
     // Rings whoever it was transferred to: an agent by name, the one the
     // department's routing just picked, or every available agent when it
     // picked nobody (broadcast, or nobody of the department is free), but the
-    // one handing it over. Answering joins the same room.
+    // one on it and the one handing it over. Answering joins the same room.
     if (assignedAgentId !== args.actorId && (channel === 'audio' || channel === 'video')) {
       void ringOperators(config, {
         workspaceId: args.workspaceId,
         callSessionId: args.callSessionId,
         agentId: assignedAgentId,
-        exceptUserId: handedOverBy,
+        exceptUserIds: notTo,
         channel,
       });
     }

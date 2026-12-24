@@ -134,12 +134,29 @@ async function activateAnyCriticalDegraded(config: ServerConfig): Promise<number
     if (ageSec < def.cooldown_seconds) return 0;
   }
 
-  // Find any open critical alert.
-  const { data: alerts } = await sb
+  // An admin who ended this action answered every alert open at that time
+  // (activate_auto_actions(), 416d, keeps the same rule): only one that fired
+  // since starts it again.
+  const { data: overrides, error: overridesError } = await sb
+    .from('auto_action_events')
+    .select('ended_at')
+    .eq('definition_id', def.id)
+    .eq('state', 'overridden')
+    .order('ended_at', { ascending: false })
+    .limit(1);
+  if (overridesError) throw new Error(overridesError.message);
+  const overriddenAt = (overrides || [])[0]?.ended_at as string | undefined;
+
+  // Find any open critical alert that is about the system. A burst of refused
+  // requests is worth an alert, but the system refusing them is working.
+  let openAlerts = sb
     .from('alert_events')
     .select('id, rule_slug, severity, metric_value, threshold_value, window_seconds')
     .eq('state', 'open')
     .eq('severity', 'critical')
+    .neq('rule_slug', 'channel_ownership_reject_burst');
+  if (overriddenAt) openAlerts = openAlerts.gt('fired_at', overriddenAt);
+  const { data: alerts } = await openAlerts
     .order('fired_at', { ascending: false })
     .limit(1);
   const alert = (alerts || [])[0];
@@ -173,7 +190,9 @@ async function activateAnyCriticalDegraded(config: ServerConfig): Promise<number
 }
 
 /**
- * Manual override: end an active action immediately.
+ * Manual override: end an active action immediately. It stays ended for what
+ * was going on at the time: see activateAnyCriticalDegraded() above,
+ * activate_auto_actions() and the enforcement engine.
  */
 export async function overrideActiveAction(
   config: ServerConfig,

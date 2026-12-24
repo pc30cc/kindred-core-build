@@ -18,6 +18,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent } from '@/components/ui/card';
 import { canonicalPassword } from '@/lib/latinKeyboard';
 import { AdminPhoneVerificationCard } from '@/features/phone-verification/AdminPhoneVerificationCard';
+import { AdminPhoneField } from '@/features/phone-verification/AdminPhoneField';
+import { WHOLE_NUMBER, phoneSaveError } from '@/features/phone-verification/status';
 import { PhoneStatusCell } from '@/features/phone-verification/PhoneStatusCell';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
@@ -47,7 +49,7 @@ import {
   adminDeleteUser,
 } from '@/lib/api';
 import { adminGetUserDeletionStatus, waitForUserDeletion } from '@/lib/adminUserDeletion';
-import { PHONE_COUNTRIES, countryFromE164, defaultPhoneCountry, phoneCountryLabel } from '@/lib/phone-countries';
+import { countryFromE164, defaultPhoneCountry } from '@/lib/phone-countries';
 import { useEdition } from '@/hooks/useEdition';
 import { Avatar, AvatarImage } from '@/components/ui/avatar';
 import { OperatorAvatarFallback } from '@/components/ui/operator-avatar-fallback';
@@ -512,7 +514,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
   const uiLocale = (useTranslation() as { locale?: string }).locale ?? 'en';
   // The phone country: Iran in the Iranian edition whatever the dashboard's
   // language, never Iran outside it (src/lib/phone-countries.ts).
-  const { edition } = useEdition();
+  const { edition, isInternational } = useEdition();
   const phoneCountry = defaultPhoneCountry(uiLocale, edition);
   const [editForm, setEditForm] = useState({
     full_name: '',
@@ -655,11 +657,19 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
         ...(editForm.email && editForm.email !== detail?.profile?.email ? { email: editForm.email } : {}),
       });
       // Phone lives in its own store; only touch it when the admin changed it
-      // from what the form opened with.
+      // from what the form opened with. The rest is saved by now, so a refused
+      // number is said to be only that.
       const nextPhone = editForm.phone.trim();
       if (editForm.opened_phone !== null && nextPhone !== editForm.opened_phone) {
-        if (nextPhone) await adminSetUserPhone(userId, nextPhone, editForm.phone_country);
-        else await adminRemoveUserPhone(userId);
+        try {
+          if (nextPhone) await adminSetUserPhone(userId, nextPhone, isInternational ? WHOLE_NUMBER : editForm.phone_country);
+          else await adminRemoveUserPhone(userId);
+        } catch (err) {
+          refetch();
+          refetchStatus();
+          toast.error(t('admin.users.phoneNotSaved', { reason: phoneSaveError(err, t) }));
+          return;
+        }
         qc.invalidateQueries({ queryKey: ['admin-phone-verification', userId] });
       }
       toast.success(t('admin.users.userUpdated'));
@@ -1230,24 +1240,13 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
             </div>
             <div className="space-y-1.5 sm:col-span-2">
               <label className="text-xs font-medium text-muted-foreground">{t('admin.users.phoneNumber')}</label>
-              <div className="flex gap-2">
-                <Select value={editForm.phone_country} disabled={editForm.opened_phone === null} onValueChange={v => setEditForm(f => ({ ...f, phone_country: v }))}>
-                  <SelectTrigger className="w-[170px]"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {PHONE_COUNTRIES.map(c => (
-                      <SelectItem key={c.code} value={c.code}>{phoneCountryLabel(c.code, uiLocale)}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Input
-                  dir="ltr"
-                  className="font-mono flex-1"
-                  placeholder={editForm.phone_country === 'IR' ? '09121234567' : '5xxxxxxxxx'}
-                  value={editForm.phone}
-                  disabled={editForm.opened_phone === null}
-                  onChange={e => setEditForm(f => ({ ...f, phone: e.target.value }))}
-                />
-              </div>
+              <AdminPhoneField
+                phone={editForm.phone}
+                country={editForm.phone_country}
+                disabled={editForm.opened_phone === null}
+                onPhoneChange={v => setEditForm(f => ({ ...f, phone: v }))}
+                onCountryChange={v => setEditForm(f => ({ ...f, phone_country: v }))}
+              />
               <p className="text-[11px] text-muted-foreground">{t('admin.users.phoneEditHint')}</p>
             </div>
             {canSwitchLanguage && (

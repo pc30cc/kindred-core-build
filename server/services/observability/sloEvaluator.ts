@@ -7,9 +7,12 @@
  *
  * Hard rules:
  *   • Pure read of rollups + write to slo_breach_events. Never mutates rollups.
- *   • Sustained-only: a single hourly bucket below target bumps a counter,
- *     three consecutive misses opens a breach. One bucket back above target
- *     resolves it. This is the same hysteresis pattern used by alert_rules.
+ *   • Counted in hours: the first hourly bucket that misses its target opens
+ *     a breach at 1, each later bucket that misses adds one, and a bucket
+ *     back on target resolves it. How many in a row it takes to act is the
+ *     enforcement rule's `min_consecutive_breaches`.
+ *   • A breach nobody has measured for MAX_BUCKET_AGE_MS, or whose SLO was
+ *     switched off, is resolved: a workspace that goes quiet gets no bucket.
  *   • Idempotent: safe to run every minute. The unique partial index on
  *     slo_breach_events ensures only one open breach per (slo, scope).
  *   • Fail-open: never throws — observability must not break runtime.
@@ -43,21 +46,6 @@ interface ObservedSample {
   details?: Record<string, unknown>;
 }
 
-const MIN_CONSECUTIVE_BREACHES_TO_OPEN = 3;
-
-/**
- * At most one bump of an open breach per evaluation cycle, cluster-wide.
- *
- * Every replica runs this evaluator every 60s. Counting each pass made
- * `consecutive_breaches` climb replica-count times a minute, so an
- * enforcement rule gated on `min_consecutive_breaches` fired N times sooner
- * with N replicas, and the row was rewritten N times a minute for as long as
- * the breach stayed open. ~85% of the tick, like the ticker lease gates, so
- * ordinary timer jitter never skips a legitimate cycle. A single replica
- * counts exactly as before.
- */
-export const BREACH_BUMP_MIN_INTERVAL_MS = 51_000;
-
 /**
  * How old the newest rollup bucket may be before this evaluator treats the
  * rollup as ABSENT rather than as a current reading.
@@ -72,13 +60,14 @@ export const BREACH_BUMP_MIN_INTERVAL_MS = 51_000;
  * that stopped being true days ago.
  *
  * Ageing the bucket out yields ZERO samples instead, which is the same
- * degradation health_score already uses below: with no samples an SLO is
- * neither breached nor resolved, so it simply stops being evaluated rather
- * than silently reporting a stale verdict. Three hours leaves generous room
- * for an hourly bucket plus ordinary rollup lag (the rollup ticks every
- * 10 min) without ever letting a dead producer masquerade as a live one.
+ * degradation health_score already uses below: with no samples an SLO is not
+ * evaluated, rather than silently reporting a stale verdict, and a breach
+ * left open is resolved once its last reading is as old as that. Three hours
+ * leaves generous room for an hourly bucket plus ordinary rollup lag (the
+ * rollup ticks every 10 min) without ever letting a dead producer masquerade
+ * as a live one.
  */
-const MAX_BUCKET_AGE_MS = 3 * 60 * 60 * 1000;
+export const MAX_BUCKET_AGE_MS = 3 * 60 * 60 * 1000;
 
 /** Oldest bucket_hour this pass will accept as a current reading. */
 function freshestAcceptableBucket(): string {
@@ -118,13 +107,16 @@ export async function runSloEvaluation(
 
     // One scan for the whole pass; null means the scan failed and every
     // resolve falls back to the unconditional UPDATE it used to be.
-    const openBreachKeys = await loadOpenBreachKeys(config);
+    const openBreaches = await loadOpenBreaches(config);
+    const openBreachKeys = openBreaches && new Set(openBreaches.map((b) => breachKey(b.slo_id, b.scope_type, b.scope_key)));
+    const measured = new Set<string>();
 
     for (const def of (defs || []) as SloDefinition[]) {
       try {
         const samples = await loadSamplesForSlo(config, def);
         result.evaluated += 1;
         for (const sample of samples) {
+          measured.add(breachKey(def.id, sample.scope_type, sample.scope_key));
           const breached = isBreach(sample.observed, def.target_type, def.target_value);
           if (breached) {
             const opened = await bumpOrOpenBreach(config, def, sample);
@@ -142,6 +134,13 @@ export async function runSloEvaluation(
         });
       }
     }
+
+    const enabled = new Set(((defs || []) as SloDefinition[]).map((d) => d.id));
+    const cutoff = Date.now() - MAX_BUCKET_AGE_MS;
+    const unmeasured = (openBreaches || []).filter((b) =>
+      !measured.has(breachKey(b.slo_id, b.scope_type, b.scope_key)) &&
+      (!enabled.has(b.slo_id) || Date.parse(b.last_breach_at) < cutoff));
+    if (unmeasured.length > 0) result.resolved += await resolveUnmeasured(config, unmeasured.map((b) => b.id));
   } catch (err) {
     emitLog(config, 'warn', 'slo_evaluator_threw', { error: err?.message || 'unknown' });
   }
@@ -157,9 +156,17 @@ function breachKey(sloId: string, scopeType: string, scopeKey: string): string {
   return `${sloId}\u0000${scopeType}\u0000${scopeKey}`;
 }
 
+interface OpenBreach {
+  id: string;
+  slo_id: string;
+  scope_type: string;
+  scope_key: string;
+  last_breach_at: string;
+}
+
 /**
- * The set of (slo, scope) pairs that currently hold an OPEN breach, read once
- * per evaluation pass.
+ * The breaches that are currently OPEN, one per (slo, scope), read once per
+ * evaluation pass.
  *
  * resolveBreachIfOpen() used to fire its UPDATE unconditionally on every
  * healthy sample — "resolve whatever is open for this scope, if anything is".
@@ -178,11 +185,11 @@ function breachKey(sloId: string, scopeType: string, scopeKey: string): string {
  * cycle later. The opposite direction cannot misfire at all, because the
  * UPDATE is still guarded by `.eq('state', 'open')` on the server.
  */
-async function loadOpenBreachKeys(config: ServerConfig): Promise<Set<string> | null> {
+async function loadOpenBreaches(config: ServerConfig): Promise<OpenBreach[] | null> {
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('slo_breach_events')
-    .select('slo_id, scope_type, scope_key')
+    .select('id, slo_id, scope_type, scope_key, last_breach_at')
     .eq('state', 'open');
   if (error) {
     // Fail OPEN, not closed: an unreadable snapshot must not suppress
@@ -191,11 +198,7 @@ async function loadOpenBreachKeys(config: ServerConfig): Promise<Set<string> | n
     emitLog(config, 'warn', 'slo_open_breach_scan_failed', { error: error.message });
     return null;
   }
-  const keys = new Set<string>();
-  for (const row of (data || []) as Array<{ slo_id: string; scope_type: string; scope_key: string }>) {
-    keys.add(breachKey(row.slo_id, row.scope_type, row.scope_key));
-  }
-  return keys;
+  return (data || []) as OpenBreach[];
 }
 
 function isBreach(observed: number | null, type: SloTargetType, target: number): boolean {
@@ -300,6 +303,11 @@ async function loadSamplesForSlo(
   return [];
 }
 
+/** The hour a breach was counted for last (`details.bucket_hour`), as a time. */
+function bucketTime(details: Record<string, unknown> | null | undefined): number {
+  return Date.parse(String(details?.bucket_hour ?? '')) || 0;
+}
+
 async function bumpOrOpenBreach(
   config: ServerConfig,
   def: SloDefinition,
@@ -309,7 +317,7 @@ async function bumpOrOpenBreach(
 
   const { data: existing } = await sb
     .from('slo_breach_events')
-    .select('id, consecutive_breaches, state, last_breach_at')
+    .select('id, consecutive_breaches, details')
     .eq('slo_id', def.id)
     .eq('scope_type', sample.scope_type)
     .eq('scope_key', sample.scope_key)
@@ -317,55 +325,22 @@ async function bumpOrOpenBreach(
     .maybeSingle();
 
   if (existing) {
-    const lastBreachAt = existing.last_breach_at ? Date.parse(existing.last_breach_at) : NaN;
-    if (Number.isFinite(lastBreachAt) && Date.now() - lastBreachAt < BREACH_BUMP_MIN_INTERVAL_MS) {
-      return 'noop'; // already counted this cycle (another replica, or this one)
-    }
-    const next = (existing.consecutive_breaches || 1) + 1;
-    // Conditioned on the count it read, so two replicas that passed the gate
+    // A bucket is read every minute, by every replica, until a newer one
+    // exists: it counts once.
+    if (bucketTime(sample.details) <= bucketTime(existing.details)) return 'noop';
+    // Conditioned on the count it read, so two replicas that read the row
     // together cannot both bump.
     await sb
       .from('slo_breach_events')
       .update({
-        consecutive_breaches: next,
+        consecutive_breaches: (existing.consecutive_breaches || 1) + 1,
         last_breach_at: new Date().toISOString(),
         observed_value: sample.observed,
+        details: { ...(existing.details || {}), ...sample.details },
       })
       .eq('id', existing.id)
       .eq('consecutive_breaches', existing.consecutive_breaches);
     return 'bumped';
-  }
-
-  // No open breach — count recent consecutive resolved breaches to decide
-  // whether to open a new one. We use a simple heuristic: if the last
-  // resolved breach was very recent (<2x window), treat this miss as part
-  // of a chain. Otherwise start a new chain at 1 and require
-  // MIN_CONSECUTIVE_BREACHES_TO_OPEN samples to flip open.
-  const { data: lastResolved } = await sb
-    .from('slo_breach_events')
-    .select('consecutive_breaches, resolved_at')
-    .eq('slo_id', def.id)
-    .eq('scope_type', sample.scope_type)
-    .eq('scope_key', sample.scope_key)
-    .eq('state', 'resolved')
-    .order('resolved_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  const recentlyResolved =
-    lastResolved?.resolved_at &&
-    Date.now() - new Date(lastResolved.resolved_at).getTime() <
-      def.window_seconds * 2 * 1000;
-
-  const startCount = recentlyResolved ? MIN_CONSECUTIVE_BREACHES_TO_OPEN : 1;
-
-  if (startCount < MIN_CONSECUTIVE_BREACHES_TO_OPEN) {
-    // Not yet a sustained breach — record nothing. The next miss will
-    // re-enter this branch with `recentlyResolved=false` again so we
-    // intentionally rely on the rollup ticker frequency here. To keep
-    // the behavior deterministic we instead always open the breach but
-    // mark consecutive_breaches=1; downstream rules respect
-    // min_consecutive_breaches.
   }
 
   const { error } = await sb.from('slo_breach_events').insert({
@@ -377,7 +352,7 @@ async function bumpOrOpenBreach(
     observed_value: sample.observed,
     target_value: def.target_value,
     target_type: def.target_type,
-    consecutive_breaches: startCount,
+    consecutive_breaches: 1,
     details: sample.details || {},
   });
   if (error) {
@@ -429,4 +404,19 @@ async function resolveBreachIfOpen(
   // scope as still open.
   if (data) openBreachKeys?.delete(key);
   return !!data;
+}
+
+/** Resolves breaches no reading speaks for any more. */
+async function resolveUnmeasured(config: ServerConfig, ids: string[]): Promise<number> {
+  const { data, error } = await getServiceClient(config)
+    .from('slo_breach_events')
+    .update({ state: 'resolved', resolved_at: new Date().toISOString() })
+    .in('id', ids)
+    .eq('state', 'open')
+    .select('id');
+  if (error) {
+    emitLog(config, 'warn', 'slo_breach_resolve_failed', { error: error.message });
+    return 0;
+  }
+  return (data || []).length;
 }

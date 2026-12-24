@@ -11,6 +11,8 @@ import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { z } from 'zod';
 import { issueRecoveryEmail } from '../services/auth-email.js';
 import { forgetLoginFailures } from '../middleware/security.js';
+import { blockedAccountsChanged } from '../services/auth/blockedAccounts.js';
+import { afterAccountBlocked } from '../services/auth/afterAccountBlocked.js';
 import { redactEmailLogRows } from '../services/email/redactLogMetadata.js';
 import { deleteFile, deleteForOwner } from '../services/storage/index.js';
 import { adminWidgetRouter } from './adminWidget.js';
@@ -49,13 +51,16 @@ import { adminNotificationsRouter } from './adminNotifications.js';
 import { adminNotificationEmailRouter } from './adminNotificationEmail.js';
 import { adminWidgetCatalogRouter } from './adminWidgetCatalog.js';
 import { adminAiModelsRouter } from './adminAiModels.js';
-import { normalizePhoneToE164 } from '../services/phoneVerification/phone.js';
+import { normalizePhoneForEdition } from '../services/phoneVerification/phone.js';
+import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { ilikeExact } from '../utils/ilike.js';
 import { storeWebsite, websiteEdit } from '../services/ownerWebsite.js';
 import { findIdentityById } from '../services/auth/identity.js';
 import { hashPassword, InvalidPasswordError } from '../services/auth/password.js';
 import { issueImpersonationToken } from '../services/auth/impersonation.js';
+import { disconnectMember } from '../services/realtime/memberConnections.js';
+import { takeMemberOutOfCalls } from '../services/calls/memberCalls.js';
 
 export const adminRouter = Router();
 
@@ -300,6 +305,7 @@ adminRouter.post('/change-password', async (req, res) => {
     if (error) {
       return res.status(500).json({ error: error.message });
     }
+    void disconnectMember(config, userId);
     // The person can use it at once. The password is saved already, so a
     // failed look-up only leaves the lock to end by itself.
     const person = await findIdentityById(config, userId).catch(() => null);
@@ -333,6 +339,14 @@ adminRouter.post('/block-user', async (req, res) => {
     });
     if (error) {
       return res.status(500).json({ error: error.message });
+    }
+    blockedAccountsChanged();
+    if (blocked) {
+      // Nobody waits on the workspaces: their chats go back to routing after
+      // the answer, as after a suspension.
+      void afterAccountBlocked(config, userId);
+      void disconnectMember(config, userId);
+      void takeMemberOutOfCalls(config, userId, null);
     }
 
     res.json({ success: true, blocked });
@@ -531,6 +545,8 @@ adminRouter.patch('/users/:userId/profile', async (req, res) => {
         return res.status(500).json({ error: error.message });
       }
       const result = Array.isArray(data) ? data[0] : data;
+      // A changed address revoked their sessions.
+      if (result?.changed) void disconnectMember(config, userId);
       return res.json({ success: true, email_changed: !!result?.changed });
     }
 
@@ -572,7 +588,7 @@ adminRouter.put('/users/:userId/phone', async (req, res) => {
     const config: ServerConfig = ctx(req).serverConfig;
     const sb = getServiceClient(config);
 
-    const normalized = normalizePhoneToE164(phone, country.toUpperCase());
+    const normalized = normalizePhoneForEdition(phone, await getPlatformEditionOrNull(config), country.toUpperCase());
     if (normalized.ok !== true) return res.status(400).json({ error: normalized.reason });
 
     const now = new Date().toISOString();

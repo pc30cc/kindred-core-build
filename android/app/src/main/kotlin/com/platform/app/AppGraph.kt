@@ -44,6 +44,7 @@ import com.platform.app.core.push.PushRouter
 import com.platform.app.core.push.PushSession
 import com.platform.app.core.push.StoredPushState
 import com.platform.app.core.realtime.KtorRealtimeTransport
+import com.platform.app.core.realtime.OperatorActivity
 import com.platform.app.core.realtime.RealtimeClient
 import com.platform.app.core.realtime.RealtimeCoordinator
 import com.platform.app.core.storage.Preferences
@@ -164,6 +165,8 @@ class AppGraph(private val app: Application) {
 
     // MARK: - Realtime and push
 
+    val activity = OperatorActivity(api, appScope, diag)
+
     private val realtime = RealtimeCoordinator(
         clientFactory = { sink ->
             RealtimeClient(api, KtorRealtimeTransport(), sink, diag = diag, appVersion = BuildConfig.VERSION_NAME)
@@ -171,6 +174,7 @@ class AppGraph(private val app: Application) {
         sync = sync,
         appScope = appScope,
         diag = diag,
+        activity = activity,
     )
 
     /** Whose this phone's push registration is — the one thing a cold-started ring can check. */
@@ -320,6 +324,13 @@ class AppGraph(private val app: Application) {
             session.workspaceId = workspace.id
             realtime.setWorkspace(workspace.id.takeUnless { session.appLocked })
             appScope.launch { push.bind(PushSession(user.id, workspace.id), reason = "workspace") }
+        }
+
+        override fun workspaceLeft() {
+            session.workspaceIds = emptySet()
+            session.workspaceId = null
+            realtime.setWorkspace(null)
+            sync.leaveInbox()
         }
 
         override fun appLockChanged(locked: Boolean) {

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * failoverHealth.ts was repointed from direct Supabase selects on
  * realtime_metric_events / perf_request_samples to synchronous reads
@@ -68,6 +69,29 @@ describe('evaluateProviderHealth — centrifugo', () => {
     const { evaluateProviderHealth } = await importHealth();
     const snapshot = await evaluateProviderHealth({} as any, policy);
     expect(snapshot.providers.centrifugo.status).toBe('degraded');
+  });
+
+  it('a few requests are no rate: the probe decides below the minimum sample', async () => {
+    const collector = getMonitoringCollector();
+    collector.recordRealtimeMetric({ metric: 'realtime.subscribe_failed', driver: 'centrifugo' });
+    collector.recordRealtimeMetric({ metric: 'realtime.token_minted', driver: 'centrifugo' });
+    collector.recordRequestSample({ routeGroup: 'realtime.operator_connect', method: 'POST', statusCode: 200, durationMs: 5000 });
+    const { evaluateProviderHealth } = await importHealth();
+    const { centrifugo } = (await evaluateProviderHealth({} as never, policy)).providers;
+    expect(centrifugo).toMatchObject({ status: 'healthy', reason: 'probe_ok_insufficient_samples', error_rate: 0.5 });
+  });
+
+  it('an idle provider whose probe answers is healthy, so the platform can go back to it', async () => {
+    const { evaluateProviderHealth } = await importHealth();
+    expect((await evaluateProviderHealth({} as never, policy)).providers.centrifugo.status).toBe('healthy');
+  });
+
+  it('a request the server refused is not the provider\'s failure', async () => {
+    const collector = getMonitoringCollector();
+    for (let i = 0; i < 30; i++) collector.recordRealtimeMetric({ metric: 'realtime.token_minted', driver: 'centrifugo' });
+    for (let i = 0; i < 300; i++) collector.recordRealtimeMetric({ metric: 'realtime.channel_ownership_reject', driver: 'centrifugo' });
+    const { evaluateProviderHealth } = await importHealth();
+    expect((await evaluateProviderHealth({} as never, policy)).providers.centrifugo).toMatchObject({ status: 'healthy', error_rate: 0 });
   });
 
   it('isolates driver-tagged error rates — a supabase error burst does not affect the centrifugo signal', async () => {

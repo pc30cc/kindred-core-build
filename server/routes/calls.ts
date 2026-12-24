@@ -268,16 +268,8 @@ async function emitVisitorIncomingEnvelope(
     }
   } catch { /* fall through with conversation-based identity */ }
 
-  // Operator display name (best-effort; non-blocking).
-  let operatorName: string | null = null;
-  try {
-    const { data: prof } = await sb
-      .from('profiles')
-      .select('full_name')
-      .eq('id', inviterUserId)
-      .maybeSingle();
-    operatorName = (prof as { full_name: string | null } | null)?.full_name || null;
-  } catch { /* */ }
+  // The operator's name as a visitor may see it (best-effort).
+  const operatorName = (await publicMemberName(config, inviterUserId)) || null;
 
   // Mint a fresh visitor participant token.
   let visitorToken: { token: string; expiresAt: number } | null = null;
@@ -845,25 +837,33 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
     {
       const { checkEntitlementFromDB } = await import('../middleware/featureGating.js');
       const { resolveUsage } = await import('../services/billing/usageResolvers.js');
+      const { isUnreadableEntitlementReason } = await import('../services/billing/entitlementParse.js');
+      // A ceiling or a count that could not be read is not "no limit": try again.
+      const unreadable = (error: 'entitlement_status_unavailable' | 'usage_status_unavailable') =>
+        res.status(503).json({ error, retryable: true });
       const cfg = (req as unknown as ReqWithConfig).serverConfig;
       const wsId = ctx.session.workspace_id;
       try {
         const countEnt = await checkEntitlementFromDB(cfg.supabaseUrl, cfg.supabaseServiceRoleKey, wsId, 'max_call_recordings');
+        if (isUnreadableEntitlementReason(countEnt.reason)) return unreadable('entitlement_status_unavailable');
         if (countEnt.limit !== undefined && countEnt.limit !== -1) {
           const u = await resolveUsage(cfg, wsId, 'max_call_recordings');
-          if (u.supported && u.value >= countEnt.limit) {
+          if (!u.supported) return unreadable('usage_status_unavailable');
+          if (u.value >= countEnt.limit) {
             return res.status(403).json({ error: 'recording_count_limit_reached', limit: countEnt.limit, used: u.value, upgrade_required: true });
           }
         }
         const sizeEnt = await checkEntitlementFromDB(cfg.supabaseUrl, cfg.supabaseServiceRoleKey, wsId, 'max_call_recording_storage_mb');
+        if (isUnreadableEntitlementReason(sizeEnt.reason)) return unreadable('entitlement_status_unavailable');
         if (sizeEnt.limit !== undefined && sizeEnt.limit !== -1) {
           const u = await resolveUsage(cfg, wsId, 'max_call_recording_storage_mb');
-          if (u.supported && u.value >= sizeEnt.limit) {
+          if (!u.supported) return unreadable('usage_status_unavailable');
+          if (u.value >= sizeEnt.limit) {
             return res.status(403).json({ error: 'recording_storage_limit_reached', limit_mb: sizeEnt.limit, used_mb: u.value, upgrade_required: true });
           }
         }
-      } catch (e: unknown) {
-        return res.status(403).json({ error: 'recording_disabled', message: `entitlement_check_failed:${String(e instanceof Error ? e.message : e)}` });
+      } catch {
+        return unreadable('entitlement_status_unavailable');
       }
     }
     const overrides = await loadWorkspaceCallOverrides((req as unknown as ReqWithConfig).serverConfig, ctx.session.workspace_id);

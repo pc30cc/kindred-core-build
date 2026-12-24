@@ -35,6 +35,12 @@ final class EmailTests: XCTestCase {
 
     // MARK: Reader
 
+    func testTextOfAMailIsNeverMarkupWhateverStandsBesideIt() {
+        // An Arabic number sign joins what follows it into one character.
+        XCTAssertEqual(EmailHTML.escape("\u{0600}<b>\u{0301}&\u{0600}\""), "\u{0600}&lt;b&gt;\u{0301}&amp;\u{0600}&quot;")
+        XCTAssertEqual(EmailHTML.escape("a < b & \"c\""), "a &lt; b &amp; &quot;c&quot;")
+    }
+
     func testOnlyAttachmentsShownInPlaceLoseTheirChip() throws {
         let json = #"""
         {"thread":{"id":"t"},"messages":[{"id":"m","html_body":"<p><img src=\"cid:img1\"><img src=\"cid:img2\"></p>","attachments":[
@@ -145,5 +151,57 @@ final class EmailTests: XCTestCase {
         drafts.keep(reply("newer"), for: "t1")
         drafts.failed(reply("hello"), in: "t1")
         XCTAssertEqual(drafts.take("t1")?.text, "newer")
+    }
+
+    // MARK: Mails that did not go out
+
+    func testAMailThatFailedAfterItsMailboxWasGoneWaitsForTheNextOne() {
+        var unsent = UnsentMail()
+        unsent.keep(reply("to thread a"), for: "a", in: "w1")
+        XCTAssertNil(unsent.takeReply("b", in: "w1"))
+        XCTAssertNil(unsent.takeReply("a", in: "w2"))
+        XCTAssertEqual(unsent.takeReply("a", in: "w1")?.text, "to thread a")
+        XCTAssertNil(unsent.takeReply("a", in: "w1"))
+
+        // Two new mails that both failed are both there, one after the other, with what they were given.
+        unsent.keep(NewMailDraft(to: "a@x.example", bcc: "b@x.example", subject: "Offer", text: "first"), in: "w1")
+        unsent.keep(NewMailDraft(text: "second"), in: "w1")
+        XCTAssertNil(unsent.takeNew(in: "w2"))
+        let first = unsent.takeNew(in: "w1")
+        XCTAssertEqual(first?.text, "first")
+        XCTAssertEqual(first?.subject, "Offer")
+        XCTAssertEqual(first?.bcc, "b@x.example")
+        XCTAssertEqual(unsent.takeNew(in: "w1")?.text, "second")
+        XCTAssertNil(unsent.takeNew(in: "w1"))
+    }
+
+    func testAMailboxThatGoesHandsItsRepliesOver() {
+        var drafts = ReplyDrafts()
+        var draft = reply("with files")
+        draft.attachments = [OutgoingAttachment(name: "there.txt", mime: "text/plain", size: 1,
+                                                staged: StagedEmailAttachment(storageKey: "k", filename: "there.txt", contentType: "text/plain")),
+                             OutgoingAttachment(name: "on its way.txt", mime: "text/plain", size: 1)]
+        drafts.keep(draft, for: "a")
+        let all = drafts.takeAll()
+        XCTAssertEqual(all.map(\.thread), ["a"])
+        // The file that had not arrived is said to have failed: nobody hears of its end any more.
+        XCTAssertEqual(all.first?.draft.attachments.map(\.failed), [false, true])
+        XCTAssertNil(drafts.take("a"))
+    }
+
+    func testTheMailboxOpenedNextSaysItOnce() {
+        var unsent = UnsentMail()
+        unsent.say("not sent", in: "w1")
+        XCTAssertNil(unsent.takeNotice(in: "w2"))
+        XCTAssertEqual(unsent.takeNotice(in: "w1"), "not sent")
+        XCTAssertNil(unsent.takeNotice(in: "w1"))
+    }
+
+    /// The line that says a new mail is kept names the button that brings it back.
+    func testTheKeptNewMailIsFoundBehindItsButton() {
+        for language in Language.allCases {
+            let s = Strings(language)
+            XCTAssertTrue(s["emailDraftKeptNew"].contains(s["newEmail"]), s["emailDraftKeptNew"])
+        }
     }
 }

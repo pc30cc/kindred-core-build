@@ -5,6 +5,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { loadAlertFlags, runAlertCycle } from './alerting.js';
+import { resolveAlertsWhileOff } from './alertEvaluator.js';
 import { emitLog } from './metrics.js';
 import { acquireTickerLease, releaseTickerLease } from './tickerLease.js';
 
@@ -12,6 +13,8 @@ const LEASE_NAME = 'alerting';
 
 const TICK_MS = 60 * 1000; // 60s
 let timer: ReturnType<typeof setInterval> | null = null;
+/** The alerts open when alerting was switched off have been ended. */
+let endedWhileOff = false;
 
 export function startAlertingTicker(config: ServerConfig): void {
   if (timer) return;
@@ -28,7 +31,19 @@ async function runOnce(config: ServerConfig): Promise<void> {
   // is cached for 60s and falls back to "enabled" on error, so this adds no
   // query to a normal cycle and never skips one by accident.
   const flags = await loadAlertFlags(config);
-  if (!flags.alertingEnabled) return;
+  if (!flags.alertingEnabled) {
+    // Once per process, after its own last pass: another replica may still
+    // run one on settings it read up to a minute ago.
+    if (endedWhileOff) return;
+    try {
+      await resolveAlertsWhileOff(config);
+      endedWhileOff = true;
+    } catch (err) {
+      emitLog(config, 'warn', 'alert_switch_off_failed', { error: err?.message || 'unknown' });
+    }
+    return;
+  }
+  endedWhileOff = false;
 
   let leased = false;
   try {

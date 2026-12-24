@@ -18,7 +18,7 @@
  *     (lease lost) aborts immediately without further deletes/persists
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { runScopeCleanupTick, emptyScopeProgress, type ScopeCleanupState, type CleanupScope } from '../../../server/services/storage/scopeCleanupEngine';
+import { runScopeCleanupTick, emptyScopeProgress, OWN_STORAGE_MAX_LISTINGS, OWN_STORAGE_TICK_MS, type ScopeCleanupState, type CleanupScope } from '../../../server/services/storage/scopeCleanupEngine';
 
 const CFG_A = { provider: 's3' as const, bucket: 'bucket-a', accessKeyId: 'a', secretAccessKey: 'a' };
 const CFG_B = { provider: 's3' as const, bucket: 'bucket-b', accessKeyId: 'b', secretAccessKey: 'b' };
@@ -408,5 +408,52 @@ describe('runScopeCleanupTick — unreachable storage never blocks deletion fore
 
     expect(outcome.kind).toBe('advance');
     expect(listWithConfigMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('runScopeCleanupTick — a storage that does not answer properly', () => {
+  const OWN = { ...CFG_A, bucket: 'own', untrustedEndpoint: true };
+  const tick = (config: typeof CFG_A, state: ScopeCleanupState) => runScopeCleanupTick({
+    scopes: [scope('privacy_export', config)], prefix: PREFIX, state, maxDeleteAttemptsPerKey: 3, heartbeat: async () => true, persist,
+  });
+
+  it('a delete that ends without an answer is a failed attempt, recorded like any other', async () => {
+    listWithConfigMock.mockResolvedValueOnce({ success: true, keys: [`${PREFIX}a.zip`], nextCursor: null });
+    deleteWithConfigMock.mockRejectedValue(new Error('provider request timed out after 60000ms'));
+    const state: ScopeCleanupState = {};
+    const outcome = await tick(CFG_A, state);
+    expect(outcome.kind).toBe('error');
+    expect(deleteWithConfigMock).toHaveBeenCalledTimes(3);
+    expect(state.privacy_export.failures).toBe(1);
+    expect(state.privacy_export.error).toMatch(/timed out/);
+  });
+
+  it("the workspace's own storage is given up when its listing never ends", async () => {
+    listWithConfigMock.mockImplementation(async () => ({ success: true, keys: [], nextCursor: 'more' }));
+    const state: ScopeCleanupState = {};
+    let ticks = 0;
+    while ((await tick(OWN, state)).kind === 'progress') if (++ticks > 100) break;
+    expect(ticks).toBe(OWN_STORAGE_MAX_LISTINGS);
+    expect(state.privacy_export.status).toBe('skipped_unreachable');
+  });
+
+  it("the platform's storage is walked to the end, however long it is", async () => {
+    listWithConfigMock.mockImplementation(async () => ({ success: true, keys: [], nextCursor: 'more' }));
+    const state: ScopeCleanupState = {};
+    for (let i = 0; i < OWN_STORAGE_MAX_LISTINGS + 5; i++) expect((await tick(CFG_A, state)).kind).toBe('progress');
+    expect(state.privacy_export.status).toBe('in_progress');
+  });
+
+  it("the workspace's own storage is given up when its deletes do not end within a tick", async () => {
+    listWithConfigMock.mockResolvedValue({ success: true, keys: Array.from({ length: 50 }, (_, i) => `${PREFIX}${i}.zip`), nextCursor: null });
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    deleteWithConfigMock.mockImplementation(async () => { now += 14_000; return { success: true }; });
+    const state: ScopeCleanupState = {};
+    const outcome = await tick(OWN, state);
+    clock.mockRestore();
+    expect(outcome.kind).toBe('advance');
+    expect(deleteWithConfigMock.mock.calls.length).toBeLessThanOrEqual(OWN_STORAGE_TICK_MS / 14_000 + 1);
+    expect(state.privacy_export.status).toBe('skipped_unreachable');
   });
 });

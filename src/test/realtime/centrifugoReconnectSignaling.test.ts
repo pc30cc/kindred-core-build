@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Regression coverage for the operator-side Centrifugo reconnect-labeling
  * fix (round 2). Drives the REAL CentrifugoClientProvider through a mocked
@@ -92,9 +93,9 @@ class MockSocket {
     (this.listeners.open || []).forEach((cb) => cb());
   }
   /** Test helper: simulate an unexpected server-side / network close. */
-  triggerUnexpectedClose(): void {
+  triggerUnexpectedClose(code = 1006): void {
     this.readyState = 3;
-    this.onclose?.({ code: 1006, reason: 'abnormal' });
+    this.onclose?.({ code, reason: 'abnormal' });
   }
   /**
    * Test helper: the socket dies before it ever fires 'open' — the real
@@ -215,6 +216,22 @@ describe('CentrifugoClientProvider — reconnect signaling contract', () => {
     await connectAndOpen();
     expect(reconnectSignalCalls()).toHaveLength(0);
     expect(fullReconnectNegotiations()).toHaveLength(0);
+  });
+
+  it('comes back with new connection and channel tokens after the server closed it for a change of rights', async () => {
+    const { socket } = await connectAndOpen();
+    const channelTokens = () => fetchCalls.filter((c) => c.url.includes('/operator-inbox-subscribe')).length;
+    const before = channelTokens();
+    // The code server/services/realtime/memberConnections.ts closes with.
+    socket.triggerUnexpectedClose(4100);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await flushMicrotasks(6);
+    expect(fullReconnectNegotiations()).toHaveLength(1);
+    const next = MockSocket.instances[MockSocket.instances.length - 1];
+    next.triggerOpen();
+    await flushMicrotasks(12);
+    expect(next.sent.some((f) => f.subscribe)).toBe(true);
+    expect(channelTokens()).toBe(before + 1);
   });
 
   it('a genuine first reconnect re-negotiates and reports itself as intent:reconnect', async () => {

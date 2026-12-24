@@ -169,6 +169,7 @@ export async function runDeliveryStage(
       agentName: display.agentName,
       agentLogoUrl: display.agentLogoUrl,
       decisionType: strategy.decisionType,
+      requiresBusinessKnowledge: strategy.requiresBusinessKnowledge,
       // Only this insert (the auto reply) carries the order card; handoff,
       // intro, limit and suggestion messages never do.
       orderCard: generation.orderCard ?? null,

@@ -38,9 +38,11 @@ class SayNowTest {
     private class DictationApi : ScriptedApi() {
         val ids = mutableListOf<String>()
         var failure: Throwable? = null
+        var whileWriting: () -> Unit = {}
 
         override suspend fun aiSayNow(conversationId: String, body: String, voice: SayNowVoice, clientMessageId: String) {
             ids += clientMessageId
+            whileWriting()
             failure?.let { throw it }
         }
     }
@@ -100,6 +102,15 @@ class SayNowTest {
 
         assertEquals(4, api.ids.size)
         assertEquals(4, api.ids.toSet().size)
+    }
+
+    /** The AI takes a while, and the box stays open: only the words it was given leave it. */
+    @Test
+    fun `words added while the AI writes are the next message, without the ones it was given`() = runTest(dispatcher) {
+        val chat = chat()
+        api.whileWriting = { chat.setDraft("We ship on Monday and ask for their number") }
+        dictate(chat, "We ship on Monday")
+        assertEquals("and ask for their number", chat.draft.value)
     }
 
     /**

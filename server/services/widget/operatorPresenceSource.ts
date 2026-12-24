@@ -54,8 +54,8 @@ import { getServiceClient } from '../../supabase.js';
 import {
   getCentrifugoDriver,
   loadRealtimeConfig,
-  resolveRealtimeProvider,
 } from '../realtime/index.js';
+import { resolveActiveTransport } from '../realtime/activeTransport.js';
 
 import { buildOperatorPresenceChannelName } from '../realtime/types.js';
 
@@ -284,7 +284,7 @@ async function resolvePresenceState(
       cfg.vendor === 'centrifugo' &&
       cfg.centrifugo?.presence_enabled === true;
 
-    const resolved = await resolveRealtimeProvider(config);
+    const resolved = await resolveActiveTransport(config);
     const realtimeUsable =
       resolved.effective_vendor === 'centrifugo' &&
       resolved.capabilities.supportsPresence &&

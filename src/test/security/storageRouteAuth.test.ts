@@ -148,7 +148,9 @@ function makeReqRes(opts: {
 }
 
 const validKeyA = `workspace/${WS_A}/uploads/photo.png`;
-const b64 = Buffer.from("hello").toString("base64");
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]);
+const b64 = PNG.toString("base64");
 
 beforeEach(() => {
   state.user = { data: { user: { id: "user-1" } }, error: null };
@@ -210,6 +212,55 @@ describe("storage routes — identity is required", () => {
     await getHandler("post", "/upload")(req, res, () => {});
     expect(get().statusCode).toBe(401);
     expect(uploadFileMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("storage routes — what an upload stores", () => {
+  const upload = async (fileKey: string, bytes: Buffer, contentType?: string) => {
+    const { req, res, get } = makeReqRes({
+      token: "valid.jwt",
+      body: { workspaceId: WS_A, fileKey, data: bytes.toString("base64"), contentType },
+    });
+    await getHandler("post", "/upload")(req, res, () => {});
+    return get();
+  };
+  const stored = () => {
+    const [, sent] = uploadFileMock.mock.calls[0] as unknown as [unknown, { fileKey: string; contentType: string }];
+    return { fileKey: sent.fileKey, contentType: sent.contentType };
+  };
+
+  it.each(["viewer", "agent", "staff", null])("needs the owner or an admin, as a delete does: %s is refused", async (role) => {
+    state.role = role;
+    expect((await upload(validKeyA, PNG, "image/png")).statusCode).toBe(403);
+    expect(uploadFileMock).not.toHaveBeenCalled();
+  });
+
+  it("an admin uploads too", async () => {
+    state.role = "admin";
+    expect((await upload(validKeyA, PNG, "image/png")).statusCode).toBe(200);
+    expect(stored()).toEqual({ fileKey: validKeyA, contentType: "image/png" });
+  });
+
+  it.each([
+    ["a page", "<!doctype html><title>x</title>", "x.html", "text/html"],
+    ["a script", "alert(1)", "x.js", "application/javascript"],
+    ["an SVG", '<svg xmlns="http://www.w3.org/2000/svg"/>', "x.svg", "image/svg+xml"],
+    ["a page called a picture", "<!doctype html><title>x</title>", "x.png", "image/png"],
+    ["an animated GIF", "GIF89a....", "x.gif", "image/gif"],
+  ])("keeps a PNG, JPEG or WebP picture only: %s is refused", async (_what, text, name, contentType) => {
+    const r = await upload(`workspace/${WS_A}/telegram/${name}`, Buffer.from(text), contentType);
+    expect(r).toEqual({ statusCode: 415, jsonBody: { success: false, error: "unsupported_image_type" } });
+    expect(uploadFileMock).not.toHaveBeenCalled();
+  });
+
+  it("names it by its bytes: the type sent and the key's own ending do not count", async () => {
+    expect((await upload(`workspace/${WS_A}/telegram/bot-avatar-1.html`, JPEG, "text/html")).statusCode).toBe(200);
+    expect(stored()).toEqual({ fileKey: `workspace/${WS_A}/telegram/bot-avatar-1.jpg`, contentType: "image/jpeg" });
+  });
+
+  it.each(["bot-avatar", "v1.2/bot-avatar", ".png"])("a key without an ending gets one (%s)", async (name) => {
+    expect((await upload(`workspace/${WS_A}/${name}`, PNG)).statusCode).toBe(200);
+    expect(stored().fileKey).toBe(`workspace/${WS_A}/${name === ".png" ? ".png" : `${name}.png`}`);
   });
 });
 

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Focused behavioral regression coverage for a P1 visitor-visibility bug:
  * GET /api/widget/identity/history returned internal staffing/system
@@ -58,7 +59,7 @@ function seedMessage(
 
 function makeFakeSupabase() {
   function conversationMessagesBuilder() {
-    let filters: Array<(m: FakeMessage) => boolean> = [];
+    const filters: Array<(m: FakeMessage) => boolean> = [];
     const orders: Array<{ col: keyof FakeMessage; asc: boolean }> = [];
     let max = Infinity;
     const rows = () => messages.filter((m) => filters.every((f) => f(m))).sort((x, y) => {

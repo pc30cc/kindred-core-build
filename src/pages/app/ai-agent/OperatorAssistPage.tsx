@@ -28,16 +28,12 @@ export default function OperatorAssistPage() {
   };
 
   const [enabled, setEnabled] = useState(false);
-  const [allowInsert, setAllowInsert] = useState(true);
-  const [allowRegen, setAllowRegen] = useState(true);
   const [showSources, setShowSources] = useState(true);
 
   useEffect(() => {
     const s = data?.settings as any;
     if (!s) return;
-    setEnabled(s.mode === 'suggest_only' || s.allow_suggestions_after_takeover === true || s.show_sources_to_operator === true);
-    setAllowInsert(true);
-    setAllowRegen(true);
+    setEnabled(s.allow_suggestions_after_takeover !== false);
     setShowSources(!!s.show_sources_to_operator);
   }, [data]);
 
@@ -84,8 +80,6 @@ export default function OperatorAssistPage() {
         </CardHeader>
         <CardContent className="space-y-2">
           <Row label={tr('row.enable', 'Enable Operator Assist')} value={enabled} onChange={setEnabled} />
-          <Row label={tr('row.insert', 'Allow agents to insert suggestions')} value={allowInsert} onChange={setAllowInsert} />
-          <Row label={tr('row.regen', 'Allow agents to regenerate suggestions')} value={allowRegen} onChange={setAllowRegen} />
           <Row label={tr('row.sources', 'Show source used for suggestion')} value={showSources} onChange={setShowSources} />
           <div className="flex justify-end pt-3">
             <Button onClick={onSave} disabled={update.isPending} size="lg" className="shadow-lg shadow-primary/20">

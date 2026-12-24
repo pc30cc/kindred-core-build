@@ -16,6 +16,7 @@ export function useUpdateAiAgentSettings(workspaceId: string | undefined) {
     onSuccess: (data) => {
       qc.setQueryData(['ai-agent', 'settings', workspaceId], data);
       qc.invalidateQueries({ queryKey: ['ai-agent', 'diagnostics', workspaceId] });
+      qc.invalidateQueries({ queryKey: ['ai-agent-capabilities', workspaceId] });
     },
   });
 }

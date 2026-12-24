@@ -8,7 +8,8 @@
  *     part alone: "A&B" in a subject, and the link's "&p=e" in the text
  *     part, used to read "A&amp;B" and "&amp;p=e";
  *   - {role} is the role's name as the panel shows it ("Operator", never
- *     "agent"), and {expiry} the invitation's end in the reader's calendar;
+ *     "agent"), and {expiry} the invitation's end in the reader's calendar, on
+ *     the edition's clock (Tehran; UTC in the International one, and said);
  *     both, and "a team member" for an inviter with no name, go in every
  *     language (localizedData), since the core picks the template's language
  *     at send time;
@@ -33,6 +34,10 @@ const h = vi.hoisted(() => ({
   sendEmail: vi.fn(),
   /** The platform's visitor languages (server/services/platformRegion.ts); null: every language. */
   visitorLocales: null as string[] | null,
+  edition: 'international' as 'iran' | 'international' | null,
+  /** An OTP job is handed out instead of the invitation's, at this attempt. */
+  otpAttempt: 0,
+  otpFailures: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock('../../server/supabase.js', () => ({
@@ -40,6 +45,18 @@ vi.mock('../../server/supabase.js', () => ({
     rpc: async (fn: string, args: Record<string, unknown>) => {
       if (fn === 'claim_invitation_jobs') {
         const channels = args._channels as string[];
+        if (h.otpAttempt > 0) {
+          if (!channels.includes('otp_email') || h.jobHanded) return { data: [], error: null };
+          h.jobHanded = true;
+          // attempt_count as claim_invitation_jobs returns it: this attempt included.
+          return {
+            data: [{
+              id: 'job-otp', claim_token: 'claim-otp', channel: 'otp_email', invitation_id: 'inv-1', locale: h.locale,
+              attempt_count: h.otpAttempt, max_attempts: 3, notification_generation: 1,
+            }],
+            error: null,
+          };
+        }
         if (!channels.includes('email') || h.jobHanded) return { data: [], error: null };
         h.jobHanded = true;
         return {
@@ -54,12 +71,23 @@ vi.mock('../../server/supabase.js', () => ({
         return {
           data: {
             cancelled: false, email: 'invitee@example.org', phone: '', first_name: 'Sam\nLee', workspace_name: h.workspaceName,
-            workspace_id: 'ws-1', role: 'agent', locale: h.locale, expires_at: h.expiresAt, time_zone: 'UTC',
+            // The keys the database function answers with: no time zone among them.
+            workspace_id: 'ws-1', role: 'agent', locale: h.locale, expires_at: h.expiresAt,
           },
           error: null,
         };
       }
       if (fn === 'wi_job_still_sendable') return { data: true, error: null };
+      if (fn === 'wi_otp_job_sendable') {
+        return {
+          data: { sendable: true, key_version: 1, invitation_id: 'inv-1', otp_id: 'otp-1', locale: h.locale, workspace_id: 'ws-1', email: 'invitee@example.org' },
+          error: null,
+        };
+      }
+      if (fn === 'wi_fail_otp_job_atomic') {
+        h.otpFailures.push(args);
+        return { data: { applied: true }, error: null };
+      }
       if (fn === 'wi_complete_invitation_job') {
         h.completions.push(args);
         return { data: { applied: true }, error: null };
@@ -82,7 +110,7 @@ vi.mock('../../server/supabase.js', () => ({
 }));
 vi.mock('../../server/services/email/index.js', () => ({ sendEmail: h.sendEmail }));
 vi.mock('../../server/services/platformRegion.js', () => ({
-  getPlatformEditionOrNull: async () => 'international',
+  getPlatformEditionOrNull: async () => h.edition,
   clampLocaleToPlatformRegion: async (_config: unknown, locale: string) =>
     !h.visitorLocales || h.visitorLocales.includes(locale) ? locale : h.visitorLocales[0],
 }));
@@ -91,6 +119,8 @@ vi.mock('../../server/services/invitations/tokens.js', async (importOriginal) =>
   currentKeyVersion: () => 1,
   hasDerivationKey: () => true,
   deriveEmailToken: () => 'tok123',
+  hasOtpKey: () => true,
+  deriveOtpCode: () => '123456',
   resolveAppBaseUrl: async () => 'https://app.example.com',
 }));
 
@@ -112,6 +142,9 @@ beforeEach(() => {
   h.expiresAt = '2026-11-06T10:00:00Z';
   h.sendEmail.mockReset();
   h.visitorLocales = null;
+  h.edition = 'international';
+  h.otpAttempt = 0;
+  h.otpFailures.length = 0;
 });
 
 describe('the invitation e-mail', () => {
@@ -123,7 +156,7 @@ describe('the invitation e-mail', () => {
       inviter: 'Dana Admin',
       action_url: 'https://app.example.com/invite#token=tok123&p=e',
       role: 'Operator',
-      expiry: 'November 6, 2026 at 10:00 AM',
+      expiry: 'November 6, 2026 at 10:00 AM UTC',
     });
     expect(request).not.toHaveProperty('htmlData');
     expect(request.templateData).not.toHaveProperty('brand');
@@ -146,8 +179,24 @@ describe('the invitation e-mail', () => {
     // The International edition (mocked): Gregorian, also in Persian.
     expect(request.localizedData.fa.expiry).toContain('۲۰۲۶');
     expect(request.localizedData.tr.expiry).toContain('2026');
+    // UTC is not the reader's own clock: every language names it, as the compiled fallback does.
+    for (const lc of ['en', 'fa', 'tr']) expect(request.localizedData[lc].expiry).toContain('UTC');
+    expect(request.text).toContain('10:00 AM UTC');
     // The inviter has a name: no fallback words for it.
     expect(request.localizedData.fa).not.toHaveProperty('inviter');
+  });
+
+  it.each(['iran', null] as const)('the end is told on Tehran\'s clock in the Iranian edition (and while the edition is unknown): %s', async (edition) => {
+    h.edition = edition;
+    h.locale = 'fa';
+    h.expiresAt = '2026-12-30T21:15:00Z';
+    const { request } = await runOnce({ success: true, provider: 'smtp' });
+    // 21:15 UTC is 00:45 of the next day there.
+    expect(request.templateData.expiry).toContain('۱۰ دی ۱۴۰۵');
+    expect(request.templateData.expiry).toMatch(/۰?۰:۴۵/);
+    expect(request.localizedData.en.expiry).toBe('December 31, 2026 at 12:45 AM');
+    // The compiled fallback says the same.
+    expect(request.text).toContain('۱۰ دی ۱۴۰۵');
   });
 
   it('an invitation with no end date says so, in each language', async () => {
@@ -197,6 +246,24 @@ describe('what the worker does with the result', () => {
   it('a failure that can pass is retried on the outbox schedule', async () => {
     const { completion } = await runOnce({ success: false, provider: 'smtp', errorCode: 'timeout', permanent: false, error: 'timeout: no answer' });
     expect(completion).toMatchObject({ _outcome: 'retry', _error_code: 'EMAIL_SEND_FAILED', _retry_in_seconds: 60 });
+  });
+});
+
+describe('the one-time code mail', () => {
+  const outage = { success: false, provider: 'smtp', errorCode: 'timeout', permanent: false, error: 'timeout: no answer' };
+
+  it('is tried as many times as its job allows: the second failure that can pass is retried, the code kept', async () => {
+    h.otpAttempt = 2;
+    const { completion } = await runOnce(outage);
+    expect(completion).toMatchObject({ _outcome: 'retry', _error_code: 'OTP_SEND_FAILED', _retry_in_seconds: 60 });
+    expect(h.otpFailures).toEqual([]);
+  });
+
+  it('the last attempt ends the job and the code', async () => {
+    h.otpAttempt = 3;
+    await runOnce(outage);
+    expect(h.completions).toEqual([]);
+    expect(h.otpFailures).toMatchObject([{ _outcome: 'permanently_failed', _error_code: 'OTP_SEND_FAILED' }]);
   });
 });
 

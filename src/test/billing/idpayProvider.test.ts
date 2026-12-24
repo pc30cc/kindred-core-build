@@ -279,6 +279,11 @@ describe('idpay verifyPayment', () => {
     await expect(idpayProvider.verifyPayment!(config, verifyParams)).resolves.toMatchObject({ verified: false, status: 'failed' });
   });
 
+  it.each([[403], [429], [500]])('a number that is no payment status (an HTTP error body, %s) ends nothing', async (status) => {
+    mockJson({ status, title: 'error' });
+    await expect(idpayProvider.verifyPayment!(config, verifyParams)).resolves.toMatchObject({ verified: false, status: 'pending' });
+  });
+
   it.each([['100'], ['101'], [{ code: 100 }], [true], [undefined]])(
     'settles nothing and ends nothing on a non-numeric status %#',
     async (status) => {

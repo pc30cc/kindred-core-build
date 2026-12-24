@@ -255,6 +255,7 @@ export async function startHarness(dsn: string): Promise<Harness> {
   const { workspacesRouter } = await import('../../../server/routes/workspaces.js');
   const { workspaceMembersRouter } = await import('../../../server/routes/workspaceMembers.js');
   const { workspaceInvitationsRouter } = await import('../../../server/routes/workspaceInvitations.js');
+  const { workspaceDepartmentsRouter } = await import('../../../server/routes/workspaceDepartments.js');
 
   let baseUrl = '';
   const app = express();
@@ -273,6 +274,7 @@ export async function startHarness(dsn: string): Promise<Harness> {
   app.use('/api/workspaces', workspacesRouter);
   app.use('/api/workspace-members', workspaceMembersRouter);
   app.use('/api/workspace-invitations', workspaceInvitationsRouter);
+  app.use('/api/workspace-departments', workspaceDepartmentsRouter);
 
   const server = http.createServer(app).listen(0);
   await new Promise<void>((r) => server.once('listening', () => r()));

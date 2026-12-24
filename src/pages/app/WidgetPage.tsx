@@ -458,8 +458,13 @@ function WidgetPageContent() {
     [urls, workspace?.id, platformWidget?.embed_header_comment, platformWidget?.embed_footer_comment],
   );
 
-  const handleCopy = (variant: 'window' | 'script') => {
-    navigator.clipboard.writeText(variant === 'window' ? windowEmbedCode : scriptTagEmbedCode);
+  const handleCopy = async (variant: 'window' | 'script') => {
+    try {
+      await navigator.clipboard.writeText(variant === 'window' ? windowEmbedCode : scriptTagEmbedCode);
+    } catch {
+      toast({ title: t('common.copyFailed'), variant: 'destructive' });
+      return;
+    }
     setCopiedVariant(variant);
     toast({ title: t('common.copied') });
     setTimeout(() => setCopiedVariant(null), 2000);

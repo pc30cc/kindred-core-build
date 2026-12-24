@@ -24,6 +24,7 @@ import { LANGUAGES } from '@/i18n'
 import type { DesktopSettings } from '../../../../shared/ipc'
 import { useApp, currentUser, displayNameOf, type Appearance } from '@/store/app'
 import { useT } from '@/hooks/useT'
+import { forgetWithAccount } from '@/lib/accountData'
 import { deviceLabel, errorText, fullDateTime } from '@/lib/format'
 import { Avatar, Flag } from '@/components/Avatar'
 import { BrandMark } from '@/components/Brand'
@@ -106,7 +107,7 @@ function AccountPage() {
   async function save() {
     setSaving(true)
     try {
-      const updated = await api.updateProfile(name.trim() || null, null)
+      const updated = await api.updateProfile(name.trim() || null)
       setAccount(updated)
       adoptProfile(updated.profile ?? null)
       toast.success(t('saved'))
@@ -320,6 +321,9 @@ function AvailabilityPage() {
 // ---------------------------------------------------------------------------
 
 const prefsCache: { value: NotificationPrefs | null } = { value: null }
+forgetWithAccount(() => {
+  prefsCache.value = null
+})
 
 function NotificationsPage() {
   const t = useT()
@@ -571,7 +575,7 @@ function DeleteAccount({ open, onClose }: { open: boolean; onClose: () => void }
         {owns ? (
           <>
             <div className="mt-3 font-semibold">{t('deleteAccountOwnsTitle')}</div>
-            <p className="mt-1 text-[13.5px] text-fg-2">{t('deleteAccountOwnsBody', { workspaces: owns.join('، ') })}</p>
+            <p className="mt-1 text-[13.5px] text-fg-2">{t('deleteAccountOwnsBody', { workspaces: owns.join(language === 'fa' ? '، ' : ', ') })}</p>
             <div className="mt-5 flex justify-end">
               <Button onClick={onClose}>{t('ok')}</Button>
             </div>

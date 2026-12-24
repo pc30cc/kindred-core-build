@@ -141,11 +141,8 @@ vi.mock('../../../server/lib/workspaceAuth.js', async (orig) => ({
 
 vi.mock('../../../server/services/auth/sessions.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/auth/sessions.js')>()),
-  validateSessionToken: async (_config: unknown, token: string, opts: { throwOnReadError?: boolean } = {}) => {
-    if (state.sessionsDown) {
-      if (opts.throwOnReadError) throw new Error('auth_sessions read failed');
-      return null;
-    }
+  validateSessionToken: async (_config: unknown, token: string) => {
+    if (state.sessionsDown) throw new Error('auth_sessions read failed');
     const userId = state.sessions.get(token);
     return userId ? { userId, email: `${userId}@test.local` } : null;
   },

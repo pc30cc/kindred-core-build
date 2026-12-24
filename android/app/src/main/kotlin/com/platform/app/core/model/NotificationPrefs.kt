@@ -37,6 +37,13 @@ data class NotificationPrefs(
     /** Whether a colleague's internal note is worth waking someone for. */
     @SerialName("push_internal_notes") val pushInternalNotes: Boolean? = null,
 
+    /** A colleague's message, or their call that was missed. */
+    @SerialName("push_team_chat") val pushTeamChat: Boolean? = null,
+    /** A conversation handed to this operator. */
+    @SerialName("push_assignments") val pushAssignments: Boolean? = null,
+    /** New mail in the shared inbox. */
+    @SerialName("push_email") val pushEmail: Boolean? = null,
+
     @SerialName("push_when_online") val pushWhenOnline: Boolean? = null,
     @SerialName("push_when_offline") val pushWhenOffline: Boolean? = null,
     @SerialName("play_sound") val playSound: Boolean? = null,
@@ -120,6 +127,9 @@ data class NotificationPrefsUpdate(
     @SerialName("push_scope") val pushScope: String? = null,
     @SerialName("push_preview") val pushPreview: Boolean? = null,
     @SerialName("push_internal_notes") val pushInternalNotes: Boolean? = null,
+    @SerialName("push_team_chat") val pushTeamChat: Boolean? = null,
+    @SerialName("push_assignments") val pushAssignments: Boolean? = null,
+    @SerialName("push_email") val pushEmail: Boolean? = null,
     @SerialName("push_when_online") val pushWhenOnline: Boolean? = null,
     @SerialName("push_when_offline") val pushWhenOffline: Boolean? = null,
     @SerialName("play_sound") val playSound: Boolean? = null,

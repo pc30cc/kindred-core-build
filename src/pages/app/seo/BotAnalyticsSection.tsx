@@ -11,7 +11,7 @@
  * against a maintained bot signature table
  * (server/services/botAnalytics/signatures.ts) — nothing is simulated.
  */
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Bot, Sparkles, Search, Wrench, Share2, HelpCircle, UploadCloud, FileText, Trash2,
   AlertTriangle, Globe2, Layers,
@@ -34,6 +34,7 @@ import {
   useBotOverview, useBotCategories, useCrawledPages, useAiBots,
   useBotImports, useUploadBotLog, useDeleteBotImport, useBotAnalyticsLimits,
 } from '@/hooks/useBotAnalytics';
+import { useAnalyticsRange, type RangePreset } from '@/hooks/useAnalyticsRange';
 import { BotAnalyticsApiError } from '@/lib/botAnalytics-api';
 import { GradientStatCard } from './SeoPage';
 import { useArtCharts } from '@/themes/art/charts/useArtCharts';
@@ -44,19 +45,7 @@ import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip,
 } from 'recharts';
 
-// ─── Date range (mirrors WebAnalyticsSection.tsx) ──────────────────────
-
-type RangePreset = '7d' | '28d' | '90d';
-
-function isoDate(d: Date): string { return d.toISOString().slice(0, 10); }
-
-function rangeForPreset(preset: RangePreset): { startDate: string; endDate: string } {
-  const end = new Date();
-  const days = preset === '7d' ? 7 : preset === '28d' ? 28 : 90;
-  const start = new Date(end);
-  start.setUTCDate(start.getUTCDate() - (days - 1));
-  return { startDate: isoDate(start), endDate: isoDate(end) };
-}
+// ─── Formatting ─────────────────────────────────────────────────────────
 
 function formatCompact(v: number): string {
   return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(v);
@@ -97,7 +86,7 @@ export function BotAnalyticsSection({ workspaceId, subsectionKey }: { workspaceI
 function BotAnalyticsInner({ workspaceId, subsectionKey }: { workspaceId: string; subsectionKey: string }) {
   const { t } = useTranslation();
   const [preset, setPreset] = useState<RangePreset>('28d');
-  const range = useMemo(() => rangeForPreset(preset), [preset]);
+  const range = useAnalyticsRange(preset);
 
   return (
     <div className="flex flex-col gap-4">

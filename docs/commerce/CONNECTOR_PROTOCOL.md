@@ -43,6 +43,12 @@ POST /wp-json/webyar/v1/orders/verify-contact
 GET  /wp-json/webyar/v1/catalog/export
 ```
 
+A route is requested at the shop's recorded address
+(`commerce_connections.store_id`, `server/services/commerce/storeAddress.ts`),
+which may name a folder (`https://example.com/shop/wp-json/…`). The signed
+path is always the one above: the plugin signs its route and never sees the
+folder.
+
 Every route: `permission_callback` requires a valid signed request (never
 `__return_true`), Zod-equivalent PHP schema validation on input, a fixed
 response shape (never a raw WooCommerce object dump), and per-route rate
@@ -131,6 +137,8 @@ type Money = { amountMinor: string; currency: string };
 (e.g. IRR has no minor unit in WooCommerce's usual configuration — the
 adapter stores the exact value WooCommerce reports and never invents a
 cents-based conversion). No floating-point money anywhere in the pipeline.
+A WooCommerce product's price is the one its page shows, with or without tax
+([WOOCOMMERCE.md](WOOCOMMERCE.md), "Which price is told").
 
 ## Canonical product / variant contracts
 
@@ -155,7 +163,7 @@ type CommerceEvent = {
       | 'stock.changed'
       | 'order.created' | 'order.updated' | 'order.status_changed';
   entity_id: string;
-  entity_version: string;    // WooCommerce updated_at (ISO 8601 UTC) — used for out-of-order protection
+  entity_version: string;    // WooCommerce updated_at, or the later moment every price changed (ISO 8601 UTC) — used for out-of-order protection
   occurred_at: string;       // ISO 8601 UTC
   protocol_version: 'webyar-commerce/1';
   payload: Record<string, unknown>; // bounded, normalized, never raw postmeta
@@ -165,7 +173,9 @@ type CommerceEvent = {
 Ingestion (`server/routes/commerce/events.ts`) is idempotent on
 `(installation_id, event_id)` via a unique constraint on
 `commerce_event_receipts` — a duplicate delivery inserts nothing and
-returns the original outcome. Product/stock upserts additionally compare
+returns the original outcome. The plugin sends `product.deleted` for a
+product taken off the shop as well (draft, private, hidden, …), not only for a
+deleted one. Product/stock upserts additionally compare
 `entity_version` against the stored row's `entity_version`: an event whose
 version is older than what's stored is accepted (for idempotency) but
 produces **no state change** — this is what makes out-of-order delivery
@@ -194,7 +204,9 @@ does not (migration 378).
   products at most: past that its job ends as `catalog_too_large` and only a
   sync somebody asks for starts the walk over.
 - **Incremental sync / reconciliation**: bounded query by
-  `modified_after=<last_cursor>`, not a full catalog re-read.
+  `modified_after=<last_cursor>`, not a full catalog re-read. The store
+  answers with its whole catalogue once after its tax settings, tax rates or
+  currency changed: every price did, and no modified date.
 - **Removal by a full sync**: a full sync ("Sync now", or a first sync)
   removes the products the store no longer lists, for a deletion whose event
   never arrived; an incremental one never does. The export is paged by number,

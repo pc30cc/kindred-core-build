@@ -16,6 +16,7 @@ import crypto from 'crypto';
 import { getServiceClient } from '../../supabase.js';
 import type { ServerConfig } from '../../config.js';
 import { readVisitorCookie } from './visitorIdentity.js';
+import { isWidgetConversation } from './visitorConversations.js';
 import { platformSigningSecret } from '../../lib/platformSecret.js';
 import { canonicalWorkspaceId } from '../../lib/workspaceId.js';
 
@@ -228,8 +229,8 @@ export function verifyTokenForRefresh(token: string): TokenResult {
  *   shared     one (IP, workspace) for EVERY request, with a cookie or
  *              without: room for a whole carrier-grade NAT of real visitors,
  *              and the true ceiling of one address, whatever cookies it
- *              minted earlier. `message` and `upload` (AI and storage cost,
- *              OTP mail) get 4x their anonymous cap, the rest 10x.
+ *              minted earlier. `message`, `nudge` and `upload` (AI and storage
+ *              cost, OTP mail) get 4x their anonymous cap, the rest 10x.
  *
  * `config` (GET /config, /manifest, /call-channels) is separate from
  * `bootstrap` (POST /bootstrap only): an older loader asked both on every
@@ -253,6 +254,16 @@ const RATE_LIMITS: Record<string, RateLimitCaps> = {
   // from one address together get only 4x it.
   message:        { window: 60, visitor: 15, anonymous: 15, shared: 60 },
   upload:         { window: 60, visitor: 10, anonymous: 10, shared: 40 },
+  // GET /attachments/:id: opening a thread asks for each of its pictures and
+  // voice notes at once, up to the 200 messages a read returns, and a refused
+  // one shows as broken. Its own bucket, so a thread full of photos never
+  // spends the chat's; under the session's 300 a minute (middleware/
+  // security.ts), which leaves the rest room.
+  attachment_read: { window: 60, visitor: 240, anonymous: 300, shared: 3000 },
+  // POST /nudge/evaluate: each new evaluation is a paid AI answer, so it is
+  // counted per visitor and per address, as messages are. Its own bucket: an
+  // address's nudges never use up its messages.
+  nudge:          { window: 60, visitor: 10, anonymous: 15, shared: 60 },
   // POST /conversations/:id/transcript: a mail to the visitor's address. The
   // durable limits (3 per conversation, 100 per workspace a day) are the
   // ledger's (services/visitorTranscript.ts); this only stops a burst.
@@ -616,7 +627,15 @@ export function resolveWorkspaceId(req: Request, res: Response, candidateWorkspa
 // visitor of `req` (the HttpOnly `dvsid` cookie, or the visitor credential
 // header a browser without that cookie carries; readVisitorCookie), bound to
 // `workspaceId`. It owns a conversation whose metadata.visitor_id is theirs,
-// whose contact is theirs, or whose visitor session is theirs.
+// whose contact is theirs, or whose visitor session is theirs. "Their
+// contact" is the one whose metadata carries their id, or the one their
+// sessions are linked to: a proven identity (a signed store sign-in, a
+// verified address, the continuity cookie) links a second device to the
+// customer's contact, and the thread their list and GET /identity/history
+// hand them there (visitorConversations.ts, the same rule) is theirs to go
+// on in. Never another channel's conversation of that contact
+// (isWidgetConversation), a platform support one above all: the widget reads
+// and writes its own channel only.
 //
 // `visitorId` and `visitorSessionId` are kept in the signature for older
 // callers and prove NOTHING (audit widgetapi-4, 2026-11-04): a visitor id or
@@ -651,6 +670,7 @@ export async function verifyConversationOwnership(
 
   if (!conv) return { valid: false, conversation: null };
   if (conv.workspace_id !== workspaceId) return { valid: false, conversation: null };
+  if (!isWidgetConversation(conv.metadata)) return { valid: false, conversation: null };
 
   // The signed visitor only (see above): never a caller-supplied id.
   let cookieVisitorId: string | null = null;
@@ -704,6 +724,20 @@ export async function verifyConversationOwnership(
     if (session?.visitor_id && candidateVisitorIds.has(session.visitor_id)) {
       return { valid: true, conversation: conv };
     }
+  }
+
+  // The contact this visitor's own sessions are linked to.
+  if (cookieVisitorId && conv.contact_id) {
+    const { data: linked, error: linkedError } = await supabase
+      .from('visitor_sessions')
+      .select('id')
+      .eq('workspace_id', workspaceId)
+      .eq('visitor_id', cookieVisitorId)
+      .eq('contact_id', conv.contact_id)
+      .limit(1)
+      .maybeSingle();
+    if (linkedError) failed = true;
+    if (linked?.id) return { valid: true, conversation: conv };
   }
 
   return failed ? { valid: false, conversation: null, failed } : { valid: false, conversation: null };

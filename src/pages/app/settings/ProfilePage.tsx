@@ -51,6 +51,7 @@ import {
 } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import {
   AlertCircle,
   Camera,
@@ -67,6 +68,11 @@ function splitName(full: string | null | undefined): { first: string; last: stri
   const parts = full.trim().split(/\s+/);
   if (parts.length === 1) return { first: parts[0], last: '' };
   return { first: parts[0], last: parts.slice(1).join(' ') };
+}
+
+/** The one stored name two fields make, blanks as splitName reads them. */
+function joinName(first: string, last: string): string {
+  return `${first} ${last}`.trim().replace(/\s+/g, ' ');
 }
 
 const SUPPORTED_AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
@@ -88,6 +94,7 @@ export default function SettingsProfilePage() {
     return {
       first_name: split.first,
       last_name: split.last,
+      name: joinName(split.first, split.last),
       phone: me?.phone ?? '',
       preferred_locale: me?.profile?.preferred_locale ?? 'en',
     };
@@ -98,12 +105,30 @@ export default function SettingsProfilePage() {
   const [phone, setPhone] = useState(initial.phone);
   const [locale, setLocale] = useState(initial.preferred_locale);
 
+  // A stored value that changed reaches its own field only, and only while
+  // nobody has edited it: one field's save answers while the next is typed.
+  // The server keeps one name, so the split the person typed ("Mary Jane" /
+  // "Smith") stays as long as it makes the stored name.
+  const syncedName = useRef(initial.name);
+  const syncedPhone = useRef(initial.phone);
   useEffect(() => {
-    setFirstName(initial.first_name);
-    setLastName(initial.last_name);
+    const typed = joinName(firstName, lastName);
+    if (typed === initial.name) {
+      syncedName.current = initial.name;
+    } else if (typed === syncedName.current) {
+      syncedName.current = initial.name;
+      setFirstName(initial.first_name);
+      setLastName(initial.last_name);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the stored name changes, not on typing
+  }, [initial.name]);
+  useEffect(() => {
+    if (phone.trim() !== syncedPhone.current && phone.trim() !== initial.phone) return;
+    syncedPhone.current = initial.phone;
     setPhone(initial.phone);
-    setLocale(initial.preferred_locale);
-  }, [initial.first_name, initial.last_name, initial.phone, initial.preferred_locale]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the stored number changes, not on typing
+  }, [initial.phone]);
+  useEffect(() => { setLocale(initial.preferred_locale); }, [initial.preferred_locale]);
 
   const update = useMutation({
     mutationFn: updateAccount,
@@ -165,6 +190,9 @@ export default function SettingsProfilePage() {
       qc.invalidateQueries({ queryKey: ['profile'] });
       toast({ title: t('account.avatarRemoved') });
     },
+    onError: (err: Error) => {
+      toast({ title: t('account.avatarRemoveFailed'), description: settingsErrorMessage(err, t), variant: 'destructive' });
+    },
   });
 
   const onPickAvatar = () => fileInputRef.current?.click();
@@ -182,12 +210,12 @@ export default function SettingsProfilePage() {
 
   // Save handlers
   const saveName = () => {
-    if (firstName === initial.first_name && lastName === initial.last_name) return;
+    if (joinName(firstName, lastName) === initial.name) return;
     update.mutate({ first_name: firstName, last_name: lastName });
   };
   const savePhone = () => {
-    if (phone === initial.phone) return;
-    update.mutate({ phone: phone || null });
+    if (phone.trim() === initial.phone) return;
+    update.mutate({ phone: phone.trim() || null });
   };
   const onLocaleChange = (v: string) => {
     setLocale(v);
@@ -501,13 +529,17 @@ function ChangePasswordDialog({
     setError(null);
   };
 
+  const close = () => {
+    reset();
+    onOpenChange(false);
+  };
+
   const m = useMutation({
     mutationFn: ({ current, next }: { current: string; next: string }) =>
       changeAccountPassword(current, next),
     onSuccess: () => {
       toast({ title: t('account.passwordChanged') });
-      reset();
-      onOpenChange(false);
+      close();
     },
     onError: (err: Error) => {
       const msg = err?.message || '';
@@ -530,8 +562,8 @@ function ChangePasswordDialog({
     <Dialog
       open={open}
       onOpenChange={(v) => {
-        if (!v) reset();
-        onOpenChange(v);
+        if (v) onOpenChange(true);
+        else close();
       }}
     >
       <DialogContent className="sm:max-w-md">
@@ -575,7 +607,7 @@ function ChangePasswordDialog({
           )}
         </div>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={m.isPending}>
+          <Button variant="ghost" onClick={close} disabled={m.isPending}>
             {t('account.cancel')}
           </Button>
           <Button onClick={submit} disabled={m.isPending || !current || !next || !confirm}>

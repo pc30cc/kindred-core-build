@@ -22,7 +22,12 @@ const state = {
 
 vi.mock('../../../server/services/geo/settings', () => ({
   getMapGeoSettings: async () => state.settings,
-  patchMapGeoSettings: async (_c: any, patch: any) => { state.patched.push(patch); return state.settings; },
+  // As the real one: the patch wins over the stored row for every key it carries.
+  patchMapGeoSettings: async (_c: any, patch: any) => {
+    state.patched.push(patch);
+    state.settings = { ...state.settings, maxmind_update: { ...state.settings.maxmind_update, ...patch.maxmind_update } };
+    return state.settings;
+  },
 }));
 
 let validationError: string | null = null;
@@ -160,6 +165,24 @@ describe('runMaxmindUpdate', () => {
     expect(r.status).toBe('failed');
     expect(await fs.readFile(state.dbPath, 'utf8')).toBe('OLD-BUT-HEALTHY');
     expect((await fs.readdir(state.dir)).filter((f) => f.includes('.new-'))).toEqual([]);
+  });
+
+  it.each([
+    ['a finished', goodArchive, 'success'],
+    ['a failed', async () => { throw new Error('MaxMind download failed with HTTP 401'); }, 'failed'],
+  ] as const)('%s update keeps what was saved while it ran', async (_name, download, status) => {
+    const saved = { mode: 'manual', account_id: '67890', license_key: 'NEW_KEY', edition_id: 'GeoIP2-City', interval_hours: 720 };
+    const r = await runMaxmindUpdate(cfg, {
+      deps: {
+        fetchArchive: async () => {
+          state.settings = { ...state.settings, maxmind_update: { ...state.settings.maxmind_update, ...saved } };
+          return await download();
+        },
+      },
+    });
+    expect(r.status).toBe(status === 'success' ? 'updated' : 'failed');
+    expect(state.settings.maxmind_update).toMatchObject({ ...saved, last_status: status });
+    expect(state.settings.maxmind_update.last_run_at).toBeTruthy();
   });
 
   it('skips without credentials instead of failing loudly', async () => {

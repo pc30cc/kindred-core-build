@@ -12,6 +12,7 @@
  */
 
 import { TelegramApiError, mediaDownloadError, type BotCredential } from '../telegram/client.js';
+import { cutText } from '../../../shared/cutText.js';
 import { assertPublicHttpUrl, fetchBytesBounded } from '../../../shared/net/boundedFetch.js';
 
 const GRAPH_ROOT = 'https://graph.facebook.com';
@@ -183,7 +184,7 @@ export function interactiveFromReplyMarkup(
       const label = String(button?.text ?? '').trim();
       if (!label) return null;
       const id = String(button?.callback_data ?? label).slice(0, 200);
-      return { id, label: label.slice(0, 20), description: String(button?.text ?? '').slice(0, 72) };
+      return { id, label: cutText(label, 20), description: cutText(String(button?.text ?? ''), 72) };
     })
     .filter(Boolean) as Array<{ id: string; label: string; description: string }>;
 

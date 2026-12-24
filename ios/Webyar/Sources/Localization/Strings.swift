@@ -565,10 +565,10 @@ enum Str {
 
     static func pushQuietFooter(_ l: Language) -> String {
         switch l {
-        case .en: "Nothing arrives inside this window, except someone mentioning you by name."
-        case .fa: "در این بازه چیزی نمی‌رسد، مگر اینکه کسی نام شما را ببرد."
-        case .tr: "Bu aralıkta, biri adınızı anmadıkça hiçbir şey ulaşmaz."
-        case .ar: "لا يصل أي شيء خلال هذه الفترة، باستثناء الإشارة إليك بالاسم."
+        case .en: "Nothing arrives inside this window, except mentions of your name, messages from colleagues, calls, and replies from support."
+        case .fa: "در این بازه چیزی نمی‌رسد، مگر اینکه کسی نام شما را ببرد، همکاری پیام بدهد، تماسی بیاید یا پشتیبانی پاسخ بدهد."
+        case .tr: "Bu aralıkta adınızın anılması, ekip arkadaşlarınızın mesajları, aramalar ve destek yanıtları dışında hiçbir şey ulaşmaz."
+        case .ar: "لا يصل أي شيء خلال هذه الفترة، باستثناء الإشارة إليك بالاسم ورسائل الزملاء والمكالمات وردود الدعم."
         }
     }
 
@@ -909,10 +909,10 @@ enum Str {
 
     static func availabilityWhenUsingAppHint(_ l: Language) -> String {
         switch l {
-        case .en: "On: visitors see you as available (only within your schedule, if you turn it on), and chats can be given to you automatically while the panel, the desktop app or the Android app is open. Off: you are invisible, and no chats are given to you automatically."
-        case .fa: "روشن: بازدیدکنندگان شما را در دسترس می‌بینند (اگر زمان‌بندی را روشن کنید، فقط در ساعت‌های آن) و تا وقتی پنل یا اپلیکیشن دسکتاپ یا اندروید باز است، گفتگو می‌تواند خودکار به شما سپرده شود. خاموش: نامرئی هستید و هیچ گفتگویی خودکار به شما سپرده نمی‌شود."
-        case .tr: "Açık: ziyaretçiler sizi müsait görür (programı açarsanız yalnızca program saatlerinde) ve panel, masaüstü uygulaması ya da Android uygulaması açıkken size otomatik sohbet verilebilir. Kapalı: görünmezsiniz ve size otomatik sohbet verilmez."
-        case .ar: "مفعّل: يراك الزوار متاحًا (ضمن جدولك فقط إن فعّلته)، ويمكن أن تُسند إليك المحادثات تلقائيًا ما دامت اللوحة أو تطبيق سطح المكتب أو تطبيق أندرويد مفتوحًا. معطّل: تكون غير مرئي ولا تُسند إليك أي محادثة تلقائيًا."
+        case .en: "On: visitors see you as available (only within your schedule, if you turn it on), and chats can be given to you automatically while the panel or the desktop app is open; having this app open does not count. Off: you are invisible, and no chats are given to you automatically."
+        case .fa: "روشن: بازدیدکنندگان شما را در دسترس می‌بینند (اگر زمان‌بندی را روشن کنید، فقط در ساعت‌های آن) و تا وقتی پنل یا اپلیکیشن دسکتاپ باز است، گفتگو می‌تواند خودکار به شما سپرده شود؛ باز بودن این اپلیکیشن حساب نمی‌شود. خاموش: نامرئی هستید و هیچ گفتگویی خودکار به شما سپرده نمی‌شود."
+        case .tr: "Açık: ziyaretçiler sizi müsait görür (programı açarsanız yalnızca program saatlerinde) ve panel ya da masaüstü uygulaması açıkken size otomatik sohbet verilebilir; bu uygulamanın açık olması sayılmaz. Kapalı: görünmezsiniz ve size otomatik sohbet verilmez."
+        case .ar: "مفعّل: يراك الزوار متاحًا (ضمن جدولك فقط إن فعّلته)، ويمكن أن تُسند إليك المحادثات تلقائيًا ما دامت اللوحة أو تطبيق سطح المكتب مفتوحًا؛ ولا يُحتسب فتح هذا التطبيق. معطّل: تكون غير مرئي ولا تُسند إليك أي محادثة تلقائيًا."
         }
     }
 
@@ -931,6 +931,15 @@ enum Str {
         case .fa: "خود ساعت‌ها را در کنسول وب تنظیم می‌کنید."
         case .tr: "Saatlerin kendisi web konsolundan ayarlanır."
         case .ar: "تُضبط الساعات نفسها من لوحة التحكم على الويب."
+        }
+    }
+
+    static func availabilityLoadFailed(_ l: Language) -> String {
+        switch l {
+        case .en: "Your availability could not be loaded."
+        case .fa: "وضعیت دسترس‌پذیری بارگذاری نشد."
+        case .tr: "Uygunluk durumunuz yüklenemedi."
+        case .ar: "تعذّر تحميل حالة التوفّر."
         }
     }
 
@@ -1153,6 +1162,26 @@ enum Str {
         case .fa: "کسانی که با شما گفت‌وگو کنند خودکار این‌جا افزوده می‌شوند."
         case .tr: "Sizinle konuşan kişiler buraya otomatik eklenir."
         case .ar: "يُضاف هنا تلقائيًا كل من يتحدث معك."
+        }
+    }
+
+    /// A contact over the plan's limit: its row, in place of the name.
+    static func contactLocked(_ l: Language) -> String {
+        switch l {
+        case .en: "Locked contact"
+        case .fa: "مخاطب قفل‌شده"
+        case .tr: "Kilitli kişi"
+        case .ar: "جهة اتصال مقفلة"
+        }
+    }
+
+    /// Why, under it. Nothing about changing the plan (App Review).
+    static func contactLockedReason(_ l: Language) -> String {
+        switch l {
+        case .en: "Over your plan’s contact limit"
+        case .fa: "بیش از سقف مخاطبان پلن شما"
+        case .tr: "Planınızın kişi sınırının üzerinde"
+        case .ar: "تتجاوز حد جهات الاتصال في باقتك"
         }
     }
 
@@ -1515,6 +1544,16 @@ enum Str {
         }
     }
 
+    /// The server refused a password change because of the first field.
+    static func currentPasswordWrong(_ l: Language) -> String {
+        switch l {
+        case .en: "The current password is not right."
+        case .fa: "رمز عبور فعلی درست نیست."
+        case .tr: "Mevcut parola doğru değil."
+        case .ar: "كلمة المرور الحالية غير صحيحة."
+        }
+    }
+
     static func activeSessions(_ l: Language) -> String {
         switch l {
         case .en: "Signed-in devices"
@@ -1669,9 +1708,9 @@ enum Str {
 
     static func shortcutsEmptyBody(_ l: Language) -> String {
         switch l {
-        case .en: "Add them in the console under Settings → Shortcuts. Everyone in the workspace can use them."
-        case .fa: "در کنسول، از تنظیمات ← میان‌برها اضافه‌شان کنید. همهٔ اعضای فضای کاری می‌توانند از آن‌ها استفاده کنند."
-        case .tr: "Konsolda Ayarlar → Kısayollar altından ekleyin. Çalışma alanındaki herkes kullanabilir."
+        case .en: "Add them in the console under Settings → Canned Responses. Everyone in the workspace can use them."
+        case .fa: "در کنسول، از تنظیمات ← پاسخ‌های آماده اضافه‌شان کنید. همهٔ اعضای فضای کاری می‌توانند از آن‌ها استفاده کنند."
+        case .tr: "Konsolda Ayarlar → Hazır Yanıtlar altından ekleyin. Çalışma alanındaki herkes kullanabilir."
         case .ar: "أضفها من لوحة التحكم ضمن الإعدادات ← الردود الجاهزة. يمكن لكل من في مساحة العمل استخدامها."
         }
     }
@@ -2944,10 +2983,10 @@ extension Str {
         case .en: text = "Rated the conversation {score}/5"
         case .fa: text = "به این گفتگو {score} از ۵ امتیاز داد"
         case .tr: text = "Sohbete 5 üzerinden {score} puan verdi"
-        case .ar: text = "قيّم المحادثة بـ {score}/5"
+        case .ar: text = "قيّم المحادثة بـ {score}/٥"
         }
         return text
-            .replacingOccurrences(of: "{score}", with: String(score))
+            .replacingOccurrences(of: "{score}", with: Format.number(score, language: l))
     }
 
     static func sysSupportRatingComment(_ l: Language, rating: String, comment: String) -> String {
@@ -3339,6 +3378,16 @@ extension Str {
         }
     }
 
+    /// Ten Rial, beside an amount of money.
+    static func toman(_ l: Language) -> String {
+        switch l {
+        case .en: "Toman"
+        case .fa: "تومان"
+        case .tr: "Tümen"
+        case .ar: "تومان"
+        }
+    }
+
     static func unitMegabytes(_ l: Language) -> String {
         switch l {
         case .en, .tr: "MB"
@@ -3488,6 +3537,16 @@ extension Str {
         case .fa: "ارسال پیام ممکن نشد"
         case .tr: "Mesaj gönderilemedi"
         case .ar: "تعذّر إرسال الرسالة"
+        }
+    }
+
+    /// The AI let go of the conversation before the operator's words went.
+    static func sayNowNotManaged(_ l: Language) -> String {
+        switch l {
+        case .en: "The AI no longer handles this conversation. Your message was not sent."
+        case .fa: "این گفتگو دیگر در دست هوش مصنوعی نیست. پیام شما ارسال نشد."
+        case .tr: "Bu görüşme artık yapay zekâda değil. Mesajınız gönderilmedi."
+        case .ar: "لم تعد هذه المحادثة بيد الذكاء الاصطناعي. لم تُرسَل رسالتك."
         }
     }
 

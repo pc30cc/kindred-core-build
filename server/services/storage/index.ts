@@ -664,7 +664,7 @@ async function s3Delete(config: StorageConfig, fileKey: string): Promise<Storage
   const url = storageObjectUrl(s3BucketBase(config), fileKey);
   const headers = signS3Request('DELETE', url, config);
 
-  const res = await fetch(url, { method: 'DELETE', headers, ...s3RedirectPolicy(config) });
+  const res = await fetchWithTimeout(url, { method: 'DELETE', headers, ...s3RedirectPolicy(config) }, PROVIDER_METADATA_TIMEOUT_MS);
   return { success: res.ok, error: res.ok ? undefined : `Delete failed: ${res.statusText}`, httpStatus: res.ok ? undefined : res.status };
 }
 

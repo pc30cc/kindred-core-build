@@ -91,7 +91,8 @@ vi.mock('../../../server/services/calls/entitlementComposer.js', () => ({
 vi.mock('../../../server/services/calls/callbacks.js', () => ({
   createCallbackRequest: async (_c: unknown, input: Record<string, unknown>) => {
     state.callbacks.push(input);
-    return { id: randomUUID(), created_at: new Date().toISOString(), ...input };
+    // As the service answers: the whole row, here one a team member already works on.
+    return { id: 'cb-1', created_at: new Date().toISOString(), requested_at: '2026-11-04T08:00:00.000Z', status: 'in_progress', scheduled_for: null, handled_by: 'operator-account-id', ...input };
   },
 }));
 vi.mock('../../../server/services/calls/queue.js', () => ({ markEntryAsCallback: async () => {} }));
@@ -112,13 +113,14 @@ vi.mock('../../../server/services/webAnalytics/pageViews.js', () => ({ recordVis
 
 const { verifyConversationOwnership } = await import('../../../server/services/widget/security.js');
 const attachments = await import('../../../server/routes/widgetAttachments.js');
+const { jsonBodyParser } = await import('../../../server/middleware/bodyParsers.js');
 const { widgetCallbacksRouter } = await import('../../../server/routes/widgetCallbacks.js');
 const { visitorRouter } = await import('../../../server/routes/visitors.js');
 
 const config = { supabaseUrl: 'https://x.test', supabaseServiceRoleKey: 'k' } as never;
 const app = express();
 app.use((req, _res, next) => { (req as unknown as Row).serverConfig = config; next(); });
-app.use(express.json());
+app.use(jsonBodyParser());
 app.use('/api/widget/attachments', attachments.widgetAttachmentsRouter);
 app.use('/api/widget/callback', widgetCallbacksRouter);
 app.use('/api/visitors', visitorRouter);
@@ -179,6 +181,9 @@ beforeEach(() => {
     { id: SESSION, workspace_id: WS, visitor_id: VISITOR, current_page: 'https://shop.test/a', last_seen_at: new Date().toISOString() },
     { id: OTHER_SESSION, workspace_id: WS, visitor_id: OTHER_VISITOR, current_page: 'https://shop.test/b', last_seen_at: new Date().toISOString() },
   ];
+  // The call center and its callbacks are on, for the platform and the workspace.
+  state.db.tables.platform_call_center_settings = [{ singleton: true, call_center_enabled: true, callback_requests_enabled: true }];
+  state.db.tables.call_center_settings = [{ workspace_id: WS, enabled: true, callback_enabled: true }];
   state.db.tables.visitor_presence = [
     { visitor_session_id: SESSION, status: 'online' },
     { visitor_session_id: OTHER_SESSION, status: 'online' },
@@ -263,6 +268,40 @@ describe('widgetapi-5 — a file no conversation holds is its uploader’s only'
     expect(state.uploads).toBe(1);
   });
 
+  it('the upload’s body is read after those checks, and only as much as the reserved file takes', async () => {
+    const parsed = vi.spyOn(JSON, 'parse');
+    const upload = async (row: Row, body: Row) => {
+      parsed.mockClear();
+      const answer = await call('POST', `/api/widget/attachments/${row.id}/upload`, body);
+      // This test's own reading of the answer is one of them; the body would be the large one.
+      return { status: answer.status, body: answer.body, read: Math.max(0, ...parsed.mock.calls.map(([t]) => String(t).length)) };
+    };
+    const bytes = 300_000;
+    const data = Buffer.alloc(bytes, 7).toString('base64');
+    state.visitor = OTHER_VISITOR;
+    expect(await upload(attachment({ status: 'uploading', size_bytes: bytes }), { data })).toMatchObject({ status: 403 });
+    state.visitor = VISITOR;
+    const taken = await upload(attachment({ status: 'uploaded', size_bytes: bytes }), { data });
+    expect(taken.status).toBe(409);
+    expect(taken.read).toBeLessThan(1000);
+    const small = await upload(attachment({ status: 'uploading', size_bytes: 1000 }), { data });
+    expect(small).toMatchObject({ status: 413, body: { error: 'Uploaded size exceeds declared size' } });
+    expect(small.read).toBeLessThan(1000);
+    // A file is one string: a list of values in its place is not read as JSON.
+    const list = await upload(attachment({ status: 'uploading', size_bytes: bytes }), { data: Array.from({ length: 50_000 }, () => ({})) as unknown as string });
+    expect(list.status).toBe(413);
+    expect(list.read).toBeLessThan(1000);
+    expect(state.uploads).toBe(0);
+    parsed.mockRestore();
+
+    // The exact size still fits, up to the widget's largest file (25 MB).
+    expect((await call('POST', `/api/widget/attachments/${attachment({ status: 'uploading', size_bytes: bytes }).id}/upload`, { data })).status).toBe(200);
+    const max = 25 * 1024 * 1024;
+    const largest = Buffer.alloc(max, 7).toString('base64');
+    expect((await call('POST', `/api/widget/attachments/${attachment({ status: 'uploading', size_bytes: max }).id}/upload`, { data: largest })).status).toBe(200);
+    expect(state.uploads).toBe(2);
+  }, 30_000);
+
   it('only the uploader downloads an unbound file; never an operator’s team-chat file', async () => {
     const mine = attachment();
     const team = attachment({ uploaded_by_type: 'agent', uploaded_by_id: randomUUID(), uploaded_by_visitor_id: null, status: 'attached' });
@@ -326,6 +365,15 @@ describe('widgetapi-5 — a file no conversation holds is its uploader’s only'
   });
 });
 
+describe('a thread\'s files are read under their own limit', () => {
+  it('GET /attachments/:id counts as attachment_read', async () => {
+    state.visitor = VISITOR;
+    const file = attachment();
+    expect((await call('GET', `/api/widget/attachments/${file.id}`)).status).toBe(200);
+    expect(state.rateCategories).toEqual(['attachment_read']);
+  });
+});
+
 describe('widgetapi-2 — POST /callback/request', () => {
   const request = (body: Row = {}) => call('POST', '/api/widget/callback/request', { channel: 'audio', ...body });
 
@@ -344,6 +392,16 @@ describe('widgetapi-2 — POST /callback/request', () => {
     const mine = conversation({ metadata: { visitor_id: VISITOR } });
     expect((await request({ conversation_id: mine.id })).status).toBe(200);
     expect(state.callbacks[0]).toMatchObject({ visitorSessionId: SESSION, conversationId: mine.id });
+  });
+
+  it('answers the request as the visitor made it, never who works on it', async () => {
+    state.visitor = VISITOR;
+    const answer = await request();
+    expect(answer.status).toBe(200);
+    expect(answer.body.callback).toEqual({
+      id: 'cb-1', status: 'in_progress', channel: 'audio', requested_at: '2026-11-04T08:00:00.000Z', scheduled_for: null, created_at: expect.any(String),
+    });
+    expect(answer.body.cooldown_until).toEqual(expect.any(String));
   });
 });
 

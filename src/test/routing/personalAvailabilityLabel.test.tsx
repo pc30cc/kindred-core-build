@@ -32,7 +32,8 @@ beforeEach(() => {
     if (init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       patches.push(body);
-      prefs = { ...prefs, ...body };
+      const week = { ...(prefs.weekly_schedule as object), ...(body.weekly_schedule as object | undefined) };
+      prefs = { ...prefs, ...body, weekly_schedule: week };
     }
     const online = prefs.available_when_using_app === true && prefs.force_offline !== true;
     return new Response(JSON.stringify({
@@ -58,6 +59,46 @@ async function mount(locale?: 'fa') {
     </QueryClientProvider>,
   );
 }
+
+describe('PersonalAvailabilityPanel — hours that end before they start', () => {
+  const monday = () => {
+    const [from, to] = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="time"]'));
+    return { from, to };
+  };
+
+  it('stay on the page with the reason, are not sent, and are saved once fixed', async () => {
+    prefs = { ...prefs, available_when_using_app: true };
+    await mount();
+    await screen.findByText('Show me as available to visitors');
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    fireEvent.change(monday().to, { target: { value: '02:00' } });
+    expect((await screen.findByRole('alert')).textContent).toContain('End time must be after start time');
+    expect(patches).toEqual([]);
+
+    // Another day's save does not take the unfinished hours off the page.
+    fireEvent.click(screen.getByRole('button', { name: 'Fri' }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(Object.keys(patches[0].weekly_schedule as object)).toEqual(['fri']);
+    expect(monday().to.value).toBe('02:00');
+
+    fireEvent.change(monday().to, { target: { value: '23:59' } });
+    await waitFor(() => expect(patches).toHaveLength(2));
+    expect(patches[1]).toEqual({ weekly_schedule: { mon: { enabled: true, intervals: [{ from: '09:00', to: '23:59' }] } } });
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  }, 60_000);
+
+  it('a save tells the server the language and zone the page was shown in', async () => {
+    await mount();
+    const label = await screen.findByText('Enable availability schedule');
+    fireEvent.click(label.closest('div.flex')!.querySelector('[role="switch"]') as HTMLButtonElement);
+    await waitFor(() => expect(patches).toEqual([{ schedule_enabled: false }]));
+    const call = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PATCH')!;
+    const query = new URL(String(call[0]), 'http://x').searchParams;
+    expect(query.get('locale')).toBe('en');
+    expect(query.get('tz')).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  });
+});
 
 describe('PersonalAvailabilityPanel — R-07', () => {
   it('the switch says what it does, and the banner follows the server', async () => {

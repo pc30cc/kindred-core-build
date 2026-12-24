@@ -60,15 +60,22 @@ public sealed class BackgroundNotifier : IDisposable
         var fresh = _rules.Fresh(open);
         if (fresh.Count == 0 || !_host.Settings.Notifications) return;
 
-        var prefs = await PrefsAsync(ct);
+        NotificationPrefs prefs;
+        try
+        {
+            prefs = await PrefsAsync(ct);
+        }
+        catch
+        {
+            _rules.Defer(fresh);
+            throw;
+        }
         if (!NotificationRules.Allowed(prefs, DateTimeOffset.Now)) return;
 
         var s = _host.Strings;
-        var visible = VisibleConversation?.Invoke();
-        foreach (var c in fresh.Take(3))
+        var onScreen = App.Current.Window?.IsForeground == true ? VisibleConversation?.Invoke() : null;
+        foreach (var c in NotificationRules.ToAnnounce(fresh, prefs, _host.User?.Id, onScreen))
         {
-            if (!NotificationRules.InScope(prefs, c, _host.User?.Id)) continue;
-            if (c.Id == visible && App.Current.Window?.IsForeground == true) continue;
             var name = Display.ContactName(c.Contacts, s, c.ContactId ?? c.Id);
             var body = prefs.PushPreview ? Display.Preview(c.LastMessage, s) : s["newMessage"];
             _host.Notifier.Show(

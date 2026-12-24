@@ -1,7 +1,7 @@
 /**
  * The two lookups the guide's "Login as user" check needs to fail loudly:
- * a read error is not "no session" or "not an admin" there, while every
- * other caller keeps the forgiving answer.
+ * a read error is not "no session" (for any caller) or "not an admin" (there;
+ * every other caller of the admin check keeps the forgiving answer).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -49,14 +49,13 @@ beforeEach(() => {
 });
 
 describe('validateSessionToken', () => {
-  it('a read error is null by default, and thrown when asked', async () => {
+  it('a read error is thrown, never "no session"', async () => {
     db.failSessions = true;
-    expect(await validateSessionToken(config, `t${n}`)).toBeNull();
-    await expect(validateSessionToken(config, `t${n}`, { throwOnReadError: true })).rejects.toThrow(/auth_sessions read failed/);
+    await expect(validateSessionToken(config, `t${n}`)).rejects.toThrow(/auth_sessions read failed/);
   });
 
-  it('a token with no row is null either way', async () => {
-    expect(await validateSessionToken(config, `t${n}`, { throwOnReadError: true })).toBeNull();
+  it('a token with no row is null', async () => {
+    expect(await validateSessionToken(config, `t${n}`)).toBeNull();
   });
 });
 

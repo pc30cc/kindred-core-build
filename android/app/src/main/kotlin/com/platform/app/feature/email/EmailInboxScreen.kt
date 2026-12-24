@@ -42,6 +42,7 @@ import com.platform.app.ui.components.ErrorState
 import com.platform.app.ui.components.SearchField
 import com.platform.app.ui.components.SearchState
 import com.platform.app.ui.components.bidiContent
+import com.platform.app.ui.components.pullable
 import com.platform.app.ui.design.Size
 import com.platform.app.ui.design.Space
 import com.platform.app.ui.design.AppTheme
@@ -253,7 +254,7 @@ fun EmailInboxScreen(
                             mailFolder != EmailMailFolder.INBOX -> null
                             else -> Str.emailEmptyBody(language)
                         },
-                        modifier = Modifier.testTag(
+                        modifier = Modifier.pullable().testTag(
                             if (notConnected) A11y.EMAIL_NOT_CONNECTED else A11y.EMAIL_EMPTY
                         ),
                     )

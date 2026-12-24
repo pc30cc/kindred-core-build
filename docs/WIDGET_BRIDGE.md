@@ -225,6 +225,9 @@ live third-party site was messaged by the automated tests.
 - Client-generated UUIDs make API retries idempotent. A different body cannot
   reuse the same UUID. Workers lease contacts and fence all writes/dispatches
   against connection generation, owner and lease expiry.
+- A database restart or a lost connection does not end the worker: it asks
+  again every second for up to two minutes, and a visit under way goes on while
+  its lease holds. A database gone for longer ends the worker, which restarts.
 - The queue is `queued → preparing → dispatching → sent`. Failure before
   dispatch is `failed`; a crash or unconfirmed result after dispatch is
   `uncertain`, with **no automatic retry**. Exactly-once delivery to arbitrary

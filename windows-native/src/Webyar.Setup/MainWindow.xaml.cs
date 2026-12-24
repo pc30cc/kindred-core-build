@@ -13,7 +13,8 @@ namespace Webyar.Setup
 {
     public partial class MainWindow : Window
     {
-        private Strings _s = Strings.For(Strings.SystemDefault());
+        /// <summary>The app's own language when it has one here, so an update leaves it as it is; the picker in the corner changes both.</summary>
+        private Strings _s = Strings.For(Installer.CurrentOptions().Language);
         private bool _busy;
         private bool _installed;
         private static readonly Stage[] InstallStages = { Stage.Prepare, Stage.Copy, Stage.Shortcuts, Stage.Finish };

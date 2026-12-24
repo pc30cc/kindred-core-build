@@ -165,6 +165,15 @@ function readNumber(source: Record<string, unknown>, key: string): number | null
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
+/** The largest value of Postgres' `integer`. */
+const MAX_INTEGER = 2_147_483_647;
+
+/** A number stored in an `integer` column: the vendor answers some of them with decimals. */
+function readInteger(source: Record<string, unknown>, key: string): number | null {
+  const n = readNumber(source, key);
+  return n === null ? null : Math.max(-MAX_INTEGER, Math.min(MAX_INTEGER, Math.round(n)));
+}
+
 function readBool(source: Record<string, unknown>, key: string, fallback: boolean): boolean {
   const v = source[key];
   return typeof v === 'boolean' ? v : fallback;
@@ -190,9 +199,9 @@ function parseItem(raw: unknown): BacklinkResultItem | null {
     isDofollow: readBool(item, 'dofollow', true),
     isNew: readBool(item, 'is_new', false),
     isLost: readBool(item, 'is_lost', false),
-    pageRank: readNumber(item, 'rank') ?? readNumber(item, 'page_from_rank'),
-    domainRank: readNumber(item, 'domain_from_rank'),
-    spamScore: readNumber(item, 'backlink_spam_score'),
+    pageRank: readInteger(item, 'rank') ?? readInteger(item, 'page_from_rank'),
+    domainRank: readInteger(item, 'domain_from_rank'),
+    spamScore: readInteger(item, 'backlink_spam_score'),
     firstSeen: readString(item, 'first_seen'),
     lastSeen: readString(item, 'last_seen'),
   };
@@ -215,6 +224,7 @@ export function createDataForSeoAdapter(
           target,
           mode: 'as_is',
           limit: Math.max(1, Math.min(limit, 1000)),
+          // Live links only, so an answer says nothing about lost ones.
           backlinks_status_type: 'live',
           // API default is a 0-1000 scale; the UI shows 0-100 rank values
           rank_scale: 'one_hundred',
@@ -243,7 +253,6 @@ export function createDataForSeoAdapter(
       const items: BacklinkResultItem[] = [];
       let dofollowCount = 0;
       let newCount = 0;
-      let lostCount = 0;
       const domains = new Set<string>();
       for (const raw of rawItems) {
         const parsed = parseItem(raw);
@@ -251,18 +260,16 @@ export function createDataForSeoAdapter(
         items.push(parsed);
         if (parsed.isDofollow) dofollowCount++;
         if (parsed.isNew) newCount++;
-        if (parsed.isLost) lostCount++;
         if (parsed.sourceDomain) domains.add(parsed.sourceDomain);
       }
 
       return {
         items,
-        totalCount: readNumber(first || {}, 'total_count') ?? items.length,
+        totalCount: readInteger(first || {}, 'total_count') ?? items.length,
         referringDomains: domains.size,
         dofollowCount,
         nofollowCount: items.length - dofollowCount,
         newCount,
-        lostCount,
       };
     },
 

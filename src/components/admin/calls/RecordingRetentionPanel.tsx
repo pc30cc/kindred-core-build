@@ -452,9 +452,9 @@ function RetentionRestoreButton({ row }: { row: AdminRecordingRow }) {
 /**
  * Single-row "Adopt retention" action for legacy/unmanaged rows.
  *
- * Visible ONLY for rows whose `retention_policy` IS NULL AND
- * `retention_expires_at` IS NULL — i.e. rows the janitor today ignores
- * by design. Calls the super-admin `/retention-adopt` route which
+ * Visible ONLY for rows whose `retention_policy` is still the column's
+ * default (`default`; the column is NOT NULL) AND `retention_expires_at` IS
+ * NULL — i.e. rows the janitor today ignores by design. Calls the super-admin `/retention-adopt` route which
  * computes the workspace's current effective retention anchored at the
  * row's own `created_at`, using the same canonical helpers as
  * insert-time stamping and restore-to-inherited. Never touches
@@ -473,7 +473,7 @@ function RetentionAdoptButton({ row }: { row: AdminRecordingRow }) {
       qc.invalidateQueries({ queryKey: ['admin', 'call-recordings'] });
     },
   });
-  const isLegacy = row.retention_policy == null && row.retention_expires_at == null;
+  const isLegacy = (row.retention_policy == null || row.retention_policy === 'default') && row.retention_expires_at == null;
   if (!isLegacy) return null;
   return (
     <Dialog

@@ -335,16 +335,25 @@ public sealed partial class UpdateService : ObservableObject
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    /// <summary>Quits, applies the downloaded update and starts the new version.</summary>
-    public void ApplyAndRestart()
+    /// <summary>
+    /// Starts what applies the downloaded update and then opens the new version.
+    /// True when it is running and the app must quit now (Velopack's updater
+    /// waits a minute for that); false when nothing started, so the app goes on.
+    /// </summary>
+    public bool StartApplying()
     {
-        if (_pendingSetup is not null)
+        if (_pendingSetup is not null) return RunSetup();
+        if (_manager is null || _pending is null) return false;
+        try
         {
-            if (RunSetup()) Environment.Exit(0);
-            return;
+            _manager.WaitExitThenApplyUpdates(_pending.TargetFullRelease, silent: false, restart: true);
+            return true;
         }
-        if (_manager is null || _pending is null) return;
-        _manager.ApplyUpdatesAndRestart(_pending.TargetFullRelease);
+        catch (Exception e)
+        {
+            Log.Error("apply update", e);
+            return false;
+        }
     }
 
     /// <summary>On the next quit, apply what is downloaded without asking.</summary>

@@ -25,11 +25,16 @@ const SHIFTED_DIGIT_ROW: Record<string, string> = {
 };
 const KEYS: Record<string, string> = { ...MAP, ...SHIFTED_DIGIT_ROW };
 
-/** Bidi and zero-width marks keyboards insert unseen; never part of a credential. */
+/** Bidi controls, zero-width characters and the BOM: keyboards insert them unseen; never part of a credential. */
 const INVISIBLE = /[\u200B-\u200F\u061C\u202A-\u202E\u2066-\u2069\uFEFF]/g;
 // Anything outside ASCII, one UTF-16 unit at a time: the same set as
 // /[^\x00-\x7F]/, written without a control character in the pattern.
 const NOT_ASCII = /[\u0080-\uFFFF]/g;
+
+/** Without invisible marks, and with a non-breaking space as a plain one. */
+export function stripInvisible(value: string): string {
+  return value.replace(INVISIBLE, '').replace(/\u00A0/g, ' ');
+}
 
 export function toLatinKeyboard(value: string): string {
   return value.replace(INVISIBLE, '').replace(NOT_ASCII, (c) => KEYS[c] ?? '');
@@ -37,20 +42,16 @@ export function toLatinKeyboard(value: string): string {
 
 /** A password as it is stored: Latin keys where the layout has them, every other character kept. */
 export function canonicalPassword(value: string): string {
-  return value
-    .normalize('NFC')
-    .replace(INVISIBLE, '')
-    .replace(/\u00A0/g, ' ')
-    .replace(NOT_ASCII, (c) => KEYS[c] ?? c);
+  return stripInvisible(value.normalize('NFC')).replace(NOT_ASCII, (c) => KEYS[c] ?? c);
 }
 
 /**
  * The forms a stored password may have for what was typed, the likeliest
  * first: as typed (invitation, profile and the apps stored it so), the
- * canonical one, and without the characters the web's sign-up and reset
- * pages used to leave out. One form for plain ASCII.
+ * canonical one, as typed without invisible marks, and without the characters
+ * the web's sign-up and reset pages used to leave out. One form for plain ASCII.
  */
 export function passwordForms(typed: string): string[] {
   const leftOut = typed.replace(INVISIBLE, '').replace(NOT_ASCII, (c) => MAP[c] ?? '');
-  return [...new Set([typed, canonicalPassword(typed), leftOut])].filter((form) => form !== '');
+  return [...new Set([typed, canonicalPassword(typed), stripInvisible(typed), leftOut])].filter((form) => form !== '');
 }

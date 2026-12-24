@@ -1,4 +1,5 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, WebhookEvent } from '../types.js';
+import { providerFetch } from './providerHttp.js';
 
 // ─────────────────────────────────────────────────────────────────────
 // IranPardakht — IranDargah REST sandbox
@@ -64,12 +65,6 @@ function buildOrderId(req: CheckoutRequest): string {
   return raw.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 50) || `ORDER-${Date.now()}`;
 }
 
-/** Normalises the configured amount to rials (config.currency IRT = tomans). */
-function amountInRials(config: BillingProviderConfig, raw: number): number {
-  const currency = (config.currency as string) || 'IRR';
-  return currency === 'IRT' ? raw * 10 : raw;
-}
-
 export const iranPardakhtSandboxProvider: BillingProviderHandler = {
   name: 'iranpardakht_sandbox',
   capabilities: {
@@ -77,13 +72,16 @@ export const iranPardakhtSandboxProvider: BillingProviderHandler = {
     refunds: false, webhooks: false, multiCurrency: false, trialSupport: false,
   },
 
-  async createCheckoutSession(config: BillingProviderConfig, req: CheckoutRequest): Promise<CheckoutResult> {
-    const amount = amountInRials(config, parseInt(String(req.metadata?.amount || '0'), 10) || 0);
+  // Unit contract: `req.metadata.amount` is ALWAYS a whole-Rial (IRR) integer,
+  // set server-side, and verify sends the same one. IranDargah takes Rial: no
+  // conversion, whatever unit an older saved setting names.
+  async createCheckoutSession(_config: BillingProviderConfig, req: CheckoutRequest): Promise<CheckoutResult> {
+    const amount = parseInt(String(req.metadata?.amount || '0'), 10) || 0;
     if (amount < MIN_AMOUNT_RIALS) {
       throw new Error(`IranPardakht sandbox: minimum amount is ${MIN_AMOUNT_RIALS} rials (5,000 tomans)`);
     }
     const orderId = buildOrderId(req);
-    const res = await fetch(`${API_BASE}/payment`, {
+    const res = await providerFetch('IranPardakht', `${API_BASE}/payment`, {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({
@@ -124,7 +122,7 @@ export const iranPardakhtSandboxProvider: BillingProviderHandler = {
       return { verified: false, providerRef: authority, amount, status: 'failed' };
     }
 
-    const res = await fetch(`${API_BASE}/verification`, {
+    const res = await providerFetch('IranPardakht', `${API_BASE}/verification`, {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({
@@ -178,7 +176,7 @@ export const iranPardakhtSandboxProvider: BillingProviderHandler = {
     const start = Date.now();
     try {
       const orderId = `CONNECTIONTEST-${Date.now()}`;
-      const res = await fetch(`${API_BASE}/payment`, {
+      const res = await providerFetch('IranPardakht', `${API_BASE}/payment`, {
         method: 'POST',
         headers: headers(),
         body: JSON.stringify({

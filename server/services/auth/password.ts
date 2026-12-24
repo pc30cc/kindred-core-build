@@ -57,28 +57,33 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 /**
- * Verify a plaintext password against a stored Argon2 hash. Never throws on
- * a wrong password — returns false. Only throws for genuinely malformed
- * input (not a policy check; login callers should treat any throw as a
- * verification failure, not surface it to the client).
+ * The form of a typed password that a stored Argon2 hash was made from, or
+ * null when it is wrong. A masked field hides what a keyboard really sent, so
+ * a password with characters outside ASCII is compared in each form it may
+ * have been stored in (passwordForms); a plain one is compared once. For the
+ * caller this is one attempt, whatever the number of forms.
  *
- * A password typed with characters outside ASCII is compared in each form it
- * may have been stored in (passwordForms); a plain one is compared once.
+ * Never throws on a wrong password (not a policy check; callers treat null as
+ * a verification failure).
  */
-export async function verifyPassword(hash: string, password: string): Promise<boolean> {
+export async function matchTypedPassword(hash: string, password: string): Promise<string | null> {
   if (typeof password !== 'string' || password.length === 0 || password.length > MAX_PASSWORD_LENGTH) {
-    return false;
+    return null;
   }
   try {
     for (const form of passwordForms(password)) {
-      if (await argon2Verify(hash, form)) return true;
+      if (await argon2Verify(hash, form)) return form;
     }
-    return false;
   } catch {
     // Malformed/foreign hash format (e.g. a legacy non-argon2 value) —
     // treat as a verification failure, not a crash.
-    return false;
   }
+  return null;
+}
+
+/** Whether a typed password is the one behind a stored hash (`matchTypedPassword`). */
+export async function verifyPassword(hash: string, password: string): Promise<boolean> {
+  return (await matchTypedPassword(hash, password)) !== null;
 }
 
 /**

@@ -18,6 +18,7 @@ import {
   CheckCircle2, XCircle, UserPlus, Flame, CalendarClock, RefreshCw, Copy, MessageSquare,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { formatRelative } from '@/lib/date';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation } from '@/i18n';
 import { callbackStatusLabel } from '@/features/calls/callLabels';
@@ -48,19 +49,6 @@ function callbackMeta(c: CallbackRequest): CallbackMeta {
     if (typeof value === 'string') out[key] = value;
   }
   return out;
-}
-
-function relativeTime(iso?: string | null): string {
-  if (!iso) return '—';
-  const diff = Date.now() - new Date(iso).getTime();
-  const s = Math.floor(diff / 1000);
-  if (s < 60) return `${s}s ago`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  return `${d}d ago`;
 }
 
 /** Callback status → the module's shared status vocabulary. */
@@ -226,7 +214,7 @@ function CallbackRow({
                 </a>
               )}
               <span className="inline-flex items-center gap-1" title={new Date(requested).toLocaleString()}>
-                <Clock className="h-3 w-3" />{relativeTime(requested)}
+                <Clock className="h-3 w-3" />{formatRelative(requested)}
               </span>
               <VisitorNetworkInline profile={profile} t={(k: string) => t(k as Parameters<typeof t>[0])} locale={locale} />
               {c.scheduled_for && (
@@ -301,6 +289,19 @@ export default function CallbacksPage() {
   const [submitting, setSubmitting] = useState(false);
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
+  /** Says why, and reads the list again: a colleague may have handled the callback since it was read. */
+  function actionFailed(e: unknown) {
+    const handled = (e as { code?: unknown } | null)?.code === 'callback_already_handled';
+    toast({
+      title: t('callCenter.callbacks.actionFailed'),
+      description: handled
+        ? t('callCenter.callbacks.alreadyHandled')
+        : (e instanceof Error && e.message) || t('callCenter.callbacks.tryAgain'),
+      variant: 'destructive',
+    });
+    qc.invalidateQueries({ queryKey: ['call-center', 'callbacks'] });
+  }
+
   async function act(id: string, fn: 'assignCallback' | 'cancelCallback') {
     if (!workspace) return;
     try {
@@ -308,7 +309,7 @@ export default function CallbacksPage() {
       qc.invalidateQueries({ queryKey: ['call-center', 'callbacks'] });
       toast({ title: fn === 'assignCallback' ? t('callCenter.callbacks.callbackAssigned') : t('callCenter.callbacks.callbackCancelled') });
     } catch (e: unknown) {
-      toast({ title: t('callCenter.callbacks.actionFailed'), description: (e instanceof Error && e.message) || t('callCenter.callbacks.tryAgain'), variant: 'destructive' });
+      actionFailed(e);
     }
   }
 
@@ -322,7 +323,7 @@ export default function CallbacksPage() {
       setCompleteTarget(null);
       setCompleteNote('');
     } catch (e: unknown) {
-      toast({ title: t('callCenter.callbacks.actionFailed'), description: (e instanceof Error && e.message) || t('callCenter.callbacks.tryAgain'), variant: 'destructive' });
+      actionFailed(e);
     } finally {
       setSubmitting(false);
     }
@@ -388,9 +389,12 @@ export default function CallbacksPage() {
           <p className="text-sm text-muted-foreground">{t('callCenter.callbacks.subtitle')}</p>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">
-            {t('callCenter.callbacks.updatedPrefix')} {relativeTime(new Date(dataUpdatedAt).toISOString())}
-          </span>
+          {/* 0 until the first answer. */}
+          {dataUpdatedAt > 0 && (
+            <span className="text-xs text-muted-foreground">
+              {t('callCenter.callbacks.updatedPrefix')} {formatRelative(dataUpdatedAt)}
+            </span>
+          )}
           <Button size="sm" variant="outline" onClick={() => refetch()} disabled={isFetching}>
             <RefreshCw className={cn('h-3.5 w-3.5 me-1', isFetching && 'animate-spin')} />
             {t('callCenter.common.refresh')}

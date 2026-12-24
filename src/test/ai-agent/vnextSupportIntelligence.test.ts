@@ -163,13 +163,33 @@ describe('blocker 2 — freshness invalidates handoff', () => {
   });
 
   it('a newer visitor message supersedes the run', async () => {
-    messagesAfterAnchor = [{ id: 'newer', sender_type: 'contact', created_at: '2026-01-01T00:01:00.000Z', metadata: {} }];
+    messagesAfterAnchor = [{ id: 'newer', sender_type: 'contact', body: 'And the price?', created_at: '2026-01-01T00:01:00.000Z', metadata: {} }];
     const { checkGenerationFreshness } = await import('../../../server/services/ai-agent/freshness.js');
     const v = await checkGenerationFreshness(config, {
       workspaceId: WS, conversationId: CONV, visitorMessageId: MSG, checkpoint: 'pre_delivery',
     });
     expect(v.fresh).toBe(false);
     expect(v.reason).toBe('superseded_by_newer_visitor_message');
+  });
+
+  it('a file without a word does not cancel the answer to the question before it', async () => {
+    messagesAfterAnchor = [{ id: 'file', sender_type: 'contact', body: '', created_at: '2026-01-01T00:01:00.000Z', metadata: {} }];
+    const { checkGenerationFreshness } = await import('../../../server/services/ai-agent/freshness.js');
+    const v = await checkGenerationFreshness(config, {
+      workspaceId: WS, conversationId: CONV, visitorMessageId: MSG, checkpoint: 'pre_delivery',
+    });
+    expect(v).toMatchObject({ fresh: true, latestVisitorMessageId: 'file', supersededByMessageId: null });
+  });
+
+  it('a suggestion is for the operator: their reply or their taking the chat leaves it fresh, a closed chat does not', async () => {
+    convRow = { status: 'open', assigned_to: 'u-1', metadata: { ai_state: 'human_active', human_takeover_at: '2026-01-01T00:01:00.000Z' } };
+    messagesAfterAnchor = [{ id: 'op', sender_type: 'agent', sender_id: 'u-1', body: 'One moment', created_at: '2026-01-01T00:01:00.000Z', metadata: {} }];
+    const { checkGenerationFreshness } = await import('../../../server/services/ai-agent/freshness.js');
+    const args = { workspaceId: WS, conversationId: CONV, visitorMessageId: MSG, checkpoint: 'pre_generation' as const, audience: 'operator' as const };
+    expect((await checkGenerationFreshness(config, args)).fresh).toBe(true);
+    convRow = { status: 'closed', metadata: {} };
+    messagesAfterAnchor = [];
+    expect((await checkGenerationFreshness(config, args)).reason).toBe('conversation_closed');
   });
 });
 

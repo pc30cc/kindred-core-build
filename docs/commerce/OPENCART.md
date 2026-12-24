@@ -60,7 +60,7 @@ price SQL fragments, because how a percentage discount becomes a price
    - OpenCart 3: the installer copies the files.
 3. **Extensions → Extensions → Modules → Web Yar** → **Install**, then **Edit**.
 4. Next to each store, click **Connect to Web Yar**. Pick the workspace and permissions on the Web Yar consent screen, then approve. You land on a result page on the store's own address, in the owner's language, with a **Back to the module** button; after a successful connection it returns to the module by itself after a few seconds.
-5. Turn on the chat widget switch for the store (saved at once).
+5. Turn on the chat widget switch for the store (saved at once). Every newly connected store starts with it off, also when another store's widget is on.
 
 The Web Yar addresses (`https://app.webyar.ai`, `https://api.webyar.ai`) are
 part of the package (`core/Endpoints.php`); there is nothing to type. A
@@ -134,15 +134,27 @@ the table, records the schema flags and re-registers the widget event
 versions, including that the files really changed
 (`tests/integration/upgrade_check.sh`).
 
+An OpenCart upgrade re-runs the same steps on the first admin visit. The
+machine endpoint does not wait for that visit: a call that finds another
+OpenCart version than the recorded one reads the schema flags again and
+stores them (again after 10 minutes until the visit, because an upgrade
+replaces the files before it changes the tables).
+
 **Uninstall** (Modules → Web Yar → Uninstall) removes only what the extension
 created:
 
 - its event;
-- every `module_webyar` setting row, including the encrypted credentials;
+- every setting row it wrote: the `module_webyar` ones and the encrypted
+  credentials (`webyar_connection`);
 - its `oc_webyar_nonce` table;
 - its key file in `DIR_STORAGE/webyar/`.
 
 It also tells Web Yar to revoke each connected store, on a best-effort basis.
+OpenCart deletes every setting row under `module_webyar` before it calls the
+extension's `uninstall()`, so the connection records sit under a code of their
+own, `webyar_connection` (their key is still `module_webyar_conn`, which is how
+the storefront config reads them). Records written by 1.1.3 or older are moved
+there by the first signed call or admin visit after the upgrade.
 OpenCart's products, orders and customers are never touched; the tests check
 that their counts are unchanged.
 
@@ -161,7 +173,10 @@ unchanged, with these OpenCart specifics:
   `external_store_id` = OpenCart's id). Two stores of the same shop can be
   connected to two different workspaces without sharing anything.
 - **https only.** Web Yar requires the redirect origin to equal the store
-  origin, and https.
+  origin, and https. OpenCart 3 keeps two addresses per store (`HTTP_CATALOG`
+  and `HTTPS_CATALOG` in `admin/config.php` for the default store, **Store URL**
+  and **SSL URL** for the others): when the plain one is http, the store
+  connects by its https one.
 - **No admin token leaves the store.** The pairing callback is a *catalog*
   route on the store's own origin
   (`…webyar.callback` / `…webyar/callback`). The PKCE verifier stays in the
@@ -259,7 +274,9 @@ store returns a 120-second, audience-bound, single-use (nonce) assertion,
 signed with the installation secret. It contains:
 
 - `external_customer_id`, `store_id`, `customer_group_id`;
-- `email` and `name`, only to file the conversation under the right contact;
+- `email`, `name` and `phone`, only for the team to see on the customer's contact.
+  The contact is found by the customer id; the e-mail and phone are claims and never
+  select one ([SECURITY.md](SECURITY.md), "Which contact a signed-in customer gets");
 - an **opaque `session_ref`**: the OpenCart session id, encrypted with the
   *store-local* key. Web Yar can neither read it nor use it as a cookie.
   Encryption is deterministic, so the same session always yields the same
@@ -360,6 +377,11 @@ What the model receives (and the prompt rules, `prompt.ts`):
   is the store's stock status. Quantities are shown only when the store shows
   them (`config_stock_display`).
 - **Reviews**: approved only, with the name the reviewer typed, rating, text and date.
+  They follow the store's own **Allow Reviews** setting (`config_review_status`):
+  while it is off, `products/reviews` answers `disabled_by_store` and products
+  carry no rating and no number of reviews (`null`, never 0). The `reviews.read`
+  capability stays: it is stored at the handshake only, so reviews are readable
+  again as soon as the store shows them.
 - **Orders**:
   - the store's own (possibly custom, translated) status name, plus a
     category from the store's own "processing" and "complete" settings, never
@@ -416,7 +438,8 @@ orders, order items, totals, history, returns, addresses, tracking, and raw
 store responses. `commerce_products` stays empty for OpenCart connections.
 
 **Stored in OpenCart by the extension:**
-- `module_webyar` setting rows (per store; the credential encrypted);
+- setting rows (per store): `module_webyar`, and `webyar_connection` for the
+  connection with its encrypted credential;
 - `oc_webyar_nonce` (one row per accepted signed request, pruned
   opportunistically past 10 minutes);
 - `DIR_STORAGE/webyar/local.key`;
@@ -425,11 +448,23 @@ store responses. `commerce_products` stays empty for OpenCart connections.
 ## 8. Tracking extension point
 
 Another extension can supply shipment tracking without modifying this one.
-Register an OpenCart event on trigger `webyar/order/tracking`, then append
-shipments to the second argument:
+Register an OpenCart event on trigger `catalog/webyar/order/tracking`
+(`catalog/respok/order/tracking` for the RESPOK package), then append
+shipments to the second argument. The `catalog/` in front is required: a
+storefront loads only the events whose trigger starts with it, and listens to
+them without it.
 
 ```php
-// OpenCart 4.1 — catalog controller method of YOUR extension
+// In YOUR extension's admin install() — OpenCart 4.1
+$this->load->model('setting/event');
+$this->model_setting_event->addEvent([
+	'code' => 'my_extension_tracking', 'description' => '', 'trigger' => 'catalog/webyar/order/tracking',
+	'action' => 'extension/my_extension/module/my_extension.webyarTracking', 'status' => 1, 'sort_order' => 0,
+]);
+// OpenCart 3.0
+$this->model_setting_event->addEvent('my_extension_tracking', 'catalog/webyar/order/tracking', 'extension/module/my_extension/webyarTracking', 1, 0);
+
+// OpenCart 4.1 — catalog controller method of YOUR extension (3.0: without the types)
 public function webyarTracking(array &$order, array &$shipments): void {
 	// $order = ['order_id' => int, 'store_id' => int, 'order_status_id' => int, 'shipping_method' => ?string]
 	$shipments[] = [
@@ -489,7 +524,7 @@ sanitized; a `tracking_url` must be http(s).
 
 | Symptom | Cause / fix |
 |---|---|
-| "The store address must use https://" | OpenCart store URL is http; switch the store to https (Settings → Server) and reconnect. |
+| "The store address must use https://" | The store has no https address. OpenCart 4.1: set the store URL to https (`HTTP_SERVER` / `HTTP_CATALOG` in `config.php` and `admin/config.php` for the default store, Settings → the store → Store URL for another one). OpenCart 3: `HTTPS_SERVER` / `HTTPS_CATALOG` in the same files, or the store's **SSL URL**. Then press Connect again. |
 | Connect says `invalid_redirect` / `unsafe_origin` | The store resolves to a private address, or its URL differs from the address the browser returns to. |
 | Update says `signature_invalid` / `package_checksum_mismatch` | The release was not signed by Web Yar or was altered on the way; nothing was installed. |
 | Update says `not_writable` | PHP cannot write the extension's folders; fix permissions or update by hand. |
@@ -514,6 +549,8 @@ sanitized; a `tracking_url` must be http(s).
 | Web Yar connector + gateway + identity bridge + AI stage against the store (17 steps incl. timeout, circuit and a one-store workspace) | `src/test/commerce/opencartLive.e2e.test.ts` (opt-in: `OPENCART_E2E_BASE`) | **Real** store; Web Yar DB is an in-memory **counting** stand-in; SSRF guard allows loopback |
 | Connector, cache/breaker, direct stage, identity binding, pairing, intents, panel, loader | `src/test/commerce/opencart*.test.ts`, `liveGuard.test.ts`, `openCartConfigPanel.test.tsx`, `src/test/widget/commerceLazyContext.test.ts` | Unit tests with stand-ins |
 | PHP core (signing vector shared with TS, crypto, identity, widget) | `plugins/webyar-opencart/tests/unit/run.php` | Unit, no framework |
+| Signed calls against the store's own settings and version (reviews turned off in OpenCart, an OpenCart upgrade) | `plugins/webyar-opencart/tests/unit/api.php`, run by `run.php` | The real endpoint on a stand-in store database |
+| The 3.0 and 4.1 controllers themselves (uninstall, store addresses, widget switch, page snippet) | `plugins/webyar-opencart/tests/unit/wrappers.php`, run by `run.php` | The real controllers on a stand-in shop (`opencart.php`), a loopback Web Yar |
 
 Reproduce everything above on one machine (loopback only, fictitious data):
 
@@ -558,8 +595,8 @@ plugins/webyar-opencart/tests/integration/run.sh down   # stop everything, delet
 The uncached context request now runs once per page **before** widget bootstrap.
 It includes an opaque, store-local customer fingerprint; it never exposes the
 OpenCart session cookie. Guest → customer keeps the visitor and merges the signed
-name/email/phone into the contact. Account switch/logout rotates the visitor and
-clears the contact continuity cookie before chat history restoration. Existing
+name/email/phone into the contact, which carries the customer id from then on.
+Account switch/logout rotates the visitor and clears the contact continuity cookie before chat history restoration. Existing
 links also check whether an old anonymous contact needs repair; unchanged complete
 contacts incur a read, no contact write. The widget refreshes its profile after
 binding succeeds. Legacy lazy embeds retain their previous behavior.

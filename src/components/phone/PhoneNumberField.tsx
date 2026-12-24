@@ -9,7 +9,8 @@
  *   code ("tur", "Türkiye", "ترکیه", "TR", "+90", "90").
  * - Opens on the detected country (src/lib/phoneCountryDefault.ts); the
  *   user's pick is remembered in this browser.
- * - Pasting a whole international number (+90… / 0090…) selects its country.
+ * - A whole international number (+90… / 0090…), pasted or typed, selects its
+ *   country.
  * - The trunk 0 typed at home ("0530…") is dropped from the E.164 value.
  *
  * The parent owns `country` and `national`; the E.164 value is
@@ -28,6 +29,7 @@ import {
   dialCountry,
   flagUrl,
   nationalDigits,
+  startsInternational,
 } from '@/lib/dialCountries';
 import { buildCountryEntries, filterCountryEntries, type CountryEntry as Entry } from '@/lib/countrySearch';
 import { rememberPhoneCountry } from '@/lib/phoneCountryDefault';
@@ -113,7 +115,7 @@ export function PhoneNumberField({
   const handleNumber = (raw: string) => {
     const trimmed = raw.trim();
     // A whole international number pasted or typed: take its country.
-    if (/^(\+|00)/.test(trimmed)) {
+    if (startsInternational(trimmed)) {
       const digits = nationalDigits(trimmed).replace(/^00/, '');
       const found = countryOfInternationalNumber(`+${digits}`, selected.code);
       if (found) {
@@ -122,7 +124,9 @@ export function PhoneNumberField({
         return;
       }
     }
-    onNationalChange(raw.replace(/[^\d\s\-()۰-۹٠-٩]/g, '').slice(0, 24));
+    // A leading + stays until its calling code names a country.
+    const plus = trimmed.startsWith('+') ? '+' : '';
+    onNationalChange(plus + raw.replace(/[^\d\s\-()۰-۹٠-٩]/g, '').slice(0, 24));
   };
 
   const renderItem = (entry: Entry, keyPrefix: string) => (

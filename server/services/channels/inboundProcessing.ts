@@ -93,13 +93,17 @@ async function ensureChannelContact(
     channel_chat_type: input.senderProfile?.chatType ?? null,
   };
 
-  const { data: existing } = await sb
+  const { data: existing, error: lookupError } = await sb
     .from('contacts')
     .select('id, name, metadata')
     .eq('workspace_id', input.workspaceId)
     .contains('metadata', { channel_identity: identityKey })
     .limit(1)
     .maybeSingle();
+  // Not an unknown sender: a second contact would take the conversation over
+  // from the one that has the name, the notes and the history. The queue
+  // tries the message again.
+  if (lookupError) throw new Error(`contact lookup failed: ${lookupError.message}`);
   if (existing?.id) {
     const row = existing as { id: string; name: string | null; metadata: Record<string, unknown> | null };
     // Keep the provider-side identity fresh (renames, new @username, locale)
@@ -489,14 +493,15 @@ export async function processInboundMessage(
     // the operator inbox.
     // Guarded: an unchanged contact_id — every later message of the same
     // thread — matches no row and writes nothing, instead of a new row
-    // version per inbound message. (contactId is a contacts.id UUID.)
-    const linkContact = sb
-      .from('conversations')
-      .update({ contact_id: contactId })
-      .eq('id', conversation.id);
-    await (contactId
-      ? linkContact.or(`contact_id.is.null,contact_id.neq.${contactId}`)
-      : linkContact.not('contact_id', 'is', null));
+    // version per inbound message. (contactId is a contacts.id UUID.) Without
+    // one (the contact could not be created) the conversation keeps its own.
+    if (contactId) {
+      await sb
+        .from('conversations')
+        .update({ contact_id: contactId })
+        .eq('id', conversation.id)
+        .or(`contact_id.is.null,contact_id.neq.${contactId}`);
+    }
 
 
     // Media persistence — provider-specific, best-effort, non-fatal. The

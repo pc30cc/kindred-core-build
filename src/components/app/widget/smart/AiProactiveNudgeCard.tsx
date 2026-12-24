@@ -3,7 +3,7 @@
  * Engagement tab with an AI-generated launcher_nudge surface. Additive to
  * the existing static rules above; does not replace or fork them.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
@@ -17,8 +17,11 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/
 import { Sparkles, Wand2 } from 'lucide-react';
 import {
   useAiNudgeSettings, useSaveAiNudgeSettings, useAiNudgeStats, useAiNudgePreview,
-  type AiProactiveMode,
+  type AiNudgeStats, type AiProactiveMode,
 } from '@/hooks/useAiNudgeSettings';
+import { toast } from '@/hooks/use-toast';
+import { formatAmountForEdition } from '@/lib/money';
+import { isRialCurrency } from '../../../../../shared/edition';
 
 export interface AiProactiveNudgeCardProps {
   workspaceId: string | undefined;
@@ -27,8 +30,15 @@ export interface AiProactiveNudgeCardProps {
 
 const MODES: AiProactiveMode[] = ['conservative', 'balanced', 'active'];
 
+/** What the AI cost this workspace, as its bills read it: Toman in Iran, else the account's currency (a small sum keeps its decimals). */
+function chargeText({ charge, currency }: AiNudgeStats['aiUsage'], locale: string): string {
+  if (charge === null || !currency) return '—';
+  if (isRialCurrency(currency)) return formatAmountForEdition(charge, currency, locale);
+  return new Intl.NumberFormat(locale, { style: 'currency', currency, maximumFractionDigits: 4 }).format(charge);
+}
+
 export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: AiProactiveNudgeCardProps) {
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
   const { data, isLoading } = useAiNudgeSettings(workspaceId);
   const save = useSaveAiNudgeSettings(workspaceId);
   const { data: stats } = useAiNudgeStats(workspaceId);
@@ -53,7 +63,9 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
   const effective = data?.effective;
   const enabled = settings?.enabled === true;
 
-  const patch = (p: Partial<NonNullable<typeof settings>>) => save.mutate(p as any);
+  const patch = (p: Partial<NonNullable<typeof settings>>) => save.mutateAsync(p).then(() => undefined, () => {
+    toast({ variant: 'destructive', title: t('widgetPage.save.failedTitle'), description: t('widgetPage.save.errorGeneric') });
+  });
 
   return (
     <Card className="card-elevated overflow-hidden">
@@ -171,24 +183,16 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
               <AccordionTrigger className="text-xs font-semibold">{t('widgetPage.smart.ai.section.frequency')}</AccordionTrigger>
               <AccordionContent className="space-y-3 pt-1">
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium">{t('widgetPage.smart.ai.maxPerSession')}</label>
-                    <Input
-                      type="number" min={0} max={effective?.maxEvaluationsPerSession ?? 10}
-                      value={settings.max_per_session}
-                      onChange={(e) => patch({ max_per_session: Math.max(0, Number(e.target.value) || 0) })}
-                      className="h-8 text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium">{t('widgetPage.smart.ai.cooldownSeconds')}</label>
-                    <Input
-                      type="number" min={0}
-                      value={settings.cooldown_seconds}
-                      onChange={(e) => patch({ cooldown_seconds: Math.max(0, Number(e.target.value) || 0) })}
-                      className="h-8 text-xs"
-                    />
-                  </div>
+                  <NumberField
+                    label={t('widgetPage.smart.ai.maxPerSession')}
+                    value={settings.max_per_session} min={0} max={effective?.maxPerSessionCeiling ?? 10}
+                    onSave={(v) => patch({ max_per_session: v })}
+                  />
+                  <NumberField
+                    label={t('widgetPage.smart.ai.cooldownSeconds')}
+                    value={settings.cooldown_seconds} min={effective?.minCooldownSeconds ?? 0} max={3600}
+                    onSave={(v) => patch({ cooldown_seconds: v })}
+                  />
                 </div>
                 {effective && (
                   <p className="text-[10px] text-muted-foreground">
@@ -259,7 +263,7 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
                     <StatTile label={t('widgetPage.smart.ai.stats.ctaClicked')} value={stats.counters.cta_clicked} />
                     <StatTile label={t('widgetPage.smart.stats.dismissed' as any)} value={stats.counters.dismissed} />
                     <StatTile label={t('widgetPage.smart.stats.conversations')} value={stats.counters.conversation_started} />
-                    <StatTile label={t('widgetPage.smart.ai.stats.cost')} value={`$${stats.aiUsage.costUsd.toFixed(3)}`} />
+                    <StatTile label={t('widgetPage.smart.ai.stats.cost')} value={chargeText(stats.aiUsage, locale)} />
                   </div>
                   {stats.topTopics.length > 0 && (
                     <div className="mt-3 flex flex-wrap gap-1.5">
@@ -275,6 +279,39 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
         </CardContent>
       )}
     </Card>
+  );
+}
+
+/** A whole number within its limits, saved once it is typed (on leaving the field or Enter), not at every key. */
+function NumberField({ label, value, min, max, onSave }: {
+  label: string; value: number; min: number; max: number; onSave: (value: number) => Promise<unknown>;
+}) {
+  const id = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+  const within = (n: number) => Math.min(max, Math.max(min, Math.round(n)));
+
+  const commit = () => {
+    if (draft === null) return;
+    const typed = draft.trim() === '' ? NaN : Number(draft);
+    if (!Number.isFinite(typed) || within(typed) === within(value)) return setDraft(null);
+    const sent = String(within(typed));
+    setDraft(sent);
+    // Shown until the save is settled: then the saved value, or on a failure the one before.
+    void onSave(within(typed)).finally(() => setDraft((now) => (now === sent ? null : now)));
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <label htmlFor={id} className="text-xs font-medium">{label}</label>
+      <Input
+        id={id} type="number" min={min} max={max}
+        value={draft ?? within(value)}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+        className="h-8 text-xs"
+      />
+    </div>
   );
 }
 

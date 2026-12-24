@@ -29,13 +29,17 @@ describe('POST /send-message — duplicate protection', () => {
     expect(route).toMatch(/duplicate key\|23505/);
   });
 
-  it('a replay does not re-publish realtime, re-dispatch or re-attach', () => {
+  it('a replay does not re-publish realtime, deliver twice or re-attach', () => {
     // Asserted by what each branch DOES, not by its spelling: the dispatch
     // used to be a `const dispatch = duplicate ? … : …` and is now an
     // if/else-if, because an attachment reply gained its own media path.
     // Same three suppressions either way.
     expect(route).toContain("? { ok: false, reason: 'duplicate_request' as string | null }");
-    expect(route).toMatch(/if \(duplicate\)[\s\S]{0,160}already_enqueued/);
+    // The one exception asks for the message's own file again: its media path
+    // queues it only when the message has no delivery yet (behaviour in
+    // channelCaptionedFile324.pg.test.ts).
+    expect(route).toMatch(/if \(duplicate && !replayedFile\)[\s\S]{0,160}already_enqueued/);
+    expect(route).toMatch(/replayedFile = duplicate && !!parsed\.data\.attachment_id\s+&& [^;]*\?\.attachment_id === parsed\.data\.attachment_id;/);
     expect(route).toMatch(/!duplicate && parsed\.data\.attachment_id/);
   });
 

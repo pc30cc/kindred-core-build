@@ -151,7 +151,7 @@ enum SystemText {
         case "support_rating":
             // Without a whole score from 1 to 5 there is nothing to say; the stored body is better.
             guard let score = meta["score"]?.int, (1...5).contains(score) else { return nil }
-            let rated = s.get("sysSupportRating", "score", String(score))
+            let rated = s.get("sysSupportRating", "score", score)
             let comment = str("comment")
             return comment.isEmpty ? rated : s.get("sysSupportRatingComment", ["rating": rated, "comment": comment])
         case "call_invitation":

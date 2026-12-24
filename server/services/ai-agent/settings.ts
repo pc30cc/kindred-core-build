@@ -212,19 +212,26 @@ export async function getOrCreateSettings(
   workspaceId: string,
 ): Promise<AgentSettings> {
   const sb = getServiceClient(config);
-  const { data: existing } = await sb
+  const read = () => sb
     .from('ai_agent_settings')
     .select('*')
     .eq('workspace_id', workspaceId)
     .maybeSingle();
-
+  const { data: existing, error: readError } = await read();
   if (existing) return existing as AgentSettings;
+  // Not read is not "none yet".
+  if (readError) throw new Error(`ai_agent_settings read failed: ${readError.message}`);
 
   const { data: created, error } = await sb
     .from('ai_agent_settings')
     .insert(defaults(workspaceId))
     .select('*')
     .single();
+  if (error?.code === '23505') {
+    // Another first request of this workspace made the row in between.
+    const { data: theirs } = await read();
+    if (theirs) return theirs as AgentSettings;
+  }
   if (error) throw new Error(`ai_agent_settings init failed: ${error.message}`);
   publishCacheInvalidation([`widget:${workspaceId}`]);
   return created as AgentSettings;

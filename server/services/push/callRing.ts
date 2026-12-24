@@ -36,6 +36,9 @@
  *    as before. Its stops go only while a ring sent just before the plan
  *    changed may still be ringing (mobileAppRingMayBeLive): a stop for a
  *    ring nobody got would wake every operator's locked app on every call.
+ *  • An operator who paused all notifications on the phone has no phone
+ *    rung; the console rings as before. Its stops still go, for a ring sent
+ *    just before the pause: the app ignores the stop of a call it never rang.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
@@ -47,6 +50,8 @@ import { disableToken, forgetVoipToken } from './devices.js';
 import { teamCallVoipPayload } from './teamCallRing.js';
 import { contactOwnName } from './contactName.js';
 import { mobileAppAllowed, mobileAppRingMayBeLive } from '../mobileApp/planGate.js';
+import { answeringOperators, CALL_OPERATOR_ROLES } from '../callCenter/operators.js';
+import { operatorsWithPhonesPaused } from './recipients.js';
 
 /** How long a ring is worth delivering. Past this it is a missed call. */
 const RING_TTL_SECONDS = 45;
@@ -56,6 +61,8 @@ export interface RingInput {
   callSessionId: string;
   /** `null` rings every available agent, matching broadcast routing. */
   agentId: string | null;
+  /** With `agentId` null: this operator is not rung (they are in the call, or were rung for it already). */
+  exceptUserId?: string | null;
   channel: 'audio' | 'video';
 }
 
@@ -132,7 +139,9 @@ export async function ringOperators(
   // The plan has the mobile app off: no phone of this workspace rings.
   if (!(await mobileAppAllowed(config, input.workspaceId))) return { sent: 0, devices: 0 };
   try {
-    const userIds = await resolveRingRecipients(config, input);
+    const offered = await resolveRingRecipients(config, input);
+    const paused = await operatorsWithPhonesPaused(config, offered);
+    const userIds = offered.filter((id) => !paused.has(id));
     if (!userIds.length) return { sent: 0, devices: 0 };
 
     const androids = await androidDevicesFor(config, userIds);
@@ -283,12 +292,10 @@ async function resolveRingRecipients(
 ): Promise<string[]> {
   if (input.agentId) return [input.agentId];
   // Broadcast: everyone the router would have considered, which is every
-  // operator-roled member whose presence says they are available.
-  return availableAgents(config, input.workspaceId);
+  // member who can answer (callCenter/operators.ts) and says they are available.
+  const everyone = await availableAgents(config, input.workspaceId);
+  return input.exceptUserId ? everyone.filter((id) => id !== input.exceptUserId) : everyone;
 }
-
-/** Who answers calls: the call centre's own list (`requireCallOperator`), support agents included. */
-const OPERATOR_ROLES = new Set(['owner', 'admin', 'team_lead', 'agent', 'support_agent']);
 
 async function workspaceOperatorIds(
   config: ServerConfig,
@@ -300,12 +307,12 @@ async function workspaceOperatorIds(
     .select('user_id, role')
     .eq('workspace_id', workspaceId);
   return ((data || []) as MemberRoleRow[])
-    .filter((m) => OPERATOR_ROLES.has(String(m.role ?? '')))
+    .filter((m) => CALL_OPERATOR_ROLES.has(String(m.role ?? '')))
     .map((m) => String(m.user_id));
 }
 
 async function availableAgents(config: ServerConfig, workspaceId: string): Promise<string[]> {
-  const ids = await workspaceOperatorIds(config, workspaceId);
+  const ids = (await answeringOperators(config, workspaceId)).map((m) => m.user_id);
   if (!ids.length) return [];
   const sb = getServiceClient(config);
   const { data } = await sb
@@ -323,8 +330,9 @@ async function availableAgents(config: ServerConfig, workspaceId: string): Promi
 
 /**
  * Everyone who could conceivably have a ringing phone for this workspace.
- * Presence is deliberately NOT consulted here: an agent who went away after
- * being rung still has a phone that needs telling to stop.
+ * Presence is deliberately NOT consulted here: an agent who went away (or
+ * was suspended) after being rung still has a phone that needs telling to
+ * stop.
  */
 async function everyAgentInWorkspace(
   config: ServerConfig,

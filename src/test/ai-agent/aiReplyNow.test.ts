@@ -14,6 +14,7 @@
  *   - an operator-forced turn relaxes only the "don't speak unasked" guards
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { decideRuntime as decide } from '../../../server/services/ai-agent/runtimePolicy.js';
 
 const WS = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const CONV = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
@@ -22,43 +23,47 @@ const NEW_MSG = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
 const OPERATOR = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
 const REQUEST = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
 
-const config = {} as any;
+const config = {} as never;
 
-let conv: any;
-let messages: any[];
-let guidance: any[];
-let requests: any[];
+type Row = Record<string, unknown>;
+type Settle = (value: unknown) => unknown;
+type PolicyInput = Parameters<typeof decide>[0];
+
+let conv: Row;
+let messages: Row[];
+let guidance: Row[];
+let requests: Row[];
 const order: string[] = [];
 let guidanceInsertFails = false;
 
 function makeSb() {
   const from = (name: string) => {
-    const f: Record<string, any> = {};
+    const f: Row = {};
     let mode: 'select' | 'update' = 'select';
-    let patch: any = null;
-    let inValues: any[] | null = null;
+    let patch: Row = {};
+    let inValues: unknown[] | null = null;
     let desc = false;
 
     const visitorRows = () => {
       let rows = messages.slice();
       if (inValues) rows = rows.filter((m) => inValues!.includes(m.sender_type));
       rows = rows.filter((m) =>
-        Object.entries(f).every(([k, v]) => k.startsWith('__') || (m as any)[k] === v));
-      rows.sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+        Object.entries(f).every(([k, v]) => k.startsWith('__') || m[k] === v));
+      rows.sort((a, b) => (String(a.created_at) < String(b.created_at) ? -1 : 1));
       if (desc) rows.reverse();
       return rows;
     };
 
     const guidanceRows = () =>
-      guidance.filter((g) => Object.entries(f).every(([k, v]) => (g as any)[k] === v));
+      guidance.filter((g) => Object.entries(f).every(([k, v]) => g[k] === v));
 
-    const chain: any = {
+    const chain: Row = {
       select: () => chain,
-      eq: (col: string, val: any) => { f[col] = val; return chain; },
-      in: (_col: string, vals: any[]) => { inValues = vals; return chain; },
-      order: (_col: string, opts?: any) => { desc = opts?.ascending === false; return chain; },
-      update: (p: any) => { mode = 'update'; patch = p; return chain; },
-      insert: (row: any) => {
+      eq: (col: string, val: unknown) => { f[col] = val; return chain; },
+      in: (_col: string, vals: unknown[]) => { inValues = vals; return chain; },
+      order: (_col: string, opts?: { ascending?: boolean }) => { desc = opts?.ascending === false; return chain; },
+      update: (p: Row) => { mode = 'update'; patch = p; return chain; },
+      insert: (row: Row) => {
         order.push(`insert:${name}`);
         if (name === 'ai_agent_guidance') {
           if (guidanceInsertFails) {
@@ -84,17 +89,17 @@ function makeSb() {
         if (name === 'ai_agent_guidance') return { data: guidanceRows(), error: null };
         return { data: [], error: null };
       },
-      then: (res: any, rej: any) => {
+      then: (res: Settle, rej: Settle) => {
         if (mode === 'update') {
           order.push(`update:${name}`);
           if (name === 'ai_agent_guidance_requests') {
             for (const r of requests) {
-              if (Object.entries(f).every(([k, v]) => (r as any)[k] === v)) Object.assign(r, patch);
+              if (Object.entries(f).every(([k, v]) => r[k] === v)) Object.assign(r, patch);
             }
           }
           if (name === 'ai_agent_guidance') {
             for (const g of guidance) {
-              if (Object.entries(f).every(([k, v]) => (g as any)[k] === v)) Object.assign(g, patch);
+              if (Object.entries(f).every(([k, v]) => g[k] === v)) Object.assign(g, patch);
             }
           }
           return Promise.resolve({ error: null }).then(res, rej);
@@ -109,13 +114,13 @@ function makeSb() {
   return { from, rpc: async () => ({ data: null, error: null }) };
 }
 
-let fakeSb: any;
-const engineCalls: any[] = [];
-let engineResult: any = { ran: true, action: 'replied', runId: 'run-1', messageId: 'm-1' };
+let fakeSb: ReturnType<typeof makeSb>;
+const engineCalls: Row[] = [];
+let engineResult: Row = { ran: true, action: 'replied', runId: 'run-1', messageId: 'm-1' };
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeSb }));
 vi.mock('../../../server/services/ai-agent/engine.js', () => ({
-  maybeRunAiAssistantAfterVisitorMessage: async (_c: any, input: any) => {
+  maybeRunAiAssistantAfterVisitorMessage: async (_c: unknown, input: Row) => {
     order.push('engine');
     engineCalls.push(input);
     return engineResult;
@@ -268,6 +273,8 @@ describe('C — idempotency', () => {
     await replyNowWithGuidance(config, { workspaceId: WS, conversationId: CONV, operatorId: OPERATOR, idempotencyKey: 'k1' });
     await replyNowWithGuidance(config, { workspaceId: WS, conversationId: CONV, operatorId: OPERATOR, idempotencyKey: 'k2' });
     expect(engineCalls).toHaveLength(2);
+    // Each press is billed on its own: the engine gets the press's own id.
+    expect(engineCalls.map((c) => c.operatorRequestId)).toEqual(['k1', 'k2']);
   });
 });
 
@@ -303,11 +310,11 @@ describe('E — operator-forced runtime policy', () => {
       aiState: 'ai_managed',
       managedByAi: true,
       humanTakeoverAt: null,
-    } as any,
-    availability: { state: 'online' } as any,
+    } as unknown as PolicyInput['state'],
+    availability: { state: 'online' } as unknown as PolicyInput['availability'],
     visitorText: 'can I talk to a human please?',
   };
-  const settings = (over: any = {}) => ({
+  const settings = (over: Row = {}) => ({
     enabled: true,
     mode: 'suggest_only',
     handoff_on_human_request: true,
@@ -315,7 +322,7 @@ describe('E — operator-forced runtime policy', () => {
     max_replies_per_hour: 5,
     max_replies_per_conversation: 3,
     ...over,
-  }) as any;
+  }) as unknown as PolicyInput['settings'];
 
   it('answers publicly even in suggest_only mode', async () => {
     const { decideRuntime } = await import('../../../server/services/ai-agent/runtimePolicy.js');

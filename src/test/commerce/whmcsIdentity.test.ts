@@ -16,6 +16,7 @@ const WOO_INSTALL = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
 const SECRET = 'whmcs-installation-secret-for-tests';
 const VISITOR_A = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const VISITOR_B = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+const VISITOR_C = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
 const GRANT_1 = '0123456789abcdef0123456789abcdef';
 const GRANT_2 = 'fedcba9876543210fedcba9876543210';
 
@@ -376,6 +377,41 @@ describe('an address WHMCS has not confirmed', () => {
     await verifyAndBindWhmcsIdentity(CONFIG, WS, VISITOR_B, assertion({ gid: GRANT_2 }));
     expect(db.tables.contacts).toHaveLength(2);
     expect(contactOfVisitor(VISITOR_B)).toBe(contactOfVisitor(VISITOR_A));
+  });
+
+  it.each([
+    ['is found through the user’s earlier link', '1', {}, true],
+    ['is not when another user’s link is on that browser', '2', {}, false],
+    ['is not when it carries another user', '1', { whmcs_user_id: '2', whmcs_installation_id: INSTALL }, false],
+  ])('a contact that does not carry the user id %s', async (_how, linkedUser, metadata, found) => {
+    known({ metadata: { visitor_id: VISITOR_B, ...metadata } });
+    db.tables.commerce_customer_links = [{
+      id: 'earlier', workspace_id: WS, connection_id: 'conn-whmcs', visitor_id: VISITOR_B, external_customer_id: '10', external_user_id: linkedUser,
+      grant_ref: GRANT_2, revoked_at: new Date().toISOString(), verified_at: '2026-01-01T00:00:00Z', expires_at: '2026-01-01T00:00:00Z',
+    }];
+    await verifyAndBindWhmcsIdentity(CONFIG, WS, VISITOR_A, assertion());
+    expect(contactOfVisitor(VISITOR_A) === 'known').toBe(found);
+    const row = db.tables.contacts.find((c) => c.id === contactOfVisitor(VISITOR_A));
+    expect(row).toMatchObject({ metadata: { whmcs_user_id: '1', whmcs_installation_id: INSTALL } });
+  });
+
+  it('a contact that lost the user id stays the user’s on the browsers it is linked to, whatever a guest left behind there', async () => {
+    known({ metadata: { visitor_id: VISITOR_A } });
+    db.tables.contacts.push({ id: 'left-behind', workspace_id: WS, name: null, email: null, metadata: { visitor_id: VISITOR_B, anonymous: true } });
+    db.tables.visitor_sessions = [VISITOR_A, VISITOR_B, VISITOR_C].map((visitor) => ({
+      id: `session-${visitor}`, workspace_id: WS, visitor_id: visitor, contact_id: visitor === VISITOR_C ? null : 'known', identity_state: 'identified',
+    }));
+    db.tables.commerce_customer_links = [VISITOR_A, VISITOR_B].map((visitor, i) => ({
+      id: `earlier-${i}`, workspace_id: WS, connection_id: 'conn-whmcs', visitor_id: visitor, external_customer_id: '10', external_user_id: '1',
+      grant_ref: `${i}`.repeat(32), revoked_at: null, verified_at: `2026-01-0${i + 1}T00:00:00Z`, expires_at: '2026-01-03T00:00:00Z',
+    }));
+    const lost = structuredClone(db.tables.contacts);
+    for (const visitor of [VISITOR_A, VISITOR_C]) {
+      db.tables.contacts = structuredClone(lost);
+      await verifyAndBindWhmcsIdentity(CONFIG, WS, visitor, assertion({ gid: visitor === VISITOR_A ? GRANT_1 : GRANT_2 }));
+      expect(contactOfVisitor(visitor)).toBe('known');
+      expect(db.tables.contacts[0]).toMatchObject({ id: 'known', metadata: { whmcs_user_id: '1' } });
+    }
   });
 
   it('a user id counts only with its own installation', async () => {

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'url';
 import { primePlatformOrigins, isAllowedOrigin } from './services/platformOrigins.js';
 import { loadConfig, type ServerConfig } from './config.js';
 import { installClientIpGetter } from './utils/clientIp.js';
+import { jsonBodyGate } from './middleware/bodyGate.js';
 import { jsonBodyParser } from './middleware/bodyParsers.js';
 import { startCacheBusListener, stopCacheBusListener } from './lib/cacheBus.js';
 import { widgetRouter } from './routes/widget.js';
@@ -102,7 +103,7 @@ import { contactsRouter } from './routes/contacts.js';
 import { teamChatRouter } from './routes/teamChat.js';
 import { teamCallsRouter } from './routes/teamCalls.js';
 import { platformSupportRouter } from './routes/platformSupport.js';
-import { startInProcessSourceWorker } from './services/ai-agent/sourceWorker.js';
+import { sourceSyncRunsInProcess, startInProcessSourceWorker } from './services/ai-agent/sourceWorker.js';
 import { startCallQueueTicker } from './services/calls/queueTicker.js';
 import { startStaleConnectingSweep } from './services/calls/staleConnectingSweep.js';
 import { startStaleActiveSweep } from './services/calls/staleActiveSweep.js';
@@ -134,6 +135,7 @@ import { startNodeHealthRefresher } from './services/realtime/healthRefresher.js
 import { startReliabilityRollup } from './services/observability/reliabilityRollupTicker.js';
 import { startEnforcementTicker } from './services/observability/enforcementTicker.js';
 import { startMaxmindUpdateTicker } from './services/geo/maxmindUpdater.js';
+import { startRawIpRetention } from './services/geo/rawIpRetention.js';
 import { startRankTrackingTicker } from './services/seo/rankTrackingTicker.js';
 import { startGmailWatchRenewalTicker } from './services/channels/gmail/watchRenewalTicker.js';
 import { startNotificationEmailTicker } from './services/notificationEmail/ticker.js';
@@ -142,6 +144,7 @@ import { startConversationIdleCloseTicker } from './services/conversationIdleClo
 import { startAiHealthPersistence } from './services/ai/healthPersistence.js';
 import { flushPendingHealthWrites } from './services/ai/catalog.js';
 import { startAiCatalogCheckTicker } from './services/ai/catalogSync.js';
+import { startSourceRefreshTicker } from './services/ai-agent/sourceRefreshTicker.js';
 import { startTeamCallTicker } from './services/teamCallTicker.js';
 import { startAppReviewVisitorsTicker } from './services/appReview/visitorsTicker.js';
 import { startDatabaseBackupScheduler } from './services/backup/databaseBackup.js';
@@ -392,23 +395,6 @@ app.use('/api/commerce/connection', commercePluginActionsRouter);
 // mounts before express.json() with its own raw parser and rate limit.
 app.use('/api/email-events', emailEventsRouter);
 
-// JSON / cookies for everything else. Skip the webhook path explicitly so
-// a future re-order can't accidentally consume the raw body. The widget
-// bootstrap also accepts its JSON as text/plain (a CORS-simple request, no
-// preflight) — see middleware/bodyParsers.ts; parsed here, before
-// widgetCorsMiddleware reads body.workspace_id. This runs before the IP
-// block, the abuse check and every rate limiter, so the public prefixes get a
-// 64 KB limit and no body is inflated but a provider webhook's (limits per
-// prefix in bodyParsers.ts; audit widgetapi-1).
-const parseJsonBody = jsonBodyParser();
-app.use((req, res, next) => {
-  if (req.path === '/api/calls/livekit/webhook') return next();
-  if (req.path.startsWith('/api/billing/webhook')) return next();
-  if (req.path.startsWith('/api/commerce/events')) return next();
-  if (req.path.startsWith('/api/commerce/connection')) return next();
-  if (req.path.startsWith('/api/email-events')) return next();
-  return parseJsonBody(req, res, next);
-});
 app.use(cookieParser()); // Parse signed visitor cookies (HttpOnly dvsid)
 
 // Health (no rate limit), ahead of the IP block on purpose: it is the
@@ -424,6 +410,28 @@ app.use('/api/', ipBlockMiddleware());
 
 // Global: Abuse detection
 app.use('/api/', abuseDetectionMiddleware());
+
+// JSON for everything else, once the address is known to be welcome: parsing
+// a body holds up every other request, so a sizeable one is read only for a
+// caller jsonBodyGate has identified (a session, the internal secret), and up
+// to 64 KB otherwise (middleware/bodyGate.ts, middleware/bodyParsers.ts).
+// Skip the webhook path explicitly so a future re-order can't accidentally
+// consume the raw body. The widget bootstrap also accepts its JSON as
+// text/plain (a CORS-simple request, no preflight); parsed here, before
+// widgetCorsMiddleware reads body.workspace_id.
+const gateJsonBody = jsonBodyGate();
+const parseJsonBody = jsonBodyParser();
+app.use((req, res, next) => {
+  if (req.path === '/api/calls/livekit/webhook') return next();
+  if (req.path.startsWith('/api/billing/webhook')) return next();
+  if (req.path.startsWith('/api/commerce/events')) return next();
+  if (req.path.startsWith('/api/commerce/connection')) return next();
+  if (req.path.startsWith('/api/email-events')) return next();
+  return gateJsonBody(req, res, (err?: unknown) => {
+    if (err) return next(err);
+    return parseJsonBody(req, res, next);
+  });
+});
 
 // ─── Routes with per-endpoint rate limiting ──────────────────────
 
@@ -448,7 +456,7 @@ app.use('/api/r', widgetBridgeLinkRouter);
 // adminRouter's requireAdmin gate — see server/routes/metricsExport.ts.
 app.use('/metrics', metricsExportRouter);
 
-// Auth security (brute force + captcha). The strict 5/min limiter is applied
+// Auth security (sign-in, brute-force locks). The strict 5/min limiter is applied
 // per-route inside authSecurityRouter (login/signup/etc.), NOT blanket here —
 // GET /api/auth/session is read-only and called on every page load/tab, so it
 // must not share a budget with security-sensitive mutating actions.
@@ -461,11 +469,13 @@ app.use('/api/auth-email', emailRateLimiter, authEmailRouter);
 // protected by per-IP + global ceilings ONLY. It must never touch the
 // authenticated per-workspace bucket (a spoofed Origin / known workspace UUID
 // would otherwise let an attacker drain a victim's shared quota).
-app.use(['/api/widget/bootstrap', '/api/widget/boot'], widgetCorsMiddleware(), widgetBootstrapGlobalCeiling, widgetBootstrapRateLimiter);
+// The per-IP limit comes first, on every route with a process ceiling: the
+// ceiling is shared by everyone, so it counts only admitted requests.
+app.use(['/api/widget/bootstrap', '/api/widget/boot'], widgetCorsMiddleware(), widgetBootstrapRateLimiter, widgetBootstrapGlobalCeiling);
 
 // Anonymous public KB JSON — no cryptographic credential exists on this path,
 // so there is deliberately NO workspace blocking bucket for it.
-app.use('/api/widget/kb', widgetCorsMiddleware(), widgetRateLimiter, publicKbGlobalCeiling, publicKbRateLimiter, widgetKbRouter);
+app.use('/api/widget/kb', widgetCorsMiddleware(), widgetRateLimiter, publicKbRateLimiter, publicKbGlobalCeiling, widgetKbRouter);
 
 // Widget — dynamic CORS + per-IP limit + authenticated per-workspace limit +
 // per-session limit. The workspace bucket is only selected when a verified
@@ -476,13 +486,14 @@ app.use('/api/widget/kb', widgetCorsMiddleware(), widgetRateLimiter, publicKbGlo
 app.use('/api/widget', widgetCorsMiddleware(), widgetRateLimiter, widgetWorkspaceRateLimiter, widgetSessionRateLimiter, widgetRouter);
 
 // Public KB SSR routes — server-rendered HTML for /help/:locale/...
-// No CORS / no rate limit; these are normal public web pages indexed by search engines.
+// No CORS / no rate limit here; these are normal public web pages indexed by
+// search engines. The search page alone has the KB limits, on its route.
 app.use(publicKbRouter);
 
 // Visitor tracking — anonymous (no widget token in the runtime contract), so
 // pre-auth per-IP + global limits. The workspace limiter still runs and will
 // use a verified token when one is present, else the per-IP bucket.
-app.use('/api/visitors', widgetCorsMiddleware(), visitorRateLimiter, visitorPreAuthGlobalCeiling, visitorPreAuthRateLimiter, widgetWorkspaceRateLimiter, visitorRouter);
+app.use('/api/visitors', widgetCorsMiddleware(), visitorRateLimiter, visitorPreAuthRateLimiter, visitorPreAuthGlobalCeiling, widgetWorkspaceRateLimiter, visitorRouter);
 
 // Visitor intelligence (operator-side, authenticated). Standard appCors,
 // auth+membership enforced per-route. Lower rate-limit footprint vs widget.
@@ -716,7 +727,7 @@ app.use('/api/call-center', callCenterRouter);
 // Pre-auth call-widget bootstrap: `publicKey` is a PUBLIC identifier visible in
 // the embed, never a secret — it cannot select a workspace bucket.
 app.use('/api/call-widget', callWidgetCors);
-app.use('/api/call-widget/bootstrap', callWidgetBootstrapGlobalCeiling, callWidgetBootstrapRateLimiter);
+app.use('/api/call-widget/bootstrap', callWidgetBootstrapRateLimiter, callWidgetBootstrapGlobalCeiling);
 // Post-bootstrap call-widget traffic: per-IP + workspace bucket (unreachable
 // today, see resolveRateLimitWorkspaceKey's doc comment) + a per-session
 // ceiling keyed on the verified x-cc-session nonce, so one credential can't
@@ -773,6 +784,10 @@ const httpServer = app.listen(config.port, () => {
   // Visitor tracking data retention (migration 281): 13 months, or the
   // workspace's own period. See server/services/privacy/visitorRetention.ts.
   startVisitorDataRetention(config);
+  // Raw visitor IPs older than Super Admin → Map & Geo's retention period are
+  // removed (every six hours, leased; a no-op before migration 327), and so
+  // are the geo caches' expired rows. See server/services/geo/rawIpRetention.ts.
+  startRawIpRetention(config);
   // GDPR — start privacy job worker (in-process loop).
   startPrivacyWorker(config);
   // Invitation outbox. Self-hosted single-container deployments have no
@@ -907,14 +922,10 @@ const httpServer = app.listen(config.port, () => {
   // Production: run as a separate WORKER_KIND=source-sync container.
   // Dev/local: AI_SOURCE_SYNC_WORKER_INPROC=1 (preferred) or legacy
   // AI_KB_WORKER_INPROC=1 (deprecated — see warning below).
-  if (
-    process.env.AI_SOURCE_SYNC_WORKER_INPROC === '1' ||
-    process.env.AI_KB_WORKER_INPROC === '1'
-  ) {
+  if (sourceSyncRunsInProcess()) {
     if (process.env.AI_KB_WORKER_INPROC === '1' && process.env.AI_SOURCE_SYNC_WORKER_INPROC !== '1') {
       console.warn('[worker] AI_KB_WORKER_INPROC is deprecated. Use AI_SOURCE_SYNC_WORKER_INPROC for source-sync or AI_KB_INTELLIGENCE_WORKER_INPROC for intelligence.');
     }
-    process.env.AI_KB_WORKER_INPROC = '1'; // sourceWorker.ts checks this internally
     startInProcessSourceWorker(config);
   }
 
@@ -1048,6 +1059,11 @@ const httpServer = app.listen(config.port, () => {
   // A mark deferred within its 30 s gap is written before the process exits.
   onProcessShutdown('ai-health-writes', () => flushPendingHealthWrites());
   startAiCatalogCheckTicker(config);
+
+  // Website sources with a refresh interval (daily, weekly, monthly): a sync
+  // is queued once the last one is that old, within the plan's monthly sync
+  // jobs (hourly, leased). See server/services/ai-agent/sourceRefreshTicker.ts.
+  startSourceRefreshTicker(config);
 
   // Colleague calls — a call still ringing 45 s after it was placed is
   // missed: the callee's Android phones stop, both members are told, and the

@@ -90,8 +90,10 @@ introduced by AI Billing.
   model of the routing chain and its embedding model (Super Admin → Providers
   → AI, `ai_model_routing`, source `routing`), the catalog's enabled models
   (since migration 307 only `selectable` rows; an imported suggestion or a
-  synced id nobody enabled is not a path), recorded usage events and legacy
-  usage logs. Coverage therefore means **every chain model is priced**; the
+  synced id nobody enabled is not a path), and every model named by a usage
+  event or a legacy usage log, over all rows (`ai_billing_used_models()`,
+  migration 381b). A read that fails answers 500, never "all priced".
+  Coverage therefore means **every chain model is priced**; the
   Routing screen refuses an unpriced one anyway (422 `price_required`,
   `docs/operations/AI_MODELS.md`);
 - `missingRates` — billable paths with **no** valid rate card.

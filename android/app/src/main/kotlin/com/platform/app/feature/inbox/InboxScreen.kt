@@ -95,6 +95,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import com.platform.app.ui.components.avatarKey
 import com.platform.app.ui.components.sharedElement
+import com.platform.app.ui.components.pullable
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.foundation.verticalScroll
@@ -140,6 +141,8 @@ fun InboxScreen(
     language: Language,
     onOpen: (Conversation) -> Unit,
     modifier: Modifier = Modifier,
+    /** Who is signed in, so that a row says "you" of what this operator sent and of nothing else. */
+    myId: String? = null,
     contentPadding: PaddingValues = PaddingValues(),
     filter: InboxFilter = InboxFilter.OPEN,
     allFilters: List<InboxFilter> = listOf(InboxFilter.OPEN),
@@ -308,7 +311,7 @@ fun InboxScreen(
                             icon = Icons.Filled.Email,
                             title = Str.inboxEmptyTitle(language),
                             body = Str.inboxEmptyBody(language),
-                            modifier = Modifier.testTag(A11y.INBOX_EMPTY),
+                            modifier = Modifier.pullable().testTag(A11y.INBOX_EMPTY),
                         )
                     } else {
                         LazyColumn(
@@ -323,6 +326,7 @@ fun InboxScreen(
                                 ConversationRow(
                                     conversation = conversation,
                                     language = language,
+                                    myId = myId,
                                     profile = intel[conversation.id],
                                     modifier = Modifier.animateItem(),
                                 ) { onOpen(conversation) }
@@ -1039,6 +1043,7 @@ private fun SyncNotice(text: String) {
 private fun ConversationRow(
     conversation: Conversation,
     language: Language,
+    myId: String?,
     profile: VisitorProfile?,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -1123,7 +1128,7 @@ private fun ConversationRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    conversation.preview(language),
+                    conversation.preview(language, myId),
                     // The preview can arrive in any of the three languages;
                     // without this a Turkish sentence in a Persian list has
                     // its full stop moved to the front.
@@ -1188,24 +1193,36 @@ private fun PriorityTag(priority: ConversationPriority, language: Language, modi
  * alone would claim "no messages yet" about a conversation somebody just sent
  * a photo to. And a system notice is stored in English, so it is rebuilt in
  * the reader's language the same way the transcript rebuilds it.
+ *
+ * "You" is [myId] alone: a colleague's file, and the AI's, are named as
+ * theirs, as the web panel's list names them.
  */
-internal fun Conversation.preview(language: Language): String {
+internal fun Conversation.preview(language: Language, myId: String? = null): String {
     val last = lastMessage ?: return ""
 
     last.systemKind?.takeIf { it.isNotEmpty() }?.let {
         SystemMessage.text(last.systemMeta, language)?.let { text -> return text }
     }
 
+    // A file sent with words is told by its words.
+    val body = Format.preview(last.body)
+    if (body.isNotEmpty()) return body
+
     last.attachmentKind?.takeIf { it.isNotEmpty() }?.let { kind ->
         return SystemMessage.attachmentPreview(
             kind = kind,
-            isMe = last.senderType != "contact",
-            name = last.senderName,
+            isMe = last.senderType == "agent" && last.senderId != null && last.senderId == myId,
+            name = when (last.senderType) {
+                "agent" -> last.senderName?.takeIf { it.isNotBlank() } ?: Str.teamCallColleague(language)
+                "ai", "bot" -> Str.aiReply(language)
+                // The server names its own team only: a visitor's name is the contact's.
+                else -> contact?.name
+            },
             language = language,
         )
     }
 
-    return Format.preview(last.body)
+    return ""
 }
 
 /**

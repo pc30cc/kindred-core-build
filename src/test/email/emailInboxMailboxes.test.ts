@@ -12,6 +12,8 @@
  *     grant found revoked is marked errored and left out.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import express from 'express';
 import request from 'supertest';
 import { createFakeDb, type FakeDb, type Row } from '../commerce/support/fakeSupabase';
@@ -30,7 +32,7 @@ const state = vi.hoisted(() => ({
   integrations: new Map<string, Record<string, unknown>>(),
   updates: [] as Array<{ id: string; patch: Record<string, unknown> }>,
   tokenError: null as Error | null,
-  jobs: [] as Array<{ jobType: string; integrationId: string }>,
+  jobs: [] as Array<{ jobType: string; integrationId: string; payload?: Record<string, unknown> }>,
   moduleAllowed: true,
 }));
 
@@ -267,6 +269,29 @@ describe('with both mailboxes connected', () => {
     expect(gmail.calls).toEqual([]);
   });
 
+  it('staging a file: who may is decided before its bytes are read', async () => {
+    connect('yahoo');
+    state.moduleAllowed = false;
+    const server = http.createServer(app()).listen(0);
+    try {
+      // 20 MB are announced and never sent: only an answer that does not wait
+      // for them can arrive.
+      const status = await new Promise<number>((resolve, reject) => {
+        const req = http.request({
+          port: (server.address() as AddressInfo).port, method: 'POST', path: `/api/email-inbox/${WS}/attachments?filename=a.bin&provider=yahoo`,
+          headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(20 * 1024 * 1024) },
+        }, (res) => { resolve(res.statusCode ?? 0); req.destroy(); });
+        req.on('error', reject);
+        req.setTimeout(3_000, () => { req.destroy(new Error('the route waited for the body')); });
+        req.flushHeaders();
+      });
+      expect(status).toBe(403);
+    } finally {
+      state.moduleAllowed = true;
+      server.close();
+    }
+  });
+
   it('staging and sending go to the named mailbox', async () => {
     const a = app();
     // Default (Gmail, live): the bytes come straight back as an inline key.
@@ -281,6 +306,71 @@ describe('with both mailboxes connected', () => {
     expect(sent.status).toBe(200);
     expect(state.jobs).toEqual([expect.objectContaining({ jobType: 'yahoo_outbound_message', integrationId: 'int-yahoo' })]);
     expect(gmail.calls).toEqual([]);
+  });
+
+  it.each([
+    ['gmail', 'فاکتور مهر.pdf'],
+    ['yahoo', 'فاکتور مهر.pdf'],
+    ['yahoo', 'Teklif ÇŞĞ (son).docx'],
+  ])('a file staged for %s keeps its own name: %s', async (provider, name) => {
+    const staged = await request(app())
+      .post(`/api/email-inbox/${WS}/attachments?provider=${provider}&filename=${encodeURIComponent(name)}`)
+      .set('Content-Type', 'application/octet-stream').send(Buffer.from('hi'));
+    expect(staged.status).toBe(200);
+    expect(staged.body.filename).toBe(name);
+    // The storage key stays plain ASCII.
+    expect(staged.body.storageKey).toMatch(/^[\x21-\x7e]+$/);
+  });
+
+  it('a staged name holds no path, quote or line break', async () => {
+    const staged = await request(app())
+      .post(`/api/email-inbox/${WS}/attachments?filename=${encodeURIComponent('../../a"b\r\nc.txt')}`)
+      .set('Content-Type', 'application/octet-stream').send(Buffer.from('hi'));
+    expect(staged.body.filename).not.toMatch(/["\\/\r\n]/);
+    expect(staged.body.filename).toMatch(/c\.txt$/);
+  });
+});
+
+describe('a mail without a subject', () => {
+  const YAHOO_THREAD = '0b0f5a35-6a3e-4c0e-8f5e-0d6b1f0c7a11';
+  const answer = (over: Record<string, unknown> = {}) => ({ to: ['ali@example.com'], subject: '', text_body: 'Hi', ...over });
+
+  it('is answered, and a new one sent, without one in the queued mailbox', async () => {
+    connect('yahoo');
+    db.tables.email_threads.push({ ...thread(YAHOO_THREAD, 'int-yahoo', 'yahoo', true), subject: null });
+    const a = app();
+    const sent = await request(a).post(`/api/email-inbox/${WS}/send`).send(answer({ thread_id: YAHOO_THREAD }));
+    expect(sent.status).toBe(200);
+    expect((await request(a).post(`/api/email-inbox/${WS}/send`).send(answer())).status).toBe(200);
+    expect(state.jobs.map((j) => j.payload?.subject)).toEqual(['', '']);
+    // Kept as a received mail without a subject is.
+    expect(db.tables.email_threads.at(-1)).toMatchObject({ provider: 'yahoo', subject: null });
+  });
+
+  it('is answered without one in the live mailbox, in its thread', async () => {
+    connect('gmail');
+    let sent: { raw: string; threadId?: string } | undefined;
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+      const path = String(input).replace('https://gmail.googleapis.com/gmail/v1/users/me', '');
+      if (path.startsWith('/messages/send')) {
+        sent = JSON.parse(String(init?.body));
+        return json(200, { id: 'gm-1', threadId: GMAIL_THREAD });
+      }
+      const message = { ...rawThread.messages[0], payload: { headers: [{ name: 'From', value: 'ali@example.com' }] } };
+      return json(200, { ...rawThread, messages: [message] });
+    });
+    const res = await request(app()).post(`/api/email-inbox/${WS}/send`).send(answer({ thread_id: GMAIL_THREAD }));
+    expect(res.status).toBe(200);
+    expect(sent?.threadId).toBe(GMAIL_THREAD);
+    const mime = Buffer.from(sent!.raw, 'base64url').toString('utf8');
+    expect(mime.match(/^Subject:.*$/m)?.[0].trim()).toBe('Subject:');
+  });
+
+  it('a subject the thread has is answered with Re:, whatever was sent', async () => {
+    connect('yahoo');
+    db.tables.email_threads.push(thread(YAHOO_THREAD, 'int-yahoo', 'yahoo', true));
+    await request(app()).post(`/api/email-inbox/${WS}/send`).send(answer({ thread_id: YAHOO_THREAD }));
+    expect(state.jobs[0].payload?.subject).toBe(`Re: Subject ${YAHOO_THREAD}`);
   });
 });
 

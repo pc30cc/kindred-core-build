@@ -5,7 +5,8 @@
  * Covers server/utils/clientIp.ts: the single canonical resolver used by the
  * widget, visitor, identity and call-widget paths.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { createHash } from 'node:crypto';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { Request } from 'express';
 import {
   getClientIp,
@@ -320,11 +321,21 @@ describe('hashIp / maskIp', () => {
     expect(hashIp('')).toBe('');
   });
 
-  it('is stable, 16 hex chars, and irreversible', () => {
+  it('is stable and 16 hex chars', () => {
     const h = hashIp(PUBLIC_CLIENT);
     expect(h).toMatch(/^[0-9a-f]{16}$/);
     expect(hashIp(PUBLIC_CLIENT)).toBe(h);
     expect(h).not.toContain('185');
+  });
+
+  it("is keyed by the platform's secret: the address alone does not give it", () => {
+    vi.stubEnv('PLATFORM_SIGNING_SECRET', 'a'.repeat(40));
+    const h = hashIp(PUBLIC_CLIENT);
+    expect(hashIp(PUBLIC_CLIENT)).toBe(h);
+    expect(h).not.toBe(createHash('sha256').update(PUBLIC_CLIENT).digest('hex').slice(0, 16));
+    vi.stubEnv('PLATFORM_SIGNING_SECRET', 'b'.repeat(40));
+    expect(hashIp(PUBLIC_CLIENT)).not.toBe(h);
+    vi.unstubAllEnvs();
   });
 
   it('hashes the normalized form (mapped IPv6 === IPv4)', () => {

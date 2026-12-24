@@ -20,8 +20,8 @@ const req: CheckoutRequest = {
   metadata: { amount: '250000', phone: '09120000000' },
 };
 
-function mockJson(body: unknown) {
-  const fn = vi.fn().mockResolvedValue({ json: async () => body });
+function mockJson(body: unknown, status = 200) {
+  const fn = vi.fn().mockResolvedValue({ status, ok: status >= 200 && status < 300, json: async () => body });
   vi.stubGlobal('fetch', fn);
   return fn;
 }
@@ -222,37 +222,58 @@ describe('sep verifyPayment', () => {
     });
   });
 
-  it('maps SEP ResultCodes strictly: 0 success, 2 already verified, anything else failed', async () => {
+  it('maps SEP ResultCodes strictly: 0 success, 2 already verified, -2 and -6 final, anything else still open', async () => {
     const cases: Array<[unknown, boolean, string]> = [
       [0, true, 'success'],
       [2, true, 'already_verified'],
-      [1, false, 'failed'],
       [-2, false, 'failed'],
       [-6, false, 'failed'],
-      [-104, false, 'failed'],
-      ['0', false, 'failed'],
-      ['2', false, 'failed'],
-      ['oops', false, 'failed'],
-      [true, false, 'failed'],
-      [false, false, 'failed'],
-      [{ code: 0 }, false, 'failed'],
-      [[], false, 'failed'],
-      [null, false, 'failed'],
-      [undefined, false, 'failed'],
+      [1, false, 'pending'],
+      [-104, false, 'pending'],
+      [-105, false, 'pending'],
+      [-106, false, 'pending'],
+      ['0', false, 'pending'],
+      ['2', false, 'pending'],
+      ['-2', false, 'pending'],
+      ['oops', false, 'pending'],
+      [true, false, 'pending'],
+      [false, false, 'pending'],
+      [{ code: 0 }, false, 'pending'],
+      [[], false, 'pending'],
+      [null, false, 'pending'],
+      [undefined, false, 'pending'],
     ];
     for (const [ResultCode, verified, status] of cases) {
       mockJson({ ResultCode, TransactionDetail: { OrginalAmount: 250000 } });
       const out = await sepProvider.verifyPayment!(config, verifyParams);
       expect(out.verified).toBe(verified);
-      expect(out.status).toBe(status);
+      expect(out.status, JSON.stringify(ResultCode)).toBe(status);
     }
   });
 
-  it('an explicit Success=false vetoes ResultCode 0', async () => {
+  it('a refusal says so with Success=false too', async () => {
+    mockJson({ ResultCode: -2, Success: false, ResultDescription: 'not found' });
+    expect(await sepProvider.verifyPayment!(config, verifyParams)).toMatchObject({ verified: false, status: 'failed' });
+  });
+
+  it('an answer about the call, not about this payment, ends nothing (a server error, a rate limit)', async () => {
+    for (const [status, body] of [
+      [500, { Message: 'An error has occurred.' }],
+      [429, { Message: 'Too many requests' }],
+      [403, { Success: false, ResultCode: -106 }],
+      [500, { Success: false, ResultCode: -2 }],
+      [200, {}],
+    ] as Array<[number, unknown]>) {
+      mockJson(body, status);
+      expect(await sepProvider.verifyPayment!(config, verifyParams)).toMatchObject({ verified: false, providerRef: 'REFNUM_MOCK_0001', status: 'pending' });
+    }
+  });
+
+  it('an explicit Success=false vetoes ResultCode 0: not verified, and not ended by an answer that contradicts itself', async () => {
     mockJson({ ResultCode: 0, Success: false, TransactionDetail: { OrginalAmount: 250000 } });
     const out = await sepProvider.verifyPayment!(config, verifyParams);
     expect(out.verified).toBe(false);
-    expect(out.status).toBe('failed');
+    expect(out.status).toBe('pending');
   });
 
   it('returns OrginalAmount only when it is a finite number', async () => {
@@ -328,7 +349,7 @@ describe('sep verifyPayment', () => {
 describe('sep timeouts', () => {
   function slowFetch(delayMs: number, body: unknown) {
     const fn = vi.fn((_url: string, init: RequestInit) => new Promise((resolve, reject) => {
-      const t = setTimeout(() => resolve({ json: async () => body }), delayMs);
+      const t = setTimeout(() => resolve({ status: 200, ok: true, json: async () => body }), delayMs);
       init.signal?.addEventListener('abort', () => { clearTimeout(t); reject(new Error('aborted')); });
     }));
     vi.stubGlobal('fetch', fn);

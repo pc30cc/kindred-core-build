@@ -8,6 +8,7 @@
 import type { AgentSettings, AgentMode } from './settings.js';
 import type { ConversationState } from './conversationState.js';
 import type { AvailabilityInfo } from './availability.js';
+import { holderOfState } from './conversationHold.js';
 import { resolveHumanRequestSignal, type HumanRequestSignal } from './humanRequest.js';
 
 export type RuntimeAction =
@@ -104,32 +105,45 @@ export function decideRuntime(input: RuntimePolicyInput): RuntimeDecision {
     // wins: the AI must not speak over them, and "AI Reply Now" must not be a
     // way to bypass a handoff that already started. Returning to AI requires
     // the canonical "return to AI / ai_managed" transition first.
-    const humanTookOver =
-      state.aiState === 'human_active' ||
-      state.aiState === 'human_assigned' ||
-      !!state.humanTakeoverAt;
-    if (humanTookOver) {
-      return { ...base, action: 'skip', reason: 'human_already_joined' };
-    }
-    if (state.aiState === 'needs_human' || state.pendingHandoffRequested) {
-      return { ...base, action: 'skip', reason: 'pending_handoff' };
-    }
+    const holder = holderOfState(state);
+    if (holder === 'person') return { ...base, action: 'skip', reason: 'human_already_joined' };
+    if (holder === 'waiting') return { ...base, action: 'skip', reason: 'pending_handoff' };
     return { ...base, action: 'auto_reply', reason: 'ok', canAutoReply: true };
   }
 
+
+  // What the AI writes in these turns only the operator sees, so neither a
+  // person who has the chat nor a waiting handoff stops it.
+  const suggestion = (reason: RuntimeReason): RuntimeDecision => ({ ...base, action: 'suggest', reason, canSuggest: true });
+  const suggestsOnly: RuntimeReason | null =
+    settings.mode === 'suggest_only' ? 'mode_suggest_only'
+      : settings.mode === 'auto_reply_when_offline' && availability.state !== 'offline' ? 'operators_online'
+        : null;
+  /** Beside a person who has the chat: a suggestion for them, if the owner wants those. */
+  const besideAPerson = (): RuntimeDecision =>
+    settings.allow_suggestions_after_takeover !== false
+      ? suggestion('human_already_joined')
+      : { ...base, action: 'skip', reason: 'human_already_joined' };
+
+  // Who has the chat comes first (conversationHold.ts): while a person holds
+  // it, no request, cap or throttle hands it off or says anything.
+  const holder = holderOfState(state, settings);
+  if (holder === 'person') return suggestsOnly ? suggestion(suggestsOnly) : besideAPerson();
+  if (holder === 'waiting' && suggestsOnly) return suggestion(suggestsOnly);
+
+  // A handoff that already waits is not made (or announced) a second time.
+  const alreadyWaits: RuntimeDecision = { ...base, action: 'skip', reason: 'pending_handoff' };
 
   // Human request keyword always wins — don't try to "outsmart" the user.
   if (
     settings.handoff_on_human_request &&
     isHumanRequest(visitorText, settings.handoff_keywords || [])
   ) {
-    return { ...base, action: 'handoff', reason: 'human_request' };
+    return holder === 'waiting' ? alreadyWaits : { ...base, action: 'handoff', reason: 'human_request' };
   }
 
   // Pending handoff: AI stays quiet until operator picks up & resets.
-  if (settings.stop_on_handoff !== false && state.pendingHandoffRequested) {
-    return { ...base, action: 'skip', reason: 'pending_handoff' };
-  }
+  if (settings.stop_on_handoff !== false && state.pendingHandoffRequested) return alreadyWaits;
 
   // Per-conversation reply cap.
   const cap = Number(
@@ -137,24 +151,19 @@ export function decideRuntime(input: RuntimePolicyInput): RuntimeDecision {
       settings.max_replies_per_conversation ?? 3,
   );
   if (cap > 0 && state.aiRepliesCountInConversation >= cap) {
-    return { ...base, action: 'skip', reason: 'max_replies_reached' };
+    return holder === 'waiting' ? alreadyWaits : { ...base, action: 'skip', reason: 'max_replies_reached' };
   }
 
-  // Per-hour throttle.
+  if (suggestsOnly) return suggestion(suggestsOnly);
+
+  // Per-hour throttle, over the whole workspace. It counts and holds back
+  // replies to visitors; a suggestion for the operator is not one.
   if (settings.max_replies_per_hour > 0 && state.aiRepliesInLastHour >= settings.max_replies_per_hour) {
-    return { ...base, action: 'skip', reason: 'rate_limited' };
-  }
-
-
-  if (settings.mode === 'suggest_only') {
-    return { ...base, action: 'suggest', reason: 'mode_suggest_only', canSuggest: true };
+    return holder === 'waiting' ? alreadyWaits : { ...base, action: 'skip', reason: 'rate_limited' };
   }
 
   if (settings.mode === 'auto_reply_when_offline') {
-    if (availability.state === 'offline') {
-      return { ...base, action: 'auto_reply', reason: 'ok', canAutoReply: true };
-    }
-    return { ...base, action: 'suggest', reason: 'operators_online', canSuggest: true };
+    return { ...base, action: 'auto_reply', reason: 'ok', canAutoReply: true };
   }
 
   if (settings.mode === 'auto_reply_until_human_joins') {
@@ -165,33 +174,18 @@ export function decideRuntime(input: RuntimePolicyInput): RuntimeDecision {
       state.hasHumanAgentReplied ||
       state.isAssignedToHuman ||
       state.aiState === 'human_active' ||
-      state.managedByAi === false && state.aiState === 'needs_human' ||
+      settings.stop_on_handoff !== false && state.managedByAi === false && state.aiState === 'needs_human' ||
       !!state.humanTakeoverAt;
-    if (humanTookOver) {
-      const allowSuggestionsAfterTakeover =
-        settings.allow_suggestions_after_takeover !== false;
-      return {
-        ...base,
-        action: allowSuggestionsAfterTakeover ? 'suggest' : 'skip',
-        reason: 'human_already_joined',
-        canSuggest: allowSuggestionsAfterTakeover,
-      };
-    }
+    if (humanTookOver) return besideAPerson();
     return { ...base, action: 'auto_reply', reason: 'ok', canAutoReply: true };
   }
 
   if (settings.mode === 'auto_reply_always') {
-    // Professional default: even in auto_reply_always, pause once a human replies.
+    // Professional default: even in auto_reply_always, pause once a human
+    // replies. A conversation somebody was given is theirs with it off too.
     const pauseAfterHuman = settings.pause_auto_reply_after_human_reply !== false;
-    if (pauseAfterHuman && (state.hasHumanAgentReplied || state.isAssignedToHuman || state.aiState === 'human_active')) {
-      const allowSuggestionsAfterTakeover =
-        settings.allow_suggestions_after_takeover !== false;
-      return {
-        ...base,
-        action: allowSuggestionsAfterTakeover ? 'suggest' : 'skip',
-        reason: 'human_already_joined',
-        canSuggest: allowSuggestionsAfterTakeover,
-      };
+    if (state.isAssignedToHuman || (pauseAfterHuman && (state.hasHumanAgentReplied || state.aiState === 'human_active'))) {
+      return besideAPerson();
     }
     return { ...base, action: 'auto_reply', reason: 'ok', canAutoReply: true };
   }

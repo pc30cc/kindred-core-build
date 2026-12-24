@@ -8,14 +8,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { Loader2, PhoneCall, X } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation } from '@/i18n';
 import { useAuth } from '@/features/auth/AuthContext';
 import { callCenterApi, type CallSession } from '@/lib/call-center-api';
 import { callActionErrorMessage } from '@/features/calls/callLabels';
 import { deskCallIsHeld, type LeftDeskCall } from '@/features/calls/deskCallMemory';
+import { ReturnToCallCard } from '@/features/calls/ReturnToCallCard';
 import type { DeskCallStart } from '@/features/calls/DeskCallContext';
 
 const ASK_EVERY_MS = 5_000;
@@ -84,28 +83,11 @@ export default function ReturnToDeskCall({ left, start, onDone }: {
   };
 
   return (
-    <section
-      role="status"
-      data-call-surface=""
-      data-return-to-call=""
-      // Where the call's own window stands (DeskCallContext).
-      className="fixed bottom-24 end-4 z-[45] w-[min(92vw,320px)] space-y-2 rounded-xl border border-warning/40 bg-card p-3 text-card-foreground shadow-elevated"
-    >
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="text-sm font-semibold">{t('callCenter.desk.callStillOn')}</div>
-          <div className="truncate text-sm">
-            {row.visitor_name || row.visitor_email || row.visitor_phone || t('callCenter.common.anonymousVisitor')}
-          </div>
-        </div>
-        <Button size="icon" variant="ghost" className="-me-1 -mt-1 h-8 w-8 shrink-0" onClick={onDone} aria-label={t('inbox.callSurface.close' as never)}>
-          <X className="h-4 w-4" />
-        </Button>
-      </div>
-      <p className="text-xs text-muted-foreground">{t('callCenter.desk.callStillOnHint')}</p>
-      <Button className="h-11 w-full" onClick={() => { void back(); }} disabled={busy}>
-        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <><PhoneCall className="me-1.5 h-4 w-4" />{t('callCenter.desk.returnToCall')}</>}
-      </Button>
-    </section>
+    <ReturnToCallCard
+      name={row.visitor_name || row.visitor_email || row.visitor_phone || null}
+      busy={busy}
+      onReturn={() => { void back(); }}
+      onClose={onDone}
+    />
   );
 }

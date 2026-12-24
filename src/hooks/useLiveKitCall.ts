@@ -448,7 +448,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
               if (!pub && !over()) await room.localParticipant.setMicrophoneEnabled(true);
               setMicEnabled(true);
             })()
-          : Promise.resolve(),
+          : setMicEnabled(false),
         publishCamera
           ? (async () => {
               try {
@@ -466,7 +466,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
                 refreshLocalVideo();
               }
             })()
-          : Promise.resolve(),
+          : setCameraEnabled(false),
       ]);
       precaptured.dispose();
       // Re-check after the (potentially long) device-publish phase too —

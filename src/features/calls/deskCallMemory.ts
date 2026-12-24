@@ -1,5 +1,6 @@
 /**
- * What this browser remembers of the Live Desk's calls over a reload. Never a
+ * What this browser remembers of the Live Desk's calls over a reload (the
+ * devices and the lock below serve a chat's call too, OperatorCallContext). Never a
  * name, a token or anything of the visitor: ids and the operator's own
  * choices only. A browser that keeps nothing (private mode, a full store)
  * only forgets.

@@ -30,6 +30,8 @@
  */
 import {
   createContext,
+  lazy,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -57,6 +59,9 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { beforeSignOut } from '@/features/auth/beforeSignOut';
 import { useTranslation } from '@/i18n';
 import { startRingback, stopRingback } from './callSound';
+import { deskCallMedia, holdDeskCall, keepDeskCallMedia } from './deskCallMemory';
+
+const ReturnToChatCall = lazy(() => import('./ReturnToChatCall'));
 
 export type SurfacePhase = 'idle' | 'waiting' | 'connecting' | 'connected' | 'terminal';
 export type TerminalStatus =
@@ -123,21 +128,25 @@ const VISITOR_JOIN_MS = 45_000;
  * it rings and joins (two would take each other's place in the call).
  */
 const WAITING_KEY = 'operator-call-waiting';
+/** The invitation whose call this tab is in: what is left after a reload is offered again (ReturnToChatCall). */
+const IN_CALL_KEY = 'operator-call-open';
 
-function readWaiting(): { id: string; contactName: string | null } | null {
+interface KeptInvitation { id: string; contactName: string | null }
+
+function readKept(key: string): KeptInvitation | null {
   try {
-    const saved = JSON.parse(window.sessionStorage.getItem(WAITING_KEY) || 'null');
+    const saved = JSON.parse(window.sessionStorage.getItem(key) || 'null');
     return typeof saved?.id === 'string' ? { id: saved.id, contactName: saved.contactName ?? null } : null;
   } catch {
     return null;
   }
 }
 
-function keepWaiting(waiting: { id: string; contactName: string | null } | null): void {
+function keep(key: string, invitation: KeptInvitation | null): void {
   try {
-    if (waiting) window.sessionStorage.setItem(WAITING_KEY, JSON.stringify(waiting));
-    else window.sessionStorage.removeItem(WAITING_KEY);
-  } catch { /* storage unavailable: a reload forgets the wait */ }
+    if (invitation) window.sessionStorage.setItem(key, JSON.stringify(invitation));
+    else window.sessionStorage.removeItem(key);
+  } catch { /* storage unavailable: a reload forgets it */ }
 }
 
 const INITIAL_SURFACE: OperatorCallSurface = {
@@ -247,7 +256,9 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const { user } = useAuth();
   // Read before anything below can write it.
-  const [waitingBeforeReload] = useState(readWaiting);
+  const [waitingBeforeReload] = useState(() => readKept(WAITING_KEY));
+  /** The call this tab was in when the page was opened, until it is entered again or put away. */
+  const [left, setLeft] = useState(() => readKept(IN_CALL_KEY));
   const [surface, setSurface] = useState<OperatorCallSurface>(INITIAL_SURFACE);
   const [creating, setCreating] = useState<InvitationChannel | null>(null);
   const [loading, setLoading] = useState(false);
@@ -343,9 +354,12 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     surfaceRef.current = surface;
   }, [surface]);
 
+  const surfaceCallId = surface.invitation?.call_session_id ?? null;
+  /** Both on, but for a call this tab comes back to. */
+  const media = useMemo(() => deskCallMedia(surfaceCallId ?? ''), [surfaceCallId]);
   const live = useLiveKitCall({
-    publishMic: true,
-    publishCamera: surface.channel === 'video',
+    publishMic: media.mic,
+    publishCamera: surface.channel === 'video' && media.cam,
     onRemoteParticipantSeen: ({ identity, source }) => {
       markRemoteParticipantSeen(source, { identity });
     },
@@ -604,9 +618,47 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     return () => { over = true; };
   }, [restored, waitingBeforeReload, userId]);
   useEffect(() => {
-    if (waitingId) keepWaiting({ id: waitingId, contactName: surface.contactName });
-    else if (restored) keepWaiting(null);
+    if (waitingId) keep(WAITING_KEY, { id: waitingId, contactName: surface.contactName });
+    else if (restored) keep(WAITING_KEY, null);
   }, [waitingId, surface.contactName, restored]);
+
+  // ── The call this tab is in: kept over a reload, held against another tab
+  //    (a duplicated one copies what this one keeps), and asked about before
+  //    the page is left, which would leave the visitor alone in it.
+  const inCall = surface.phase === 'connecting' || surface.phase === 'connected';
+  const inCallInvitationId = inCall ? surface.invitation?.id ?? null : null;
+  useEffect(() => {
+    if (inCallInvitationId) keep(IN_CALL_KEY, { id: inCallInvitationId, contactName: surface.contactName });
+    else if (!left) keep(IN_CALL_KEY, null);
+  }, [inCallInvitationId, surface.contactName, left]);
+  useEffect(() => {
+    if (!inCallInvitationId) return;
+    const ask = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [inCallInvitationId]);
+  const inCallSessionId = inCall ? surfaceCallId : null;
+  useEffect(() => (inCallSessionId ? holdDeskCall(inCallSessionId) : undefined), [inCallSessionId]);
+  // What this side turned off stays off when it comes back to the call.
+  const { micEnabled, cameraEnabled } = live;
+  useEffect(() => {
+    if (inCallSessionId && surface.phase === 'connected') keepDeskCallMedia(inCallSessionId, { mic: micEnabled, cam: cameraEnabled });
+  }, [inCallSessionId, surface.phase, micEnabled, cameraEnabled]);
+  const putAway = useCallback(() => setLeft(null), []);
+  const goBack = useCallback((invitation: CallInvitation) => {
+    setLeft(null);
+    setLatestMap((prev) => ({ ...prev, [invitation.conversation_id]: invitation }));
+    setSurface((prev) => (prev.phase !== 'idle' ? prev : {
+      phase: 'connecting',
+      invitation,
+      channel: invitation.channel,
+      terminalStatus: null,
+      errorMessage: null,
+      conversationId: invitation.conversation_id,
+      contactName: left?.contactName ?? null,
+      workspaceId: invitation.workspace_id,
+    }));
+  }, [left]);
 
   // ── On 'connecting' phase → resolve token and connect media.
   useEffect(() => {
@@ -1277,6 +1329,11 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
   return (
     <OperatorCallContext.Provider value={value}>
       {children}
+      {left && surface.phase === 'idle' && (
+        <Suspense fallback={null}>
+          <ReturnToChatCall key={left.id} invitationId={left.id} contactName={left.contactName} onReturn={goBack} onDone={putAway} />
+        </Suspense>
+      )}
     </OperatorCallContext.Provider>
   );
 }

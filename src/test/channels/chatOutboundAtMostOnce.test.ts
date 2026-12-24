@@ -56,7 +56,7 @@ vi.mock('../../../worker/channels/botApi.js', () => ({
   }),
 }));
 
-const { __channelsWorkerTesting, OUTBOUND_SENT, OUTBOUND_MEDIA_NEXT, pollCheckpoint, isTransientCoreFailure } =
+const { __channelsWorkerTesting, OUTBOUND_SENT, OUTBOUND_MEDIA_NEXT, pollCheckpoint, isTransientCoreFailure, MAX_IDLE_POLL_MS } =
   await import('../../../worker/channels/index.js');
 const { TelegramApiError } = await import('../../../channels/providers/telegram/client.js');
 
@@ -380,6 +380,12 @@ describe('chat replies reach the customer once', () => {
     expect(db.jobs.get('job-8')).toMatchObject({ status: 'pending', attempt_count: 0, claim_token: null });
     expect(db.jobs.get('job-9')).toMatchObject({ status: 'pending', attempt_count: 0, claim_token: null });
     expect(provider.texts).toHaveLength(0);
+  });
+});
+
+describe('a quiet queue', () => {
+  it('is still looked at every few seconds: people wait at both ends of it', () => {
+    expect(MAX_IDLE_POLL_MS).toBeLessThanOrEqual(4000);
   });
 });
 

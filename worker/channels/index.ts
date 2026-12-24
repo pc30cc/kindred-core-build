@@ -91,9 +91,11 @@ const POLL_INTERVAL_MS = parseInt(process.env.CHANNELS_POLL_INTERVAL_MS || '1500
 // Ceiling for the idle backoff below. POLL_INTERVAL_MS stays the cadence for
 // a queue that is working and for the first empty poll after it drains; this
 // is only how far the interval is allowed to stretch once the queue has been
-// empty for several cycles in a row. It bounds worst-case pickup latency for
-// a job enqueued by another replica.
-const MAX_IDLE_POLL_MS = parseInt(process.env.CHANNELS_MAX_IDLE_POLL_MS || '30000', 10);
+// empty for several cycles in a row. People wait on this queue at both ends
+// (a customer's message, the team's reply, a bot being connected), and a new
+// job does not wake the worker, so the ceiling is what they wait at worst.
+// An empty poll is one indexed look of about a millisecond, some 21,600 a day.
+export const MAX_IDLE_POLL_MS = parseInt(process.env.CHANNELS_MAX_IDLE_POLL_MS || '4000', 10);
 // X has no push webhook on accessible API tiers (see `shared/channels/botProviders.ts`),
 // so the Worker polls `GET /2/dm_events` on this cadence instead. Kept
 // conservative by default to stay well inside typical per-account DM rate

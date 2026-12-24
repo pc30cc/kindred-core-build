@@ -530,7 +530,7 @@ per channel.
     platform support (`INACTIVITY_CLOSE_CHANNEL_RACE_GRACE_SECONDS`; the SQL
     caps it at 600). It is measured when the backend processes the message,
     and a channel message waits in a queue first (a worker picks a job up
-    within 30 s, X is polled every 60 s, a failed job is retried).
+    within about 5 s, X is polled every 60 s, a failed job is retried).
   - Since the widget's line reaches an open widget only after those 60
     seconds, a realtime widget never shows a line the server took back; a
     widget in polling mode can fetch it in between and keeps it on screen

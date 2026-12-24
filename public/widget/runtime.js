@@ -3960,9 +3960,24 @@
         if (m.id) times[m.id] = serverTimeOf(m);
         if (sendKeyOf(m)) times[sendKeyOf(m)] = serverTimeOf(m);
       });
-      messages.forEach(function (b) {
-        b.serverAt = times[b.__id] || times[b.localId] || b.serverAt;
+      messages.slice().forEach(function (b) {
+        var at = times[b.__id] || times[b.localId];
+        if (at && at !== b.serverAt) stored(b, at);
       });
+      // The server's time of a bubble is known: written while away, it may
+      // have been stored after rows that stand below it, or before one above
+      // it. It moves only then; a bubble without a time holds its place.
+      function stored(b, at) {
+        b.serverAt = at;
+        var from = messages.indexOf(b);
+        var to = from;
+        var i;
+        for (i = from + 1; i < messages.length; i++) if (messages[i].serverAt < at) to = i;
+        if (to === from) for (i = from - 1; i >= 0; i--) if (messages[i].serverAt > at) to = i;
+        if (to === from) return;
+        messages.splice(to, 0, messages.splice(from, 1)[0]);
+        changed = true;
+      }
 
       incoming.forEach(function (m) {
         if (hiddenRow(m)) return;
@@ -4080,6 +4095,8 @@
             } else if (prev !== 'seen') {
               messages[dupIdx].status = 'sent';
             }
+            // (One told by its words has no time yet.)
+            if (!messages[dupIdx].serverAt) stored(messages[dupIdx], serverTimeOf(m));
             changed = true;
             return;
           }

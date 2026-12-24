@@ -64,8 +64,10 @@ export function MobileBottomNav({ onMenuClick }: { onMenuClick: () => void }) {
       // immune to that entirely. AppLayout reserves the equivalent height
       // with a plain spacer div so page content still ends above it instead
       // of being covered by it.
-      className="fixed inset-x-0 bottom-0 z-40 flex h-[60px] items-stretch border-t border-border/60 bg-background/95 backdrop-blur-xl supports-[backdrop-filter]:bg-background/80"
-      style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+      className="fixed inset-x-0 bottom-0 z-40 flex items-stretch border-t border-border/60 bg-background/95 backdrop-blur-xl supports-[backdrop-filter]:bg-background/80"
+      // 60px of tabs above the phone's home indicator: the padding is inside
+      // the height (border-box).
+      style={{ height: 'calc(60px + env(safe-area-inset-bottom))', paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
       {tabs.map((tab) => {
         const content = (

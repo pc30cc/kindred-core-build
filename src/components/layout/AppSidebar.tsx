@@ -24,6 +24,7 @@ import { useIsGlobalAdmin } from '@/hooks/useAdmin';
 import { useBrandingContext } from '@/features/branding/BrandingContext';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useProfile } from '@/hooks/useProfile';
+import { useWorkspaceSite } from '@/hooks/useWorkspaceSite';
 import { useState, useRef, useEffect } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { CreateWorkspaceDialog } from '@/features/workspace/CreateWorkspaceDialog';
@@ -46,7 +47,6 @@ import { artSubPath } from '@/themes/art/shell/layout';
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { AI_ACCENT, type AiAccent } from '@/components/ai-agent/AiPageHeader';
-import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
 import { pluginsApi } from '@/lib/plugins-api';
 import { channelLabel, type ChannelKey } from '@/components/inbox/ChannelBadge';
 import { useBridgeSettings } from '@/features/widget-bridge/hooks';
@@ -156,21 +156,8 @@ export function AppSidebar({
     .map((p) => ({ key: (p.slug || p.id).toLowerCase(), label: p.slug || p.id }));
 
 
-  // Primary domain for the active workspace (display under the workspace name).
-  // Backed by GET /api/workspaces/:workspaceId/primary-domain — direct
-  // supabase.from('workspace_domains') relied on RLS scoped to auth.uid(),
-  // which is NULL without a Supabase Auth session.
-  const { data: wsPrimaryDomain } = useQuery({
-    queryKey: ['workspace-primary-domain', workspace?.id],
-    enabled: !!workspace,
-    queryFn: async () => {
-      const res = await fetch(`${RESOLVED_API_BASE}/api/workspaces/${workspace!.id}/primary-domain`, { credentials: 'include' });
-      if (!res.ok) return null;
-      const { domain } = await res.json();
-      return domain as string | null;
-    },
-    staleTime: 60_000,
-  });
+  // Shown under the workspace's name and linked in its menu.
+  const workspaceSite = useWorkspaceSite(workspace);
   const [wsMenuOpen, setWsMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [createWsOpen, setCreateWsOpen] = useState(false);
@@ -297,10 +284,6 @@ export function AppSidebar({
   const userName = (user?.metadata?.full_name as string) || user?.email?.split('@')[0] || '';
   const userEmail = user?.email || '';
   const companyName = workspace?.name || profile?.company_name || platformName || 'Workspace';
-  // Show the actual workspace domain (from workspace_domains), with sane fallbacks
-  // so newly-created workspaces still display something meaningful.
-  const workspaceDomain =
-    wsPrimaryDomain || profile?.website_domain || workspace?.slug || '';
   const workspaceIconUrl = (branding?.logo_url as string | null | undefined) || '';
 
   return (
@@ -356,7 +339,7 @@ export function AppSidebar({
             <>
               <div className="min-w-0 text-start flex-1">
                 <p className="text-sm font-semibold text-sidebar-foreground truncate">{companyName}</p>
-                <p className="text-[11px] text-sidebar-muted-foreground truncate">{workspaceDomain}</p>
+                <p className="text-[11px] text-sidebar-muted-foreground truncate">{workspaceSite || workspace?.slug}</p>
               </div>
               <ChevronDown className={cn('h-3.5 w-3.5 text-sidebar-muted-foreground shrink-0 transition-transform', wsMenuOpen && 'rotate-180')} />
             </>
@@ -458,16 +441,16 @@ export function AppSidebar({
             </div>
             )}
 
-            {workspaceDomain && (
+            {workspaceSite && (
               <div className="border-t border-border mt-1.5 pt-1.5">
                 <a
-                  href={`https://${workspaceDomain}`}
+                  href={`https://${workspaceSite}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-2.5 w-full px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground rounded-md transition-colors"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
-                  <span className="text-[13px]">{workspaceDomain}</span>
+                  <span className="text-[13px]" dir="ltr">{workspaceSite}</span>
                 </a>
               </div>
             )}

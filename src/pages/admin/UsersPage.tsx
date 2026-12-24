@@ -1254,6 +1254,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">{t('admin.users.email')}</label>
               <Input dir="ltr" value={editForm.email} onChange={e => setEditForm(f => ({ ...f, email: e.target.value }))} />
+              <p className="text-[11px] text-muted-foreground">{t('admin.users.emailEditHint')}</p>
             </div>
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">{t('admin.users.company')}</label>

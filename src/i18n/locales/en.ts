@@ -8108,6 +8108,7 @@ const en = {
       phoneAdd: 'Add number',
       phoneRemove: 'Remove number',
       phoneSave: 'Save',
+      emailEditHint: 'A new address signs this person out on every device, and it has to be verified again.',
       phoneEditHint: 'Saving a new number resets verification. Send a code or verify manually afterwards.',
       editUser: 'Edit user',
       editUserDesc: 'Update this user\u2019s identity details.',

@@ -8091,6 +8091,7 @@ const tr: TranslationKeys = {
       phoneAdd: 'Numara ekle',
       phoneRemove: 'Numarayı kaldır',
       phoneSave: 'Kaydet',
+      emailEditHint: 'Adres değişirse bu kişinin tüm cihazlardaki oturumu kapanır ve yeni adresin doğrulanması gerekir.',
       phoneEditHint: 'Yeni numara kaydetmek doğrulamayı sıfırlar. Ardından kod gönderin veya manuel doğrulayın.',
       editUser: 'Kullanıcıyı düzenle',
       editUserDesc: 'Bu kullanıcının kimlik bilgilerini güncelleyin.',

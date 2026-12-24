@@ -39,7 +39,7 @@ import { firebaseClientFields, firebaseProjectsMatch } from '../services/mobileA
 import { androidLanguageMaintenanceFields } from '../services/mobileApp/androidMaintenance.js';
 import { readShippedAndroidRelease, withShippedVersion } from '../services/mobileApp/androidRelease.js';
 import { adminAppReviewRouter } from './adminAppReview.js';
-import { invalidInput } from './adminDesktopApp.js';
+import { invalidInput, OPTIONAL_HTTPS } from './adminDesktopApp.js';
 
 export const adminMobileAppRouter = Router();
 
@@ -57,6 +57,9 @@ const HTTPS_URL = z
   .refine((v) => v === '' || /^https:\/\//i.test(v), 'https required')
   .transform((v) => (v === '' ? null : v))
   .nullable();
+
+/** A promotion: its link and picture are https, as the app takes no other (mobilePromotions.ts creativeFor). */
+const PROMOTION = z.object({ cta_url: OPTIONAL_HTTPS.optional(), image_url: OPTIONAL_HTTPS.optional() }).passthrough();
 
 /** A link an operator can be sent to for help: a page (https), an email or a phone number. */
 const SUPPORT_LINK = z
@@ -136,8 +139,8 @@ const settingsSchema = z.object({
   contains_third_party_content: z.boolean().optional(),
 
   ads_enabled: z.boolean().optional(),
-  ads_banner: z.record(z.unknown()).optional(),
-  ads_fullscreen: z.record(z.unknown()).optional(),
+  ads_banner: PROMOTION.optional(),
+  ads_fullscreen: PROMOTION.optional(),
   ads_min_interval_minutes: z.coerce.number().int().min(0).max(10_080).optional(),
   ads_max_per_day: z.coerce.number().int().min(0).max(20).optional(),
   ads_start_after_launches: z.coerce.number().int().min(0).max(50).optional(),

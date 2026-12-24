@@ -440,6 +440,18 @@ describe('mobile app settings', () => {
     expect(writes()).toEqual([]);
   });
 
+  it('a promotion keeps a link the app can open: a bare domain gets https, another scheme is refused', async () => {
+    state.tables.mobile_app_settings = [webyarRow()];
+    const save = (cta_url: string) => request(app()).put('/api/admin/mobile-app/settings')
+      .send({ ads_banner: { cta_url, image_url: '', text: { en: { title: 'Hi' } } } });
+    expect((await save('example.com/pricing')).status).toBe(200);
+    expect(rowOf('mobile_app_settings', 'iran')?.ads_banner)
+      .toEqual({ cta_url: 'https://example.com/pricing', image_url: null, text: { en: { title: 'Hi' } } });
+    const refused = await save('http://example.com/pricing');
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toContain('ads_banner.cta_url: ');
+  });
+
   it('the Iranian edition is exactly as before', async () => {
     const res = await request(app()).get('/api/admin/mobile-app/settings');
     expect(res.body.settings).toEqual({ ...mobile.MOBILE_APP_DEFAULTS, android_version_name: '1.4.0', android_version_code: 14 });

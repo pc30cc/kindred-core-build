@@ -95,3 +95,21 @@ describe("the iPhone's push warning", () => {
     expect(Boolean(screen.queryByText(warning))).toBe(warned);
   });
 });
+
+describe("an ad's priority", () => {
+  it('stays as it is typed, its minus sign first', async () => {
+    const { container } = show(<DesktopCampaignsTab />);
+    await screen.findByText('Autumn');
+    fireEvent.click(container.querySelector('svg.lucide-pencil')!.closest('button')!);
+    const field = (await screen.findByText('admin.desktopApp.campaigns.priority')).parentElement!.querySelector('input')!;
+    // A number field reports a lone minus sign as an empty value.
+    fireEvent.change(field, { target: { value: '' } });
+    expect(field.value).toBe('');
+    fireEvent.change(field, { target: { value: '-5' } });
+    fireEvent.blur(field);
+    expect(field.value).toBe('-5');
+    fireEvent.change(field, { target: { value: '500' } });
+    fireEvent.blur(field);
+    expect(field.value).toBe('100');
+  });
+});

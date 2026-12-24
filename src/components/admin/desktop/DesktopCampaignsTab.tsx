@@ -33,6 +33,7 @@ import { toast } from '@/hooks/use-toast';
 import { useEdition } from '@/hooks/useEdition';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { SettingsSection, FieldGrid, TextField, TextAreaField, SwitchField } from '@/components/admin/settings/SettingsFields';
+import { isValidUrl, normalizeUrl } from '@/components/admin/settings/links';
 import {
   useAdminPlanOptions,
   useDeleteDesktopCampaign,
@@ -90,16 +91,28 @@ const fromLocalInput = (value: string) => (value ? new Date(value).toISOString()
 /** Same limits as the server's campaignSchema (server/routes/adminDesktopApp.ts). */
 const LIMITS = { name: 200, title: 200, body: 2000, cta_label: 60 } as const;
 
-/** "webyar.ai/x" → "https://webyar.ai/x", as the server does; other schemes are left for validation to refuse. */
-const normalizeUrl = (value: string | null) => {
-  const v = (value ?? '').trim();
-  if (!v) return null;
-  return /^[a-z][a-z0-9+.-]*:/i.test(v) ? v : `https://${v.replace(/^\/+/, '')}`;
-};
-const isValidUrl = (value: string | null) => {
-  const v = normalizeUrl(value);
-  return !v || /^https:\/\/[^\s/?#]+\.[^\s]+$/i.test(v);
-};
+/**
+ * -100 to 100. The text stays as it is typed (a lone "-" is no number yet and
+ * changes nothing); leaving the field shows the priority in use.
+ */
+function PriorityField({ value, onChange }: { value: number; onChange: (priority: number) => void }) {
+  const { t } = useTranslation();
+  const [typed, setTyped] = useState<string | null>(null);
+  return (
+    <TextField
+      type="number"
+      label={t('admin.desktopApp.campaigns.priority')}
+      hint={t('admin.desktopApp.campaigns.priorityHint')}
+      value={typed ?? String(value)}
+      dir="ltr"
+      onChange={(v) => {
+        setTyped(v);
+        if (v !== '' && Number.isInteger(Number(v))) onChange(Math.max(-100, Math.min(100, Number(v))));
+      }}
+      onBlur={() => setTyped(null)}
+    />
+  );
+}
 
 /** First reason the form can't be saved yet, as a translation key. */
 function problemOf(input: DesktopCampaignInput): TranslationKey | null {
@@ -422,14 +435,7 @@ function CampaignEditor({
             </Select>
           </div>
         ) : (
-          <TextField
-            type="number"
-            label={t('admin.desktopApp.campaigns.priority')}
-            hint={t('admin.desktopApp.campaigns.priorityHint')}
-            value={String(value.priority)}
-            dir="ltr"
-            onChange={(v) => set({ priority: Math.max(-100, Math.min(100, Number(v) || 0)) })}
-          />
+          <PriorityField value={value.priority} onChange={(priority) => set({ priority })} />
         )}
       </FieldGrid>
 

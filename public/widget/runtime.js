@@ -3299,9 +3299,13 @@
       var msg = String(preview || '');
       if (msg.length > 90) msg = msg.slice(0, 87) + '…';
       toastEl.innerHTML =
-        '<div class="gs-toast-title">' + Util.escapeHtml(name) + '</div>' +
-        '<div class="gs-toast-body">' + Util.escapeHtml(msg) + '</div>';
+        '<div class="gs-toast-title" dir="auto">' + Util.escapeHtml(name) + '</div>' +
+        '<div class="gs-toast-body" dir="auto">' + Util.escapeHtml(msg) + '</div>';
+      toastEl.dir = /^fa/i.test(ctx.locale || '') ? 'rtl' : 'ltr';
       toastEl.style.display = 'block';
+      // Above an open nudge, never on it (its offset counts up from the corner).
+      var nudge = toastEl.parentNode.querySelector('.smart-nudge:not([hidden]):not(.leaving)');
+      toastEl.style.bottom = nudge && nudge.offsetTop < 0 ? (20 - nudge.offsetTop) + 'px' : '';
       // Force reflow so the transition runs even when replacing content fast.
       void toastEl.offsetWidth;
       toastEl.classList.add('visible');
@@ -11752,7 +11756,8 @@
         // Silent only for a system row Core cannot write: an attachment
         // with no caption has no text either, and still toasts.
         if (canToast && (lastText || !lastIsSystem)) {
-          notify.showToast(lastSenderName || (ctx.config.brandName || ''), lastText);
+          var lastFile = lastIncoming.attachment;
+          notify.showToast(lastSenderName || (ctx.config.brandName || ''), lastText || (lastFile ? attachmentPreviewText(lastFile.kind) : ''));
         }
         notify.playBeep();
         // ─── Operator-initiated outreach: auto-open the panel ───

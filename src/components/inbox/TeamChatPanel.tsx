@@ -52,6 +52,7 @@ import { teamCallAllowed, type TeamCallKind } from '@/lib/planAccess';
 import { useTeamCall } from '@/features/teamCalls/teamCallState';
 import { teamChatCallOf } from '@/features/teamCalls/teamCallLog';
 import { TeamCallLogBubble, TeamCallLogPreview } from '@/components/inbox/TeamCallLogBubble';
+import { useInboxColumns } from '@/hooks/useInboxColumns';
 
 const ALLOWED_TEAM_MIMES = new Set([
   'image/png', 'image/jpeg', 'image/webp', 'image/gif',
@@ -76,6 +77,9 @@ export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
   const { user } = useAuth();
   const workspace = useCurrentWorkspace();
   const [search, setSearch] = useState('');
+  // As the Inbox beside it: where both do not fit, list and thread take turns.
+  const { sideBySide, pageRef } = useInboxColumns({ listWidth: 340, detailsWidth: 0, art: false });
+  const onePane = !sideBySide;
   const [peerId, setPeerId] = useState<string | null>(openPeerId ?? null);
   // The thread's rows, and the box they scroll in (the ScrollArea's own).
   const rowsRef = useRef<HTMLDivElement | null>(null);
@@ -228,11 +232,12 @@ export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
 
 
   return (
-    <div className="flex h-full w-full" dir={dir}>
+    <div ref={pageRef} className="flex h-full w-full" dir={dir}>
       {/* ─── Directory ─── */}
       <div data-inbox="list" className={cn(
-        'w-full md:w-[300px] lg:w-[340px] shrink-0 border-e border-border flex flex-col bg-card',
-        peerId ? 'hidden md:flex' : 'flex',
+        'shrink-0 border-e border-border flex flex-col bg-card',
+        onePane ? 'w-full' : 'w-[300px] lg:w-[340px]',
+        onePane && peerId && 'hidden',
       )}>
         <div data-inbox="list-header" className="p-3 border-b border-border space-y-2.5">
           <div className="flex items-center gap-2">
@@ -354,7 +359,7 @@ export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
       </div>
 
       {/* ─── Thread ─── */}
-      <div data-inbox="thread" className={cn('flex-1 flex flex-col bg-background min-w-0', peerId ? 'flex' : 'hidden md:flex')}>
+      <div data-inbox="thread" className={cn('flex-1 flex flex-col bg-background min-w-0', onePane && !peerId ? 'hidden' : 'flex')}>
         {!peer ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center px-6">
             <div data-inbox="list-empty" className="w-16 h-16 rounded-2xl bg-secondary/40 flex items-center justify-center">
@@ -369,7 +374,7 @@ export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
           <>
             <div data-inbox="chat-header" className="h-14 px-3 border-b border-border flex items-center gap-3 bg-card">
               <button
-                className="md:hidden p-2 rounded-md hover:bg-secondary text-muted-foreground"
+                className={cn(!onePane && 'hidden', 'p-2 rounded-md hover:bg-secondary text-muted-foreground')}
                 onClick={() => setPeerId(null)}
                 aria-label={t('inbox.back') || 'Back'}
               >

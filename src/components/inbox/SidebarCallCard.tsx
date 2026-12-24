@@ -49,9 +49,6 @@ interface SidebarCallCardProps {
   workspaceId: string;
   conversationId: string;
   contactName?: string | null;
-  /** Notify the parent inbox so it can keep the sidebar mounted while a
-   *  call is active for this conversation. */
-  onActiveCallChange?: (conversationId: string | null) => void;
 }
 
 interface StatusVisual {
@@ -68,7 +65,7 @@ const STATUS_VISUAL: Record<InvitationStatus, StatusVisual> = {
   declined:  { Icon: PhoneOff,     className: 'bg-destructive/10 border-destructive/30 text-destructive',     labelKey: 'inbox.callInvite.statusDeclined' },
 };
 
-export function SidebarCallCard({ workspaceId, conversationId, contactName, onActiveCallChange }: SidebarCallCardProps) {
+export function SidebarCallCard({ workspaceId, conversationId, contactName }: SidebarCallCardProps) {
   const i18n = useTranslation();
   const safeT = (key: string, fallback = '', vars?: Record<string, string>): string => {
     const value = (i18n.t as unknown as (k: string, v?: Record<string, string>) => string)(key, vars);
@@ -122,15 +119,6 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
 
   // A docked call shows in this card while its conversation is open.
   useLayoutEffect(() => registerDock(conversationId), [registerDock, conversationId]);
-
-  // Notify parent when an active call belongs to this conversation.
-  useEffect(() => {
-    if (surface.phase !== 'idle' && surface.conversationId === conversationId) {
-      onActiveCallChange?.(conversationId);
-    } else if (surface.conversationId !== conversationId) {
-      onActiveCallChange?.(null);
-    }
-  }, [surface.phase, surface.conversationId, conversationId, onActiveCallChange]);
 
   // Refresh latest invite for this conversation on mount + every 4–20s.
   useEffect(() => {

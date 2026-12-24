@@ -119,6 +119,8 @@ import { isBotProvider } from '../../../shared/channels/botProviders';
 import { isPlaceholderSubject } from '../../../shared/conversationSubject';
 import { MessageReactionChips, ReactionPickerButton } from '@/components/inbox/MessageReactions';
 import { PreviewWords } from '@/components/inbox/PreviewWords';
+import { MIN_DETAILS_WIDTH, MIN_LIST_WIDTH, useInboxColumns } from '@/hooks/useInboxColumns';
+import { ActiveCallWatch } from '@/features/calls/ActiveCallWatch';
 import { getUnconfirmedIdentifier } from '@/features/contacts/utils';
 import { matchesInboxSearch } from '@/lib/inboxSearch';
 import { tagLabel } from '@/lib/conversationTags';
@@ -211,8 +213,9 @@ type SidebarTab = 'info' | 'activity';
  * Renders children into the app top bar slot when available.
  * Now that the filter tabs live inside the conversation list, the slot only
  * carries a compact context summary (current view + unread count).
+ * `onRoom` hears how wide the slot is.
  */
-function ToolbarPortal({ children }: { children: React.ReactNode }) {
+function ToolbarPortal({ children, onRoom }: { children: React.ReactNode; onRoom: (width: number) => void }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     const resolve = () => {
@@ -224,6 +227,12 @@ function ToolbarPortal({ children }: { children: React.ReactNode }) {
     mo.observe(document.body, { childList: true, subtree: true });
     return () => mo.disconnect();
   }, []);
+  useEffect(() => {
+    if (!slot || typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(() => onRoom(slot.clientWidth));
+    observer.observe(slot);
+    return () => observer.disconnect();
+  }, [slot, onRoom]);
   return slot && slot.isConnected ? createPortal(children, slot) : null;
 }
 
@@ -363,11 +372,6 @@ export default function InboxPage() {
   const { text: message, setText: setMessage, attachment: att, removeAttachment, retryUpload } = composer;
   const [search, setSearch] = useState('');
   const isArt = isArtFamilyTheme(usePanelTheme().theme);
-  // Below 1024px the details are a drawer over the thread, so they wait to be
-  // asked for instead of covering the conversation that is opened.
-  const [showSidebar, setShowSidebar] = useState(
-    () => typeof window === 'undefined' || window.matchMedia('(min-width: 1024px)').matches,
-  );
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('info');
   const [showMobileList, setShowMobileList] = useState(true);
 
@@ -378,6 +382,26 @@ export default function InboxPage() {
     const saved = Number(localStorage.getItem('inbox.listWidth'));
     return saved >= 260 && saved <= 640 ? saved : 410;
   });
+  // Resizable right details panel (desktop only)
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('inbox.sidebarWidth'));
+    return saved >= 240 && saved <= 600 ? saved : 300;
+  });
+  const {
+    wide, sideBySide, listWidth: listShown, maxListWidth, detailsBeside, maxDetailsWidth, onePane, pageRef, fromStart,
+  } = useInboxColumns({ listWidth, detailsWidth: sidebarWidth, art: isArt });
+  // Beside the thread the details stay as the person left them (open at
+  // first). As a drawer they cover the thread, so they wait to be asked for.
+  const [detailsOpen, setDetailsOpen] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const showSidebar = detailsBeside ? detailsOpen : drawerOpen;
+  const setShowSidebar = detailsBeside ? setDetailsOpen : setDrawerOpen;
+  const wereBeside = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (onePane === undefined) return;
+    if (wereBeside.current !== null && wereBeside.current !== detailsBeside) setDrawerOpen(false);
+    wereBeside.current = detailsBeside;
+  }, [onePane, detailsBeside]);
   // Default width = just a few pixels past the last top tab ("همکاران").
   useLayoutEffect(() => {
     if (hasSavedListWidth) return;
@@ -386,14 +410,14 @@ export default function InboxPage() {
     const fit = Math.round(el.scrollWidth) + 10;
     setListWidth(Math.min(640, Math.max(260, fit)));
   }, [hasSavedListWidth]);
+  const [topBarRoom, setTopBarRoom] = useState(0);
   const [isResizing, setIsResizing] = useState(false);
 
   useEffect(() => {
     if (!isResizing) return;
     const isRtl = document.documentElement.dir === 'rtl';
     const onMove = (e: MouseEvent) => {
-      const w = isRtl ? window.innerWidth - e.clientX : e.clientX;
-      setListWidth(Math.min(640, Math.max(260, w)));
+      setListWidth(Math.min(maxListWidth, Math.max(MIN_LIST_WIDTH, Math.round(fromStart(e.clientX, isRtl)))));
     };
     const onUp = () => setIsResizing(false);
     document.body.style.cursor = 'col-resize';
@@ -406,48 +430,28 @@ export default function InboxPage() {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [isResizing]);
+  }, [isResizing, maxListWidth, fromStart]);
   useEffect(() => {
     localStorage.setItem('inbox.listWidth', String(listWidth));
   }, [listWidth]);
-  const [isDesktop, setIsDesktop] = useState(() => typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches);
-  useEffect(() => {
-    const mq = window.matchMedia('(min-width: 768px)');
-    const handler = () => setIsDesktop(mq.matches);
-    mq.addEventListener('change', handler);
-    return () => mq.removeEventListener('change', handler);
-  }, []);
-
   // On the small layout the thread covers the list: Back closes it.
   const { linkState, keepState } = usePhoneThreadHistory({
-    phone: !isDesktop,
+    phone: onePane,
     threadId: selectedId && !showMobileList && extraChip !== 'colleagues' ? selectedId : null,
     onOpen: useCallback((id: string) => { setSelectedId(id); setLinkedId(id); setShowMobileList(false); }, []),
-    onClose: useCallback(() => { setSelectedId(null); setShowMobileList(true); setShowSidebar(false); }, []),
+    onClose: useCallback(() => { setSelectedId(null); setShowMobileList(true); setDrawerOpen(false); }, []),
   });
   entryState.current = keepState;
 
-  // Resizable right details panel (desktop only)
-  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
-    const saved = Number(localStorage.getItem('inbox.sidebarWidth'));
-    return saved >= 240 && saved <= 600 ? saved : 300;
-  });
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const sidebarResizeStartRef = useRef({ pointerX: 0, width: 300 });
-  const [isLgDesktop, setIsLgDesktop] = useState(() => typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches);
-  useEffect(() => {
-    const mq = window.matchMedia('(min-width: 1024px)');
-    const handler = () => setIsLgDesktop(mq.matches);
-    mq.addEventListener('change', handler);
-    return () => mq.removeEventListener('change', handler);
-  }, []);
   useEffect(() => {
     if (!isResizingSidebar) return;
     const isRtl = dir === 'rtl';
     const onMove = (e: PointerEvent) => {
       const delta = e.clientX - sidebarResizeStartRef.current.pointerX;
       const nextWidth = sidebarResizeStartRef.current.width + (isRtl ? delta : -delta);
-      setSidebarWidth(Math.min(600, Math.max(240, nextWidth)));
+      setSidebarWidth(Math.min(maxDetailsWidth, Math.max(MIN_DETAILS_WIDTH, nextWidth)));
     };
     const onUp = () => setIsResizingSidebar(false);
     document.body.style.cursor = 'col-resize';
@@ -462,13 +466,17 @@ export default function InboxPage() {
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [dir, isResizingSidebar]);
+  }, [dir, isResizingSidebar, maxDetailsWidth]);
   useEffect(() => {
     localStorage.setItem('inbox.sidebarWidth', String(sidebarWidth));
   }, [sidebarWidth]);
 
 
+  // The conversation of the operator's call. Its card is in the details; while
+  // they are closed the call goes on in its own window.
   const [activeCallConversationId, setActiveCallConversationId] = useState<string | null>(null);
+  const callConversation = useRef<string | null>(null);
+  const callChanged = useCallback((id: string | null) => { callConversation.current = id; setActiveCallConversationId(id); }, []);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContentRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -485,6 +493,8 @@ export default function InboxPage() {
     setSelectedId(deepLinkConvId);
     setLinkedId(deepLinkConvId);
     setShowMobileList(false);
+    // The call's window sends back here to its card, which the details hold.
+    if (callConversation.current === deepLinkConvId) { setDetailsOpen(true); setDrawerOpen(true); }
     // A cached "every status" list may predate the conversation.
     if (workspace?.id) {
       void qc.invalidateQueries({ queryKey: ['conversations', workspace.id], predicate: (q) => q.queryKey[3] === undefined });
@@ -593,7 +603,7 @@ export default function InboxPage() {
   // too (or once they come back to the tab), so the Inbox badge never counts
   // the chat on their screen. Only while it is on screen (threadOnScreen):
   // under the Colleagues view, or behind the list on a phone, it stays unread.
-  const onScreen = threadOnScreen({ selectedId, view: extraChip, isDesktop, showList: showMobileList });
+  const onScreen = threadOnScreen({ selectedId, view: extraChip, isDesktop: sideBySide, showList: showMobileList });
   const keepSeen = useKeepThreadSeen(onScreen ? selectedId : null, markSeen.mutate);
   // The same thread back on screen: what arrived meanwhile is read once (a
   // new selection is marked by the effect above).
@@ -1361,8 +1371,12 @@ export default function InboxPage() {
 
 
   /* The top tab strip mirrors the conversation-list column: same width, and
-     it collapses to icon-only tabs when the column is dragged narrow. */
-  const compactTabs = isDesktop && listWidth < 330;
+     it collapses to icon-only tabs when the column is dragged narrow, or when
+     the top bar has no room for their names beside its own buttons. */
+  const toolbarWidth = isArt ? listWidth : listShown;
+  const narrowList = sideBySide && toolbarWidth < 330;
+  const inTopBar = wide && !isArt;
+  const compactTabs = narrowList || (inTopBar && topBarRoom > 0 && topBarRoom < (sideBySide ? Math.min(toolbarWidth, 400) : 400));
 
   const toolbarTabsNode = (
           <div
@@ -1487,11 +1501,15 @@ export default function InboxPage() {
   /* Top bar — only the three status tabs moved into the list; the other
      views stay here as tabs, next to a compact unread indicator. */
   const topBarSummary = (
-    <ToolbarPortal>
+    <ToolbarPortal onRoom={setTopBarRoom}>
       <div
         data-inbox="toolbar"
-        className="flex h-full shrink-0 items-end gap-2 overflow-hidden ps-0 pe-1 pb-0"
-        style={isDesktop ? { width: listWidth } : undefined}
+        className={cn(
+          'flex h-full items-end gap-2 ps-0 pe-1 pb-0',
+          // Never over the bar's own buttons: what is left out scrolls.
+          inTopBar ? 'min-w-0 overflow-x-auto [scrollbar-width:none]' : 'shrink-0 overflow-hidden',
+        )}
+        style={sideBySide ? { width: toolbarWidth } : undefined}
         dir={dir}
       >
         {toolbarTabsNode}
@@ -1504,13 +1522,14 @@ export default function InboxPage() {
   if (extraChip === 'colleagues') {
     return (
       <div
+        ref={pageRef}
         data-inbox="page"
         data-inbox-view="colleagues"
         className="flex h-full flex-col"
         dir={dir}
         // Art: the colleagues list keeps the conversation list's width, so the
         // column does not jump between the views (inbox.css).
-        style={isArt && isDesktop ? ({ '--art-inbox-list': `${listWidth}px` } as CSSProperties) : undefined}
+        style={isArt ? ({ '--art-inbox-list': sideBySide ? `${listShown}px` : '100%' } as CSSProperties) : undefined}
       >
         {topBarSummary}
         <div className="flex-1 min-h-0 flex"><TeamChatPanel openPeerId={searchParams.get('peer')} onPeerOpened={() => updateUrl({ peer: null })} /></div>
@@ -1522,6 +1541,7 @@ export default function InboxPage() {
 
   return (
     <div
+      ref={pageRef}
       data-inbox="page"
       // On a phone the open thread replaces the list (theme.css hides Art's
       // context bar meanwhile).
@@ -1530,15 +1550,16 @@ export default function InboxPage() {
       dir={dir}
     >
       {topBarSummary}
+      <ActiveCallWatch onChange={callChanged} />
 
       {/* ═══════ LEFT: Conversation List ═══════ */}
       <div
         data-inbox="list"
         className={cn(
           'w-full shrink-0 border-e border-border flex flex-col bg-card relative',
-          selectedId && !showMobileList ? 'hidden md:flex' : 'flex'
+          !sideBySide && selectedId && !showMobileList ? 'hidden' : 'flex'
         )}
-        style={isDesktop ? { width: listWidth } : undefined}
+        style={sideBySide ? { width: listShown } : undefined}
       >
         {/* Resize handle (desktop) */}
         <div
@@ -1546,7 +1567,8 @@ export default function InboxPage() {
           onMouseDown={() => setIsResizing(true)}
           onDoubleClick={() => setListWidth(340)}
           className={cn(
-            'hidden md:block absolute inset-y-0 w-1.5 cursor-col-resize z-20 hover:bg-primary/30 transition-colors',
+            sideBySide ? 'block' : 'hidden',
+            'absolute inset-y-0 w-1.5 cursor-col-resize z-20 hover:bg-primary/30 transition-colors',
             isResizing && 'bg-primary/40'
           )}
           style={{ insetInlineEnd: -3 }}
@@ -1578,7 +1600,7 @@ export default function InboxPage() {
                 options={departmentOptions}
                 value={departmentParam}
                 onChange={(v) => updateUrl({ department: v })}
-                compact={compactTabs}
+                compact={narrowList}
                 t={t}
                 dir={dir}
               />
@@ -2158,7 +2180,7 @@ export default function InboxPage() {
       {/* ═══════ CENTER: Chat Panel ═══════ */}
       <div data-inbox="thread" className={cn(
         'flex-1 flex flex-col min-w-0',
-        !selectedId || showMobileList ? 'hidden md:flex' : 'flex'
+        !sideBySide && (!selectedId || showMobileList) ? 'hidden' : 'flex'
       )}>
         {selected?.locked_by_retention ? (
           <LockedConversationPanel
@@ -2195,8 +2217,9 @@ export default function InboxPage() {
         ) : (
           <>
             {/* ── Chat Header — Desktop ── */}
-            <div data-inbox="chat-header" className="hidden md:flex px-4 py-2.5 border-b border-border items-center justify-between shrink-0 bg-card/50">
-              <div className="flex min-w-0 items-center gap-2.5">
+            <div data-inbox="chat-header" className={cn(sideBySide ? 'flex' : 'hidden', 'flex-wrap gap-x-2 gap-y-1.5 px-4 py-2.5 border-b border-border items-center justify-between shrink-0 bg-card/50')}>
+              {/* The name keeps its room: what does not fit beside it goes to a second line. */}
+              <div className="flex min-w-0 flex-[1_1_11rem] items-center gap-2.5">
                 <div className="relative shrink-0">
                   <ContactAvatar
                     name={selected.contacts?.name}
@@ -2259,7 +2282,7 @@ export default function InboxPage() {
                   </div>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+              <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5 whitespace-nowrap">
                 {metaOf(selected).ai_state === 'ai_managed' && (
                   <>
                     <Badge variant="secondary" className="text-[11px] gap-1">
@@ -2342,8 +2365,9 @@ export default function InboxPage() {
                   data-inbox="chat-action"
                   data-active={showSidebar}
                   aria-label={showSidebar ? (t('inbox.hideDetails') || 'Hide details') : (t('inbox.showDetails') || 'Show details')}
+                  aria-expanded={showSidebar}
                   title={showSidebar ? (t('inbox.hideDetails') || 'Hide details') : (t('inbox.showDetails') || 'Show details')}
-                  onClick={() => activeCallConversationId === selectedId ? setShowSidebar(true) : setShowSidebar(!showSidebar)}
+                  onClick={() => setShowSidebar(!showSidebar)}
                   className={cn(
                     'p-2 rounded-md transition-colors',
                     showSidebar ? 'text-primary bg-primary/10' : 'text-muted-foreground hover:text-foreground hover:bg-secondary'
@@ -2355,7 +2379,7 @@ export default function InboxPage() {
             </div>
 
             {/* ── Chat Header — Mobile ── */}
-            <div data-inbox="chat-header-mobile" className="md:hidden flex items-center gap-2 px-2 py-2 bg-card/60 border-b border-border/50 shrink-0">
+            <div data-inbox="chat-header-mobile" className={cn(sideBySide ? 'hidden' : 'flex', 'items-center gap-2 px-2 py-2 bg-card/60 border-b border-border/50 shrink-0')}>
               <button
                 aria-label={t('inbox.back') || 'Back to conversations'}
                 onClick={() => { setSelectedId(null); setShowMobileList(true); }}
@@ -2434,7 +2458,7 @@ export default function InboxPage() {
                 <button
                   aria-label={showSidebar ? (t('inbox.hideDetails') || 'Hide details') : (t('inbox.showDetails') || 'Show details')}
                   aria-expanded={showSidebar}
-                  onClick={() => activeCallConversationId === selectedId ? setShowSidebar(true) : setShowSidebar(!showSidebar)}
+                  onClick={() => setShowSidebar(!showSidebar)}
                   className="p-2 rounded-xl text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <Eye className="w-5 h-5" />
@@ -3128,19 +3152,20 @@ export default function InboxPage() {
       </div>
 
       {/* ═══════ RIGHT: Contact Sidebar ═══════
-          Desktop ≥lg: inline panel (280px)
-          Tablet/mobile: drawer overlay (slides from inline-end), backdrop tap closes */}
-      {selected && !selected.locked_by_retention && (showSidebar || activeCallConversationId === selectedId) && (
+          A column of its own where the thread keeps its room beside it, else
+          a drawer over the thread (from inline-end; a tap beside it closes). */}
+      {selected && !selected.locked_by_retention && showSidebar && (
         <>
-          {/* Mobile/tablet backdrop — only below lg */}
-          <button
-            type="button"
-            aria-label={t('inbox.closePanel') || 'Close panel'}
-            onClick={() => activeCallConversationId === selectedId ? setShowSidebar(true) : setShowSidebar(false)}
-            data-inbox="info-backdrop"
-            className="lg:hidden fixed inset-0 z-40 bg-foreground/30 backdrop-blur-[2px] animate-in fade-in"
-          />
-          {/* Resize divider (desktop only) — real flex column so the whole panel resizes */}
+          {!detailsBeside ? (
+            <button
+              type="button"
+              aria-label={t('inbox.closePanel') || 'Close panel'}
+              onClick={() => setShowSidebar(false)}
+              data-inbox="info-backdrop"
+              className="fixed inset-0 z-40 bg-foreground/30 backdrop-blur-[2px] animate-in fade-in"
+            />
+          ) : (
+          /* Resize divider — real flex column so the whole panel resizes */
           <div
             data-inbox="resize"
             onPointerDown={(event) => {
@@ -3153,32 +3178,30 @@ export default function InboxPage() {
               if (!isResizingSidebar) return;
               const delta = event.clientX - sidebarResizeStartRef.current.pointerX;
               const next = sidebarResizeStartRef.current.width + (dir === 'rtl' ? delta : -delta);
-              setSidebarWidth(Math.min(600, Math.max(240, next)));
+              setSidebarWidth(Math.min(maxDetailsWidth, Math.max(MIN_DETAILS_WIDTH, next)));
             }}
             onPointerUp={(event) => {
               (event.currentTarget as HTMLElement).releasePointerCapture?.(event.pointerId);
               setIsResizingSidebar(false);
             }}
-            onDoubleClick={() => setSidebarWidth(300)}
+            onDoubleClick={() => setSidebarWidth(Math.min(300, maxDetailsWidth))}
             className={cn(
-              'hidden lg:block shrink-0 w-1.5 cursor-col-resize touch-none select-none z-30 bg-border/40 hover:bg-primary/40 transition-colors',
+              'shrink-0 w-1.5 cursor-col-resize touch-none select-none z-30 bg-border/40 hover:bg-primary/40 transition-colors',
               isResizingSidebar && 'bg-primary/60'
             )}
             role="separator"
             aria-orientation="vertical"
           />
+          )}
           <div
             data-inbox="info"
+            data-drawer={!detailsBeside || undefined}
             className={cn(
-              'flex max-w-[88vw] border-s border-border flex-col bg-card shrink-0 overflow-hidden relative',
-              // Mobile/tablet: drawer
-              'fixed top-0 bottom-0 z-50 shadow-elevated lg:shadow-none',
-              dir === 'rtl' ? 'left-0' : 'right-0',
-              // Desktop: inline
-              'lg:static lg:z-auto',
-              !isLgDesktop && 'w-[300px]',
+              'flex border-s border-border flex-col bg-card shrink-0 overflow-hidden',
+              !detailsBeside && 'fixed top-0 bottom-0 z-50 w-[300px] max-w-[88vw] shadow-elevated',
+              !detailsBeside && (dir === 'rtl' ? 'left-0' : 'right-0'),
             )}
-            style={isLgDesktop ? {
+            style={detailsBeside ? {
               width: sidebarWidth,
               minWidth: sidebarWidth,
               maxWidth: sidebarWidth,
@@ -3197,7 +3220,6 @@ export default function InboxPage() {
                 workspaceId={workspace.id}
                 conversationId={selectedId}
                 contactName={selected?.contacts?.name ?? null}
-                onActiveCallChange={setActiveCallConversationId}
               />
             </div>
           )}
@@ -3222,14 +3244,14 @@ export default function InboxPage() {
                 {tab.label}
               </button>
             ))}
-            {/* Art: the drawer (below 1024px) closes from its own corner too. */}
-            {isArt && !isLgDesktop && (
+            {/* The drawer closes from its own corner too. */}
+            {!detailsBeside && (
               <button
                 type="button"
                 data-inbox="info-close"
                 aria-label={t('inbox.closePanel') || 'Close panel'}
                 title={t('inbox.closePanel') || 'Close panel'}
-                onClick={() => activeCallConversationId === selectedId ? setShowSidebar(true) : setShowSidebar(false)}
+                onClick={() => setShowSidebar(false)}
                 className="mx-1.5 my-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
               >
                 <X className="h-4 w-4" />

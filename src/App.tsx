@@ -1,6 +1,6 @@
 import { useEffect } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { shouldRetryQuery } from "@/lib/queryRetry";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createPanelQueryClient } from "@/lib/queryClient";
 import { inAppRedirect } from "@/lib/inAppRedirect";
 import { BrowserRouter, Route, Routes, Navigate, useParams, useLocation } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
@@ -407,9 +407,7 @@ function RoutePrefetcher() {
   return null;
 }
 
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: shouldRetryQuery } },
-});
+const queryClient = createPanelQueryClient();
 
 /**
  * Legacy URL shape `/app/w/<slug>/<rest>` → short URL `/<slug>/<rest>`.

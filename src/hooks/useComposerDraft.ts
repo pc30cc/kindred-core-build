@@ -54,7 +54,7 @@ export function useDraftText({ box, workspaceId, threadId }: DraftOf<'inbox' | '
 
 export function useComposerDraft({ allowedMimes, ...of }: DraftOf<'inbox' | 'team'> & { allowedMimes: ReadonlySet<string> }) {
   const { box, workspaceId, threadId } = of;
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const { key, text, attachment, setText, take: takeDraft } = useDraftText(of);
 
   const removeAttachment = useCallback(() => {
@@ -66,10 +66,18 @@ export function useComposerDraft({ allowedMimes, ...of }: DraftOf<'inbox' | 'tea
   /** Uploads a file into this thread's draft, in place of the one it holds. */
   const upload = useCallback(async (file: File) => {
     if (!key || !workspaceId) return;
+    if (file.size === 0) {
+      toast({
+        title: t('inbox.attachEmpty'),
+        description: t('inbox.attachEmptyDesc', { name: file.name }),
+        variant: 'destructive',
+      });
+      return;
+    }
     if (!allowedMimes.has(file.type)) {
       toast({
         title: t('inbox.attachInvalidType') || 'File type not allowed',
-        description: file.type || undefined,
+        description: t('inbox.attachInvalidTypeDesc', { name: file.name }),
         variant: 'destructive',
       });
       return;
@@ -77,7 +85,7 @@ export function useComposerDraft({ allowedMimes, ...of }: DraftOf<'inbox' | 'tea
     if (file.size > MAX_BYTES) {
       toast({
         title: t('inbox.attachTooLarge') || 'File too large',
-        description: humanSize(MAX_BYTES),
+        description: humanSize(MAX_BYTES, locale),
         variant: 'destructive',
       });
       return;
@@ -126,7 +134,7 @@ export function useComposerDraft({ allowedMimes, ...of }: DraftOf<'inbox' | 'tea
         variant: 'destructive',
       });
     }
-  }, [key, workspaceId, box, threadId, allowedMimes, t]);
+  }, [key, workspaceId, box, threadId, allowedMimes, t, locale]);
 
   const retryUpload = useCallback(() => {
     const { file } = composerDraft(key).attachment;

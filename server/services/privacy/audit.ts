@@ -7,7 +7,7 @@
  */
 
 import type { ServerConfig } from '../../config.js';
-import { insertAuditLogRows } from '../auditLog.js';
+import { recordAudit } from '../auditLog.js';
 import { getServiceClient } from '../../supabase.js';
 
 export type PrivacyAuditAction =
@@ -26,6 +26,7 @@ export type PrivacyAuditAction =
 export async function writePrivacyAudit(
   config: ServerConfig,
   args: {
+    /** Null for a person's own job, which is no workspace's. */
     workspaceId: string | null;
     userId: string;
     action: PrivacyAuditAction;
@@ -34,22 +35,13 @@ export async function writePrivacyAudit(
     ip?: string | null;
   },
 ): Promise<void> {
-  try {
-    const sb = getServiceClient(config);
-    // audit_logs.workspace_id is NOT NULL in schema; for cross-workspace
-    // user-subject jobs we fall back to a sentinel-friendly approach by
-    // skipping the write rather than violating the constraint.
-    if (!args.workspaceId) return;
-    await insertAuditLogRows(config, sb, {
-      workspace_id: args.workspaceId,
-      user_id: args.userId,
-      entity_type: 'privacy_job',
-      entity_id: args.jobId,
-      action: args.action,
-      new_value: (args.metadata as any) || {},
-      ip_address: args.ip || null,
-    });
-  } catch (err) {
-    console.error('[privacy] audit log failed:', err);
-  }
+  await recordAudit(config, getServiceClient(config), {
+    workspace_id: args.workspaceId,
+    user_id: args.userId,
+    entity_type: 'privacy_job',
+    entity_id: args.jobId,
+    action: args.action,
+    new_value: args.metadata ?? {},
+    ip_address: args.ip || null,
+  });
 }

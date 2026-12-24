@@ -47,8 +47,9 @@ and is never sent back to the browser; leaving the field blank keeps it.
 
 **Schedule.** The backend checks every 5 minutes. The first run is the first slot at the
 chosen hour after the schedule was switched on; after that, one interval after the
-previous scheduled attempt (successful or not), at the chosen hour. A run is never
-repeated within one slot. If a backup cannot even start (no pg_dump, FTP not set),
+previous scheduled attempt (successful or not), at the chosen hour. A run is not
+repeated within one slot, except one that a restart of the server cut off: it is made
+again at the next check, twice at most. If a backup cannot even start (no pg_dump, FTP not set),
 one failed run is recorded for the slot, so the history shows why.
 `DATABASE_BACKUP_SCHEDULER=off` disables the scheduler on an instance.
 

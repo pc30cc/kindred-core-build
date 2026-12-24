@@ -620,13 +620,21 @@ export async function getDatabaseBackup(config: ServerConfig, id: string): Promi
   return data as DatabaseBackupRow;
 }
 
+/** How often a scheduled run that a restart cut off is made again in its slot. */
+const INTERRUPTED_RETRIES = 2;
+
+/**
+ * When the schedule last had its run. One a restart cut off made no backup and
+ * is made again, but not without end: a server that goes down with every try
+ * has had its slot.
+ */
 export async function lastScheduledAttempt(config: ServerConfig): Promise<Date | null> {
   const { data, error } = await runsQuery(config)
     .eq('metadata->>trigger', 'schedule')
     .order('started_at', { ascending: false })
-    .limit(1);
+    .limit(INTERRUPTED_RETRIES + 1);
   if (error) throw new DatabaseBackupError('backup_list_failed', 500, error.message);
-  const row = (data as DatabaseBackupRow[] | null)?.[0];
+  const row = ((data ?? []) as DatabaseBackupRow[]).find((r, i) => i === INTERRUPTED_RETRIES || r.error !== 'interrupted');
   return row ? new Date(row.started_at) : null;
 }
 

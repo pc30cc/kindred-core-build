@@ -10,6 +10,7 @@ import type { WorkflowRecord } from '../runtimeConfig.js';
 import type { RuntimeEvaluationContext, RuntimeAction } from './types.js';
 import { readRuntimeFlags } from './conversationState.js';
 import { awaitsSaving, normalizeWorkflowSteps, type NormalizedWorkflowStep } from './workflowSteps.js';
+import { pageAddressContains } from '../../../lib/pageAddress.js';
 
 export type WorkflowEventType =
   | 'visitor_first_message'
@@ -161,10 +162,8 @@ export function conditionMet(condition: unknown, ctx: RuntimeEvaluationContext):
       const want = String(val || '').toLowerCase();
       return ctx.inputLanguage?.toLowerCase() === want || ctx.responseLanguage?.toLowerCase() === want;
     }
-    case 'page_url_contains': {
-      const url = ctx.currentPageUrl || '';
-      return url.toLowerCase().includes(String(val || '').toLowerCase());
-    }
+    case 'page_url_contains':
+      return pageAddressContains(ctx.currentPageUrl, String(val || ''));
     case 'visitor_email_exists':
       // Named without a value, it asks for one that exists.
       return !!(ctx.prechat as { email?: unknown } | null | undefined)?.email === (val === undefined || val === null ? true : !!val);

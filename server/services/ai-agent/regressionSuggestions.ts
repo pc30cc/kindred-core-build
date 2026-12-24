@@ -17,6 +17,7 @@
  *    by normalized `(input_message, expected_behavior)`.
  */
 import { redactString, redactDeep } from './testHarness.js';
+import { reasonWithoutModelNames } from '../ai/modelNames.js';
 
 export type SuggestedSourceType = 'operator_assist_feedback' | 'test_run' | 'manual';
 export type SuggestedStatus = 'pending' | 'accepted' | 'rejected' | 'converted';
@@ -274,7 +275,7 @@ export async function suggestFromFailedTestRun(
     ? tc.expected_not_contains.slice(0, 20).map((s: any) => redactString(String(s).slice(0, 500))).filter(Boolean)
     : [];
 
-  const reason = (Array.isArray(run.failure_reasons) ? run.failure_reasons.slice(0, 5).join('; ') : null) || null;
+  const reason = (Array.isArray(run.failure_reasons) ? run.failure_reasons.slice(0, 5).map((r: unknown) => reasonWithoutModelNames(String(r))).join('; ') : null) || null;
 
   const dup = await existsDuplicate(sb, workspaceId, 'test_run', run.id, inputMessage, expected_behavior);
   if (dup) return { ok: false, duplicate_of: dup, reason: 'duplicate' };

@@ -26,6 +26,7 @@ export interface InsertAiMessageInput {
   kbArticleIds?: string[];
   qnaIds?: string[];
   confidence?: number | null;
+  /** The run's (logRun), not the message's: its row goes to the visitor and the inbox (services/ai/modelNames.ts). */
   provider?: string | null;
   model?: string | null;
   handoff?: boolean;
@@ -69,8 +70,6 @@ export async function insertAiMessage(
     kb_article_ids: input.kbArticleIds ?? [],
     qna_ids: input.qnaIds ?? [],
     confidence: input.confidence ?? null,
-    provider: input.provider ?? null,
-    model: input.model ?? null,
     handoff: !!input.handoff,
     agent_name: input.agentName ?? null,
     // agent_logo_url is deliberately NOT snapshotted into message metadata.

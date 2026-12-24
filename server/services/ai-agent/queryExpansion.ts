@@ -7,6 +7,8 @@
  * Pure functions, no IO.
  */
 
+import { lowerCaseText } from '../../lib/lowerCase.js';
+
 export type TopicKey =
   | 'pricing'
   | 'support'
@@ -57,7 +59,7 @@ const SYNONYMS: Record<TopicKey, { en: string[]; tr: string[]; fa: string[] }> =
 
 /** Detect which topic groups the question touches. */
 export function detectTopics(text: string): TopicKey[] {
-  const q = (text || '').toLowerCase();
+  const q = lowerCaseText(text);
   if (!q) return [];
   const hits: TopicKey[] = [];
   for (const [topic, langs] of Object.entries(SYNONYMS) as Array<[TopicKey, typeof SYNONYMS['pricing']]>) {

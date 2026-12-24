@@ -86,7 +86,11 @@ export default function RunInspectorPage() {
             <pre className="whitespace-pre-wrap font-sans" dir="auto">{d.ai_message?.body || d.run.output_text || '—'}</pre>
           </div>
           <div className="text-xs text-muted-foreground">
-            <span dir="ltr" data-latin-digits="">{d.run.provider || '—'} · {d.run.model || '—'}</span> · {formatDateTime(d.run.created_at)}
+            {/* Neither is sent to a workspace whose plan does not let it choose its AI model. */}
+            {(d.run.provider || d.run.model) && (
+              <><span dir="ltr" data-latin-digits="">{d.run.provider || '—'} · {d.run.model || '—'}</span> · </>
+            )}
+            {formatDateTime(d.run.created_at)}
           </div>
         </CardContent>
       </Card>

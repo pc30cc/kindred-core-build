@@ -111,6 +111,21 @@ describe('AccountBillingPage', () => {
     expect(link).toHaveAttribute('href', '/acme/billing/receipts/l1');
   });
 
+  it('on a phone each history row is a card whose lines carry the columns\' names', async () => {
+    api.ledger.mockResolvedValue({ ...LEDGER, items: [LEDGER.items[0], { ...LEDGER.items[0], id: 'l2', receipt_number: null }], total: 2 });
+    renderAt('/acme/billing');
+    const table = (await screen.findByRole('link', { name: /RS2026-000001/ })).closest('table')!;
+    expect(table).toHaveClass('admin-table-cards');
+    expect(table.closest('.table-cards')).not.toBeNull();
+    const heads = within(table).getAllByRole('columnheader').map((h) => h.textContent);
+    const [, first, second] = within(table).getAllByRole('row');
+    const cells = within(first).getAllByRole('cell');
+    // The description heads the card; the rest is named as its column is.
+    expect(cells.map((c) => (c.hasAttribute('data-primary') ? null : c.dataset.label))).toEqual(heads.map((h, i) => (i === 1 ? null : h)));
+    expect(cells[4]).not.toHaveAttribute('data-card-hidden');
+    expect(within(second).getAllByRole('cell')[4]).toHaveAttribute('data-card-hidden');
+  });
+
   it('has no VAT line when the edition has none, and opens Paddle with the server checkout', async () => {
     api.topup.mockResolvedValue({
       success: true, paymentId: 'pay1', provider: 'paddle', currency: 'USD', net_minor: 5000, tax_minor: 0, amount_minor: 5000,

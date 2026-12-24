@@ -1991,6 +1991,18 @@
   }
 }
 
+/* A table shown as cards on a phone (`table-cards`, src/index.css): Art's
+   corners, edges and padding of a row's cells are the table's, not a card
+   line's. */
+@media (max-width: 767px) {
+  :root[data-panel-family="art"] .table-cards table.admin-table-cards > tbody > tr > td {
+    border: 0;
+    border-radius: 0;
+    background: none;
+    padding: 0;
+  }
+}
+
 /* ── 8. Analytics and SEO ──────────────────────────────────────────────── */
 
 /* The open report's title (WebAnalyticsPage.tsx renders it under Art), and

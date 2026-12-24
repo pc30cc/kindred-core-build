@@ -69,6 +69,7 @@ beforeAll(() => {
   };
 });
 
+const { toast } = await import('@/hooks/use-toast');
 const TriggersPage = (await import('@/pages/app/ai-agent/TriggersPage')).default;
 
 function triggerRow(overrides: Record<string, unknown> = {}) {
@@ -332,5 +333,21 @@ describe('TriggersPage — legacy round-trip (Follow-up 9G.1)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
     await waitFor(() => expect(updateMessageTrigger).toHaveBeenCalledTimes(1));
     expect(updateMessageTrigger.mock.calls[0][1].delay_seconds).toBe(120);
+  });
+});
+
+describe('TriggersPage — a rule that sends a message has one', () => {
+  it('is not saved while the message is empty', async () => {
+    const dialog = await openNewDialog();
+    const [name, message] = within(dialog).getAllByRole('textbox');
+    fireEvent.change(name, { target: { value: 'Greeting' } });
+    fireEvent.change(message, { target: { value: '  ' } });
+    const save = within(dialog).getAllByRole('button').find((b) => /create|save/i.test(b.textContent || ''))!;
+    fireEvent.click(save);
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Write the message this rule sends' })));
+    expect(createMessageTrigger).not.toHaveBeenCalled();
+    fireEvent.change(message, { target: { value: 'Hi' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(createMessageTrigger).toHaveBeenCalledTimes(1));
   });
 });

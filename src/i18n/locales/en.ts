@@ -9192,6 +9192,7 @@ const en = {
         dryRun: 'Dry run',
         testFailed: 'Test failed',
         nameRequired: 'Name required',
+        messageRequired: 'Write the message this rule sends',
         saveFailed: 'Save failed',
       },
       event: {

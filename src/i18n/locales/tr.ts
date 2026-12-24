@@ -9175,6 +9175,7 @@ const tr: TranslationKeys = {
         dryRun: 'Deneme çalıştırması',
         testFailed: 'Deneme başarısız',
         nameRequired: 'Lütfen bir ad girin',
+        messageRequired: 'Bu kuralın göndereceği mesajı yazın',
         saveFailed: 'Kaydedilemedi',
       },
       event: {

@@ -9173,6 +9173,7 @@ const fa: TranslationKeys = {
         dryRun: 'آزمایش بدون اجرا',
         testFailed: 'آزمایش انجام نشد',
         nameRequired: 'لطفاً یک نام وارد کنید',
+        messageRequired: 'پیامی را که این قانون می‌فرستد بنویسید',
         saveFailed: 'ذخیره انجام نشد',
       },
       event: {

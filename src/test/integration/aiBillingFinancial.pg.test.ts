@@ -11,6 +11,8 @@
  *   - duplicate settlement → replayed, charged once
  *   - concurrent reservations never over-reserve a lot
  *   - top-up, insufficient balance, no negative balance
+ *   - a settlement or a release gives back its own reservation only, and the
+ *     ledger adds up to the balance, credit that expired under a hold included
  *   - multi-lot ordering, expiration, refund routing and REFUND_COMPENSATION
  *   - duplicate commands/grants are idempotent; a manual credit is a positive
  *     amount or an error, and the audit log tells what the ledger holds
@@ -53,6 +55,7 @@ const BILLING_MIGRATIONS = [
   'supabase/migrations/20260901103902_7a77e604-f85d-42c2-b0d9-94e51cff0dfb.sql',
   'supabase/migrations/20260901105630_5ba30ba4-19b7-4cc7-85fc-9aeb4a6bedc6.sql',
   'database/migrations/381c_ai_adjust_balance_positive.sql',
+  'database/migrations/415b_ai_reservation_released_once.sql',
 ];
 
 let client: import('pg').Client;
@@ -379,6 +382,80 @@ suite('AI billing financial invariants (PostgreSQL)', () => {
       `SELECT customer_charge_irr, platform_absorbed_amount FROM public.ai_run_settlements WHERE run_id=$1`, [run.id]);
     expect(num(s.customer_charge_irr) + num(s.platform_absorbed_amount)).toBe(5000);
     expect(num(s.customer_charge_irr)).toBeLessThanOrEqual(500);
+  });
+
+  /** The first lot, what its reservations hold and what the ledger adds up to. */
+  const lotOf = async (ws: string) => one(
+    `SELECT l.remaining_amount::float8 AS remaining, l.reserved_amount::float8 AS reserved, l.state,
+            (SELECT COALESCE(SUM(ra.amount), 0)::float8 FROM public.workspace_ai_reservation_allocations ra WHERE ra.lot_id = l.id) AS held,
+            (SELECT COALESCE(SUM(e.amount), 0)::float8 FROM public.workspace_ai_ledger e WHERE e.workspace_id = l.workspace_id) AS ledger,
+            (SELECT COALESCE(SUM(CASE WHEN e.amount < 0 THEN -la.amount ELSE la.amount END), 0)::float8
+               FROM public.workspace_ai_ledger_allocations la JOIN public.workspace_ai_ledger e ON e.id = la.ledger_entry_id
+              WHERE la.lot_id = l.id) AS allocated,
+            (SELECT reserved_amount::float8 FROM public.workspace_ai_wallets w WHERE w.workspace_id = l.workspace_id) AS wallet_reserved
+       FROM public.workspace_ai_balance_lots l WHERE l.workspace_id = $1 ORDER BY l.created_at LIMIT 1`, [ws]);
+  const reserveRun = async (ws: string, name: string, amount: number) => {
+    const run = await beginRun(ws, `${name}:${ws}`, 'h', { mode: 'ENFORCED' });
+    const { r } = await one(`SELECT public.ai_reserve($1,$2,$3,$4) r`, [ws, run.id, amount, `res-${name}:${ws}`]);
+    return { id: run.id as string, reservation: r.reservation_id as string, reserved: num(r.reserved) };
+  };
+  const settle = async (runId: string, charge: number) =>
+    (await one(`SELECT public.ai_settle_run($1,$2,$3,$4,$5,$6) s`, [runId, `settle:${runId}`, 0.001, charge, charge, '2026-01'])).s;
+
+  it('a settlement gives back its own reservation only: what other runs hold of the lot stays held', async () => {
+    const ws = wsId();
+    await q(`SELECT public.ai_purchase_credit($1,$2,$3,$4)`, [ws, 1000, `buy:${ws}`, 'x']);
+    const a = await reserveRun(ws, 'a', 400);
+    const b = await reserveRun(ws, 'b', 500);
+    // A used 300 of its 400: 100 of it is free again, and B still holds 500.
+    expect(await settle(a.id, 300)).toMatchObject({ charged: 300, absorbed: 0, available_after: 200 });
+    expect(await lotOf(ws)).toMatchObject({ remaining: 700, reserved: 500, held: 500, wallet_reserved: 500, ledger: 700 });
+
+    // A third run can hold the free part only, so each of them is paid.
+    const c = await reserveRun(ws, 'c', 500);
+    expect(c.reserved).toBe(200);
+    expect(await settle(b.id, 500)).toMatchObject({ charged: 500, absorbed: 0 });
+    expect(await settle(c.id, 200)).toMatchObject({ charged: 200, absorbed: 0, available_after: 0 });
+    expect(await lotOf(ws)).toMatchObject({ remaining: 0, reserved: 0, held: 0, state: 'DEPLETED', ledger: 0 });
+  });
+
+  it('a settlement that needed a top-up leaves the other holds of both lots alone', async () => {
+    const ws = wsId();
+    await q(`SELECT public.ai_purchase_credit($1,$2,$3,$4)`, [ws, 1000, `buy:${ws}`, 'x']);
+    const a = await reserveRun(ws, 'a', 300);
+    const b = await reserveRun(ws, 'b', 600);
+    await q(`SELECT public.ai_purchase_credit($1,$2,$3,$4)`, [ws, 1000, `buy2:${ws}`, 'x']);
+    // 300 held, 100 more of the first lot, 200 of the second.
+    expect(await settle(a.id, 600)).toMatchObject({ charged: 600, absorbed: 0, available_after: 800 });
+    expect(await lotOf(ws)).toMatchObject({ remaining: 600, reserved: 600, held: 600 });
+    await q(`SELECT public.ai_release_reservation($1)`, [b.reservation]);
+    expect(await lotOf(ws)).toMatchObject({ remaining: 600, reserved: 0, held: 0, ledger: 1400 });
+    expect(num((await one(`SELECT public.ai_available_balance($1) b`, [ws])).b)).toBe(1400);
+  });
+
+  it('credit that expires with its last reservation is in the ledger', async () => {
+    for (const used of [null, 50, 400]) {
+      const ws = wsId();
+      await q(`SELECT public.ai_grant_allowance($1,$2,$3,$4,$5,$6)`,
+        [ws, 1000, '2026-01', 'plan', new Date(Date.now() + 3600_000), `grant:${ws}`]);
+      const a = await reserveRun(ws, 'a', 400);
+      const b = await reserveRun(ws, 'b', 100);
+      await q(`UPDATE public.workspace_ai_balance_lots SET expires_at = now() - interval '1 minute' WHERE workspace_id=$1`, [ws]);
+      await q(`SELECT public.ai_expire_lots()`);
+      expect(await lotOf(ws)).toMatchObject({ remaining: 500, reserved: 500, state: 'EXPIRING', ledger: 500 });
+
+      if (used === null) await q(`SELECT public.ai_release_reservation($1)`, [a.reservation]);
+      else expect(await settle(a.id, used)).toMatchObject({ charged: used, absorbed: 0 });
+      // B still holds its part of the lot.
+      expect(await lotOf(ws)).toMatchObject({ remaining: 500 - (used ?? 0), reserved: 100, state: 'EXPIRING' });
+      await q(`SELECT public.ai_release_reservation($1)`, [b.reservation]);
+      await q(`SELECT public.ai_release_reservation($1)`, [b.reservation]);
+      expect(await lotOf(ws)).toMatchObject({ remaining: 0, reserved: 0, held: 0, state: 'EXPIRED', ledger: 0, allocated: 0 });
+      const last = await one(
+        `SELECT entry_type, amount::float8 AS amount, billing_cycle_id, reason FROM public.workspace_ai_ledger
+          WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 1`, [ws]);
+      expect(last).toEqual({ entry_type: 'EXPIRATION', amount: -(500 - (used ?? 0)), billing_cycle_id: '2026-01', reason: 'lot_expired' });
+    }
   });
 
   // ── Refunds & expiration ────────────────────────────────────────────────

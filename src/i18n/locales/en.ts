@@ -1252,6 +1252,7 @@ const en = {
     colleagues: 'Colleagues',
     searchColleagues: 'Search colleagues...',
     noColleagues: 'No colleagues yet',
+    noColleagueMatches: 'No colleague matches “{{query}}”',
     noColleaguesHint: 'Invite teammates to your workspace to start chatting.',
     selectColleague: 'Select a colleague',
     selectColleagueHint: 'Private messages between operators. Visitors never see them.',

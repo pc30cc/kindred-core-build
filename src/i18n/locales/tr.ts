@@ -1254,6 +1254,7 @@ const tr: TranslationKeys = {
     colleagues: 'Meslektaşlar',
     searchColleagues: 'Meslektaş ara...',
     noColleagues: 'Henüz meslektaş yok',
+    noColleagueMatches: '“{{query}}” ile eşleşen meslektaş yok',
     noColleaguesHint: 'Sohbete başlamak için ekip arkadaşlarınızı çalışma alanına davet edin.',
     selectColleague: 'Bir meslektaş seçin',
     selectColleagueHint: 'Operatörler arasındaki özel mesajlar. Ziyaretçiler bunları asla görmez.',

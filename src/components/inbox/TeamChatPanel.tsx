@@ -29,6 +29,7 @@ import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Avatar, AvatarImage } from '@/components/ui/avatar';
 import { OperatorAvatarFallback } from '@/components/ui/operator-avatar-fallback';
+import { useRoleLabel } from '@/hooks/useRoleLabel';
 import { cn } from '@/lib/utils';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { PreviewWords } from '@/components/inbox/PreviewWords';
@@ -99,6 +100,7 @@ export default function TeamChatPanel() {
   const composer = useComposerDraft({ box: 'team', workspaceId: workspace?.id, threadId: peerId, allowedMimes: ALLOWED_TEAM_MIMES });
   const { text: draft, setText: setDraft, attachment: att } = composer;
 
+  const roleLabel = useRoleLabel();
   const colleagues = dirData?.colleagues ?? [];
   const peer: Colleague | undefined = colleagues.find(c => c.user_id === peerId);
   // The kinds of colleague call the plan offers with this colleague (never oneself).
@@ -250,6 +252,10 @@ export default function TeamChatPanel() {
             </div>
           ) : listFailed && !dirData ? (
             <LoadFailed title={t('inbox.colleaguesLoadFailed')} onRetry={readListAgain} />
+          ) : !filtered.length && colleagues.length ? (
+            <p role="status" data-inbox="list-no-match" className="px-6 py-10 text-center text-[13px] text-muted-foreground">
+              {t('inbox.noColleagueMatches', { query: search.trim() })}
+            </p>
           ) : !filtered.length ? (
             <div className="py-16 px-6 text-center flex flex-col items-center gap-3">
               <div data-inbox="list-empty" className="w-14 h-14 rounded-2xl bg-secondary/40 flex items-center justify-center">
@@ -313,7 +319,7 @@ export default function TeamChatPanel() {
                                   : c.last_message.attachment_kind === 'video' ? (t('inbox.previewVideo') || 'Video')
                                   : c.last_message.attachment_kind ? (t('inbox.previewFile') || 'File')
                                   : '')
-                            : c.role}
+                            : roleLabel(c.role)}
                         </span>
                       )}
                       {c.unread > 0 && (

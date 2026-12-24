@@ -1254,6 +1254,7 @@ const fa: TranslationKeys = {
     colleagues: 'همکاران',
     searchColleagues: 'جستجوی همکاران...',
     noColleagues: 'هنوز همکاری وجود ندارد',
+    noColleagueMatches: 'همکاری با «{{query}}» پیدا نشد',
     noColleaguesHint: 'برای شروع گفتگو، هم‌تیمی‌های خود را به فضای کاری دعوت کنید.',
     selectColleague: 'یک همکار را انتخاب کنید',
     selectColleagueHint: 'پیام‌های خصوصی بین اپراتورها. بازدیدکنندگان هرگز آن‌ها را نمی‌بینند.',

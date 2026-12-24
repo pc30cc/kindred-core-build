@@ -15,7 +15,6 @@ import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { getClientIp } from '../utils/clientIp.js';
 import {
-  loadControlPlane,
   readControlPlane,
   saveControlPlane,
   diffControlPlane,
@@ -207,7 +206,7 @@ realtimeControlRouter.get('/failover', async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
     const [policy, state] = await Promise.all([
-      loadControlPlane(config, true),
+      readControlPlane(config),
       loadFailoverState(config, true),
     ]);
     const nowMs = Date.now();
@@ -235,7 +234,7 @@ realtimeControlRouter.get('/failover', async (req, res) => {
       last_evaluated_at: state.last_evaluated_at,
     });
   } catch (err) {
-    res.status(500).json({ error: errorMessage(err) || 'Internal error' });
+    res.status(settingsErrorStatus(err, 500)).json({ error: errorMessage(err) || 'Internal error' });
   }
 });
 

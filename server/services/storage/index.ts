@@ -1055,7 +1055,7 @@ const listHandlers: Record<string, (config: StorageConfig, prefix: string, curso
   local: localList,
 };
 
-const urlHandlers: Record<string, (config: StorageConfig, key: string) => string> = {
+const urlHandlers: Record<string, (config: StorageConfig, key: string) => string | null> = {
   bunny_storage: bunnyGetUrl,
   s3: s3GetUrl,
   arvan_storage: s3GetUrl,

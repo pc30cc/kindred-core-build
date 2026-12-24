@@ -96,6 +96,15 @@ describe('when the stored realtime settings cannot be read', () => {
     expect((await call(realtimeRouter, 'get', '/admin/config')).status).toBe(503);
     expect((await call(realtimeControlRouter, 'get', '/')).status).toBe(503);
     expect((await call(realtimeControlRouter, 'get', '/effective')).status).toBe(503);
+    expect((await call(realtimeControlRouter, 'get', '/failover')).status).toBe(503);
+  });
+
+  it('a test that never reached the provider has no status of its own', async () => {
+    db.failReads = true;
+    const res = await call(realtimeRouter, 'post', '/admin/test');
+    expect(res.status).toBe(503);
+    expect(res.body?.status).toBeUndefined();
+    expect((await call(realtimeRouter, 'post', '/admin/preflight')).status).toBe(503);
   });
 
   it('the connect path still gets its defaults', async () => {

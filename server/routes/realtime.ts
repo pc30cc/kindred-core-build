@@ -17,7 +17,6 @@ import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import {
   resolveRealtimeProvider,
-  loadRealtimeConfig,
   readRealtimeConfig,
   settingsErrorStatus,
   saveRealtimeConfig,
@@ -1338,9 +1337,15 @@ realtimeRouter.put('/admin/config', requireAdmin, async (req, res) => {
 
 realtimeRouter.post('/admin/test', requireAdmin, async (req, res) => {
   const config: ServerConfig = serverConfigOf(req);
+  let cfg: RealtimeProviderConfig;
+  try {
+    cfg = await readRealtimeConfig(config);
+  } catch (err) {
+    // Nothing was probed, so this is not the provider's status.
+    return res.status(settingsErrorStatus(err, 500)).json({ error: errMessage(err) || 'Internal error' });
+  }
   try {
     const adminUserId = adminUserIdOf(res);
-    const cfg = await loadRealtimeConfig(config, true);
 
     if (cfg.vendor !== 'centrifugo' || !cfg.centrifugo) {
       return res.json({ status: 'unknown', message: 'No active Centrifugo provider to test' });
@@ -1565,10 +1570,10 @@ realtimeRouter.post('/admin/nodes/test-all', requireAdmin, async (req, res) => {
 realtimeRouter.post('/admin/preflight', requireAdmin, async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
-    const cfg = await loadRealtimeConfig(config, true);
+    const cfg = await readRealtimeConfig(config);
     res.json(await preflightTopology(cfg));
   } catch (err) {
-    res.status(500).json({ error: errMessage(err) || 'Internal error' });
+    res.status(settingsErrorStatus(err, 500)).json({ error: errMessage(err) || 'Internal error' });
   }
 });
 

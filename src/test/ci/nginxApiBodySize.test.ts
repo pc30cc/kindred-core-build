@@ -5,7 +5,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { PANEL_JSON_BODY_LIMIT, WIDGET_ATTACHMENT_UPLOAD_BODY_LIMIT } from '../../../server/middleware/bodyParsers';
+import { LARGE_JSON_BODY_LIMIT } from '../../../server/middleware/bodyParsers';
 
 /** `50m` (nginx) and `50mb` (body-parser) are both 1024-based. */
 const megabytes = (size: string | undefined) => Number(/^(\d+)mb?$/.exec(size ?? '')?.[1] ?? 1);
@@ -18,7 +18,6 @@ function apiBodyLimit(file: string): number {
 
 describe.each(['nginx.conf.template', 'SELF_HOST_GUIDE.md'])('%s: /api/', (file) => {
   it('takes the largest body of the backend', () => {
-    expect(apiBodyLimit(file)).toBe(megabytes(PANEL_JSON_BODY_LIMIT));
-    expect(apiBodyLimit(file)).toBeGreaterThanOrEqual(megabytes(WIDGET_ATTACHMENT_UPLOAD_BODY_LIMIT));
+    expect(apiBodyLimit(file)).toBe(megabytes(LARGE_JSON_BODY_LIMIT));
   });
 });

@@ -36,10 +36,6 @@
  * `limit` on the INFLATED bytes, and no browser, app, plugin or worker of ours
  * compresses a request body; a compressed one gets a clean 415.
  *
- * A file attached to a mail being written (POST /api/email-inbox/:ws/attachments)
- * is sent as the request body itself, under its own type: the route reads it
- * with a raw parser of its own (25 MB), so a `.json` file is left for it.
- *
  * A body over its limit is refused by body-parser with a 413 (Content-Length
  * checked before reading; a chunked body stops at the limit), which the
  * error handler in server/index.ts answers as JSON, before any handler runs.
@@ -69,7 +65,6 @@ import { PUBLIC_WIDGET_REALTIME_ROUTES } from '../lib/routePrefix.js';
 /** Express routes case-insensitively; so does this. */
 const BOOTSTRAP_PATH = /^\/api\/widget\/boot(?:strap)?\/?$/i;
 const TOKEN_BODY_PATH = /^\/api\/(?:widget\/track|realtime\/visitor-presence)\/?$/i;
-const EMAIL_ATTACHMENT_FILE_PATH = /^\/api\/email-inbox\/[^/]+\/attachments\/?$/i;
 const WIDGET_ATTACHMENT_UPLOAD_PATH = /^\/api\/widget\/attachments\/[^/]+\/upload\/?$/i;
 /**
  * Routes with a parser of their own: express.raw(), where a .json file is
@@ -235,7 +230,6 @@ export function jsonBodyParser(): RequestHandler {
   // public parser (body-parser skips a body that is already parsed).
   const widgetText = express.json({ limit: WIDGET_TEXT_BODY_LIMIT, inflate: false, type: 'text/plain' });
   return (req, res, next) => {
-    if (EMAIL_ATTACHMENT_FILE_PATH.test(req.path)) return next();
     if (BOOTSTRAP_PATH.test(req.path)) return widgetBootstrap(req, res, next);
     if (TOKEN_BODY_PATH.test(req.path)) {
       return widgetText(req, res, (err?: unknown) => (err ? next(err) : small(req, res, next)));

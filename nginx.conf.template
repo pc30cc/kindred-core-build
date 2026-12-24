@@ -74,7 +74,7 @@ server {
         proxy_ssl_server_name on;
         proxy_read_timeout 300s;
         proxy_connect_timeout 60s;
-        # The backend's own largest body (PANEL_JSON_BODY_LIMIT in
+        # The backend's own largest body (LARGE_JSON_BODY_LIMIT in
         # server/middleware/bodyParsers.ts), which it checks per route.
         # Without a value here nginx refuses everything above 1 MB.
         client_max_body_size 50m;

@@ -14,6 +14,7 @@ import { useTranslation } from '@/i18n';
 import { contactDisplayName } from '@/lib/contact-display';
 import { formatDateTime, formatRelative } from '@/lib/date';
 import { OsAvatar } from '@/components/visitors/OsIcon';
+import { httpStatusOf } from '@/lib/queryRetry';
 import { conversationsApi } from '@/lib/conversations-api';
 import type { VisitorIntelItem } from '@/lib/visitors-api';
 import { localizedLocationLabel } from '@/lib/geo/localizedGeo';
@@ -31,7 +32,7 @@ interface Props {
  */
 export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
   const { t, locale } = useTranslation();
-  const { data, isLoading } = useVisitorDetail(workspaceId, sessionId);
+  const { data, isLoading, error, refetch } = useVisitorDetail(workspaceId, sessionId);
   const history = useVisitorPageHistory(workspaceId, sessionId);
   const navigate = useNavigate();
   const wsPath = useWorkspacePath();
@@ -62,8 +63,8 @@ export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
       navigate(`${wsPath('/inbox')}?c=${result.conversation_id}`);
     } catch (err: unknown) {
       toast({
-        title: t('common.error' as 'common.copy') || 'Error',
-        description: (err instanceof Error && err.message) || 'Failed to start chat',
+        title: t('visitors.startChatFailed'),
+        description: (err instanceof Error && err.message) || undefined,
         variant: 'destructive',
       });
     } finally {
@@ -91,7 +92,16 @@ export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 animate-fade-in">
-        {isLoading || !data ? (
+        {error && !data ? (
+          <div role="alert" className="py-10 flex flex-col items-center gap-3 text-center text-sm text-muted-foreground">
+            {httpStatusOf(error) === 404 ? t('visitors.drawerNotFound') : (
+              <>
+                {t('visitors.drawerFailed')}
+                <Button size="sm" variant="outline" onClick={() => void refetch()}>{t('visitors.errorRetry')}</Button>
+              </>
+            )}
+          </div>
+        ) : isLoading || !data ? (
           <div className="py-10 text-center text-sm text-muted-foreground">
             {t('visitors.drawerLoading')}
           </div>
@@ -108,12 +118,12 @@ export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium truncate">
-                    {data.contact ? contactDisplayName(data.contact, data.contact.id, t, data.geo, locale) : `Visitor ${data.visitor_id.slice(0, 8)}`}
+                    {contactDisplayName(data.contact ?? null, data.contact?.id ?? data.id, t, data.geo, locale)}
                   </span>
-                  <Badge variant="outline" className="text-[10px]">{data.status}</Badge>
+                  <Badge variant="outline" className="text-[10px]">{t(`visitors.${data.status}` as 'visitors.online')}</Badge>
                 </div>
                 {data.contact?.email && (
-                  <p className="text-xs text-muted-foreground truncate">{data.contact.email}</p>
+                  <p className="text-xs text-muted-foreground truncate" data-latin-digits="">{data.contact.email}</p>
                 )}
               </div>
             </div>
@@ -148,11 +158,11 @@ export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
                   {t('visitors.openContact')}
                 </Button>
               )}
-              <Button size="sm" variant="outline" onClick={() => copy('Session ID', data.id)}>
+              <Button size="sm" variant="outline" onClick={() => copy(t('visitors.sessionId'), data.id)}>
                 <Copy className="w-3.5 h-3.5 me-1.5" />
                 {t('visitors.copySession')}
               </Button>
-              <Button size="sm" variant="outline" onClick={() => copy('Visitor ID', data.visitor_id)}>
+              <Button size="sm" variant="outline" onClick={() => copy(t('visitors.visitorId'), data.visitor_id)}>
                 <Copy className="w-3.5 h-3.5 me-1.5" />
                 {t('visitors.copyVisitor')}
               </Button>
@@ -160,13 +170,13 @@ export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
 
             {/* Info grid */}
             <div className="space-y-3 text-sm">
-              <Row icon={<Globe className="w-3.5 h-3.5" />} label={t('visitors.currentPage')} value={data.current_page} truncate />
+              <Row icon={<Globe className="w-3.5 h-3.5" />} label={t('visitors.currentPage')} value={data.current_page} truncate latin />
               <LocationRow data={data} t={t} locale={locale} />
               <IpRow data={data} t={t} onCopy={copy} />
               <Row icon={<Monitor className="w-3.5 h-3.5" />} label={t('visitors.browser')}
                 value={[data.browser, data.os].filter(Boolean).join(' · ') || '—'} />
               <Row icon={<Monitor className="w-3.5 h-3.5" />} label={t('visitors.device')} value={data.device || '—'} />
-              <Row icon={<ExternalLink className="w-3.5 h-3.5" />} label={t('visitors.referrer')} value={data.referrer || '—'} truncate />
+              <Row icon={<ExternalLink className="w-3.5 h-3.5" />} label={t('visitors.referrer')} value={data.referrer || '—'} truncate latin />
               <Row icon={<Clock className="w-3.5 h-3.5" />} label={t('visitors.lastActivity')}
                 value={formatDateTime(data.last_activity_at)} />
             </div>
@@ -204,15 +214,16 @@ export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
   );
 }
 
-function Row({ icon, label, value, hint, truncate }: {
-  icon: React.ReactNode; label: string; value: string | null; hint?: string; truncate?: boolean;
+/** `latin`: an address, shown as written (no Persian digits), so it can be copied. */
+function Row({ icon, label, value, hint, truncate, latin }: {
+  icon: React.ReactNode; label: string; value: string | null; hint?: string; truncate?: boolean; latin?: boolean;
 }) {
   return (
     <div className="flex items-start gap-2.5">
       <span className="mt-0.5 text-muted-foreground">{icon}</span>
       <div className="min-w-0 flex-1">
         <div className="text-[11px] text-muted-foreground uppercase tracking-wide">{label}</div>
-        <div className={`text-sm text-foreground ${truncate ? 'truncate' : ''}`}>
+        <div className={`text-sm text-foreground ${truncate ? 'truncate' : ''}`} data-latin-digits={latin ? '' : undefined}>
           {value || '—'}{hint && <span className="ms-1 text-[11px] text-muted-foreground">({hint})</span>}
         </div>
       </div>
@@ -277,7 +288,7 @@ function PageJourney({
               {entry.landing_title}
             </div>
           )}
-          <div className={`text-[11px] truncate ${entry.landing_title ? 'text-muted-foreground/90 font-mono' : 'text-foreground font-medium'}`} title={entry.landing_url}>
+          <div className={`text-[11px] truncate ${entry.landing_title ? 'text-muted-foreground/90 font-mono' : 'text-foreground font-medium'}`} title={entry.landing_url} data-latin-digits="">
             {entry.landing_url}
           </div>
           <div className="text-[10px] text-muted-foreground mt-0.5 flex items-center gap-1.5 flex-wrap">
@@ -309,7 +320,7 @@ function PageJourney({
               {current.title}
             </div>
           )}
-          <div className={`text-[11px] truncate ${current.title ? 'text-muted-foreground/90 font-mono' : 'text-foreground font-medium'}`} title={current.url}>
+          <div className={`text-[11px] truncate ${current.title ? 'text-muted-foreground/90 font-mono' : 'text-foreground font-medium'}`} title={current.url} data-latin-digits="">
             {current.url}
           </div>
           {current.viewed_at && (
@@ -339,7 +350,7 @@ function PageJourney({
                 {p.title && (
                   <div className="text-xs text-foreground truncate font-medium" title={p.title}>{p.title}</div>
                 )}
-                <div className={`text-[11px] truncate ${p.title ? 'text-muted-foreground/90 font-mono' : 'text-xs text-foreground'}`} title={p.url}>
+                <div className={`text-[11px] truncate ${p.title ? 'text-muted-foreground/90 font-mono' : 'text-xs text-foreground'}`} title={p.url} data-latin-digits="">
                   {p.url}
                 </div>
                 <div className="text-[10px] text-muted-foreground">

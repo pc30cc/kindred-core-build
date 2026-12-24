@@ -687,11 +687,14 @@ function QuoteSummary({
       return (
         <>
           <p className="text-sm">
-            {quote.billing_interval === 'yearly' && quote.months_left !== null
-              ? t('billing.account.picker.upgradeYearly', { plan: planName, amount: amount(cost), months: String(quote.months_left) })
-              : quote.months_left !== null && quote.months_left > 1
-                ? t('billing.account.picker.upgradeMonths', { plan: planName, amount: amount(cost), months: String(quote.months_left) })
-                : t('billing.account.picker.upgradeNow', { plan: planName, amount: amount(cost) })}
+            {/* The last, started month of a yearly period counts as one (migration 336). */}
+            {quote.billing_interval === 'yearly' && quote.months_left === 1
+              ? t('billing.account.picker.upgradeYearlyMonth', { plan: planName, amount: amount(cost) })
+              : quote.billing_interval === 'yearly' && quote.months_left !== null
+                ? t('billing.account.picker.upgradeYearly', { plan: planName, amount: amount(cost), months: String(quote.months_left) })
+                : quote.months_left !== null && quote.months_left > 1
+                  ? t('billing.account.picker.upgradeMonths', { plan: planName, amount: amount(cost), months: String(quote.months_left) })
+                  : t('billing.account.picker.upgradeNow', { plan: planName, amount: amount(cost) })}
           </p>
           {prepaidLines(quote.amount_minor - cost, quote.returned_minor)}
           {declined && (

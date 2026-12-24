@@ -15,7 +15,8 @@
  *   Core   2. create a `connect` operation + job
  *   Worker 3. getMe (identity)
  *   Core   4. ownership reservation (DB RPC + unique index) — BEFORE any
- *             provider mutation, via /connect-preflight
+ *             provider mutation, via /connect-preflight. A disconnect that is
+ *             still open is named there, and the Worker finishes it first.
  *   Worker 5. setWebhook(secret_token)
  *   Worker 6. getWebhookInfo — the provider CONFIRMS the exact URL
  *   Core   7. atomic promotion (ciphertext copy) + `connected`
@@ -25,9 +26,11 @@
  *   - the ownership reservation is rolled back to its previous value
  *   - a webhook registered with the NEW token is undone and the OLD bot's
  *     webhook is re-registered — by the WORKER, which owns the socket
- *   - the integration never reports `connected` for a failed attempt
+ *   - the integration never reports `connected` for a failed attempt, and a
+ *     disconnected one stays disconnected
  */
 
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { redactToken } from '../../../../shared/channels/redact.js';
@@ -45,13 +48,16 @@ import {
   claimProviderAccount,
   getIntegrationById,
   getIntegrationForInstallation,
+  isSameProviderAccount,
   markIntegrationError,
   releaseProviderAccount,
   updateIntegration,
   type ChannelIntegration,
 } from '../integrations.js';
 import {
+  InFlightOperationError,
   completeOperation,
+  getOpenOperation,
   getOperation,
   requestProviderOperation,
   type ProviderOperation,
@@ -72,7 +78,8 @@ export class TelegramConnectError extends Error {
 }
 
 export type TelegramConnectResult = {
-  bot: { id: number; username: string | null; name: string | null };
+  /** The provider's own account id, as text: X and Instagram ids do not fit a number. */
+  bot: { id: string; username: string | null; name: string | null };
   webhookUrl: string;
   verifiedAt: string;
   replacedPreviousToken: boolean;
@@ -114,44 +121,47 @@ export async function requestTelegramConnect(
   }
 
   const slots = keys(integration.provider);
-  const hadToken = await hasPluginSecret(config, integration.installation_id, slots.live).catch(
-    () => false,
-  );
+  // An unreadable credential is not a missing one: a rollback decided on that
+  // would take a working channel down.
+  const hadToken = await hasPluginSecret(config, integration.installation_id, slots.live);
 
-  // Stage the credential: write-only slot, the live one is untouched.
-  try {
-    await storePluginSecret(config, integration.installation_id, slots.pending, botToken);
-  } catch (err) {
-    throw new TelegramConnectError(
-      'credential_store_failed',
-      redactToken(err instanceof Error ? err.message : String(err)).slice(0, 300),
-    );
-  }
-
-  try {
-    return await requestProviderOperation(config, {
-      provider: integration.provider,
-      operation: 'connect',
-      workspaceId: integration.workspace_id,
-      integrationId: integration.id,
-      installationId: integration.installation_id,
-      requestedBy: requestedBy ?? null,
-      // The credential is NOT here — only the state a rollback needs.
-      request: {
-        snapshot: {
-          previous_account_id: integration.external_account_id,
-          previous_status: integration.status,
-          had_working_integration: hadToken && integration.status === 'connected',
-        } satisfies ConnectSnapshot,
+  return requestProviderOperation(config, {
+    provider: integration.provider,
+    operation: 'connect',
+    workspaceId: integration.workspace_id,
+    integrationId: integration.id,
+    installationId: integration.installation_id,
+    requestedBy: requestedBy ?? null,
+    // The credential is NOT here — only the state a rollback needs. Without a
+    // live credential an account id on the row is what an earlier attempt
+    // claimed and never finished: nothing to go back to.
+    request: {
+      snapshot: {
+        previous_account_id: hadToken ? integration.external_account_id : null,
+        previous_status: integration.status,
+        had_working_integration: hadToken && integration.status === 'connected',
+      } satisfies ConnectSnapshot,
+    },
+    // A connect must not be silently retried against the provider: the
+    // operator sees the failure and decides.
+    maxAttempts: 1,
+    // The staged credential belongs to THIS operation: it is written once the
+    // operation exists, so a second Connect that is refused while one is open
+    // leaves the first one's alone. Write-only slot, the live one is untouched.
+    staging: {
+      stage: async () => {
+        try {
+          await storePluginSecret(config, integration.installation_id, slots.pending, botToken);
+        } catch (err) {
+          throw new TelegramConnectError(
+            'credential_store_failed',
+            redactToken(err instanceof Error ? err.message : String(err)).slice(0, 300),
+          );
+        }
       },
-      // A connect must not be silently retried against the provider: the
-      // operator sees the failure and decides.
-      maxAttempts: 1,
-    });
-  } catch (err) {
-    await deletePluginSecret(config, integration.installation_id, slots.pending).catch(() => {});
-    throw err;
-  }
+      discard: () => deletePluginSecret(config, integration.installation_id, slots.pending),
+    },
+  });
 }
 
 // ── 2. Preflight: ownership is decided by the DB, before any mutation ──
@@ -160,6 +170,12 @@ export type ConnectPreflight = {
   webhookUrl: string;
   secretToken: string;
   hasPreviousToken: boolean;
+  /**
+   * A disconnect the Worker has not carried out yet. It comes first: it still
+   * needs the old credential, and until it is done the old bot's webhook
+   * posts to this integration.
+   */
+  openDisconnectId: string | null;
 };
 
 /**
@@ -195,7 +211,7 @@ export async function connectPreflight(
 
   const snapshot = snapshotOf(operation);
   const liveAccountId = snapshot.previous_account_id ?? integration.external_account_id;
-  if (snapshot.had_working_integration && liveAccountId && liveAccountId !== String(input.botId)) {
+  if (snapshot.had_working_integration && liveAccountId && !isSameProviderAccount(liveAccountId, input.botId)) {
     await reject(
       'different_bot_requires_disconnect',
       'This integration is connected to a different Telegram bot. Disconnect it before connecting another bot.',
@@ -203,7 +219,7 @@ export async function connectPreflight(
   }
 
   try {
-    await claimProviderAccount(config, integration, String(input.botId));
+    await claimProviderAccount(config, integration, input.botId);
   } catch (err) {
     if (err instanceof DuplicateProviderAccountError) {
       await reject('duplicate_bot', 'This Telegram bot is already connected to another workspace');
@@ -214,6 +230,13 @@ export async function connectPreflight(
     );
   }
 
+  // From here on the provider may deliver, and a disconnected channel's
+  // messages are refused for good. A disconnect that came after this connect
+  // was asked for is left standing.
+  if (snapshot.previous_status === 'disconnected' && integration.status === 'disconnected') {
+    await updateIntegration(config, integration.id, { status: 'pending' });
+  }
+
   return {
     webhookUrl: buildWebhookUrl(config, integration.provider, integration.public_integration_id),
     secretToken: deriveChannelWebhookSecret(
@@ -221,7 +244,8 @@ export async function connectPreflight(
       integration.provider,
       integration.public_integration_id,
     ),
-    hasPreviousToken: snapshotOf(operation).had_working_integration,
+    hasPreviousToken: snapshot.had_working_integration,
+    openDisconnectId: (await getOpenOperation(config, integration.id, 'disconnect'))?.id ?? null,
   };
 }
 
@@ -271,7 +295,8 @@ export async function providerWebhookContract(
 // ── 3. Result: Core owns every canonical write ────────────────────────
 
 export type ConnectSuccessReport = {
-  botId: number;
+  /** As the provider wrote it: never through a number, which rounds long ids. */
+  botId: string;
   username: string | null;
   firstName: string | null;
   webhookUrl: string;
@@ -302,6 +327,7 @@ export async function applyConnectSuccess(
   const hadLiveToken = await hasPluginSecret(config, installationId, slots.live).catch(() => false);
 
   try {
+    if (!report.botId) throw new Error('the provider reported no account id');
     if (hadLiveToken) {
       await copyPluginSecret(config, installationId, slots.live, slots.previous);
     }
@@ -310,7 +336,7 @@ export async function applyConnectSuccess(
 
     await updateIntegration(config, integration.id, {
       status: 'connected',
-      external_account_id: String(report.botId),
+      external_account_id: report.botId,
       display_name: report.firstName,
       username: report.username,
       webhook_registered_at: verifiedAt,
@@ -342,13 +368,14 @@ export async function applyConnectSuccess(
   // — seed the first tick here, once, right after the credential is live.
   // A reconnect replaces the loop rather than starting a second one beside it.
   if (findBotProvider(integration.provider)?.supportsPolling) {
-    await seedPollLoop(getServiceClient(config), {
+    const sb = getServiceClient(config);
+    await xPollStart(sb, integration.id, report.botId, verifiedAt).then((start) => seedPollLoop(sb, {
       provider: integration.provider,
       jobType: 'x_poll_dm_events',
       workspaceId: integration.workspace_id,
       integrationId: integration.id,
-      payload: { self_user_id: String(report.botId) },
-    }).catch((err) => {
+      payload: { self_user_id: report.botId, ...start },
+    })).catch((err) => {
       console.error('[channels] failed to seed x poll job:', err instanceof Error ? err.message : err);
     });
   }
@@ -364,6 +391,35 @@ export async function applyConnectSuccess(
   });
 
   return { ok: true, verifiedAt };
+}
+
+/**
+ * Where the reading of an X inbox starts. X keeps a month of messages: a new
+ * connection takes those written from now on. New keys for the account a loop
+ * is reading already go on where that loop is, however long the old keys had
+ * been refused.
+ */
+async function xPollStart(
+  sb: SupabaseClient,
+  integrationId: string,
+  selfUserId: string,
+  connectedAt: string,
+): Promise<{ since: string | null; last_event_id: string | null }> {
+  const { data, error } = await sb
+    .from('channel_jobs')
+    .select('payload')
+    .eq('integration_id', integrationId)
+    .eq('job_type', 'x_poll_dm_events')
+    .in('status', ['pending', 'running'])
+    .order('created_at', { ascending: false })
+    .limit(1);
+  if (error) console.error('[channels] x poll state read failed:', error.message);
+  const running = (data as Array<{ payload: Record<string, unknown> | null }> | null)?.[0]?.payload;
+  if (running && running.self_user_id === selfUserId) {
+    return { since: (running.since as string) ?? null, last_event_id: (running.last_event_id as string) ?? null };
+  }
+  // X dates a message to the second.
+  return { since: new Date(Math.floor(Date.parse(connectedAt) / 1000) * 1000).toISOString(), last_event_id: null };
 }
 
 /**
@@ -384,9 +440,14 @@ export async function applyConnectFailure(
     await deletePluginSecret(config, integration.installation_id, slots.pending).catch(() => {});
     await deletePluginSecret(config, integration.installation_id, slots.previous).catch(() => {});
 
+    // Disconnected while this connect waited: the later decision stands, and
+    // there is nothing to go back to.
+    const disconnectedSince = integration.status === 'disconnected' && snapshot.previous_status !== 'disconnected';
+    const wasDisconnected = snapshot.previous_status === 'disconnected';
+
     // Ownership restore: back to the previous account, or released entirely.
     try {
-      if (snapshot.previous_account_id) {
+      if (snapshot.previous_account_id && !disconnectedSince && !wasDisconnected) {
         await updateIntegration(config, integration.id, {
           external_account_id: snapshot.previous_account_id,
         });
@@ -397,10 +458,13 @@ export async function applyConnectFailure(
       /* best effort — the next connect re-derives ownership from the DB */
     }
 
-    if (snapshot.had_working_integration) {
-      // A failed replacement must not degrade a working integration.
+    if (disconnectedSince) {
+      // Its row already says what the owner asked for.
+    } else if (snapshot.had_working_integration || wasDisconnected) {
+      // A failed replacement must not degrade a working integration, and a
+      // channel that was disconnected takes in nothing again.
       await updateIntegration(config, integration.id, {
-        status: 'connected',
+        status: wasDisconnected ? 'disconnected' : 'connected',
         last_error_code: failure.errorCode.slice(0, 120),
         last_error_at: new Date().toISOString(),
       }).catch(() => {});
@@ -418,7 +482,8 @@ export async function applyConnectFailure(
 
 /** What a finished connect operation stores in `result` (see completeOperation above). */
 type ConnectOperationResult = {
-  bot?: { id: number; username?: string | null; name?: string | null };
+  /** Operations finished by earlier builds hold a number. */
+  bot?: { id: string | number; username?: string | null; name?: string | null };
   webhook_url?: unknown;
   verified_at?: unknown;
   replaced_previous_token?: unknown;
@@ -429,7 +494,7 @@ export function connectResultOf(operation: ProviderOperation): TelegramConnectRe
   const result = operation.result as ConnectOperationResult | null;
   if (operation.status !== 'succeeded' || !result?.bot) return null;
   return {
-    bot: { id: result.bot.id, username: result.bot.username ?? null, name: result.bot.name ?? null },
+    bot: { id: String(result.bot.id), username: result.bot.username ?? null, name: result.bot.name ?? null },
     webhookUrl: String(result.webhook_url ?? ''),
     verifiedAt: String(result.verified_at ?? ''),
     replacedPreviousToken: result.replaced_previous_token === true,
@@ -478,39 +543,50 @@ export async function requestTelegramDisconnect(
     last_error_at: null,
   });
 
-  const hasToken = await hasPluginSecret(config, installationId, slots.live).catch(() => false);
-  if (!hasToken) return { integration: true, operation: null };
+  // A credential that cannot be looked for may well be there: the request
+  // fails, and asking again finishes it.
+  if (!(await hasPluginSecret(config, installationId, slots.live))) return { integration: true, operation: null };
 
-  const operation = await requestProviderOperation(config, {
-    provider: integration.provider,
-    operation: 'disconnect',
-    workspaceId: integration.workspace_id,
-    integrationId: integration.id,
-    installationId,
-    requestedBy: requestedBy ?? null,
-    maxAttempts: 3,
-  }).catch(() => null);
-
-  if (!operation) {
+  try {
+    const operation = await requestProviderOperation(config, {
+      provider: integration.provider,
+      operation: 'disconnect',
+      workspaceId: integration.workspace_id,
+      integrationId: integration.id,
+      installationId,
+      requestedBy: requestedBy ?? null,
+      maxAttempts: 3,
+    });
+    return { integration: true, operation };
+  } catch (err) {
+    // An earlier disconnect is on its way and needs the credential.
+    if (err instanceof InFlightOperationError) {
+      return { integration: true, operation: await getOpenOperation(config, integration.id, 'disconnect') };
+    }
     // Could not even queue the cleanup: destroy the credential now rather
     // than leaving a usable one behind.
     await deletePluginSecret(config, installationId, slots.live).catch(() => {});
+    return { integration: true, operation: null };
   }
-  return { integration: true, operation };
 }
 
-/** Credential destruction happens once the provider webhook is gone (or provably un-removable). */
+/**
+ * Credential destruction happens once the provider webhook is gone (or
+ * provably un-removable). Only the live slot is this operation's: the staged
+ * one went when the disconnect was asked for, and what is there by now is a
+ * later connect's. So is the live one once the channel is connected again.
+ */
 export async function applyDisconnectResult(
   config: ServerConfig,
   operation: ProviderOperation,
   report: { webhookRemoved: boolean; errorCode?: string | null; errorMessage?: string | null },
 ): Promise<void> {
-  if (operation.installation_id) {
-    const slots = keys(operation.provider);
-    await deletePluginSecret(config, operation.installation_id, slots.live).catch(() => {});
-    await deletePluginSecret(config, operation.installation_id, slots.pending).catch(() => {});
+  const integration = operation.integration_id ? await getIntegrationById(config, operation.integration_id) : null;
+  const connectedAgain = integration?.status === 'connected';
+  if (operation.installation_id && !connectedAgain) {
+    await deletePluginSecret(config, operation.installation_id, keys(operation.provider).live);
   }
-  if (operation.integration_id && report.errorCode) {
+  if (operation.integration_id && report.errorCode && !connectedAgain) {
     await updateIntegration(config, operation.integration_id, {
       last_error_code: 'webhook_delete_failed',
       last_error_at: new Date().toISOString(),
@@ -554,16 +630,21 @@ export async function applyWebhookRepairResult(
   report: { repaired: boolean; webhookUrl?: string | null; errorCode?: string | null; errorMessage?: string | null },
 ): Promise<void> {
   if (!operation.integration_id) return;
+  // Disconnected while the repair waited: how the repair ended says nothing
+  // about a channel its owner has closed.
+  const disconnected = (await getIntegrationById(config, operation.integration_id))?.status === 'disconnected';
 
   if (report.repaired) {
     const now = new Date().toISOString();
-    await updateIntegration(config, operation.integration_id, {
-      status: 'connected',
-      webhook_registered_at: now,
-      webhook_verified_at: now,
-      last_error_code: null,
-      last_error_at: null,
-    });
+    if (!disconnected) {
+      await updateIntegration(config, operation.integration_id, {
+        status: 'connected',
+        webhook_registered_at: now,
+        webhook_verified_at: now,
+        last_error_code: null,
+        last_error_at: null,
+      });
+    }
     await completeOperation(config, operation.id, {
       status: 'succeeded',
       result: { repaired: true, webhook_url: report.webhookUrl ?? null },
@@ -571,9 +652,11 @@ export async function applyWebhookRepairResult(
     return;
   }
 
-  await markIntegrationError(config, operation.integration_id, report.errorCode || 'webhook_repair_failed').catch(
-    () => {},
-  );
+  if (!disconnected) {
+    await markIntegrationError(config, operation.integration_id, report.errorCode || 'webhook_repair_failed').catch(
+      () => {},
+    );
+  }
   await completeOperation(config, operation.id, {
     status: 'failed',
     errorCode: report.errorCode || 'webhook_repair_failed',

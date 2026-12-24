@@ -161,6 +161,12 @@ suite('the Inbox list, page by page (migration 325)', () => {
     expect(pages.flat()).toHaveLength(13);
     expect(pages.flat().at(-1)).toBe(open);
 
+    // Rows a microsecond apart: the page starts exactly after the row before.
+    await q(`UPDATE public.conversations c SET updated_at = date_trunc('second', now()) - n.n * interval '1 microsecond'
+               FROM unnest($1::uuid[]) WITH ORDINALITY AS n(id, n) WHERE c.id = n.id`, [pages.flat()]);
+    expect((await everyPage(ali)).flat()).toEqual(pages.flat());
+    expect((await everyPage(owner, '&scope=all&limit=4')).flat().filter((id) => pages.flat().includes(id))).toEqual(pages.flat());
+
     // A smaller page is the client's to ask for.
     const small = await everyPage(ali, '&limit=3');
     expect(small[0]).toHaveLength(3);

@@ -32,7 +32,9 @@ import {
   getLiveKitClientWsUrl,
 } from '../services/calls/livekitConfig.js';
 import { normalizeClientWsUrl } from '../services/calls/rtcResolver.js';
+import { listCallLog } from '../services/callCenter/callLog.js';
 import { computeRecordingCapability, disabledRecordingCapability } from '../services/callCenter/recording.js';
+import { loadWorkspaceCallChannels } from '../services/callCenter/planChannels.js';
 import {
   addsSitePastLimit, callWidgetDomainLimit, domainListAdditions, isAddableDomainEntry, registeredWebsiteDomains,
 } from '../services/callCenter/callWidgetDomains.js';
@@ -52,6 +54,7 @@ import { storageUploadAllowed } from '../services/billing/planStops.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
 import { ARCHIVE_LIMIT, sendRecordingArchive, type ArchiveItem } from '../services/calls/recordingArchive.js';
 import { TEAM_CALL_ENTRY_SOURCE } from '../services/calls/teamCall.js';
+import { callbackForPanel } from '../services/calls/callbacks.js';
 import {
   listDepartments, getDepartment, createDepartment, updateDepartment, deleteDepartment,
   listDepartmentAgents, addDepartmentAgent, updateDepartmentAgent, removeDepartmentAgent,
@@ -387,7 +390,10 @@ callCenterRouter.get('/settings', async (req, res) => {
   // The registered website the call widget runs on beside the list (Install
   // page; services/callCenter/callWidgetDomains.ts). A failed read shows none.
   const registered_domains = await registeredWebsiteDomains(ctx.config, wid).catch(() => [] as string[]);
-  res.json({ settings, platform, effective, recording, registered_domains });
+  // The channels the plan includes (null: it could not be read). A switch the
+  // plan does not back says so: the widget offers no such button.
+  const plan_channels = (await loadWorkspaceCallChannels(ctx.config, wid))?.plan ?? null;
+  res.json({ settings, platform, effective, recording, registered_domains, plan_channels });
 });
 
 /**
@@ -715,15 +721,20 @@ callCenterRouter.get('/calls', async (req, res) => {
   if (status && !isLiveCallState(status) && !isTerminalCallState(status)) return res.status(400).json({ error: 'invalid_status' });
   const limit = wholeNumberIn(req.query.limit, 50, 1, 200);
   const offset = wholeNumberIn(req.query.offset, 0, 0, MAX_OFFSET);
-  let q = sb.from('call_sessions').select('*').eq('workspace_id', wid)
-    .in('entry_source', CALL_CENTER_ENTRY_SOURCES)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
-  if (status) q = q.eq('state', status);
-  const { data, error } = await q;
-  if (error) return res.status(500).json({ error: error.message });
+  let calls: Awaited<ReturnType<typeof listCallLog>>;
+  try {
+    calls = await listCallLog(sb, wid, {
+      status,
+      callType: req.query.type ? String(req.query.type) : null,
+      search: req.query.search ? String(req.query.search) : null,
+      sameVisitorAs: req.query.same_visitor_as ? String(req.query.same_visitor_as) : null,
+      limit, offset,
+    });
+  } catch (e) {
+    console.error('[call-center/calls] not read:', (e as { message?: string } | null)?.message || e);
+    return res.status(500).json({ error: 'calls_read_failed' });
+  }
   // Attach the latest visitor rating per call (best-effort, single roundtrip)
-  const calls = data || [];
   if (calls.length > 0) {
     const ids = calls.map((c) => c.id);
     const { data: ratings } = await sb.from('call_ratings')
@@ -968,6 +979,15 @@ async function operatorRelay(
   }
 }
 
+/**
+ * `takeover: false` in the body of an accept or an end: the client means a
+ * call that is free, or its own operator's, never one a colleague is on. A
+ * phone answering a ring sends it, because the ring may be over by then. The
+ * web console and the desktop apps leave it out, and an elevated role's
+ * accept or end of a colleague's call stays the takeover it is.
+ */
+const refusesTakeover = (req: Request): boolean => req.body?.takeover === false;
+
 callCenterRouter.post('/calls/:id/accept', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   const ctx = await requireCallOperator(req, res, wid);
@@ -982,6 +1002,9 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
     const prevState = String(call.state || '');
     if (isTerminalCallState(prevState)) {
       return res.status(409).json({ error: 'call_not_active' });
+    }
+    if (refusesTakeover(req) && call.assigned_agent_id && call.assigned_agent_id !== ctx.userId) {
+      return res.status(409).json({ error: 'call_already_accepted' });
     }
     const { data: queueRowRaw } = await sb.from('call_queue_entries')
       .select('id, offered_to_user_id, assigned_agent_id, accepted_at')
@@ -1285,6 +1308,10 @@ callCenterRouter.post('/calls/:id/end', async (req, res) => {
       void syncAgentActiveCallCount(ctx.config, wid, call.assigned_agent_id as string | null);
       return res.status(409).json({ error: 'call_not_active' });
     }
+    const onlyMine = refusesTakeover(req);
+    if (onlyMine && call.assigned_agent_id !== ctx.userId) {
+      return res.status(409).json({ error: 'call_not_yours' });
+    }
     const { data: qRowRaw } = await sb.from('call_queue_entries')
       .select('id, offered_to_user_id')
       .eq('call_session_id', req.params.id).eq('workspace_id', wid).maybeSingle();
@@ -1308,7 +1335,12 @@ callCenterRouter.post('/calls/:id/end', async (req, res) => {
       end_reason: 'operator_ended',
       ended_by: 'operator',
       ended_by_user_id: ctx.userId,
-    }, 'call_ended', ctx.userId);
+    }, 'call_ended', ctx.userId, onlyMine ? { expectedAssignedAgentId: ctx.userId } : {});
+    if (!ended && onlyMine) {
+      // It went to a colleague meanwhile, who is in the room, or it is over.
+      void syncAgentActiveCallCount(ctx.config, wid, ctx.userId);
+      return res.status(409).json({ error: 'call_not_active' });
+    }
     await closeCallRoom(ctx.config, wid, call);
     await closeQueueEntryOfEndedCall(ctx.config, wid, req.params.id);
     // The count follows the calls the operator still holds (calls-6).
@@ -1514,6 +1546,7 @@ callCenterRouter.get('/recordings', async (req, res) => {
     )
     .eq('call_sessions.workspace_id', wid)
     .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
     .range(offset, offset + limit - 1);
   if (error) return res.status(500).json({ error: error.message });
   const recordings = ((data || []) as unknown as WorkspaceRecordingListRow[]).map((r) => ({
@@ -1866,7 +1899,7 @@ callCenterRouter.get('/callbacks', async (req, res) => {
   if (status) q = q.eq('status', status);
   const { data, error } = await q;
   if (error) return res.status(500).json({ error: 'list_failed' });
-  res.json({ callbacks: data || [] });
+  res.json({ callbacks: (data || []).map(callbackForPanel) });
 });
 
 interface CallbackStateRow {
@@ -1996,7 +2029,9 @@ callCenterRouter.get('/admin/platform', async (req, res) => {
   const [{ count: enabledWorkspaces }, { count: activeCalls }, { count: waitingCalls }] = await Promise.all([
     sb.from('call_center_settings').select('id', { count: 'exact', head: true }).eq('enabled', true),
     sb.from('call_sessions').select('id', { count: 'exact', head: true }).in('entry_source', CALL_CENTER_ENTRY_SOURCES).in('state', ['active', 'ringing', 'connecting']),
-    sb.from('call_queue_entries').select('id', { count: 'exact', head: true }).in('entry_source', CALL_CENTER_ENTRY_SOURCES).in('state', ['queued', 'offered']),
+    sb.from('call_queue_entries').select('id', { count: 'exact', head: true }).in('entry_source', CALL_CENTER_ENTRY_SOURCES).in('state', ['queued', 'offered'])
+      // As the overview's: a call in progress handed to a colleague is an active one.
+      .is('accepted_at', null),
   ]);
   res.json({
     settings,

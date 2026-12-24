@@ -146,7 +146,7 @@ vi.mock("../../../server/services/calls/metrics.js", () => ({
   emitCallMetric: (_c: unknown, m: { metric: string }) => { metrics.push(m.metric); },
 }));
 vi.mock("../../../server/services/calls/availability.js", () => ({
-  markInCall: async () => {}, clearInCall: async () => {},
+  markInCall: async () => {}, clearInCallOf: async () => {},
 }));
 vi.mock("../../../server/services/calls/endSession.js", () => ({
   endCallSession: async () => ({ ok: true }),

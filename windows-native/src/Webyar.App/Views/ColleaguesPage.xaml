@@ -140,6 +140,18 @@
                         </StackPanel>
                     </Border>
                     <StackPanel Orientation="Horizontal" Spacing="2" Margin="6,0,6,4" HorizontalAlignment="Right">
+                        <Button Style="{StaticResource MessageActionButtonStyle}" Click="OnRetryClick" Tag="{x:Bind}" Visibility="{x:Bind FailedVisibility, Mode=OneWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <FontIcon Glyph="&#xE72C;" FontSize="11" />
+                                <TextBlock FontSize="11" Text="{x:Bind RetryLabel}" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource MessageActionButtonStyle}" Click="OnDiscardClick" Tag="{x:Bind}" Visibility="{x:Bind FailedVisibility, Mode=OneWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <FontIcon Glyph="&#xE74D;" FontSize="11" />
+                                <TextBlock FontSize="11" Text="{x:Bind DiscardLabel}" />
+                            </StackPanel>
+                        </Button>
                         <Button Style="{StaticResource MessageActionButtonStyle}" Click="OnReplyClick" Tag="{x:Bind}" ToolTipService.ToolTip="{x:Bind ReplyTip}" Visibility="{x:Bind ActionsVisibility, Mode=OneWay}">
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <FontIcon Glyph="&#xE97A;" FontSize="11" />

@@ -84,7 +84,7 @@ vi.mock('../../../server/services/calls/concurrencyLimit.js', async (importOrigi
     return { verdict: 'created', call };
   },
 }));
-vi.mock('../../../server/services/callCenter/realtime.js', () => ({ publishQueueEvent: async () => {}, publishCallEvent: async () => {} }));
+vi.mock('../../../server/services/callCenter/realtime.js', () => ({ publishQueueEvent: async () => {} }));
 
 const WS = '22222222-2222-4222-8222-222222222222';
 const OTHER_WS = '99999999-9999-4999-8999-999999999999';
@@ -231,6 +231,7 @@ describe('an operator is in the call they took last', () => {
       event: 'participant_left', id: `pl-${id}`, room: roomOfCall(id), participant: { identity: `operator:${A}` },
     } as never)],
     ['it is ended from the panel', (id) => api.post(`/api/calls/${id}/end`, {})],
+    ['it is refused from the panel', (id) => api.post(`/api/calls/${id}/reject`, {})],
   ];
   const marker = () => db.operator_call_availability[0];
   beforeEach(() => {
@@ -247,6 +248,16 @@ describe('an operator is in the call they took last', () => {
     expect(marker()).toMatchObject({ in_call: true, active_call_session_id: NEWER });
     await end(NEWER);
     await vi.waitFor(() => expect(marker()).toMatchObject({ in_call: false, active_call_session_id: null }));
+  });
+});
+
+describe('a call refused from the panel (POST /api/calls/:id/reject)', () => {
+  it('leaves the line with it; another call\'s place stays', async () => {
+    db.call_sessions = [live(NEW_CALL, WS), live(OTHER_CALL, WS)];
+    db.call_queue_entries = [NEW_CALL, OTHER_CALL].map((call_session_id) => ({ id: `q-${call_session_id}`, workspace_id: WS, call_session_id, state: 'queued' }));
+    expect((await api.post(`/api/calls/${NEW_CALL}/reject`, {})).status).toBe(200);
+    expect(callOf(NEW_CALL).state).toBe('ended');
+    expect(db.call_queue_entries.map((e) => e.state)).toEqual(['cancelled', 'queued']);
   });
 });
 

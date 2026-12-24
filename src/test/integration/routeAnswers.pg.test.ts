@@ -216,6 +216,30 @@ suite('what the routes answer to a request they cannot carry out', () => {
       expect(nothing.body.rule).toMatchObject({ name: 'Pricing', status: 'paused' });
     });
 
+    it('a live rule stays live while its next version is written, and the list says it waits', async () => {
+      const ready = { ...draft, content_config: { default_locale: 'en', locales: { en: { title: '', body: 'Need help?', cta_label: '' } } } };
+      const url = `${base}/${(await send('post', base, ready)).body.rule.id}`;
+      const listed = async () => {
+        const res = await send('get', base, undefined);
+        expectAnswer(res, 200);
+        const rule = (res.body.rules as Array<Record<string, unknown>>).find((r) => url.endsWith(String(r.id)))!;
+        expect(Object.keys(rule).filter((k) => /^published_/.test(k)).sort()).toEqual(['published_at', 'published_version']);
+        return { status: rule.status, waits: rule.unpublished_changes };
+      };
+      expect(await listed()).toEqual({ status: 'draft', waits: true });
+      expectAnswer(await send('post', `${url}/publish`, {}), 200);
+      expect(await listed()).toEqual({ status: 'active', waits: false });
+      // The internal name is not something a visitor gets.
+      expectAnswer(await send('patch', url, { name: 'Pricing, renamed' }), 200);
+      expect(await listed()).toEqual({ status: 'active', waits: false });
+      expectAnswer(await send('patch', url, { trigger_config: { type: 'time_on_page', seconds: 40 } }), 200);
+      expect(await listed()).toEqual({ status: 'active', waits: true });
+      expectAnswer(await send('post', `${url}/publish`, {}), 200);
+      expect(await listed()).toEqual({ status: 'active', waits: false });
+      expectAnswer(await send('patch', url, { priority: 7 }), 200);
+      expect(await listed()).toEqual({ status: 'active', waits: true });
+    });
+
     it.each([
       ['no name', { ...draft, name: undefined }],
       ['a blank name', { ...draft, name: '   ' }],
@@ -257,15 +281,15 @@ suite('what the routes answer to a request they cannot carry out', () => {
         .toEqual({ enabled: true, mode: 'active', include_paths: ['/pricing'], max_per_session: 4, cooldown_seconds: 90, g: 500 });
     });
 
-    it('a number past what a workspace may set is the nearest it may', async () => {
-      const res = await send('patch', url, { max_per_session: 15, cooldown_seconds: 90_000 });
-      expectAnswer(res, 200);
-      expect(res.body.settings).toMatchObject({ max_per_session: 10, cooldown_seconds: 3600 });
+    it.each([
+      [{ max_per_session: 15 }, 'invalid_max_per_session'], [{ max_per_session: 'two' }, 'invalid_max_per_session'],
+      [{ cooldown_seconds: 90_000 }, 'invalid_cooldown_seconds'], [{ cooldown_seconds: null }, 'invalid_cooldown_seconds'],
+    ])('%j is a 400 that names the number', async (body, error) => {
+      expectAnswer(await send('patch', url, body), 400, error);
     });
 
     it.each([
-      [{ enabled: 'yes' }], [{ enabled: null }], [{ mode: 'loud' }], [{ include_paths: '/pricing' }],
-      [{ max_per_session: 'two' }], [{ cooldown_seconds: null }], [{ guidance: 5 }],
+      [{ enabled: 'yes' }], [{ enabled: null }], [{ mode: 'loud' }], [{ include_paths: '/pricing' }], [{ guidance: 5 }],
     ])('%j is a 400', async (body) => {
       expectAnswer(await send('patch', url, body), 400, 'invalid_body');
     });

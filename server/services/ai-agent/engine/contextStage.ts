@@ -25,6 +25,7 @@ import { buildTriggerMetadata } from '../runtime/triggerRuntime.js';
 import { buildToolMetadata } from '../runtime/toolRuntime.js';
 import { getPlatformAllowedLocales } from '../../platformRegion.js';
 import { visitorAllowList, resolveReplyLanguage, pinnedReplyLocale } from '../replyLanguage.js';
+import { promptGuidanceRules } from '../prompt.js';
 import { loadActiveGuidance, type ActiveGuidanceBundle } from '../guidance.js';
 import {
   loadWorkingMemory, deriveTurnPatch, applyMemoryPatch, renderMemoryBlock,
@@ -206,13 +207,13 @@ export async function runContextStage(
     }
   }
 
-  const guidanceMeta = runtimeCfg
-    ? {
-        appliedRuleIds: runtimeCfg.guidanceRules.map((g) => g.id),
-        appliedRuleTitles: runtimeCfg.guidanceRules.map((g) => g.title),
-        appliedRuleTypes: Array.from(new Set(runtimeCfg.guidanceRules.map((g) => g.type))),
-      }
-    : { appliedRuleIds: [], appliedRuleTitles: [], appliedRuleTypes: [] };
+  // The rules the prompt really carries (prompt.ts).
+  const appliedRules = promptGuidanceRules(runtimeCfg?.guidanceRules);
+  const guidanceMeta = {
+    appliedRuleIds: appliedRules.map((g) => g.id),
+    appliedRuleTitles: appliedRules.map((g) => g.title),
+    appliedRuleTypes: Array.from(new Set(appliedRules.map((g) => g.type))),
+  };
   if (runtimeCfg?.guidanceRules.length) decisionTimeline.push('guidance_loaded');
 
   // Helper to enrich every logRun call below with the new metadata bundles.
@@ -264,7 +265,7 @@ export async function runContextStage(
   // are best-effort reads: each degrades to an empty value on failure and can
   // never break the existing auto-reply flow.
   const [state, availability, operatorGuidance, storedMemory, previousAssistantText] = await Promise.all([
-    getConversationState(config, workspaceId, conversationId),
+    getConversationState(config, workspaceId, conversationId, settings),
     getOperatorAvailability(config, workspaceId, locale),
     loadActiveGuidance(config, workspaceId, conversationId),
     loadWorkingMemory(config, workspaceId, conversationId),

@@ -14,6 +14,7 @@ import {
   MessageCircleQuestion, GraduationCap, Loader2, ShieldCheck, ShieldX,
   type LucideIcon,
 } from 'lucide-react';
+import { rebuildResultToast } from './rebuildToast';
 
 type TFn = ReturnType<typeof useTranslation>['t'];
 type SyncLogRow = Pick<SourceSyncLog, 'id' | 'status' | 'message' | 'pages_found' | 'chunks_created' | 'created_at'>;
@@ -43,7 +44,7 @@ const CONTRACT_LABEL = new Map<string, TranslationKey>([
   ['kb_article (draft / unpublished)', 'aiAgent.train.contract.kbDraft'],
   ['qna (disabled)', 'aiAgent.train.contract.qnaDisabled'],
   ['learning candidate (pending / rejected)', 'aiAgent.train.contract.learningPendingRejected'],
-  ['data_source (paused / failed / deleted)', 'aiAgent.train.contract.sourcesInactive'],
+  ['data_source (paused / deleted)', 'aiAgent.train.contract.sourcesInactive'],
   ['chunk (status != active)', 'aiAgent.train.contract.chunksInactive'],
   ['cross-workspace data', 'aiAgent.train.contract.crossWorkspace'],
   ['spam conversation content', 'aiAgent.train.contract.spam'],
@@ -85,6 +86,11 @@ const SYNC_CODE = new Map<string, TranslationKey>([
   ['file_too_large', 'aiAgent.overview.syncCode.file_too_large'],
   ['parse_failed', 'aiAgent.overview.syncCode.parse_failed'],
   ['empty_document', 'aiAgent.overview.syncCode.empty_document'],
+  ['ai_billing_denied', 'aiAgent.overview.syncCode.ai_billing_denied'],
+  ['max_attempts_exceeded', 'aiAgent.overview.syncCode.max_attempts_exceeded'],
+  ['sync_interrupted', 'aiAgent.overview.syncCode.sync_interrupted'],
+  ['sync_cancelled', 'aiAgent.overview.syncCode.sync_cancelled'],
+  ['no_workspace_domain', 'aiAgent.overview.syncCode.no_workspace_domain'],
   ['missing', 'aiAgent.overview.syncCode.missing'],
   ['unknown', 'aiAgent.overview.syncCode.unknown'],
 ]);
@@ -170,10 +176,7 @@ export default function TrainPage({ embedded = false }: { embedded?: boolean }) 
   const rebuild = useMutation({
     mutationFn: () => aiAgentApi.rebuildKnowledgeIndex(wsId!),
     onSuccess: (r) => {
-      toast({
-        title: t('aiAgent.train.rebuilt'),
-        description: t('aiAgent.train.rebuildSummary', { embeddings: r.embeddingsGenerated, sources: r.sourcesProcessed }),
-      });
+      toast(rebuildResultToast(t, r));
       qc.invalidateQueries({ queryKey: ['ai-train-overview', wsId] });
     },
     onError: (e) => toast({ title: t('aiAgent.train.rebuildFailed'), description: e?.message, variant: 'destructive' }),

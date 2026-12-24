@@ -32,7 +32,10 @@ final class AppState {
 
     /// The workspace list came from this phone's saved copy (a launch with
     /// no connection), so it is asked for again when the app comes forward.
-    @ObservationIgnored private var workspacesFromSnapshot = false
+    private var workspacesFromSnapshot = false
+    /// The workspaces are the server's answer, not the saved copy: one that
+    /// is missing from them may be missing for good.
+    var workspacesConfirmed: Bool { !workspaces.isEmpty && !workspacesFromSnapshot }
 
     /// The session on screen came from this phone's saved copy and the server
     /// has not yet said it still stands (`resumeSavedSession()`).
@@ -457,8 +460,10 @@ final class AppState {
         workspacesFromSnapshot = true
     }
 
+    /// An empty list is saved too: an operator who is no longer in any
+    /// workspace must not be offered the old one at the next launch.
     private func saveSnapshot() {
-        guard !Backend.isSample, let userID = session.user?.id, !workspaces.isEmpty else { return }
+        guard !Backend.isSample, let userID = session.user?.id else { return }
         let snapshot = AccountSnapshot(workspaces: workspaces, selectedWorkspaceID: selectedWorkspace?.id)
         Task.detached(priority: .utility) { AccountSnapshot.write(snapshot, userID: userID) }
     }
@@ -500,7 +505,8 @@ final class AppState {
     /// uploaded photograph appears everywhere rather than only on the screen
     /// that uploaded it. A failure is not surfaced: an avatar that has not
     /// arrived yet shows the skeleton's silhouette, which is the same thing
-    /// the app shows before the fetch finishes anyway.
+    /// the app shows before the fetch finishes anyway, and one already on
+    /// screen stays there.
     ///
     /// Whose profile is decided before the request goes out: an answer that
     /// lands after a sign-out, or after somebody else signed in, belongs to
@@ -509,7 +515,7 @@ final class AppState {
         guard let userID = session.user?.id else { return }
         let fetched = try? await api.account().profile
         guard session.user?.id == userID else { return }
-        profile = fetched
+        adoptProfile(fetched)
     }
 
     /// Takes a profile somebody else has just fetched or changed.
@@ -531,6 +537,7 @@ final class AppState {
             await loadProfile()
             let list = try await api.workspaces()
             guard session.user?.id == userID else { return }
+            let left = workspaces.map(\.id).filter { id in !list.contains { $0.id == id } }
             workspaces = list
             // Keep the current selection if it is still valid; otherwise fall
             // back to the first, so the inbox always has something to load.
@@ -545,6 +552,9 @@ final class AppState {
             }
             workspacesFromSnapshot = false
             saveSnapshot()
+            // A workspace the operator is no longer in takes its saved
+            // conversations and files off this phone.
+            await SyncCoordinator.shared.forgetWorkspaces(left, userID: userID)
             // Always re-resolve: signing back in keeps the same workspace, and
             // returning early there would leave every plan gate unresolved and
             // so every gated tab permanently hidden.

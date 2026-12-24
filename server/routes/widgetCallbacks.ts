@@ -14,6 +14,13 @@ import { createCallbackRequest } from '../services/calls/callbacks.js';
 import { markEntryAsCallback } from '../services/calls/queue.js';
 import { getServiceClient } from '../supabase.js';
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
+import {
+  callbackMonthFull,
+  computeEffectiveCallCenterCaps,
+  findWorkspaceSettings,
+  getPlatformCallCenterSettings,
+} from '../services/callCenter/settings.js';
+import { departmentTakesChannel } from '../services/callCenter/routing.js';
 import { enforceWidgetToken, enforceOrigin, widgetRateLimit, verifyConversationOwnership } from '../services/widget/security.js';
 import { readVisitorCookie } from '../services/widget/visitorIdentity.js';
 import {
@@ -138,6 +145,20 @@ widgetCallbacksRouter.post('/request', widgetRateLimit('message'), async (req, r
   // After the plan's answer, so plan_forbidden stays what a plan without
   // callbacks gets.
   if (!visitorId) return res.status(401).json({ error: 'visitor_required' });
+  // The switches and the monthly ceiling of the call widget's own callbacks
+  // (POST /api/call-widget/callbacks/request): off is off for both.
+  try {
+    const platform = await getPlatformCallCenterSettings(config);
+    const ws = await findWorkspaceSettings(config, workspaceId);
+    if (!ws || !computeEffectiveCallCenterCaps(platform, ws).callback_enabled) {
+      return res.status(403).json({ error: 'feature_not_available' });
+    }
+    if (await callbackMonthFull(config, platform, workspaceId)) {
+      return res.status(429).json({ error: 'limit_reached', kind: 'callbacks' });
+    }
+  } catch {
+    return res.status(503).json({ error: 'settings_unavailable' });
+  }
   const parsed = z.object({
     channel: z.enum(['audio', 'video']),
     conversation_id: z.string().uuid().optional(),
@@ -167,6 +188,11 @@ widgetCallbacksRouter.post('/request', widgetRateLimit('message'), async (req, r
   if (parsed.data.conversation_id) {
     const owned = await verifyConversationOwnership(config, parsed.data.conversation_id, workspaceId, null, null, req);
     if (!owned.valid) return res.status(403).json({ error: 'conversation_access_denied' });
+  }
+  if (parsed.data.department_id) {
+    const takes = await departmentTakesChannel(config, workspaceId, parsed.data.department_id, 'callback');
+    if (takes === null) return res.status(404).json({ error: 'department_not_found' });
+    if (!takes) return res.status(400).json({ error: 'department_channel_disabled' });
   }
   // Canonical session id (created if the visitor has none yet) — same shared
   // writer the chat and call widgets use, so geo/IP enrichment runs here too.
@@ -208,7 +234,14 @@ widgetCallbacksRouter.post('/request', widgetRateLimit('message'), async (req, r
     }
     const createdMs = new Date(cb.created_at).getTime();
     const cooldownUntil = new Date(createdMs + CALLBACK_COOLDOWN_MS).toISOString();
-    res.json({ callback: cb, cooldown_until: cooldownUntil });
+    // The request as the visitor made it: the row also says who works on it.
+    res.json({
+      callback: {
+        id: cb.id, status: cb.status, channel: cb.channel,
+        requested_at: cb.requested_at, scheduled_for: cb.scheduled_for, created_at: cb.created_at,
+      },
+      cooldown_until: cooldownUntil,
+    });
   } catch (e: unknown) {
     res.status(500).json({ error: (e as { message?: string } | null)?.message || 'callback_failed' });
   }

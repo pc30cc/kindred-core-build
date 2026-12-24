@@ -11,7 +11,8 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Upload, FileText, ChevronRight, ChevronLeft, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from '@/hooks/use-toast';
-import { parseCSV, CONTACT_FIELDS } from './utils';
+import { useTranslation, type TranslationKey } from '@/i18n';
+import { contactSaveError, parseCSV, CONTACT_FIELDS } from './utils';
 import { useBulkCreateContacts } from '@/hooks/useContacts';
 
 interface Props {
@@ -22,14 +23,25 @@ interface Props {
 
 type Step = 'upload' | 'map' | 'preview' | 'done';
 
+const STEPS: Array<{ key: Step; label: TranslationKey }> = [
+  { key: 'upload', label: 'contacts.importWizard.stepUpload' },
+  { key: 'map', label: 'contacts.importWizard.stepMap' },
+  { key: 'preview', label: 'contacts.importWizard.stepPreview' },
+  { key: 'done', label: 'contacts.importWizard.stepDone' },
+];
+
+type TextField = 'name' | 'email' | 'phone' | 'notes';
+type ImportedContact = Partial<Record<TextField, string>> & { tags?: string[]; metadata: Record<string, string> };
+
 export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) {
+  const { t, dir } = useTranslation();
   const [step, setStep] = useState<Step>('upload');
   const [file, setFile] = useState<File | null>(null);
   const [headers, setHeaders] = useState<string[]>([]);
   const [rows, setRows] = useState<string[][]>([]);
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [importing, setImporting] = useState(false);
-  const [result, setResult] = useState<{ inserted: number; skipped: number } | null>(null);
+  const [result, setResult] = useState<{ inserted: number; duplicates: number; skipped: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const bulkCreate = useBulkCreateContacts(workspaceId);
 
@@ -67,7 +79,7 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
     const text = await f.text();
     const parsed = parseCSV(text);
     if (!parsed.headers.length) {
-      toast({ title: 'Empty file', description: 'No data found', variant: 'destructive' });
+      toast({ title: t('contacts.importWizard.emptyFile'), description: t('contacts.importWizard.emptyFileDesc'), variant: 'destructive' });
       return;
     }
     setHeaders(parsed.headers);
@@ -77,20 +89,20 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
   };
 
   const buildContacts = () => {
-    const contacts: any[] = [];
+    const contacts: ImportedContact[] = [];
     let skipped = 0;
     rows.forEach((row) => {
-      const c: any = { metadata: {} };
+      const c: ImportedContact = { metadata: {} };
       headers.forEach((h, i) => {
         const target = mapping[h];
         const val = (row[i] ?? '').trim();
         if (!target || target === '__skip__' || !val) return;
         if (target === 'tags') {
-          c.tags = val.split(/[|,]/).map((t) => t.trim()).filter(Boolean);
+          c.tags = val.split(/[|,]/).map((tag) => tag.trim()).filter(Boolean);
         } else if (target === 'company') {
           c.metadata = { ...c.metadata, company: val };
         } else {
-          c[target] = val;
+          c[target as TextField] = val;
         }
       });
       if (!c.name && !c.email && !c.phone) {
@@ -107,43 +119,42 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
     try {
       const { contacts, skipped } = buildContacts();
       const res = await bulkCreate.mutateAsync(contacts);
-      setResult({ inserted: res.inserted, skipped });
+      setResult({ inserted: res.inserted, duplicates: res.duplicates, skipped });
       setStep('done');
-    } catch (e: any) {
-      toast({ title: 'Import failed', description: e?.message, variant: 'destructive' });
+    } catch (e) {
+      toast({ title: t('contacts.importFailed'), description: contactSaveError(e, t), variant: 'destructive' });
     } finally {
       setImporting(false);
     }
   };
 
+  const stepIndex = STEPS.findIndex((s) => s.key === step);
   const previewBuild = step === 'preview' ? buildContacts() : null;
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>Import Contacts</DialogTitle>
-          <DialogDescription>
-            Upload a CSV file, map the columns, and import contacts in bulk.
-          </DialogDescription>
+      <DialogContent className="max-w-2xl" dir={dir}>
+        <DialogHeader className="text-start sm:text-start">
+          <DialogTitle>{t('contacts.importWizard.title')}</DialogTitle>
+          <DialogDescription>{t('contacts.importWizard.description')}</DialogDescription>
         </DialogHeader>
 
         {/* Steps indicator */}
         <div className="flex items-center gap-2 py-2">
-          {(['upload', 'map', 'preview', 'done'] as Step[]).map((s, i) => (
-            <div key={s} className="flex items-center gap-2 flex-1">
+          {STEPS.map((s, i) => (
+            <div key={s.key} className="flex items-center gap-2 flex-1">
               <div className={cn(
                 'w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold border-2 shrink-0',
-                step === s ? 'bg-primary text-primary-foreground border-primary' :
-                  ['upload', 'map', 'preview', 'done'].indexOf(step) > i ? 'bg-success/20 text-success border-success/40' :
+                step === s.key ? 'bg-primary text-primary-foreground border-primary' :
+                  stepIndex > i ? 'bg-success/20 text-success border-success/40' :
                   'bg-muted text-muted-foreground border-border',
               )}>
-                {['upload', 'map', 'preview', 'done'].indexOf(step) > i ? <CheckCircle2 className="w-3.5 h-3.5" /> : i + 1}
+                {stepIndex > i ? <CheckCircle2 className="w-3.5 h-3.5" /> : i + 1}
               </div>
               <span className={cn(
-                'text-xs font-medium capitalize',
-                step === s ? 'text-foreground' : 'text-muted-foreground',
-              )}>{s}</span>
+                'text-xs font-medium',
+                step === s.key ? 'text-foreground' : 'text-muted-foreground',
+              )}>{t(s.label)}</span>
               {i < 3 && <div className="flex-1 h-px bg-border" />}
             </div>
           ))}
@@ -161,8 +172,8 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
             }}
           >
             <Upload className="w-12 h-12 mx-auto text-muted-foreground/40 mb-3" />
-            <p className="text-sm font-semibold text-foreground">Drop a CSV file here</p>
-            <p className="text-xs text-muted-foreground mt-1">or click to browse</p>
+            <p className="text-sm font-semibold text-foreground">{t('contacts.importWizard.drop')}</p>
+            <p className="text-xs text-muted-foreground mt-1">{t('contacts.importWizard.browse')}</p>
             <input
               ref={fileInputRef}
               type="file"
@@ -170,11 +181,13 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
+                // The same file, corrected, can be picked again.
+                e.target.value = '';
                 if (f) handleFile(f);
               }}
             />
             <p className="text-[11px] text-muted-foreground mt-4">
-              Supported: <code className="text-foreground">name, email, phone, tags, company, notes</code>
+              {t('contacts.importWizard.supported')} <code dir="ltr" className="text-foreground">name, email, phone, tags, company, notes</code>
             </p>
           </div>
         )}
@@ -183,22 +196,22 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
           <div className="space-y-3">
             <div className="flex items-center gap-2 text-sm text-muted-foreground bg-secondary/50 p-2.5 rounded-md">
               <FileText className="w-4 h-4" />
-              <span className="truncate flex-1">{file?.name}</span>
-              <span className="text-xs">{rows.length} rows</span>
+              <span className="truncate flex-1" dir="auto">{file?.name}</span>
+              <span className="text-xs">{t('contacts.importWizard.rows', { count: rows.length })}</span>
             </div>
-            <ScrollArea className="max-h-[300px] pr-3">
+            <ScrollArea className="max-h-[300px] pe-3">
               <div className="space-y-2">
                 {headers.map((h) => (
                   <div key={h} className="grid grid-cols-2 gap-3 items-center">
-                    <Label className="text-sm truncate">{h}</Label>
+                    <Label className="text-sm truncate text-start" dir="auto">{h}</Label>
                     <Select value={mapping[h] || '__skip__'} onValueChange={(v) => setMapping((p) => ({ ...p, [h]: v }))}>
                       <SelectTrigger className="h-9">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="__skip__">— Skip —</SelectItem>
+                        <SelectItem value="__skip__">{t('contacts.importWizard.skipColumn')}</SelectItem>
                         {CONTACT_FIELDS.map((f) => (
-                          <SelectItem key={f.key} value={f.key}>{f.label}</SelectItem>
+                          <SelectItem key={f.key} value={f.key}>{t(f.label)}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
@@ -212,11 +225,11 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
         {step === 'preview' && previewBuild && (
           <div className="space-y-3">
             <div className="flex items-center justify-between text-sm">
-              <span className="text-muted-foreground">Ready to import:</span>
+              <span className="text-muted-foreground">{t('contacts.importWizard.ready')}</span>
               <div className="flex gap-3">
-                <span className="font-semibold text-success">{previewBuild.contacts.length} valid</span>
+                <span className="font-semibold text-success">{t('contacts.importWizard.valid', { count: previewBuild.contacts.length })}</span>
                 {previewBuild.skipped > 0 && (
-                  <span className="font-semibold text-warning">{previewBuild.skipped} skipped</span>
+                  <span className="font-semibold text-warning">{t('contacts.importWizard.skipped', { count: previewBuild.skipped })}</span>
                 )}
               </div>
             </div>
@@ -224,18 +237,18 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
               <table className="w-full text-xs">
                 <thead className="bg-secondary/50 sticky top-0">
                   <tr>
-                    <th className="text-start p-2 font-semibold">Name</th>
-                    <th className="text-start p-2 font-semibold">Email</th>
-                    <th className="text-start p-2 font-semibold">Phone</th>
-                    <th className="text-start p-2 font-semibold">Tags</th>
+                    <th className="text-start p-2 font-semibold">{t('contacts.name')}</th>
+                    <th className="text-start p-2 font-semibold">{t('contacts.email')}</th>
+                    <th className="text-start p-2 font-semibold">{t('contacts.phone')}</th>
+                    <th className="text-start p-2 font-semibold">{t('contacts.tags')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {previewBuild.contacts.slice(0, 50).map((c, i) => (
                     <tr key={i} className="border-t border-border">
                       <td className="p-2">{c.name || '—'}</td>
-                      <td className="p-2 text-muted-foreground">{c.email || '—'}</td>
-                      <td className="p-2 text-muted-foreground">{c.phone || '—'}</td>
+                      <td className="p-2 text-muted-foreground" data-latin-digits="">{c.email || '—'}</td>
+                      <td className="p-2 text-muted-foreground" data-latin-digits="">{c.phone || '—'}</td>
                       <td className="p-2 text-muted-foreground">{(c.tags ?? []).join(', ') || '—'}</td>
                     </tr>
                   ))}
@@ -243,7 +256,7 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
               </table>
               {previewBuild.contacts.length > 50 && (
                 <p className="p-2 text-xs text-center text-muted-foreground">
-                  + {previewBuild.contacts.length - 50} more rows
+                  {t('contacts.importWizard.moreRows', { count: previewBuild.contacts.length - 50 })}
                 </p>
               )}
             </ScrollArea>
@@ -255,33 +268,42 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
             <div className="w-16 h-16 rounded-full bg-success/15 flex items-center justify-center mx-auto mb-3">
               <CheckCircle2 className="w-8 h-8 text-success" />
             </div>
-            <p className="text-base font-semibold text-foreground">Import complete</p>
-            <p className="text-sm text-muted-foreground mt-1">
-              <strong className="text-success">{result.inserted}</strong> contacts imported
-              {result.skipped > 0 && (<>, <strong className="text-warning">{result.skipped}</strong> skipped</>)}
+            <p className="text-base font-semibold text-foreground">{t('contacts.importDoneTitle')}</p>
+            <p className="text-sm font-medium text-success mt-1">
+              {t('contacts.importDoneCount', { count: String(result.inserted) })}
             </p>
+            {result.duplicates > 0 && (
+              <p className="text-sm text-muted-foreground mt-1">
+                {t('contacts.importDoneDuplicates', { count: String(result.duplicates) })}
+              </p>
+            )}
+            {result.skipped > 0 && (
+              <p className="text-sm text-muted-foreground mt-1">
+                {t('contacts.importDoneBlank', { count: String(result.skipped) })}
+              </p>
+            )}
           </div>
         )}
 
         <div className="flex justify-between pt-2">
           {step !== 'upload' && step !== 'done' && (
             <Button variant="outline" onClick={() => setStep(step === 'preview' ? 'map' : 'upload')}>
-              <ChevronLeft className="w-4 h-4 me-1" />Back
+              <ChevronLeft className="w-4 h-4 me-1 rtl:rotate-180" />{t('contacts.back')}
             </Button>
           )}
           <div className="flex-1" />
           {step === 'map' && (
             <Button onClick={() => setStep('preview')}>
-              Preview <ChevronRight className="w-4 h-4 ms-1" />
+              {t('contacts.importWizard.stepPreview')} <ChevronRight className="w-4 h-4 ms-1 rtl:rotate-180" />
             </Button>
           )}
           {step === 'preview' && (
             <Button onClick={handleImport} disabled={importing || !previewBuild?.contacts.length}>
-              {importing ? <><Loader2 className="w-4 h-4 me-1.5 animate-spin" />Importing...</> : <>Import {previewBuild?.contacts.length} contacts</>}
+              {importing ? <><Loader2 className="w-4 h-4 me-1.5 animate-spin" />{t('contacts.importWizard.importing')}</> : t('contacts.importWizard.importCount', { count: previewBuild?.contacts.length ?? 0 })}
             </Button>
           )}
           {step === 'done' && (
-            <Button onClick={() => handleClose(false)}>Done</Button>
+            <Button onClick={() => handleClose(false)}>{t('contacts.importWizard.close')}</Button>
           )}
         </div>
       </DialogContent>

@@ -1,4 +1,5 @@
 using System.Globalization;
+using Webyar.Core.Config;
 using Webyar.Core.Inbox;
 using Webyar.Core.Localization;
 
@@ -61,9 +62,27 @@ public static class AnalyticsSections
         _ => "",
     };
 
+    /// <summary>The technology page's three reports.</summary>
+    public static readonly string[] TechDimensions = ["device", "os", "browser"];
+
+    /// <summary>The reports the page is made of ("report.dimension"), for the dimension picked on each page that has several.</summary>
+    public static IEnumerable<string> Reports(this AnalyticsSection section, string sources, string pages, string geo) => section switch
+    {
+        AnalyticsSection.Sources => ["sources." + sources],
+        AnalyticsSection.Pages => ["pages." + pages],
+        AnalyticsSection.Geography => ["geo." + geo],
+        AnalyticsSection.Technology => TechDimensions.Select(d => "tech." + d),
+        AnalyticsSection.Events => ["events"],
+        _ => ["overview"],
+    };
+
+    /// <summary>The page's own error, of the reports that failed; another page's never shows over it.</summary>
+    public static string? FirstError(this AnalyticsSection section, string sources, string pages, string geo, IReadOnlyDictionary<string, string> errors) =>
+        section.Reports(sources, pages, geo).Select(errors.GetValueOrDefault).FirstOrDefault(e => e is not null);
+
     public static string RangeKey(this AnalyticsRange range) => $"waRange{(int)range}";
 
-    /// <summary>YYYY-MM-DD bounds, in UTC as the server counts days.</summary>
+    /// <summary>YYYY-MM-DD bounds, in the brand's zone as the server counts days.</summary>
     public static (string Start, string End) Bounds(this AnalyticsRange range, DateTimeOffset now) => Bounds(range, now, 0);
 
     /// <summary>The same number of days just before, for "compared with the period before".</summary>
@@ -71,7 +90,7 @@ public static class AnalyticsSections
 
     private static (string, string) Bounds(AnalyticsRange range, DateTimeOffset now, int offset)
     {
-        var end = now.UtcDateTime.Date.AddDays(-offset);
+        var end = now.ToOffset(TimeSpan.FromMinutes(Brand.AnalyticsUtcOffsetMinutes)).Date.AddDays(-offset);
         var start = end.AddDays(-((int)range - 1));
         return (Day(start), Day(end));
     }
@@ -112,7 +131,7 @@ public static class AnalyticsFormat
     public static double? Change(double? now, double? before) =>
         now is { } n && before is { } b && b > 0 ? (n - b) / b : null;
 
-    /// <summary>A server day (YYYY-MM-DD), as a UTC date.</summary>
+    /// <summary>A server day (YYYY-MM-DD), as that date at midnight UTC.</summary>
     public static DateTime? ParseDay(string? text) =>
         DateTime.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d)
             ? DateTime.SpecifyKind(d, DateTimeKind.Utc)

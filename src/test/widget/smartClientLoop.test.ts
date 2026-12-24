@@ -14,6 +14,8 @@
  *   - a card in the open panel holds the others back while the panel is open,
  *     a message the panel refused does not;
  *   - a tablet is a tablet, whatever its browser calls itself;
+ *   - an event outlives the page it happened on: a rule's button may open
+ *     the next one;
  *   - a browser that keeps nothing of the site's still runs the messages.
  *
  * @vitest-environment jsdom
@@ -91,9 +93,9 @@ function visit(opts: Visit = {}) {
     await flush();
   }
 
-  const posts: Array<{ url: string; body: Dict }> = [];
-  win.fetch = (url: string, init: { body: string }) => {
-    posts.push({ url, body: JSON.parse(init.body) });
+  const posts: Array<{ url: string; body: Dict; keepalive: boolean }> = [];
+  win.fetch = (url: string, init: { body: string; keepalive?: boolean }) => {
+    posts.push({ url, body: JSON.parse(init.body), keepalive: init.keepalive === true });
     if (/nudge\/evaluate$/.test(url)) return (opts.answer || (() => Promise.resolve({ ok: true, json: () => Promise.resolve({ decision: 'suppress' }) })))();
     return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
   };
@@ -436,5 +438,16 @@ describe('a browser that keeps nothing of the site\'s', () => {
     (page.bubbles()[0].querySelector('[data-smart-dismiss]') as HTMLElement).click();
     await page.advance(60_000);
     expect(page.shownEvents()).toHaveLength(1);
+  });
+});
+
+describe('a click that leaves the page', () => {
+  it('is counted: the request goes on without the page', async () => {
+    const page = visit({ rules: [rule('launcher_nudge', { presentation_config: { mode: 'launcher_nudge', dismissible: true, action: 'open_url', url: 'https://shop.example/shoes#sale', open_in_new_tab: false } })] });
+    await page.advance(1000);
+    page.bubbles()[0].querySelector<HTMLElement>('[data-smart-cta]')!.click();
+    const clicks = page.posts.filter((p) => p.body.event_type === 'cta_clicked');
+    expect(clicks).toHaveLength(1);
+    expect(clicks[0].keepalive).toBe(true);
   });
 });

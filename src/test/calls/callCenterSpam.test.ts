@@ -69,6 +69,7 @@ function makeQuery(table: string) {
     select() { if (op === "update") returning = true; return b; },
     eq(k: string, v: unknown) { filters.push([k, v]); preds.push((r) => r[k] === v); return b; },
     neq(k: string, v: unknown) { preds.push((r) => r[k] !== v); return b; },
+    gt(k: string, v: string) { preds.push((r) => r[k] > v); return b; },
     in(k: string, vs: unknown[]) { preds.push((r) => vs.includes(r[k])); return b; },
     is(k: string, v: unknown) { preds.push((r) => (r[k] ?? null) === v); return b; },
     order() { return b; },

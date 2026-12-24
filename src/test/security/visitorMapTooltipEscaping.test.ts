@@ -14,6 +14,14 @@ vi.mock('leaflet.markercluster/dist/MarkerCluster.Default.css', () => ({}));
 
 import { buildTooltipHtml } from '@/components/visitors/visitorMapTooltip';
 import type { MapMarker } from '@/lib/visitors-api';
+import en from '@/i18n/locales/en';
+import fa from '@/i18n/locales/fa';
+import tr from '@/i18n/locales/tr';
+
+/** The panel's translator over one locale file (a missing key shows as itself). */
+const translator = (dict: unknown) => (key: string) =>
+  String(key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], dict) ?? key);
+const t = translator(en);
 
 const XSS = '<img src=x onerror="alert(1)">';
 
@@ -41,7 +49,7 @@ function render(html: string): HTMLElement {
 
 describe('VisitorMap tooltip', () => {
   it('renders a normal marker unchanged', () => {
-    const root = render(buildTooltipHtml(marker({}), 'en'));
+    const root = render(buildTooltipHtml(marker({}), 'en', t));
     expect(root.querySelector('.vm-status-label')?.textContent).toBe('Online');
     expect(root.querySelector('.vm-flag')?.textContent).toBe('IR');
     expect(root.querySelector('.vm-page')?.textContent).toBe('shop.example/products');
@@ -58,6 +66,7 @@ describe('VisitorMap tooltip', () => {
         current_page: `javascript:${XSS}`,
       }),
       'en',
+      t,
     );
     const root = render(html);
     expect(root.querySelector('img')).toBeNull();
@@ -68,10 +77,23 @@ describe('VisitorMap tooltip', () => {
 
   it('takes status colour/label from the constant map only', () => {
     for (const status of ['constructor', '__proto__', 'x" onmouseover="alert(1)']) {
-      const root = render(buildTooltipHtml(marker({ status: status as MapMarker['status'] }), 'en'));
+      const root = render(buildTooltipHtml(marker({ status: status as MapMarker['status'] }), 'en', t));
       expect(root.querySelector('.vm-status-label')?.textContent).toBe('Unknown');
       expect(root.querySelector('[onmouseover]')).toBeNull();
       expect(root.querySelector('.vm-status-dot')?.getAttribute('style')).toBe('background:hsl(215, 20%, 55%)');
     }
+  });
+
+  it('speaks the panel\'s language: status, time, unknown place, approximate place', () => {
+    const at = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
+    const text = (locale: string, dict: unknown, over: Partial<MapMarker>) =>
+      (render(buildTooltipHtml(marker(over), locale, translator(dict))).textContent ?? '').replace(/\s+/g, ' ');
+    const placeless = { city: null, country: null, country_code: null, current_page: null, source: 'centroid' } as unknown as Partial<MapMarker>;
+    const persian = text('fa', fa, { ...placeless, status: 'idle', last_activity_at: at(7200) });
+    for (const word of [fa.visitors.idle, fa.visitors.unknownLocation, fa.visitors.approxLocation, 'ساعت پیش']) expect(persian).toContain(word);
+    expect(persian).not.toMatch(/[A-Za-z]/);
+    expect(text('fa', fa, { ...placeless, status: 'unknown', last_activity_at: at(5) })).toContain(fa.visitors.just_now);
+    const turkish = text('tr', tr, { ...placeless, status: 'offline', last_activity_at: at(300) });
+    for (const word of [tr.visitors.offline, tr.visitors.approxLocation, '5 dakika önce']) expect(turkish).toContain(word);
   });
 });

@@ -106,6 +106,8 @@ function archive(path: string, body: Row, onChunk?: (req: http.ClientRequest) =>
     const req = http.request({
       host: '127.0.0.1', port: (server.address() as AddressInfo).port, method: 'POST', path: `/api/call-center/${path}?workspaceId=${WS}`,
       headers: { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(payload)) },
+      // A connection of its own: the one before may have been broken off on purpose.
+      agent: false,
     }, (res) => {
       const chunks: Buffer[] = [];
       const done = () => resolve({ status: res.statusCode || 0, headers: res.headers, body: Buffer.concat(chunks), complete: res.complete });

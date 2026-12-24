@@ -24,10 +24,11 @@
  *     returned to the client.
  */
 
-import { Router, Request, Response } from 'express';
+import { Router, json, Request, Response } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
+import { readBody, refuseOversizedStructure } from '../middleware/bodyParsers.js';
 import { widgetPlanDenied, WIDGET_PLAN_ATTACHMENTS, WIDGET_PLAN_CHAT, WIDGET_PLAN_VOICE_NOTES } from '../services/widget/planGate.js';
 import {
   enforceWidgetToken,
@@ -310,7 +311,9 @@ widgetAttachmentsRouter.post('/init', widgetRateLimit('upload'), async (req: Req
 
 // ═══════════════════════════════════════════════════════════════════
 // POST /attachments/:id/upload
-//   Body: { data: base64 }
+//   Body: { data: base64 }, read only once the token, the upload limit and
+//   the reserved row are checked, up to that row's declared size (the app's
+//   JSON parser leaves this path alone, see middleware/bodyParsers.ts).
 //   Streams to active Storage Provider under workspace/{wsId}/attachments/...
 //   Marks the row as 'uploaded' on success, 'failed' on error.
 // ═══════════════════════════════════════════════════════════════════
@@ -318,14 +321,27 @@ const uploadSchema = z.object({
   data: z.string().min(1), // base64
 });
 
+/** What `{"data":"<base64>"}` may hold besides the file's base64. */
+const UPLOAD_BODY_SPARE = 4 * 1024;
+
+/** Reads the upload's JSON body, as much of it as a file of `sizeBytes` takes. False once a refusal is written. */
+async function readUploadBody(req: Request, res: Response, sizeBytes: number): Promise<boolean> {
+  const err = await readBody(json({
+    limit: Math.ceil((sizeBytes + 4) / 3) * 4 + UPLOAD_BODY_SPARE,
+    inflate: false,
+    verify: refuseOversizedStructure(UPLOAD_BODY_SPARE),
+  }), req, res);
+  if (!err) return true;
+  const status = Number(err.status) || 400;
+  res.status(status).json({ error: status === 413 ? 'Uploaded size exceeds declared size' : 'Invalid body' });
+  return false;
+}
+
 widgetAttachmentsRouter.post('/:id/upload', widgetRateLimit('upload'), async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const workspaceId = resolveWorkspaceId(req, res);
   if (res.headersSent) return;
   if (!workspaceId) return res.status(400).json({ error: 'workspace_id required' });
-
-  const parsed = uploadSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: 'Invalid body' });
 
   const sb = getServiceClient(config);
   const { row, legacy } = await readAttachmentRow<{
@@ -347,6 +363,10 @@ widgetAttachmentsRouter.post('/:id/upload', widgetRateLimit('upload'), async (re
     return res.status(500).json({ error: 'Invalid storage path' });
   }
 
+  if (!(await readUploadBody(req, res, row.size_bytes))) return;
+  const parsed = uploadSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid body' });
+
   const buf = Buffer.from(parsed.data.data, 'base64');
   if (buf.length > row.size_bytes + 4) {
     // Allow a tiny base64 rounding margin only
@@ -360,7 +380,7 @@ widgetAttachmentsRouter.post('/:id/upload', widgetRateLimit('upload'), async (re
   // gate evaluates it and ignores any workspaceId/workspace_id the visitor
   // put in the body (the schema is {data: base64} and never carries one).
   // Forward-correct only; no route-local storage math.
-  setTrustedGateWorkspaceId(req, workspaceId);
+  setTrustedGateWorkspaceId(req, workspaceId, { visitor: true });
   const limitMw = requireLimit('storage_mb', usageFnForLimit('storage_mb'));
   let proceeded = false;
   await limitMw(req, res, () => { proceeded = true; });

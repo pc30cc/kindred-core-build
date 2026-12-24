@@ -34,8 +34,9 @@
  *   - locale="op"       → operator-locale-first, then other locales as fallback
  *   - q="<text>"        → matches against shortcut/title/body (ilike)
  *   - limit=1..50       → default 25
- *   - include_inactive=true → replies switched off are listed too (the
- *     settings page, where they are switched on again). Default: active only.
+ *   - include_inactive=true → the settings page's list: replies switched off
+ *     are listed too (they are switched on again there), and `limit` goes up
+ *     to 500, so every reply can be managed. Default: active only.
  * Ranking:
  *   1. exact shortcut match (case-insensitive)
  *   2. shortcut prefix match
@@ -193,7 +194,8 @@ cannedResponsesRouter.get('/', async (req, res) => {
     const workspaceId = String(req.query.workspace_id || '');
     const locale = String(req.query.locale || '');
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    const limit = Math.min(Math.max(parseInt(String(req.query.limit || '25'), 10) || 25, 1), 50);
+    const forSettings = req.query.include_inactive === 'true';
+    const limit = Math.min(Math.max(parseInt(String(req.query.limit || '25'), 10) || 25, 1), forSettings ? 500 : 50);
 
     if (!workspaceId) return res.status(400).json({ error: 'workspace_id required' });
     const localeCheck = localeSchema.safeParse(locale);
@@ -207,7 +209,7 @@ cannedResponsesRouter.get('/', async (req, res) => {
       .from('canned_responses')
       .select(SELECT_COLS)
       .eq('workspace_id', workspaceId);
-    if (req.query.include_inactive !== 'true') query = query.eq('is_active', true);
+    if (!forSettings) query = query.eq('is_active', true);
 
     if (q) {
       const pattern = containsPattern(q);

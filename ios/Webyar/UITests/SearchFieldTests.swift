@@ -59,6 +59,29 @@ final class SearchFieldTests: UITestCase {
         XCTAssertTrue(waitForDisappearance(field), "a second tap on the magnifier left the field open")
     }
 
+    /// The ✕ empties the field and leaves the operator in it.
+    ///
+    /// It is there to try another term, so the field and the caret both stay:
+    /// what is typed next lands in it without a second trip to the magnifier.
+    func testTheClearButtonKeepsTheCaretInTheField() {
+        let magnifier = launchToInbox()
+        magnifier.tap()
+
+        let field = app.textFields[A11yID.searchField]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("sara")
+
+        let clear = app.buttons["×"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5), "a field with text in it has no clear button")
+        clear.tap()
+        Thread.sleep(forTimeInterval: 1.0)
+
+        XCTAssertTrue(field.exists, "clearing the search closed it")
+        XCTAssertTrue(app.keyboards.element.exists, "clearing the search put the keyboard away")
+        app.typeText("ali")
+        XCTAssertEqual(field.value as? String, "ali")
+    }
+
     /// Text outlives the toggle.
     ///
     /// A field with something in it is still filtering the list below, so

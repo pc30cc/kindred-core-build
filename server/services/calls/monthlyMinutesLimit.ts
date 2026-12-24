@@ -86,13 +86,12 @@ export async function checkPlanMonthlyMinutesCeiling(
   return { allowed: true, limit, used: usage.value, plan: ent.plan };
 }
 
-export function planMinutesDenialBody(decision: PlanMinutesDecision) {
+/** `visitor: true` as in planConcurrencyDenialBody (concurrencyLimit.ts). */
+export function planMinutesDenialBody(decision: PlanMinutesDecision, opts: { visitor?: boolean } = {}) {
   return {
     error: decision.reason,
     capability: 'max_call_minutes_per_month',
-    limit: decision.limit,
-    used: decision.used,
-    plan: decision.plan,
+    ...(opts.visitor ? {} : { limit: decision.limit, used: decision.used, plan: decision.plan }),
     upgrade_required: decision.reason === 'plan_limit_reached' || decision.reason === 'plan_forbidden',
   };
 }

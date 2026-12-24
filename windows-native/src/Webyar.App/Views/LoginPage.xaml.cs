@@ -71,8 +71,7 @@ public sealed partial class LoginPage : Page
         catch (Exception ex)
         {
             Log.Error("login", ex);
-            Error.Message = ErrorText.For(ex, s, unauthorized: s["loginFailed"]);
-            if (ex is ApiException { Status: 400 or 401 or 403 }) Error.Message = s["loginFailed"];
+            Error.Message = LoginText.For(ex, s);
             Error.IsOpen = true;
             SetBusy(false);
         }

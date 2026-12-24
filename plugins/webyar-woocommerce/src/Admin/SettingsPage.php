@@ -44,6 +44,37 @@ final class SettingsPage {
 	public function register(): void {
 		add_action( 'admin_menu', array( $this, 'add_menu' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
+		add_action( 'admin_notices', array( $this, 'address_notice' ) );
+	}
+
+	/** Two addresses: where the connection was made, and this site; null when they are the same or there is none. */
+	private static function address_mismatch(): ?string {
+		$connected = CredentialStore::connected_elsewhere();
+		if ( null === $connected ) {
+			return null;
+		}
+		return sprintf(
+			/* translators: 1: address of the connected store, 2: address of this site */
+			__( 'This connection belongs to %1$s, but this site is %2$s. Nothing is sent from here to WebYar.', 'webyar-woocommerce' ),
+			$connected,
+			CredentialStore::site_address()
+		);
+	}
+
+	/** A shop that moved stops being kept up to date: whoever can connect it is told on every admin page (ours says it itself). */
+	public function address_notice(): void {
+		$screen = get_current_screen();
+		$ours   = $screen && 'toplevel_page_' . self::PAGE_SLUG === $screen->id;
+		$text   = ! $ours && Capabilities::current_user_can_connect() ? self::address_mismatch() : null;
+		if ( null === $text ) {
+			return;
+		}
+		printf(
+			'<div class="notice notice-warning"><p>%1$s <a href="%2$s">%3$s</a></p></div>',
+			esc_html( $text ),
+			esc_url( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) ),
+			esc_html__( 'WebYar', 'webyar-woocommerce' )
+		);
 	}
 
 	public function add_menu(): void {
@@ -104,6 +135,22 @@ final class SettingsPage {
 			<?php if ( $notice_type && $notice_message ) : ?>
 				<div class="webyar-notice <?php echo 'error' === $notice_type ? 'is-error' : 'is-success'; ?>">
 					<?php echo esc_html( $notice_message ); ?>
+				</div>
+			<?php endif; ?>
+
+			<?php $mismatch = self::address_mismatch(); ?>
+			<?php if ( null !== $mismatch ) : ?>
+				<div class="webyar-card">
+					<h2><?php esc_html_e( 'Connected at another address', 'webyar-woocommerce' ); ?></h2>
+					<p class="webyar-sub"><?php echo esc_html( $mismatch ); ?></p>
+					<?php if ( Capabilities::current_user_can_connect() ) : ?>
+					<p class="webyar-sub"><?php esc_html_e( 'If your store moved to this address, connect it again below. If this site is a copy (for testing), press Disconnect: only this site forgets the connection, and your store stays connected. Connecting a copy to the same workspace would replace your store there.', 'webyar-woocommerce' ); ?></p>
+					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+						<?php wp_nonce_field( 'webyar_wc_disconnect' ); ?>
+						<input type="hidden" name="action" value="webyar_wc_disconnect" />
+						<button type="submit" class="webyar-btn"><?php esc_html_e( 'Disconnect', 'webyar-woocommerce' ); ?></button>
+					</form>
+					<?php endif; ?>
 				</div>
 			<?php endif; ?>
 
@@ -184,18 +231,25 @@ final class SettingsPage {
 		// naive "connected" badge would still look healthy.
 		$auth_error = get_option( EventDelivery::AUTH_ERROR_OPTION, null );
 		$rejected   = is_array( $auth_error );
+		$clock      = $rejected && EventDelivery::REFUSED_CLOCK === ( $auth_error['reason'] ?? '' );
 		?>
 		<div class="webyar-card">
 			<div class="webyar-status <?php echo $rejected ? 'is-bad' : ''; ?>">
 				<span class="webyar-dot" aria-hidden="true"></span>
 				<?php
-				echo $rejected
-					? esc_html__( 'Connection credentials rejected', 'webyar-woocommerce' )
-					: esc_html__( 'Store connected', 'webyar-woocommerce' );
+				if ( $clock ) {
+					esc_html_e( 'This server’s clock is wrong', 'webyar-woocommerce' );
+				} elseif ( $rejected ) {
+					esc_html_e( 'Connection credentials rejected', 'webyar-woocommerce' );
+				} else {
+					esc_html_e( 'Store connected', 'webyar-woocommerce' );
+				}
 				?>
 			</div>
 
-			<?php if ( $rejected ) : ?>
+			<?php if ( $clock ) : ?>
+				<p class="webyar-sub" style="margin-top:10px"><?php echo esc_html( EventDelivery::clock_message() ); ?></p>
+			<?php elseif ( $rejected ) : ?>
 				<p class="webyar-sub" style="margin-top:10px">
 					<?php
 					printf(

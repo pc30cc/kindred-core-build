@@ -94,6 +94,17 @@ type SettingsDraft = Omit<CallCenterWorkspaceSettings, 'widget_theme' | 'widget_
   pre_call_form_schema: PreCallField[];
 };
 
+const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** `next`, with the fields of `draft` that were changed since `base`. */
+function keepEdits(draft: SettingsDraft, base: SettingsDraft, next: SettingsDraft): SettingsDraft {
+  const out: Record<string, unknown> = { ...next };
+  for (const key of Object.keys(draft)) {
+    if (!sameValue(draft[key], base[key])) out[key] = draft[key];
+  }
+  return out as unknown as SettingsDraft;
+}
+
 function Section({
   title, description, icon, children,
 }: {
@@ -165,8 +176,11 @@ export default function CallCenterSettingsPage() {
   const { data: chatSettings } = useWidgetSettings(workspace?.id);
   const { data: members } = useWorkspaceMembers(workspace?.id);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [s, setS] = useState<SettingsDraft | null>(null);
-  const [original, setOriginal] = useState<SettingsDraft | null>(null);
+  // The draft being edited and the stored row it started from, always moved together.
+  const [form, setForm] = useState<{ draft: SettingsDraft; original: SettingsDraft } | null>(null);
+  const s = form?.draft ?? null;
+  const original = form?.original ?? null;
+  const setS = (draft: SettingsDraft) => setForm((f) => (f ? { ...f, draft } : f));
   const [previewOnline, setPreviewOnline] = useState(true);
   const [previewDevice, setPreviewDevice] = useState<PreviewDevice>('desktop');
   // The language the texts editor edits; the preview shows the widget in it.
@@ -174,10 +188,14 @@ export default function CallCenterSettingsPage() {
   const [tab, setTab] = useState('general');
 
   useEffect(() => {
-    if (data?.settings) {
-      setS({ ...data.settings } as SettingsDraft);
-      setOriginal({ ...data.settings } as SettingsDraft);
-    }
+    if (!data?.settings) return;
+    // Read again (a photo, the masthead's switch, another admin's save): what
+    // was edited here and not saved yet stays, the rest follows the server.
+    const loaded = { ...data.settings } as SettingsDraft;
+    setForm((f) => ({
+      draft: f && f.original.workspace_id === loaded.workspace_id ? keepEdits(f.draft, f.original, loaded) : loaded,
+      original: loaded,
+    }));
   }, [data?.settings]);
 
   const dirty = useMemo(() => {
@@ -193,7 +211,7 @@ export default function CallCenterSettingsPage() {
       'callback_slot_minutes', 'callback_days_ahead', 'callback_slot_capacity',
       'allow_visitor_department_choice',
     ];
-    return keys.some((k) => JSON.stringify(s[k]) !== JSON.stringify(original[k]));
+    return keys.some((k) => !sameValue(s[k], original[k]));
   }, [s, original]);
 
   // Who is available now (the Availability tab): the widget is offline while nobody is.
@@ -214,6 +232,17 @@ export default function CallCenterSettingsPage() {
   const platformVoice = platform?.voice_calls_enabled !== false;
   const platformVideo = platform?.video_calls_enabled !== false;
   const platformCallback = platform?.callback_requests_enabled !== false;
+  // Why a channel is not the workspace's to switch on: the platform's switch, else its plan.
+  const planChannels = data?.plan_channels;
+  const channelLock = (onPlatform: boolean, inPlan: boolean | undefined) =>
+    !onPlatform ? t('callCenter.settingsPage.disabledByPlatform') : inPlan === false ? t('dashboard.moduleLocked') : undefined;
+  const voiceLock = channelLock(platformVoice, planChannels?.voice);
+  const videoLock = channelLock(platformVideo, planChannels?.video);
+  const callbackLock = channelLock(platformCallback, planChannels?.callback);
+  // What the preview and the texts go by: the channels the widget itself would offer.
+  const widgetPlatform = platform && {
+    ...platform, voice_calls_enabled: !voiceLock, video_calls_enabled: !videoLock, callback_requests_enabled: !callbackLock,
+  };
   // Use strict boolean coercion to match the backend's !!platform.call_recording_enabled.
   // A null/undefined platform flag means recording is disabled, not enabled.
   const platformRecording = !!platform?.call_recording_enabled;
@@ -225,7 +254,7 @@ export default function CallCenterSettingsPage() {
     : null;
   // "Show callback request" only while visitors can request one; a stored
   // choice without callbacks behaves as the offline message (the widget's rule).
-  const callbackAvailable = platformCallback && s?.callback_enabled !== false;
+  const callbackAvailable = !callbackLock && s?.callback_enabled !== false;
   const offlineCallbackOff = !callbackAvailable && (s?.offline_behavior || 'show_callback') === 'show_callback';
   const offlineChoice = offlineCallbackOff ? 'show_message' : (s?.offline_behavior || 'show_callback');
 
@@ -238,26 +267,26 @@ export default function CallCenterSettingsPage() {
     if (!workspace || !s || !original) return;
     // The callback hours are sent only when edited (an untouched legacy value
     // is never rewritten), and only in the shape the server stores.
-    const hoursChanged = JSON.stringify(s.business_hours) !== JSON.stringify(original.business_hours);
+    const changed = (key: keyof CallCenterWorkspaceSettings) => !sameValue(s[key], original[key]);
+    const hoursChanged = changed('business_hours');
     if (hoursChanged && !isCallbackHoursStrict(s.business_hours)) {
       toast({ title: t('callCenter.settingsPage.callbackHoursInvalid'), variant: 'destructive' });
       return;
     }
     const theme = cleanCallWidgetTheme(s.widget_theme);
-    if (theme.invalid) {
+    if (changed('widget_theme') && theme.invalid) {
       toast({ title: t('callCenter.settingsPage.colorInvalid'), description: t(`callCenter.settingsPage.${theme.invalid}Color` as 'callCenter.settingsPage.primaryColor'), variant: 'destructive' });
       return;
     }
-    const patch: Partial<CallCenterWorkspaceSettings> = {
-      // `enabled` is not saved here: the switch is the owner's, in the
-      // call center's masthead (owner, 2026-11-28).
+    // Everything this page saves, in the shape the server stores. `enabled` is
+    // not among it: the switch is the owner's, in the call center's masthead
+    // (owner, 2026-11-28).
+    const fields: Partial<CallCenterWorkspaceSettings> = {
       display_name: s.display_name,
       voice_enabled: s.voice_enabled, video_enabled: s.video_enabled,
       callback_enabled: s.callback_enabled, pre_call_form_enabled: s.pre_call_form_enabled,
       offline_behavior: s.offline_behavior, recording_enabled: s.recording_enabled,
       recording_consent_required: s.recording_consent_required, routing_mode: s.routing_mode,
-      // As loaded unless the admin chose another (an older spelling stays
-      // what an old backend's widget reads until then).
       widget_position: s.widget_position,
       widget_template_id: s.widget_template_id || 'default',
       widget_theme: theme.theme,
@@ -267,32 +296,41 @@ export default function CallCenterSettingsPage() {
       widget_enabled_locales: s.widget_enabled_locales ?? null,
       widget_custom_texts: cleanCallWidgetTexts(s.widget_custom_texts),
       operator_video_visible_to_visitor: s.operator_video_visible_to_visitor !== false,
-      ...(hoursChanged ? { business_hours: s.business_hours } : {}),
-      // Sent only when changed (a backend from before it refuses the keys).
+      business_hours: s.business_hours,
+    };
+    // Only what was changed here is sent: a field another admin saved
+    // meanwhile keeps their value.
+    const patch: Partial<CallCenterWorkspaceSettings> = {
+      ...Object.fromEntries(Object.entries(fields).filter(([key]) => changed(key as keyof CallCenterWorkspaceSettings))),
       // On turns both flags on (the bootstrap needs both); off, the choice only.
       ...(!!s.allow_visitor_department_choice !== !!original.allow_visitor_department_choice
         ? (s.allow_visitor_department_choice
           ? { departments_enabled: true, allow_visitor_department_choice: true }
           : { allow_visitor_department_choice: false })
         : {}),
-      // Migration 277: only what the loaded settings have and the admin changed.
+      // Migration 277: only what the loaded settings have too.
       ...callWidgetDesignPatch(original, s),
     };
     try {
-      await update.mutateAsync(patch);
+      if (Object.keys(patch).length) await update.mutateAsync(patch);
     } catch (err: unknown) {
       toast(isMigrationPendingError(err)
         ? { title: t('callCenter.settingsPage.migrationPending'), variant: 'destructive' }
         : { title: t('callCenter.settingsPage.saveFailed'), description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
       return;
     }
-    // The form keeps what was stored (trimmed texts, cleaned colours).
-    const saved: SettingsDraft = { ...s, widget_theme: theme.theme as Record<string, string>, widget_custom_texts: patch.widget_custom_texts };
-    setS(saved);
-    setOriginal(saved);
+    // The form keeps what was stored (trimmed texts, cleaned colours), and
+    // what was typed while the save was on its way stays an unsaved change.
+    const saved = { ...s, ...patch } as SettingsDraft;
+    setForm((f) => (f ? { draft: keepEdits(f.draft, s, saved), original: { ...f.original, ...patch } as SettingsDraft } : f));
     toast({ title: t('callCenter.settingsPage.saved') });
   }
-  function reset() { setS({ ...original }); }
+  function reset() { if (original) setS({ ...original }); }
+
+  /** The photo is stored on its own, apart from the save bar. */
+  function storeAvatar(avatar_url: string | null) {
+    setForm((f) => (f ? { draft: { ...f.draft, avatar_url }, original: { ...f.original, avatar_url } } : f));
+  }
 
   async function onAvatar(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0];
@@ -301,8 +339,7 @@ export default function CallCenterSettingsPage() {
     try {
       const r = await callCenterApi.uploadAvatar(workspace.id, f);
       toast({ title: t('callCenter.settingsPage.avatarUploaded') });
-      setS((p) => (p ? { ...p, avatar_url: r.avatar_url } : p));
-      setOriginal((p) => (p ? { ...p, avatar_url: r.avatar_url } : p));
+      storeAvatar(r.avatar_url);
       qc.invalidateQueries({ queryKey: ['call-center', 'settings'] });
     } catch (err: unknown) {
       toast({ title: t('callCenter.settingsPage.uploadFailed'), description: (err as Error).message, variant: 'destructive' });
@@ -313,8 +350,7 @@ export default function CallCenterSettingsPage() {
     if (!workspace) return;
     try {
       await callCenterApi.removeAvatar(workspace.id);
-      setS((p) => (p ? { ...p, avatar_url: null } : p));
-      setOriginal((p) => (p ? { ...p, avatar_url: null } : p));
+      storeAvatar(null);
       if (fileRef.current) fileRef.current.value = '';
       qc.invalidateQueries({ queryKey: ['call-center', 'settings'] });
       toast({ title: t('callCenter.settingsPage.avatarRemoved') });
@@ -387,7 +423,7 @@ export default function CallCenterSettingsPage() {
         <PlacementNotes settings={s} chat={chatSettings} />
         <WidgetTextsEditor
           settings={s}
-          platform={platform}
+          platform={widgetPlatform}
           locale={textLocale}
           onLocale={setTextLocale}
           onPreviewState={(state) => setPreviewOnline(state === 'online')}
@@ -396,7 +432,7 @@ export default function CallCenterSettingsPage() {
         </Section>
         <div className="lg:sticky lg:top-4">
           <LivePreviewSection
-            t={t} settings={s} platform={platform} chat={chatSettings} members={members}
+            t={t} settings={s} platform={widgetPlatform} chat={chatSettings} members={members}
             departments={previewDepartments} recordingAvailable={platformRecording && planRecording}
             locale={textLocale}
             previewOnline={previewOnline} setPreviewOnline={setPreviewOnline}
@@ -498,7 +534,7 @@ export default function CallCenterSettingsPage() {
         </Section>
         <div className="lg:sticky lg:top-4">
           <LivePreviewSection
-            t={t} settings={s} platform={platform} chat={chatSettings} members={members}
+            t={t} settings={s} platform={widgetPlatform} chat={chatSettings} members={members}
             departments={previewDepartments} recordingAvailable={platformRecording && planRecording}
             locale={textLocale}
             previewOnline={previewOnline} setPreviewOnline={setPreviewOnline}
@@ -618,15 +654,15 @@ export default function CallCenterSettingsPage() {
 
       <TabsContent value="channels" className="space-y-6 mt-0">
       <Section icon={Phone} title={t('callCenter.settingsPage.callModes')} description={t('callCenter.settingsPage.callModesHint')}>
-        <Row label={t('callCenter.settingsPage.voiceCalls')} locked={!platformVoice ? t('callCenter.settingsPage.disabledByPlatform') : undefined}>
-          <Switch checked={!!s.voice_enabled} onCheckedChange={(v) => setS({ ...s, voice_enabled: v })} disabled={!platformVoice} />
+        <Row label={t('callCenter.settingsPage.voiceCalls')} locked={voiceLock}>
+          <Switch checked={!!s.voice_enabled} onCheckedChange={(v) => setS({ ...s, voice_enabled: v })} disabled={!!voiceLock} />
         </Row>
-        <Row label={t('callCenter.settingsPage.videoCalls')} locked={!platformVideo ? t('callCenter.settingsPage.disabledByPlatform') : undefined}>
-          <Switch checked={!!s.video_enabled} onCheckedChange={(v) => setS({ ...s, video_enabled: v })} disabled={!platformVideo} />
+        <Row label={t('callCenter.settingsPage.videoCalls')} locked={videoLock}>
+          <Switch checked={!!s.video_enabled} onCheckedChange={(v) => setS({ ...s, video_enabled: v })} disabled={!!videoLock} />
         </Row>
         {platformCallback && (
-          <Row label={t('callCenter.settingsPage.callbackRequests')}>
-            <Switch checked={!!s.callback_enabled} onCheckedChange={(v) => setS({ ...s, callback_enabled: v })} />
+          <Row label={t('callCenter.settingsPage.callbackRequests')} locked={callbackLock}>
+            <Switch checked={!!s.callback_enabled} onCheckedChange={(v) => setS({ ...s, callback_enabled: v })} disabled={!!callbackLock} />
           </Row>
         )}
         <Row label={t('callCenter.settingsPage.preCallFormShort')} hint={t('callCenter.settingsPage.preCallFormHint')}>
@@ -686,7 +722,7 @@ export default function CallCenterSettingsPage() {
       </Section>
       {callbackAvailable ? (
         <CallbackHoursSection s={s} setS={setS} loaded={designLoaded('callback_slots_enabled')} edition={edition} />
-      ) : platformCallback && (
+      ) : !callbackLock && (
         <p className="text-xs text-muted-foreground" data-cc-callback-hours-off>{t('callCenter.settingsPage.callbackHoursNeedCallbacks')}</p>
       )}
       </TabsContent>
@@ -773,7 +809,8 @@ export default function CallCenterSettingsPage() {
 
       {/* Sticky save bar */}
       {dirty && (
-        <div data-bottom-bar className="fixed bottom-4 inset-x-0 mx-auto max-w-3xl px-6 z-30">
+        // Clear of the phone's bottom navigation (MobileBottomNav, 60px, below md).
+        <div data-bottom-bar className="fixed bottom-[calc(76px+env(safe-area-inset-bottom))] md:bottom-4 inset-x-0 mx-auto max-w-3xl px-6 z-30">
           <Card className="flex items-center gap-3 rounded-xl border-primary/30 bg-card p-3 shadow-[var(--shadow-elevated)]">
             <span className="text-sm flex-1">{t('callCenter.common.unsavedChanges')}</span>
             <Button variant="ghost" size="sm" onClick={reset}><RotateCcw className="h-3.5 w-3.5 me-1" />{t('callCenter.common.reset')}</Button>

@@ -132,6 +132,14 @@ final class Api {
 			}
 		}
 
+		$this->schema = (new Schema($this->db, $this->platform->databaseName()))->current($this->schema, $this->platform->version(), $this->settings);
+
+		// A store that updated itself may never open its settings page, where
+		// the other upgrade steps run.
+		if (!$this->platform->config('module_webyar_conn_moved')) {
+			$this->settings->moveConnections();
+		}
+
 		if ($op === 'health') {
 			return $this->health($conn);
 		}

@@ -113,3 +113,14 @@ describe('the redesigned sign-in screen keeps what it did', () => {
     expect(login).toContain('.environment(\\.layoutDirection, .leftToRight)');
   });
 });
+
+describe('the password reset screen', () => {
+  it('says a link was sent only when the server answered so', () => {
+    const reset = read('Features/Auth/PasswordResetView.swift');
+    const send = reset.slice(reset.indexOf('private func send()'));
+    // Set once, after the request; every failure is said instead.
+    expect(send.match(/sentTo = address/g)).toHaveLength(1);
+    expect(send).toMatch(/requestPasswordReset\([\s\S]*?\)\s*sentTo = address/);
+    expect(send).toMatch(/catch let error as APIError \{[\s\S]*?errorMessage = error\.text\(language\)/);
+  });
+});

@@ -14,7 +14,10 @@ Everything the Windows app does, section for section:
   conversation list with the visitor's OS, flag, city and unread count, and
   the thread with attachments, voice notes, saved replies (`/`), emoji,
   drag and drop / paste to attach, AI take-over and "say now", status,
-  priority, transfer, tags and internal notes in the details inspector.
+  priority, transfer, tags and internal notes in the details inspector. Only for
+  the roles that answer chats (`WorkspacePlan.inboxRoles`, held to
+  `shared/chatRoles.ts`): other staff open on Colleagues, Contacts,
+  Visitors or the call center.
 - **Calls** — voice and video with the visitor over LiveKit, from a
   conversation or from the call center, in their own window.
 - **Call center** — the waiting line, the log, the numbers and your
@@ -22,7 +25,7 @@ Everything the Windows app does, section for section:
 - **Visitors** — who is on the site right now, on a MapKit map, with their
   pages; start a chat with one click.
 - **Contacts** and **Colleagues** (operator-to-operator messages).
-- **Email** — the workspace mailbox the web console connects (Gmail), for
+- **Email** — the workspace mailbox the web console connects (Gmail or Yahoo), for
   owners and admins when the plan has it: All / Unread / Starred, search,
   older mail page by page; the thread as one page with earlier messages
   folded, HTML mail shown as sent (scripts off, links open in the browser,

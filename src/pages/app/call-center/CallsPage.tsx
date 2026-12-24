@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
-import { useCallCenterCalls, useCallCenterCall } from '@/hooks/useCallCenter';
+import { useCallCenterCallLog, useCallCenterCall } from '@/hooks/useCallCenter';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -8,16 +8,16 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { callCenterApi } from '@/lib/call-center-api';
 import { useQueryClient } from '@tanstack/react-query';
-import { Phone, Video, Search, Copy, Star, Play, Download, Mic, Link as LinkIcon } from 'lucide-react';
+import { AlertTriangle, Phone, Video, Search, Copy, Star, Play, Download, Mic, Link as LinkIcon } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { RecordingTimeline } from '@/components/recordings/RecordingTimeline';
 import { useTranslation } from '@/i18n';
 import {
-  callEventLabel, callStateLabel, endReasonLabel, recordingStateLabel, recordingTypeLabel,
+  callEventLabel, callStateLabel, endReasonLabel, isVideoRecording, recordingStateLabel, recordingTypeLabel,
 } from '@/features/calls/callLabels';
 import {
-  EmptyState, MetricTile, Panel, SectionHeading, StatusChip, type Tone,
+  EmptyState, LoadMoreRow, MetricTile, Panel, PanelSkeleton, SectionHeading, StatusChip, type Tone,
 } from '@/features/calls/callCenterUi';
 import { VisitorNetworkCard, VisitorNetworkInline } from '@/features/visitors/VisitorNetworkCard';
 import { useVisitorNetworkBatchBySession } from '@/hooks/useVisitorNetwork';
@@ -42,9 +42,6 @@ function fmtBytes(n?: number | null) {
   if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
   return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
-function isVideoRecording(t: string | null): boolean {
-  return t === 'composite' || t === 'individual';
-}
 
 /** What a call's `metadata.recording` carries (written by the call widget's /calls/request). */
 interface CallRecordingMeta {
@@ -63,12 +60,14 @@ interface CallRecordingMeta {
 function RecordingPlaybackRow({
   workspaceId,
   callId,
+  callType,
   rec,
   selected,
   onToggleSelected,
 }: {
   workspaceId: string;
   callId: string;
+  callType: string | null;
   rec: {
     id: string;
     recording_type: string | null;
@@ -84,7 +83,7 @@ function RecordingPlaybackRow({
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
-  const isVideo = isVideoRecording(rec.recording_type);
+  const isVideo = isVideoRecording(rec.recording_type, callType);
 
   async function load() {
     if (loading || url) return;
@@ -152,7 +151,7 @@ function RecordingPlaybackRow({
           className="h-3.5 w-3.5"
         />
         <span className="font-mono text-muted-foreground">{rec.id.slice(0, 8)}…</span>
-        <span className="text-muted-foreground">{recordingTypeLabel(t, rec.recording_type)}</span>
+        <span className="text-muted-foreground">{recordingTypeLabel(t, isVideo ? rec.recording_type : 'audio_only')}</span>
         <span className="text-muted-foreground">·</span>
         <span className="text-muted-foreground">{fmtDuration(rec.duration_seconds)}</span>
         <span className="text-muted-foreground">·</span>
@@ -199,7 +198,7 @@ function RecordingPlaybackRow({
   );
 }
 
-function RecordingsPanel({ workspaceId, callId }: { workspaceId: string; callId: string }) {
+function RecordingsPanel({ workspaceId, callId, callType }: { workspaceId: string; callId: string; callType: string | null }) {
   const { t } = useTranslation();
   const [state, setState] = useState<{
     loading: boolean;
@@ -366,6 +365,7 @@ function RecordingsPanel({ workspaceId, callId }: { workspaceId: string; callId:
           key={rec.id}
           workspaceId={workspaceId}
           callId={callId}
+          callType={callType}
           rec={rec}
           selected={selected.has(rec.id)}
           onToggleSelected={(next) => toggle(rec.id, next)}
@@ -396,39 +396,57 @@ export default function CallsPage() {
   const [pickedCalls, setPickedCalls] = useState<Set<string>>(new Set());
   const [wsZipBusy, setWsZipBusy] = useState(false);
   const qc = useQueryClient();
-  const { data } = useCallCenterCalls(workspace?.id, { status: status === 'all' ? undefined : status });
+  const [searchText, setSearchText] = useState('');
+  useEffect(() => {
+    const id = setTimeout(() => setSearchText(search.trim()), 300);
+    return () => clearTimeout(id);
+  }, [search]);
+  // The server filters: a call further back than the rows on screen is found.
+  const log = useCallCenterCallLog(workspace?.id, {
+    status: status === 'all' ? undefined : status,
+    type: type === 'all' ? undefined : type,
+    search: searchText || undefined,
+  });
+  const filtered = log.calls;
+  // The ticked calls on screen: what the button counts is what it exports.
+  // One the filter hides stays ticked for when it is shown again.
+  const exportable = filtered.filter((c) => pickedCalls.has(c.id)).map((c) => c.id);
   const { data: detail } = useCallCenterCall(workspace?.id, selected);
 
+  const [ending, setEnding] = useState(false);
   async function endCall(id: string) {
     if (!workspace) return;
-    await callCenterApi.endCall(workspace.id, id);
-    qc.invalidateQueries({ queryKey: ['call-center'] });
-  }
-
-  const allCalls = data?.calls || [];
-  const filtered = useMemo(() => allCalls.filter((c) => {
-    if (type !== 'all' && c.call_type !== type) return false;
-    if (search) {
-      const s = search.toLowerCase();
-      if (!(c.visitor_name || '').toLowerCase().includes(s) &&
-          !(c.visitor_email || '').toLowerCase().includes(s) &&
-          !(c.visitor_phone || '').toLowerCase().includes(s)) return false;
+    setEnding(true);
+    try {
+      await callCenterApi.endCall(workspace.id, id);
+    } catch (e: unknown) {
+      // Over already: the list read again below shows it.
+      if ((e as { code?: string } | null)?.code !== 'call_not_active') {
+        toast({
+          title: t('callCenter.desk.endFailed'),
+          description: e instanceof Error ? e.message : String(e),
+          variant: 'destructive',
+        });
+      }
+    } finally {
+      setEnding(false);
+      qc.invalidateQueries({ queryKey: ['call-center'] });
     }
-    return true;
-  }), [allCalls, type, search]);
+  }
 
   // ONE batched network read for the whole page (list rows + detail sheet).
   const sessionIds = useMemo(
     () => filtered.map((c) => c.visitor_session_id ?? null),
     [filtered],
   );
-  const { data: networkBySession, isPending: networkPending } = useVisitorNetworkBatchBySession(
-    workspace?.id,
-    sessionIds,
-  );
+  const {
+    data: networkBySession, isPending: networkPending, isPlaceholderData: networkStale,
+  } = useVisitorNetworkBatchBySession(workspace?.id, sessionIds);
   // Identity (avatar + name) depends on that profile — hold it in a skeleton
-  // until it settles so rows never swap identity after paint.
-  const identityLoading = networkPending && sessionIds.some(Boolean);
+  // until it settles so rows never swap identity after paint. While another
+  // batch is on its way, only the rows not known yet wait.
+  const identityLoading = (sessionId: string | null | undefined) =>
+    networkPending ? sessionIds.some(Boolean) : networkStale && !!sessionId && !networkBySession?.[sessionId];
   // Refresh IP/geo once async enrichment lands (reuses the visitors channel).
   useGeoEnrichmentRealtime(workspace?.id);
   const detailProfile = detail?.call?.visitor_session_id
@@ -458,9 +476,7 @@ export default function CallsPage() {
   }
 
   async function exportSelectedCallsArchive() {
-    if (!workspace || wsZipBusy) return;
-    const callIds = filtered.map((c) => c.id).filter((id) => pickedCalls.has(id));
-    if (callIds.length === 0) return;
+    if (!workspace || wsZipBusy || exportable.length === 0) return;
     setWsZipBusy(true);
     try {
       // Resolve recordings per selected call, cap items at the same server
@@ -468,7 +484,7 @@ export default function CallsPage() {
       const items: Array<{ call_id: string; recording_id: string }> = [];
       const MAX_ITEMS = 25;
       let truncated = false;
-      for (const cid of callIds) {
+      for (const cid of exportable) {
         try {
           const r = await callCenterApi.listCallRecordings(workspace.id, cid);
           for (const rec of r.recordings) {
@@ -593,10 +609,16 @@ export default function CallsPage() {
         />
       </div>
 
+      {log.hasNextPage && (
+        <p className="px-1 text-xs text-muted-foreground">
+          {t('callCenter.calls.totalsCoverLoaded', { count: filtered.length })}
+        </p>
+      )}
+
       <div className="flex items-center justify-between gap-2 px-1">
         <span className="text-xs text-muted-foreground">
-          {pickedCalls.size > 0
-            ? t('callCenter.calls.selectedCount', { count: String(pickedCalls.size) })
+          {exportable.length > 0
+            ? t('callCenter.calls.selectedCount', { count: String(exportable.length) })
             : t('callCenter.calls.selectHint')}
         </span>
         <Button
@@ -604,11 +626,11 @@ export default function CallsPage() {
           variant="outline"
           className="h-7 text-xs"
           onClick={exportSelectedCallsArchive}
-          disabled={wsZipBusy || pickedCalls.size === 0}
+          disabled={wsZipBusy || exportable.length === 0}
           title={t('callCenter.calls.exportSelectedZip')}
         >
           <Download className="h-3 w-3 me-1" />
-          {wsZipBusy ? t('callCenter.calls.packaging') : `${t('callCenter.calls.exportSelectedZip')}${pickedCalls.size ? ` (${pickedCalls.size})` : ''}`}
+          {wsZipBusy ? t('callCenter.calls.packaging') : `${t('callCenter.calls.exportSelectedZip')}${exportable.length ? ` (${exportable.length})` : ''}`}
         </Button>
       </div>
 
@@ -659,7 +681,7 @@ export default function CallsPage() {
                   />
                 </td>
                 <td className="py-2 px-3">
-                  {identityLoading ? (
+                  {identityLoading(c.visitor_session_id) ? (
                     <IdentityRowSkeleton lines={2} avatarClassName="h-7 w-7" />
                   ) : (
                   <div className="flex items-center gap-2">
@@ -712,13 +734,27 @@ export default function CallsPage() {
             {filtered.length === 0 && (
               <tr>
                 <td colSpan={8}>
-                  <EmptyState icon={Search} title={t('callCenter.calls.noMatches')} />
+                  {log.isError ? (
+                    <EmptyState icon={AlertTriangle} title={t('callCenter.calls.loadFailed')} />
+                  ) : log.data ? (
+                    <EmptyState icon={Search} title={t('callCenter.calls.noMatches')} />
+                  ) : (
+                    <PanelSkeleton rows={3} className="p-3" />
+                  )}
                 </td>
               </tr>
             )}
           </tbody>
         </table>
       </Panel>
+
+      <LoadMoreRow
+        hasMore={log.hasNextPage}
+        loading={log.isFetchingNextPage}
+        onLoadMore={() => void log.fetchNextPage()}
+        note={t('callCenter.common.loadedSoFar', { count: filtered.length })}
+        label={t('callCenter.common.loadMore')}
+      />
 
       <Sheet open={!!selected} onOpenChange={(o) => !o && setSelected(null)}>
         <SheetContent className="w-[480px] sm:max-w-[480px] overflow-y-auto">
@@ -780,7 +816,7 @@ export default function CallsPage() {
                       <p className="text-[11px] text-muted-foreground">{t('callCenter.calls.noRecordingMeta')}</p>
                     )}
                     {workspace?.id ? (
-                      <RecordingsPanel workspaceId={workspace.id} callId={detail.call.id} />
+                      <RecordingsPanel workspaceId={workspace.id} callId={detail.call.id} callType={detail.call.call_type} />
                     ) : (
                       <p className="text-[11px] text-muted-foreground">{t('callCenter.calls.workspaceUnavailable')}</p>
                     )}
@@ -821,7 +857,7 @@ export default function CallsPage() {
                   <Copy className="h-3.5 w-3.5 me-1" /> {t('callCenter.calls.copyId')}
                 </Button>
                 {['active', 'ringing', 'connecting'].includes(detail.call.state) && (
-                  <Button variant="destructive" size="sm" onClick={() => endCall(detail.call.id)}>{t('callCenter.calls.endCall')}</Button>
+                  <Button variant="destructive" size="sm" onClick={() => void endCall(detail.call.id)} disabled={ending}>{t('callCenter.calls.endCall')}</Button>
                 )}
               </div>
               <div>

@@ -95,7 +95,7 @@ the moment a brand-new action is requested.
 | `POST /api/widget/call-queue/:entryId/cancel` | DO NOT GATE | Visitor cleanup. |
 | `POST /api/call-widget/calls/request` | **GATED** | Visitor-initiated new call request. Mapped to `eff.visitor_voice_enabled` / `eff.visitor_video_enabled`. Stable denial: `{ error: "plan_forbidden", capability: "voice" \| "video", upgrade_required: true }`. Runs before any DB insert / provider resolution so no half-created call objects are stranded. |
 | `POST /api/call-widget/callbacks/request` | **GATED** | Visitor-initiated new callback request. Mapped to `eff.callbacks_enabled`. Stable denial: `{ error: "plan_forbidden", capability: "call_callbacks", upgrade_required: true }`. |
-| `POST /api/widget-callbacks/request` | **GATED** | Same surface mounted under the unified widget router. Mapped to `eff.callbacks_enabled` with the same denial shape. |
+| `POST /api/widget-callbacks/request` | **GATED** | Same surface mounted under the unified widget router. Mapped to `eff.callbacks_enabled` with the same denial shape. After it the call center's own switches, platform and workspace (`feature_not_available`, 403), the platform's monthly ceiling (`limit_reached`, 429) and the department (the workspace's, switched on, taking callbacks) apply as on the call widget's route. |
 | `GET /api/widget-callbacks/status` | DO NOT GATE | Visitor read of own existing callback — required for cleanup / cooldown UI after a downgrade. |
 | `GET / PATCH /api/callbacks/:workspaceId(/...)` | DO NOT GATE | List + status patch (includes 'cancelled' / 'completed') — cleanup. |
 | `POST /api/call-center/callbacks/:id/{assign,complete,cancel}` | DO NOT GATE | All three operate on existing callback rows — cleanup / finalize. |

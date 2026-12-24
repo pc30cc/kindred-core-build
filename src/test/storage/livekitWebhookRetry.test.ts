@@ -48,7 +48,7 @@ vi.mock('../../../server/services/calls/livekitConfig.js', () => ({
 // egress_started, so the row is made here); tested elsewhere.
 vi.mock('../../../server/services/recordings/recordingRetention.js', () => ({
   resolveEffectiveRecordingRetentionDays: async () => ({ days: 30, source: 'fallback' }),
-  computeRetentionExpiresAt: () => null,
+  retentionStamp: () => ({ retention_policy: '30d', retention_expires_at: null }),
 }));
 vi.mock('../../../server/services/storage/index.js', () => ({
   resolveStorageConfig: async () => ({ provider: 'local' }),

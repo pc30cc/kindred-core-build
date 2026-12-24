@@ -56,7 +56,9 @@ export interface EffectiveCallEntitlements {
   /**
    * True when the plan or the runtime switches could not be read: what they
    * would have allowed is off above, and that "off" is an outage to try
-   * again (planAnswers.ts), not a plan to upgrade.
+   * again (planAnswers.ts), not a plan to upgrade. The routes that make a
+   * call refuse either way; what only describes the workspace must not call
+   * it a denial (callCenter/planChannels.ts).
    */
   unreadable: boolean;
   plan: PlanCallEntitlements;
@@ -165,7 +167,7 @@ export async function loadEffectiveCallEntitlements(
 
   const unreadable = runtimeUnread
     || [voiceVideoMod, callCenterMod, voiceCh, videoCh, recordingFeat, queueFeat, callbacksFeat]
-      .some((answer) => isUnreadableEntitlementReason(answer.reason));
+      .some((answer) => isUnreadableEntitlementReason(answer.reason) || answer.plan === 'error');
 
   return composeCallEntitlements(plan, runtime, unreadable);
 }

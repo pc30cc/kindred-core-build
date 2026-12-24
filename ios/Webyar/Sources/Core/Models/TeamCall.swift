@@ -210,16 +210,14 @@ enum TeamCallTiming {
     /// `TEAM_CALL_RING_SECONDS`.
     static let ringSeconds: TimeInterval = 45
 
-    /// When a ringing phone stops on its own: at the server's `expires_at`,
-    /// as the contract says, but never later than one ring after the ring
-    /// reached it — a clock running behind the server's would otherwise ring
-    /// for minutes. No allowance past `expires_at`: the server's ticker turns
-    /// the call `missed` within five seconds of it and sends the missed-call
-    /// alert then, and a phone still ringing after that alert would be
-    /// offering a call that no longer exists.
-    static func deadline(expiresAt: Date?, receivedAt: Date) -> Date {
-        let ringEnd = receivedAt.addingTimeInterval(ringSeconds)
-        return expiresAt.map { min($0, ringEnd) } ?? ringEnd
+    /// When a ringing phone stops on its own: one ring after it began here,
+    /// by this phone's own clock from start to end. The server's `expires_at`
+    /// is not compared with it: a phone whose clock is a minute fast would
+    /// find every ring over as it arrives. That the call ended sooner is the
+    /// server's to say, and the phone asks it at once and every two seconds
+    /// while it rings (`CallManager.watch`).
+    static func deadline(from start: Date) -> Date {
+        start.addingTimeInterval(ringSeconds)
     }
 
     /// How long past its own deadline the caller's phone waits for the
@@ -307,12 +305,6 @@ struct TeamCallRing: Equatable, Sendable {
     /// The UUID CallKit knows this call by: the call id itself, so a second
     /// push for the same call is recognised as the same call.
     var uuid: UUID { UUID(uuidString: callID) ?? UUID() }
-
-    /// The ring has run out: `expires_at` has come. Such a ring is reported
-    /// to CallKit and ended at once (`CallManager.reportIncoming`).
-    func isExpired(now: Date) -> Bool {
-        expiresAt <= now
-    }
 }
 
 /// A colleague call changed, heard on the member's own channel

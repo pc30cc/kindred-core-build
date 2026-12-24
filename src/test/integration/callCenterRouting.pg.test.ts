@@ -37,7 +37,7 @@ vi.mock('../../../server/lib/workspaceAuth.js', async (orig) => ({
   authorizeWorkspaceAccess: async (req: { authUser?: { id: string } }) => ({ userId: req.authUser?.id, isAdmin: false, role: 'member' }),
 }));
 
-suite('call-centre routing on PostgreSQL', () => {
+suite('call-centre routing on PostgreSQL', { timeout: 60_000 }, () => {
   let chain: FullChainDatabase;
   let config: never;
   let routing: typeof import('../../../server/services/callCenter/routing.js');

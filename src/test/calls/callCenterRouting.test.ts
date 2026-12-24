@@ -33,7 +33,7 @@ const h = vi.hoisted(() => ({
   passedOn: -1,
 }));
 
-/** A read's rows as the real client gives them: copies, not the rows the next write changes. */
+/** A read's rows (and `count: 'exact'`) as the real client gives them: copies, not the rows the next write changes. */
 function reading(table: string): FakeQuery {
   const q = fakeClient.from(table);
   const { then, maybeSingle } = q;
@@ -41,7 +41,7 @@ function reading(table: string): FakeQuery {
   return Object.assign(q, {
     maybeSingle: one,
     single: one,
-    then: ((ok, fail) => then((r) => ({ ...r, data: r.data.map((row) => ({ ...row })) })).then(ok, fail)) as FakeQuery['then'],
+    then: ((ok, fail) => then((r) => ({ ...r, count: r.data.length, data: r.data.map((row) => ({ ...row })) })).then(ok, fail)) as FakeQuery['then'],
   });
 }
 const client = {
@@ -98,6 +98,7 @@ vi.mock('../../../server/services/calls/providerResolver.js', async (importOrigi
 vi.mock('../../../server/lib/workspaceAuth.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/lib/workspaceAuth.js')>()),
   authorizeWorkspaceAccess: async (req: { authUser?: { id: string } }) => ({ userId: req.authUser?.id, isAdmin: false, role: 'member' }),
+  requirePlatformAdmin: async (req: { authUser?: { id: string } }) => (req.authUser?.id === PLATFORM_ADMIN ? PLATFORM_ADMIN : null),
 }));
 vi.mock('../../../server/middleware/adminBypass.js', () => ({ isGlobalAdmin: async () => false }));
 
@@ -106,6 +107,7 @@ const ANN = '00000000-0000-4000-8000-00000000000a';
 const BOB = '00000000-0000-4000-8000-00000000000b';
 const CAN = '00000000-0000-4000-8000-00000000000c';
 const LEAD = '00000000-0000-4000-8000-00000000000d';
+const PLATFORM_ADMIN = '00000000-0000-4000-8000-0000000000ff';
 const DEPT = 'dddddddd-0000-4000-8000-000000000001';
 const CONFIG = { supabaseUrl: 'https://x.supabase.co', supabaseAnonKey: 'a', supabaseServiceRoleKey: 'SERVICE_KEY' };
 
@@ -422,6 +424,13 @@ describe('a call in progress handed over', () => {
     expect(await reapStaleOffers(CONFIG as never)).toEqual({ requeued: 0, missed: 0 });
     expect(await expireStaleEntries(CONFIG as never)).toBe(0);
     expect(callRow(id)).toMatchObject({ state: 'active', assigned_agent_id: BOB });
+
+    // The workspace's overview and the platform's counters: one call in progress, one waiting.
+    waitingCall();
+    const overview = await as(LEAD).get<Dict>(`/api/call-center/overview?workspaceId=${WS}`);
+    expect(overview.body).toMatchObject({ active_calls: 1, waiting_calls: 1 });
+    const platform = await as(PLATFORM_ADMIN).get<{ stats: Dict }>('/api/call-center/admin/platform');
+    expect(platform.body.stats).toMatchObject({ active_calls: 1, waiting_calls: 1 });
   });
 
   it('nobody has taken it yet: the operator who handed it over may still end it, others not', async () => {

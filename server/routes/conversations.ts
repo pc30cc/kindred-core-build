@@ -730,10 +730,14 @@ conversationsRouter.post('/send-message', async (req, res) => {
     //
     // A reply with a file takes the MEDIA path, its text as the caption: the DB
     // trigger queues text replies only (migration 324).
+    // A replay of one asks for the file again, in case the original request
+    // ended before it queued it: the message still has one delivery.
+    const replayedFile = duplicate && !!parsed.data.attachment_id
+      && (inserted?.metadata as Record<string, unknown> | null)?.attachment_id === parsed.data.attachment_id;
     let dispatch: { accepted: boolean; result: string };
-    if (duplicate) {
+    if (duplicate && !replayedFile) {
       dispatch = { accepted: true, result: 'already_enqueued' };
-    } else if (attachmentBound && parsed.data.attachment_id) {
+    } else if ((attachmentBound || replayedFile) && parsed.data.attachment_id) {
       let mediaResult: string;
       try {
         mediaResult = await enqueueOutboundMediaIfChannelConversation(config, {
@@ -974,8 +978,11 @@ conversationsRouter.post('/start-from-visitor', async (req, res) => {
     // live one, so the widget makes it current). Not a 403: the web panel
     // and the apps open whatever id this answers, and a refusal would leave
     // the operator no way to reach a returning visitor at all.
-    const lockedAside = !!live && (await conversationLockedNow(config, parsed.data.workspace_id, { id: live.id, updated_at: live.updatedAt })).locked;
-    if (lockedAside) live = null;
+    let setAside: string | null = null;
+    if (live && (await conversationLockedNow(config, parsed.data.workspace_id, { id: live.id, updated_at: live.updatedAt })).locked) {
+      setAside = live.id;
+      live = null;
+    }
 
     // The operator reaching out is who the visitor's answer goes to (R-29):
     // a conversation they start is theirs, and so is the visitor's live one
@@ -1084,13 +1091,16 @@ conversationsRouter.post('/start-from-visitor', async (req, res) => {
     // or one while the visitor writes, the second continues the conversation
     // the first made. Matched by the session only: the contact also carries
     // other channels' threads. A chat set aside above is still the session's,
-    // so nothing is matched then.
+    // so what is matched then is the conversation made in its place.
+    const inPlaceOf = setAside ? `outreach_after:${setAside}` : null;
     const { data: ensured, error: createErr } = await sb.rpc('ensure_active_conversation', {
       p_workspace_id: parsed.data.workspace_id,
       p_lock_key: session.visitor_id ? `visitor:${session.visitor_id}` : `session:${session.id}`,
-      p_match_session_id: lockedAside ? null : session.id,
+      p_match_thread_key: inPlaceOf,
+      p_match_session_id: setAside ? null : session.id,
       p_contact_id: session.contact_id ?? null,
       p_visitor_session_id: session.id,
+      p_metadata: inPlaceOf ? { channel_thread_key: inPlaceOf } : {},
     });
     const made = (Array.isArray(ensured) ? ensured[0] : ensured) as { id?: string; created?: boolean } | null | undefined;
     if (createErr || !made?.id) {
@@ -1344,7 +1354,7 @@ conversationsRouter.patch('/:id', async (req, res) => {
       // The timeline, the new operator's phone, the AI letting go of a
       // thread it held (R-06), the thread's notice, and — handed back to
       // nobody — routing again in every mode (R-20; the queue in manual).
-      void announceManualAssignment(config, {
+      await announceManualAssignment(config, {
         workspaceId: parsed.data.workspace_id,
         conversationId,
         actorId: auth.userId,
@@ -1604,11 +1614,6 @@ conversationsRouter.post('/:id/transfer', async (req, res) => {
       const moved = await compareAndAssign(config, { workspaceId, conversationId, from: heldBy, to });
       if ('conflict' in moved) return res.status(409).json({ error: 'assignment_changed', assigned_to: moved.assignedTo });
       if ('error' in moved) return res.status(500).json({ error: moved.error });
-      // A person now, whoever they are: an earlier transfer's "this
-      // department only" no longer holds.
-      if ((before.metadata as Record<string, unknown> | null)?.routing_department_only === true) {
-        await patchConversationMetadata(config, conversationId, { routing_department_only: null }, workspaceId);
-      }
       await announceManualAssignment(config, {
         workspaceId, conversationId, actorId: auth.userId, from: heldBy, to,
         aiState: (before as { ai_state?: string | null }).ai_state ?? null,
@@ -2911,34 +2916,50 @@ conversationsRouter.delete('/', async (req, res) => {
 
     let deleted = 0;
     let filesLeft = 0;
-    for (;;) {
-      const { data: batch, error: fetchErr } = await sb
-        .from('conversations')
-        .select('id')
-        .eq('workspace_id', workspaceId)
-        .order('id', { ascending: true })
-        .limit(DELETE_ALL_BATCH);
-      if (fetchErr) return res.status(500).json({ error: fetchErr.message, deleted });
-      const ids = (batch ?? []).map((c) => c.id as string);
-      if (ids.length === 0) break;
+    try {
+      for (;;) {
+        const { data: batch, error: fetchErr } = await sb
+          .from('conversations')
+          .select('id')
+          .eq('workspace_id', workspaceId)
+          .order('id', { ascending: true })
+          .limit(DELETE_ALL_BATCH);
+        if (fetchErr) return res.status(500).json({ error: fetchErr.message, deleted });
+        const ids = (batch ?? []).map((c) => c.id as string);
+        if (ids.length === 0) break;
 
-      for (const table of ['conversation_notes', 'conversation_events'] as const) {
-        const { error } = await sb.from(table).delete().eq('workspace_id', workspaceId).in('conversation_id', ids);
-        if (error) return res.status(500).json({ error: error.message, deleted });
+        for (const table of ['conversation_notes', 'conversation_events'] as const) {
+          const { error } = await sb.from(table).delete().eq('workspace_id', workspaceId).in('conversation_id', ids);
+          if (error) return res.status(500).json({ error: error.message, deleted });
+        }
+        const files = [...(await chatAttachmentPaths(sb, workspaceId, ids)).values()].flat();
+        // Messages and the rest go by cascade.
+        const { error: convErr, count } = await sb
+          .from('conversations')
+          .delete({ count: 'exact' })
+          .eq('workspace_id', workspaceId)
+          .in('id', ids);
+        if (convErr) return res.status(500).json({ error: convErr.message, deleted });
+        // Never loop on a batch that will not go.
+        if (count === 0) return res.status(500).json({ error: 'delete_made_no_progress', deleted });
+        deleted += count ?? ids.length;
+        const cleared = await eachLimited(files, (path) => deleteFile(config, workspaceId, path));
+        filesLeft += cleared.filter((r) => !r.success).length;
       }
-      const files = [...(await chatAttachmentPaths(sb, workspaceId, ids)).values()].flat();
-      // Messages and the rest go by cascade.
-      const { error: convErr, count } = await sb
-        .from('conversations')
-        .delete({ count: 'exact' })
-        .eq('workspace_id', workspaceId)
-        .in('id', ids);
-      if (convErr) return res.status(500).json({ error: convErr.message, deleted });
-      // Never loop on a batch that will not go.
-      if (count === 0) return res.status(500).json({ error: 'delete_made_no_progress', deleted });
-      deleted += count ?? ids.length;
-      const cleared = await eachLimited(files, (path) => deleteFile(config, workspaceId, path));
-      filesLeft += cleared.filter((r) => !r.success).length;
+    } finally {
+      // Every open panel and app reads its lists again, also when it stopped
+      // part way. It names no conversation: the iPhone and the Windows app
+      // read that as "all of them"; Android catches up on its next sync.
+      // `at` makes two of these two events.
+      if (deleted > 0) {
+        void publishOperatorEvent(config, {
+          kind: 'conversations_deleted',
+          workspace_id: workspaceId,
+          conversation_id: null,
+          actor_id: auth.userId,
+          at: Date.now(),
+        }, { skipConversationChannel: true }).catch(() => undefined);
+      }
     }
     if (filesLeft) console.warn(`[conversations delete-all] ${filesLeft} file(s) of deleted conversations of ${workspaceId} could not be deleted`);
     return res.json({ deleted });

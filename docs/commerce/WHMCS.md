@@ -499,8 +499,11 @@ separate people.
 
 **Which contact.** A WHMCS login proves the user id, so a returning customer is
 found by it (`contacts.metadata.whmcs_installation_id` / `whmcs_user_id`, index
-of migration 313), on any device. The address in the profile is what the user
-typed in WHMCS, which lets them sign in without confirming it:
+of migration 313), on any device. When none carries it, a browser this user
+signed in on before keeps its contact, and on another one the user's earlier
+links (`commerce_customer_links.external_user_id`) lead to the contact of one of
+those visitors. The address in the profile is what the user typed in WHMCS,
+which lets them sign in without confirming it:
 
 - with `email_verified` (WHMCS says it is confirmed; addon 1.2.4+) the address
   is proven: if another contact owns it (compared as the database's unique index

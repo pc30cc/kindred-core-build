@@ -1,15 +1,15 @@
 /**
  * SEO Keyword Research — business logic. Owns `seo_keyword_research_runs`
  * and `seo_keyword_results`; mirrors server/services/seo/backlinkService.ts's
- * shape exactly (resolve site → resolve limits → check concurrency/
- * frequency → enqueue a background_jobs row → return the created run row).
+ * shape exactly (resolve site → resolve limits → start the run with its
+ * background_jobs row in one step → return the created run row).
  */
-import { cooldownRetryAfterSeconds } from './cooldown.js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { enqueueJob, requestJobCancel, cancelQueuedJob, getJob } from '../jobs/queue.js';
+import { requestJobCancel, cancelQueuedJob, getJob, hasJobEnded } from '../jobs/queue.js';
 import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
-import { resolveKeywordsLimits, countActiveWorkspaceKeywordRuns, getMostRecentKeywordRunStart } from './keywordsLimits.js';
+import { resolveKeywordsLimits } from './keywordsLimits.js';
+import { startSeoRun } from './startRun.js';
 
 export type KeywordRunLimitReason = 'workspace_concurrency_limit' | 'frequency_limit' | 'module_not_available' | 'too_many_keywords';
 
@@ -82,44 +82,25 @@ export async function createKeywordResearchRun(
     throw new KeywordRunLimitError('too_many_keywords', `This plan allows up to ${limits.seo_keywords_max_per_lookup} keywords per lookup`);
   }
 
-  const workspaceActive = await countActiveWorkspaceKeywordRuns(config, args.workspaceId);
-  if (workspaceActive >= limits.seo_keywords_workspace_concurrent_runs) {
-    throw new KeywordRunLimitError('workspace_concurrency_limit', 'Workspace has reached its concurrent keyword lookup limit');
-  }
-  const lookupWait = cooldownRetryAfterSeconds(
-    await getMostRecentKeywordRunStart(config, site.id),
-    limits.seo_keywords_lookup_frequency_hours,
-  );
-  if (lookupWait > 0) {
-    throw new KeywordRunLimitError('frequency_limit', 'Keywords were looked up for this site too recently', lookupWait);
-  }
-
-  const sb = getServiceClient(config);
-  const job = await enqueueJob(config, {
-    workspaceId: args.workspaceId,
-    jobType: 'seo_keyword_research',
-    subjectType: 'seo_site',
-    subjectId: site.id,
-    createdBy: args.userId,
-    payload: { siteId: site.id },
-  });
-
-  const { data, error } = await sb
-    .from('seo_keyword_research_runs')
-    .insert({
-      job_id: job.id,
+  const started = await startSeoRun<SeoKeywordResearchRunRow>(config, {
+    kind: 'seo_keyword_research',
+    run: {
       workspace_id: args.workspaceId,
       website_id: site.id,
       seed_keywords: seedKeywords,
       provider: 'dataforseo',
       max_keywords: limits.seo_keywords_max_per_lookup,
       created_by: args.userId,
-    })
-    .select('*')
-    .single();
-  if (error || !data) throw new Error(`create_keyword_run_failed: ${error?.message}`);
-
-  return data as SeoKeywordResearchRunRow;
+    },
+    host: site.canonicalHost,
+    maxWorkspace: limits.seo_keywords_workspace_concurrent_runs,
+    cooldownHours: limits.seo_keywords_lookup_frequency_hours,
+  });
+  if (started.verdict === 'started') return started.run;
+  if (started.verdict === 'frequency_limit') {
+    throw new KeywordRunLimitError('frequency_limit', 'Keywords were looked up for this site too recently', started.retryAfterSeconds);
+  }
+  throw new KeywordRunLimitError('workspace_concurrency_limit', 'Workspace has reached its concurrent keyword lookup limit');
 }
 
 export async function getKeywordResearchRun(config: ServerConfig, workspaceId: string, runId: string): Promise<SeoKeywordResearchRunRow | null> {
@@ -188,7 +169,7 @@ export async function requestKeywordRunCancel(config: ServerConfig, workspaceId:
   await requestJobCancel(config, run.job_id);
   await cancelQueuedJob(config, run.job_id);
   const job = await getJob(config, run.job_id);
-  if (job && job.status === 'cancelled') {
+  if (job && hasJobEnded(job)) {
     await sb.from('seo_keyword_research_runs').update({ status: 'cancelled', finished_at: new Date().toISOString() }).eq('id', runId).in('status', ['queued', 'running', 'processing']);
   }
   return { ok: true };

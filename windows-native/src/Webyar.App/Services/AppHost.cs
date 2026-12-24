@@ -133,6 +133,7 @@ public sealed class AppHost : IAsyncDisposable
                 Log.Write("[store] account data deleted on sign-out");
             }
         }
+        Unsent.Clear();
         AttachmentItem.ClearAll();
         AvatarImages.ClearMemory();
         _profiles.Clear();

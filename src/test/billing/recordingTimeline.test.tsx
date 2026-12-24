@@ -42,6 +42,17 @@ describe('RecordingTimeline', () => {
     expect(slider.getAttribute('aria-valuemax')).toBe('60');
   });
 
+  it('runs from left to right in a right-to-left panel, bars, cursor and clicks alike', () => {
+    render(
+      <div dir="rtl">
+        <RecordingTimeline src="blob:fake" kind="audio" recordingId="rec_rtl" durationHint={300} />
+      </div>,
+    );
+    for (const part of ['bar', 'fwd']) {
+      expect(screen.getByTestId(`recording-timeline-${part}-rec_rtl`).closest('[dir]')?.getAttribute('dir')).toBe('ltr');
+    }
+  });
+
   it('skip buttons advance the media element currentTime', () => {
     render(<RecordingTimeline src="blob:fake" kind="audio" recordingId="rec_skip" durationHint={300} />);
     const fwd = screen.getByTestId('recording-timeline-fwd-rec_skip');

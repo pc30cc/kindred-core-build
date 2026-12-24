@@ -20,6 +20,12 @@ final class ArabicTests: XCTestCase {
         XCTAssertEqual(Format.openingTime("17:30", language: .ar), "١٧:٣٠")
     }
 
+    func testARatingIsInOneKindOfDigits() {
+        XCTAssertEqual(Str.sysSupportRating(.ar, score: 4), "قيّم المحادثة بـ ٤/٥")
+        XCTAssertEqual(Str.sysSupportRating(.fa, score: 4), "به این گفتگو ۴ از ۵ امتیاز داد")
+        XCTAssertEqual(Str.sysSupportRating(.en, score: 4), "Rated the conversation 4/5")
+    }
+
     func testDatesAreGregorianNotHijri() {
         XCTAssertEqual(Format.workingCalendar(Language.ar.locale).identifier, .gregorian)
     }

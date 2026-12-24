@@ -170,7 +170,9 @@ suite('296 — admin_delete_user keeps shared rows', () => {
     expect(await count(`SELECT count(*) AS n FROM public.profiles WHERE id = $1`, [target])).toBe(1);
   });
 
-  it('is service_role only, and running 296 again changes nothing', async () => {
+  // 316 replaced the function (its steps shared with delete_own_account), so
+  // a second run of the chain's two files ends where the first did.
+  it('is service_role only, and running 296 and 316 again changes nothing', async () => {
     const sig = 'public.admin_delete_user(uuid, uuid)';
     const acl = await one(
       `SELECT has_function_privilege('anon', $1, 'EXECUTE') AS anon,
@@ -181,6 +183,7 @@ suite('296 — admin_delete_user keeps shared rows', () => {
     expect(acl).toEqual({ anon: false, auth: false, service: true, definer: true, config: ['search_path=public'] });
     const before = (await one(`SELECT pg_get_functiondef($1::regprocedure) AS d`, [sig])).d;
     await applyMigrationSql(chain.db, readFileSync('database/migrations/296_admin_delete_user_keeps_shared_rows.sql', 'utf8'));
+    await applyMigrationSql(chain.db, readFileSync('database/migrations/316_delete_own_account.sql', 'utf8'));
     expect((await one(`SELECT pg_get_functiondef($1::regprocedure) AS d`, [sig])).d).toBe(before);
   });
 });

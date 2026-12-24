@@ -8,7 +8,10 @@ enum Format {
     /// Building a `DateFormatter` is expensive, and a list row formats a date
     /// every time it is laid out — so a scrolling inbox would otherwise
     /// allocate one per row per frame. Keyed by template *and* locale, because
-    /// the same template produces different output in Persian and English.
+    /// the same template produces different output in Persian and English, and
+    /// by time zone, because a formatter keeps the zone it was built with: an
+    /// operator who lands in another city would otherwise read every time in
+    /// the one they left.
     ///
     /// `nonisolated(unsafe)` is sound here for the same reason the parsers
     /// above are: formatters are thread-safe once configured, and the lock
@@ -18,7 +21,7 @@ enum Format {
         private let lock = NSLock()
 
         func formatter(template: String, locale: Locale, calendar: Calendar) -> DateFormatter {
-            let key = "\(template)|\(locale.identifier)|\(calendar.identifier)"
+            let key = "\(template)|\(locale.identifier)|\(calendar.identifier)|\(calendar.timeZone.identifier)"
             lock.lock()
             defer { lock.unlock() }
             if let cached = storage[key] { return cached }
@@ -26,6 +29,7 @@ enum Format {
             let formatter = DateFormatter()
             formatter.locale = locale
             formatter.calendar = calendar
+            formatter.timeZone = calendar.timeZone
             formatter.setLocalizedDateFormatFromTemplate(template)
             storage[key] = formatter
             return formatter
@@ -47,10 +51,10 @@ enum Format {
     /// English — and only changing its locale gives Persian *words* over
     /// Gregorian *dates*, which is worse than either on its own. The clock
     /// stays the device's: the operator is where they are.
-    static func workingCalendar(_ locale: Locale) -> Calendar {
+    static func workingCalendar(_ locale: Locale, timeZone: TimeZone = Calendar.current.timeZone) -> Calendar {
         var calendar = Calendar(identifier: locale.calendar.identifier)
         calendar.locale = locale
-        calendar.timeZone = Calendar.current.timeZone
+        calendar.timeZone = timeZone
         return calendar
     }
 
@@ -66,6 +70,17 @@ enum Format {
 
     static func number(_ value: Int, language: Language) -> String {
         number(value, locale: language.locale)
+    }
+
+    /// An amount the platform keeps in Rial, as people read it: in Toman in
+    /// WebYar («۳۰۰٬۰۰۰ تومان»), as plain IRR in RESPOK — the web panel's
+    /// `formatAmountForEdition` (src/lib/money.ts). Money is grouped; a count is
+    /// not. The Toman amount is set apart, so the number and its word keep their
+    /// own order inside a value laid out left to right.
+    static func rial(_ amount: Double, language: Language, asToman: Bool = AppBrand.rialAsToman) -> String {
+        let value = (asToman ? amount / 10 : amount).rounded()
+        let text = value.formatted(.number.precision(.fractionLength(0)).grouping(.automatic).locale(language.locale))
+        return asToman ? "\u{2068}\(text) \(Str.toman(language))\u{2069}" : "\(text) IRR"
     }
 
     /// A count and its noun in Arabic, which shapes the noun by the number:
@@ -169,9 +184,11 @@ enum Format {
     }
 
     /// The clock time under a chat bubble.
-    static func bubbleTime(_ date: Date?, locale: Locale) -> String {
+    static func bubbleTime(
+        _ date: Date?, locale: Locale, timeZone: TimeZone = Calendar.current.timeZone
+    ) -> String {
         guard let date else { return "" }
-        let calendar = workingCalendar(locale)
+        let calendar = workingCalendar(locale, timeZone: timeZone)
         return string(date, template: "jmm", locale: locale, calendar: calendar)
     }
 

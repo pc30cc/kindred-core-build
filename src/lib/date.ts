@@ -175,6 +175,11 @@ export function formatTime(
   return fmt(d, options ?? { hour: '2-digit', minute: '2-digit' }, locale);
 }
 
+/** A moment in a list of any age: the time alone today, the day with it otherwise. */
+export function formatTimeOrDay(value: Date | string | number | null | undefined, now: Date | number = Date.now()): string {
+  return formatDate(value) === formatDate(now) ? formatTime(value) : formatDateTime(value);
+}
+
 /**
  * Drop-in replacement for `date-fns`' `format` for the numeric patterns used in
  * this codebase (`yyyy`, `MM`, `dd`, `HH`, `mm`, `ss`). Renders Jalali values

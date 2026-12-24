@@ -28,6 +28,12 @@ vi.mock("@supabase/supabase-js", () => ({
   }),
 }));
 
+// requireModule asks for the caller's membership before it looks at the plan
+// (src/test/security/moduleGateCaller.test.ts); here the caller is a member.
+vi.mock("../../../server/lib/workspaceAuth.js", () => ({
+  authorizeWorkspaceAccess: async () => ({ userId: "member", isAdmin: false, role: "owner" }),
+}));
+
 import {
   requireLimit,
   requireFeature,
@@ -391,5 +397,27 @@ describe("gate workspace resolution — spoofed workspace ids", () => {
     expect(next).not.toHaveBeenCalled();
     expect(getResult().statusCode).toBe(403);
     expect(rpcMock.mock.calls[0][1]._workspace_id).toBe("ws-auth");
+  });
+
+  it("a denial names the plan and its numbers to a member, never to a visitor of the site", async () => {
+    const gate = requireLimit("max_conversations", usageFnForLimit("max_conversations"));
+    const deny = async (visitor: boolean) => {
+      const { req, res, getResult } = makeReqRes();
+      setTrustedGateWorkspaceId(req, "ws-auth", { visitor });
+      await gate(req, res, vi.fn());
+      return getResult();
+    };
+
+    rpcMock.mockResolvedValue({ data: { allowed: true, limit: 3, plan: "free" }, error: null });
+    counterRowMock.mockResolvedValue({ data: { conversations_count: 3 }, error: null });
+    const reached = { error: "Limit reached: max_conversations", feature: "max_conversations", upgrade_required: true };
+    expect(await deny(false)).toEqual({ statusCode: 403, jsonBody: { ...reached, plan: "free", limit: 3, used: 3 } });
+    expect(await deny(true)).toEqual({ statusCode: 403, jsonBody: reached });
+
+    clearEntitlementCache();
+    rpcMock.mockResolvedValue({ data: { allowed: false, plan: "free", reason: "disabled" }, error: null });
+    const denied = { error: "Feature not available on your current plan", feature: "max_conversations", upgrade_required: true };
+    expect(await deny(false)).toEqual({ statusCode: 403, jsonBody: { ...denied, plan: "free" } });
+    expect(await deny(true)).toEqual({ statusCode: 403, jsonBody: denied });
   });
 });

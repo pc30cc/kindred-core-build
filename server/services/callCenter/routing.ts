@@ -3,7 +3,8 @@
  * Standalone Call Center only — does not touch chat-call flow.
  *
  * Routing reads canonical workspace_departments + workspace_department_members.
- * Channel eligibility uses cc_voice_enabled / cc_video_enabled / cc_callback_enabled.
+ * Channel eligibility uses cc_voice_enabled / cc_video_enabled / cc_callback_enabled,
+ * of a department that is itself switched on (enabled).
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
@@ -52,6 +53,7 @@ function asRouting(e: unknown): never {
 interface DepartmentRow {
   id: string;
   name?: string | null;
+  enabled?: boolean | null;
   sort_order?: number | null;
   cc_voice_enabled?: boolean | null;
   cc_video_enabled?: boolean | null;
@@ -98,8 +100,9 @@ interface RoutedEntryRow {
   channel: string | null;
 }
 
+/** A department switched off in Team & Departments keeps its cc_* flags but takes nothing. */
 function channelEnabled(dept: DepartmentRow | null, channel: Channel): boolean {
-  if (!dept) return false;
+  if (!dept || dept.enabled === false) return false;
   if (channel === 'audio') return !!dept.cc_voice_enabled;
   if (channel === 'video') return !!dept.cc_video_enabled;
   if (channel === 'callback') return !!dept.cc_callback_enabled;
@@ -107,7 +110,7 @@ function channelEnabled(dept: DepartmentRow | null, channel: Channel): boolean {
 }
 
 const DEPT_COLS =
-  'id, name, sort_order, cc_voice_enabled, cc_video_enabled, cc_callback_enabled, cc_routing_mode, cc_fallback_department_id, cc_routing_state';
+  'id, name, enabled, sort_order, cc_voice_enabled, cc_video_enabled, cc_callback_enabled, cc_routing_mode, cc_fallback_department_id, cc_routing_state';
 
 async function getDept(
   config: ServerConfig, workspaceId: string, departmentId: string,
@@ -120,6 +123,18 @@ async function getDept(
     .eq('id', departmentId)
     .maybeSingle();
   return (data as DepartmentRow | null) ?? null;
+}
+
+/**
+ * Whether a visitor's call or callback may go to this department: null when
+ * the workspace has no such department, false when it is switched off or does
+ * not take the channel.
+ */
+export async function departmentTakesChannel(
+  config: ServerConfig, workspaceId: string, departmentId: string, channel: Channel,
+): Promise<boolean | null> {
+  const dept = await getDept(config, workspaceId, departmentId);
+  return dept && channelEnabled(dept, channel);
 }
 
 /** A call whose caller is still there to be answered. */
@@ -380,7 +395,6 @@ export async function assignCallToAgent(
       await assertAssignableAgent(config, {
         workspaceId: args.workspaceId,
         agentId: args.agentId,
-        departmentId: call.department_id || null,
       });
     } catch (e) { asRouting(e); }
   }
@@ -678,7 +692,7 @@ export async function transferCall(
       await assertAssignableAgent(config, {
         workspaceId: args.workspaceId,
         agentId: args.toAgentId,
-        departmentId: args.toDepartmentId || call.department_id || null,
+        departmentId: args.toDepartmentId || null,
       });
     } catch (e) { asRouting(e); }
   }

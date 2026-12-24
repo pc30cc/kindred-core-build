@@ -14,6 +14,15 @@ actor SampleAPI: WebyarAPI {
 
     private var statuses: [String: ConversationStatus] = [:]
     private var sampleTags: [String: [String]] = [:]
+    /// What the chat's menu changed. An open chat reads its conversation
+    /// again, and the answer has to say what the operator just did.
+    private struct MenuChanges {
+        var priority: ConversationPriority?
+        var assignedTo: String??
+        var isSpam: Bool?
+        var takenOver = false
+    }
+    private var menuChanges: [String: MenuChanges] = [:]
     private var sampleNotes: [String: [ConversationNote]] = [:]
     private var extraMessages: [String: [Message]] = [:]
     /// Files "uploaded" to the sample, so a photo sent from the composer
@@ -91,9 +100,19 @@ actor SampleAPI: WebyarAPI {
 
     func conversation(id: String, workspaceID: String) async throws -> Conversation? {
         // Filed under the workspace that asked, as the list files them.
-        Self.conversations.first { $0.id == id }.map { conversation in
-            (statuses[id].map { conversation.with(status: $0) } ?? conversation).with(workspaceID: workspaceID)
-        }
+        guard let row = Self.conversations.first(where: { $0.id == id }) else { return nil }
+        let changes = menuChanges[id] ?? MenuChanges()
+        return Conversation(
+            id: row.id, workspaceId: workspaceID, contactId: row.contactId, subject: row.subject,
+            status: statuses[id] ?? row.status,
+            assignedTo: changes.assignedTo ?? row.assignedTo,
+            priority: changes.priority ?? row.priority,
+            tags: sampleTags[id] ?? row.tags,
+            createdAt: row.createdAt, updatedAt: row.updatedAt, contact: row.contact,
+            lastMessage: row.lastMessage, unreadCount: row.unreadCount,
+            aiState: changes.takenOver ? AIState.humanActive.rawValue : row.aiState,
+            metadata: row.metadata, isSpam: changes.isSpam ?? row.isSpam
+        )
     }
 
     /// Always the whole thread, with no cursor and no page before it: what a
@@ -166,14 +185,18 @@ actor SampleAPI: WebyarAPI {
     // MARK: - The AI, on a thread it owns
     //
     // The sample backend exists so the app is screenshot-able and testable
-    // without a server. Both of these are writes with nothing to read back,
-    // so accepting them is the whole of what a stub owes here.
+    // without a server. A take-over and a spam mark are remembered for the
+    // conversation's next read; the rest has nothing to read back.
 
-    func takeOverConversation(conversationID: String, workspaceID: String) async throws {}
+    func takeOverConversation(conversationID: String, workspaceID: String) async throws {
+        menuChanges[conversationID, default: MenuChanges()].takenOver = true
+    }
 
-    func setSpam(_ spam: Bool, conversationID: String, workspaceID: String) async throws {}
+    func setSpam(_ spam: Bool, conversationID: String, workspaceID: String) async throws {
+        menuChanges[conversationID, default: MenuChanges()].isSpam = spam
+    }
 
-    func aiSayNow(conversationID: String, body: String, voice: SayNowVoice) async throws {}
+    func aiSayNow(conversationID: String, body: String, voice: SayNowVoice, clientMessageID: String) async throws {}
 
     func contacts(workspaceID: String) async throws -> [Contact] { Self.contacts }
 
@@ -189,6 +212,8 @@ actor SampleAPI: WebyarAPI {
     ) async throws {
         if let status { statuses[conversationID] = status }
         if let tags { sampleTags[conversationID] = tags }
+        if let priority { menuChanges[conversationID, default: MenuChanges()].priority = priority }
+        if let assignedTo { menuChanges[conversationID, default: MenuChanges()].assignedTo = .some(assignedTo) }
     }
 
     func workspaceMembers(workspaceID: String) async throws -> [WorkspaceMember] {
@@ -247,7 +272,13 @@ actor SampleAPI: WebyarAPI {
         )
     }
 
-    func cancelInvitation(id: String) async throws {}
+    func cancelInvitation(id: String) async throws -> CallInvitation {
+        CallInvitation(
+            id: id, status: "cancelled", channel: "audio",
+            conversationId: "c-1", callSessionId: nil,
+            expiresAt: Date().addingTimeInterval(120)
+        )
+    }
 
     /// The sample visitor always accepts, so the call screen can be laid out
     /// and screenshotted without a browser open somewhere.
@@ -664,7 +695,7 @@ actor SampleAPI: WebyarAPI {
     }
 
     func sendTeamMessage(
-        workspaceID: String, recipientID: String, body: String, attachmentID: String?
+        workspaceID: String, recipientID: String, body: String, clientMessageID: String, attachmentID: String?
     ) async throws {}
 
     func markTeamThreadRead(workspaceID: String, peerID: String) async throws {}
@@ -1337,12 +1368,12 @@ actor SampleAPI: WebyarAPI {
                    "billing_interval":"monthly","started_at":"\(at(-380))"},
            "operators":{"used":4,"limit":5},"contacts":{"used":1820,"limit":5000},
            "usage":{"period":"2026-10","conversations":{"used":930,"limit":1000},"visitors":{"used":12400,"limit":-1},
-                    "messages":5210,"ai_credits":{"used":310,"limit":1000},"call_minutes":42,
+                    "messages":5210,"ai_monthly_credit_irr":3000000,"call_minutes":42,
                     "storage_bytes":3221225472,"storage_limit_mb":10240}},
           {"id":"w-b","name":"Second Store","role":"agent","status":"active","created_at":"\(at(-90))",
            "plan":null,"operators":{"used":2,"limit":null},"contacts":{"used":40,"limit":null},
            "usage":{"period":"2026-10","conversations":{"used":12,"limit":null},"visitors":{"used":300,"limit":null},
-                    "messages":80,"ai_credits":{"used":0,"limit":null},"call_minutes":0,"storage_bytes":1048576,"storage_limit_mb":null}}],
+                    "messages":80,"ai_monthly_credit_irr":0,"call_minutes":0,"storage_bytes":1048576,"storage_limit_mb":null}}],
          "captured_at":"\(at(-0.22))"}
         """
         return (try? JSONDecoder().decode([String: JSONValue].self, from: Data(json.utf8))) ?? [:]

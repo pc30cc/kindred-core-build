@@ -35,6 +35,10 @@ final class SecurityViewModel {
         isLoading = false
     }
 
+    /// What the server answers a wrong current password with, in English in
+    /// every language. Its other 400s are about the new password.
+    private static let wrongCurrentPassword = "Current password is incorrect"
+
     func changePassword(appState: AppState) async {
         guard newPassword.count >= 8 else {
             banner = .init(text: Str.passwordTooShort(appState.language), tone: .failure)
@@ -54,14 +58,19 @@ final class SecurityViewModel {
         } catch APIError.unauthorized {
             // A 401 here is the session, not the typing: the server answers a
             // wrong current password with 400 and its own sentence
-            // (`server/routes/account.ts`), which the case below shows. Saying
+            // (`server/routes/account.ts`), which the case below reads. Saying
             // "wrong password" to somebody whose session had simply ended sent
             // them retyping a password that was right.
             isChangingPassword = false
             await appState.handleUnauthorized()
             return
-        } catch let APIError.server(_, message) {
-            banner = .init(text: message ?? Str.saveFailed(appState.language), tone: .failure)
+        } catch APIError.server(400, Self.wrongCurrentPassword) {
+            banner = .init(text: Str.currentPasswordWrong(appState.language), tone: .failure)
+        } catch let APIError.server(status, message) where (400..<500).contains(status) {
+            // Refused for another reason: trying the same again cannot help.
+            banner = .init(
+                text: APIError.server(status: status, message: message).text(appState.language), tone: .failure
+            )
         } catch {
             banner = .init(text: Str.saveFailed(appState.language), tone: .failure)
         }
@@ -76,16 +85,22 @@ final class SecurityViewModel {
     /// them saying the same thing. The list was long for that reason and for
     /// no other: the server already excludes everything revoked or expired.
     ///
-    /// Grouped by what actually identifies a device — its browser, OS and
-    /// kind — with the newest sign-in supplying what is shown, and signing
-    /// one out taking every session behind it.
+    /// This phone's own session is a row by itself, with its own place and
+    /// time. A browser, OS and kind name a type of device, not one device:
+    /// every iPhone with this app answers the same three, and another phone
+    /// has to be seen, and be signed out, as another phone. The rest are
+    /// grouped by those three and where they signed in from, with the newest
+    /// sign-in supplying what is shown, and signing one out taking every
+    /// session behind it.
     func devices(language: Language) -> [SignedInDevice] {
         var order: [String] = []
         var grouped: [String: [AccountSession]] = [:]
         for session in sessions {
-            let key = [session.device, session.os, session.browser]
-                .map { ($0 ?? "").lowercased() }
-                .joined(separator: "|")
+            let key = session.isCurrent == true
+                ? "current"
+                : [session.device, session.os, session.browser, session.city, session.country]
+                    .map { ($0 ?? "").lowercased() }
+                    .joined(separator: "|")
             if grouped[key] == nil { order.append(key) }
             grouped[key, default: []].append(session)
         }

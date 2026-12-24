@@ -32,20 +32,23 @@ import {
   type ChannelJob,
 } from '../../server/services/channels/jobs.js';
 import { IdleBackoff } from '../../server/services/jobs/idleBackoff.js';
+import { onProcessShutdown } from '../../server/services/jobs/processShutdown.js';
 import { envFlagEnabled } from '../../server/config.js';
 import { decryptPluginSecret, type SecretEnvelope } from '../../server/lib/pluginCrypto.js';
 import {
   TelegramApiError,
   redactToken,
 } from '../../channels/providers/telegram/client.js';
-import { pollDmEvents } from '../../channels/providers/x/client.js';
+import { pollDmEvents, xAccountId } from '../../channels/providers/x/client.js';
 import { xDmEventsToBotUpdates } from '../../server/services/channels/x/toBotUpdate.js';
+import type { XDmEvent } from '../../shared/channels/xDmEvent.js';
 import {
   createGmailAdapter,
   type GmailOutboundMessage,
 } from '../../channels/mail/gmail/client.js';
 import { GMAIL_REFRESH_TOKEN_KEY } from '../../shared/channels/gmailKeys.js';
 import { GmailError } from '../../server/services/channels/gmail/types.js';
+import { YahooError } from '../../server/services/channels/yahoo/types.js';
 import {
   createYahooAdapter,
   pollYahooInbox,
@@ -56,6 +59,7 @@ import {
 } from '../../channels/mail/yahoo/client.js';
 import { YAHOO_REFRESH_TOKEN_KEY } from '../../shared/channels/yahooKeys.js';
 import { botApiFor } from './botApi.js';
+import { splitOutboundText } from './outboundText.js';
 import {
   OUTBOUND_MEDIA_MAX_BYTES,
   captionFitsMedia,
@@ -74,6 +78,7 @@ import {
   PermanentOperationError,
   executeOutboundActions,
   executeProviderOperation,
+  type CredentialUse,
   type OperationContext,
 } from './providerOperations.js';
 
@@ -458,7 +463,8 @@ async function coreGet<T = unknown>(path: string): Promise<T> {
 
 /**
  * Streams raw provider bytes to Core. This is the ONLY path by which provider
- * media crosses the network boundary; Core validates and persists it.
+ * media crosses the network boundary; Core validates and persists it. A
+ * failure is classified like any other call's (coreFailure).
  */
 async function coreUpload<T = unknown>(path: string, bytes: Uint8Array, contentType: string): Promise<T> {
   const response = await fetch(`${coreBaseUrl}${path}`, {
@@ -469,7 +475,7 @@ async function coreUpload<T = unknown>(path: string, bytes: Uint8Array, contentT
   });
   if (!response.ok) {
     const detail = (await response.text()).slice(0, 300);
-    throw new Error(`core media-ingest failed [${response.status}]: ${detail}`);
+    throw await coreFailure(path.split('?')[0], response, detail, 'post');
   }
   return (await response.json()) as T;
 }
@@ -485,7 +491,7 @@ function operationContext(): OperationContext {
 }
 
 /** Resolves a provider credential for an integration. Read-only, server-side. */
-async function resolveIntegrationToken(integrationId: string, secretKey: string): Promise<string> {
+async function resolveIntegrationToken(integrationId: string, secretKey: string, use: CredentialUse = 'traffic'): Promise<string> {
   const { data: integration, error } = await sb
     .from('channel_integrations')
     .select('installation_id,status')
@@ -493,8 +499,11 @@ async function resolveIntegrationToken(integrationId: string, secretKey: string)
     .maybeSingle<{ installation_id: string; status: string | null }>();
   if (error) throw new Error(`integration lookup failed: ${error.message}`);
   if (!integration) throw Object.assign(new Error('integration not found'), { permanent: true });
-  if (integration.status === 'disconnected') {
+  if (use === 'traffic' && integration.status === 'disconnected') {
     throw Object.assign(new Error('integration disconnected'), { permanent: true });
+  }
+  if (use === 'disconnect' && integration.status === 'connected') {
+    throw Object.assign(new Error('integration connected again'), { permanent: true });
   }
 
   const { data: secret, error: secretError } = await sb
@@ -559,6 +568,8 @@ async function reportOutbound(
  *     went out, so a retry after the second one failed starts at the second.
  *     A text the files' message could not carry goes last, before
  *     OUTBOUND_SENT, so a retry sends it alone.
+ *   - OUTBOUND_TEXT_NEXT: how many parts of a text longer than one message of
+ *     the provider went out, so a retry goes on with the next.
  * A crash in the instant between the provider's answer and the mark can still
  * repeat one message; nothing short of the provider's own idempotency closes
  * that, and none of these providers offers one.
@@ -566,8 +577,13 @@ async function reportOutbound(
 export const OUTBOUND_SENT = 'outbound_sent_at';
 export const OUTBOUND_EXTERNAL_ID = 'outbound_external_message_id';
 export const OUTBOUND_MEDIA_NEXT = 'outbound_media_next';
+export const OUTBOUND_TEXT_NEXT = 'outbound_text_next';
+/** A bot screen (`provider_outbound_action`): how many of its messages went out. */
+export const OUTBOUND_ACTIONS_NEXT = 'outbound_actions_next';
+/** What earlier attempts of a provider operation's job got done (OperationRun). */
+const OPERATION_PROGRESS = 'operation_progress';
 
-/** Records chat-reply progress on the job; the claim must still be ours. */
+/** Records progress on the job; the claim must still be ours. */
 async function markOutboundProgress(job: ChannelJob, patch: Record<string, unknown>): Promise<void> {
   let held: boolean;
   try {
@@ -581,6 +597,28 @@ async function markOutboundProgress(job: ChannelJob, patch: Record<string, unkno
     });
   }
   if (!held) throw leaseLostError(job);
+}
+
+/**
+ * Sends a chat reply's text, in as many messages as its provider needs and
+ * each once. `patch` adds to what is recorded on the job after each of them.
+ * Answers with the last one this run sent, or null.
+ */
+async function sendReplyText(
+  job: ChannelJob,
+  send: (text: string) => Promise<{ message_id: number | string }>,
+  text: string,
+  patch: (sent: { message_id: number | string }, isLast: boolean) => Record<string, unknown> = () => ({}),
+): Promise<{ message_id: number | string } | null> {
+  const parts = splitOutboundText(text, botProvider(job.provider).textLimit);
+  const firstUnsent = Number((job.payload as ChannelJobPayload | null)?.outbound_text_next) || 0;
+  let last: { message_id: number | string } | null = null;
+  for (const [index, part] of parts.entries()) {
+    if (index < firstUnsent) continue;
+    last = await send(part);
+    await markOutboundProgress(job, { [OUTBOUND_TEXT_NEXT]: index + 1, ...patch(last, index === parts.length - 1) });
+  }
+  return last;
 }
 
 /**
@@ -771,6 +809,8 @@ async function coreDownload(path: string, body: unknown): Promise<Buffer> {
 type ChannelJobPayload = {
   update?: unknown;
   self_user_id?: unknown;
+  since?: unknown;
+  last_event_id?: unknown;
   start_history_id?: unknown;
   email_message_id?: unknown;
   email_address?: unknown;
@@ -801,6 +841,8 @@ type ChannelJobPayload = {
   outbound_sent_at?: unknown;
   outbound_external_message_id?: unknown;
   outbound_media_next?: unknown;
+  outbound_text_next?: unknown;
+  outbound_actions_next?: unknown;
 };
 
 /** A provider message id read back from a job payload. */
@@ -870,31 +912,55 @@ async function handleJob(job: ChannelJob): Promise<void> {
 
       // CORE OWNS EVERY CANONICAL WRITE, `channel_jobs` included — the Worker
       // never inserts its own next job row, it asks Core to.
+      const since = typeof payload.since === 'string' ? payload.since : null;
+      let lastEventId = typeof payload.last_event_id === 'string' ? payload.last_event_id : null;
       const scheduleNext = (selfUserId: string) =>
         coreCall('/internal/channels/x/reschedule-poll', {
           integration_id: job.integration_id,
           workspace_id: job.workspace_id,
           self_user_id: selfUserId,
+          since,
+          last_event_id: lastEventId,
           delay_ms: X_POLL_INTERVAL_MS,
         });
 
-      const selfUserId = String(payload.self_user_id ?? '');
       // Integration disconnected/removed: `credential()` throws a permanent
       // error here, this case propagates it unmodified, and the loop ends —
       // no `scheduleNext` call is reached.
       const token = await credential(job.integration_id);
+      let selfUserId = String(payload.self_user_id ?? '');
 
       try {
-        const events = await pollDmEvents(token);
-        const updates = xDmEventsToBotUpdates(events, selfUserId);
-        for (const update of updates) {
-          await coreCall('/internal/channels/process-inbound', {
-            provider: job.provider,
-            integration_id: job.integration_id,
-            workspace_id: job.workspace_id,
-            update,
-          });
-        }
+        // The token names its own account. The id in the job comes second: a
+        // loop seeded by an earlier build carries it rounded, and would take
+        // the account's own messages for a customer's.
+        selfUserId = xAccountId(token) ?? selfUserId;
+        const { newest, older, cutShort } = await pollDmEvents(token, { since, lastEventId });
+        /** Hands messages to Core in order; one it refuses holds back no other. False when that one may be taken later. */
+        const store = async (events: XDmEvent[]) => {
+          let all = true;
+          for (const update of xDmEventsToBotUpdates(events, selfUserId)) {
+            try {
+              await coreCall('/internal/channels/process-inbound', {
+                provider: job.provider,
+                integration_id: job.integration_id,
+                workspace_id: job.workspace_id,
+                update,
+              });
+            } catch (err) {
+              // No answer about the message: Core is away, and the rest waits for the next tick.
+              if (typeof (err as { status?: unknown }).status !== 'number') throw err;
+              if (isTransientCoreFailure(err)) all = false;
+              console.error('[channels-worker] x message not stored:', redactToken(String((err as Error).message)));
+            }
+          }
+          return all;
+        };
+        // The newest page comes again on every poll, so what Core refused of it
+        // is asked for again. An older page comes only while the checkpoint waits.
+        const caughtUp = await store(older);
+        await store(newest);
+        if (caughtUp && !cutShort) lastEventId = newest.at(-1)?.id ?? lastEventId;
       } catch (err) {
         // A flaky X API call or a momentary Core outage must never end the
         // poll loop — log it and keep the chain alive; the next tick retries.
@@ -1003,6 +1069,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
             in_reply_to: msg.inReplyTo,
             references: msg.references,
             from_address: msg.fromAddress || 'unknown@unknown',
+            reply_to_addresses: msg.replyToAddresses,
             to_addresses: msg.toAddresses,
             cc_addresses: msg.ccAddresses,
             bcc_addresses: msg.bccAddresses,
@@ -1077,6 +1144,20 @@ async function handleJob(job: ChannelJob): Promise<void> {
         // the poll loop — log it and keep the chain alive with the same
         // checkpoint; the next tick retries.
         console.error('[channels-worker] yahoo poll failed:', (err as Error)?.message || err);
+        // Only a reconnect brings a revoked grant back, and it seeds a loop of
+        // its own: this one ends once Core has marked the mailbox. A newer
+        // credential than the refused one means that has already happened.
+        if (err instanceof YahooError && err.code === 'yahoo_token_revoked'
+          && (await resolveIntegrationToken(job.integration_id, YAHOO_REFRESH_TOKEN_KEY)) === refreshToken) {
+          const recorded = await coreCall('/internal/channels/yahoo/grant-revoked', {
+            integration_id: job.integration_id,
+            workspace_id: job.workspace_id,
+          }).then(() => true, (reportErr) => {
+            console.error('[channels-worker] yahoo revoked grant not recorded:', (reportErr as Error)?.message || reportErr);
+            return false;
+          });
+          if (recorded) return;
+        }
       }
 
       await scheduleNext();
@@ -1128,7 +1209,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
     case 'whatsapp_outbound_message': {
       if (!job.integration_id) throw Object.assign(new Error('outbound job without integration'), { permanent: true });
       const chatId = payload.chat_id;
-      const text = String(payload.text ?? '').slice(0, 4096);
+      const text = String(payload.text ?? '');
       const messageId: string | null = payload.message_id ?? null;
       if (!chatId || !text.trim()) return; // nothing deliverable
 
@@ -1144,20 +1225,19 @@ async function handleJob(job: ChannelJob): Promise<void> {
       if (bot?.supportsChatAction) {
         await api.sendChatAction(token, chatId, 'typing').catch(() => undefined);
       }
-      let sent: { message_id: number | string };
+      let last: { message_id: number | string } | null;
       try {
-        sent = await api.sendMessage(token, { chatId, text });
+        last = await sendReplyText(job, (part) => api.sendMessage(token, { chatId, text: part }), text, (sent, isLast) => ({
+          ...(isLast ? { [OUTBOUND_SENT]: new Date().toISOString() } : {}),
+          [OUTBOUND_EXTERNAL_ID]: sent.message_id ?? null,
+        }));
       } catch (err) {
         if (err instanceof TelegramApiError && !err.retryable) {
           await reportOutbound(job, messageId, 'failed', null, `${job.provider}_${err.httpStatus}`);
         }
         throw err;
       }
-      await markOutboundProgress(job, {
-        [OUTBOUND_SENT]: new Date().toISOString(),
-        [OUTBOUND_EXTERNAL_ID]: sent.message_id ?? null,
-      });
-      await reportOutbound(job, messageId, 'sent', sent.message_id, null);
+      await reportOutbound(job, messageId, 'sent', last?.message_id ?? externalIdOf(payload.outbound_external_message_id), null);
       return;
     }
 
@@ -1264,7 +1344,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
           });
         }
         if (!textAsCaption && replyText.trim()) {
-          await api.sendMessage(token, { chatId, text: replyText.slice(0, 4096) });
+          await sendReplyText(job, (part) => api.sendMessage(token, { chatId, text: part }), replyText);
         }
         await markOutboundProgress(job, { [OUTBOUND_SENT]: new Date().toISOString() });
       } catch (err) {
@@ -1285,7 +1365,13 @@ async function handleJob(job: ChannelJob): Promise<void> {
       if (!operationId) {
         throw Object.assign(new Error('provider operation job without operation_id'), { permanent: true });
       }
-      await executeProviderOperation(operationContext(), operationId);
+      await executeProviderOperation(operationContext(), operationId, {
+        lastAttempt: job.attempt_count >= job.max_attempts,
+        progress: {
+          read: () => payload[OPERATION_PROGRESS],
+          save: (done) => markOutboundProgress(job, { [OPERATION_PROGRESS]: done }),
+        },
+      });
       return;
     }
 
@@ -1294,7 +1380,10 @@ async function handleJob(job: ChannelJob): Promise<void> {
       if (!job.integration_id) throw Object.assign(new Error('action job without integration'), { permanent: true });
       const actions: unknown[] = Array.isArray(payload.actions) ? payload.actions : [];
       if (!actions.length) return;
-      await executeOutboundActions(operationContext(), job.integration_id, actions, job.provider);
+      await executeOutboundActions(operationContext(), job.integration_id, actions, job.provider, {
+        sent: Number(payload.outbound_actions_next) || 0,
+        record: (sent) => markOutboundProgress(job, { [OUTBOUND_ACTIONS_NEXT]: sent }),
+      });
       return;
     }
 
@@ -1334,11 +1423,41 @@ async function handleJob(job: ChannelJob): Promise<void> {
   }
 }
 
-async function processBatch(): Promise<number> {
-  if (!(await ensureCoreAuthReady())) return 0;
-  const jobs = await claimChannelJobs(sb, WORKER_ID, BATCH_SIZE, LEASE_SECONDS, null);
+/** Told to stop (stopChannelsWorker): nothing more is claimed or started. */
+let stopping = false;
+/** Jobs of the current batch that are claimed and not started. */
+let untouched: ChannelJob[] = [];
+/** Ends the loop's wait for work, when it is in one. */
+let wake: (() => void) | null = null;
 
-  for (const [position, job] of jobs.entries()) {
+/**
+ * Gives the jobs of the batch that were not started back to the queue, without
+ * spending an attempt, instead of letting them sit out the lease (other
+ * workspaces' replies among them).
+ */
+async function handBackUntouched(reason: string, delaySeconds?: number): Promise<void> {
+  for (const job of untouched.splice(0)) {
+    await releaseChannelJob(sb, job, `not started: ${reason}`, delaySeconds).catch((releaseErr) => {
+      console.error(`[channels-worker] job ${job.id} could not be handed back:`, (releaseErr as Error)?.message || releaseErr);
+    });
+  }
+}
+
+/** The batch's rest goes to the worker that takes over; the job under way ends in the loop. */
+async function stopChannelsWorker(): Promise<void> {
+  stopping = true;
+  wake?.();
+  await handBackUntouched('the worker is stopping', 0);
+}
+
+async function processBatch(): Promise<number> {
+  if (!(await ensureCoreAuthReady()) || stopping) return 0;
+  const jobs = await claimChannelJobs(sb, WORKER_ID, BATCH_SIZE, LEASE_SECONDS, null);
+  untouched = [...jobs];
+  // Told while it was claiming.
+  if (stopping) await handBackUntouched('the worker is stopping', 0);
+
+  for (let job = untouched.shift(); job; job = untouched.shift()) {
     const startedAt = Date.now();
     try {
       await handleJob(job);
@@ -1362,14 +1481,7 @@ async function processBatch(): Promise<number> {
           latencyMs: Date.now() - startedAt,
         });
         console.error(`[channels-worker] job ${job.id} (${job.job_type}) requeued without penalty: ${message}`);
-        // The rest of the batch was claimed but never started: hand it back
-        // now, without spending a retry, instead of letting it sit out the
-        // lease (other workspaces' replies among it).
-        for (const untouched of jobs.slice(position + 1)) {
-          await releaseChannelJob(sb, untouched, `not started: ${message}`).catch((releaseErr) => {
-            console.error(`[channels-worker] job ${untouched.id} could not be handed back:`, (releaseErr as Error)?.message || releaseErr);
-          });
-        }
+        await handBackUntouched(message);
         break;
       }
 
@@ -1408,6 +1520,20 @@ async function processBatch(): Promise<number> {
         ).catch((reportErr) => {
           console.error(`[channels-worker] outbound failure report failed for job ${job.id}:`, reportErr);
         });
+      } else if (outcome === 'failed' && (job.payload as ChannelJobPayload | null)?.operation_id && !isCoreGone(err)) {
+        // An operation whose job is over is over too: while it stays open,
+        // Core refuses every later one of its kind for this integration. One
+        // Core has already closed stays as it is.
+        await coreCall('/internal/channels/operation-result', {
+          operation_id: job.payload.operation_id,
+          status: 'failed',
+          error_code: err instanceof PermanentOperationError ? err.code : 'provider_operation_failed',
+          error_message: message.slice(0, 500),
+          // The files a fetch settled before it ended keep their outcome.
+          ...(Array.isArray(job.payload[OPERATION_PROGRESS]) ? { result: { outcomes: job.payload[OPERATION_PROGRESS] } } : {}),
+        }).catch((reportErr) => {
+          console.error(`[channels-worker] operation failure report failed for job ${job.id}:`, reportErr);
+        });
       }
       console.error(`[channels-worker] job ${job.id} (${job.job_type}) ${outcome}: ${message}`);
     }
@@ -1430,8 +1556,10 @@ export const __channelsWorkerTesting = {
     masterKey = input.masterKey ?? 'test-master-key';
     coreAuthReady = false;
     lastCoreAuthCheckAt = 0;
+    stopping = false;
   },
   processBatch,
+  stop: stopChannelsWorker,
   ensureCoreAuthReady,
   isCoreAuthReady: () => coreAuthReady,
 };
@@ -1462,7 +1590,7 @@ export function startChannelsWorker(): void {
 
   console.log('[channels-worker] started', { workerId: WORKER_ID, batch: BATCH_SIZE });
 
-  let stopping = false;
+  stopping = false;
 
   let heartbeat: ReturnType<typeof setInterval> | null = null;
   if (HEARTBEAT_ENABLED) {
@@ -1504,17 +1632,20 @@ export function startChannelsWorker(): void {
       // A throwing poll counts as idle on purpose: if the database or a
       // provider is down, hammering it every 1.5s makes the outage worse.
       // Recovery is still prompt — the first successful batch resets to 50ms.
-      await new Promise((resolve) => setTimeout(resolve, backoff.next(!failed && processed > 0)));
+      if (stopping) break;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, backoff.next(!failed && processed > 0));
+        wake = () => { clearTimeout(timer); resolve(); };
+      });
+      wake = null;
     }
   };
 
-  const shutdown = () => {
-    stopping = true;
+  const running = loop();
+  // SIGTERM/SIGINT: the job under way finishes, then the process exits.
+  onProcessShutdown('channels', async () => {
     if (heartbeat) clearInterval(heartbeat);
-    console.log('[channels-worker] shutting down');
-  };
-  process.on('SIGTERM', shutdown);
-  process.on('SIGINT', shutdown);
-
-  void loop();
+    await stopChannelsWorker();
+    await running;
+  });
 }

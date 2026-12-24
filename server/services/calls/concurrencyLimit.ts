@@ -111,14 +111,14 @@ export async function checkPlanConcurrencyCeiling(
  * widget-knob denial (`{ error: 'limit_reached', kind: 'concurrent' }`,
  * HTTP 429) so callers can distinguish "platform-admin widget knob"
  * from "plan ceiling" without parsing free-form messages.
+ * `visitor: true` for a visitor of the workspace's site (the call widget),
+ * who is told which limit it was, never the plan or its numbers.
  */
-export function planConcurrencyDenialBody(decision: PlanConcurrencyDecision) {
+export function planConcurrencyDenialBody(decision: PlanConcurrencyDecision, opts: { visitor?: boolean } = {}) {
   return {
     error: decision.reason,
     capability: 'max_concurrent_calls',
-    limit: decision.limit,
-    used: decision.used,
-    plan: decision.plan,
+    ...(opts.visitor ? {} : { limit: decision.limit, used: decision.used, plan: decision.plan }),
     upgrade_required: decision.reason === 'plan_limit_reached' || decision.reason === 'plan_forbidden',
   };
 }

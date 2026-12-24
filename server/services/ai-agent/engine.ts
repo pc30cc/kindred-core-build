@@ -13,6 +13,9 @@
  *   - answer_only_from_kb → no LLM call without a Q&A/KB match
  *   - human_request keyword → handoff, no LLM call
  *   - per-conversation cap, per-hour cap, pending handoff all enforced
+ *   - a turn that may not open its Run (no AI credit, no priced provider)
+ *     hands the visitor to the team: never silence
+ *   - a chat a person holds is theirs (conversationHold.ts)
  *
  * Phase 5 — staged extraction. runInternal() used to be a single ~1270-line
  * function; its exact original logic now lives, byte-for-byte unchanged,
@@ -23,6 +26,7 @@
  * stage produces a terminal MaybeRunResult (mirroring the original's early
  * `return` statements exactly). No behavior change.
  */
+import { randomUUID } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
 import type { RetrievedSource } from './retrieval.js';
 import type { MaybeRunInput, MaybeRunResult } from './engine/types.js';
@@ -31,10 +35,14 @@ import { runContextStage } from './engine/contextStage.js';
 import { runAutomationStage } from './engine/automationStage.js';
 import { runRuntimeDecisionStage } from './engine/runtimeDecisionStage.js';
 import { runRetrievalStage } from './engine/retrievalStage.js';
-import { runAnswerStage } from './engine/answerStage.js';
+import { runAnswerStage, sendOffTopicDecline } from './engine/answerStage.js';
 import { runGenerationStage } from './engine/generationStage.js';
 import { runDeliveryStage } from './engine/deliveryStage.js';
-import { logRun } from './logs.js';
+import { logRun, type LogRunInput } from './logs.js';
+import { heldReason } from './conversationHold.js';
+import { checkGenerationFreshness } from './freshness.js';
+import { detectLimitErrorReason, runLimitHandoff, type LimitReason } from './limitHandoff.js';
+import { redactSecrets } from '../../lib/redactSecrets.js';
 import { resolveAIConfig } from '../ai/index.js';
 import { routeEntriesOf } from '../ai/routing.js';
 import {
@@ -57,6 +65,9 @@ export type { MaybeRunInput, MaybeRunResult } from './engine/types.js';
  */
 const inFlightByConversation = new Map<string, Promise<unknown>>();
 
+/** A file sent without a word asks nothing, so it never stands in for the question before it. */
+const asksSomething = (input: MaybeRunInput): boolean => !!input.visitorMessageId && !!(input.question || '').trim();
+
 export async function maybeRunAiAssistantAfterVisitorMessage(
   config: ServerConfig,
   input: MaybeRunInput,
@@ -65,7 +76,7 @@ export async function maybeRunAiAssistantAfterVisitorMessage(
   if (convId) {
     // Register the message BEFORE any awaiting, so a burst partner that is
     // already sleeping in its debounce window sees it and stands down.
-    if (input.visitorMessageId) noteVisitorMessage(convId, input.visitorMessageId);
+    if (asksSomething(input)) noteVisitorMessage(convId, input.visitorMessageId!);
     const prior = inFlightByConversation.get(convId);
     if (prior) await prior.catch(() => {});
   }
@@ -88,10 +99,10 @@ async function runGuarded(
     // three short messages; answering the first fragment reads as a bot.
     // An operator-forced turn is not a burst fragment: the operator already
     // decided this is the moment to answer, so no debounce is applied.
-    if (input.conversationId && input.visitorMessageId && !input.operatorReplyNow) {
+    if (input.conversationId && asksSomething(input) && !input.operatorReplyNow) {
       const burst = await coalesceVisitorBurst({
         conversationId: input.conversationId,
-        visitorMessageId: input.visitorMessageId,
+        visitorMessageId: input.visitorMessageId!,
       });
       if (!burst.proceed) {
         return { ran: false, action: 'skipped', reason: 'superseded_by_newer_message' };
@@ -132,7 +143,14 @@ async function runInternal(
   // here, BEFORE the first billable AI operation (retrieval embeddings), and
   // carried through retrieval, generation, retries and fallbacks so no
   // component of the turn is billed outside this Run.
-  const runCtx = await openTurnRun(config, input);
+  let runCtx: AiRunContext | null;
+  try {
+    runCtx = await openTurnRun(config, input);
+  } catch (err: unknown) {
+    // "AI reply now" tells the operator who pressed it.
+    if (input.operatorReplyNow) throw err;
+    return runTurnWithoutAi(config, input, pre, err);
+  }
   if (runCtx) input.runCtx = runCtx;
 
   try {
@@ -170,13 +188,17 @@ async function openTurnRun(
     /* fall through: billing decides how to treat a missing estimate */
   }
 
+  // Each press of "AI reply now" is a new answer, so a new billable operation;
+  // only a retry of the same press carries the same id.
+  const forcedRequest = input.operatorReplyNow ? input.operatorRequestId || randomUUID() : null;
+
   try {
     return await beginAiRunGuarded(config, {
       workspaceId: input.workspaceId,
-      // Stable business identity: the visitor message (or the operator-forced
-      // turn on that message). A retry of the same turn resumes the same Run.
+      // Stable business identity: the visitor message (or the operator's
+      // request on that message). A retry of the same turn resumes the same Run.
       operationKey: input.operatorReplyNow
-        ? `agent_turn_forced:${input.conversationId}:${input.visitorMessageId}`
+        ? `agent_turn_forced:${input.conversationId}:${input.visitorMessageId}:${forcedRequest}`
         : `agent_turn:${input.conversationId}:${input.visitorMessageId}`,
       payload: {
         workspaceId: input.workspaceId,
@@ -185,6 +207,7 @@ async function openTurnRun(
         question: input.question,
         locale: input.locale ?? null,
         operatorReplyNow: !!input.operatorReplyNow,
+        ...(forcedRequest ? { operatorRequest: forcedRequest } : {}),
       },
       entryPoint: input.operatorReplyNow ? 'agent_reply_now' : 'agent_turn',
       channel: 'widget',
@@ -224,16 +247,95 @@ async function closeTurnRun(
   }
 }
 
+/** The stages that cost nothing: the state of the chat, the owner's automations, and what this turn should do. */
+async function decideTurn(config: ServerConfig, input: MaybeRunInput, pre: PreflightResult) {
+  const ctxStage = await runContextStage(config, input, pre);
+  const auto = await runAutomationStage(config, input, pre, ctxStage);
+  const decisionStage = await runRuntimeDecisionStage(config, input, pre, ctxStage, auto);
+  return { ctxStage, auto, decisionStage };
+}
+
+/**
+ * A turn whose Run was refused: the workspace's AI credit is used up, or no
+ * model of its route has a provider and a price. The visitor is never left in
+ * silence for it. Everything that needs no AI still runs (the owner's
+ * automations, a request for a person, the fixed reply to a declined topic),
+ * and a turn that would have answered goes to the team, once
+ * (limitHandoff.ts). A suggestion turn has only the operator waiting, so it
+ * just records why there is none.
+ */
+async function runTurnWithoutAi(
+  config: ServerConfig,
+  input: MaybeRunInput,
+  pre: PreflightResult,
+  cause: unknown,
+): Promise<MaybeRunResult> {
+  const reason: LimitReason = detectLimitErrorReason(cause) ?? 'no_ai_provider';
+  const message = (cause as { message?: string } | null)?.message || reason;
+  console.warn('[ai-agent] turn refused before any AI work:', message);
+
+  const { ctxStage, auto, decisionStage } = await decideTurn(config, input, pre);
+  if ('terminal' in decisionStage) return decisionStage.terminal;
+
+  const { workspaceId, conversationId, visitorMessageId } = input;
+  const { settings } = pre;
+  const { state, locale, languageMeta } = ctxStage;
+  const question = (input.question || '').trim();
+  const log = (row: Pick<LogRunInput, 'runType' | 'status' | 'skipReason'>) => logRun(config, {
+    workspaceId, conversationId, visitorMessageId,
+    mode: settings.mode,
+    inputText: question,
+    errorMessage: message,
+    metadata: { language: languageMeta, locale, decision_timeline: pre.decisionTimeline },
+    ...row,
+  });
+
+  if (!decisionStage.decision.canAutoReply) {
+    const runId = await log({ runType: 'suggestion', status: 'failed', skipReason: reason });
+    return { ran: false, action: 'failed', reason, runId };
+  }
+
+  if (ctxStage.topTopicAction === 'decline') {
+    const declined = await sendOffTopicDecline(config, input, pre, ctxStage, {
+      reason: 'topic_decline',
+      metadata: {
+        topics: ctxStage.detectedTopicsMeta,
+        message_triggers: auto.triggerMeta,
+        workflows: auto.workflowMeta,
+        decision_timeline: pre.decisionTimeline,
+      },
+    });
+    return declined.terminal;
+  }
+
+  const fresh = await checkGenerationFreshness(config, {
+    workspaceId, conversationId, visitorMessageId,
+    checkpoint: 'pre_generation', settings, assignedTo: state?.assignedTo,
+  });
+  if (!fresh.fresh) {
+    const stale = `stale_${fresh.reason || 'superseded'}`;
+    const runId = await log({ runType: 'auto_reply', status: 'skipped', skipReason: stale });
+    return { ran: false, action: 'skipped', reason: stale, runId };
+  }
+
+  const handoff = await runLimitHandoff(config, {
+    workspaceId, conversationId, visitorMessageId, question, locale, reason, settings,
+    extraMetadata: { language: languageMeta, run_refused: true, original_error: redactSecrets(message) },
+  });
+  if (handoff.held === 'person') {
+    return { ran: false, action: 'skipped', reason: heldReason(handoff.held), runId: handoff.runId };
+  }
+  return handoff.committed
+    ? { ran: true, action: 'handoff', reason, runId: handoff.runId, messageId: handoff.messageId }
+    : { ran: true, action: 'failed', reason: 'handoff_state_commit_failed', runId: handoff.runId };
+}
+
 async function runStages(
   config: ServerConfig,
   input: MaybeRunInput,
   pre: PreflightResult,
 ): Promise<MaybeRunResult> {
-  const ctxStage = await runContextStage(config, input, pre);
-
-  const auto = await runAutomationStage(config, input, pre, ctxStage);
-
-  const decisionStage = await runRuntimeDecisionStage(config, input, pre, ctxStage, auto);
+  const { ctxStage, auto, decisionStage } = await decideTurn(config, input, pre);
   if ('terminal' in decisionStage) return decisionStage.terminal;
 
   const retrieval = await runRetrievalStage(config, input, pre, ctxStage);

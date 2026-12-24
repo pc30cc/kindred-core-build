@@ -307,6 +307,24 @@ describe('POST /api/team-calls — placing a call', () => {
     expect(h.db.tables.call_sessions).toHaveLength(0);
   });
 
+  it('reads the callee in either letter case: the hidden rule, the call to oneself and the row', async () => {
+    const callee = 'abcdefab-cdef-4abc-8def-abcdefabcdef';
+    h.db.tables.workspace_members.push({ workspace_id: WS, user_id: callee, role: 'agent', suspended_at: null });
+    h.db.tables.workspace_member_hidden_pairs = [{ workspace_id: WS, user_a: CALLER, user_b: callee }];
+    const hidden = await place({ callee_id: callee.toUpperCase() });
+    expect(hidden.status).toBe(403);
+    expect(hidden.body.error).toBe('not_a_member');
+    const self = await place({ callee_id: callee.toUpperCase() }, callee);
+    expect(self.status).toBe(400);
+    expect(self.body.error).toBe('invalid_params');
+    expect(h.db.tables.call_sessions).toHaveLength(0);
+
+    h.db.tables.workspace_member_hidden_pairs = [];
+    const placed = await place({ callee_id: callee.toUpperCase() });
+    expect(placed.status, JSON.stringify(placed.body)).toBe(201);
+    expect(teamMeta(placed.body.call.id).callee_user_id).toBe(callee);
+  });
+
   it('needs team_calls in the plan', async () => {
     h.plan = { allowed: false, reason: 'feature_not_in_plan' };
     const res = await place();

@@ -121,6 +121,12 @@ public sealed class LiveCall
     /// <summary>The desk call under way (answered in the call center or joined after a hand-over), if any.</summary>
     public static string? DeskCallId => _current?._desk?.CallId;
 
+    /// <summary>
+    /// The desk call with this id, once it was handed to a colleague and while
+    /// this operator is still in it: they can leave it, no longer end it.
+    /// </summary>
+    public static LiveCall? HandedOn(string callId) => _current is { IsTransferred: true } c && c._desk?.CallId == callId ? c : null;
+
     /// <summary>That call as the desk knew it when answered: to show it again from the call center.</summary>
     public static CallSession? DeskSession => _current?._desk?.Session;
 

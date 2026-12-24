@@ -154,17 +154,12 @@ describe('worker boundary', () => {
   });
 
   // The behavioral proof that routing cannot erase a concurrent
-  // offline-screen claim lives in src/test/channels/chatRoutingMetadata.test.ts.
+  // offline-screen claim lives in src/test/channels/chatRoutingMetadata.test.ts;
+  // that the screen is claimed before it is queued, once per window, in
+  // src/test/integration/channelAwayNotice.pg.test.ts.
   it('never writes a whole conversations.metadata document from routing', () => {
     expect(chatRoutingSource).toContain('patchConversationMetadata(config, conversationId, {');
     expect(chatRoutingSource).not.toMatch(/\.from\('conversations'\)[\s\S]{0,120}\.update\(\{\s*metadata/);
-  });
-
-  it('claims the Telegram offline screen before enqueueing it', () => {
-    expect(telegramOfflineDeliverySource).toContain(".eq('metadata', metadata)");
-    expect(telegramOfflineDeliverySource).toContain('telegram_offline_notice_claim: claimId');
-    expect(telegramOfflineDeliverySource.indexOf(".update({ metadata: nextMetadata })"))
-      .toBeLessThan(telegramOfflineDeliverySource.indexOf('await enqueueProviderActions'));
   });
 
   it('applies the offline keyboard immediately without a typing delay', () => {

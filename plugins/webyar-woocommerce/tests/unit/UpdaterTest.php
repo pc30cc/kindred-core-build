@@ -203,6 +203,22 @@ final class UpdaterTest extends TestCase {
 		$this->assertSame( array(), $GLOBALS['__webyar_test_downloaded'] );
 	}
 
+	public function test_a_release_older_than_the_installed_one_is_refused_before_download(): void {
+		// Every release has the same package path, and an old one is signed as
+		// well as a new one: only the version tells them apart.
+		$result = $this->download( self::PACKAGE, array( 'version' => '1.0.9' ) );
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( array(), $GLOBALS['__webyar_test_downloaded'] );
+		$this->assertSame( 'older_release', Updater::status()['code'] );
+		$this->assertStringContainsString( 'older than the installed', Updater::status_label( 'older_release' ) );
+	}
+
+	public function test_the_installed_version_can_be_installed_again(): void {
+		$file = $this->download( self::PACKAGE, array( 'version' => WEBYAR_WC_VERSION ) );
+		$this->assertIsString( $file );
+		unlink( $file );
+	}
+
 	public function test_an_unsigned_release_is_never_downloaded(): void {
 		$this->serve( $this->manifest_body(), null );
 		$GLOBALS['__webyar_test_downloaded'] = array();

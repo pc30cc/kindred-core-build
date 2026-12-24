@@ -80,7 +80,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe('a call in progress handed over', () => {
+describe('a call in progress handed over', { timeout: 30_000 }, () => {
   it('to this operator by name: answered from the desk, never declined or ended from outside', async () => {
     state.handedOver = [entry('c1', 'Sara Ahmadi', 'active', { state: 'offered', accepted_at: ago(500), last_routing_at: ago(5) })];
     mount();

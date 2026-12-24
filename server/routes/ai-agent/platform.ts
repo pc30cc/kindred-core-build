@@ -12,7 +12,7 @@ import {
   getPlatformAiAgentSettings,
   updatePlatformAiAgentSettings,
 } from '../../services/ai-agent/platformSettings.js';
-import { resolveCurrentUserId } from './shared.js';
+import { resolveCurrentUserId, sendUnresolvedUser } from './shared.js';
 import { getServiceClient } from '../../supabase.js';
 import { readRows } from '../../lib/pagedRows.js';
 import { publishCacheInvalidation } from '../../lib/cacheBus.js';
@@ -76,9 +76,9 @@ const settingsPatchSchema = z.object({
  */
 async function requireAiAgentPlatformAdmin(req: Request, res: Response): Promise<string | null> {
   const config = (req as ConfiguredRequest).serverConfig as ServerConfig;
-  const { userId } = await resolveCurrentUserId(req, config);
+  const { userId, reason } = await resolveCurrentUserId(req, config);
   if (!userId) {
-    res.status(401).json({ error: 'unauthenticated' });
+    sendUnresolvedUser(res, reason);
     return null;
   }
   const ok = await canAccessAiAgentPlatformPagesServer(config, userId).catch(() => false);
@@ -109,8 +109,8 @@ platformRouter.get('/platform/settings', async (req: Request, res: Response) => 
 // the settings it knows (400 for a wrong value); ignores unknown keys.
 platformRouter.patch('/platform/settings', async (req: Request, res: Response) => {
   const config = (req as ConfiguredRequest).serverConfig as ServerConfig;
-  const { userId } = await resolveCurrentUserId(req, config);
-  if (!userId) return res.status(401).json({ error: 'unauthenticated' });
+  const { userId, reason } = await resolveCurrentUserId(req, config);
+  if (!userId) return sendUnresolvedUser(res, reason);
   const parsed = settingsPatchSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     return res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten().fieldErrors });

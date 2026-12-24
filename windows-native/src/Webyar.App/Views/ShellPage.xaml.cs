@@ -8,6 +8,7 @@ using Microsoft.Windows.AppNotifications;
 using Webyar.App.Helpers;
 using Webyar.App.Services;
 using Webyar.Core.Api;
+using Webyar.Core.Calls;
 using Webyar.Core.Inbox;
 using Webyar.Core.Localization;
 
@@ -22,8 +23,7 @@ public sealed partial class ShellPage : Page
     private DateTimeOffset _ringSince;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _ringTimer;
 
-    /// <summary>How long the banner keeps chiming; the server treats a 45 s ring as missed.</summary>
-    private static readonly TimeSpan RingFor = TimeSpan.FromSeconds(45);
+    private readonly RingTurns _turns = new();
 
     public ShellPage()
     {
@@ -110,7 +110,31 @@ public sealed partial class ShellPage : Page
         StopRinging();
         StopCalls();
         Inbox?.Teardown();
+        LeavePage();
     }
+
+    /// <summary>
+    /// The page on show stops its pollers, timers and handlers when it is
+    /// navigated away from, and the shell going tells it nothing: so the shell
+    /// goes to an empty page first.
+    /// </summary>
+    private void LeavePage()
+    {
+        if (ContentFrame.Content is null || IsEmptied) return;
+        try
+        {
+            ContentFrame.Navigate(typeof(Page));
+            ContentFrame.BackStack.Clear();
+        }
+        catch (Exception e)
+        {
+            // Signing out or switching goes on whatever the page did on its way out.
+            Log.Error("leave page", e);
+        }
+    }
+
+    /// <summary>The shell is going: its frame holds the empty page.</summary>
+    private bool IsEmptied => ContentFrame.Content?.GetType() == typeof(Page);
 
     /// <summary>
     /// Ctrl+1…8 go to the sections, as ⌘1…8 on the Mac: the open, pending and
@@ -463,9 +487,12 @@ public sealed partial class ShellPage : Page
     {
         if (_refreshingWorkspaces) return;
         _refreshingWorkspaces = true;
+        var scope = Host.Scope;
         try
         {
             var fresh = await Host.Api.WorkspacesAsync();
+            // Signed out or switched meanwhile: the list belongs to the session that asked.
+            if (Host.Scope != scope) return;
             Log.Write($"workspaces: {fresh.Count}");
             if (fresh.Count > 0 && !fresh.Select(w => w.Id).SequenceEqual(Host.Workspaces.Select(w => w.Id)))
             {
@@ -541,6 +568,8 @@ public sealed partial class ShellPage : Page
 
     private void SyncSelection()
     {
+        // Not a section: selecting one would open it again.
+        if (IsEmptied) return;
         // Any inbox, queue or channel item stays selected while the inbox page shows it.
         if (ContentFrame.Content is InboxPage && Nav.SelectedItem is NavigationViewItem { Tag: string t } && (t == "inbox" || t.StartsWith("inbox/", StringComparison.Ordinal) || t.StartsWith("channel/", StringComparison.Ordinal))) return;
         object want = ContentFrame.Content switch
@@ -580,12 +609,10 @@ public sealed partial class ShellPage : Page
         Ring(entry);
     }
 
-    /// <summary>After one call leaves the line, rings the next one that is still new enough to ring.</summary>
+    /// <summary>After one call leaves the line or is seen to, rings the next one that is still new enough to ring.</summary>
     private void RingNext()
     {
-        var now = DateTimeOffset.Now;
-        var next = Host.CallQueue?.Queue.FirstOrDefault(e => e.CreatedAt is { } at && now - at < RingFor);
-        if (next is not null) Ring(next);
+        if (_turns.Next(Host.CallQueue?.Queue, DateTimeOffset.Now) is { } next) Ring(next);
     }
 
     private void Ring(QueueEntry entry)
@@ -622,7 +649,7 @@ public sealed partial class ShellPage : Page
         t.Tick += (_, _) =>
         {
             // Keep ringing like a phone until someone acts, then fall silent but leave the banner up.
-            if (_ringing is null || DateTimeOffset.Now - _ringSince > RingFor) { t.Stop(); return; }
+            if (_ringing is null || DateTimeOffset.Now - _ringSince > RingTurns.RingFor) { t.Stop(); return; }
             if (Host.Settings.NotificationSound && !LiveCall.IsBusy) Chime.Play();
         };
         return t;
@@ -645,9 +672,7 @@ public sealed partial class ShellPage : Page
 
     private void OnCallBarOpen(object sender, RoutedEventArgs e)
     {
-        if (_ringing is not { } entry) return;
-        StopRinging();
-        OpenCallCenter(page => page.Select(entry.CallSessionId));
+        if (_ringing is { } entry) OpenCall(entry.CallSessionId);
     }
 
     private async void OnCallBarReject(object sender, RoutedEventArgs e)
@@ -655,6 +680,7 @@ public sealed partial class ShellPage : Page
         if (_ringing is not { } entry || Host.Workspace is not { } ws) return;
         CallBarAnswer.IsEnabled = CallBarReject.IsEnabled = false;
         _ringTimer?.Stop();
+        _turns.SeenTo(entry.CallSessionId);
         try
         {
             await Host.Api.RejectCallAsync(ws.Id, entry.CallSessionId);
@@ -663,7 +689,12 @@ public sealed partial class ShellPage : Page
         {
             Log.Error("reject call", ex);
         }
-        StopRinging();
+        // A poll during the reject may already have moved the banner on to the next caller.
+        if (_ringing?.CallSessionId == entry.CallSessionId)
+        {
+            StopRinging();
+            RingNext();
+        }
         Host.CallQueue?.Kick();
     }
 
@@ -679,10 +710,15 @@ public sealed partial class ShellPage : Page
         DispatcherQueue.TryEnqueue(() => { if (ContentFrame.Content is CallCenterPage page) then(page); });
     }
 
-    /// <summary>A toast for a call was clicked: open the desk on that call.</summary>
+    /// <summary>Opened from the banner or its toast: the desk on that call, and the banner to the next caller.</summary>
     public void OpenCall(string callId)
     {
-        if (_ringing?.CallSessionId == callId) StopRinging();
+        _turns.SeenTo(callId);
+        if (_ringing?.CallSessionId == callId)
+        {
+            StopRinging();
+            RingNext();
+        }
         OpenCallCenter(page => page.Select(callId));
     }
 
@@ -898,8 +934,7 @@ public sealed partial class ShellPage : Page
 
     private void OnRestartToUpdate(object sender, RoutedEventArgs e)
     {
-        App.Current.PrepareForUpdate();
-        Host.Updates.ApplyAndRestart();
+        App.Current.RestartToUpdate();
     }
 
     private void CheckWindowsNotifications()

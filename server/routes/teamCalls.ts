@@ -263,7 +263,9 @@ async function current(config: ServerConfig, row: TeamCallRow): Promise<TeamCall
 // ═══ POST /api/team-calls ═══════════════════════════════════════════
 const createSchema = z.object({
   workspace_id: z.string().uuid(),
-  callee_id: z.string().uuid(),
+  // As the database writes it (lower case): it is compared as text with the
+  // caller's id and the hidden pairs, and stored in the call's metadata.
+  callee_id: z.string().uuid().toLowerCase(),
   channel: z.enum(['audio', 'video']),
 });
 

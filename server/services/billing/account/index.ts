@@ -943,7 +943,12 @@ export async function handleAccountPaymentWebhook(
     }
     if (!refundId || amount === null || !Number.isFinite(amount) || amount <= 0) return 'ignored';
     const { data, error } = await getServiceClient(config).rpc(call.name, call.args);
-    if (error) throw new Error(error.message || 'refund failed');
+    if (error) {
+      if (error.message?.includes('billing_refund_unsettled_payment')) {
+        console.warn(`[billing-account] refund ${refundId} payment=${payment.id} provider=${payment.provider}: the payment is ${payment.status}, not settled; not acknowledged, so the gateway sends it again`);
+      }
+      throw new Error(error.message || 'refund failed');
+    }
     const res = asRecord(data);
     // A running total already covered (an earlier total, or this one again): nothing taken.
     if (res.ignored === true) return 'ignored';
@@ -1083,21 +1088,32 @@ async function afterCardRefund(config: ServerConfig, payment: AccountPaymentRow,
   }
 }
 
-/** The account payment a provider transaction settled (refunds name the transaction, not our id). */
+/**
+ * The account payment a provider transaction is about (refunds name the
+ * transaction, not our id). `provider_payment_id` is written when a payment
+ * is confirmed. A Paddle payment's stored reference is the transaction itself,
+ * so one that is not confirmed yet is found by it: its refund is then refused
+ * (billing_refund_unsettled_payment) and delivered again, never taken for
+ * another installation's.
+ */
 export async function findAccountPaymentByProviderPayment(
   config: ServerConfig,
   providerName: string,
   providerPaymentId: string,
 ): Promise<AccountPaymentRow | null> {
   if (!providerPaymentId) return null;
-  const { data, error } = await getServiceClient(config)
-    .from('billing_account_payments')
-    .select('*')
-    .eq('provider', providerName)
-    .eq('provider_payment_id', providerPaymentId)
-    .maybeSingle();
-  if (error) dbError(error, 'payment read failed');
-  return data ? toPayment(data as Record<string, unknown>) : null;
+  const columns = CARD_EVENT_PROVIDERS.has(providerName) ? ['provider_payment_id', 'provider_ref'] : ['provider_payment_id'];
+  for (const column of columns) {
+    const { data, error } = await getServiceClient(config)
+      .from('billing_account_payments')
+      .select('*')
+      .eq('provider', providerName)
+      .eq(column, providerPaymentId)
+      .maybeSingle();
+    if (error) dbError(error, 'payment read failed');
+    if (data) return toPayment(data as Record<string, unknown>);
+  }
+  return null;
 }
 
 /** A payment the customer opened a checkout for (as opposed to a charge on a saved card). */

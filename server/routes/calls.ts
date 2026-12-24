@@ -49,7 +49,7 @@ import {
 import { CallProviderNotReadyError, type CallProviderId, type CreateRoomResult } from '../services/calls/providers/types.js';
 import { emitCallMetric } from '../services/calls/metrics.js';
 import { publishConversationEvent } from '../services/realtime/publish.js';
-import { markInCall } from '../services/calls/availability.js';
+import { markInCall, clearInCallOf } from '../services/calls/availability.js';
 import {
   CALL_ERROR_CODES,
   CALL_ERROR_HTTP_STATUS,
@@ -74,7 +74,7 @@ import {
   isRecordingRunning,
   recordingIdOf,
 } from '../services/calls/recordingStart.js';
-import { LIVE_CALL_STATES, isTerminalCallState } from '../services/calls/callStateGuards.js';
+import { LIVE_CALL_STATES, closeQueueEntryOfEndedCall, isTerminalCallState } from '../services/calls/callStateGuards.js';
 import {
   OPERATOR_ROLES,
   canOperateCall,
@@ -649,9 +649,13 @@ callsRouter.post('/:id/reject', async (req, res) => {
     .maybeSingle();
   if (!rejected) return res.status(409).json({ error: 'call_not_active' });
   await recordEvent(ctx.sb, ctx.session.id, 'rejected', 'operator', ctx.userId);
+  // Nobody waits in the line for it any more, and nobody is in it.
+  const config = (req as unknown as ReqWithConfig).serverConfig;
+  await closeQueueEntryOfEndedCall(config, ctx.session.workspace_id, ctx.session.id);
+  void clearInCallOf(config, ctx.session.workspace_id, ctx.session.id);
   if (ctx.session.provider_room_id) {
     try {
-      await resolveCallProvider(ctx.session.provider).closeRoom((req as unknown as ReqWithConfig).serverConfig, ctx.session.provider_room_id);
+      await resolveCallProvider(ctx.session.provider).closeRoom(config, ctx.session.provider_room_id);
     } catch { /* best-effort */ }
   }
   res.json({ ok: true });

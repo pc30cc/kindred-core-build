@@ -123,6 +123,30 @@ describe('language', () => {
   });
 });
 
+describe('an emptied name', () => {
+  it('is not saved, and the page does not say it was', async () => {
+    await mount();
+    expect(screen.getByText(A.autoSaved)).toBeTruthy();
+    type('firstName', ' ');
+    fireEvent.blur(field('firstName'));
+    await settle();
+    expect(saves).toEqual([]);
+    expect(screen.getByRole('alert').textContent).toBe(A.nameRequired);
+    expect(screen.queryByText(A.autoSaved)).toBeNull();
+    expect(screen.getByText(A.saveError)).toBeTruthy();
+    type('firstName', 'Reza');
+    fireEvent.blur(field('firstName'));
+    await waitFor(() => expect(stored.full_name).toBe('Reza Karimi'));
+    await screen.findByText(A.autoSaved);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('takes no more than the server does', async () => {
+    await mount();
+    expect([field('firstName').maxLength, field('lastName').maxLength]).toEqual([60, 60]);
+  });
+});
+
 describe('photo', () => {
   it('one that could not be removed is still there, and it is said', async () => {
     stored.avatar_url = 'https://files.example/a.png';

@@ -18,7 +18,9 @@ vi.mock('@/hooks/useWorkspace', () => ({
 }));
 const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
 vi.mock('@/lib/toast', () => ({ toast }));
-vi.mock('@/features/invitations/InvitationManagement', () => ({ InvitationManagement: () => null }));
+vi.mock('@/features/invitations/InvitationManagement', () => ({
+  InvitationManagement: ({ onCreateDepartment }: { onCreateDepartment?: () => void }) => <button onClick={onCreateDepartment}>first department</button>,
+}));
 vi.mock('@/components/members/MemberChatRouting', () => ({ ChatReceiversNote: () => null, MemberChatRoutingControls: () => null }));
 vi.mock('@/components/members/SeatLocked', () => ({ SeatLockedBadge: () => null, SeatLockedSummary: () => null }));
 vi.mock('@/hooks/useCallCenter', () => ({
@@ -117,6 +119,14 @@ describe('removing and suspending a member', () => {
       expect(screen.queryByRole('alertdialog')).toBeNull();
     });
   }
+});
+
+describe('an invitation that needs the first department', () => {
+  it('opens the form for one', async () => {
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'first department' }));
+    expect(await screen.findByRole('dialog', { name: 'teamDept.dlgNewDept' })).toBeTruthy();
+  });
 });
 
 describe("a member's departments on the team list", () => {

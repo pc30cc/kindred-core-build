@@ -630,7 +630,9 @@ export default function TeamDepartmentsPage() {
         />
       )}
 
-      {wsId && <InvitationManagement workspaceId={wsId} mode="customer_facing" />}
+      {wsId && (
+        <InvitationManagement workspaceId={wsId} mode="customer_facing" onCreateDepartment={() => setShowCreateDept(true)} />
+      )}
 
     </div>
   );

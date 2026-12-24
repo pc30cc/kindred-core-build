@@ -539,6 +539,8 @@ adminRouter.patch('/users/:userId/profile', async (req, res) => {
         return res.status(500).json({ error: error.message });
       }
       const result = Array.isArray(data) ? data[0] : data;
+      // A changed address revoked their sessions.
+      if (result?.changed) void disconnectMember(config, userId);
       return res.json({ success: true, email_changed: !!result?.changed });
     }
 

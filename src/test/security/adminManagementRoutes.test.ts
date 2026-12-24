@@ -137,6 +137,10 @@ vi.mock('../../../server/supabase.js', () => ({
         (db.user_roles ||= []).push({ id: crypto.randomUUID(), user_id: args._user_id, role: 'admin' });
         return { data: true, error: null };
       }
+      if (name === 'admin_change_user_email') {
+        // The same address changes nothing and revokes no session (migration 035).
+        return { data: [{ changed: args._new_email !== 'x@example.com' }], error: null };
+      }
       if (name === 'admin_list_profiles' || name === 'admin_list_workspaces') {
         // The RPC's OWN internal check — proves the route passes the real
         // actor id, not something client-controlled or absent.
@@ -406,6 +410,16 @@ describe('platform admin management routes — authorization', () => {
     expect(revoke.status).toBe(200);
     expect((db.user_roles || []).some((r) => r.user_id === ORDINARY_USER && r.role === 'moderator')).toBe(false);
     // What they joined with that role ends with it.
+    expect(disconnected).toEqual([ORDINARY_USER]);
+  });
+
+  it('an address the admin changes ends the open connections with the sessions; the same address does not', async () => {
+    disconnected.length = 0;
+    const same = await call('PATCH', `/api/admin/users/${ORDINARY_USER}/profile`, 'admin-token', { email: 'x@example.com' });
+    expect(same).toEqual({ status: 200, json: { success: true, email_changed: false } });
+    expect(disconnected).toEqual([]);
+    const changed = await call('PATCH', `/api/admin/users/${ORDINARY_USER}/profile`, 'admin-token', { email: 'y@example.com' });
+    expect(changed).toEqual({ status: 200, json: { success: true, email_changed: true } });
     expect(disconnected).toEqual([ORDINARY_USER]);
   });
 

@@ -14,6 +14,10 @@
  *   WORKER_ID | AI_KB_WORKER_ID               optional
  *   WORKER_INTERVAL_MS | AI_KB_WORKER_INTERVAL_MS | AI_KB_WORKER_POLL_MS
  *   WORKER_LOCK_TTL_SECONDS | AI_KB_WORKER_LOCK_TTL_SECONDS
+ *   AI_RUNTIME_URL, AI_RUNTIME_INTERNAL_SECRET, PLUGIN_SECRETS_MASTER_KEY
+ *                                             optional, the backend's values:
+ *                                             without them what is indexed
+ *                                             gets no vectors
  *   AI_SOURCE_JOB_TYPES                       optional, comma-separated job
  *                                             types (default: by WORKER_KIND,
  *                                             see sourceJobTypesFor)
@@ -33,7 +37,12 @@ function clampInt(v: string | undefined, def: number, min: number, max: number):
   return Math.min(max, Math.max(min, n));
 }
 
-function buildConfig(): ServerConfig {
+/** A trimmed variable; undefined when it is missing or empty. */
+function optionalEnv(name: string): string | undefined {
+  return (process.env[name] || '').trim() || undefined;
+}
+
+export function buildConfig(): ServerConfig {
   const { supabaseUrl, supabaseServiceRoleKey, signingSecret } = workerDatabaseConfig('[ai-source worker]');
   // Anon key is unused by sourceWorker (only service client is used). Keep a
   // safe placeholder so we don't force operators to wire the anon key into
@@ -49,6 +58,12 @@ function buildConfig(): ServerConfig {
     rateLimitWindowMs: 60_000,
     rateLimitMax: 100,
     selfHostBillingUnlimited: selfHostBillingUnlimited(),
+    // What the backend (server/config.ts) reads to embed what this worker
+    // indexes: the AI Runtime, and the key the stored provider keys open with.
+    // Without them the text is indexed without vectors, as before.
+    aiRuntimeBaseUrl: optionalEnv('AI_RUNTIME_URL')?.replace(/\/+$/, ''),
+    aiRuntimeInternalSecret: optionalEnv('AI_RUNTIME_INTERNAL_SECRET'),
+    pluginSecretsMasterKey: optionalEnv('PLUGIN_SECRETS_MASTER_KEY'),
     // Logging switches. These workers build their ServerConfig by hand
     // instead of calling loadConfig(), so without these three lines the
     // request-path logging flags would silently NOT reach the writers this

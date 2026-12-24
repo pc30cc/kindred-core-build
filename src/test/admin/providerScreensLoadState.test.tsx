@@ -7,6 +7,7 @@ import { render, screen, fireEvent, waitFor, cleanup, configure } from '@testing
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
+import { CALL_PERMISSION_KEYS, CALL_PERMISSION_ROLES } from '../../../shared/callPermissions';
 
 const api = vi.hoisted(() => ({
   settings: vi.fn(), roles: vi.fn(), list: vi.fn(), remove: vi.fn(), provider: vi.fn(),
@@ -52,6 +53,21 @@ describe('a workspace card that could not load', () => {
   });
 });
 
+describe('the call permissions', () => {
+  it('a cell no setting changes says its value; the others are buttons', async () => {
+    const row = Object.fromEntries(CALL_PERMISSION_KEYS.map((key) => [key, true]));
+    const none = Object.fromEntries(CALL_PERMISSION_KEYS.map((key) => [key, null]));
+    const all = (v: object) => Object.fromEntries(CALL_PERMISSION_ROLES.map((role) => [role, v]));
+    api.roles.mockResolvedValue({ platform: all(row), workspace: all(none), roles: CALL_PERMISSION_ROLES, permissions: ['can_transfer_calls', 'can_join_queue_calls'] });
+    show(<WorkspaceRolePermissionsCard workspaceId="ws-1" />);
+    // The owner and admins always transfer; sales agents and viewers never can.
+    expect(await screen.findAllByText(permissions.always)).toHaveLength(2);
+    expect(screen.getAllByText(permissions.never)).toHaveLength(2);
+    expect(screen.getAllByRole('button')).toHaveLength(3 + 7);
+    for (const role of CALL_PERMISSION_ROLES) expect(en.admin.voiceVideo.permissions.roles[role], role).toBeTruthy();
+  });
+});
+
 describe('the suppressed addresses', () => {
   it('steps back when the last address of the last page is gone', async () => {
     const all = Array.from({ length: 26 }, (_, i) => ({
@@ -72,12 +88,14 @@ describe('the suppressed addresses', () => {
   });
 });
 
-describe('where the map tiles come from', () => {
-  it('names Map & Geo, whatever tile vendor is saved here', async () => {
+describe('where the map and its tiles come from', () => {
+  it('names Map & Geo, whatever vendor is saved here', async () => {
     api.provider.mockResolvedValue({ provider_name: 'maptiler', config: {}, secretKeysSet: ['api_key'] });
     show(<VisitorIntelligenceSection />);
-    expect(await screen.findByText(en.adminProviders.mapTilesSource.label)).toBeTruthy();
+    // Both rows: where visitors are, and the map's tiles.
+    expect(await screen.findAllByText(en.adminProviders.mapTilesSource.label)).toHaveLength(2);
+    expect(screen.getByText(en.adminProviders.geoSource.note)).toBeTruthy();
     expect(screen.getByText(en.adminProviders.mapTilesSource.note)).toBeTruthy();
-    expect(screen.queryByText(/Silent fallback|falling back to public/)).toBeNull();
+    expect(screen.queryByText(/Silent fallback|falling back to public|Active:/)).toBeNull();
   });
 });

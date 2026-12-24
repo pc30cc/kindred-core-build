@@ -117,6 +117,26 @@ describe('AuthContext handleSignOut — cannot produce a fake signed-out UI stat
     await waitFor(() => expect(screen.getByTestId('session-state').textContent).toBe('signed-out'));
   });
 
+  it('what needs the session is sent before the logout, and one that never answers holds it for a moment only', async () => {
+    const order: string[] = [];
+    fetchMock.mockImplementation((url: string) => {
+      if (String(url).includes('/api/auth/session')) {
+        return Promise.resolve(jsonResponse(200, { user: { id: 'u1', email: 'a@example.com' } }));
+      }
+      order.push('logout');
+      return Promise.resolve(jsonResponse(200, { success: true }));
+    });
+    await renderHarness();
+    await waitFor(() => expect(screen.getByTestId('session-state').textContent).toBe('signed-in'));
+    const { beforeSignOut } = await import('@/features/auth/beforeSignOut');
+    beforeSignOut(async () => { await Promise.resolve(); order.push('hang up'); });
+    beforeSignOut(() => new Promise(() => { /* never answers */ }));
+
+    fireEvent.click(screen.getByText('Sign out'));
+    await waitFor(() => expect(screen.getByTestId('session-state').textContent).toBe('signed-out'), { timeout: 4_000 });
+    expect(order).toEqual(['hang up', 'logout']);
+  });
+
   it('failed server logout (500): local state stays signed-in — no fake signed-out UI while the real session may still be valid', async () => {
     fetchMock.mockImplementation((url: string) => {
       if (String(url).includes('/api/auth/session')) {

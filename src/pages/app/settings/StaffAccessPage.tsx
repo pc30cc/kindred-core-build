@@ -22,6 +22,7 @@ import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { toast } from '@/lib/toast';
+import { SettingsRequestError, settingsErrorMessage } from '@/lib/settingsErrors';
 import { useRequestIdBook } from '@/features/invitations/requestIds';
 import {
   Shield, Search, Crown, Loader2, Trash2, Settings2, Ban, ShieldCheck,
@@ -84,8 +85,8 @@ async function staffApi<T>(path: string, options?: RequestInit): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...options?.headers },
   });
   if (!res.ok) {
-    const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(body.error || `API error: ${res.status}`);
+    const body = await res.json().catch(() => null);
+    throw new SettingsRequestError(body?.error || `HTTP ${res.status}`, res.status);
   }
   return res.json();
 }
@@ -136,8 +137,7 @@ export default function StaffAccessPage() {
   // Admins are the owner's to manage (server/routes/workspaceMembers.ts): an
   // admin is offered neither the role nor a menu on another admin.
   const managesAdmins = allMembers.find((m) => m.user_id === user?.id)?.role !== 'admin';
-  const failed = (e: Error) =>
-    toast.error(e.message === 'FORBIDDEN_ROLE_ESCALATION' ? t('staffAccess.adminsByOwner') : e.message);
+  const failed = (e: Error) => toast.error(settingsErrorMessage(e, t));
 
   const updateRole = useMutation({
     mutationFn: async ({ memberId, newRole }: { memberId: string; newRole: string }) => {

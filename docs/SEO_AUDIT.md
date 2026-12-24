@@ -108,10 +108,13 @@ the actual crawl happens in a separate worker process/container.
   of the plan's `seo_max_total_bytes` (never over 50 MB, unpacked) and half of
   its time, so pages always have the rest. A sitemap there was no room for is
   left out, not reported as an error; the crawl is then cut short by that limit.
+  So is one whose site announces more than 20 sitemaps, or more than 20,000
+  addresses in one of them (`max_sitemaps`); the others are read all the same.
   Everything a crawl downloads counts, a page given up as too large included.
 - **A crawl that a limit cut short** keeps which one in `seo_crawls.truncated_by`
   (migration 399b): `max_pages`, `max_depth` (links past the plan's number of
-  clicks were left), `max_duration` or `max_total_bytes`. The report then says
+  clicks were left), `max_duration`, `max_total_bytes` or `max_sitemaps` (named
+  only when no limit of the plan left anything out). The report then says
   that it is on a part of the site (`seo.partial`), and no address is marked
   removed: a page that was not reached is not a page that is gone. An address
   with no room at first that was visited after all does not count, nor does one
@@ -184,6 +187,12 @@ image). Env vars: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (required),
   started a second time beside the first. Every claim has a holder id of its
   own, also within one process: a run that lost its job stops, without ending
   the job or writing results.
+- A run ends with its job. The database closes the run in the step that ends the
+  job (trigger `background_jobs_seo_run_ends_t`, migration 416e): cancelled with
+  a cancelled job, failed otherwise, with the job's error. What the worker wrote
+  before stays. When the worker is stopped during every attempt of a job (a
+  deploy, memory), the queue gives the job up at the next poll. An open run takes
+  one of the workspace's places, so none may stay behind.
 - **A crawl that read no page is a failure**, never an audit with a score: the
   site is down, unknown to the DNS, closed by its robots.txt or guarded against
   bots, or its home page leads to another site or is no web page

@@ -2,6 +2,7 @@ package com.platform.app.feature.team
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.platform.app.core.WorkspaceRows
 import com.platform.app.core.model.Colleague
 import com.platform.app.core.net.ServerApi
 import com.platform.app.i18n.Language
@@ -31,7 +32,7 @@ sealed interface ColleaguesState {
 class ColleaguesViewModel(
     private val api: ServerApi,
     private val language: () -> Language,
-) : ViewModel() {
+) : ViewModel(), WorkspaceRows {
 
     private val _state = MutableStateFlow<ColleaguesState>(ColleaguesState.Loading)
     val state: StateFlow<ColleaguesState> = _state.asStateFlow()
@@ -60,6 +61,17 @@ class ColleaguesViewModel(
         loaded = null
         _total.value = 0
         load()
+    }
+
+    override fun unbind(): Boolean {
+        if (workspaceId == null) return false
+        workspaceId = null
+        _query.value = ""
+        loaded = null
+        _total.value = 0
+        _refreshing.value = false
+        _state.value = ColleaguesState.Loading
+        return true
     }
 
     fun setQuery(value: String) {

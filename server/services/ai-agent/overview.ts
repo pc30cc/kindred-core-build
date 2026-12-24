@@ -10,11 +10,56 @@ import { getServiceClient } from '../../supabase.js';
 import { getOrCreateSettings } from './settings.js';
 import { promptGuidanceRules } from './prompt.js';
 import { getKnowledgeIndexStatus } from './knowledgeIndex/sync.js';
+import type { TopicRecord } from './topics/types.js';
+import type { RuntimeEvaluationContext } from './runtime/types.js';
+import type { ToolRequest } from './runtime/toolRuntime.js';
+import type { buildTriggerMetadata } from './runtime/triggerRuntime.js';
+import type { buildWorkflowMetadata } from './runtime/workflowRuntime.js';
+import type { ExecutedStepRecord } from './runtime/workflowExecutor.js';
 
 export interface OverviewWarning {
   code: string;
   severity: 'info' | 'warn' | 'error';
   message: string;
+}
+
+/** What the overview counts in a run's metadata (engine/deliveryStage.ts writes it). */
+interface LoggedAction {
+  type?: string;
+  action_type?: string;
+  reason?: string | null;
+}
+interface RunRuntimeMetadata {
+  language?: { outputRepaired?: boolean };
+  outputLanguageRepaired?: boolean;
+  workflow_only?: boolean;
+  decision_timeline?: string[];
+  message_triggers?: { executed?: LoggedAction[]; skipped?: LoggedAction[] };
+  workflows?: {
+    executedActions?: LoggedAction[];
+    plannedActions?: LoggedAction[];
+    blockedActions?: LoggedAction[];
+    skippedActions?: LoggedAction[];
+  };
+  tools?: { usedTools?: string[] };
+  routing?: { executedActions?: LoggedAction[] };
+}
+
+type TriggerMeta = ReturnType<typeof buildTriggerMetadata>;
+type PlannedWorkflowMeta = ReturnType<typeof buildWorkflowMetadata>;
+
+/** The dry run's workflows: each step as the executor and as the matcher tell it. */
+interface DryRunWorkflowMeta {
+  matchedWorkflowIds: string[];
+  matchedWorkflowNames: string[];
+  wouldExecuteActions: ExecutedStepRecord[];
+  plannedActions: Array<ExecutedStepRecord | PlannedWorkflowMeta['plannedActions'][number]>;
+  blockedActions: Array<ExecutedStepRecord | PlannedWorkflowMeta['blockedActions'][number]>;
+  skippedActions: Array<ExecutedStepRecord | PlannedWorkflowMeta['skippedActions'][number]>;
+  stopAiWouldBe: boolean;
+  runtimeExecutionEnabled: boolean;
+  safeExecutionOnly: boolean;
+  dryRun: boolean;
 }
 
 export async function buildOverview(config: ServerConfig, workspaceId: string) {
@@ -24,7 +69,7 @@ export async function buildOverview(config: ServerConfig, workspaceId: string) {
   const since24 = new Date(Date.now() - 24 * 3600_000).toISOString();
 
   // Parallel counts via head:true for efficiency
-  const countQ = (table: string, filters: Array<[string, any]> = []) => {
+  const countQ = (table: string, filters: Array<[string, string]> = []) => {
     let q = sb.from(table).select('*', { count: 'exact', head: true }).eq('workspace_id', workspaceId);
     for (const [col, val] of filters) q = q.eq(col, val);
     return q;
@@ -103,7 +148,7 @@ export async function buildOverview(config: ServerConfig, workspaceId: string) {
       .gte('created_at', since24)
       .limit(1000);
     for (const r of repairs || []) {
-      const m: any = r.metadata || {};
+      const m: RunRuntimeMetadata = r.metadata || {};
       if (m?.language?.outputRepaired || m?.outputLanguageRepaired) outputLanguageRepairs24h += 1;
       const tr = m?.message_triggers || {};
       const wf = m?.workflows || {};
@@ -111,7 +156,7 @@ export async function buildOverview(config: ServerConfig, workspaceId: string) {
       const ro = m?.routing || {};
       triggerExecutions24h += Array.isArray(tr.executed) ? tr.executed.length : 0;
       duplicateTriggersSkipped24h += Array.isArray(tr.skipped)
-        ? tr.skipped.filter((s: any) => (s?.reason || '').includes('duplicate')).length : 0;
+        ? tr.skipped.filter((s) => (s?.reason || '').includes('duplicate')).length : 0;
       workflowPlanned24h += Array.isArray(wf.plannedActions) ? wf.plannedActions.length : 0;
       workflowExecuted24h += Array.isArray(wf.executedActions) ? wf.executedActions.length : 0;
       workflowBlocked24h += Array.isArray(wf.blockedActions) ? wf.blockedActions.length : 0;
@@ -123,7 +168,7 @@ export async function buildOverview(config: ServerConfig, workspaceId: string) {
         }
       }
       if (Array.isArray(wf.skippedActions)) {
-        workflowDuplicateSkips24h += wf.skippedActions.filter((s: any) => (s?.reason || '').includes('duplicate')).length;
+        workflowDuplicateSkips24h += wf.skippedActions.filter((s) => (s?.reason || '').includes('duplicate')).length;
       }
       if (m?.workflow_only === true || (Array.isArray(m?.decision_timeline) && m.decision_timeline.includes('workflow_stopped_ai'))) {
         workflowStopAi24h += 1;
@@ -156,7 +201,7 @@ export async function buildOverview(config: ServerConfig, workspaceId: string) {
   } catch { /* best-effort */ }
 
   // KB / QnA knowledge index status (lightweight)
-  let knowledgeIndex: any = null;
+  let knowledgeIndex: Awaited<ReturnType<typeof getKnowledgeIndexStatus>> | null = null;
   try {
     knowledgeIndex = await getKnowledgeIndexStatus(config, workspaceId);
   } catch { /* ignore */ }
@@ -286,7 +331,7 @@ export async function runDryRun(
   const { data: topicRows } = await sb
     .from('ai_agent_topics').select('*')
     .eq('workspace_id', input.workspaceId).eq('enabled', true);
-  const topicResult = detectTopics(input.message, (topicRows || []) as any[]);
+  const topicResult = detectTopics(input.message, (topicRows || []) as TopicRecord[]);
   if (topicResult.detectedTopics?.length) decisionTimeline.push('topics_detected');
 
   // Routing — use the same C2 evaluator as the runtime engine.
@@ -298,8 +343,8 @@ export async function runDryRun(
     visitorText: input.message,
     inputLanguage: detectedLang || 'en',
     responseLanguage: input.visitorLocale || detectedLang || 'en',
-    topTopic: topTopic as any,
-    detectedTopics: (topicResult.detectedTopics || []) as any,
+    topTopic: topTopic,
+    detectedTopics: topicResult.detectedTopics || [],
     settings,
     runtimeConfig: runtimeCfg,
     conversationState: null,
@@ -310,14 +355,14 @@ export async function runDryRun(
   if (routingResult.hardHandoff) decisionTimeline.push('routing_handoff_executed');
 
   // C2B — triggers / workflows / tools using the runtime evaluators.
-  const ctxBase = {
+  const ctxBase: RuntimeEvaluationContext = {
     workspaceId: input.workspaceId,
     conversationId: null,
     visitorText: input.message,
     inputLanguage: detectedLang || 'en',
     responseLanguage: input.visitorLocale || detectedLang || 'en',
-    topTopic: topTopic as any,
-    detectedTopics: (topicResult.detectedTopics || []) as any,
+    topTopic: topTopic,
+    detectedTopics: topicResult.detectedTopics || [],
     settings,
     runtimeConfig: runtimeCfg,
     conversationState: null,
@@ -330,36 +375,36 @@ export async function runDryRun(
   // Preview must mirror runtime: topic alone is not a human request.
   if (resolveHumanRequestSignal({
     text: input.message,
-    configuredKeywords: (settings as any)?.handoff_keywords || [],
-    topicHumanRequest: (topTopic as any)?.slug === 'human-request',
+    configuredKeywords: settings?.handoff_keywords || [],
+    topicHumanRequest: topTopic?.slug === 'human-request',
   }).explicit) triggerEvents.push('human_requested');
 
-  let triggerMatched: any[] = [];
-  let triggerExec: any[] = [];
-  let triggerPlan: any[] = [];
-  let triggerSkip: any[] = [];
-  let workflowMeta: any = {
+  let triggerMatched: TriggerMeta['matched'] = [];
+  let triggerExec: TriggerMeta['executed'] = [];
+  let triggerPlan: TriggerMeta['planned'] = [];
+  let triggerSkip: TriggerMeta['skipped'] = [];
+  let workflowMeta: DryRunWorkflowMeta = {
     matchedWorkflowIds: [], matchedWorkflowNames: [],
     wouldExecuteActions: [], plannedActions: [], blockedActions: [], skippedActions: [],
     stopAiWouldBe: false,
     runtimeExecutionEnabled: true, safeExecutionOnly: true, dryRun: true,
   };
   for (const ev of triggerEvents) {
-    const r = evaluateMessageTriggers(ctxBase as any, ev);
+    const r = evaluateMessageTriggers(ctxBase, ev);
     const meta = buildTriggerMetadata(r);
     triggerMatched = [...triggerMatched, ...meta.matched];
     triggerExec = [...triggerExec, ...meta.executed];
     triggerPlan = [...triggerPlan, ...meta.planned];
     triggerSkip = [...triggerSkip, ...meta.skipped];
     if (r.matchedTriggerIds.length) decisionTimeline.push('trigger_evaluated');
-    const w = evaluateWorkflows(ctxBase as any, ev as any);
+    const w = evaluateWorkflows(ctxBase, ev);
     const wm = buildWorkflowMetadata(w);
     const dry = dryRunMatchedWorkflows(w);
     workflowMeta = {
       matchedWorkflowIds: [...workflowMeta.matchedWorkflowIds, ...wm.matchedWorkflowIds],
       matchedWorkflowNames: [...workflowMeta.matchedWorkflowNames, ...wm.matchedWorkflowNames],
       wouldExecuteActions: [...workflowMeta.wouldExecuteActions, ...dry.wouldExecuteActions],
-      plannedActions: [...workflowMeta.plannedActions, ...dry.plannedActions, ...wm.plannedActions.filter((p: any) => p.capability !== 'blocked')],
+      plannedActions: [...workflowMeta.plannedActions, ...dry.plannedActions, ...wm.plannedActions.filter((p) => p.capability !== 'blocked')],
       blockedActions: [...workflowMeta.blockedActions, ...dry.blockedActions, ...(wm.blockedActions || [])],
       skippedActions: [...workflowMeta.skippedActions, ...dry.skippedActions, ...wm.skippedActions],
       stopAiWouldBe: workflowMeta.stopAiWouldBe || dry.stopAiWouldBe,
@@ -373,10 +418,10 @@ export async function runDryRun(
     if (dry.stopAiWouldBe) decisionTimeline.push('workflow_would_stop_ai');
   }
   // Tools — show what would be allowed; mark handoff_to_operator for human_requested.
-  const requestedTools: Array<{ name: string; source: any }> = [];
-  if ((topTopic as any)?.slug === 'human-request') requestedTools.push({ name: 'handoff_to_operator', source: 'runtime_policy' });
+  const requestedTools: ToolRequest[] = [];
+  if (topTopic?.slug === 'human-request') requestedTools.push({ name: 'handoff_to_operator', source: 'runtime_policy' });
   if (routingResult.actions.some((a) => a.type === 'mark_priority' && a.executed)) requestedTools.push({ name: 'mark_priority', source: 'routing_rule' });
-  const toolRes = evaluateInternalTools(ctxBase as any, requestedTools);
+  const toolRes = evaluateInternalTools(ctxBase, requestedTools);
   const toolMeta = buildToolMetadata(toolRes);
   if (requestedTools.length) decisionTimeline.push('tools_evaluated');
 
@@ -430,7 +475,7 @@ export async function runDryRun(
     workflowMatches: workflowMeta.matchedWorkflowIds.map((id: string, i: number) => ({
       id, name: workflowMeta.matchedWorkflowNames[i] || id, status: 'active',
     })),
-    messageTriggersMatched: triggerMatched.map((m: any) => ({ id: m.id, name: m.name })),
+    messageTriggersMatched: triggerMatched.map((m) => ({ id: m.id, name: m.name })),
     answerStrategy: { action: decision.action, reason: decision.reason ?? null, confidence: decision.confidence },
     finalAnswer: null,
     runtime: {

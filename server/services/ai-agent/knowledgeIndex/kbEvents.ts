@@ -15,7 +15,8 @@
  *   - Plan-off / platform-off / provider-off / no AI credit are TEMPORARY
  *     conditions: the event is DEFERRED (processed_at stays NULL, attempts not incremented,
  *     never dead-lettered), not discarded. A rebuild that came to the end of
- *     its embedding budget is one too: the next pass goes on where it stopped.
+ *     its embedding budget, or found a file or a website being read right now,
+ *     is one too: the next pass goes on where it stopped.
  *   - Only real, repeated errors consume attempts and may dead-letter.
  */
 import type { ServerConfig } from '../../../config.js';

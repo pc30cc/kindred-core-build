@@ -54,6 +54,7 @@ import { justClosedForInactivity, reopenAfterIdleCloseRace } from '../idleCloseR
 import { recordConversationEvent } from '../conversationEvents.js';
 import { buildMessageEnvelope, publishConversationEvent, publishSupportEvent } from '../realtime/publish.js';
 import { notifyInboundMessage, notifySupportReply } from '../push/index.js';
+import { markAttachmentUploaded } from '../attachmentStored.js';
 import { createStorageUrlResolver } from '../storage/urlResolver.js';
 import { deleteFile, downloadFile, resolveStorageConfig, uploadFile, type StorageResult } from '../storage/index.js';
 import { chatAttachmentKey } from '../storage/keys.js';
@@ -1276,14 +1277,11 @@ export async function sendAttachment(
       .eq('id', attachmentId);
     throw new SupportError(502, 'upload_failed');
   }
-  await ctx.sb
-    .from('conversation_attachments')
-    .update({
-      status: 'uploaded',
-      finalized_at: new Date().toISOString(),
-      ...(stored.provider ? { storage_provider: stored.provider } : {}),
-    })
-    .eq('id', attachmentId);
+  // Sent again, the file is stored again, under the same message id.
+  const recorded = await markAttachmentUploaded(
+    config, { id: attachmentId, workspace_id: ctx.supportWorkspaceId, storage_path: storagePath }, stored.provider,
+  );
+  if (recorded !== 'uploaded') throw new SupportError(500, 'attachment_failed');
 
   const item = await postRequesterMessage(config, ctx, { body: '', clientMessageId, attachment: { id: attachmentId, storagePath } });
   return { conversation: await conversationViewFor(ctx.sb, ctx.thread), item };

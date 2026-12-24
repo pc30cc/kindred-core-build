@@ -23,17 +23,31 @@ function rulesUrl(workspaceId: string, suffix = ''): string {
   return `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/smart-rules${suffix}`;
 }
 
-async function callApi(url: string, init?: RequestInit): Promise<any> {
+type SmartRuleStats = Record<
+  string,
+  { shown: number; opened: number; dismissed: number; cta: number; conversations: number }
+>;
+
+/** What the smart rule routes answer: each route fills its own part. */
+interface SmartRuleAnswer {
+  rule?: SmartRuleRow;
+  rules?: SmartRuleRow[];
+  stats?: SmartRuleStats;
+  error?: string;
+  issues?: unknown[];
+}
+
+async function callApi(url: string, init?: RequestInit): Promise<SmartRuleAnswer> {
   const res = await fetch(url, { credentials: 'include', ...init });
   const raw = await res.text();
-  let json: any = null;
+  let json: SmartRuleAnswer | null = null;
   try {
     json = raw ? JSON.parse(raw) : null;
   } catch {
     throw new Error(`Unexpected response (HTTP ${res.status}): ${raw.slice(0, 160)}`);
   }
   if (!res.ok) {
-    const err: any = new Error(json?.error || `Request failed: ${res.status}`);
+    const err: Error & { issues?: unknown[] } = new Error(json?.error || `Request failed: ${res.status}`);
     err.issues = json?.issues;
     throw err;
   }
@@ -74,10 +88,7 @@ export function useSmartRuleStats(workspaceId: string | undefined) {
     queryKey: ['widget-smart-rule-stats', workspaceId],
     queryFn: async () => {
       const json = await callApi(rulesUrl(workspaceId!, '/stats'));
-      return (json.stats || {}) as Record<
-        string,
-        { shown: number; opened: number; dismissed: number; cta: number; conversations: number }
-      >;
+      return json.stats || {};
     },
     enabled: !!workspaceId,
     staleTime: 60_000,
@@ -85,7 +96,7 @@ export function useSmartRuleStats(workspaceId: string | undefined) {
 }
 
 function stripDraft(draft: SmartRuleDraft) {
-  const { id, workspace_id, created_at, updated_at, published_at, ...rest } = draft as any;
+  const { id, workspace_id, created_at, updated_at, published_at, ...rest } = draft;
   return rest;
 }
 
@@ -171,7 +182,7 @@ export function useDuplicateSmartRule(workspaceId: string | undefined) {
   return useMutation({
     mutationFn: async (rule: SmartRuleRow) => {
       if (!workspaceId) throw new Error('workspace_required');
-      const { id, workspace_id, created_at, updated_at, published_at, status, ...rest } = rule as any;
+      const { id, workspace_id, created_at, updated_at, published_at, status, ...rest } = rule;
       await callApi(rulesUrl(workspaceId), {
         method: 'POST',
         headers: JSON_HEADERS,

@@ -89,6 +89,7 @@ export function recordingErrorMessage(t: TFn, error: unknown): string {
     'recording_not_active',
     'recording_finalizing',
     'recording_disabled',
+    'call_permission_denied',
   ];
   // Longest-first so `recording_disabled` never shadows a more specific code.
   for (const code of codes) {

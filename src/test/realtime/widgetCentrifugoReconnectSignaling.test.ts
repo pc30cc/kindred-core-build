@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Widget-side sibling of centrifugoReconnectSignaling.test.ts. Loads the
  * REAL public/widget/runtime-rt-centrifugo.js source (not a reimplementation)

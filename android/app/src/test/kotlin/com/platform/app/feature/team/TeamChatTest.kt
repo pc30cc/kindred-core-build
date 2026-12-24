@@ -217,6 +217,9 @@ class TeamChatTest {
         var failing = false
         val uploads = mutableListOf<String>()
         val sent = mutableListOf<String>()
+
+        /** Every try, with the id it went under. */
+        val names = mutableListOf<Pair<String, String>>()
         var readMarks = 0
 
         override suspend fun uploadAttachment(
@@ -232,7 +235,10 @@ class TeamChatTest {
             return "att-$fileName"
         }
 
-        override suspend fun sendTeamMessage(workspaceId: String, recipientId: String, body: String, attachmentId: String?) {
+        override suspend fun sendTeamMessage(
+            workspaceId: String, recipientId: String, body: String, clientMessageId: String, attachmentId: String?,
+        ) {
+            names += (attachmentId ?: body) to clientMessageId
             delay(200)
             if (failing) throw ApiError.Transport()
             sent += attachmentId ?: body
@@ -339,6 +345,69 @@ class TeamChatTest {
         assertEquals(emptyList<String>(), api.sent)
     }
 
+    /** The first try may have arrived with only its answer lost: the server knows a repeat by its id. */
+    @Test
+    fun `a message tried again unchanged keeps its id, a changed one and the next one do not`() = runTest(dispatcher) {
+        val api = SlowApi().apply { failing = true }
+        val (team, _) = visit(api)
+        fun say(text: String): String {
+            team.setDraft(text)
+            team.send()
+            settle()
+            return api.names.last().second
+        }
+        val first = say("سلام")
+        assertTrue("8 to 64 characters, as the server asks", first.length in 8..64)
+        assertEquals(first, say("سلام"))
+        assertNotEquals(first, say("سلام فردا"))
+
+        val last = say("سلام")
+        api.failing = false
+        assertEquals(last, say("سلام"))
+        assertNotEquals("the same words once more are a message of their own", last, say("سلام"))
+        assertEquals(listOf("سلام", "سلام"), api.sent)
+
+        // One that failed and was taken out of the box: written again, it is another.
+        api.failing = true
+        val dropped = say("باشه")
+        team.setDraft("")
+        assertNotEquals(dropped, say("باشه"))
+    }
+
+    @Test
+    fun `what failed after the thread was left keeps its id, a file too`() = runTest(dispatcher) {
+        val api = SlowApi()
+        val (team, owner) = visit(api)
+        api.failing = true
+        team.setDraft("سلام")
+        team.send()
+        testScheduler.advanceTimeBy(50)
+        owner.clear()
+        settle()
+        val (again, _) = visit(api)
+        api.failing = false
+        again.send()
+        settle()
+        assertEquals(2, api.names.size)
+        assertEquals(1, api.names.toSet().size)
+
+        // Uploaded, and then its message fails: tried again, it is the same message.
+        api.names.clear()
+        again.sendAttachment(ByteArray(4), "a.pdf", "application/pdf")
+        testScheduler.advanceTimeBy(250)
+        api.failing = true
+        settle()
+        api.failing = false
+        again.retryFile()
+        settle()
+        assertEquals(1, api.uploads.size)
+        assertEquals(2, api.names.size)
+        assertEquals(1, api.names.toSet().size)
+        again.sendAttachment(ByteArray(4), "a.pdf", "application/pdf")
+        settle()
+        assertEquals("the same file picked again is another message", 2, api.names.toSet().size)
+    }
+
     /** A send still waiting when the session ends is nobody's to make, or to keep. */
     @Test
     fun `a sign-out takes what was waiting with it`() = runTest(dispatcher) {
@@ -436,8 +505,10 @@ class TeamChatTest {
                     return real.uploadAttachment(conversationId, workspaceId, fileName, mimeType, bytes)
                 }
 
-                override suspend fun sendTeamMessage(workspaceId: String, recipientId: String, body: String, attachmentId: String?) {
-                    real.sendTeamMessage(workspaceId, recipientId, body, attachmentId)
+                override suspend fun sendTeamMessage(
+                    workspaceId: String, recipientId: String, body: String, clientMessageId: String, attachmentId: String?,
+                ) {
+                    real.sendTeamMessage(workspaceId, recipientId, body, clientMessageId, attachmentId)
                     answer.await()
                 }
             },

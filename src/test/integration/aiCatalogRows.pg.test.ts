@@ -5,7 +5,8 @@
  *
  *   · a catalog longer than one read of the data layer (1000 rows) is read
  *     whole: the models of the last providers route, and a provider with more
- *     models than that syncs again and again;
+ *     models than that syncs again and again, also one whose list names a
+ *     model twice;
  *   · saving the routing moves only the model of the legacy default provider's
  *     row, and only of the row it has read.
  *
@@ -68,6 +69,14 @@ suite('the AI catalog on a real database (the whole chain)', () => {
     expect(await catalog.recordSyncedModels(config, 'openrouter', [...list, { id: 'vendor/new' }], now)).toEqual({ added: 1, seen: MANY });
     expect(await q(`SELECT count(*)::int AS n FROM public.ai_models WHERE provider = 'openrouter' AND provider_seen_at = $1`, [now]))
       .toEqual([{ n: MANY + 1 }]);
+  });
+
+  it('a model the list names twice is synced once, as it was named first', async () => {
+    const list = [{ id: 'twice/new', displayName: 'First' }, { id: 'once/new' }, { id: 'twice/new', displayName: 'Second' }];
+    expect(await catalog.recordSyncedModels(config, 'together', list)).toEqual({ added: 2, seen: 0 });
+    expect(await catalog.recordSyncedModels(config, 'together', list)).toEqual({ added: 0, seen: 2 });
+    expect(await q(`SELECT model_key, display_name FROM public.ai_models WHERE provider = 'together' AND model_key LIKE '%/new' ORDER BY model_key`))
+      .toEqual([{ model_key: 'once/new', display_name: null }, { model_key: 'twice/new', display_name: 'First' }]);
   });
 
   describe('the legacy default provider\'s row', () => {

@@ -31,6 +31,9 @@ type QnaItem = {
   enabled: boolean;
 };
 
+/** A refused change; the server's reason is in its body. */
+type QnaApiError = Error & { body?: { error?: string } };
+
 /** Entries read at a time. */
 const PAGE = 100;
 /** The largest page the server gives. */
@@ -40,7 +43,7 @@ const LOCALE_LABELS: Record<string, string> = { en: 'English', fa: 'فارسی',
 
 export default function KnowledgeQnaTab() {
   const { t, dir } = useTranslation();
-  const workspace = useCurrentWorkspace() as any;
+  const workspace = useCurrentWorkspace();
   const wsId = workspace?.id;
   const { allowedLocales, canSwitchLanguage } = usePlatformRegion();
   const activeLocales = allowedLocales.length ? allowedLocales : ['en', 'fa', 'tr'];
@@ -94,9 +97,9 @@ export default function KnowledgeQnaTab() {
       setItems((shown) => (offset ? [...shown, ...page.filter((it) => !shown.some((other) => other.id === it.id))] : page));
       setTotal(list.total ?? page.length);
       setCounts(list.counts ?? { all: page.length, enabled: page.filter((it) => it.enabled !== false).length });
-    } catch (e: any) {
+    } catch (e) {
       if (read !== latestRead.current) return;
-      toast({ title: tr('loadFailed', 'Failed to load'), description: e?.message, variant: 'destructive' });
+      toast({ title: tr('loadFailed', 'Failed to load'), description: (e as Error)?.message, variant: 'destructive' });
     } finally {
       if (read === latestRead.current) { setLoading(false); setLoadingMore(false); }
     }
@@ -126,8 +129,8 @@ export default function KnowledgeQnaTab() {
       setQ(''); setA(''); setShowAdd(false);
       toast({ title: tr('created', 'Q&A added') });
       refresh();
-    } catch (e: any) {
-      const code = e?.body?.error || e?.message;
+    } catch (e) {
+      const code = (e as QnaApiError)?.body?.error || (e as QnaApiError)?.message;
       toast({
         title: code === 'duplicate_qna' ? tr('duplicate', 'A similar question already exists') : tr('createFailed', 'Could not add the Q&A'),
         variant: 'destructive',
@@ -143,8 +146,8 @@ export default function KnowledgeQnaTab() {
     try {
       await aiAgentApi.deleteQna(id);
       refresh();
-    } catch (e: any) {
-      toast({ title: tr('deleteFailed', 'Could not delete the Q&A'), description: e?.message, variant: 'destructive' });
+    } catch (e) {
+      toast({ title: tr('deleteFailed', 'Could not delete the Q&A'), description: (e as Error)?.message, variant: 'destructive' });
     } finally {
       setDeletingId(null);
     }
@@ -156,9 +159,9 @@ export default function KnowledgeQnaTab() {
     try {
       await aiAgentApi.updateQna(item.id, { enabled: !item.enabled });
       setCounts((all) => ({ ...all, enabled: all.enabled + (item.enabled ? -1 : 1) }));
-    } catch (e: any) {
+    } catch (e) {
       setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, enabled: item.enabled } : it)));
-      toast({ title: tr('updateFailed', 'Could not update the Q&A'), description: e?.message, variant: 'destructive' });
+      toast({ title: tr('updateFailed', 'Could not update the Q&A'), description: (e as Error)?.message, variant: 'destructive' });
     } finally {
       setTogglingId(null);
     }
@@ -185,8 +188,8 @@ export default function KnowledgeQnaTab() {
       toast({ title: tr('updated', 'Q&A updated') });
       cancelEdit();
       refresh();
-    } catch (e: any) {
-      const code = e?.body?.error || e?.message;
+    } catch (e) {
+      const code = (e as QnaApiError)?.body?.error || (e as QnaApiError)?.message;
       toast({
         title: code === 'duplicate_qna' ? tr('duplicate', 'A similar question already exists') : tr('updateFailed', 'Could not update the Q&A'),
         variant: 'destructive',

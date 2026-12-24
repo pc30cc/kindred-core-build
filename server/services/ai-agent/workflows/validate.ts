@@ -44,10 +44,27 @@ export const ALLOWED_ACTION_TYPES = [
   'ask_question',
 ] as const;
 
+interface DraftCondition {
+  type?: string;
+  value?: unknown;
+}
+
+interface DraftAction {
+  type?: string;
+  team_id?: unknown;
+  [field: string]: unknown;
+}
+
+interface DraftStep {
+  type?: string;
+  condition?: DraftCondition;
+  action?: DraftAction;
+}
+
 export type WorkflowDraft = {
   name?: string;
-  trigger_json?: Record<string, any>;
-  steps_json?: Array<Record<string, any>>;
+  trigger_json?: Record<string, unknown>;
+  steps_json?: DraftStep[];
   description?: string;
 };
 
@@ -67,12 +84,12 @@ export function validateWorkflow(draft: WorkflowDraft): ValidationResult {
   }
 
   const trig = draft.trigger_json || {};
-  const trigType = String((trig as any).type || '');
+  const trigType = String(trig.type || '');
   if (!trigType) errors.push('Workflow must have a trigger.');
   else if (!(ALLOWED_TRIGGERS as readonly string[]).includes(trigType)) {
     errors.push(`Trigger "${trigType}" is not supported.`);
   }
-  if (trigType === 'topic_detected' && !(trig as any).topic_slug) {
+  if (trigType === 'topic_detected' && !trig.topic_slug) {
     errors.push('Trigger "topic_detected" requires a topic_slug.');
   }
 
@@ -136,12 +153,12 @@ export interface PreviewResult {
   plannedActions: Array<{ type: string; details: Record<string, unknown> }>;
 }
 
-function evalCondition(c: any, ctx: NonNullable<PreviewInput['sampleContext']>): boolean {
+function evalCondition(c: DraftCondition | undefined, ctx: NonNullable<PreviewInput['sampleContext']>): boolean {
   switch (c?.type) {
     case 'topic_equals': return !!c.value && ctx.detectedTopicSlug === c.value;
     case 'language_equals': return !!c.value && ctx.language === c.value;
     case 'page_url_contains': return !!c.value && pageAddressContains(ctx.pageUrl, String(c.value));
-    case 'visitor_email_exists': return !!ctx.visitorEmail;
+    case 'visitor_email_exists': return !!ctx.visitorEmail === (c.value === undefined || c.value === null ? true : !!c.value);
     case 'ai_confidence_below':
       return typeof c.value === 'number' && (ctx.aiConfidence ?? 1) < c.value;
     // The runtime cannot tell these yet, and stops there (workflowRuntime.ts).
@@ -152,7 +169,7 @@ function evalCondition(c: any, ctx: NonNullable<PreviewInput['sampleContext']>):
 export function previewWorkflow(input: PreviewInput): PreviewResult {
   const v = validateWorkflow(input.workflowDraft);
   const ctx = input.sampleContext || {};
-  const trig = input.workflowDraft?.trigger_json || ({} as any);
+  const trig = input.workflowDraft?.trigger_json || {};
   const trigType = String(trig.type || '');
 
   let wouldTrigger = false;

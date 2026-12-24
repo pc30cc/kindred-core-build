@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Phase 1 characterization — C16: AI-Agent-specific conversation limits
  * (max_replies_per_conversation, max_replies_per_hour) and

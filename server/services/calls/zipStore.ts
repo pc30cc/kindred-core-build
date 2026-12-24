@@ -151,6 +151,7 @@ export async function* zipStream(entries: ReadonlyArray<ZipEntry>): AsyncGenerat
  */
 export function safeArchiveName(raw: string, fallback: string): string {
   const trimmed = String(raw || '').replace(/\\/g, '/').split('/').pop() || '';
-  const cleaned = trimmed.replace(/[\x00-\x1f"*:<>?|]/g, '_').replace(/^\.+/, '').trim();
+  // [^\u0020-\uFFFF] is exactly the C0 control range \u0000-\u001F.
+  const cleaned = trimmed.replace(/[^\u0020-\uFFFF]|["*:<>?|]/g, '_').replace(/^\.+/, '').trim();
   return cleaned || fallback;
 }

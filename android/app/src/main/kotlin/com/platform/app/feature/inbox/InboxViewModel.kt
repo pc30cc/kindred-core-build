@@ -2,6 +2,7 @@ package com.platform.app.feature.inbox
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.platform.app.core.WorkspaceRows
 import com.platform.app.core.cache.CacheScope
 import com.platform.app.core.model.ChannelInbox
 import com.platform.app.core.model.Conversation
@@ -47,7 +48,7 @@ class InboxViewModel(
     /** Last-but-one so a caller can write `InboxViewModel(api) { language }`. */
     private val sync: SyncGraph = SyncGraph.inMemory(api),
     private val language: () -> Language,
-) : ViewModel() {
+) : ViewModel(), WorkspaceRows {
 
     private val _state = MutableStateFlow<InboxState>(InboxState.Loading)
     val state: StateFlow<InboxState> = _state.asStateFlow()
@@ -135,12 +136,8 @@ class InboxViewModel(
         loadChannels()
     }
 
-    /**
-     * The operator has no workspace any more: its rows, counts and channels
-     * leave the screen, and nothing brings more of them. False when there was
-     * none to leave.
-     */
-    fun unbind(): Boolean {
+    /** The counts and the channels go with the rows. */
+    override fun unbind(): Boolean {
         if (workspaceId == null) return false
         workspaceId = null
         scope = null

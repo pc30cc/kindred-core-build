@@ -18,6 +18,7 @@ import type { ServerConfig } from '../../../config.js';
 import { retrieveKnowledgeForRuntime } from '../runtimeRetrieval.js';
 import { buildRetrievalQuery } from '../queryBuilder.js';
 import { decideKnowledgeRetrieval, isBusinessEvidenceReason } from '../retrievalDecision.js';
+import { isPlainSmallTalk } from '../smallTalk.js';
 import { detectTopics } from '../queryExpansion.js';
 import type { MaybeRunInput } from './types.js';
 import type { PreflightResult } from './preflightStage.js';
@@ -65,20 +66,23 @@ export async function runRetrievalStage(
     widgetLocale: locale,
   });
 
-  // Architecture cleanup — retrieval is decided from PIPELINE SIGNALS
-  // (owner topics, domain vocabulary, page context, business follow-up),
-  // never from message shape (question mark / digits / word count).
-  // See ../retrievalDecision.ts.
+  // Everything but plain small talk is looked up; whether the turn is about
+  // the business is decided from PIPELINE SIGNALS (owner topics, page context,
+  // business follow-up), never from message shape (question mark / digits /
+  // word count). See ../retrievalDecision.ts.
   const lastAssistantTurn = [...(built.contextTurns || [])]
     .reverse().find((t: any) => t?.role === 'assistant');
   const lastAssistantMeta: any = lastAssistantTurn?.metadata || {};
+  // A reply carries the sources its turn found, also those that answered nothing.
   const priorTurnUsedBusinessKnowledge =
-    ((lastAssistantMeta.kb_article_ids || []).length + (lastAssistantMeta.qna_ids || []).length) > 0;
+    ((lastAssistantMeta.kb_article_ids || []).length + (lastAssistantMeta.qna_ids || []).length) > 0
+    && lastAssistantMeta.answer_strategy?.requires_business_knowledge !== false;
   const priorVisitorTurn = [...(built.contextTurns || [])]
     .reverse().find((t: any) => t?.role === 'visitor' && (t?.text || '') !== built.originalMessage);
   const priorIntentText = built.clarification?.originalIntent || priorVisitorTurn?.text || '';
 
   const retrievalDecision = decideKnowledgeRetrieval({
+    smallTalk: isPlainSmallTalk(question),
     // Domain vocabulary of the CURRENT message. The builder already computes
     // this; recompute when it returned nothing so the signal never depends on
     // how the query was rewritten.

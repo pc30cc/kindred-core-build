@@ -438,7 +438,7 @@ conversationsRouter.post('/typing', async (req, res) => {
     // Phase 5C.1 — server-side typing suppression while the
     // disable_typing_temporarily auto-action is active. Drop without
     // touching the realtime publisher. Message send is unaffected.
-    if (isActionActive('disable_typing_temporarily')) {
+    if (isActionActive('disable_typing_temporarily', parsed.data.workspace_id)) {
       emitLog(config, 'info', 'auto_action_effect_applied', {
         action_type: 'disable_typing_temporarily',
         workspace_id: parsed.data.workspace_id,
@@ -2896,6 +2896,8 @@ conversationsRouter.delete('/', async (req, res) => {
 
     let deleted = 0;
     let filesLeft = 0;
+    /** The first id of the last batch of which nothing was deleted. */
+    let refused: string | null = null;
     try {
       for (;;) {
         const { data: batch, error: fetchErr } = await sb
@@ -2920,8 +2922,13 @@ conversationsRouter.delete('/', async (req, res) => {
           .eq('workspace_id', workspaceId)
           .in('id', ids);
         if (convErr) return res.status(500).json({ error: convErr.message, deleted });
-        // Never loop on a batch that will not go.
-        if (count === 0) return res.status(500).json({ error: 'delete_made_no_progress', deleted });
+        // A batch of which nothing was left to delete: someone else deleted it
+        // meanwhile, and the next read finds what is left. Read again as it
+        // was, it will not go: never loop on it.
+        if (count === 0) {
+          if (ids[0] === refused) return res.status(500).json({ error: 'delete_made_no_progress', deleted });
+          refused = ids[0];
+        }
         deleted += count ?? ids.length;
         const cleared = await eachLimited(files, (path) => deleteFile(config, workspaceId, path));
         filesLeft += cleared.filter((r) => !r.success).length;

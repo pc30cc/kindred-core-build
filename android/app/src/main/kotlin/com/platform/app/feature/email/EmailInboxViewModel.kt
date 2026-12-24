@@ -2,6 +2,7 @@ package com.platform.app.feature.email
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.platform.app.core.WorkspaceRows
 import com.platform.app.core.model.EmailFolder
 import com.platform.app.core.model.EmailMailFolder
 import com.platform.app.core.model.EmailMailbox
@@ -48,7 +49,7 @@ class EmailInboxViewModel(
     private val api: ServerApi,
     signals: Flow<EmailSignal>? = null,
     private val language: () -> Language,
-) : ViewModel() {
+) : ViewModel(), WorkspaceRows {
 
     private val _state = MutableStateFlow<EmailInboxState>(EmailInboxState.Loading)
     val state: StateFlow<EmailInboxState> = _state.asStateFlow()
@@ -195,6 +196,38 @@ class EmailInboxViewModel(
         cursor = null
         load()
         refreshFolders()
+    }
+
+    /** The mailboxes, their counts and the mail already read go with the rows. */
+    override fun unbind(): Boolean {
+        if (tracked == null && workspaceId == null) return false
+        tracked = null
+        workspaceId = null
+        withoutMailbox = null
+        listOf(mailboxJob, foldersJob, countsJob, signalJob).forEach { it?.cancel() }
+        synchronized(pendingProviders) { pendingProviders.clear() }
+        synchronized(staleThreads) {
+            staleThreads.clear()
+            allStale = false
+        }
+        synchronized(bodies) { bodies.clear() }
+        generation++
+        loaded = emptyList()
+        nextBefore = null
+        cursor = null
+        _mailboxes.value = emptyList()
+        _unread.value = 0
+        _provider.value = null
+        publishAddress()
+        _notConnected.value = false
+        _query.value = ""
+        _mailFolder.value = EmailMailFolder.INBOX
+        _folder.value = EmailFolder.INBOX
+        _folders.value = emptyList()
+        _refreshing.value = false
+        _syncing.value = false
+        _state.value = EmailInboxState.Loading
+        return true
     }
 
     /** Shows another of the workspace's mailboxes. */

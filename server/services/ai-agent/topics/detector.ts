@@ -37,7 +37,7 @@ function normalize(text: string): string {
 
 /** One word of plain Latin letters. */
 function isLatinToken(s: string): boolean {
-  return /^[a-z0-9'’\-]+$/i.test(s);
+  return /^[a-z0-9'’-]+$/i.test(s);
 }
 
 /**

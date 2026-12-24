@@ -64,9 +64,11 @@ const MONEY_RE = new RegExp(
 );
 /** Calendar days: «روز کاری» (working days) is another measure. */
 const DAYS_RE = new RegExp(
-  `(?<![\\p{L}\\p{N}]|\\d[.,٫/])(\\d{1,3})[\\s\\u200c-]{0,3}(?:days?|gün(?:lük)?|روزه?)${END}(?![\\s\\u200c]*کاری)`,
+  `(?<![\\p{L}\\p{N}]|\\d[.,٫/])\\d{1,3}[\\s\\u200c-]{0,3}(?:days?|gün(?:lük)?|روزه?)${END}(?![\\s\\u200c]*کاری)`,
   'giu',
 );
+/** Where a sentence ends (the dot of "1.500" is none). */
+const SENTENCE_END = /[.!?؟؛;](?=\s)|\n/;
 
 /**
  * A plan's Persian name is an everyday word too («دوربین حرفه‌ای»), so it is a
@@ -81,6 +83,8 @@ interface Label {
   re: RegExp;
   /** Counts only in front of the number. */
   before?: boolean;
+  /** Said anywhere of the number itself (saidOf), it decides, whatever label stands nearer. */
+  decides?: boolean;
 }
 
 /** Recognised plan/product identities used to scope price comparisons. */
@@ -93,7 +97,7 @@ const PLAN_NAMES: Label[] = [
   { key: 'growth', re: word('growth|plus|premium') },
   { key: 'enterprise', re: word(`enterprise|kurumsal|${FA_PLAN}سازمانی`) },
   // Any other plan: its amounts are its own, not the next recognised plan's.
-  { key: null, re: word(`${FA_PLAN}\\p{L}+`) },
+  { key: null, re: word(`${FA_PLAN}\\p{L}+(?:\\u200c\\p{L}+)*`) },
 ];
 
 /** What a price is paid for: a month's is not compared with a year's, one for several months with none. */
@@ -111,6 +115,21 @@ const POLICY_CATEGORIES: Label[] = [
   // «ارسال ۳ روزه» beside a refund's days is not a refund's; "14 days after
   // delivery" is.
   { key: null, before: true, re: /\b(ship|ships|shipped|shipping|deliver|delivers|delivered|delivery|warranty)\b|ارسال|تحویل|گارانتی|kargo|teslim|garanti/i },
+  // How long the money takes to arrive is not how long a return is possible:
+  // «مبلغ ظرف ۳ روز بازگشت داده می‌شود», «ظرف ۳ روز به حساب شما واریز می‌شود».
+  { key: null, decides: true, before: true, re: /مبلغ|tutar[ıi]/i },
+  {
+    key: null,
+    decides: true,
+    re: new RegExp([
+      '\\b(?:is|are|be|been|gets?) (?:\\w+ )?(?:paid|credited|deposited|processed|transferred)\\b',
+      '\\b(?:in|to|into|on) your (?:\\w+ ){0,2}(?:account|card)\\b',
+      'واریز|به (?:حساب|کارت)',
+      '(?:وجه|پول|هزینه).*(?:انجام|صورت|پرداخت|پس داده|بازگشت داده|بازگردانده|برگردانده|برگشت داده) ?(?:می|خواهد)',
+      'yatır|hesab(?:ın|a)|kart(?:ın|a)',
+      '(?:ücret|para|bedel).*(?:iade edil(?:ir|ecek)|öden(?:ir|ecek))',
+    ].join('|'), 'is'),
+  },
 ];
 
 /** Characters of context scanned on each side of a number for its label. */
@@ -125,26 +144,57 @@ interface LabelledValue {
   value: string;
 }
 
-/** The label nearest to the number that starts at `index` and ends at `end`. */
+/** What is said of the number itself: its sentence, up to the other day counts in it. */
+function saidOf(text: string, index: number, end: number): { before: string; whole: string } {
+  const ends = new RegExp(`${SENTENCE_END.source}|${DAYS_RE.source}`, 'iu');
+  const before = text.slice(Math.max(0, index - WINDOW), index).split(ends).pop() ?? '';
+  const after = text.slice(end, end + WINDOW).split(ends)[0];
+  return { before, whole: before + text.slice(index, end) + after };
+}
+
+/**
+ * The label nearest to the number that starts at `index` and ends at `end`.
+ * One as near on each side («پلن الف ۱۰۰ پلن ب»): the one in the number's own
+ * line and sentence, and when that does not tell either, undefined.
+ */
 function labelFor(
   text: string,
   index: number,
   end: number,
   labels: Label[],
   reach: number = WINDOW,
-): string | null {
+): string | null | undefined {
+  if (labels.some((l) => l.decides)) {
+    const said = saidOf(text, index, end);
+    const decisive = labels.find((l) => l.decides && l.re.test(l.before ? said.before : said.whole));
+    if (decisive) return decisive.key;
+  }
   const start = Math.max(0, index - reach);
   const window = text.slice(start, end + reach);
-  let best: { key: string | null; distance: number } | null = null;
+  type Near = { key: string | null; distance: number; between: string };
+  let left: Near | null = null;
+  let right: Near | null = null;
   for (const l of labels) {
+    if (l.decides) continue;
     for (const m of window.matchAll(new RegExp(l.re.source, `${l.re.flags}g`))) {
       const from = start + m.index;
       if (l.before && from > index) break;
-      const distance = Math.max(0, from - end, index - (from + m[0].length));
-      if (!best || distance < best.distance) best = { key: l.key, distance };
+      if (from >= end) {
+        const distance = from - end;
+        if (!right || distance < right.distance) right = { key: l.key, distance, between: text.slice(end, from) };
+      } else {
+        const to = from + m[0].length;
+        const distance = Math.max(0, index - to);
+        if (!left || distance < left.distance) left = { key: l.key, distance, between: text.slice(to, index) };
+      }
     }
   }
-  return best ? best.key : null;
+  if (!left || !right) return (left ?? right)?.key ?? null;
+  if (left.distance !== right.distance) return (left.distance < right.distance ? left : right).key;
+  if (left.key === right.key) return left.key;
+  const [leftApart, rightApart] = [left, right].map((n) => SENTENCE_END.test(n.between));
+  if (leftApart === rightApart) return undefined;
+  return (leftApart ? right : left).key;
 }
 
 /** One character for one: Persian and Arabic digits, and the Arabic ي and ك. */
@@ -186,7 +236,7 @@ function extractLabelled(
     // skip them rather than risk a false conflict.
     if (!entity || !found) continue;
     const period = labels === PLAN_NAMES ? labelFor(text, index, end, PERIODS, PERIOD_WINDOW) : null;
-    if (period === 'months') continue;
+    if (period === 'months' || period === undefined) continue;
     // A price that names no period is read as a month's.
     out.push({ entity, unit: `${found.unit}/${period ?? 'month'}`, value: String(found.value) });
     if (out.length >= 8) break;
@@ -256,7 +306,7 @@ export function detectSourceConflicts(
   const POLICY_CONTEXT = /(refund|return|trial|cancel|guarantee|[iİ]ade|deneme|بازگشت|مرجوع|آزمایشی|لغو)/i;
 
   check('price', MONEY_RE, PLAN_NAMES, PRICE_CONTEXT, priceOf);
-  check('policy_days', DAYS_RE, POLICY_CATEGORIES, POLICY_CONTEXT, (m) => ({ unit: 'day', value: Number(m[1]) }));
+  check('policy_days', DAYS_RE, POLICY_CATEGORIES, POLICY_CONTEXT, (m) => ({ unit: 'day', value: parseInt(m[0], 10) }));
 
   return { conflictDetected: conflicts.length > 0, conflicts };
 }

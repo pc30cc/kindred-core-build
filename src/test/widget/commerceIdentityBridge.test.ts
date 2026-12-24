@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * The commerce customer identity bridge, in the SHIPPED loader.js.
  *
@@ -86,7 +87,7 @@ async function boot(attrs: Record<string, string>) {
   });
   (window as any).fetch = fetchMock;
 
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+   
   new Function(LOADER_SRC).call(window);
   await flush();
 }
@@ -172,7 +173,7 @@ describe('commerce identity bridge', () => {
     // `_commerceBound` flag. That flag is defence in depth and this test does
     // not exercise it; removing it leaves this suite green.
     await boot({ 'data-commerce-assertion': ASSERTION, 'data-commerce-connection': CONNECTION_ID });
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+     
     new Function(LOADER_SRC).call(window);
     await flush();
 

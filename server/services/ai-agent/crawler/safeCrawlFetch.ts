@@ -36,6 +36,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { Readable } from 'node:stream';
 import { isBlockedHostname, isBlockedIpAddress, normalizeHostname } from '../../../lib/workspaceAuth.js';
+import { pageText } from './pageText.js';
 
 export type CrawlFetchFailure =
   | 'invalid_url'
@@ -52,6 +53,8 @@ export type CrawlFetchFailure =
 export interface SafeCrawlFetchResult {
   ok: boolean;
   html?: string;
+  /** Size of the body as it was sent, whatever its encoding. */
+  bytes?: number;
   status?: number;
   error?: CrawlFetchFailure | string;
   finalUrl?: string;
@@ -235,16 +238,6 @@ export async function readCappedBytes(res: Response, maxBytes: number): Promise<
   return merged;
 }
 
-/** The text of a body, read with the same cap. */
-export async function readCapped(res: Response, maxBytes: number): Promise<string | null> {
-  const bytes = await readCappedBytes(res, maxBytes);
-  return bytes && bodyText(bytes);
-}
-
-export function bodyText(bytes: Uint8Array): string {
-  return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-}
-
 /** Cancels a response body that will not be read, releasing its socket. Never throws. */
 async function discardBody(res: Response): Promise<void> {
   try { await res.body?.cancel(); } catch { /* ignore */ }
@@ -321,9 +314,9 @@ export async function safeCrawlFetch(
         return { ok: false, status: res.status, error: 'page_too_large', finalUrl: url };
       }
 
-      let html: string | null;
+      let bytes: Uint8Array | null;
       try {
-        html = await readCapped(res, opts.maxBytes);
+        bytes = await readCappedBytes(res, opts.maxBytes);
       } catch (caught: unknown) {
         const aborted = (caught as { name?: string } | null)?.name === 'AbortError' || ctrl.signal.aborted;
         return {
@@ -333,8 +326,8 @@ export async function safeCrawlFetch(
           error: aborted ? 'timeout' : 'fetch_error',
         };
       }
-      if (html === null) return { ok: false, status: res.status, error: 'page_too_large', finalUrl: url };
-      return { ok: true, html, status: res.status, finalUrl: url };
+      if (bytes === null) return { ok: false, status: res.status, error: 'page_too_large', finalUrl: url };
+      return { ok: true, html: pageText(bytes, ct), bytes: bytes.byteLength, status: res.status, finalUrl: url };
     } finally {
       clearTimeout(timer);
     }

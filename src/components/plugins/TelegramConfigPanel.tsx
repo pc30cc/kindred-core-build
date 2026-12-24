@@ -311,10 +311,7 @@ export function TelegramConfigPanel({
       toast({
         variant: 'destructive',
         title: t(connectErrorKey(err?.code) as never, { provider: providerLabel }),
-        description:
-          err?.code === 'duplicate_bot'
-            ? undefined
-            : [err?.message, err?.code ? `(${err.code})` : null].filter(Boolean).join(' '),
+        description: err?.code === 'duplicate_bot' ? undefined : err?.message,
       }),
   });
 

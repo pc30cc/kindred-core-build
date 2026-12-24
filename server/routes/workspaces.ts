@@ -38,6 +38,7 @@ import { getSignupVerificationPolicy } from '../services/auth/signupPolicy.js';
 import { applySignupPlanToWorkspace } from '../services/billing/signupPlan.js';
 
 import { checkEntitlementFromDB } from '../middleware/featureGating.js';
+import { isErrorCode } from '../middleware/failureAnswers.js';
 import { getCapability } from '../services/billing/capabilityRegistry.js';
 import { invalidateOriginHostCache, invalidateWorkspaceOriginCache } from '../services/widget/public.js';
 import { parseWorkspaceDomainInput, type DomainInputResult } from '../utils/workspaceDomainInput.js';
@@ -440,7 +441,13 @@ workspacesRouter.post('/', async (req, res) => {
     _max_workspaces: capacity.limit,
   });
   if (isVerifiedDomainConflict(error)) return res.status(409).json({ error: 'DOMAIN_TAKEN', code: 'DOMAIN_TAKEN' });
-  if (error) return res.status(400).json({ error: error.message });
+  if (error) {
+    // The caller was no member any more when the function looked, or a code
+    // raised on purpose. Anything else is a failure, not a refusal.
+    if (error.message === 'Not an account member' || isErrorCode(error.message)) return res.status(400).json({ error: error.message });
+    console.error('[workspaces] create failed:', error.message);
+    return res.status(500).json({ error: 'workspace_create_failed' });
+  }
   const verdict = data as { verdict?: string; workspace_id?: string; used?: number } | null;
   if (verdict?.verdict === 'limit_reached') return limitReached(verdict.used ?? capacity.used);
 

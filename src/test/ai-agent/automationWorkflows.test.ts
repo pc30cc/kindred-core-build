@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Phase 1B — C15: Workflows. evaluateWorkflows() is pure and tested
  * directly with no mocking. executeMatchedWorkflows() performs real IO
@@ -200,9 +201,9 @@ describe('C15 — Workflows: executeMatchedWorkflows() (real IO, mocked at true 
 });
 
 describe('a step that could not be done is not reported as done', () => {
-  const run = async (steps: unknown[]) => {
+  const run = async (steps: unknown[], over: { responseLanguage?: string; inputLanguage?: string } = {}) => {
     const ctx = evalCtx({ runtimeConfig: { workflows: [workflow({ steps_json: steps })] } });
-    return executeMatchedWorkflows(execCtx(), evaluateWorkflows(ctx, 'visitor_first_message'), ctx);
+    return executeMatchedWorkflows(execCtx(over), evaluateWorkflows(ctx, 'visitor_first_message'), ctx);
   };
   const conversation = () => fakeSb.__store.conversations[0];
   /** The next writes to conversations answer an error, or run `before` first. */
@@ -229,6 +230,25 @@ describe('a step that could not be done is not reported as done', () => {
     const exec = await run([{ type: 'ask_question', message: 'Which plan?' }]);
     expect(exec).toMatchObject({ stopAi: false, executedActions: [], executedDedupKeys: [] });
     expect(exec.skippedActions[0].reason).toBe('send_message_failed');
+  });
+
+  it.each([
+    ['tr', { message: 'شماره سفارشتان چیست؟' }],
+    ['en', { message: 'شماره سفارشتان چیست؟' }],
+    ['fa', { message: 'What is your order number?' }],
+    ['fa', { translations: { en: 'What is your order number?' } }],
+  ])('a text the visitor (%s) does not read is not sent, and the AI answers instead', async (responseLanguage, text) => {
+    const exec = await run([{ type: 'ask_question', ...text }], { responseLanguage, inputLanguage: responseLanguage });
+    expect(insertAiMessageCalls).toHaveLength(0);
+    expect(exec).toMatchObject({ stopAi: false, executedActions: [], executedDedupKeys: [] });
+    expect(exec.skippedActions[0].reason).toBe('language_mismatch');
+  });
+
+  it('the text in the visitor\'s language is the one that is sent', async () => {
+    const question = { message: 'What is your order number?', translations: { fa: 'شماره سفارشتان چیست؟' } };
+    await run([{ type: 'ask_question', ...question }], { responseLanguage: 'fa', inputLanguage: 'fa' });
+    await run([{ type: 'ask_question', ...question }]);
+    expect(insertAiMessageCalls.map((m) => m.body)).toEqual([question.translations.fa, question.message]);
   });
 
   it('a priority that was not saved', async () => {

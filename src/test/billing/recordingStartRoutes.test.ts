@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Call Route Enforcement Expansion — recording start gating.
  *
@@ -160,6 +161,19 @@ describe("recording start gating — deny-on-create / allow-cleanup", () => {
       expect(get()).toEqual({ statusCode: 503, jsonBody: { error: "entitlement_status_unavailable", retryable: true } });
     }
     expect(startCenterMock).not.toHaveBeenCalled();
+    expect(startCallsMock).not.toHaveBeenCalled();
+  });
+
+  it("/api/calls start: a plan with recording and a switch that is off is not an upgrade", async () => {
+    const start = async () => {
+      const { req, res, get } = makeReqRes({ body: { recording_type: "composite" } });
+      await findHandler(callsRouter, "post", "/:id/recording/start")(req, res, () => {});
+      return get();
+    };
+    state.effective = { ...fullEff, recording_enabled: false, plan: { voice_video: true, call_recording: true } };
+    expect(await start()).toEqual({ statusCode: 409, jsonBody: { error: "recording_disabled" } });
+    state.effective = { ...fullEff, recording_enabled: false, plan: { voice_video: true, call_recording: false } };
+    expect(await start()).toMatchObject({ statusCode: 403, jsonBody: { error: "plan_forbidden", capability: "call_recording" } });
     expect(startCallsMock).not.toHaveBeenCalled();
   });
 

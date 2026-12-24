@@ -59,8 +59,8 @@ export default function PrivacyPage() {
         reauth_token: token,
       });
       toast({ title: t('privacy.toast.exportQueued'), description: t('privacy.toast.exportQueuedDesc') });
-    } catch (e: any) {
-      toast({ title: t('privacy.toast.failed'), description: e?.message, variant: 'destructive' });
+    } catch (e) {
+      toast({ title: t('privacy.toast.failed'), description: (e as Error | null)?.message, variant: 'destructive' });
     } finally {
       setPending(null);
       setReauthToken(null);
@@ -78,12 +78,12 @@ export default function PrivacyPage() {
       });
       toast({ title: t('privacy.toast.deleteQueued'), description: t('privacy.toast.deleteQueuedDesc') });
       setDeleteOpen(false);
-    } catch (e: any) {
-      if (e?.code === 'OWNS_ACCOUNT') {
+    } catch (e) {
+      if ((e as { code?: string } | null)?.code === 'OWNS_ACCOUNT') {
         setOwnsAccount(true);
         setDeleteOpen(false);
       } else {
-        toast({ title: t('privacy.toast.failed'), description: e?.message, variant: 'destructive' });
+        toast({ title: t('privacy.toast.failed'), description: (e as Error | null)?.message, variant: 'destructive' });
       }
     } finally {
       setPending(null);

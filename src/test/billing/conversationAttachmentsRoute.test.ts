@@ -20,6 +20,8 @@ const state: {
   updates: Array<{ table: string; patch: Row }>;
   uploadCalled: boolean;
   gateAllow: boolean;
+  /** The database does not take the row's "uploaded". */
+  keepFails: boolean;
 } = {
   attachmentRow: null,
   isMember: null,
@@ -27,6 +29,7 @@ const state: {
   updates: [],
   uploadCalled: false,
   gateAllow: true,
+  keepFails: false,
 };
 
 const sbMock = {
@@ -54,9 +57,10 @@ const sbMock = {
       update: (patch: Row) => ({
         eq: () => {
           state.updates.push({ table, patch });
+          const error = state.keepFails && patch.status === "uploaded" ? { message: "write failed" } : null;
           // The row is there: an update that asks for what it changed gets it.
-          return Object.assign(Promise.resolve({ data: null, error: null }), {
-            select: async () => ({ data: [{ id: state.attachmentRow?.id }], error: null }),
+          return Object.assign(Promise.resolve({ data: null, error }), {
+            select: async () => ({ data: error ? null : [{ id: state.attachmentRow?.id }], error }),
           });
         },
       }),
@@ -91,11 +95,13 @@ vi.mock("../../../server/services/billing/usageResolvers.js", () => ({
   usageFnForLimit: () => () => 0,
 }));
 
-const { uploadFileMock } = vi.hoisted(() => ({
+const { uploadFileMock, deleteFileMock } = vi.hoisted(() => ({
   uploadFileMock: vi.fn(async () => ({ success: true })),
+  deleteFileMock: vi.fn(async () => ({ success: true })),
 }));
 vi.mock("../../../server/services/storage/index.js", () => ({
   uploadFile: uploadFileMock,
+  deleteFile: deleteFileMock,
 }));
 
 import { conversationAttachmentsRouter } from "../../../server/routes/conversationAttachments";
@@ -152,6 +158,7 @@ describe("conversationAttachments POST /:id/upload — entitlement cleanup", () 
     state.uploadCalled = false;
     state.gateAllow = true;
     uploadFileMock.mockReset();
+    deleteFileMock.mockClear();
     uploadFileMock.mockImplementation(async () => {
       state.uploadCalled = true;
       return { success: true };
@@ -190,5 +197,19 @@ describe("conversationAttachments POST /:id/upload — entitlement cleanup", () 
     expect(state.updates.some((u) => u.patch.status === "failed")).toBe(false);
     expect(state.updates.some((u) => u.patch.status === "uploaded")).toBe(true);
     expect((get().jsonBody as { status?: string } | undefined)?.status).toBe("uploaded");
+  });
+
+  it("a file whose row was not saved as uploaded is not answered as uploaded", async () => {
+    state.keepFails = true;
+    const { req, res, get } = makeReqRes({
+      workspace_id: "22222222-2222-2222-2222-222222222222",
+      data: Buffer.from("hello world!").toString("base64"),
+    });
+    await getHandler("post", "/:id/upload")(req, res, () => {});
+    state.keepFails = false;
+    expect(get()).toEqual({ statusCode: 500, jsonBody: { error: "Upload failed" } });
+    // Tried twice, then the file is taken out again.
+    expect(state.updates.map((u) => u.patch.status)).toEqual(["uploaded", "uploaded"]);
+    expect(deleteFileMock).toHaveBeenCalledTimes(1);
   });
 });

@@ -13,8 +13,7 @@
 
 import { readButtonTap } from '../buttonTap.js';
 import { UNSUPPORTED_CONTENT } from '../sharedContent.js';
-
-type BotUpdate = Record<string, any>;
+import type { BotUpdate } from '../updatesPerFile.js';
 
 const MEDIA_KINDS = ['image', 'document', 'audio', 'voice', 'video', 'sticker'] as const;
 
@@ -38,6 +37,19 @@ type WhatsAppShared = {
     product_items?: Array<{ product_retailer_id?: string; quantity?: number; item_price?: number; currency?: string }>;
   };
 };
+
+type WhatsAppMedia = { id?: unknown; mime_type?: unknown; filename?: unknown; caption?: unknown };
+type WhatsAppTap = { id?: unknown; title?: unknown };
+type WhatsAppMessage = WhatsAppShared & {
+  id?: unknown;
+  from?: unknown;
+  timestamp?: unknown;
+  text?: { body?: unknown };
+  button?: { payload?: unknown; text?: unknown };
+  interactive?: { button_reply?: WhatsAppTap; list_reply?: WhatsAppTap };
+} & { [kind in (typeof MEDIA_KINDS)[number]]?: WhatsAppMedia };
+type WhatsAppContact = { wa_id?: unknown; profile?: { name?: unknown } };
+type WhatsAppChange = { value?: { contacts?: WhatsAppContact[]; messages?: WhatsAppMessage[] } };
 
 const listOf = <T>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
 
@@ -74,16 +86,16 @@ function sharedContent(message: WhatsAppShared): Record<string, unknown> {
  * Meta batches messages, and also delivers delivery/read *statuses* on the
  * same hook — statuses carry no conversational content and are dropped.
  */
-export function whatsappToBotUpdates(payload: Record<string, any>): BotUpdate[] {
+export function whatsappToBotUpdates(payload: Record<string, unknown>): BotUpdate[] {
   const updates: BotUpdate[] = [];
-  const entries: any[] = Array.isArray(payload?.entry) ? payload.entry : [];
+  const entries: Array<{ changes?: WhatsAppChange[] }> = Array.isArray(payload?.entry) ? payload.entry : [];
 
   for (const entry of entries) {
-    const changes: any[] = Array.isArray(entry?.changes) ? entry.changes : [];
+    const changes: WhatsAppChange[] = Array.isArray(entry?.changes) ? entry.changes : [];
     for (const change of changes) {
       const value = change?.value ?? {};
-      const contacts: any[] = Array.isArray(value?.contacts) ? value.contacts : [];
-      const messages: any[] = Array.isArray(value?.messages) ? value.messages : [];
+      const contacts: WhatsAppContact[] = Array.isArray(value?.contacts) ? value.contacts : [];
+      const messages: WhatsAppMessage[] = Array.isArray(value?.messages) ? value.messages : [];
 
       for (const message of messages) {
         const waId = String(message?.from ?? '');
@@ -125,7 +137,7 @@ export function whatsappToBotUpdates(payload: Record<string, any>): BotUpdate[] 
           continue;
         }
 
-        const attachments: Record<string, any> = {};
+        const attachments: Record<string, unknown> = {};
         for (const kind of MEDIA_KINDS) {
           const media = message?.[kind];
           if (!media?.id) continue;

@@ -186,7 +186,7 @@ authEmailRouter.post('/reset-password', async (req, res) => {
       passwordHash = await hashPassword(newPassword);
     } catch (err) {
       if (err instanceof InvalidPasswordError) {
-        return res.status(400).json({ error: err.message });
+        return res.status(400).json({ error: err.message, code: err.code });
       }
       throw err;
     }

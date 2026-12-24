@@ -70,7 +70,7 @@ beforeEach(() => {
 describe('the prompt of a test is the prompt of a visitor’s turn', () => {
   it('a source that is only a weak match is not presented as part of an answer', async () => {
     await turn('…', { sources: [article(0.29)] });
-    expect(h.prompts[0]).toContain('No verified business information was retrieved for this turn.');
+    expect(h.prompts[0]).toContain('The sources above are a loose match');
     expect(h.prompts[0]).not.toContain('only partially cover');
   });
   it('a source that answers the question is presented as verified', async () => {
@@ -91,6 +91,15 @@ describe('the prompt of a test is the prompt of a visitor’s turn', () => {
     h.settings.allow_clarifying_questions = false;
     await turn('…');
     expect(h.prompts[0]).toContain('Do not ask a clarifying question.');
+  });
+});
+
+describe('the nearest passage a search always finds', () => {
+  it.each(['What is your name?', 'hello'])('hands "%s" to nobody, as in a visitor\u2019s turn', async (message) => {
+    h.settings.handoff_on_low_confidence = true;
+    expect((await turn('…', { message, sources: [article(0.24)] })).answer_strategy.action).toBe('answer');
+    // One about prices stays the owner's rule for an uncertain answer.
+    expect((await turn('…', { message: 'What does the Pro plan cost?', sources: [article(0.24)] })).answer_strategy.action).toBe('handoff');
   });
 });
 

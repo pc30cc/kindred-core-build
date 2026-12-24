@@ -234,6 +234,17 @@ interface MetaRef<T> { get: () => T; set: (v: T) => void }
 
 type NoAnswerStrategyMeta = { action: string; confidence: number | null; reason: string | null };
 
+export interface NoAnswerHooksResult {
+  handoffExecuted: boolean;
+  lastMessageId: string | null;
+  /**
+   * A workflow wrote to the visitor, stops the AI and handed nothing off: what
+   * they answer comes next. One that stops the AI without a word (a priority)
+   * leaves them to the team as before.
+   */
+  workflowStoppedAi: boolean;
+}
+
 /**
  * C2B — evaluate ai_no_answer triggers / workflows and (optionally) the
  * internal handoff_to_operator tool. Mutates the provided meta refs.
@@ -251,8 +262,8 @@ export async function evaluateNoAnswerHooks(args: {
   triggerMetaRef: MetaRef<ContextStageResult['triggerMeta']>;
   workflowMetaRef: MetaRef<ContextStageResult['workflowMeta']>;
   toolMetaRef: MetaRef<ContextStageResult['toolMeta']>;
-}): Promise<{ handoffExecuted: boolean; lastMessageId: string | null }> {
-  const summary = { handoffExecuted: false, lastMessageId: null as string | null };
+}): Promise<NoAnswerHooksResult> {
+  const summary: NoAnswerHooksResult = { handoffExecuted: false, lastMessageId: null, workflowStoppedAi: false };
   if (!args.runtimeCfg) return summary;
   try {
     const ctx = args.buildEvalCtx({ answerStrategy: args.strategyMeta });
@@ -309,15 +320,18 @@ export async function evaluateNoAnswerHooks(args: {
       if (exec.handoffExecuted) {
         args.decisionTimeline.push('workflow_handoff_executed');
         summary.handoffExecuted = true;
-        if (exec.insertedMessageIds.length) summary.lastMessageId = exec.insertedMessageIds[exec.insertedMessageIds.length - 1];
       }
-      if (exec.stopAi) args.decisionTimeline.push('workflow_stopped_ai');
+      if (exec.insertedMessageIds.length) summary.lastMessageId = exec.insertedMessageIds[exec.insertedMessageIds.length - 1];
+      if (exec.stopAi) {
+        args.decisionTimeline.push('workflow_stopped_ai');
+        summary.workflowStoppedAi = !summary.handoffExecuted && exec.insertedMessageIds.length > 0;
+      }
     }
     // Internal tool: if handoff_to_operator is enabled, evaluate it for
     // no-answer/handoff strategies. This is a no-op when no internal tools
     // are configured.
     const enabledNames = new Set((args.runtimeCfg?.internalTools || []).map((t) => t.name));
-    if (enabledNames.has('handoff_to_operator')) {
+    if (enabledNames.has('handoff_to_operator') && !summary.workflowStoppedAi) {
       const tool = evaluateInternalTools(ctx, [{ name: 'handoff_to_operator', source: 'runtime_policy' }]);
       if (tool.usedTools.length || tool.plannedTools.length || tool.skippedTools.length) {
         args.decisionTimeline.push('tools_evaluated');

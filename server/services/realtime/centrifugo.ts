@@ -41,6 +41,14 @@ export function isCentrifugoApiResponse(value: unknown): value is CentrifugoApiR
   return typeof value === 'object' && value !== null;
 }
 
+/** One channel's reply inside a batch, in the shapes Centrifugo's versions give it. */
+interface PresenceStats { num_clients?: unknown }
+interface PresenceStatsReply {
+  error?: unknown;
+  presence_stats?: PresenceStats;
+  result?: PresenceStats & { presence_stats?: PresenceStats };
+}
+
 /** One node as described by Centrifugo's `info` reply. */
 export interface CentrifugoNodeInfo {
   /** Stable node name (CENTRIFUGO_NAME / CENTRIFUGO_NODE_NAME). */
@@ -190,8 +198,8 @@ export class CentrifugoDriver {
         return { status: 'healthy', message: 'Centrifugo info OK' };
       }
       return { status: 'degraded', message: 'Unexpected response shape' };
-    } catch (err: any) {
-      return { status: 'down', message: err?.message || 'Connection failed' };
+    } catch (err) {
+      return { status: 'down', message: (err as Error)?.message || 'Connection failed' };
     }
   }
 
@@ -291,8 +299,8 @@ export class CentrifugoDriver {
         num_nodes: nodes.length || undefined,
         node_name_matched: wanted ? !!self : undefined,
       };
-    } catch (err: any) {
-      return { status: 'down', message: err?.message || 'Connection failed', nodes: [] };
+    } catch (err) {
+      return { status: 'down', message: (err as Error)?.message || 'Connection failed', nodes: [] };
     }
   }
 
@@ -367,7 +375,7 @@ export class CentrifugoDriver {
       const out = new Map<string, number>();
       replies.forEach((reply, i) => {
         if (!reply || typeof reply !== 'object') return;
-        const r = reply as Record<string, any>;
+        const r = reply as PresenceStatsReply;
         if (r.error) return; // per-channel error → unknown, not offline
         const stats = r.presence_stats ?? r.result?.presence_stats ?? r.result;
         const n = stats && typeof stats.num_clients === 'number' ? stats.num_clients : undefined;
@@ -455,8 +463,8 @@ export class CentrifugoDriver {
         return { ok: false, error: String(message ?? err) };
       }
       return { ok: true };
-    } catch (err: any) {
-      return { ok: false, error: err?.message || `${method} failed`, nodeDown: true };
+    } catch (err) {
+      return { ok: false, error: (err as Error)?.message || `${method} failed`, nodeDown: true };
     }
   }
 }

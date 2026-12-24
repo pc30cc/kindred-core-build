@@ -50,7 +50,7 @@ export const MAX_ACTIVE_GUIDANCE = 6;
 export const MAX_GUIDANCE_PROMPT_CHARS = 2 * MAX_GUIDANCE_BODY;
 
 export function sanitizeGuidanceBody(raw: unknown): string | null {
-  const v = String(raw ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim();
+  const v = String(raw ?? '').replace(/[^\P{Cc}\t\n\r\u007F-\u009F]/gu, '').trim();
   if (!v) return null;
   return v.slice(0, MAX_GUIDANCE_BODY);
 }
@@ -126,7 +126,7 @@ async function pruneActiveGuidance(
     .eq('conversation_id', conversationId)
     .eq('status', 'active')
     .order('created_at', { ascending: false });
-  const ids = (data || []).map((r: any) => r.id).slice(MAX_ACTIVE_GUIDANCE);
+  const ids = (data || []).map((r: { id: string }) => r.id).slice(MAX_ACTIVE_GUIDANCE);
   if (!ids.length) return;
   await sb
     .from('ai_agent_guidance')

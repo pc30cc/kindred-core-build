@@ -37,6 +37,16 @@ export function mbToGb(mb: number): number {
   return mb < 0 ? -1 : mb / MB_PER_GB;
 }
 
+/** `value` held under a plan limit; a negative limit (-1, unlimited) leaves it as it is. */
+export function underPlanLimit(value: number, limit: number): number {
+  return limit < 0 ? value : Math.min(value, limit);
+}
+
+/** A plan limit as people read it: ∞ for an unlimited one (-1). */
+export function planLimitText(limit: number): string {
+  return limit < 0 ? '∞' : String(limit);
+}
+
 /** Bytes in megabytes (fractional; 0 for nothing or an unreadable value). */
 export function bytesToMb(bytes: number): number {
   if (!Number.isFinite(bytes) || bytes <= 0) return 0;

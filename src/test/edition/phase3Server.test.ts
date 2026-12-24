@@ -141,6 +141,17 @@ describe('phone verification', () => {
     });
   });
 
+  it('verified: the owner is told their own number, a member only that it is done', async () => {
+    state.phoneState = { phone: '+989121234567', phoneMasked: '+98912*****67', verified: true, verifiedAt: '2026-11-01T00:00:00Z' };
+    expect(await phone.getStatusForActor(CONFIG, input)).toEqual({
+      workspaceId: 'ws-1', required: true, satisfied: true, canVerify: false,
+      phoneSet: true, phoneMasked: '+98912*****67', verifiedAt: '2026-11-01T00:00:00Z',
+    });
+    expect(await phone.getStatusForActor(CONFIG, { ...input, actorUserId: 'member-1' })).toEqual({
+      workspaceId: 'ws-1', required: true, satisfied: true, canVerify: false, phoneSet: false,
+    });
+  });
+
   it('unknown edition: behaves as Iran (required)', async () => {
     state.edition = null;
     expect(await phone.phoneVerificationEnabled(CONFIG)).toBe(true);

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Phase 1B — C12: eligibility rules + mandatory cross-workspace isolation,
  * against the REAL retrieveHybridSources() implementation.

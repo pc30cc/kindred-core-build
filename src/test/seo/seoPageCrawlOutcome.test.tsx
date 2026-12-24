@@ -87,7 +87,7 @@ describe.each(['en', 'fa', 'tr'] as const)('an audit that a limit cut short (%s)
   const words = locales[language].seo.partial;
 
   it('says that the report is on a part of the site', () => {
-    for (const limit of ['max_pages', 'max_depth', 'max_duration', 'max_total_bytes'] as const) {
+    for (const limit of ['max_pages', 'max_depth', 'max_duration', 'max_total_bytes', 'max_sitemaps'] as const) {
       show(language, { status: 'completed', pages_crawled: 100, score: 80, truncated_by: limit });
       expect(screen.getByRole('note')).toHaveTextContent(words[limit]);
     }

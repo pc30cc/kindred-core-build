@@ -107,6 +107,9 @@ vi.mock('../../../server/services/ai-agent/queryBuilder.js', () => ({ buildRetri
 vi.mock('../../../server/services/ai-agent/workspaceContext.js', () => ({ loadWorkspaceContext: async () => null }));
 
 const { maybeRunAiAssistantAfterVisitorMessage } = await import('../../../server/services/ai-agent/engine.js');
+const { __resetCoalescingState } = await import('../../../server/services/ai-agent/coalescing.js');
+const { runPlayground } = await import('../../../server/services/ai-agent/playground.js');
+const { runDryRunTest } = await import('../../../server/services/ai-agent/testHarness.js');
 const { commitNeedsHuman, markAiManaged, markNeedsHuman } = await import('../../../server/services/ai-agent/handoffState.js');
 const { containsCompletionClaim } = await import('../../../server/services/ai-agent/actions/index.js');
 const { pickActionNotDone } = await import('../../../server/services/ai-agent/engine/helpers.js');
@@ -375,6 +378,40 @@ describe('the visitor never reads the action block', () => {
     expect(body()).toBe('It ships tomorrow.');
   });
 
+  describe('a handoff the model proposes', () => {
+    const proposed = "I'm connecting you now.\n<ai_actions>{\"actions\":[{\"name\":\"handoff_to_operator\",\"arguments\":{}}]}</ai_actions>";
+
+    // A chat of the widget is marked with `ai_state` alone, and an ended thread with nothing: the
+    // mark `managed_by_ai` comes with the AI's first reply.
+    it.each([['a new chat', { ai_state: 'ai_managed' }], ['a thread after one that ended', { ai_state: null, managed_by_ai: false, ai_managed_by_ai: false }]])('is made on the first message of %s', async (_name, metadata) => {
+      conv.metadata = metadata;
+      h.runtime = tools('handoff_to_operator');
+      h.answer = proposed;
+      await visitor('Is there an agent available?');
+      expect(meta()).toMatchObject({ ai_state: 'needs_human', ai_handoff_requested: true });
+      expect(h.routed).toEqual(['conv-1']);
+      expect(aiLines().map((m) => (m.metadata as Row).source)).toEqual(['ai_agent_handoff']);
+    });
+
+    it('is not made twice, and a visitor who waits already is not told to ask again', async () => {
+      setMeta({ ...WAITING, ai_handoff_at: h.db.now() });
+      h.settings.stop_on_handoff = false;
+      h.runtime = tools('handoff_to_operator');
+      h.answer = proposed;
+      expect(await visitor('Is there an agent available?')).toMatchObject({ action: 'replied' });
+      expect(h.routed).toEqual([]);
+      expect(body()).toBe("I'm connecting you now.");
+    });
+  });
+
+  it.each([['with the action turned on', true], ['with no action turned on', false]])('a person is not promised in words alone, %s', async (_name, on) => {
+    if (on) h.runtime = tools('handoff_to_operator');
+    h.answer = "Sorry about the delay. I'm connecting you now to a colleague. The parcel is in Izmir.";
+    expect(await visitor('Where is my order?')).toMatchObject({ action: 'replied' });
+    expect(body()).toBe('Sorry about the delay. The parcel is in Izmir.');
+    expect(h.routed).toEqual([]);
+  });
+
   it('a reply that proposed nothing and repeats a fact of its sources stays as it is', async () => {
     h.runtime = { ...tools('mark_priority'), topics: automations().topics };
     h.answer = 'سفارش شما ثبت شد.';
@@ -538,6 +575,199 @@ describe('messages sent right after each other', () => {
     expect(await question).toMatchObject({ action: 'replied' });
     expect(await photo).toMatchObject({ action: 'skipped', reason: 'empty_question' });
     expect(aiLines()).toHaveLength(2);
+  });
+});
+
+describe('the visitor\'s first message, for the owner\'s automations', () => {
+  const send = (row: Row) => maybeRunAiAssistantAfterVisitorMessage(CONFIG, { workspaceId: WS, conversationId: 'conv-1', visitorMessageId: String(row.id), question: String(row.body ?? ''), locale: 'en' });
+  const welcomed = () => ({ lines: thread().filter((line) => line === 'ai: Welcome to Acme!').length, priority: conv.priority });
+  const ONCE = { lines: 1, priority: 'urgent' };
+
+  beforeEach(() => {
+    h.runtime = {
+      topics: [], guidanceRules: [], internalTools: [], warnings: [], routingRules: [],
+      messageTriggers: [{ id: 'mt1', name: 'Welcome', enabled: true, event_type: 'visitor_first_message', action_type: 'send_message', conditions_json: {}, action_json: { message: 'Welcome to Acme!', continue_ai: true, run_once_per_conversation: false } }],
+      workflows: [{ id: 'wf1', name: 'Priority', enabled: true, status: 'active', trigger_json: { type: 'visitor_first_message' }, steps_json: [{ type: 'action', action: { type: 'mark_priority', priority: 'urgent' } }] }],
+    };
+    h.db.tables.conversation_messages = [];
+    __resetCoalescingState();
+  });
+
+  it('two quick lines: the turn that answers both is the first, and a later one is not', async () => {
+    vi.stubEnv('AI_RESPONSE_DEBOUNCE_MS', '20');
+    const [first, second] = [send(say('contact', 'Hello')), send(say('contact', 'How much is it?'))];
+    expect(await first).toMatchObject({ reason: 'superseded_by_newer_message' });
+    expect(await second).toMatchObject({ action: 'replied' });
+    expect(welcomed()).toEqual(ONCE);
+    expect(await visitor('And for a team?')).toMatchObject({ action: 'replied' });
+    expect(welcomed()).toEqual(ONCE);
+  });
+
+  it('a second line that comes while the first one is being answered leaves the first its turn', async () => {
+    const first = say('contact', 'Hello');
+    say('contact', 'How much is it?');
+    await send(first);
+    expect(welcomed()).toEqual(ONCE);
+  });
+
+  it.each([
+    ['a photo without a word', () => say('contact', null, { attachments: 1 })],
+    ['a tap on a channel\'s menu', () => say('contact', '/start', { channel_menu_command: 'start', channel_menu_event: 'true' })],
+  ])('after %s, the question is the first message', async (_name, before) => {
+    before();
+    expect(await visitor('Is this one in stock?')).toMatchObject({ action: 'replied' });
+    expect(welcomed()).toEqual(ONCE);
+    await visitor('And in blue?');
+    expect(welcomed()).toEqual(ONCE);
+  });
+
+  it('a message from before, that nobody answered, was the first one', async () => {
+    say('contact', 'Hello');
+    await visitor('Anybody there?');
+    expect(welcomed()).toEqual({ lines: 0, priority: 'normal' });
+  });
+});
+
+describe('conditions on the page and on the visitor\'s e-mail', () => {
+  const PRICING = 'https://acme.example/pricing?plan=pro';
+  const ask = (pageUrl?: string) => maybeRunAiAssistantAfterVisitorMessage(CONFIG, {
+    workspaceId: WS, conversationId: 'conv-1', visitorMessageId: String(say('contact', 'Hello, a question').id), question: 'Hello, a question', locale: 'en',
+    ...(pageUrl ? { pageContext: { currentPageUrl: pageUrl } } : {}),
+  });
+  const withRule = (type: string, value?: unknown) => {
+    const condition = { type, ...(value === undefined ? {} : { value }) };
+    h.runtime = {
+      topics: [], guidanceRules: [], internalTools: [], warnings: [], routingRules: [],
+      messageTriggers: [{ id: 'mt1', name: 'Line', enabled: true, event_type: 'visitor_first_message', action_type: 'send_message', conditions_json: { [type]: value ?? true }, action_json: { message: 'Triggered', continue_ai: true } }],
+      workflows: [{ id: 'wf1', name: 'Priority', enabled: true, status: 'active', trigger_json: { type: 'visitor_first_message' }, steps_json: [{ type: 'condition', condition }, { type: 'action', action: { type: 'mark_priority', priority: 'urgent' } }] }],
+    };
+  };
+  const ran = () => ({ trigger: thread().includes('ai: Triggered'), workflow: conv.priority === 'urgent' });
+  const contact = (email: string | null, metadata: Row = {}) => {
+    conv.contact_id = 'c-1';
+    h.db.tables.contacts = [{ id: 'c-1', workspace_id: WS, email, metadata }];
+  };
+
+  it.each([[PRICING, true], ['https://acme.example/blog', false], [undefined, false]])('the page address contains "/pricing": %s', async (url, met) => {
+    withRule('page_url_contains', '/pricing');
+    await ask(url);
+    expect(ran()).toEqual({ trigger: met, workflow: met });
+  });
+
+  it.each([
+    ['one on the contact', 'v@example.com', undefined, true],
+    ['one they typed that another contact holds', null, undefined, true, { unverified_email: 'v@example.com' }],
+    ['none on the contact', null, undefined, false],
+    ['none, and none is asked for', null, false, true],
+    ['one, and none is asked for', 'v@example.com', false, false],
+  ] as Array<[string, string | null, boolean | undefined, boolean, Row?]>)('the visitor has an e-mail: %s', async (_name, email, value, met, metadata) => {
+    withRule('visitor_email_exists', value);
+    contact(email, metadata);
+    await ask();
+    expect(ran()).toEqual({ trigger: met, workflow: met });
+  });
+
+  it('a contact that cannot be read meets neither, and nobody\'s contact is read without such a condition', async () => {
+    withRule('visitor_email_exists', false);
+    contact(null);
+    h.db.failing.add('contacts');
+    await ask();
+    expect(ran()).toEqual({ trigger: false, workflow: false });
+    withRule('page_url_contains', '/pricing');
+    h.db.reads.length = 0;
+    await ask(PRICING);
+    expect(h.db.reads).not.toContain('contacts');
+  });
+});
+
+describe('the prompt an owner tests is the prompt a visitor\'s turn gets', () => {
+  const RULE = 'Mention the free returns';
+  beforeEach(() => {
+    h.settings = {
+      ...h.settings, instructions: { tone: 'playful', brand_voice: 'warm and short', do_list: ['Thank the visitor'], pricing_instructions: 'Name the yearly price first' },
+      handoff_message_localized: { en: 'A colleague of ours takes over.' }, allow_clarifying_questions: false, handoff_when_no_kb_match: false,
+    };
+    h.sources = false;
+    h.runtime = {
+      topics: [{ id: 't1', slug: 'pricing', name: 'Pricing', enabled: true, action: 'answer', keywords: ['cost'], examples: [], confidence_threshold: 0.1, priority: 1 }],
+      guidanceRules: [{ id: 'g1', title: 'Returns', body: RULE, description: null, type: 'answer', enabled: true, priority: 1 }],
+      internalTools: [], warnings: [], routingRules: [], messageTriggers: [], workflows: [],
+    };
+  });
+  const QUESTION = 'What does it cost?';
+  const OWNERS_WORDS = ['the AI assistant for Acme', RULE, 'Tone preference: playful', 'warm and short', 'Thank the visitor', 'Name the yearly price first', 'A colleague of ours takes over.'];
+
+  it('in the Playground', async () => {
+    await visitor(QUESTION);
+    const turn = h.asked;
+    h.asked = { systemPrompt: '', prompt: '' };
+    expect(await runPlayground(CONFIG, { workspaceId: WS, question: QUESTION, locale: 'en' })).toMatchObject({ action: 'answer' });
+    for (const words of OWNERS_WORDS) expect(h.asked.systemPrompt).toContain(words);
+    const live = new Set(turn.systemPrompt.split('\n'));
+    expect(h.asked.systemPrompt.split('\n').filter((line) => !live.has(line))).toEqual([]);
+    expect(h.asked.prompt).toContain('Do not ask a clarifying question');
+  });
+
+  it('in the test cases', async () => {
+    const { prompt_preview: preview } = await runDryRunTest(CONFIG, { workspaceId: WS, message: QUESTION, locale: 'en', callLLM: false });
+    for (const words of OWNERS_WORDS) expect(preview?.system).toContain(words);
+  });
+});
+
+describe('a workflow for "the AI has no answer"', () => {
+  const QUESTION = 'What is your order number?';
+  const withStep = (action: Row, tools: string[] = ['handoff_to_operator']) => {
+    h.runtime = {
+      topics: [{ id: 't1', slug: 'plans', name: 'Plans', enabled: true, action: 'answer', keywords: ['plan'], examples: [], confidence_threshold: 0.1, priority: 1 }],
+      guidanceRules: [], warnings: [], routingRules: [], messageTriggers: [],
+      internalTools: tools.map((name) => ({ name, enabled: true, tool_type: 'internal' })),
+      workflows: [{ id: 'wf1', name: 'Ask', enabled: true, status: 'active', trigger_json: { type: 'ai_no_answer' }, steps_json: [{ type: 'action', action }] }],
+    };
+  };
+  beforeEach(() => {
+    h.sources = false;
+    h.db.tables.conversation_messages = [];
+  });
+
+  it('that asks the visitor something waits for the answer; the next time, the team gets the chat', async () => {
+    withStep({ type: 'ask_question', message: QUESTION });
+    expect(await visitor('How much is the Pro plan?')).toMatchObject({ ran: true, action: 'replied', messageId: aiLines()[0]?.id });
+    expect(thread().slice(1)).toEqual([`ai: ${QUESTION}`]);
+    expect(meta().ai_state).toBe('ai_managed');
+    expect(h.routed).toEqual([]);
+    expect(runs()).toEqual([{ type: 'auto_reply', status: 'replied', reason: null }]);
+
+    expect(await visitor('How much is the Pro plan, for order 1234?')).toMatchObject({ action: 'handoff' });
+    expect(thread().filter((line) => line === `ai: ${QUESTION}`)).toHaveLength(1);
+    expect(meta().ai_state).toBe('needs_human');
+  });
+
+  it('that asks is the reply of an agent that is otherwise silent there', async () => {
+    h.settings.fallback_behavior = 'silent';
+    withStep({ type: 'ask_question', message: QUESTION });
+    expect(await visitor('How much is the Pro plan?')).toMatchObject({ action: 'replied', messageId: aiLines()[0]?.id });
+    expect(runs()).toEqual([{ type: 'auto_reply', status: 'replied', reason: null }]);
+  });
+
+  it('that stops the AI without a word leaves nobody waiting: the team gets the chat', async () => {
+    withStep({ type: 'mark_priority', priority: 'urgent', continue_ai: false }, []);
+    expect(await visitor('How much is the Pro plan?')).toMatchObject({ action: 'handoff' });
+    expect(conv.priority).toBe('urgent');
+    expect(meta().ai_state).toBe('needs_human');
+  });
+
+  it('that only writes a line still hands the chat over', async () => {
+    withStep({ type: 'send_message', message: 'I could not find that.' });
+    expect(await visitor('How much is the Pro plan?')).toMatchObject({ action: 'handoff' });
+    expect(thread()[1]).toBe('ai: I could not find that.');
+    expect(meta().ai_state).toBe('needs_human');
+  });
+
+  it('and a rule of the owner that hands such a chat over wins over the question', async () => {
+    withStep({ type: 'ask_question', message: QUESTION }, []);
+    (h.runtime as { routingRules: Row[] }).routingRules = [{ id: 'rr1', name: 'No answer', enabled: true, trigger_type: 'no_answer', conditions_json: {}, action_type: 'handoff', action_json: {}, priority: 1 }];
+    expect(await visitor('How much is the Pro plan?')).toMatchObject({ action: 'handoff' });
+    expect(meta().ai_state).toBe('needs_human');
   });
 });
 

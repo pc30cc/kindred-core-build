@@ -404,6 +404,21 @@ final class PushController {
         return mine
     }
 
+    /// The thread last asked for that could not be opened (`couldNotOpen`).
+    private var unopened: PushTarget?
+
+    /// A reply that did not go and whose thread, which would say so, could not
+    /// be opened: said over the tabs instead (`saysUnopenedReply`). Gone once
+    /// its thread takes it, with the session, or when the operator has read it.
+    var unopenedReply: UnsentReply? { unsentReplies.last { $0.target == unopened } }
+
+    /// `target` was taken and there is nothing to open for it: it could not be
+    /// read just now, or it is no longer the operator's.
+    func couldNotOpen(_ target: PushTarget) { unopened = target }
+
+    /// The operator has been told. The words stay for their thread.
+    func dismissUnopenedReply() { unopened = nil }
+
     /// The conversation currently on screen, if any.
     ///
     /// A banner for the thread the operator is already reading is noise, and

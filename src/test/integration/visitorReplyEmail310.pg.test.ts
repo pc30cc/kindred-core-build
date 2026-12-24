@@ -33,9 +33,13 @@ interface Mail {
   templateData: Record<string, string>; listUnsubscribe: { url: string }; footer: { html: string; text: string };
 }
 
-const state = vi.hoisted(() => ({ queued: [] as Array<{ request: unknown; opts: { dedupeKey?: string } }>, locales: ['en', 'fa', 'tr'], outbox: true }));
+type Opts = { dedupeKey?: string; expiresAt?: Date };
+const state = vi.hoisted(() => ({
+  queued: [] as Array<{ request: unknown; opts: Opts }>, locales: ['en', 'fa', 'tr'], outbox: true, onMail: null as null | (() => void),
+}));
 vi.mock('../../../server/services/email/outbox.js', () => ({
-  enqueueEmail: async (_c: unknown, req: unknown, opts: { dedupeKey?: string }) => {
+  enqueueEmail: async (_c: unknown, req: unknown, opts: Opts) => {
+    state.onMail?.();
     if (!state.outbox) return { queued: false, error: 'outbox_unavailable' };
     state.queued.push({ request: req, opts });
     return { queued: true, id: 'q' };
@@ -170,6 +174,7 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     state.queued.length = 0;
     state.locales = ['en', 'fa', 'tr'];
     state.outbox = true;
+    state.onMail = null;
     resetOrigins();
     await q('DELETE FROM public.visitor_reply_notices');
     await q('DELETE FROM public.email_send_quota');
@@ -251,6 +256,37 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     expect(mails()).toEqual([]);
   });
 
+  it('an address another contact holds is mailed as the visitor typed it', async () => {
+    const cid = await visitorChat({ email: null });
+    await q(`UPDATE public.contacts SET metadata = jsonb_build_object('unverified_email', 'sara@mail.io')
+             WHERE id = (SELECT contact_id FROM public.conversations WHERE id = $1)`, [cid]);
+    expect(await passFor(cid)).toEqual({ queued: 1 });
+    expect(mails()[0].to).toBe('sara@mail.io');
+  });
+
+  it('the workspace\'s name is one short line that is no link; a Persian domain reads as it is written', async () => {
+    const named = async (brand: string | null) => {
+      await q('UPDATE public.widget_settings SET brand_name = $2 WHERE workspace_id = $1', [ws, brand]);
+      state.queued.length = 0;
+      expect(await passFor(await visitorChat())).toEqual({ queued: 1 });
+      return mails()[0].templateData.workspace;
+    };
+    expect(await named('فروشگاه\n  آکمه')).toBe('فروشگاه آکمه');
+    expect(await named('Your bank account is blocked, open www.evil.test now')).toBe('Acme');
+    expect(await named('evil.test')).toBe('Acme');
+    const long = await named('ب'.repeat(200));
+    expect([...long]).toHaveLength(60);
+    expect(long.endsWith('…')).toBe(true);
+    await named(null);
+
+    const persian = new URL('https://فروشگاه.com').hostname;
+    expect(persian).toMatch(/^xn--/);
+    expect(svc.visitorSite(null, [persian])).toEqual({ site: 'فروشگاه.com', url: `https://${persian}/` });
+    // Letters of another alphabet that look like an English name stay as they are.
+    const lookalike = new URL('https://аррӏе.com').hostname;
+    expect(svc.visitorSite(`https://${lookalike}/x`, [lookalike])).toEqual({ site: lookalike, url: `https://${lookalike}/` });
+  });
+
   it('names only the workspace\'s own site: a foreign page falls back to the registered one, no site means no mail', async () => {
     expect(await passFor(await visitorChat({ page: 'https://evil.test/acme.io' }))).toEqual({ queued: 1 });
     expect(await passFor(await visitorChat({ page: 'https://notacme.io/' }))).toEqual({ queued: 1 });
@@ -326,6 +362,51 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     expect((await noticeOf(again)).due_at).not.toBeNull();
     await later();
     expect(await svc.runVisitorReplyEmailOnce(config)).toEqual({ queued: 1 });
+  });
+
+  it('a mail that cannot be queued just now counts nothing and is looked at again; a queued one is given up after some hours', async () => {
+    state.outbox = false;
+    const cid = await visitorChat();
+    expect(await passFor(cid)).toEqual({ error: 1 });
+    expect(await q('SELECT 1 FROM public.email_send_quota')).toHaveLength(0);
+    expect(await noticeOf(cid)).toMatchObject({ last_sent_at: null });
+    expect((await noticeOf(cid)).due_at).not.toBeNull();
+    state.outbox = true;
+    await later();
+    expect(await svc.runVisitorReplyEmailOnce(config)).toEqual({ queued: 1 });
+    expect(await q('SELECT hits FROM public.email_send_quota')).toEqual([{ hits: 1 }, { hits: 1 }]);
+    const left = state.queued[0].opts.expiresAt!.getTime() - Date.now();
+    expect(left).toBeGreaterThan(60 * 60_000);
+    expect(left).toBeLessThan(24 * 60 * 60_000);
+  });
+
+  it('a backend told to stop finishes the conversation in hand and leaves the others due', async () => {
+    for (let i = 0; i < 3; i++) {
+      const cid = await visitorChat();
+      await message(cid, 'agent', '6 minutes');
+      await svc.noteReplyForVisitor(config, { workspaceId: ws, conversationId: cid });
+    }
+    await later();
+    vi.useFakeTimers({ toFake: ['setInterval', 'setTimeout', 'clearInterval'] });
+    let stopped: Promise<void> | null = null;
+    state.onMail = () => { stopped ??= svc.shutdownVisitorReplyEmailTicker(); };
+    try {
+      svc.startVisitorReplyEmailTicker(config);
+      vi.advanceTimersByTime(60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    for (let i = 0; i < 200 && !stopped; i++) await new Promise((r) => setTimeout(r, 25));
+    await stopped;
+    expect(mails()).toHaveLength(1);
+    expect(await q('SELECT 1 FROM public.visitor_reply_notices WHERE due_at IS NOT NULL')).toHaveLength(2);
+    expect(await q('SELECT 1 FROM public.visitor_reply_notices WHERE last_sent_at IS NOT NULL')).toHaveLength(1);
+
+    // The next backend goes on.
+    state.onMail = null;
+    svc.startVisitorReplyEmailTicker(config);
+    expect(await svc.runVisitorReplyEmailOnce(config)).toEqual({ queued: 2 });
+    await svc.shutdownVisitorReplyEmailTicker();
   });
 
   it('310 runs a second time without a change, and its tables and functions are the server\'s alone', async () => {

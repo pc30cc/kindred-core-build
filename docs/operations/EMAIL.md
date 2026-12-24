@@ -431,12 +431,13 @@ Telegram alert says so.
 
 ## The visitor's reply notice (owner, 2026-12-24)
 
-A visitor who left the site before the team answered is mailed that there is a
-reply, with a link to the site (`server/services/visitorReplyEmail.ts`,
-template `visitor_reply_notice`, migration 310). An operator's reply in a
-widget conversation notes the conversation in `visitor_reply_notices`; five
-minutes later the backend's ticker (every 30 s, each due row claimed once)
-mails the visitor only when:
+A visitor who did not see the team's answer in the widget (they left the site,
+or went on in it with the widget closed) is mailed that there is a reply, with
+a link to the site (`server/services/visitorReplyEmail.ts`, template
+`visitor_reply_notice`, migration 310). An operator's reply in a widget
+conversation notes the conversation in `visitor_reply_notices`; five minutes
+later the backend's ticker (every 30 s, each due row claimed once, when its
+turn comes) mails the visitor only when:
 
 - the workspace's switch is on (Widget → Behavior,
   `widget_settings.visitor_reply_email`; on by default, on every plan);
@@ -446,8 +447,9 @@ mails the visitor only when:
   until then);
 - they were not mailed about it since they were last there, unless a day has
   passed: a run of replies is one mail;
-- the contact has an address (not a reserved one such as `example.com`) that
-  has not pressed "stop" for this workspace (`visitor_email_optouts`, the
+- the contact has an address (not a reserved one such as `example.com`; the
+  one the visitor typed also when another contact of the workspace holds it)
+  that has not pressed "stop" for this workspace (`visitor_email_optouts`, the
   address's SHA-256);
 - the workspace has a site: its verified domains or the widget's allowed
   domains. The page the visitor was on only picks which of them is named;
@@ -455,12 +457,16 @@ mails the visitor only when:
   and fewer than 300 from the workspace.
 
 A visitor's address is not verified, so the mail holds nothing the visitor or
-the operator typed: the workspace's name, the site and its address. It is in
+the operator typed: the workspace's name (60 characters at most; the site's
+name in its place when it holds a link), the site (a Persian domain in Persian
+letters, never as `xn--…`) and its address. It is in
 the widget's fixed language, else the visitor's, else the workspace's, as far
 as the edition offers it. "Stop these emails" and the mailbox's one-click
 button open `/api/visitor-email/unsubscribe/:token` (GET asks, POST does it).
 The thread is tied to the visitor's browser: opened on another device, the
-site does not show it, which the mail says.
+site does not show it, which the mail says. One that cannot be read or queued
+just now is looked at again five minutes later; a queued mail no provider takes
+for six hours is dropped.
 
 `VISITOR_EMAIL_FEATURES_ENABLED` (`shared/visitorEmail.ts`) stays off and is
 unrelated: the transcript by email and the away thread's email step.

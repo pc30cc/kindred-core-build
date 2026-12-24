@@ -12811,6 +12811,7 @@ const tr: TranslationKeys = {
       applyBranding: 'Markayı uygula',
       brandingApplied: 'Bot markası güncellendi.',
       brandingUnsupported: '{{provider}} bot profili API’si sunmaz: görünen ad ve açıklamalar {{provider}} BotFather üzerinden ayarlanmalıdır. Buradaki değerler kaydedilir ve bu çalışma alanında kullanılır.',
+      operationPending: 'İstek gönderildi, ancak {{provider}} henüz onaylamadı. Bu sayfayı açık tutun; sonuç burada gösterilecek.',
       brandingFailed: 'Bot markası güncellenemedi.',
       error: {
         duplicateBot: 'Bu bot başka bir çalışma alanına bağlı. Farklı bir bot kullanın.',

@@ -12830,6 +12830,7 @@ const en = {
       applyBranding: 'Apply branding',
       brandingApplied: 'Bot branding updated.',
       brandingUnsupported: '{{provider}} has no bot-profile API: the display name and descriptions must be set in the {{provider}} BotFather. They are still saved here and used across this workspace.',
+      operationPending: 'The request was sent, but {{provider}} has not confirmed it yet. Keep this page open; the result will show here.',
       brandingFailed: 'Could not update the bot branding.',
       error: {
         duplicateBot: 'This bot is already connected to another workspace. Use a different bot.',

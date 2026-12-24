@@ -73,7 +73,7 @@ import {
   requestTelegramWebhookRepair,
   telegramDiagnosticsView,
 } from '../services/channels/telegram/setup.js';
-import { InFlightOperationError, awaitOperation } from '../services/channels/operations.js';
+import { InFlightOperationError, awaitOperation, getOperation } from '../services/channels/operations.js';
 import { parseTelegramSettings, sanitizeTelegramSettingsForSave, resolveTelegramHandlingMode, buildTelegramCommandList } from '../services/channels/telegram/settings.js';
 import { resolveTelegramReplyLocale } from '../services/channels/telegram/runtime.js';
 
@@ -725,16 +725,42 @@ pluginsRouter.post(botPaths('disconnect'), async (req, res) => {
   }
 });
 
-/** Bot branding: name, descriptions and the /command menu. */
+/**
+ * How an operation answered with 202 (connect, reconnect, profile) went on:
+ * the panel asks until it is settled. Only this workspace's own ones.
+ */
+pluginsRouter.get(botPaths('operation'), async (req, res) => {
+  const provider = botProviderOf(req, res);
+  if (!provider) return;
+  const parsed = z
+    .object({ workspace_id: z.string().uuid(), operation_id: z.string().uuid() })
+    .safeParse(req.query);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid request' });
+  const auth = await requireManager(req, res, parsed.data.workspace_id);
+  if (!auth) return;
+
+  try {
+    const operation = await getOperation(serverConfigOf(req), parsed.data.operation_id);
+    if (!operation || operation.workspace_id !== parsed.data.workspace_id || operation.provider !== provider) {
+      return res.status(404).json({ error: 'not_found' });
+    }
+    res.json({ status: operation.status, reason: operation.error_code, details: operation.error_message });
+  } catch (err) {
+    console.error('[plugins] bot operation read failed:', err);
+    res.status(500).json({ error: 'operation_read_failed' });
+  }
+});
+
+/**
+ * Bot branding: name and descriptions, with the /command menu beside them.
+ * The menu is the saved settings' (as PUT /settings publishes it), never the
+ * caller's: older panels still send a list, which is not read.
+ */
 const telegramProfileSchema = z.object({
   workspace_id: z.string().uuid(),
   name: z.string().min(1).max(64).optional(),
   short_description: z.string().max(120).optional(),
   description: z.string().max(512).optional(),
-  commands: z
-    .array(z.object({ command: z.string().min(1).max(32), description: z.string().min(1).max(256) }))
-    .max(100)
-    .optional(),
 });
 
 pluginsRouter.post(botPaths('profile'), async (req, res) => {
@@ -751,14 +777,12 @@ pluginsRouter.post(botPaths('profile'), async (req, res) => {
     const installation = await getInstallation(config, parsed.data.workspace_id, provider);
     if (!installation) return res.status(404).json({ error: 'not_installed' });
 
+    const { fallbackLocale } = await resolveTelegramReplyLocale(config, null);
     const operation = await requestTelegramProfileSync(config, installation.id, {
       name: parsed.data.name,
       shortDescription: parsed.data.short_description,
       description: parsed.data.description,
-      commands: parsed.data.commands?.map((c) => ({
-        command: String(c.command),
-        description: String(c.description),
-      })),
+      commands: buildTelegramCommandList(parseTelegramSettings(installation.settings), fallbackLocale),
     }, auth.userId);
     const settled = await awaitOperation(config, operation.id, 15_000);
     if (settled?.status === 'failed') {

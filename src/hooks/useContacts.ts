@@ -113,7 +113,7 @@ function importRequests<T>(rows: T[]): T[][] {
   let chars = Infinity;
   for (const row of rows) {
     const length = JSON.stringify(row).length;
-    const current = requests.at(-1);
+    const current = requests[requests.length - 1];
     if (current && current.length < CONTACT_ROW_LIMITS.rows && chars + length <= IMPORT_REQUEST_CHARS) {
       current.push(row);
       chars += length;

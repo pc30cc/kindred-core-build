@@ -612,8 +612,9 @@ new setting; a widget file cached from before works with the new server, and the
   once, and no device is asked for again. LiveKit's client would hold it for 15 s: every way it opens a device goes
   through the local participant's `createTracks`, which the engine wraps per room.
 - **The operator's microphone and camera**: a muted operator is marked (`operator_muted`: beside their role on the
-  voice layout, an icon beside their name on 09), and with their camera off the call shows D32, their face, and Sf when
-  minimised. The panel reads it from the publications of the engine's room at each render, so it is right for a visitor
+  voice layout, an icon beside their name on 09, an icon beside the time on Sf and Sg), and with their camera off the
+  call shows D32, their face, and Sf when minimised. An operator in the room without any sound track counts as muted
+  after the 6 s a microphone has to open, as in the operator panel (`src/features/calls/remoteDevices.ts`). The panel reads it from the publications of the engine's room at each render, so it is right for a visitor
   who joins later too; the operator's `<video>` stays on the page, out of sight, because one taken off it stops.
 - **The media client** is asked for when the call begins to wait, never on a page load without a call. It is loaded once
   and serves the call that waits for it when it arrives (`connectStatus` `loading_media_client`), so a visitor who hangs

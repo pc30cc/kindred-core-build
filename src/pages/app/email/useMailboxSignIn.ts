@@ -1,6 +1,6 @@
 /** The end of a sign-in at Google or Yahoo that comes back to the Email page. */
 import { useCallback, useState } from 'react';
-import { pluginIdOfMailbox } from '@/features/plugins/mail/mailboxes';
+import { mailboxTroubleOf, pluginIdOfMailbox } from '@/features/plugins/mail/mailboxes';
 import { usePluginNames } from '@/features/plugins/pluginNames';
 import { useConsentReturn, type ConsentOutcome } from '@/features/plugins/useConsentReturn';
 import { usePluginCatalog, useRefreshPlugins } from '@/features/plugins/usePlugins';
@@ -31,12 +31,8 @@ export function useMailboxSignIn(workspaceId: string | undefined): MailboxSignIn
   const finishing = useConsentReturn(onConsent);
 
   const { data: plugins } = usePluginCatalog(workspaceId);
-  const state = (refused && plugins?.find(({ id }) => id === refused.pluginId)?.state) ?? null;
-  const [seen, setSeen] = useState(state);
-  if (state !== seen) {
-    setSeen(state);
-    // It works after all: tried again elsewhere, or only the answer was lost.
-    if (seen && state === 'active') setRefused(null);
-  }
+  const plugin = refused && plugins?.find(({ id }) => id === refused.pluginId);
+  // It works after all: tried again elsewhere, or only the answer was lost.
+  if (plugin?.state === 'active' && !mailboxTroubleOf(plugin)) setRefused(null);
   return { finishing: finishing && pluginIdOfMailbox(finishing), refused };
 }

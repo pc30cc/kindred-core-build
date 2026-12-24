@@ -174,7 +174,7 @@ so in `readsHeld`, and the plugin's page tells its owner).
   far it got is kept on the job after each part: a retry goes on from there.
 - **A reply with a file** is one delivery, its text the caption where it fits,
   and goes as a whole or not at all: a file that cannot be sent is said to the
-  operator, who gets their words back. The same send asked again (the answer
+  operator under the message, where the words stay. The same send asked again (the answer
   was lost) finishes what the first one left open and sends nothing twice. X
   takes only pictures; other files go as a link that opens for 30 days.
 - **What became of a reply** is on the message: `metadata.channel_delivery`

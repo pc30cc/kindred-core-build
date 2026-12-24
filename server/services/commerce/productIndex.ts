@@ -165,9 +165,9 @@ const QUESTION_WORDS = new Set([
   'قیمت', 'قیمتش', 'قیمته', 'قیمتها', 'قیمتهاش', 'قیمتاش', 'قیمتشون', 'چنده', 'چندن', 'چقدره', 'تومنه', 'تومانه',
   'موجودی', 'داره', 'دارن',
   // What was just said, pointed at: «همین یکی الان چنده؟», "how much does it cost?", «peki bunun tanesi ne kadar?».
-  'اینا', 'اینها', 'اونا', 'اونها', 'آنها', 'همین', 'همون', 'یکی', 'دونه', 'دونهای', 'همش', 'جفتش', 'هر', 'است',
+  'اینا', 'اینها', 'اونا', 'اونها', 'آنها', 'همین', 'همون', 'یکی', 'مدل', 'دونه', 'دونهای', 'همش', 'جفتش', 'هر', 'است',
   'الان', 'حالا', 'هنوز', 'خب', 'پس', 'بگید', 'بگین', 'مرسی', 'ببخشید',
-  'it', 'its', 'this', 'that', 'these', 'those', 'one', 'ones', 'they', 'them', 'of', 'does', 'cost', 'costs', 'whats',
+  'it', 'its', 'this', 'that', 'these', 'those', 'model', 'one', 'ones', 'they', 'them', 'of', 'does', 'cost', 'costs', 'whats',
   'so', 'ok', 'okay', 'and', 'then', 'now', 'hey', 'thanks', 'all',
   'bunun', 'bunlar', 'tane', 'tanesi', 'kadar', 'nedir', 'para', 'lira', 'tl', 'tutar', 'peki', 'şimdi', 'selam',
   // Turkish equivalents (additive; used by every connector's term builder).

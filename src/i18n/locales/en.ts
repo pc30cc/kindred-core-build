@@ -1310,6 +1310,7 @@ const en = {
       back: 'What you wrote is back in the message box.',
       fileBack: 'The file is ready to send again.',
       fileAgain: 'Attach the file of that reply again: the message box now holds another file.',
+      fileLost: 'The file could not be sent. Attach it again and send your reply once more.',
       checkFirst: 'If it does not appear in the conversation, send it again.',
       askOwner: 'Ask the owner or an admin of this workspace about it.',
       openPlugin: 'Open the plugin',

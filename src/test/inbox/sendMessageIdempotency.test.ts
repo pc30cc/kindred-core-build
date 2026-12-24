@@ -33,7 +33,7 @@ describe('POST /send-message — duplicate protection', () => {
     // A file whose first request stopped half-way is the one exception: what
     // finishes it also tells of it (src/test/integration/conversationsAudit.pg.test.ts).
     expect(route).toMatch(/if \(duplicate && [\s\S]{0,160}already_enqueued/);
-    expect(route).toMatch(/const told = duplicate && dispatch\.result !== 'enqueued';\s+const pub = told\s+\? \{ ok: false, reason: 'duplicate_request'/);
+    expect(route).toMatch(/const told = heldForFile \? dispatch\.result === 'already_enqueued' : duplicate;/);
     expect(route).toMatch(/!told && parsed\.data\.attachment_id/);
   });
 

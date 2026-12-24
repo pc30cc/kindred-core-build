@@ -777,7 +777,7 @@ conversationsRouter.post('/send-message', async (req, res) => {
     // Publish to realtime — fire-and-forget semantics. A replayed request must
     // not emit a second message envelope — unless it is the one that made the
     // delivery: the first request stopped before it told anybody.
-    const told = duplicate && dispatch.result !== 'enqueued';
+    const told = heldForFile ? dispatch.result === 'already_enqueued' : duplicate;
     const pub = told
       ? { ok: false, reason: 'duplicate_request' as string | null }
       : await publishConversationEvent(

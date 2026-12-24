@@ -80,9 +80,27 @@ describe('a message with an address in it', () => {
         expect(messageParts(`${href}${mark}`), JSON.stringify(mark)).toEqual([{ href, label }, mark]);
       }
     }
-    // Inside the address it belongs to it.
-    expect(links('https://shop.example/🌹/12')[0].href).toBe('https://shop.example/🌹/12');
     expect(messageParts('(https://a.example/b_(c)👇)')).toEqual(['(', { href: 'https://a.example/b_(c)', label: 'a.example/b_(c)' }, '👇)']);
+  });
+
+  it('ends the address at an emoji, or at a mark nobody sees, right behind it', () => {
+    const hrefs = (text: string) => links(text).map((part) => part.href);
+    const behind = [
+      '\u200f', '\u200e', '\u2069', '\u202c', '\u200b', '\u2060', '\ufeff', '\u061c', '\u00ad', '\u200c', '\u200d',
+      '\u{1f339}', '\u{1f447}', '\u2764\ufe0f', '\u{1f44d}\u{1f3fd}', '\u2705', '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}', '\u{1f1ee}\u{1f1f7}',
+      '\u{1f339}.', '.\u{1f339}', ')\u{1f339}', '\u{1f339}\u0645\u0645\u0646\u0648\u0646', '\u200f\u0645\u0645\u0646\u0648\u0646',
+    ];
+    for (const address of ['https://shop.example/p/12', 'https://shop.example']) {
+      for (const mark of behind) {
+        const text = `see ${address}${mark} thanks`;
+        expect(hrefs(text), JSON.stringify(text)).toEqual([address]);
+        expect(messageParts(text).map((part) => (typeof part === 'string' ? part : part.href)).join('')).toBe(text);
+      }
+    }
+    // The half-space inside a word stays, and neither a digit nor # is an emoji.
+    for (const address of ['https://shop.example/\u06a9\u062a\u0627\u0628\u200c\u0647\u0627', 'https://shop.example/a#1', 'https://shop.example/\u06f1\u06f2']) {
+      expect(hrefs(address)).toEqual([address]);
+    }
   });
 
   it('reads a text of any content in no time', () => {

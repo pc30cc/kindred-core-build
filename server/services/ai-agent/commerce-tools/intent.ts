@@ -129,9 +129,11 @@ function extractAttributes(text: string): Record<string, string> {
   const attrs: Record<string, string> = {};
   const sizeMatch = text.match(SIZE_RE);
   if (sizeMatch) attrs.size = sizeMatch[1] || sizeMatch[2];
+  // A phone writes a message's first letter as a capital («White sneakers»);
+  // anywhere else a capital is as often a name (James Brown, Black Friday).
+  const plain = text.charAt(0).toLowerCase() + text.slice(1);
   for (const [term, canonical] of Object.entries(COLOR_MAP)) {
-    // In small letters only: with a capital it is as often a name (James Brown, Black Friday).
-    if (/^[a-z]+$/.test(term) ? new RegExp(`\\b${term}\\b`).test(text) : text.includes(term)) {
+    if (/^[a-z]+$/.test(term) ? new RegExp(`\\b${term}\\b`).test(plain) : text.includes(term)) {
       attrs.color = canonical;
       break;
     }

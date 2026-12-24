@@ -56,6 +56,10 @@ describe('a reply that did not reach the customer', () => {
     expect(line?.textContent).not.toMatch(/telegram_403|\{\{/);
   });
 
+  it.each(['en', 'fa', 'tr'] as const)('a file that was gone: says to attach it again, in %s', (locale) => {
+    expect(show(failed('attachment_fetch_failed'), { locale })?.textContent).toContain(TRANSLATIONS[locale].inbox.replyRefused.fileLost);
+  });
+
   it('WhatsApp’s own number for “the 24 hours are over” has its words, without saying twice that it did not arrive', () => {
     const { delivery_failed: words } = TRANSLATIONS.en.plugins.errors;
     for (const code of ['131047', 'whatsapp_131047']) {

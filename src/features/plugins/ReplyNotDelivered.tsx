@@ -30,6 +30,9 @@ const ABOUT_THIS_REPLY: readonly PluginErrorKey[] = [
   'x_message_refused', 'x_recipient_refused', 'country_not_reached', 'test_number_only',
 ];
 
+/** Ours, not the messenger's: the reply's file was gone (server/services/channels/mediaOutbound.ts). */
+const FILE_NOT_SENT = 'attachment_fetch_failed';
+
 interface Props {
   metadata: unknown;
   /** The conversation's (`metadata.channel`), which is also its plugin's id. */
@@ -58,7 +61,8 @@ function Undelivered({ metadata, channel, showReason = true, className }: Props)
   const page = pageOf(channel);
   let reason: ReactNode = null;
   // "It did not arrive" is what the line itself says already.
-  if (key === 'delivery_failed') reason = body;
+  if (said === FILE_NOT_SENT) reason = t('inbox.replyRefused.fileLost');
+  else if (key === 'delivery_failed') reason = body;
   else if (ABOUT_THIS_REPLY.includes(key)) reason = `${title}. ${body}`;
   else if (key && page) reason = <>{title}. <Link to={page} className="font-medium text-primary underline underline-offset-2">{t('inbox.replyRefused.openPlugin')}</Link></>;
   else if (key) reason = `${title}. ${t('inbox.replyRefused.askOwner')}`;

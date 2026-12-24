@@ -7,8 +7,12 @@
  * address was dressed up as.
  */
 
-/** Up to a space, a quote, a Persian mark, or the next address written right behind a comma or a bar. */
-const ADDRESS = /https?:\/\/(?:(?![,|]https?:\/\/)[^\s<>"«»“”‘’،؛؟`])+/gi;
+/**
+ * Up to a space, a quote, a Persian mark, an emoji, a mark that only turns the
+ * direction (words may follow it without a space), or the next address written
+ * right behind a comma or a bar.
+ */
+const ADDRESS = /https?:\/\/(?:(?![,|]https?:\/\/|(?![\u200c\u200d])\p{Cf})[^\s<>"«»“”‘’،؛؟`\p{Extended_Pictographic}\p{Regional_Indicator}])+/giu;
 /** Behind an address, not of it: what ends the sentence (not `_`: an Instagram name may end with one), an emoji, and what draws nothing. */
 const BEHIND = /[.,;:!?'…*\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\p{Cf}\ufe0f\u20e3]/u;
 /** Draws nothing, or only a gap. The two joiners stay: Persian words are written with them. */

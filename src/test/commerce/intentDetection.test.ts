@@ -194,6 +194,7 @@ describe('the questions the store guides give, and how customers really put them
     'قیمت کیف چرمی چند است؟', 'کیف چرمی چنده؟', 'کیف چرمی چند تومنه؟',
     'What is the price of the leather bag?', 'How much is the leather bag?', 'What does the leather bag cost?',
     'Deri çantanın fiyatı nedir?', 'Deri çanta ne kadar?', 'Deri çanta kaç lira?',
+    'این کیف چرمی چنده؟', 'White sneakers', 'the black one please',
   ])('%s → search_products', (text) => {
     expect(detectCommerceIntent(text).kind).toBe('search_products');
   });
@@ -204,7 +205,7 @@ describe('the questions the store guides give, and how customers really put them
     // «red» is inside nerede, sürede and credit; it is not a color there.
     'Mağazanız nerede?', 'Ne kadar sürede gelir?', 'Can I pay with a credit card?',
     // Nor is a name.
-    'My name is James Brown', 'Are you open on Black Friday?', 'تلفن شما چنده؟', 'What does your phone number cost to call?',
+    'My name is James Brown', 'Are you open on Black Friday?', 'تلفن شما چنده؟', 'این مدل چنده؟', 'How much is this model?', 'What does your phone number cost to call?',
   ])('%s does not ask the store', (text) => {
     expect(detectCommerceIntent(text)).toEqual({ kind: 'none' });
   });

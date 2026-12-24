@@ -1314,6 +1314,7 @@ const tr: TranslationKeys = {
       back: 'Yazdıklarınız yeniden mesaj kutusunda.',
       fileBack: 'Dosya yeniden gönderilmeye hazır.',
       fileAgain: 'O yanıtın dosyasını yeniden ekleyin; mesaj kutusunda artık başka bir dosya var.',
+      fileLost: 'Dosya gönderilemedi. Dosyayı yeniden ekleyin ve yanıtınızı tekrar gönderin.',
       checkFirst: 'Sohbette görünmüyorsa yeniden gönderin.',
       askOwner: 'Bunu çalışma alanının sahibine veya bir yöneticisine iletin.',
       openPlugin: 'Eklentiye git',

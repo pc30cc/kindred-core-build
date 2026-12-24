@@ -8373,6 +8373,7 @@ const en = {
         provider: 'Tile provider',
         urlTemplate: 'Tile URL template',
         urlTemplateHint: 'e.g. https://tiles.example.com/{z}/{x}/{y}.png',
+        unknownPlaceholder: 'The map cannot fill {{names}} in this address. It fills only {z}, {x}, {y}, {-y}, {s} and {r}; put a key in as its own value.',
         attribution: 'Attribution',
         minZoom: 'Min zoom',
         maxZoom: 'Max zoom',
@@ -8392,7 +8393,7 @@ const en = {
       },
       display: { title: 'Map display on the Visitors page', description: 'Default size and initial view for the embedded map.', fillViewport: 'Fill viewport height', fillViewportHint: 'When enabled, the map fills the available viewport. Otherwise it uses the fixed height below.', height: 'Map height (px)', heightHint: 'Used when viewport fill is off. Recommended: 480–800.', defaultLat: 'Default center latitude', defaultLng: 'Default center longitude', defaultZoom: 'Default zoom', quickPresets: 'Quick presets', quickPresetsHint: 'Choose a preset to update the draft center and zoom, then save the settings.', livePreview: 'Live preview', previewHint: 'Reflects draft values immediately. Save the settings to persist them.', presets: { turkey: '🇹🇷 Türkiye', iran: '🇮🇷 Iran', usa: '🇺🇸 United States', europe: '🇪🇺 Europe', world: '🌍 World' } },
       presence: { title: 'Realtime presence', description: 'Controls how quickly the Visitors page reflects new sessions. Lower values feel faster but make more requests.', liveRefresh: 'Live refresh (ms)', liveRefreshHint: 'Visitors-page polling. Recommended: 3000–8000.', heartbeat: 'Widget heartbeat (ms)', heartbeatHint: 'How often each browser pings the server. Recommended: 10000–30000.', staleAfter: 'Mark stale after (ms)', staleAfterHint: 'Mark a visitor offline after this much inactivity. Recommended: 45000–120000.', presets: { snappy: '⚡ Fast (3s / 10s / 45s)', balanced: '⚖️ Balanced (5s / 15s / 60s)', economy: '🐢 Economy (10s / 30s / 120s)' } },
-      preview: { empty: 'No tile URL configured', emptyHint: 'Enter the URL template above to see a preview.' },
+      preview: { empty: 'No tile URL configured', badUrl: 'This tile URL cannot be drawn', emptyHint: 'Enter the URL template above to see a preview.' },
       diagnostics: {
         testIp: 'Test IP address',
         resolve: 'Resolve',

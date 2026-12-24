@@ -8356,6 +8356,7 @@ const tr: TranslationKeys = {
         provider: 'Karo sağlayıcısı',
         urlTemplate: 'Karo URL şablonu',
         urlTemplateHint: 'ör. https://tiles.example.com/{z}/{x}/{y}.png',
+        unknownPlaceholder: 'Harita bu adresteki {{names}} alanını dolduramaz. Yalnızca {z}, {x}, {y}, {-y}, {s} ve {r} doldurulur; anahtarı kendi değeriyle yazın.',
         attribution: 'Atıf',
         minZoom: 'Min yakınlaştırma',
         maxZoom: 'Maks yakınlaştırma',
@@ -8375,7 +8376,7 @@ const tr: TranslationKeys = {
       },
       display: { title: 'Ziyaretçiler sayfasındaki harita', description: 'Yerleşik haritanın varsayılan boyutu ve başlangıç görünümü.', fillViewport: 'Görünüm yüksekliğini doldur', fillViewportHint: 'Etkin olduğunda harita kullanılabilir görünüm yüksekliğini doldurur; aksi halde aşağıdaki sabit yüksekliği kullanır.', height: 'Harita yüksekliği (px)', heightHint: 'Görünümü doldurma kapalıyken kullanılır. Önerilen: 480–800.', defaultLat: 'Varsayılan merkez enlemi', defaultLng: 'Varsayılan merkez boylamı', defaultZoom: 'Varsayılan yakınlaştırma', quickPresets: 'Hızlı ön ayarlar', quickPresetsHint: 'Taslak merkez ve yakınlaştırmayı ayarlamak için bir ön ayar seçin, ardından ayarları kaydedin.', livePreview: 'Canlı önizleme', previewHint: 'Taslak değerleri anında yansıtır. Kalıcı olması için ayarları kaydedin.', presets: { turkey: '🇹🇷 Türkiye', iran: '🇮🇷 İran', usa: '🇺🇸 ABD', europe: '🇪🇺 Avrupa', world: '🌍 Dünya' } },
       presence: { title: 'Gerçek zamanlı varlık', description: 'Ziyaretçiler sayfasının yeni oturumları ne kadar hızlı gösterdiğini denetler. Düşük değerler daha hızlıdır ancak daha çok istek üretir.', liveRefresh: 'Canlı yenileme (ms)', liveRefreshHint: 'Ziyaretçiler sayfası yoklaması. Önerilen: 3000–8000.', heartbeat: 'Widget sinyali (ms)', heartbeatHint: 'Her tarayıcının sunucuya ulaşma sıklığı. Önerilen: 10000–30000.', staleAfter: 'Çevrimdışı sayma süresi (ms)', staleAfterHint: 'Bu hareketsizlik süresinden sonra ziyaretçiyi çevrimdışı sayar. Önerilen: 45000–120000.', presets: { snappy: '⚡ Hızlı (3 sn / 10 sn / 45 sn)', balanced: '⚖️ Dengeli (5 sn / 15 sn / 60 sn)', economy: '🐢 Ekonomik (10 sn / 30 sn / 120 sn)' } },
-      preview: { empty: 'Karo URL’si yapılandırılmadı', emptyHint: 'Önizleme için yukarıdaki URL şablonunu girin.' },
+      preview: { empty: 'Karo URL’si yapılandırılmadı', badUrl: 'Bu karo URL’si gösterilemiyor', emptyHint: 'Önizleme için yukarıdaki URL şablonunu girin.' },
       diagnostics: {
         testIp: 'Test IP adresi',
         resolve: 'Çöz',

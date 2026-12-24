@@ -11,7 +11,9 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Loader2, MapPin, AlertTriangle, CheckCircle2, RefreshCw, Trash2, PlayCircle, Save, Undo2, Globe2, Database, DownloadCloud, Layers, SlidersHorizontal, Stethoscope, Radio, Search, Map as MapIcon } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { mapGeoApi, type MapGeoSettings, type MaxmindRuntimeHealth } from '@/lib/map-geo-api';
+import { NumberInput } from '@/components/admin/settings/NumberInput';
 import { MapTilesPreview } from '@/components/admin/MapTilesPreview';
+import { unknownTilePlaceholders } from '../../../shared/mapTiles';
 
 /**
  * Tile provider presets — all free / no-key sources, picked for visual
@@ -25,6 +27,9 @@ import { MapTilesPreview } from '@/components/admin/MapTilesPreview';
 type MapGeoHealth = MaxmindRuntimeHealth & {
   tiles?: { configured: boolean; health_status: string };
 };
+
+/** The database is looked for once a day at most (server/services/geo/maxmindUpdater.ts). */
+const MIN_UPDATE_HOURS = 24;
 
 const errorMessage = (e: unknown) => (e as { message?: string } | null)?.message ?? '';
 
@@ -222,30 +227,7 @@ export default function MapGeoPage() {
 
   useEffect(() => { load(); }, []);
 
-  /**
-   * Persist a single section of the draft to the server. Section save keeps
-   * the API surface scoped — operators can save Geo without flushing
-   * unrelated draft edits in other tabs.
-   */
-  const saveSection = async <K extends keyof MapGeoSettings>(section: K) => {
-    if (!draft) return;
-    setSaving(true);
-    try {
-      const r = await mapGeoApi.updateSettings({ [section]: draft[section] } as Partial<MapGeoSettings>);
-      setSettings(r.settings);
-      // Keep the draft in sync with persisted state for this section,
-      // but preserve the user's in-progress edits in other tabs.
-      setDraft((prev) => prev ? { ...prev, [section]: r.settings[section] } : r.settings);
-      toast.success(t('admin.mapGeo.saved'));
-      mapGeoApi.health().then(setHealth).catch(() => {});
-    } catch (e: unknown) {
-      toast.error(errorMessage(e) || t('admin.mapGeo.saveError'));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  /** Persist multiple sections in one PUT (used by tabs that span sections). */
+  /** Persist a tab's sections (one or more) in one PUT; the other tabs' edits stay unsaved. */
   const saveSections = async (sections: (keyof MapGeoSettings)[]) => {
     if (!draft) return;
     setSaving(true);
@@ -257,7 +239,8 @@ export default function MapGeoPage() {
       setDraft((prev) => {
         if (!prev) return r.settings;
         const next = { ...prev };
-        for (const s of sections) (next as Record<string, unknown>)[s] = r.settings[s];
+        // A section changed while it was being saved keeps its edits for its own save.
+        for (const s of sections) if (prev[s] === draft[s]) (next as Record<string, unknown>)[s] = r.settings[s];
         return next;
       });
       toast.success(t('admin.mapGeo.saved'));
@@ -313,6 +296,7 @@ export default function MapGeoPage() {
   // Saving a period removes the raw IPs older than it: an emptied field is not 0.
   const retentionDays = draft.geo.raw_ip_retention_days;
   const retentionDaysValid = retentionDays !== null && Number.isInteger(retentionDays) && retentionDays >= 0 && retentionDays <= 365;
+  const unknownPlaceholders = unknownTilePlaceholders(draft.tiles.url_template ?? '');
   const tilesUnconfigured = !settings.tiles.url_template;
   const currentPreset = TILE_PRESETS.find((p) => p.url === settings.tiles.url_template);
   const tilesHealthLabel = (status: string) => (
@@ -479,9 +463,9 @@ export default function MapGeoPage() {
               <div className="space-y-2"><Label>{t('admin.mapGeo.updates.editionId')}</Label>
                 <Input value={draft.maxmind_update.edition_id}
                   onChange={(e) => setField('maxmind_update', { edition_id: e.target.value })} /></div>
-              <div className="space-y-2"><Label>{t('admin.mapGeo.updates.intervalHours')}</Label>
-                <Input type="number" min={24} value={draft.maxmind_update.interval_hours}
-                  onChange={(e) => setField('maxmind_update', { interval_hours: Math.max(24, Number(e.target.value) || 24) })} /></div>
+              <div className="space-y-2"><Label htmlFor="geo-update-hours">{t('admin.mapGeo.updates.intervalHours')}</Label>
+                <NumberInput id="geo-update-hours" min={MIN_UPDATE_HOURS} value={draft.maxmind_update.interval_hours}
+                  onNumber={(n) => setField('maxmind_update', { interval_hours: n })} /></div>
               <MaxmindRuntimePanel health={health} t={t} />
               <Button variant="outline" onClick={async () => {
                   try {
@@ -533,12 +517,17 @@ export default function MapGeoPage() {
                   {t('admin.mapGeo.tiles.presetHintBefore')} <strong>{t('admin.mapGeo.actions.save')}</strong>{t('admin.mapGeo.tiles.presetHintAfter')}
                 </p>
               </div>
-              <div className="space-y-2"><Label>{t('admin.mapGeo.tiles.urlTemplate')}</Label>
+              <div className="space-y-2"><Label htmlFor="map-tile-url">{t('admin.mapGeo.tiles.urlTemplate')}</Label>
                 <Input
+                  id="map-tile-url"
                   dir="ltr"
+                  aria-invalid={unknownPlaceholders.length > 0}
                   value={draft.tiles.url_template}
                   onChange={(e) => setField('tiles', { url_template: e.target.value })}
                 />
+                {unknownPlaceholders.length > 0 && (
+                  <p role="alert" className="text-xs text-destructive">{t('admin.mapGeo.tiles.unknownPlaceholder', { names: unknownPlaceholders.join(' ') })}</p>
+                )}
                 <p className="text-xs text-muted-foreground">{t('admin.mapGeo.tiles.urlTemplateHint')}</p></div>
               <div className="space-y-2"><Label>{t('admin.mapGeo.tiles.attribution')}</Label>
                 <Input
@@ -584,14 +573,14 @@ export default function MapGeoPage() {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="space-y-2">
-                    <Label>{t('admin.mapGeo.display.defaultLat')}</Label>
-                    <Input type="number" step="0.0001" value={draft.behavior.default_center_lat}
-                      onChange={(e) => setField('behavior', { default_center_lat: Number(e.target.value) })} />
+                    <Label htmlFor="map-default-lat">{t('admin.mapGeo.display.defaultLat')}</Label>
+                    <NumberInput id="map-default-lat" step={0.0001} value={draft.behavior.default_center_lat}
+                      onNumber={(n) => setField('behavior', { default_center_lat: n })} />
                   </div>
                   <div className="space-y-2">
-                    <Label>{t('admin.mapGeo.display.defaultLng')}</Label>
-                    <Input type="number" step="0.0001" value={draft.behavior.default_center_lng}
-                      onChange={(e) => setField('behavior', { default_center_lng: Number(e.target.value) })} />
+                    <Label htmlFor="map-default-lng">{t('admin.mapGeo.display.defaultLng')}</Label>
+                    <NumberInput id="map-default-lng" step={0.0001} value={draft.behavior.default_center_lng}
+                      onNumber={(n) => setField('behavior', { default_center_lng: n })} />
                   </div>
                   <div className="space-y-2">
                     <Label>{t('admin.mapGeo.display.defaultZoom')}</Label>
@@ -652,7 +641,7 @@ export default function MapGeoPage() {
                   </StatusPill>
                 </div>
               )}
-              <SectionFooter sections={['tiles', 'display', 'behavior']} />
+              <SectionFooter sections={['tiles', 'display', 'behavior']} valid={!unknownPlaceholders.length} />
             </div>
           </AdminPanel>
         </TabsContent>

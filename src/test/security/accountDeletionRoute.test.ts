@@ -14,6 +14,7 @@ import cookieParser from 'cookie-parser';
 
 const USER = '11111111-1111-4111-8111-111111111111';
 const h = vi.hoisted(() => ({
+  admins: { data: [] as unknown[] | null, error: null as unknown },
   owned: [] as Array<{ id: string; name: string }>,
   deletion: (() => ({ data: { ok: true }, error: null })) as () => { data: unknown; error: unknown },
   rpc: [] as Array<{ fn: string; args: unknown }>,
@@ -38,7 +39,7 @@ vi.mock('../../../server/supabase.js', () => ({
           error: null,
         }),
         then: (resolve: (v: unknown) => unknown) =>
-          Promise.resolve({ data: table === 'workspaces' ? h.owned : null, error: null }).then(resolve),
+          Promise.resolve(table === 'user_roles' ? h.admins : { data: table === 'workspaces' ? h.owned : null, error: null }).then(resolve),
       };
       for (const m of ['select', 'eq', 'neq', 'is', 'order', 'limit']) q[m] = () => q;
       for (const m of ['insert', 'update', 'upsert', 'delete']) q[m] = () => { h.writes.push(`${m} ${table}`); return q; };
@@ -102,6 +103,7 @@ async function remove(password: string): Promise<{ status: number; json: Record<
 }
 
 beforeEach(() => {
+  h.admins = { data: [], error: null };
   h.owned = [];
   h.deletion = () => ({ data: { ok: true, deleted_user_id: USER }, error: null });
   h.rpc.length = 0;
@@ -167,6 +169,25 @@ describe('DELETE /api/account', () => {
     expect(await remove('right')).toEqual({ status: 409, json: { error: 'owns_workspaces', workspaces: ['Acme'] } });
     expect(h.rpc).toEqual([]);
     expect(h.endedCalls).toBe(0);
+  });
+
+  it('the last platform admin is refused in the calls they are in; another admin, or a read that failed, leaves it to the database', async () => {
+    h.admins = { data: [{ user_id: USER }], error: null };
+    expect(await remove('right')).toEqual({ status: 409, json: { error: 'last_platform_admin' } });
+    expect([h.endedCalls, h.rpc.length]).toEqual([0, 0]);
+
+    for (const admins of [{ data: [{ user_id: USER }, { user_id: 'another' }], error: null }, { data: null, error: { message: 'down' } }]) {
+      h.admins = admins;
+      expect((await remove('right')).json).toEqual({ deleted: true });
+    }
+    expect([h.endedCalls, h.rpc.length]).toEqual([2, 2]);
+  });
+
+  it('an owner asking from the privacy page keeps the calls they are in too', async () => {
+    const { deleteOwnAccount } = await import('../../../server/services/userDeletion/ownAccount.js');
+    h.owned = [{ id: 'w1', name: 'Acme' }];
+    expect(await deleteOwnAccount({} as never, USER)).toEqual({ ok: false, error: 'owns_workspaces' });
+    expect([h.endedCalls, h.rpc.length]).toEqual([0, 0]);
   });
 
   it('answers the refusals of the database itself', async () => {

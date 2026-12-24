@@ -259,7 +259,8 @@ export default function SuggestedTestsPage() {
                           aria-label={t('aiAgent.adv.suggested.actions.reject')}
                           title={t('aiAgent.adv.suggested.actions.reject')}
                           onClick={() => {
-                            const reason = prompt(t('aiAgent.adv.suggested.rejectPrompt')) || '';
+                            const reason = prompt(t('aiAgent.adv.suggested.rejectPrompt'));
+                            if (reason === null) return;
                             rejectMut.mutate({ id: s.id, reason });
                           }}
                         >

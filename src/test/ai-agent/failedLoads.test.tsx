@@ -1,10 +1,11 @@
 /**
  * The AI section's pages: a list or a setting that could not be read is said
  * and read again on request, never drawn as an empty one, as zeros or as the
- * defaults; and an action the server refused says so.
+ * defaults; and an action the server refused says so. Also what the pages read
+ * and send: run topics, a cancelled reason, the days of a filter.
  */
 import type { ReactElement } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -31,15 +32,17 @@ vi.mock('@/hooks/useWorkspaceRole', async (importOriginal) => ({
 const api = vi.hoisted(() => {
   const answers: Record<string, (...args: unknown[]) => unknown> = {};
   const calls: string[] = [];
+  const sent: Array<{ name: string; args: unknown[] }> = [];
   const refusal = { code: 'request_failed_500' };
   const client = new Proxy({} as Record<string, unknown>, {
     get: (_target, name: string) => async (...args: unknown[]) => {
       calls.push(name);
+      sent.push({ name, args });
       if (answers[name]) return answers[name](...args);
       throw Object.assign(new Error(refusal.code), { code: refusal.code });
     },
   });
-  return { answers, calls, refusal, client };
+  return { answers, calls, sent, refusal, client };
 });
 vi.mock('@/lib/ai-agent-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/ai-agent-api')>()),
@@ -77,6 +80,7 @@ beforeEach(() => {
   toastSpy.mockClear();
   for (const k of Object.keys(api.answers)) delete api.answers[k];
   api.calls.length = 0;
+  api.sent.length = 0;
   api.refusal.code = 'request_failed_500';
   vi.spyOn(window, 'confirm').mockReturnValue(true);
   vi.spyOn(window, 'prompt').mockReturnValue('');
@@ -212,5 +216,49 @@ describe('suggested tests: the totals', () => {
     await open('SuggestedTestsPage');
     await screen.findByText('Shipping');
     expect(document.body.textContent).not.toMatch(/Converted \d/);
+  });
+});
+
+describe('what a page reads and sends', () => {
+  const zone = process.env.TZ;
+  afterEach(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+
+  it('the analytics count the topics the runs were given', async () => {
+    const run = (...names: string[]) => ({
+      id: names.join(), status: 'success', run_type: 'auto_reply', created_at: TIMES.created_at,
+      metadata: { topics: { detectedTopics: names.map((name) => ({ slug: name.toLowerCase(), name })), topTopic: null, language: 'en' } },
+    });
+    Object.assign(api.answers, {
+      getAnalytics: () => ({ total: 2, replies: 2, handoffs: 0, no_answer: 0 }),
+      getRuns: () => ({ runs: [run('Billing', 'Refund'), run('Billing')] }),
+      getOverview: () => ({ counts: {} }),
+    });
+    await open('AnalyticsPage');
+    expect((await screen.findByText('Billing')).parentElement!.textContent).toBe('Billing2');
+    expect(screen.getByText('Refund').parentElement!.textContent).toBe('Refund1');
+  });
+
+  it('Cancel in the reason prompt rejects nothing', async () => {
+    api.answers.listSuggestedTestCases = () => ({ items: [SUGGESTION], counts: null });
+    api.answers.rejectSuggestedTestCase = () => ({ item: SUGGESTION });
+    await open('SuggestedTestsPage');
+    const reject = await screen.findByRole('button', { name: A.adv.suggested.actions.reject });
+    vi.mocked(window.prompt).mockReturnValueOnce(null);
+    await act(async () => { fireEvent.click(reject); await new Promise((done) => setTimeout(done, 20)); });
+    expect(api.calls).not.toContain('rejectSuggestedTestCase');
+    fireEvent.click(reject);
+    await waitFor(() => expect(api.calls).toContain('rejectSuggestedTestCase'));
+  });
+
+  it('the regression history starts with the first day here, as it ends with the last', async () => {
+    process.env.TZ = 'Asia/Tehran';
+    api.answers.listRegressionSchedules = () => ({ items: [] });
+    api.answers.listRegressionBatches = () => ({ items: [] });
+    await open('RegressionRunsPage');
+    await screen.findByText(A.adv.regression.schedule.none);
+    for (const id of ['from', 'to']) fireEvent.change(document.getElementById(`regression-filter-${id}`)!, { target: { value: '2026-12-20' } });
+    await waitFor(() => expect(api.sent.filter((c) => c.name === 'listRegressionBatches').at(-1)!.args[1]).toMatchObject({
+      dateFrom: '2026-12-19T20:30:00.000Z', dateTo: '2026-12-20T20:29:59.000Z',
+    }));
   });
 });

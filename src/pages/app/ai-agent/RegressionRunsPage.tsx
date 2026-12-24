@@ -135,7 +135,7 @@ export default function RegressionRunsPage() {
       status: filters.status !== 'all' ? (filters.status as BatchStatus) : null,
       triggerType: filters.triggerType !== 'all' ? (filters.triggerType as BatchTrigger) : null,
       scheduleId: filters.scheduleId !== 'all' ? filters.scheduleId : null,
-      dateFrom: filters.dateFrom ? new Date(filters.dateFrom).toISOString() : null,
+      dateFrom: filters.dateFrom ? new Date(filters.dateFrom + 'T00:00:00').toISOString() : null,
       dateTo: filters.dateTo ? new Date(filters.dateTo + 'T23:59:59').toISOString() : null,
       onlyFailed: filters.onlyFailed,
     }),

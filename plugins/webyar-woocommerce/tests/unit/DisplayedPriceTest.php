@@ -175,6 +175,14 @@ final class DisplayedPriceTest extends TestCase {
 		$this->assertSame( $since, get_option( ProductReader::PRICES_SINCE_OPTION ), 'a walk under way is not cut anew' );
 	}
 
+	public function test_a_tax_rule_that_needs_a_product_of_the_shop_does_not_stop_the_export(): void {
+		new WC_Product( array( 'id' => 5, 'taxable' => true, 'date_modified' => '2026-01-01T00:00:00+00:00' ) );
+		add_filter( 'woocommerce_product_is_taxable', static function ( $taxable, $product ) {
+			return '' !== wc_get_product( $product->get_id() )->get_name() && $taxable;
+		}, 10, 2 );
+		$this->assertSame( array( '5' ), $this->changed_since( '' ) );
+	}
+
 	public function test_a_shop_updating_to_this_build_sends_its_taxed_prices_once(): void {
 		new WC_Product( array( 'id' => 5, 'taxable' => true, 'date_modified' => '2026-01-01T00:00:00+00:00' ) );
 		$this->assertSame( array( '5' ), $this->changed_since( gmdate( 'c', time() - 60 ) ) );

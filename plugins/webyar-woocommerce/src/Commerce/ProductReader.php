@@ -206,10 +206,16 @@ final class ProductReader {
 	 */
 	public static function look_at_tax_rates(): void {
 		$shown = array();
-		foreach ( array_merge( array( '' ), \WC_Tax::get_tax_class_slugs() ) as $tax_class ) {
-			$probe = new \WC_Product();
-			$probe->set_tax_class( $tax_class );
-			$shown[] = $tax_class . '=' . self::display_price( $probe, '1000000000' );
+		try {
+			foreach ( array_merge( array( '' ), \WC_Tax::get_tax_class_slugs() ) as $tax_class ) {
+				$probe = new \WC_Product();
+				$probe->set_tax_class( $tax_class );
+				$shown[] = $tax_class . '=' . self::display_price( $probe, '1000000000' );
+			}
+		} catch ( \Throwable $e ) {
+			// Another plugin's tax rule that needs a product of the shop: never
+			// at the cost of the export.
+			return;
 		}
 		$shown = implode( '|', $shown );
 		$known = get_option( self::TAXES_SHOWN_OPTION, null );

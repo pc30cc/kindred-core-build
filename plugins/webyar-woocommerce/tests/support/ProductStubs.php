@@ -32,7 +32,7 @@ if ( ! class_exists( 'WC_Product' ) ) {
 			if ( $props ) {
 				$GLOBALS['__webyar_test_products'][ $this->props['id'] ] = $this;
 			} else {
-				$this->props['taxable'] = wc_tax_enabled();
+				$this->props = array_merge( $this->props, array( 'id' => 0, 'taxable' => wc_tax_enabled() ) );
 			}
 		}
 		public function set_tax_class( string $class ): void { $this->props['tax_class'] = $class; }
@@ -56,7 +56,7 @@ if ( ! class_exists( 'WC_Product' ) ) {
 		public function get_sale_price(): string { return $this->props['sale_price']; }
 		public function get_price(): string { return $this->props['price']; }
 		public function is_on_sale(): bool { return '' !== $this->props['sale_price']; }
-		public function is_taxable(): bool { return (bool) $this->props['taxable']; }
+		public function is_taxable(): bool { return (bool) apply_filters( 'woocommerce_product_is_taxable', $this->props['taxable'], $this ); }
 		public function is_on_backorder(): bool { return false; }
 		public function is_in_stock(): bool { return true; }
 		public function managing_stock(): bool { return false; }

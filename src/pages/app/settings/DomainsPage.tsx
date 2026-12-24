@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
-import { useWorkspaceDomains } from '@/hooks/useWorkspaceDomains';
+import { useWorkspaceDomains, type WorkspaceDomain } from '@/hooks/useWorkspaceDomains';
 import { API_BASE } from '@/lib/api';
 import { SettingsRequestError, settingsErrorMessage } from '@/lib/settingsErrors';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -10,6 +10,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Plus, Trash2, Globe, CheckCircle, AlertCircle } from 'lucide-react';
 
 /** A domains request; a refusal carries the server's code (DOMAIN_TAKEN, MALFORMED, …) for the sentence shown. */
@@ -24,11 +28,15 @@ async function domainsApi<T>(path: string, options?: RequestInit): Promise<T> {
   return body as T;
 }
 
+const nameOf = (domain: WorkspaceDomain) => domain.shown || domain.domain;
+
 export default function SettingsDomainsPage() {
   const { t } = useTranslation();
   const workspace = useCurrentWorkspace();
   const qc = useQueryClient();
   const [newDomain, setNewDomain] = useState('');
+  /** The domain whose removal is being asked about. */
+  const [removing, setRemoving] = useState<WorkspaceDomain | null>(null);
 
   const { data: domains, isLoading, isError, isFetching, refetch } = useWorkspaceDomains(workspace?.id);
 
@@ -134,7 +142,7 @@ export default function SettingsDomainsPage() {
                   ) : (
                     <AlertCircle className="h-4 w-4 text-warning" aria-hidden />
                   )}
-                  <span className="font-mono text-sm" dir="ltr">{domain.domain}</span>
+                  <span className="min-w-0 break-all font-mono text-sm" dir="ltr" data-latin-digits>{nameOf(domain)}</span>
                   {domain.is_primary && <Badge>{t('settings.domainsPage.primary')}</Badge>}
                   <Badge variant="outline" className="text-xs">
                     {domain.verified ? t('settings.domainsPage.verified') : t('settings.domainsPage.unverified')}
@@ -153,9 +161,9 @@ export default function SettingsDomainsPage() {
                     <Button
                       variant="ghost"
                       size="icon"
-                      aria-label={t('settings.domainsPage.remove', { domain: domain.domain })}
-                      title={t('settings.domainsPage.remove', { domain: domain.domain })}
-                      onClick={() => deleteDomain.mutate(domain.id)}
+                      aria-label={t('settings.domainsPage.remove', { domain: nameOf(domain) })}
+                      title={t('settings.domainsPage.remove', { domain: nameOf(domain) })}
+                      onClick={() => setRemoving(domain)}
                     >
                       <Trash2 className="h-4 w-4 text-destructive" aria-hidden />
                     </Button>
@@ -166,6 +174,34 @@ export default function SettingsDomainsPage() {
           )}
         </CardContent>
       </Card>
+
+      <AlertDialog open={!!removing} onOpenChange={(open) => { if (!open) setRemoving(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('settings.domainsPage.removeTitle')}</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2">
+                {removing && (
+                  <p dir="ltr" data-latin-digits className="break-all text-center font-mono text-foreground sm:text-start rtl:sm:text-end">
+                    {nameOf(removing)}
+                  </p>
+                )}
+                <p>{t(removing?.verified ? 'settings.domainsPage.removeStops' : 'settings.domainsPage.removeUnverified')}</p>
+                {removing?.is_primary && <p>{t('settings.domainsPage.removePrimary')}</p>}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => { if (removing) deleteDomain.mutate(removing.id); }}
+            >
+              {t('settings.domainsPage.removeConfirm')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

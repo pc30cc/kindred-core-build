@@ -56,6 +56,20 @@ describe('a call over an open dialog', () => {
     expect(field).toHaveFocus();
   });
 
+  it('is pressed with a finger, and its button goes away with the press: the dialog stays open', async () => {
+    render(<Panel ring={false} />);
+    await settle();
+    const button = document.createElement('button');
+    button.onclick = () => button.remove();
+    callLayer('ring').append(button);
+    const down = new MouseEvent('pointerdown', { bubbles: true, cancelable: true });
+    Object.defineProperty(down, 'pointerType', { value: 'touch' });
+    fireEvent(button, down);
+    fireEvent.click(button);
+    expect(button.isConnected).toBe(false);
+    expect(closed).not.toHaveBeenCalled();
+  });
+
   it('is reached with Tab after the dialog\'s last button, and the focus goes back once it is answered', async () => {
     const { rerender } = render(<Panel />);
     await settle();

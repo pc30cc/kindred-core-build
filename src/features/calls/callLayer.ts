@@ -80,7 +80,8 @@ function listen(): void {
   const page = document.documentElement;
   page.addEventListener('focusin', followFocus);
   page.addEventListener('focusout', followFocus);
-  for (const type of ['focusin', 'focusout', 'wheel', 'touchmove']) page.addEventListener(type, keepFromDialogs, { passive: true });
+  // A press "outside" a dialog closes it (a finger's only at its click, when the pressed button may be gone): told at its start.
+  for (const type of ['pointerdown', 'focusin', 'focusout', 'wheel', 'touchmove']) page.addEventListener(type, keepFromDialogs, { passive: true });
   page.addEventListener('keydown', tabToCall);
   // Escape closes the topmost dialog from wherever it is pressed.
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && inCall(e.target)) e.stopPropagation(); }, true);
@@ -96,8 +97,6 @@ export function callLayer(name: LayerName = 'window'): HTMLElement {
     layer.style.cssText = `position:fixed;top:0;left:0;pointer-events:auto;z-index:${HEIGHT[name]}`;
     // And hides the page from a screen reader, but for what is live.
     layer.setAttribute('aria-live', 'off');
-    // A press "outside" a dialog closes it: a press here is not one.
-    layer.addEventListener('dismissableLayer.pointerDownOutside', (e) => { if (inCall(e.target)) e.preventDefault(); }, true);
     layer.addEventListener('mousedown', keepCaret);
     new MutationObserver(giveFocusBack).observe(layer, { childList: true, subtree: true });
     layers.set(name, layer);

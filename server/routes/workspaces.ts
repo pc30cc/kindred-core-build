@@ -27,6 +27,7 @@
  */
 import { Router, type Request } from 'express';
 import { z } from 'zod';
+import { CONTACT_EMAIL, CONTACT_ROW_LIMITS } from '../../shared/contactRow.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
@@ -566,7 +567,13 @@ async function withDerivedLogoUrl(
   return { ...row, logo_url: derived ?? row.logo_url ?? null };
 }
 
-const brandingUpdateSchema = z.object({}).passthrough();
+/** The contact email is an address or none; every other field is taken as it comes. */
+const brandingUpdateSchema = z.object({
+  support_email: z.preprocess(
+    (v) => (typeof v === 'string' ? v.trim() || null : v),
+    z.string().max(CONTACT_ROW_LIMITS.email).regex(CONTACT_EMAIL, 'Invalid email').nullable().optional(),
+  ),
+}).passthrough();
 
 /**
  * Platform-owned branding columns. Workspace owners/admins must never be able
@@ -602,7 +609,7 @@ const STORAGE_OWNED_BRANDING_FIELDS = [
 workspacesRouter.patch(`/${WORKSPACE_ID_PARAM}/branding`, async (req: WorkspaceIdRequest, res) => {
   const config: ServerConfig = serverConfigOf(req);
   const parsed = brandingUpdateSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten().fieldErrors });
   const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });
   if (!auth) return;
   const updates = { ...(parsed.data as Record<string, unknown>) };

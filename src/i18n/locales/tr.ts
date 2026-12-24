@@ -3233,6 +3233,7 @@ const tr: TranslationKeys = {
     dlgEditDept: 'Departmanı düzenle',
     fieldName: 'Ad',
     namePlaceholder: 'örn. Satış, Destek, Faturalama',
+    nameTaken: 'Bu ada sahip bir departman zaten var. Başka bir ad seçin.',
     sortOrder: 'Sıralama',
     sortOrderHint: 'Küçük sayılar önce görünür.',
     grpMessaging: 'Mesajlaşma',

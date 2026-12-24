@@ -3229,6 +3229,7 @@ const fa: TranslationKeys = {
     dlgEditDept: 'ویرایش دپارتمان',
     fieldName: 'نام',
     namePlaceholder: 'مثلاً فروش، پشتیبانی، مالی',
+    nameTaken: 'دپارتمانی با همین نام وجود دارد. نام دیگری انتخاب کنید.',
     sortOrder: 'ترتیب نمایش',
     sortOrderHint: 'عدد کوچک‌تر جلوتر نمایش داده می‌شود.',
     grpMessaging: 'پیام‌رسانی',

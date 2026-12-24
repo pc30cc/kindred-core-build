@@ -250,6 +250,45 @@ describe('General: the contact information', () => {
   });
 });
 
+describe('General: the contact email', () => {
+  const path = '/api/workspaces/ws-1/branding';
+  const saved = () => requests.filter((r) => r.method === 'PATCH').map((r) => r.body);
+
+  it('is an address or empty: anything else is not sent, and the field says why', async () => {
+    answers[`GET ${path}`] = { body: { branding: { support_email: 'team@shop.test' } } };
+    answers[`PATCH ${path}`] = (body: object) => ({ body: { branding: body } });
+    const view = mount(<GeneralPage />);
+    const input = view.container.querySelector<HTMLInputElement>('input[type="email"]')!;
+    await waitFor(() => expect(input).toHaveValue('team@shop.test'));
+    const leave = (value: string) => { fireEvent.change(input, { target: { value } }); fireEvent.blur(input); };
+
+    leave('team at shop');
+    expect(screen.getByRole('alert')).toHaveTextContent(en.auth.emailInvalid);
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    await wait(20);
+    expect(saved()).toEqual([]);
+
+    leave('help@shop.test');
+    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(saved()).toEqual([{ support_email: 'help@shop.test' }]));
+    leave('');
+    await waitFor(() => expect(saved()).toHaveLength(2));
+    expect(saved()[1]).toEqual({ support_email: null });
+  });
+
+  it('an address the server refuses is named in the panel\'s words', async () => {
+    answers[`GET ${path}`] = { body: { branding: {} } };
+    answers[`PATCH ${path}`] = { status: 400, body: { error: 'Invalid input', details: { support_email: ['Invalid email'] } } };
+    const view = mount(<GeneralPage />);
+    const input = view.container.querySelector<HTMLInputElement>('input[type="email"]')!;
+    await waitFor(() => expect(input).toBeEnabled());
+    fireEvent.change(input, { target: { value: 'help@shop.test' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    expect(toast.mock.calls[0][0].description).toContain(en.workspaceInfo.email);
+  });
+});
+
 describe('General: a pasted phone number', () => {
   /** What a browser does with a paste: the text is cut at maxLength before the page sees it. */
   async function paste(text: string) {

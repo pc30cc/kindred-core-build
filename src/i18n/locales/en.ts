@@ -3243,6 +3243,7 @@ const en = {
     dlgEditDept: 'Edit department',
     fieldName: 'Name',
     namePlaceholder: 'e.g. Sales, Support, Billing',
+    nameTaken: 'There is already a department with this name. Choose another one.',
     sortOrder: 'Sort order',
     sortOrderHint: 'Lower numbers appear first.',
     grpMessaging: 'Messaging',

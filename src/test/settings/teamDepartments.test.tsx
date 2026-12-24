@@ -224,3 +224,22 @@ describe('a department on a phone', () => {
     expect(row.firstElementChild!.lastElementChild!.className).toMatch(/(?:^|\s)flex-wrap(?:\s|$)/);
   });
 });
+
+describe('a department\'s name', () => {
+  const save = () => screen.getByRole('button', { name: 'teamDept.save' });
+  const name = () => screen.getByPlaceholderText('teamDept.namePlaceholder');
+
+  it('is not given twice: spaces and letter case make no other name', async () => {
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'first department' }));
+    await screen.findByRole('dialog', { name: 'teamDept.dlgNewDept' });
+    for (const taken of ['Sales', '  sales ', 'SA LES']) {
+      fireEvent.change(name(), { target: { value: taken } });
+      expect(screen.getByRole('alert')).toHaveTextContent('teamDept.nameTaken');
+      expect(save()).toBeDisabled();
+    }
+    fireEvent.change(name(), { target: { value: 'Sales EU' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(save()).toBeEnabled();
+  });
+});

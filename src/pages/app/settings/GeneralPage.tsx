@@ -21,6 +21,7 @@ import {
   removeWorkspaceIcon,
 } from '@/lib/account-api';
 import { cn } from '@/lib/utils';
+import { isSignupEmail } from '@/lib/signupEmail';
 import { WorkspaceGlyph } from '@/components/ui/avatar-glyphs';
 
 type ContactInfo = {
@@ -317,6 +318,7 @@ export default function SettingsGeneralPage() {
             defaultValue={supportEmail}
             onSave={v => saveBranding({ support_email: v || null })}
             type="email"
+            invalidText={t('auth.emailInvalid')}
           />
           <ContactField
             disabled={!branding}
@@ -327,7 +329,7 @@ export default function SettingsGeneralPage() {
             onSave={v => saveContact('phone', v)}
             iranPhone={isIran}
             intlPhone={!isIran}
-            phoneError={t(isIran ? 'workspaceInfo.phoneInvalidIran' : 'workspaceInfo.phoneInvalidIntl')}
+            invalidText={t(isIran ? 'workspaceInfo.phoneInvalidIran' : 'workspaceInfo.phoneInvalidIntl')}
           />
           <ContactField
             disabled={!branding}
@@ -362,7 +364,7 @@ export default function SettingsGeneralPage() {
             onSave={v => saveContact('whatsapp', v)}
             iranPhone={isIran}
             intlPhone={!isIran}
-            phoneError={t(isIran ? 'workspaceInfo.phoneInvalidIran' : 'workspaceInfo.phoneInvalidIntl')}
+            invalidText={t(isIran ? 'workspaceInfo.phoneInvalidIran' : 'workspaceInfo.phoneInvalidIntl')}
           />
           <ContactField
             disabled={!branding}
@@ -426,7 +428,7 @@ function ContactField({
   type = 'text',
   iranPhone = false,
   intlPhone = false,
-  phoneError,
+  invalidText,
   disabled = false,
 }: {
   icon: React.ReactNode;
@@ -438,8 +440,8 @@ function ContactField({
   iranPhone?: boolean;
   /** International edition: an E.164 number of any country. */
   intlPhone?: boolean;
-  /** Said when the number is not a possible one. */
-  phoneError?: string;
+  /** Said when the number is not a possible one, or the address is none. */
+  invalidText?: string;
   /** While the stored values are not known: an empty field would be a lie. */
   disabled?: boolean;
 }) {
@@ -465,6 +467,7 @@ function ContactField({
           disabled={disabled}
           placeholder={placeholder}
           dir={phone ? 'ltr' : undefined}
+          aria-invalid={error}
           inputMode={iranPhone ? 'numeric' : intlPhone ? 'tel' : undefined}
           autoComplete={iranPhone ? 'tel-national' : intlPhone ? 'tel' : undefined}
           // No maxLength: the browser would cut a pasted number before its
@@ -488,12 +491,14 @@ function ContactField({
               setValue(v);
               if (!isValidIntlPhone(v)) { setError(true); return; }
             }
+            // Refused by the server too (PATCH …/branding).
+            if (type === 'email' && v && !isSignupEmail(v)) { setError(true); return; }
             if (v !== (defaultValue || '').trim()) onSave(v);
           }}
           className={`ps-9${phone ? ' text-start' : ''}${error ? ' border-destructive' : ''}`}
         />
       </div>
-      {error && phoneError && <p className="text-[11px] text-destructive">{phoneError}</p>}
+      {error && invalidText && <p role="alert" className="text-[11px] text-destructive">{invalidText}</p>}
     </div>
   );
 }

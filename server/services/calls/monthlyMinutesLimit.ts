@@ -15,8 +15,8 @@
  *       minutes = CEIL((ended_at - connected_at) / 60); UTC month bucket.
  *
  * Why a dedicated helper (mirrors concurrencyLimit.ts):
- *   Create-time call routes (`POST /api/calls/create`, widget
- *   `POST /api/widget/calls/request`) have bespoke auth/identity
+ *   Create-time call routes (`POST /api/calls/create`, `/api/call-invitations`,
+ *   `/api/team-calls`, widget `POST /api/widget/calls/request`) have bespoke auth/identity
  *   resolution that runs inside the handler. Reusing `requireLimit`
  *   middleware would either bypass those guards or duplicate
  *   workspace-id extraction. This helper composes the two existing
@@ -34,6 +34,7 @@
 
 import type { ServerConfig } from '../../config.js';
 import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
+import { isUnreadableEntitlementReason } from '../billing/entitlementParse.js';
 import { resolveUsage } from '../billing/usageResolvers.js';
 
 export type PlanMinutesDenialReason =
@@ -67,7 +68,9 @@ export async function checkPlanMonthlyMinutesCeiling(
   }
 
   if (!ent.allowed) {
-    return { allowed: false, reason: 'plan_forbidden', plan: ent.plan, detail: ent.reason };
+    // Could not be read: to try again, not a plan without the key.
+    const reason = isUnreadableEntitlementReason(ent.reason) ? 'usage_unavailable' : 'plan_forbidden';
+    return { allowed: false, reason, plan: ent.plan, detail: ent.reason };
   }
 
   const limit = typeof ent.limit === 'number' ? ent.limit : -1;

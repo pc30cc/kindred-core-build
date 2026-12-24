@@ -106,6 +106,7 @@ workspaceIntegrationsRouter.get('/:workspaceId/contact-channels', async (req, re
       const { data: sessions, error: sessErr } = await sb
         .from('call_sessions')
         .select(CALL_SESSION_COLUMNS)
+        .eq('workspace_id', req.params.workspaceId)
         .eq('context_type', 'conversation')
         .in('context_id', part)
         .order('created_at', { ascending: false });
@@ -156,6 +157,7 @@ workspaceIntegrationsRouter.get('/:workspaceId/contacts/:contactId/calls', async
     const { data, error: sessErr } = await sb
       .from('call_sessions')
       .select(CALL_SESSION_COLUMNS)
+      .eq('workspace_id', workspaceId)
       .eq('context_type', 'conversation')
       .in('context_id', part)
       .order('created_at', { ascending: false });

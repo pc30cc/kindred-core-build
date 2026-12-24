@@ -1448,6 +1448,7 @@ const en = {
     'timeline.source.visitor_outreach': 'Operator outreach',
     'timeline.source.transfer': 'Transfer by an operator',
     'timeline.reason.operator_cancelled': 'Cancelled by operator',
+    'timeline.reason.superseded': 'Replaced by a newer invitation',
     'timeline.reason.visitor_cancelled': 'Cancelled by visitor',
     'timeline.reason.sla_breach': 'Response time exceeded',
     'timeline.reason.no_answer': 'No answer',

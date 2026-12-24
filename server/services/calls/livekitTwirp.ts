@@ -26,6 +26,8 @@ export interface LiveKitAdminTokenInput {
   apiSecret: string;
   /** Optional room scope (omitted = global admin token). */
   room?: string;
+  /** For the Egress service: each of its methods (start, stop, list) asks for `roomRecord`. */
+  record?: boolean;
   ttlSeconds?: number;
 }
 
@@ -46,6 +48,7 @@ export function mintAdminToken(input: LiveKitAdminTokenInput): string {
       roomCreate: true,
       roomList: true,
       roomAdmin: true,
+      ...(input.record ? { roomRecord: true } : {}),
       ...(input.room ? { room: input.room } : {}),
     },
   };
@@ -135,6 +138,7 @@ export async function twirp<T = unknown>(opts: TwirpCallOpts): Promise<T> {
     apiKey: opts.apiKey,
     apiSecret: opts.apiSecret,
     room: opts.room,
+    record: opts.service === 'livekit.Egress',
     ttlSeconds: 600,
   });
   const httpBase = rtcUrlToHttp(opts.baseUrl);

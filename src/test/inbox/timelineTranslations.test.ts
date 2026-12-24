@@ -105,6 +105,7 @@ const EVENTS: TimelineEvent[] = [
   event('call_invitation_joined'),
   event('call_invitation_expired'),
   event('call_invitation_cancelled', { reason: 'operator_cancelled' }),
+  event('call_invitation_cancelled', { reason: 'superseded' }),
   event('call_invitation_declined'),
 ];
 
@@ -147,6 +148,8 @@ describe('Activity timeline translations', () => {
 
   it('shows the real values: Persian reason, channel and duration', () => {
     const t = translator(fa as unknown as Record<string, unknown>);
+    expect(describeEvent(event('call_invitation_cancelled', { reason: 'superseded' }), t))
+      .toEqual({ primary: 'دعوت تماس لغو شد', secondary: 'دعوت تازه‌تری جای آن آمد' });
     expect(describeEvent(event('call_cancelled', { channel: 'video', reason: 'operator_cancelled' }), t))
       .toEqual({ primary: 'تماس لغو شد', secondary: 'تصویری · لغو توسط اپراتور' });
     expect(describeEvent(event('identified', { method: 'visitor_id' }), t).secondary).toBe('بازدیدکننده بازگشتی');

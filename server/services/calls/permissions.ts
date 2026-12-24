@@ -99,7 +99,8 @@ export async function resolveRolePermissions(
     }
   }
 
-  cache.set(key, { value: map, ts: Date.now() });
+  // A read that failed denies this request only: it is never kept.
+  if (!error) cache.set(key, { value: map, ts: Date.now() });
   return map;
 }
 

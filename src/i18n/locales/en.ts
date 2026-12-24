@@ -11310,6 +11310,17 @@ const en = {
     },
   },
   adminProviders: {
+    mapTilesSource: {
+      label: 'Super Admin → Map & Geo',
+      note: 'The visitor map uses the tile URL set in Super Admin → Map & Geo. A tile vendor saved on this page is not used by it; with no tile URL there, the map says its tiles are not configured.',
+    },
+    confirmRemove: {
+      title: 'Remove {{name}}?',
+      credentials: 'The saved credentials are deleted and are not kept anywhere: to use it again they must be entered again. To pause it, switch it off in its settings instead.',
+      node: 'The node gets no new connections any more. To bring it back, add it again.',
+      done: 'Removed',
+      action: 'Remove',
+    },
     email: {
       slots: {
         default: {
@@ -11524,6 +11535,7 @@ const en = {
       empty: 'No fallback event recorded',
     },
     panel: {
+      changeLogLoadFailed: 'The change log could not be loaded.',
       settingsLoadFailed: 'The saved settings could not be loaded, so nothing can be edited yet.',
       retry: 'Try again',
       tabs: {
@@ -11625,6 +11637,7 @@ const en = {
       nothingSaved: 'No storage is saved yet. Until you save one, the exports of a workspace without a storage of its own fail.',
     },
     storage: {
+      removePrimaryBlocked: 'This is the primary. Make another vendor primary before removing it.',
       title: 'Storage pool',
       subtitle: 'Storage is the one provider type that runs several vendors at once: the primary serves every read and write, and each enabled mirror receives a copy of every write. Promote, switch off or back-fill any of them without re-entering credentials.',
       poolCount: '{{total}} configured · {{mirrors}} mirrored',

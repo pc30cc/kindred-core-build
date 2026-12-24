@@ -11293,6 +11293,17 @@ const tr: TranslationKeys = {
     },
   },
   adminProviders: {
+    mapTilesSource: {
+      label: 'Süper Yönetici → Harita ve Konum',
+      note: 'Ziyaretçi haritası, Süper Yönetici → Harita ve Konum bölümündeki karo adresini kullanır. Bu sayfada kaydedilen karo sağlayıcısı kullanılmaz; orada adres yoksa harita karoların yapılandırılmadığını söyler.',
+    },
+    confirmRemove: {
+      title: '{{name}} kaldırılsın mı?',
+      credentials: 'Kayıtlı kimlik bilgileri silinir ve hiçbir yerde saklanmaz; yeniden kullanmak için tekrar girilmeleri gerekir. Duraklatmak için ayarlarından kapatın.',
+      node: 'Düğüm artık yeni bağlantı almaz. Geri getirmek için yeniden ekleyin.',
+      done: 'Kaldırıldı',
+      action: 'Kaldır',
+    },
     email: {
       slots: {
         default: {
@@ -11507,6 +11518,7 @@ const tr: TranslationKeys = {
       empty: 'Kayıtlı yedek olayı yok',
     },
     panel: {
+      changeLogLoadFailed: 'Değişiklik günlüğü yüklenemedi.',
       settingsLoadFailed: 'Kayıtlı ayarlar yüklenemedi; yüklenene kadar düzenleme yapılamaz.',
       retry: 'Tekrar dene',
       tabs: {
@@ -11608,6 +11620,7 @@ const tr: TranslationKeys = {
       nothingSaved: 'Henüz bir depolama kaydedilmedi. Siz kaydedene kadar, kendi depolaması olmayan çalışma alanlarının dışa aktarımları başarısız olur.',
     },
     storage: {
+      removePrimaryBlocked: 'Bu birincil sağlayıcı. Kaldırmadan önce başka bir sağlayıcıyı birincil yapın.',
       title: 'Depolama havuzu',
       subtitle: 'Depolama, aynı anda birden çok sağlayıcı çalıştıran tek sağlayıcı türüdür: birincil olan tüm okuma ve yazmaları karşılar, etkin her ayna ise her yazmanın bir kopyasını alır. Kimlik bilgilerini yeniden girmeden herhangi birini birincil yapabilir, kapatabilir veya eşitleyebilirsiniz.',
       poolCount: '{{total}} yapılandırıldı · {{mirrors}} aynalandı',

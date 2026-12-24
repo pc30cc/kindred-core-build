@@ -44,7 +44,7 @@ interface EnforcementRule {
   id: string;
   slug: string;
   trigger_type: TriggerType;
-  condition_json: Record<string, any>;
+  condition_json: Record<string, unknown>;
   actions_json: EnforcementActionType[];
   cooldown_seconds: number;
   ttl_seconds: number;
@@ -165,10 +165,10 @@ export async function runEnforcementCycle(
             trigger_payload: matched.trigger_payload,
           });
         }
-      } catch (err: any) {
+      } catch (err) {
         emitLog(config, 'warn', 'enforcement_rule_threw', {
           slug: rule.slug,
-          error: err?.message || 'unknown',
+          error: (err as Error)?.message || 'unknown',
         });
       }
     }
@@ -202,9 +202,9 @@ export async function runEnforcementCycle(
           reasons: resolution.reasons,
           context: { cycle: 'enforcement' },
         });
-      } catch (err: any) {
+      } catch (err) {
         emitLog(config, 'warn', 'enforcement_normalization_audit_failed', {
-          error: err?.message,
+          error: (err as Error)?.message,
         });
       }
     }
@@ -224,8 +224,8 @@ export async function runEnforcementCycle(
         if (!dryRun) active += 1;
       }
     }
-  } catch (err: any) {
-    emitLog(config, 'warn', 'enforcement_cycle_threw', { error: err?.message || 'unknown' });
+  } catch (err) {
+    emitLog(config, 'warn', 'enforcement_cycle_threw', { error: (err as Error)?.message || 'unknown' });
   }
 
   if (out.triggered > 0) {
@@ -243,14 +243,16 @@ interface RuntimeFlags {
 
 async function loadRuntimeFlags(config: ServerConfig): Promise<RuntimeFlags> {
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from('app_runtime_config')
     .select('key, value')
     .in('key', ['enforcement_kill_switch', 'enforcement_dry_run', 'enforcement_max_concurrent']);
+  // Unread switches are not "off": without them no action is taken this cycle.
+  if (error) throw new Error(`enforcement switches could not be read: ${error.message}`);
   let kill = false;
   let dryRun = false;
   let maxConcurrent = 5;
-  for (const row of (data || []) as { key: string; value: any }[]) {
+  for (const row of (data || []) as { key: string; value: { enabled?: unknown; value?: unknown } | null }[]) {
     if (row.key === 'enforcement_kill_switch') kill = !!row.value?.enabled;
     else if (row.key === 'enforcement_dry_run') dryRun = !!row.value?.enabled;
     else if (row.key === 'enforcement_max_concurrent') {
@@ -486,11 +488,11 @@ async function applyCandidate(
         rule_priority: cand.rule_priority,
       });
       return true;
-  } catch (err: any) {
+  } catch (err) {
     emitLog(config, 'warn', 'enforcement_action_threw', {
       rule: rule.slug,
       action_type: actionType,
-      error: err?.message,
+      error: (err as Error)?.message,
     });
     return false;
   }

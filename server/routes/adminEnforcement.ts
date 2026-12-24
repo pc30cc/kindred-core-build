@@ -14,7 +14,7 @@
  *   POST /actions/:eventId/override      → end an active enforcement action
  */
 
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
@@ -24,9 +24,12 @@ import { overrideActiveAction } from '../services/observability/autoActions.js';
 
 export const adminEnforcementRouter = Router();
 
+const serverConfigOf = (req: Request): ServerConfig =>
+  (req as Request & { serverConfig: ServerConfig }).serverConfig;
+
 adminEnforcementRouter.get('/rules', async (req, res) => {
   try {
-    const config: ServerConfig = (req as any).serverConfig;
+    const config: ServerConfig = serverConfigOf(req);
     const sb = getServiceClient(config);
     const { data, error } = await sb
       .from('enforcement_rules')
@@ -34,8 +37,8 @@ adminEnforcementRouter.get('/rules', async (req, res) => {
       .order('slug', { ascending: true });
     if (error) return res.status(500).json({ error: error.message });
     res.json({ rules: data || [] });
-  } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Failed to load rules' });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error)?.message || 'Failed to load rules' });
   }
 });
 
@@ -54,7 +57,7 @@ adminEnforcementRouter.patch('/rules/:id', async (req, res) => {
     if (!parsed.success) {
       return res.status(400).json({ error: parsed.error.flatten() });
     }
-    const config: ServerConfig = (req as any).serverConfig;
+    const config: ServerConfig = serverConfigOf(req);
     const sb = getServiceClient(config);
     const { data, error } = await sb
       .from('enforcement_rules')
@@ -65,14 +68,14 @@ adminEnforcementRouter.patch('/rules/:id', async (req, res) => {
     if (error) return res.status(500).json({ error: error.message });
     if (!data) return res.status(404).json({ error: 'Rule not found' });
     res.json({ rule: data });
-  } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Failed to update rule' });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error)?.message || 'Failed to update rule' });
   }
 });
 
 adminEnforcementRouter.get('/breaches', async (req, res) => {
   try {
-    const config: ServerConfig = (req as any).serverConfig;
+    const config: ServerConfig = serverConfigOf(req);
     const sb = getServiceClient(config);
     const limit = Math.min(
       Math.max(parseInt(String(req.query.limit || '50'), 10) || 50, 1),
@@ -90,14 +93,14 @@ adminEnforcementRouter.get('/breaches', async (req, res) => {
     const { data, error } = await q;
     if (error) return res.status(500).json({ error: error.message });
     res.json({ breaches: data || [] });
-  } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Failed to load breaches' });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error)?.message || 'Failed to load breaches' });
   }
 });
 
 adminEnforcementRouter.get('/actions', async (req, res) => {
   try {
-    const config: ServerConfig = (req as any).serverConfig;
+    const config: ServerConfig = serverConfigOf(req);
     const sb = getServiceClient(config);
     const limit = Math.min(
       Math.max(parseInt(String(req.query.limit || '50'), 10) || 50, 1),
@@ -110,14 +113,14 @@ adminEnforcementRouter.get('/actions', async (req, res) => {
       .limit(limit);
     if (error) return res.status(500).json({ error: error.message });
     res.json({ actions: data || [] });
-  } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Failed to load actions' });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error)?.message || 'Failed to load actions' });
   }
 });
 
 adminEnforcementRouter.get('/active', async (req, res) => {
   try {
-    const config: ServerConfig = (req as any).serverConfig;
+    const config: ServerConfig = serverConfigOf(req);
     const sb = getServiceClient(config);
     const { data, error } = await sb
       .from('auto_action_events')
@@ -128,16 +131,16 @@ adminEnforcementRouter.get('/active', async (req, res) => {
       .limit(50);
     if (error) return res.status(500).json({ error: error.message });
     res.json({ active: data || [] });
-  } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Failed to load active actions' });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error)?.message || 'Failed to load active actions' });
   }
 });
 
 adminEnforcementRouter.get('/flags', async (req, res) => {
   try {
-    const config: ServerConfig = (req as any).serverConfig;
+    const config: ServerConfig = serverConfigOf(req);
     const sb = getServiceClient(config);
-    const { data } = await sb
+    const { data, error } = await sb
       .from('app_runtime_config')
       .select('key, value')
       .in('key', [
@@ -145,10 +148,11 @@ adminEnforcementRouter.get('/flags', async (req, res) => {
         'enforcement_dry_run',
         'enforcement_max_concurrent',
       ]);
+    if (error) return res.status(500).json({ error: error.message });
     let kill_switch = false;
     let dry_run = false;
     let max_concurrent = 5;
-    for (const row of (data || []) as any[]) {
+    for (const row of (data || []) as { key: string; value: { enabled?: unknown; value?: unknown } | null }[]) {
       if (row.key === 'enforcement_kill_switch') kill_switch = !!row.value?.enabled;
       else if (row.key === 'enforcement_dry_run') dry_run = !!row.value?.enabled;
       else if (row.key === 'enforcement_max_concurrent') {
@@ -157,8 +161,8 @@ adminEnforcementRouter.get('/flags', async (req, res) => {
       }
     }
     res.json({ flags: { kill_switch, dry_run, max_concurrent } });
-  } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Failed to load flags' });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error)?.message || 'Failed to load flags' });
   }
 });
 
@@ -174,9 +178,9 @@ adminEnforcementRouter.post('/flags', async (req, res) => {
     if (!parsed.success) {
       return res.status(400).json({ error: parsed.error.flatten() });
     }
-    const config: ServerConfig = (req as any).serverConfig;
+    const config: ServerConfig = serverConfigOf(req);
     const sb = getServiceClient(config);
-    const upserts: { key: string; value: any }[] = [];
+    const upserts: { key: string; value: Record<string, unknown> }[] = [];
     if (parsed.data.kill_switch !== undefined) {
       upserts.push({
         key: 'enforcement_kill_switch',
@@ -202,39 +206,39 @@ adminEnforcementRouter.post('/flags', async (req, res) => {
       if (error) return res.status(500).json({ error: error.message });
     }
     res.json({ ok: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Failed to update flags' });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error)?.message || 'Failed to update flags' });
   }
 });
 
 adminEnforcementRouter.post('/evaluate', async (req, res) => {
   try {
-    const config: ServerConfig = (req as any).serverConfig;
+    const config: ServerConfig = serverConfigOf(req);
     const slo = await runSloEvaluation(config);
     const eng = await runEnforcementCycle(config);
     res.json({ ok: true, slo, enforcement: eng });
-  } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Evaluation failed' });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error)?.message || 'Evaluation failed' });
   }
 });
 
 adminEnforcementRouter.post('/actions/:eventId/override', async (req, res) => {
   try {
-    const config: ServerConfig = (req as any).serverConfig;
+    const config: ServerConfig = serverConfigOf(req);
     const eventId = String(req.params.eventId || '');
     if (!eventId) return res.status(400).json({ error: 'Missing event id' });
     const ok = await overrideActiveAction(config, eventId, 'admin_override');
     if (!ok) return res.status(404).json({ error: 'Action not active or not found' });
     res.json({ ok: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Override failed' });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error)?.message || 'Override failed' });
   }
 });
 
 // Phase 7.6 — normalization audit feed.
 adminEnforcementRouter.get('/normalizations', async (req, res) => {
   try {
-    const config: ServerConfig = (req as any).serverConfig;
+    const config: ServerConfig = serverConfigOf(req);
     const sb = getServiceClient(config);
     const limit = Math.min(
       Math.max(parseInt(String(req.query.limit || '50'), 10) || 50, 1),
@@ -247,9 +251,9 @@ adminEnforcementRouter.get('/normalizations', async (req, res) => {
       .limit(limit);
     if (error) return res.status(500).json({ error: error.message });
     res.json({ normalizations: data || [] });
-  } catch (err: any) {
+  } catch (err) {
     res
       .status(500)
-      .json({ error: err?.message || 'Failed to load normalizations' });
+      .json({ error: (err as Error)?.message || 'Failed to load normalizations' });
   }
 });

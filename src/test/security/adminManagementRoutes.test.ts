@@ -8,7 +8,7 @@
  * gate) must actually receive the real, session-verified actor id — not a
  * client-supplied one.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { afterEach, describe, it, expect, beforeEach, vi } from 'vitest';
 import express from 'express';
 import http from 'node:http';
 import cookieParser from 'cookie-parser';
@@ -597,6 +597,26 @@ describe('what serves each provider type', () => {
     expect(res.status).toBe(200);
     expect(res.json).toEqual({ saved: { storage: 'bunny_storage', ai: 'anthropic', sms: 'telnyx' } });
     expect((await call('GET', '/api/admin/management/provider-states', 'ordinary-token')).status).toBe(403);
+  });
+});
+
+describe('the mail provider', () => {
+  const states = async (value: unknown) => {
+    db.user_roles = [{ user_id: ADMIN_USER, role: 'admin' }];
+    db.app_runtime_config = value ? [{ key: 'default_email_provider', value }] : [];
+    db.platform_sms_provider_config = [];
+    return (await call('GET', '/api/admin/management/provider-states', 'admin-token')).json;
+  };
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('is named only when it can send, with what the environment gives filled in', async () => {
+    vi.stubEnv('RESEND_API_KEY', '');
+    const resend = { provider_name: 'resend', config: { from_email: 'mail@example.com' } };
+    expect(await states(null)).toEqual({ saved: {} });
+    expect(await states({ provider_name: 'disabled', config: {} })).toEqual({ saved: {} });
+    expect(await states(resend)).toEqual({ saved: {} });
+    vi.stubEnv('RESEND_API_KEY', 're_key');
+    expect(await states(resend)).toEqual({ saved: { email: 'resend' } });
   });
 });
 

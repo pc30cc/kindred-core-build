@@ -8364,6 +8364,7 @@ const en = {
       restoreTableFailed: 'The table {{table}} could not be restored, so nothing was changed: {{reason}}',
       backupIncomplete: 'This backup file is incomplete: its download stopped half way. Nothing was changed.',
       purgeDone: 'Data deleted successfully',
+      purgeAllDone: 'Everything was deleted. Nobody can sign up until you set the email and SMS providers under Providers.',
       opFailed: 'Operation failed',
       selectBackupFile: 'Select backup file',
       title: 'Database Management',

@@ -8346,6 +8346,7 @@ const tr: TranslationKeys = {
       restoreTableFailed: '{{table}} tablosu geri yüklenemedi, bu yüzden hiçbir şey değişmedi: {{reason}}',
       backupIncomplete: 'Bu yedek dosyasi eksik: indirme yarida kalmis. Hicbir sey degismedi.',
       purgeDone: 'Veriler basariyla silindi',
+      purgeAllDone: 'Veriler silindi. Sağlayıcılar bölümünde e-posta ve SMS sağlayıcılarını ayarlayana kadar kimse kaydolamaz.',
       opFailed: 'Islem basarisiz oldu',
       selectBackupFile: 'Yedek dosyasi sec',
       title: 'Veritabanı Yönetimi',

@@ -66,11 +66,13 @@ import { takeEmailQuota } from '../services/email/sendQuota.js';
 import { findIdentityById } from '../services/auth/identity.js';
 import { PANEL_THEME_IDS, isValidPanelThemeOptions, resolvePanelThemeOptions } from '../../shared/panelThemes.js';
 import {
+  decodeEmailProviderRow,
   isEmailProviderKey,
   readEmailProviderForAdmin,
   writeEmailProviderConfig,
   type EmailProviderKey,
 } from '../services/email/providerConfigStore.js';
+import { emailProviderReadiness } from '../services/email/providers/index.js';
 
 
 /** The types whose saved platform vendor is `default_<type>_provider` and is read by the server. */
@@ -643,8 +645,13 @@ adminManagementRouter.get('/provider-states', async (req, res) => {
     const saved: Record<string, string> = {};
     for (const type of SAVED_PROVIDER_TYPES) {
       const name = (rows.get(`default_${type}_provider`) as Record<string, unknown> | null | undefined)?.provider_name;
-      if (typeof name === 'string' && name) saved[type] = name;
+      if (typeof name === 'string' && name && name !== 'disabled') saved[type] = name;
     }
+    // A mail provider is one only when it can send, its blank fields filled
+    // from the environment as a send fills them.
+    if (saved.email && emailProviderReadiness(
+      decodeEmailProviderRow(rows.get('default_email_provider'), config.pluginSecretsMasterKey),
+    ) !== 'configured') delete saved.email;
     const head = readStoredRouting(rows.get(AI_MODEL_ROUTING_KEY) ?? null)?.chain[0];
     if (head) saved.ai = head.provider;
     if (sms.configured && sms.enabled) saved.sms = sms.providerName;

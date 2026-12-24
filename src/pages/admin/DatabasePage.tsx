@@ -144,7 +144,9 @@ function MaintenanceCard() {
     setBusy(confirmScope);
     try {
       await purgeDatabase(confirmScope);
-      toast.success(t('admin.database.purgeDone'));
+      // Starting over takes the providers too: nobody can sign up before they are set again.
+      if (confirmScope === 'full') toast.warning(t('admin.database.purgeAllDone'), { duration: 20_000 });
+      else toast.success(t('admin.database.purgeDone'));
       setConfirmScope(null);
     } catch (e) {
       toast.error(errorMessage(e) || t('admin.database.opFailed'));

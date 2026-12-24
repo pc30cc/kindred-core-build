@@ -4,7 +4,7 @@
  * vendor, so it must not name its placeholder in one's place.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
@@ -40,7 +40,7 @@ const open = (query = '') => render(
     </I18nProvider>
   </QueryClientProvider>,
 );
-const card = (type: 'storage' | 'cdn' | 'sms' | 'ai') => (
+const card = (type: 'storage' | 'cdn' | 'sms' | 'ai' | 'email' | 'realtime' | 'auth' | 'database') => (
   screen.getAllByText(A.types[type].label).map((el) => el.closest('button')).find((b) => b?.className.includes('rounded-xl'))!
 );
 
@@ -55,6 +55,21 @@ describe('the state of a provider type', () => {
     }
     expect(within(card('cdn')).getAllByText(A.status.none).length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toMatch(/\bstub\b/);
+  });
+
+  it('email and realtime are not set until the server names what serves them', async () => {
+    saved = {};
+    open();
+    await waitFor(() => expect(within(card('email')).getAllByText(A.status.none).length).toBeGreaterThan(0));
+    expect(within(card('realtime')).getAllByText(A.status.none).length).toBeGreaterThan(0);
+    // The sign-in, the database and the map do run on what is built in.
+    expect(within(card('auth')).getByText(A.status.configured)).toBeTruthy();
+    expect(within(card('database')).getByText(A.status.configured)).toBeTruthy();
+    cleanup();
+    saved = { email: 'smtp', realtime: 'centrifugo' };
+    open();
+    await screen.findByText('centrifugo');
+    expect(within(card('email')).getByText(A.status.configured)).toBeTruthy();
   });
 
   it('the header of a saved CDN names it, and offers no test the browser cannot run', async () => {

@@ -82,6 +82,19 @@ describe('restoring a JSON backup', () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [L.purgeAll, 'full', 'warning', L.purgeAllDone],
+    [L.purgeData, 'data', 'success', L.purgeDone],
+  ] as const)('after "%s" the result says what is left to do', async (name, scope, kind, text) => {
+    render(<I18nProvider><DatabasePage /></I18nProvider>);
+    fireEvent.click(await screen.findByRole('button', { name }));
+    fireEvent.change(await screen.findByLabelText(L.purgeConfirmBody), { target: { value: 'DELETE' } });
+    fireEvent.click(screen.getByRole('button', { name: L.confirm }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].body).toMatchObject({ scope });
+    await waitFor(() => expect(toast[kind].mock.calls[0]?.[0]).toBe(text));
+  });
+
   it('every language says what to type', () => {
     for (const { restoreConfirmBody, purgeConfirmBody } of [en, fa, tr].map((x) => x.admin.database)) {
       expect(restoreConfirmBody).toContain('RESTORE');

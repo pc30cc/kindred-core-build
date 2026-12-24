@@ -14,6 +14,7 @@ import { useTranslation } from '@/i18n';
 import { contactDisplayName } from '@/lib/contact-display';
 import { formatDateTime, formatRelative } from '@/lib/date';
 import { OsAvatar } from '@/components/visitors/OsIcon';
+import { ReadPending } from '@/components/common/ReadPending';
 import { copyText } from '@/lib/clipboard';
 import { cn } from '@/lib/utils';
 import { httpStatusOf } from '@/lib/queryRetry';
@@ -196,13 +197,13 @@ export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
                   </Badge>
                 ) : null}
               </div>
-              {history.isLoading ? (
-                <p className="text-xs text-muted-foreground">{t('visitors.pageHistoryLoading')}</p>
+              {!history.data ? (
+                <ReadPending query={history} skeleton={<p className="text-xs text-muted-foreground">{t('visitors.pageHistoryLoading')}</p>} />
               ) : (
                 <PageJourney
-                  entry={history.data?.entry ?? null}
-                  current={history.data?.current ?? null}
-                  items={history.data?.items ?? []}
+                  entry={history.data.entry ?? null}
+                  current={history.data.current ?? null}
+                  items={history.data.items ?? []}
                   showAll={showAllPages}
                   onToggle={() => setShowAllPages((v) => !v)}
                   t={t}

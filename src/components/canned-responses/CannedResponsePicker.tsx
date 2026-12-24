@@ -22,6 +22,7 @@
 
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, forwardRef } from 'react';
 import { useCannedResponses } from '@/hooks/useCannedResponses';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import type { CannedLocale, CannedResponse } from '@/lib/canned-responses-api';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -131,6 +132,8 @@ export const CannedResponsePicker = forwardRef<CannedPickerHandle, Props>(functi
           <div className="p-4 flex items-center text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin me-2" /> {t('canned.picker.loading')}
           </div>
+        ) : list.isError && !list.data ? (
+          <LoadFailed compact title={t('common.loadFailed')} onRetry={list.refetch} />
         ) : items.length === 0 ? (
           <div className="p-4 text-sm text-muted-foreground">
             {query ? t('canned.picker.noMatches', { query }) : t('canned.picker.empty')}

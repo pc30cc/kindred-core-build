@@ -36,6 +36,7 @@ import { MemberActionConfirm, type MemberAction } from '@/components/members/Mem
 import { isSeatLocked, type SeatLockable } from '@/hooks/useOwnSeat';
 import { useAuth } from '@/features/auth/AuthContext';
 
+import { ReadPending } from '@/components/common/ReadPending';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -112,7 +113,7 @@ export default function StaffAccessPage() {
   const qc = useQueryClient();
   const requestIds = useRequestIdBook();
 
-  const { data: allMembers = [], isLoading } = useQuery({
+  const memberList = useQuery({
     queryKey: ['ws-members', wsId],
     queryFn: async () => {
       const { members } = await staffApi<{ members: WorkspaceMemberRow[] }>(`/api/workspace-members?workspaceId=${wsId}`);
@@ -120,6 +121,9 @@ export default function StaffAccessPage() {
     },
     enabled: !!wsId,
   });
+  const allMembers = useMemo(() => memberList.data ?? [], [memberList.data]);
+  /** A count of members once they are read; a dash until then, never 0. */
+  const countOf = (n: number) => (memberList.data ? String(n) : '—');
 
   const staffMembers = useMemo(
     () => allMembers.filter((m) =>
@@ -244,7 +248,7 @@ export default function StaffAccessPage() {
                 <span className="text-[10px] text-muted-foreground">
                   {(() => {
                     const c = staffMembers.filter((m) => m.role === role).length;
-                    return t(c === 1 ? 'staffAccess.memberCount_one' : 'staffAccess.memberCount_other', { count: String(c) });
+                    return t(c === 1 ? 'staffAccess.memberCount_one' : 'staffAccess.memberCount_other', { count: countOf(c) });
                   })()}
                 </span>
               </div>
@@ -258,7 +262,7 @@ export default function StaffAccessPage() {
       <Card className="overflow-hidden border-border/60">
         <div className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3">
           <div className="text-xs text-muted-foreground">
-            {t(staffMembers.length === 1 ? 'staffAccess.staffCount_one' : 'staffAccess.staffCount_other', { count: String(staffMembers.length) })}
+            {t(staffMembers.length === 1 ? 'staffAccess.staffCount_one' : 'staffAccess.staffCount_other', { count: countOf(staffMembers.length) })}
           </div>
           <div className="relative w-full max-w-xs">
             <Search className="absolute start-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
@@ -273,8 +277,11 @@ export default function StaffAccessPage() {
 
         <SeatLockedSummary count={staffMembers.filter(isSeatLocked).length} />
 
-        {isLoading ? (
-          <div className="p-8 text-center"><Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" /></div>
+        {!memberList.data ? (
+          <ReadPending
+            query={memberList}
+            skeleton={<div className="p-8 text-center"><Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" /></div>}
+          />
         ) : visible.length === 0 ? (
           <div className="py-12 text-center">
             {search ? (

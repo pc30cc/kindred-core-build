@@ -25,6 +25,7 @@ import { isPlanLockedError } from '@/lib/contacts-api';
 import { contactSaveError, getDisplayName, timeAgo, getCompanyFromMetadata, getLocalizedLocation, getUnconfirmedIdentifier, phoneRefused } from './utils';
 import { ContactPrivacyActions } from '@/components/privacy/ContactPrivacyActions';
 import { useVisitorNetwork } from '@/hooks/useVisitorNetwork';
+import { ReadPending } from '@/components/common/ReadPending';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { ChannelBadge, ChannelIdentityCard, resolveChannelKey } from '@/components/inbox/ChannelBadge';
 import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
@@ -61,7 +62,8 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
   const params = useParams();
   const wsSlug = params.wsSlug ?? params.slug;
   const { data: contact, isLoading, error, refetch } = useContact(contactId ?? undefined);
-  const { data: conversations } = useContactConversations(contactId ?? undefined);
+  const chatList = useContactConversations(contactId ?? undefined);
+  const conversations = chatList.data;
   // Live session-based city (same canonical source Inbox reads) — see the
   // identical note in ContactDetailPage.tsx. Scoped by the contact's own
   // workspace_id rather than useCurrentWorkspace() since that's already on
@@ -323,7 +325,9 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
                 </TabsContent>
 
                 <TabsContent value="conversations" className="p-5 space-y-2 mt-0 text-start">
-                  {!conversations?.length ? (
+                  {!conversations ? (
+                    <ReadPending query={chatList} skeleton={<div className="flex justify-center py-12"><Loader2 className="w-5 h-5 animate-spin text-muted-foreground" /></div>} />
+                  ) : !conversations.length ? (
                     <div className="text-center py-12 text-sm text-muted-foreground">
                       <MessageSquare className="w-10 h-10 mx-auto mb-2 text-muted-foreground/30" />
                       {t('contacts.noConversations')}

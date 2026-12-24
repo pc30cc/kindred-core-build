@@ -10,6 +10,7 @@ import { useKBArticle, useCreateKBArticle, useUpdateKBArticle, useKBLockedText, 
 import { KnowledgeBaseApiError } from '@/lib/knowledge-base-api';
 import { planRefusalText } from '@/lib/planRefusal';
 import { KB_TITLE_MAX, kbArticleSlug, kbSlugHasName } from '../../../../shared/kbArticleSlug';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -87,7 +88,7 @@ export default function ArticleEditorPage() {
   const activeLocales = allowedLocales.length ? allowedLocales : ['en', 'fa', 'tr'];
   const LOCALE_LABELS: Record<string, string> = { en: 'English', fa: 'فارسی', tr: 'Türkçe' };
 
-  const { data: existing, isLoading: articleLoading } = useKBArticle(workspace?.id, id);
+  const { data: existing, isLoading: articleLoading, error: articleError, refetch: readArticleAgain } = useKBArticle(workspace?.id, id);
   const { user } = useAuth();
   const { data: members } = useWorkspaceMembers(workspace?.id);
   const { run: runSave } = useOneAtATime();
@@ -241,9 +242,13 @@ export default function ArticleEditorPage() {
     );
   }
   if (!isNew && !articleLoading && !existing) {
+    // Only the server's own "not found" says the article is gone.
+    const unread = !!articleError && !(articleError instanceof KnowledgeBaseApiError && articleError.status === 404);
     return (
       <div className="py-16 text-center" dir={dir}>
-        <p className="text-sm text-muted-foreground mb-4">{t('knowledgeBase.editor.notFound')}</p>
+        {unread
+          ? <LoadFailed compact title={t('common.loadFailed')} onRetry={readArticleAgain} />
+          : <p className="text-sm text-muted-foreground mb-4">{t('knowledgeBase.editor.notFound')}</p>}
         <Button variant="outline" onClick={goBack} className="gap-2">
           <BackIcon className="h-4 w-4" />{t('knowledgeBase.editor.back')}
         </Button>

@@ -14,6 +14,7 @@
 import { useTranslation } from '@/i18n';
 import { useUpdateWidgetSettings, useWidgetSettings, useWidgetVisitorRetention } from '@/hooks/useWidgetSettings';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ReadPending } from '@/components/common/ReadPending';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -29,7 +30,8 @@ const DEFAULT_VALUE = 'default';
 
 export function VisitorPrivacyCard({ workspaceId }: { workspaceId: string | undefined }) {
   const { t, dir } = useTranslation();
-  const { data: settings, isLoading } = useWidgetSettings(workspaceId);
+  const settingsRead = useWidgetSettings(workspaceId);
+  const settings = settingsRead.data;
   const { data: retention } = useWidgetVisitorRetention(workspaceId);
   const updateMut = useUpdateWidgetSettings(workspaceId);
 
@@ -49,7 +51,7 @@ export function VisitorPrivacyCard({ workspaceId }: { workspaceId: string | unde
     });
   };
 
-  if (isLoading || !settings) return null;
+  if (!settings) return <ReadPending query={settingsRead} skeleton={null} />;
   const ready = 'tracking_requires_consent' in settings;
   const days = settings.visitor_data_retention_days ?? null;
   const defaultDays = retention?.default_days ?? null;

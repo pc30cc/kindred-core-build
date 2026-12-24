@@ -170,7 +170,7 @@ describe('the plan picker\'s tabs', () => {
       const dialog = await openPicker();
       await waitFor(() => expect(shown(dialog)).toContain('free'));
       expect(seen).not.toContain('plan-quote');
-      fireEvent.click(within(within(dialog).getByTestId('plan-option-free')).getByRole('button', { name: 'billing.account.picker.select' }));
+      fireEvent.click(within(within(dialog).getByTestId('plan-option-free')).getByRole('button', { name: /picker.select/ }));
       await waitFor(() => expect(seen).toContain('plan-quote'));
     } finally {
       Element.prototype.scrollIntoView = before;

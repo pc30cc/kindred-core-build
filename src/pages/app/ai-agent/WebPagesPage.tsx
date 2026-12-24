@@ -15,6 +15,8 @@ import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { toast } from '@/hooks/use-toast';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
+import { apiErrorCode } from './apiErrorCode';
 import { lastSyncFailure } from './syncErrorText';
 import { Globe, Plus, RefreshCw, Trash2, Loader2, AlertCircle, Info, ChevronDown, ChevronRight } from 'lucide-react';
 
@@ -31,6 +33,23 @@ const REFRESH_LABEL: Record<RefreshInterval, TranslationKey> = {
 
 function errorText(e: unknown): string | undefined {
   return e instanceof Error ? e.message : undefined;
+}
+
+/** Why a website was not added, in words. */
+function addErrorText(t: TFn, e: unknown, registeredDomain: string | null): string | undefined {
+  const details = (e as { body?: { details?: Record<string, unknown> } } | null)?.body?.details;
+  switch (apiErrorCode(e)) {
+    case 'domain_not_allowed':
+      return registeredDomain
+        ? t('aiAgent.webPages.addErrors.otherDomain', { domain: registeredDomain })
+        : t('aiAgent.webPages.dialog.baseUrlHintNoDomain');
+    case 'source_exists': return t('aiAgent.webPages.addErrors.exists');
+    case 'invalid_params': return details && !details.base_url ? errorText(e) : t('aiAgent.webPages.addErrors.invalidUrl');
+    case 'invalid_base_url':
+    case 'unsupported_protocol': return t('aiAgent.webPages.addErrors.invalidUrl');
+    case 'no_workspace_domain': return t('aiAgent.webPages.noDomainBody');
+    default: return errorText(e);
+  }
 }
 
 type LatestJob = { status: string; last_error: string | null } | null;
@@ -276,13 +295,15 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
             <Card key={s.id}>
               <CardContent className="p-4">
                 <div className="flex items-start gap-3">
-                  <button onClick={() => expand(s.id)} className="text-muted-foreground hover:text-foreground mt-1">
+                  <button onClick={() => expand(s.id)} aria-expanded={expanded === s.id}
+                    aria-label={t('aiAgent.webPages.recentSyncLogs')} title={t('aiAgent.webPages.recentSyncLogs')}
+                    className="text-muted-foreground hover:text-foreground mt-1">
                     {expanded === s.id ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                   </button>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-medium text-sm">{s.name}</span>
-                      <StatusBadge status={s.status} t={t} />
+                      <StatusBadge status={isSyncing(s, latestJobs[s.id]) ? 'syncing' : s.status} t={t} />
                       <RefreshSelect value={s.refresh_interval} onChange={(v) => setRefreshInterval(s, v)}
                         className="h-6 w-auto gap-1 rounded-full px-2 text-[10px] font-semibold" />
                     </div>
@@ -307,10 +328,12 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
                         {t('aiAgent.webPages.retrySync')}
                       </Button>
                     )}
-                    <Button variant="ghost" size="sm" onClick={() => sync(s)} disabled={s.status === 'syncing'}>
-                      <RefreshCw className={`h-4 w-4 ${s.status === 'syncing' ? 'animate-spin' : ''}`} />
+                    <Button variant="ghost" size="sm" onClick={() => sync(s)} disabled={isSyncing(s, latestJobs[s.id])}
+                      aria-label={t('aiAgent.webPages.syncNow')} title={t('aiAgent.webPages.syncNow')}>
+                      <RefreshCw className={`h-4 w-4 ${isSyncing(s, latestJobs[s.id]) ? 'animate-spin' : ''}`} />
                     </Button>
-                    <Button variant="ghost" size="icon" onClick={() => remove(s)}>
+                    <Button variant="ghost" size="icon" onClick={() => remove(s)}
+                      aria-label={t('aiAgent.webPages.deleteSource')} title={t('aiAgent.webPages.deleteSource')}>
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
                   </div>
@@ -395,7 +418,7 @@ function NewWebsiteDialog({
     base_url: '', crawl_depth: 2, max_pages: 50,
     refresh_interval: 'manual' as RefreshInterval,
   });
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, run } = useOneAtATime();
 
   useEffect(() => {
     if (registeredDomain) {
@@ -404,15 +427,23 @@ function NewWebsiteDialog({
     }
   }, [registeredDomain, open]);
 
-  async function save() {
-    setSaving(true);
+  const save = () => run(async () => {
     try {
-      await aiAgentApi.createWebsiteSource({ workspaceId, ...form });
+      const { sync } = await aiAgentApi.createWebsiteSource({ workspaceId, ...form });
+      if (!sync || sync.ok) {
+        toast({ title: t('aiAgent.webPages.added'), description: sync ? t('aiAgent.webPages.addedReading') : undefined });
+      } else {
+        toast({
+          title: t('aiAgent.webPages.addedNotRead'),
+          description: sync.error === 'plan_limit_reached' ? t('aiAgent.webPages.planLimitReachedDesc') : t('aiAgent.webPages.addedNotReadDesc'),
+          variant: 'destructive',
+        });
+      }
       onCreated();
     } catch (e: unknown) {
-      toast({ title: t('aiAgent.webPages.addFailed'), description: errorText(e), variant: 'destructive' });
-    } finally { setSaving(false); }
-  }
+      toast({ title: t('aiAgent.webPages.addFailed'), description: addErrorText(t, e, registeredDomain), variant: 'destructive' });
+    }
+  });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

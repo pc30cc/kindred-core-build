@@ -168,13 +168,62 @@ describe('the pages and depth of a source', () => {
     ['are as asked for on an unlimited plan (-1)', { ai_kb_max_pages: -1, ai_kb_max_depth: -1 }, { max_pages: 300, crawl_depth: 5 }],
   ])('%s', async (_name, limits, saved) => {
     crawl = limits;
-    db.rows.workspace_domains = [{ workspace_id: WS, domain: 'shop.example', is_primary: true }];
+    db.rows.workspace_domains = [{ workspace_id: WS, domain: 'new.example', is_primary: true }];
     const made = await request(app).post('/data-sources/website').send({ workspaceId: WS, max_pages: 300, crawl_depth: 5 });
     expect(made.status).toBe(201);
     expect(made.body.item).toMatchObject(saved);
     const edited = await request(app).patch(`/data-sources/${SITE}`).send({ max_pages: 300, crawl_depth: 5 });
     expect(edited.status).toBe(200);
     expect(source(SITE)).toMatchObject(saved);
+  });
+});
+
+describe('a new website', () => {
+  const add = (base_url?: string) => request(app).post('/data-sources/website').send({ workspaceId: WS, base_url });
+  beforeEach(() => {
+    db.rows.workspace_domains = [{ workspace_id: WS, domain: 'shop.example', is_primary: true }];
+    db.rows.ai_data_sources = [];
+  });
+
+  it('is read at once: its first sync is queued and logged', async () => {
+    const res = await add('https://shop.example/help');
+    expect(res.status).toBe(201);
+    expect(res.body.sync).toEqual({ ok: true });
+    expect(jobs()).toHaveLength(1);
+    expect(jobs()[0]).toMatchObject({ workspace_id: WS, source_id: res.body.item.id, job_type: 'website_sync', status: 'queued', created_by: 'owner' });
+    expect(db.table('ai_source_sync_logs')).toHaveLength(1);
+  });
+
+  it('is there without its first sync when the month has none left', async () => {
+    jobsPerMonth = 0;
+    const res = await add('https://shop.example/');
+    expect(res.status).toBe(201);
+    expect(res.body.sync).toEqual({ ok: false, error: 'plan_limit_reached' });
+    expect(jobs()).toHaveLength(0);
+  });
+
+  it('may be typed without https://', async () => {
+    const res = await add(' shop.example/help ');
+    expect(res.status).toBe(201);
+    expect(res.body.item.base_url).toBe('https://shop.example/help');
+    expect((await add('not a site')).body).toMatchObject({ error: 'invalid_params', details: { base_url: expect.any(Array) } });
+    expect((await add('other.example')).body).toEqual({ error: 'domain_not_allowed', registeredDomain: 'shop.example' });
+  });
+
+  it.each(['https://shop.example/help', 'http://shop.example/help/', 'SHOP.example/help'])('is not added twice (%s)', async (again) => {
+    expect((await add('https://shop.example/help')).status).toBe(201);
+    const res = await add(again);
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'source_exists' });
+    expect(db.table('ai_data_sources')).toHaveLength(1);
+  });
+
+  it('is another one under www., on another path, or once the old one is deleted', async () => {
+    expect((await add('https://shop.example/')).status).toBe(201);
+    expect((await add('https://www.shop.example/')).status).toBe(201);
+    expect((await add('https://shop.example/help')).status).toBe(201);
+    db.table('ai_data_sources')[0].status = 'deleted';
+    expect((await add('https://shop.example/')).status).toBe(201);
   });
 });
 

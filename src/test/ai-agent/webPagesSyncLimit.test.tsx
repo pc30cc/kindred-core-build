@@ -23,6 +23,7 @@ const { toast, api } = vi.hoisted(() => ({
     syncDataSource: vi.fn(),
     retryFailedSourceJob: vi.fn(),
     updateDataSource: vi.fn(),
+    createWebsiteSource: vi.fn(),
   },
 }));
 vi.mock('@/hooks/use-toast', () => ({ toast }));
@@ -135,5 +136,49 @@ describe('website sources: a sync under way', () => {
     api.getDataSourceLogs.mockResolvedValue({ items: [log('Crawl finished')] });
     fireEvent.click(expander());
     expect(await screen.findByText('Crawl finished')).toBeInTheDocument();
+  });
+});
+
+describe('website sources: adding one', () => {
+  const add = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'aiAgent.webPages.addSource' }));
+    return screen.findByRole('button', { name: 'aiAgent.webPages.dialog.addSource' });
+  };
+
+  it('two clicks at once add one, and the page says that reading began', async () => {
+    api.createWebsiteSource.mockResolvedValue({ item: {}, registeredDomain: 'example.com', sync: { ok: true } });
+    render(<WebPagesPage embedded />);
+    const button = await add();
+    act(() => { button.click(); button.click(); });
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: 'aiAgent.webPages.added', description: 'aiAgent.webPages.addedReading' }));
+    expect(api.createWebsiteSource).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so when it was added but could not be read this month', async () => {
+    api.createWebsiteSource.mockResolvedValue({ item: {}, registeredDomain: 'example.com', sync: { ok: false, error: 'plan_limit_reached' } });
+    render(<WebPagesPage embedded />);
+    fireEvent.click(await add());
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'aiAgent.webPages.addedNotRead', description: 'aiAgent.webPages.planLimitReachedDesc',
+    })));
+  });
+
+  it.each([
+    ['domain_not_allowed', 'aiAgent.webPages.addErrors.otherDomain'],
+    ['source_exists', 'aiAgent.webPages.addErrors.exists'],
+    ['invalid_params', 'aiAgent.webPages.addErrors.invalidUrl'],
+  ])('%s has its own words', async (code, words) => {
+    api.createWebsiteSource.mockRejectedValue(new Error(code));
+    render(<WebPagesPage embedded />);
+    fireEvent.click(await add());
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'aiAgent.webPages.addFailed', description: words })));
+  });
+
+  it('every icon button has a name, and a queued sync shows as one', async () => {
+    api.getDataSourceJobs.mockResolvedValue({ items: [{ status: 'queued', last_error: null }] });
+    render(<WebPagesPage embedded />);
+    expect(await screen.findByText('aiAgent.webPages.status.syncing')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'aiAgent.webPages.syncNow' })).toBeDisabled();
+    for (const button of screen.getAllByRole('button')) expect(button).toHaveAccessibleName();
   });
 });

@@ -8652,7 +8652,7 @@ const tr: TranslationKeys = {
         estimateNote: 'Maliyetler tahminidir; her yanıt, onu veren modelin fiyatıyla ücretlendirilir.',
         instant: 'Yeni seçim hemen kaydedilir ve bir sonraki mesajdan itibaren geçerli olur.',
         viewOnly: 'Modeli yalnızca çalışma alanının sahibi ve yöneticileri değiştirebilir.',
-        notInUse: 'Kaydettiğiniz model artık sunulmuyor, bu yüzden şu an platform varsayılanı yanıt veriyor:',
+        notInUse: 'Kaydettiğiniz model ({{model}}) artık sunulmuyor. Şu an platform varsayılanı yanıt veriyor.',
         useDefault: 'Platform varsayılanını kullan',
         catalogUnavailable: 'Modeller şu an yüklenemedi. Birazdan tekrar deneyin.',
         noOptions: 'Henüz başka model sunulmuyor.',

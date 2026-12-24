@@ -29,7 +29,7 @@ import { conversationCostIrr } from '../../../shared/ai/conversationCost';
 import { MODEL_CATALOG_AS_OF } from '../../../shared/ai/modelCatalog';
 import { formatCount, formatCustomer, formatUsd } from './format';
 import { Latin, TLatin } from './shared';
-import { customerAmount, errorText, useRefreshOverview } from './logic';
+import { customerAmount, errorText, priceErrorText, useRefreshOverview } from './logic';
 
 function StatusBadges({ row }: { row: AiModelRow }) {
   const { t, locale } = useI18n();
@@ -81,7 +81,7 @@ function PriceDialog({ row, overview, onClose }: { row: AiModelRow; overview: Ai
       toast({ title: t('adminAiModels.price.published') });
       onClose();
     },
-    onError: (err) => toast({ title: errorText(t, err, 'models'), variant: 'destructive' }),
+    onError: (err) => toast({ title: priceErrorText(t, err), variant: 'destructive' }),
   });
 
   const field = (id: string, label: string, value: string, set: (v: string) => void) => (

@@ -660,6 +660,24 @@ describe('refusals and an incomplete price', () => {
     expect(errorText(t, new AiModelsApiError('price_incomplete', 422), 'models')).toBe(en.adminAiModels.models.errors.price_incomplete);
   });
 
+  it('a refused price names its field, and a refused model list shows what the provider said', async () => {
+    const refuse = (body: unknown, status: number) => vi.mocked(fetch).mockImplementationOnce(async () => new Response(JSON.stringify(body), { status }));
+    current = overview('international');
+    renderPanel();
+    await openTab(en.adminAiModels.tabs.providers);
+    await screen.findAllByRole('button', { name: en.adminAiModels.providers.sync });
+    refuse({ error: 'provider_error', message: 'Incorrect API key provided' }, 424);
+    fireEvent.click(screen.getAllByRole('button', { name: en.adminAiModels.providers.sync })[0]);
+    expect(await screen.findByText('Incorrect API key provided')).toBeInTheDocument();
+    expect(document.body.textContent).toContain(fill(en.adminAiModels.providers.syncFailed, { error: 'Incorrect API key provided' }));
+
+    await openTab(en.adminAiModels.tabs.models);
+    fireEvent.click((await screen.findAllByRole('button', { name: en.adminAiModels.models.editPrice }))[0]);
+    refuse({ error: 'invalid_field', field: 'output' }, 400);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: en.adminAiModels.price.publish }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: 'Output: enter a number, for example 0.50.', variant: 'destructive' }));
+  });
+
   it('a profile refusal (the sample, a changed or a missing measurement) reads in words, never a raw code', () => {
     for (const code of ['no_sample', 'profile_required', 'sample_too_small', 'too_few_workspaces', 'workspace_dominates', 'measurement_changed', 'measurement_required'] as const) {
       const text = errorText(t, new AiModelsApiError(code, 422));

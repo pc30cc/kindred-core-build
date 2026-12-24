@@ -8669,7 +8669,7 @@ const en = {
         estimateNote: 'Costs are estimates; each reply is charged at the price of the model that answered it.',
         instant: 'A new choice is saved right away and applies from the next message.',
         viewOnly: 'Only the workspace owner and admins can change the model.',
-        notInUse: 'Your saved model is no longer offered, so the platform default answers now:',
+        notInUse: 'Your saved model, {{model}}, is no longer offered. The platform default answers now.',
         useDefault: 'Use the platform default',
         catalogUnavailable: 'The models could not be loaded just now. Try again in a moment.',
         noOptions: 'No other models are offered yet.',

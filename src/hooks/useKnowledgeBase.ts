@@ -31,7 +31,10 @@ export function useKBCategories(workspaceId: string | undefined, locale?: string
  * owner can still read and delete it) but is hidden from the help center,
  * the widget and the AI, and cannot be edited.
  */
-export type KnowledgeBaseListArticle = KnowledgeBaseArticleWithCategory & { locked?: boolean };
+export type KnowledgeBaseListArticle = KnowledgeBaseArticleWithCategory & {
+  locked?: boolean;
+  feedback?: { helpful: number; neutral: number; notHelpful: number };
+};
 
 export function isKBArticleLocked(article: { locked?: unknown } | null | undefined): boolean {
   return article?.locked === true;

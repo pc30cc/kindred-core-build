@@ -1,10 +1,9 @@
 /**
  * Email logs, contact channel badges/call history, workspace provider
- * settings (email/ai/webhook), and workspace privacy-export storage
- * override. Replaces direct browser supabase.from() calls from
- * useEmailLogs.ts / useContactChannels.ts / useWorkspaceProviders.ts /
- * useWorkspacePrivacyStorage.ts — all auth.uid()-RLS-gated, silently
- * broken today under first-party auth.
+ * settings, and workspace privacy-export storage override. Replaces direct
+ * browser supabase.from() calls from useEmailLogs.ts / useContactChannels.ts /
+ * useWorkspacePrivacyStorage.ts — all auth.uid()-RLS-gated, silently broken
+ * today under first-party auth.
  *
  * Authorization mirrors the RLS policies being replaced:
  *  - email_logs SELECT: owner/admin only ("Admins can view email logs").
@@ -21,6 +20,7 @@ import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { readRows } from '../lib/pagedRows.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { keepStoredRuntimeSecrets, redactRuntimeConfigValue } from '../lib/secretRedaction.js';
 import { authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
 import { checkWorkspaceProviderBaseUrl } from '../../shared/ai/endpointPolicy.js';
 import {
@@ -223,7 +223,7 @@ workspaceIntegrationsRouter.get('/:workspaceId/email-templates', async (req, res
   return res.json({ templates: data });
 });
 
-// ── Workspace provider settings (email/ai/webhook) ─────────────────────
+// ── Workspace provider settings ────────────────────────────────────────
 /**
  * A provider row as the browser may see it: every field but `secrets`, which
  * becomes `secretSet` (which secret names are stored, never their values).
@@ -271,7 +271,9 @@ workspaceIntegrationsRouter.get('/:workspaceId/providers', async (req, res) => {
  * `provider_type: 'email'` is told no instead of silently writing nothing.
  */
 const upsertProviderSchema = z.object({
-  provider_type: z.enum(['ai', 'webhook']),
+  // `webhook` is refused: no event is ever sent to a workspace's own address.
+  // GET and DELETE still serve a row saved before.
+  provider_type: z.enum(['ai']),
   provider_name: z.string().min(1).max(100),
   enabled: z.boolean(),
   config: z.record(z.string(), z.unknown()),
@@ -360,6 +362,17 @@ workspaceIntegrationsRouter.delete('/:workspaceId/providers/:providerType', asyn
 // ── Workspace privacy-export storage override ──────────────────────────
 const PRIVACY_STORAGE_TYPE = 'privacy_export_storage';
 
+type PrivacyStorageRow = { id: string; provider_name: string; config: Record<string, unknown> | null };
+
+/**
+ * The storage as the browser may see it: its keys stay on the server, and
+ * `secretSet` says which ones are saved (as redactProviderSetting above).
+ */
+function redactPrivacyStorage(row: PrivacyStorageRow): Record<string, unknown> {
+  const { value, secretKeysSet } = redactRuntimeConfigValue(row.config ?? {});
+  return { ...row, config: value, secretSet: Object.fromEntries(secretKeysSet.map((name) => [name, true])) };
+}
+
 workspaceIntegrationsRouter.get('/:workspaceId/privacy-storage', async (req, res) => {
   const config = serverConfigOf(req);
   if (!(await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true }))) return;
@@ -374,7 +387,7 @@ workspaceIntegrationsRouter.get('/:workspaceId/privacy-storage', async (req, res
     .limit(1)
     .maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
-  return res.json({ storage: data });
+  return res.json({ storage: data ? redactPrivacyStorage(data as PrivacyStorageRow) : null });
 });
 
 // `local` is not offered to a workspace: it named a directory on the
@@ -389,10 +402,29 @@ workspaceIntegrationsRouter.put('/:workspaceId/privacy-storage', async (req, res
   const parsed = upsertPrivacyStorageSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
   if (!(await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true }))) return;
+  const sb = getServiceClient(config);
+  const { data: active, error: activeError } = await sb
+    .from('provider_configs')
+    .select('id, provider_name, config')
+    .eq('workspace_id', req.params.workspaceId)
+    .eq('provider_type', PRIVACY_STORAGE_TYPE)
+    .eq('is_active', true)
+    .order('created_at', { ascending: false });
+  if (activeError) return res.status(500).json({ error: activeError.message });
+  const inUse = (active ?? []) as PrivacyStorageRow[];
+
+  // The form never received the stored keys (the GET above): one sent blank
+  // or left out keeps the stored one, while the provider stays the same.
+  const next = { provider_name: parsed.data.provider_name, config: parsed.data.config };
+  const { config: storageConfig } = keepStoredRuntimeSecrets(
+    inUse[0] ? { provider_name: inUse[0].provider_name, config: inUse[0].config } : null,
+    next,
+  ) as typeof next;
+
   // The server uploads to and downloads from this storage itself, so its
   // address must be a public https host with a plain bucket and region
   // (SSRF): refused here, and again whenever the override is used.
-  const refusal = await workspacePrivacyStorageRefusalForRaw(parsed.data.provider_name, parsed.data.config);
+  const refusal = await workspacePrivacyStorageRefusalForRaw(next.provider_name, storageConfig);
   if (refusal) {
     return res.status(400).json({
       error: 'invalid_storage_config',
@@ -400,30 +432,38 @@ workspaceIntegrationsRouter.put('/:workspaceId/privacy-storage', async (req, res
       message: 'The endpoint must be an https address on a public host, with a plain bucket name and region.',
     });
   }
-  const sb = getServiceClient(config);
 
-  // Deactivate previous overrides, then insert a fresh active row —
-  // provider_configs is generic and doesn't enforce one-row-per-type.
-  await sb
-    .from('provider_configs')
-    .update({ is_active: false })
-    .eq('workspace_id', req.params.workspaceId)
-    .eq('provider_type', PRIVACY_STORAGE_TYPE);
-
+  // The new choice is written before the former one is turned off, so a save
+  // that fails, or two at once, never leaves the workspace without a storage
+  // of its own (its exports would go to the platform's). A provider has one
+  // row per workspace: saved again, or taken up again, it is that row.
   const { data, error } = await sb
     .from('provider_configs')
-    .insert({
-      workspace_id: req.params.workspaceId,
-      provider_type: PRIVACY_STORAGE_TYPE,
-      provider_name: parsed.data.provider_name,
-      is_active: true,
-      config: parsed.data.config,
-    })
+    .upsert(
+      {
+        workspace_id: req.params.workspaceId,
+        provider_type: PRIVACY_STORAGE_TYPE,
+        provider_name: next.provider_name,
+        is_active: true,
+        config: storageConfig,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'workspace_id,provider_type,provider_name' },
+    )
     .select('*')
     .single();
   if (error) return res.status(500).json({ error: error.message });
+  const former = inUse.filter((row) => row.provider_name !== next.provider_name).map((row) => row.id);
+  if (former.length) {
+    const { error: formerError } = await sb
+      .from('provider_configs')
+      .update({ is_active: false })
+      .eq('workspace_id', req.params.workspaceId)
+      .in('id', former);
+    if (formerError) return res.status(500).json({ error: formerError.message });
+  }
   publishCacheInvalidation([`widget:${req.params.workspaceId}`]);
-  return res.json({ storage: data });
+  return res.json({ storage: redactPrivacyStorage(data as PrivacyStorageRow) });
 });
 
 workspaceIntegrationsRouter.delete('/:workspaceId/privacy-storage', async (req, res) => {

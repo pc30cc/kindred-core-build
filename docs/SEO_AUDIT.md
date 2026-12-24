@@ -15,7 +15,7 @@ Web App → Core API (server/routes/seo.ts)
             → generic job queue (server/services/jobs/*, background_jobs)
                 → SEO Crawler Worker (worker/seo-crawler/, WORKER_KIND=seo-crawler)
                     → server/services/seo/crawler/* (fetch, HTML parse, robots, sitemap, BFS)
-                    → server/services/seo/crawler/linkGraph.ts (link-graph finalize)
+                    → server/services/seo/canonicalRepository.ts (pages, links, link-graph finalize)
                     → server/services/seo/rules/* (issue rules)
                     → server/services/seo/scoring/score.ts (SEO Health Score)
             → Supabase/Postgres (seo_crawls, seo_pages, seo_links, seo_issues,
@@ -60,6 +60,57 @@ the actual crawl happens in a separate worker process/container.
   `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` — the same two secrets every
   other worker in this repo already has. It carries no platform secrets it
   doesn't use.
+
+## Links, depth and sitemaps
+
+- **Broken internal link**: its target answered with an error (4xx, 5xx) or
+  could not be reached at all (DNS, timeout, a redirect loop, a redirect to a
+  private address). A target that robots.txt closes to crawlers
+  (`robots_blocked`), or that redirects to a public page of another site
+  (`redirect_external`), is not opened and is not broken. The verdict is this
+  crawl's: a link whose target was not visited this time has none
+  (`isBrokenTarget`, `finalizeCanonicalLinkGraph`).
+- **Redirects**: an address that only redirects to another one of the site is
+  stored as that redirect (its own status, `final_url`, `redirect_chain`), with
+  no title or content. The page it leads to is audited once, under its own
+  address, whatever leads there: `http://` and `https://`, or the bare domain
+  and www, are never two pages with one title. `pages_crawled` and the plan's
+  page limit count pages, not redirects. An address that differs only by a
+  slash at the end or a tracking code is the same address.
+- **www**: the site is registered without www and is one site with it. A
+  robots.txt that redirects between the two is followed (`isRobotsRedirectAllowed`,
+  the AI's website sources too), and a site whose bare domain does not answer
+  (no DNS record, no valid certificate) is read on www (`locateSite`).
+- **Links to a page** (`incoming_internal_links_count`): the links other pages
+  have to it, or to an address that redirects to it; its links to itself do not
+  count. **Orphan pages** are the indexable pages of the sitemap with none, and
+  are only reported when every page the site shows (its sitemap and its links)
+  was visited: after a crawl that stopped at a limit, the link may be on a page
+  that was not reached. A performance audit takes the home page, then the pages
+  with the most links to them.
+- **Depth**: the fewest clicks from the home page; null (shown as a dash) when
+  no link leads to the page. The plan's `seo_max_depth` counts the same clicks;
+  the links of a sitemap page no link has led to so far are followed from there.
+- These, `discovered_via` and `response_time_ms` are measured by each crawl, so
+  they are kept on that crawl's row of the page (`seo_crawl_url_membership`,
+  migration 399) and not with the stored content, which an unchanged page
+  shares with earlier crawls.
+- **Sitemaps**: the ones robots.txt declares; `/sitemap.xml` is tried only when
+  none of them can be read, and is recorded only when a sitemap is there. A site
+  with neither has `sitemapCount` 0 and no sitemap error. A sitemap may be a
+  gzip file (`sitemap.xml.gz`), whatever its type says.
+- **Sitemaps are inside the crawl's limits**: at most 20, together at most half
+  of the plan's `seo_max_total_bytes` (never over 50 MB, unpacked) and half of
+  its time, so pages always have the rest. A sitemap there was no room for is
+  left out, not reported as an error; the crawl is then cut short by that limit.
+  Everything a crawl downloads counts, a page given up as too large included.
+- **A crawl that a limit cut short** keeps which one in `seo_crawls.truncated_by`
+  (migration 399b): `max_pages`, `max_depth` (links past the plan's number of
+  clicks were left), `max_duration` or `max_total_bytes`. The report then says
+  that it is on a part of the site (`seo.partial`), and no address is marked
+  removed: a page that was not reached is not a page that is gone. An address
+  with no room at first that was visited after all does not count, nor does one
+  that robots.txt closes.
 
 ## Scoring
 
@@ -120,6 +171,35 @@ domain, container-running-status healthcheck (already built into the shared
 image). Env vars: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (required),
 `SEO_CRAWLER_USER_AGENT`, `SEO_WORKER_INTERVAL_MS`,
 `SEO_WORKER_LOCK_TTL_SECONDS` (all optional, sane defaults).
+
+### A run and its job
+
+- The worker holds a job for as long as its run lasts: a timer renews the lease
+  (`server/services/jobs/lease.ts`), so a slow site or a long write is never
+  started a second time beside the first. Every claim has a holder id of its
+  own, also within one process: a run that lost its job stops, without ending
+  the job or writing results.
+- **A crawl that read no page is a failure**, never an audit with a score: the
+  site is down, unknown to the DNS, closed by its robots.txt or guarded against
+  bots, or its home page leads to another site or is no web page
+  (`SiteUnreadableError`). `error_message` is `site_unreadable: <reason>` and
+  `error_category` names the kind, which the page puts in words
+  (`seo.empty.failedReason`). The addresses the site had stay as they were.
+  Only a site that did not answer, or answered 5xx, 408 or 429, is tried again.
+  Any other failure is one on our side: the page says so, never its message.
+- **A crawl is completed once all of it was read and stored.** Every read of
+  what it stored goes to the end of the rows (`readEveryRow`: one read returns
+  1000 at most), and a read or write that the database refuses ends the attempt
+  (`mustSucceed`): "it failed" is never taken for "there is none". Text the
+  database takes in no field (a NUL, half of an emoji cut at a length limit) is
+  left out before a page is stored (`storable`), and a link is known by a hash
+  when its address is too long for the index, so what a page holds never ends a
+  crawl.
+- A crawl that is run again (its worker died, or a call to the database failed)
+  replaces the issues and sitemaps of the attempt before it.
+- A run whose job goes back to the queue after a failed attempt (two attempts
+  by default) is shown as `queued` again, without an error, so the page keeps
+  following it. `failed` is the last attempt's.
 
 ## Backlinks module (plan-gated, provider-agnostic)
 
@@ -247,22 +327,55 @@ server/index.ts (Backend API process)
   (`POST /:workspaceId/tracked-keywords/:keywordId/check`), a synchronous
   vendor call: it is throttled to one check per keyword per hour, counted
   from the keyword's last check, and one at a time (429 `frequency_limit`
-  with `retryAfterSeconds`; audit 2026-11-04).
+  with `retryAfterSeconds`; audit 2026-11-04). A website also asks for no
+  more keywords by hand within an hour than its plan tracks.
+- **The clock is the keyword's, not its row's** (migration 390c). When a
+  keyword was last asked for is kept per workspace, host, keyword and device
+  in `seo_rank_check_times`, so a keyword (or its website) removed and added
+  again waits for the rest of the hour by hand and for the rest of the plan's
+  interval on the schedule.
+- **Only what the plan in force covers is checked.** Before each vendor call
+  the workspace's `seo` and `seo_rank_tracking` modules and its
+  `seo_rank_tracking_max_keywords` are read: without them nothing is asked,
+  and of a list longer than the plan's number the oldest keywords are checked.
+  The rest stay on the list and are looked at again a day later, so tracking
+  resumes with the plan. A plan that cannot be read is tried again an hour
+  later, without a vendor call.
+- **Market.** A keyword in Persian or Arabic script is checked for Iran in
+  Persian, any other for the United States in English.
 
 ### Cooldowns (enforced since 2026-11-04)
 
 The plan cooldowns are checked when a run is started, before any job is
 queued, and a run inside one is refused with 429 `frequency_limit` and
-`retryAfterSeconds` (`server/services/seo/cooldown.ts`). Each counts from the
-last run of its kind started for the same subject, whatever its outcome:
+`retryAfterSeconds`. The plan's number of open runs, the cooldown, the job and
+the run's row are one step in the database, one start at a time per workspace
+(`seo_run_start()`, migration 390c, called by `server/services/seo/startRun.ts`),
+so requests sent together start no more runs than one after another. Each
+cooldown counts from the last run of its kind started for the same subject,
+whatever its outcome (a website is its host: removed and added again it keeps
+the clock of its last run):
 `seo_crawl_frequency_hours` (a site's audits), `seo_backlinks_scan_frequency_hours`
 (a site's backlink scans), `seo_keywords_lookup_frequency_hours` (a site's
 keyword lookups), `seo_performance_audit_frequency_hours` (a crawl's
 performance audits), `seo_explorer_scan_frequency_hours` (a domain's last
 completed Site Explorer lookup) and `brand_radar_check_frequency_hours` (a workspace's AI
 and Web Brand Radar runs, each on its own; Brand Radar also never runs twice
-at once). A value of 0 or -1 waits for nothing. Until then only Site
-Explorer's was checked.
+at once). A value of 0 or -1 waits for nothing. Site Explorer's holds for its
+three lookups (backlinks, keywords, competing domains), each with its own
+clock per domain.
+
+### What the vendor's figures cover
+
+- Keyword lookups, Site Explorer's organic keywords and its competing domains
+  ask DataForSEO about Google in the United States in English
+  (`server/services/seo/keywords/providers/dataforseo.ts`), whatever the
+  keyword's language; the pages say so.
+- A backlink scan stores at most the plan's number of links. Only the total is
+  over every link the vendor knows; referring domains, dofollow and new links
+  are counted over the stored ones, and the pages say so when the two differ.
+- Only live links are asked for, so there is no figure for lost ones
+  (`lost_backlinks` stays empty).
 
 ## Known V1 limitations
 

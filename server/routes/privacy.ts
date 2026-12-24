@@ -15,9 +15,10 @@ import { getServiceClient } from '../supabase.js';
 import { resolveSubject } from '../services/privacy/identity.js';
 import { issueReauthToken, consumeReauthToken } from '../services/privacy/reauth.js';
 import { writePrivacyAudit } from '../services/privacy/audit.js';
-import { readLegacyArtifact, deleteLegacyArtifact } from '../services/privacy/artifactStore.js';
+import { readLegacyArtifact } from '../services/privacy/artifactStore.js';
+import { purgeOne, type ExpiredJobRow } from '../services/privacy/expirySweep.js';
 import { resolvePrivacyStoragePolicy } from '../services/privacy/storageResolver.js';
-import { downloadWithConfig, deleteWithConfig, logWorkspaceStorageUsage, isWorkspaceWritable, isUserWritable } from '../services/storage/index.js';
+import { downloadWithConfig, isWorkspaceWritable, isUserWritable } from '../services/storage/index.js';
 import type { PrivacyAction, PrivacySubjectType } from '../services/privacy/types.js';
 import { requireUser as requireSessionUser, authorizeWorkspaceAccessFor } from '../lib/workspaceAuth.js';
 import { findIdentityById } from '../services/auth/identity.js';
@@ -219,7 +220,16 @@ privacyRouter.post('/jobs', async (req, res) => {
     userId: me.userId,
     action: body.action === 'export' ? 'privacy.export.requested' : 'privacy.delete.requested',
     jobId: job.id,
-    metadata: { subject_type: body.subject_type, subject_id: body.subject_id, resolved },
+    metadata: {
+      subject_type: body.subject_type,
+      subject_id: body.subject_id,
+      // Counts, never the addresses: the audit log outlives an erasure.
+      resolved: {
+        contacts: resolved.contact_ids.length,
+        visitors: resolved.visitor_ids.length,
+        emails: resolved.emails.length,
+      },
+    },
     ip: req.ip,
   });
 
@@ -303,6 +313,8 @@ privacyRouter.post('/jobs/:id/cancel', async (req, res) => {
     .select('*')
     .maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
+  // It started between the read and the update: nothing was cancelled.
+  if (!updated) return res.status(409).json({ error: 'Only pending jobs can be cancelled' });
 
   await writePrivacyAudit(config, {
     workspaceId: job.workspace_id,
@@ -416,34 +428,14 @@ privacyRouter.get('/exports/:job_id/download', async (req, res) => {
     ip: req.ip,
   });
 
-  // Auto-purge after first download — through whichever store actually holds it.
-  if (job.artifact_storage_provider && job.artifact_storage_key) {
-    try {
-      const policy = await resolvePrivacyStoragePolicy(config, job.workspace_id);
-      if (policy.provider === job.artifact_storage_provider) {
-        await deleteWithConfig(policy.config, job.artifact_storage_key);
-        // Mirror expirySweep.ts's symmetric delete-side logging — see
-        // server/services/storage/categoryPolicy.ts's 'privacy_export' entry.
-        if (job.workspace_id) {
-          await logWorkspaceStorageUsage(config, {
-            workspaceId: job.workspace_id,
-            providerName: policy.provider,
-            operation: 'delete',
-            fileKey: job.artifact_storage_key,
-            fileSize: job.artifact_size_bytes ?? null,
-            success: true,
-          });
-        }
-      }
-    } catch {
-      // best-effort delete; TTL sweep will retry later
-    }
-  } else {
-    deleteLegacyArtifact(job.id);
-  }
+  // Auto-purge after first download, through whichever store actually holds
+  // it. The row keeps the file's key until the file is gone: a failed delete
+  // makes the export expire now, and the expiry sweep tries it every hour.
+  const purged = await purgeOne(config, job as ExpiredJobRow);
+  if (!purged.ok) console.warn('[privacy] the downloaded export stays for the expiry sweep:', job.id, purged.reason);
   await sb
     .from('privacy_jobs')
-    .update({ artifact_path: null, artifact_storage_key: null })
+    .update(purged.ok ? { artifact_path: null, artifact_storage_key: null } : { expires_at: new Date().toISOString() })
     .eq('id', job.id);
 
   res.setHeader('Content-Type', 'application/zip');

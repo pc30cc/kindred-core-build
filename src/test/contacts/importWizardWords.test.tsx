@@ -56,8 +56,8 @@ describe.each([['fa', fa, 'rtl'], ['tr', tr, 'ltr']])('ContactImportWizard in %s
     noEnglish();
 
     fireEvent.click(screen.getByRole('button', { name: w.importCount.replace('{{count}}', '1') }));
-    await waitFor(() => expect(screen.getByText(w.complete)).toBeTruthy());
-    expect(screen.getByText(w.imported.replace('{{count}}', '1'))).toBeTruthy();
+    await waitFor(() => expect(screen.getByText(dict.contacts.importDoneTitle)).toBeTruthy());
+    expect(screen.getByText(dict.contacts.importDoneCount.replace('{{count}}', '1'))).toBeTruthy();
     noEnglish();
   });
 });

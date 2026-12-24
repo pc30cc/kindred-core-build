@@ -616,8 +616,10 @@ window.__gs_smart_start = function (host, config) {
     try {
       var occurrence = nextOccurrence(rule, type);
       var token = (window.__gs_token && window.__gs_token.get()) || host.sessionToken();
+      // keepalive: a rule's button may open the next page in this tab.
       fetch(apiBase + "/api/widget/smart/event", {
         method: "POST",
+        keepalive: true,
         credentials: "include",
         headers: vh({ "Content-Type": "application/json", "X-Widget-Token": token }),
         body: JSON.stringify({

@@ -308,7 +308,10 @@ export async function performApnsRequest(request: ApnsRequest): Promise<ApnsSend
     return retried;
   }
   // Rejected at both gateways: the first answer stands (BadDeviceToken, dead).
-  return outcome;
+  // The other one not answering (a timeout, busy, down) leaves it open: a
+  // failed send, not a dead address.
+  const judged = !!retried.status && retried.status < 500 && retried.status !== 429;
+  return judged ? outcome : { ...outcome, unregistered: false };
 }
 
 function performOnce(request: ApnsRequest): Promise<ApnsSendOutcome> {

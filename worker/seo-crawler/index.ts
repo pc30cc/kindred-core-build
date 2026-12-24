@@ -30,13 +30,18 @@
  * boundary; this worker trusts the `seo_crawls`/`seo_backlink_scans` row it
  * claims because Core is the only thing that ever creates one.
  */
+import { randomUUID } from 'node:crypto';
 import { loadConfig } from '../../server/config.js';
 import { claimNextJob, heartbeatJob, completeJob, failJob, acknowledgeJobCancel } from '../../server/services/jobs/queue.js';
+import { keepLease } from '../../server/services/jobs/lease.js';
 import { getServiceClient } from '../../server/supabase.js';
 import { crawlSite } from '../../server/services/seo/crawler/crawlSite.js';
+import { SiteUnreadableError } from '../../server/services/seo/crawler/unreadableSite.js';
 import { finalizeLinkGraph } from '../../server/services/seo/crawler/linkGraph.js';
 import { finalizeCrawlUrlModel } from '../../server/services/seo/urlRepository.js';
 import { finalizeCanonicalLinkGraph, persistCrawlSummary, getCrawlLinks, legacyWritesEnabled } from '../../server/services/seo/canonicalRepository.js';
+import { mustSucceed } from '../../server/services/seo/everyRow.js';
+import { storable } from '../../server/services/seo/storable.js';
 import { evaluateAndPersistIssues } from '../../server/services/seo/rules/engine.js';
 import { computeSeoScore } from '../../server/services/seo/scoring/score.js';
 import type { SeoCrawlLimits } from '../../server/services/seo/limits.js';
@@ -79,6 +84,7 @@ function log(event: string, data: Record<string, unknown> = {}) {
 /** Normalizes any thrown/returned failure into the fixed observability categories. */
 function classifyError(err: unknown): { category: string; message: string; retryable: boolean } {
   const message = (err as Error)?.message || String(err) || 'unknown_error';
+  if (err instanceof SiteUnreadableError) return { category: err.category, message, retryable: err.retryable };
   if (message.includes('site_not_found') || message.includes('invalid_site_domain')) {
     return { category: 'invalid_target', message, retryable: false };
   }
@@ -91,9 +97,25 @@ function classifyError(err: unknown): { category: string; message: string; retry
   return { category: 'internal_error', message, retryable: true };
 }
 
-export async function processCrawl(config: ReturnType<typeof loadConfig>, jobId: string, crawl: SeoCrawlRow): Promise<void> {
+export async function processCrawl(config: ReturnType<typeof loadConfig>, jobId: string, crawl: SeoCrawlRow, workerId = WORKER_ID): Promise<void> {
   const sb = getServiceClient(config);
-  await sb.from('seo_crawls').update({ status: 'running', started_at: new Date().toISOString(), progress_stage: 'preparing' }).eq('id', crawl.id);
+  // This attempt's own start: the row was loaded before it had one, and on a
+  // retry it holds the first attempt's.
+  const startedAt = new Date();
+  const store = async (patch: Record<string, unknown>) => {
+    const { error } = await sb.from('seo_crawls').update(storable(patch)).eq('id', crawl.id);
+    mustSucceed('seo_crawls', error);
+  };
+  await store({
+    status: 'running', started_at: startedAt.toISOString(), progress_stage: 'preparing',
+    error_message: null, error_category: null, finished_at: null,
+  });
+
+  /** Another worker that took the job over writes these results; this run stops. */
+  const reachStage = async (progress: number, progressStage: string) => {
+    const beat = await heartbeatJob(config, { jobId, workerId, lockTtlSeconds: LOCK_TTL_SECONDS, progress, progressStage, status: 'processing' });
+    if (beat.leaseLost) throw new Error('lease_lost');
+  };
 
   const limits = crawl.limits as unknown as SeoCrawlLimits;
   const result = await crawlSite({
@@ -106,39 +128,44 @@ export async function processCrawl(config: ReturnType<typeof loadConfig>, jobId:
     respectRobots: crawl.respect_robots,
     limits,
     jobId,
-    workerId: WORKER_ID,
+    workerId,
   });
 
-  await sb.from('seo_crawls').update({
+  await store({
     pages_discovered: result.pagesDiscovered,
     pages_crawled: result.pagesCrawled,
     pages_failed: result.pagesFailed,
     pages_skipped: result.pagesSkipped,
     robots_summary: result.robotsSummary,
     sitemap_summary: result.sitemapSummary,
-  }).eq('id', crawl.id);
+    truncated_by: result.truncatedBy,
+  });
 
   if (result.cancelled) {
-    await sb.from('seo_crawls').update({ status: 'cancelled', finished_at: new Date().toISOString(), progress_stage: 'cancelled' }).eq('id', crawl.id);
-    await acknowledgeJobCancel(config, jobId, WORKER_ID);
+    await store({ status: 'cancelled', finished_at: new Date().toISOString(), progress_stage: 'cancelled' });
+    await acknowledgeJobCancel(config, jobId, workerId);
     log('crawl cancelled', { crawlId: crawl.id, jobId });
     return;
   }
 
-  await heartbeatJob(config, { jobId, workerId: WORKER_ID, lockTtlSeconds: LOCK_TTL_SECONDS, progress: 92, progressStage: 'analyzing', status: 'processing' });
+  // No page was read: there is nothing to score, and the pages this site had
+  // are not gone.
+  if (result.pagesCrawled === 0) throw new SiteUnreadableError(result.firstFailure ?? result.truncatedBy ?? 'fetch_failed');
+
+  await reachStage(92, 'analyzing');
   // Canonical link graph is authoritative; the legacy finalizer only runs when
   // legacy duplicate writes were deliberately re-enabled as a rollback lever.
-  await finalizeCanonicalLinkGraph(config, { crawlId: crawl.id, workspaceId: crawl.workspace_id, siteId: crawl.website_id });
+  await finalizeCanonicalLinkGraph(config, { crawlId: crawl.id, workspaceId: crawl.workspace_id, siteId: crawl.website_id, startUrl: result.startUrl });
   if (legacyWritesEnabled()) await finalizeLinkGraph(config, crawl.id);
   // Canonical URL model: flag URLs that were active for this site but absent
   // from this crawl as `removed` (never deletes the canonical seo_urls row).
-  try {
+  // Only a crawl of the whole site knows: after one a limit cut short, a page
+  // may just not have been reached.
+  if (result.truncatedBy === null) {
     await finalizeCrawlUrlModel(config, { crawlId: crawl.id, workspaceId: crawl.workspace_id, siteId: crawl.website_id });
-  } catch (err) {
-    log('url model finalize failed', { crawlId: crawl.id, message: (err as Error)?.message });
   }
 
-  await heartbeatJob(config, { jobId, workerId: WORKER_ID, lockTtlSeconds: LOCK_TTL_SECONDS, progress: 95, progressStage: 'calculating_score', status: 'processing' });
+  await reachStage(95, 'calculating_score');
   const evalResult = await evaluateAndPersistIssues(config, {
     crawlId: crawl.id,
     workspaceId: crawl.workspace_id,
@@ -151,8 +178,24 @@ export async function processCrawl(config: ReturnType<typeof loadConfig>, jobId:
 
   const scoreResult = computeSeoScore(evalResult.scoreInputIssues as Parameters<typeof computeSeoScore>[0], evalResult.totalPages);
 
-  await heartbeatJob(config, { jobId, workerId: WORKER_ID, lockTtlSeconds: LOCK_TTL_SECONDS, progress: 99, progressStage: 'saving', status: 'processing' });
-  await sb.from('seo_crawls').update({
+  await reachStage(99, 'saving');
+  // Compact per-crawl summary: survives detail pruning and powers history.
+  const edges = await getCrawlLinks(config, { crawlId: crawl.id, workspaceId: crawl.workspace_id, siteId: crawl.website_id });
+  await persistCrawlSummary(config, {
+    crawlId: crawl.id,
+    workspaceId: crawl.workspace_id,
+    siteId: crawl.website_id,
+    urlsDiscovered: result.pagesDiscovered,
+    urlsCrawled: result.pagesCrawled,
+    urlsFailed: result.pagesFailed,
+    internalLinks: edges.filter((e) => !e.isExternal).length,
+    externalLinks: edges.filter((e) => e.isExternal).length,
+    issueCounts: { total: evalResult.issueCount },
+    durationMs: Date.now() - startedAt.getTime(),
+  });
+
+  // Only now: an audit is completed once all of it is stored.
+  await store({
     status: 'completed',
     progress: 100,
     progress_stage: 'completed',
@@ -160,28 +203,9 @@ export async function processCrawl(config: ReturnType<typeof loadConfig>, jobId:
     score_version: scoreResult.scoreVersion,
     score_breakdown: { totalPenalty: scoreResult.totalPenalty, entries: scoreResult.breakdown },
     finished_at: new Date().toISOString(),
-  }).eq('id', crawl.id);
+  });
 
-  // Compact per-crawl summary: survives detail pruning and powers history.
-  try {
-    const edges = await getCrawlLinks(config, { crawlId: crawl.id, workspaceId: crawl.workspace_id, siteId: crawl.website_id });
-    await persistCrawlSummary(config, {
-      crawlId: crawl.id,
-      workspaceId: crawl.workspace_id,
-      siteId: crawl.website_id,
-      urlsDiscovered: result.pagesDiscovered,
-      urlsCrawled: result.pagesCrawled,
-      urlsFailed: result.pagesFailed,
-      internalLinks: edges.filter((e) => !e.isExternal).length,
-      externalLinks: edges.filter((e) => e.isExternal).length,
-      issueCounts: { total: evalResult.issueCount },
-      durationMs: crawl.started_at ? Date.now() - new Date(crawl.started_at).getTime() : null,
-    });
-  } catch (err) {
-    log('crawl summary failed', { crawlId: crawl.id, message: (err as Error)?.message });
-  }
-
-  await completeJob(config, { jobId, workerId: WORKER_ID });
+  await completeJob(config, { jobId, workerId });
   log('crawl completed', { crawlId: crawl.id, jobId, score: scoreResult.score, pagesCrawled: result.pagesCrawled, issues: evalResult.issueCount });
 }
 
@@ -195,140 +219,156 @@ function ownedFailure(r: { updated: boolean; finalStatus?: string }): boolean {
   return r.updated || r.finalStatus !== undefined;
 }
 
+/**
+ * What the row people see says after a failed attempt. A job that is queued
+ * again is not over: its row waits with it, without an error, and the page
+ * keeps following it. Only the last attempt's failure is a failure.
+ */
+async function recordFailedAttempt(
+  sb: ReturnType<typeof getServiceClient>,
+  table: string,
+  jobId: string,
+  jobStatus: string | undefined,
+  error: { category: string; message: string },
+): Promise<void> {
+  const row = jobStatus === 'queued'
+    ? { status: 'queued', progress: 0, progress_stage: null, error_message: null, error_category: null, finished_at: null }
+    : { status: 'failed', error_message: error.message.slice(0, 1000), error_category: error.category, finished_at: new Date().toISOString() };
+  await sb.from(table).update(row).eq('job_id', jobId).in('status', ['queued', 'running', 'processing']);
+}
+
+/**
+ * The row a job works on. Null when there is none to work on now, the job
+ * being dealt with: it has no row, or the read failed, which says nothing of
+ * the row, so the job is queued again and its row waits with it.
+ */
+async function runRow<T>(config: ReturnType<typeof loadConfig>, sb: ReturnType<typeof getServiceClient>, table: string, jobId: string, workerId: string): Promise<T | null> {
+  const { data, error } = await sb.from(table).select('*').eq('job_id', jobId).maybeSingle();
+  if (data) return data as T;
+  const message = error ? `seo_storage_failed: ${table}: ${error.message}` : `${table}_row_missing`;
+  const failed = await failJob(config, { jobId, errorMessage: message, errorCategory: 'internal_error', retryable: !!error, workerId });
+  if (error && ownedFailure(failed)) await recordFailedAttempt(sb, table, jobId, failed.finalStatus, { category: 'internal_error', message });
+  return null;
+}
+
 let shuttingDown = false;
 let inFlight = 0;
 
-async function tickCrawl(config: ReturnType<typeof loadConfig>, sb: ReturnType<typeof getServiceClient>, jobId: string): Promise<void> {
-  const { data: crawl } = await sb.from('seo_crawls').select('*').eq('job_id', jobId).maybeSingle();
-  if (!crawl) {
-    await failJob(config, { jobId, errorMessage: 'seo_crawls_row_missing', errorCategory: 'internal_error', retryable: false, workerId: WORKER_ID });
-    return;
-  }
+async function tickCrawl(config: ReturnType<typeof loadConfig>, sb: ReturnType<typeof getServiceClient>, jobId: string, workerId: string): Promise<void> {
+  const crawl = await runRow<SeoCrawlRow>(config, sb, 'seo_crawls', jobId, workerId);
+  if (!crawl) return;
   try {
-    await processCrawl(config, jobId, crawl as SeoCrawlRow);
+    await processCrawl(config, jobId, crawl, workerId);
   } catch (err) {
     const { category, message, retryable } = classifyError(err);
     log('crawl failed', { jobId, category, message });
-    const failed = await failJob(config, { jobId, errorMessage: message, errorCategory: category, retryable, workerId: WORKER_ID });
+    const failed = await failJob(config, { jobId, errorMessage: message, errorCategory: category, retryable, workerId });
     if (!ownedFailure(failed)) return;
-    await sb.from('seo_crawls').update({ status: 'failed', error_message: message.slice(0, 1000), error_category: category, finished_at: new Date().toISOString() }).eq('job_id', jobId).in('status', ['queued', 'running', 'processing']);
+    await recordFailedAttempt(sb, 'seo_crawls', jobId, failed.finalStatus, { category, message });
   }
 }
 
-async function tickBacklinkScan(config: ReturnType<typeof loadConfig>, sb: ReturnType<typeof getServiceClient>, jobId: string): Promise<void> {
-  const { data: scan } = await sb.from('seo_backlink_scans').select('*').eq('job_id', jobId).maybeSingle();
-  if (!scan) {
-    await failJob(config, { jobId, errorMessage: 'seo_backlink_scans_row_missing', errorCategory: 'internal_error', retryable: false, workerId: WORKER_ID });
-    return;
-  }
+async function tickBacklinkScan(config: ReturnType<typeof loadConfig>, sb: ReturnType<typeof getServiceClient>, jobId: string, workerId: string): Promise<void> {
+  const scan = await runRow<SeoBacklinkScanRow>(config, sb, 'seo_backlink_scans', jobId, workerId);
+  if (!scan) return;
   try {
-    await processBacklinkScan(config, jobId, scan as SeoBacklinkScanRow, WORKER_ID, LOCK_TTL_SECONDS);
+    await processBacklinkScan(config, jobId, scan, workerId, LOCK_TTL_SECONDS);
   } catch (err) {
     const { category, message, retryable } = classifyBacklinkScanError(err);
     log('backlink scan failed', { jobId, category, message });
-    const failed = await failJob(config, { jobId, errorMessage: message, errorCategory: category, retryable, workerId: WORKER_ID });
+    const failed = await failJob(config, { jobId, errorMessage: message, errorCategory: category, retryable, workerId });
     if (!ownedFailure(failed)) return;
-    await sb.from('seo_backlink_scans').update({ status: 'failed', error_message: message.slice(0, 1000), error_category: category, finished_at: new Date().toISOString() }).eq('job_id', jobId).in('status', ['queued', 'running', 'processing']);
+    await recordFailedAttempt(sb, 'seo_backlink_scans', jobId, failed.finalStatus, { category, message });
   }
 }
 
-async function tickKeywordResearch(config: ReturnType<typeof loadConfig>, sb: ReturnType<typeof getServiceClient>, jobId: string): Promise<void> {
-  const { data: run } = await sb.from('seo_keyword_research_runs').select('*').eq('job_id', jobId).maybeSingle();
-  if (!run) {
-    await failJob(config, { jobId, errorMessage: 'seo_keyword_research_runs_row_missing', errorCategory: 'internal_error', retryable: false, workerId: WORKER_ID });
-    return;
-  }
+async function tickKeywordResearch(config: ReturnType<typeof loadConfig>, sb: ReturnType<typeof getServiceClient>, jobId: string, workerId: string): Promise<void> {
+  const run = await runRow<SeoKeywordResearchRunRow>(config, sb, 'seo_keyword_research_runs', jobId, workerId);
+  if (!run) return;
   try {
-    await processKeywordResearchRun(config, jobId, run as SeoKeywordResearchRunRow, WORKER_ID, LOCK_TTL_SECONDS);
+    await processKeywordResearchRun(config, jobId, run, workerId, LOCK_TTL_SECONDS);
   } catch (err) {
     const { category, message, retryable } = classifyKeywordRunError(err);
     log('keyword research failed', { jobId, category, message });
-    const failed = await failJob(config, { jobId, errorMessage: message, errorCategory: category, retryable, workerId: WORKER_ID });
+    const failed = await failJob(config, { jobId, errorMessage: message, errorCategory: category, retryable, workerId });
     if (!ownedFailure(failed)) return;
-    await sb.from('seo_keyword_research_runs').update({ status: 'failed', error_message: message.slice(0, 1000), error_category: category, finished_at: new Date().toISOString() }).eq('job_id', jobId).in('status', ['queued', 'running', 'processing']);
+    await recordFailedAttempt(sb, 'seo_keyword_research_runs', jobId, failed.finalStatus, { category, message });
   }
 }
 
-async function tickPerformanceAudit(config: ReturnType<typeof loadConfig>, sb: ReturnType<typeof getServiceClient>, jobId: string): Promise<void> {
-  const { data: audit } = await sb.from('seo_performance_audits').select('*').eq('job_id', jobId).maybeSingle();
-  if (!audit) {
-    await failJob(config, { jobId, errorMessage: 'seo_performance_audits_row_missing', errorCategory: 'internal_error', retryable: false, workerId: WORKER_ID });
-    return;
-  }
+async function tickPerformanceAudit(config: ReturnType<typeof loadConfig>, sb: ReturnType<typeof getServiceClient>, jobId: string, workerId: string): Promise<void> {
+  const audit = await runRow<SeoPerformanceAuditRow>(config, sb, 'seo_performance_audits', jobId, workerId);
+  if (!audit) return;
   try {
-    await processPerformanceAudit(config, jobId, audit as SeoPerformanceAuditRow, WORKER_ID, LOCK_TTL_SECONDS);
+    await processPerformanceAudit(config, jobId, audit, workerId, LOCK_TTL_SECONDS);
   } catch (err) {
     const { category, message, retryable } = classifyPerformanceAuditError(err);
     log('performance audit failed', { jobId, category, message });
-    const failed = await failJob(config, { jobId, errorMessage: message, errorCategory: category, retryable, workerId: WORKER_ID });
+    const failed = await failJob(config, { jobId, errorMessage: message, errorCategory: category, retryable, workerId });
     if (!ownedFailure(failed)) return;
-    await sb.from('seo_performance_audits').update({ status: 'failed', error_message: message.slice(0, 1000), error_category: category, finished_at: new Date().toISOString() }).eq('job_id', jobId).in('status', ['queued', 'running', 'processing']);
-    await sb.from('seo_performance_results').update({ status: 'unavailable' }).eq('audit_id', (audit as SeoPerformanceAuditRow).id).eq('status', 'pending');
+    await recordFailedAttempt(sb, 'seo_performance_audits', jobId, failed.finalStatus, { category, message });
+    // A job that is queued again still has these pages to audit.
+    if (failed.finalStatus !== 'queued') {
+      await sb.from('seo_performance_results').update({ status: 'unavailable' }).eq('audit_id', audit.id).eq('status', 'pending');
+    }
   }
 }
 
-async function tickExplorerBacklinkScan(config: ReturnType<typeof loadConfig>, sb: ReturnType<typeof getServiceClient>, jobId: string): Promise<void> {
-  const { data: scan } = await sb.from('seo_explorer_backlink_scans').select('*').eq('job_id', jobId).maybeSingle();
-  if (!scan) {
-    await failJob(config, { jobId, errorMessage: 'seo_explorer_backlink_scans_row_missing', errorCategory: 'internal_error', retryable: false, workerId: WORKER_ID });
-    return;
-  }
+async function tickExplorerBacklinkScan(config: ReturnType<typeof loadConfig>, sb: ReturnType<typeof getServiceClient>, jobId: string, workerId: string): Promise<void> {
+  const scan = await runRow<SeoExplorerBacklinkScanRow>(config, sb, 'seo_explorer_backlink_scans', jobId, workerId);
+  if (!scan) return;
   try {
-    await processExplorerBacklinkScan(config, jobId, scan as SeoExplorerBacklinkScanRow, WORKER_ID, LOCK_TTL_SECONDS);
+    await processExplorerBacklinkScan(config, jobId, scan, workerId, LOCK_TTL_SECONDS);
   } catch (err) {
     const { category, message, retryable } = classifyExplorerBacklinkScanError(err);
     log('explorer backlink scan failed', { jobId, category, message });
-    const failed = await failJob(config, { jobId, errorMessage: message, errorCategory: category, retryable, workerId: WORKER_ID });
+    const failed = await failJob(config, { jobId, errorMessage: message, errorCategory: category, retryable, workerId });
     if (!ownedFailure(failed)) return;
-    await sb.from('seo_explorer_backlink_scans').update({ status: 'failed', error_message: message.slice(0, 1000), error_category: category, finished_at: new Date().toISOString() }).eq('job_id', jobId).in('status', ['queued', 'running', 'processing']);
+    await recordFailedAttempt(sb, 'seo_explorer_backlink_scans', jobId, failed.finalStatus, { category, message });
   }
 }
 
-async function tickExplorerKeywordScan(config: ReturnType<typeof loadConfig>, sb: ReturnType<typeof getServiceClient>, jobId: string): Promise<void> {
-  const { data: scan } = await sb.from('seo_explorer_keyword_scans').select('*').eq('job_id', jobId).maybeSingle();
-  if (!scan) {
-    await failJob(config, { jobId, errorMessage: 'seo_explorer_keyword_scans_row_missing', errorCategory: 'internal_error', retryable: false, workerId: WORKER_ID });
-    return;
-  }
+async function tickExplorerKeywordScan(config: ReturnType<typeof loadConfig>, sb: ReturnType<typeof getServiceClient>, jobId: string, workerId: string): Promise<void> {
+  const scan = await runRow<SeoExplorerKeywordScanRow>(config, sb, 'seo_explorer_keyword_scans', jobId, workerId);
+  if (!scan) return;
   try {
-    await processExplorerKeywordScan(config, jobId, scan as SeoExplorerKeywordScanRow, WORKER_ID, LOCK_TTL_SECONDS);
+    await processExplorerKeywordScan(config, jobId, scan, workerId, LOCK_TTL_SECONDS);
   } catch (err) {
     const { category, message, retryable } = classifyExplorerKeywordScanError(err);
     log('explorer keyword scan failed', { jobId, category, message });
-    const failed = await failJob(config, { jobId, errorMessage: message, errorCategory: category, retryable, workerId: WORKER_ID });
+    const failed = await failJob(config, { jobId, errorMessage: message, errorCategory: category, retryable, workerId });
     if (!ownedFailure(failed)) return;
-    await sb.from('seo_explorer_keyword_scans').update({ status: 'failed', error_message: message.slice(0, 1000), error_category: category, finished_at: new Date().toISOString() }).eq('job_id', jobId).in('status', ['queued', 'running', 'processing']);
+    await recordFailedAttempt(sb, 'seo_explorer_keyword_scans', jobId, failed.finalStatus, { category, message });
   }
 }
 
-async function tickExplorerCompetitorScan(config: ReturnType<typeof loadConfig>, sb: ReturnType<typeof getServiceClient>, jobId: string): Promise<void> {
-  const { data: scan } = await sb.from('seo_explorer_competitor_scans').select('*').eq('job_id', jobId).maybeSingle();
-  if (!scan) {
-    await failJob(config, { jobId, errorMessage: 'seo_explorer_competitor_scans_row_missing', errorCategory: 'internal_error', retryable: false, workerId: WORKER_ID });
-    return;
-  }
+async function tickExplorerCompetitorScan(config: ReturnType<typeof loadConfig>, sb: ReturnType<typeof getServiceClient>, jobId: string, workerId: string): Promise<void> {
+  const scan = await runRow<SeoExplorerCompetitorScanRow>(config, sb, 'seo_explorer_competitor_scans', jobId, workerId);
+  if (!scan) return;
   try {
-    await processExplorerCompetitorScan(config, jobId, scan as SeoExplorerCompetitorScanRow, WORKER_ID, LOCK_TTL_SECONDS);
+    await processExplorerCompetitorScan(config, jobId, scan, workerId, LOCK_TTL_SECONDS);
   } catch (err) {
     const { category, message, retryable } = classifyExplorerCompetitorScanError(err);
     log('explorer competitor scan failed', { jobId, category, message });
-    const failed = await failJob(config, { jobId, errorMessage: message, errorCategory: category, retryable, workerId: WORKER_ID });
+    const failed = await failJob(config, { jobId, errorMessage: message, errorCategory: category, retryable, workerId });
     if (!ownedFailure(failed)) return;
-    await sb.from('seo_explorer_competitor_scans').update({ status: 'failed', error_message: message.slice(0, 1000), error_category: category, finished_at: new Date().toISOString() }).eq('job_id', jobId).in('status', ['queued', 'running', 'processing']);
+    await recordFailedAttempt(sb, 'seo_explorer_competitor_scans', jobId, failed.finalStatus, { category, message });
   }
 }
 
 /** One poll of the SEO queue. Resolves true when a job was claimed. */
-async function tick(config: ReturnType<typeof loadConfig>): Promise<boolean> {
+export async function tick(config: ReturnType<typeof loadConfig>): Promise<boolean> {
   if (shuttingDown) return false;
   // Every slot busy: counts as work, so the poll does not back off meanwhile.
   if (inFlight >= MAX_CONCURRENT_JOBS) return true;
   // The slot is taken before the claim, so two intervals cannot both pass the
   // check while one claim is still in flight.
   inFlight++;
+  // An id per claim, not per process: the same process may claim the job again.
+  const workerId = `${WORKER_ID}:${randomUUID()}`;
   let job: Awaited<ReturnType<typeof claimNextJob>>;
   try {
-    job = await claimNextJob(config, { jobTypes: JOB_TYPES, workerId: WORKER_ID, lockTtlSeconds: LOCK_TTL_SECONDS });
+    job = await claimNextJob(config, { jobTypes: JOB_TYPES, workerId, lockTtlSeconds: LOCK_TTL_SECONDS });
   } catch (err) {
     inFlight--;
     throw err;
@@ -339,15 +379,17 @@ async function tick(config: ReturnType<typeof loadConfig>): Promise<boolean> {
   }
 
   const sb = getServiceClient(config);
+  const letGo = keepLease(config, { jobId: job.id, workerId, lockTtlSeconds: LOCK_TTL_SECONDS });
   try {
-    if (job.job_type === 'seo_backlink_scan') await tickBacklinkScan(config, sb, job.id);
-    else if (job.job_type === 'seo_keyword_research') await tickKeywordResearch(config, sb, job.id);
-    else if (job.job_type === 'seo_performance_audit') await tickPerformanceAudit(config, sb, job.id);
-    else if (job.job_type === 'seo_explorer_backlink_scan') await tickExplorerBacklinkScan(config, sb, job.id);
-    else if (job.job_type === 'seo_explorer_keyword_scan') await tickExplorerKeywordScan(config, sb, job.id);
-    else if (job.job_type === 'seo_explorer_competitor_scan') await tickExplorerCompetitorScan(config, sb, job.id);
-    else await tickCrawl(config, sb, job.id);
+    if (job.job_type === 'seo_backlink_scan') await tickBacklinkScan(config, sb, job.id, workerId);
+    else if (job.job_type === 'seo_keyword_research') await tickKeywordResearch(config, sb, job.id, workerId);
+    else if (job.job_type === 'seo_performance_audit') await tickPerformanceAudit(config, sb, job.id, workerId);
+    else if (job.job_type === 'seo_explorer_backlink_scan') await tickExplorerBacklinkScan(config, sb, job.id, workerId);
+    else if (job.job_type === 'seo_explorer_keyword_scan') await tickExplorerKeywordScan(config, sb, job.id, workerId);
+    else if (job.job_type === 'seo_explorer_competitor_scan') await tickExplorerCompetitorScan(config, sb, job.id, workerId);
+    else await tickCrawl(config, sb, job.id, workerId);
   } finally {
+    letGo();
     inFlight--;
   }
   return true;

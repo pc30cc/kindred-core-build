@@ -23,7 +23,7 @@ import {
   type VisibleDepartment,
 } from '../../calls/departments.js';
 import { resolveLocalizedMessage, type TelegramSettings } from './settings.js';
-import { escapeHtml } from './menu.js';
+import { escapeHtml, listPage, menuStrings, pageButtons, pageTitle, showsButtons, type ListView } from './menu.js';
 
 type PickerStrings = { title: string; hint: string; confirmed: (name: string) => string; changed: string };
 
@@ -51,14 +51,18 @@ export function buildDepartmentPicker(
   departments: VisibleDepartment[],
   locale?: string | null,
   fallback?: string | null,
+  view: ListView = {},
 ): TelegramScreen {
   const s = strings(settings, locale, fallback);
-  const rows = departments.map((d) => [
+  const page = listPage(departments, view, 0);
+  const rows = page.items.map((d) => [
     { text: `🏷 ${d.name.slice(0, 48)}`, callback_data: `tg:dept:${d.id}` },
   ]);
   return {
-    text: `<b>${escapeHtml(s.title)}</b>\n\n${escapeHtml(s.hint)}`,
-    replyMarkup: { inline_keyboard: rows },
+    text: `<b>${escapeHtml(pageTitle(s.title, page))}</b>\n\n${escapeHtml(s.hint)}`,
+    replyMarkup: {
+      inline_keyboard: [...rows, ...pageButtons(page, 'tg:dept:p:', menuStrings(settings, locale, fallback))],
+    },
   };
 }
 
@@ -88,13 +92,14 @@ async function patchConversationMeta(
 /**
  * Decides whether this conversation still needs a department choice and, if
  * so, returns the picker screen to deliver. Returns null for the "no
- * departments" mode, for a single department (auto-assigned silently) and
- * for a thread that already carries a department.
+ * departments" mode, for a single department (auto-assigned silently), for
+ * a thread that already carries a department and on a provider without buttons.
  * Never throws — routing UX must never break message delivery.
  */
 export async function resolveDepartmentPickerScreen(
   config: ServerConfig,
   args: {
+    provider: string;
     settings: TelegramSettings;
     workspaceId: string;
     conversationId: string;
@@ -121,8 +126,10 @@ export async function resolveDepartmentPickerScreen(
       return null;
     }
 
+    if (!showsButtons(args.provider)) return null;
+
     await patchConversationMeta(config, args.conversationId, { department_pending: 'true' });
-    return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale);
+    return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale, { provider: args.provider });
   } catch (err) {
     console.warn('[telegram] department picker error:', err instanceof Error ? err.message : err);
     return null;
@@ -166,6 +173,7 @@ export async function assignConversationDepartment(
 export async function applyDepartmentChoice(
   config: ServerConfig,
   args: {
+    provider: string;
     settings: TelegramSettings;
     workspaceId: string;
     conversationId: string | null;
@@ -181,7 +189,7 @@ export async function applyDepartmentChoice(
   const chosen = visible.find((d) => d.id === args.departmentId);
   if (!chosen) {
     if (!visible.length) return null;
-    return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale);
+    return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale, { provider: args.provider });
   }
   if (args.conversationId) {
     await assignConversationDepartment(config, {
@@ -198,31 +206,45 @@ export async function applyDepartmentChoice(
   };
 }
 
-/** Re-opens the picker (used by the "change department" button). */
+/** Re-opens the picker (the "change department" button), or turns its page. */
 export async function reopenDepartmentPicker(
   config: ServerConfig,
-  args: { settings: TelegramSettings; workspaceId: string; locale?: string | null; fallbackLocale?: string | null },
+  args: {
+    provider: string;
+    page?: number;
+    settings: TelegramSettings;
+    workspaceId: string;
+    locale?: string | null;
+    fallbackLocale?: string | null;
+  },
 ): Promise<TelegramScreen | null> {
   const visible = await resolveWidgetVisibleDepartments(config, args.workspaceId, 'chat').catch(
     () => [] as VisibleDepartment[],
   );
   if (visible.length < 2) return null;
-  return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale);
+  return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale, {
+    provider: args.provider,
+    page: args.page,
+  });
 }
 
-/** Resolves the open Telegram conversation for a chat id (callback context). */
+/**
+ * The conversation a tap belongs to: the chat's current one on the channel it
+ * came from, a resolved one included (the customer's next message continues
+ * it, `ensure_active_conversation`).
+ */
 export async function findTelegramConversationId(
   config: ServerConfig,
-  args: { workspaceId: string; integrationId: string; chatId: string },
+  args: { provider: string; workspaceId: string; integrationId: string; chatId: string },
 ): Promise<string | null> {
   const sb = getServiceClient(config);
-  const threadKey = `telegram:${args.integrationId}:${args.chatId}`;
+  const threadKey = `${args.provider}:${args.integrationId}:${args.chatId}`;
   const { data } = await sb
     .from('conversations')
     .select('id')
     .eq('workspace_id', args.workspaceId)
     .contains('metadata', { channel_thread_key: threadKey })
-    .in('status', ['open', 'pending'])
+    .in('status', ['open', 'pending', 'resolved'])
     .order('updated_at', { ascending: false })
     .limit(1)
     .maybeSingle();

@@ -26,7 +26,7 @@ import { WorkspaceRolePermissionsCard } from '@/features/providers/WorkspaceRole
 import { EmailSuppressionsCard } from '@/features/providers/EmailSuppressionsCard';
 import { VisitorIntelligenceSection } from '@/features/providers/VisitorIntelligenceSection';
 
-const p = en.adminProviders.panel;
+const { calls, permissions } = en.settings.providersPage;
 function show(ui: React.ReactElement) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={qc}><I18nProvider initialLocale="en" initialTranslations={en}>{ui}</I18nProvider></QueryClientProvider>);
@@ -39,15 +39,15 @@ afterEach(cleanup);
 
 describe('a workspace card that could not load', () => {
   it.each([
-    ['call settings', 'settings', WorkspaceCallSettingsCard],
-    ['role permissions', 'roles', WorkspaceRolePermissionsCard],
-  ] as const)('%s: says so and tries again', async (_n, key, Card) => {
+    ['call settings', 'settings', calls.loadFailed, WorkspaceCallSettingsCard],
+    ['role permissions', 'roles', permissions.loadFailed, WorkspaceRolePermissionsCard],
+  ] as const)('%s: says so and tries again', async (_n, key, words, Card) => {
     api[key].mockRejectedValue(new Error('offline'));
     show(<Card workspaceId="ws-1" />);
-    expect(await screen.findByText(p.settingsLoadFailed)).toBeTruthy();
-    expect(screen.getByText('offline')).toBeTruthy();
+    expect(await screen.findByText(words)).toBeTruthy();
+    expect(screen.queryByText('offline')).toBeNull();
     expect(document.querySelector('.animate-spin')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: p.retry }));
+    fireEvent.click(screen.getByRole('button', { name: en.common.retry }));
     await waitFor(() => expect(api[key]).toHaveBeenCalledTimes(2));
   });
 });

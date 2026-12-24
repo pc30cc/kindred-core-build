@@ -20,7 +20,10 @@ export interface WsPrivacyStorageRow {
   workspace_id: string;
   provider_name: PrivacyStorageProvider;
   is_active: boolean;
+  /** Without the keys: those never leave the server. */
   config: Record<string, string | undefined>;
+  /** The keys the server holds; one sent blank keeps the stored one. */
+  secretSet?: Record<string, boolean>;
   created_at: string;
   updated_at: string;
 }
@@ -32,7 +35,7 @@ async function integrationsFetch<T>(path: string, options?: RequestInit): Promis
     headers: { 'Content-Type': 'application/json', ...options?.headers },
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.message || body.error || `Request failed: ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(body.message || body.error || `Request failed: ${res.status}`), { code: body.error });
   return body as T;
 }
 
@@ -66,7 +69,11 @@ export function useUpsertWorkspacePrivacyStorage(workspaceId: string | undefined
       );
       return storage;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: key(workspaceId || 'none') }),
+    // The stored row, as it now is: which keys are saved follows it at once.
+    onSuccess: (storage) => {
+      qc.setQueryData(key(workspaceId || 'none'), storage);
+      return qc.invalidateQueries({ queryKey: key(workspaceId || 'none') });
+    },
   });
 }
 
@@ -79,6 +86,9 @@ export function useClearWorkspacePrivacyStorage(workspaceId: string | undefined)
         { method: 'DELETE' },
       );
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: key(workspaceId || 'none') }),
+    onSuccess: () => {
+      qc.setQueryData(key(workspaceId || 'none'), null);
+      return qc.invalidateQueries({ queryKey: key(workspaceId || 'none') });
+    },
   });
 }

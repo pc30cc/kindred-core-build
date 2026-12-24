@@ -18,16 +18,17 @@
  */
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
-import { createHash } from 'node:crypto';
 import type { ServerConfig } from '../config.js';
 import { insertAuditLogRows } from '../services/auditLog.js';
 import { getServiceClient } from '../supabase.js';
-import { getMapGeoSettings, patchMapGeoSettings, type MapGeoSettings } from '../services/geo/settings.js';
+import { getMapGeoSettings, patchMapGeoSettings } from '../services/geo/settings.js';
 import { checkMaxmindLocalHealth, lookupMaxmindLocal } from '../services/geo/maxmindLocal.js';
 import { purgeExpiredIpCache } from '../services/geo/ipCache.js';
+import { RAW_IP_RETENTION_MAX_DAYS } from '../services/geo/rawIpRetention.js';
 import { resolveMapTilesConfig } from '../services/maptiles/index.js';
 import { runMaxmindUpdateNow, MIN_INTERVAL_HOURS } from '../services/geo/maxmindUpdater.js';
 import { requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
+import { hashIp } from '../utils/clientIp.js';
 
 export const mapGeoRouter = Router();
 
@@ -74,11 +75,8 @@ const settingsPatchSchema = z.object({
   geo: z.object({
     enabled: z.boolean().optional(),
     default_provider: z.string().optional(),
-    preferred_precision: z.enum(['country', 'region', 'city']).optional(),
     allow_centroid_fallback: z.boolean().optional(),
-    min_accuracy_for_map: z.enum(['country', 'region', 'city']).optional(),
-    store_raw_ip: z.boolean().optional(),
-    raw_ip_retention_days: z.number().int().min(0).max(365).optional(),
+    raw_ip_retention_days: z.number().int().min(0).max(RAW_IP_RETENTION_MAX_DAYS).optional(),
     auto_enrich_on_session_create: z.boolean().optional(),
     cache_ttl_seconds: z.number().int().min(60).optional(),
   }).partial().optional(),
@@ -104,10 +102,6 @@ const settingsPatchSchema = z.object({
     subdomains: z.string().optional(),
   }).partial().optional(),
   behavior: z.object({
-    show_only_valid_coords: z.boolean().optional(),
-    ignore_fallback_only: z.boolean().optional(),
-    include_geo_labels: z.boolean().optional(),
-    debug_metadata: z.boolean().optional(),
     default_center_mode: z.enum(['auto', 'fixed']).optional(),
     default_center_lat: z.number().optional(),
     default_center_lng: z.number().optional(),
@@ -132,8 +126,7 @@ mapGeoRouter.put('/settings', async (req, res) => {
     if (patch.maxmind_update?.license_key === '••••••••') {
       delete patch.maxmind_update.license_key;
     }
-    // The route schema is a deep partial; patchMapGeoSettings deep-merges it.
-    const merged = await patchMapGeoSettings(config, patch as unknown as Partial<MapGeoSettings>);
+    const merged = await patchMapGeoSettings(config, patch);
     // Audit
     const sb = getServiceClient(config);
     await insertAuditLogRows(config, sb, {
@@ -224,11 +217,11 @@ mapGeoRouter.post('/test-resolve', async (req, res) => {
       autoReload: settings.maxmind_local.auto_reload,
       fresh: true,
     });
-    if (!result) return res.json({ ok: false, error: 'No data for this IP', ip_hash: createHash('sha256').update(ip).digest('hex').slice(0, 16) });
+    if (!result) return res.json({ ok: false, error: 'No data for this IP', ip_hash: hashIp(ip) });
     res.json({
       ok: true,
       provider: 'maxmind_local',
-      ip_hash: createHash('sha256').update(ip).digest('hex').slice(0, 16) + '…',
+      ip_hash: hashIp(ip),
       ...result,
     });
   } catch (err) {

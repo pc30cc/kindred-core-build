@@ -207,7 +207,13 @@ export function makeFakeSupabase(seed: Record<string, any[]> = {}) {
     const builder: any = {
       select: () => builder,
       eq: (col: string, val: any) => {
-        filters.push((r) => r?.[col] === val);
+        // An array column is compared with the text PostgreSQL writes it as.
+        const text = (v: unknown) => (Array.isArray(v) ? `{${v.map((x) => JSON.stringify(x)).join(',')}}` : v);
+        filters.push((r) => text(r?.[col]) === val);
+        return builder;
+      },
+      is: (col: string, val: unknown) => {
+        filters.push((r) => (r?.[col] ?? null) === val);
         return builder;
       },
       order: () => builder,
@@ -215,10 +221,6 @@ export function makeFakeSupabase(seed: Record<string, any[]> = {}) {
       // A real window (unlike limit()/order() above): readers that page until
       // an empty page (server/lib/pagedRows.ts) must reach one.
       range: (from: number, to: number) => { window = [from, to]; return builder; },
-      is: (col: string, val: unknown) => {
-        filters.push((r) => (r?.[col] ?? null) === val);
-        return builder;
-      },
       in: (col: string, vals: any[]) => {
         filters.push((r) => vals.includes(r?.[col]));
         return builder;

@@ -36,6 +36,8 @@ export interface SeoCrawl {
   score_breakdown: { totalPenalty: number; entries: Array<{ issueType: string; category: string; severity: string; affectedCount: number; percentOfSite: number; penalty: number; label: string }> } | null;
   robots_summary: { exists: boolean; fetchStatus: number | null; allowDirectiveCount: number; disallowDirectiveCount: number; sitemaps: string[] } | null;
   sitemap_summary: { sitemapCount: number; validSitemapCount: number; invalidSitemapCount: number; totalSitemapUrls: number; crawledButMissingFromSitemap: number; sitemapUrlsNotCrawled: number } | null;
+  /** The limit that left a part of the site out of the audit: null when none did, and absent before migration 399b. */
+  truncated_by?: 'max_pages' | 'max_depth' | 'max_duration' | 'max_total_bytes' | null;
   error_message: string | null;
   error_category: string | null;
   created_at: string;
@@ -52,7 +54,8 @@ export interface SeoPage {
   title: string | null;
   meta_description: string | null;
   canonical_status: string | null;
-  depth: number;
+  /** Clicks from the home page; null for a page no link leads to (found through the sitemap). */
+  depth: number | null;
   response_time_ms: number | null;
   word_count: number;
 }
@@ -118,7 +121,7 @@ export class SeoApiError extends Error {
   upgradeRequired?: boolean;
   /** Credential-free technical explanation from the server, when available. */
   detail?: string;
-  constructor(status: number, body: any) {
+  constructor(status: number, body: { error?: unknown; retryAfterSeconds?: number; upgrade_required?: boolean; detail?: unknown } | null) {
     const code = typeof body?.error === 'string' ? body.error : 'seo_request_failed';
     super(code);
     this.name = 'SeoApiError';
@@ -139,11 +142,11 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   });
   const text = await res.text();
   const body = text ? safeJson(text) : null;
-  if (!res.ok) throw new SeoApiError(res.status, body);
+  if (!res.ok) throw new SeoApiError(res.status, body as ConstructorParameters<typeof SeoApiError>[1]);
   return body as T;
 }
 
-function safeJson(t: string): any {
+function safeJson(t: string): unknown {
   try { return JSON.parse(t); } catch { return null; }
 }
 
@@ -185,11 +188,11 @@ export function cancelCrawl(workspaceId: string, crawlId: string) {
 }
 
 export function listCrawlPages(workspaceId: string, crawlId: string, opts: { httpStatusClass?: string; indexable?: boolean; search?: string; limit?: number; offset?: number } = {}) {
-  return api<{ pages: SeoPage[]; total: number }>(`/api/seo/${workspaceId}/crawls/${crawlId}/pages${qs(opts as any)}`);
+  return api<{ pages: SeoPage[]; total: number }>(`/api/seo/${workspaceId}/crawls/${crawlId}/pages${qs(opts)}`);
 }
 
 export function listCrawlIssues(workspaceId: string, crawlId: string, opts: { severity?: string; category?: string; status?: string; limit?: number; offset?: number } = {}) {
-  return api<{ issues: SeoIssue[]; total: number }>(`/api/seo/${workspaceId}/crawls/${crawlId}/issues${qs(opts as any)}`);
+  return api<{ issues: SeoIssue[]; total: number }>(`/api/seo/${workspaceId}/crawls/${crawlId}/issues${qs(opts)}`);
 }
 
 export function listIssueAffectedUrls(workspaceId: string, crawlId: string, issueId: string, opts: { limit?: number; offset?: number } = {}) {
@@ -197,7 +200,7 @@ export function listIssueAffectedUrls(workspaceId: string, crawlId: string, issu
 }
 
 export function listCrawlLinks(workspaceId: string, crawlId: string, opts: { external?: boolean; broken?: boolean; limit?: number; offset?: number } = {}) {
-  return api<{ links: SeoLink[]; total: number }>(`/api/seo/${workspaceId}/crawls/${crawlId}/links${qs(opts as any)}`);
+  return api<{ links: SeoLink[]; total: number }>(`/api/seo/${workspaceId}/crawls/${crawlId}/links${qs(opts)}`);
 }
 
 export function listCrawlSitemaps(workspaceId: string, crawlId: string) {
@@ -301,7 +304,7 @@ export function cancelBacklinkScan(workspaceId: string, scanId: string) {
 }
 
 export function listBacklinks(workspaceId: string, scanId: string, opts: { dofollow?: boolean; isNew?: boolean; search?: string; limit?: number; offset?: number } = {}) {
-  return api<{ backlinks: SeoBacklink[]; total: number }>(`/api/seo/${workspaceId}/backlink-scans/${scanId}/backlinks${qs(opts as any)}`);
+  return api<{ backlinks: SeoBacklink[]; total: number }>(`/api/seo/${workspaceId}/backlink-scans/${scanId}/backlinks${qs(opts)}`);
 }
 
 // ─── SEO Keyword Research ──────────────────────────────────────────────
@@ -371,7 +374,7 @@ export function getKeywordRun(workspaceId: string, runId: string) {
 }
 
 export function listKeywordResults(workspaceId: string, runId: string, opts: { search?: string; seedOnly?: boolean; limit?: number; offset?: number } = {}) {
-  return api<{ results: SeoKeywordResult[]; total: number }>(`/api/seo/${workspaceId}/keyword-runs/${runId}/results${qs(opts as any)}`);
+  return api<{ results: SeoKeywordResult[]; total: number }>(`/api/seo/${workspaceId}/keyword-runs/${runId}/results${qs(opts)}`);
 }
 
 // ─── SEO Rank Tracking ──────────────────────────────────────────────────
@@ -604,6 +607,18 @@ export function getGscConnection(workspaceId: string) {
 
 export function startGscOAuth(workspaceId: string) {
   return api<{ url: string }>(`/api/seo/${workspaceId}/gsc/oauth/start`, { method: 'POST' });
+}
+
+/**
+ * Finishes a connect after Google's consent: the server's callback hands the
+ * code and state to the page, and the connect completes with the signed-in
+ * member's session, for the member who started it only.
+ */
+export function completeGscOAuth(workspaceId: string, state: string, code: string) {
+  return api<{ ok: boolean }>(`/api/seo/${workspaceId}/gsc/oauth/complete`, {
+    method: 'POST',
+    body: JSON.stringify({ state, code }),
+  });
 }
 
 export function disconnectGsc(workspaceId: string) {

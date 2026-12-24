@@ -1,0 +1,129 @@
+/**
+ * Settings → Profile saves each field as it is left, so an answer often
+ * arrives while the next field is being typed: it never replaces what the
+ * person typed, and the first/last split they chose stays. The password
+ * dialog opens empty however it was closed. A photo that could not be removed
+ * is said so.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { I18nProvider } from '@/i18n';
+import en from '@/i18n/locales/en';
+
+const toast = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/use-toast', () => ({ toast }));
+vi.mock('@/hooks/usePlatformRegion', () => ({ usePanelLanguages: () => ({ locales: ['en', 'fa'], switcher: false }) }));
+vi.mock('@/features/phone-verification/AccountPhoneField', () => ({
+  AccountPhoneField: ({ fallback }: { fallback: React.ReactNode }) => <>{fallback}</>,
+}));
+
+const { default: ProfilePage } = await import('@/pages/app/settings/ProfilePage');
+
+let stored: { full_name: string; phone: string; avatar_url?: string };
+let saves: Array<Record<string, string>>;
+
+beforeEach(() => {
+  stored = { full_name: 'Mohammad Karimi', phone: '' };
+  saves = [];
+  toast.mockReset();
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'DELETE') return new Response(JSON.stringify({ error: 'x' }), { status: 500 });
+    if (init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body)) as Record<string, string>;
+      saves.push(body);
+      if (body.first_name !== undefined) stored.full_name = [body.first_name.trim(), body.last_name.trim()].filter(Boolean).join(' ');
+      if (body.phone !== undefined) stored.phone = body.phone ?? '';
+      return new Response(JSON.stringify({ success: true, profile: null }));
+    }
+    return new Response(JSON.stringify({
+      id: 'u1', email: 'a@example.com', email_confirmed_at: 'x', phone: stored.phone || null, created_at: 'x',
+      profile: { id: 'u1', email: 'a@example.com', full_name: stored.full_name, avatar_url: stored.avatar_url ?? null, preferred_locale: 'en' },
+    }));
+  }));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const A = en.account;
+const field = (id: string) => document.getElementById(id) as HTMLInputElement;
+const type = (id: string, value: string) => fireEvent.change(field(id), { target: { value } });
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+
+async function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <I18nProvider initialLocale="en" initialTranslations={en}><ProfilePage /></I18nProvider>
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(field('firstName')?.value).toBe('Mohammad'));
+  return client;
+}
+
+describe('name', () => {
+  it('a last name being typed stays when the first name has been saved', async () => {
+    await mount();
+    type('firstName', 'Mohammad Reza');
+    fireEvent.blur(field('firstName'));
+    type('lastName', 'Ahmadi');
+    await settle();
+    expect(stored.full_name).toBe('Mohammad Reza Karimi');
+    expect([field('firstName').value, field('lastName').value]).toEqual(['Mohammad Reza', 'Ahmadi']);
+
+    fireEvent.blur(field('lastName'));
+    await settle();
+    expect(stored.full_name).toBe('Mohammad Reza Ahmadi');
+    expect([field('firstName').value, field('lastName').value]).toEqual(['Mohammad Reza', 'Ahmadi']);
+
+    // The name is the stored one: leaving a field again saves nothing.
+    fireEvent.blur(field('firstName'));
+    await settle();
+    expect(saves).toHaveLength(2);
+  });
+
+  it('a name changed elsewhere shows in the fields nobody edited', async () => {
+    const client = await mount();
+    stored.full_name = 'Sara Karimi';
+    await act(async () => { await client.invalidateQueries({ queryKey: ['account', 'me'] }); });
+    await waitFor(() => expect([field('firstName').value, field('lastName').value]).toEqual(['Sara', 'Karimi']));
+  });
+
+  it('a phone number being typed stays when a name save answers', async () => {
+    await mount();
+    type('firstName', 'Ali');
+    fireEvent.blur(field('firstName'));
+    type('phone', '+90 530');
+    await settle();
+    expect(field('firstName').value).toBe('Ali');
+    expect(field('phone').value).toBe('+90 530');
+    fireEvent.blur(field('phone'));
+    await settle();
+    expect(stored.phone).toBe('+90 530');
+  });
+});
+
+describe('photo', () => {
+  it('one that could not be removed is still there, and it is said', async () => {
+    stored.avatar_url = 'https://files.example/a.png';
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: A.removeImage }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: A.avatarRemoveFailed, variant: 'destructive',
+    })));
+    expect(screen.getByRole('button', { name: A.removeImage })).toBeTruthy();
+  });
+});
+
+describe('change password', () => {
+  it('Cancel keeps nothing that was typed', async () => {
+    await mount();
+    const open = () => fireEvent.click(screen.getByRole('button', { name: A.changePassword }));
+    const inputs = () => [...document.querySelectorAll<HTMLInputElement>('input[type="password"]')];
+    open();
+    inputs().forEach((input) => fireEvent.change(input, { target: { value: 'secret-1' } }));
+    fireEvent.click(screen.getByRole('button', { name: A.cancel }));
+    await waitFor(() => expect(inputs()).toHaveLength(0));
+    open();
+    expect(inputs().map((input) => input.value)).toEqual(['', '', '']);
+  });
+});

@@ -14,8 +14,10 @@ const EMAIL_RE = /[A-Za-z0-9._%+-]{1,256}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 
 // International-friendly phone matcher: optional +, 7–15 digits with
 // optional spaces / dashes / dots / parens. Avoids matching dates by
-// requiring at least 7 total digits.
-const PHONE_RE = /(?<!\w)(?:\+?\d[\d\s().-]{6,18}\d)(?!\w)/g;
+// requiring at least 7 total digits. A digit is an ASCII, a Persian or an
+// Arabic-Indic one: a Persian keyboard types numbers in its own digits.
+const PHONE_RE = /(?<![\w\u06F0-\u06F9\u0660-\u0669])(?:\+?[\d\u06F0-\u06F9\u0660-\u0669][\d\u06F0-\u06F9\u0660-\u0669\s().-]{6,18}[\d\u06F0-\u06F9\u0660-\u0669])(?![\w\u06F0-\u06F9\u0660-\u0669])/g;
+const DIGIT_RE = /[\d\u06F0-\u06F9\u0660-\u0669]/g;
 
 const EMAIL_PLACEHOLDER = '[email-redacted]';
 const PHONE_PLACEHOLDER = '[phone-redacted]';
@@ -39,7 +41,7 @@ export function scrubPii(input: string | null | undefined): ScrubResult {
   let phoneMatches = 0;
   const afterPhone = afterEmail.replace(PHONE_RE, (m) => {
     // Count digits to avoid stripping things like "12-3" with spaces.
-    const digits = (m.match(/\d/g) || []).length;
+    const digits = (m.match(DIGIT_RE) || []).length;
     if (digits < 7) return m;
     phoneMatches++;
     return PHONE_PLACEHOLDER;

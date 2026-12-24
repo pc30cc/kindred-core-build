@@ -16,7 +16,7 @@ const call = (id: string) => ({
 
 vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace: { id: 'ws-1' }, notFound: false }) }));
 vi.mock('@/hooks/useCallCenter', () => ({
-  useCallCenterCalls: () => ({ data: { calls: [call('known'), call('new')] } }),
+  useCallCenterCallLog: () => ({ calls: [call('known'), call('new')], isLoading: false }),
   useCallCenterCall: () => ({ data: undefined }),
 }));
 vi.mock('@/hooks/useVisitorNetwork', () => ({ useVisitorNetworkBatchBySession: () => h.batch }));

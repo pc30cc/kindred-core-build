@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerConfig } from '../../config.js';
 
 /**
- * A phone that registers under another id than before: one row per phone, and
- * the new id is taken, although `push_token` and `voip_token` are unique
- * (migrations 136 and 204).
+ * A phone that registers under another id than before, or for another person:
+ * one row per phone, and the new registration is taken, although `push_token`
+ * and `voip_token` are unique and a row keeps at least one of them (migrations
+ * 136 and 204).
  */
 type Row = Record<string, string | boolean | null | undefined>;
 let rows: Row[] = [];
@@ -24,9 +25,20 @@ vi.mock('../../supabase.js', () => ({
             filters.push((r) => r[column] !== value);
             return builder;
           },
-          then: (done: (v: { error: null }) => unknown) => {
+          is: (column: string, value: null) => {
+            filters.push((r) => (r[column] ?? null) === value);
+            return builder;
+          },
+          not: (column: string, _is: 'is', value: null) => {
+            filters.push((r) => (r[column] ?? null) !== value);
+            return builder;
+          },
+          then: (done: (v: { error: { code: string; message: string } | null }) => unknown) => {
+            const before = rows.map((r) => ({ ...r }));
             apply(rows.filter((r) => filters.every((f) => f(r))));
-            return Promise.resolve({ error: null }).then(done);
+            const bare = rows.some((r) => !r.push_token && !r.voip_token);
+            if (bare) rows = before;
+            return Promise.resolve({ error: bare ? { code: '23514', message: 'mobile_push_devices_has_address' } : null }).then(done);
           },
         };
         return builder;
@@ -52,7 +64,7 @@ vi.mock('../../supabase.js', () => ({
   }),
 }));
 
-const { registerDevice } = await import('./devices.js');
+const { registerDevice, forgetVoipToken } = await import('./devices.js');
 const config = {} as ServerConfig;
 const register = (deviceId: string, pushToken: string | null, voipToken: string | null = null) =>
   registerDevice(config, { userId: 'sara', platform: 'ios', transport: 'apns', deviceId, pushToken, voipToken });
@@ -81,5 +93,32 @@ describe('registerDevice under another device id', () => {
     expect(await register('old-id', 'aa2', 'ff')).toEqual({ id: 'p1' });
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({ push_token: 'aa2', voip_token: 'ff' });
+  });
+});
+
+describe('the calls-only registration of a phone (no banners allowed)', () => {
+  beforeEach(() => {
+    rows = [
+      { id: 'c1', user_id: 'reza', device_id: 'phone', push_token: null, voip_token: 'ff', enabled: true },
+      { id: 'c2', user_id: 'nima', device_id: 'other', push_token: 'cc', voip_token: 'dd', enabled: true },
+    ];
+  });
+
+  it('makes way for the next person on that phone', async () => {
+    expect(await register('phone', null, 'ff')).toEqual({ id: 'row-phone' });
+    expect(rows.filter((r) => r.voip_token === 'ff').map((r) => r.user_id)).toEqual(['sara']);
+    expect(rows).toHaveLength(2);
+  });
+
+  it('a row with a notification address loses only its call address', async () => {
+    expect(await register('phone', null, 'dd')).toEqual({ id: 'row-phone' });
+    expect(rows.find((r) => r.id === 'c2')).toMatchObject({ push_token: 'cc', voip_token: null, enabled: true });
+  });
+
+  it('is turned off once its call address is dead', async () => {
+    await forgetVoipToken(config, 'c1');
+    await forgetVoipToken(config, 'c2');
+    expect(rows.find((r) => r.id === 'c1')).toMatchObject({ enabled: false, disabled_reason: 'voip_unregistered' });
+    expect(rows.find((r) => r.id === 'c2')).toMatchObject({ enabled: true, voip_token: null });
   });
 });

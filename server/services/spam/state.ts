@@ -29,6 +29,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { keyPage, readRowsByKey } from '../../lib/pagedRows.js';
 
 export interface MarkSpamInput {
   workspaceId: string;
@@ -48,6 +49,11 @@ export interface FlagContactSpamInput {
   operatorId: string;
   /** Timestamp stamped on the contact and its conversations. Defaults to now. */
   now?: string;
+}
+
+/** A read or write that failed throws: the caller answers an error, never "marked". */
+function mustDb(step: string, error: { message?: string } | null | undefined): void {
+  if (error) throw new Error(`spam: ${step} failed: ${error.message || 'unknown error'}`);
 }
 
 interface ConversationContactRow {
@@ -70,7 +76,7 @@ export async function flagContactAsSpam(
   const now = input.now ?? new Date().toISOString();
 
   // Flag the contact identity — quarantines current and future threads.
-  await sb
+  const { error: contactError } = await sb
     .from('contacts')
     .update({
       is_spam: true,
@@ -79,20 +85,23 @@ export async function flagContactAsSpam(
     })
     .eq('id', input.contactId)
     .eq('workspace_id', input.workspaceId);
+  mustDb('flagging the contact', contactError);
 
   // Flag every existing conversation tied to that contact.
-  const { data: siblings } = await sb
+  const { data: siblings, error: siblingsError } = await readRowsByKey<{ id: string }>('id', (after, size) => keyPage(sb
     .from('conversations')
     .select('id')
     .eq('workspace_id', input.workspaceId)
-    .eq('contact_id', input.contactId);
-  await sb
+    .eq('contact_id', input.contactId), 'id', after, size));
+  mustDb("reading the contact's conversations", siblingsError);
+  const { error: flagError } = await sb
     .from('conversations')
     .update({ is_spam: true, spam_marked_at: now, spam_marked_by: input.operatorId })
     .eq('workspace_id', input.workspaceId)
     .eq('contact_id', input.contactId);
+  mustDb("flagging the contact's conversations", flagError);
 
-  return ((siblings || []) as Array<{ id: string }>).map((s) => s.id);
+  return siblings.map((s) => s.id);
 }
 
 /**
@@ -104,11 +113,12 @@ export async function clearContactSpamFlag(
   input: { workspaceId: string; contactId: string },
 ): Promise<void> {
   const sb = getServiceClient(config);
-  await sb
+  const { error } = await sb
     .from('contacts')
     .update({ is_spam: false, spam_marked_at: null, spam_marked_by: null })
     .eq('id', input.contactId)
     .eq('workspace_id', input.workspaceId);
+  mustDb("clearing the contact's flag", error);
 }
 
 export async function markSpam(
@@ -118,12 +128,13 @@ export async function markSpam(
   const sb = getServiceClient(config);
   const now = new Date().toISOString();
 
-  const { data: conv } = await sb
+  const { data: conv, error: readError } = await sb
     .from('conversations')
     .select('id, workspace_id, contact_id')
     .eq('id', input.conversationId)
     .eq('workspace_id', input.workspaceId)
     .maybeSingle();
+  mustDb('reading the conversation', readError);
   if (!conv) throw new Error('conversation_not_found');
 
   const contactId = (conv as ConversationContactRow).contact_id ?? null;
@@ -139,11 +150,12 @@ export async function markSpam(
     for (const id of siblingIds) touched.add(id);
   } else {
     // Anonymous session — flag this thread only.
-    await sb
+    const { error } = await sb
       .from('conversations')
       .update({ is_spam: true, spam_marked_at: now, spam_marked_by: input.operatorId })
       .eq('id', input.conversationId)
       .eq('workspace_id', input.workspaceId);
+    mustDb('flagging the conversation', error);
   }
 
   return { ok: true, conversation_ids: Array.from(touched), contact_id: contactId };
@@ -155,21 +167,23 @@ export async function unmarkSpam(
 ): Promise<MarkSpamResult> {
   const sb = getServiceClient(config);
 
-  const { data: conv } = await sb
+  const { data: conv, error: readError } = await sb
     .from('conversations')
     .select('id, workspace_id, contact_id')
     .eq('id', input.conversationId)
     .eq('workspace_id', input.workspaceId)
     .maybeSingle();
+  mustDb('reading the conversation', readError);
   if (!conv) throw new Error('conversation_not_found');
 
   const contactId = (conv as ConversationContactRow).contact_id ?? null;
 
-  await sb
+  const { error } = await sb
     .from('conversations')
     .update({ is_spam: false, spam_marked_at: null, spam_marked_by: null })
     .eq('id', input.conversationId)
     .eq('workspace_id', input.workspaceId);
+  mustDb("clearing the conversation's flag", error);
 
   if (contactId) {
     await clearContactSpamFlag(config, { workspaceId: input.workspaceId, contactId });

@@ -20,6 +20,7 @@ import { heartbeatJob, completeJob, acknowledgeJobCancel } from '../../server/se
 import { getServiceClient } from '../../server/supabase.js';
 import { auditUrlPerformance } from '../../server/services/seo/performance/index.js';
 import { isPerformanceError } from '../../server/services/seo/performance/types.js';
+import { completeRun } from '../../server/services/seo/runResults.js';
 import type { SeoPerformanceAuditRow } from '../../server/services/seo/performanceAuditService.js';
 
 const AUDIT_STRATEGY = 'mobile' as const;
@@ -53,11 +54,12 @@ export async function processPerformanceAudit(
   const sb = getServiceClient(config);
   await sb.from('seo_performance_audits').update({ status: 'running', started_at: new Date().toISOString(), progress_stage: 'auditing' }).eq('id', audit.id);
 
-  const { data: pendingRows } = await sb
+  const { data: pendingRows, error: pendingError } = await sb
     .from('seo_performance_results')
     .select('id, url')
     .eq('audit_id', audit.id)
     .eq('status', 'pending');
+  if (pendingError) throw new Error(`performance_audit_pages_unreadable: ${pendingError.message}`);
   const pending = (pendingRows || []) as PendingResultRow[];
 
   let audited = 0;
@@ -75,6 +77,11 @@ export async function processPerformanceAudit(
       await sb.from('seo_performance_results').update({ status: 'unavailable' }).eq('audit_id', audit.id).eq('status', 'pending');
       await acknowledgeJobCancel(config, jobId, workerId);
       log('audit cancelled', { auditId: audit.id, jobId });
+      return;
+    }
+    if (hb.leaseLost) {
+      // Another worker runs this job now: the pages left are its own.
+      log('audit taken over', { auditId: audit.id, jobId });
       return;
     }
 
@@ -116,15 +123,19 @@ export async function processPerformanceAudit(
     }
   }
 
-  await heartbeatJob(config, { jobId, workerId, lockTtlSeconds, progress: 95, progressStage: 'saving', status: 'processing' });
+  const saving = await heartbeatJob(config, { jobId, workerId, lockTtlSeconds, progress: 95, progressStage: 'saving', status: 'processing' });
+  if (saving.leaseLost) {
+    log('audit taken over', { auditId: audit.id, jobId });
+    return;
+  }
 
-  await sb.from('seo_performance_audits').update({
-    status: 'completed',
-    progress: 100,
-    progress_stage: 'completed',
-    pages_audited: audited,
-    finished_at: new Date().toISOString(),
-  }).eq('id', audit.id);
+  // Counted from the stored pages: an audit another worker began has pages this one never saw.
+  const { count: auditedInAll } = await sb
+    .from('seo_performance_results')
+    .select('id', { count: 'exact', head: true })
+    .eq('audit_id', audit.id)
+    .eq('status', 'completed');
+  await completeRun(sb, 'seo_performance_audits', audit.id, { pages_audited: auditedInAll ?? audited });
 
   await completeJob(config, { jobId, workerId });
   log('audit completed', { auditId: audit.id, jobId, audited, unavailable, total: pending.length });

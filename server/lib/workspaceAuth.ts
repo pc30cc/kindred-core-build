@@ -85,11 +85,13 @@ export function serverConfigOf(req: object): ServerConfig {
  *   - POST /api/auth/login independently checks `identity.status ===
  *     'disabled'` before ever minting a session, so a disabled account
  *     cannot acquire a NEW valid session through the normal login path.
- *   - The one session-creation path that bypasses login — admin
- *     impersonation (GET /api/auth/impersonate) — is separately gated: it
- *     rejects a disabled target before calling createSession() (see that
- *     route's own comment).
- * Given those three, the only remaining gap is a session minted by some
+ *   - Admin impersonation (GET /api/auth/impersonate), which creates a
+ *     session without a login, is separately gated: it rejects a disabled
+ *     target before calling createSession() (see that route's own comment).
+ *   - The session an accepted invitation opens (POST
+ *     /api/workspace-invitations/accept-new) reads the status first too
+ *     (issueSessionFor there).
+ * Given those, the only remaining gap is a session minted by some
  * FUTURE code path that neither goes through login nor gets swept by a
  * block — and closing that hypothetical by joining user_credentials.status
  * into this function would add a query to literally every authenticated

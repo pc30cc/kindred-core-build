@@ -107,6 +107,28 @@ function clarificationLine(policy: ClarificationPolicy): string {
   return '  - When a request is genuinely ambiguous, ask ONE short clarifying question instead of guessing or escalating.';
 }
 
+/** The most lines an Always or Never list holds (the Behavior page and its route accept as many). */
+const MAX_LIST_LINES = 40;
+/** Past the first dozen rules, how much text the workspace's rules may add up to. */
+const MAX_GUIDANCE_RULE_CHARS = 12_000;
+
+function guidanceRuleLine(g: GuidanceRule): string {
+  const body = (g.body || g.description || '').trim();
+  const label = `[${g.type}] ${g.title}`.trim();
+  return body ? `  - ${label}: ${body}` : `  - ${label}`;
+}
+
+/** The workspace's rules the prompt carries, in their order: what is logged as applied is these. */
+export function promptGuidanceRules(rules: readonly GuidanceRule[] | null | undefined): GuidanceRule[] {
+  const enabled = (rules || []).filter((g) => g && g.enabled !== false);
+  let used = 0;
+  const over = enabled.findIndex((g, i) => {
+    used += guidanceRuleLine(g).length;
+    return i >= 12 && used > MAX_GUIDANCE_RULE_CHARS;
+  });
+  return over < 0 ? enabled : enabled.slice(0, over);
+}
+
 export function buildSystemPrompt(
   s: AgentSettings,
   locale: string,
@@ -231,14 +253,10 @@ export function buildSystemPrompt(
   }
 
   // ── Guidance rules (workspace-configured, below safety) ──
-  const guidance = (opts.guidanceRules || []).filter((g) => g && g.enabled !== false);
+  const guidance = promptGuidanceRules(opts.guidanceRules);
   if (guidance.length) {
     lines.push('Workspace guidance rules (apply unless they conflict with the safety rules above):');
-    for (const g of guidance.slice(0, 12)) {
-      const body = (g.body || g.description || '').trim();
-      const label = `[${g.type}] ${g.title}`.trim();
-      lines.push(body ? `  - ${label}: ${body}` : `  - ${label}`);
-    }
+    for (const g of guidance) lines.push(guidanceRuleLine(g));
   }
 
   // ── Persona / tone / operator instructions ──
@@ -248,11 +266,11 @@ export function buildSystemPrompt(
   if ((ext as PersonaInstructions).personality) lines.push(`Personality: ${(ext as PersonaInstructions).personality}.`);
   if (ext.do_list?.length) {
     lines.push('Always:');
-    for (const item of ext.do_list.slice(0, 12)) lines.push(`  - ${item}`);
+    for (const item of ext.do_list.slice(0, MAX_LIST_LINES)) lines.push(`  - ${item}`);
   }
   if (ext.dont_list?.length) {
     lines.push('Never:');
-    for (const item of ext.dont_list.slice(0, 12)) lines.push(`  - ${item}`);
+    for (const item of ext.dont_list.slice(0, MAX_LIST_LINES)) lines.push(`  - ${item}`);
   }
   if (opts.topicSlug === 'pricing' && ext.pricing_instructions) {
     lines.push(`Pricing guidance: ${ext.pricing_instructions}`);

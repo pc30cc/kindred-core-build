@@ -587,8 +587,9 @@ The workspace AI card is gone (it wrote `workspace_provider_settings`, which
 the resolver never read). `GET /api/workspace-integrations/:ws/providers` and
 the PUT's answer carry `secretSet` (the names of the stored secrets), never
 `secrets`; the PUT keeps a stored secret sent blank or left out (`null`
-removes it), so the webhook card sends only a new signing key. Nothing on the
-server reads the AI row's or the webhook row's secrets.
+removes it). The webhook card is gone too (2026-12-23), and the PUT refuses
+`webhook`: no code ever sent an event to a workspace's own address. Nothing on
+the server reads the AI row's or an old webhook row's secrets.
 
 ### Rollout
 

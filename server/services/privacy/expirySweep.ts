@@ -77,7 +77,8 @@ export async function purgeOne(config: ServerConfig, job: ExpiredJobRow): Promis
         };
       }
       const r = await deleteWithConfig(policy.config, job.artifact_storage_key);
-      if (!r.success) {
+      // Not there any more (404) is as good as deleted.
+      if (!r.success && r.httpStatus !== 404) {
         return { ok: false, provider: policy.provider, reason: r.error || 'delete_failed' };
       }
       // Mirror worker.ts's upload-side logWorkspaceStorageUsage() call so a

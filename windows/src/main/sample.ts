@@ -199,8 +199,8 @@ export function sampleRequest(req: ApiRequest): ApiResult {
     let list = conversations
     if (queue === 'automated') list = list.filter((c) => c.ai === 'ai_managed')
     else if (queue === 'spam') list = []
-    else if (status) list = list.filter((c) => c.status === status)
-    if (q.needsHuman) list = list.filter((c) => c.ai === 'needs_human')
+    else if (status) list = list.filter((c) => status.split(',').includes(c.status))
+    if (q.needs_human) list = list.filter((c) => c.ai === 'needs_human')
     return ok({ conversations: list.map(conversationRow) })
   }
   if ((match = path.match(/^\/api\/conversations\/([^/]+)\/messages$/))) return ok({ messages: messages[match[1]] ?? [] })

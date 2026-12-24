@@ -4,6 +4,14 @@ import { contactDisplayName, type ContactDisplayT, type DisplayGeoInfo } from '@
 import { localizedLocationLabel } from '@/lib/geo/localizedGeo';
 import { flagEmoji } from '@/hooks/useVisitorNetwork';
 import { csvFile, readCsvText } from '../../../shared/csv';
+import { isContactExistsError } from '@/lib/contacts-api';
+import type { TranslationKey } from '@/i18n';
+
+/** What to tell the person when creating, importing or saving a contact failed. */
+export function contactSaveError(err: unknown, t: (key: TranslationKey) => string): string | undefined {
+  if (isContactExistsError(err)) return t('contacts.alreadyExists');
+  return err instanceof Error ? err.message : undefined;
+}
 
 export function getInitials(name?: string | null, email?: string | null): string {
   if (name && name.trim()) {

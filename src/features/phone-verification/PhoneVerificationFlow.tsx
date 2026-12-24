@@ -3,7 +3,7 @@
  * Contains zero provider knowledge: the platform's SMS vendor is chosen by
  * the super admin only and is never surfaced here.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toAsciiDigits } from '@/lib/asciiDigits';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
@@ -61,7 +61,10 @@ interface Props {
   context: PhoneVerificationContext;
   initialPhoneMasked?: string | null;
   initialResendAfterSeconds?: number;
-  /** Rehydrated from the server status so a reload never loses the OTP. */
+  /**
+   * Rehydrated from the server status so a reload never loses the OTP. The
+   * flow follows later answers itself: do not remount it (`key`) for them.
+   */
   initialChallengeId?: string | null;
   initialChallengeExpiresInSeconds?: number | null;
   initialRemainingAttempts?: number | null;
@@ -110,6 +113,33 @@ export function PhoneVerificationFlow({
   const resend = useResendPhoneVerification(context);
   const check = useCheckPhoneVerification(context);
   const cancel = useCancelPhoneVerification(context);
+
+  // Follow the server's status. An answer about the code on the screen only
+  // corrects its counters; what was typed and how it was sent stay. A code the
+  // status had not named before (sent from another tab, or a status that was
+  // read late) becomes the one on the screen. One this screen has left
+  // ("Change number", too many attempts) does not come back.
+  const namedChallenge = useRef(initialChallengeId);
+  useEffect(() => {
+    const isNew = initialChallengeId !== namedChallenge.current;
+    namedChallenge.current = initialChallengeId;
+    if (!initialChallengeId) return;
+    if (initialChallengeId !== challengeId) {
+      if (!isNew) return;
+      setChallengeId(initialChallengeId);
+      setMaskedPhone(initialPhoneMasked ?? null);
+      setCode('');
+      setChannel('sms');
+      setSentAt(null);
+    }
+    setCooldown(initialResendAfterSeconds);
+    setExpiresIn(initialChallengeExpiresInSeconds ?? 0);
+    setAttemptsLeft(initialRemainingAttempts);
+    setExpired(false);
+  }, [
+    challengeId, initialChallengeId, initialPhoneMasked, initialResendAfterSeconds,
+    initialChallengeExpiresInSeconds, initialRemainingAttempts,
+  ]);
 
   useEffect(() => {
     if (cooldown <= 0) return;

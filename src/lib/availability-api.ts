@@ -76,10 +76,12 @@ export function fetchAvailability(locale?: string) {
   return request<AvailabilityResponse>(`/api/availability${zoneQuery(locale)}`);
 }
 
+/** A keepalive request (a week of hours, far below the browsers' 64 KiB): one sent as the tab closes still arrives. */
 export function updateAvailability(updates: Partial<AvailabilityPrefs>, locale?: string) {
   return request<AvailabilityResponse>(`/api/availability${zoneQuery(locale)}`, {
     method: 'PATCH',
     body: JSON.stringify(updates),
+    keepalive: true,
   });
 }
 

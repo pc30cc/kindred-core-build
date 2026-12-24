@@ -419,7 +419,11 @@ uncounted time.
   arrives while the tab is still placing the call (its id not known yet: the
   placement's answer takes it). A tab's call screen stays above the panel as the
   member moves around in it; closing the tab ends the call through the
-  webhook.
+  webhook. Leaving the panel inside the tab (a sign-out, the Super Admin's
+  pages) hangs the call up, one still being placed or answered as soon as the
+  server says it is; a sign-out waits for that (2 s at most), because the
+  hang-up needs the session. A ring here is left to the member's other tabs
+  and phones.
 - Ending follows the apps' rule: the caller hangs up (`/hangup`); the callee
   declines while it rings and hangs up once its answer went through.
 - Missed: one toast across the member's open tabs (the push is the phones'):

@@ -1,4 +1,5 @@
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
+import { SettingsRequestError } from '@/lib/settingsErrors';
 /**
  * Phase 8H Completion — Workspace department management client.
  */
@@ -67,8 +68,9 @@ async function jsonFetch(path: string, init?: RequestInit) {
     },
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(text || `HTTP ${res.status}`);
+    // The code and the status, for a sentence in the panel's language (settingsErrorMessage).
+    const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+    throw new SettingsRequestError(typeof body?.error === 'string' ? body.error : `HTTP ${res.status}`, res.status);
   }
   return res.json();
 }

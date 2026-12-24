@@ -11,6 +11,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, StatusPill, type Tone } from '@/components/admin/AdminUi';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -46,7 +47,7 @@ export default function AdminPluginDetailPage() {
   const qc = useQueryClient();
   const BackIcon = dir === 'rtl' ? ArrowRight : ArrowLeft;
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['admin', 'plugins'],
     queryFn: () => adminPluginsApi.list(),
   });
@@ -79,6 +80,11 @@ export default function AdminPluginDetailPage() {
         <Skeleton className="h-72 rounded-xl" />
       </div>
     );
+  }
+
+  // Only a list that was read can say that a plugin is unknown.
+  if (isError && !data) {
+    return <div className="mx-auto w-full max-w-6xl p-4 md:p-6"><LoadFailed onRetry={() => void refetch()} /></div>;
   }
 
   if (!item) {

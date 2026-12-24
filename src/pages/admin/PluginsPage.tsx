@@ -19,6 +19,7 @@ import { ChannelsRuntimePanel } from '@/components/plugins/ChannelsRuntimePanel'
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Settings2, Plug, Power, Globe2, Wrench, ChevronRight, ChevronLeft } from 'lucide-react';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { AdminPageHeader, StatTile, StatusPill, type Tone } from '@/components/admin/AdminUi';
 
 const ROLLOUT_OPTIONS: PluginRolloutStatus[] = ['hidden', 'coming_soon', 'beta', 'public'];
@@ -31,7 +32,7 @@ export default function AdminPluginsPage() {
   const qc = useQueryClient();
   const Chevron = dir === 'rtl' ? ChevronLeft : ChevronRight;
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['admin', 'plugins'],
     queryFn: () => adminPluginsApi.list(),
   });
@@ -48,6 +49,9 @@ export default function AdminPluginsPage() {
   });
 
   const items = data?.items ?? [];
+  // A list that was not read is not an empty one.
+  const failed = isError && !data;
+  const count = (n: number) => (failed ? '—' : n);
   const categoryLabel = (c: string) => { const k = `plugins.category.${c}`; const v = t(k as TranslationKey); return v === k ? c : v; };
   const rolloutLabel = (opt: PluginRolloutStatus) => t(`adminPages.plugins.rollout.${opt}` as TranslationKey);
 
@@ -80,16 +84,18 @@ export default function AdminPluginsPage() {
       />
 
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <StatTile icon={Plug} label={t('adminPages.plugins.list.total')} value={items.length} loading={isLoading} />
-        <StatTile icon={Power} tone="success" label={t('adminPages.plugins.list.enabled')} value={items.filter((i) => i.enabled).length} loading={isLoading} />
-        <StatTile icon={Globe2} tone="sky" label={t('adminPages.plugins.list.public')} value={items.filter((i) => i.rolloutStatus === 'public').length} loading={isLoading} />
-        <StatTile icon={Wrench} tone="warning" label={t('adminPages.plugins.list.maintenance')} value={items.filter((i) => i.maintenanceMode).length} loading={isLoading} />
+        <StatTile icon={Plug} label={t('adminPages.plugins.list.total')} value={count(items.length)} loading={isLoading} />
+        <StatTile icon={Power} tone="success" label={t('adminPages.plugins.list.enabled')} value={count(items.filter((i) => i.enabled).length)} loading={isLoading} />
+        <StatTile icon={Globe2} tone="sky" label={t('adminPages.plugins.list.public')} value={count(items.filter((i) => i.rolloutStatus === 'public').length)} loading={isLoading} />
+        <StatTile icon={Wrench} tone="warning" label={t('adminPages.plugins.list.maintenance')} value={count(items.filter((i) => i.maintenanceMode).length)} loading={isLoading} />
       </div>
 
       {isLoading ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-80 rounded-xl" />)}
         </div>
+      ) : failed ? (
+        <LoadFailed onRetry={() => void refetch()} />
       ) : items.length === 0 ? (
         <Card className="p-10 text-center text-sm text-muted-foreground">{t('adminPages.plugins.list.empty')}</Card>
       ) : (

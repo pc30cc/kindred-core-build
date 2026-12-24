@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ExternalLink, Loader2, X } from 'lucide-react';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -22,7 +23,7 @@ import { useTranslation } from '@/i18n';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { adminSimpleBillingApi, type AdminCardTransfer } from '@/lib/adminSimpleBillingApi';
-import { ErrorState, Ltr, billingDate, money } from '@/pages/app/billing/shared';
+import { Ltr, billingDate, money } from '@/pages/app/billing/shared';
 import BankCard from '@/pages/app/billing/account/BankCard';
 import {
   EMPTY_CARD_TRANSFER,
@@ -33,7 +34,6 @@ import {
   type CardTransferStatus,
 } from '../../../../shared/cardTransfer';
 import { TOPUP_LIMITS } from '../../../../shared/simpleBilling';
-import { sbLabel } from './financeUi';
 
 type Filter = CardTransferStatus | 'all';
 const FILTERS: Filter[] = ['pending', 'approved', 'rejected', 'canceled', 'all'];
@@ -98,7 +98,7 @@ function SettingsCard() {
   };
 
   if (failed) {
-    return <ErrorState message={sbLabel(t, 'common.loadFailed')} onRetry={read} retryLabel={sbLabel(t, 'common.retry')} />;
+    return <LoadFailed onRetry={read} />;
   }
 
   return (
@@ -198,7 +198,7 @@ function ReceiptDialog({ item, onClose }: { item: AdminCardTransfer | null; onCl
         </DialogHeader>
         <div className="flex min-h-[320px] items-center justify-center overflow-hidden rounded-lg bg-muted">
           {failed ? (
-            <ErrorState message={sbLabel(t, 'common.loadFailed')} onRetry={() => setAttempt((n) => n + 1)} retryLabel={sbLabel(t, 'common.retry')} />
+            <LoadFailed onRetry={() => setAttempt((n) => n + 1)} />
           ) : !url ? (
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-hidden />
           ) : item?.receipt_mime === 'application/pdf' ? (
@@ -389,7 +389,7 @@ function Queue() {
       </CardHeader>
       <CardContent>
         {failed ? (
-          <ErrorState message={sbLabel(t, 'common.loadFailed')} onRetry={reload} retryLabel={sbLabel(t, 'common.retry')} />
+          <LoadFailed onRetry={reload} />
         ) : items === null ? (
           <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-hidden /></div>
         ) : rows.length === 0 ? (

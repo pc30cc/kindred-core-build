@@ -965,10 +965,22 @@
       } catch (_) { /* no room */ }
       return out;
     }
-    /** The operator's microphone is off (every one there is). */
+    /**
+     * The operator's microphone is off: every one there is, or none came
+     * within the 6 s it has to open (as in src/features/calls/remoteDevices.ts).
+     */
+    var opening = [];
     function opMuted(c) {
+      var r = c.lkRoom;
       var a = pubs(c).filter(function (b) { return b.kind === 'audio'; });
-      return a.length > 0 && a.every(function (b) { return b.isMuted; });
+      if (a.length || !r || !r.remoteParticipants.size || opening[0] !== r) opening = [r, Date.now()];
+      return a.length ? a.every(function (b) { return b.isMuted; }) : Date.now() - opening[1] > 6e3;
+    }
+    /** The operator's crossed microphone, beside the call's time. */
+    function opMic(ups, size) {
+      var off = el('span', { role: 'img', 'aria-label': t('operator_muted') }, [svg('mic-off', size, 2)]);
+      ups.push(function (c) { off.hidden = !opMuted(c); });
+      return off;
     }
     /** The operator's video, as the engine attached it (the first that shows, else the first); `off`: their camera is. */
     function remote(c) {
@@ -1300,15 +1312,13 @@
       var cam = vbt('cam', 'video', 22, 1.9, 'camera_off', toggleCam);
       ups.push(callToggle(mic, mic, null, ['mic', 'mic-off'], ['mute', 'unmute'], 22, 1.9, micOff));
       ups.push(callToggle(cam, cam, null, ['video', 'video-off'], ['camera_off', 'camera_on'], 22, 1.9, camOff));
-      var off = el('span', { role: 'img', 'aria-label': t('operator_muted') }, [svg('mic-off', 15, 2)]);
       ups.push(function (c) {
         rd.hidden = rl.hidden = sep.hidden = !recording(c);
-        off.hidden = !opMuted(c);
         setText(nm, c.operatorName || t('operator_label'));
         setText(num, since(c.callStartedAt));
       });
       var s = frame(ctrl, [
-        el('div', { class: 'vtop', 'data-focus': '' }, [rd, rl, sep, off, el('span', {}, [nm]), el('i', { class: 'sep' }), el('span', { class: 'num' }, [num])]),
+        el('div', { class: 'vtop', 'data-focus': '' }, [rd, rl, sep, opMic(ups, 15), el('span', {}, [nm]), el('i', { class: 'sep' }), el('span', { class: 'num' }, [num])]),
         camBanner(ups, ' gl'),
         pipBox(ups),
         el('div', { class: 'vdock' }, [mic, cam, vbt('end', 'hangup', 26, 2, 'end_call', endCall, 'end'), vbt('minimize', 'mini', 20, 1.9, 'minimize', minimize)]),
@@ -1411,12 +1421,14 @@
         mbtn('mbt', 'restore', 'restore_call', 'expand', 17, 2, restore),
         mbtn('mbt end', 'cancel', 'cancel_call', 'hangup', 20, 2.1, endCall),
       ]);
+      var ups = [];
+      function run(c) { ups.forEach(function (u) { u(c); }); }
       // Sf: a call; the whole bar restores, but for its own buttons
       var av = el('span', { class: 'av c1', 'aria-hidden': 'true' });
       var face = faceOf(av, 20);
       var sfN = el('b');
       var sfW = document.createTextNode('');
-      var sfT = el('small', {}, [sfW]);
+      var sfT = el('small', {}, [opMic(ups, 13), sfW]);
       var wvs = el('span', { class: 'wvs', 'aria-hidden': 'true' }, [el('i'), el('i'), el('i'), el('i'), el('i')]);
       var sfMic = mbtn('mbt', 'mute', 'mute', 'mic', 18, 2, toggleMic);
       var sf = el('div', { class: 'mc stage-bg', role: 'group', 'aria-label': t('in_call') }, [
@@ -1428,7 +1440,7 @@
       var feed = el('div', { class: 'feed', 'aria-hidden': 'true' });
       var rd = el('i', { class: 'rd', 'aria-hidden': 'true' });
       var sgW = document.createTextNode('');
-      var sgT = el('span', { class: 't' }, [sgW]);
+      var sgT = el('span', { class: 't' }, [opMic(ups, 13), sgW]);
       var sgMic = mbtn(null, 'mute', 'mute', 'mic', 15, 2, toggleMic);
       var sg = el('div', { class: 'mvid', role: 'group', 'aria-label': t('video_minimized') }, [
         feed, rd, mbtn('exp', 'restore', 'restore_call', 'expand', 14, 2.2, restore),
@@ -1457,6 +1469,7 @@
             setText(sfN, c.operatorName ? String(c.operatorName).trim().split(/\s+/)[0] : t('operator_label'));
             setText(sfW, since(c.callStartedAt));
             sfMicUp(c);
+            run(c);
             // CSS moves the bars until the engine's meter really runs (E20).
             toggle(wvs, 'live', !!c.audioMeterLive);
           },
@@ -1468,6 +1481,7 @@
             rd.hidden = !recording(c);
             setText(sgW, since(c.callStartedAt));
             sgMicUp(c);
+            run(c);
             if (r) hold(feed, prep(r.el, false, r.sid));
           },
         },

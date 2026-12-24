@@ -123,6 +123,30 @@ describe('the operator\'s microphone and camera', () => {
     expect([role().textContent, icon()]).toEqual([label, true]);
   });
 
+  it('an operator without a microphone is marked once it had its 6 s to open, until one comes', async () => {
+    const { m } = await talking('audio');
+    const room = m.lk!.room();
+    room.leave('op-a');
+    room.join('op-b', { mic: false });
+    const at = async (ms: number) => { m.setNow(NOW + ms); await next(1_000); return m.q('[data-screen="voice"] .rl')!.textContent; };
+    expect(await at(5_000)).toBe('Operator');
+    expect(await at(7_000)).toBe('Operator is muted');
+    room.join('op-c');
+    expect(await at(8_000)).toBe('Operator');
+  });
+
+  it.each(['audio', 'video'] as const)('the minimised %s call shows it too, by name for a screen reader', async (type) => {
+    const { m, room } = await talking(type);
+    m.ctrl.toggleOpen();
+    await settle();
+    const mark = () => m.q(`${type === 'audio' ? '.mc small' : '.mvid .t'} [role="img"][aria-label="Operator is muted"]`)!;
+    expect(mark().hasAttribute('hidden')).toBe(true);
+    room.mute('op-a', 'audio');
+    expect(mark().hasAttribute('hidden')).toBe(false);
+    room.mute('op-a', 'audio', true);
+    expect(mark().hasAttribute('hidden')).toBe(true);
+  });
+
   it('a camera switched off shows the operator\'s face, and the same video element comes back', async () => {
     const { m, room } = await talking('video');
     const screen = () => m.q('[data-screen="video"]')!;

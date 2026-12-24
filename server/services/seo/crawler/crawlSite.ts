@@ -201,7 +201,7 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
     if (totalBytes > limits.seo_max_total_bytes) { truncatedBy = 'max_total_bytes'; break; }
 
     // Against the pages found so far: a plan's number may be far above the
-    // site's own, an unlimited one always is. It does not go back when more are found.
+    // site's own. It does not go back when more are found.
     const total = Math.min(limits.seo_max_pages_per_crawl, pagesCrawled + queue.length);
     progress = Math.max(progress, Math.round((pagesCrawled / total) * 90));
 

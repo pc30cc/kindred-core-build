@@ -95,6 +95,9 @@ export interface ProviderRow {
   updated_by: string | null;
 }
 
+/** A provider no test has spoken of since its key or address changed. */
+const NOT_TESTED = { last_test_at: null, last_test_ok: null, last_test_error: null, last_test_latency_ms: null };
+
 const COLUMNS = 'provider, enabled, api_key_enc, api_key_fingerprint, base_url, org_id, options, last_test_at, last_test_ok, last_test_error, last_test_latency_ms, models_synced_at, updated_at, updated_by';
 
 /** What a browser may see of a provider: never a key, encrypted or not. */
@@ -356,7 +359,7 @@ export async function saveProvider(
 
   // The last test spoke of the former key or address.
   if (changed.some((column) => column !== 'enabled')) {
-    Object.assign(patch, { last_test_at: null, last_test_ok: null, last_test_error: null, last_test_latency_ms: null });
+    Object.assign(patch, NOT_TESTED);
   }
 
   const row = { provider, ...patch, updated_at: new Date().toISOString(), updated_by: actor.userId };
@@ -377,7 +380,7 @@ export async function removeProviderKey(config: ServerConfig, provider: string, 
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from(AI_PROVIDERS_TABLE)
-    .update({ api_key_enc: null, api_key_fingerprint: null, enabled: false, updated_at: new Date().toISOString(), updated_by: actor.userId })
+    .update({ api_key_enc: null, api_key_fingerprint: null, enabled: false, ...NOT_TESTED, updated_at: new Date().toISOString(), updated_by: actor.userId })
     .eq('provider', provider)
     .select('provider');
   if (error) {

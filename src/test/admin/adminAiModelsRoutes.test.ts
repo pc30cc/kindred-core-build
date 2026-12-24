@@ -354,6 +354,10 @@ describe('provider keys', () => {
     expect(state.tables.ai_platform_providers[0]).toMatchObject({ last_test_ok: true });
     await call('PUT', '/api/admin/ai/providers/openai', { apiKey: `${KEY}-2` });
     expect(state.tables.ai_platform_providers[0]).toMatchObject({ last_test_at: null, last_test_ok: null, last_test_latency_ms: null });
+    // Nor does it stay behind when the key is removed.
+    Object.assign(state.tables.ai_platform_providers[0], { last_test_at: new Date().toISOString(), last_test_ok: false });
+    await call('DELETE', '/api/admin/ai/providers/openai/key');
+    expect(state.tables.ai_platform_providers[0]).toMatchObject({ last_test_at: null, last_test_ok: null });
   });
 });
 

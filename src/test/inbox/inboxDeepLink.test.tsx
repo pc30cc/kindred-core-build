@@ -154,7 +154,7 @@ describe('a link opens its conversation', () => {
   it('and a change to the conversation is seen in it', async () => {
     net.byId.ELSEWHERE = row('ELSEWHERE', { assigned_to: 'someone-else' });
     await visit('/shop/inbox?c=ELSEWHERE');
-    expect(container.querySelector('button[aria-label="inbox.resolve"]')).toBeTruthy();
+    await waitFor(() => expect(container.querySelector('button[aria-label="inbox.resolve"]')).toBeTruthy());
     net.byId.ELSEWHERE = row('ELSEWHERE', { assigned_to: 'someone-else', status: 'resolved' });
     const { refreshConversations } = await import('@/hooks/inboxListCache');
     refreshConversations(qc, 'ws-1', ['ELSEWHERE']);

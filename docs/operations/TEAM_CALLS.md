@@ -136,7 +136,10 @@ for a `team_call` row.
 Other answers: `401` without a session, `403 forbidden` for the wrong side
 (the caller calling accept), `404 not_found`, `503
 entitlement_status_unavailable` when the plan (`team_calls`, voice, video)
-or the Voice & Video switches cannot be read. The `403
+or the Voice & Video switches cannot be read. A placement whose room cannot
+be made ends the call as `failed` and answers `503 provider_unreachable` when
+the call server did not answer ("try again" in the panel), `503
+provider_not_ready` when it is not set up. The `403
 upgrade_required` adds `capability` and `reason` (`plan` | `runtime`); the
 `422` adds `reason`, `max`, `used`. The apps show each of these as a failed
 call.

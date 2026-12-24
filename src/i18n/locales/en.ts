@@ -14208,6 +14208,7 @@ const en = {
       notAMember: "This colleague isn't an active member of the workspace.",
       planUnavailable: "The plan can't be checked right now. Try again shortly.",
       providerNotReady: "Calls aren't set up on this platform yet.",
+      providerUnreachable: "Calls aren't available right now. Try again in a moment.",
       connectFailed: "The call couldn't connect.",
       microphoneBlocked: 'Allow the microphone in your browser to talk.',
       network: 'No connection to the server. Check your internet and try again.',

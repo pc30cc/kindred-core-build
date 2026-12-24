@@ -908,6 +908,7 @@ describe('the error words', () => {
     expect(words(err(403, { error: 'not_a_member' }))).toMatch(/active member/);
     expect(words(err(503, { error: 'entitlement_status_unavailable' }))).toMatch(/plan can't be checked/);
     expect(words(err(503, { error: 'provider_not_ready' }))).toMatch(/aren't set up/);
+    expect(words(err(503, { error: 'provider_unreachable' }))).toMatch(/aren't available right now/);
     expect(words(err(0, { error: 'network' }))).toMatch(/No connection/);
     expect(words(err(500, { error: 'internal_error' }))).toBe("The call couldn't be placed. Try again.");
     expect(words(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }))).toMatch(/microphone/);

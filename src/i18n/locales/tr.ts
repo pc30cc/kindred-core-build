@@ -14189,6 +14189,7 @@ const tr: TranslationKeys = {
       notAMember: 'Bu iş arkadaşı çalışma alanının etkin bir üyesi değil.',
       planUnavailable: 'Plan şu anda kontrol edilemiyor. Biraz sonra tekrar deneyin.',
       providerNotReady: 'Aramalar bu platformda henüz kurulmadı.',
+      providerUnreachable: 'Aramalar şu anda kullanılamıyor. Biraz sonra tekrar deneyin.',
       connectFailed: 'Arama bağlanamadı.',
       microphoneBlocked: 'Konuşmak için tarayıcınızda mikrofona izin verin.',
       network: 'Sunucuya bağlantı yok. İnternetinizi kontrol edip tekrar deneyin.',

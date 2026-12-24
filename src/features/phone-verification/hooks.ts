@@ -120,7 +120,9 @@ export function useCheckPhoneVerification(ctx: PhoneVerificationContext) {
       checkPhoneVerification({ ...ctx, ...input }),
     onSuccess: () => {
       // Unlock the gated surface without a full page reload.
-      qc.invalidateQueries({ queryKey: phoneVerificationStatusKey(ctx) });
+      // One status is read under the workspace's id here and its slug there.
+      qc.invalidateQueries({ queryKey: ['phone-verification-status'] });
+      qc.invalidateQueries({ queryKey: ['workspace-alerts'] });
       qc.invalidateQueries({ queryKey: ['widget-settings'] });
       qc.invalidateQueries({ queryKey: ['workspace'] });
     },

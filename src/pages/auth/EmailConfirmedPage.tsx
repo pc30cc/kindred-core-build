@@ -140,13 +140,6 @@ export default function EmailConfirmedPage() {
                   {t('auth.login')}
                   <NavArrow className="w-5 h-5" />
                 </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => navigate('/auth/signup')}
-                  className="w-full h-11 rounded-xl"
-                >
-                  {t('auth.signup')}
-                </Button>
               </div>
             </div>
           )}

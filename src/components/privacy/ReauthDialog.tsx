@@ -13,6 +13,7 @@ import { Loader2, ShieldAlert } from 'lucide-react';
 import { reauthWithPassword } from '@/lib/privacy-api';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation } from '@/i18n';
+import { readableError } from '@/lib/errorText';
 
 interface Props {
   open: boolean;
@@ -38,7 +39,10 @@ export function ReauthDialog({ open, onOpenChange, onConfirmed, description }: P
     } catch (e) {
       toast({
         title: t('privacy.reauth.failedTitle'),
-        description: (e as Error)?.message || t('privacy.reauth.failedDescription'),
+        // 401: the password is not the account's own.
+        description: (e as { status?: number })?.status === 401
+          ? t('privacy.reauth.failedDescription')
+          : readableError(e),
         variant: 'destructive',
       });
     } finally {

@@ -6,7 +6,8 @@
  *
  * Each tab tells the others whose panel it shows whenever that is settled (a
  * page load, a sign-in, a sign-out). A tab that hears another answer than its
- * own, or comes back to the front, asks the server whose session it is:
+ * own, comes back to the front, or has a request answered 401
+ * (lib/accessWatch.ts), asks the server whose session it is:
  *   - somebody else's: the page is loaded again, as that person's;
  *   - nobody's: the tab signs out;
  *   - no answer: nothing changes.
@@ -16,6 +17,7 @@
 import { useEffect, useRef } from 'react';
 import type { AuthProvider } from '@/types/providers';
 import { isNativePlatform } from '@/lib/native';
+import { onAccessDoubt } from '@/lib/accessWatch';
 
 const CHANNEL = 'app-session-user';
 /** Coming back to the tab asks at most this often. */
@@ -64,7 +66,9 @@ export function useSessionAcrossTabs({ provider, userId, isLoading, onSignedOut 
     }
     document.addEventListener('visibilitychange', onReturn);
     window.addEventListener('focus', onReturn);
+    const stopWatching = onAccessDoubt('session', () => { void check(); });
     return () => {
+      stopWatching();
       channel.current?.close();
       channel.current = null;
       document.removeEventListener('visibilitychange', onReturn);

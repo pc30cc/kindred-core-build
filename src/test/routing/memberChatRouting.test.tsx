@@ -128,7 +128,7 @@ describe('MemberChatRoutingControls', () => {
     fail = 'member_not_found';
     const { sw, max } = await mount({ max_concurrent_chats: 3 });
     fireEvent.click(sw);
-    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith('Could not save chat routing', { description: 'Something went wrong. Please try again.' }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith('Could not save chat routing', { description: 'This person is no longer a member of the workspace.' }));
     expect(sw.getAttribute('aria-checked')).toBe('true');
     typeMax(max, '9');
     await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(2));

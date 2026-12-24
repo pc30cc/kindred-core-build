@@ -118,6 +118,7 @@ import {
 } from '../services/messageSync.js';
 import { isConversationId, parseConversationIds } from '../services/conversationIds.js';
 import { recordOperatorActivity } from '../services/widget/operatorActivity.js';
+import { isLoginAsUserRequest } from '../services/auth/requestSession.js';
 import { queueTranscript } from '../services/notificationEmail/producers.js';
 import { operatorLocale } from '../services/operatorLocale.js';
 import { readListSummaries } from '../services/conversationListSummaries.js';
@@ -382,7 +383,7 @@ conversationsRouter.post('/:conversationId/take-over', async (req, res) => {
     previousAiState: conv.ai_state ?? null,
   });
   if ('heldBy' in taken) return res.status(409).json({ error: 'already_assigned', assigned_to: taken.heldBy });
-  recordOperatorActivity(workspaceId, auth.userId);
+  if (!(await isLoginAsUserRequest(config, req))) recordOperatorActivity(workspaceId, auth.userId);
   return res.json({ ok: true });
 });
 
@@ -898,7 +899,7 @@ conversationsRouter.post('/send-message', async (req, res) => {
 
     // Whoever answers is at work, whichever app they use: routing counts them
     // as active. ("Seen" does not: an open chat marks it by itself.)
-    recordOperatorActivity(parsed.data.workspace_id, auth.userId);
+    if (!(await isLoginAsUserRequest(config, req))) recordOperatorActivity(parsed.data.workspace_id, auth.userId);
 
     // Split Send — optional status transition, applied ONLY now that the
     // message really exists AND the transport accepted it. Shared by every
@@ -1517,7 +1518,7 @@ conversationsRouter.post('/:id/claim', async (req, res) => {
         assigned_to: result.assignedTo,
       });
     }
-    recordOperatorActivity(parsed.data.workspace_id, auth.userId);
+    if (!(await isLoginAsUserRequest(config, req))) recordOperatorActivity(parsed.data.workspace_id, auth.userId);
     if (result.alreadyHeld) return res.json({ ok: true, assigned_to: auth.userId });
     // Taken during a pre-chat wait: the wait ends with it, as with the first
     // reply's claim (claimUnassigned). The flag was read before the claim;

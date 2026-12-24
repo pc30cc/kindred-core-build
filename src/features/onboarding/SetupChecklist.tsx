@@ -11,7 +11,8 @@
  * composer's, and it stands above the panel's own bars at the bottom (the
  * e-mail and phone verification notices, a page's save bar marked
  * `data-bottom-bar`), never over their buttons. When everything is done it
- * says so and can be closed for good.
+ * says so and can be closed for good. It stands over the page and under the
+ * shell's own header and side menu (z-30), whose menus open over it.
  */
 import { useEffect, useId, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -126,7 +127,7 @@ export function SetupChecklist({
     writeFolded(workspaceId, next);
   };
 
-  const position = 'fixed end-4 z-40 bottom-[calc(76px+env(safe-area-inset-bottom))] md:bottom-5';
+  const position = 'fixed end-4 z-20 bottom-[calc(76px+env(safe-area-inset-bottom))] md:bottom-5';
 
   if (folded) {
     return (

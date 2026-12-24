@@ -34,6 +34,7 @@ import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Switch } from '@/components/ui/switch';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { toast } from '@/lib/toast';
 import {
   Loader2,
@@ -285,6 +286,9 @@ export default function AiBillingPage() {
       </div>
     );
   }
+
+  // Nothing was read yet: the mode, the prices and the tables below are not known.
+  if (!updatedAt) return <LoadFailed title={t('common.loadFailed')} onRetry={load} />;
 
   const enforced = overview?.mode === 'ENFORCED';
   const checklist = health?.validationChecklist || {};

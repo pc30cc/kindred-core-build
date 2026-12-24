@@ -432,7 +432,11 @@ export default function InvitePage() {
   if (state === 'invalid') {
     return card(<XCircle className="h-8 w-8 text-destructive" />,
       t('invite.invalidTitle'),
-      t('invite.invalidBody'));
+      t('invite.invalidBody'),
+      // Used already, for one: its person has a panel, or an account to sign in with.
+      <Button className="w-full" onClick={() => navigate(user ? '/app' : '/auth/login')}>
+        {t(user ? 'invite.goToPanel' : 'invite.goToLogin')}
+      </Button>);
   }
 
   if (state === 'seat_limit_reached') {
@@ -568,8 +572,9 @@ export default function InvitePage() {
         <CardContent className="space-y-4">
           {!existingContinuation ? <><div className="space-y-2">
             <Label htmlFor="pw">{t('invite.password')}</Label>
-            <Input id="pw" type="password" value={password} autoComplete="new-password"
+            <Input id="pw" type="password" value={password} autoComplete="new-password" aria-describedby="pw-hint"
                    onChange={(e) => { bumpRev('accept_new'); setPassword(canonicalPassword(e.target.value)); }} />
+            <p id="pw-hint" className="text-xs text-muted-foreground">{t('invite.passwordHint')}</p>
           </div>
           <div className="space-y-2">
             <Label htmlFor="pw2">{t('invite.confirmPassword')}</Label>

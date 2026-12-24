@@ -134,7 +134,7 @@ internalQaRouter.post('/playground/test', requireModule('ai_assistant'), async (
     return res.status(400).json({ error: 'invalid_params', details: parsed.error.flatten().fieldErrors });
   }
   const { workspaceId, question, locale, guidanceOverride, modelOverride, modelProvider } = parsed.data;
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeMember(req, res, config, workspaceId, { write: true });
   if (!auth) return;
 
   let modelConfig: AIConfig | undefined;
@@ -211,7 +211,7 @@ internalQaRouter.post('/debug/retrieval', async (req: Request, res: Response) =>
   const parsed = debugRetrievalSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params', details: parsed.error.flatten().fieldErrors });
   const { workspaceId, message, locale, pageContext } = parsed.data;
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeMember(req, res, config, workspaceId, { write: true });
   if (!auth) return;
   if (!checkDebugRateLimit(workspaceId, auth.userId)) {
     return res.status(429).json({ error: 'debug_rate_limited', message: `Limit ${DEBUG_LIMIT} runs per 5 minutes per user.` });
@@ -319,7 +319,7 @@ internalQaRouter.post('/test-run', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'invalid_params', details: parsed.error.flatten().fieldErrors });
   }
   const { workspaceId, message, pageUrl, visitorLocale } = parsed.data;
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeMember(req, res, config, workspaceId, { write: true });
   if (!auth) return;
   if (!checkPlaygroundRateLimit(workspaceId, auth.userId)) {
     return res.status(429).json({ error: 'playground_rate_limited' });
@@ -359,7 +359,7 @@ internalQaRouter.post('/debug/run-test', async (req: Request, res: Response) => 
   const parsed = e6DebugRunSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params', details: parsed.error.flatten().fieldErrors });
   const { workspaceId, message, locale, pageContext, callLLM } = parsed.data;
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeMember(req, res, config, workspaceId, { write: true });
   if (!auth) return;
   if (!checkE6TestRateLimit(workspaceId, auth.userId)) {
     return res.status(429).json({ error: 'test_rate_limited', limit: E6_TEST_LIMIT, window_ms: E6_TEST_WINDOW });
@@ -515,7 +515,7 @@ internalQaRouter.post('/test-cases/:id/run', async (req: Request, res: Response)
   const sb = getServiceClient(config);
   const { data: tc } = await sb.from('ai_agent_test_cases').select('*').eq('id', req.params.id).maybeSingle();
   if (!tc) return res.status(404).json({ error: 'not_found' });
-  const auth = await authorizeMember(req, res, config, tc.workspace_id);
+  const auth = await authorizeMember(req, res, config, tc.workspace_id, { write: true });
   if (!auth) return;
   if (!checkE6TestRateLimit(tc.workspace_id, auth.userId)) {
     return res.status(429).json({ error: 'test_rate_limited', limit: E6_TEST_LIMIT, window_ms: E6_TEST_WINDOW });
@@ -558,7 +558,7 @@ internalQaRouter.post('/test-cases/run-bulk', async (req: Request, res: Response
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params' });
   const { workspaceId, ids } = parsed.data;
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeMember(req, res, config, workspaceId, { write: true });
   if (!auth) return;
   if (ids && ids.length > E6_BULK_MAX_CASES) {
     return res.status(400).json({ error: 'bulk_too_many_cases', max: E6_BULK_MAX_CASES });
@@ -1329,7 +1329,7 @@ internalQaRouter.post('/test-ai', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'invalid_params', details: parsed.error.flatten().fieldErrors });
   }
   const { workspaceId, message, locale, pageContext } = parsed.data;
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeMember(req, res, config, workspaceId, { write: true });
   if (!auth) return;
   if (!checkPlaygroundRateLimit(workspaceId, auth.userId)) {
     return res.status(429).json({ error: 'test_ai_rate_limited' });

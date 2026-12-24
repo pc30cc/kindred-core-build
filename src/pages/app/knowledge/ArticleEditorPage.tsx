@@ -5,7 +5,7 @@ import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
 import { useAuth } from '@/features/auth/AuthContext';
-import { useKBArticle, useCreateKBArticle, useUpdateKBArticle, useKBLockedText, isKBArticleLocked } from '@/hooks/useKnowledgeBase';
+import { useKBArticle, useCreateKBArticle, useUpdateKBArticle, useKBLockedText, useKBPermissions, isKBArticleLocked } from '@/hooks/useKnowledgeBase';
 import { KnowledgeBaseApiError } from '@/lib/knowledge-base-api';
 import { kbArticleSlug, kbSlugHasName } from '../../../../shared/kbArticleSlug';
 import { Button } from '@/components/ui/button';
@@ -91,6 +91,9 @@ export default function ArticleEditorPage() {
   // (the server refuses the PATCH with 403 kb_article_locked).
   const locked = !isNew && isKBArticleLocked(existing);
   const lockedText = useKBLockedText();
+  // Who may not write articles opens a saved one to read, and no empty form.
+  const may = useKBPermissions(workspace?.id);
+  const readOnly = locked || !may.manage;
 
   const emptyForm: FormData = {
     title: '', slug: '', content: '', excerpt: '', locale: activeLocales[0] || 'en', status: 'draft',
@@ -149,7 +152,7 @@ export default function ArticleEditorPage() {
    * separate per-article visibility toggle, so this is always true.
    */
   const handleSave = async () => {
-    if (locked) return;
+    if (readOnly) return;
     // NOTE: `used_by_ai` is intentionally NOT part of the payload so editing
     // an article never overwrites the AI-consumption flag.
     const payload: KnowledgeBaseArticleInput = {
@@ -179,7 +182,7 @@ export default function ArticleEditorPage() {
       const err = e instanceof KnowledgeBaseApiError ? e : null;
       const description =
         err?.code === 'knowledge_base_permission_denied'
-          ? t('knowledgeBase.editor.permissionDenied')
+          ? t(err.permission === 'can_publish_knowledge_base' ? 'knowledgeBase.editor.permissionDenied' : 'knowledgeBase.editor.manageDenied')
           : err?.code === 'kb_article_locked'
             ? lockedText('saveBlocked')
           : err?.code === 'invalid_author'
@@ -195,6 +198,16 @@ export default function ArticleEditorPage() {
     }
   };
 
+  if (isNew && !may.manage) {
+    return (
+      <div className="py-16 text-center" dir={dir}>
+        <p className="text-sm text-muted-foreground mb-4">{t('knowledgeBase.editor.manageDenied')}</p>
+        <Button variant="outline" onClick={goBack} className="gap-2">
+          <BackIcon className="h-4 w-4" />{t('knowledgeBase.editor.back')}
+        </Button>
+      </div>
+    );
+  }
   if (!isNew && articleLoading) {
     return (
       <div className="flex h-64 items-center justify-center">
@@ -225,7 +238,7 @@ export default function ArticleEditorPage() {
         <div className="px-4 sm:px-6 py-4 border-b border-border flex items-center gap-2 bg-secondary/30">
           <FileText className="w-4 h-4 text-primary" />
           <h1 className="text-base font-semibold text-foreground">
-            {isNew ? t('knowledgeBase.newArticle') : t('knowledgeBase.editor.editTitle')}
+            {isNew ? t('knowledgeBase.newArticle') : may.manage ? t('knowledgeBase.editor.editTitle') : t('knowledgeBase.editor.view')}
           </h1>
         </div>
 
@@ -236,8 +249,8 @@ export default function ArticleEditorPage() {
               <span>{lockedText('editorNotice')}</span>
             </div>
           )}
-          {/* A locked article is shown read-only: every field is disabled. */}
-          <fieldset disabled={locked} className="space-y-4 min-w-0">
+          {/* Shown read-only (locked, or not theirs to write): every field is disabled. */}
+          <fieldset disabled={readOnly} className="space-y-4 min-w-0">
           <div>
             <label className="text-xs font-medium text-muted-foreground mb-1.5 block">
               {t('knowledgeBase.editor.titleLabel')} <span className="text-destructive">*</span>
@@ -247,11 +260,11 @@ export default function ArticleEditorPage() {
 
           <div>
             <label className="text-xs font-medium text-muted-foreground mb-1.5 block">{t('knowledgeBase.editor.contentLabel')}</label>
-            {/* The editor has no read-only mode: a locked article's body can't be focused. */}
-            <div className={locked ? 'pointer-events-none opacity-80' : undefined} aria-disabled={locked || undefined}>
+            {/* The editor has no read-only mode: a read-only article's body can't be focused. */}
+            <div className={readOnly ? 'pointer-events-none opacity-80' : undefined} aria-disabled={readOnly || undefined}>
               <RichTextEditor
                 value={form.content}
-                onChange={(html) => { if (!locked) setForm((p) => ({ ...p, content: html })); }}
+                onChange={(html) => { if (!readOnly) setForm((p) => ({ ...p, content: html })); }}
                 placeholder={t('knowledgeBase.editor.contentPlaceholder')}
                 dir={dir}
               />
@@ -273,7 +286,7 @@ export default function ArticleEditorPage() {
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="draft">{t('knowledgeBase.draft')}</SelectItem>
-                  <SelectItem value="published">{t('knowledgeBase.published')}</SelectItem>
+                  <SelectItem value="published" disabled={!may.publish}>{t('knowledgeBase.published')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -337,8 +350,8 @@ export default function ArticleEditorPage() {
           </fieldset>
 
           <div className="flex items-center justify-end gap-3 pt-2 border-t border-border">
-            <Button variant="outline" onClick={goBack}>{t('common.cancel')}</Button>
-            <Button
+            <Button variant="outline" onClick={goBack}>{may.manage ? t('common.cancel') : t('knowledgeBase.editor.back')}</Button>
+            {may.manage && <Button
               onClick={handleSave}
               disabled={locked || createArticle.isPending || updateArticle.isPending || !form.title}
               title={locked ? lockedText('tooltip') : undefined}
@@ -348,7 +361,7 @@ export default function ArticleEditorPage() {
                 : form.status === 'published'
                   ? t('knowledgeBase.editor.publishAction')
                   : id ? t('common.save') : t('common.create')}
-            </Button>
+            </Button>}
           </div>
         </div>
       </div>

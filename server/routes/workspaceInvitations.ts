@@ -54,6 +54,7 @@ import {
 } from '../services/invitations/tokens.js';
 import { toAsciiDigits } from '../services/phoneVerification/phone.js';
 import { findIdentityById, isEmailVerified } from '../services/auth/identity.js';
+import { areHiddenFromEachOther } from '../services/teamVisibility.js';
 import { returnEmailQuota, takeEmailQuota, type EmailQuota, type EmailQuotaVerdict } from '../services/email/sendQuota.js';
 import {
   peekCommitted,
@@ -403,6 +404,41 @@ async function takeInvitationMail(
   return uses;
 }
 
+/**
+ * Whether [email] already belongs to a member of the workspace (its owner
+ * included): an invitation could add nothing, the role of a member stays when
+ * they accept one. A suspended member has a code of their own: what they need
+ * is the suspension lifted. A member hidden from the inviter
+ * (services/teamVisibility.ts) is not named, and a read that failed says
+ * nothing: the invitation then goes its usual way.
+ */
+async function memberByEmail(
+  config: ServerConfig,
+  workspaceId: string,
+  actorId: string,
+  email: string,
+): Promise<'ALREADY_MEMBER' | 'MEMBER_SUSPENDED' | null> {
+  try {
+    const sb = getServiceClient(config);
+    const { data: profile, error: profileError } = await sb.from('profiles').select('id').eq('email', email).maybeSingle();
+    if (profileError) throw new Error(profileError.message);
+    const personId = (profile as { id?: string } | null)?.id;
+    if (!personId) return null;
+    const [{ data: member, error: memberError }, { data: workspace, error: workspaceError }] = await Promise.all([
+      sb.from('workspace_members').select('suspended_at').eq('workspace_id', workspaceId).eq('user_id', personId).maybeSingle(),
+      sb.from('workspaces').select('owner_id').eq('id', workspaceId).maybeSingle(),
+    ]);
+    if (memberError || workspaceError) throw new Error((memberError ?? workspaceError)?.message);
+    const owner = (workspace as { owner_id?: string | null } | null)?.owner_id === personId;
+    if (!member && !owner) return null;
+    if (await areHiddenFromEachOther(config, workspaceId, actorId, personId)) return null;
+    return !owner && (member as { suspended_at?: string | null } | null)?.suspended_at ? 'MEMBER_SUSPENDED' : 'ALREADY_MEMBER';
+  } catch (e) {
+    console.error('[workspace-invitations] membership of the invited address not read:', (e as Error)?.message);
+    return null;
+  }
+}
+
 const createSchema = z.object({
   workspaceId: z.string().uuid(),
   firstName: z.string().trim().min(1).max(80),
@@ -486,10 +522,12 @@ workspaceInvitationsRouter.post('/', requireOrigin, rejectTokenInUrl, requireUse
   const body = parsed.data;
   const config = cfg(req);
   if (!(await requireInvitationManager(req, res, body.workspaceId))) return;
+  const email = body.email.toLowerCase();
+  const member = await memberByEmail(config, body.workspaceId, authUserOf(req).id, email);
+  if (member) return res.status(409).json({ error: member });
   const uses = await takeInvitationMail(config, res, body.workspaceId, authUserOf(req).id);
   if (!uses) return;
 
-  const email = body.email.toLowerCase();
   const manualToken = randomToken();
   const expiry = resolveExpiry(body.expiresInDays, body.neverExpires);
 
@@ -657,6 +695,9 @@ workspaceInvitationsRouter.patch('/:id', requireOrigin, rejectTokenInUrl, requir
   // An edit that names no expiry keeps the invitation's own.
   const keepsExpiry = body.expiresInDays === undefined && body.neverExpires === undefined && !!inv.expiresAt;
   let uses: InvitationUses = [];
+  // Another address is another person: the same rule as a new invitation.
+  const member = inv.email !== email ? await memberByEmail(config, inv.workspaceId, authUserOf(req).id, email) : null;
+  if (member) return res.status(409).json({ error: member });
   if (contactChanged) {
     if (!(await isEmailVerified(config, authUserOf(req).id))) {
       return res.status(403).json({ error: 'email_verification_required' });

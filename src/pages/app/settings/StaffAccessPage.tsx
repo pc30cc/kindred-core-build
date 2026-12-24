@@ -32,6 +32,7 @@ import {
 import { useTranslation } from '@/i18n';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { SeatLockedBadge, SeatLockedSummary } from '@/components/members/SeatLocked';
+import { MemberActionConfirm, type MemberAction } from '@/components/members/MemberActionConfirm';
 import { isSeatLocked, type SeatLockable } from '@/hooks/useOwnSeat';
 import { useAuth } from '@/features/auth/AuthContext';
 
@@ -152,6 +153,9 @@ export default function StaffAccessPage() {
     },
     onError: failed,
   });
+
+  // Suspending and removing ask first; lifting a suspension does not.
+  const [asking, setAsking] = useState<MemberAction | null>(null);
 
   // Banning keeps the membership row (history/audit intact) but the server
   // denies every workspace capability while the ban is active.
@@ -341,7 +345,9 @@ export default function StaffAccessPage() {
                           </DropdownMenuItem>
                         ))}
                         <DropdownMenuItem
-                          onClick={() => setBan.mutate({ memberId: m.id, suspended: !m.suspended_at })}
+                          onClick={() => (m.suspended_at
+                            ? setBan.mutate({ memberId: m.id, suspended: false })
+                            : setAsking({ kind: 'ban', memberId: m.id, name: m.profile?.full_name || m.profile?.email || '—' }))}
                         >
                           {m.suspended_at
                             ? <ShieldCheck className="w-3.5 h-3.5 me-2" />
@@ -349,7 +355,7 @@ export default function StaffAccessPage() {
                           {t(m.suspended_at ? 'memberBan.unbanAction' : 'memberBan.banAction')}
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          onClick={() => removeMember.mutate(m.id)}
+                          onClick={() => setAsking({ kind: 'remove', memberId: m.id, name: m.profile?.full_name || m.profile?.email || '—' })}
                           className="text-destructive focus:text-destructive"
                         >
                           <Trash2 className="w-3.5 h-3.5 me-2" />
@@ -364,6 +370,16 @@ export default function StaffAccessPage() {
           </div>
         )}
       </Card>
+
+      <MemberActionConfirm
+        action={asking}
+        onCancel={() => setAsking(null)}
+        onConfirm={({ kind, memberId }) => {
+          setAsking(null);
+          if (kind === 'ban') setBan.mutate({ memberId, suspended: true });
+          else removeMember.mutate(memberId);
+        }}
+      />
 
       {wsId && <InvitationManagement workspaceId={wsId} mode="staff" />}
 

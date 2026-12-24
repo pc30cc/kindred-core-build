@@ -41,7 +41,12 @@ import { INBOX_NOT_ALLOWED, mayUseInbox } from '../lib/inboxAccess.js';
 import { readRows } from '../lib/pagedRows.js';
 import { CONTACT_EMAIL, CONTACT_ROW_LIMITS } from '../../shared/contactRow.js';
 import { storedEmail, storedPhone, withoutKnownContacts } from '../services/contactIdentifiers.js';
-import { isContactIdentityConflict } from '../services/widget/claimedIdentity.js';
+import {
+  IDENTIFIER_COLUMNS,
+  isContactIdentityConflict,
+  metadataWithoutRemoved,
+  type IdentifierColumn,
+} from '../services/widget/claimedIdentity.js';
 import { hydrateContactAvatars, hydrateUserAvatars } from '../services/storage/urlResolver.js';
 import { operatorLocale } from '../services/operatorLocale.js';
 import { withOperatorSystemBody } from '../services/operatorSystemText.js';
@@ -65,24 +70,32 @@ const TEAM_METADATA_KEYS = ['company', 'org', 'organization'] as const;
  * The metadata to store when the team saves a contact: what the row holds NOW,
  * with only the company taken from what was sent (none in it: the field was
  * emptied). The page sends the whole metadata it read earlier, and the widget
- * or a store may have written there since. `metadata: null` when nothing
+ * or a store may have written there since. An e-mail or phone the team
+ * `emptied` leaves the metadata with its field. `metadata: null` when nothing
  * changes.
  */
 async function metadataWithTeamPart(
   sb: ReturnType<typeof getServiceClient>,
   contactId: string,
-  sent: Record<string, unknown>,
+  sent: Record<string, unknown> | undefined,
+  emptied: readonly IdentifierColumn[],
 ): Promise<{ metadata: Record<string, unknown> | null; error: { message: string } | null }> {
-  const { data, error } = await sb.from('contacts').select('metadata').eq('id', contactId).single();
+  const { data, error } = await sb.from('contacts').select('email, phone, metadata').eq('id', contactId).single();
   if (error || !data) return { metadata: null, error: error ?? { message: 'not_found' } };
-  const stored = (data as { metadata: Record<string, unknown> | null }).metadata ?? {};
-  const next = { ...stored };
+  const row = data as { email: string | null; phone: string | null; metadata: Record<string, unknown> | null };
+  const stored = row.metadata ?? {};
+  let next = { ...stored };
   let changed = false;
-  for (const key of TEAM_METADATA_KEYS) {
+  for (const key of sent ? TEAM_METADATA_KEYS : []) {
     const value = typeof sent[key] === 'string' ? sent[key].trim() : '';
     if (value) next[key] = value;
     else delete next[key];
     changed ||= stored[key] !== next[key];
+  }
+  for (const column of emptied) {
+    if (!row[column]) continue; // it was empty already
+    next = metadataWithoutRemoved(row, next, column);
+    changed = true;
   }
   return { metadata: changed ? next : null, error: null };
 }
@@ -184,8 +197,9 @@ async function authorizeWorkspaceMember(
   res,
   _config: ServerConfig,
   workspaceId: string,
+  opts: { write?: boolean } = {},
 ): Promise<{ userId: string; role: string | null } | null> {
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, opts);
   if (!auth) return null;
   // Workspace role drives the raw-IP decision (see networkProfile.ts).
   return { userId: auth.userId, role: auth.role };
@@ -233,7 +247,7 @@ contactsRouter.post('/', async (req, res) => {
         issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
       });
     }
-    const auth = await authorizeWorkspaceMember(req, res, config, parsed.data.workspace_id);
+    const auth = await authorizeWorkspaceMember(req, res, config, parsed.data.workspace_id, { write: true });
     if (!auth) return;
 
     // Plan gate: manual contact creation must be entitled, and so must any
@@ -283,7 +297,7 @@ contactsRouter.post('/bulk', async (req, res) => {
         issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
       });
     }
-    const auth = await authorizeWorkspaceMember(req, res, config, parsed.data.workspace_id);
+    const auth = await authorizeWorkspaceMember(req, res, config, parsed.data.workspace_id, { write: true });
     if (!auth) return;
     if (!(await contactsPlanAllows(req, res, config, parsed.data.workspace_id, [
       'contact_import',
@@ -382,16 +396,14 @@ async function loadAndAuthorizeContact(
   config: ServerConfig,
   sb: ReturnType<typeof getServiceClient>,
   contactId: string,
-  opts: { manage?: boolean } = {},
+  opts: { manage?: boolean; write?: boolean } = {},
 ): Promise<{ contact: ContactRow; userId: string | null; inbox: boolean } | null> {
   const { data: contact } = await sb.from('contacts').select('*').eq('id', contactId).maybeSingle();
   if (!contact) {
     res.status(404).json({ error: 'not_found' });
     return null;
   }
-  const auth = opts.manage
-    ? await authorizeWorkspaceAccess(req, res, contact.workspace_id, { manage: true })
-    : await authorizeWorkspaceAccess(req, res, contact.workspace_id);
+  const auth = await authorizeWorkspaceAccess(req, res, contact.workspace_id, opts);
   if (!auth) return null;
   return { contact, userId: auth.userId ?? null, inbox: mayUseInbox(auth) };
 }
@@ -558,7 +570,7 @@ contactsRouter.patch('/:id', async (req, res) => {
       });
     }
     const sb = getServiceClient(config);
-    const loaded = await loadAndAuthorizeContact(req, res, config, sb, req.params.id);
+    const loaded = await loadAndAuthorizeContact(req, res, config, sb, req.params.id, { write: true });
     if (!loaded) return;
     // Editing is a plan feature; so are the tags and notes it may carry.
     const features = ['contact_edit'];
@@ -568,7 +580,10 @@ contactsRouter.patch('/:id', async (req, res) => {
     if (await refuseLockedContact(res, config, loaded.contact)) return;
 
     const { metadata: sentMetadata, ...fields } = parsed.data;
-    const team = sentMetadata ? await metadataWithTeamPart(sb, req.params.id, sentMetadata) : { metadata: null, error: null };
+    const emptied = IDENTIFIER_COLUMNS.filter((column) => column in fields && !fields[column]);
+    const team = sentMetadata || emptied.length
+      ? await metadataWithTeamPart(sb, req.params.id, sentMetadata, emptied)
+      : { metadata: null, error: null };
     if (team.error) return res.status(500).json({ error: team.error.message });
 
     const { data, error } = await sb
@@ -594,7 +609,7 @@ contactsRouter.delete('/:id', async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
     const sb = getServiceClient(config);
-    const loaded = await loadAndAuthorizeContact(req, res, config, sb, req.params.id);
+    const loaded = await loadAndAuthorizeContact(req, res, config, sb, req.params.id, { write: true });
     if (!loaded) return;
 
     // Deleting stays open for a locked contact (an erasure request, or making
@@ -638,7 +653,7 @@ contactsRouter.post('/bulk-delete', async (req, res) => {
       return res.status(400).json({ error: 'mixed_workspace_batch' });
     }
     const [workspaceId] = workspaceIds;
-    const auth = await authorizeWorkspaceMember(req, res, config, workspaceId);
+    const auth = await authorizeWorkspaceMember(req, res, config, workspaceId, { write: true });
     if (!auth) return;
     if (!(await contactsPlanAllows(req, res, config, workspaceId, ['bulk_contact_actions']))) return;
 

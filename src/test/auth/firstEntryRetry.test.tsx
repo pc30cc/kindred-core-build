@@ -28,6 +28,7 @@ describe('the verify-your-email screen of the first entry', () => {
       .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ error: 'email_verification_required' }) })
       .mockResolvedValue({ ok: true, status: 200, json: async () => ({ ok: true }) });
     vi.stubGlobal('fetch', fetchMock);
+    const provisions = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/workspaces/provision-account')).length;
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     render(
       <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
@@ -35,9 +36,9 @@ describe('the verify-your-email screen of the first entry', () => {
       </MemoryRouter>,
     );
     await screen.findByText(en.auth.checkEmailTitle);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(provisions()).toBe(1);
     fireEvent.click(screen.getByRole('button', { name: en.workspaceRedirect.tryAgain }));
     await settle();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(provisions()).toBe(2);
   });
 });

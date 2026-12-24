@@ -89,3 +89,14 @@ describe('contact deletion', () => {
     expect(password().value).toBe('');
   });
 });
+
+describe('contact export', () => {
+  it('with nowhere to put the file, a sentence sends the person to support', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => (init?.method === 'POST'
+      ? new Response(JSON.stringify({ error: 'Exports are not available right now', code: 'EXPORT_UNAVAILABLE' }), { status: 409 })
+      : new Response(JSON.stringify({ jobs: [] }), { status: 200 }))));
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: P.contact.exportButton }));
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ description: P.toast.exportUnavailable })));
+  });
+});

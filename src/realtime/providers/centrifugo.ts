@@ -43,6 +43,7 @@ import type {
 import { rtDebug, rtWarn } from '../debug';
 import { getReconnectBackoffMultiplier } from '../policySnapshot';
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
+import { doubtAccess } from '@/lib/accessWatch';
 
 const API_BASE = (RESOLVED_API_BASE as string | undefined) || '';
 
@@ -62,6 +63,9 @@ const RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
 
 /** Backoff schedule (ms) for one channel that could not be joined on a healthy socket. */
 const CHANNEL_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 60_000];
+
+/** The server ends a member's connection with this when their rights changed (server/services/realtime/memberConnections.ts). */
+const RIGHTS_CHANGED_CODE = 4100;
 
 /** A connection, and a channel, held this long starts its backoff over when it is lost. */
 const CONNECTION_STEADY_MS = 10_000;
@@ -623,6 +627,7 @@ function attachSocketHandlers(conn: SharedConnection, ws: WebSocket): void {
     if (conn.ws !== ws) return;
     rtDebug('centrifugo', 'socket closed', { code: ev?.code, reason: ev?.reason });
     dropSocket(conn, ws);
+    if (ev?.code === RIGHTS_CHANGED_CODE) doubtAccess('rights');
   };
   ws.onerror = () => {
     if (conn.ws !== ws) return;

@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/lib/toast';
+import { copyText } from '@/lib/clipboard';
 import { AlertTriangle, Copy, Info, Mail, Monitor, Moon, Save, Send, Smartphone, Sun, Trash2 } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
@@ -430,7 +431,10 @@ export default function EmailTemplatesTab({ onDirtyChange }: Props) {
               <div className="flex flex-wrap gap-1.5 mt-1" dir="ltr" data-testid="email-template-variables">
                 {variables.map((v) => (
                   <Badge key={v} variant="outline" className="text-xs cursor-pointer hover:bg-accent"
-                    onClick={() => navigator.clipboard.writeText(v).then(() => toast.info(t('admin.brandingPage.emailTemplates.toasts.copied' as TranslationKey, { variable: v })))}>{v}</Badge>
+                    onClick={async () => {
+                      if (await copyText(v)) toast.info(t('admin.brandingPage.emailTemplates.toasts.copied' as TranslationKey, { variable: v }));
+                      else toast.error(t('common.copyFailed'));
+                    }}>{v}</Badge>
                 ))}
               </div>
             </div>

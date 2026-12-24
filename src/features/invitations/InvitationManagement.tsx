@@ -154,10 +154,12 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 /* ──────────────────────────── main component ───────────────────────────── */
 
 export function InvitationManagement({
-  workspaceId, mode,
+  workspaceId, mode, onCreateDepartment,
 }: {
   workspaceId: string;
   mode: InvitationMode;
+  /** Opens the page's own form for a department, over an invitation that needs the first one. */
+  onCreateDepartment?: () => void;
 }) {
   const { t, locale } = useTranslation();
   const { user } = useAuth();
@@ -450,6 +452,7 @@ export function InvitationManagement({
           onClose={() => { setShowForm(false); setEditing(null); }}
           onCreated={(link) => { setOneTimeLink(link); invalidate(); }}
           onEdited={() => invalidate()}
+          onCreateDepartment={onCreateDepartment}
         />
       )}
 
@@ -686,7 +689,7 @@ function RevokeDialog({ invitation, pending, onCancel, onConfirm }: {
 const KEEP_EXPIRY = 'keep';
 
 export function InvitationFormDialog({
-  workspaceId, mode: pageMode, invitation, grantsAdmin = true, onClose, onCreated, onEdited,
+  workspaceId, mode: pageMode, invitation, grantsAdmin = true, onClose, onCreated, onEdited, onCreateDepartment,
 }: {
   workspaceId: string;
   /** The page's kind of member: what a new invitation is for. */
@@ -697,6 +700,7 @@ export function InvitationFormDialog({
   onClose: () => void;
   onCreated: (manualLink: string) => void;
   onEdited: () => void;
+  onCreateDepartment?: () => void;
 }) {
   const { t, locale } = useTranslation();
   const requestIds = useRequestIdBook();
@@ -909,7 +913,14 @@ export function InvitationFormDialog({
                     </div>
                   )
                 ) : departments.length === 0 ? (
-                  <p className="p-2 text-xs text-muted-foreground">{t('invitations.noDepartmentsHint')}</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-2">
+                    <p className="text-xs text-muted-foreground">{t('invitations.noDepartmentsHint')}</p>
+                    {onCreateDepartment && (
+                      <Button type="button" variant="outline" size="sm" onClick={onCreateDepartment}>
+                        {t('teamDept.dlgNewDept')}
+                      </Button>
+                    )}
+                  </div>
                 ) : departments.map((d) => (
                   <label key={d.id} className="flex items-center gap-2 rounded p-1.5 text-xs hover:bg-muted/40">
                     <Checkbox

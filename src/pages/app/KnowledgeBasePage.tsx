@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
-import { useKBArticles, useDeleteKBArticle, useKBLockedText, isKBArticleLocked } from '@/hooks/useKnowledgeBase';
+import { useKBArticles, useDeleteKBArticle, useKBLockedText, useKBPermissions, isKBArticleLocked } from '@/hooks/useKnowledgeBase';
 import { KnowledgeBaseApiError } from '@/lib/knowledge-base-api';
 import { toast } from '@/hooks/use-toast';
 import { lazyPage } from '@/lib/perf/lazyPage';
@@ -42,7 +42,8 @@ const TAB_TRIGGER = 'flex-1 sm:flex-initial gap-2.5 rounded-xl px-6 py-3.5 text-
  * are each their own dedicated page (ArticleEditorPage, AiBuilderPage). The
  * AI builder is gated by its own plan entitlement (`ai_kb_builder`);
  * articles, Q&A and files have no AI dependency and stay fully usable on
- * any plan, for every member.
+ * any plan, for every member who may write them; the others read them
+ * (useKBPermissions: the server's own answer).
  *
  * The assistant's own tabs (owner, 2026-11-01: the site's pages it crawls,
  * learning from operators, its knowledge status; knowledgeBaseTabs.ts) were
@@ -92,6 +93,8 @@ export default function KnowledgeBasePage() {
   };
   const deleteArticle = useDeleteKBArticle(workspace?.id);
   const lockedText = useKBLockedText();
+  // Who may not write reads here: no button that only ends in a refusal.
+  const may = useKBPermissions(workspace?.id);
 
   // Gone for good, from the help center, the widget and the AI: asked first.
   const handleDelete = (article: { id: string; title: string }) => {
@@ -144,7 +147,7 @@ export default function KnowledgeBasePage() {
               </p>
             </div>
           </div>
-          {activeTab === 'articles' && (
+          {activeTab === 'articles' && may.manage && (
             <div data-hero-tools className="flex flex-wrap items-center gap-2">
               <Button variant="outline" onClick={() => navigate(wsPath('/knowledge-base/ai-builder'))} className="gap-2">
                 <Sparkles className="w-4 h-4" />
@@ -263,7 +266,7 @@ export default function KnowledgeBasePage() {
               <div className="py-16 text-center">
                 <BookOpen className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
                 <p className="text-sm font-medium text-foreground mb-1">{t('knowledgeBase.noArticles')}</p>
-                <p className="text-xs text-muted-foreground">{t('knowledgeBase.noArticlesHint')}</p>
+                {may.manage && <p className="text-xs text-muted-foreground">{t('knowledgeBase.noArticlesHint')}</p>}
               </div>
             ) : (
               <div className="divide-y divide-border/50">
@@ -294,13 +297,15 @@ export default function KnowledgeBasePage() {
                         size="icon"
                         className="h-8 w-8"
                         onClick={() => navigate(wsPath(`/knowledge-base/articles/${article.id}`))}
-                        title={locked ? lockedText('tooltip') : t('common.edit')}
+                        title={locked ? lockedText('tooltip') : may.manage ? t('common.edit') : t('knowledgeBase.editor.view')}
                       >
-                        {locked ? <Eye className="h-3.5 w-3.5" /> : <Edit className="h-3.5 w-3.5" />}
+                        {locked || !may.manage ? <Eye className="h-3.5 w-3.5" /> : <Edit className="h-3.5 w-3.5" />}
                       </Button>
-                      <Button variant="ghost" size="icon" className="h-8 w-8" data-kb-delete onClick={() => handleDelete(article)} title={t('common.delete')}>
-                        <Trash2 className="h-3.5 w-3.5 text-destructive" />
-                      </Button>
+                      {may.manage && (
+                        <Button variant="ghost" size="icon" className="h-8 w-8" data-kb-delete onClick={() => handleDelete(article)} title={t('common.delete')}>
+                          <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                        </Button>
+                      )}
                     </div>
                   </div>
                   );
@@ -311,11 +316,11 @@ export default function KnowledgeBasePage() {
         </TabsContent>
 
         <TabsContent value="qna" className="mt-0">
-          <KnowledgeQnaTab />
+          <KnowledgeQnaTab readOnly={!may.sources} />
         </TabsContent>
 
         <TabsContent value="files" className="mt-0">
-          <KnowledgeFilesTab />
+          <KnowledgeFilesTab readOnly={!may.sources} />
         </TabsContent>
 
         {aiTabs.web && (

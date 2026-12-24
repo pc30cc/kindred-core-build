@@ -4,6 +4,7 @@ import type { ServerConfig } from '../../../server/config.js';
 import { createCountingSupabase } from './helpers/countingSupabase';
 vi.mock('../../../server/services/geo/index.js', () => ({ resolveVisitorGeo: async () => ({}) }));
 import { syncStoreContact } from '../../../server/services/commerce/storeContact.js';
+import { metadataWithoutRemoved } from '../../../server/services/widget/claimedIdentity.js';
 
 describe('verified OpenCart customer contact', () => {
   const customer = { connectionId: 'conn', installationId: 'inst', customerId: '7', linkedCustomerId: null, freshVisitorOnSwitch: true };
@@ -26,6 +27,21 @@ describe('verified OpenCart customer contact', () => {
     await sync();
     expect(fake.total().update).toBe(0);
     expect(fake.total().rpc).toBe(0);
+  });
+  it('what the team took off the contact does not come back with the next page', async () => {
+    const { fake, sync } = setup();
+    await sync();
+    const contact = fake.db.contacts[0] as { email: string | null; phone: string | null; metadata: Record<string, unknown> };
+    contact.metadata = metadataWithoutRemoved(contact, metadataWithoutRemoved(contact, contact.metadata, 'email'), 'phone');
+    Object.assign(contact, { email: null, phone: null });
+    const emptied = structuredClone(contact);
+    fake.reset();
+    await sync();
+    expect(fake.total().update).toBe(0);
+    // Nor when the store has something else to write.
+    contact.metadata = { ...contact.metadata, anonymous: true };
+    await sync();
+    expect(fake.db.contacts[0]).toEqual({ ...emptied, updated_at: expect.anything() });
   });
   it('does not merge another signed-in account into the previous customer', async () => {
     const { fake, sync } = setup({ email: 'other@example.test', name: 'Other', metadata: { visitor_id: 'visitor', 'store_customer:inst': '8' } });

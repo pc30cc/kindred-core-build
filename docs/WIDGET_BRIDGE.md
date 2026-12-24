@@ -174,7 +174,14 @@ Goftino's published events do not promise stable message IDs or an offline histo
 API. Replies without IDs get distinct arrival IDs; replay deduplication and
 backfill of replies received while the worker was offline are not guaranteed.
 
-Other widgets (older Raychat versions, Tawk, Chatwoot, etc.) use the custom scoped DOM
+**Gapify, Chatwoot, Muchat, Tawk.to and Smartsupp** (2026-12-24) are send only
+(`worker/widget-bridge/frameWidgets.ts`): the message is typed in the widget's
+own box (or in the first form's message field), and is `sent` only when the
+widget's server accepted the POST that carried it, or echoed it on the widget's
+socket (Tawk.to, Smartsupp). Replies to them are not read into the inbox.
+Tidio has no adapter.
+
+Other widgets (older Raychat versions etc.) use the custom scoped DOM
 adapter after their selectors are configured and tested for the particular
 site. This is **not a promise of universal provider support**. A custom adapter
 requires a widget root, composer and separate incoming/outgoing text selectors;
@@ -394,7 +401,8 @@ Reading a list sends nothing. **Prepare next sites not messaged** (1-500) fills
 the batch draft with the list's next sites, in domain order, that this inbox has
 never messaged (skipping disabled or deleting contacts and the widget providers'
 own sites), bound to the list's adapter. Only lists whose key is an adapter
-(`goftino`, `raychat`, `crisp`) can be prepared; the others are kept for later.
+(`goftino`, `raychat`, `crisp`, `gapify`, `chatwoot`, `muchat`, `tawk-to`,
+`smartsupp`) can be prepared; the others are kept for later.
 Each list may have a default message (`widget_bridge_directory_messages`,
 one per `app_id` and list, up to 2,000 characters, edited in the same section;
 empty clears it). Preparing the list puts it in the batch draft's message, where

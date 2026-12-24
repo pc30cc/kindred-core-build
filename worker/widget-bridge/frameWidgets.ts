@@ -1,0 +1,228 @@
+/**
+ * Chat widgets that draw their panel in a frame and offer no "send" call of
+ * their own that reaches the team: Chatwoot (self-hosted ones and Gapify,
+ * which is built on it), Muchat, Tawk.to and Smartsupp. The message is typed
+ * in the widget's own box, like a visitor, and counts as sent only when the
+ * widget's server took it: the POST that carried it was accepted, or the
+ * server echoed it on the widget's socket. Checked on live sites, 2026-12-24.
+ *
+ * Send only: replies are read by the team on that site, so receive() is empty.
+ */
+import type { Frame, Locator, Page } from '@playwright/test';
+import type { BridgeIdentity } from '../../shared/widgetBridge.js';
+import { goftinoFieldValue, pickDepartments, pressCovered, type BridgeAdapter } from './adapters.js';
+
+export type FrameWidgetProvider = 'gapify' | 'chatwoot' | 'muchat' | 'tawk-to' | 'smartsupp';
+
+/** What the page's sockets receive, from before the first navigation on. */
+const listeners = new WeakMap<Page, Set<(payload: string) => void>>();
+export function watchPageSockets(page: Page): void {
+  const heard = new Set<(payload: string) => void>();
+  listeners.set(page, heard);
+  page.on('websocket', socket => socket.on('framereceived', frame => {
+    if (heard.size) for (const hear of heard) hear(String(frame.payload));
+  }));
+}
+
+/** The first line that names the message; emoji are rewritten by some widgets. */
+const sameText = (a: unknown, b: string) => typeof a === 'string' && a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
+const longestLine = (body: string) => body.split('\n').map(line => line.trim()).reduce((best, line) => line.length > best.length ? line : best, '');
+
+function carries(value: unknown, body: string): boolean {
+  if (typeof value === 'string') return sameText(value, body);
+  if (!value || typeof value !== 'object') return false;
+  return Object.values(value).some(item => carries(item, body));
+}
+
+/** An accepted POST that carried the message itself. */
+export function postedMessage(provider: FrameWidgetProvider, url: string, postData: string | null, body: string): boolean {
+  let path: string;
+  try { path = new URL(url).pathname; } catch { return false; }
+  if (provider === 'gapify' || provider === 'chatwoot') {
+    if (!/\/api\/v1\/widget\/(messages|conversations)$/.test(path)) return false;
+  } else if (provider === 'muchat') {
+    if (!/\/v2\/widget\/[^/]+\/messages\/new$/.test(path)) return false;
+  } else return false; // Tawk.to and Smartsupp send over their socket.
+  try { return carries(JSON.parse(postData || ''), body); } catch { return false; }
+}
+
+/** The server's echo of the visitor's own message on the widget's socket. */
+export function echoedMessage(provider: FrameWidgetProvider, payload: string, body: string): boolean {
+  const mine = provider === 'tawk-to' ? payload.includes('"visitorMessage"') && payload.includes('"ut":"v"')
+    : provider === 'smartsupp' ? payload.includes('"chat.message_received"') && payload.includes('"subType":"contact"') : false;
+  // One whole line as JSON writes it: Tawk.to turns emoji into :names:.
+  return mine && payload.includes(JSON.stringify(longestLine(body)).slice(1, -1));
+}
+
+/** A form field's value. Muchat's phone field sits after a +98 country button. */
+export function frameFieldValue(provider: FrameWidgetProvider, hint: string, type: string, identity: BridgeIdentity): string {
+  const asked = goftinoFieldValue(`${hint} ${type}`.toLowerCase(), identity);
+  if (provider === 'muchat' && type === 'tel') return (identity.phone || '').replace(/\D/g, '').replace(/^(0098|98|0)(?=9\d{9}$)/, '');
+  if (type === 'number') return asked === '' ? '' : (asked ?? '').replace(/\D/g, '') || '0';
+  return asked ?? '-';
+}
+
+interface FrameWidget {
+  /** Which of the page's frames may hold the panel. */
+  frame(frame: Frame): boolean;
+  composer: string;
+}
+const websiteToken = (frame: Frame) => /[?&]website_token=/.test(frame.url());
+// Both draw in frames without an address of their own.
+const localFrame = (frame: Frame) => /^about:/.test(frame.url());
+const widgets: Record<FrameWidgetProvider, FrameWidget> = {
+  gapify: { frame: websiteToken, composer: 'textarea.user-message-input' },
+  chatwoot: { frame: websiteToken, composer: 'textarea.user-message-input' },
+  muchat: { frame: websiteToken, composer: 'textarea' },
+  'tawk-to': { frame: localFrame, composer: 'textarea.tawk-chatinput-editor' },
+  smartsupp: { frame: localFrame, composer: 'textarea' },
+};
+const FIELDS = 'input:not([type="file"]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="search"]):not([type="submit"]):not([type="button"])';
+
+/** Which of these widgets the page runs. In the page: arrow functions only. */
+export const detectFrameWidget = () => {
+  const g = globalThis as unknown as Record<string, { toggle?: unknown; open?: unknown; maximize?: unknown } | undefined>;
+  if (typeof g.$gapify?.toggle === 'function') return 'gapify';
+  if (typeof g.$muchat?.open === 'function') return 'muchat';
+  if (typeof g.$chatwoot?.toggle === 'function') return 'chatwoot';
+  if (typeof g.Tawk_API?.maximize === 'function') return 'tawk-to';
+  if (typeof g.smartsupp === 'function') return 'smartsupp';
+  return null;
+};
+
+export class FrameWidgetAdapter implements BridgeAdapter {
+  private composer: Locator | undefined;
+  /** A first form that asks for the message itself: it leaves with the form. */
+  private messageForm: { field: Locator; submit: Locator } | undefined;
+  constructor(private readonly page: Page, private readonly kind: FrameWidgetProvider) {}
+
+  private async open() {
+    await this.page.evaluate(kind => {
+      type Sdk = { toggle(state: string): void; open(): void; maximize(): void };
+      const g = globalThis as unknown as { $gapify: Sdk; $chatwoot: Sdk; $muchat: Sdk; Tawk_API: Sdk; smartsupp(command: string): void };
+      try {
+        if (kind === 'gapify') g.$gapify.toggle('open');
+        else if (kind === 'chatwoot') g.$chatwoot.toggle('open');
+        else if (kind === 'muchat') g.$muchat.open();
+        else if (kind === 'tawk-to') g.Tawk_API.maximize();
+        else g.smartsupp('chat:open');
+      } catch { /* not ready yet: asked again */ }
+    }, this.kind);
+  }
+
+  /** Who is writing, through the widget's own identity call where it needs no signature. */
+  private async identify(identity: BridgeIdentity) {
+    await this.page.evaluate(({ kind, identity }) => {
+      type User = { setUser(id: string, user: Record<string, string>): void };
+      const g = globalThis as unknown as { $gapify: User; $chatwoot: User; smartsupp(command: string, value: string): void };
+      try {
+        if (kind === 'gapify' || kind === 'chatwoot') {
+          if (identity.email) (kind === 'gapify' ? g.$gapify : g.$chatwoot).setUser(identity.email, { name: identity.name, email: identity.email });
+        } else if (kind === 'smartsupp') {
+          g.smartsupp('name', identity.name);
+          if (identity.email) g.smartsupp('email', identity.email);
+          if (identity.phone) g.smartsupp('phone', identity.phone);
+        }
+      } catch { /* the message itself says who is writing */ }
+    }, { kind: this.kind, identity });
+  }
+
+  private async visible(locator: Locator): Promise<Locator[]> {
+    const found: Locator[] = [];
+    for (let i = 0, count = Math.min(await locator.count().catch(() => 0), 30); i < count; i++) {
+      if (await locator.nth(i).isVisible().catch(() => false)) found.push(locator.nth(i));
+    }
+    return found;
+  }
+
+  async prepare(identity: BridgeIdentity) {
+    if (this.composer || this.messageForm) return;
+    const { frame: holds, composer } = widgets[this.kind];
+    await this.identify(identity);
+    let submitted = false;
+    let formShown = false;
+    for (let i = 0; i < 50; i++) {
+      if (i % 8 === 0) await this.open();
+      for (const frame of this.page.frames()) {
+        if (frame === this.page.mainFrame() || !holds(frame)) continue;
+        const inputs = await this.visible(frame.locator(FIELDS));
+        // Chatwoot's first form may ask for the message only.
+        const areas = await this.visible(frame.locator('textarea'));
+        const box = await this.visible(frame.locator(composer));
+        const asksMessage = areas.length > 0 && !box.length;
+        formShown = inputs.length > 0 || asksMessage;
+        if (formShown) {
+          if (submitted) continue;
+          await this.fillForm(frame, inputs, asksMessage ? areas[0] : undefined, identity);
+          if (this.messageForm) return;
+          submitted = true;
+          continue;
+        }
+        if (box.length) { this.composer = box[0]; return; }
+        if (i % 4 === 3) await this.pressStart(frame);
+      }
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    throw new Error(submitted && formShown ? 'identity_required' : submitted ? 'widget_offline' : 'composer_unavailable');
+  }
+
+  /** The panel's home page, or the bubble a new visitor is greeted with. */
+  private async pressStart(frame: Frame) {
+    if (this.kind === 'gapify' || this.kind === 'chatwoot') {
+      const close = (await this.visible(frame.locator('.close-unread-button')))[0];
+      const start = close ?? (await this.visible(frame.locator('button:not(.chat-bubble)').filter({ hasText: /گفتگو|مکالمه|پیام|چت|شروع|conversation|chat|message/i })))[0];
+      if (start) await pressCovered(start).catch(() => {});
+    } else if (this.kind === 'tawk-to') {
+      const start = (await this.visible(frame.locator('button.tawk-button').filter({ hasText: /گفتگوی جدید|شروع گفتگو|new conversation|start chat|chat now/i })))[0];
+      if (start) await pressCovered(start).catch(() => {});
+    }
+  }
+
+  private async fillForm(frame: Frame, inputs: Locator[], message: Locator | undefined, identity: BridgeIdentity) {
+    const values: { field: Locator; value: string }[] = [];
+    for (const field of inputs) {
+      const { hint, type } = await field.evaluate(node => {
+        const input = node as unknown as { type: string; placeholder: string; name: string; labels?: ArrayLike<{ textContent: string | null }> | null };
+        return { type: input.type, hint: [...Array.from(input.labels ?? []).map(label => label.textContent ?? ''), input.placeholder, input.name].join(' ') };
+      });
+      const value = frameFieldValue(this.kind, hint, type, identity);
+      if (!value) throw new Error('identity_required');
+      values.push({ field, value });
+    }
+    const buttons = await this.visible(frame.locator('form button[type="submit"], form button:not([type="button"])'));
+    const submit = buttons[buttons.length - 1] ?? (await this.visible(frame.locator('form button')))[0];
+    if (!submit) throw new Error('identity_required');
+    for (const { field, value } of values) await field.fill(value, { timeout: 5000 });
+    await pickDepartments(frame.locator('form'));
+    if (message) this.messageForm = { field: message, submit };
+    else await pressCovered(submit);
+  }
+
+  async send(body: string) {
+    const field = this.messageForm?.field ?? this.composer;
+    if (!field) throw new Error('composer_unavailable');
+    const limit = Number(await field.getAttribute('maxlength'));
+    if (limit > 0 && body.length > limit) throw new Error('message_too_long');
+    let confirm!: (value: boolean) => void;
+    const receipt = new Promise<boolean>(resolve => { confirm = resolve; });
+    const onResponse = (response: { ok(): boolean; url(): string; request(): { method(): string; postData(): string | null } }) => {
+      if (response.ok() && response.request().method() === 'POST' && postedMessage(this.kind, response.url(), response.request().postData(), body)) confirm(true);
+    };
+    const onSocket = (payload: string) => { if (echoedMessage(this.kind, payload, body)) confirm(true); };
+    this.page.on('response', onResponse);
+    listeners.get(this.page)?.add(onSocket);
+    const timer = setTimeout(() => confirm(false), 15000);
+    try {
+      await field.fill(body, { timeout: 5000 });
+      if (this.messageForm) await pressCovered(this.messageForm.submit);
+      else await field.press('Enter', { timeout: 5000 });
+      return await receipt;
+    } finally {
+      clearTimeout(timer);
+      this.page.off('response', onResponse);
+      listeners.get(this.page)?.delete(onSocket);
+    }
+  }
+
+  async receive() { return []; }
+}

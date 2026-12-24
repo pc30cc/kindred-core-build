@@ -9,11 +9,15 @@
  * stream per page.
  */
 import { describe, it, expect } from 'vitest';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { parseAiFile } from '../../../server/services/ai-agent/files/parsers';
 import { extractPdfText, PDF_TEXT_LIMITS } from '../../../server/services/ai-agent/files/pdfText';
+import { OPS } from '../../../server/services/ai-agent/files/pdfRtlText.mjs';
 
-function pdf(pageStreams: string[]): Buffer {
+function pdf(pageStreams: string[], fontObjects: string[] = []): Buffer {
+  const fonts = fontObjects.length ? `/F2 ${4 + pageStreams.length * 2} 0 R` : '';
   const objects: Buffer[] = [
     Buffer.from('<< /Type /Catalog /Pages 2 0 R >>'),
     Buffer.from(`<< /Type /Pages /Count ${pageStreams.length} /Kids [${pageStreams.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}] >>`),
@@ -22,10 +26,11 @@ function pdf(pageStreams: string[]): Buffer {
   pageStreams.forEach((stream, i) => {
     const data = deflateSync(Buffer.from(stream), { level: 9 });
     objects.push(
-      Buffer.from(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>`),
+      Buffer.from(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R ${fonts} >> >> /Contents ${5 + i * 2} 0 R >>`),
       Buffer.concat([Buffer.from(`<< /Length ${data.length} /Filter /FlateDecode >>\nstream\n`), data, Buffer.from('\nendstream')]),
     );
   });
+  objects.push(...fontObjects.map((o) => Buffer.from(o.replace(/@(\d+)/g, (_, n) => `${4 + pageStreams.length * 2 + Number(n)} 0 R`))));
   const parts = [Buffer.from('%PDF-1.4\n')];
   const offsets: number[] = [];
   let at = parts[0].length;
@@ -46,11 +51,138 @@ const textPage = (text: string) => `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`;
 /** A page of `mb` MB of drawing operators, a few dozen KB in the file. */
 const heavyPage = (mb: number) => `BT /F1 12 Tf 72 720 Td ${'(aaaaaaaaaa) Tj '.repeat((mb * 1e6) / 16)} ET`;
 
+/** A word as it stands on paper: its glyphs from left to right. */
+const rtl = (word: string) => [...word].reverse();
+
+/**
+ * One PDF whose /F2 has a glyph of its own for every text it is asked to draw
+ * (a letter, a letter's shape, a ligature), 12 points high and 6 wide; a space
+ * is 3 wide, a mark and the joiner nothing. `draw` gets the maker of a
+ * glyph string (`<0001...>`) and returns the page's stream.
+ */
+function drawn(draw: (glyphs: (...texts: string[]) => string) => string, more: string[] = []): Buffer {
+  const codes = new Map<string, number>();
+  const hex = (n: number) => n.toString(16).padStart(4, '0');
+  const stream = draw((...texts) => `<${texts.map((text) => {
+    if (!codes.has(text)) codes.set(text, codes.size + 1);
+    return hex(codes.get(text)!);
+  }).join('')}>`);
+  const width = (text: string) => (/^[\p{M}\u200c]$/u.test(text) ? 0 : text === ' ' ? 250 : 500);
+  const all = [...codes];
+  const map = '/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapType 2 def\n'
+    + '1 begincodespacerange <0000> <ffff> endcodespacerange\n'
+    + `${all.length} beginbfchar\n${all.map(([text, code]) => `<${hex(code)}> <${Buffer.from(text, 'utf16le').swap16().toString('hex')}>`).join('\n')}\nendbfchar\n`
+    + 'endcmap end end';
+  return pdf([stream, ...more], [
+    '<< /Type /Font /Subtype /Type0 /BaseFont /Persian /Encoding /Identity-H /DescendantFonts [@1] /ToUnicode @3 >>',
+    `<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Persian /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor @2 /W [${all.map(([text, code]) => `${code} [${width(text)}]`).join(' ')}] >>`,
+    '<< /Type /FontDescriptor /FontName /Persian /Flags 4 /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >>',
+    `<< /Length ${map.length} >>\nstream\n${map}\nendstream`,
+  ]);
+}
+
+const readText = async (file: Buffer) => (await parseAiFile('application/pdf', file)).text;
+
 describe('AI Agent PDF text', () => {
   it('is the text of its pages, in order', async () => {
     const parsed = await parseAiFile('application/pdf', pdf([textPage('Opening hours'), textPage('Return policy')]));
     expect(parsed).toMatchObject({ text: 'Opening hours\n\nReturn policy', pageCount: 2, parser: 'pdf', warnings: [] });
   }, 30_000);
+
+  describe('of a page written from right to left', () => {
+    /** The page's text when each of these lines is drawn from the left, a glyph or (as an array) several at a time. */
+    const linesDrawn = (lines: string[][], more?: string[]) => readText(drawn((glyphs) => `BT /F2 12 Tf 72 720 Td 14 TL ${
+      lines.map((line) => `${glyphs(...line)} Tj T*`).join(' ')} ET`, more));
+
+    it('a line drawn glyph by glyph from the left is read from the right, in the letters themselves', async () => {
+      // As a browser prints it: every shape placed on its own, the joiner a space that takes no room.
+      const shapes = ['\ufe8e', '\ufedf', '\ufe8e', '\ufb90', ' ', '\ufea9', '\ufeee', '\ufeb7', 'joiner', '\ufbfd', '\ufee3'];
+      const file = drawn((glyphs) => {
+        let x = 72;
+        const shown = shapes.map((shape) => {
+          const at = `1 0 0 1 ${x} 720 Tm ${glyphs(shape === 'joiner' ? ' ' : shape)} Tj`;
+          x += shape === 'joiner' ? 0 : shape === ' ' ? 3 : 6;
+          return at;
+        });
+        return `BT /F2 12 Tf ${shown.join(' ')} ET`;
+      });
+      expect(await readText(file)).toBe('می\u200cشود کالا');
+    }, 30_000);
+
+    it('a joiner without a glyph of its own shows in the shape before it', async () => {
+      expect(await linesDrawn([['\ufea9', '\ufeee', '\ufeb7', '\ufbfd', '\ufee3', ' ', '\ufbfd', '\ufee7', '\ufe8e', '\ufee4', '\ufbfe']]))
+        .toBe('یمانی می\u200cشود');
+    }, 30_000);
+
+    it('a lam-alef drawn as one glyph keeps its order, and a kerned word stays one', async () => {
+      const file = drawn((glyphs) => `BT /F2 12 Tf 72 720 Td [${glyphs('ا', 'لا', 'ب')} 60 ${glyphs(' ')} -40 ${glyphs('لا', 'ا', 'ک')}] TJ ET`);
+      expect(await readText(file)).toBe('کالا بلاا');
+    }, 30_000);
+
+    it('pieces of a line drawn out of order stand where they are drawn', async () => {
+      const file = drawn((glyphs) => `BT /F2 12 Tf 1 0 0 1 72 720 Tm ${glyphs(...rtl('مشتری'))} Tj 1 0 0 1 123 720 Tm ${glyphs(...rtl('سلام'))} Tj `
+        + `1 0 0 1 106 720 Tm ${glyphs(...rtl('به'))} Tj 1 0 0 1 72 700 Tm ${glyphs(...rtl('خوش'))} Tj ET`);
+      expect(await readText(file)).toBe('سلام به مشتری\nخوش');
+    }, 30_000);
+
+    it('Latin words and numbers inside the line keep their own order', async () => {
+      expect(await linesDrawn([
+        ['.', ...rtl('است'), ' ', ...'256GB', ' ', ...rtl('با'), ' ', ...'Galaxy S24', ' ', ...rtl('گوشی')],
+        ['.', ...rtl('دارد'), ' ', ...'%', ...'۲۰', ' ', ...rtl('تا'), ' ', ...'۱۴۰۳/۱۰/۰۴', ' ', ...rtl('از')],
+        [...rtl('تعطیل'), ' ', '؛', ...'17:30', ' ', ...rtl('تا'), ' ', ...'9:00', ' ', ...rtl('از')],
+      ])).toBe('گوشی Galaxy S24 با 256GB است.\nاز ۱۴۰۳/۱۰/۰۴ تا ۲۰% دارد.\nاز 9:00 تا 17:30؛ تعطیل');
+    }, 30_000);
+
+    it('a phone number is read from its area code, on whichever side of the line that stands', async () => {
+      expect(await linesDrawn([
+        [...'12345678-021', ' ', ':', ...rtl('تلفن')],
+        [...'021-12345678', ' ', ':', ...rtl('تلفن')],
+        [...'+98 21 1234', ' ', ':', ...rtl('تلفن')],
+        [...'۶۷۸۹ ۳۴۵ ۰۹۱۲', ' ', ':', ...rtl('همراه')],
+      ])).toBe('تلفن: 021-12345678\nتلفن: 021-12345678\nتلفن: +98 21 1234\nهمراه: ۰۹۱۲ ۳۴۵ ۶۷۸۹');
+    }, 30_000);
+
+    it('brackets open before they close, whether the file names the glyph or the text', async () => {
+      const asDrawn = await linesDrawn([['.', ...rtl('است'), ' ', '(', ...'S24', ' ', ...rtl('مدل'), ')', ' ', ...rtl('گوشی')], ['«', ...rtl('ذخیره'), '»']]);
+      const asWritten = await linesDrawn([['.', ...rtl('است'), ' ', ')', ...'S24', ' ', ...rtl('مدل'), '(', ' ', ...rtl('گوشی')], ['»', ...rtl('ذخیره'), '«']]);
+      expect(asDrawn).toBe('گوشی (مدل S24) است.\n«ذخیره»');
+      expect(asWritten).toBe(asDrawn);
+    }, 30_000);
+
+    it('the cells of a row stand in reading order, the first one from the right', async () => {
+      const file = drawn((glyphs) => `BT /F2 12 Tf 1 0 0 1 300 720 Tm ${glyphs(...rtl('محصول'))} Tj 1 0 0 1 72 720 Tm ${glyphs(...rtl('قیمت'))} Tj `
+        + `1 0 0 1 300 700 Tm ${glyphs(...'Galaxy S24')} Tj 1 0 0 1 72 700 Tm ${glyphs(...'45,000,000')} Tj ET`);
+      expect(await readText(file)).toBe('محصول\tقیمت\nGalaxy S24\t45,000,000');
+    }, 30_000);
+
+    it('a line of Latin words stays one from left to right, also stretched to the width of the page', async () => {
+      const file = drawn((glyphs) => `BT /F2 12 Tf 72 740 Td ${glyphs(...rtl('راهنمای فروشگاه و پرداخت'))} Tj 0 -20 Td ${glyphs(...'The word ', ...rtl('سلام'), ...' means hello.')} Tj `
+        + `0 -20 Td [${'We are here now'.split(' ').map((word) => glyphs(...word)).join(' -1400 ')}] TJ ET`);
+      expect(await readText(file)).toBe('راهنمای فروشگاه و پرداخت\nThe word سلام means hello.\nWe are here now');
+    }, 30_000);
+
+    it('a mark goes to the letter it is drawn with', async () => {
+      // «نسخهٔ» and «سَلام»: the mark before its letter, as the glyphs run from the left.
+      const file = drawn((glyphs) => `BT /F2 12 Tf 72 720 Td ${glyphs('\u0654', 'ه', 'خ', 'س', 'ن')} Tj 0 -20 Td ${glyphs('م', 'ا', 'ل')} Tj 4 Ts ${glyphs('\u064e')} Tj 0 Ts ${glyphs('س')} Tj ET`);
+      expect(await readText(file)).toBe('نسخهٔ\nسَلام');
+    }, 30_000);
+
+    it('a scanned page, its words laid from the right in a mirror, reads the same', async () => {
+      const file = drawn((glyphs) => `BT 3 Tr /F2 12 Tf -1 0 0 1 200 720 Tm ${glyphs(...'کالا', ' ', ...'موجود', ' ', ...'است')} Tj ET`);
+      expect(await readText(file)).toBe('کالا موجود است');
+    }, 30_000);
+
+    it('leaves a page without such letters as it is', async () => {
+      const file = drawn((glyphs) => `BT /F2 12 Tf 72 720 Td ${glyphs(...rtl('سلام'))} Tj ET`, [textPage('Return policy \\(2026\\)'), textPage('one'), textPage('two')]);
+      expect(await readText(file)).toBe('سلام\n\nReturn policy (2026)\n\none\n\ntwo');
+    }, 30_000);
+
+    it('knows the operators of the pdf.js that reads the file', async () => {
+      const pdfjs = createRequire(createRequire(import.meta.url).resolve('pdf-parse')).resolve('pdfjs-dist/legacy/build/pdf.mjs');
+      const { OPS: theirs } = await import(/* @vite-ignore */ pathToFileURL(pdfjs).href);
+      expect(theirs).toMatchObject(OPS);
+    }, 30_000);
+  });
 
   it('a PDF of pictures only has no text, not a list of page numbers', async () => {
     await expect(parseAiFile('application/pdf', pdf(['0 0 m 10 10 l S', '0 0 m 10 10 l S'])))

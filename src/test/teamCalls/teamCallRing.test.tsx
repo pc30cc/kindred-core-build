@@ -830,6 +830,40 @@ describe('placing a call', () => {
     expect(sound.stopRingback).not.toHaveBeenCalled();
   });
 
+  it('refused because a colleague called at the same moment: their call rings instead', async () => {
+    let refuse: () => void = () => {};
+    const placed = new Promise<void>((r) => { refuse = r; });
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method === 'POST' && String(input) === '/api/team-calls') await placed;
+      return answer(input, init);
+    });
+    h.route = (r) => (r.method === 'POST' && r.path === '/api/team-calls'
+      ? { status: 409, body: { error: 'caller_busy' } }
+      : { status: 200, body: { call: call({ id: 'c2' }) } });
+    mount();
+    fireEvent.click(screen.getByTestId('place'));
+    await emit('ringing', 'c2');
+    expect(screen.getByTestId('place')).toHaveTextContent('placing');
+    act(() => refuse());
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Daniel Carter');
+    expect(toastSpy.error).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+    await waitFor(() => expect(sent('POST', '/api/team-calls/c2/decline')).toHaveLength(1));
+  });
+
+  it('refused while the colleague\'s ring is already over: the words of the refusal', async () => {
+    h.route = (r) => (r.method === 'POST' && r.path === '/api/team-calls'
+      ? { status: 409, body: { error: 'caller_busy' } }
+      : { status: 200, body: { call: call({ id: 'c2', state: 'cancelled', outcome: 'cancelled' }) } });
+    mount();
+    await waitFor(() => expect(h.channels.has(CHANNEL)).toBe(true));
+    fireEvent.click(screen.getByTestId('place'));
+    await emit('ringing', 'c2');
+    await waitFor(() => expect(toastSpy.error).toHaveBeenCalledWith("You're already on a call."));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
   it('says a refusal in the panel\'s language', async () => {
     h.route = () => ({ status: 422, body: { error: 'limit_reached', limit: 'max_call_minutes_per_month', reason: 'limit', max: 100, used: 100 } });
     mount('fa');
@@ -845,6 +879,26 @@ describe('leaving the panel while a call is on', () => {
       : { status: 200, body: { call: call({ role: 'caller' }) } });
   };
   const hangups = () => sent('POST', '/api/team-calls/c1/hangup');
+
+  it('the browser asks while a call is placed or on, not for a ring here nor once it is over', async () => {
+    const asks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    placedCall();
+    mount();
+    expect(asks()).toBe(false);
+    fireEvent.click(screen.getByTestId('place'));
+    await waitFor(() => expect(screen.getByTestId('place')).toHaveTextContent('placing'));
+    expect(asks()).toBe(true);
+    await waitFor(() => expect(screen.getByTestId('place')).toHaveTextContent('outgoing'));
+    expect(asks()).toBe(true);
+    expect(hangups(), 'asked is not left').toHaveLength(0);
+    fireEvent.click(await screen.findByRole('button', { name: 'Hang up' }));
+    await waitFor(() => expect(screen.getByTestId('place')).toHaveTextContent(/none|ended/));
+    expect(asks()).toBe(false);
+    h.route = () => ({ status: 200, body: { call: call({ id: 'c2' }) } });
+    await emit('ringing', 'c2');
+    await screen.findByRole('alertdialog');
+    expect(asks(), 'a ring goes on elsewhere').toBe(false);
+  });
 
   it('hangs up a call that rings, so the colleague\'s phone stops', async () => {
     placedCall();

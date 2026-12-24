@@ -167,6 +167,8 @@ export function TeamCallProvider({
    * not wait for the next read.
    */
   const earlyRangRef = useRef<Map<string, string>>(new Map());
+  /** A colleague's ring heard while this tab was placing a call: rung if the placement is refused. */
+  const heldRingRef = useRef<string | null>(null);
   /** One missed-call toast per call across this member's tabs (missedCallOnce.ts). */
   const missedOnceRef = useRef<MissedCallOnce | null>(null);
   /** Calls this tab has said `rang` for (once per call per tab). */
@@ -310,13 +312,17 @@ export function TeamCallProvider({
 
   /** A ring announced on the member's channel: confirmed before anything rings. */
   const consider = useCallback(async (callId: string, state: string) => {
+    const isBusy = () => {
+      const s = sessionRef.current;
+      if (s?.phase === 'placing') heldRingRef.current = callId;
+      return !!s && s.phase !== 'ended';
+    };
     // The event comes once: a read that fails (a blip, a deploy's 503) is
     // tried again a little later, or this tab would never ring for it. A
     // 404 is final: not this member's call.
     let call: TeamCall | null = null;
     for (let attempt = 0; !call; attempt += 1) {
-      const busy = sessionRef.current && sessionRef.current.phase !== 'ended';
-      if (busy || doneRef.current.has(callId)) return;
+      if (isBusy() || doneRef.current.has(callId)) return;
       try {
         call = await teamCallsApi.get(callId);
       } catch (err) {
@@ -333,8 +339,7 @@ export function TeamCallProvider({
     if (call.state === 'ringing') {
       // The server's word on whether it still rings (a read past its end
       // marks it missed), never this computer's clock.
-      const current = sessionRef.current;
-      if (current && current.phase !== 'ended') return;
+      if (isBusy()) return;
       setSession({
         key: nextKey(),
         call,
@@ -553,6 +558,15 @@ export function TeamCallProvider({
     return () => clearTimeout(id);
   }, [phase, sessionKey, setSession]);
 
+  // ─── The browser asks before the page of a call placed or on is left ───
+  const leavingEndsIt = !!phase && phase !== 'incoming' && phase !== 'ended';
+  useEffect(() => {
+    if (!leavingEndsIt) return;
+    const ask = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [leavingEndsIt]);
+
   // ─── Leaving the page ends this tab's call (the webhook would, later) ───
   useEffect(() => {
     if (!callId) return;
@@ -579,6 +593,7 @@ export function TeamCallProvider({
     if (current && current.phase !== 'ended') return;
     askNotificationPermissionOnce();
     const key = nextKey();
+    heldRingRef.current = null;
     setSession({
       key,
       call: null,
@@ -615,10 +630,16 @@ export function TeamCallProvider({
       stopTeamRingback('place_failed');
       const s = sessionRef.current;
       if (s && s.key === key) setSession(null);
+      // Refused because a colleague's call got here first: that one rings.
+      const held = heldRingRef.current;
+      heldRingRef.current = null;
+      if (held) await consider(held, 'ringing');
+      const now = sessionRef.current;
+      if (held && now?.call?.id === held && now.phase === 'incoming') return;
       const name = peerDisplayName(input.peer, fallbackName());
       toast.error(tRef.current(teamCallErrorKey(err), { name }));
     }
-  }, [apply, setSession, fallbackName]);
+  }, [apply, consider, setSession, fallbackName]);
 
   const accept = useCallback(async (withCamera: boolean) => {
     const s = sessionRef.current;

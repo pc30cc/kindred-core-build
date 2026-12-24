@@ -11,7 +11,8 @@ import { Button } from '@/components/ui/button';
 import { EmailOtpDialog } from '@/components/auth/EmailOtpDialog';
 import { Loader2 } from 'lucide-react';
 import { fetchSignupPolicy } from '@/lib/emailOtp';
-import { resendMyVerificationEmail, ResendVerificationError } from '@/lib/api';
+import { resendErrorText } from '@/features/auth/resendVerification';
+import { resendMyVerificationEmail } from '@/lib/api';
 import { toast } from '@/lib/toast';
 
 interface Props {
@@ -40,11 +41,7 @@ export function VerifyEmailStep({ email, onContinue }: Props) {
       if (result.already_verified) { onContinue(); return; }
       setSentTo(result.email || email || '');
     } catch (err) {
-      if (err instanceof ResendVerificationError && err.code === 'too_many_requests') {
-        toast.error(t('auth.resendCooldownSeconds').replace('{seconds}', String(err.retryAfterSeconds || 60)));
-      } else {
-        toast.error(t('auth.resendFailed'));
-      }
+      toast.error(resendErrorText(err, t));
     } finally {
       setSending(false);
     }

@@ -136,3 +136,22 @@ describe('the end shown', () => {
     expect(screen.getByTestId('invitation-expiry')).toHaveTextContent(new Date(invitation.expires_at).toLocaleDateString('en'));
   });
 });
+
+describe('a new invitation', () => {
+  it('offers to make the department it needs', async () => {
+    const usual = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      (String(input).includes('workspace-departments') ? answer({ departments: [] }) : usual(input, init)));
+    const onCreateDepartment = vi.fn();
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <InvitationManagement workspaceId="ws-1" mode="customer_facing" onCreateDepartment={onCreateDepartment} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByTestId('invitation-create-button'));
+    fireEvent.click(await screen.findByRole('button', { name: 'teamDept.dlgNewDept' }));
+    expect(onCreateDepartment).toHaveBeenCalledTimes(1);
+  });
+});

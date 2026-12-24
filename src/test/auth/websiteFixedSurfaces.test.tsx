@@ -86,6 +86,9 @@ describe('a website taken meanwhile', () => {
     const field = await screen.findByLabelText(en.auth.websiteDomainLabel);
     logged.mockRestore();
     expect(view.container.textContent).not.toContain('EMPTY');
+    // Nobody gave one yet: a question, not an error.
+    expect(view.container.textContent).toContain(en.workspaceRedirect.websiteNeeded);
+    expect(view.container.textContent).not.toContain(en.settings.errors.domainInvalid);
     expect(view.container.textContent).not.toContain(en.auth.websiteDomainHint);
     const retry = screen.getByRole('button', { name: en.workspaceRedirect.tryAgain });
     expect((retry as HTMLButtonElement).disabled).toBe(true);

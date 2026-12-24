@@ -138,6 +138,43 @@
     return typeof av.offline_message === 'string' ? av.offline_message.trim() : '';
   }
 
+  /**
+   * What the owner wrote, set in the widget's own lines ("Online · …"): a line
+   * whose first letter reads the other way than the widget stands in isolates
+   * (U+2068 … U+2069), so its closing mark stays at its end. A line that reads
+   * as the widget is returned as it is. A block that is the owner's text alone
+   * needs none: runtime.css gives it its own direction.
+   */
+  function ownText(text, locale) {
+    var rtl = widgetDir({ locale: locale }) === 'rtl';
+    return text.split('\n').map(function (line) {
+      var first = /[A-Za-z\u00c0-\u05ff\u0620-\u065f\u066e-\u06d3\u06ee\u06ef\u06fa-\u1fff\u3040-\ud7ff\ufb1d-\ufdfb\ufe70-\ufefc]/.exec(line);
+      return !first || line.charAt(0) === '\u2068' || /[\u0590-\u08ff\ufb1d-\ufefc]/.test(first[0]) === rtl
+        ? line : '\u2068' + line + '\u2069';
+    }).join('\n');
+  }
+
+  /**
+   * The owner's own words, where a template shows its built-in ones, by the
+   * templates' names for them (`config.words`): the status labels
+   * (availability.labels.own, only what the owner wrote in the visitor's
+   * language) and the offline message in place of the "we are away" sentence.
+   * With them the reply-time text, ready for a line of the widget's. Read
+   * again with every fresh availability; the live preview does the same.
+   */
+  function ownWords(config, locale) {
+    var own = ((config.availability || {}).labels || {}).own || {};
+    var words = config.words = {};
+    function put(text, keys) {
+      text = typeof text === 'string' ? text.trim() : '';
+      if (text) keys.split(' ').forEach(function (k) { words[k] = ownText(text, locale); });
+    }
+    put(own.online, 'online on availOnline');
+    put(own.offline, 'off away awayEmail availOffline');
+    put(offlineMessageOf(config), 'awayT');
+    if (typeof config.replyTimeText === 'string') config.replyTimeText = ownText(config.replyTimeText.trim(), locale);
+  }
+
   function aiFallbackName(t, senderType) {
     if (senderType !== 'ai' || (Presentation && Presentation.features)) return null;
     return t('wyAiAssistant') || null;
@@ -217,8 +254,9 @@
       : null;
     var mod = desc ? window[desc.globalKey] : null;
     if (!mod || typeof mod.create !== 'function') return null;
+    ownWords(ctx.config, ctx.locale);
     return mod.create({
-      t: t,
+      t: function (key) { return ctx.config.words[key] || t(key); },
       escapeHtml: Util.escapeHtml,
       // Linking is Core's call, not a template's: the scheme allow-list and
       // the escaping are security, and every presentation has to inherit
@@ -3584,6 +3622,7 @@
       if (!next || typeof next !== 'object') return;
       availability = Object.assign({}, ctx.config.availability || {}, next);
       ctx.config.availability = availability;
+      ownWords(ctx.config, ctx.locale);
       offlineMode = modeOf(availability);
       customLabels = availability.labels || {};
       serverState = stateOf(availability);
@@ -5977,13 +6016,17 @@
       var offlineText = offlineMessageOf(ctx.config);
       var formPresence = quotaDriven
         ? Object.assign({}, presence || {}, { introLabel: t('quotaFullIntro') })
-        : offlineText ? Object.assign({}, presence || {}, { introLabel: offlineText }) : presence;
+        : offlineText ? Object.assign({}, presence || {}, { introLabel: ownText(offlineText, ctx.locale) }) : presence;
+      // The form says the offline message itself, once: its away notice keeps
+      // the template's sentence.
+      ctx.config.words.awayT = '';
       var html = Presentation.contactFallbackHtml(
         identity,
         (identityStore.get().contact) || {},
         locale,
         formPresence,
       );
+      ownWords(ctx.config, ctx.locale);
       var drawn = html + JSON.stringify(identity.privacy());
       if (ctx.__quotaDraft) {
         fallbackDraft.message = ctx.__quotaDraft;
@@ -8667,7 +8710,7 @@
       // plan-gated server-side), in every template; else the template's.
       var ownPlaceholder = typeof config.placeholderText === 'string' ? config.placeholderText.trim() : '';
       if (ownPlaceholder) {
-        msgInput.setAttribute('placeholder', ownPlaceholder);
+        msgInput.setAttribute('placeholder', ownText(ownPlaceholder, ctx.locale));
         if (msgInput.hasAttribute('aria-label')) msgInput.setAttribute('aria-label', ownPlaceholder);
       }
     }
@@ -11467,7 +11510,7 @@
       // The offline message in the place of the start button (`default`'s
       // home says it as its welcome; t1 and t2 draw `notice`).
       var notice = chatEnabled && noChatToOffer();
-      if (notice) { homeVm.chatEnabled = false; homeVm.notice = homeVm.welcomeMessage = notice; }
+      if (notice) { homeVm.chatEnabled = false; homeVm.welcomeMessage = notice; homeVm.notice = ownText(notice, ctx.locale); }
       body.innerHTML = Presentation.homeHtml(homeVm);
       bindViewHooks(body);
       Array.prototype.forEach.call(body.querySelectorAll('[data-home-action="chat"]'), function (ctaBtn) {
@@ -12822,6 +12865,9 @@
   // The widget's own words, for the dashboard's live preview
   // (WidgetLivePreview.tsx), which paints with them instead of a copy.
   __gs_runtime.t = I18n.t;
+  // And the owner's own words stand in it by the same rules.
+  __gs_runtime.ownText = ownText;
+  __gs_runtime.ownWords = ownWords;
   // And its visitor forms carry the same privacy line.
   __gs_runtime.privacyLine = privacyLine;
   // The panel's live preview wears the accent by the same rule (WidgetLivePreview.tsx).

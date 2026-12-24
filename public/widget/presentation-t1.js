@@ -196,13 +196,17 @@
       var v = t(key);
       return (v && v !== key) ? v : fallback;
     }
+    /** Away with "show only the offline message": no line promises an answer. */
+    function noticeOnly() {
+      var av = config.availability || {};
+      return (av.offlineMode || av.offline_mode) === 'show_offline_message';
+    }
     /** This template's own copy (fa / en / tr; English otherwise). */
     function L(key) {
-      // Away with "show only the offline message": no line promises an answer.
-      var av = config.availability || {};
-      if (key === 'awayEmail' && (av.offlineMode || av.offline_mode) === 'show_offline_message') key = 'away';
+      if (key === 'awayEmail' && noticeOnly()) key = 'away';
       var i = COPY_KEYS.indexOf(key);
-      return i < 0 ? '' : COPY[i] || COPY_EN[i] || '';
+      // The owner's own word first (Core's `config.words`).
+      return (config.words || {})[key] || COPY[i] || COPY_EN[i] || '';
     }
     function fill(s, map) {
       return String(s).replace(/\{(\w+)\}/g, function (m, k) { return map[k] == null ? m : String(map[k]); });
@@ -338,7 +342,7 @@
       var time = iso ? fmtDate(iso, { hour: 'numeric', minute: '2-digit', hour12: true, dayPeriod: 'short' }).replace(/:(00|۰۰)/, '') : '';
       var k = time && dayKeyOf(iso);
       var day = !k || k === dayKeyOf(Date.now()) ? '' : k === dayKeyOf(Date.now() + 864e5) ? rel(1, 'day') : fmtDate(iso, { weekday: 'long' });
-      return time ? fill(L('backAt'), { time: fill(L('at'), { d: day, time: time }).trim() }) : L('awayEmail') == L('away') ? L('away') : tf('homeReplySlow', L('away'));
+      return time ? fill(L('backAt'), { time: fill(L('at'), { d: day, time: time }).trim() }) : noticeOnly() ? L('away') : tf('homeReplySlow', L('away'));
     }
     /** The "team is away" banner with when it is back. */
     function banHtml(cls, sub) {

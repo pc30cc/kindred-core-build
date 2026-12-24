@@ -69,7 +69,8 @@ export interface AvailabilitySnapshot {
   next_open_at: string | null; // ISO UTC
   timezone: string;
   offline_mode: OfflineMode;
-  labels: { online: string; offline: string };
+  /** `own`: only what the owner wrote in this language, when anything (the widget cannot tell it from the built-in). */
+  labels: { online: string; offline: string; own?: { online?: string; offline?: string } };
   offline_message: string;
   /**
    * The configured schedule, only when the caller asked for it
@@ -380,9 +381,15 @@ async function snapshotFor(
   // in it (never the owner's English for a Persian visitor).
   const localeLabels = labelsSrc && typeof labelsSrc === 'object' ? (labelsSrc[locale] || {}) : {};
   const def = DEFAULT_LABELS[locale] || DEFAULT_LABELS.en;
+  const ownLabels: { online?: string; offline?: string } = {};
+  for (const kind of ['online', 'offline'] as const) {
+    const label = localeLabels[kind];
+    if (typeof label === 'string' && label.trim()) ownLabels[kind] = label.trim();
+  }
   const labels = {
     online: typeof localeLabels.online === 'string' && localeLabels.online ? localeLabels.online : def.online,
     offline: typeof localeLabels.offline === 'string' && localeLabels.offline ? localeLabels.offline : def.offline,
+    ...(Object.keys(ownLabels).length ? { own: ownLabels } : {}),
   };
 
   const offlineMessage = pickLocalized(localizedMsgSrc, locale, legacyOfflineMsg);

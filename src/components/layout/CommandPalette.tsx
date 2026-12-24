@@ -13,6 +13,7 @@ import { useWorkspacePath } from '@/hooks/useWorkspace';
 import { useIsGlobalAdmin } from '@/hooks/useAdmin';
 import { useWorkspaceSections } from '@/hooks/useWorkspaceSections';
 import { teamChatPageVisible, type AppSection } from '@/lib/planAccess';
+import { isSearchKey } from '@/lib/shortcuts';
 
 /**
  * Global quick-navigation palette (Cmd/Ctrl + K).
@@ -29,7 +30,7 @@ export function CommandPalette() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey)) {
+      if ((e.metaKey || e.ctrlKey) && isSearchKey(e)) {
         e.preventDefault();
         setOpen((v) => !v);
       }

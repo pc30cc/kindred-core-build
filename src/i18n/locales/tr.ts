@@ -708,6 +708,14 @@ const tr: TranslationKeys = {
       hint: '↑↓ gezin · Enter ekle · Esc kapat',
     },
   },
+  systemBanner: {
+    liveLimited: 'Canlı güncellemeler şu anda sınırlı: değişiklikler yarım dakikaya kadar geç görünebilir. Mesajlaşma çalışıyor.',
+    degraded: 'Sistem şu anda düşük kapasiteyle çalışıyor. Mesajlaşma çalışıyor.',
+    highLoad: 'Yoğunluk var: yanıtlar hızlı kalsın diye daha az önemli güncellemeler duraklatıldı.',
+    priorityOnly: 'Şu anda yüksek öncelikli sohbetler önce yönlendiriliyor.',
+    intakeLimited: 'Yeni sohbetler şu anda daha yavaş alınıyor. Açık sohbetler etkilenmez.',
+    slowMode: 'Mesajlar şu anda kısa bir gecikmeyle gönderiliyor.',
+  },
   impersonation: {
     bannerTitle: '{{user}} olarak giriş yaptınız',
     bannerHint: 'Burada yaptığınız her şey bu kullanıcı adına yapılır. Giriş yapan Süper Yönetici: {{admin}}.',

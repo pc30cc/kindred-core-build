@@ -706,6 +706,14 @@ const en = {
       hint: '↑↓ navigate · Enter insert · Esc close',
     },
   },
+  systemBanner: {
+    liveLimited: 'Live updates are limited for now: changes can take up to half a minute to show. Messaging still works.',
+    degraded: 'The system is running with reduced capacity. Messaging still works.',
+    highLoad: 'High load: less important updates are paused to keep replies fast.',
+    priorityOnly: 'High-priority conversations are routed first for now.',
+    intakeLimited: 'New conversations are being let in more slowly. Open conversations are not affected.',
+    slowMode: 'Messages are sent with a short delay for now.',
+  },
   impersonation: {
     bannerTitle: 'You are signed in as {{user}}',
     bannerHint: 'Everything you do here is done as this user. Signed in by Super Admin {{admin}}.',

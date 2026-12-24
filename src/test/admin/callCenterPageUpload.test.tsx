@@ -1,7 +1,8 @@
 /**
  * Super Admin → Call Center: one draft serves every tab. An audio upload
  * saves its own fields and nothing else, and what was changed on the page and
- * not saved yet stays, through the upload and through a later read.
+ * not saved yet stays, through the upload and through a later read. Save sends
+ * what was changed here only.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -80,12 +81,14 @@ async function saveNow() {
 }
 
 describe('uploading an audio file', () => {
-  it('keeps the unsaved edits, and the next save carries both', async () => {
+  it('keeps the unsaved edits, and after the next save both are stored', async () => {
     await openAndType();
     tab(words.tabs.ringback);
     await upload(files()[0]);
     await upload(files()[3]);
-    expect(await saveNow()).toMatchObject({
+    // The uploads are stored already: only the message is left to save.
+    expect(await saveNow()).toEqual({ disabled_message: { tr: 'Closed today' } });
+    expect(api.settings).toMatchObject({
       disabled_message: { tr: 'Closed today' },
       ringback_mode: 'music', ringback_enabled: true, ringback_music_path: 'm.mp3',
       ringback_queue_audio_paths: { 1: 'one.mp3', 2: 'q.mp3' },
@@ -101,7 +104,8 @@ describe('uploading an audio file', () => {
     tab(words.tabs.kill);
     expect((screen.getByPlaceholderText(words.disabledMessage.placeholders.tr) as HTMLTextAreaElement).value).toBe('Closed today');
     tab(words.tabs.ringback);
-    expect(await saveNow()).toMatchObject({ disabled_message: { tr: 'Closed today' }, max_concurrent_calls_per_workspace: 9 });
+    expect(await saveNow()).toEqual({ disabled_message: { tr: 'Closed today' } });
+    expect(api.settings).toMatchObject({ max_concurrent_calls_per_workspace: 9 });
   });
 
   it('keeps a JSON text that is not finished yet', async () => {
@@ -132,5 +136,33 @@ describe('uploading an audio file', () => {
     await waitFor(() => expect(client.isFetching() + client.isMutating()).toBe(0));
     await readAgain();
     await waitFor(() => expect(link()).toBe('https://files.example.test/3.mp3'));
+  });
+});
+
+describe('saving', () => {
+  it('leaves what another admin changed since this page was read', async () => {
+    await openAndType();
+    // Saved in another window; this one has read nothing since.
+    api.settings = { ...api.settings, call_center_enabled: false, max_concurrent_calls_per_workspace: 9 };
+    tab(words.tabs.ringback);
+    expect(await saveNow()).toEqual({ disabled_message: { tr: 'Closed today' } });
+    expect(api.settings).toMatchObject({ call_center_enabled: false, max_concurrent_calls_per_workspace: 9 });
+    // And the page shows it from the read that follows.
+    tab(words.tabs.limits);
+    expect(await screen.findByDisplayValue('9')).toBeTruthy();
+  });
+
+  it('sends a field once: the next save carries the later change alone, and none sends nothing', async () => {
+    await openAndType();
+    tab(words.tabs.ringback);
+    await saveNow();
+    await waitFor(() => expect(client.isFetching() + client.isMutating()).toBe(0));
+    fireEvent.click(screen.getByRole('button', { name: words.ringback.saveBtn }));
+    tab(words.tabs.limits);
+    fireEvent.change(await screen.findByDisplayValue('5'), { target: { value: '7' } });
+    tab(words.tabs.ringback);
+    fireEvent.click(screen.getByRole('button', { name: words.ringback.saveBtn }));
+    await waitFor(() => expect(api.saved).toHaveLength(2));
+    expect(api.saved[1]).toEqual({ max_concurrent_calls_per_workspace: 7 });
   });
 });

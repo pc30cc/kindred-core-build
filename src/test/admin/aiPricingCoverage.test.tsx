@@ -53,7 +53,7 @@ describe('the price form', () => {
   const publish = async (model: string, input: string, output?: string) => {
     coverage = { status: 200, body: { runtimePaths: [], missingRates: [] } };
     render(<I18nProvider initialLocale="en" initialTranslations={en}><AiBillingPage /></I18nProvider>);
-    const tab = await screen.findByRole('tab', { name: new RegExp(en.aiBilling.pricing) });
+    const tab = await screen.findByRole('tab', { name: en.aiBilling.pricing });
     fireEvent.mouseDown(tab, { button: 0 });
     fireEvent.focus(tab);
     const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });

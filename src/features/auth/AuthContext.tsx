@@ -147,7 +147,7 @@ export function AuthContextProvider({
   }, [provider, show]);
   // By hand only: a session that ended, or was ended in another tab, never asks.
   const handleSignOut = useCallback(
-    () => new Promise<void>((done) => { askFirst(() => { void signOutNow().finally(done); }); }),
+    () => new Promise<void>((done) => { askFirst(() => done(signOutNow())); }),
     [signOutNow],
   );
 

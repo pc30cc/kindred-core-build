@@ -279,13 +279,16 @@ privacyRouter.get('/jobs', async (req, res) => {
   if (error) return res.status(500).json({ error: error.message });
 
   // Who asked, by name: the page lists requests of a team.
-  const jobs = (data ?? []) as Array<{ actor_user_id: string | null }>;
+  const jobs = (data ?? []) as Array<{ actor_user_id: string | null; download_token_hash?: string | null }>;
   const actorIds = [...new Set(jobs.map((j) => j.actor_user_id).filter((id): id is string => !!id))];
   const { data: people } = workspaceId && actorIds.length
     ? await sb.from('profiles').select('id, full_name, email').in('id', actorIds)
     : { data: null };
   const nameOf = new Map((people ?? []).map((p) => [String(p.id), p.full_name || p.email || null]));
-  return res.json({ jobs: jobs.map((j) => ({ ...j, actor_name: nameOf.get(String(j.actor_user_id)) ?? null })) });
+  return res.json({
+    // Without download_token_hash, as a single job is answered.
+    jobs: jobs.map(({ download_token_hash: _hash, ...j }) => ({ ...j, actor_name: nameOf.get(String(j.actor_user_id)) ?? null })),
+  });
 });
 
 // ─── GET /api/privacy/jobs/:id ──────────────────────────────────────

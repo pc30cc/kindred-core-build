@@ -18,7 +18,7 @@ const WS = '00000000-0000-4000-8000-000000000001';
 
 beforeEach(() => {
   state.db = createFakeServiceDb();
-  const job = (id: string, actor_user_id: string) => ({ id, workspace_id: WS, actor_user_id, subject_type: 'contact', requested_at: '2026-10-18T08:00:00Z' });
+  const job = (id: string, actor_user_id: string) => ({ id, workspace_id: WS, actor_user_id, subject_type: 'contact', download_token_hash: 'h', requested_at: '2026-10-18T08:00:00Z' });
   state.db.tables.privacy_jobs = [job('j1', 'sara'), job('j2', 'ali'), job('j3', 'gone')];
   state.db.tables.profiles = [
     { id: 'sara', full_name: 'Sara Rad', email: 'sara@x.test' },
@@ -32,5 +32,6 @@ describe('GET /api/privacy/jobs of a workspace', () => {
     expect(res.status).toBe(200);
     const names = Object.fromEntries((res.body.jobs as Array<{ id: string; actor_name: string | null }>).map((j) => [j.id, j.actor_name]));
     expect(names).toEqual({ j1: 'Sara Rad', j2: 'ali@x.test', j3: null });
+    expect(JSON.stringify(res.body)).not.toContain('download_token_hash');
   });
 });

@@ -158,7 +158,7 @@ const IRAN_FIXED_LINE = /^(?:0|\+?98)([1-8]\d{9})$/;
  */
 export function wholeContactPhone(number: string, edition: Edition | null): string {
   const whole = number.replace(/^00(?=[1-9]\d{6,14}$)/, '+');
-  if (edition !== 'iran') return whole;
+  if (edition !== 'iran' || /^\+(?!98)/.test(whole)) return whole;
   const mobile = normalizePhoneToE164(whole, 'IR');
   if (mobile.ok === true) return mobile.e164;
   const fixed = IRAN_FIXED_LINE.exec(whole);

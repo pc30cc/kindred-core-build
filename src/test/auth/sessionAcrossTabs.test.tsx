@@ -38,7 +38,8 @@ function provider(userId: string | null): AuthProvider {
   } as unknown as AuthProvider;
 }
 function Shown() {
-  return <p>{useAuth().user?.id ?? 'nobody'}</p>;
+  const { user, sessionEnded, signOut } = useAuth();
+  return <><p>{user?.id ?? 'nobody'}</p>{sessionEnded && <p>ended</p>}<button onClick={() => void signOut()}>out</button></>;
 }
 async function tab(userId: string | null) {
   render(<AuthContextProvider provider={provider(userId)}><Shown /></AuthContextProvider>);
@@ -47,6 +48,7 @@ async function tab(userId: string | null) {
 const hear = (data: unknown) => act(async () => { FakeChannel.hear(data); });
 
 beforeEach(() => {
+  window.localStorage.clear();
   vi.useFakeTimers();
   native.is = false;
   FakeChannel.all = [];
@@ -77,6 +79,40 @@ describe('a session shared by every tab', () => {
     await hear(null);
     expect(screen.getByText('nobody')).toBeTruthy();
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('tells an end of the session from the person\'s own sign-out, in every tab', async () => {
+    await tab('ann');
+    onServer = null;
+    await hear(null);
+    expect(screen.getByText('ended')).toBeTruthy();
+    cleanup();
+
+    // The button in one tab: neither that tab nor another says that it ended.
+    await tab('ann');
+    await tab('ann');
+    await act(async () => { screen.getAllByText('out')[0].click(); await vi.advanceTimersByTimeAsync(0); });
+    await hear(null);
+    expect(screen.getAllByText('nobody')).toHaveLength(2);
+    expect(screen.queryByText('ended')).toBeNull();
+    cleanup();
+
+    // Signed in again, the next end is an end again.
+    await tab('ann');
+    await hear(null);
+    expect(screen.getByText('ended')).toBeTruthy();
+  });
+
+  it('a sign-out that failed leaves no mark', async () => {
+    const failing = provider('ann');
+    failing.signOut = vi.fn(async () => ({ error: new Error('down') }));
+    render(<AuthContextProvider provider={failing}><Shown /></AuthContextProvider>);
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { screen.getByText('out').click(); await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByText('ann')).toBeTruthy();
+    onServer = null;
+    await hear(null);
+    expect(screen.getByText('ended')).toBeTruthy();
   });
 
   it('asks nothing when the other tab shows the same person, and changes nothing without an answer', async () => {

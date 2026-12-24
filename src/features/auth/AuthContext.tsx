@@ -8,6 +8,7 @@ import { readableError } from '@/lib/errorText';
 import { clearEmailCache } from '@/lib/emailCache';
 import { clearComposerDrafts } from '@/lib/composerDrafts';
 import { useSessionAcrossTabs } from './useSessionAcrossTabs';
+import { clearSignedOut, markSignedOut, signedOutByHand } from './signedOutByHand';
 
 interface AuthContextValue {
   user: AuthUser | null;
@@ -15,6 +16,8 @@ interface AuthContextValue {
   isLoading: boolean;
   /** The session check keeps failing: still loading, and asked again on its own. */
   sessionUnreachable: boolean;
+  /** The session that was open here ended by itself, not by the person's own sign-out. */
+  sessionEnded: boolean;
   /** Asks for the session again now. */
   retrySession: () => void;
   signUp: AuthProvider['signUp'];
@@ -42,10 +45,25 @@ export function AuthContextProvider({
   provider?: AuthProvider;
 }) {
   const [session, setSession] = useState<AuthSession | null>(null);
+  const [sessionEnded, setSessionEnded] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [sessionUnreachable, setSessionUnreachable] = useState(false);
   const retryNow = useRef<() => void>(() => {});
   const askAgain = useRef<() => Promise<void>>(async () => {});
+
+  // Whose panel this tab shows, told at every change of the session.
+  const shown = useRef<string | null>(null);
+  const show = useCallback((s: AuthSession | null) => {
+    const before = shown.current;
+    shown.current = s?.user.id ?? null;
+    if (s) {
+      clearSignedOut();
+      setSessionEnded(false);
+    } else if (before) {
+      setSessionEnded(!signedOutByHand(before));
+    }
+    setSession(s);
+  }, []);
 
   // Signed out is what the server answers, never a check that failed: that
   // one is asked again, while the page the person opened waits. A refresh
@@ -58,7 +76,7 @@ export function AuthContextProvider({
     const settle = (s: AuthSession | null) => {
       settled = true;
       clearTimeout(timer);
-      setSession(s);
+      show(s);
       setIsLoading(false);
       setSessionUnreachable(false);
     };
@@ -92,12 +110,12 @@ export function AuthContextProvider({
       askAgain.current = async () => {};
       unsubscribe();
     };
-  }, [provider]);
+  }, [provider, show]);
 
   const retrySession = useCallback(() => retryNow.current(), []);
   const refreshSession = useCallback(() => askAgain.current(), []);
 
-  const handleGone = useCallback(() => setSession(null), []);
+  const handleGone = useCallback(() => show(null), [show]);
   useSessionAcrossTabs({ provider, userId: session?.user.id ?? null, isLoading, onSignedOut: handleGone });
 
   const handleSignOut = useCallback(async () => {
@@ -105,6 +123,8 @@ export function AuthContextProvider({
     // is still valid, so a signed-out phone stops receiving notifications.
     await unregisterNativePush();
     await runBeforeSignOut();
+    // Every tab learns that this end is the person's own (signedOutByHand.ts).
+    if (shown.current) markSignedOut(shown.current);
 
     // Only clear local session state when the provider actually confirms
     // the server-side session is gone — otherwise a real gs_session cookie
@@ -113,14 +133,15 @@ export function AuthContextProvider({
     // non-2xx response or a network failure is never treated as success).
     const { error } = await provider.signOut();
     if (error) {
+      clearSignedOut();
       toast.error(readableError(error));
       return;
     }
     // Mailbox copies kept on this device belong to the signed-in user only.
     void clearEmailCache(null);
     clearComposerDrafts();
-    setSession(null);
-  }, [provider]);
+    show(null);
+  }, [provider, show]);
 
   return (
     <AuthContext.Provider
@@ -129,6 +150,7 @@ export function AuthContextProvider({
         session,
         isLoading,
         sessionUnreachable,
+        sessionEnded,
         retrySession,
         signUp: provider.signUp.bind(provider),
         signIn: provider.signIn.bind(provider),
@@ -149,7 +171,7 @@ export function useAuth() {
     // During HMR, context can briefly be null — return safe loading defaults
     const noop = async () => ({ error: null }) as never;
     return {
-      user: null, session: null, isLoading: true, sessionUnreachable: false, retrySession: () => {},
+      user: null, session: null, isLoading: true, sessionUnreachable: false, sessionEnded: false, retrySession: () => {},
       signUp: noop, signIn: noop, signOut: async () => {},
       resetPasswordRequest: noop, updatePassword: noop, refreshSession: async () => {},
     } as unknown as AuthContextValue;

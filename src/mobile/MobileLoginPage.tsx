@@ -5,7 +5,7 @@
  * Sign-up is intentionally absent: operators are invited from the dashboard.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Loader2, Lock, Mail } from 'lucide-react';
 import { useI18n, useTranslation } from '@/i18n';
 import type { Locale } from '@/i18n/config';
@@ -18,7 +18,8 @@ import { cn } from '@/lib/utils';
 import { normalizeEmail } from './normalizeCredentials';
 import { brandTokens } from '@/lib/brand';
 import { BrandImage } from '@/components/brand/BrandLogo';
-import { inAppRedirect } from '@/lib/inAppRedirect';
+import { useSignInDestination } from '@/features/auth/loginPath';
+import { SessionEndedNote } from '@/features/auth/SessionEndedNote';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -29,7 +30,6 @@ const LANGUAGES: { code: Locale; label: string }[] = [
 ];
 
 export default function MobileLoginPage() {
-  const [params] = useSearchParams();
   const navigate = useNavigate();
   const { t } = useTranslation();
   const { locale, setLocale, dir } = useI18n();
@@ -40,11 +40,11 @@ export default function MobileLoginPage() {
   const panel = usePanelLanguages();
   const languages = panel.switcher ? LANGUAGES.filter((lang) => panel.locales.includes(lang.code)) : [];
 
-  const destination = inAppRedirect(params.get('redirect'), '/app');
+  const { sessionEnded, destinationFor } = useSignInDestination();
 
   useEffect(() => {
-    if (user && !authLoading) navigate(destination, { replace: true });
-  }, [user, authLoading, navigate, destination]);
+    if (user && !authLoading) navigate(destinationFor(user.id), { replace: true });
+  }, [user, authLoading, navigate, destinationFor]);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -64,7 +64,7 @@ export default function MobileLoginPage() {
     if (loading) return;
     setLoading(true);
     try {
-      const { error } = await signIn({
+      const { error, session } = await signIn({
         email: normalizeEmail(email),
         // As typed: the server knows the forms it may be stored in
         // (shared/latinKeyboard.ts).
@@ -74,7 +74,7 @@ export default function MobileLoginPage() {
         toast.error(t('auth.loginFailed'), { description: authErrorText(error, t) });
         return;
       }
-      navigate(destination, { replace: true });
+      navigate(destinationFor(session?.user.id), { replace: true });
     } catch (err: unknown) {
       toast.error(t('auth.loginFailed'), { description: authErrorText(err, t) });
     } finally {
@@ -102,6 +102,7 @@ export default function MobileLoginPage() {
           </div>
 
           <form onSubmit={handleLogin} className="space-y-4">
+            {sessionEnded && <SessionEndedNote />}
             <div className="rounded-2xl border border-border bg-card overflow-hidden divide-y divide-border">
               <div className="flex items-center px-4" dir="ltr">
                 <Mail className="h-[18px] w-[18px] text-muted-foreground shrink-0" />

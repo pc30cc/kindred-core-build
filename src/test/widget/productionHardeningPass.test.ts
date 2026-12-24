@@ -136,8 +136,9 @@ describe('visitor reply-to-message — real persisted relationship', () => {
 
 describe('failed message — retry/resend', () => {
   it('the composer creates a visible failed bubble (not a silent no-op) when the message cannot go yet: it waits, said in words, and goes once connected', () => {
-    expect(runtime).toContain("status: canSendNow() ? 'sending' : 'failed',");
-    expect(runtime).toContain("failText: canSendNow() ? null : t('msgFailOffline'),");
+    expect(runtime).toContain('var goes = canSendNow() && !earlierWaits();');
+    expect(runtime).toContain("status: goes ? 'sending' : 'failed',");
+    expect(runtime).toContain("failText: goes ? null : t('msgFailOffline'),");
   });
 
   it('resendMessage() is exported on the chat UI and re-sends with the SAME localId as client_message_id', () => {

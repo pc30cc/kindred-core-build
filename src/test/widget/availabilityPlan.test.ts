@@ -69,7 +69,7 @@ describe('resolveAvailability and the plan', () => {
       workspaceId: WS, locale: 'fa', now: MONDAY_NOON_TEHRAN, settingsRow: stored, availabilityPrefs: onePrefs, businessHoursAllowed: true,
     });
     expect(snap).toMatchObject({ state: 'offline', reason: 'outside_hours', offline_mode: 'hide_widget', offline_message: 'فردا برمی‌گردیم' });
-    expect(snap.labels).toEqual({ online: 'اینجاییم', offline: 'رفته‌ایم' });
+    expect(snap.labels).toEqual({ online: 'اینجاییم', offline: 'رفته‌ایم', own: { online: 'اینجاییم', offline: 'رفته‌ایم' } });
     expect(snap.next_open_at).not.toBeNull();
   });
 
@@ -78,7 +78,7 @@ describe('resolveAvailability and the plan', () => {
       workspaceId: WS, locale: 'fa', now: MONDAY_NOON_TEHRAN, settingsRow: stored, availabilityPrefs: onePrefs, businessHoursAllowed: false, includeSchedule: true,
     });
     expect(snap).toMatchObject({ state: 'online', reason: 'disabled', offline_mode: 'capture_message', offline_message: 'فردا برمی‌گردیم', next_open_at: null });
-    expect(snap.labels).toEqual({ online: 'اینجاییم', offline: 'رفته‌ایم' });
+    expect(snap.labels).toEqual({ online: 'اینجاییم', offline: 'رفته‌ایم', own: { online: 'اینجاییم', offline: 'رفته‌ایم' } });
     // The AI states no business hours either.
     expect(snap.schedule).toBeNull();
     // Nobody available: offline, in the default behaviour.

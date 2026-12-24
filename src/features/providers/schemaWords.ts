@@ -363,7 +363,7 @@ const WORDS: Record<string, readonly [fa: string, tr: string]> = {
 
 /** `text` in the panel's language, or as it is written when it has no other words. */
 export function schemaWord(text: string, locale: string): string {
-  const words = Object.hasOwn(WORDS, text) ? WORDS[text] : undefined;
+  const words = Object.prototype.hasOwnProperty.call(WORDS, text) ? WORDS[text] : undefined;
   return (locale === 'fa' ? words?.[0] : locale === 'tr' ? words?.[1] : undefined) ?? text;
 }
 

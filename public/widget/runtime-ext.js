@@ -286,7 +286,7 @@
     // 25 s for an AI that never answers: it shows only while the AI owns
     // the thread.
     function sendChip(text) {
-      if (!text || transportStore.get().connectionState !== 'online') return;
+      if (!text) return;
       chatUI.sendMessage(text, renderBody);
       try {
         if (!deriveChatTabState().aiOwnsThread) return;

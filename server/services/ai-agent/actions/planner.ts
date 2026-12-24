@@ -13,6 +13,7 @@
  * by the deterministic policy gate.
  */
 import { z } from 'zod';
+import { boundedArray } from '../../../lib/boundedZod.js';
 import { MAX_ACTIONS_PER_TURN } from './catalog.js';
 
 export interface ProposedAction {
@@ -41,7 +42,7 @@ const proposalSchema = z.object({
   arguments: z.record(z.unknown()).optional(),
   reason: z.string().max(300).optional(),
 });
-const planSchema = z.object({ actions: z.array(proposalSchema).max(20) }).strict();
+const planSchema = z.object({ actions: boundedArray(proposalSchema, 20) }).strict();
 
 export function parseActionPlan(rawText: string): PlanParseResult {
   const text = String(rawText || '');

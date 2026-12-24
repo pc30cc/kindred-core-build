@@ -23,6 +23,7 @@ import { Router } from 'express';
 import type { Request } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { readRows } from '../lib/pagedRows.js';
@@ -66,9 +67,9 @@ const categorySchema = z.object({
   id: z.string().trim().min(1).max(40).regex(/^[A-Z0-9_]+$/),
   // Every event dispatch looks a category up by: the shipped categories, which
   // GET answers and the page may send back, name more than the messages'.
-  eventTypes: z.array(z.enum(PUSH_EVENT_TYPES)).min(1),
+  eventTypes: boundedArray(z.enum(PUSH_EVENT_TYPES), PUSH_EVENT_TYPES.length, 1),
   // iOS shows at most four actions on an expanded banner.
-  actions: z.array(actionSchema).max(4),
+  actions: boundedArray(actionSchema, 4),
 });
 
 const templateSchema = z.object({
@@ -109,7 +110,7 @@ const settingsSchema = z.object({
   dispatch_log_retention_days: z.coerce.number().int().min(1).max(365).optional(),
   dispatch_log_auto_purge: z.boolean().optional(),
 
-  categories: z.array(categorySchema).max(10).optional(),
+  categories: boundedArray(categorySchema, 10).optional(),
   templates: z.record(templateSchema).optional(),
 });
 

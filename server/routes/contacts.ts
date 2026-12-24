@@ -162,7 +162,7 @@ const contactSchema = z.object({
     (v) => (typeof v === 'string' ? storedPhone(v) : v),
     z.string().max(64).nullable().optional(),
   ),
-  tags: z.array(z.string().max(64)).max(64).optional(),
+  tags: boundedArray(z.string().max(64), 64).optional(),
   notes: z.string().max(10_000).nullable().optional(),
   metadata: z.record(z.unknown()).optional(),
 }).strict();
@@ -611,7 +611,7 @@ contactsRouter.delete('/:id', async (req, res) => {
 // mixing ids from more than one workspace (or containing an id the caller
 // can't reach) is rejected in full — no partial deletes, and no "figure
 // out which ids are foreign" signal handed back beyond a generic rejection.
-const bulkDeleteSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(1000) });
+const bulkDeleteSchema = z.object({ ids: boundedArray(z.string().uuid(), 1000, 1) });
 
 contactsRouter.post('/bulk-delete', async (req, res) => {
   try {

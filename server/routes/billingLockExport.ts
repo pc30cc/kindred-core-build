@@ -17,6 +17,7 @@
 import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { getServiceClient } from '../supabase.js';
 import {
@@ -34,7 +35,7 @@ export const billingLockExportRouter = Router();
 const TOKEN_TTL_MS = 15 * 60_000;
 
 const startSchema = z.object({
-  kinds: z.array(z.enum(LOCK_EXPORT_KINDS)).min(1).max(LOCK_EXPORT_KINDS.length).optional(),
+  kinds: boundedArray(z.enum(LOCK_EXPORT_KINDS), LOCK_EXPORT_KINDS.length, 1).optional(),
 }).strict();
 
 const missingTable = (error: { code?: string; message?: string } | null | undefined) =>

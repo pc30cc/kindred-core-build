@@ -14,6 +14,7 @@
 
 import { Router, type Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import {
@@ -92,8 +93,8 @@ adminBillingRouter.put('/gateways', async (req, res) => {
         display_name: z.record(z.unknown()).optional(),
         is_active: z.boolean().optional(),
         is_test: z.boolean().optional(),
-        currencies: z.array(z.string().length(3)).optional(),
-        countries: z.array(z.string().length(2)).optional(),
+        currencies: boundedArray(z.string().length(3), 200).optional(),
+        countries: boundedArray(z.string().length(2), 300).optional(),
         sort_order: z.number().int().optional(),
       })
       .parse(req.body);

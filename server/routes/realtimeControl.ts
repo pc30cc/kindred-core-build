@@ -11,6 +11,7 @@
  */
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { getClientIp } from '../utils/clientIp.js';
@@ -61,7 +62,7 @@ const updateSchema = z.object({
   realtime_failover_error_threshold: z.number().min(0).max(1).optional(),
   realtime_failover_latency_threshold_ms: z.number().int().min(50).max(60_000).optional(),
   realtime_failover_health_window_seconds: z.number().int().min(30).max(86_400).optional(),
-  realtime_provider_order: z.array(PROVIDER_ENUM).min(1).max(8).optional(),
+  realtime_provider_order: boundedArray(PROVIDER_ENUM, 8, 1).optional(),
   realtime_provider_lock: PROVIDER_ENUM.nullable().optional(),
 });
 

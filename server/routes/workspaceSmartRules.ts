@@ -9,6 +9,7 @@
  */
 import { Router } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient, type ServiceClient } from '../supabase.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
@@ -316,8 +317,8 @@ function pickAiNudgeWritable(body: unknown): Record<string, unknown> {
 const aiNudgePatchSchema = z.object({
   enabled: z.boolean(),
   mode: z.enum(['off', 'conservative', 'balanced', 'active']),
-  include_paths: z.array(z.string()),
-  exclude_paths: z.array(z.string()),
+  include_paths: boundedArray(z.string(), 50),
+  exclude_paths: boundedArray(z.string(), 50),
   guidance: z.string().nullable(),
   use_kb: z.boolean(),
   use_journey: z.boolean(),

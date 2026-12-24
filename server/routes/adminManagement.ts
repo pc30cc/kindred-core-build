@@ -21,6 +21,7 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { isAiRoutingProtectedKey } from '../../shared/ai/modelRouting.js';
 import { insertAuditLogRows } from '../services/auditLog.js';
@@ -949,7 +950,7 @@ function isKnownTimeZone(zone: string): boolean {
 
 const platformSettingsSchema = z.object({
   default_locale: z.string().min(2).max(10).optional(),
-  active_locales: z.array(z.string().min(2).max(10)).min(1).optional(),
+  active_locales: boundedArray(z.string().min(2).max(10), 50, 1).optional(),
   // An IANA zone the runtime knows (Super Admin → Branding → General picks
   // from them); anything else would break the schedules that fall back to it.
   timezone: z.string().min(1).max(100).refine(isKnownTimeZone, 'Unknown time zone').optional(),

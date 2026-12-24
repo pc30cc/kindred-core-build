@@ -6,6 +6,7 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { boundedArray, boundedRecord } from '../lib/boundedZod.js';
 import { randomUUID } from 'node:crypto';
 import type { ServerConfig } from '../config.js';
 import { insertAuditLogRows } from '../services/auditLog.js';
@@ -433,7 +434,7 @@ function isMissingDesignColumn(error: unknown): boolean {
 
 const settingsPatchSchema = z.object({
   enabled: z.boolean().optional(),
-  allowed_domains: z.array(z.string().max(255)).max(1000).optional(),
+  allowed_domains: boundedArray(z.string().max(255), 1000).optional(),
   // Stored as one of the five placements: an older spelling becomes its
   // placement, anything else `right` (where it always rendered), so an old
   // dashboard resending what it loaded never fails.
@@ -473,8 +474,8 @@ const settingsPatchSchema = z.object({
   departments_enabled: z.boolean().optional(),
   allow_visitor_department_choice: z.boolean().optional(),
   widget_default_locale: z.enum(['en', 'fa', 'tr']).nullable().optional(),
-  widget_enabled_locales: z.array(z.enum(['en', 'fa', 'tr'])).nullable().optional(),
-  widget_custom_texts: z.record(z.record(z.string().max(200))).nullable().optional(),
+  widget_enabled_locales: boundedArray(z.enum(['en', 'fa', 'tr']), 3).nullable().optional(),
+  widget_custom_texts: boundedRecord(boundedRecord(z.string().max(200), 1000), 50).nullable().optional(),
 }).strict();
 
 callCenterRouter.put('/settings', async (req, res) => {
@@ -2059,7 +2060,7 @@ const platformPatchSchema = z.object({
   max_recording_storage_mb: z.number().int().min(0).optional(),
   disabled_message: z.record(z.unknown()).optional(),
   widget_default_locale: z.enum(['en', 'fa', 'tr']).optional(),
-  widget_available_locales: z.array(z.enum(['en', 'fa', 'tr'])).min(1).optional(),
+  widget_available_locales: boundedArray(z.enum(['en', 'fa', 'tr']), 3, 1).optional(),
   // Ringback / queue experience (super-admin scope) — was missing from the
   // schema and silently dropped by z.object.strip() in the previous task.
   ringback_enabled: z.boolean().optional(),

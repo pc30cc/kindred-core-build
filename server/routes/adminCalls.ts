@@ -4,6 +4,7 @@
  */
 import { Router, type Request } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { insertAuditLogRows } from '../services/auditLog.js';
 import {
@@ -218,7 +219,7 @@ const rtcSchema = z.object({
   ice_policy: z.enum(['all', 'relay']).optional(),
   region: z.string().max(64).nullable().optional(),
   turn: z.object({
-    urls: z.array(z.string().min(1)).max(20),
+    urls: boundedArray(z.string().min(1), 20),
     username: z.string().nullable().optional(),
     credential: z.string().nullable().optional(),
     credential_type: z.enum(['password', 'oauth']).optional(),
@@ -227,10 +228,9 @@ const rtcSchema = z.object({
     static_secret_present: z.boolean().optional(),
     // Write-only: absent keeps the stored secret, '' removes it.
     shared_secret: z.string().max(256, 'The TURN shared secret is longer than 256 characters.').optional(),
-    countries: z
-      .array(z.string().trim().regex(/^[A-Za-z]{2}$|^\*$/, 'A relay country is a two-letter code (IR) or *.'))
-      .max(60, 'At most 60 relay countries.')
-      .optional(),
+    countries: boundedArray(
+      z.string().trim().regex(/^[A-Za-z]{2}$|^\*$/, 'A relay country is a two-letter code (IR) or *.'), 60, 0, 'At most 60 relay countries.',
+    ).optional(),
     credential_ttl_seconds: z
       .number()
       .int('The credential lifetime is a whole number of seconds.')
@@ -616,7 +616,7 @@ const LegalHoldBody = z.object({
 //     the same action keys as the per-row endpoint so existing audit
 //     consumers don't need any change.
 const BulkLegalHoldBody = z.object({
-  ids: z.array(z.string().uuid()).min(1).max(200),
+  ids: boundedArray(z.string().uuid(), 200, 1),
   enabled: z.boolean(),
   reason: z.string().trim().max(500).optional(),
 });

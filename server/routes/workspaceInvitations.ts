@@ -14,6 +14,7 @@
 import { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import crypto from 'node:crypto';
 import type { ServerConfig } from '../config.js';
@@ -410,7 +411,7 @@ const createSchema = z.object({
   phone: z.string().trim().regex(/^\+[1-9]\d{6,14}$/).optional().nullable(),
   memberType: z.enum(['staff', 'customer_facing']),
   role: z.string().trim().min(1).max(40),
-  departmentIds: z.array(z.string().uuid()).max(50).optional(),
+  departmentIds: boundedArray(z.string().uuid(), 50).optional(),
   jobTitle: z.string().trim().max(120).optional().nullable(),
   staffCode: z.string().trim().max(60).optional().nullable(),
   /**

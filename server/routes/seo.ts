@@ -17,6 +17,7 @@
  */
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import { authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
 import type { ServerConfig } from '../config.js';
 import { enforceModule, requireModule } from '../middleware/featureGating.js';
@@ -460,7 +461,7 @@ seoRouter.get('/:workspaceId/sites/:siteId/keyword-runs', requireModule('seo_key
   res.json(result);
 });
 
-const createKeywordRunSchema = z.object({ siteId: z.string().uuid(), seedKeywords: z.array(z.string().min(1).max(200)).min(1).max(1000) });
+const createKeywordRunSchema = z.object({ siteId: z.string().uuid(), seedKeywords: boundedArray(z.string().min(1).max(200), 1000, 1) });
 
 seoRouter.post('/:workspaceId/keyword-runs', requireModule('seo_keywords'), async (req, res) => {
   const { workspaceId } = req.params;

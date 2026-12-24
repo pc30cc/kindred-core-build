@@ -26,8 +26,10 @@ describe('the title of a page', () => {
     expect(document.title).toBe('(2) Platform');
   });
 
+  // HelpNotFound stands inside the article's or the category's page, which lets go for it.
   it('every page that manages its head lets go of it, and the platform\'s goes through setBaseTitle', () => {
     const pages = ['kb', 'legal'].flatMap((dir) => readdirSync(`src/pages/public/${dir}`).map((file) => `src/pages/public/${dir}/${file}`))
+      .filter((file) => !file.endsWith('/HelpNotFound.tsx'))
       .map((file) => readFileSync(file, 'utf8')).filter((source) => source.includes('applySeoHead('));
     expect(pages.length).toBeGreaterThan(5);
     for (const source of pages) expect(source).toContain('useEffect(() => clearSeoHead, [])');

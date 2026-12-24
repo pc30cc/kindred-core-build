@@ -7,7 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Beaker, Loader2 } from 'lucide-react';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 
 const BUCKET_TONE: Record<string, string> = {
   high: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
@@ -21,7 +21,7 @@ export default function TestAiPanel() {
   const { workspace } = useActiveWorkspace();
   const { t, dir } = useTranslation();
   const tt = (k: string, fb: string) => {
-    const v = t(`aiAgent.test.${k}` as any);
+    const v = t(`aiAgent.test.${k}` as TranslationKey);
     return !v || v === `aiAgent.test.${k}` ? fb : v;
   };
   const [message, setMessage] = useState('');
@@ -40,8 +40,8 @@ export default function TestAiPanel() {
         pageContext: pageUrl.trim() ? { currentPageUrl: pageUrl.trim() } : null,
       });
       setResult(r);
-    } catch (e: any) {
-      const raw = String(e?.message || '');
+    } catch (e) {
+      const raw = String((e as Error | null)?.message || '');
       const code = (raw.match(/test_ai_rate_limited|test_ai_failed|invalid_params/) || [])[0];
       const localized = raw.includes('ai_credits_exhausted') ? t('aiAgent.settings.creditsExhausted') : code ? tt(`error.${code}`, '') : '';
       setError(localized || tt('error.default', tt('failed', 'Test failed')));

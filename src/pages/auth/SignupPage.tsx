@@ -15,6 +15,7 @@ import { LanguageSelector } from '@/components/auth/LanguageSelector';
 import SignupStepAccount from '@/components/auth/SignupStepAccount';
 import SignupStepCompany from '@/components/auth/SignupStepCompany';
 import { isSignupEmail } from '@/lib/signupEmail';
+import { randomUuid } from '@/lib/uuid';
 import { fetchSignupPolicy } from '@/lib/emailOtp';
 import { isDomainRefusal, settingsErrorMessage } from '@/lib/settingsErrors';
 import { useSignupEnabled } from '@/hooks/useSignupEnabled';
@@ -111,7 +112,7 @@ export default function SignupPage() {
       // A random event ID deduplicates reporting without disclosing the account ID.
       if (newUser?.id) {
         try {
-          signupConversionId.current ??= crypto.randomUUID();
+          signupConversionId.current ??= randomUuid();
           trackSuccessfulSignup(signupConversionId.current);
         } catch { /* Optional measurement must never interrupt registration. */ }
       }

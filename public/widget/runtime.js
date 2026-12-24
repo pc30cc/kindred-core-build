@@ -4215,7 +4215,8 @@
             for (var sm = 0; sm < messages.length; sm++) {
               if (messages[sm].__id === id) {
                 var prevMeta = messages[sm].metadata || {};
-                var statusNow = invitationStatus(m.metadata);
+                // One being joined or declined here is the answer's to change, unless the server says so.
+                var statusNow = answering[m.metadata.invitation_id] ? m.metadata.status : invitationStatus(m.metadata);
                 if (prevMeta.status !== statusNow || prevMeta.expires_at !== m.metadata.expires_at) {
                   messages[sm].metadata = Object.assign({}, m.metadata, { status: statusNow });
                   changed = true;
@@ -4301,7 +4302,9 @@
           // expires_at }). Plain chat bubbles ignore this; the renderer
           // detects the kind and draws an interactive card instead.
           senderType: senderTypeRaw,
-          metadata: (m.metadata && typeof m.metadata === 'object') ? m.metadata : null,
+          metadata: (m.metadata && typeof m.metadata === 'object')
+            ? (m.metadata.kind === 'call_invitation' ? Object.assign({}, m.metadata, { status: invitationStatus(m.metadata) }) : m.metadata)
+            : null,
           // Structured reply-to-message relationship, resolved server-side
           // (server/routes/widget.ts + enrichMessagesWithReplyTo) on every
           // delivery path — send response, realtime envelope, /poll,
@@ -4484,6 +4487,8 @@
       if (changed) chatStore.set({ messages: arr });
     }
 
+    /** The invitations whose Join or Decline waits for its answer. */
+    var answering = {};
     function handleCallInvitationClick(ev) {
       ev.preventDefault();
       var btn = ev.currentTarget;
@@ -4500,6 +4505,7 @@
         ? (t('ciJoining') || 'Joining…')
         : (t('ciDeclining') || 'Declining…');
       btn.setAttribute('aria-busy', 'true');
+      answering[invitationId] = true;
       // Either action ends the "ringing" phase from the visitor's POV.
       try {
         if (deps.callBridge && typeof deps.callBridge.stopRingtone === 'function') {
@@ -4510,10 +4516,12 @@
       if (action === 'decline') {
         postCallInvitationAction(invitationId, 'decline')
           .then(function (r) {
+            delete answering[invitationId];
             // Joined in another tab meanwhile: the card says so.
             patchInvitationStatusLocally(invitationId, (r && r.status) || 'declined');
           })
           .catch(function (err) {
+            delete answering[invitationId];
             btn.disabled = false;
             btn.textContent = prevText;
             btn.removeAttribute('aria-busy');
@@ -4539,6 +4547,7 @@
           return postCallInvitationAction(invitationId, 'join');
         })
         .then(function (bundle) {
+          delete answering[invitationId];
           // Pass 2 — drive the headless engine directly. No popup, no
           // legacy `incoming(...)` shim. The in-panel call surface
           // (renderCallSurface) is wired up via callSurfaceStore.
@@ -4567,6 +4576,7 @@
           }).catch(function (err) { callFailed(invitationId, err); });
         })
         .catch(function (err) {
+          delete answering[invitationId];
           btn.disabled = false;
           btn.textContent = prevText;
           btn.removeAttribute('aria-busy');

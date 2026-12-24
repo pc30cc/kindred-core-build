@@ -498,7 +498,9 @@ export default function LiveQueuePage() {
     : '';
   return (
     <TooltipProvider delayDuration={200}>
-    <div data-page="call-center-live" className="flex h-full flex-col gap-3">
+    {/* Three columns share one screen's height from `lg` up; below it they lie
+        under each other, as tall as they are, and the page scrolls. */}
+    <div data-page="call-center-live" className="flex flex-col gap-3 lg:h-full">
       {/* ── Top rail ───────────────────────────────────────────────────
           Identity of the room on the left, the numbers that decide what an
           operator does next on the right. Everything else on this page is
@@ -560,7 +562,7 @@ export default function LiveQueuePage() {
         </div>
       </Panel>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[340px_minmax(0,1fr)_340px]">
+      <div className="grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[340px_minmax(0,1fr)_340px]">
         {/* ── Queue ──────────────────────────────────────────────────── */}
         <Panel flush className="flex min-h-0 flex-col overflow-hidden">
           <div className="border-b border-border/60 bg-muted/20 px-3 pb-2 pt-3">
@@ -812,7 +814,7 @@ export default function LiveQueuePage() {
         </Panel>
 
         {/* ── The call ───────────────────────────────────────────────── */}
-        <div className="min-h-0 space-y-3 overflow-y-auto">
+        <div className={cn('min-h-0 space-y-3 overflow-y-auto', accepted && 'max-lg:order-first')}>
           {!detail ? !accepted && (
             <Panel flush className="border-dashed">
               <EmptyState

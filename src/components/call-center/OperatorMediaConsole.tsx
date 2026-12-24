@@ -538,6 +538,9 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
         }
         return;
       }
+      // The browser's question about the devices may still be open: what it
+      // opens after End is closed again.
+      await precaptured.ready;
       if (left()) { precaptured.dispose(); try { room.disconnect(); } catch { /* noop */ } return; }
 
       // Mic and camera publish together. A device the early capture could not
@@ -771,8 +774,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   return (
     <div className="rounded-lg overflow-hidden border bg-call-stage text-call-stage-foreground shadow-md" data-call-surface="">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-2 bg-call-stage/90 border-b border-call-stage-foreground/10">
-        <div className="flex items-center gap-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2 bg-call-stage/90 border-b border-call-stage-foreground/10">
+        <div className="flex min-w-0 items-center gap-2 text-xs">
           {phase === 'visitor_connected' ? <Wifi className="h-3.5 w-3.5 text-success" />
             : phase === 'reconnecting' || phase === 'connecting' || phase === 'loading_sdk'
               ? <Loader2 className="h-3.5 w-3.5 animate-spin text-warning" />
@@ -785,7 +788,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
             <span className="text-[10px] uppercase">{t('callCenter.console.secure')}</span>
           </span>
         </div>
-        <div className="text-[10px] text-call-stage-foreground/60 flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-[10px] text-call-stage-foreground/60">
           {visitorName && <span className="truncate max-w-[140px]" title={visitorName}>{visitorName}</span>}
           {visitorName && <span>·</span>}
           <span>{wantVideo ? t('callCenter.console.video') : t('callCenter.console.voice')}</span>
@@ -989,6 +992,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           <span className="ms-1.5">{micOn ? t('callCenter.console.mute') : t('callCenter.console.unmute')}</span>
         </Button>
         <Button type="button" variant={camOn ? 'secondary' : 'outline'} size="sm"
+          // The outline is a light button: here it is read on the dark stage.
+          className={cn(!camOn && 'border-call-stage-foreground/30 bg-transparent text-call-stage-foreground hover:bg-call-stage-foreground/10 hover:text-call-stage-foreground')}
           onClick={toggleCam} disabled={!wantVideo || !isLive}
           title={wantVideo
             ? (camOn ? t('callCenter.console.cameraOffTitle') : t('callCenter.console.cameraOnTitle'))

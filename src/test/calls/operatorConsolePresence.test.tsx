@@ -22,6 +22,9 @@ const lk = vi.hoisted(() => ({
   already: [] as string[],
   /** The DOMException name each device is refused with; none: it opens. */
   refused: {} as { mic?: string; cam?: string },
+  /** The browser still asks about the devices; none: it answered already. */
+  opening: null as Promise<unknown[]> | null,
+  published: [] as unknown[],
 }));
 
 vi.mock('@/lib/livekit-loader', () => ({
@@ -33,7 +36,8 @@ vi.mock('@/lib/livekit-loader', () => ({
         identity: 'operator:0000000000000000',
         audioTrackPublications: new Map(),
         videoTrackPublications: new Map(),
-        createTracks: async () => [],
+        createTracks: () => lk.opening ?? Promise.resolve([]),
+        publishTrack: async (track: unknown) => { lk.published.push(track); return {}; },
         setMicrophoneEnabled: async (on: boolean) => { if (on && lk.refused.mic) throw new DOMException('refused', lk.refused.mic); },
         setCameraEnabled: async (on: boolean) => { if (on && lk.refused.cam) throw new DOMException('refused', lk.refused.cam); },
       };
@@ -62,7 +66,7 @@ const asks = vi.fn();
 const onReconnect = vi.fn(async () => ({ token: 'token-2', connect }));
 
 beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { cleanup(); vi.useRealTimers(); lk.rooms = []; lk.already = []; lk.refused = {}; callType = 'audio'; closed.mockClear(); asks.mockClear(); onReconnect.mockClear(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); lk.rooms = []; lk.already = []; lk.refused = {}; lk.opening = null; lk.published = []; callType = 'audio'; closed.mockClear(); asks.mockClear(); onReconnect.mockClear(); });
 
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const room = () => lk.rooms[lk.rooms.length - 1] as FakeRoom;
@@ -214,6 +218,18 @@ describe('operator console: a device that does not open', () => {
     await press(C.cameraOff);
     expect(screen.getByRole('button', { name: C.cameraOn })).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('ended while the browser still asks about the microphone: what opens then is closed again', async () => {
+    let answer: (tracks: unknown[]) => void = () => {};
+    lk.opening = new Promise((resolve) => { answer = resolve; });
+    await call(VISITOR);
+    await press(C.endCall);
+    const microphone = { kind: 'audio', stop: vi.fn() };
+    await act(async () => { answer([microphone]); });
+    expect(microphone.stop).toHaveBeenCalledTimes(1);
+    expect(lk.published).toEqual([]);
+    expect(phaseShown(PHASE.ended_by_operator)).toBe(true);
   });
 });
 

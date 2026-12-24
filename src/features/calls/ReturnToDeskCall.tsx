@@ -3,7 +3,8 @@
  * panel: after a reload the visitor is alone in it until the operator is back.
  * Drawn by DeskCallProvider for the call this browser was in (deskCallMemory),
  * and shown only while the server says it is on and theirs (or handed over by
- * them and not taken by a colleague yet), and no tab has it open. On its workspace's Live Desk the desk leads back itself.
+ * them and not taken by a colleague yet), and no tab has it open. On its
+ * workspace's Live Desk the desk leads back itself.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';

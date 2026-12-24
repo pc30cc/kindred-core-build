@@ -16,6 +16,7 @@
  * schedule.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { browserTimeZone } from '@/lib/timeZones';
 import { useTranslation } from '@/i18n';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { useEdition } from '@/hooks/useEdition';
@@ -151,15 +152,6 @@ function normalizeHours(input: WidgetSettings['business_hours'] | undefined, sta
   const configured = hours.enabled || anyInterval(hours);
   hours.timezone = configured ? (stored || 'UTC') : (stored && stored !== 'UTC' ? stored : startZone);
   return hours;
-}
-
-/** The browser's own zone (an International workspace's hours start in it). */
-function browserTimeZone(): string | null {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
-  } catch {
-    return null;
-  }
 }
 
 /** The server's reason, in the panel's words (always_offline has two causes the settings tell apart). */

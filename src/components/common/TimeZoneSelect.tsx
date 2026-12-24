@@ -1,7 +1,7 @@
 /**
  * A searchable IANA time zone picker: every zone the browser knows, each by
- * its name in the reader's language and its offset (src/lib/timeZones.ts),
- * the common ones first. The phone field's country picker
+ * its name in the reader's language, its id (two zones may share a name) and
+ * its offset (src/lib/timeZones.ts), the browser's own and the common ones first. The phone field's country picker
  * (src/components/phone/PhoneNumberField.tsx) is the same shape.
  */
 import { useMemo, useState } from 'react';
@@ -10,7 +10,7 @@ import { Check, ChevronDown, Globe2, Search } from 'lucide-react';
 import { Command, CommandEmpty, CommandGroup, CommandItem, CommandList } from '@/components/ui/command';
 import { PopoverContent } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
-import { SUGGESTED_TIME_ZONES, filterTimeZones, timeZoneEntries, type TimeZoneEntry } from '@/lib/timeZones';
+import { SUGGESTED_TIME_ZONES, browserTimeZone, filterTimeZones, timeZoneEntries, type TimeZoneEntry } from '@/lib/timeZones';
 
 export interface TimeZoneSelectLabels {
   search: string;
@@ -41,7 +41,8 @@ export function TimeZoneSelect({ value, onChange, locale, labels, disabled, id }
   const selected = byId.get(value) ?? timeZoneEntries(locale, [value || 'UTC'])[0];
   const visible = useMemo(() => filterTimeZones(entries, query), [entries, query]);
   const suggested = useMemo(
-    () => (query ? [] : SUGGESTED_TIME_ZONES.map((z) => byId.get(z)).filter((e): e is TimeZoneEntry => Boolean(e))),
+    () => (query ? [] : [...new Set([browserTimeZone(), ...SUGGESTED_TIME_ZONES])]
+      .map((z) => (z ? byId.get(z) : undefined)).filter((e): e is TimeZoneEntry => Boolean(e))),
     [byId, query],
   );
 
@@ -57,6 +58,13 @@ export function TimeZoneSelect({ value, onChange, locale, labels, disabled, id }
     setQuery('');
   };
 
+  const nameOf = (entry: TimeZoneEntry) => (
+    <>
+      {entry.name}
+      {entry.name !== entry.id && <span className="ms-1.5 text-xs text-muted-foreground" dir="ltr">{entry.id}</span>}
+    </>
+  );
+
   const renderItem = (entry: TimeZoneEntry, keyPrefix: string) => (
     <CommandItem
       key={`${keyPrefix}-${entry.id}`}
@@ -65,10 +73,7 @@ export function TimeZoneSelect({ value, onChange, locale, labels, disabled, id }
       className="gap-2.5 py-2"
       data-testid={`timezone-option-${entry.id}`}
     >
-      <span className="flex-1 truncate">
-        {entry.name}
-        {entry.name !== entry.id && <span className="ms-1.5 text-xs text-muted-foreground" dir="ltr">{entry.id}</span>}
-      </span>
+      <span className="flex-1 truncate">{nameOf(entry)}</span>
       <span className="font-mono text-xs text-muted-foreground" dir="ltr">{entry.offset}</span>
       <Check className={cn('h-4 w-4 text-primary', entry.id === selected.id ? 'opacity-100' : 'opacity-0')} />
     </CommandItem>
@@ -81,11 +86,12 @@ export function TimeZoneSelect({ value, onChange, locale, labels, disabled, id }
           type="button"
           id={id}
           disabled={disabled}
+          title={selected.id}
           data-testid="timezone-trigger"
           className="flex h-10 w-full items-center gap-2 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Globe2 className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="flex-1 truncate text-start">{selected.name}</span>
+          <span className="flex-1 truncate text-start">{nameOf(selected)}</span>
           <span className="font-mono text-xs text-muted-foreground" dir="ltr">{selected.offset}</span>
           <ChevronDown className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
         </button>

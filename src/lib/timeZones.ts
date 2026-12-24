@@ -3,8 +3,9 @@
  * (Intl.supportedValuesOf), each with a name in the reader's language and its
  * offset from UTC, and a search over the three. Pure apart from Intl.
  */
+import type { TranslationKey } from '@/i18n';
 
-/** Zones offered first: the ones the platforms' people use most. */
+/** Zones offered first, after the browser's own: the ones the platforms' people use most. */
 export const SUGGESTED_TIME_ZONES = [
   'Asia/Tehran',
   'UTC',
@@ -25,6 +26,25 @@ const FALLBACK_ZONES = [
   'Asia/Singapore',
   'Australia/Sydney',
 ];
+
+/** The picker's words (src/components/common/TimeZoneSelect.tsx), the same wherever it stands. */
+export function timeZoneSelectLabels(t: (key: TranslationKey) => string) {
+  return {
+    search: t('admin.brandingPage.settings.general.timezoneSearch'),
+    noResults: t('admin.brandingPage.settings.general.timezoneNoResults'),
+    suggested: t('admin.brandingPage.settings.general.timezoneSuggested'),
+    all: t('admin.brandingPage.settings.general.timezoneAll'),
+  };
+}
+
+/** The browser's own zone, or null. */
+export function browserTimeZone(): string | null {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+  } catch {
+    return null;
+  }
+}
 
 export function isValidTimeZone(zone: unknown): zone is string {
   if (typeof zone !== 'string' || !zone.trim()) return false;

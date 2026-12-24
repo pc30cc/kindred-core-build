@@ -32,20 +32,26 @@ export function resolveDebounceMs(env: NodeJS.ProcessEnv = process.env): number 
   return Math.min(Math.floor(raw), MAX_DEBOUNCE_MS);
 }
 
-/** conversationId → id of the newest visitor message seen in this process. */
-const latestByConversation = new Map<string, { messageId: string; at: number }>();
+/**
+ * conversationId → the newest visitor message seen in this process, and the
+ * newest of them that asks something (a tap on a bot's menu does not).
+ */
+const latestByConversation = new Map<string, { messageId: string; asking: string | null }>();
 
 /** Bound the map so a long-lived process cannot leak conversation ids. */
 const MAX_TRACKED = 5000;
 
-export function noteVisitorMessage(conversationId: string, messageId: string): void {
+export function noteVisitorMessage(conversationId: string, messageId: string, menuTap = false): void {
   if (!conversationId || !messageId) return;
   if (latestByConversation.size > MAX_TRACKED) latestByConversation.clear();
-  latestByConversation.set(conversationId, { messageId, at: Date.now() });
+  const asking = menuTap ? latestByConversation.get(conversationId)?.asking ?? null : messageId;
+  latestByConversation.set(conversationId, { messageId, asking });
 }
 
-export function latestKnownVisitorMessage(conversationId: string): string | null {
-  return latestByConversation.get(conversationId)?.messageId ?? null;
+/** The message a turn yields to: a tap to whatever is newer, a question only to one that asks something. */
+export function latestKnownVisitorMessage(conversationId: string, menuTap = false): string | null {
+  const latest = latestByConversation.get(conversationId);
+  return (menuTap ? latest?.messageId : latest?.asking) ?? null;
 }
 
 /** conversationId → its latest messages that stood down here for a newer one: that one's turn answers them. */
@@ -71,16 +77,15 @@ export interface CoalesceResult {
 export async function coalesceVisitorBurst(args: {
   conversationId: string;
   visitorMessageId: string;
-  /** False: this one yields to a newer message, but the one before it does not yield to this one. */
-  standsIn?: boolean;
+  /** The message is a tap on a bot's menu (MaybeRunInput.menuTap). */
+  menuTap?: boolean;
   debounceMs?: number;
   /** Injectable for tests. */
   sleep?: (ms: number) => Promise<void>;
 }): Promise<CoalesceResult> {
   const { conversationId, visitorMessageId } = args;
   const debounceMs = args.debounceMs ?? resolveDebounceMs();
-  if (args.standsIn !== false) noteVisitorMessage(conversationId, visitorMessageId);
-  const newest = latestKnownVisitorMessage(conversationId);
+  noteVisitorMessage(conversationId, visitorMessageId, args.menuTap);
   if (debounceMs <= 0) {
     return { proceed: true, waitedMs: 0, supersededByMessageId: null };
   }
@@ -90,8 +95,8 @@ export async function coalesceVisitorBurst(args: {
   await sleep(debounceMs);
   const waitedMs = Date.now() - started;
 
-  const latest = latestKnownVisitorMessage(conversationId);
-  if (latest && latest !== newest) {
+  const latest = latestKnownVisitorMessage(conversationId, args.menuTap);
+  if (latest && latest !== visitorMessageId) {
     if (stoodDownByConversation.size > MAX_TRACKED) stoodDownByConversation.clear();
     stoodDownByConversation.set(conversationId, [...stoodDownMessages(conversationId).slice(-19), visitorMessageId]);
     return { proceed: false, waitedMs, supersededByMessageId: latest };

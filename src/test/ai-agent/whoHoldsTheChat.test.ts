@@ -676,6 +676,25 @@ describe('a tap on the bot\'s menu while a question is being answered', () => {
     expect(await words).toMatchObject({ action: 'replied' });
     expect(aiLines()).toHaveLength(3);
   });
+
+  it('/start tapped twice is greeted once', async () => {
+    const start = () => {
+      const row = say('contact', '/start', { ...TAP, channel_menu_command: 'start' });
+      return maybeRunAiAssistantAfterVisitorMessage(CONFIG, { workspaceId: WS, conversationId: 'conv-1', visitorMessageId: String(row.id), question: 'Hello', locale: 'en', menuTap: true });
+    };
+    vi.stubEnv('AI_RESPONSE_DEBOUNCE_MS', '20');
+    const [first, second] = await Promise.all([start(), start()]);
+    expect(first).toMatchObject({ reason: 'superseded_by_newer_message' });
+    expect(second).toMatchObject({ action: 'replied' });
+
+    // The second tap comes while the greeting is being written.
+    vi.stubEnv('AI_RESPONSE_DEBOUNCE_MS', '0');
+    let again: ReturnType<typeof start> | undefined;
+    h.whileAnswering = () => { h.whileAnswering = null; again = start(); };
+    expect(await start()).toMatchObject(STALE);
+    expect(await again).toMatchObject({ action: 'replied' });
+    expect(aiLines()).toHaveLength(2);
+  });
 });
 
 describe('the visitor\'s first message, for the owner\'s automations', () => {

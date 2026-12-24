@@ -7,7 +7,8 @@
  *
  *   1. the visitor WROTE again (burst / topic switch); a file without a word
  *      or a tap on the channel's menu asks nothing the AI could answer, so it
- *      never cancels the answer to the question before it
+ *      never cancels the answer to the question before it. The greeting a
+ *      tap on /start asks for yields to whatever comes after it
  *   2. a human operator publicly replied, took the conversation over or was
  *      given it
  *   3. the conversation left AI management (handoff executed). With the
@@ -106,7 +107,7 @@ export async function checkGenerationFreshness(
     // this generation.
     const { data: trigger, error: triggerError } = await sb
       .from('conversation_messages')
-      .select('id,created_at')
+      .select('id,created_at,metadata')
       .eq('id', visitorMessageId)
       .maybeSingle();
     // Fail OPEN per this module's contract, but report it: a failed read must
@@ -114,7 +115,8 @@ export async function checkGenerationFreshness(
     if (triggerError) {
       return { ...ok(checkpoint, visitorMessageId), checkFailed: true };
     }
-    const anchor = (trigger as { created_at?: string | null } | null)?.created_at || args.startedAt || null;
+    const answered = trigger as { created_at?: string | null; metadata?: Record<string, unknown> | null } | null;
+    const anchor = answered?.created_at || args.startedAt || null;
     if (!anchor) return ok(checkpoint, visitorMessageId);
 
     const { data: newer, error } = await sb
@@ -131,6 +133,7 @@ export async function checkGenerationFreshness(
     let latestVisitor: string | null = visitorMessageId;
     let superseded: string | null = null;
     let humanReply = false;
+    const answersTap = !!answered && isMenuTap(answered);
 
     type NewerRow = {
       id: string; sender_type?: string | null; sender_id?: string | null;
@@ -141,7 +144,7 @@ export async function checkGenerationFreshness(
       const st = String(m.sender_type || '').toLowerCase();
       if (VISITOR_SENDER_TYPES.includes(st)) {
         latestVisitor = m.id;
-        if (String(m.body || '').trim() && !isMenuTap(m)) superseded = superseded || m.id;
+        if (String(m.body || '').trim() && (answersTap || !isMenuTap(m))) superseded = superseded || m.id;
         continue;
       }
       if (isHumanOperatorMessage(m)) humanReply = true;

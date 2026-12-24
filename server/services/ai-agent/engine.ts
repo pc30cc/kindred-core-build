@@ -65,9 +65,8 @@ export type { MaybeRunInput, MaybeRunResult } from './engine/types.js';
  */
 const inFlightByConversation = new Map<string, Promise<unknown>>();
 
-const hasWords = (input: MaybeRunInput): boolean => !!input.visitorMessageId && !!(input.question || '').trim();
-/** A file sent without a word, or a tap on the bot's menu, asks nothing, so it never stands in for the question before it. */
-const asksSomething = (input: MaybeRunInput): boolean => hasWords(input) && !input.menuTap;
+/** A file sent without a word asks nothing, so it never stands in for the question before it. */
+const asksSomething = (input: MaybeRunInput): boolean => !!input.visitorMessageId && !!(input.question || '').trim();
 
 export async function maybeRunAiAssistantAfterVisitorMessage(
   config: ServerConfig,
@@ -77,7 +76,7 @@ export async function maybeRunAiAssistantAfterVisitorMessage(
   if (convId) {
     // Register the message BEFORE any awaiting, so a burst partner that is
     // already sleeping in its debounce window sees it and stands down.
-    if (asksSomething(input)) noteVisitorMessage(convId, input.visitorMessageId!);
+    if (asksSomething(input)) noteVisitorMessage(convId, input.visitorMessageId!, input.menuTap);
     const prior = inFlightByConversation.get(convId);
     if (prior) await prior.catch(() => {});
   }
@@ -105,11 +104,11 @@ async function runGuarded(
     // three short messages; answering the first fragment reads as a bot.
     // An operator-forced turn is not a burst fragment: the operator already
     // decided this is the moment to answer, so no debounce is applied.
-    if (input.conversationId && hasWords(input) && !input.operatorReplyNow) {
+    if (input.conversationId && asksSomething(input) && !input.operatorReplyNow) {
       const burst = await coalesceVisitorBurst({
         conversationId: input.conversationId,
         visitorMessageId: input.visitorMessageId!,
-        standsIn: asksSomething(input),
+        menuTap: input.menuTap,
       });
       if (!burst.proceed) {
         return { ran: false, action: 'skipped', reason: 'superseded_by_newer_message' };

@@ -15,7 +15,7 @@ export interface MaybeRunInput {
   /**
    * The visitor tapped the bot's /start and `question` is the greeting line
    * that stands for it: they asked nothing, so the question before it keeps
-   * its own turn.
+   * its own turn, and whatever they send next takes the greeting's place.
    */
   menuTap?: boolean;
   /** E2C — sanitized visitor page context from the widget. */

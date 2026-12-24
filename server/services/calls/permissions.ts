@@ -39,14 +39,15 @@ const NOTHING_GRANTED: PermissionMap = permissionMap(() => false);
 const CACHE_TTL_MS = 30_000;
 const cache = new Map<string, { value: PermissionMap; ts: number }>();
 
+// An id is the same workspace in capitals, as a caller may write it.
 function cacheKey(workspaceId: string, roleSlug: string): string {
-  return `${workspaceId}::${roleSlug}`;
+  return `${workspaceId.toLowerCase()}::${roleSlug}`;
 }
 
 export function invalidatePermissionCache(workspaceId?: string): void {
   if (!workspaceId) { cache.clear(); return; }
   for (const k of Array.from(cache.keys())) {
-    if (k.startsWith(`${workspaceId}::`)) cache.delete(k);
+    if (k.startsWith(cacheKey(workspaceId, ''))) cache.delete(k);
   }
 }
 
@@ -71,10 +72,11 @@ async function readRolePermissions(
   if (error) return null;
 
   const rows = (Array.isArray(data) ? data : []) as Array<{ permission_key: string; granted: boolean; workspace_id: string | null }>;
-  const rowOf = (permission: CallPermissionKey, scope: string | null) =>
-    rows.find((r) => r.permission_key === permission && r.workspace_id === scope);
+  // The rows read are the platform's (no workspace) and this workspace's.
+  const rowOf = (permission: CallPermissionKey, platform: boolean) =>
+    rows.find((r) => r.permission_key === permission && (r.workspace_id === null) === platform);
   const map = permissionMap((permission) => {
-    const row = rowOf(permission, workspaceId) ?? rowOf(permission, null);
+    const row = rowOf(permission, false) ?? rowOf(permission, true);
     return fixedCallPermission(roleSlug, permission)
       ?? (row ? !!row.granted : defaultCallPermission(roleSlug, permission));
   });

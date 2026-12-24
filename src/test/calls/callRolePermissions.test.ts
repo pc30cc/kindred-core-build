@@ -92,7 +92,7 @@ const { callCenterRouter } = await import('../../../server/routes/callCenter.js'
 const { callbacksRouter } = await import('../../../server/routes/callbacks.js');
 const { workspaceCallsRouter } = await import('../../../server/routes/workspaceCalls.js');
 const { adminCallsRouter } = await import('../../../server/routes/adminCalls.js');
-const { invalidatePermissionCache, resolveUserCallPermissions } = await import('../../../server/services/calls/permissions.js');
+const { invalidatePermissionCache, resolveRolePermissions, resolveUserCallPermissions } = await import('../../../server/services/calls/permissions.js');
 
 const CONFIG = { supabaseUrl: 'https://x.supabase.co', supabaseAnonKey: 'a', supabaseServiceRoleKey: 'k' };
 const mount = (path: string, r: Router) => startTestServer(path, r, CONFIG);
@@ -163,6 +163,15 @@ describe('inviting a visitor to a call', () => {
     rule('owner', 'can_start_audio_call', false);
     rule('admin', 'can_start_audio_call', false, null);
     for (const user of [USERS.owner, USERS.admin, PLATFORM_ADMIN]) expect((await invite(user)).status, user).toBe(200);
+  });
+
+  it('the setting holds however the workspace id is written', async () => {
+    const ws = 'abcdef00-0000-4000-8000-000000000001';
+    rule('agent', 'can_record_calls', false, ws);
+    expect((await resolveRolePermissions(CONFIG as never, ws.toUpperCase(), 'agent')).can_record_calls).toBe(false);
+    db.role_permissions = [];
+    invalidatePermissionCache(ws);
+    expect((await resolveRolePermissions(CONFIG as never, ws.toUpperCase(), 'agent')).can_record_calls).toBe(true);
   });
 
   it('settings that could not be read are a 503 to try again, never a refusal or a yes', async () => {

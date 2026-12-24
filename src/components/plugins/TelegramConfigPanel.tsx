@@ -29,6 +29,7 @@ import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ReadPending } from '@/components/common/ReadPending';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation } from '@/i18n';
@@ -154,6 +155,7 @@ export function TelegramConfigPanel({
   const managesWebhook = descriptor?.supportsWebhookRegistration !== false;
   const wsPath = useWorkspacePath();
   const [token, setToken] = useState('');
+  const [appSecret, setAppSecret] = useState('');
   const [phoneNumberId, setPhoneNumberId] = useState('');
   const [businessAccountId, setBusinessAccountId] = useState('');
   const [igAccountId, setIgAccountId] = useState('');
@@ -198,12 +200,13 @@ export function TelegramConfigPanel({
   }, [editableLocales.join(','), locale]); // eslint-disable-line react-hooks/exhaustive-deps
 
 
-  const { data: status, isLoading } = useQuery({
+  const statusRead = useQuery({
     queryKey: ['plugins', provider, 'status', workspaceId],
     queryFn: () => pluginsApi.telegramStatus(workspaceId, provider),
     enabled: !!workspaceId,
   });
 
+  const { data: status } = statusRead;
   const integration = status?.integration ?? null;
 
   /**
@@ -327,6 +330,7 @@ export function TelegramConfigPanel({
 
   const onConnected = () => {
     setToken('');
+    setAppSecret('');
     setXApiKey('');
     setXApiSecret('');
     setXAccessTokenSecret('');
@@ -357,12 +361,14 @@ export function TelegramConfigPanel({
             igAccountId: igAccountId.trim(),
             accessToken: token.trim(),
             pageId: igPageId.trim() || undefined,
+            appSecret: appSecret.trim() || undefined,
           })
         : isCloudApi
         ? pluginsApi.whatsappConnect(workspaceId, {
             phoneNumberId: phoneNumberId.trim(),
             accessToken: token.trim(),
             businessAccountId: businessAccountId.trim() || undefined,
+            appSecret: appSecret.trim() || undefined,
           })
         : pluginsApi.telegramConnect(workspaceId, token.trim(), provider),
     onSuccess: (answer) => {
@@ -458,10 +464,29 @@ export function TelegramConfigPanel({
     onError: onProfileFailed,
   });
 
-  if (isLoading) return <Skeleton className="h-64 rounded-xl" />;
+  // The settings forms save everything they hold, so they open on what was read.
+  if (!status) return <ReadPending query={statusRead} skeleton={<Skeleton className="h-64 rounded-xl" />} />;
 
   const connected = integration?.status === 'connected';
   const hasToken = !!status?.hasToken;
+
+  // Meta signs its webhooks with it (server/services/channels/metaSignature.ts).
+  const appSecretField = (
+    <div className="space-y-1.5">
+      <Label htmlFor="meta-app-secret">{t('plugins.whatsapp.appSecret')}</Label>
+      <Input
+        id="meta-app-secret"
+        dir="ltr"
+        type="password"
+        autoComplete="off"
+        maxLength={256}
+        placeholder="(optional)"
+        value={appSecret}
+        onChange={(e) => setAppSecret(e.target.value)}
+      />
+      <p className="text-xs text-muted-foreground">{t('plugins.whatsapp.appSecretHint')}</p>
+    </div>
+  );
 
   if (section === 'connection') {
     return (
@@ -573,6 +598,7 @@ export function TelegramConfigPanel({
                 />
                 <p className="text-xs text-muted-foreground">{t('plugins.instagram.pageIdHint')}</p>
               </div>
+              {appSecretField}
             </div>
           ) : isCloudApi ? (
             <div className="space-y-3">
@@ -615,6 +641,7 @@ export function TelegramConfigPanel({
                   onChange={(e) => setBusinessAccountId(e.target.value)}
                 />
               </div>
+              {appSecretField}
             </div>
           ) : (
             <div className="space-y-1.5">

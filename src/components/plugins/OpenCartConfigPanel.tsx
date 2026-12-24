@@ -20,6 +20,7 @@ import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ReadPending } from '@/components/common/ReadPending';
 import { toast } from '@/hooks/use-toast';
 import { Loader2, RefreshCw, Download, CheckCircle2, XCircle } from 'lucide-react';
 import { COMMERCE_PLUGIN_DOWNLOADS } from './pluginDownloads';
@@ -96,7 +97,7 @@ export function OpenCartConfigPanel({ workspaceId }: { workspaceId: string }) {
 
   // Loaded once per visit — never polled. The store is not contacted by
   // opening this page; only the owner's explicit "check" does that.
-  const { data, isLoading } = useQuery({
+  const connectionsRead = useQuery({
     queryKey: ['commerce-connections', workspaceId],
     queryFn: () => api<{ connections: Connection[] }>(`/api/workspaces/${workspaceId}/commerce/connections`),
     enabled: !!workspaceId,
@@ -104,6 +105,7 @@ export function OpenCartConfigPanel({ workspaceId }: { workspaceId: string }) {
     refetchOnWindowFocus: false,
     staleTime: 5 * 60_000,
   });
+  const { data } = connectionsRead;
 
   const { data: manifest } = useQuery({
     queryKey: ['opencart-manifest'],
@@ -151,12 +153,17 @@ export function OpenCartConfigPanel({ workspaceId }: { workspaceId: string }) {
     onError: (err: Error) => toast({ title: t('plugins.opencart.toast.permissionFailedTitle'), description: err.message, variant: 'destructive' }),
   });
 
-  if (isLoading) {
+  if (!data) {
     return (
-      <div className="space-y-4">
-        <Skeleton className="h-32 rounded-xl" />
-        <Skeleton className="h-32 rounded-xl" />
-      </div>
+      <ReadPending
+        query={connectionsRead}
+        skeleton={(
+          <div className="space-y-4">
+            <Skeleton className="h-32 rounded-xl" />
+            <Skeleton className="h-32 rounded-xl" />
+          </div>
+        )}
+      />
     );
   }
 

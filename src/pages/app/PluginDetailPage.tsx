@@ -15,6 +15,7 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ReadPending } from '@/components/common/ReadPending';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from '@/hooks/use-toast';
 import { pluginsApi } from '@/lib/plugins-api';
@@ -38,11 +39,12 @@ export default function PluginDetailPage() {
   const qc = useQueryClient();
   const BackIcon = dir === 'rtl' ? ArrowRight : ArrowLeft;
 
-  const { data, isLoading } = useQuery({
+  const catalog = useQuery({
     queryKey: ['plugins', 'catalog', workspaceId],
     queryFn: () => pluginsApi.catalog(workspaceId),
     enabled: !!workspaceId,
   });
+  const { data } = catalog;
 
   const item = useMemo(
     () => (data?.items ?? []).find((p) => p.id === pluginId) ?? null,
@@ -75,11 +77,18 @@ export default function PluginDetailPage() {
   const name = t(nameKey as never) === nameKey ? pluginId : t(nameKey as never);
   const description = t(descKey as never) === descKey ? '' : t(descKey as never);
 
-  if (isLoading) {
+  if (!data) {
     return (
       <div className="mx-auto w-full max-w-5xl space-y-4 p-4 md:p-6">
-        <Skeleton className="h-10 w-48" />
-        <Skeleton className="h-72 rounded-xl" />
+        <ReadPending
+          query={catalog}
+          skeleton={(
+            <>
+              <Skeleton className="h-10 w-48" />
+              <Skeleton className="h-72 rounded-xl" />
+            </>
+          )}
+        />
       </div>
     );
   }
@@ -136,7 +145,13 @@ export default function PluginDetailPage() {
         </div>
         <div data-hero-tools className="flex items-center gap-2">
           {item.installed ? (
-            <Button variant="ghost" disabled={uninstall.isPending} onClick={() => uninstall.mutate()}>
+            <Button
+              variant="ghost"
+              disabled={uninstall.isPending}
+              onClick={() => {
+                if (window.confirm(t('plugins.confirmUninstall', { name }))) uninstall.mutate();
+              }}
+            >
               <Trash2 className="me-1.5 h-4 w-4" />
               {t('plugins.action.uninstall')}
             </Button>

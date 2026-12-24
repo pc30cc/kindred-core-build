@@ -28,6 +28,7 @@ import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ReadPending } from '@/components/common/ReadPending';
 import { toast } from '@/hooks/use-toast';
 import { Loader2, CheckCircle2, XCircle, RefreshCw, Download } from 'lucide-react';
 import { COMMERCE_PLUGIN_DOWNLOADS } from './pluginDownloads';
@@ -93,12 +94,13 @@ export function WooCommerceConfigPanel({ workspaceId }: { workspaceId: string })
   const queryClient = useQueryClient();
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const connectionsRead = useQuery({
     queryKey: ['commerce-connections', workspaceId],
     queryFn: () => api<{ connections: CommerceConnection[] }>(`/api/workspaces/${workspaceId}/commerce/connections`),
     enabled: !!workspaceId,
     refetchInterval: 15_000,
   });
+  const { data } = connectionsRead;
 
   // The list holds every commerce connection of the workspace (another shop
   // such as OpenCart, a billing system such as WHMCS); this panel manages the
@@ -136,12 +138,17 @@ export function WooCommerceConfigPanel({ workspaceId }: { workspaceId: string })
     onError: (err: Error) => toast({ title: t('plugins.woocommerce.toast.permissionFailedTitle'), description: err.message, variant: 'destructive' }),
   });
 
-  if (isLoading) {
+  if (!data) {
     return (
-      <div className="space-y-4">
-        <Skeleton className="h-32 rounded-xl" />
-        <Skeleton className="h-32 rounded-xl" />
-      </div>
+      <ReadPending
+        query={connectionsRead}
+        skeleton={(
+          <div className="space-y-4">
+            <Skeleton className="h-32 rounded-xl" />
+            <Skeleton className="h-32 rounded-xl" />
+          </div>
+        )}
+      />
     );
   }
 

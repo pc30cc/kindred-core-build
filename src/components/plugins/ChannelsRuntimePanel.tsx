@@ -13,6 +13,7 @@ import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ReadPending } from '@/components/common/ReadPending';
 import { toast } from '@/hooks/use-toast';
 import { formatDateTime } from '@/lib/date';
 import { adminPluginsApi, type ChannelIntegrationRow } from '@/lib/plugins-api';
@@ -90,8 +91,8 @@ export function ChannelsRuntimePanel() {
         <h2 className="text-lg font-semibold">{t('plugins.runtime.title')}</h2>
       </header>
 
-      {health.isLoading ? (
-        <Skeleton className="h-24 rounded-xl" />
+      {!health.data ? (
+        <ReadPending query={health} skeleton={<Skeleton className="h-24 rounded-xl" />} />
       ) : (
         <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
           <Metric label={t('plugins.runtime.pending')} value={queue?.pending ?? 0} />
@@ -114,7 +115,7 @@ export function ChannelsRuntimePanel() {
         </div>
       )}
 
-      {(health.data?.workersAlive ?? 0) === 0 && !health.isLoading && (
+      {health.data && !health.data.workersAlive && (
         <Card className="flex items-start gap-2 border-destructive/40 bg-destructive/5 p-3 text-sm">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
           <span>{t('plugins.runtime.noWorkers')}</span>
@@ -175,9 +176,9 @@ export function ChannelsRuntimePanel() {
           {t('plugins.runtime.integrations')}
         </h3>
 
-        {integrations.isLoading ? (
-          <Skeleton className="h-24 rounded-lg" />
-        ) : !integrations.data?.items.length ? (
+        {!integrations.data ? (
+          <ReadPending query={integrations} skeleton={<Skeleton className="h-24 rounded-lg" />} />
+        ) : !integrations.data.items.length ? (
           <p className="text-sm text-muted-foreground">{t('plugins.runtime.noIntegrations')}</p>
         ) : (
           <div className="space-y-2">

@@ -292,6 +292,8 @@ describe('a reply that only tells what it knows', () => {
     ['Tamam. Talebinizi destek ekibimize ilettim.', 'Tamam.'],
     ["I'm connecting you now.", 'fallback'],
     ['شما را به پشتیبانی وصل می‌کنم.', 'fallback'],
+    ['باشه. به زودی شما را وصل می‌کنم.', 'باشه.'],
+    ['باشه. موضوع را ارجاع دادم.', 'باشه.'],
   ])('without an action, the sentence that promises a person goes: %s', async (text, kept) => {
     expect(await run(text)).toBe(kept);
   });
@@ -310,6 +312,15 @@ describe('a reply that only tells what it knows', () => {
     'ما در تیم پشتیبانی نتیجه را ظرف دو روز به شما اطلاع می‌دهیم.',
     'İsterseniz sizi bir temsilciye bağlıyorum.',
     'Sizi destek sayfasına yönlendiriyorum: https://shop.example/destek',
+    'شما را به یک کارشناس وصل می‌کنم، موافقید؟',
+    "I'll transfer you to an agent, okay?",
+    'Sizi bir temsilciye bağlıyorum, olur mu?',
+    'بعد از اینکه گفتگو به اپراتور منتقل شد، دستیار دیگر پاسخ نمی‌دهد.',
+    'ما سایت شما را به گوگل وصل می‌کنیم.',
+    'دامنه شما را هم وصل می‌کنیم.',
+    'چت سایت شما را به واتساپ وصل می‌کنیم.',
+    'داده‌های شما را به نسخه پشتیبان منتقل می‌کنیم.',
+    'Connecting it to your support inbox takes two minutes.',
   ])('an offer, a way or a fact is no such promise: %s', async (text) => {
     expect(await run(text)).toBe(text);
   });

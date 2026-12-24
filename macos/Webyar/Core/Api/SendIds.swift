@@ -29,5 +29,8 @@ struct SendIds {
     }
 
     /// It went out: the same words again are a new thing to send.
-    mutating func sent(_ content: [String]) { open[content] = nil }
+    mutating func sent(_ content: [String]) {
+        guard let id = open.removeValue(forKey: content)?.id else { return }
+        carried = carried.filter { $0.value.id != id }
+    }
 }

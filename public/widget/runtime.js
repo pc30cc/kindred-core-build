@@ -10657,7 +10657,8 @@
 
     // Durable read marker so the unread badge reflects reality across
     // reloads and devices. Fire-and-forget; failure just leaves the badge.
-    function markConversationRead(conversationId) {
+    // `leaving`: the page goes, and the request has to outlive it.
+    function markConversationRead(conversationId, leaving) {
       if (!conversationId) return;
       // Its lines are not in yet: owed until they are (threadWaited below).
       if (threadWaits() && String(chatStore.get().conversationId) === String(conversationId)) {
@@ -10671,6 +10672,7 @@
         ctx.fetchWith(ctx.apiBase + '/api/widget/conversations/' +
           encodeURIComponent(conversationId) + '/read', {
           method: 'POST',
+          keepalive: !!leaving,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(shownAt
             ? { workspace_id: ctx.workspaceId, shown_at: new Date(shownAt).toISOString() }
@@ -10724,6 +10726,19 @@
         var active = chatStore.get().conversationId;
         if (active && readOwed[active] && readInView()) markConversationRead(active);
       }, Math.max(delay || 0, readLastAt + 4000 - Date.now()));
+    }
+    // The visitor leaves (the next page, another tab) while a marker waits:
+    // it goes at once, or the next page counts a reply they read as unread.
+    // `seen`: the thread was in view up to this moment.
+    function markSeenNow(seen) {
+      if (!readTimer) return;
+      clearTimeout(readTimer);
+      readTimer = null;
+      var active = chatStore.get().conversationId;
+      if (seen && active && readOwed[active] && !threadWaits() && shownUpTo()) markConversationRead(active, true);
+    }
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('pagehide', function () { markSeenNow(readInView()); });
     }
 
     // Explicit "+ / start new conversation": detach the current thread and
@@ -12390,8 +12405,9 @@
     var unreadWhileHiddenCid = null;
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', function () {
-        if (document.hidden) return;
         var sh = shellStore.get();
+        // Gone to the background, maybe for good (a phone ends the page there).
+        if (document.hidden) { markSeenNow(sh.isOpen && sh.activeTab === 'chat'); return; }
         if (sh.isOpen) refreshListSoon(sh.activeTab);
         if (!sh.isOpen || sh.activeTab !== 'chat') return;
         chatUI.retryThread();

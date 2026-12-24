@@ -9,12 +9,12 @@
  */
 import { SHIPS_IRAN_KIT } from '../../../shared/buildBrand';
 
-export interface OpenCartPackageInfo {
-  opencart: string;
+type PerLocale = Record<'en' | 'fa' | 'tr', string>;
+
+export interface OpenCartPackage {
+  /** The versions of OpenCart it is for: 4.1.x or 3.0.5.x. */
+  opencart: '4.1' | '3.0.5';
   path: string;
-  file: string;
-  php: string;
-  tested?: string[];
 }
 
 export interface CommercePluginDownloads {
@@ -24,31 +24,75 @@ export interface CommercePluginDownloads {
   whmcsZip: string;
   /** The folder the WHMCS addon adds, as the install step names it. */
   whmcsAddonDir: string;
-  /** OpenCart: the signed release manifest listing the packages. */
-  openCartManifest: string;
-  /** OpenCart: used when the manifest cannot be read; kept in step with the build script. */
-  openCartPackages: OpenCartPackageInfo[];
-  /** OpenCart 4.1 takes the extension code from this exact file name. */
-  openCartOc4File: string;
+  /** OpenCart: one package per version it runs on; kept in step with the build script. */
+  openCartPackages: readonly OpenCartPackage[];
+  /** OpenCart 4.1: the folder of the extension on the shop's server (extension/<code>/). */
+  openCartCode: string;
 }
 
-function downloadsFor(code: string, openCartManifest: string): CommercePluginDownloads {
+function downloadsFor(code: string): CommercePluginDownloads {
   return {
     wooCommerceZip: `/downloads/${code}-woocommerce.zip`,
     whmcsZip: `/downloads/${code}-whmcs.zip`,
     whmcsAddonDir: `modules/addons/${code}/`,
-    openCartManifest,
     openCartPackages: [
-      { opencart: '4.1.x', path: `/downloads/opencart/4.1/${code}.ocmod.zip`, file: `${code}.ocmod.zip`, php: '>=8.1' },
-      { opencart: '3.0.5.x', path: `/downloads/opencart/3.0/${code}-oc3.ocmod.zip`, file: `${code}-oc3.ocmod.zip`, php: '>=8.1' },
+      { opencart: '4.1', path: `/downloads/opencart/4.1/${code}.ocmod.zip` },
+      { opencart: '3.0.5', path: `/downloads/opencart/3.0/${code}-oc3.ocmod.zip` },
     ],
-    openCartOc4File: `${code}.ocmod.zip`,
+    openCartCode: code,
   };
 }
 
-const RESPOK_DOWNLOADS = downloadsFor('respok', '/downloads/opencart/respok-manifest.json');
+const RESPOK_DOWNLOADS = downloadsFor('respok');
 
 /** The commerce plugin downloads this build offers. */
-export const COMMERCE_PLUGIN_DOWNLOADS: CommercePluginDownloads = SHIPS_IRAN_KIT
-  ? downloadsFor('webyar', '/downloads/opencart/manifest.json')
-  : RESPOK_DOWNLOADS;
+export const COMMERCE_PLUGIN_DOWNLOADS: CommercePluginDownloads = SHIPS_IRAN_KIT ? downloadsFor('webyar') : RESPOK_DOWNLOADS;
+
+/**
+ * The store runs the Iran-named build of our plugin on the International
+ * edition (`plugin_edition` of the connections API). In the Iran edition that
+ * build is the current one.
+ */
+export const runsPreviousBuild = (pluginEdition?: string | null): boolean => !SHIPS_IRAN_KIT && pluginEdition === 'previous';
+
+/**
+ * What each package is called in the shop's own admin, in the languages our
+ * packages speak: the set-up steps quote these names, so they must match the
+ * packages (plugins/). The WHMCS addon's name in Addon Modules, and its menu
+ * entry under Addons, are the same in every language.
+ */
+export interface CommercePluginNames {
+  wooCommerce: PerLocale;
+  whmcsAddon: string;
+  whmcs: PerLocale;
+  openCart: PerLocale;
+  /** The module's full name in OpenCart's list of modules. */
+  openCartModule: PerLocale;
+}
+
+const RESPOK_NAMES: CommercePluginNames = {
+  wooCommerce: { en: 'RESPOK', fa: 'RESPOK', tr: 'RESPOK' },
+  whmcsAddon: 'RESPOK',
+  whmcs: { en: 'RESPOK', fa: 'RESPOK', tr: 'RESPOK' },
+  openCart: { en: 'RESPOK', fa: 'RESPOK', tr: 'RESPOK' },
+  openCartModule: {
+    en: 'RESPOK — AI chat for this store',
+    fa: 'RESPOK — گفتگوی هوشمند فروشگاه',
+    tr: 'RESPOK — Mağaza için yapay zekâ sohbeti',
+  },
+};
+
+/** The names this build's packages carry. */
+export const COMMERCE_PLUGIN_NAMES: CommercePluginNames = SHIPS_IRAN_KIT
+  ? {
+      wooCommerce: { en: 'WebYar', fa: 'وب‌یار', tr: 'WebYar' },
+      whmcsAddon: 'Web Yar',
+      whmcs: { en: 'Web Yar', fa: 'وب‌یار', tr: 'Web Yar' },
+      openCart: { en: 'Web Yar', fa: 'وب‌یار', tr: 'Web Yar' },
+      openCartModule: {
+        en: 'Web Yar — AI chat for this store',
+        fa: 'وب‌یار — گفتگوی هوشمند فروشگاه',
+        tr: 'Web Yar — Mağaza için yapay zekâ sohbeti',
+      },
+    }
+  : RESPOK_NAMES;

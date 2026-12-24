@@ -167,8 +167,8 @@ How to read the Web Yar DB column for a guest product search: 4 SELECT,
 - `commerce_tool_audit`: **one** multi-row INSERT per turn, whatever the
   number of calls (at most 8 rows).
 
-Nothing is written for health on a successful call. Nothing product-,
-price- or order-shaped is written anywhere.
+Nothing is written for health on a successful call, except by the one that
+ends a failure. Nothing product-, price- or order-shaped is written anywhere.
 
 ## 4. Protection and bounds — M (store) / C (Web Yar)
 

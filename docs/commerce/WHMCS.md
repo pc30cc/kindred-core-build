@@ -1,6 +1,6 @@
 # WHMCS Connector
 
-Status: addon **1.1.0**, read-only. Tested on the isolated WHMCS 9.0.1 /
+Status: addon **1.2.3**, read-only. Tested on the isolated WHMCS 9.0.1 /
 PHP 8.3 installation and its MariaDB schema (see §Testing).
 
 A signed-in WHMCS client can ask the Web Yar widget about **their own**
@@ -17,7 +17,7 @@ server/services/commerce/connectors/whmcs.ts          signed client for the addo
 server/services/commerce/whmcs/{identity,gateway,cache,guard,normalize}.ts
 server/services/ai-agent/commerce-tools/whmcs{Intent,Runner}.ts   AI stage
 shared/commerce/whmcs.ts                   contract shared by server and UI
-src/components/plugins/WhmcsConfigPanel.tsx          Plugins → WHMCS
+src/features/plugins/stores/                Plugins → WHMCS (the panel all three stores share)
 ```
 
 ## 1. Installation (merchant)
@@ -34,8 +34,10 @@ HTTPS on the WHMCS System URL, and the Web Yar `commerce` plan module.
    earlier saved addresses remain a fallback. Click **Connect to Web Yar**. Log in, pick the workspace, approve. You land
    back in WHMCS with a *Connected* status.
 5. Web Yar → **Plugins → WHMCS**: turn on the account sections the assistant
-   may read. **Only the public catalogue is on after pairing**; services,
+   may read. **Only the public catalogue is on after the first pairing**; services,
    domains, invoices, orders, tickets and the three new content sources start off.
+   Connecting the same WHMCS again keeps the sections as they were; a different
+   one replaces it (one per workspace) and starts from these defaults.
 6. Super Admin → **Plugins → WHMCS** has a master switch, an AI switch and
    nine section switches. They apply before cache reads and merchant requests.
    Workers refresh the cached policy within 15 seconds. Maintenance mode also stops AI reads.
@@ -53,12 +55,17 @@ then enable the desired sources in the workspace. No content migration is needed
 **Uninstall**: *Addon Modules → Web Yar → Deactivate* drops the addon's own
 `mod_webyar_*` tables only. No WHMCS client, service, domain, invoice, order
 or ticket data is touched. Disconnecting from the Web Yar side revokes the
-installation credential; WHMCS data is likewise untouched.
+installation credential and ends the visitors' sign-ins; WHMCS data is likewise
+untouched. The switch in Plugins stops every read and keeps the connection.
 
 Customer data has no background sync, heartbeat or polling. Addon release
 checks run separately through WHMCS cron. The Web Yar sync worker's reconcile sweep explicitly
-excludes WHMCS (`catalogIndexedProviders()`), and the dashboard's "Check
-connection" button is the only health probe (§8).
+excludes WHMCS (`catalogIndexedProviders()`). Its health is asked for when it
+is connected, by "Check connection" (in the dashboard and on the addon's page),
+once by the read that ends an outage, and after an answer that is not the
+addon's (§8). Until a check has worked, the assistant does not ask WHMCS
+anything; the plugin's page asks for its health again when it is opened, at most
+once a minute.
 
 ## 2. How a question is answered
 
@@ -263,7 +270,7 @@ entry, single-flight for identical in-flight reads (≤ 1000 keys).
 
 | Data | TTL | Notes |
 |---|---|---|
-| public catalogue / announcements | 5 min | keyed by installation + workspace + owner permissions + query + locale |
+| public catalogue / announcements | 5 min | keyed by connection + workspace + owner permissions + query + locale |
 | public knowledge articles | 10 min | same isolation; bounded excerpts only |
 | network notices | no response cache | login settings and grant are checked live on every request; concurrent identical calls coalesce |
 | services / orders | 60 s | private: served only after that turn's live `session.check` |
@@ -274,8 +281,10 @@ entry, single-flight for identical in-flight reads (≤ 1000 keys).
 A question that asks for the current state ("now", "I just paid", «الان»,
 «پرداخت کردم», "şimdi", "ödedim") bypasses the cache for that read.
 
-Private keys contain installation, workspace, grant, user, client, a digest
-of the owner permissions, the operation and a digest of its input. A
+Private keys contain the connection, workspace, grant, user, client, a digest
+of the owner permissions, the operation and a digest of its input. The
+connection is what tells two WHMCS apart: one that takes the place of another
+keeps its installation id, and has grants and clients of the same numbers. A
 revoked grant drops every entry under it. `session.check` itself is never
 cached.
 
@@ -289,11 +298,11 @@ cached.
 | evidence to the model | ≤ 6000 bytes |
 | Web Yar → one install | 60-request burst, 1/s sustained; 4 concurrent |
 | Web Yar → one identity | 12-request burst, 1 per 5 s sustained; 2 concurrent |
-| circuit breaker | opens after 3 failures for 30 s, then one probe |
+| circuit breaker | opens after 3 calls in a row without an answer (network, 5xx, too slow); then one probe every 30 s; any answer closes it |
 | addon rate gate (APCu, when present) | 240/min per installation, 30/min per grant |
 | request freshness / replay | ±300 s clock skew; nonces kept 600 s |
 | "Check connection" | 6/min per workspace + connection + IP, coalesced, 10 s UI cooldown |
-| connection health writes | only when health changes; `last_seen_at` at most every 15 min |
+| connection health writes | only when health changes: `offline` when the breaker opens, `authentication_error` with the read that meets it, `connected` with the first one that works again, which then asks the addon for its own check (`schema_unsupported`). An answer that is not the addon's (a page, a redirect, a firewall's refusal) may be about the visitor's words alone: the addon is asked for its `health` instead (3 tries, at most once in 10 min), and what that finds is written. Reads of public content write none. `last_seen_at` at most every 15 min |
 
 ## 9. Resource report
 
@@ -360,9 +369,10 @@ Web Yar memory (bounded by the cache caps above: ≤ 8 MB plus limiter maps).
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
-| Health *Authentication error* | secret mismatch (reinstalled addon, restored DB) | Addons → Web Yar → Connect again |
+| Health *Connection key not accepted* | secret mismatch (reinstalled addon, restored DB) | Addons → Web Yar → Connect again |
+| Health *Plugin not active*, `store_plugin_inactive` | the site answers 404 at the addon's address: addon folder removed, or the System URL changed | upload the addon again, or Connect again |
 | Health *Unreachable* | System URL offline, firewall, not HTTPS | open `<SystemURL>/modules/addons/webyar/api.php` from outside (it should answer JSON 405/401, not HTML) |
-| Health *Needs attention*, `schema_unsupported` | addon tables missing or a WHMCS table lacks a column | deactivate + activate the addon; check the WHMCS version |
+| Health *Needs attention*, `schema_unsupported` | a WHMCS table or column that one of the sections needs is missing; the other sections work | update WHMCS and the addon, then "Check connection" on the addon's page; never deactivate it (that disconnects and deletes its settings) |
 | Assistant says "sign in" although signed in | widget injection off, a page cache served a guest page, or assertion clock skew > 60 s | enable injection; exclude client-area pages from caching; fix server time (NTP) |
 | "You don't have access to invoices" | the WHMCS user lacks that permission on the account | account owner grants it in WHMCS → Account → User Management |
 | "Not enabled for the assistant" | section switched off in Plugins → WHMCS | turn it on |

@@ -79,6 +79,17 @@ suite('289f — Email Inbox replies queued once, with their files checked (real 
     for (const [id, name] of [[ws, 'Acme Shop'], [other, 'Other']]) {
       await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, $2, $3, $4)`, [id, name, `ws-${id.slice(0, 8)}`, owner]);
     }
+    // Without the Email Inbox in the plan a mailbox is closed (billing/planStops.ts).
+    const [plan] = await q(
+      `INSERT INTO public.billing_plans (name, slug, prices, limits, entitlements, is_active, is_free, is_hidden)
+       VALUES ('Mail', 'mail-289f', '{}', '{}', '{"yahoomail": true, "email_inbox": true}', true, false, true) RETURNING id`,
+    );
+    await q(
+      `INSERT INTO public.workspace_subscriptions (workspace_id, plan_id, status, billing_interval, provider_name, current_period_start, current_period_end)
+       VALUES ($1, $2, 'active', 'monthly', 'account', now(), now() + interval '20 days')
+       ON CONFLICT (workspace_id) DO UPDATE SET plan_id = EXCLUDED.plan_id, status = 'active', current_period_end = EXCLUDED.current_period_end`,
+      [ws, plan.id],
+    );
     const installation = (await q(
       `INSERT INTO public.workspace_plugin_installations (workspace_id, plugin_id, status) VALUES ($1, 'yahoomail', 'installed') RETURNING id`, [ws],
     ))[0].id as string;

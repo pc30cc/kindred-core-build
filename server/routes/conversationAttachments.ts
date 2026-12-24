@@ -113,14 +113,18 @@ const EXT_BY_MIME: Record<string, string> = {
   'audio/mpeg': 'mp3', 'audio/wav': 'wav',
 };
 
+/**
+ * The extension is kept apart: a customer's phone opens the file by it, and
+ * of «فاکتور.pdf» nothing else is left ("file.pdf").
+ */
 function safeFileName(name: string, mime: string): string {
-  const stripped = String(name || '')
+  const [, typedStem, extension] = /^(.*)\.([a-z0-9]{1,8})$/is.exec(String(name || '').trim()) ?? [];
+  const stem = (typedStem ?? String(name || ''))
     .replace(/[^\w.-]+/g, '_')
     .replace(/_+/g, '_')
     .replace(/^[._]+|[._]+$/g, '')
-    .slice(0, 80);
-  if (stripped) return stripped;
-  return `file.${EXT_BY_MIME[mime] || 'bin'}`;
+    .slice(0, 71);
+  return `${stem || 'file'}.${extension ?? EXT_BY_MIME[mime] ?? 'bin'}`;
 }
 
 // Workspace-first storage finalization: delegates the actual key
@@ -378,7 +382,16 @@ conversationAttachmentsRouter.delete('/:id', async (req, res) => {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
-    await sb.from('conversation_attachments').delete().eq('id', row.id);
+    // Not one that left with a message: the customer has it, or is about to.
+    const { data: deleted, error } = await sb
+      .from('conversation_attachments')
+      .delete()
+      .eq('id', row.id)
+      .is('message_id', null)
+      .neq('status', 'attached')
+      .select('id');
+    if (error) throw new Error(error.message);
+    if (!deleted?.length) return res.status(409).json({ error: 'attachment_in_use' });
     return res.json({ ok: true });
   } catch (err: unknown) {
     console.error('[conversationAttachments/delete]', err);

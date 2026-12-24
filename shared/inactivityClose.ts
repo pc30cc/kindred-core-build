@@ -37,10 +37,10 @@ export const INACTIVITY_CLOSE_RACE_GRACE_SECONDS = 60;
  * The same for a channel's customer message (Telegram, Bale, WhatsApp,
  * Instagram, X) and a platform-support requester's (migration 286), measured
  * when the server processes it: a channel message waits in a queue first (an
- * idle channels worker picks a job up within 30 s, X is polled every 60 s, a
- * failed job is retried later), and a requester's file is uploaded before its
- * message is written, so one sent before the close can arrive minutes after
- * it. No more than the SQL's cap of 600.
+ * idle channels worker picks a job up within about 6 s, X is read every 65 s
+ * to 10 minutes, a failed job is retried later), and a requester's file is
+ * uploaded before its message is written, so one sent before the close can
+ * arrive minutes after it. No more than the SQL's cap of 600.
  */
 export const INACTIVITY_CLOSE_CHANNEL_RACE_GRACE_SECONDS = 600;
 /**

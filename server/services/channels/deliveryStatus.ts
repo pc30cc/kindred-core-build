@@ -19,7 +19,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { publishOperatorEvent } from '../realtime/publish.js';
-import { updateIntegration } from './integrations.js';
+import { recordOutboundRefusal } from './integrations.js';
 import {
   resolveDeliveryTransition,
   type WhatsAppDeliveryStatus,
@@ -47,7 +47,6 @@ export async function applyProviderDeliveryStatuses(
   if (!input.statuses.length) return outcomes;
 
   const sb = getServiceClient(config);
-  let sawFailure = false;
 
   for (const status of input.statuses) {
     try {
@@ -59,7 +58,9 @@ export async function applyProviderDeliveryStatuses(
         .limit(2);
       if (error) throw new Error(error.message);
 
-      const message = (rows ?? [])[0] as any;
+      const message = (rows ?? [])[0] as
+        | { id: string; conversation_id: string; metadata: Record<string, unknown> | null }
+        | undefined;
       if (!message) {
         outcomes.push('unknown_message');
         continue;
@@ -72,12 +73,12 @@ export async function applyProviderDeliveryStatuses(
         .select('id, workspace_id')
         .eq('id', message.conversation_id)
         .maybeSingle();
-      if (!conversation || (conversation as any).workspace_id !== input.workspaceId) {
+      if (!conversation || (conversation as { workspace_id: string }).workspace_id !== input.workspaceId) {
         outcomes.push('unknown_message');
         continue;
       }
 
-      const previousMetadata = ((message.metadata ?? {}) as Record<string, unknown>);
+      const previousMetadata = message.metadata ?? {};
       const transition = resolveDeliveryTransition(
         previousMetadata.channel_delivery as string | undefined,
         status.status,
@@ -115,7 +116,6 @@ export async function applyProviderDeliveryStatuses(
       if (writeError) throw new Error(writeError.message);
 
       if (transition.terminalFailure) {
-        sawFailure = true;
         outcomes.push('terminal_failure');
         // Needs Reply is derived on read, so the Inbox only needs to know it
         // must recompute this conversation. Success-ladder moves publish
@@ -129,20 +129,14 @@ export async function applyProviderDeliveryStatuses(
           reason: 'outbound_delivery_failed',
           message_id: message.id,
           updated_at: new Date().toISOString(),
-        } as any);
+        });
+        await recordOutboundRefusal(config, input.integrationId, `${input.provider}_${status.errorCode}`);
       } else {
         outcomes.push('applied');
       }
     } catch (err) {
       console.error('[channels] delivery status apply failed:', (err as Error).message);
     }
-  }
-
-  if (sawFailure) {
-    await updateIntegration(config, input.integrationId, {
-      last_error_code: 'whatsapp_delivery_failed',
-      last_error_at: new Date().toISOString(),
-    }).catch(() => undefined);
   }
 
   return outcomes;

@@ -357,7 +357,7 @@ suite('billing locks: seats, channels and storage against the real chain', () =>
       [ws, integration, JSON.stringify({ message_id: messageId, chat_id: '42', text: 'hi', conversation_id: conv })])).id);
 
     const outbound = await import('../../../server/services/channels/outbound.js');
-    expect(await outbound.channelOutboundStopped(config as never, { workspaceId: ws, conversationId: conv })).toBe(true);
+    expect(await outbound.channelOutboundStop(config as never, { workspaceId: ws, conversationId: conv })).toBe('plan_locked');
     const dispatched = await outbound.dispatchOutboundIfChannelConversation(config as never, {
       workspaceId: ws, conversationId: conv, messageId, body: 'hi',
     });
@@ -381,7 +381,7 @@ suite('billing locks: seats, channels and storage against the real chain', () =>
     // The Super Admin's channel override wins over the plan: running again.
     await q(`INSERT INTO public.workspace_channel_overrides (workspace_id, channel_key, enabled) VALUES ($1, 'telegram', true)`, [ws]);
     stops.clearPlanStopCache(ws);
-    expect(await outbound.channelOutboundStopped(config as never, { workspaceId: ws, conversationId: conv })).toBe(false);
+    expect(await outbound.channelOutboundStop(config as never, { workspaceId: ws, conversationId: conv })).toBeNull();
     const ingest = await request(app)
       .post('/internal/channels/ingest')
       .set('x-core-internal-secret', SECRET)

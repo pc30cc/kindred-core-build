@@ -16,40 +16,13 @@
  * never raise it.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { createFakeDb, type FakeDb } from './support/fakeSupabase';
 
-type Row = Record<string, any>;
-const connections: Row[] = [];
-const updates: Row[] = [];
+let db: FakeDb;
 let handshakeCatalogReady = true;
 let handshakeProtocol = 'webyar-commerce/1';
 
-function fakeClient() {
-  return {
-    from(table: string) {
-      const builder: any = {
-        _filters: [] as Array<(r: Row) => boolean>,
-        _update: null as Row | null,
-        select: () => builder,
-        eq(col: string, val: any) {
-          builder._filters.push((r: Row) => r[col] === val);
-          // Supabase applies the filter at `await` time; `update()` here has
-          // no thenable of its own in the real client either, so record on eq.
-          if (builder._update && table === 'commerce_connections') updates.push(builder._update);
-          return builder;
-        },
-        update(patch: Row) { builder._update = patch; return builder; },
-        maybeSingle: async () => {
-          const m = connections.filter((r) => builder._filters.every((f: any) => f(r)));
-          return { data: m[0] ?? null, error: null };
-        },
-        then: (resolve: any) => resolve({ data: null, error: null }),
-      };
-      return builder;
-    },
-  };
-}
-
-vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient() }));
+vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => db.client }));
 vi.mock('../../../server/services/commerce/credentials.js', () => ({
   storeInstallationSecret: async () => {},
   readInstallationSecret: async () => 'a-secret',
@@ -74,51 +47,46 @@ vi.mock('../../../server/services/commerce/connectors/woocommerce.js', () => ({
 
 const { runCapabilityHandshake } = await import('../../../server/services/commerce/pairing.js');
 
-const CONFIG: any = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k' };
+const CONFIG = {} as Parameters<typeof runCapabilityHandshake>[0];
+const check = async (catalogReady: boolean) => {
+  db.tables.commerce_connections[0].catalog_ready = catalogReady;
+  await runCapabilityHandshake(CONFIG, 'conn-1');
+  return db.tables.commerce_connections[0];
+};
 
 beforeEach(() => {
-  connections.length = 0;
-  updates.length = 0;
   handshakeCatalogReady = true;
   handshakeProtocol = 'webyar-commerce/1';
-  connections.push({ id: 'conn-1', installation_id: 'inst-1', approved_origin: 'https://shop.example.com', workspace_id: 'ws-1', revoked_at: null, catalog_ready: false });
+  db = createFakeDb({
+    commerce_connections: [{ id: 'conn-1', installation_id: 'inst-1', approved_origin: 'https://shop.example.com', workspace_id: 'ws-1', health: 'reconnecting', revoked_at: null }],
+  });
 });
 
 describe('catalog_ready is only raised by a completed sync', () => {
   it('does not raise the flag when the store reports its catalogue is ready', async () => {
     // The live plugin answers /health with a constant catalog_ready:true, so
     // this is the ordinary case, not an edge case.
-    await runCapabilityHandshake(CONFIG, 'conn-1');
-
-    expect(updates).toHaveLength(1);
-    expect(updates[0]).not.toHaveProperty('catalog_ready');
-    expect(updates[0].health).toBe('connected');
+    expect(await check(false)).toMatchObject({ health: 'connected', catalog_ready: false });
   });
 
   it('still lowers the flag when the store reports it cannot serve its catalogue', async () => {
     handshakeCatalogReady = false;
-    await runCapabilityHandshake(CONFIG, 'conn-1');
-
-    expect(updates[0].catalog_ready).toBe(false);
+    expect(await check(true)).toMatchObject({ health: 'connected', catalog_ready: false });
   });
 
   it('records the rest of the handshake either way', async () => {
-    await runCapabilityHandshake(CONFIG, 'conn-1');
-
-    expect(updates[0]).toMatchObject({
+    expect(await check(true)).toMatchObject({
       connector_version: '1.0.0',
       woocommerce_version: '11.1.1',
       wordpress_version: '7.1.1',
       hpos_enabled: true,
       protocol_version: 'webyar-commerce/1',
+      catalog_ready: true,
     });
   });
 
   it('flags a protocol mismatch without touching readiness', async () => {
     handshakeProtocol = 'webyar-commerce/999';
-    await runCapabilityHandshake(CONFIG, 'conn-1');
-
-    expect(updates[0].health).toBe('protocol_mismatch');
-    expect(updates[0]).not.toHaveProperty('catalog_ready');
+    expect(await check(true)).toMatchObject({ health: 'protocol_mismatch', catalog_ready: true });
   });
 });

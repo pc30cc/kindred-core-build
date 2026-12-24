@@ -5,19 +5,16 @@
  * (see `services/plugins/state.ts#updateInstallationSettings`), never through
  * a dedicated table — Telegram has no special storage of its own.
  *
- * IMPORTANT — bot profile photo: the Telegram Bot API has NO method that lets
- * a bot set its own profile photo (there is no `setMyPhoto`; that capability
- * only exists for regular user accounts via MTProto, which bots cannot use).
- * Because of that hard platform limitation, `profile.photoUrl` below is
- * stored and rendered ONLY inside Lovable/Inbox (avatar next to the bot name
- * in this dialog and, where wired, in the Inbox channel badge). It is never
- * sent to Telegram and must not be confused with the bot's real Telegram
- * avatar, which an operator still has to set manually via @BotFather.
+ * The bot's profile photo is set in @BotFather, not here. (The Bot API has had
+ * a method for it since 9.4, `setMyProfilePhoto`; we do not offer it.)
+ * `profile.photoUrl` below is an address of our own that never leaves the
+ * panel, and has nothing to do with the photo customers see.
  */
 
 import type { ServerConfig } from '../../../config.js';
 import { checkModuleAccess } from '../../../middleware/featureGating.js';
 import { getPlatformState } from '../../plugins/state.js';
+import { botProvider } from '../../../../shared/channels/botProviders.js';
 
 export const TELEGRAM_LOCALES = ['en', 'fa', 'tr'] as const;
 export type TelegramLocale = (typeof TELEGRAM_LOCALES)[number];
@@ -134,32 +131,32 @@ function defaultLocaleMessages(locale: TelegramLocale): TelegramLocaleMessages {
         fallback: 'متوجه پیام شما نشدیم. لطفاً پرسش خود را واضح‌تر بنویسید.',
         menuTitle: '✨ منوی اصلی',
         menuHint: 'یکی از گزینه‌های زیر را انتخاب کنید، یا پرسش خود را بنویسید؛ همهٔ پیام‌ها خوانده می‌شوند.',
-        back: '⬅️ بازگشت',
-        faqTitle: '❓ سوالات متداول',
+        back: '↩️ بازگشت',
+        faqTitle: '❓ پرسش‌های متداول',
         faqHint: 'روی هر پرسش بزنید تا پاسخ آن نمایش داده شود.',
         faqEmpty: 'هنوز پرسشی منتشر نشده است. پرسش خود را بنویسید تا پاسخ دهیم.',
-        guidesTitle: '📚 مقالات راهنما',
+        guidesTitle: '📚 مقاله‌های راهنما',
         guidesHint: 'روی هر مقاله بزنید تا همین‌جا آن را بخوانید.',
         guidesEmpty: 'هنوز مقالهٔ راهنمایی منتشر نشده است.',
-        prev: '◀️ قبلی',
-        next: 'بعدی ▶️',
+        prev: 'صفحهٔ قبل',
+        next: 'صفحهٔ بعد',
         deptTitle: '🗂 کدام بخش می‌تواند کمکتان کند؟',
-        deptHint: 'بخش مرتبط با درخواست خود را انتخاب کنید تا به همکار مناسب وصل شوید. در همین حین هم می‌توانید بنویسید.',
+        deptHint: 'بخش مرتبط با درخواست خود را انتخاب کنید تا به همکار مناسب وصل شوید. در این میان هم می‌توانید پیام بنویسید.',
         deptConfirmed: '✅ به بخش {department} وصل شدید. همکاران این بخش به‌زودی همین‌جا پاسخ می‌دهند.',
         deptChange: 'تغییر بخش',
-        offlineNotice: '🌙 همکاران ما همین حالا آفلاین هستند. پیام شما ثبت شد و به‌محض آنلاین شدن تیم، همین‌جا پاسخ می‌گیرید.',
-        offlineLocked: '🔒 پشتیبانی در حال حاضر آفلاین است. لطفاً کمی بعد دوباره سر بزنید؛ در این فاصله می‌توانید سوالات متداول و مقالات راهنما را ببینید.',
+        offlineNotice: '🌙 همکاران ما در حال حاضر آنلاین نیستند. پیام شما ثبت شد و به‌محض آنلاین شدن تیم، همین‌جا پاسخ می‌گیرید.',
+        offlineLocked: '🔒 پشتیبانی در حال حاضر آفلاین است. لطفاً کمی بعد دوباره سر بزنید؛ در این فاصله می‌توانید پرسش‌های متداول و مقاله‌های راهنما را ببینید.',
         offlineInputHint: 'پشتیبانی فعلاً آفلاین است',
       };
     case 'tr':
       return {
-        welcome: 'Merhaba! Desteğimize hoş geldiniz. Size nasıl yardımcı olabiliriz?',
+        welcome: 'Merhaba! Destek sohbetimize hoş geldiniz. Size nasıl yardımcı olabiliriz?',
         offline: 'Ekibimiz şu anda çevrimdışı; mesajınız kaydedildi ve en kısa sürede yanıtlanacak.',
         fallback: 'Mesajınızı anlayamadık. Lütfen sorunuzu biraz daha açık yazın.',
         menuTitle: '✨ Ana menü',
         menuHint: 'Aşağıdan bir seçenek seçin ya da sorunuzu yazın; her mesajı okuyoruz.',
         back: '⬅️ Geri',
-        faqTitle: '❓ Sıkça sorulan sorular',
+        faqTitle: '❓ Sık sorulan sorular',
         faqHint: 'Cevabı görmek için bir soruya dokunun.',
         faqEmpty: 'Henüz yayınlanmış bir soru yok. Sorunuzu yazın, yanıtlayalım.',
         guidesTitle: '📚 Yardım makaleleri',
@@ -170,9 +167,9 @@ function defaultLocaleMessages(locale: TelegramLocale): TelegramLocaleMessages {
         deptTitle: '🗂 Hangi ekip yardımcı olabilir?',
         deptHint: 'Talebinize uygun departmanı seçin; sizi doğru ekip arkadaşına bağlayalım. Bu sırada yazmaya devam edebilirsiniz.',
         deptConfirmed: '✅ {department} departmanına bağlandınız. Bu departmandan bir temsilci kısa süre içinde yanıtlayacak.',
-        deptChange: 'Departmanı değiştir',
+        deptChange: 'Başka departman',
         offlineNotice: '🌙 Ekibimiz şu anda çevrimdışı. Mesajınız kaydedildi; ekip döner dönmez burada yanıtlayacağız.',
-        offlineLocked: '🔒 Destek şu anda kapalı. Lütfen daha sonra tekrar deneyin; bu sırada SSS ve yardım makalelerine göz atabilirsiniz.',
+        offlineLocked: '🔒 Destek şu anda kapalı. Lütfen daha sonra tekrar deneyin; bu sırada sık sorulan sorulara ve yardım makalelerine göz atabilirsiniz.',
         offlineInputHint: 'Destek şu anda çevrimdışı',
       };
     default:
@@ -202,28 +199,82 @@ function defaultLocaleMessages(locale: TelegramLocale): TelegramLocaleMessages {
   }
 }
 
+/** All but `start` are buttons too: with their icon they fit the 20 characters of WhatsApp and Instagram. */
 const DEFAULT_COMMANDS_BY_LOCALE: Record<TelegramLocale, Record<TelegramCommandKey, string>> = {
   en: {
     start: 'Start the conversation',
-    new: 'Start a new conversation',
-    faq: 'Frequently asked questions',
+    new: 'New conversation',
+    faq: 'Common questions',
     guides: 'Help articles',
   },
   fa: {
     start: 'شروع گفتگو',
     new: 'شروع گفتگوی تازه',
-    faq: 'سوالات متداول',
-    guides: 'مقالات راهنما',
+    faq: 'پرسش‌های متداول',
+    guides: 'مقاله‌های راهنما',
   },
   tr: {
-    start: 'Görüşmeyi başlat',
-    new: 'Yeni görüşme başlat',
-    faq: 'Sıkça sorulan sorular',
+    start: 'Sohbeti başlat',
+    new: 'Yeni sohbet',
+    faq: 'Sık sorulanlar',
     guides: 'Yardım makaleleri',
   },
 };
 
 const DEFAULT_COMMANDS: Record<TelegramCommandKey, string> = { ...DEFAULT_COMMANDS_BY_LOCALE.en };
+
+/**
+ * Built-in texts as they read before their wording was corrected. The panel
+ * saves every text it shows, so a workspace that never touched one can have
+ * the old words stored: they are read as today's. What somebody wrote
+ * themselves stays as it is.
+ */
+const FORMER_TEXTS: Record<TelegramLocale, ReadonlySet<string>> = {
+  en: new Set(['Start a new conversation', 'Frequently asked questions']),
+  fa: new Set([
+    '❓ سوالات متداول',
+    '📚 مقالات راهنما',
+    'سوالات متداول',
+    'مقالات راهنما',
+    '🔒 پشتیبانی در حال حاضر آفلاین است. لطفاً کمی بعد دوباره سر بزنید؛ در این فاصله می‌توانید سوالات متداول و مقالات راهنما را ببینید.',
+    '🔒 پشتیبانی در حال حاضر بسته است. لطفاً کمی بعد دوباره سر بزنید؛ در این فاصله می‌توانید سوالات متداول و مقالات راهنما را ببینید.',
+    '🌙 همکاران ما همین حالا آفلاین هستند. پیام شما ثبت شد و به‌محض آنلاین شدن تیم، همین‌جا پاسخ می‌گیرید.',
+    'بخش مرتبط با درخواست خود را انتخاب کنید تا به همکار مناسب وصل شوید. در همین حین هم می‌توانید بنویسید.',
+    // Their arrows pointed the way of a left-to-right page.
+    '⬅️ بازگشت',
+    '◀️ قبلی',
+    'بعدی ▶️',
+  ]),
+  tr: new Set([
+    'Merhaba! Desteğimize hoş geldiniz. Size nasıl yardımcı olabiliriz?',
+    '❓ Sıkça sorulan sorular',
+    '🔒 Destek şu anda kapalı. Lütfen daha sonra tekrar deneyin; bu sırada SSS ve yardım makalelerine göz atabilirsiniz.',
+    'Görüşmeyi başlat',
+    'Yeni görüşme başlat',
+    'Yeni sohbet başlat',
+    'Sıkça sorulan sorular',
+    'Sık sorulan sorular',
+    'Departmanı değiştir',
+  ]),
+};
+
+/**
+ * What the buttons of the bot's keyboard read before. A keyboard stays under
+ * a customer's text field until the bot sends another, so these are still
+ * tapped (menu.ts, matchReplyKeyboardCommand).
+ */
+export const FORMER_LABELS: Partial<Record<TelegramCommandKey, readonly string[]>> = {
+  new: ['Start a new conversation', 'Yeni görüşme başlat', 'Yeni sohbet başlat'],
+  faq: ['Frequently asked questions', 'سوالات متداول', 'Sıkça sorulan sorular', 'Sık sorulan sorular'],
+  guides: ['مقالات راهنما'],
+};
+
+/** The part of the "closed" message that names the buttons under it; left out where there are none. */
+const READ_MEANWHILE: Record<TelegramLocale, string> = {
+  en: ' — meanwhile you can browse the FAQ and help articles',
+  fa: '؛ در این فاصله می‌توانید پرسش‌های متداول و مقاله‌های راهنما را ببینید',
+  tr: '; bu sırada sık sorulan sorulara ve yardım makalelerine göz atabilirsiniz',
+};
 
 export function defaultTelegramSettings(): TelegramSettings {
   return {
@@ -250,6 +301,9 @@ function str(value: unknown, max: number, fallback: string): string {
   return typeof value === 'string' ? value.slice(0, max) : fallback;
 }
 
+/** A stored text, or today's built-in one in place of a former (FORMER_TEXTS). */
+const todays = (locale: TelegramLocale, text: string, builtIn: string): string => (FORMER_TEXTS[locale].has(text) ? builtIn : text);
+
 /**
  * Merges arbitrary stored/submitted JSON on top of the defaults. Never
  * trusts shape from the DB or the request body, and NEVER reads/writes
@@ -275,16 +329,7 @@ export function parseTelegramSettings(raw: unknown): TelegramSettings {
     const base = defaults.locales[locale];
     const merged = {} as TelegramLocaleMessages;
     for (const key of MESSAGE_KEYS) {
-      merged[key] = str(localeInput[key], 2000, base[key]);
-    }
-    // Transparently repair the former built-in Persian wording when it was
-    // persisted before the copy was corrected. Custom operator text remains
-    // untouched.
-    if (
-      locale === 'fa'
-      && merged.offlineLocked === '🔒 پشتیبانی در حال حاضر بسته است. لطفاً کمی بعد دوباره سر بزنید؛ در این فاصله می‌توانید سوالات متداول و مقالات راهنما را ببینید.'
-    ) {
-      merged.offlineLocked = base.offlineLocked;
+      merged[key] = todays(locale, str(localeInput[key], 2000, base[key]), base[key]);
     }
     locales[locale] = merged;
   }
@@ -292,7 +337,7 @@ export function parseTelegramSettings(raw: unknown): TelegramSettings {
   const commandsInput = (input.commands ?? {}) as Record<string, unknown>;
   const commands = {} as Record<TelegramCommandKey, string>;
   for (const key of TELEGRAM_COMMAND_KEYS) {
-    commands[key] = str(commandsInput[key], 256, DEFAULT_COMMANDS[key]);
+    commands[key] = todays('en', str(commandsInput[key], 256, DEFAULT_COMMANDS[key]), DEFAULT_COMMANDS[key]);
   }
 
   // Per-locale labels: authored values win; otherwise the localized default.
@@ -305,7 +350,7 @@ export function parseTelegramSettings(raw: unknown): TelegramSettings {
     const base = locale === 'en' ? commands : DEFAULT_COMMANDS_BY_LOCALE[locale];
     commandLocales[locale] = {} as Record<TelegramCommandKey, string>;
     for (const key of TELEGRAM_COMMAND_KEYS) {
-      commandLocales[locale][key] = str(localeInput[key], 256, base[key]);
+      commandLocales[locale][key] = todays(locale, str(localeInput[key], 256, base[key]), base[key]);
     }
   }
 
@@ -391,6 +436,8 @@ async function hasAiEntitlement(config: ServerConfig, workspaceId: string): Prom
       config.supabaseServiceRoleKey,
       workspaceId,
       TELEGRAM_AI_MODULE_KEY,
+      // An install without plan limits has the assistant too, as its page says.
+      { selfHostBillingUnlimited: config.selfHostBillingUnlimited === true },
     );
     return result.allowed === true;
   } catch {
@@ -419,14 +466,18 @@ export function resolveLocalizedMessage(
   key: keyof TelegramLocaleMessages,
   fallbackLocale?: string | null,
 ): string {
+  const nothingToRead = key === 'offlineLocked'
+    && !isTelegramMenuEntryEnabled(settings, 'faq') && !isTelegramMenuEntryEnabled(settings, 'guides');
+  const shown = (text: string, language: TelegramLocale) => (nothingToRead ? text.replace(READ_MEANWHILE[language], '') : text);
+
   const chain = [normalizeLocale(locale), normalizeLocale(fallbackLocale), 'en' as TelegramLocale];
   for (const candidate of chain) {
     if (!candidate) continue;
     const value = settings.locales[candidate]?.[key];
-    if (value && value.trim()) return value;
+    if (value?.trim()) return shown(value, candidate);
   }
   const fallback = normalizeLocale(fallbackLocale) || 'en';
-  return defaultLocaleMessages(fallback)[key];
+  return shown(defaultLocaleMessages(fallback)[key], fallback);
 }
 
 export function normalizeLocale(locale: string | null | undefined): TelegramLocale | null {
@@ -495,6 +546,25 @@ export function buildTelegramCommandList(
   }));
 }
 
+
+/**
+ * Whether the channel shows buttons at all. X does not: a menu, a list of
+ * questions or the department question would arrive there as text nobody can
+ * tap, so none is sent and the conversation goes on in words.
+ */
+export function channelHasMenu(provider: string): boolean {
+  return botProvider(provider).keyboardStyle !== 'none';
+}
+
+/**
+ * Whether the away screen closes writing here. "Closed" is the reduced menu
+ * and its text, which sends the reader to the articles and questions on it
+ * (menu.ts buildOfflineScreen), so a channel without buttons keeps the plain
+ * away notice.
+ */
+export function locksWritingWhenAway(settings: TelegramSettings, provider: string): boolean {
+  return settings.menu?.lockWhenOffline === true && channelHasMenu(provider);
+}
 
 /** Maps a recognized command to the localized reply key it should send. */
 export function messageKeyForCommand(_command: TelegramCommandKey): keyof TelegramLocaleMessages {

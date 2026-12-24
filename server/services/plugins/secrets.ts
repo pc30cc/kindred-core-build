@@ -6,6 +6,7 @@
  * PLUGIN_SECRETS_MASTER_KEY is absent; never falls back to plaintext.
  */
 
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import {
@@ -13,6 +14,7 @@ import {
   encryptPluginSecret,
   isPluginCryptoConfigured,
   PluginCryptoUnavailableError,
+  type SecretEnvelope,
 } from '../../lib/pluginCrypto.js';
 
 export const TELEGRAM_BOT_TOKEN_KEY = 'telegram_bot_token';
@@ -63,7 +65,7 @@ export async function readPluginSecret(
     .maybeSingle();
   if (error) throw new Error(`plugin secret read failed: ${error.message}`);
   if (!data) return null;
-  return decryptPluginSecret(data as any, config.pluginSecretsMasterKey);
+  return decryptPluginSecret(data as SecretEnvelope, config.pluginSecretsMasterKey);
 }
 
 export async function hasPluginSecret(
@@ -140,4 +142,68 @@ export async function copyPluginSecret(
   );
   if (writeError) throw new Error(`plugin secret copy write failed: ${writeError.message}`);
   return true;
+}
+
+/**
+ * One secret and what is needed to reach it. The Channels Worker, which has no
+ * ServerConfig, renews X's tokens through the functions below as Core does.
+ */
+export interface SecretSlot {
+  sb: SupabaseClient;
+  masterKey: string | null | undefined;
+  installationId: string;
+  secretKey: string;
+}
+
+export function secretSlot(config: ServerConfig, installationId: string, secretKey: string): SecretSlot {
+  return { sb: getServiceClient(config), masterKey: config.pluginSecretsMasterKey, installationId, secretKey };
+}
+
+/**
+ * A secret with the version of its row. Every write draws a fresh nonce, so
+ * the nonce names the version: who has read a secret changes or takes it only
+ * while nobody else has in between.
+ */
+export interface VersionedSecret {
+  value: string;
+  version: string;
+}
+
+export async function readSecretVersion(slot: SecretSlot): Promise<VersionedSecret | null> {
+  const { data, error } = await slot.sb
+    .from('plugin_secrets')
+    .select('algorithm,nonce,ciphertext,auth_tag')
+    .eq('installation_id', slot.installationId)
+    .eq('secret_key', slot.secretKey)
+    .maybeSingle<Pick<SecretEnvelope, 'algorithm' | 'nonce' | 'ciphertext' | 'auth_tag'>>();
+  if (error) throw new Error(`plugin secret read failed: ${error.message}`);
+  if (!data) return null;
+  return { value: decryptPluginSecret(data, slot.masterKey), version: data.nonce };
+}
+
+/** Writes `plaintext` over exactly this version. The new version, or null when the row is no longer the one that was read. */
+export async function replaceSecretVersion(slot: SecretSlot, version: string, plaintext: string): Promise<string | null> {
+  const envelope = encryptPluginSecret(plaintext, slot.masterKey);
+  const { data, error } = await slot.sb
+    .from('plugin_secrets')
+    .update({ ...envelope, updated_at: new Date().toISOString() })
+    .eq('installation_id', slot.installationId)
+    .eq('secret_key', slot.secretKey)
+    .eq('nonce', version)
+    .select('id');
+  if (error) throw new Error(`plugin secret replace failed: ${error.message}`);
+  return (data ?? []).length ? envelope.nonce : null;
+}
+
+/** Deletes exactly this version. True for the one caller that got it. */
+export async function takeSecretVersion(slot: SecretSlot, version: string): Promise<boolean> {
+  const { data, error } = await slot.sb
+    .from('plugin_secrets')
+    .delete()
+    .eq('installation_id', slot.installationId)
+    .eq('secret_key', slot.secretKey)
+    .eq('nonce', version)
+    .select('id');
+  if (error) throw new Error(`plugin secret take failed: ${error.message}`);
+  return (data ?? []).length > 0;
 }

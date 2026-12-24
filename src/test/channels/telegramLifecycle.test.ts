@@ -17,6 +17,9 @@
 
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ServerConfig } from '../../../server/config.js';
+import type { ChannelIntegration } from '../../../server/services/channels/integrations.js';
+import type { ProviderOperation } from '../../../server/services/channels/operations.js';
 import { FakeChannelsDb } from './fakeChannelsDb.js';
 
 const db = new FakeChannelsDb();
@@ -27,14 +30,14 @@ vi.mock('../../../server/supabase.js', () => ({
 }));
 
 /** In-memory provider-operation store + job queue (no DB, no network). */
-const ops = new Map<string, any>();
+const ops = new Map<string, ProviderOperation>();
 let opSeq = 0;
 
 vi.mock('../../../server/services/channels/operations.js', async (importOriginal) => {
-  const actual = await importOriginal<any>();
+  const actual = await importOriginal<typeof import('../../../server/services/channels/operations.js')>();
   return {
     ...actual,
-    requestProviderOperation: async (_config: any, input: any) => {
+    requestProviderOperation: async (_config: unknown, input: Parameters<typeof actual.requestProviderOperation>[1]) => {
       const operation = {
         id: `op-${++opSeq}`,
         provider: input.provider,
@@ -47,19 +50,24 @@ vi.mock('../../../server/services/channels/operations.js', async (importOriginal
         result: null,
         error_code: null,
         error_message: null,
-      };
+      } as ProviderOperation;
       ops.set(operation.id, operation);
       return operation;
     },
-    getOperation: async (_config: any, id: string) => ops.get(id) ?? null,
-    completeOperation: async (_config: any, id: string, outcome: any) => {
+    getOperation: async (_config: unknown, id: string) => ops.get(id) ?? null,
+    completeOperation: async (_config: unknown, id: string, outcome: Parameters<typeof actual.completeOperation>[2]) => {
       const operation = ops.get(id);
       if (!operation) return;
       operation.status = outcome.status;
-      operation.result = outcome.result ?? null;
-      operation.error_code = outcome.errorCode ?? null;
-      operation.error_message = outcome.errorMessage ?? null;
+      const failure = outcome.status === 'failed' ? outcome : null;
+      operation.result = outcome.status === 'succeeded' ? outcome.result ?? null : null;
+      operation.error_code = failure?.errorCode ?? null;
+      operation.error_message = failure?.errorMessage ?? null;
     },
+    latestOperation: async (_config: unknown, integrationId: string, kind: string) =>
+      [...ops.values()].reverse().find((op) => op.integration_id === integrationId && op.operation === kind) ?? null,
+    // Nothing here is ever abandoned: its worker always answers.
+    releaseAbandonedOperation: async () => false,
   };
 });
 
@@ -69,11 +77,11 @@ const { TELEGRAM_BOT_TOKEN_KEY, TELEGRAM_BOT_TOKEN_PENDING_KEY, readPluginSecret
   '../../../server/services/plugins/secrets.js'
 );
 
-const config: any = {
+const config = {
   channelsWebhookSigningKey: 'a'.repeat(64),
   pluginSecretsMasterKey: Buffer.alloc(32, 7).toString('base64'),
   publicChannelsBaseUrl: 'https://channels.example.com',
-};
+} as ServerConfig;
 
 const TOKEN_A = '111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const TOKEN_A2 = '111:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'; // same bot id, rotated
@@ -88,7 +96,7 @@ function makeIntegration(suffix: string) {
     public_integration_id: `pub_${suffix}`,
     workspace_id: `ws_${suffix}`,
     installation_id: `inst_${suffix}`,
-  }) as any;
+  }) as ChannelIntegration;
 }
 
 type WorkerScript = {
@@ -103,7 +111,7 @@ type WorkerScript = {
  * report, including the provider-side rollback Core asks for.
  */
 async function runWorkerConnect(
-  integration: any,
+  integration: ChannelIntegration,
   token: string,
   script: WorkerScript = {},
 ): Promise<{ ok: boolean; code?: string }> {
@@ -113,7 +121,8 @@ async function runWorkerConnect(
   let preflight;
   try {
     preflight = await setup.connectPreflight(config, { operationId: operation.id, botId });
-  } catch (err: any) {
+  } catch (error) {
+    const err = error as { code?: string; message: string };
     await setup.applyConnectFailure(config, ops.get(operation.id), {
       errorCode: err.code ?? 'preflight_failed',
       errorMessage: err.message,
@@ -154,10 +163,10 @@ async function runWorkerConnect(
     webhookUrl: preflight.webhookUrl,
   });
 
-  if (outcome.ok !== true) {
+  if (outcome.ok === false) {
     telegram.webhooks.delete(token);
     await restorePrevious();
-    return { ok: false, code: (outcome as any).errorCode };
+    return { ok: false, code: outcome.errorCode };
   }
   return { ok: true };
 }
@@ -248,7 +257,7 @@ describe('atomic token replacement', () => {
   async function connected() {
     const row = makeIntegration('one');
     await runWorkerConnect(row, TOKEN_A);
-    return db.integration('int_one') as any;
+    return db.integration('int_one') as ChannelIntegration;
   }
 
   it('promotes the new token only after the worker confirms verification', async () => {
@@ -269,7 +278,9 @@ describe('atomic token replacement', () => {
     await expect(readPluginSecret(config, 'inst_one', TELEGRAM_BOT_TOKEN_KEY)).resolves.toBe(TOKEN_A);
     expect(db.secret('inst_one', TELEGRAM_BOT_TOKEN_PENDING_KEY)).toBeUndefined();
     expect(db.integration('int_one')!.status).toBe('connected');
-    expect(db.integration('int_one')!.last_error_code).toBe('set_webhook_failed');
+    // The connection that works has no error of its own: the refusal is the operation's.
+    expect(db.integration('int_one')!.last_error_code).toBeNull();
+    expect([...ops.values()].at(-1)).toMatchObject({ status: 'failed', error_code: 'set_webhook_failed' });
   });
 
   it('restores the old bot webhook when verification reports a different URL', async () => {
@@ -363,7 +374,7 @@ describe('bot replacement rule', () => {
     await runWorkerConnect(one, TOKEN_A);
     telegram.webhooks.clear();
 
-    const result = await runWorkerConnect(db.integration('int_one') as any, TOKEN_B);
+    const result = await runWorkerConnect(db.integration('int_one') as ChannelIntegration, TOKEN_B);
 
     expect(result.code).toBe('different_bot_requires_disconnect');
     // Nothing was touched on the provider, and bot A stays live.
@@ -380,7 +391,7 @@ describe('bot replacement rule', () => {
     const one = makeIntegration('one');
     await runWorkerConnect(one, TOKEN_A);
 
-    const result = await runWorkerConnect(db.integration('int_one') as any, TOKEN_A2);
+    const result = await runWorkerConnect(db.integration('int_one') as ChannelIntegration, TOKEN_A2);
 
     expect(result.ok).toBe(true);
     expect(db.integration('int_one')!.external_account_id).toBe('111');
@@ -393,7 +404,7 @@ describe('bot replacement rule', () => {
     const { operation } = await setup.requestTelegramDisconnect(config, 'inst_one');
     await setup.applyDisconnectResult(config, ops.get(operation!.id), { webhookRemoved: true });
 
-    const result = await runWorkerConnect(db.integration('int_one') as any, TOKEN_B);
+    const result = await runWorkerConnect(db.integration('int_one') as ChannelIntegration, TOKEN_B);
 
     expect(result.ok).toBe(true);
     expect(db.integration('int_one')!.external_account_id).toBe('222');
@@ -452,7 +463,7 @@ describe('webhook contract for already-owned bots', () => {
     const one = makeIntegration('one');
     await runWorkerConnect(one, TOKEN_A);
     const operation = await setup.requestTelegramWebhookRepair(config, 'inst_one');
-    db.secrets = db.secrets.filter((row: any) => row.secret_key !== TELEGRAM_BOT_TOKEN_KEY);
+    db.secrets = db.secrets.filter((row) => row.secret_key !== TELEGRAM_BOT_TOKEN_KEY);
 
     await expect(setup.providerWebhookContract(config, { operationId: operation.id })).rejects.toMatchObject({
       code: 'no_token',

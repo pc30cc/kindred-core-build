@@ -67,7 +67,7 @@ This is not a parallel stack. Concretely:
 
 | Need | Reused from | Notes |
 |---|---|---|
-| Encrypted credential storage | `server/lib/pluginCrypto.ts` (AES-256-GCM) + `plugin_secrets` table | Installation secrets and WooCommerce API credentials use the exact same envelope, `live`/`pending`/`previous` slots, and stage→verify→promote lifecycle as the Telegram connector (`server/services/channels/telegram/setup.ts`). |
+| Encrypted credential storage | `server/lib/pluginCrypto.ts` (AES-256-GCM) + `plugin_secrets` table | Installation secrets use the exact same envelope as the Telegram connector's token. A store has one key, made at pairing; nothing replaces it but pairing again (`server/services/commerce/credentials.ts`). |
 | Pairing lifecycle shape | Telegram `setup.ts` connect flow | Same pattern: stage credential → external verification → DB-authoritative ownership claim → atomic promotion → rollback-safe failure. |
 | SSRF protection | `shared/net/hostGuard.ts` (`checkOutboundUrl`, `isSafeOutboundUrl`) | Used unmodified by the Commerce Gateway before every live call to a merchant's plugin origin. |
 | Tenant/workspace authorization | `server/lib/workspaceAuth.ts` (`authorizeWorkspaceAccess`, `is_workspace_member` RPC) | All commerce admin routes go through this; fails closed on error. |
@@ -161,6 +161,30 @@ once per turn and shared by every stage. For the store stage
 (`resolveConversationConnection` in `gateway.ts`) the page decides; the store
 the visitor is signed in to is used only to break a tie that the page and
 "the only one" left open (several stores, no page context).
+
+A store that is switched off or was disconnected is never selected, but it
+stays in that one read, because the chat is usually still on its pages: a
+visitor there gets no store answer (`switched_off`) rather than one from the
+workspace's other store. The billing family is not affected by a shop that is
+gone. A store connected again at the same address has its pages back.
+
+## Switched off, replaced, disconnected
+
+| | What stops | What is kept | What goes |
+|---|---|---|---|
+| Switched off in Plugins (`workspace_plugin_installations.status = 'disabled'`) | selection, gateways, sync, checks, sign-ins; the store's events are acknowledged and dropped | the connection, its key, permissions and catalogue copy | the waiting sync, customer links (ended) |
+| Switched on again | | the same | the sync cursor: a full sync is queued, since changes were dropped meanwhile |
+| Another store connected (WooCommerce, WHMCS: one per workspace) | the first store | nothing of it | its connection row, and everything about it by foreign key |
+| The same store connected again | | its row, permissions and catalogue copy; a full sync is queued | the waiting sync and the sync cursor, its old key and what was proven with it |
+| Disconnected, from either side | everything | the row (`revoked_at`), its permissions, conversations, audit | its key, the waiting sync, the catalogue copy; customer links are ended |
+
+The switch is read from the database with the connection
+(`server/services/commerce/storeSwitch.ts`), never cached: the sync worker
+hears no cache bus. A run in progress renews its lease before each write and
+stops when its job was taken away. What a last write still leaves of a
+disconnected store's products goes with the sync worker's next hourly clean-up
+(`pruneLeftProducts` in `sync.ts`), or when the store is connected again. Code:
+`lifecycle.ts`, `connectionData.ts`.
 
 ## Extending to a second connector (e.g. Shopify)
 

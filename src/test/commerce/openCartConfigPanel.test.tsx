@@ -23,16 +23,12 @@ const CONNECTIONS = {
     },
   ],
 };
-const MANIFEST = { version: '1.0.0', packages: [
-  { opencart: '4.1.x', path: '/downloads/opencart/4.1/webyar.ocmod.zip', file: 'webyar.ocmod.zip', php: '>=8.1' },
-  { opencart: '3.0.5.x', path: '/downloads/opencart/3.0/webyar-oc3.ocmod.zip', file: 'webyar-oc3.ocmod.zip', php: '>=8.1' },
-] };
 
 type Init = { method?: string; body?: string };
 let fetchMock: ReturnType<typeof vi.fn>;
 
 function ok(body: unknown) {
-  return { ok: true, status: 200, json: async () => body } as Response;
+  return new Response(JSON.stringify(body), { status: 200 });
 }
 
 function renderPanel(locale: 'en' | 'fa' = 'en') {
@@ -47,8 +43,7 @@ function renderPanel(locale: 'en' | 'fa' = 'en') {
 }
 
 beforeEach(() => {
-  fetchMock = vi.fn(async (url: string, init?: Init) => {
-    if (String(url).includes('manifest.json')) return ok(MANIFEST);
+  fetchMock = vi.fn(async (_url: string, init?: Init) => {
     if (init?.method === 'PATCH') return ok({ ok: true });
     return ok(CONNECTIONS);
   });

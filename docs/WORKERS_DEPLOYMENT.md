@@ -148,6 +148,11 @@ spell:
 | `seo-crawler`       | `SEO_WORKER_MAX_IDLE_POLL_MS`        | `30000` |
 | `commerce-sync`     | `COMMERCE_WORKER_MAX_IDLE_POLL_MS`   | `30000` |
 | `regression-runner` | `REGRESSION_WORKER_MAX_IDLE_POLL_MS` | `60000` |
+| `channels`          | `CHANNELS_MAX_IDLE_POLL_MS`          | `5000`  |
+
+The channels worker's is short because people wait on it: a customer's first
+message, a reply, a connect in the panel. An idle poll there is one probe of
+an index and writes nothing.
 
 Interval and lease variables are read as plain integers and clamped to a
 sane range: a value such as `5s` or a typo no longer turns into a

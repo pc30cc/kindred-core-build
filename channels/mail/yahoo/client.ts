@@ -79,7 +79,8 @@ async function requestJson(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetchImpl(url, { ...init, signal: controller.signal });
-    if (res.status === 401 || res.status === 403) {
+    // A token endpoint refuses a grant with 400 (RFC 6749, section 5.2); Yahoo has been seen to use 401.
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
       let body: { error?: unknown; error_description?: unknown } | null = null;
       try { body = await res.json(); } catch { /* ignore */ }
       const reason = typeof body?.error === 'string' ? body.error : '';
@@ -87,7 +88,7 @@ async function requestJson(
       const detail = `Yahoo ${res.status} @ ${url.replace(/\?.*$/, '')} — ${[reason, description].filter(Boolean).join(': ') || '(no error detail)'}`;
       console.error(`[yahoo] ${url.replace(/\?.*$/, '')} returned ${res.status}: ${reason || description}`);
       if (reason === 'invalid_grant') throw new YahooError('yahoo_token_revoked', undefined, detail);
-      throw new YahooError('yahoo_auth_failed', undefined, detail);
+      throw new YahooError(res.status === 400 ? 'yahoo_provider_error' : 'yahoo_auth_failed', undefined, detail);
     }
     if (!res.ok) {
       let bodyText = '';
@@ -133,7 +134,12 @@ export function createYahooAdapter(config: YahooOAuthConfig, options: YahooAdapt
       method: 'POST',
       headers: { Authorization: `Basic ${basicAuth}`, 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
-    }, fetchImpl, timeoutMs)) as Record<string, unknown>;
+    }, fetchImpl, timeoutMs).catch((err: unknown) => {
+      // The grant here is the code of a sign-in that is under way: it is
+      // spent or late, and nobody has withdrawn anything.
+      if (err instanceof YahooError && err.code === 'yahoo_token_revoked') throw new YahooError('yahoo_invalid_state', undefined, err.detail);
+      throw err;
+    })) as Record<string, unknown>;
     const accessToken = typeof json.access_token === 'string' ? json.access_token : null;
     if (!accessToken) throw new YahooError('yahoo_auth_failed');
     return {
@@ -335,13 +341,17 @@ export async function pollYahooInbox(
     await client.connect();
     const lock = await client.getMailboxLock('INBOX');
     try {
-      for (const uid of await newUids(client, opts.sinceUid, maxMessages)) {
+      // Oldest first and no more than `maxMessages`: after a long break (the
+      // mailbox was switched off, the worker was down) the backlog comes in
+      // over several polls, each from where the last one stopped.
+      const uids = (await newUids(client, opts.sinceUid, maxMessages)).sort((a, b) => a - b);
+      for (const uid of uids.slice(0, maxMessages)) {
+        if (lastUid === null || uid > lastUid) lastUid = uid;
         const message = await client.fetchOne(String(uid), { source: true, uid: true }, { uid: true });
         const source = message ? (message as { source?: Buffer }).source : undefined;
         if (!source) continue;
-        const parsed = await simpleParser(source);
-        messages.push(toYahooParsedMessage(uid, parsed));
-        if (lastUid === null || uid > lastUid) lastUid = uid;
+        const parsed = await parsedMail(uid, source);
+        if (parsed) messages.push(parsed);
       }
     } finally {
       lock.release();
@@ -362,6 +372,16 @@ export async function pollYahooInbox(
   return { messages, lastUid, spam };
 }
 
+/** Null for a mail the parser breaks on: thrown, it would hold back every mail behind it, at each poll. */
+async function parsedMail(uid: number, source: Buffer): Promise<YahooParsedMessage | null> {
+  try {
+    return toYahooParsedMessage(uid, await simpleParser(source));
+  } catch (err) {
+    console.error(`[yahoo] mail ${uid} could not be read and is left out:`, (err as Error)?.message || err);
+    return null;
+  }
+}
+
 async function pollSpamFolder(client: ImapFlow, sinceUid: number | null, maxMessages: number): Promise<YahooFolderPoll | null> {
   const path = findYahooSpamFolder(await client.list());
   if (!path) return null;
@@ -380,7 +400,8 @@ async function pollSpamFolder(client: ImapFlow, sinceUid: number | null, maxMess
       const message = await client.fetchOne(String(uid), { source: true, uid: true }, { uid: true });
       const source = message ? (message as { source?: Buffer }).source : undefined;
       if (!source) continue;
-      result.messages.push(toYahooParsedMessage(uid, await simpleParser(source)));
+      const parsed = await parsedMail(uid, source);
+      if (parsed) result.messages.push(parsed);
     }
   } finally {
     lock.release();

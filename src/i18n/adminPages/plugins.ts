@@ -4,7 +4,6 @@
  */
 export const adminPluginsEn = {
   list: {
-    description: 'The outer gate for every workspace: a plugin the platform turns off is off everywhere, whatever the plan.',
     total: 'Plugins',
     enabled: 'Enabled',
     public: 'Public',
@@ -101,11 +100,10 @@ export const adminPluginsEn = {
 };
 export const adminPluginsFa: typeof adminPluginsEn = {
   list: {
-    description: 'دروازهٔ بیرونی همهٔ فضاهای کاری: افزونه‌ای که پلتفرم خاموش کند، با هر پلنی همه‌جا خاموش است.',
     total: 'افزونه‌ها',
     enabled: 'فعال',
     public: 'عمومی',
-    maintenance: 'در حال نگهداری',
+    maintenance: 'در حال تعمیر و نگهداری',
     empty: 'هیچ افزونه‌ای ثبت نشده است.',
     availability: 'دسترس‌پذیری',
     runtimeTitle: 'سرویس کانال‌ها',
@@ -198,7 +196,6 @@ export const adminPluginsFa: typeof adminPluginsEn = {
 };
 export const adminPluginsTr: typeof adminPluginsEn = {
   list: {
-    description: 'Her çalışma alanı için dış kapı: platformun kapattığı bir eklenti, plan ne olursa olsun her yerde kapalıdır.',
     total: 'Eklentiler',
     enabled: 'Etkin',
     public: 'Herkese açık',
@@ -220,7 +217,7 @@ export const adminPluginsTr: typeof adminPluginsEn = {
     policyDescription: 'Çalışma alanlarının görebileceği, kurabileceği ve kullanabileceği.',
     aiTitle: 'Yapay zekâ',
     channelTitle: 'Kanal seçenekleri',
-    rolloutHint: 'Bu eklentiyi mağazada kimlerin göreceği.',
+    rolloutHint: 'Bu eklentiyi eklenti mağazasında kimlerin göreceği.',
     setupTitle: 'Platform kurulumu',
   },
   seo: {

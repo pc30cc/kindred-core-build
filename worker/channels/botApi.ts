@@ -1,9 +1,11 @@
 /**
  * PROVIDER DIALECT DISPATCHER — Channels Worker.
  *
- * One protocol-neutral surface, two implementations:
- *   - `telegram-bot`   → Telegram Bot API (Telegram, Bale)
- *   - `whatsapp-cloud` → Meta Graph API (WhatsApp Cloud)
+ * One protocol-neutral surface, one implementation per dialect:
+ *   - `telegram-bot`    → Telegram Bot API (Telegram, Bale)
+ *   - `whatsapp-cloud`  → Meta Graph API (WhatsApp Cloud API)
+ *   - `instagram-graph` → Meta Graph API (Instagram Messaging)
+ *   - `x-dm`            → X API v2 (Direct Messages)
  *
  * Job handlers and the provider-operation executor talk ONLY to this
  * interface, so adding a dialect never touches business logic and Core stays
@@ -16,9 +18,22 @@ import * as instagram from '../../channels/providers/instagram/client.js';
 import * as x from '../../channels/providers/x/client.js';
 import { botProvider, type BotProviderDescriptor } from '../../shared/channels/botProviders.js';
 import type { BotCredential } from '../../channels/providers/telegram/client.js';
+import type { OnPart } from '../../channels/providers/replyParts.js';
 
 export type BotApi = {
   getMe(credential: BotCredential): Promise<{ id: number | string; username: string | null; firstName: string | null }>;
+  /**
+   * What a valid credential still lacks where the callback is entered by hand
+   * (Meta): the number's registration, the account's subscription. Throws when
+   * the channel cannot be used without it; `warning` names a step that stays
+   * open. Safe to repeat.
+   */
+  finishSetup?(
+    credential: BotCredential,
+    options: { registrationPin: string | null },
+  ): Promise<{ warning: string | null }>;
+  /** The same facts, only read; null where the provider does not say. */
+  inspectSetup?(credential: BotCredential): Promise<{ registered: boolean | null; subscribed: boolean | null }>;
   setWebhook(
     credential: BotCredential,
     url: string,
@@ -40,6 +55,7 @@ export type BotApi = {
       replyToMessageId?: number;
       parseMode?: 'HTML' | 'MarkdownV2';
       replyMarkup?: Record<string, unknown>;
+      onPart?: OnPart;
     },
   ): Promise<{ message_id: number | string }>;
   sendChatAction(credential: BotCredential, chatId: number | string, action?: 'typing'): Promise<void>;
@@ -58,7 +74,7 @@ export type BotApi = {
   downloadFile(credential: BotCredential, filePath: string, maxBytes: number): Promise<Uint8Array>;
   sendMedia(
     credential: BotCredential,
-    input: { chatId: number | string; kind: string; url: string; caption?: string | null },
+    input: { chatId: number | string; kind: string; url: string; fileName?: string | null; caption?: string | null; onPart?: OnPart },
   ): Promise<{ message_id: number | string }>;
   /**
    * Optional bytes-upload path. Present only for dialects that accept a
@@ -75,6 +91,7 @@ export type BotApi = {
       fileName?: string | null;
       mimeType?: string | null;
       caption?: string | null;
+      onPart?: OnPart;
     },
   ): Promise<{ message_id: number | string }>;
   setMyName(credential: BotCredential, name: string): Promise<void>;
@@ -82,6 +99,14 @@ export type BotApi = {
   setMyDescription(credential: BotCredential, value: string): Promise<void>;
   setMyCommands(credential: BotCredential, commands: Array<{ command: string; description: string }>): Promise<void>;
   getUserProfilePhotoFileId(credential: BotCredential, userId: string | number): Promise<string | null>;
+  /**
+   * Who a customer is, in one question, where a message does not say
+   * (`messagesNameSender` of botProviders.ts); null when it is not told.
+   */
+  getUserProfile?(
+    credential: BotCredential,
+    userId: string | number,
+  ): Promise<{ name: string | null; username: string | null; photo: string | null } | null>;
 };
 
 const TELEGRAM_API: BotApi = {
@@ -110,6 +135,8 @@ const TELEGRAM_API: BotApi = {
 
 const WHATSAPP_API: BotApi = {
   getMe: whatsapp.getMe,
+  finishSetup: whatsapp.finishSetup,
+  inspectSetup: whatsapp.inspectSetup,
   setWebhook: async () => whatsapp.setWebhook(),
   deleteWebhook: async () => whatsapp.deleteWebhook(),
   getWebhookInfo: async () => whatsapp.getWebhookInfo(),
@@ -129,6 +156,8 @@ const WHATSAPP_API: BotApi = {
 
 const INSTAGRAM_API: BotApi = {
   getMe: instagram.getMe,
+  finishSetup: instagram.finishSetup,
+  inspectSetup: instagram.inspectSetup,
   setWebhook: async () => instagram.setWebhook(),
   deleteWebhook: async () => instagram.deleteWebhook(),
   getWebhookInfo: async () => instagram.getWebhookInfo(),
@@ -143,7 +172,8 @@ const INSTAGRAM_API: BotApi = {
   setMyShortDescription: async () => instagram.setMyShortDescription(),
   setMyDescription: async () => instagram.setMyDescription(),
   setMyCommands: async () => instagram.setMyCommands(),
-  getUserProfilePhotoFileId: instagram.getUserProfilePhotoFileId,
+  getUserProfilePhotoFileId: async (c, userId) => (await instagram.getUserProfile(c, userId))?.photo ?? null,
+  getUserProfile: instagram.getUserProfile,
 };
 
 const X_API: BotApi = {
@@ -164,6 +194,14 @@ const X_API: BotApi = {
   setMyCommands: async () => x.setMyCommands(),
   getUserProfilePhotoFileId: x.getUserProfilePhotoFileId,
 };
+
+/**
+ * The code a refusal is stored and shown under (shared/plugins/errorCodes.ts):
+ * the one its client gave it, else the provider's HTTP status.
+ */
+export function providerErrorCode(provider: string, err: telegram.TelegramApiError): string {
+  return err.reason ?? `${provider}_${err.httpStatus}`;
+}
 
 export function botApiFor(provider: string | BotProviderDescriptor): BotApi {
   const descriptor = typeof provider === 'string' ? botProvider(provider) : provider;

@@ -439,7 +439,11 @@ Iranian text is the old text byte for byte.
 the line it replaced and `phase5Brand.test.tsx` proves the pairs, and that no
 locale line carries a token the fixture does not cover. **When adding copy
 that names the product, write a token, never "Webyar"** (and add the line to
-the fixture only if it replaces an existing Iranian string).
+the fixture only if it replaces an existing Iranian string). The Plugins
+section's texts were written new on 2026-12-24 and live outside the locale
+files, in `src/i18n/plugins/<locale>/` and `src/features/plugins/guides/`:
+the same rule, without the fixture; `src/test/i18nBrandNeutral.test.ts` and
+`src/test/plugins/pluginGuides.test.ts` check them.
 
 Deliberately left as they are, because they are names of real things, not the
 brand in prose: repository paths and project names in the Super Admin's iOS
@@ -449,8 +453,10 @@ guide (`ios/Webyar`, `Webyar.xcodeproj`, the `Webyar` scheme), file names
 the native app's user agent label in Security (`Webyar`), plugin protocol
 paths (`/wp-json/webyar/v1`, `X-WebYar-Correlation`), storage keys, push
 channel ids and other internal identifiers, and code comments. The commerce
-plugins themselves still call themselves "Web Yar" inside WordPress, OpenCart
-and WHMCS until brand-parameterised builds exist.
+plugins have a package per edition (`scripts/build/pluginEdition.mjs`); what
+each one is called inside WordPress, OpenCart and WHMCS, and the file and
+folder names the guides quote, come from `src/components/plugins/pluginDownloads.ts`
+(`{{label}}`, `{{addon}}`, `{{module}}`, `{{folder}}`), never from the brand.
 
 ## Widget templates per edition
 
@@ -657,7 +663,7 @@ the language a first visit should open in (`en`).
 | `"WEBYAR"` → `"RESPOK"` | `BrandLogo`'s default alt and `BrandLockup`'s alt are the platform's name abroad | sign-in page: logo alt is RESPOK |
 | `>WEBYAR<` → `>RESPOK<` | the wordmark is drawn from the RESPOK kit in the International edition (`BrandFooter`, `BrandWordmark`, splash footer) | splash and auth pages show the RESPOK logo, no "WEBYAR" text |
 | remove the "AI" suffix span (`wy-ai`) | the "AI" suffix exists only in the Iranian wordmark; the International footer is the kit's image | no "AI" next to the logo |
-| `Web Yar` / `WebYar` / `Webyar` → `RESPOK` | brand tokens in every translation, push copy, legal pages, the call widget credit, the mobile sign-in fallback, the notification template preview and the admin test push | Plugins → WooCommerce/OpenCart/WHMCS steps, Settings → Notifications hints, a privacy-mode push, /privacy, the call widget footer all say RESPOK |
+| `Web Yar` / `WebYar` / `Webyar` → `RESPOK` | brand tokens in every translation, push copy, legal pages, the call widget credit, the mobile sign-in fallback, the notification template preview and the admin test push | the set-up steps of every plugin (Plugins → its page), Settings → Notifications hints, a privacy-mode push, /privacy, the call widget footer all say RESPOK |
 | `info@webyar.ai` → `support@respok.app` | `{{supportEmail}}` = support@<site host> from `platform_domains` | /contact and /privacy show support@respok.app; the form opens a mail to it |
 | `(e.g. https://webyar.ai)` → `(e.g. https://respok.app)` | `{{siteUrl}}` | Super Admin → Mobile app → website URL hint |
 | Persian toasts → English (new version / refresh / intro message on, off, saved / saving failed) | i18n keys `appUpdate.*` and `aiAgent.settings.texts.*` (the whole AI agent settings card, not only its toasts) in the reader's language | AI agent → Settings in English: toggle and save the intro message; the PWA update prompt is English |

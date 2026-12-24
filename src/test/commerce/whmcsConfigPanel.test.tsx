@@ -37,7 +37,7 @@ let connections: Array<Record<string, unknown>>;
 let resolveCheck: (() => void) | null;
 
 function ok(json: unknown) {
-  return Promise.resolve({ ok: true, status: 200, json: async () => json } as Response);
+  return Promise.resolve(new Response(JSON.stringify(json), { status: 200 }));
 }
 
 beforeEach(() => {
@@ -51,7 +51,7 @@ beforeEach(() => {
     if (url.endsWith('/commerce/connections') && method === 'GET') return ok({ connections });
     if (url.endsWith('/test')) {
       return new Promise((resolve) => {
-        resolveCheck = () => resolve({ ok: true, status: 200, json: async () => ({ ok: true, health: 'connected', lastErrorCode: null, checkedAt: new Date().toISOString() }) } as Response);
+        resolveCheck = () => resolve(new Response(JSON.stringify({ ok: true, health: 'connected', checkedAt: new Date().toISOString() }), { status: 200 }));
       });
     }
     return ok({ ok: true });

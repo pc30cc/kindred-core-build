@@ -11,6 +11,8 @@
  *   2. The connection is resolved FROM the installation, never from anything
  *      the caller supplies, so a store cannot name another store's connection.
  *   3. A revoked connection is refused even with a valid signature.
+ *   4. A signature that could not be checked is not a refused one: a shop
+ *      gives an event up for good at a 401 and says that its key is refused.
  *
  * Same fake-client + real-router harness as commerceTenantIsolation.test.ts.
  */
@@ -29,7 +31,8 @@ function fakeClient() {
       const rows: Row[] = db[table] || (db[table] = []);
       const filters: Array<(r: Row) => boolean> = [];
       let projection: string[] | null = null;
-      const project = (r: Row) => (projection ? Object.fromEntries(projection.map((c) => [c, r[c]])) : r);
+      // An embed (`installation:table(columns)`) is asked for by its first name.
+      const project = (r: Row) => (projection ? Object.fromEntries(projection.map((c) => [c.split(':')[0], r[c.split(':')[0]]])) : r);
       // A chainable stand-in for the Supabase query builder: every method returns it.
       const builder: Record<string, unknown> = {
         select(cols?: string) {
@@ -40,7 +43,7 @@ function fakeClient() {
         in: () => builder,
         update: () => builder,
         delete: () => builder,
-        insert: async () => ({ data: null, error: null }),
+        insert: async () => ({ data: null, error: nonceError }),
         order: () => builder,
         limit: () => builder,
         maybeSingle: async () => {
@@ -63,25 +66,29 @@ function fakeClient() {
 }
 
 const SECRET_A = 'secret-for-store-a';
+let keyRead: (installationId: string) => string | null;
+let nonceError: { code: string; message: string } | null = null;
 const handshakes: string[] = [];
+let found: { health: string; error: string | null } | null = null;
 const syncs: Array<{ workspaceId: string; connectionId: string }> = [];
+let queued: () => { id: string } | null = () => ({ id: 'job-1' });
+const disconnected: string[] = [];
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient() }));
 vi.mock('../../../server/services/commerce/credentials.js', () => ({
-  readInstallationSecret: async (_c: unknown, installationId: string) =>
-    installationId === 'inst-a' ? SECRET_A : null,
+  readInstallationSecret: async (_c: unknown, installationId: string) => keyRead(installationId),
 }));
 vi.mock('../../../server/services/commerce/pairing.js', () => ({
-  runCapabilityHandshake: async (_c: unknown, connectionId: string) => { handshakes.push(connectionId); },
+  runCapabilityHandshake: async (_c: unknown, connectionId: string) => { handshakes.push(connectionId); return found; },
 }));
 vi.mock('../../../server/services/commerce/sync.js', () => ({
   enqueueSyncJob: async (_c: unknown, workspaceId: string, connectionId: string) => {
     syncs.push({ workspaceId, connectionId });
-    return { id: 'job-1' };
+    return queued();
   },
 }));
 vi.mock('../../../server/services/commerce/lifecycle.js', () => ({
-  disconnectConnection: async () => {},
+  disconnectConnection: async (_c: unknown, _workspaceId: string, connectionId: string) => { disconnected.push(connectionId); },
 }));
 // The real verifier writes nonces through the service client; the fake above
 // returns "no row", which is exactly "nonce unseen".
@@ -90,14 +97,17 @@ vi.mock('../../../server/services/commerce/signing.js', async (orig) => {
   return { ...real };
 });
 
-const { commercePluginActionsRouter } = await import('../../../server/routes/commerce/pluginActions.js');
+/** Loaded afresh for every test, and their request budgets with them. */
+let actions: express.Router;
+let events: express.Router;
 
 const app = express();
 app.use((req, _res, next) => {
   (req as express.Request & { serverConfig?: unknown }).serverConfig = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k', corsOrigins: ['*'] };
   next();
 });
-app.use('/api/commerce/connection', commercePluginActionsRouter);
+app.use('/api/commerce/connection', (req, res, next) => actions(req, res, next));
+app.use('/api/commerce/events', (req, res, next) => events(req, res, next));
 const server = http.createServer(app).listen(0);
 const port = () => (server.address() as import('node:net').AddressInfo).port;
 
@@ -130,15 +140,23 @@ function signNeutral(secret: string, canonicalPath: string, protocol = 'platform
   };
 }
 
-async function post(path: string, headers: Record<string, string>) {
-  const res = await fetch(`http://127.0.0.1:${port()}${path}`, { method: 'POST', headers });
+async function post(path: string, headers: Record<string, string>, body?: string) {
+  const res = await fetch(`http://127.0.0.1:${port()}${path}`, { method: 'POST', headers, body });
   return { status: res.status, body: await res.json().catch(() => null) };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.resetModules();
+  ({ commercePluginActionsRouter: actions } = await import('../../../server/routes/commerce/pluginActions.js'));
+  ({ commerceEventsRouter: events } = await import('../../../server/routes/commerce/events.js'));
+  keyRead = (installationId) => (installationId === 'inst-a' ? SECRET_A : null);
+  nonceError = null;
   for (const k of Object.keys(db)) delete db[k];
   handshakes.length = 0;
   syncs.length = 0;
+  disconnected.length = 0;
+  found = { health: 'connected', error: null };
+  queued = () => ({ id: 'job-1' });
   db.commerce_connections = [
     { id: 'conn-a', workspace_id: 'ws-a', installation_id: 'inst-a', revoked_at: null },
     { id: 'conn-b', workspace_id: 'ws-b', installation_id: 'inst-b', revoked_at: null },
@@ -209,6 +227,67 @@ describe('plugin-triggered connection actions', () => {
     // unreachable by construction.
     await post('/api/commerce/connection/sync', sign(SECRET_A, '/api/commerce/connection/sync'));
     expect(syncs.every((s) => s.connectionId === 'conn-a' && s.workspaceId === 'ws-a')).toBe(true);
+  });
+});
+
+describe('a signature that could not be checked', () => {
+  const requests = {
+    'an event': () => post('/api/commerce/events', sign(SECRET_A, '/api/commerce/events', '{}'), '{}'),
+    'an action': () => post('/api/commerce/connection/sync', sign(SECRET_A, '/api/commerce/connection/sync')),
+  };
+  beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}); });
+
+  it.each(Object.entries(requests))('%s: the key cannot be read, and the shop tries again', async (_what, send) => {
+    keyRead = () => { throw new Error('plugin secret read failed: database away'); };
+    expect(await send()).toEqual({ status: 503, body: { error: 'internal_error' } });
+  });
+
+  it.each(Object.entries(requests))('%s: that it is the first of its kind cannot be written, and nothing is done', async (_what, send) => {
+    nonceError = { code: '57P01', message: 'database away' };
+    expect(await send()).toEqual({ status: 503, body: { error: 'internal_error' } });
+    expect(syncs).toEqual([]);
+  });
+
+  it.each(Object.entries(requests))('%s: a repeated one is refused', async (_what, send) => {
+    nonceError = { code: '23505', message: 'duplicate key' };
+    expect(await send()).toEqual({ status: 401, body: { error: 'replay' } });
+  });
+});
+
+describe('what the store’s own admin page is told', () => {
+  const act = (action: string) => post(`/api/commerce/connection/${action}`, sign(SECRET_A, `/api/commerce/connection/${action}`));
+
+  // WHMCS and OpenCart say "connected" for a 200 and "failed" for the rest.
+  it.each(['whmcs', 'opencart'])('%s hears that its check failed, and why', async (provider) => {
+    db.commerce_connections[0].provider_type = provider;
+    expect(await act('test')).toEqual({ status: 200, body: { ok: true } });
+    found = { health: 'offline', error: 'commerce_live_unavailable' };
+    expect(await act('test')).toEqual({ status: 424, body: { error: 'commerce_live_unavailable' } });
+  });
+
+  // WordPress only announces that a test was requested; another status would
+  // read as "your request was refused".
+  it('WooCommerce has its request accepted either way', async () => {
+    db.commerce_connections[0].provider_type = 'woocommerce';
+    found = { health: 'offline', error: 'commerce_live_unavailable' };
+    expect(await act('test')).toEqual({ status: 200, body: { ok: true } });
+  });
+
+  it('a sync that is on its way already is what the store asked for; one that could not be queued is not', async () => {
+    queued = () => null;
+    expect(await act('sync')).toEqual({ status: 200, body: { ok: true, jobId: null } });
+    queued = () => { throw new Error('database away'); };
+    expect(await act('sync')).toEqual({ status: 500, body: { error: 'internal_error' } });
+  });
+
+  it('a store switched off in Plugins is neither checked nor synced, and can still leave', async () => {
+    db.commerce_connections[0].installation = { status: 'disabled' };
+    expect(await act('test')).toEqual({ status: 409, body: { error: 'plugin_paused' } });
+    expect(await act('sync')).toEqual({ status: 409, body: { error: 'plugin_paused' } });
+    expect(handshakes).toEqual([]);
+    expect(syncs).toEqual([]);
+    expect(await act('disconnect')).toEqual({ status: 200, body: { ok: true } });
+    expect(disconnected).toEqual(['conn-a']);
   });
 });
 

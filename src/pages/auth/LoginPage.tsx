@@ -15,7 +15,7 @@ import { usePlatformBrandingForLocale } from '@/hooks/usePublicBranding';
 import { LanguageSelector } from '@/components/auth/LanguageSelector';
 import { cn } from '@/lib/utils';
 import { useSignupEnabled } from '@/hooks/useSignupEnabled';
-import { inAppRedirect } from '@/lib/inAppRedirect';
+import { inAppRedirect, withRedirect } from '@/lib/inAppRedirect';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -66,8 +66,8 @@ export default function LoginPage() {
   const brandName = useMemo(() => brand?.platform_name || '', [brand]);
 
   const forgotHref = useMemo(
-    () => (emailValid ? `/auth/forgot-password?email=${encodeURIComponent(email.trim().toLowerCase())}` : '/auth/forgot-password'),
-    [email, emailValid],
+    () => withRedirect(emailValid ? `/auth/forgot-password?email=${encodeURIComponent(email.trim().toLowerCase())}` : '/auth/forgot-password', params.get('redirect')),
+    [email, emailValid, params],
   );
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -266,7 +266,7 @@ export default function LoginPage() {
               {signupEnabled !== false && (
                 <p className="text-sm text-muted-foreground">
                   {t('auth.noAccount')}{' '}
-                  <Link to="/auth/signup" className="text-primary hover:underline font-semibold">
+                  <Link to={withRedirect('/auth/signup', params.get('redirect'))} className="text-primary hover:underline font-semibold">
                     {t('auth.signup')}
                   </Link>
                 </p>

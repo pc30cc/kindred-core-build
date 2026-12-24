@@ -3,7 +3,8 @@
  * server code calls), for the late features' tests: the closed line, the
  * rating, the transcript by email, reactions, the queue and the away thread.
  * Enough of the chain for those services and the widget routes around them:
- * select (with a head count), eq / neq / in / gte / lte / is / contains /
+ * select (with a head count), eq / neq / in / gte / lte / is (eq and is also
+ * on a jsonb text field, `payload->>key`) / contains /
  * not(…, 'is', null) / filter('col->>key', 'eq', v) filters, order, limit,
  * range, single / maybeSingle, insert (… select().single()), update (through
  * `db.beforeUpdate`, a trigger's stand-in), upsert, delete (… select()) and
@@ -16,9 +17,11 @@
  * database before the column's migration); `conversation_ratings.closed_message_id` and a
  * reaction's (message_id, actor_type, actor_id, emoji) are unique (23505), as
  * in 276, and so is a channel event's (integration_id, external_event_id),
- * the channel inbound idempotency gate.
+ * the channel inbound idempotency gate. A jsonb column is compared with JSON
+ * text; an object given to eq() answers 22P02, as "[object Object]" does.
  */
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 
 export type Row = Record<string, unknown>;
 
@@ -114,6 +117,8 @@ export function fakeServiceClient(db: FakeServiceDb) {
     let payload: Row[] = [];
     let patch: Row = {};
     let returning = false;
+    /** A value the database cannot read as the column's type. */
+    let unreadable = false;
     /** `alias:col->>key` projections of the select (every column is returned too). */
     let aliases: Array<[string, string, string]> = [];
 
@@ -134,7 +139,7 @@ export function fakeServiceClient(db: FakeServiceDb) {
     };
 
     function run(): { data: unknown; error: unknown; count?: number | null } {
-      const err = error();
+      const err = error() ?? (unreadable ? { code: '22P02', message: 'invalid input syntax for type json', details: null } : null);
       if (err) return { data: null, error: err, count: null };
       if (mode !== 'select' && mode !== 'delete') {
         const absent = (db.missingColumns?.[table] || []).find((col) =>
@@ -198,13 +203,26 @@ export function fakeServiceClient(db: FakeServiceDb) {
         if (opts?.count) counting = true;
         return b;
       },
-      eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return b; },
+      eq: (c: string, v: unknown) => {
+        const [col, key] = c.split('->>');
+        if (v && typeof v === 'object' && !Array.isArray(v)) unreadable = true;
+        filters.push((r) => {
+          const found = key ? (r[col] as Row | null)?.[key] : r[col];
+          if (found && typeof found === 'object' && typeof v === 'string') return isDeepStrictEqual(found, JSON.parse(v));
+          return found === v;
+        });
+        return b;
+      },
       neq: (c: string, v: unknown) => { filters.push((r) => r[c] !== v); return b; },
       in: (c: string, vs: unknown[]) => { filters.push((r) => vs.includes(r[c])); return b; },
       gt: (c: string, v: unknown) => { filters.push((r) => String(r[c]) > String(v)); return b; },
       gte: (c: string, v: unknown) => { filters.push((r) => String(r[c]) >= String(v)); return b; },
       lte: (c: string, v: unknown) => { filters.push((r) => String(r[c]) <= String(v)); return b; },
-      is: (c: string, v: unknown) => { filters.push((r) => (r[c] ?? null) === v); return b; },
+      is: (c: string, v: unknown) => {
+        const [col, key] = c.split('->>');
+        filters.push((r) => ((key ? (r[col] as Row | null)?.[key] : r[col]) ?? null) === v);
+        return b;
+      },
       contains: (c: string, v: Record<string, unknown>) => { filters.push((r) => contains(r[c], v)); return b; },
       // Only `not(col, 'is', null)` filters; any other form is ignored, as before.
       not: (c?: string, op?: string, v?: unknown) => {

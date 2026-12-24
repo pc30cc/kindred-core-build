@@ -29,6 +29,7 @@ import {
   type WhmcsOp,
 } from '../../../../shared/commerce/whmcs.js';
 import { commerceHttpRequest, type CommerceHttpRequest, type CommerceHttpResponse } from '../httpClient.js';
+import { StoreAnswerError } from '../storeAnswer.js';
 import { buildSignedHeaders } from '../signing.js';
 import { dialectForProtocol, headerName, type PluginDialect } from '../pluginDialect.js';
 
@@ -88,18 +89,6 @@ export function mapWhmcsError(status: number, error: unknown): CommerceErrorCode
   if (status === 409 && code === 'schema_unsupported') return 'connector_outdated';
   if (status >= 500) return 'commerce_live_unavailable';
   return 'commerce_invalid_response';
-}
-
-/**
- * A non-2xx answer from the addon. The status is kept because two answers
- * share an error code for the assistant but mean different things for the
- * connection: 401 is "your signature was refused" (a credential problem),
- * while 403 `feature_disabled` is "the WHMCS admin switched this section off".
- */
-export class WhmcsHttpError extends CommerceError {
-  constructor(code: CommerceErrorCode, readonly status: number, message: string) {
-    super(code, message);
-  }
 }
 
 function isTransient(err: unknown): boolean {
@@ -170,8 +159,9 @@ export class WhmcsConnector {
         if (res.status >= 200 && res.status < 300 && json && json.ok === true) {
           return { data: json.data ?? null, bytes, attempts };
         }
-        const code = mapWhmcsError(res.status, json?.error);
-        const err = new WhmcsHttpError(code, res.status, `whmcs ${op} → ${res.status}`);
+        // The addon says `ok` in every answer; a firewall that refuses in JSON does not.
+        const said = json.ok === false && typeof json.error === 'string' && json.error ? json.error.slice(0, 40) : null;
+        const err = new StoreAnswerError(mapWhmcsError(res.status, said), res.status, said);
         // Only a 5xx is worth a second try; every 4xx is final.
         if (res.status >= 500 && res.status !== 501) {
           lastError = err;

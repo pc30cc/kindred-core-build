@@ -14,6 +14,7 @@ import { readInstallationSecret } from '../../services/commerce/credentials.js';
 import { ingestCommerceEvent } from '../../services/commerce/events.js';
 import { COMMERCE_PROTOCOL_VERSION } from '../../../shared/commerce/types.js';
 import { readSignedRequestHeaders } from '../../services/commerce/pluginDialect.js';
+import { isSwitchedOff, type InstallationStatus } from '../../services/commerce/storeSwitch.js';
 
 export const commerceEventsRouter = Router();
 
@@ -66,7 +67,7 @@ const eventSchema = z.object({
   payload: z.record(z.unknown()),
 }).strict();
 
-/** Checks the signature; answers the request itself when it fails. */
+/** Checks the signature; answers the request itself when it is refused. */
 async function verifyEventSignature(req: Request, res: Response, next: NextFunction): Promise<void> {
   const config = serverConfigOf(req);
   // Either plugin dialect (pluginDialect.ts): the Iran packages' X-WebYar-*
@@ -92,7 +93,7 @@ async function verifyEventSignature(req: Request, res: Response, next: NextFunct
 
   const rawBody = req.body.toString('utf8');
 
-  const secret = await readInstallationSecret(config, installationId).catch(() => null);
+  const secret = await readInstallationSecret(config, installationId);
   if (!secret) {
     res.status(401).json({ error: 'unknown_installation' });
     return;
@@ -111,7 +112,8 @@ async function verifyEventSignature(req: Request, res: Response, next: NextFunct
     direction: 'inbound',
   });
   if (verify.ok === false) {
-    res.status(verify.reason === 'clock_skew' || verify.reason === 'replay' ? 401 : 400).json({ error: verify.reason });
+    // 401 is what makes the shop tell its admin that its key is refused.
+    res.status(401).json({ error: verify.reason });
     return;
   }
   (res.locals as VerifiedLocals).verified = { installationId, protocolVersion, rawBody };
@@ -119,7 +121,12 @@ async function verifyEventSignature(req: Request, res: Response, next: NextFunct
 }
 
 commerceEventsRouter.post('/', raw({ type: 'application/json', limit: '256kb' }), eventIpLimiter, (req, res, next) => {
-  verifyEventSignature(req, res, next).catch(next);
+  verifyEventSignature(req, res, next).catch((err: unknown) => {
+    // It could not be checked, which is no refusal: the shop drops an event
+    // that is answered with a 401 for good, and sends this one again.
+    console.error('[commerce.events] signature not checked:', err instanceof Error ? err.message : err);
+    res.status(503).json({ error: 'internal_error' });
+  });
 }, eventInstallationLimiter, async (req, res) => {
   const config = serverConfigOf(req);
   const { installationId, protocolVersion, rawBody } = (res.locals as VerifiedLocals).verified;
@@ -140,13 +147,17 @@ commerceEventsRouter.post('/', raw({ type: 'application/json', limit: '256kb' })
   // Resolve the tenant-scoped connection from the installation, never from
   // any workspace_id the request body might carry.
   const sb = getServiceClient(config);
-  const { data: connection, error } = await sb
+  const { data, error } = await sb
     .from('commerce_connections')
-    .select('id, workspace_id, revoked_at')
+    .select('id, workspace_id, revoked_at, installation:workspace_plugin_installations(status)')
     .eq('installation_id', installationId)
     .maybeSingle();
   if (error) return res.status(500).json({ error: 'internal_error' });
+  const connection = data as unknown as (InstallationStatus & { id: string; workspace_id: string; revoked_at: string | null }) | null;
   if (!connection || connection.revoked_at) return res.status(403).json({ error: 'commerce_not_connected' });
+  // Switched off in Plugins: acknowledged, so the store does not retry it, and
+  // dropped. The full resync of switching it on covers what was missed.
+  if (isSwitchedOff(connection)) return res.json({ ok: true, status: 'ignored' });
 
   try {
     const outcome = await ingestCommerceEvent(config, connection.workspace_id, connection.id, {

@@ -18,6 +18,7 @@ export const INTERNAL_CHANNEL_ROUTES = [
   'GET /operations/:id',
   'POST /connect-preflight',
   'POST /webhook-contract',
+  'POST /webhook-verified',
   'POST /operation-result',
   'POST /media-ingest',
   'POST /x/reschedule-poll',

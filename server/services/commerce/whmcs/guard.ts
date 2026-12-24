@@ -86,8 +86,8 @@ export type BreakerState = 'closed' | 'open' | 'half_open';
 interface BreakerEntry {
   state: BreakerState;
   failures: number;
-  openedAt: number;
-  probeInFlight: boolean;
+  /** When the next probe may go out. */
+  probeAt: number;
 }
 
 export class CircuitBreaker {
@@ -101,41 +101,34 @@ export class CircuitBreaker {
     return (this.opts.now ?? Date.now)();
   }
 
-  /** Whether a call may go out now. An open breaker lets exactly one probe through after `openMs`. */
+  /**
+   * Whether a call may go out now. An open breaker lets one probe through
+   * every `openMs`: one that never reports back (refused by another rule
+   * before it was sent) is followed by the next.
+   */
   allow(key: string): boolean {
     const e = this.entries.get(key);
     if (!e || e.state === 'closed') return true;
-    if (e.state === 'open') {
-      if (this.clock() - e.openedAt < this.opts.openMs) return false;
-      e.state = 'half_open';
-      e.probeInFlight = true;
-      return true;
-    }
-    // half_open: one probe at a time.
-    if (e.probeInFlight) return false;
-    e.probeInFlight = true;
+    const now = this.clock();
+    if (now < e.probeAt) return false;
+    e.state = 'half_open';
+    e.probeAt = now + this.opts.openMs;
     return true;
   }
 
-  /** Returns the state it moved OUT of when a transition happened (for write-on-change health). */
-  onSuccess(key: string): BreakerState | null {
-    const e = this.entries.get(key);
-    if (!e) return null;
-    const from = e.state;
+  /** The host answered, whatever it said. */
+  onAnswer(key: string): void {
     this.entries.delete(key);
-    return from === 'closed' ? null : from;
   }
 
   onFailure(key: string): 'opened' | null {
-    const now = this.clock();
-    const e = this.entries.get(key) ?? { state: 'closed' as BreakerState, failures: 0, openedAt: 0, probeInFlight: false };
+    const e = this.entries.get(key) ?? { state: 'closed' as BreakerState, failures: 0, probeAt: 0 };
     e.failures += 1;
-    e.probeInFlight = false;
     let opened: 'opened' | null = null;
     if (e.state === 'half_open' || e.failures >= this.opts.failureThreshold) {
       if (e.state !== 'open') opened = e.state === 'half_open' ? null : 'opened';
       e.state = 'open';
-      e.openedAt = now;
+      e.probeAt = this.clock() + this.opts.openMs;
     }
     this.entries.set(key, e);
     // Never evict an open breaker to make room — that would re-admit traffic to a failing host.

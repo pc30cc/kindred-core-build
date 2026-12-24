@@ -7,6 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { detectCommerceIntent } from '../../../server/services/ai-agent/commerce-tools/intent.js';
+import { buildSearchTerms } from '../../../server/services/commerce/productIndex.js';
 
 describe('commerce intent detection', () => {
   it('Scenario B — "این محصول موجوده؟" is a commerce availability question (routed via search since it names "this product", not a specific SKU)', () => {
@@ -178,4 +179,55 @@ describe('the track-order row’s first message (t2 home, simpleTrackOrderMessag
   it.each(['پیگیری سفارشم', 'Track my order', 'Siparişimi takip et'])('«%s» → order_status', (text) => {
     expect(detectCommerceIntent(text)).toEqual({ kind: 'order_status' });
   });
+});
+
+describe('the questions the store guides give, and how customers really put them', () => {
+  it.each([
+    'سفارش من کجاست؟', 'کد رهگیری من چیه؟', 'مرسوله من کجاست؟', 'آخرین خریدم ارسال شد؟',
+    'Where is my order?', 'Where is my last order?', 'Has my order shipped?', 'What is the tracking code of my order?', 'Can I track my package?',
+    'Siparişim nerede?', 'Takip numaram nedir?', 'Paketim nerede?',
+  ])('%s → order_status', (text) => {
+    expect(detectCommerceIntent(text)).toEqual({ kind: 'order_status' });
+  });
+
+  it.each([
+    'قیمت کیف چرمی چند است؟', 'کیف چرمی چنده؟', 'کیف چرمی چند تومنه؟',
+    'What is the price of the leather bag?', 'How much is the leather bag?', 'What does the leather bag cost?',
+    'Deri çantanın fiyatı nedir?', 'Deri çanta ne kadar?', 'Deri çanta kaç lira?',
+    'این کیف چرمی چنده؟', 'White sneakers', 'the black one please',
+  ])('%s → search_products', (text) => {
+    expect(detectCommerceIntent(text).kind).toBe('search_products');
+  });
+
+  it.each([
+    'هزینه ارسال چقدره؟', 'مدت گارانتی چقدره؟', 'شماره تماس شما چنده؟', 'بدهی من چقدره؟', 'Kargo ne kadar?', 'Borcum ne kadar?',
+    'How much is shipping?', 'How much does it cost to ship to Berlin?', 'How much time does it take?', 'How much do I owe?',
+    // «red» is inside nerede, sürede and credit; it is not a color there.
+    'Mağazanız nerede?', 'Ne kadar sürede gelir?', 'Can I pay with a credit card?',
+    // Nor is a name.
+    'My name is James Brown', 'Are you open on Black Friday?', 'تلفن شما چنده؟', 'این مدل چنده؟', 'How much is this model?', 'What does your phone number cost to call?',
+  ])('%s does not ask the store', (text) => {
+    expect(detectCommerceIntent(text)).toEqual({ kind: 'none' });
+  });
+
+  it.each([
+    'چنده؟', 'این چنده؟', 'سلام، همین یکی الان چنده؟', 'قیمتش چنده؟', 'قیمتش چقدره؟', 'قیمت لطفا', 'دونه‌ای چند تومنه؟',
+    'How much is it?', 'how much does this one cost?', "What's the price?", 'price please', 'Bu ne kadar?', 'Tanesi ne kadar?', 'Bunun fiyatı ne kadar?', 'Kaç para?',
+  ])('%s is about what was just said: there is nothing to look for', (text) => {
+    expect(detectCommerceIntent(text)).toEqual({ kind: 'none' });
+  });
+
+  it.each(['این کیف چرمی چنده؟', 'تلفن همراه چنده؟', 'How much is an iPhone 15?', 'how much is the phone case?', 'Telefon kılıfı ne kadar?', 'مشکی چنده؟', 'زیر ۵ میلیون چنده؟'])(
+    '%s names something to look for', (text) => {
+      expect(detectCommerceIntent(text).kind).toBe('search_products');
+    });
+
+  it.each(['نظر خریداران دربارهٔ کیف چرمی چیست؟', 'نظرات کیف چرمی چیه؟', 'Deri çantanın müşteri yorumları nasıl?', 'Alıcı yorumu var mı?'])('%s → product_reviews', (text) => {
+    expect(detectCommerceIntent(text).kind).toBe('product_reviews');
+  });
+});
+
+it('the shop is searched for what a question names, not for the words around it', () => {
+  expect(buildSearchTerms('How much does the blue one of these cost?')).toEqual(['blue']);
+  expect(buildSearchTerms('همین گوشی الان چنده؟')).toEqual(['گوشی']);
 });

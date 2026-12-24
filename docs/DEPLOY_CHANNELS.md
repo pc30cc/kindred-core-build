@@ -1,4 +1,4 @@
-# Deploying the Channels runtime (Telegram)
+# Deploying the Channels runtime (Telegram, Bale, WhatsApp, Instagram, X)
 
 `no available server` when opening the webhook URL is **not** an application
 error — it is the reverse proxy (Traefik / Coolify) saying that the domain in
@@ -14,8 +14,11 @@ start it.
 | Channels Gateway | `Dockerfile.channels` | **yes** (channels domain) | no |
 | Channels Worker | `Dockerfile.worker` (`WORKER_KIND=channels`) | no | yes |
 
-Without the Gateway, Telegram cannot reach you at all.
-Without the Worker, updates are accepted but never processed or delivered.
+Without the Gateway, Telegram, Bale, WhatsApp and Instagram cannot reach you
+at all (X does not call us: the Worker reads it).
+Without the Worker, updates are accepted but never processed or delivered, and
+no messenger can be connected, checked or repaired: the panel says that the
+service is not answering.
 
 ## Shared secrets
 
@@ -51,8 +54,10 @@ The Gateway **exits on boot** if `SUPABASE_SERVICE_ROLE_KEY` or
    `PLUGIN_SECRETS_MASTER_KEY`.
 4. On the Core service set `PUBLIC_CHANNELS_BASE_URL=https://channels.example.com`
    (no trailing slash, no path) and redeploy.
-5. In the workspace UI: **disconnect and reconnect** the Telegram bot so
-   `setWebhook` is re-registered against the now-reachable URL.
+5. In the panel, Plugins → Telegram (or Bale): **Check connection**, then
+   **Repair**, so the address is registered again against the now-reachable URL.
+   For WhatsApp and Instagram the owner enters the new address in their Meta
+   app; the plugin's page shows it.
 
 `CORE_INTERNAL_SECRET` is one shared value, not three independently generated
 values. Copy the exact same value (with no quotes or trailing whitespace) into

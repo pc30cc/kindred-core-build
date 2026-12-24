@@ -21,12 +21,9 @@ import {
   redactToken,
   type BotCredential,
 } from '../../channels/providers/telegram/client.js';
-import { botApiFor } from './botApi.js';
+import { botApiFor, providerErrorCode } from './botApi.js';
 import { botProvider, renderBotText, type BotProviderDescriptor } from '../../shared/channels/botProviders.js';
-
-/** Legacy Telegram slot names, kept for callers that predate multi-provider. */
-export const TOKEN_KEY = 'telegram_bot_token';
-export const TOKEN_PENDING_KEY = 'telegram_bot_token_pending';
+import { pluginErrorKeyOf } from '../../shared/plugins/errorCodes.js';
 
 /**
  * Resolves a credential AND the API root it belongs to.
@@ -40,10 +37,11 @@ async function credential(
   provider: BotProviderDescriptor,
   integrationId: string,
   slot: 'live' | 'pending',
+  purpose: CredentialPurpose = 'use',
 ): Promise<BotCredential> {
   const secretKey = slot === 'pending' ? provider.secretKeys.pending : provider.secretKeys.live;
-  const token = await ctx.resolveToken(integrationId, secretKey);
-  return { token, apiRoot: provider.apiRoot };
+  const token = await ctx.resolveToken(integrationId, secretKey, purpose);
+  return { token, apiRoot: provider.apiRoot, renew: (refused) => ctx.resolveToken(integrationId, secretKey, purpose, refused) };
 }
 
 function descriptorFor(operation: { provider: string }): BotProviderDescriptor {
@@ -61,18 +59,37 @@ export type ProviderOperationRecord = {
   workspace_id: string;
   integration_id: string | null;
   installation_id: string | null;
-  request: Record<string, any>;
+  request: Record<string, unknown>;
 };
+
+/**
+ * What a credential is resolved for. `use`: refused once the integration is
+ * disconnected, so nothing runs on a bot its workspace let go. `disconnect`:
+ * the clean-up after that very change, which needs the credential once more
+ * to remove the provider's webhook; refused when the bot is connected again,
+ * so a late clean-up cannot cut a new connection off.
+ */
+export type CredentialPurpose = 'use' | 'disconnect';
 
 export type OperationContext = {
   /** Authenticated JSON POST to Core. Throws on non-2xx. */
-  corePost: (path: string, body: unknown) => Promise<any>;
+  corePost: <T = unknown>(path: string, body: unknown) => Promise<T>;
   /** Authenticated GET to Core. Throws on non-2xx. */
-  coreGet: (path: string) => Promise<any>;
+  coreGet: <T = unknown>(path: string) => Promise<T>;
   /** Streams raw provider bytes to Core over the internal boundary. */
-  coreUpload: (path: string, bytes: Uint8Array, contentType: string) => Promise<any>;
-  /** Decrypts a credential for an integration. Never leaves the worker. */
-  resolveToken: (integrationId: string, secretKey: string) => Promise<string>;
+  coreUpload: <T = unknown>(path: string, bytes: Uint8Array, contentType: string) => Promise<T>;
+  /**
+   * Decrypts a credential for an integration. Never leaves the worker.
+   * `refused`: one the provider did not take, where it can be renewed (X).
+   */
+  resolveToken: (integrationId: string, secretKey: string, purpose?: CredentialPurpose, refused?: string) => Promise<string>;
+};
+
+/** What the operation's job knows besides the operation itself. */
+export type OperationJob = {
+  integrationId?: string | null;
+  /** Whether an error thrown now brings the job back a little later. */
+  mayRunAgain?: boolean;
 };
 
 export class PermanentOperationError extends Error {
@@ -83,17 +100,35 @@ export class PermanentOperationError extends Error {
   }
 }
 
-function fail(err: unknown): { code: string; message: string } {
-  if (err instanceof TelegramApiError) {
-    return {
-      code: `bot_api_${err.httpStatus ?? 'error'}`,
-      message: redactToken(err.message).slice(0, 500),
-    };
-  }
-  return {
-    code: 'provider_operation_failed',
-    message: redactToken(err instanceof Error ? err.message : String(err)).slice(0, 500),
-  };
+/** Whether trying the same again cannot help: the provider refused, or there is nothing to try with. */
+export function isPermanentFailure(err: unknown): boolean {
+  if ((err as { permanent?: unknown } | null | undefined)?.permanent === true) return true;
+  return err instanceof TelegramApiError && !err.retryable;
+}
+
+const messageOf = (err: unknown): string =>
+  redactToken(err instanceof Error ? err.message : String(err)).slice(0, 500);
+
+/**
+ * What went wrong, as Core stores it and the panel shows it: the provider's
+ * own code where the panel has words for it, else the operation's.
+ */
+function fail(provider: BotProviderDescriptor, err: unknown, otherwise: string): { error_code: string; error_message: string } {
+  const code = err instanceof TelegramApiError ? providerErrorCode(provider.id, err) : null;
+  return { error_code: pluginErrorKeyOf(code) ? code : otherwise, error_message: messageOf(err) };
+}
+
+/**
+ * Why a credential did not connect. Only the provider's own refusal says it
+ * is wrong: an outage says nothing about it, and must not send people off to
+ * make a new token.
+ */
+function connectRefusal(provider: BotProviderDescriptor, err: unknown): string {
+  if (!(err instanceof TelegramApiError)) return 'provider_unreachable';
+  const key = pluginErrorKeyOf(providerErrorCode(provider.id, err));
+  if (err.retryable) return key === 'rate_limited' ? key : 'provider_unreachable';
+  if (key === 'credential_rejected') return 'invalid_token';
+  return key ?? (provider.credentialKind === 'bot_token' ? 'invalid_token' : 'invalid_credentials');
 }
 
 /**
@@ -105,11 +140,14 @@ function fail(err: unknown): { code: string; message: string } {
 export async function executeProviderOperation(
   ctx: OperationContext,
   operationId: string,
+  job: OperationJob = {},
 ): Promise<void> {
   const { operation } = (await ctx.coreGet(`/internal/channels/operations/${operationId}`)) as {
     operation: ProviderOperationRecord;
   };
   if (!operation) throw new PermanentOperationError('unknown_operation', 'operation not found');
+  // A Core of before 47bd7d8 does not find the account of a file's or a photo's fetch; the job names it too.
+  operation.integration_id ??= job.integrationId ?? null;
 
   switch (operation.operation) {
     case 'connect':
@@ -123,7 +161,7 @@ export async function executeProviderOperation(
     case 'profile_sync':
       return runProfileSync(ctx, operation);
     case 'media_fetch':
-      return runMediaFetch(ctx, operation);
+      return runMediaFetch(ctx, operation, job.mayRunAgain === true);
     case 'avatar_fetch':
       return runAvatarFetch(ctx, operation);
     default:
@@ -132,6 +170,26 @@ export async function executeProviderOperation(
         `unsupported provider operation: ${operation.operation}`,
       );
   }
+}
+
+/**
+ * Tells Core that an operation's job ended without a result of its own (a
+ * credential that could not be read, retries used up). Core rolls the attempt
+ * back and frees the integration for the next one; an operation it already
+ * closed is left as it is.
+ */
+export async function reportOperationFailure(
+  ctx: OperationContext,
+  operationId: string,
+  message: string,
+  providerCode: string | null = null,
+): Promise<void> {
+  await ctx.corePost('/internal/channels/operation-result', {
+    operation_id: operationId,
+    status: 'failed',
+    error_code: pluginErrorKeyOf(providerCode) ? providerCode : 'provider_operation_failed',
+    error_message: redactToken(message).slice(0, 500),
+  });
 }
 
 function requireIntegration(operation: ProviderOperationRecord): string {
@@ -145,7 +203,7 @@ async function report(
   ctx: OperationContext,
   operation: ProviderOperationRecord,
   body: Record<string, unknown>,
-): Promise<any> {
+): Promise<{ ok?: boolean; rollback?: boolean } | null> {
   return ctx.corePost('/internal/channels/operation-result', {
     operation_id: operation.id,
     ...body,
@@ -160,33 +218,31 @@ async function runConnect(ctx: OperationContext, operation: ProviderOperationRec
   const api = botApiFor(provider);
   // The staged credential — the live one is untouched until Core promotes it.
   const token = await credential(ctx, provider, integrationId, 'pending');
+  const registrationPin = operation.request?.has_registration_pin
+    ? await ctx.resolveToken(integrationId, provider.secretKeys.registrationPin!)
+    : null;
 
   let identity;
   try {
     identity = await api.getMe(token);
   } catch (err) {
-    const { code, message } = fail(err);
-    await report(ctx, operation, { status: 'failed', error_code: 'invalid_token', error_message: message || code });
+    await report(ctx, operation, { status: 'failed', error_code: connectRefusal(provider, err), error_message: messageOf(err) });
     return;
   }
 
-  // Ownership is decided by the DATABASE before ANY provider mutation.
-  let preflight: { webhook_url: string; secret_token: string; has_previous_token: boolean };
-  try {
-    preflight = await ctx.corePost('/internal/channels/connect-preflight', {
-      operation_id: operation.id,
-      bot_id: identity.id,
-    });
-  } catch (err) {
-    // Core already recorded the rejection (duplicate_bot etc.) — nothing was
-    // changed on the provider, so there is nothing to roll back.
-    throw err;
-  }
+  // Ownership is decided by the DATABASE before ANY provider mutation. When
+  // this throws, Core has recorded the rejection (duplicate_bot etc.) and
+  // nothing was changed on the provider, so there is nothing to roll back.
+  const preflight: { webhook_url: string; secret_token: string; has_previous_token: boolean } = await ctx.corePost(
+    '/internal/channels/connect-preflight',
+    { operation_id: operation.id, bot_id: identity.id },
+  );
 
-  // WhatsApp Cloud webhooks live in the Meta app dashboard: there is nothing
-  // for the platform to register or verify, so the whole webhook handshake is
-  // skipped and the connect succeeds on a validated credential alone.
+  // WhatsApp and Instagram webhooks live in the Meta app dashboard: there is
+  // nothing for the platform to register or verify, so the webhook handshake
+  // is skipped, and the number or account is prepared for messages instead.
   const managesWebhook = provider.supportsWebhookRegistration;
+  let setupWarning: string | null = null;
 
   try {
     if (managesWebhook) {
@@ -196,13 +252,14 @@ async function runConnect(ctx: OperationContext, operation: ProviderOperationRec
         provider.supportsSecretToken ? preflight.secret_token : null,
         provider.supportsAllowedUpdates ? undefined : null,
       );
+    } else if (api.finishSetup) {
+      setupWarning = (await api.finishSetup(token, { registrationPin })).warning;
     }
   } catch (err) {
-    const { message } = fail(err);
     await report(ctx, operation, {
       status: 'failed',
-      error_code: 'set_webhook_failed',
-      error_message: message,
+      error_code: managesWebhook ? 'set_webhook_failed' : connectRefusal(provider, err),
+      error_message: messageOf(err),
     });
     await restorePreviousWebhook(ctx, operation, preflight);
     return;
@@ -222,11 +279,10 @@ async function runConnect(ctx: OperationContext, operation: ProviderOperationRec
       return;
     }
   } catch (err) {
-    const { message } = fail(err);
     await report(ctx, operation, {
       status: 'failed',
       error_code: 'webhook_verify_failed',
-      error_message: message,
+      error_message: messageOf(err),
     });
     await api.deleteWebhook(token).catch(() => {});
     await restorePreviousWebhook(ctx, operation, preflight);
@@ -240,6 +296,7 @@ async function runConnect(ctx: OperationContext, operation: ProviderOperationRec
       username: identity.username ?? null,
       first_name: identity.firstName ?? null,
       webhook_url: preflight.webhook_url,
+      setup_warning: setupWarning,
     },
   });
 
@@ -272,7 +329,7 @@ async function restorePreviousWebhook(
       provider.supportsAllowedUpdates ? undefined : null,
     );
   } catch (err) {
-    console.warn('[channels-worker] previous webhook restore failed:', fail(err).message);
+    console.warn('[channels-worker] previous webhook restore failed:', messageOf(err));
   }
 }
 
@@ -282,24 +339,25 @@ async function runDisconnect(ctx: OperationContext, operation: ProviderOperation
   const integrationId = requireIntegration(operation);
   const provider = descriptorFor(operation);
   const api = botApiFor(provider);
-  let removed = false;
-  let error: { code: string; message: string } | null = null;
+  let refusal: { error_code: string; error_message: string } | null = null;
   try {
-    const token = await credential(ctx, provider, integrationId, 'live');
-    if (provider.supportsWebhookRegistration) await api.deleteWebhook(token);
-    removed = true;
+    const token = await credential(ctx, provider, integrationId, 'live', 'disconnect');
+    if (provider.supportsWebhookRegistration) {
+      // The bot may be connected elsewhere by now, and this clean-up must not
+      // cut that off: only the address it is about is taken away.
+      const ours = operation.request?.public_integration_id;
+      const registered = ours ? (await api.getWebhookInfo(token))?.url : null;
+      if (!registered || registered.endsWith(`/${ours}`)) await api.deleteWebhook(token);
+    }
   } catch (err) {
-    error = fail(err);
+    // An outage is waited out (the job is tried again): giving up at once
+    // would leave the webhook registered for good. When the tries are used
+    // up, Core finishes the disconnect without the provider (index.ts).
+    if (!isPermanentFailure(err)) throw err;
+    refusal = fail(provider, err, 'webhook_delete_failed');
   }
-  // Always report: Core must destroy the credential either way.
-  await report(ctx, operation, {
-    status: 'succeeded',
-    result: {
-      webhook_removed: removed,
-      error_code: error?.code ?? null,
-      error_message: error?.message ?? null,
-    },
-  });
+  // Refused or not, Core must destroy the credential.
+  await report(ctx, operation, { status: 'succeeded', result: { webhook_removed: !refusal, ...refusal } });
 }
 
 async function runWebhookRepair(ctx: OperationContext, operation: ProviderOperationRecord): Promise<void> {
@@ -308,21 +366,31 @@ async function runWebhookRepair(ctx: OperationContext, operation: ProviderOperat
   const api = botApiFor(provider);
   const token = await credential(ctx, provider, integrationId, 'live');
   if (!provider.supportsWebhookRegistration) {
-    // Nothing to repair: the callback URL is owned by the provider dashboard.
-    await report(ctx, operation, { status: 'succeeded', result: { repaired: false, managed_externally: true } });
+    // No address of ours to register (the owner enters it in the provider's
+    // dashboard, or messages are polled): what can be put right is a step
+    // still open there, or a stale error, once the credential is accepted.
+    let setup: { warning: string | null } | undefined;
+    try {
+      await api.getMe(token);
+      setup = await api.finishSetup?.(token, { registrationPin: null });
+    } catch (err) {
+      await report(ctx, operation, { status: 'failed', ...fail(provider, err, 'webhook_repair_failed') });
+      return;
+    }
+    await report(ctx, operation, {
+      status: 'succeeded',
+      result: { repaired: true, managed_externally: true, setup_warning: setup?.warning ?? null },
+    });
     return;
   }
   // Core owns the ingress contract. Repair/reconnect targets an ALREADY-OWNED
   // bot, so it must use the ownership-free contract endpoint — running the
   // connect preflight here would re-claim the account of a healthy
   // integration and reject on the bot-replacement rule.
-  const contract = await ctx
+  const contract: { webhook_url?: string; secret_token?: string } | null = await ctx
     .corePost('/internal/channels/webhook-contract', { operation_id: operation.id })
     .catch(() => null);
-
-  const target = contract?.webhook_url ?? String((operation.request as any)?.webhook_url ?? '');
-  const secret = contract?.secret_token ?? String((operation.request as any)?.secret_token ?? '');
-  if (!target || !secret) {
+  if (!contract?.webhook_url || !contract.secret_token) {
     await report(ctx, operation, {
       status: 'failed',
       error_code: 'ingress_unavailable',
@@ -331,45 +399,48 @@ async function runWebhookRepair(ctx: OperationContext, operation: ProviderOperat
     return;
   }
 
-
   try {
     await api.setWebhook(
       token,
-      target,
-      provider.supportsSecretToken ? secret : null,
+      contract.webhook_url,
+      provider.supportsSecretToken ? contract.secret_token : null,
       provider.supportsAllowedUpdates ? undefined : null,
     );
     const info = await api.getWebhookInfo(token);
-    if (info.url !== target) throw new Error(`${provider.label} reports a different webhook URL`);
-    await report(ctx, operation, { status: 'succeeded', result: { repaired: true, webhook_url: target } });
+    if (info.url !== contract.webhook_url) throw new Error(`${provider.label} reports a different webhook URL`);
   } catch (err) {
-    const { code, message } = fail(err);
-    await report(ctx, operation, { status: 'failed', error_code: code, error_message: message });
+    await report(ctx, operation, { status: 'failed', ...fail(provider, err, 'webhook_repair_failed') });
+    return;
   }
+  await report(ctx, operation, { status: 'succeeded', result: { repaired: true, webhook_url: contract.webhook_url } });
 }
 
 async function runDiagnostics(ctx: OperationContext, operation: ProviderOperationRecord): Promise<void> {
   const integrationId = requireIntegration(operation);
-  const descriptor = descriptorFor(operation);
-  const api = botApiFor(descriptor);
+  const provider = descriptorFor(operation);
+  const api = botApiFor(provider);
+  let result: Record<string, unknown>;
   try {
-    const token = await credential(ctx, descriptor, integrationId, 'live');
-    const info = descriptor.supportsWebhookRegistration
-      ? await api.getWebhookInfo(token)
-      : { url: '', pending_update_count: 0, last_error_message: undefined, last_error_date: undefined };
-    await report(ctx, operation, {
-      status: 'succeeded',
-      result: {
+    const token = await credential(ctx, provider, integrationId, 'live');
+    if (provider.supportsWebhookRegistration) {
+      const info = await api.getWebhookInfo(token);
+      result = {
         webhook_url: info.url || null,
         pending_update_count: info.pending_update_count ?? 0,
         last_error_message: info.last_error_message ? redactToken(info.last_error_message) : null,
         last_error_at: info.last_error_date ? new Date(info.last_error_date * 1000).toISOString() : null,
-      },
-    });
+      };
+    } else {
+      // Without an address to ask about, the credential itself is what is
+      // checked, and what it still needs at the provider.
+      await api.getMe(token);
+      result = { ...(await api.inspectSetup?.(token)) };
+    }
   } catch (err) {
-    const { code, message } = fail(err);
-    await report(ctx, operation, { status: 'failed', error_code: code, error_message: message });
+    await report(ctx, operation, { status: 'failed', ...fail(provider, err, 'diagnostics_failed') });
+    return;
   }
+  await report(ctx, operation, { status: 'succeeded', result });
 }
 
 async function runProfileSync(ctx: OperationContext, operation: ProviderOperationRecord): Promise<void> {
@@ -377,7 +448,12 @@ async function runProfileSync(ctx: OperationContext, operation: ProviderOperatio
   const provider = descriptorFor(operation);
   const api = botApiFor(provider);
   const token = await credential(ctx, provider, integrationId, 'live');
-  const profile = ((operation.request as any)?.profile ?? {}) as any;
+  const profile = (operation.request?.profile ?? {}) as {
+    name?: unknown;
+    short_description?: unknown;
+    description?: unknown;
+    commands?: Array<{ command: string; description: string }>;
+  };
   const applied: string[] = [];
   // Providers without a bot-profile API (Bale) silently skip those fields
   // instead of failing the whole sync — commands still apply.
@@ -388,11 +464,12 @@ async function runProfileSync(ctx: OperationContext, operation: ProviderOperatio
       await api.setMyName(token, String(profile.name));
       applied.push('name');
     }
-    if (profile.short_description && canProfile) {
+    // An empty description is a wish too: it takes the present one away.
+    if (typeof profile.short_description === 'string' && canProfile) {
       await api.setMyShortDescription(token, String(profile.short_description));
       applied.push('short_description');
     }
-    if (profile.description && canProfile) {
+    if (typeof profile.description === 'string' && canProfile) {
       await api.setMyDescription(token, String(profile.description));
       applied.push('description');
     }
@@ -401,8 +478,7 @@ async function runProfileSync(ctx: OperationContext, operation: ProviderOperatio
       applied.push('commands');
     }
   } catch (err) {
-    const { code, message } = fail(err);
-    await report(ctx, operation, { status: 'failed', error_code: code, error_message: message });
+    await report(ctx, operation, { status: 'failed', ...fail(provider, err, 'profile_update_failed') });
     return;
   }
 
@@ -414,15 +490,23 @@ async function runProfileSync(ctx: OperationContext, operation: ProviderOperatio
 
 // ── media ─────────────────────────────────────────────────────────────
 
-async function runMediaFetch(ctx: OperationContext, operation: ProviderOperationRecord): Promise<void> {
+/**
+ * The files of one message, from the messenger to Core. One that fails for the
+ * moment only is asked for again with the job; Core knows the ones it has.
+ */
+async function runMediaFetch(ctx: OperationContext, operation: ProviderOperationRecord, mayRunAgain: boolean): Promise<void> {
   const integrationId = requireIntegration(operation);
   const descriptor = descriptorFor(operation);
   const api = botApiFor(descriptor);
   const token = await credential(ctx, descriptor, integrationId, 'live');
-  const request = (operation.request ?? {}) as any;
+  const request = (operation.request ?? {}) as {
+    max_bytes?: unknown;
+    attachments?: Array<{ file_id?: unknown; kind?: unknown; file_name?: unknown; mime_type?: unknown } | null>;
+  };
   const maxBytes = Number(request.max_bytes ?? 25 * 1024 * 1024);
-  const attachments: any[] = Array.isArray(request.attachments) ? request.attachments : [];
-  const outcomes: any[] = [];
+  const attachments = Array.isArray(request.attachments) ? request.attachments : [];
+  const outcomes: unknown[] = [];
+  let again: unknown = null;
 
   for (const attachment of attachments) {
     const fileId = String(attachment?.file_id ?? '');
@@ -430,7 +514,7 @@ async function runMediaFetch(ctx: OperationContext, operation: ProviderOperation
     if (!fileId) continue;
     try {
       const meta = await api.getFile(token, fileId);
-      if (meta.file_size && meta.file_size > maxBytes) throw new Error('file_too_large');
+      if (meta.file_size && meta.file_size > maxBytes) throw new PermanentOperationError('file_too_large', 'file_too_large');
       const bytes = await api.downloadFile(token, meta.file_path, maxBytes);
 
       // Core validates and persists; only bot-agnostic metadata crosses.
@@ -443,17 +527,20 @@ async function runMediaFetch(ctx: OperationContext, operation: ProviderOperation
       if (attachment?.file_name) query.set('file_name', String(attachment.file_name));
       if (attachment?.mime_type) query.set('mime_type', String(attachment.mime_type));
 
-      const response = await ctx.coreUpload(
+      const response = await ctx.coreUpload<{ outcome?: { temporary?: boolean; error?: string } } | null>(
         `/internal/channels/media-ingest?${query.toString()}`,
         bytes,
         'application/octet-stream',
       );
+      if (response?.outcome?.temporary && mayRunAgain) throw new Error(`media not stored: ${response.outcome.error ?? 'unknown'}`);
       outcomes.push(response?.outcome ?? { fileId, kind, status: 'stored' });
     } catch (err) {
-      outcomes.push({ fileId, kind, status: 'failed', error: fail(err).message.slice(0, 200) });
+      if (mayRunAgain && !isPermanentFailure(err)) again ??= err;
+      outcomes.push({ fileId, kind, status: 'failed', error: messageOf(err).slice(0, 200) });
     }
   }
 
+  if (again) throw again;
   await report(ctx, operation, { status: 'succeeded', result: { outcomes } });
 }
 
@@ -462,22 +549,23 @@ async function runAvatarFetch(ctx: OperationContext, operation: ProviderOperatio
   const provider = descriptorFor(operation);
   const api = botApiFor(provider);
   const token = await credential(ctx, provider, integrationId, 'live');
-  const request = (operation.request ?? {}) as any;
+  const request = operation.request ?? {};
   const userId = String(request.telegram_user_id ?? request.bot_user_id ?? '');
   const maxBytes = Number(request.max_bytes ?? 2 * 1024 * 1024);
 
+  const profile = userId && api.getUserProfile ? await api.getUserProfile(token, userId) : null;
+  // Reported whatever becomes of the photo; empty when the provider did not say.
+  const who = api.getUserProfile ? { name: profile?.name ?? null, username: profile?.username ?? null } : {};
+
   try {
-    const fileId =
-      userId && provider.supportsUserProfilePhotos
-        ? await api.getUserProfilePhotoFileId(token, userId)
-        : null;
-    if (!fileId) {
-      await report(ctx, operation, { status: 'succeeded', result: { no_photo: true } });
-      return;
-    }
-    const meta = await api.getFile(token, fileId);
-    if (meta.file_size && meta.file_size > maxBytes) {
-      await report(ctx, operation, { status: 'succeeded', result: { no_photo: true } });
+    let fileId: string | null = null;
+    if (api.getUserProfile) fileId = profile?.photo ?? null;
+    else if (userId && provider.supportsUserProfilePhotos) fileId = await api.getUserProfilePhotoFileId(token, userId);
+    const meta = fileId ? await api.getFile(token, fileId) : null;
+    if (!meta || (meta.file_size && meta.file_size > maxBytes)) {
+      // Of whom the provider says nothing for now, it did not say that there is no photo.
+      const isUnknown = !!api.getUserProfile && !profile;
+      await report(ctx, operation, { status: 'succeeded', result: isUnknown ? who : { ...who, no_photo: true } });
       return;
     }
     const bytes = await api.downloadFile(token, meta.file_path, maxBytes);
@@ -487,47 +575,73 @@ async function runAvatarFetch(ctx: OperationContext, operation: ProviderOperatio
       file_key_hint: `${userId}-${fileId.slice(-12)}`,
     });
     await ctx.coreUpload(`/internal/channels/media-ingest?${query.toString()}`, bytes, 'image/jpeg');
-    await report(ctx, operation, { status: 'succeeded', result: { stored: true } });
+    await report(ctx, operation, { status: 'succeeded', result: { ...who, stored: true } });
   } catch (err) {
-    const { code, message } = fail(err);
-    await report(ctx, operation, { status: 'failed', error_code: code, error_message: message });
+    if (profile) {
+      await report(ctx, operation, { status: 'succeeded', result: who });
+      return;
+    }
+    await report(ctx, operation, { status: 'failed', ...fail(provider, err, 'provider_operation_failed') });
   }
 }
 
 // ── bot UI actions (menus, edits, callback acks) ──────────────────────
 
+/** One action as `serializeAction` of server/services/channels/providerActions.ts writes it. */
+type OutboundAction = {
+  kind?: string;
+  chat_id?: string | number;
+  message_id?: number;
+  callback_query_id?: string;
+  text?: string | null;
+  parse_mode?: string | null;
+  reply_markup?: Record<string, unknown> | null;
+  typing?: boolean;
+  send_on_edit_failure?: boolean;
+};
+
+/** How far a job got with its screens: how many are out, and what is left of the text of the next one. */
+export type ActionProgress = { next: number; textLeft: string | null };
+
+/**
+ * Shows the bot's screens, in order, and tells `onProgress` after each what is
+ * out, so that a run after a failure goes on instead of showing them again.
+ */
 export async function executeOutboundActions(
   ctx: OperationContext,
   integrationId: string,
-  actions: any[],
+  actions: OutboundAction[],
   providerId = 'telegram',
+  from: ActionProgress & { onProgress?: (progress: ActionProgress) => Promise<void> } = { next: 0, textLeft: null },
 ): Promise<void> {
   const provider = descriptorFor({ provider: providerId });
   const api = botApiFor(provider);
   const token = await credential(ctx, provider, integrationId, 'live');
 
-  for (const action of actions) {
+  for (const [index, action] of actions.entries()) {
+    if (index < from.next) continue;
     const kind = String(action?.kind ?? '');
     // Providers that ignore `parse_mode` (Bale) must never receive markup —
     // flatten it here, once, for every outbound screen.
-    const rendered = renderBotText(
-      provider.id,
-      String(action?.text ?? ''),
-      (action?.parse_mode as string | undefined) ?? undefined,
-    );
-    const text = rendered.text;
-    const parseMode = rendered.parseMode as 'HTML' | 'MarkdownV2' | undefined;
+    const rendered = renderBotText(provider.id, String(action?.text ?? ''), action?.parse_mode ?? undefined);
+    // Only plain text is ever cut into parts, so the rest of one is plain too.
+    const rest = index === from.next ? from.textLeft : null;
+    const text = rest ?? rendered.text;
+    const parseMode = rest === null ? (rendered.parseMode as 'HTML' | 'MarkdownV2' | undefined) : undefined;
+    const send = () =>
+      api.sendMessage(token, {
+        chatId: action.chat_id,
+        text,
+        parseMode,
+        replyMarkup: action.reply_markup ?? undefined,
+        onPart: (left) => from.onProgress?.({ next: index, textLeft: left }) ?? Promise.resolve(),
+      });
     try {
       if (kind === 'answer_callback') {
         await api.answerCallbackQuery(token, String(action.callback_query_id), action.text ?? undefined);
       } else if (kind === 'send_message') {
         if (action.typing) await api.sendChatAction(token, action.chat_id, 'typing').catch(() => undefined);
-        await api.sendMessage(token, {
-          chatId: action.chat_id,
-          text,
-          parseMode,
-          replyMarkup: action.reply_markup ?? undefined,
-        });
+        await send();
       } else if (kind === 'edit_message') {
         try {
           if (provider.dialect !== 'telegram-bot') throw new Error('edit_unsupported');
@@ -541,16 +655,8 @@ export async function executeOutboundActions(
         } catch (err) {
           // Telegram refuses to edit old/unchanged bubbles; a fresh screen is
           // strictly better than a dead menu.
-          if (action.send_on_edit_failure || provider.dialect !== 'telegram-bot') {
-            await api.sendMessage(token, {
-              chatId: action.chat_id,
-              text,
-              parseMode,
-              replyMarkup: action.reply_markup ?? undefined,
-            });
-          } else {
-            throw err;
-          }
+          if (action.send_on_edit_failure || provider.dialect !== 'telegram-bot') await send();
+          else throw err;
         }
       }
     } catch (err) {
@@ -558,10 +664,12 @@ export async function executeOutboundActions(
       // queued after them. Message delivery is not cosmetic: propagate its
       // failure so the durable job retries instead of being marked succeeded.
       if (kind === 'answer_callback') {
-        console.warn(`[channels-worker] provider action ${kind} failed:`, fail(err).message);
+        console.warn(`[channels-worker] provider action ${kind} failed:`, messageOf(err));
         continue;
       }
       throw err;
     }
+    // After the last one the job itself ends.
+    if (kind !== 'answer_callback' && index < actions.length - 1) await from.onProgress?.({ next: index + 1, textLeft: null });
   }
 }

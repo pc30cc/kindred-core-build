@@ -246,6 +246,31 @@ conversation in 30 days, RESPOK none, 29 internal ones on record; knowledge
 base `05-reports/2026-12-17-ai-usage-measurement.md`), which led to the
 interim basis above; nothing is saved and the switch is off on both brands.
 
+## Plugins (owner, 2026-12-24)
+
+Panel → Plugins connects a workspace's messengers (Telegram, WhatsApp,
+Instagram, X; Bale in WebYar only), mailboxes (Gmail) and stores
+(WooCommerce, WHMCS, OpenCart), on both brands. Yahoo Mail is set aside
+(owner, 2026-12-24: no access to connect it with): its code stays, hidden and
+off in Super Admin on both brands; do not work on it or offer it until the
+owner says so. One state per plugin, decided
+in `shared/plugins/state.ts` from what is really connected; no screen or route
+judges it a second time. "Off" stops it for real: nothing is received or sent
+until it is on again, while the credential, the settings and the chats stay;
+"remove" gives the access up; a plan without the plugin stops it the same way
+(`channelStopReason`, `server/services/plugins/pause.ts`). Feature code never
+branches on a provider's id: it reads a capability of
+`shared/channels/botProviders.ts`, and nothing in `server/` imports
+`channels/providers/`. Every error code the server can answer has words for
+the owner in the three languages (`shared/plugins/errorCodes.ts`; guard
+`src/test/plugins/pluginErrorTexts.test.ts`), and every plugin a guide of the
+same shape in each (`src/features/plugins/guides/<locale>/`; guard
+`pluginGuides.test.ts`): change them with the code. X connects through the
+customer's own X app (OAuth 2.0); connections on X's four old keys end on 31
+March 2027. A change of the stores' sync needs apps 26 and 39 queued by hand.
+How it works, what customers can send, and the rollout:
+`docs/operations/PLUGINS.md`.
+
 ## Chat routing
 
 Who may receive and answer chats is `shared/chatRoles.ts` only: the owner and

@@ -7,10 +7,14 @@
  *
  * Payloads are pure presentation data — text and keyboards. No credential and
  * no provider URL ever appears in them; the worker resolves the token itself.
+ *
+ * A channel the plan stopped or the workspace switched off (plugins/pause.ts)
+ * shows nothing either: asked here, once, for every screen there is.
  */
 
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { channelStopReason } from '../plugins/pause.js';
 import { enqueueChannelJob } from './jobs.js';
 
 export type ProviderAction =
@@ -37,8 +41,9 @@ export type ProviderAction =
 
 /**
  * Queues one or more actions to be executed IN ORDER by the worker.
- * Returns false when the action cannot be queued — callers treat bot UI as
- * best effort and must never fail message processing because of it.
+ * Returns false when nothing was queued (a stopped channel, a failed write):
+ * callers treat bot UI as best effort and must never fail message processing
+ * because of it.
  */
 export async function enqueueProviderActions(
   config: ServerConfig,
@@ -52,6 +57,7 @@ export async function enqueueProviderActions(
   },
 ): Promise<boolean> {
   if (!input.actions.length) return false;
+  if (await channelStopReason(config, input.workspaceId, input.provider)) return false;
   try {
     await enqueueChannelJob(getServiceClient(config), {
       provider: input.provider,

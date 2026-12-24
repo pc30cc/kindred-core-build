@@ -19,9 +19,12 @@
 
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
+import { botHtmlToPlainText, botProvider } from '../../../../shared/channels/botProviders.js';
 import { applyKbUnlockedFilter, resolveKbLock } from '../../knowledge-base/locks.js';
 import {
+  FORMER_LABELS,
   TELEGRAM_COMMAND_ICONS,
+  TELEGRAM_LOCALES,
   resolveLocalizedMessage,
   isTelegramMenuEntryEnabled,
   normalizeLocale,
@@ -98,6 +101,20 @@ export function buildMainMenu(
   };
 }
 
+/** The start of a text, without half of an emoji at its end: the database takes no such job, and the button would do nothing. */
+const startOf = (text: string, length: number): string => text.slice(0, length).replace(/\p{Surrogate}/gu, '');
+
+/** What Telegram's text field has room for. */
+const FIELD_ROOM = 64;
+
+/** A hint in the customer's text field: whole, else up to the end of a clause, else of a word. */
+function fieldHint(text: string): string {
+  const hint = text.replace(/\s+/g, ' ').trim();
+  if (hint.length <= FIELD_ROOM) return hint;
+  const clause = /^.*\S(?=\s*[.!?؟;؛—–](?:\s|$))/u.exec(hint.slice(0, FIELD_ROOM))?.[0] ?? '';
+  return clause.length > FIELD_ROOM / 2 ? clause : `${startOf(hint, FIELD_ROOM - 1).replace(/\s+\S*$/, '')}…`;
+}
+
 /** The persistent keyboard shown under the message input field. */
 export function buildReplyKeyboard(
   settings: TelegramSettings,
@@ -123,7 +140,7 @@ export function buildReplyKeyboard(
     keyboard: rows,
     resize_keyboard: true,
     is_persistent: true,
-    input_field_placeholder: menuStrings(settings, locale, fallback).menuHint.slice(0, 64),
+    input_field_placeholder: fieldHint(menuStrings(settings, locale, fallback).menuHint),
   };
 }
 
@@ -171,7 +188,7 @@ export function buildOfflineScreen(
       keyboard: rows,
       resize_keyboard: true,
       is_persistent: true,
-      input_field_placeholder: placeholder.slice(0, 64),
+      input_field_placeholder: fieldHint(placeholder),
     },
   };
 }
@@ -187,7 +204,10 @@ function normalizeLabel(text: string): string {
 
 /**
  * Maps a plain-text message coming from the persistent keyboard back to the
- * command it represents, across every configured locale.
+ * command it represents, across every configured locale. A keyboard outlives
+ * the settings it was made from, so the entries that are switched off since
+ * and the words of before are ours too (runtime.ts answers the former with
+ * the menu, and the customer has today's keyboard again).
  */
 export function matchReplyKeyboardCommand(
   settings: TelegramSettings,
@@ -197,10 +217,8 @@ export function matchReplyKeyboardCommand(
   if (!needle) return null;
   const keys: TelegramCommandKey[] = ['guides', 'faq', 'new', 'start'];
   for (const key of keys) {
-    if (!isTelegramMenuEntryEnabled(settings, key)) continue;
-    for (const locale of ['fa', 'en', 'tr'] as TelegramLocale[]) {
-      if (normalizeLabel(resolveCommandLabel(settings, locale, key, locale)) === needle) return key;
-    }
+    const labels = TELEGRAM_LOCALES.map((locale) => resolveCommandLabel(settings, locale, key, locale));
+    if ([...labels, ...(FORMER_LABELS[key] ?? [])].some((label) => normalizeLabel(label) === needle)) return key;
   }
   return null;
 }
@@ -223,9 +241,9 @@ export function backKeyboard(
 
 export type FaqEntry = { id: string; question: string; answer: string };
 
-function shortLabel(text: string, max = 48): string {
+function shortLabel(text: string, max: number): string {
   const clean = text.replace(/\s+/g, ' ').trim();
-  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+  return clean.length > max ? `${startOf(clean, max - 1)}…` : clean;
 }
 
 /** Enabled Q&A pairs for the workspace, preferring the requested locale. */
@@ -258,11 +276,91 @@ export async function listFaqItems(
 /** A Q&A or article row as selected (the service client is untyped). */
 type MenuRow = Record<string, unknown>;
 
+/** What one message holds: a longer screen is refused, and the button that asked for it does nothing. */
+const MESSAGE_LIMIT = 4096;
+
 function toFaqEntry(row: MenuRow): FaqEntry {
+  const question = startOf(String(row.question ?? ''), 500);
+  const answer = String(row.answer ?? '');
+  // The question stands above its answer, with an empty line between them.
+  const room = MESSAGE_LIMIT - question.length - 2;
+  return { id: String(row.id), question, answer: answer.length > room ? `${startOf(answer, room - 1)}…` : answer };
+}
+
+/** Where a screen is shown. Without a provider, on Telegram. */
+export type ScreenView = { provider?: string; page?: number };
+
+/** One thing to choose: its title, how the button that opens it begins (Telegram, Bale), and what the button asks for. */
+type ListEntry = { title: string; mark: string; data: string };
+
+type ListContent = {
+  title: string;
+  hint: string;
+  /** The words of the button that opens the list on WhatsApp. */
+  opener: string;
+  entries: ListEntry[];
+  /** Fewer than the messenger would show on one screen. */
+  perPage?: number;
+  /** What the buttons to other pages ask for, before the page's number. */
+  pageData: string;
+  /** The button under the list, if it has one. */
+  back?: Button;
+};
+
+/** What a button of Meta's messengers holds. */
+const META_BUTTON = 20;
+
+/** How many of a list go on one screen: all where they fit beside the way back, else what the ways on and back leave room for. */
+function perPageOf(provider: string | undefined, { entries, perPage, back }: Pick<ListContent, 'entries' | 'perPage' | 'back'>): number {
+  const room = botProvider(provider ?? 'telegram').maxButtonsPerScreen - (back ? 1 : 0);
+  return Math.min(perPage ?? Infinity, entries.length <= room ? entries.length : room - 2);
+}
+
+/**
+ * A list to choose from, a page at a time where the messenger shows only so
+ * many buttons. Where a title is too long for its button (Meta's), all of them
+ * stand in the text as well, and the buttons go by their numbers.
+ */
+export function buildListScreen(settings: TelegramSettings, locale: string | null | undefined, fallback: string | null | undefined, view: ScreenView, list: ListContent) {
+  const s = menuStrings(settings, locale, fallback);
+  const { keyboardStyle } = botProvider(view.provider ?? 'telegram');
+  const numbered = keyboardStyle !== 'telegram' && list.entries.some(({ mark, title }) => `${mark} ${title}`.length > META_BUTTON);
+  const perPage = perPageOf(view.provider, list);
+  const pages = Math.ceil(list.entries.length / perPage);
+  const current = Math.min(Math.max(view.page ?? 0, 0), pages - 1);
+  const first = current * perPage;
+  const shown = list.entries.slice(first, first + perPage);
+  const numberOf = (index: number) => `${first + index + 1}.`;
+
+  const rows: Button[][] = shown.map(({ mark, title, data }, index) => [
+    { text: `${numbered ? numberOf(index) : mark} ${shortLabel(title, 56)}`, callback_data: data },
+  ]);
+  const turns: Button[] = [];
+  if (current > 0) turns.push({ text: s.prev, callback_data: `${list.pageData}${current - 1}` });
+  if (current < pages - 1) turns.push({ text: s.next, callback_data: `${list.pageData}${current + 1}` });
+  if (turns.length) rows.push(turns);
+  if (list.back) rows.push([list.back]);
+
+  const heading = pages > 1 ? `${list.title} (${current + 1}/${pages})` : list.title;
+  const titles = numbered ? shown.map(({ title }, index) => `${numberOf(index)} ${shortLabel(title, 120)}`).join('\n') : '';
   return {
-    id: String(row.id),
-    question: String(row.question ?? '').slice(0, 500),
-    answer: String(row.answer ?? '').slice(0, 4000),
+    text: [`<b>${escapeHtml(heading)}</b>`, escapeHtml(titles), escapeHtml(list.hint)].filter(Boolean).join('\n\n'),
+    replyMarkup: {
+      inline_keyboard: rows,
+      ...(keyboardStyle === 'whatsapp-interactive' ? { list_label: list.opener } : {}),
+    },
+  };
+}
+
+function faqListOf(settings: TelegramSettings, items: FaqEntry[], locale: string | null | undefined, fallback?: string | null): ListContent {
+  const s = menuStrings(settings, locale, fallback);
+  return {
+    title: s.faqTitle,
+    hint: s.faqHint,
+    opener: resolveCommandLabel(settings, locale, 'faq', fallback),
+    entries: items.map((item, index) => ({ title: item.question, mark: `${index + 1}.`, data: `tg:faq:q:${item.id}` })),
+    pageData: 'tg:faq:p:',
+    back: { text: s.back, callback_data: 'tg:menu' },
   };
 }
 
@@ -271,6 +369,7 @@ export function buildFaqList(
   items: FaqEntry[],
   locale: string | null | undefined,
   fallback?: string | null,
+  view: ScreenView = {},
 ) {
   const s = menuStrings(settings, locale, fallback);
   if (!items.length) {
@@ -279,14 +378,7 @@ export function buildFaqList(
       replyMarkup: backKeyboard(settings, locale, fallback),
     };
   }
-  const rows: Button[][] = items.map((item, index) => [
-    { text: `${index + 1}. ${shortLabel(item.question)}`, callback_data: `tg:faq:${index}` },
-  ]);
-  rows.push([{ text: s.back, callback_data: 'tg:menu' }]);
-  return {
-    text: `<b>${escapeHtml(s.faqTitle)}</b>\n\n${escapeHtml(s.faqHint)}`,
-    replyMarkup: { inline_keyboard: rows },
-  };
+  return buildListScreen(settings, locale, fallback, view, faqListOf(settings, items, locale, fallback));
 }
 
 export function buildFaqAnswer(
@@ -295,15 +387,17 @@ export function buildFaqAnswer(
   locale: string | null | undefined,
   index: number,
   fallback?: string | null,
+  view: ScreenView = {},
 ) {
   const s = menuStrings(settings, locale, fallback);
   const item = items[index];
-  if (!item) return buildFaqList(settings, items, locale, fallback);
+  if (!item) return buildFaqList(settings, items, locale, fallback, view);
+  const page = Math.floor(index / perPageOf(view.provider, faqListOf(settings, items, locale, fallback)));
   return {
     text: `<b>${escapeHtml(item.question)}</b>\n\n${escapeHtml(item.answer)}`,
     replyMarkup: {
       inline_keyboard: [
-        [{ text: `${TELEGRAM_COMMAND_ICONS.faq} ${s.faqTitle}`, callback_data: 'tg:faq' }],
+        [{ text: s.faqTitle, callback_data: page ? `tg:faq:p:${page}` : 'tg:faq' }],
         [{ text: s.back, callback_data: 'tg:menu' }],
       ],
     },
@@ -354,35 +448,35 @@ export async function listHelpArticles(
 function toArticle(row: MenuRow): HelpArticle {
   return {
     id: String(row.id),
-    title: String(row.title ?? '').slice(0, 200),
-    excerpt: String(row.excerpt ?? '').slice(0, 400),
+    title: startOf(String(row.title ?? ''), 200),
+    excerpt: startOf(String(row.excerpt ?? ''), 400),
     content: String(row.content ?? ''),
     slug: String(row.slug ?? ''),
   };
 }
 
-/** HTML/markdown article body → Telegram-safe, readable plain text. */
-export function articleToTelegramText(article: HelpArticle): string {
-  const body = article.content
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
-    .replace(/<li[^>]*>/gi, '• ')
-    .replace(/<[^>]+>/g, '')
+/** Markdown, as articles from before the editor were written. */
+function withoutMarkdown(text: string): string {
+  return text
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
-    .replace(/[*_`#]{1,3}/g, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-  const trimmed = body.length > 3200 ? `${body.slice(0, 3200)}…` : body;
+    .replace(/[*_`#]{1,3}/g, '');
+}
+
+/** An article's body as readable plain text. In HTML a star or an underline is one: a code to dial, an address. */
+export function articleToTelegramText(article: HelpArticle): string {
+  const isHtml = /<\/?[a-z][^>]*>/i.test(article.content);
+  const body = botHtmlToPlainText(isHtml ? article.content : withoutMarkdown(article.content));
+  const trimmed = body.length > 3200 ? `${startOf(body, 3200)}…` : body;
   return `<b>${escapeHtml(article.title)}</b>\n\n${escapeHtml(trimmed || article.excerpt)}`;
 }
 
 export function buildArticleList(
   settings: TelegramSettings,
   articles: HelpArticle[],
-  page: number,
   locale: string | null | undefined,
   fallback?: string | null,
+  view: ScreenView = {},
 ) {
   const s = menuStrings(settings, locale, fallback);
   if (!articles.length) {
@@ -391,27 +485,15 @@ export function buildArticleList(
       replyMarkup: backKeyboard(settings, locale, fallback),
     };
   }
-  const pages = Math.max(1, Math.ceil(articles.length / ARTICLES_PER_PAGE));
-  const current = Math.min(Math.max(page, 0), pages - 1);
-  const slice = articles.slice(current * ARTICLES_PER_PAGE, current * ARTICLES_PER_PAGE + ARTICLES_PER_PAGE);
-
-  const rows: Button[][] = slice.map((article) => [
-    { text: `📄 ${shortLabel(article.title, 56)}`, callback_data: `tg:kb:a:${article.id}` },
-  ]);
-
-  if (pages > 1) {
-    const nav: Button[] = [];
-    if (current > 0) nav.push({ text: s.prev, callback_data: `tg:kb:p:${current - 1}` });
-    if (current < pages - 1) nav.push({ text: s.next, callback_data: `tg:kb:p:${current + 1}` });
-    if (nav.length) rows.push(nav);
-  }
-  rows.push([{ text: s.back, callback_data: 'tg:menu' }]);
-
-  const heading = pages > 1 ? `${s.guidesTitle} (${current + 1}/${pages})` : s.guidesTitle;
-  return {
-    text: `<b>${escapeHtml(heading)}</b>\n\n${escapeHtml(s.guidesHint)}`,
-    replyMarkup: { inline_keyboard: rows },
-  };
+  return buildListScreen(settings, locale, fallback, view, {
+    title: s.guidesTitle,
+    hint: s.guidesHint,
+    opener: resolveCommandLabel(settings, locale, 'guides', fallback),
+    entries: articles.map((article) => ({ title: article.title, mark: '📄', data: `tg:kb:a:${article.id}` })),
+    perPage: ARTICLES_PER_PAGE,
+    pageData: 'tg:kb:p:',
+    back: { text: s.back, callback_data: 'tg:menu' },
+  });
 }
 
 export function buildArticleView(
@@ -425,7 +507,7 @@ export function buildArticleView(
     text: articleToTelegramText(article),
     replyMarkup: {
       inline_keyboard: [
-        [{ text: `${TELEGRAM_COMMAND_ICONS.guides} ${s.guidesTitle}`, callback_data: 'tg:kb' }],
+        [{ text: s.guidesTitle, callback_data: 'tg:kb' }],
         [{ text: s.back, callback_data: 'tg:menu' }],
       ],
     },

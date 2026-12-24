@@ -45,6 +45,7 @@ import { visitorSystemPreview, type VisitorSystemPreview } from '../../shared/sy
 import { isResolveClosedLine } from '../services/widget/visitorConversations.js';
 import { readVisitorCookie } from '../services/widget/visitorIdentity.js';
 import { isMissingColumnError } from '../lib/missingColumn.js';
+import { NEVER_ATTACHED } from '../services/attachmentJanitor.js';
 
 export const widgetAttachmentsRouter = Router();
 
@@ -96,13 +97,14 @@ export function isVisitorsOwnUpload(
 
 /**
  * One attachment row with the uploader column, or (before 301) without it:
- * `legacy` says the column is not there yet.
+ * `legacy` says the column is not there yet. `error`: the database did not
+ * answer, so "no row" says nothing.
  */
 async function readAttachmentRow<T>(
   config: ServerConfig,
   attachmentId: string,
   columns: string,
-): Promise<{ row: (T & UploaderRow) | null; legacy: boolean }> {
+): Promise<{ row: (T & UploaderRow) | null; legacy: boolean; error?: { message: string } | null }> {
   const sb = getServiceClient(config);
   const first = await sb
     .from('conversation_attachments')
@@ -110,13 +112,13 @@ async function readAttachmentRow<T>(
     .eq('id', attachmentId)
     .maybeSingle();
   if (!first.error) return { row: (first.data as unknown as (T & UploaderRow) | null) ?? null, legacy: false };
-  if (!isMissingColumnError(first.error, [UPLOADER_COLUMN])) return { row: null, legacy: false };
+  if (!isMissingColumnError(first.error, [UPLOADER_COLUMN])) return { row: null, legacy: false, error: first.error };
   const second = await sb
     .from('conversation_attachments')
     .select(`${columns}, uploaded_by_type`)
     .eq('id', attachmentId)
     .maybeSingle();
-  return { row: (second.data as unknown as (T & UploaderRow) | null) ?? null, legacy: true };
+  return { row: (second.data as unknown as (T & UploaderRow) | null) ?? null, legacy: true, error: second.error };
 }
 
 // Mounted BEFORE the parent widgetRouter's own enforceWidgetToken/
@@ -752,7 +754,10 @@ export async function enrichMessagesWithReplyTo(
 
 /**
  * Helper used by POST /message to attach an uploaded file to a message.
- * Exposed here so widget.ts can call it without duplicating logic.
+ * Exposed here so widget.ts can call it without duplicating logic. False: the
+ * file is not the sender's, or gone. A database that does not answer says
+ * neither, and an operator's reply is told so (it throws); a visitor's message
+ * goes on without its file.
  */
 export async function attachUploadedFileToMessage(
   config: ServerConfig,
@@ -768,12 +773,17 @@ export async function attachUploadedFileToMessage(
   visitor?: { visitorId: string | null },
 ): Promise<boolean> {
   const sb = getServiceClient(config);
-  const { row, legacy } = await readAttachmentRow<{ id: string; workspace_id: string; status: string }>(
-    config, attachmentId, 'id, workspace_id, status',
-  );
+  const { row, legacy, error: unread } = await readAttachmentRow<{
+    id: string; workspace_id: string; status: string; message_id: string | null; error_message: string | null;
+  }>(config, attachmentId, 'id, workspace_id, status, message_id, error_message');
+  if (unread && !visitor) throw new Error(unread.message);
 
   if (!row || row.workspace_id !== workspaceId) return false;
-  if (row.status !== 'uploaded') return false;
+  // Bound already, by the same request sent before (or right now, twice).
+  if (row.status === 'attached' && row.message_id === messageId) return true;
+  // The janitor gives an upload up after a day, but a message can wait longer
+  // in its box, and the file is still there.
+  if (row.status !== 'uploaded' && !(row.status === 'failed' && row.error_message === NEVER_ATTACHED)) return false;
   if (visitor && !isVisitorsOwnUpload(row, visitor.visitorId, legacy, true)) return false;
 
   const { error } = await sb
@@ -782,9 +792,11 @@ export async function attachUploadedFileToMessage(
       conversation_id: conversationId,
       message_id: messageId,
       status: 'attached',
+      error_message: null,
     })
     .eq('id', attachmentId)
-    .eq('status', 'uploaded');
+    .eq('status', row.status);
 
+  if (error && !visitor) throw new Error(error.message);
   return !error;
 }

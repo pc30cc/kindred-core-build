@@ -24,15 +24,17 @@ import { getServiceClient } from '../supabase.js';
 import {
   getIntegrationById,
   getIntegrationByPublicId,
+  recordOutboundRefusal,
+  recordOutboundSuccess,
   updateIntegration,
 } from '../services/channels/integrations.js';
 import {
-  applyConnectFailure,
   applyConnectSuccess,
   applyDiagnosticsResult,
   applyDisconnectResult,
   applyProfileSyncResult,
   applyWebhookRepairResult,
+  confirmManualWebhook,
   connectPreflight,
   providerWebhookContract,
   TelegramConnectError,
@@ -45,25 +47,31 @@ import {
   completeOperation,
   getOperation,
   markOperationRunning,
-  type ProviderOperation,
 } from '../services/channels/operations.js';
+import { applyOperationFailure } from '../services/channels/operationFailure.js';
+import { sendCommandList } from '../services/channels/telegram/profile.js';
 import {
   persistContactAvatar,
   persistInboundAttachment,
   recordMediaOutcomes,
   type TelegramMediaOutcome,
 } from '../services/channels/telegram/mediaIngest.js';
-import { markAvatarChecked } from '../services/channels/telegram/avatarSync.js';
-import { botJobType, enqueueChannelJob, enqueueNextPoll, queueMetrics } from '../services/channels/jobs.js';
+import { applyMessengerProfile, markAvatarChecked, postponeProfileFetch } from '../services/channels/telegram/avatarSync.js';
+import { continueXPolling } from '../services/channels/x/polling.js';
+import { YAHOO_ACCESS_WITHDRAWN, continueYahooPolling, markYahooAccessWithdrawn } from '../services/channels/yahoo/polling.js';
+import { botJobType, enqueueChannelJob, queueMetrics } from '../services/channels/jobs.js';
 import { BOT_PROVIDER_IDS } from '../../shared/channels/botProviders.js';
+import { applyAddressChange, type AddressChange } from '../services/channels/customerAddress.js';
 import { processInboundMessage } from '../services/channels/inboundProcessing.js';
-import { normalizeTelegramUpdate } from '../services/channels/telegram/normalize.js';
+import { normalizeTelegramUpdate, pressedButtonAsMessage } from '../services/channels/telegram/normalize.js';
+import { noticeText } from '../services/channels/messageParts.js';
 import { whatsappToBotUpdates } from '../services/channels/whatsapp/toBotUpdate.js';
 import { extractWhatsAppDeliveryStatuses } from '../services/channels/whatsapp/deliveryStatus.js';
 import { applyProviderDeliveryStatuses } from '../services/channels/deliveryStatus.js';
 import { instagramToBotUpdates } from '../services/channels/instagram/toBotUpdate.js';
 import {
   isMetaSignedDialect,
+  recordSignatureCheck,
   resolveMetaAppSecrets,
   verifyMetaSignature,
   warnUnverifiedMetaWebhook,
@@ -76,7 +84,8 @@ import { emailAttachmentKey } from '../services/storage/keys.js';
 import { notifyEmailMessage } from '../services/push/index.js';
 import { scheduleYahooMailboxChanged } from '../services/email/yahooChangeNotifier.js';
 import { isComposeAttachmentKey, isOwnLegacyEmailAttachmentKey } from '../services/email/inbox.js';
-import { checkStorageUpload, isProviderStopped } from '../services/billing/planStops.js';
+import { checkStorageUpload } from '../services/billing/planStops.js';
+import { channelStopReason, isChannelStopReason } from '../services/plugins/pause.js';
 
 export const internalChannelsRouter = Router();
 
@@ -128,11 +137,13 @@ internalChannelsRouter.use((req, res, next) => {
  * access, so Core resolves the integration, persists the raw envelope and
  * enqueues a job. Returns quickly so the provider is not kept waiting.
  *
- * A channel the workspace's plan no longer has is STOPPED, its settings and
- * integration kept (simple billing phase 4, D8): the update is acknowledged
- * with 200 `{ accepted: false, reason: 'plan_locked' }` and nothing is
- * created, so the provider does not retry it. Messages sent meanwhile are not
- * received. Only while billing locks are on; an unreadable plan stops nothing.
+ * A channel the workspace's plan no longer has (simple billing phase 4, D8;
+ * only while billing locks are on) or that it switched off in Plugins is
+ * STOPPED, its settings and integration kept: the update is acknowledged with
+ * 200 `{ accepted: false, reason: 'plan_locked' | 'plugin_paused' }` and no
+ * message is created, so the provider does not retry it. Messages sent
+ * meanwhile are not received; the delivery statuses of what was sent before
+ * still are. What cannot be read stops nothing.
  */
 const ingestSchema = z.object({
   provider: z.enum(BOT_PROVIDER_IDS),
@@ -147,6 +158,14 @@ const ingestSchema = z.object({
   raw_body_b64: z.string().max(4_000_000).optional(),
   signature_256: z.string().max(256).nullable().optional(),
 });
+
+/**
+ * An update as PostgreSQL takes it: for one NUL or half an emoji anywhere in
+ * it the delivery was refused, and the provider brought it again in vain.
+ */
+const storable = (update: Record<string, unknown>): Record<string, unknown> =>
+  JSON.parse(JSON.stringify(update), (_key, value: unknown) =>
+    typeof value === 'string' ? value.replace(/\p{Surrogate}/gu, '').replaceAll('\0', '') : value);
 
 internalChannelsRouter.post('/ingest', async (req: Request, res) => {
   const parsed = ingestSchema.safeParse(req.body);
@@ -183,8 +202,10 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
         const raw = parsed.data.raw_body_b64 != null ? Buffer.from(parsed.data.raw_body_b64, 'base64') : null;
         if (!raw || !verifyMetaSignature(raw, parsed.data.signature_256, secrets)) {
           console.warn(`[internal-channels] ${parsed.data.provider} webhook rejected: invalid X-Hub-Signature-256 (integration ${integration.id})`);
+          await recordSignatureCheck(config, integration, false).catch(() => {});
           return res.status(401).json({ error: 'invalid_signature' });
         }
+        await recordSignatureCheck(config, integration, true).catch(() => {});
         // Process exactly the bytes that were signed.
         try {
           const signed = JSON.parse(raw.toString('utf8'));
@@ -198,26 +219,12 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
       }
     }
 
-    if (await isProviderStopped(config, integration.workspace_id, parsed.data.provider)) {
-      return res.status(200).json({ accepted: false, reason: 'plan_locked' });
-    }
-
-    // Protocol translation happens ONCE, here: WhatsApp Cloud batches several
-    // messages (plus non-conversational delivery statuses) into one webhook
-    // body, so it expands into zero or more bot-shaped updates. Every other
-    // provider already speaks the shared envelope.
-    const updates =
-      dialect === 'whatsapp-cloud'
-        ? whatsappToBotUpdates(body)
-        : dialect === 'instagram-graph'
-          ? instagramToBotUpdates(body)
-          : [body];
-
-
     // DELIVERY STATUSES take a separate, narrow path. They are outbound
     // receipts, not customer content: they must never enter the inbound job
     // pipeline (no conversation resume, no unread, no AI routing). Handled
     // inline because Core owns the write and no provider call is needed.
+    // Before the stop below: what was sent while the channel worked is still
+    // delivered, read or refused after it was switched off.
     if (dialect === 'whatsapp-cloud') {
       const statuses = extractWhatsAppDeliveryStatuses(body);
       if (statuses.length) {
@@ -230,6 +237,21 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
       }
     }
 
+    // Not in the plan, or switched off in Plugins: acknowledged and dropped.
+    const stopped = await channelStopReason(config, integration.workspace_id, parsed.data.provider);
+    if (stopped) return res.status(200).json({ accepted: false, reason: stopped });
+
+    // Protocol translation happens ONCE, here: WhatsApp Cloud batches several
+    // messages (plus non-conversational delivery statuses) into one webhook
+    // body, so it expands into zero or more bot-shaped updates. Every other
+    // provider already speaks the shared envelope.
+    const updates =
+      dialect === 'whatsapp-cloud'
+        ? whatsappToBotUpdates(body, integration.external_account_id)
+        : dialect === 'instagram-graph'
+          ? instagramToBotUpdates(body, integration.external_account_id)
+          : [body];
+
     for (const update of updates) {
       await enqueueChannelJob(sb, {
         provider: parsed.data.provider,
@@ -237,7 +259,7 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
         workspaceId: integration.workspace_id,
         integrationId: integration.id,
         payload: {
-          update,
+          update: storable(update),
           received_at: parsed.data.received_at ?? new Date().toISOString(),
         },
       });
@@ -259,8 +281,14 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
  * POST /process-inbound — the Worker asks Core to turn a queued provider
  * update into canonical business data. Core owns all writes.
  *
- * Updates of a channel the plan has stopped (queued before the stop, or
- * polled — X has no webhook) are acknowledged and dropped like at /ingest.
+ * Updates of a channel the plan has stopped or the workspace switched off
+ * (queued before the stop, or polled — X has no webhook) are acknowledged and
+ * dropped like at /ingest.
+ *
+ * One that another request has taken but not stored yet answers 500
+ * `inbound_in_progress`: the Worker brings it again, until it is stored or
+ * its claim has run out and it is taken over. An answer of 200 would end its
+ * job, and the message would be lost with a Core that died on it.
  */
 const processSchema = z.object({
   provider: z.enum(BOT_PROVIDER_IDS),
@@ -276,9 +304,20 @@ internalChannelsRouter.post('/process-inbound', async (req: Request, res) => {
   try {
     const config = serverConfigOf(req);
 
-    if (await isProviderStopped(config, parsed.data.workspace_id, parsed.data.provider)) {
-      return res.json({ status: 'plan_locked', accepted: false });
+    const stopped = await channelStopReason(config, parsed.data.workspace_id, parsed.data.provider);
+    if (stopped) return res.json({ status: stopped, accepted: false });
+
+    if (parsed.data.update.changed_address) {
+      const change = await applyAddressChange(config, {
+        provider: parsed.data.provider,
+        workspaceId: parsed.data.workspace_id,
+        integrationId: parsed.data.integration_id,
+        change: parsed.data.update.changed_address as AddressChange,
+      });
+      return res.json({ status: 'address_changed', change });
     }
+
+    parsed.data.update = pressedButtonAsMessage(parsed.data.update, parsed.data.provider);
 
     // Inline menu taps never become conversation messages: they are UI
     // navigation, handled and acknowledged here.
@@ -297,8 +336,14 @@ internalChannelsRouter.post('/process-inbound', async (req: Request, res) => {
       provider: parsed.data.provider,
     });
     if (!normalized) return res.json({ status: 'ignored' });
+    if (normalized.notice) {
+      const notice = await noticeText(config, normalized.notice);
+      normalized.ownText = normalized.text;
+      normalized.text = normalized.text ? `${normalized.text}\n\n${notice}` : notice;
+    }
 
     const result = await processInboundMessage(config, normalized);
+    if (result.status === 'in_progress') return res.status(500).json({ error: 'inbound_in_progress' });
     res.json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'unknown error';
@@ -309,36 +354,41 @@ internalChannelsRouter.post('/process-inbound', async (req: Request, res) => {
 
 /**
  * POST /x/reschedule-poll — the ONLY way the X poll loop advances to its
- * next tick. X has no push webhook on accessible API tiers (see
- * `shared/channels/botProviders.ts`, `supportsPolling`), so the Worker polls
- * `GET /2/dm_events` itself, but — CORE OWNS EVERY CANONICAL WRITE, `channel_jobs`
- * included — it asks Core to enqueue the next tick rather than writing the
- * job row itself.
+ * next look. The Channels Worker reads X itself (X does not call us), and —
+ * CORE OWNS EVERY CANONICAL WRITE, `channel_jobs` included — tells Core what
+ * the look came to instead of queueing the next one. What Core does with it:
+ * services/channels/x/polling.ts.
  */
 const rescheduleXPollSchema = z.object({
   integration_id: z.string().uuid(),
   workspace_id: z.string().uuid(),
   self_user_id: z.string().min(1).max(64),
   delay_ms: z.number().int().min(1_000).max(600_000).optional(),
+  since: z.string().regex(/^\d{1,32}$/).nullish(),
+  received: z.boolean().optional(),
+  error_code: z.string().regex(/^x_\w{1,60}$/).nullish(),
+  failures: z.number().int().min(0).max(1_000_000).optional(),
+  old_keys: z.boolean().optional(),
 });
 
 internalChannelsRouter.post('/x/reschedule-poll', async (req: Request, res) => {
   const parsed = rescheduleXPollSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_payload' });
+  const { data } = parsed;
 
   try {
-    const config = serverConfigOf(req);
-    const sb = getServiceClient(config);
-    // At most one waiting run per integration: a forked loop merges back.
-    const { enqueued } = await enqueueNextPoll(sb, {
-      provider: 'x',
-      jobType: 'x_poll_dm_events',
-      workspaceId: parsed.data.workspace_id,
-      integrationId: parsed.data.integration_id,
-      payload: { self_user_id: parsed.data.self_user_id },
-      availableAt: new Date(Date.now() + (parsed.data.delay_ms ?? 60_000)),
+    const next = await continueXPolling(serverConfigOf(req), {
+      integrationId: data.integration_id,
+      workspaceId: data.workspace_id,
+      selfUserId: data.self_user_id,
+      delayMs: data.delay_ms ?? 65_000,
+      since: data.since ?? null,
+      received: data.received === true,
+      errorCode: data.error_code ?? null,
+      failures: data.failures ?? 0,
+      oldKeys: data.old_keys === true,
     });
-    res.json({ ok: true, ...(enqueued ? {} : { already_scheduled: true }) });
+    res.json({ ok: true, next });
   } catch (err) {
     console.error('[internal-channels] x reschedule-poll failed:', err instanceof Error ? err.message : err);
     res.status(500).json({ error: 'reschedule_failed' });
@@ -353,7 +403,8 @@ const outboundResultSchema = z.object({
   provider: z.enum(BOT_PROVIDER_IDS),
   integration_id: z.string().uuid(),
   workspace_id: z.string().uuid(),
-  message_id: z.string().uuid(),
+  /** None for a screen or a button that was refused: it has no message row. */
+  message_id: z.string().uuid().optional(),
   outcome: z.enum(['sent', 'failed']),
   external_message_id: z.union([z.string(), z.number()]).nullable().optional(),
   error_code: z.string().max(120).nullable().optional(),
@@ -373,6 +424,10 @@ internalChannelsRouter.post('/outbound-result', async (req: Request, res) => {
 
   try {
     const config = serverConfigOf(req);
+    if (!data.message_id) {
+      if (data.outcome === 'failed') await recordOutboundRefusal(config, data.integration_id, data.error_code);
+      return res.json({ ok: true });
+    }
     const sb = getServiceClient(config);
 
     const { data: existingRow, error: readError } = await sb
@@ -445,16 +500,8 @@ internalChannelsRouter.post('/outbound-result', async (req: Request, res) => {
       }
     }
 
-    if (data.outcome === 'sent') {
-      await updateIntegration(config, data.integration_id, {
-        last_outbound_at: new Date().toISOString(),
-      });
-    } else if (data.error_code) {
-      await updateIntegration(config, data.integration_id, {
-        last_error_code: data.error_code.slice(0, 120),
-        last_error_at: new Date().toISOString(),
-      });
-    }
+    if (data.outcome === 'sent') await recordOutboundSuccess(config, data.integration_id);
+    else await recordOutboundRefusal(config, data.integration_id, data.error_code);
 
     res.json({ ok: true });
   } catch (err) {
@@ -768,7 +815,7 @@ internalChannelsRouter.post('/gmail/outbound-result', async (req: Request, res) 
     if (data.integration_id) {
       if (data.outcome === 'sent') {
         await updateIntegration(config, data.integration_id, { last_outbound_at: new Date().toISOString() });
-      } else {
+      } else if (!isChannelStopReason(data.error_message)) {
         await updateIntegration(config, data.integration_id, {
           last_error_code: 'gmail_send_failed',
           last_error_at: new Date().toISOString(),
@@ -785,10 +832,8 @@ internalChannelsRouter.post('/gmail/outbound-result', async (req: Request, res) 
 
 /**
  * POST /yahoo/reschedule-poll — the ONLY way the Yahoo IMAP poll loop
- * advances to its next tick, exactly mirroring /x/reschedule-poll above
- * (self-rescheduling poll, no push webhook available for third-party IMAP
- * apps) — CORE OWNS EVERY CANONICAL WRITE, `channel_jobs` included, so the
- * Worker asks Core to enqueue the next tick rather than writing it itself.
+ * advances to its next look, as /x/reschedule-poll above does for X. What
+ * Core does with it: services/channels/yahoo/polling.ts.
  */
 const rescheduleYahooPollSchema = z.object({
   integration_id: z.string().uuid(),
@@ -798,29 +843,27 @@ const rescheduleYahooPollSchema = z.object({
   // The spam folder's own watermark (pollYahooInbox's `spam`).
   spam_since_uid: z.number().int().positive().nullable().optional(),
   delay_ms: z.number().int().min(1_000).max(600_000).optional(),
+  error_code: z.string().regex(/^yahoo_\w{1,60}$/).nullish(),
+  failures: z.number().int().min(0).max(1_000_000).optional(),
 });
 
 internalChannelsRouter.post('/yahoo/reschedule-poll', async (req: Request, res) => {
   const parsed = rescheduleYahooPollSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_payload' });
+  const { data } = parsed;
 
   try {
-    const config = serverConfigOf(req);
-    const sb = getServiceClient(config);
-    // At most one waiting run per integration: a forked loop merges back.
-    const { enqueued } = await enqueueNextPoll(sb, {
-      provider: 'yahoo',
-      jobType: 'yahoo_poll_inbox',
-      workspaceId: parsed.data.workspace_id,
-      integrationId: parsed.data.integration_id,
-      payload: {
-        email_address: parsed.data.email_address,
-        since_uid: parsed.data.since_uid ?? null,
-        spam_since_uid: parsed.data.spam_since_uid ?? null,
-      },
-      availableAt: new Date(Date.now() + (parsed.data.delay_ms ?? 75_000)),
+    const next = await continueYahooPolling(serverConfigOf(req), {
+      integrationId: data.integration_id,
+      workspaceId: data.workspace_id,
+      emailAddress: data.email_address,
+      sinceUid: data.since_uid ?? null,
+      spamSinceUid: data.spam_since_uid ?? null,
+      delayMs: data.delay_ms ?? 75_000,
+      errorCode: data.error_code ?? null,
+      failures: data.failures ?? 0,
     });
-    res.json({ ok: true, ...(enqueued ? {} : { already_scheduled: true }) });
+    res.json({ ok: true, next });
   } catch (err) {
     console.error('[internal-channels] yahoo reschedule-poll failed:', err instanceof Error ? err.message : err);
     res.status(500).json({ error: 'reschedule_failed' });
@@ -901,12 +944,13 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
 
   try {
     const config = serverConfigOf(req);
-    // Yahoo Mail is a plan channel: while the plan has stopped it the poller
-    // keeps its checkpoint moving, and what arrives meanwhile is not stored
-    // (simple billing phase 4, D8). No attachment follows a message that is
-    // not new.
-    if (await isProviderStopped(config, data.workspace_id, 'yahoomail')) {
-      return res.json({ thread_id: null, message_id: null, is_new_message: false, accepted: false, reason: 'plan_locked' });
+    // Not stored, and no attachment follows. While the plan has stopped the
+    // mailbox the Worker goes past the message (simple billing phase 4, D8);
+    // switched off by the workspace while this poll ran, it stays before it,
+    // and the message is read once Yahoo is on again.
+    const stopped = await channelStopReason(config, data.workspace_id, 'yahoomail');
+    if (stopped) {
+      return res.json({ thread_id: null, message_id: null, is_new_message: false, accepted: false, reason: stopped });
     }
     const sb = getServiceClient(config);
     const externalThreadId = deriveYahooThreadId({
@@ -1147,7 +1191,9 @@ internalChannelsRouter.post('/yahoo/outbound-result', async (req: Request, res) 
     if (data.integration_id) {
       if (data.outcome === 'sent') {
         await updateIntegration(config, data.integration_id, { last_outbound_at: new Date().toISOString() });
-      } else {
+      } else if (data.error_message?.startsWith(YAHOO_ACCESS_WITHDRAWN)) {
+        await markYahooAccessWithdrawn(config, await getIntegrationById(config, data.integration_id));
+      } else if (!isChannelStopReason(data.error_message)) {
         await updateIntegration(config, data.integration_id, {
           last_error_code: 'yahoo_send_failed',
           last_error_at: new Date().toISOString(),
@@ -1367,6 +1413,31 @@ internalChannelsRouter.post('/webhook-contract', async (req: Request, res) => {
   }
 });
 
+/**
+ * POST /webhook-verified — the Gateway answered a provider's challenge for a
+ * callback address the owner entered by hand (WhatsApp, Instagram), so that
+ * step is done and the panel may say so. The Gateway has already checked the
+ * verify token; nothing here is trusted beyond the public integration id.
+ */
+const webhookVerifiedSchema = z.object({
+  provider: z.string().min(1).max(32),
+  public_integration_id: z.string().min(1).max(128),
+});
+
+internalChannelsRouter.post('/webhook-verified', async (req: Request, res) => {
+  const parsed = webhookVerifiedSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'invalid_payload' });
+  try {
+    const confirmed = await confirmManualWebhook(serverConfigOf(req), {
+      provider: parsed.data.provider,
+      publicIntegrationId: parsed.data.public_integration_id,
+    });
+    res.json({ ok: true, confirmed });
+  } catch (err) {
+    console.error('[internal-channels] webhook confirmation failed:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'webhook_confirmation_failed' });
+  }
+});
 
 /**
  * POST /operation-result — the ONLY way a provider outcome becomes canonical
@@ -1388,9 +1459,12 @@ interface OperationResultPayload {
   error_code?: string | null;
   error_message?: string | null;
   repaired?: boolean;
+  setup_warning?: string | null;
   pending_update_count?: unknown;
   last_error_message?: string | null;
   last_error_at?: string | null;
+  registered?: boolean | null;
+  subscribed?: boolean | null;
   applied?: unknown;
   name?: string | null;
   outcomes?: unknown;
@@ -1432,13 +1506,16 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
     switch (operation.operation) {
       case 'connect': {
         const outcome = await applyConnectSuccess(config, operation, {
-          botId: Number(payload.bot_id),
+          botId: typeof payload.bot_id === 'number' ? payload.bot_id : String(payload.bot_id ?? ''),
           username: payload.username ?? null,
           firstName: payload.first_name ?? null,
           webhookUrl: String(payload.webhook_url ?? ''),
+          setupWarning: payload.setup_warning ?? null,
         });
-        if (outcome.ok === true) return res.json({ ok: true });
-        return res.json({ ok: false, rollback: true, error: (outcome as { errorCode: string }).errorCode });
+        if (outcome.ok === false) return res.json({ ok: false, rollback: true, error: outcome.errorCode });
+        // A bot just connected shows no commands of its own yet.
+        if (operation.installation_id) void sendCommandList(config, operation.installation_id, operation.requested_by ?? null);
+        return res.json({ ok: true });
       }
       case 'disconnect': {
         await applyDisconnectResult(config, operation, {
@@ -1451,6 +1528,7 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
       case 'webhook_repair': {
         await applyWebhookRepairResult(config, operation, {
           repaired: payload.repaired === true,
+          setupWarning: payload.setup_warning ?? null,
           webhookUrl: payload.webhook_url ?? null,
           errorCode: payload.error_code ?? null,
           errorMessage: payload.error_message ?? null,
@@ -1463,6 +1541,8 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
           pendingUpdateCount: Number(payload.pending_update_count ?? 0),
           lastErrorMessage: payload.last_error_message ?? null,
           lastErrorAt: payload.last_error_at ?? null,
+          registered: payload.registered ?? null,
+          subscribed: payload.subscribed ?? null,
         });
         return res.json({ ok: true });
       }
@@ -1476,7 +1556,11 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
       case 'media_fetch': {
         const messageId = String(operation.request.message_id ?? '');
         if (messageId && Array.isArray(payload.outcomes)) {
-          await recordMediaOutcomes(config, messageId, payload.outcomes as TelegramMediaOutcome[]);
+          await recordMediaOutcomes(config, {
+            workspaceId: operation.workspace_id,
+            messageId,
+            outcomes: payload.outcomes as TelegramMediaOutcome[],
+          });
         }
         await completeOperation(config, operation.id, { status: 'succeeded', result: {} });
         return res.json({ ok: true });
@@ -1484,6 +1568,13 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
       case 'avatar_fetch': {
         const contactId = String(operation.request.contact_id ?? '');
         if (contactId && payload.no_photo === true) await markAvatarChecked(config, contactId);
+        // A worker from before the names (a deploy in progress) says nothing of them.
+        if (contactId && 'name' in payload && !botProvider(operation.provider).messagesNameSender) {
+          await applyMessengerProfile(config, {
+            workspaceId: operation.workspace_id, contactId, name: payload.name, username: payload.username,
+          });
+        }
+        if (contactId) await postponeProfileFetch(config, { provider: operation.provider, workspaceId: operation.workspace_id, contactId });
         await completeOperation(config, operation.id, { status: 'succeeded', result: {} });
         return res.json({ ok: true });
       }
@@ -1497,41 +1588,6 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
     res.status(500).json({ error: 'operation_result_failed' });
   }
 });
-
-/** Applies a provider failure to canonical state, per operation kind. */
-async function applyOperationFailure(
-  config: ServerConfig,
-  operation: ProviderOperation,
-  failure: { errorCode: string; errorMessage?: string },
-): Promise<void> {
-  switch (operation.operation) {
-    case 'connect':
-      await applyConnectFailure(config, operation, failure);
-      return;
-    case 'disconnect':
-      // The credential must not outlive a disconnect even if the provider
-      // webhook could not be removed — report it honestly instead.
-      await applyDisconnectResult(config, operation, {
-        webhookRemoved: false,
-        errorCode: failure.errorCode,
-        errorMessage: failure.errorMessage ?? null,
-      });
-      return;
-    case 'webhook_repair':
-      await applyWebhookRepairResult(config, operation, {
-        repaired: false,
-        errorCode: failure.errorCode,
-        errorMessage: failure.errorMessage ?? null,
-      });
-      return;
-    default:
-      await completeOperation(config, operation.id, {
-        status: 'failed',
-        errorCode: failure.errorCode,
-        errorMessage: failure.errorMessage,
-      });
-  }
-}
 
 /**
  * POST /media-ingest — raw provider bytes crossing the network boundary.

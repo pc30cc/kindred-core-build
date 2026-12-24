@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils';
 import { normalizeEmail, stripInvisible } from './normalizeCredentials';
 import { brandTokens } from '@/lib/brand';
 import { BrandImage } from '@/components/brand/BrandLogo';
-import { inAppRedirect } from '@/lib/inAppRedirect';
+import { inAppRedirect, withRedirect } from '@/lib/inAppRedirect';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -158,7 +158,7 @@ export default function MobileLoginPage() {
 
             <button
               type="button"
-              onClick={() => navigate('/auth/forgot-password')}
+              onClick={() => navigate(withRedirect('/auth/forgot-password', params.get('redirect')))}
               className="w-full text-center text-[15px] text-primary py-2 active:opacity-60"
             >
               {t('auth.forgotPassword')}

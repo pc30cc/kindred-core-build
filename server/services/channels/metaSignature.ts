@@ -18,12 +18,15 @@
  * then rests on the unguessable public integration id in the callback path,
  * as before) and a warning is logged once per integration — so existing
  * integrations keep working until an operator configures a secret. Once a
- * secret IS configured, a missing or wrong signature is rejected.
+ * secret IS configured, a missing or wrong signature is rejected, and the
+ * integration says so (recordSignatureCheck).
  */
 import crypto from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
 import { pluginCryptoReady, readPluginSecret } from '../plugins/secrets.js';
 import { botProvider } from '../../../shared/channels/botProviders.js';
+import { INVALID_SIGNATURE } from '../../../shared/plugins/state.js';
+import { updateIntegration, type ChannelIntegration } from './integrations.js';
 
 /** Dialects whose webhooks carry `X-Hub-Signature-256`. */
 export function isMetaSignedDialect(dialect: string): boolean {
@@ -86,6 +89,33 @@ export async function resolveMetaAppSecrets(
     if (own) return [own];
   }
   return platformMetaAppSecrets();
+}
+
+/** Refused webhooks are recorded once a minute, however fast Meta repeats them. */
+const RECORD_REFUSAL_EVERY_MS = 60_000;
+
+/**
+ * Keeps on the integration that its webhooks are refused (the App secret is
+ * wrong, so every message is lost while the connection looks fine), until the
+ * first one that is signed as it should be.
+ */
+export async function recordSignatureCheck(
+  config: ServerConfig,
+  integration: ChannelIntegration,
+  valid: boolean,
+): Promise<void> {
+  const refusedBefore = integration.last_error_code === INVALID_SIGNATURE;
+  if (valid) {
+    if (refusedBefore) await updateIntegration(config, integration.id, { last_error_code: null, last_error_at: null });
+    return;
+  }
+  // Not connected, or broken for a reason of its own: that is what there is to say.
+  if (integration.status !== 'connected') return;
+  if (refusedBefore && Date.now() - Date.parse(integration.last_error_at ?? '') < RECORD_REFUSAL_EVERY_MS) return;
+  await updateIntegration(config, integration.id, {
+    last_error_code: INVALID_SIGNATURE,
+    last_error_at: new Date().toISOString(),
+  });
 }
 
 const warnedUnsigned = new Set<string>();

@@ -33,7 +33,9 @@ import { SYSTEM_FOLDERS, isLabelFolder, type EmailFolder, type MailFolderSummary
 
 export class GmailLiveError extends Error {
   constructor(
-    readonly code: 'email_thread_not_found' | 'email_attachment_not_found' | 'email_provider_error' | 'email_not_connected' | 'email_rate_limited',
+    readonly code:
+      | 'email_thread_not_found' | 'email_attachment_not_found' | 'email_provider_error' | 'email_not_connected' | 'email_rate_limited'
+      | 'send_outcome_unknown',
     message?: string,
   ) {
     super(message || code);
@@ -650,6 +652,7 @@ async function sendGmailOnce(
       // No answer is not a refusal: Google may have taken it.
       if (err instanceof GmailError && (err.code === 'gmail_timeout' || err.code === 'gmail_network_error')) {
         progress.outcomeUnknown = true;
+        throw new GmailLiveError('send_outcome_unknown', err.message);
       }
       throw err;
     }

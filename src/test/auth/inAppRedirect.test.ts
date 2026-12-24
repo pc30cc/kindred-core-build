@@ -6,7 +6,7 @@
  * page's own scheme and host passes.
  */
 import { describe, it, expect } from 'vitest';
-import { inAppRedirect } from '@/lib/inAppRedirect';
+import { inAppRedirect, withRedirect } from '@/lib/inAppRedirect';
 
 const WEB = 'https://app.webyar.ai/auth/login?redirect=x';
 const IOS = 'capacitor://localhost/auth/login';
@@ -54,5 +54,17 @@ describe('inAppRedirect', () => {
   it('reads the page address by default', () => {
     expect(inAppRedirect('/app/inbox', '/app')).toBe('/app/inbox');
     expect(inAppRedirect('/\\evil.example', '/app')).toBe('/app');
+  });
+});
+
+describe('withRedirect', () => {
+  it('passes a path of this app on, and nothing else', () => {
+    const target = '/commerce/authorize?state=a b&x=1';
+    const handed = withRedirect('/auth/forgot-password?email=a%40b.co', target);
+    expect(new URLSearchParams(handed.split('?')[1]).get('email')).toBe('a@b.co');
+    expect(inAppRedirect(new URLSearchParams(handed.split('?')[1]).get('redirect'), '/app')).toBe('/commerce/authorize?state=a%20b&x=1');
+    expect(withRedirect('/auth/signup', null)).toBe('/auth/signup');
+    expect(withRedirect('/auth/signup', 'https://evil.example/')).toBe('/auth/signup');
+    expect(withRedirect('/auth/signup', '/\\evil.example')).toBe('/auth/signup');
   });
 });

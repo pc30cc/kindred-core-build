@@ -31,6 +31,7 @@ import { readInstallationSecret } from '../credentials.js';
 import { syncWhmcsContact } from './contact.js';
 import { publishOperatorEvent } from '../../realtime/publish.js';
 import { LEGACY_DIALECT, NEUTRAL_DIALECT } from '../pluginDialect.js';
+import { isSwitchedOff, type InstallationStatus } from '../storeSwitch.js';
 
 /** Longest an assertion may claim to live (exp - iat). */
 export const ASSERTION_MAX_TTL_S = 600;
@@ -151,16 +152,18 @@ export async function verifyAndBindWhmcsIdentity(
 
   // The installation named in the payload, in THIS workspace, still live, and
   // a WHMCS one. Never "the newest connection".
-  const { data: connection, error: connError } = await sb
+  const { data, error: connError } = await sb
     .from('commerce_connections')
-    .select('id, installation_id, provider_type, revoked_at')
+    .select('id, installation_id, provider_type, revoked_at, installation:workspace_plugin_installations(status)')
     .eq('workspace_id', workspaceId)
     .eq('installation_id', payload.iss)
     .eq('provider_type', WHMCS_PROVIDER)
     .is('revoked_at', null)
     .maybeSingle();
   if (connError) throw new Error(`commerce connection read failed: ${connError.message}`);
+  const connection = data as unknown as ({ id: string } & InstallationStatus) | null;
   if (!connection) throw new CommerceError('commerce_not_connected', 'no live WHMCS connection for this installation');
+  if (isSwitchedOff(connection)) throw new CommerceError('commerce_not_connected', 'switched off by the workspace');
 
   const secret = await readInstallationSecret(config, payload.iss);
   if (!secret) throw new CommerceError('commerce_not_connected', 'no installation credential');
@@ -191,7 +194,7 @@ export async function verifyAndBindWhmcsIdentity(
       }, { skipConversationChannel: true });
       for (const conversationId of result.conversationIds) {
         await publishOperatorEvent(config, {
-          kind: 'conversation_updated', workspace_id: workspaceId, conversation_id: conversationId,
+          kind: 'conversation_updated', workspace_id: workspaceId, conversation_id: conversationId, reason: 'contact_updated',
         });
       }
     }

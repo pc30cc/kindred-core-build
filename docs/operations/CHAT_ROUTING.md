@@ -91,7 +91,13 @@ visitor is asked the pre-chat form (the form they actually get: the Super
 Admin's policy, the plan and the workspace's own, timing not "never"; never
 on a channel), routing waits for it, once per conversation, and routes
 anyway two minutes later if the form never comes; a form sent, even empty,
-is never waited for again. An operator who takes the conversation during the
+is never waited for again. A messenger's customer who is asked for a
+department (two visible ones or more; Telegram, Bale, WhatsApp, Instagram) is
+waited for the same way: the tap routes the chat to that department, and two
+minutes without one route it to the whole team
+(`server/services/channels/telegram/departmentPicker.ts`). A message the
+messenger's away screen answered is routed too, so it waits for whoever comes
+first. An operator who takes the conversation during the
 wait ends it: the first reply's claim, the visitor outreach's and the Claim
 button clear `metadata.routing_pending` (`routing_pending_at` kept, so it is
 not held for the form again), and so does a routing run that finds it
@@ -413,7 +419,7 @@ per channel.
   | Website widget | «گفتگو به پایان رسید» and, where the template's rating is on, the card (when they ever wrote) | Within 60 s: back into that conversation, the line retracted. Later: a new conversation (the gated, counted branch) |
   | Telegram, Bale | Nothing | Within 600 s: back into that conversation. Later: a new conversation, which the bot treats as a first contact (the away screen, the department question again) |
   | WhatsApp, Instagram | Nothing | As Telegram. An operator who reopens it and answers more than 24 h after the customer's last message may be refused by Meta (no templates; out of scope) |
-  | X | Nothing | As Telegram (DMs are polled every 60 s, which the 600 s grace covers) |
+  | X | Nothing | As Telegram (DMs are read about every 65 s, which the 600 s grace covers; after a rush, or a refusal by X, up to 10 minutes apart) |
   | Platform support | The app's own end, from the status: closed from open or pending; a resolved one still reads resolved, with its resolve date (below) | Naming it within 600 s of a close from open or pending: back into it. Later, or a resolved one: refused with `conversation_ended`, as before; the app offers a new conversation |
   | Email inbox | Not a conversation; nothing changes | Nothing changes |
 
@@ -456,7 +462,8 @@ per channel.
     platform support (`INACTIVITY_CLOSE_CHANNEL_RACE_GRACE_SECONDS`; the SQL
     caps it at 600). It is measured when the backend processes the message,
     and a channel message waits in a queue first (a worker picks a job up
-    within 30 s, X is polled every 60 s, a failed job is retried).
+    within about 6 s, X is read every 65 s to 10 minutes, a failed job is
+    retried).
   - Since the widget's line reaches an open widget only after those 60
     seconds, a realtime widget never shows a line the server took back; a
     widget in polling mode can fetch it in between and keeps it on screen
@@ -527,9 +534,7 @@ per channel.
   `conversations_count` like any other; that path has no `max_conversations`
   gate (`docs/CONVERSATION_LIMIT_POLICY.md`).
 - **Out of scope** (owner, 2026-10-26; not built): a notice or a rating on a
-  channel; WhatsApp templates; a window per channel; the Telegram department
-  picker's key that hard-codes `telegram:` (a defect from before the close,
-  unrelated to it).
+  channel; WhatsApp templates; a window per channel.
 
 ## Rollout checklist
 

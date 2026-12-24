@@ -11,7 +11,9 @@
  *     job: it is not requeued for free every 30 s, resending each time;
  *   - a media reply whose second file failed resumes at that file;
  *   - a provider operation that no longer exists fails, it is not requeued;
- *   - a deployment problem hands the rest of the claimed batch back at once.
+ *   - a deployment problem hands the rest of the claimed batch back at once;
+ *   - a plugin switched off or removed meanwhile: nothing is sent, and the
+ *     message says which of the two it was.
  */
 import type { AddressInfo } from 'node:net';
 import express from 'express';
@@ -95,6 +97,11 @@ function startCore(): Promise<{ url: string; close: () => Promise<void> }> {
 
 type JobRow = Record<string, any>;
 
+/** What the worker's last look at the plugin's switch answers. */
+const plugin = { answer: { data: { status: 'installed' }, error: null } as { data: { status: string } | null; error: { message: string } | null } };
+/** The account the job is for, and whether its credential is still kept. */
+const account = { integration: { installation_id: 'inst', status: 'connected' } as { installation_id: string; status: string } | null, credential: true };
+
 /** channel_jobs as the worker sees it: claims, fenced updates, and the credential reads. */
 function fakeDb() {
   const jobs = new Map<string, JobRow>();
@@ -102,8 +109,9 @@ function fakeDb() {
   const builder = (table: string) => {
     const state: { op: string; values?: any; filters: Array<[string, unknown]>; returning: boolean } = { op: 'select', filters: [], returning: false };
     const run = async (single: boolean) => {
-      if (table === 'channel_integrations') return { data: { installation_id: 'inst', status: 'connected' }, error: null };
-      if (table === 'plugin_secrets') return { data: { algorithm: 'aes', nonce: 'n', ciphertext: 'c', auth_tag: 't' }, error: null };
+      if (table === 'channel_integrations') return { data: account.integration, error: null };
+      if (table === 'workspace_plugin_installations') return plugin.answer;
+      if (table === 'plugin_secrets') return { data: account.credential ? { algorithm: 'aes', nonce: 'n', ciphertext: 'c', auth_tag: 't' } : null, error: null };
       if (table !== 'channel_jobs' || state.op !== 'update') return { data: single ? null : [], error: null };
       const matched = [...jobs.values()].filter((row) => state.filters.every(([col, value]) => row[col] === value));
       for (const row of matched) Object.assign(row, structuredClone(state.values));
@@ -189,6 +197,8 @@ describe('chat replies reach the customer once', () => {
     provider.media = [];
     provider.mediaFailures = [];
     provider.nextId = 100;
+    plugin.answer = { data: { status: 'installed' }, error: null };
+    Object.assign(account, { integration: { installation_id: 'inst', status: 'connected' }, credential: true });
     __channelsWorkerTesting.configure({ sb: db.client, coreBaseUrl: server.url, coreSecret: SECRET });
   });
 
@@ -199,6 +209,13 @@ describe('chat replies reach the customer once', () => {
     expect(reports()).toEqual([expect.objectContaining({ message_id: MESSAGE_ID, outcome: 'sent', external_message_id: 101 })]);
     expect(db.jobs.get('job-1')).toMatchObject({ status: 'succeeded' });
     expect(db.jobs.get('job-1')!.payload[OUTBOUND_SENT]).toBeTruthy();
+  });
+
+  it('hands a long reply to the provider’s client whole: cutting it is the client’s work', async () => {
+    const text = 'word '.repeat(2000).trim();
+    db.add(textJob('job-long', { text }));
+    await __channelsWorkerTesting.processBatch();
+    expect(provider.texts).toEqual([expect.objectContaining({ text })]);
   });
 
   it('a report Core does not take (500) is retried without sending again', async () => {
@@ -266,6 +283,47 @@ describe('chat replies reach the customer once', () => {
     expect(provider.media.filter((m) => m.caption)).toHaveLength(1);
     expect(reports()).toEqual([expect.objectContaining({ outcome: 'sent', external_message_id: provider.nextId })]);
     expect(db.jobs.get('job-6')).toMatchObject({ status: 'succeeded' });
+  });
+
+  it('switched off since it was queued: a reply and a file are refused, a screen is dropped, and none is tried again', async () => {
+    plugin.answer = { data: { status: 'disabled' }, error: null };
+    db.add(textJob('job-10'));
+    db.add(mediaJob('job-11'));
+    db.add({
+      id: 'job-12', provider: 'telegram', job_type: 'provider_outbound_action', workspace_id: WORKSPACE_ID, integration_id: INTEGRATION_ID,
+      payload: { actions: [{ kind: 'send_message', chatId: '42', text: 'Menu' }] },
+    });
+    await __channelsWorkerTesting.processBatch();
+    expect([provider.texts, provider.media]).toEqual([[], []]);
+    expect(reports().filter((report) => report.message_id)).toEqual([
+      expect.objectContaining({ outcome: 'failed', error_code: 'plugin_paused' }),
+      expect.objectContaining({ outcome: 'failed', error_code: 'plugin_paused' }),
+    ]);
+
+    plugin.answer = { data: { status: 'installed' }, error: null };
+    await __channelsWorkerTesting.processBatch();
+    expect([provider.texts, provider.media]).toEqual([[], []]);
+  });
+
+  it.each([
+    ['was disconnected', { integration: { installation_id: 'inst', status: 'disconnected' } }],
+    ['is gone', { integration: null }],
+    ['has no credential any more', { credential: false }],
+  ])('an account that %s since: the reply says it is not connected, and is not tried again', async (_case, gone) => {
+    Object.assign(account, gone);
+    db.add(textJob('job-14'));
+    await __channelsWorkerTesting.processBatch();
+    await __channelsWorkerTesting.processBatch();
+    expect(provider.texts).toEqual([]);
+    expect(reports()).toEqual([expect.objectContaining({ message_id: MESSAGE_ID, outcome: 'failed', error_code: 'not_connected' })]);
+    expect(db.jobs.get('job-14')).toMatchObject({ status: 'failed' });
+  });
+
+  it('a switch that cannot be read stops nothing', async () => {
+    plugin.answer = { data: null, error: { message: 'connection lost' } };
+    db.add(textJob('job-13'));
+    await __channelsWorkerTesting.processBatch();
+    expect(provider.texts).toHaveLength(1);
   });
 
   it('a provider operation that no longer exists fails instead of looping', async () => {

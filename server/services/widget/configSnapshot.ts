@@ -982,18 +982,19 @@ const UNUSABLE_STORE_HEALTH: ReadonlySet<string> = new Set([
  * (commerce-tools/runner.ts, directRunner.ts, commerce/gateway.ts), read
  * from the row alone.
  *
- *  - a store-family provider (WHMCS is billing: no), not revoked, in a
- *    health the gateway accepts, with `orders.read` negotiated;
+ *  - a store-family provider (WHMCS is billing: no), not revoked and not
+ *    switched off in Plugins, in a health the gateway accepts, with
+ *    `orders.read` negotiated;
  *  - the owner allows orders, and, for an indexed store (WooCommerce), the
  *    customer's order history (the latest-order read) on a synced catalogue;
  *  - a direct store (OpenCart) only while the platform's OpenCart policy is
  *    on and does not switch orders off.
  */
 export function trackOrderEntitlementFor(
-  row: Pick<CommerceConnectionRow, 'provider_type' | 'revoked_at' | 'health' | 'capabilities' | 'permissions' | 'catalog_ready'> | null | undefined,
+  row: Pick<CommerceConnectionRow, 'provider_type' | 'revoked_at' | 'paused' | 'health' | 'capabilities' | 'permissions' | 'catalog_ready'> | null | undefined,
   openCartPolicy: { enabled: boolean; sections: Record<string, boolean> } | null,
 ): 'commerce_customer_history' | 'commerce_orders' | null {
-  if (!row || row.revoked_at) return null;
+  if (!row || row.revoked_at || row.paused) return null;
   const descriptor = getProviderDescriptor(String(row.provider_type ?? ''));
   if (!descriptor || descriptor.family !== 'store') return null;
   if (UNUSABLE_STORE_HEALTH.has(String(row.health ?? ''))) return null;
@@ -1048,8 +1049,8 @@ async function resolveStoreOrders(config: ServerConfig, workspaceId: string): Pr
  * Whether the workspace has a store the AI can answer "track my order" for
  * (trackOrderEntitlementFor + the plan), cached 60 s per workspace and
  * dropped on `widget:<ws>` (published on a connection's disconnect,
- * permission change and pairing; health flips ride the TTL). Never throws:
- * any failure reads as false.
+ * permission change, pairing and health change; what the sync worker finds
+ * rides the TTL). Never throws: any failure reads as false.
  */
 export async function getStoreOrders(config: ServerConfig, workspaceId: string): Promise<boolean> {
   const key = cacheKey(workspaceId);

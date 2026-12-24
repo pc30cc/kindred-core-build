@@ -5,131 +5,123 @@
  * Channels Worker can drive either provider through one dispatcher
  * (`worker/channels/botApi.ts`) with no protocol branching in the handlers.
  *
- * - The credential is a JSON envelope `{ phone_number_id, access_token }`,
- *   decrypted by the worker and NEVER logged or forwarded to Core.
+ * - The credential is a JSON envelope `{ phone_number_id, access_token,
+ *   business_account_id }`, decrypted by the worker and NEVER logged or
+ *   forwarded to Core.
  * - Errors are normalized onto `TelegramApiError` so retry/permanence
  *   classification stays identical across providers.
  */
 
 import { TelegramApiError, mediaDownloadError, type BotCredential } from '../telegram/client.js';
+import { callGraph, isAccountSubscribed, readMetaCredential, subscribeAccount, type GraphCaller } from '../meta/graph.js';
+import { sendInOrder, splitText, type OnPart, type TextPart } from '../replyParts.js';
+import { buttonTitle } from '../../../shared/channels/buttonTitle.js';
 import { assertPublicHttpUrl, fetchBytesBounded } from '../../../shared/net/boundedFetch.js';
+import { pluginErrorKeyOf } from '../../../shared/plugins/errorCodes.js';
 
-const GRAPH_ROOT = 'https://graph.facebook.com';
-const GRAPH_VERSION = 'v21.0';
-const DEFAULT_TIMEOUT_MS = 20_000;
-
-export type WhatsAppCredential = {
+type WhatsAppCredential = GraphCaller & {
   phoneNumberId: string;
-  accessToken: string;
+  /** Missing on numbers connected before it was asked for. */
   businessAccountId: string | null;
-  apiRoot: string;
 };
 
-/** Redacts a Meta access token from any string before it is surfaced. */
-export function redactWhatsAppToken(text: string): string {
-  return text.replace(/EA[A-Za-z0-9]{20,}/g, '[REDACTED_ACCESS_TOKEN]');
-}
-
-export function parseWhatsAppCredential(credential: BotCredential): WhatsAppCredential {
-  const raw = typeof credential === 'string' ? credential : credential.token;
-  const apiRoot = (typeof credential === 'string' ? GRAPH_ROOT : credential.apiRoot || GRAPH_ROOT).replace(
-    /\/+$/,
-    '',
-  );
-  let parsed: { phone_number_id?: unknown; access_token?: unknown; business_account_id?: unknown } | null;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new TelegramApiError('WhatsApp credential is not a valid JSON envelope', 400, null, null, false);
-  }
-  const phoneNumberId = String(parsed?.phone_number_id ?? '').trim();
-  const accessToken = String(parsed?.access_token ?? '').trim();
-  if (!phoneNumberId || !accessToken) {
-    throw new TelegramApiError('WhatsApp credential is missing phone_number_id or access_token', 400, null, null, false);
-  }
-  return {
-    phoneNumberId,
-    accessToken,
-    businessAccountId: parsed?.business_account_id ? String(parsed.business_account_id) : null,
-    apiRoot,
-  };
-}
-
-async function graph<T = unknown>(
-  cred: WhatsAppCredential,
-  method: 'GET' | 'POST',
-  path: string,
-  body?: Record<string, unknown>,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
-): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const url = `${cred.apiRoot}/${GRAPH_VERSION}/${path.replace(/^\/+/, '')}`;
-
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method,
-      headers: {
-        Authorization: `Bearer ${cred.accessToken}`,
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
-    });
-  } catch (err) {
-    throw new TelegramApiError(
-      `WhatsApp transport failure on ${path}: ${redactWhatsAppToken(String((err as Error).message))}`,
-      0,
-      null,
-      null,
-      true,
-    );
-  } finally {
-    clearTimeout(timer);
-  }
-
-  const raw = await response.text();
-  let parsed: { error?: { code?: unknown; message?: unknown } } | null = null;
-  try {
-    parsed = raw ? JSON.parse(raw) : null;
-  } catch {
-    /* handled below */
-  }
-
-  if (!response.ok || parsed?.error) {
-    const error = parsed?.error ?? {};
-    const code: number | null = typeof error?.code === 'number' ? error.code : null;
-    const description = redactWhatsAppToken(String(error?.message ?? raw ?? 'unknown error')).slice(0, 500);
-    // 4 = app rate limit, 80007 = business rate limit, 131048 = spam throttle.
-    const retryable =
-      response.status === 429 || response.status >= 500 || code === 4 || code === 80007 || code === 131048;
-    throw new TelegramApiError(
-      `WhatsApp ${path} failed [${response.status}]: ${description}`,
-      response.status,
-      code,
-      null,
-      retryable,
-    );
-  }
-
-  return parsed as T;
+function parseCredential(credential: BotCredential): WhatsAppCredential {
+  const { caller, accountId, id } = readMetaCredential(credential, 'whatsapp', 'phone_number_id');
+  return { ...caller, phoneNumberId: accountId, businessAccountId: id('business_account_id') };
 }
 
 // ── identity ──────────────────────────────────────────────────────────
 
+/** What the platform reads of a phone number. */
+type PhoneNumber = {
+  display_phone_number?: string;
+  verified_name?: string;
+  code_verification_status?: string;
+  platform_type?: string;
+};
+
+async function readNumber(cred: WhatsAppCredential): Promise<PhoneNumber> {
+  const fields = 'display_phone_number,verified_name,code_verification_status,platform_type';
+  return (await callGraph<PhoneNumber | null>(cred, 'GET', `${cred.phoneNumberId}?fields=${fields}`)) ?? {};
+}
+
 export async function getMe(credential: BotCredential) {
-  const cred = parseWhatsAppCredential(credential);
-  const profile = await graph<{ display_phone_number?: string; verified_name?: string } | null>(
-    cred,
-    'GET',
-    `${cred.phoneNumberId}?fields=display_phone_number,verified_name,quality_rating`,
-  );
+  const cred = parseCredential(credential);
+  const number = await readNumber(cred);
   return {
     id: cred.phoneNumberId,
-    username: profile?.display_phone_number ?? null,
-    firstName: profile?.verified_name ?? null,
+    username: number.display_phone_number ?? null,
+    firstName: number.verified_name ?? null,
   };
+}
+
+// ── set-up: registration and subscription ─────────────────────────────
+
+/** `platform_type` of a number the Cloud API does not serve: nothing goes in or out. */
+const NOT_ON_CLOUD_API = ['NOT_APPLICABLE', 'ON_PREMISE'];
+
+/**
+ * The two steps between a valid credential and a number that works: the number
+ * is registered with the Cloud API, and its Business account is subscribed to
+ * the owner's app. Safe to repeat. Throws when the number cannot be used;
+ * `warning` names a step that stays open.
+ */
+export async function finishSetup(
+  credential: BotCredential,
+  options: { registrationPin: string | null },
+): Promise<{ warning: string | null }> {
+  const cred = parseCredential(credential);
+  const number = await readNumber(cred);
+  if (NOT_ON_CLOUD_API.includes(number.platform_type ?? '')) {
+    // Meta registers a confirmed number only, whatever the PIN.
+    if (number.code_verification_status === 'NOT_VERIFIED') {
+      throw refusal('number_not_verified', 'the phone number is not verified at Meta');
+    }
+    if (!options.registrationPin) {
+      throw refusal('number_not_registered', 'the phone number is not registered with the Cloud API');
+    }
+    await register(cred, options.registrationPin);
+  }
+  return {
+    warning: cred.businessAccountId ? await subscribeAccount(cred, `${cred.businessAccountId}/subscribed_apps`) : null,
+  };
+}
+
+/** The same two facts, only read; null where Meta does not say. */
+export async function inspectSetup(
+  credential: BotCredential,
+): Promise<{ registered: boolean | null; subscribed: boolean | null }> {
+  const cred = parseCredential(credential);
+  const { platform_type: platform } = await readNumber(cred);
+  return {
+    registered: platform ? !NOT_ON_CLOUD_API.includes(platform) : null,
+    subscribed: cred.businessAccountId ? await isAccountSubscribed(cred, cred.businessAccountId) : null,
+  };
+}
+
+/** Refusals of `/register` that have words of their own; any other is `registration_failed`. */
+const REGISTRATION_REFUSALS = [
+  'registration_pin_invalid',
+  'registration_rate_limited',
+  'number_not_verified',
+  'permission_missing',
+];
+
+async function register(cred: WhatsAppCredential, pin: string): Promise<void> {
+  try {
+    await callGraph(cred, 'POST', `${cred.phoneNumberId}/register`, { messaging_product: 'whatsapp', pin });
+  } catch (err) {
+    if (!(err instanceof TelegramApiError) || err.retryable) throw err;
+    const key = pluginErrorKeyOf(err.reason);
+    throw refusal(
+      key && REGISTRATION_REFUSALS.includes(key) ? key : 'registration_failed',
+      err.message.split(pin).join('[PIN]'),
+    );
+  }
+}
+
+function refusal(reason: string, message: string): TelegramApiError {
+  return new TelegramApiError(`WhatsApp: ${message}`, 400, null, null, false, reason);
 }
 
 // ── webhook lifecycle (owned by the Meta app dashboard) ───────────────
@@ -156,8 +148,36 @@ export async function getWebhookInfo() {
 /** One button of a Bot-API inline or reply keyboard, as far as it is read here. */
 type KeyboardButtonLike = { text?: unknown; callback_data?: unknown };
 
-/** The part of a Cloud API `/messages` response read here. */
-type SendResult = { messages?: Array<{ id?: number }> } | null;
+/** Cloud API's own limits, in characters. */
+const TEXT_LIMIT = 4096;
+const CAPTION_LIMIT = 1024;
+const INTERACTIVE_BODY_LIMIT = 1024;
+const characters = (character: string) => character.length;
+
+/** One message to one customer. Answers Meta's id of it (`wamid…`). */
+async function send(
+  cred: WhatsAppCredential,
+  chatId: number | string,
+  message: Record<string, unknown>,
+): Promise<{ message_id: number | string }> {
+  const customer = String(chatId);
+  const result = await callGraph<{ messages?: Array<{ id?: string }> } | null>(cred, 'POST', `${cred.phoneNumberId}/messages`, {
+    messaging_product: 'whatsapp',
+    // A customer who wrote under a username has no number we may know, only an
+    // id Meta gives this business; it is addressed in a field of its own.
+    ...(/^\d+$/.test(customer) ? { to: customer } : { recipient: customer }),
+    ...message,
+  });
+  return { message_id: result?.messages?.[0]?.id ?? 0 };
+}
+
+const textMessage = (body: string): Record<string, unknown> => ({ type: 'text', text: { body, preview_url: false } });
+
+/** The button that opens a list, in the words Core sent along. Meta takes 20 characters and no emoji there. */
+function listButton(label: unknown): string {
+  const words = String(label ?? '').replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '').replace(/\s+/g, ' ').trim();
+  return buttonTitle(words) || 'Menu';
+}
 
 /**
  * Translates a Bot-API keyboard into a WhatsApp interactive payload.
@@ -183,13 +203,13 @@ export function interactiveFromReplyMarkup(
       const label = String(button?.text ?? '').trim();
       if (!label) return null;
       const id = String(button?.callback_data ?? label).slice(0, 200);
-      return { id, label: label.slice(0, 20), description: String(button?.text ?? '').slice(0, 72) };
+      return { id, label: buttonTitle(label), description: buttonTitle(label, 72) };
     })
     .filter(Boolean) as Array<{ id: string; label: string; description: string }>;
 
   if (buttons.length === 0) return null;
 
-  const body = { text: text.slice(0, 1024) || '…' };
+  const body = { text };
 
   if (buttons.length <= 3) {
     return {
@@ -205,10 +225,9 @@ export function interactiveFromReplyMarkup(
     type: 'list',
     body,
     action: {
-      button: 'Menu',
+      button: listButton(replyMarkup.list_label),
       sections: [
         {
-          title: 'Menu',
           rows: buttons.slice(0, 10).map((b) => ({
             id: b.id,
             title: b.label,
@@ -220,6 +239,27 @@ export function interactiveFromReplyMarkup(
   };
 }
 
+/**
+ * The messages one reply needs. Buttons hang on a body of 1,024 characters at
+ * most, so a longer text goes out before it and only its end carries them.
+ */
+function messagesOf(text: string, replyMarkup: Record<string, unknown> | undefined): Array<{ message: Record<string, unknown>; left: string }> {
+  const parts = splitText(text, TEXT_LIMIT, characters);
+  if (!parts.length) parts.push({ text: '…', left: '' });
+  const last = parts[parts.length - 1].text;
+  const end = splitText(last, INTERACTIVE_BODY_LIMIT, characters).pop()?.text ?? last;
+  const interactive = interactiveFromReplyMarkup(end, replyMarkup);
+  if (!interactive) return parts.map(asTextMessage);
+  const before = last.slice(0, last.length - end.length).trimEnd();
+  return [
+    ...parts.slice(0, -1).map(asTextMessage),
+    ...(before ? [asTextMessage({ text: before, left: end })] : []),
+    { message: { type: 'interactive', interactive }, left: '' },
+  ];
+}
+
+const asTextMessage = ({ text, left }: TextPart) => ({ message: textMessage(text), left });
+
 export async function sendMessage(
   credential: BotCredential,
   input: {
@@ -228,22 +268,15 @@ export async function sendMessage(
     replyToMessageId?: number;
     parseMode?: 'HTML' | 'MarkdownV2';
     replyMarkup?: Record<string, unknown>;
+    onPart?: OnPart;
   },
-): Promise<{ message_id: number }> {
-  const cred = parseWhatsAppCredential(credential);
-  const interactive = interactiveFromReplyMarkup(input.text, input.replyMarkup);
-
-  const payload: Record<string, unknown> = interactive
-    ? { messaging_product: 'whatsapp', to: String(input.chatId), type: 'interactive', interactive }
-    : {
-        messaging_product: 'whatsapp',
-        to: String(input.chatId),
-        type: 'text',
-        text: { body: input.text.slice(0, 4096), preview_url: false },
-      };
-
-  const result = await graph<SendResult>(cred, 'POST', `${cred.phoneNumberId}/messages`, payload);
-  return { message_id: result?.messages?.[0]?.id ?? 0 };
+): Promise<{ message_id: number | string }> {
+  const cred = parseCredential(credential);
+  const sent = await sendInOrder(
+    messagesOf(input.text, input.replyMarkup).map(({ message, left }) => ({ left, send: () => send(cred, input.chatId, message) })),
+    input.onPart,
+  );
+  return sent[sent.length - 1];
 }
 
 /** Cloud API has no free-standing typing signal; deliberately a no-op. */
@@ -267,14 +300,14 @@ export async function getFile(
   credential: BotCredential,
   mediaId: string,
 ): Promise<{ file_path: string; file_size?: number }> {
-  const cred = parseWhatsAppCredential(credential);
+  const cred = parseCredential(credential);
   // The media id comes from the (unsigned) webhook body and is interpolated
   // into a Graph path that is called WITH our access token — anything but a
   // plain numeric id could steer that call to another Graph edge.
   if (!/^\d{1,32}$/.test(String(mediaId ?? ''))) {
     throw new TelegramApiError('WhatsApp media id is invalid', 400, null, null, false);
   }
-  const meta = await graph<{ url?: unknown; file_size?: unknown } | null>(cred, 'GET', mediaId);
+  const meta = await callGraph<{ url?: unknown; file_size?: unknown } | null>(cred, 'GET', mediaId);
   if (!meta?.url) {
     throw new TelegramApiError('WhatsApp media has no download URL', 404, null, null, false);
   }
@@ -286,7 +319,7 @@ export async function downloadFile(
   filePath: string,
   maxBytes: number,
 ): Promise<Uint8Array> {
-  const cred = parseWhatsAppCredential(credential);
+  const cred = parseCredential(credential);
   // `file_path` is the absolute, short-lived Graph CDN URL returned by getFile.
   if (!/^https:\/\//i.test(filePath)) {
     throw new TelegramApiError('WhatsApp media URL is not https', 400, null, null, false);
@@ -323,20 +356,29 @@ const MEDIA_TYPES: Record<string, string> = {
 
 export async function sendMedia(
   credential: BotCredential,
-  input: { chatId: number | string; kind: string; url: string; caption?: string | null },
-): Promise<{ message_id: number }> {
-  const cred = parseWhatsAppCredential(credential);
+  input: { chatId: number | string; kind: string; url: string; fileName?: string | null; caption?: string | null; onPart?: OnPart },
+): Promise<{ message_id: number | string }> {
+  const cred = parseCredential(credential);
   const type = MEDIA_TYPES[String(input.kind ?? '').toLowerCase()] ?? 'document';
-  const media: Record<string, unknown> = { link: input.url };
-  if (input.caption && type !== 'audio') media.caption = input.caption.slice(0, 1024);
+  const text = (input.caption ?? '').trim();
+  // An audio message has no caption; what does not fit in one follows as text.
+  const caption = type === 'audio' ? undefined : splitText(text, CAPTION_LIMIT, characters)[0];
+  const left = caption ? caption.left : text;
+  const file = {
+    link: input.url,
+    ...(caption ? { caption: caption.text } : {}),
+    // Without a name WhatsApp shows the customer the end of our address.
+    ...(type === 'document' && input.fileName ? { filename: input.fileName } : {}),
+  };
 
-  const result = await graph<SendResult>(cred, 'POST', `${cred.phoneNumberId}/messages`, {
-    messaging_product: 'whatsapp',
-    to: String(input.chatId),
-    type,
-    [type]: media,
-  });
-  return { message_id: result?.messages?.[0]?.id ?? 0 };
+  const [media] = await sendInOrder(
+    [
+      { message: { type, [type]: file }, left },
+      ...splitText(left, TEXT_LIMIT, characters).map(asTextMessage),
+    ].map((part) => ({ left: part.left, send: () => send(cred, input.chatId, part.message) })),
+    input.onPart,
+  );
+  return media;
 }
 
 // ── business profile (WhatsApp's equivalent of bot branding) ──────────
@@ -346,16 +388,16 @@ export async function setMyName(): Promise<void> {
 }
 
 export async function setMyShortDescription(credential: BotCredential, about: string): Promise<void> {
-  const cred = parseWhatsAppCredential(credential);
-  await graph(cred, 'POST', `${cred.phoneNumberId}/whatsapp_business_profile`, {
+  const cred = parseCredential(credential);
+  await callGraph(cred, 'POST', `${cred.phoneNumberId}/whatsapp_business_profile`, {
     messaging_product: 'whatsapp',
     about: about.slice(0, 139),
   });
 }
 
 export async function setMyDescription(credential: BotCredential, description: string): Promise<void> {
-  const cred = parseWhatsAppCredential(credential);
-  await graph(cred, 'POST', `${cred.phoneNumberId}/whatsapp_business_profile`, {
+  const cred = parseCredential(credential);
+  await callGraph(cred, 'POST', `${cred.phoneNumberId}/whatsapp_business_profile`, {
     messaging_product: 'whatsapp',
     description: description.slice(0, 512),
   });

@@ -11,7 +11,7 @@ import { emitInvitationChanged } from '@/lib/call-invitations-events';
 import { emitCallEnded } from '@/lib/call-end-events';
 import { useGeoEnrichmentRealtime } from '@/hooks/useGeoEnrichmentRealtime';
 import { useVisitorPresenceForConversation } from '@/hooks/useVisitorPresence';
-import { conversationsApi, newClientMessageId } from '@/lib/conversations-api';
+import { conversationsApi } from '@/lib/conversations-api';
 import { useQueryClient } from '@tanstack/react-query';
 import { useIsGlobalAdmin } from '@/hooks/useAdmin';
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
@@ -78,10 +78,13 @@ import { useProfile } from '@/hooks/useProfile';
 import { Zap } from 'lucide-react';
 import { OperatorSilhouette, WorkspaceGlyph } from '@/components/ui/avatar-glyphs';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
-import { MessageAttachmentView, humanSize } from '@/components/inbox/MessageAttachmentView';
+import { FileOnTheWay, MessageAttachmentView, humanSize } from '@/components/inbox/MessageAttachmentView';
+import { MessageText } from '@/components/inbox/MessageText';
+import { NO_FILE, useReplyBox, type ReplyFile } from '@/components/inbox/replyBox';
 import { ChannelBadge, ChannelIdentityCard, resolveChannelKey } from '@/components/inbox/ChannelBadge';
 import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
 import { ContactDrawer } from '@/features/contacts/ContactDrawer';
+import { ReplyNotDelivered } from '@/features/plugins/ReplyNotDelivered';
 import { threadOnScreen, useKeepThreadSeen } from '@/features/notifications/keepThreadSeen';
 import { PresenceBadge, PresenceDot } from '@/components/inbox/PresenceIndicator';
 import { formatTime, formatLongDate, formatRelative, formatDateTime } from '@/lib/date';
@@ -329,7 +332,6 @@ export default function InboxPage() {
     writeStoredInboxScope(next);
   }, []);
   const scope: InboxScope = effectiveInboxScope(wsRole, inboxScope);
-  const [message, setMessage] = useState('');
   const [search, setSearch] = useState('');
   const isArt = isArtFamilyTheme(usePanelTheme().theme);
   // Art: below 1024px the details are a drawer over the thread, so they wait
@@ -479,7 +481,7 @@ export default function InboxPage() {
   const react = useMessageReaction(selectedId ?? undefined, workspace?.id, () => {
     toast({ title: t('inbox.reactionFailed'), variant: 'destructive' });
   });
-  const sendMessage = useSendMessage(selectedId ?? undefined, workspace?.id);
+  const sendMessage = useSendMessage();
   const updateConv = useUpdateConversation();
   const deleteAll = useDeleteAllConversations();
   const markSeen = useMarkConversationSeen();
@@ -502,6 +504,8 @@ export default function InboxPage() {
   // the chat on their screen. Only while it is on screen (threadOnScreen):
   // under the Colleagues view, or behind the list on a phone, it stays unread.
   const onScreen = threadOnScreen({ selectedId, view: extraChip, isDesktop, showList: showMobileList });
+  // What is written to this customer, and the one file beside it.
+  const { text: message, setText: setMessage, file: att, setFile: setAtt, takeReply, takeSuggestion } = useReplyBox(selectedId, onScreen);
   const keepSeen = useKeepThreadSeen(onScreen ? selectedId : null, markSeen.mutate);
   // The same thread back on screen: what arrived meanwhile is read once (a
   // new selection is marked by the effect above).
@@ -682,6 +686,7 @@ export default function InboxPage() {
   /* Human Guidance UX — guidance surfaces (composer mode switch + sidebar
      viewer) exist only while the AI still owns the conversation. */
   const aiManagedConversation = metaOf(selected).ai_state === 'ai_managed';
+  const customer = { name: conversationTitle(selected, t, locale), channel: metaOf(selected).channel };
 
 
 
@@ -707,9 +712,16 @@ export default function InboxPage() {
     const inList = conversations.some(c => c.id === selectedId);
     if (inList) return;
     if (activeCallConversationId === selectedId) return;
+    // An address names no queue, and the main one leaves out what the AI holds.
+    if (pendingScrollConvRef.current === selectedId) {
+      const inAiQueue = queue === 'main' && aiTabAllowed;
+      updateUrl({ queue: inAiQueue ? 'automated' : null });
+      if (inAiQueue) return;
+      pendingScrollConvRef.current = null;
+    }
     setSelectedId(null);
     setShowMobileList(true);
-  }, [conversations, isStaleConvos, selectedId, activeCallConversationId]);
+  }, [conversations, isStaleConvos, selectedId, activeCallConversationId, queue, aiTabAllowed, updateUrl]);
 
   // Deep-link scroll: once the target conversation is rendered in the list,
   // bring it into view (centered) so the operator lands right on it.
@@ -718,9 +730,8 @@ export default function InboxPage() {
     if (!target || !conversations) return;
     if (!conversations.some(c => c.id === target)) return;
     const raf = requestAnimationFrame(() => {
-      const el = document.querySelector<HTMLElement>(`[data-conv-id="${target}"]`);
-      if (!el) return;
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      document.querySelector<HTMLElement>(`[data-conv-id="${target}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      // Drawn or not (a search may hide it), its queue is found.
       pendingScrollConvRef.current = null;
     });
     return () => cancelAnimationFrame(raf);
@@ -742,24 +753,7 @@ export default function InboxPage() {
   // ─── Phase 2 — Operator attachment composer state ───
   // Single pending attachment per draft (mirrors widget's design).
   // State machine: idle → uploading → ready → (sent → idle) | error
-  type AttState = {
-    file: File | null;
-    attachmentId: string | null;
-    fileName: string;
-    mimeType: string;
-    sizeBytes: number;
-    status: 'idle' | 'uploading' | 'ready' | 'error';
-    progress: number;
-    error: string;
-  };
-  const initialAttState: AttState = {
-    file: null, attachmentId: null, fileName: '', mimeType: '',
-    sizeBytes: 0, status: 'idle', progress: 0, error: '',
-  };
-  const [att, setAtt] = useState<AttState>(initialAttState);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const resetAttachment = useCallback(() => setAtt(initialAttState), []);
 
   const beginUpload = useCallback(async (file: File) => {
     if (!workspace?.id) return;
@@ -783,29 +777,32 @@ export default function InboxPage() {
       file, attachmentId: null, fileName: file.name, mimeType: file.type,
       sizeBytes: file.size, status: 'uploading', progress: 5, error: '',
     });
+    // Only while this file is still the one picked.
+    const update = (change: (now: ReplyFile) => Partial<ReplyFile>) =>
+      setAtt((now) => (now.file === file ? { ...now, ...change(now) } : now));
     try {
       const init = await conversationsApi.initAttachment({
         workspace_id: workspace.id,
         conversation_id: selectedId ?? null,
         file,
       });
-      setAtt((s) => ({ ...s, attachmentId: init.attachment_id, progress: 20 }));
+      update(() => ({ attachmentId: init.attachment_id, progress: 20 }));
       await conversationsApi.uploadAttachment({
         workspace_id: workspace.id,
         attachment_id: init.attachment_id,
         file,
-        onProgress: (pct) => setAtt((s) => ({ ...s, progress: Math.max(s.progress, pct) })),
+        onProgress: (pct) => update((now) => ({ progress: Math.max(now.progress, pct) })),
       });
-      setAtt((s) => ({ ...s, status: 'ready', progress: 100 }));
+      update(() => ({ status: 'ready', progress: 100 }));
     } catch (e) {
-      setAtt((s) => ({ ...s, status: 'error', error: errorText(e) || 'Upload failed' }));
+      update(() => ({ status: 'error', error: errorText(e) || 'Upload failed' }));
       toast({
         title: t('inbox.attachUploadFailed') || 'Upload failed',
         description: errorText(e) || '',
         variant: 'destructive',
       });
     }
-  }, [workspace?.id, selectedId, t]);
+  }, [workspace?.id, selectedId, setAtt, t]);
 
   const onFilePicked: React.ChangeEventHandler<HTMLInputElement> = (e) => {
     const file = e.target.files?.[0];
@@ -818,14 +815,15 @@ export default function InboxPage() {
   }, [att.file, beginUpload]);
 
   const removeAttachment = useCallback(() => {
-    if (att.attachmentId && workspace?.id) {
+    // Not one that left already: a message the customer has may hold it.
+    if (att.attachmentId && !att.sentOnce && workspace?.id) {
       // Best-effort cleanup; ignore failures.
       conversationsApi.deleteAttachment({
         workspace_id: workspace.id, attachment_id: att.attachmentId,
       }).catch(() => {});
     }
-    resetAttachment();
-  }, [att.attachmentId, workspace?.id, resetAttachment]);
+    setAtt(NO_FILE);
+  }, [att.attachmentId, att.sentOnce, workspace?.id, setAtt]);
 
   // Phase 1 — operator typing emit (throttled to ≤1 publish per 2s while typing).
   // Declared early so the canned-responses onMessageChange can reference it.
@@ -930,7 +928,7 @@ export default function InboxPage() {
       // Slash got cancelled (user deleted '/' or typed a space).
       closePicker();
     }
-  }, [detectSlashTrigger, emitTyping, pickerSlash, closePicker]);
+  }, [detectSlashTrigger, emitTyping, pickerSlash, closePicker, setMessage]);
 
   // Insert a canned row into the current draft.
   const insertCanned = useCallback((row: CannedResponse) => {
@@ -984,7 +982,7 @@ export default function InboxPage() {
       return next;
     });
     closePicker();
-  }, [closePicker, pickerSlash, profile?.full_name, profile?.email, selected?.contacts, user?.email, workspace?.name]);
+  }, [closePicker, pickerSlash, profile?.full_name, profile?.email, selected?.contacts, setMessage, user?.email, workspace?.name]);
 
   // Fire track-use only for inserted rows whose body is still present in the
   // final sent message. We DO NOT track on preview / open / browse.
@@ -1084,10 +1082,8 @@ export default function InboxPage() {
     att.status === 'uploading' ||
     (!message.trim() && att.status !== 'ready');
 
-  const pendingSendKeyRef = useRef<string | null>(null);
-
   const handleSend = async (actionOverride?: PostSendAction) => {
-    if (!selectedId || !user) return;
+    if (!selectedId || !user || !workspace?.id) return;
     const hasText = message.trim().length > 0;
     const hasAttachment = att.status === 'ready' && !!att.attachmentId;
     if (!hasText && !hasAttachment) return;
@@ -1107,24 +1103,17 @@ export default function InboxPage() {
     // Reopen a closed conversation before the reply goes in; if that fails
     // the draft stays where it is.
     if (selectedClosed && !(await reopenSelected())) return;
-    // Snapshot draft, then clear UI immediately so the operator can keep
-    // typing without waiting on the network round-trip. The realtime
-    // publish + React-Query invalidate (in useSendMessage.onSuccess) will
-    // reconcile the message into the thread within milliseconds.
-    const draftBody = message;
-    const draftAttachmentId = hasAttachment ? att.attachmentId : null;
-    // One idempotency key per logical message. It survives a failed attempt so
-    // that retrying the restored draft can never deliver the message twice.
-    const clientMessageId = pendingSendKeyRef.current ?? newClientMessageId();
-    pendingSendKeyRef.current = clientMessageId;
-    setMessage('');
-    resetAttachment();
-    flushPendingTrackUse(draftBody);
+    // The box is emptied at once, so the operator can keep typing without
+    // waiting on the network round-trip. The realtime publish + React-Query
+    // invalidate (in useSendMessage) reconcile the message into the thread
+    // within milliseconds; if it is refused, it comes back into the box.
+    const reply = takeReply(customer);
+    if (!reply) return;
+    flushPendingTrackUse(reply.body);
     sendMessage.mutate(
       {
-        body: draftBody,
-        attachmentId: draftAttachmentId,
-        clientMessageId,
+        ...reply,
+        workspaceId: workspace.id,
         // Internal notes never travel through this composer path, and the
         // status transition is applied server-side only after the message row
         // really exists — a failed send leaves the status untouched.
@@ -1133,7 +1122,6 @@ export default function InboxPage() {
       {
         onSuccess: (sent: unknown) => {
           const res = sent as { post_send?: { changed?: boolean; blocked?: string | null } } | null;
-          pendingSendKeyRef.current = null;
           const action = actionOverride ?? sendAction;
           if (action === 'none') return;
           // Status buckets changed → refresh tab counters immediately, and
@@ -1154,25 +1142,19 @@ export default function InboxPage() {
             });
           }
         },
-        onError: () => {
-          // Restore draft on failure so the operator can retry without
-          // losing what they typed.
-          setMessage(draftBody);
-        },
       },
     );
 
 
   };
 
-  // Reset visitor typing indicator + pending attachment when switching conversations.
+  // Reset visitor typing indicator when switching conversations.
   useEffect(() => {
     setComposerMode('reply');
     setGuidanceRequestId(null);
     setVisitorTypingUntil(0);
     lastTypingSentRef.current = 0;
-    resetAttachment();
-  }, [selectedId, resetAttachment]);
+  }, [selectedId]);
 
   const getInitials = (name?: string | null, email?: string | null) => {
     if (name) return name.charAt(0).toUpperCase();
@@ -2614,6 +2596,7 @@ export default function InboxPage() {
                             </div>
                           );
                         })()}
+                        <FileOnTheWay metadata={msg.metadata} since={msg.created_at} t={t} />
 
                         {(() => {
                           // Quoted replies arrive as leading "> author: text" lines.
@@ -2632,7 +2615,7 @@ export default function InboxPage() {
                             // interface only (I-04), so an order code «A1234»
                             // stays copyable.
                             return raw ? (
-                              <p data-latin-digits="" className={cn((msg as { attachment?: unknown }).attachment ? 'mt-2' : '', 'whitespace-pre-wrap break-words')}>{raw}</p>
+                              <p data-latin-digits="" className={cn((msg as { attachment?: unknown }).attachment ? 'mt-2' : '', 'whitespace-pre-wrap [overflow-wrap:anywhere]')}><MessageText text={raw} /></p>
                             ) : null;
                           }
                           const qText = quoteLines.join('\n').trim();
@@ -2648,9 +2631,9 @@ export default function InboxPage() {
                                   : 'bg-background/70 border-primary/60 text-muted-foreground',
                               )}>
                                 {qAuthor && <div data-latin-digits="" className="font-semibold text-[11px] mb-0.5 opacity-90">{qAuthor}</div>}
-                                <div data-latin-digits="" className="line-clamp-3 whitespace-pre-wrap break-words">{qBody}</div>
+                                <div data-latin-digits="" className="line-clamp-3 whitespace-pre-wrap [overflow-wrap:anywhere]">{qBody}</div>
                               </div>
-                              {rest && <p data-latin-digits="" className="whitespace-pre-wrap break-words">{rest}</p>}
+                              {rest && <p data-latin-digits="" className="whitespace-pre-wrap [overflow-wrap:anywhere]"><MessageText text={rest} /></p>}
                             </>
                           );
                         })()}
@@ -2704,6 +2687,9 @@ export default function InboxPage() {
                           align={isAgent ? 'end' : 'start'}
                         />
                       ) : null}
+                      {isAgent && (
+                        <ReplyNotDelivered metadata={meta} channel={metaOf(selected).channel} showReason={showMeta} className="text-start" />
+                      )}
                       {/* Name + time strip below the LAST bubble of a streak */}
                       {showMeta && (
                         <div className={cn(
@@ -2764,7 +2750,8 @@ export default function InboxPage() {
             {/* ── Input Area ── */}
             <div
               data-inbox="composer"
-              className="border-t border-border px-3 py-3 bg-card/60 shrink-0"
+              // The AI's box is tall: on a small phone it scrolls. The reply box may not, its pickers open above it.
+              className={cn('border-t border-border px-3 py-3 bg-card/60', aiManagedConversation ? 'min-h-0 overflow-y-auto' : 'shrink-0')}
               style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
               dir={dir}
             >
@@ -2786,21 +2773,11 @@ export default function InboxPage() {
                   
                   onSendNow={async (text, action) => {
                     if (selectedClosed && !(await reopenSelected())) return false;
-                    return new Promise<boolean>((resolve) => {
-                      if (!user) { resolve(false); return; }
-                      sendMessage.mutate(
-                        {
-                          body: text,
-                          attachmentId: null,
-                          clientMessageId: newClientMessageId(),
-                          postSendAction: action ?? sendAction,
-                        },
-                        {
-                          onSuccess: () => resolve(true),
-                          onError: () => resolve(false),
-                        },
-                      );
-                    });
+                    if (!user || !workspace?.id) return false;
+                    const reply = takeSuggestion(text, customer);
+                    return sendMessage
+                      .mutateAsync({ ...reply, workspaceId: workspace.id, postSendAction: action ?? sendAction })
+                      .then(() => true, () => false);
                   }}
 
                 />
@@ -2844,6 +2821,8 @@ export default function InboxPage() {
               {selectedId && aiManagedConversation ? (
                 <GuidanceComposer
                   conversationId={selectedId}
+                  customer={customer}
+                  onScreen={onScreen}
                   dir={dir as 'ltr' | 'rtl'}
                   answeringRequestId={guidanceRequestId}
                   onClearAnsweringRequest={() => setGuidanceRequestId(null)}
@@ -2984,7 +2963,7 @@ export default function InboxPage() {
                       handleSend();
                     }
                   }}
-                  className="min-h-[36px] max-h-32 resize-none border-0 bg-transparent text-[14px] leading-relaxed focus-visible:ring-0 px-1.5 py-1.5"
+                  className="min-h-[36px] max-h-32 resize-none border-0 bg-transparent text-[14px] leading-relaxed placeholder:truncate focus-visible:ring-0 px-1.5 py-1.5"
                   rows={1}
                   dir={dir}
                 />
@@ -3060,16 +3039,14 @@ export default function InboxPage() {
 
 
               </div>
-              <div data-inbox="composer-hints" className="text-[10px] text-muted-foreground/60 mt-1.5 px-1 flex items-center gap-2">
-                <kbd className="px-1 py-0.5 rounded bg-secondary/60 border border-border/40 text-[9px] font-mono font-semibold">Enter</kbd>
-                <span>{t('inbox.enterToSend') || 'to send'}</span>
-                <span className="opacity-30">·</span>
-                <kbd className="px-1 py-0.5 rounded bg-secondary/60 border border-border/40 text-[9px] font-mono font-semibold">Shift+Enter</kbd>
-                <span>{t('inbox.hintNewLine') || 'new line'}</span>
-                <span className="opacity-30">·</span>
-                <kbd className="px-1 py-0.5 rounded bg-secondary/60 border border-border/40 text-[9px] font-mono font-semibold">/</kbd>
-                <span>{t('inbox.hintShortcuts') || 'shortcuts'}</span>
-
+              <div data-inbox="composer-hints" className="text-[10px] text-muted-foreground/60 mt-1.5 px-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                {([['Enter', 'inbox.enterToSend'], ['Shift+Enter', 'inbox.hintNewLine'], ['/', 'inbox.hintShortcuts']] as const).map(([key, does], index, all) => (
+                  <span key={key} className="flex items-center gap-2">
+                    <kbd className="px-1 py-0.5 rounded bg-secondary/60 border border-border/40 text-[9px] font-mono font-semibold">{key}</kbd>
+                    {t(does)}
+                    {index < all.length - 1 && <span className="opacity-30">·</span>}
+                  </span>
+                ))}
               </div>
               </>
               )}

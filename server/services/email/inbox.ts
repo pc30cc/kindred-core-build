@@ -24,6 +24,7 @@
 import { randomBytes } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { isProviderStopped } from '../billing/planStops.js';
 import { getInstallation } from '../plugins/state.js';
 import { getIntegrationForInstallation, type ChannelIntegration } from '../channels/integrations.js';
 import { enqueueChannelJob } from '../channels/jobs.js';
@@ -150,12 +151,17 @@ export interface EmailMessageView {
   attachments: EmailAttachmentView[];
 }
 
-/** This provider's mailbox for the workspace, when it is connected. */
+/**
+ * This provider's mailbox for the workspace, when it is connected, switched
+ * on in Plugins and in the plan (one that is off or stopped is neither read
+ * nor sent from; its connection stays).
+ */
 async function connectedIntegrationFor(config: ServerConfig, workspaceId: string, provider: EmailProvider): Promise<ChannelIntegration | null> {
   const installation = await getInstallation(config, workspaceId, PLUGIN_ID_OF[provider]);
-  if (!installation) return null;
+  if (!installation || installation.status === 'disabled') return null;
   const integration = await getIntegrationForInstallation(config, installation.id);
-  return integration && integration.status === 'connected' ? integration : null;
+  if (integration?.status !== 'connected') return null;
+  return (await isProviderStopped(config, workspaceId, PLUGIN_ID_OF[provider])) ? null : integration;
 }
 
 /**
@@ -212,9 +218,10 @@ export async function listThreads(
   try {
     integration = await resolveConnectedIntegration(config, workspaceId, provider);
   } catch (err) {
-    // No mailbox: an empty inbox, as before, so apps show their "connect a
-    // mailbox" state (the Windows app treats an error here as a failure).
-    if (err instanceof EmailInboxError && err.code === 'email_not_connected') {
+    // No mailbox at all: an empty inbox, for the Mac and Windows apps, which
+    // name none and take an error here for a failure. Who asks for one
+    // mailbox is told that it is not open (any more), not that it is empty.
+    if (!provider && err instanceof EmailInboxError && err.code === 'email_not_connected') {
       return { threads: [], nextBefore: null, syncing: false };
     }
     throw err;

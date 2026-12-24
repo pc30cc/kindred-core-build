@@ -33,6 +33,32 @@ function label(t: (key: string) => string, key: string, fallback: string): strin
   return text && text !== key ? text : fallback;
 }
 
+function Receiving({ t, className }: { t: (key: string) => string; className?: string }) {
+  return (
+    <span className={cn('flex items-center gap-2 text-[12px] text-muted-foreground', className)}>
+      <span className="w-3.5 h-3.5 rounded-full border-2 border-current border-t-transparent animate-spin opacity-70" />
+      {t('inbox.receivingFile')}
+    </span>
+  );
+}
+
+/** Longer than the server lets a file take, its retries included. */
+const FILE_WAIT_MS = 60 * 60_000;
+
+/**
+ * Stands for a customer's file the messenger has not handed over yet: until
+ * then a message without words would be an empty bubble. The server ends the
+ * wait, with the file or with a line that says why it did not come; an old
+ * message it never heard of again does not wait for ever.
+ */
+export function FileOnTheWay({ metadata, since, t }: { metadata: unknown; since: string; t: (key: string) => string }) {
+  const files = (metadata as { attachments?: unknown } | null | undefined)?.attachments;
+  const waits = Array.isArray(files)
+    && files.some((file: { status?: unknown } | null) => file?.status === 'pending')
+    && Date.now() - Date.parse(since) < FILE_WAIT_MS;
+  return waits ? <Receiving t={t} /> : null;
+}
+
 function clockTime(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) sec = 0;
   const m = Math.floor(sec / 60);
@@ -239,10 +265,7 @@ function ImageAttachment({ att }: { att: { id: string; file_name: string } }) {
           <>
             {/* Never show an empty bubble while the authenticated fetch runs. */}
             {!loaded && (
-              <span className="flex items-center justify-center gap-2 w-[150px] h-[88px] text-[12px] text-muted-foreground">
-                <span className="w-3.5 h-3.5 rounded-full border-2 border-current border-t-transparent animate-spin opacity-70" />
-                {t('inbox.receivingFile') || 'Receiving…'}
-              </span>
+              <Receiving t={t} className="justify-center w-[150px] h-[88px]" />
             )}
             <img
               src={url ?? undefined}

@@ -5,6 +5,7 @@ import { Mail, FolderSearch, Clock, MousePointerClick, Home, RefreshCw } from 'l
 import { Button } from '@/components/ui/button';
 import { LanguageSelector } from '@/components/auth/LanguageSelector';
 import { resendVerificationEmail } from '@/lib/auth-email-api';
+import { withRedirect } from '@/lib/inAppRedirect';
 import { toast } from '@/lib/toast';
 
 export default function CheckEmailPage() {
@@ -79,7 +80,7 @@ export default function CheckEmailPage() {
           {/* Actions */}
           <div className="space-y-3 pt-1">
             <button
-              onClick={() => navigate('/auth/signup')}
+              onClick={() => navigate(withRedirect('/auth/signup', searchParams.get('redirect')))}
               className="text-sm text-primary hover:underline font-medium"
             >
               {t('auth.checkEmailWrongEmail')}
@@ -100,7 +101,7 @@ export default function CheckEmailPage() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => navigate('/auth/login')}
+                onClick={() => navigate(withRedirect('/auth/login', searchParams.get('redirect')))}
                 className="text-muted-foreground gap-1.5"
               >
                 <Home className="w-4 h-4" />

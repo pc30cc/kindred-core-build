@@ -121,7 +121,8 @@ export interface BoundedFetchResult {
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const DEFAULT_TIMEOUT_MS = 120_000;
 
-async function readCapped(res: Response, maxBytes: number): Promise<Uint8Array> {
+/** The body of an answer, refused with `too_large` as soon as it is longer than `maxBytes`. */
+export async function readCapped(res: Response, maxBytes: number): Promise<Uint8Array> {
   const declared = Number(res.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > maxBytes) {
     await res.body?.cancel().catch(() => undefined);

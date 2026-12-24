@@ -235,17 +235,26 @@ Two layers of state:
 ### Activation order
 
 1. **Super Admin → Plugins** — enable the plugin globally and make it
-   installable/visible. A globally disabled plugin is invisible to workspaces.
+   installable and visible. A plugin that is not visible is hidden from every
+   workspace that has not connected it; one that is visible but disabled, in
+   maintenance or not installable is listed with that reason and cannot be set
+   up. What is already connected keeps working: these switches are about
+   offering a plugin.
 2. **Super Admin → Plans** — grant the entitlement. Channel plugins are sold as
    plan *channels* (`planChannelKey`, e.g. `telegram`), other plugins as
    *modules* (`planModuleKey`). Without the grant the workspace sees a
    plan-locked state, even when the plugin is globally enabled.
-3. **Workspace → Plugins** — the workspace owner connects it (e.g. pastes the
-   Telegram bot token). Credentials are encrypted with
-   `PLUGIN_SECRETS_MASTER_KEY` and stored; they are never returned to the client.
-4. Core registers the provider webhook at
-   `PUBLIC_CHANNELS_BASE_URL/<signed path>` and channels-worker starts draining
-   jobs.
+3. **Workspace → Plugins** — the workspace owner or an admin connects it (e.g.
+   pastes the Telegram bot token), and can later switch it off, on again, or
+   remove it. Credentials are encrypted with `PLUGIN_SECRETS_MASTER_KEY` and
+   stored; they are never returned to the client.
+4. For Telegram and Bale, channels-worker registers the provider webhook at
+   `PUBLIC_CHANNELS_BASE_URL/<signed path>`; for WhatsApp and Instagram the
+   owner enters that address in their own Meta app. X has none: the worker
+   reads it. From then on channels-worker drains the jobs.
+
+How the section works, state by state and plugin by plugin:
+`docs/operations/PLUGINS.md`.
 
 ### Telegram checklist
 
@@ -317,4 +326,5 @@ reaches a person.
 | Messages queue but never deliver | `channels-worker` not running |
 | Credentialed cross-origin requests rejected | `CORS_ORIGINS` still `*` — set real origins |
 | Broken links in auth emails | `APP_BASE_URL` unset (or set it in Super Admin → Domains) |
-| Plugin hidden for a workspace | globally disabled, or plan channel/module not granted |
+| Plugin missing from a workspace's list | not visible in Super Admin → Plugins, or not part of this edition (Bale outside Iran) |
+| Plugin listed but it cannot be set up | its page names the reason: not in the plan, disabled or in maintenance in Super Admin → Plugins, or this server is not configured for it (`docs/operations/PLUGINS.md`) |

@@ -58,7 +58,9 @@ export function normalizeForIntent(input: string): string {
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/[يى]/g, 'ی')
     .replace(/ك/g, 'ک')
-    .replace(/[ًٌٍَُِّْٰ]/g, '')
+    // The marks over a letter, the «ٔ» of «دامنهٔ من» with them, whichever way it is typed.
+    .replace(/ۀ/g, 'ه')
+    .replace(/[\u064b-\u0652\u0654\u0670]/g, '')
     // ZWNJ joins a word with its suffix: «سرویس‌هام» and «سرویسهام» are one token.
     .replace(/‌/g, '')
     .replace(/[‍‎‏]/g, '')
@@ -115,7 +117,7 @@ const RESOURCE_STEMS: Record<WhmcsResource, { fa: string[]; tr: string[]; en: st
     en: ['domain'],
   },
   invoices: {
-    fa: ['فاکتور', 'صورتحساب', 'قبض', 'بدهی', 'بدهکاری'],
+    fa: ['فاکتور', 'صورتحساب', 'قبض', 'بدهی', 'بدهکار'],
     tr: ['fatura', 'borç', 'borc'],
     en: ['invoice', 'bill'],
   },
@@ -151,12 +153,15 @@ const RESOURCE_PHRASES: Array<[RegExp, WhmcsResource]> = [
 
 const EN_POSSESSIVE = /(?:^| )(?:my|mine|i have|do i|am i|i owe|i paid|my account|i need to pay|i have to pay)(?: |$|\?)/;
 const FA_POSSESSIVE_WORDS = /(?:^| )(?:من|مال من|حسابم|اکانتم|حساب کاربریم|پنلم)(?: |$)/;
-const TR_POSSESSIVE_WORDS = /(?:^| )(?:benim|hesabım|hesabim|alan ?adım|alan ?adlarım|alan ?adımı|alan ?adlarımı)(?: |$)/;
+const TR_POSSESSIVE_WORDS = /(?:^| )(?:benim|hesabım|hesabim|alan ?ad(?:lar)?ım(?:ı|ın)?)(?: |$)/;
 
 /** Account-state words: asking about these only makes sense for something the visitor owns. */
 const ACCOUNT_SIGNAL = /تمدید|منقضی|انقضا|سررسید|سر ?رسید|معلق|تعلیق|ساسپند|وضعیت|پرداخت|بدهکار|مانده|سر رسید|renew|expir|due|suspend|status|unpaid|overdue|balance|outstanding|yenile|sona er|vade|askı|askiya|durum|ödeme|odeme|bakiye/;
 
 const CATALOG_SIGNAL = /قیمت|تعرفه|هزینه|خرید|بخرم|بخرید|می‌خوام بخرم|چند (?:است|هست|ه)|ارزان|ارزون|مقایسه|پلن|پکیج|معرفی|price|pricing|cost|how much|buy|purchase|order a|plans?|packages?|cheap|compare|offer|fiyat|ücret|ucret|satın|satin|kaç para|kac para|planlar|paketler|ne kadar|ucuz/;
+
+const OTHER_PRODUCT = /گواهی|لایسنس|\bssl\b|certificate|licen[cs]e|sertifika|lisans/;
+const PRICE_WORD = /قیمت|تعرفه|هزینه|چنده|چند است|چقدر|price|pricing|how much|\bcosts?\b|fiyat|ücret|ne kadar|kaç para/;
 
 /** A question about what is on offer, with no resource word of its own. */
 const OFFER_QUESTION = /(?:do you (?:have|offer|sell)|is there|are there|var mı|var mi|دارید|دارین|هست؟|موجوده)/;
@@ -302,6 +307,8 @@ export function detectWhmcsIntent(question: string): WhmcsIntent {
   }
 
   if (CATALOG_BROWSE.test(normalized)) return { kind: 'catalog', mode: 'browse', query: catalogQuery(question) };
+  // «قیمت گواهی SSL چند است؟», "how much is a cPanel licence?": sold, though it is not hosting.
+  if (OTHER_PRODUCT.test(normalized) && PRICE_WORD.test(normalized)) return { kind: 'catalog', mode: 'search', query: catalogQuery(question) };
   // «پلن ارزون‌تر دارید؟», "is there a cheaper plan?", «daha ucuz paket var mı?»
   if (PLAN_WORD.test(normalized) && (catalogSignal || OFFER_QUESTION.test(normalized))) {
     return { kind: 'catalog', mode: stripsToQuery(normalized) ? 'search' : 'browse', query: catalogQuery(question) };

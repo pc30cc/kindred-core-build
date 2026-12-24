@@ -15,6 +15,7 @@ import { ensureVisitorContact } from '../widget/anonymousContact.js';
 import { syncStoreContact } from './storeContact.js';
 import { isDirectProvider } from './providers.js';
 import { PLUGIN_DIALECTS } from './pluginDialect.js';
+import { isSwitchedOff, type InstallationStatus } from './storeSwitch.js';
 
 const ASSERTION_MAX_AGE_MS = 2 * 60 * 1000; // the plugin issues a fresh one every load — matches spec's "short-lived (2 minute)"
 const LINK_TTL_MS = 24 * 60 * 60 * 1000;
@@ -275,9 +276,10 @@ function sameOrigin(a: string, b: string): boolean {
  *
  * One read of the workspace's live connections (a handful of rows) keeps the
  * two refusals distinct: no live connection at all → `commerce_not_connected`;
- * live connections, none of them this installation → `identity_expired`.
+ * live connections, none of them this installation → `identity_expired`. A
+ * store switched off in Plugins is not a live connection.
  */
-interface ResolvedConnection {
+interface ResolvedConnection extends InstallationStatus {
   id: string;
   installation_id: string;
   provider_type?: string;
@@ -294,11 +296,11 @@ async function resolveConnection(
   const sb = getServiceClient(config);
   const { data } = await sb
     .from('commerce_connections')
-    .select('id, installation_id, provider_type, external_store_id, approved_origin')
+    .select('id, installation_id, provider_type, external_store_id, approved_origin, installation:workspace_plugin_installations(status)')
     .eq('workspace_id', workspaceId)
-    .is('revoked_at', null)
-    .limit(10);
-  const rows = (Array.isArray(data) ? data : data ? [data] : []) as ResolvedConnection[];
+    .is('revoked_at', null);
+  const live = (Array.isArray(data) ? data : data ? [data] : []) as unknown as ResolvedConnection[];
+  const rows = live.filter((r) => !isSwitchedOff(r));
   if (!rows.length) return null;
   const match = rows.find((r) => r.installation_id === installationId);
   if (connectionId) {

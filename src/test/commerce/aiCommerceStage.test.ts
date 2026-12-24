@@ -18,6 +18,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { ServerConfig } from '../../../server/config.js';
+import { CommerceError } from '../../../shared/commerce/types.js';
 
 const WS = 'ws-1';
 const CONN = 'conn-1';
@@ -60,6 +61,8 @@ const CONNECTION = {
 };
 
 let connection: typeof CONNECTION = CONNECTION;
+/** The plan has the stores module. */
+let entitled = true;
 
 // The index query runs in Postgres; here the rows are supplied directly and
 // the ORing + re-ranking under test happen in searchIndexedProducts itself.
@@ -68,21 +71,25 @@ type IndexRow = ReturnType<typeof row>;
 interface FakeQueryBuilder {
   [method: string]: unknown;
   _q: string | undefined;
+  _max: number | undefined;
 }
 
 function fakeClient() {
   const builder: FakeQueryBuilder = {
     select: () => builder, eq: () => builder, is: () => builder, in: () => builder,
-    gte: () => builder, lte: () => builder, contains: () => builder,
+    gte: () => builder, contains: () => builder,
     textSearch: (_c: string, q: string) => { builder._q = q; return builder; },
+    lte: (_c: string, max: number) => { builder._max = max; return builder; },
     _q: undefined as string | undefined,
+    _max: undefined as number | undefined,
     order: () => builder, limit: () => builder,
     maybeSingle: async () => ({ data: null, error: null }),
     then: (resolve: (result: { data: IndexRow[]; error: null; count: number }) => unknown) => {
       const q: string = builder._q ?? '';
       const terms = q.split('|').map((t) => t.trim()).filter(Boolean);
       const hay = (r: IndexRow) => `${r.title} ${r.short_description} ${r.sku}`;
-      const data = terms.length ? INDEX_ROWS.filter((r) => terms.some((t) => hay(r).includes(t))) : INDEX_ROWS;
+      const affordable = INDEX_ROWS.filter((r) => builder._max === undefined || (r.effective_price_minor ?? 0) <= builder._max);
+      const data = terms.length ? affordable.filter((r) => terms.some((t) => hay(r).includes(t))) : affordable;
       return resolve({ data, error: null, count: data.length });
     },
   };
@@ -96,7 +103,9 @@ vi.mock('../../../server/services/commerce/gateway.js', async (orig) => {
     ...real,
     getActiveConnectionForWorkspace: async () => connection,
     resolveConversationConnection: async () => connection,
-    assertCommerceModuleEntitled: async () => {},
+    assertCommerceModuleEntitled: async () => {
+      if (!entitled) throw new CommerceError('commerce_permission_denied', 'commerce module not entitled on this plan');
+    },
     // Live revalidation: the store answers with the same figures the index
     // holds, which is the normal case for a catalogue nothing just changed.
     withCommerceConnector: async (_c: unknown, _w: string, _id: string, opts: { correlationId?: string }, fn: (connector: unknown, ctx: unknown) => unknown) => {
@@ -135,7 +144,11 @@ const { renderToolResults } = await import('../../../server/services/ai-agent/ac
 const CONFIG = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k' } as unknown as ServerConfig;
 const ask = (question: string) => runCommerceToolStage(CONFIG, { workspaceId: WS, conversationId: null, question });
 
-beforeEach(() => { connection = { ...CONNECTION }; });
+beforeEach(() => { connection = { ...CONNECTION }; entitled = true; });
+
+const allow = (permissions: Partial<(typeof CONNECTION)['permissions']>) => {
+  connection = { ...CONNECTION, permissions: { ...CONNECTION.permissions, ...permissions } };
+};
 
 describe('what the model receives for a store question', () => {
   it('answers a product question with the right product AND its price', async () => {
@@ -143,7 +156,6 @@ describe('what the model receives for a store question', () => {
     const block = renderToolResults(toolResults)!;
 
     // Printed so a reviewer can read exactly what the model was told.
-    // eslint-disable-next-line no-console
     console.log('\n' + block + '\n');
 
     const top = toolResults.find((r) => r.name === 'commerce.search_products')!;
@@ -312,5 +324,54 @@ describe('what the model receives for a store question', () => {
     const { toolResults, toolsUsed } = await ask('سلام خوبی؟');
     expect(toolResults).toEqual([]);
     expect(toolsUsed).toEqual([]);
+  });
+});
+
+describe('what the owner switched off never reaches the model', () => {
+  const block = async (question: string) => renderToolResults((await ask(question)).toolResults) ?? '';
+
+  it('prices: no amount and no currency, neither from the index nor live', async () => {
+    allow({ prices: false });
+    const text = await block('قیمت ساعت هوشمند پالس چنده؟');
+    expect(text).toContain('ساعت هوشمند پالس ۳');
+    expect(text).toContain('in_stock');
+    expect(text).not.toMatch(/6480000|price|IRT|Toman/);
+    expect(await block('پاوربانک دارید؟')).not.toMatch(/1250000|price|IRT/);
+  });
+
+  it('prices: a budget does not narrow the list, which would tell them', async () => {
+    const under = async () => (await ask('گوشی زیر ۱ میلیون دارید؟')).toolResults.filter((r) => r.name === 'commerce.search_products').map((r) => r.data.external_id);
+    allow({ prices: false });
+    const hidden = await under();
+    allow({});
+    expect(await under()).not.toContain('11');
+    expect(hidden).toContain('11');
+  });
+
+  it('stock: neither the state nor the quantity, and the price stays', async () => {
+    allow({ stock: false });
+    const text = await block('قیمت ساعت هوشمند پالس چنده؟');
+    expect(text).toContain('6480000');
+    expect(text).not.toMatch(/stock/);
+  });
+
+  it('products: the catalogue is not searched on a hunch', async () => {
+    allow({ products: false });
+    expect((await ask('تی شرت هم داری ؟')).toolResults).toEqual([]);
+  });
+});
+
+describe('a plan without the stores module', () => {
+  beforeEach(() => { entitled = false; });
+
+  it('says nothing on a turn that is not about the shop', async () => {
+    expect(await ask('سلام خوبی؟')).toMatchObject({ toolResults: [], toolsUsed: [] });
+    expect((await ask('تی شرت هم داری ؟')).toolResults).toEqual([]);
+  });
+
+  it('and says why on one that is', async () => {
+    const { toolResults } = await ask('قیمت ساعت هوشمند پالس چنده؟');
+    expect(JSON.stringify(toolResults)).toContain('commerce_permission_denied');
+    expect(JSON.stringify(toolResults)).not.toContain('6480000');
   });
 });

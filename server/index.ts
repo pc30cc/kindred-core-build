@@ -136,6 +136,7 @@ import { startEnforcementTicker } from './services/observability/enforcementTick
 import { startMaxmindUpdateTicker } from './services/geo/maxmindUpdater.js';
 import { startRankTrackingTicker } from './services/seo/rankTrackingTicker.js';
 import { startGmailWatchRenewalTicker } from './services/channels/gmail/watchRenewalTicker.js';
+import { startAbandonedOperationsTicker } from './services/channels/operationFailure.js';
 import { startNotificationEmailTicker } from './services/notificationEmail/ticker.js';
 import { startChatRoutingTicker } from './services/chatRoutingTicker.js';
 import { startVisitorReplyEmailTicker } from './services/visitorReplyEmail.js';
@@ -1022,6 +1023,9 @@ const httpServer = app.listen(config.port, () => {
   // GOOGLE_OAUTH_CLIENT_ID/SECRET + GMAIL_PUBSUB_TOPIC are configured. See
   // server/services/channels/gmail/watchRenewalTicker.ts.
   startGmailWatchRenewalTicker(config);
+
+  // Messaging channels: what a dead worker left half done, every 5 minutes.
+  startAbandonedOperationsTicker(config);
 
   // Operator notification emails — the unread digest, the weekly summary and
   // the queue behind both. A no-op while Super Admin → Notifications has the

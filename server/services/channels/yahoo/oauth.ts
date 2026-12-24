@@ -12,24 +12,26 @@
  */
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
-import { consumeMailOAuthState } from '../mailOAuthState.js';
+import { consumeMailOAuthState, mailOAuthStateParam, type MailOAuthReturn } from '../mailOAuthState.js';
 import { randomToken } from '../../invitations/tokens.js';
 import { isPluginCryptoConfigured } from '../../../lib/pluginCrypto.js';
 import { storePluginSecret, readPluginSecret, deletePluginSecret } from '../../plugins/secrets.js';
-import { getInstallation, installPlugin, setInstallationStatus } from '../../plugins/state.js';
+import { ensureInstalled, getInstallation, getInstallationById, setInstallationStatus, switchOnConnected } from '../../plugins/state.js';
 import {
-  createIntegration,
+  connectedMailbox,
+  connectedSince,
   getIntegrationForInstallation,
+  integrationForMailbox,
   updateIntegration,
   claimProviderAccount,
-  releaseProviderAccount,
   DuplicateProviderAccountError,
   type ChannelIntegration,
 } from '../../channels/integrations.js';
 import { getYahooOAuthConfig } from './oauthConfig.js';
 import { buildYahooAuthUrl, createYahooAdapter, type YahooAdapter } from '../../../../channels/mail/yahoo/client.js';
 import { YahooError, type YahooConnectionInfo } from './types.js';
-import { seedPollLoop } from '../jobs.js';
+import { stopPollLoop } from '../jobs.js';
+import { startYahooPolling } from './polling.js';
 import { YAHOO_PLUGIN_ID, YAHOO_REFRESH_TOKEN_KEY } from '../../../../shared/channels/yahooKeys.js';
 
 export { YAHOO_PLUGIN_ID, YAHOO_REFRESH_TOKEN_KEY };
@@ -55,18 +57,13 @@ export async function startYahooOAuth(
   config: ServerConfig,
   workspaceId: string,
   userId: string,
+  returnTo: MailOAuthReturn = 'email',
 ): Promise<StartYahooOAuthResult> {
   const cfg = getYahooOAuthConfig();
   if (!cfg) throw new YahooError('yahoo_not_configured');
   if (!isPluginCryptoConfigured(config.pluginSecretsMasterKey)) throw new YahooError('yahoo_not_configured');
 
-  const installation =
-    (await getInstallation(config, workspaceId, YAHOO_PLUGIN_ID)) ??
-    (await installPlugin(config, workspaceId, YAHOO_PLUGIN_ID, userId));
-  if (installation.status !== 'installed') {
-    await setInstallationStatus(config, installation.id, 'installed');
-  }
-
+  const installation = await ensureInstalled(config, workspaceId, YAHOO_PLUGIN_ID, userId);
   const token = randomToken(32);
   const sb = getServiceClient(config);
   const { error } = await sb.from('channel_oauth_states').insert({
@@ -79,7 +76,7 @@ export async function startYahooOAuth(
   });
   if (error) throw new YahooError('yahoo_provider_error');
 
-  return { url: buildYahooAuthUrl(cfg, token) };
+  return { url: buildYahooAuthUrl(cfg, mailOAuthStateParam(token, returnTo)) };
 }
 
 export interface YahooOAuthCallbackResult {
@@ -107,9 +104,7 @@ export async function handleYahooOAuthCallback(
   const email = await ya.fetchAccountEmail(tokens.accessToken);
   if (!email) throw new YahooError('yahoo_auth_failed', undefined, 'Could not resolve the connected Yahoo Mail address');
 
-  const integration: ChannelIntegration =
-    (await getIntegrationForInstallation(config, installationId)) ??
-    (await createIntegration(config, { workspaceId, installationId, provider: 'yahoo' }));
+  const { integration, former } = await integrationForMailbox(config, { workspaceId, installationId, provider: 'yahoo' }, email);
 
   try {
     await claimProviderAccount(config, integration, email);
@@ -118,31 +113,17 @@ export async function handleYahooOAuthCallback(
     throw err;
   }
 
+  // Signing in with another mailbox puts it in the place of the one before.
+  for (const row of former) await letMailboxGo(config, row);
   await storePluginSecret(config, installationId, YAHOO_REFRESH_TOKEN_KEY, tokens.refreshToken);
 
-  await updateIntegration(config, integration.id, {
-    status: 'connected',
-    external_account_id: email,
-    display_name: email,
-    username: email,
-    last_error_code: null,
-    last_error_at: null,
-  });
+  const row = connectedMailbox(integration, email, ['yahoo_last_uid', 'yahoo_last_spam_uid']);
+  await updateIntegration(config, integration.id, row);
 
+  await switchOnConnected(config, await getInstallationById(config, installationId), userId);
   accessTokenCache.delete(installationId);
 
-  // Seed the first poll immediately rather than waiting a full interval —
-  // the job carries no checkpoint yet, so it fetches the most recent
-  // messages and establishes the UID watermark for every poll after. A
-  // reconnect replaces the loop rather than starting a second one beside it
-  // (which kept polling the previous address forever).
-  await seedPollLoop(getServiceClient(config), {
-    provider: 'yahoo',
-    jobType: 'yahoo_poll_inbox',
-    workspaceId,
-    integrationId: integration.id,
-    payload: { email_address: email, since_uid: null },
-  });
+  await startYahooPolling(config, { ...integration, ...row });
 
   return { workspaceId };
 }
@@ -154,13 +135,22 @@ export async function getYahooConnectionInfo(config: ServerConfig, workspaceId: 
   if (!installation) return { connected: false, emailAddress: null, status: null, lastErrorCode: null, connectedAt: null };
   const integration = await getIntegrationForInstallation(config, installation.id);
   if (!integration) return { connected: false, emailAddress: null, status: null, lastErrorCode: null, connectedAt: null };
+  const linked = integration.status === 'connected';
+  const paused = linked && installation.status === 'disabled';
   return {
-    connected: integration.status === 'connected',
+    connected: linked && !paused,
+    paused,
     emailAddress: integration.external_account_id,
     status: integration.status,
     lastErrorCode: integration.last_error_code,
-    connectedAt: integration.created_at ?? null,
+    connectedAt: connectedSince(integration),
   };
+}
+
+/** The row, and the emails that hang on it, stay for when this mailbox is connected again. */
+async function letMailboxGo(config: ServerConfig, integration: ChannelIntegration): Promise<void> {
+  await updateIntegration(config, integration.id, { status: 'disconnected', external_account_id: null });
+  await stopPollLoop(getServiceClient(config), integration.id, 'yahoo_poll_inbox').catch(() => {});
 }
 
 export async function disconnectYahoo(config: ServerConfig, workspaceId: string): Promise<void> {
@@ -170,8 +160,7 @@ export async function disconnectYahoo(config: ServerConfig, workspaceId: string)
   if (!integration) return;
 
   await deletePluginSecret(config, installation.id, YAHOO_REFRESH_TOKEN_KEY);
-  await updateIntegration(config, integration.id, { status: 'disconnected' });
-  await releaseProviderAccount(config, integration.id);
+  await letMailboxGo(config, integration);
   await setInstallationStatus(config, installation.id, 'disabled');
   accessTokenCache.delete(installation.id);
 }

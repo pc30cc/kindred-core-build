@@ -1,209 +1,239 @@
 /**
- * Workspace plugin detail — a full page (never a dialog).
+ * One plugin of the workspace, from "what is it" to "switched off or removed"
+ * — a full page, never a dialog.
  *
- * Availability is decided by the server (platform state + plan entitlement);
- * this page only reflects it. Installing happens here too, so the marketplace
- * card is a pure navigation surface.
+ * What it is here and whether it can be set up is the server's answer
+ * (GET /api/plugins/catalog, shared/plugins/state.ts). This page draws what
+ * every plugin shares: the header with its switch, the notice, the way from
+ * installing to ready, the guide, the activity and removing. A plugin's own
+ * panel draws its connection and its settings (features/plugins/panel.ts).
  */
 
-import { useMemo } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useActiveWorkspace } from '@/hooks/useWorkspace';
-import { useTranslation } from '@/i18n';
-import { Card } from '@/components/ui/card';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, ArrowRight } from 'lucide-react';
+import { OpenCartConfigPanel } from '@/components/plugins/OpenCartConfigPanel';
+import { PluginLogsTable } from '@/components/plugins/PluginLogsTable';
+import { WhmcsConfigPanel } from '@/components/plugins/WhmcsConfigPanel';
+import { WooCommerceConfigPanel } from '@/components/plugins/WooCommerceConfigPanel';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
+import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { toast } from '@/hooks/use-toast';
-import { pluginsApi } from '@/lib/plugins-api';
-import { TelegramConfigPanel } from '@/components/plugins/TelegramConfigPanel';
-import { WooCommerceConfigPanel } from '@/components/plugins/WooCommerceConfigPanel';
-import { WhmcsConfigPanel } from '@/components/plugins/WhmcsConfigPanel';
-import { OpenCartConfigPanel } from '@/components/plugins/OpenCartConfigPanel';
-import { GmailConfigPanel } from '@/components/plugins/GmailConfigPanel';
-import { YahooConfigPanel } from '@/components/plugins/YahooConfigPanel';
-import { PluginLogo } from '@/components/plugins/PluginLogo';
-import { findBotProvider } from '../../../shared/channels/botProviders';
-
-import { ArrowLeft, ArrowRight, Lock, Plug, Trash2, Wrench } from 'lucide-react';
+import { hasGuide } from '@/features/plugins/guides';
+import { MailboxPanel } from '@/features/plugins/mail/MailboxPanel';
+import { UnsavedGuard } from '@/features/plugins/messaging/LeaveGuard';
+import { MessagingPanel } from '@/features/plugins/messaging/MessagingPanel';
+import { RefusalNotice } from '@/features/plugins/messaging/RefusalNotice';
+import { isUnanswered } from '@/features/plugins/messaging/useBotConnect';
+import { botStatusKey } from '@/features/plugins/messaging/useBotStatus';
+import { BACK_TO_LIST, usePluginPlace } from '@/features/plugins/pagePlace';
+import { canSetUp, pluginKindOf, pluginSectionsOf, type PluginPanelProps, type PluginSection } from '@/features/plugins/panel';
+import { usePluginErrors } from '@/features/plugins/pluginErrors';
+import { PluginGuideTab } from '@/features/plugins/PluginGuideTab';
+import { PluginHero } from '@/features/plugins/PluginHero';
+import { usePluginNames } from '@/features/plugins/pluginNames';
+import { PluginStateNotice } from '@/features/plugins/PluginStateNotice';
+import { RemovePlugin } from '@/features/plugins/RemovePlugin';
+import { SetupProgress } from '@/features/plugins/SetupProgress';
+import { Notice } from '@/features/plugins/ui';
+import { useConsentReturn, type ConsentOutcome } from '@/features/plugins/useConsentReturn';
+import { usePluginActions, usePluginCatalog } from '@/features/plugins/usePlugins';
+import { useActiveWorkspace } from '@/hooks/useWorkspace';
+import { useTranslation } from '@/i18n';
+import type { PluginCatalogItem, TelegramStatus } from '@/lib/plugins-api';
+import { toast } from '@/lib/toast';
+import { isPluginConnected } from '../../../shared/plugins/state';
+import { ErrorState } from './billing/shared';
 
 export default function PluginDetailPage() {
   const { t, dir } = useTranslation();
   const { pluginId = '', slug = '' } = useParams();
-  const navigate = useNavigate();
   const { workspace } = useActiveWorkspace();
   const workspaceId = workspace?.id ?? '';
-  const qc = useQueryClient();
+  const { data, isError, refetch } = usePluginCatalog(workspaceId);
+  const plugin = data?.find((item) => item.id === pluginId);
   const BackIcon = dir === 'rtl' ? ArrowRight : ArrowLeft;
-
-  const { data, isLoading } = useQuery({
-    queryKey: ['plugins', 'catalog', workspaceId],
-    queryFn: () => pluginsApi.catalog(workspaceId),
-    enabled: !!workspaceId,
-  });
-
-  const item = useMemo(
-    () => (data?.items ?? []).find((p) => p.id === pluginId) ?? null,
-    [data, pluginId],
-  );
-
-  const install = useMutation({
-    mutationFn: () => pluginsApi.install(workspaceId, pluginId),
-    onSuccess: () => {
-      toast({ title: t('plugins.badge.installed') });
-      qc.invalidateQueries({ queryKey: ['plugins'] });
-    },
-    onError: (err: Error) =>
-      toast({ variant: 'destructive', title: t('plugins.error.generic'), description: err?.message }),
-  });
-
-  const uninstall = useMutation({
-    mutationFn: () => pluginsApi.uninstall(workspaceId, pluginId),
-    onSuccess: () => {
-      toast({ title: t('plugins.telegram.disconnected') });
-      qc.invalidateQueries({ queryKey: ['plugins'] });
-      navigate(`/${slug}/plugins`);
-    },
-    onError: (err: Error) =>
-      toast({ variant: 'destructive', title: t('plugins.error.generic'), description: err?.message }),
-  });
-
-  const nameKey = `plugins.${pluginId}.name`;
-  const descKey = `plugins.${pluginId}.description`;
-  const name = t(nameKey as never) === nameKey ? pluginId : t(nameKey as never);
-  const description = t(descKey as never) === descKey ? '' : t(descKey as never);
-
-  if (isLoading) {
-    return (
-      <div className="mx-auto w-full max-w-5xl space-y-4 p-4 md:p-6">
-        <Skeleton className="h-10 w-48" />
-        <Skeleton className="h-72 rounded-xl" />
-      </div>
-    );
-  }
-
-  if (!item) {
-    return (
-      <div className="mx-auto w-full max-w-5xl p-4 md:p-6">
-        <Card className="p-10 text-center text-sm text-muted-foreground">
-          {t('plugins.error.unknown_plugin')}
-        </Card>
-      </div>
-    );
-  }
-
-  const comingSoon = item.status === 'coming_soon' || item.rolloutStatus === 'coming_soon';
-  const locked = !item.planAllowed;
-  // Bale has no bot-profile API, so the branding tab would be a dead end there.
-  const supportsBotProfile = findBotProvider(pluginId ?? '')?.supportsBotProfile !== false;
-  const blocked = comingSoon || locked || item.maintenanceMode || !item.installable;
+  const page = useRef<HTMLDivElement>(null);
+  usePluginPlace(page, pluginId, plugin && isPluginConnected(plugin.state));
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-6 p-4 md:p-6">
+    <div ref={page} className="mx-auto w-full max-w-5xl space-y-6 animate-fade-in" dir={dir}>
       <Button asChild variant="ghost" size="sm" className="-ms-2">
-        <Link to={`/${slug}/plugins`}>
-          <BackIcon className="me-1.5 h-4 w-4" />
-          {t('plugins.title')}
+        <Link to={`/${slug}/plugins`} state={BACK_TO_LIST}>
+          <BackIcon className="h-4 w-4" aria-hidden />
+          {t('plugins.page.back')}
         </Link>
       </Button>
 
-      <header data-page-hero="plugin" className="relative flex flex-wrap items-start gap-4 overflow-hidden rounded-2xl border border-border/60 bg-gradient-to-br from-primary/10 via-primary/5 to-transparent p-6">
-        <div className="pointer-events-none absolute -top-16 -end-16 h-56 w-56 rounded-full bg-primary/20 blur-3xl" />
-        <div className="relative">
-          <PluginLogo id={item.id} />
-        </div>
-
-        <div data-hero-body className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-semibold">{name}</h1>
-            {item.installed && <Badge variant="secondary">{t('plugins.badge.installed')}</Badge>}
-            {comingSoon && <Badge variant="outline">{t('plugins.badge.comingSoon')}</Badge>}
-            {item.rolloutStatus === 'beta' && <Badge variant="outline">{t('plugins.badge.beta')}</Badge>}
-            {item.maintenanceMode && (
-              <Badge variant="outline" className="gap-1">
-                <Wrench className="h-3 w-3" />{t('plugins.badge.maintenance')}
-              </Badge>
-            )}
-            {locked && !comingSoon && (
-              <Badge variant="outline" className="gap-1">
-                <Lock className="h-3 w-3" />{t('plugins.badge.planLocked')}
-              </Badge>
-            )}
-          </div>
-          <p className="mt-1 text-sm text-muted-foreground">{description}</p>
-        </div>
-        <div data-hero-tools className="flex items-center gap-2">
-          {item.installed ? (
-            <Button variant="ghost" disabled={uninstall.isPending} onClick={() => uninstall.mutate()}>
-              <Trash2 className="me-1.5 h-4 w-4" />
-              {t('plugins.action.uninstall')}
-            </Button>
-          ) : (
-            <Button disabled={blocked || install.isPending} onClick={() => install.mutate()}>
-              {t('plugins.action.install')}
-            </Button>
-          )}
-        </div>
-      </header>
-
-      {blocked && (
-        <Card className="border-amber-500/40 bg-amber-500/5 p-4 text-sm">
-          {t(
-            (comingSoon
-              ? 'plugins.badge.comingSoon'
-              : locked
-                ? 'plugins.error.plan_locked'
-                : item.maintenanceMode
-                  ? 'plugins.error.maintenance_mode'
-                  : 'plugins.error.not_installable') as never,
-          )}
-        </Card>
-      )}
-
-      {(pluginId === 'telegram' || pluginId === 'bale' || pluginId === 'whatsapp' || pluginId === 'instagram' || pluginId === 'x') && !blocked ? (
-        <Tabs defaultValue="connection" className="space-y-4" dir={dir}>
-          <TabsList>
-            <TabsTrigger value="connection">{t('plugins.tab.connection')}</TabsTrigger>
-            {supportsBotProfile && <TabsTrigger value="branding">{t('plugins.tab.branding')}</TabsTrigger>}
-            <TabsTrigger value="messages">{t('plugins.tab.messages')}</TabsTrigger>
-            <TabsTrigger value="menu">{t('plugins.tab.menu')}</TabsTrigger>
-          </TabsList>
-          <TabsContent value="connection">
-            <TelegramConfigPanel workspaceId={workspaceId} section="connection" provider={pluginId as 'telegram' | 'bale' | 'whatsapp' | 'instagram' | 'x'} />
-          </TabsContent>
-          {supportsBotProfile && (
-            <TabsContent value="branding">
-              <TelegramConfigPanel workspaceId={workspaceId} section="branding" provider={pluginId as 'telegram' | 'bale' | 'whatsapp' | 'instagram' | 'x'} />
-            </TabsContent>
-          )}
-          <TabsContent value="messages">
-            <TelegramConfigPanel workspaceId={workspaceId} section="messages" provider={pluginId as 'telegram' | 'bale' | 'whatsapp' | 'instagram' | 'x'} />
-          </TabsContent>
-          <TabsContent value="menu">
-            <TelegramConfigPanel workspaceId={workspaceId} section="menu" provider={pluginId as 'telegram' | 'bale' | 'whatsapp' | 'instagram' | 'x'} />
-          </TabsContent>
-
-
-        </Tabs>
-      ) : pluginId === 'woocommerce' && !blocked ? (
-        <WooCommerceConfigPanel workspaceId={workspaceId} />
-      ) : pluginId === 'whmcs' && !blocked ? (
-        <WhmcsConfigPanel workspaceId={workspaceId} />
-      ) : pluginId === 'opencart' && !blocked ? (
-        <OpenCartConfigPanel workspaceId={workspaceId} />
-      ) : pluginId === 'gmail' && !blocked ? (
-        <GmailConfigPanel workspaceId={workspaceId} />
-      ) : pluginId === 'yahoomail' && !blocked ? (
-        <YahooConfigPanel workspaceId={workspaceId} />
+      {plugin ? (
+        // Another plugin's page is another page: nothing typed or open carries over.
+        <PluginPage key={`${workspaceId}:${plugin.id}`} plugin={plugin} workspaceId={workspaceId} slug={slug} />
+      ) : data ? (
+        <Card className="p-10 text-center text-sm text-muted-foreground">{t('plugins.page.notFound')}</Card>
+      ) : isError ? (
+        <ErrorState message={t('plugins.list.loadFailed')} retryLabel={t('plugins.list.retry')} onRetry={() => void refetch()} />
       ) : (
-        !blocked && (
-          <Card className="p-10 text-center text-sm text-muted-foreground">
-            {t('plugins.noSettings')}
-          </Card>
-        )
+        <div className="space-y-6" aria-busy>
+          <Skeleton className="h-36 rounded-2xl" />
+          <Skeleton className="h-72 rounded-xl" />
+        </div>
       )}
     </div>
   );
+}
+
+function PluginPage({ plugin, workspaceId, slug }: { plugin: PluginCatalogItem; workspaceId: string; slug: string }) {
+  const { t, dir } = useTranslation();
+  const navigate = useNavigate();
+  const { nameOf } = usePluginNames();
+  const name = nameOf(plugin.id);
+  const { words } = usePluginErrors(name);
+  const { install, remove, refresh } = usePluginActions(workspaceId, plugin.id);
+
+  // What the provider's own sign-in page came back with. It stays on the page
+  // until it is tried again: a toast is gone before it is read.
+  const [refusal, setRefusal] = useState<{ error: unknown } | null>(null);
+  const client = useQueryClient();
+  const onConsent = useCallback(
+    async ({ error, pending }: ConsentOutcome) => {
+      setRefusal(error === null ? null : { error });
+      if (error === null && !pending) toast.success(t('plugins.page.connected', { name }));
+      await refresh();
+      // Only its answer got lost: the connect goes on, and its section follows it and says how it ends.
+      const status = client.getQueryData<TelegramStatus>(botStatusKey(plugin.id, workspaceId));
+      if (isUnanswered(error) && status?.connecting) setRefusal(null);
+    },
+    [client, refresh, t, name, plugin.id, workspaceId],
+  );
+  const finishing = useConsentReturn(onConsent);
+  const [state, setState] = useState(plugin.state);
+  if (state !== plugin.state) {
+    setState(plugin.state);
+    // It works after all: tried again elsewhere, or only the answer was lost.
+    if (plugin.state === 'active') setRefusal(null);
+  }
+
+  const connected = isPluginConnected(plugin.state);
+  const isStore = pluginKindOf(plugin) === 'store';
+  const sections = pluginSectionsOf(plugin);
+  const [section, openSection] = useSection(sections);
+  const tabs = useCurrentInView(section, sections.length);
+  const billingPath = `/${slug}/billing`;
+  const settingUp = sections.includes('setup') && !connected;
+
+  const panel: PluginPanelProps = { workspaceId, plugin, section: 'setup', canSetUp: canSetUp(plugin), finishing: finishing !== null, refused: refusal !== null, onChanged: refresh };
+
+  const draw = (key: PluginSection) => {
+    if (key === 'activity') return <PluginLogsTable pluginId={plugin.id} workspaceId={workspaceId} scope="workspace" />;
+    if (key === 'guide') return <PluginGuideTab pluginId={plugin.id} showSteps={!settingUp} />;
+    return (
+      <div className="space-y-6">
+        <PluginPanel {...panel} section={key} />
+        {key === 'setup' && (connected || (plugin.installed && !isStore)) && (
+          <RemovePlugin
+            pluginId={plugin.id}
+            state={plugin.state}
+            removing={remove.isPending}
+            onRemove={() => remove.mutateAsync(undefined, { onSuccess: () => navigate(`/${slug}/plugins`) })}
+          />
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <PluginHero plugin={plugin} workspaceId={workspaceId} installing={install.isPending} onInstall={() => install.mutate()} />
+
+      {finishing && <Notice tone="info" busy title={t('plugins.page.connecting', { name })} />}
+      {refusal && !finishing && <RefusalNotice refusal={words(refusal.error)} />}
+
+      <PluginStateNotice
+        plugin={plugin}
+        workspaceId={workspaceId}
+        billingPath={billingPath}
+        onOpenConnection={section === 'setup' ? null : () => openSection('setup')}
+      />
+
+      {(plugin.state === 'available' || plugin.state === 'setup') && sections.length > 0 && <SetupProgress plugin={plugin} />}
+
+      {sections.length > 1 ? (
+        <Tabs value={section} onValueChange={(value) => openSection(value as PluginSection)} dir={dir} className="space-y-4">
+          <TabsList ref={tabs} aria-label={t('plugins.section.label', { name })} className="scrollbar-hide w-full justify-start overflow-x-auto sm:w-auto">
+            {sections.map((key) => (
+              <TabsTrigger key={key} value={key}>
+                {t(`plugins.section.${key === 'setup' && connected ? 'connection' : key}`)}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {sections.map((key) => (
+            // While it is being set up, what is typed there stays when the guide is looked at.
+            <TabsContent key={key} value={key} forceMount={settingUp && key === 'setup' ? true : undefined} hidden={key !== section}>
+              {draw(key)}
+            </TabsContent>
+          ))}
+        </Tabs>
+      ) : (
+        hasGuide(plugin.id) && <PluginGuideTab pluginId={plugin.id} showSteps />
+      )}
+      {connected && pluginKindOf(plugin) === 'messaging' && <UnsavedGuard workspaceId={workspaceId} provider={plugin.id} />}
+    </>
+  );
+}
+
+/** The section in the address (`?tab=`), else the first one. */
+function useSection(sections: readonly PluginSection[]): [PluginSection, (section: PluginSection) => void] {
+  const [params, setParams] = useSearchParams();
+  const wanted = sections.find((key) => key === params.get('tab'));
+  const open = useCallback(
+    (section: PluginSection) => {
+      setParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          if (section === sections[0]) next.delete('tab');
+          else next.set('tab', section);
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [sections, setParams],
+  );
+  return [wanted ?? sections[0], open];
+}
+
+/**
+ * On a phone the sections scroll sideways: the open one is brought into view,
+ * and nothing but their list moves. Again when `count` changes: connecting
+ * puts more of them before it.
+ */
+function useCurrentInView(section: PluginSection, count: number) {
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const tab = list.current?.querySelector('[data-state="active"]')?.getBoundingClientRect();
+    if (!tab) return;
+    const box = list.current.getBoundingClientRect();
+    if (tab.left < box.left) list.current.scrollLeft -= box.left - tab.left;
+    else if (tab.right > box.right) list.current.scrollLeft += tab.right - box.right;
+  }, [section, count]);
+  return list;
+}
+
+/** The plugin's own panel for one section. */
+function PluginPanel(props: PluginPanelProps) {
+  switch (pluginKindOf(props.plugin)) {
+    case 'messaging':
+      return <MessagingPanel {...props} />;
+    case 'mail':
+      return <MailboxPanel {...props} />;
+    case 'store':
+      if (props.plugin.id === 'woocommerce') return <WooCommerceConfigPanel {...props} />;
+      if (props.plugin.id === 'whmcs') return <WhmcsConfigPanel {...props} />;
+      if (props.plugin.id === 'opencart') return <OpenCartConfigPanel {...props} />;
+      return null;
+    default:
+      return null;
+  }
 }

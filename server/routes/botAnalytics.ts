@@ -106,7 +106,7 @@ botAnalyticsRouter.post('/:workspaceId/imports', requireModule('bot_analytics'),
     return res.status(400).json({ error: 'filename_and_data_required' });
   }
   if (data.length > MAX_UPLOAD_BASE64_LEN) {
-    return res.status(413).json({ error: 'file_too_large' });
+    return res.status(413).json({ error: 'bot_import_too_large' });
   }
 
   let content: string;
@@ -118,7 +118,7 @@ botAnalyticsRouter.post('/:workspaceId/imports', requireModule('bot_analytics'),
 
   const { limits } = await resolveBotAnalyticsLimits(configOf(req), workspaceId);
   if (limits.bot_analytics_max_log_lines <= 0) {
-    return res.status(403).json({ error: 'Log import not available on your current plan', upgrade_required: true });
+    return res.status(403).json({ error: 'bot_import_not_in_plan', upgrade_required: true });
   }
 
   try {

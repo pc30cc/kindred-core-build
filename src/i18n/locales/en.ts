@@ -13310,6 +13310,8 @@ const en = {
       },
       errors: {
         limit_reached: 'You\'ve reached the maximum number of saved funnels on your plan.',
+        invalid_name: 'Give the funnel a name.',
+        invalid_steps: 'A funnel needs 2 to 10 steps, each with a page address or an event name.',
         generic: 'Could not load this report. Please try again.',
       },
       truncatedNotice: 'Showing a bounded sample — traffic volume in this range exceeds what a single report can display.',
@@ -13404,7 +13406,7 @@ const en = {
     botAnalytics: {
       dataSourceNote: 'Upload your site\'s web-server or CDN access log to see which search-engine and AI/LLM crawlers visited — most bots never run the widget\'s JavaScript, so this cannot be collected automatically.',
       errors: {
-        limit_reached: 'This log exceeds the maximum number of lines your plan can process.',
+        bot_import_not_in_plan: 'Your plan does not include uploading server logs.',
         bot_import_too_large: 'This file is too large. Please upload a smaller log (under 15MB).',
         bot_import_empty: 'This file is empty.',
         bot_import_no_bot_lines: 'No bot/crawler requests were found in this file. Check that it\'s a raw access log with a time and a User-Agent on every line.',
@@ -13521,7 +13523,7 @@ const en = {
         noTopicsDescription: 'Add a few natural questions a buyer might ask an AI assistant (e.g. "best live chat software for small businesses") in Settings.',
         addTopics: 'Add Topics',
         runComplete: 'Checked {{count}} topic(s).',
-        runPartialErrors: '{{count}} topic(s) failed — see console for details.',
+        runPartialErrors: '{{count}} topic(s) failed: {{names}}',
       },
       webVisibility: {
         description: 'Where your own site ranks in real organic results when people search for your brand name or a tracked competitor\'s name, from the same rank-tracking provider Rank Tracker uses.',
@@ -13529,7 +13531,7 @@ const en = {
         notConfiguredTitle: 'Web ranking checks aren\'t available yet',
         notConfigured: 'This platform hasn\'t configured a rank-tracking provider yet. Please contact support to enable this.',
         runComplete: 'Checked {{count}} term(s).',
-        runPartialErrors: '{{count}} term(s) failed — see console for details.',
+        runPartialErrors: '{{count}} term(s) failed: {{names}}',
       },
       searchDemand: {
         description: 'Real Google Search Console clicks, impressions and position for queries containing your brand name or a tracked competitor.',

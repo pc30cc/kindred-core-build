@@ -79,10 +79,10 @@ function prettyUrl(value: string): string {
 
 function webAnalyticsErrorMessage(err: unknown, t: (k: TranslationKey) => string): string {
   if (err instanceof WebAnalyticsApiError) {
-    if (err.upgradeRequired) return t('seo.webAnalytics.errors.limit_reached');
     const key = `seo.webAnalytics.errors.${err.code}`;
     const translated = t(key as TranslationKey);
     if (translated !== key) return translated;
+    if (err.upgradeRequired) return t('seo.webAnalytics.errors.limit_reached');
   }
   return t('seo.webAnalytics.errors.generic');
 }
@@ -1016,6 +1016,8 @@ function CreateFunnelDialog({ workspaceId, disabled }: { workspaceId: string; di
     setSteps((prev) => prev.map((s, idx) => (idx === i ? { ...s, ...patch } as FunnelStep : s)));
   };
   const addStep = () => setSteps((prev) => [...prev, { type: 'pageview', matcher: 'contains', value: '' }]);
+  // The server refuses a funnel with a blank step.
+  const stepsFilled = steps.every((s) => (s.type === 'pageview' ? s.value : s.eventName).trim() !== '');
   const removeStep = (i: number) => setSteps((prev) => prev.filter((_, idx) => idx !== i));
 
   const handleCreate = async () => {
@@ -1057,7 +1059,7 @@ function CreateFunnelDialog({ workspaceId, disabled }: { workspaceId: string; di
                   <Input className="h-8 flex-1 text-xs" value={step.eventName} onChange={(e) => updateStep(i, { eventName: e.target.value } as Partial<FunnelStep>)} placeholder="signup_completed" />
                 )}
                 {steps.length > 2 && (
-                  <Button variant="ghost" size="sm" className="h-8 w-8 shrink-0 p-0 text-muted-foreground" onClick={() => removeStep(i)}>
+                  <Button variant="ghost" size="sm" className="h-8 w-8 shrink-0 p-0 text-muted-foreground" aria-label={`${t('common.delete')} ${i + 1}`} onClick={() => removeStep(i)}>
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                 )}
@@ -1071,7 +1073,7 @@ function CreateFunnelDialog({ workspaceId, disabled }: { workspaceId: string; di
           </div>
         </div>
         <DialogFooter>
-          <Button onClick={handleCreate} disabled={createFunnel.isPending || !name.trim()}>
+          <Button onClick={handleCreate} disabled={createFunnel.isPending || !name.trim() || !stepsFilled}>
             {t('seo.webAnalytics.funnels.save')}
           </Button>
         </DialogFooter>

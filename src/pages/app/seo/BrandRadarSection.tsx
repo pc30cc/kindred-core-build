@@ -55,10 +55,10 @@ function formatDateTime(iso: string): string {
 function brandRadarErrorMessage(err: unknown, t: (k: any, opts?: Record<string, unknown>) => string): string {
   if (err instanceof BrandRadarApiError) {
     if (err.code === 'frequency_limit') return t('seo.brandRadar.errors.frequency_limit' as any, { hours: err.retryAfterHours ?? 0 } as any);
-    if (err.upgradeRequired) return t('seo.brandRadar.errors.limit_reached' as any);
     const key = `seo.brandRadar.errors.${err.code}`;
     const translated = t(key as any);
     if (translated !== key) return translated;
+    if (err.upgradeRequired) return t('seo.brandRadar.errors.limit_reached' as any);
   }
   return t('seo.brandRadar.errors.generic' as any);
 }
@@ -263,7 +263,9 @@ function AiVisibilityView({ workspaceId }: { workspaceId: string }) {
     try {
       const result = await runNow.mutateAsync();
       toast.success(t('seo.brandRadar.aiVisibility.runComplete' as any, { count: result.results.length } as any));
-      if (result.errors.length > 0) toast.error(t('seo.brandRadar.aiVisibility.runPartialErrors' as any, { count: result.errors.length } as any));
+      if (result.errors.length > 0) toast.error(t('seo.brandRadar.aiVisibility.runPartialErrors' as any, {
+        count: result.errors.length, names: result.errors.map((e) => topics.find((topic) => topic.id === e.topicId)?.label ?? e.topicId).join(', '),
+      } as any));
     } catch (err) {
       toast.error(brandRadarErrorMessage(err, t));
     }
@@ -318,7 +320,9 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
     try {
       const result = await runNow.mutateAsync();
       toast.success(t('seo.brandRadar.webVisibility.runComplete' as any, { count: result.results.length } as any));
-      if (result.errors.length > 0) toast.error(t('seo.brandRadar.webVisibility.runPartialErrors' as any, { count: result.errors.length } as any));
+      if (result.errors.length > 0) toast.error(t('seo.brandRadar.webVisibility.runPartialErrors' as any, {
+        count: result.errors.length, names: result.errors.map((e) => e.term).join(', '),
+      } as any));
     } catch (err) {
       toast.error(brandRadarErrorMessage(err, t));
     }
@@ -539,7 +543,7 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
               {competitorNames.map((c) => (
                 <Badge key={c} variant="outline" className="gap-1 pe-1">
                   {c}
-                  <button type="button" onClick={() => removeCompetitor(c)} className="ms-1 rounded-full p-0.5 hover:bg-muted"><Trash2 className="h-3 w-3" /></button>
+                  <button type="button" aria-label={`${t('common.delete')}: ${c}`} onClick={() => removeCompetitor(c)} className="ms-1 rounded-full p-0.5 hover:bg-muted"><Trash2 className="h-3 w-3" /></button>
                 </Badge>
               ))}
             </div>

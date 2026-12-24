@@ -13291,6 +13291,8 @@ const tr: TranslationKeys = {
       },
       errors: {
         limit_reached: 'Planınızdaki maksimum kayıtlı huni sayısına ulaştınız.',
+        invalid_name: 'Huniye bir ad verin.',
+        invalid_steps: 'Bir huni 2 ila 10 adım ister; her adımda bir sayfa adresi ya da olay adı olmalıdır.',
         generic: 'Bu rapor yüklenemedi. Lütfen tekrar deneyin.',
       },
       truncatedNotice: 'Sınırlı bir örnek gösteriliyor — bu aralıktaki trafik hacmi tek bir raporun gösterebileceğinden fazla.',
@@ -13385,7 +13387,7 @@ const tr: TranslationKeys = {
     botAnalytics: {
       dataSourceNote: 'Hangi arama motoru ve AI/LLM botlarının ziyaret ettiğini görmek için sitenizin web sunucusu veya CDN erişim günlüğünü yükleyin — çoğu bot widget\'ın JavaScript\'ini hiç çalıştırmadığından bu otomatik olarak toplanamaz.',
       errors: {
-        limit_reached: 'Bu günlük, planınızın işleyebileceği maksimum satır sayısını aşıyor.',
+        bot_import_not_in_plan: 'Planınız sunucu günlüğü yüklemeyi içermiyor.',
         bot_import_too_large: 'Bu dosya çok büyük. Lütfen daha küçük bir günlük yükleyin (15MB altı).',
         bot_import_empty: 'Bu dosya boş.',
         bot_import_no_bot_lines: 'Bu dosyada bot/crawler isteği bulunamadı. Her satırında zaman ve User-Agent bulunan ham bir erişim günlüğü olduğunu kontrol edin.',
@@ -13502,7 +13504,7 @@ const tr: TranslationKeys = {
         noTopicsDescription: 'Ayarlar\'da bir alıcının bir AI asistanına sorabileceği birkaç doğal soru ekleyin (örn. "küçük işletmeler için en iyi canlı sohbet yazılımı").',
         addTopics: 'Konu Ekle',
         runComplete: '{{count}} konu kontrol edildi.',
-        runPartialErrors: '{{count}} konu başarısız oldu — ayrıntılar için konsola bakın.',
+        runPartialErrors: '{{count}} konu başarısız oldu: {{names}}',
       },
       webVisibility: {
         description: 'Marka adınız veya takip edilen bir rakibin adı arandığında kendi sitenizin gerçek organik sonuçlardaki konumu; Rank Tracker\'ın kullandığı aynı sıralama takibi sağlayıcısından.',
@@ -13510,7 +13512,7 @@ const tr: TranslationKeys = {
         notConfiguredTitle: 'Web sıralama kontrolleri henüz kullanılamıyor',
         notConfigured: 'Bu platform henüz bir sıralama takibi sağlayıcısı yapılandırmadı. Bunu etkinleştirmek için lütfen destek ile iletişime geçin.',
         runComplete: '{{count}} terim kontrol edildi.',
-        runPartialErrors: '{{count}} terim başarısız oldu — ayrıntılar için konsola bakın.',
+        runPartialErrors: '{{count}} terim başarısız oldu: {{names}}',
       },
       searchDemand: {
         description: 'Marka adınızı veya takip edilen bir rakibi içeren sorgular için gerçek Google Search Console tıklamaları, gösterimleri ve konumu.',

@@ -55,10 +55,10 @@ function formatDateTime(iso: string): string {
 
 function botAnalyticsErrorMessage(err: unknown, t: (k: TranslationKey) => string): string {
   if (err instanceof BotAnalyticsApiError) {
-    if (err.upgradeRequired) return t('seo.botAnalytics.errors.limit_reached');
     const key = `seo.botAnalytics.errors.${err.code}`;
     const translated = t(key as TranslationKey);
     if (translated !== key) return translated;
+    if (err.upgradeRequired) return t('seo.botAnalytics.errors.bot_import_not_in_plan');
   }
   return t('seo.botAnalytics.errors.generic');
 }

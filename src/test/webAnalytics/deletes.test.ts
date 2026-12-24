@@ -1,13 +1,17 @@
 /**
  * Deleting a funnel, an AI-visibility topic or a bot log import answers ok
- * only when the database deleted it, and an id that is none is refused.
+ * only when the database deleted it, and an id that is none is refused. A
+ * refused bot log upload names its cause.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeServiceDb, fakeServiceClient, type FakeServiceDb } from '../conversations/fakeServiceDb';
 
-const state = vi.hoisted(() => ({ db: null as unknown as FakeServiceDb }));
+const state = vi.hoisted(() => ({ db: null as unknown as FakeServiceDb, maxLines: 10 }));
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeServiceClient(state.db) }));
 vi.mock('../../../server/lib/workspaceAuth.js', () => ({ authorizeWorkspaceAccess: async () => ({ userId: 'u-1' }) }));
+vi.mock('../../../server/services/botAnalytics/limits.js', async (original) => ({
+  ...(await original<object>()), resolveBotAnalyticsLimits: async () => ({ limits: { bot_analytics_max_log_lines: state.maxLines } }),
+}));
 
 const { deleteFunnel } = await import('../../../server/services/webAnalytics/eventsService.js');
 const { deleteTopic } = await import('../../../server/services/brandRadar/settingsService.js');
@@ -57,4 +61,17 @@ describe.each(CASES)('a %s', (_name, table, remove, router, param) => {
 it('a failed read of the imports is not "no imports yet"', async () => {
   state.db.failing.add('bot_log_imports');
   await expect(hasAnyImport(config, 'ws-1')).rejects.toThrow();
+});
+
+it('a bot log upload is refused by its cause: too large a file, or a plan without uploads', async () => {
+  const layer = (botAnalyticsRouter as unknown as { stack: Layer[] }).stack.find((l) => l.route?.methods.post && l.route.path.endsWith('/imports'))!;
+  const upload = async (data: string) => {
+    const answer = { status: 200, body: null as unknown };
+    const res = { status(code: number) { answer.status = code; return res; }, json(body: unknown) { answer.body = body; return res; } };
+    await layer.route!.stack.at(-1)!.handle({ params: { workspaceId: 'ws-1' }, body: { filename: 'a.log', data }, serverConfig: config }, res);
+    return answer;
+  };
+  expect(await upload('A'.repeat(21 * 1024 * 1024 + 1))).toEqual({ status: 413, body: { error: 'bot_import_too_large' } });
+  state.maxLines = 0;
+  expect(await upload('QQ==')).toEqual({ status: 403, body: { error: 'bot_import_not_in_plan', upgrade_required: true } });
 });

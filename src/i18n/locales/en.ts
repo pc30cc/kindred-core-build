@@ -13174,6 +13174,7 @@ const en = {
       max_depth: 'Only part of the site is in this report: the audit does not follow links any deeper from the home page.',
       max_duration: 'Only part of the site is in this report: the audit reached its time limit.',
       max_total_bytes: 'Only part of the site is in this report: the audit reached its download limit.',
+      max_sitemaps: 'Only part of the site is in this report: the audit reached its sitemap limit.',
     },
     limits: {
       workspace_concurrency_limit: 'This workspace has reached its concurrent audit limit. Wait for the current audit to finish.',

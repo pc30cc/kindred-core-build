@@ -453,13 +453,18 @@ attempt of the event):
 
 - the provider is down, or billing could not answer: after 15 minutes, twice as
   long each time, 6 hours at most;
-- the plan's embedding budget is used: an hour later;
+- the plan's embedding budget is used, or a file or a website is being read
+  right now (its own job embeds what it lacks): an hour later;
 - the AI credit is used up (`ai_credit_exhausted`): at once when a pack is
   bought or a plan period starts, else every 6 hours;
 - the provider refuses the text itself (it takes a plain word), or a workspace's
   own vendor takes no text, has no such model or makes other vectors: nothing
   waits. The next change of the knowledge or "Rebuild index" asks again. The
   platform's provider counts as down in those three cases.
+
+An uploaded file, the pages of a website and a learned answer are embedded from
+their stored text: neither the file nor the site is read again for it. The worker
+does it; "Rebuild index" itself leaves these to it and says how many are left.
 
 None of these keeps a deleted or unpublished article in the index.
 

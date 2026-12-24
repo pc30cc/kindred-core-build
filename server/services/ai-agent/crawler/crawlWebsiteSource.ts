@@ -46,6 +46,8 @@ export interface CrawlSummary {
   pages_failed: number;
   chunks_created: number;
   embeddings_generated: number;
+  /** Chunks stored without the vector a later pass can make. */
+  embedding_failures: number;
   embedded_chunks: number;
   warnings: string[];
   truncated: boolean;
@@ -97,7 +99,7 @@ export async function crawlWebsiteSource(
   const sb = getServiceClient(config);
   const summary: CrawlSummary = {
     pages_seen: 0, pages_fetched: 0, pages_skipped: 0, pages_failed: 0,
-    chunks_created: 0, embeddings_generated: 0, embedded_chunks: 0,
+    chunks_created: 0, embeddings_generated: 0, embedding_failures: 0, embedded_chunks: 0,
     warnings: [], truncated: false, errors: [], billing_denied: false, stopped: null,
   };
 
@@ -217,6 +219,7 @@ export async function crawlWebsiteSource(
         pageEmbeds = r.embeddingsGenerated;
         summary.chunks_created += r.chunksCreated;
         summary.embeddings_generated += r.embeddingsGenerated;
+        summary.embedding_failures += r.embeddingFailures;
         if (!r.ok) indexError = r.errorCode || 'index_failed';
       } catch (err: unknown) {
         // ENFORCED billing denial (exhausted wallet, missing rate card) —
@@ -286,6 +289,7 @@ export async function crawlWebsiteSource(
         const r = await indexPage(page);
         summary.chunks_created += r.chunksCreated;
         summary.embeddings_generated += r.embeddingsGenerated;
+        summary.embedding_failures += r.embeddingFailures;
         if (r.ok) {
           await recordPage(page.url, { chunks_created: r.chunksCreated + r.chunksUpdated });
           continue;

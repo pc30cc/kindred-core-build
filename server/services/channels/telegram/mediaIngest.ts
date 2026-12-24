@@ -24,6 +24,7 @@ import { requestProviderOperation, type ProviderOperation } from '../operations.
 import { uploadFile, resolveStorageConfig } from '../../storage/index.js';
 import { chatAttachmentKey } from '../../storage/keys.js';
 import { attachmentDisplayName, attachmentKeyName } from '../../attachmentFileName.js';
+import { markAttachmentUploaded } from '../../attachmentStored.js';
 import { fileNameOfPath, inboundMediaType } from '../mediaType.js';
 import { requireLimit } from '../../../middleware/featureGating.js';
 import { usageFnForLimit } from '../../billing/usageResolvers.js';
@@ -228,15 +229,10 @@ export async function persistInboundAttachment(
       throw new Error(uploadResult.error || 'upload_failed');
     }
 
-    const { error: keepError } = await sb
-      .from('conversation_attachments')
-      .update({
-        status: 'uploaded',
-        finalized_at: new Date().toISOString(),
-        ...(uploadResult.provider ? { storage_provider: uploadResult.provider } : {}),
-      })
-      .eq('id', attachmentId);
-    if (keepError) throw new Error('attachment_not_saved');
+    const recorded = await markAttachmentUploaded(
+      config, { id: attachmentId, workspace_id: input.workspaceId, storage_path: storagePath }, uploadResult.provider,
+    );
+    if (recorded !== 'uploaded') throw new Error('attachment_row_update_failed');
 
     return {
       fileId: input.fileId,

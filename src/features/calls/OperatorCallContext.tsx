@@ -269,6 +269,8 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
   const surfaceRef = useRef<OperatorCallSurface>(surface);
   const cancellingRef = useRef(false);
   const hangingUpRef = useRef(false);
+  /** The last word the server gets of a call: its end, or the join that ends it once it is known. */
+  const lastWordRef = useRef<Promise<unknown> | null>(null);
   // The call the operator hung up: when it was not known yet, it is ended
   // as soon as it is.
   const hungUpInvitationIdRef = useRef<string | null>(null);
@@ -617,7 +619,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     connectStartedAtRef.current = Date.now();
     liveConnectPendingRef.current = true;
     let cancelled = false;
-    (async () => {
+    lastWordRef.current = (async () => {
       let callSessionId: string | null = null;
       let unread = false;
       try {
@@ -834,6 +836,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
         .catch((err) => {
           rtDebug('call', 'operator end api failed', { error: (err as { message?: string } | null)?.message });
         });
+      lastWordRef.current = ended;
       // A room still on its way is left at once: there is nothing to hear in it.
       if (surfaceRef.current.phase === 'connected') {
         await Promise.race([ended, new Promise<void>((resolve) => { setTimeout(resolve, HANGUP_ANSWER_MS); })]);
@@ -1217,12 +1220,16 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [waitingForVisitor, seesTheRoom]);
 
-  // Signing out hangs up first, while the session still may (beforeSignOut.ts).
-  const hangupRef = useRef(hangup);
-  hangupRef.current = hangup;
-  useEffect(() => beforeSignOut(async () => {
-    if (activeCallSessionIdRef.current) await hangupRef.current();
-  }), []);
+  // Signing out hangs up first, while the session still may (beforeSignOut.ts),
+  // and takes back an invitation the visitor has not answered.
+  const leaveRef = useRef<() => Promise<void>>(async () => undefined);
+  leaveRef.current = async () => {
+    if (surface.phase === 'waiting') await cancelInvite();
+    else if (surface.phase === 'connecting' || surface.phase === 'connected') await hangup();
+    // A hang-up does not wait for the server while the call is still being joined.
+    await lastWordRef.current;
+  };
+  useEffect(() => beforeSignOut(() => leaveRef.current()), []);
 
   // Hard cleanup ONLY on full provider unmount (sign-out / shutdown).
   useEffect(() => {

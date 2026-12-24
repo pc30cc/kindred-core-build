@@ -886,7 +886,7 @@ function PreCallFormBuilder({
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {(['text', 'email', 'tel', 'textarea', 'select', 'checkbox'] as const).map((type) => (
-                    <SelectItem key={type} value={type}>{type}</SelectItem>
+                    <SelectItem key={type} value={type}>{t(`callCenter.settingsPage.fieldTypes.${type}`)}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>

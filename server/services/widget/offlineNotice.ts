@@ -194,19 +194,18 @@ const reachText = (reach: Reach | null, locale: string): string =>
   (!reach ? '' : reach.confirmed ? reach.value : `${reach.value} ${NOT_CONFIRMED[locale.slice(0, 2)] ?? NOT_CONFIRMED.en}`);
 
 /** The same for the HTML part: the value escaped, left to right in a right-to-left line. */
-function reachHtml(reach: Reach | null, locale: string): string {
-  if (!reach) return '';
-  if (reach.confirmed) return escapeMailText(reach.value);
-  return `<span dir="ltr">${escapeMailText(reach.value)}</span> ${NOT_CONFIRMED[locale.slice(0, 2)] ?? NOT_CONFIRMED.en}`;
+function reachHtml(reach: Reach, locale: string): string {
+  const value = `<span dir="ltr">${escapeMailText(reach.value)}</span>`;
+  return reach.confirmed ? value : `${value} ${NOT_CONFIRMED[locale.slice(0, 2)] ?? NOT_CONFIRMED.en}`;
 }
 
-/** What the visitor typed with this message, else what their contact keeps as only typed. */
+/** What the visitor typed with this message, else their contact's own, else what it keeps as only typed. */
 function captureReach(contact: HolderRow | null, column: IdentifierColumn, typed: string | null | undefined): Reach | null {
   if (typed) {
     // Without the contact there is nothing to say about it.
     return { value: typed, confirmed: !contact || sameIdentifier(column, contact[column], typed) };
   }
-  if (contact?.[column]) return null;
+  if (contact?.[column]) return { value: String(contact[column]), confirmed: true };
   const claimed = unconfirmedIdentifier(contact, column);
   return claimed ? { value: claimed, confirmed: false } : null;
 }
@@ -267,10 +266,7 @@ async function windowReach(config: ServerConfig, workspaceId: string, since: Dat
     const contact = contacts.get(id);
     if (!contact || seen.has(contact.id)) continue;
     seen.add(contact.id);
-    const reach = (column: IdentifierColumn): Reach | null => (contact[column]
-      ? { value: String(contact[column]), confirmed: true }
-      : captureReach(contact, column, null));
-    const [email, phone] = [reach('email'), reach('phone')];
+    const [email, phone] = [captureReach(contact, 'email', null), captureReach(contact, 'phone', null)];
     if (email || phone) out.push({ email, phone });
     if (out.length === SUMMARY_CONTACTS) break;
   }
@@ -354,6 +350,8 @@ function noticeRequest(
   const reach = { email: captureReach(contact, 'email', capture.email), phone: captureReach(contact, 'phone', capture.phone) };
   const email = reachText(reach.email, 'en');
   const phone = reachText(reach.phone, 'en');
+  // The contact's own goes in bare: a template may put it in a link.
+  const inTemplate = (one: Reach | null) => (!one ? '' : one.confirmed ? escapeMailText(one.value) : reachHtml(one, locale));
   const html = `
     <p>A visitor left a message while your workspace was offline.</p>
     <p><strong>From:</strong> ${escapeMailText(name || 'Anonymous')} ${email ? `&lt;${escapeMailText(email)}&gt;` : ''}</p>
@@ -380,8 +378,8 @@ function noticeRequest(
     },
     htmlData: {
       contact_name: escapeMailText(name),
-      contact_email: reachHtml(reach.email, locale),
-      contact_phone: reachHtml(reach.phone, locale),
+      contact_email: inTemplate(reach.email),
+      contact_phone: inTemplate(reach.phone),
       message_body: mailTextLines(capture.message),
       action_url: escapeMailText(inboxUrl),
     },
@@ -438,7 +436,7 @@ function summaryRequest(
     ...(reach.length ? {
       addendum: {
         html: `<div dir="${dir}"><p>${words.contacts}</p><ul>${reach
-          .map((r) => `<li>${[r.email, r.phone].filter(Boolean).map((one) => reachHtml(one, lang)).join(' · ')}</li>`).join('')}</ul></div>`,
+          .map((r) => `<li>${[r.email, r.phone].filter((one) => one !== null).map((one) => reachHtml(one, lang)).join(' · ')}</li>`).join('')}</ul></div>`,
         text: `${words.contacts}\n${reach.map((r) => `- ${[r.email, r.phone].filter(Boolean).map((one) => reachText(one, lang)).join(' · ')}`).join('\n')}`,
       },
     } : {}),

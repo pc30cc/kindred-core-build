@@ -294,7 +294,7 @@ describe('how to reach the visitor', () => {
     expect(en.templateData).toMatchObject({ contact_email: '', contact_phone: '' });
   });
 
-  it('typed with the message: plain when it is the contact\'s own, marked when it is not; a contact past the plan\'s limit adds nothing', async () => {
+  it('plain when it is the contact\'s own (typed with the message or before it), marked when it is not; a contact past the plan\'s limit adds nothing', async () => {
     const own = { ...seed('c-own', { email: 'Ali@Example.com', metadata: { other_email: 'old@example.com' } }), email: 'ali@example.com' };
     await notifyOfflineCapture(CONFIG, WS, own);
     expect(queued()[1].request.htmlData.contact_email).toBe('ali@example.com');
@@ -306,6 +306,10 @@ describe('how to reach the visitor', () => {
     state.locked.add('k-c-locked');
     await notifyOfflineCapture(CONFIG, WS, seed('c-locked', { metadata: { unverified_email: 'hidden@example.com' } }));
     expect(queued()[5].request.htmlData.contact_email).toBe('');
+    // Given in the form before the message, and the contact's own since.
+    vi.setSystemTime(NOW + 60 * MIN);
+    await notifyOfflineCapture(CONFIG, WS, seed('c-form', { email: 'sara@shop.test', phone: '+989121111111' }));
+    expect(queued()[7].request.htmlData).toMatchObject({ contact_email: 'sara@shop.test', contact_phone: '+989121111111' });
   });
 
   it('a summary lists the addresses and numbers its visitors left, and never their names or words', async () => {
@@ -317,7 +321,7 @@ describe('how to reach the visitor', () => {
     const [fa, en] = queued().slice(-2).map((q) => q.request as Mail & { addendum: { html: string; text: string } });
     expect(en.addendum.text).toBe('The contact details they left:\n- reza@example.com (not confirmed)\n- sara@shop.test · +989121111111');
     expect(fa.addendum.html).toBe('<div dir="rtl"><p>راه‌های تماسی که گذاشته‌اند:</p><ul>'
-      + '<li><span dir="ltr">reza@example.com</span> (تأییدنشده)</li><li>sara@shop.test · +989121111111</li></ul></div>');
+      + '<li><span dir="ltr">reza@example.com</span> (تأییدنشده)</li><li><span dir="ltr">sara@shop.test</span> · <span dir="ltr">+989121111111</span></li></ul></div>');
     // The window's first message had its own mail.
     expect(JSON.stringify([fa, en])).not.toMatch(/first@example|Mallory|call me/);
   });

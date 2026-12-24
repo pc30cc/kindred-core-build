@@ -10,6 +10,7 @@ import { requestJobCancel, cancelQueuedJob, getJob, hasJobEnded } from '../jobs/
 import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
 import { resolveKeywordsLimits } from './keywordsLimits.js';
 import { startSeoRun } from './startRun.js';
+import { readLatestRuns, type LatestRuns } from './latestRun.js';
 import { readCountedPage } from '../../lib/pageParams.js';
 
 export type KeywordRunLimitReason = 'workspace_concurrency_limit' | 'frequency_limit' | 'module_not_available' | 'too_many_keywords';
@@ -110,17 +111,8 @@ export async function getKeywordResearchRun(config: ServerConfig, workspaceId: s
   return (data as SeoKeywordResearchRunRow | null) ?? null;
 }
 
-export async function getLatestKeywordResearchRunForSite(config: ServerConfig, workspaceId: string, siteId: string): Promise<SeoKeywordResearchRunRow | null> {
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('seo_keyword_research_runs')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .eq('website_id', siteId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return (data as SeoKeywordResearchRunRow | null) ?? null;
+export function getLatestKeywordResearchRunForSite(config: ServerConfig, workspaceId: string, siteId: string): Promise<LatestRuns<SeoKeywordResearchRunRow>> {
+  return readLatestRuns<SeoKeywordResearchRunRow>(config, 'seo_keyword_research_runs', { workspace_id: workspaceId, website_id: siteId });
 }
 
 export async function listKeywordResearchRunsForSite(

@@ -13,7 +13,7 @@ import { BrandRadarSection } from './BrandRadarSection';
 import { BacklinksCoverageNote, SearchMarketNote } from './SeoDataNotes';
 import {
   useSeoSites, useSeoLimits, useLatestCrawl, useCrawlHistory, useStartCrawl, useCancelCrawl,
-  useCrawl, useCrawlPages, useCrawlIssues, useIssueAffectedUrls, useCrawlLinks, useCrawlSitemaps,
+  useCrawlPages, useCrawlIssues, useIssueAffectedUrls, useCrawlLinks, useCrawlSitemaps,
   useCrawlComparison,
   useBacklinksLimits, useLatestBacklinkScan, useStartBacklinkScan, useBacklinks,
   useKeywordsLimits, useLatestKeywordRun, useStartKeywordRun, useKeywordResults,
@@ -283,116 +283,207 @@ function RankTrackerSection({ workspaceId, siteId, subsectionKey }: { workspaceI
 }
 
 
-/** The original crawl-status-gated flow (never crawled / running / failed / cancelled / completed), scoped to the Site Audit tool. */
+/** Tabs with data of their own: they are there whatever became of the site's audits. */
+const AUDIT_FREE_TABS = new Set(['backlinks', 'keywords', 'history']);
+
+/**
+ * The Site Audit tool: the last audit that completed, or the one opened from
+ * the history, under a line on the newest run when that one is still on its
+ * way, failed or was cancelled. Without a report the run has the page.
+ */
 function SiteAuditSection({ workspaceId, siteId, subsectionKey }: { workspaceId: string; siteId: string; subsectionKey: string }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const wsPath = useWorkspacePath();
   const { data: limitsData } = useSeoLimits(workspaceId);
   const latestRead = useLatestCrawl(workspaceId, siteId);
-  const latestData = latestRead.data;
-  const { data: historyData } = useCrawlHistory(workspaceId, siteId, 20, 0);
+  const historyRead = useCrawlHistory(workspaceId, siteId, 20, 0);
   const startCrawl = useStartCrawl(workspaceId);
   const cancelCrawl = useCancelCrawl(workspaceId);
-
-  const [activeCrawlId, setActiveCrawlId] = useState<string | undefined>(undefined);
-  const latestCrawl = latestData?.crawl || null;
-  const crawlId = activeCrawlId || latestCrawl?.id;
-  const { data: crawlData } = useCrawl(workspaceId, crawlId);
-  const crawl = crawlData?.crawl || latestCrawl;
+  const [opened, setOpened] = useState<SeoCrawl | null>(null);
 
   const handleStart = () => {
     startCrawl.mutate(siteId, {
-      onSuccess: (res) => setActiveCrawlId(res.crawl.id),
+      onSuccess: () => setOpened(null),
       onError: (err) => toast.error(startCrawlErrorMessage(t, err)),
     });
   };
+  const openReport = (crawl: SeoCrawl) => {
+    setOpened(crawl);
+    navigate(wsPath('/seo/site-audit/overview'));
+  };
 
-  if (!crawl) {
-    const notRead = unread([latestRead], t('seo.errors.loadFailed'), <SkeletonStats count={4} />);
-    if (notRead) return notRead;
+  const notRead = unread([latestRead], t('seo.errors.loadFailed'), <SkeletonStats count={4} />);
+  if (notRead) return notRead;
 
-    return (
-      <Card>
-        <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
-          <Radar className="h-10 w-10 text-muted-foreground" />
-          <h3 className="text-lg font-semibold">{t('seo.empty.neverCrawledTitle')}</h3>
-          <p className="max-w-md text-sm text-muted-foreground">{t('seo.empty.neverCrawledDescription')}</p>
-          {limitsData && (
-            <p className="text-xs text-muted-foreground">{limitIsUnlimited(limitsData, 'seo_max_pages_per_crawl') ? t('seo.limits.unlimitedHint') : t('seo.limits.maxPages', { count: limitsData.limits.seo_max_pages_per_crawl })}</p>
-          )}
-          <Button onClick={handleStart} disabled={startCrawl.isPending} className="gap-2">
-            <Radar className="h-4 w-4" /> {t('seo.empty.neverCrawledCta')}
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
+  const crawl = latestRead.data?.crawl ?? null;
+  const lastReport = crawl?.status === 'completed' ? crawl : latestRead.data?.completed ?? null;
+  const report = opened ?? lastReport;
+  const history = <HistoryTab workspaceId={workspaceId} crawlId={report?.id} read={historyRead} onOpen={openReport} />;
 
-  if (crawl.status === 'queued' || crawl.status === 'running' || crawl.status === 'processing') {
-    return (
-      <Card>
-        <CardContent className="flex flex-col items-center justify-center gap-4 py-16 text-center">
-          <Radar className="h-10 w-10 animate-pulse text-primary" />
-          <h3 className="text-lg font-semibold">{t('seo.empty.runningTitle')}</h3>
-          <p className="max-w-md text-sm text-muted-foreground">{t('seo.empty.runningDescription')}</p>
-          <div className="w-full max-w-sm space-y-2">
-            <Progress value={crawl.progress} />
-            <p className="text-xs text-muted-foreground">
-              {crawl.progress_stage ? (t(`seo.stage.${crawl.progress_stage.split(':')[0]}` as TranslationKey) || crawl.progress_stage) : t('seo.stage.preparing')}
-              {crawl.pages_crawled > 0 ? ` · ${crawl.pages_crawled}` : ''}
-            </p>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => cancelCrawl.mutate(crawl.id, { onError: (err) => toast.error(startCrawlErrorMessage(t, err)) })}
-            disabled={cancelCrawl.isPending}
-          >
-            {t('seo.cancelCrawl')}
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  if (crawl.status === 'failed') {
-    return (
-      <Card>
-        <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
-          <XCircle className="h-10 w-10 text-destructive" />
-          <h3 className="text-lg font-semibold">{t('seo.empty.failedTitle')}</h3>
-          <p className="max-w-md text-sm text-muted-foreground">{crawlFailureText(t, crawl)}</p>
-          <Button onClick={handleStart} disabled={startCrawl.isPending} className="gap-2">
-            <RefreshCw className="h-4 w-4" /> {t('seo.empty.failedCta')}
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  if (crawl.status === 'cancelled') {
-    return (
-      <Card>
-        <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
-          <XCircle className="h-10 w-10 text-muted-foreground" />
-          <h3 className="text-lg font-semibold">{t('seo.empty.cancelledTitle')}</h3>
-          <p className="max-w-md text-sm text-muted-foreground">{t('seo.empty.cancelledDescription')}</p>
-          <Button onClick={handleStart} disabled={startCrawl.isPending} className="gap-2">
-            <Radar className="h-4 w-4" /> {t('seo.empty.cancelledCta')}
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  return (
-    <SeoDashboard
-      workspaceId={workspaceId}
-      siteId={siteId}
+  const run = crawl && crawl.status !== 'completed' && (
+    <CrawlRunNotice
       crawl={crawl}
-      onRunAgain={handleStart}
-      runPending={startCrawl.isPending}
-      history={historyData?.crawls || []}
-      subsectionKey={subsectionKey}
+      banner={!!report || AUDIT_FREE_TABS.has(subsectionKey)}
+      reportBelow={!!report && !opened}
+      onStart={handleStart}
+      startPending={startCrawl.isPending}
+      onCancel={() => cancelCrawl.mutate(crawl.id, { onError: (err) => toast.error(startCrawlErrorMessage(t, err)) })}
+      cancelPending={cancelCrawl.isPending}
+    />
+  );
+
+  if (report) {
+    return (
+      <div className="space-y-6">
+        {run}
+        {opened && opened.id !== lastReport?.id && (
+          <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/40 p-3 text-sm">
+            <p className="min-w-0 flex-1">{t('seo.history.opened', { date: new Date(opened.created_at).toLocaleString() })}</p>
+            {lastReport && <Button variant="outline" size="sm" onClick={() => setOpened(null)}>{t('seo.history.backToLatest')}</Button>}
+          </div>
+        )}
+        <SeoDashboard
+          workspaceId={workspaceId}
+          siteId={siteId}
+          crawl={report}
+          onRunAgain={run ? undefined : handleStart}
+          runPending={startCrawl.isPending}
+          history={history}
+          subsectionKey={subsectionKey}
+        />
+      </div>
+    );
+  }
+
+  if (AUDIT_FREE_TABS.has(subsectionKey)) {
+    return (
+      <div className="space-y-6">
+        {run}
+        <SiteTab workspaceId={workspaceId} siteId={siteId} history={history} subsectionKey={subsectionKey} />
+      </div>
+    );
+  }
+
+  return run || (
+    <Card>
+      <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+        <Radar className="h-10 w-10 text-muted-foreground" />
+        <h3 className="text-lg font-semibold">{t('seo.empty.neverCrawledTitle')}</h3>
+        <p className="max-w-md text-sm text-muted-foreground">{t('seo.empty.neverCrawledDescription')}</p>
+        {limitsData && (
+          <p className="text-xs text-muted-foreground">{limitIsUnlimited(limitsData, 'seo_max_pages_per_crawl') ? t('seo.limits.unlimitedHint') : t('seo.limits.maxPages', { count: limitsData.limits.seo_max_pages_per_crawl })}</p>
+        )}
+        <Button onClick={handleStart} disabled={startCrawl.isPending} className="gap-2">
+          <Radar className="h-4 w-4" /> {t('seo.empty.neverCrawledCta')}
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** How the newest audit stands while it is no report: queued or running, failed, cancelled. */
+function CrawlRunNotice({
+  crawl, banner, reportBelow, onStart, startPending, onCancel, cancelPending,
+}: {
+  crawl: SeoCrawl;
+  banner: boolean;
+  /** The last completed report follows. */
+  reportBelow: boolean;
+  onStart: () => void;
+  startPending: boolean;
+  onCancel: () => void;
+  cancelPending: boolean;
+}) {
+  const { t } = useTranslation();
+  const below = reportBelow ? ` ${t('seo.empty.lastReport')}` : '';
+  if (crawl.status === 'failed' || crawl.status === 'cancelled') {
+    const failed = crawl.status === 'failed';
+    return (
+      <RunNotice
+        banner={banner}
+        icon={<XCircle className={failed ? 'text-destructive' : 'text-muted-foreground'} />}
+        title={t(failed ? 'seo.empty.failedTitle' : 'seo.empty.cancelledTitle')}
+        description={(failed ? crawlFailureText(t, crawl) : t('seo.empty.cancelledDescription')) + below}
+        action={(
+          <Button onClick={onStart} disabled={startPending} size={banner ? 'sm' : 'default'} className="gap-2">
+            {failed ? <RefreshCw className="h-4 w-4" /> : <Radar className="h-4 w-4" />} {t(failed ? 'seo.empty.failedCta' : 'seo.empty.cancelledCta')}
+          </Button>
+        )}
+      />
+    );
+  }
+  return (
+    <RunNotice
+      banner={banner}
+      icon={<Radar className="animate-pulse text-primary" />}
+      title={t('seo.empty.runningTitle')}
+      description={t('seo.empty.runningDescription') + below}
+      progress={crawl.progress}
+      progressText={(crawl.progress_stage ? (t(`seo.stage.${crawl.progress_stage.split(':')[0]}` as TranslationKey) || crawl.progress_stage) : t('seo.stage.preparing'))
+        + (crawl.pages_crawled > 0 ? ` · ${crawl.pages_crawled}` : '')}
+      action={<Button variant="outline" size="sm" onClick={onCancel} disabled={cancelPending}>{t('seo.cancelCrawl')}</Button>}
+    />
+  );
+}
+
+/** What is said of a run that is not a result: over the whole page, or as a line above the last result. */
+function RunNotice({
+  banner, icon, title, description, progress, progressText, action,
+}: {
+  banner: boolean;
+  icon: React.ReactNode;
+  title: string;
+  description?: string;
+  progress?: number;
+  progressText?: string;
+  action?: React.ReactNode;
+}) {
+  const bar = progress !== undefined && (
+    <div className={banner ? 'max-w-sm space-y-1 pt-1' : 'w-full max-w-sm space-y-2'}>
+      <Progress value={progress} />
+      {progressText && <p className="text-xs text-muted-foreground">{progressText}</p>}
+    </div>
+  );
+  if (banner) {
+    return (
+      <Card role="status">
+        <CardContent className="flex flex-wrap items-center gap-3 p-4">
+          <span className="shrink-0 [&_svg]:h-5 [&_svg]:w-5">{icon}</span>
+          <div className="min-w-0 flex-1 basis-60 space-y-1">
+            <h3 className="text-sm font-semibold">{title}</h3>
+            {description && <p className="text-sm text-muted-foreground">{description}</p>}
+            {bar}
+          </div>
+          {action}
+        </CardContent>
+      </Card>
+    );
+  }
+  return (
+    <Card>
+      <CardContent className="flex flex-col items-center justify-center gap-4 py-16 text-center">
+        <span className="[&_svg]:h-10 [&_svg]:w-10">{icon}</span>
+        <h3 className="text-lg font-semibold">{title}</h3>
+        {description && <p className="max-w-md text-sm text-muted-foreground">{description}</p>}
+        {bar}
+        {action}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** The line above the last result of a lookup while a newer one runs, or after a newer one that failed or was cancelled. */
+function NewerRunNote({ run, runningTitle, failedTitle }: { run: { status: SeoCrawl['status']; progress: number }; runningTitle: string; failedTitle: string }) {
+  const { t } = useTranslation();
+  const running = !TERMINAL_SEO_STATUSES.has(run.status);
+  return (
+    <RunNotice
+      banner
+      icon={running ? <RefreshCw className="animate-spin text-primary" /> : <XCircle className="text-destructive" />}
+      title={running ? runningTitle : failedTitle}
+      description={t('seo.empty.lastResult')}
+      progress={running ? run.progress : undefined}
     />
   );
 }
@@ -424,9 +515,10 @@ function SeoDashboard({
   workspaceId: string;
   siteId: string;
   crawl: SeoCrawl;
-  onRunAgain: () => void;
+  /** Absent while the line on the newest run above has the button. */
+  onRunAgain?: () => void;
   runPending: boolean;
-  history: SeoCrawl[];
+  history: React.ReactNode;
   subsectionKey: string;
 }) {
   const { t } = useTranslation();
@@ -449,9 +541,11 @@ function SeoDashboard({
           <StatCard label={t('seo.summary.warnings')} value={warnings} accent="text-amber-500" />
           <StatCard label={t('seo.summary.passedChecks')} value={passed} accent="text-emerald-500" />
         </div>
-        <Button onClick={onRunAgain} disabled={runPending} className="gap-2">
-          <RefreshCw className="h-4 w-4" /> {t('seo.runAgain')}
-        </Button>
+        {onRunAgain && (
+          <Button onClick={onRunAgain} disabled={runPending} className="gap-2">
+            <RefreshCw className="h-4 w-4" /> {t('seo.runAgain')}
+          </Button>
+        )}
       </div>
       {crawl.truncated_by && (
         <p role="note" className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
@@ -467,15 +561,16 @@ function SeoDashboard({
       {subsectionKey === 'performance' && (
         <PlanLockedOverlay moduleKey="seo_performance"><PerformanceTab workspaceId={workspaceId} crawlId={crawl.id} /></PlanLockedOverlay>
       )}
-      {subsectionKey === 'backlinks' && (
-        <PlanLockedOverlay moduleKey="seo_backlinks"><BacklinksTab workspaceId={workspaceId} siteId={siteId} /></PlanLockedOverlay>
-      )}
-      {subsectionKey === 'keywords' && (
-        <PlanLockedOverlay moduleKey="seo_keywords"><KeywordsTab workspaceId={workspaceId} siteId={siteId} /></PlanLockedOverlay>
-      )}
-      {subsectionKey === 'history' && <HistoryTab workspaceId={workspaceId} crawl={crawl} history={history} />}
+      <SiteTab workspaceId={workspaceId} siteId={siteId} history={history} subsectionKey={subsectionKey} />
     </div>
   );
+}
+
+/** The tabs of AUDIT_FREE_TABS; nothing for any other. */
+function SiteTab({ workspaceId, siteId, history, subsectionKey }: { workspaceId: string; siteId: string; history: React.ReactNode; subsectionKey: string }) {
+  if (subsectionKey === 'backlinks') return <PlanLockedOverlay moduleKey="seo_backlinks"><BacklinksTab workspaceId={workspaceId} siteId={siteId} /></PlanLockedOverlay>;
+  if (subsectionKey === 'keywords') return <PlanLockedOverlay moduleKey="seo_keywords"><KeywordsTab workspaceId={workspaceId} siteId={siteId} /></PlanLockedOverlay>;
+  return subsectionKey === 'history' ? <>{history}</> : null;
 }
 
 function StatCard({ label, value, accent }: { label: string; value: React.ReactNode; accent?: string }) {
@@ -966,8 +1061,10 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
   const latestData = dataRead.data;
   const startAudit = useStartPerformanceAudit(workspaceId);
   const audit = latestData?.audit || null;
+  // The last audit that completed stays on the page while a newer one runs, or after one that failed.
+  const shown = audit?.status === 'completed' ? audit : latestData?.completed ?? null;
   const isRunning = !!audit && !TERMINAL_SEO_STATUSES.has(audit.status);
-  const { data: resultsData } = usePerformanceResults(workspaceId, audit?.status === 'completed' ? audit.id : undefined);
+  const { data: resultsData } = usePerformanceResults(workspaceId, shown?.id);
   const results = (resultsData?.results || []).filter((r) => r.status === 'completed');
 
   const maxPages = limitsData?.limits.seo_performance_max_pages_per_audit ?? 0;
@@ -1034,7 +1131,7 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
     );
   }
 
-  if (isRunning) {
+  if (isRunning && !shown) {
     return (
       <Card className="mt-4 overflow-hidden">
         <CardContent className="relative flex flex-col items-center justify-center gap-4 py-16 text-center">
@@ -1048,7 +1145,7 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
     );
   }
 
-  if (audit.status === 'failed') {
+  if (!shown) {
     return (
       <BacklinksEmptyState
         icon={XCircle} iconGradient="from-rose-500 to-red-600"
@@ -1064,6 +1161,9 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
 
   return (
     <div className="mt-4 space-y-4">
+      {audit.id !== shown.id && (
+        <NewerRunNote run={audit} runningTitle={t('seo.performance.empty.runningTitle')} failedTitle={t('seo.performance.empty.failedTitle')} />
+      )}
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -1072,14 +1172,14 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
           </span>
           <div>
             <h3 className="text-sm font-semibold text-foreground">{t('seo.performance.resultsTitle')}</h3>
-            {audit.finished_at && (
+            {shown.finished_at && (
               <p className="text-xs text-muted-foreground">
-                {t('seo.performance.lastAudited')}: {new Date(audit.finished_at).toLocaleString()}
+                {t('seo.performance.lastAudited')}: {new Date(shown.finished_at).toLocaleString()}
               </p>
             )}
           </div>
         </div>
-        <Button onClick={handleStart} disabled={startAudit.isPending} variant="outline" className="gap-2">
+        <Button onClick={handleStart} disabled={startAudit.isPending || isRunning} variant="outline" className="gap-2">
           <RefreshCw className={`h-4 w-4 ${startAudit.isPending ? 'animate-spin' : ''}`} /> {t('seo.performance.newAudit')}
         </Button>
       </div>
@@ -1266,15 +1366,17 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
   const latestData = dataRead.data;
   const startScan = useStartBacklinkScan(workspaceId);
   const scan = latestData?.scan || null;
+  // The last scan that completed stays on the page while a newer one runs, or after one that failed.
+  const shown = scan?.status === 'completed' ? scan : latestData?.completed ?? null;
   const isRunning = !!scan && !TERMINAL_SEO_STATUSES.has(scan.status);
-  const { data: backlinksData } = useBacklinks(workspaceId, scan?.status === 'completed' ? scan.id : undefined, { limit: 100 });
+  const { data: backlinksData } = useBacklinks(workspaceId, shown?.id, { limit: 100 });
   const backlinks = backlinksData?.backlinks || [];
 
   const maxPerScan = limitsData?.limits.seo_backlinks_max_per_scan ?? 0;
   const moduleAvailable = maxPerScan !== 0;
 
-  const dofollowCount = scan?.dofollow_count ?? 0;
-  const nofollowCount = scan?.nofollow_count ?? 0;
+  const dofollowCount = shown?.dofollow_count ?? 0;
+  const nofollowCount = shown?.nofollow_count ?? 0;
   const linkTypeTotal = dofollowCount + nofollowCount;
   const dofollowPct = linkTypeTotal > 0 ? Math.round((dofollowCount / linkTypeTotal) * 100) : 0;
   const linkTypeData = useMemo(() => [
@@ -1333,7 +1435,7 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
     );
   }
 
-  if (isRunning) {
+  if (isRunning && !shown) {
     return (
       <Card className="mt-4 overflow-hidden">
         <CardContent className="relative flex flex-col items-center justify-center gap-4 py-16 text-center">
@@ -1347,7 +1449,7 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
     );
   }
 
-  if (scan.status === 'failed') {
+  if (!shown) {
     return (
       <BacklinksEmptyState
         icon={XCircle} iconGradient="from-rose-500 to-red-600"
@@ -1363,6 +1465,9 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
 
   return (
     <div className="mt-4 space-y-4">
+      {scan.id !== shown.id && (
+        <NewerRunNote run={scan} runningTitle={t('seo.backlinks.empty.runningTitle')} failedTitle={t('seo.backlinks.empty.failedTitle')} />
+      )}
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -1371,26 +1476,26 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
           </span>
           <div>
             <h3 className="text-sm font-semibold text-foreground">{t('seo.backlinks.profileTitle')}</h3>
-            {scan.finished_at && (
+            {shown.finished_at && (
               <p className="text-xs text-muted-foreground">
-                {t('seo.backlinks.lastScanned')}: {new Date(scan.finished_at).toLocaleString()}
+                {t('seo.backlinks.lastScanned')}: {new Date(shown.finished_at).toLocaleString()}
               </p>
             )}
           </div>
         </div>
-        <Button onClick={handleStart} disabled={startScan.isPending} variant="outline" className="gap-2">
+        <Button onClick={handleStart} disabled={startScan.isPending || isRunning} variant="outline" className="gap-2">
           <RefreshCw className={`h-4 w-4 ${startScan.isPending ? 'animate-spin' : ''}`} /> {t('seo.backlinks.rescan')}
         </Button>
       </div>
 
       {/* Stat cards */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <GradientStatCard icon={Link2} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={scan.total_backlinks ?? 0} label={t('seo.backlinks.totalBacklinks')} />
-        <GradientStatCard icon={Globe2} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={scan.referring_domains ?? 0} label={t('seo.backlinks.referringDomains')} />
+        <GradientStatCard icon={Link2} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={shown.total_backlinks ?? 0} label={t('seo.backlinks.totalBacklinks')} />
+        <GradientStatCard icon={Globe2} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={shown.referring_domains ?? 0} label={t('seo.backlinks.referringDomains')} />
         <GradientStatCard icon={TrendingUp} iconGradient="from-emerald-500 to-teal-500" blobColor="bg-emerald-500/15" value={`${dofollowPct}%`} label={t('seo.backlinks.dofollowShare')} />
-        <GradientStatCard icon={Sparkles} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={scan.new_backlinks ?? 0} label={t('seo.backlinks.newBacklinks')} />
+        <GradientStatCard icon={Sparkles} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={shown.new_backlinks ?? 0} label={t('seo.backlinks.newBacklinks')} />
       </div>
-      <BacklinksCoverageNote scan={scan} />
+      <BacklinksCoverageNote scan={shown} />
 
       {/* Charts */}
       <div className="grid gap-4 lg:grid-cols-5">
@@ -1546,8 +1651,10 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
   const latestData = dataRead.data;
   const startRun = useStartKeywordRun(workspaceId);
   const run = latestData?.run || null;
+  // The last lookup that completed stays on the page while a newer one runs, or after one that failed.
+  const shown = run?.status === 'completed' ? run : latestData?.completed ?? null;
   const isRunning = !!run && !TERMINAL_SEO_STATUSES.has(run.status);
-  const { data: resultsData } = useKeywordResults(workspaceId, run?.status === 'completed' ? run.id : undefined, { limit: 200 });
+  const { data: resultsData } = useKeywordResults(workspaceId, shown?.id, { limit: 200 });
   const results = resultsData?.results || [];
 
   const maxPerLookup = limitsData?.limits.seo_keywords_max_per_lookup ?? 0;
@@ -1635,7 +1742,7 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
     return seedForm;
   }
 
-  if (isRunning) {
+  if (isRunning && !shown) {
     return (
       <Card className="mt-4 overflow-hidden">
         <CardContent className="relative flex flex-col items-center justify-center gap-4 py-16 text-center">
@@ -1649,7 +1756,7 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
     );
   }
 
-  if (run.status === 'failed') {
+  if (!shown) {
     return (
       <BacklinksEmptyState
         icon={XCircle} iconGradient="from-rose-500 to-red-600"
@@ -1661,6 +1768,9 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
 
   return (
     <div className="mt-4 space-y-4">
+      {run.id !== shown.id && (
+        <NewerRunNote run={run} runningTitle={t('seo.keywords.empty.runningTitle')} failedTitle={t('seo.keywords.empty.failedTitle')} />
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-500 text-white shadow-md shadow-indigo-500/25">
@@ -1668,16 +1778,16 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
           </span>
           <div>
             <h3 className="text-sm font-semibold text-foreground">{t('seo.keywords.resultsTitle')}</h3>
-            {run.finished_at && <p className="text-xs text-muted-foreground">{t('seo.backlinks.lastScanned')}: {new Date(run.finished_at).toLocaleString()}</p>}
+            {shown.finished_at && <p className="text-xs text-muted-foreground">{t('seo.backlinks.lastScanned')}: {new Date(shown.finished_at).toLocaleString()}</p>}
           </div>
         </div>
-        <Button onClick={() => setShowForm(true)} variant="outline" className="gap-2">
+        <Button onClick={() => setShowForm(true)} disabled={isRunning} variant="outline" className="gap-2">
           <Plus className="h-4 w-4" /> {t('seo.keywords.newLookup')}
         </Button>
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <GradientStatCard icon={Search} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={run.total_keywords ?? 0} label={t('seo.keywords.totalKeywords')} />
+        <GradientStatCard icon={Search} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={shown.total_keywords ?? 0} label={t('seo.keywords.totalKeywords')} />
         <GradientStatCard icon={TrendingUp} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={stats.avgVolume.toLocaleString()} label={t('seo.keywords.avgVolume')} />
         <GradientStatCard icon={Sparkles} iconGradient="from-emerald-500 to-teal-500" blobColor="bg-emerald-500/15" value={`$${stats.avgCpc.toFixed(2)}`} label={t('seo.keywords.avgCpc')} />
         <GradientStatCard icon={AlertTriangle} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={stats.highCompetition} label={t('seo.keywords.highCompetition')} />
@@ -2266,21 +2376,31 @@ function RankTrackingCompetitorsTab({ workspaceId, siteId }: { workspaceId: stri
   );
 }
 
-function HistoryTab({ workspaceId, crawl, history }: { workspaceId: string; crawl: SeoCrawl; history: SeoCrawl[] }) {
+function HistoryTab({ workspaceId, crawlId, read, onOpen }: {
+  workspaceId: string;
+  /** The report the issue counts are about; without one there are none. */
+  crawlId: string | undefined;
+  read: ReturnType<typeof useCrawlHistory>;
+  onOpen: (crawl: SeoCrawl) => void;
+}) {
   const { t } = useTranslation();
-  const { data: comparison } = useCrawlComparison(workspaceId, crawl.id);
+  const { data: comparison } = useCrawlComparison(workspaceId, crawlId);
+  const notRead = unread([read], t('seo.errors.loadFailed'), <SkeletonTable rows={5} />);
+  const history = read.data?.crawls ?? [];
 
   return (
     <div className="mt-4 space-y-4">
-      <div className="grid grid-cols-3 gap-4">
-        <StatCard label={t('seo.history.newIssues')} value={comparison?.newIssues.length ?? 0} accent="text-amber-500" />
-        <StatCard label={t('seo.history.resolvedIssues')} value={comparison?.resolvedIssues.length ?? 0} accent="text-emerald-500" />
-        <StatCard label={t('seo.history.persistentIssues')} value={comparison?.persistentIssues.length ?? 0} />
-      </div>
+      {crawlId && (
+        <div className="grid grid-cols-3 gap-4">
+          <StatCard label={t('seo.history.newIssues')} value={comparison?.newIssues.length ?? 0} accent="text-amber-500" />
+          <StatCard label={t('seo.history.resolvedIssues')} value={comparison?.resolvedIssues.length ?? 0} accent="text-emerald-500" />
+          <StatCard label={t('seo.history.persistentIssues')} value={comparison?.persistentIssues.length ?? 0} />
+        </div>
+      )}
       {comparison && !comparison.hasPrevious && (
         <p className="text-sm text-muted-foreground">{t('seo.history.noPrevious')}</p>
       )}
-      <Card>
+      {notRead ?? <Card>
         <Table>
           <TableHeader>
             <TableRow>
@@ -2288,11 +2408,12 @@ function HistoryTab({ workspaceId, crawl, history }: { workspaceId: string; craw
               <TableHead>{t('seo.history.score')}</TableHead>
               <TableHead>{t('seo.history.pagesCrawled')}</TableHead>
               <TableHead>{t('seo.history.status')}</TableHead>
+              <TableHead />
             </TableRow>
           </TableHeader>
           <TableBody>
             {history.length === 0 && (
-              <TableRow><TableCell colSpan={4} className="text-center text-muted-foreground">{t('seo.history.empty')}</TableCell></TableRow>
+              <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground">{t('seo.history.empty')}</TableCell></TableRow>
             )}
             {history.map((h) => (
               <TableRow key={h.id}>
@@ -2300,11 +2421,16 @@ function HistoryTab({ workspaceId, crawl, history }: { workspaceId: string; craw
                 <TableCell>{h.score ?? '—'}</TableCell>
                 <TableCell>{h.pages_crawled}</TableCell>
                 <TableCell>{t(`seo.status.${h.status}` as TranslationKey)}</TableCell>
+                <TableCell className="text-end">
+                  {h.status === 'completed' && (
+                    <Button variant="ghost" size="sm" className="h-7" onClick={() => onOpen(h)}>{t('seo.viewReport')}</Button>
+                  )}
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
-      </Card>
+      </Card>}
     </div>
   );
 }

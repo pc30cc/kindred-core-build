@@ -13372,6 +13372,8 @@ const en = {
       cancelledTitle: 'The last audit was cancelled',
       cancelledDescription: 'You cancelled this audit before it finished. Start a new one whenever you\'re ready.',
       cancelledCta: 'Start New Audit',
+      lastReport: 'The report below is from the last completed audit.',
+      lastResult: 'The results below are from the last one that completed.',
     },
     partial: {
       max_pages: 'Only part of the site is in this report: the audit reached its page limit.',
@@ -14234,6 +14236,8 @@ const en = {
       newIssues: 'New issues',
       resolvedIssues: 'Resolved issues',
       persistentIssues: 'Persistent issues',
+      opened: 'This is the report of the audit from {{date}}.',
+      backToLatest: 'Back to the latest report',
       noPrevious: 'This is the first completed audit for this site.',
       empty: 'No previous audits yet.',
     },

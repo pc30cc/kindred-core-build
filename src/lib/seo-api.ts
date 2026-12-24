@@ -166,8 +166,11 @@ export function getSeoLimits(workspaceId: string) {
   return api<SeoLimits>(`/api/seo/${workspaceId}/limits`);
 }
 
+/** The newest run, and the newest that completed (null when none did; absent from a server that does not say). */
+type LatestRun<Key extends string, Run> = Record<Key, Run | null> & { completed?: Run | null };
+
 export function getLatestCrawl(workspaceId: string, siteId: string) {
-  return api<{ crawl: SeoCrawl | null }>(`/api/seo/${workspaceId}/sites/${siteId}/latest-crawl`);
+  return api<LatestRun<'crawl', SeoCrawl>>(`/api/seo/${workspaceId}/sites/${siteId}/latest-crawl`);
 }
 
 export function listCrawlHistory(workspaceId: string, siteId: string, opts: { limit?: number; offset?: number } = {}) {
@@ -286,7 +289,7 @@ export function getBacklinksLimits(workspaceId: string) {
 }
 
 export function getLatestBacklinkScan(workspaceId: string, siteId: string) {
-  return api<{ scan: SeoBacklinkScan | null }>(`/api/seo/${workspaceId}/sites/${siteId}/backlink-scans/latest`);
+  return api<LatestRun<'scan', SeoBacklinkScan>>(`/api/seo/${workspaceId}/sites/${siteId}/backlink-scans/latest`);
 }
 
 export function listBacklinkScanHistory(workspaceId: string, siteId: string, opts: { limit?: number; offset?: number } = {}) {
@@ -362,7 +365,7 @@ export function getKeywordsLimits(workspaceId: string) {
 }
 
 export function getLatestKeywordRun(workspaceId: string, siteId: string) {
-  return api<{ run: SeoKeywordRun | null }>(`/api/seo/${workspaceId}/sites/${siteId}/keyword-runs/latest`);
+  return api<LatestRun<'run', SeoKeywordRun>>(`/api/seo/${workspaceId}/sites/${siteId}/keyword-runs/latest`);
 }
 
 export function listKeywordRunHistory(workspaceId: string, siteId: string, opts: { limit?: number; offset?: number } = {}) {
@@ -537,7 +540,7 @@ export function getPerformanceLimits(workspaceId: string) {
 }
 
 export function getLatestPerformanceAudit(workspaceId: string, crawlId: string) {
-  return api<{ audit: SeoPerformanceAudit | null }>(`/api/seo/${workspaceId}/crawls/${crawlId}/performance-audits/latest`);
+  return api<LatestRun<'audit', SeoPerformanceAudit>>(`/api/seo/${workspaceId}/crawls/${crawlId}/performance-audits/latest`);
 }
 
 export function startPerformanceAudit(workspaceId: string, crawlId: string) {

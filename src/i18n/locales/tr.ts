@@ -13353,6 +13353,8 @@ const tr: TranslationKeys = {
       cancelledTitle: 'Son denetim iptal edildi',
       cancelledDescription: 'Bu denetimi tamamlanmadan önce iptal ettiniz. Hazır olduğunuzda yeni bir denetim başlatabilirsiniz.',
       cancelledCta: 'Yeni Denetim Başlat',
+      lastReport: 'Aşağıdaki rapor, tamamlanan son denetime ait.',
+      lastResult: 'Aşağıdaki sonuçlar, tamamlanan son çalıştırmaya ait.',
     },
     partial: {
       max_pages: 'Bu rapor sitenin yalnızca bir bölümünü kapsıyor: denetim sayfa sınırına ulaştı.',
@@ -14215,6 +14217,8 @@ const tr: TranslationKeys = {
       newIssues: 'Yeni sorunlar',
       resolvedIssues: 'Çözülen sorunlar',
       persistentIssues: 'Süregelen sorunlar',
+      opened: 'Bu, {{date}} tarihli denetimin raporu.',
+      backToLatest: 'En son rapora dön',
       noPrevious: 'Bu, bu site için tamamlanan ilk denetim.',
       empty: 'Henüz önceki denetim yok.',
     },

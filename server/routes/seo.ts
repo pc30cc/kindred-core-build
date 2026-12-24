@@ -161,8 +161,8 @@ seoRouter.get('/:workspaceId/sites/:siteId/latest-crawl', async (req, res) => {
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
   if (!isUuid(siteId)) return res.status(400).json({ error: 'invalid_site_id' });
-  const crawl = await getLatestCrawlForSite(configOf(req), workspaceId, siteId);
-  res.json({ crawl });
+  const { latest, completed } = await getLatestCrawlForSite(configOf(req), workspaceId, siteId);
+  res.json({ crawl: latest, completed });
 });
 
 // ─── GET /:workspaceId/sites/:siteId/crawls — crawl history ───
@@ -349,8 +349,8 @@ seoRouter.get('/:workspaceId/sites/:siteId/backlink-scans/latest', requireModule
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
   if (!isUuid(siteId)) return res.status(400).json({ error: 'invalid_site_id' });
-  const scan = await getLatestBacklinkScanForSite(configOf(req), workspaceId, siteId);
-  res.json({ scan });
+  const { latest, completed } = await getLatestBacklinkScanForSite(configOf(req), workspaceId, siteId);
+  res.json({ scan: latest, completed });
 });
 
 // ─── GET /:workspaceId/sites/:siteId/backlink-scans — scan history ───
@@ -446,8 +446,8 @@ seoRouter.get('/:workspaceId/sites/:siteId/keyword-runs/latest', requireModule('
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
   if (!isUuid(siteId)) return res.status(400).json({ error: 'invalid_site_id' });
-  const run = await getLatestKeywordResearchRunForSite(configOf(req), workspaceId, siteId);
-  res.json({ run });
+  const { latest, completed } = await getLatestKeywordResearchRunForSite(configOf(req), workspaceId, siteId);
+  res.json({ run: latest, completed });
 });
 
 seoRouter.get('/:workspaceId/sites/:siteId/keyword-runs', requireModule('seo_keywords'), async (req, res) => {
@@ -659,8 +659,8 @@ seoRouter.get('/:workspaceId/crawls/:crawlId/performance-audits/latest', require
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
   if (!(await requireCrawlInWorkspace(req, res, workspaceId, crawlId))) return;
-  const audit = await getLatestPerformanceAuditForCrawl(configOf(req), workspaceId, crawlId);
-  res.json({ audit });
+  const { latest, completed } = await getLatestPerformanceAuditForCrawl(configOf(req), workspaceId, crawlId);
+  res.json({ audit: latest, completed });
 });
 
 seoRouter.post('/:workspaceId/crawls/:crawlId/performance-audits', requireModule('seo_performance'), async (req, res) => {

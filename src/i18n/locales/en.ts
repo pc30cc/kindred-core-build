@@ -13393,6 +13393,7 @@ const en = {
       workspace_concurrency_limit: 'This workspace has reached its concurrent audit limit. Wait for the current audit to finish.',
       site_concurrency_limit: 'This site already has an audit in progress.',
       frequency_limit: 'This site was audited too recently. Try again later.',
+      no_pages_in_plan: 'Your current plan does not include site audits.',
       retryAfter: 'You can run another audit in about {{minutes}} minute(s).',
       maxPages: 'Up to {{count}} pages per audit on your current plan.',
       unlimited: 'Unlimited',
@@ -13574,6 +13575,7 @@ const en = {
         limit_reached: 'You\'ve reached the maximum number of saved funnels on your plan.',
         invalid_name: 'Give the funnel a name.',
         invalid_steps: 'A funnel needs 2 to 10 steps, each with a page address or an event name.',
+        foreign_address: "This address is not on your workspace's website. Enter a page of your own site, such as /checkout.",
         generic: 'Could not load this report. Please try again.',
       },
       truncatedNotice: 'Showing a bounded sample — traffic volume in this range exceeds what a single report can display.',
@@ -14071,6 +14073,7 @@ const en = {
       sourcePages: 'Linked from',
       httpStatus: 'Status',
       empty: 'No links found for this filter.',
+      range: '{{from}}–{{to}} of {{total}}',
     },
     sitemap: {
       discovered: 'Discovered sitemaps',
@@ -14170,6 +14173,7 @@ const en = {
       columnVolume: 'Search Volume',
       columnCpc: 'CPC',
       columnCompetition: 'Competition',
+      competition: { low: 'Low', medium: 'Medium', high: 'High' },
       seedBadge: 'Seed',
       limits: {
         workspace_concurrency_limit: 'This workspace has reached its concurrent keyword lookup limit. Wait for the current lookup to finish.',
@@ -14217,6 +14221,7 @@ const en = {
         checkFailed: 'Rank check failed. Please try again in a moment.',
         removeFailed: 'Could not remove this keyword. Please try again in a moment.',
         checkTooSoon: 'This keyword was checked recently. You can check it again in about {{minutes}} minute(s).',
+        siteChecksUsed: 'This site has used its rank checks for now. This keyword can be checked in about {{hours}} hour(s).',
       },
       empty: {
         notAvailableTitle: 'Rank tracking is not on your plan',
@@ -14236,6 +14241,7 @@ const en = {
         top50: 'Top 11–50',
         top100: 'Top 51–100',
         notRanked: 'Not ranked',
+        notChecked: 'Not checked yet',
         topMoversTitle: 'Biggest Movers',
         columnKeyword: 'Keyword',
         columnPrevious: 'Previous',

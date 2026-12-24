@@ -441,7 +441,8 @@ suite('SEO runs and keyword checks within the plan', () => {
     const { checkTrackedKeywordNow, removeTrackedKeyword } = await ranks();
     for (const keyword of ['a', 'b', 'c']) {
       const id = await track(keyword);
-      if (keyword === 'c') await expect(checkTrackedKeywordNow(config, ws, id)).rejects.toMatchObject({ reason: 'frequency_limit' });
+      // Never asked for itself: it is the website's checks that are used.
+      if (keyword === 'c') await expect(checkTrackedKeywordNow(config, ws, id)).rejects.toMatchObject({ reason: 'site_checks_used', retryAfterSeconds: expect.any(Number) });
       else await checkTrackedKeywordNow(config, ws, id);
       await removeTrackedKeyword(config, ws, id);
     }

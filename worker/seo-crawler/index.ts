@@ -180,7 +180,7 @@ export async function processCrawl(config: ReturnType<typeof loadConfig>, jobId:
     websiteId: crawl.website_id,
     crawlCreatedAt: crawl.created_at,
     sitemapSampleUrls: (result.sitemapSummary as unknown as { sampleUrls?: string[] }).sampleUrls || [],
-    crawledButMissingFromSitemapCount: result.sitemapSummary.crawledButMissingFromSitemap,
+    crawledButMissingFromSitemap: result.missingFromSitemap,
     sitemapUrlsNotCrawledCount: result.sitemapSummary.sitemapUrlsNotCrawled,
   });
 

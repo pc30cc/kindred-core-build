@@ -14,6 +14,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { normalizeDomain } from '../../utils/domain.js';
 import { normalizePath, getSessionCount, readLatest, sincePartReadByAll } from './reportService.js';
 import { analyticsTimeZone, rangeBounds, type DateRange } from './days.js';
 
@@ -194,11 +195,44 @@ function isValidStep(s: unknown): s is FunnelStep {
 }
 
 export class FunnelValidationError extends Error {
-  reason: 'invalid_steps' | 'invalid_name' | 'limit_reached' | 'not_found';
+  reason: 'invalid_steps' | 'invalid_name' | 'foreign_address' | 'limit_reached' | 'not_found';
   constructor(reason: FunnelValidationError['reason']) {
     super(reason);
     this.reason = reason;
   }
+}
+
+/**
+ * The pages of the workspace's own site are tracked by their path, so a step
+ * with a full address of it becomes that path; null for another site's
+ * address. A workspace that lists no site has nothing to compare with: the
+ * address is taken for its own.
+ */
+function stepOnOwnSite(step: FunnelStep, hosts: string[]): FunnelStep | null {
+  if (step.type !== 'pageview') return step;
+  const typed = step.value.trim();
+  const own = (host: string) => hosts.some((h) => host === h || host.endsWith(`.${h}`));
+  const full = /^(https?:)?\/\//i.test(typed);
+  // "shop.com/cart", as a browser's address bar shows it, is an address only when it names the site.
+  if (!full && (typed.startsWith('/') || !own(normalizeDomain(typed.split(/[/?#]/)[0])))) return step;
+  let url: URL;
+  try { url = new URL(full ? typed.replace(/^\/\//, 'https://') : `https://${typed}`); } catch { return null; }
+  if (full && hosts.length > 0 && !own(normalizeDomain(url.hostname))) return null;
+  let value = url.pathname;
+  try { value = decodeURI(value); } catch { /* kept as it is */ }
+  // The home page alone: every path contains "/".
+  return { ...step, value, ...(url.pathname === '/' ? { matcher: 'exact' as const } : {}) };
+}
+
+/** What a workspace's page steps count; `foreign` when one names another site. */
+async function stepsOnOwnSite(config: ServerConfig, workspaceId: string, steps: FunnelStep[]): Promise<{ steps: FunnelStep[]; foreign: boolean }> {
+  // A path (/cart) is the usual step, and needs no look at the sites.
+  if (steps.every((s) => s.type !== 'pageview' || /^\/(?!\/)/.test(s.value.trim()))) return { steps, foreign: false };
+  const { data, error } = await getServiceClient(config).from('workspace_domains').select('domain').eq('workspace_id', workspaceId);
+  if (error) throw new Error(`funnel_sites_failed: ${error.message}`);
+  const hosts = ((data || []) as Array<{ domain: string }>).map((d) => normalizeDomain(d.domain)).filter(Boolean);
+  const own = steps.map((step) => stepOnOwnSite(step, hosts));
+  return { steps: own.map((step, i) => step ?? steps[i]), foreign: own.includes(null) };
 }
 
 export async function listFunnels(config: ServerConfig, workspaceId: string): Promise<FunnelRow[]> {
@@ -216,13 +250,15 @@ export async function createFunnel(
   if (!Array.isArray(args.steps) || args.steps.length < 2 || args.steps.length > 10 || !args.steps.every(isValidStep)) {
     throw new FunnelValidationError('invalid_steps');
   }
+  const { steps, foreign } = await stepsOnOwnSite(config, args.workspaceId, args.steps);
+  if (foreign) throw new FunnelValidationError('foreign_address');
   const sb = getServiceClient(config);
   // Counted and written under the workspace's lock (migration 388), so
   // funnels saved at once stay within the plan too.
   const { data, error } = await sb.rpc('web_analytics_funnel_create', {
     p_workspace_id: args.workspaceId,
     p_name: name,
-    p_steps: args.steps,
+    p_steps: steps,
     p_created_by: args.userId,
     p_max_funnels: args.maxFunnels,
   });
@@ -274,7 +310,8 @@ export async function computeFunnel(
   if (funnelError) throw new Error(`get_funnel_failed: ${funnelError.message}`);
   if (!funnelRow) return null;
   const funnel = funnelRow as FunnelRow;
-  const steps = funnel.steps;
+  // A funnel saved with a full address before is read as its path too.
+  const { steps } = await stepsOnOwnSite(config, workspaceId, funnel.steps);
 
   const { startIso, endIso } = rangeBounds(range, await analyticsTimeZone(config));
   const [pageViewsRes, eventsRes] = await Promise.all([

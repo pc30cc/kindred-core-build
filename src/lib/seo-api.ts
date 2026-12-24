@@ -459,7 +459,7 @@ export interface RankTrackingMover {
 export interface RankTrackingOverviewStats {
   totalKeywords: number;
   avgPosition: number | null;
-  distribution: { top3: number; top10: number; top50: number; top100: number; notRanked: number };
+  distribution: { top3: number; top10: number; top50: number; top100: number; notRanked: number; /** Absent from an older server. */ notChecked?: number };
   improved: number;
   declined: number;
   unchanged: number;

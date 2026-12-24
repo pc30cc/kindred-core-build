@@ -13372,6 +13372,7 @@ const fa: TranslationKeys = {
       workspace_concurrency_limit: 'این فضای کاری به سقف بررسی‌های هم‌زمان خود رسیده است. تا پایان بررسی جاری صبر کنید.',
       site_concurrency_limit: 'برای این سایت هم‌اکنون یک بررسی در حال اجراست.',
       frequency_limit: 'این سایت اخیراً بررسی شده است. بعداً دوباره تلاش کنید.',
+      no_pages_in_plan: 'پلن فعلی شما بررسی سایت ندارد.',
       retryAfter: 'می‌توانید تا حدود {{minutes}} دقیقه دیگر بررسی جدیدی اجرا کنید.',
       maxPages: 'در پلن فعلی شما، هر بررسی حداکثر تا {{count}} صفحه را پوشش می‌دهد.',
       unlimited: 'نامحدود',
@@ -13553,6 +13554,7 @@ const fa: TranslationKeys = {
         limit_reached: 'به حداکثر تعداد قیف‌های ذخیره‌شده در پلن خود رسیده‌اید.',
         invalid_name: 'برای قیف یک نام بنویسید.',
         invalid_steps: 'قیف به ۲ تا ۱۰ مرحله نیاز دارد و هر مرحله باید آدرس صفحه یا نام رویداد داشته باشد.',
+        foreign_address: 'این آدرس مال سایت فضای کاری شما نیست. صفحه‌ای از سایت خودتان را بنویسید، مثل /checkout.',
         generic: 'این گزارش بارگذاری نشد. لطفاً دوباره تلاش کنید.',
       },
       truncatedNotice: 'نمایش یک نمونه محدود — حجم ترافیک در این بازه بیشتر از چیزی است که یک گزارش می‌تواند نمایش دهد.',
@@ -14050,6 +14052,7 @@ const fa: TranslationKeys = {
       sourcePages: 'لینک‌شده از',
       httpStatus: 'وضعیت',
       empty: 'هیچ لینکی با این فیلتر یافت نشد.',
+      range: '{{from}} تا {{to}} از {{total}}',
     },
     sitemap: {
       discovered: 'نقشه‌های سایت شناسایی‌شده',
@@ -14149,6 +14152,7 @@ const fa: TranslationKeys = {
       columnVolume: 'حجم جستجو',
       columnCpc: 'CPC',
       columnCompetition: 'رقابت',
+      competition: { low: 'کم', medium: 'متوسط', high: 'زیاد' },
       seedBadge: 'پایه',
       limits: {
         workspace_concurrency_limit: 'این فضای کاری به سقف جستجوی همزمان کلمات کلیدی رسیده است. تا پایان جستجوی جاری صبر کنید.',
@@ -14196,6 +14200,7 @@ const fa: TranslationKeys = {
         checkFailed: 'بررسی رتبه انجام نشد. لطفاً کمی بعد دوباره تلاش کنید.',
         removeFailed: 'این کلمه کلیدی حذف نشد. کمی بعد دوباره امتحان کنید.',
         checkTooSoon: 'رتبه این کلمه کلیدی به‌تازگی بررسی شده است. حدود {{minutes}} دقیقه دیگر دوباره امتحان کنید.',
+        siteChecksUsed: 'بررسی‌های رتبه این سایت فعلاً تمام شده است. حدود {{hours}} ساعت دیگر می‌توانید این کلمه را بررسی کنید.',
       },
       empty: {
         notAvailableTitle: 'رتبه‌یابی در پلن شما نیست',
@@ -14215,6 +14220,7 @@ const fa: TranslationKeys = {
         top50: 'رتبه ۱۱ تا ۵۰',
         top100: 'رتبه ۵۱ تا ۱۰۰',
         notRanked: 'رتبه‌ای ندارد',
+        notChecked: 'هنوز بررسی نشده',
         topMoversTitle: 'بیشترین تغییرات',
         columnKeyword: 'کلمه کلیدی',
         columnPrevious: 'رتبه قبلی',

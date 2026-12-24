@@ -19,7 +19,7 @@ import { readCountedPage } from '../../lib/pageParams.js';
 
 export const SEO_CRAWLER_USER_AGENT = process.env.SEO_CRAWLER_USER_AGENT || 'KindredSeoBot/1.0 (+self-hosted)';
 
-export type CrawlLimitReason = 'workspace_concurrency_limit' | 'site_concurrency_limit' | 'frequency_limit';
+export type CrawlLimitReason = 'workspace_concurrency_limit' | 'site_concurrency_limit' | 'frequency_limit' | 'no_pages_in_plan';
 
 export class CrawlLimitError extends Error {
   reason: CrawlLimitReason;
@@ -76,6 +76,7 @@ export async function createCrawl(
 ): Promise<SeoCrawlRow> {
   const site = await resolveWorkspaceSite(config, args.workspaceId, args.siteId);
   const { limits } = await resolveSeoLimits(config, args.workspaceId);
+  if (limits.seo_max_pages_per_crawl === 0) throw new CrawlLimitError('no_pages_in_plan', 'The plan includes no audit pages');
 
   const started = await startSeoRun<SeoCrawlRow>(config, {
     kind: 'seo_crawl',

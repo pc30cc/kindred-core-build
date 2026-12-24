@@ -13374,6 +13374,7 @@ const tr: TranslationKeys = {
       workspace_concurrency_limit: 'Bu çalışma alanı eşzamanlı denetim sınırına ulaştı. Mevcut denetimin bitmesini bekleyin.',
       site_concurrency_limit: 'Bu sitede zaten devam eden bir denetim var.',
       frequency_limit: 'Bu site yakın zamanda denetlendi. Daha sonra tekrar deneyin.',
+      no_pages_in_plan: 'Mevcut planınız site denetimi içermiyor.',
       retryAfter: 'Yaklaşık {{minutes}} dakika sonra yeni bir denetim çalıştırabilirsiniz.',
       maxPages: 'Mevcut planınızda denetim başına en fazla {{count}} sayfa taranır.',
       unlimited: 'Sınırsız',
@@ -13555,6 +13556,7 @@ const tr: TranslationKeys = {
         limit_reached: 'Planınızdaki maksimum kayıtlı huni sayısına ulaştınız.',
         invalid_name: 'Huniye bir ad verin.',
         invalid_steps: 'Bir huni 2 ila 10 adım ister; her adımda bir sayfa adresi ya da olay adı olmalıdır.',
+        foreign_address: 'Bu adres çalışma alanınızın sitesine ait değil. Kendi sitenizden bir sayfa yazın, örneğin /checkout.',
         generic: 'Bu rapor yüklenemedi. Lütfen tekrar deneyin.',
       },
       truncatedNotice: 'Sınırlı bir örnek gösteriliyor — bu aralıktaki trafik hacmi tek bir raporun gösterebileceğinden fazla.',
@@ -14052,6 +14054,7 @@ const tr: TranslationKeys = {
       sourcePages: 'Bağlantı kaynağı',
       httpStatus: 'Durum',
       empty: 'Bu filtre için bağlantı bulunamadı.',
+      range: '{{from}}–{{to}} / {{total}}',
     },
     sitemap: {
       discovered: 'Bulunan site haritaları',
@@ -14151,6 +14154,7 @@ const tr: TranslationKeys = {
       columnVolume: 'Arama Hacmi',
       columnCpc: 'TBM',
       columnCompetition: 'Rekabet',
+      competition: { low: 'Düşük', medium: 'Orta', high: 'Yüksek' },
       seedBadge: 'Tohum',
       limits: {
         workspace_concurrency_limit: 'Bu çalışma alanı eşzamanlı anahtar kelime arama limitine ulaştı. Mevcut aramanın bitmesini bekleyin.',
@@ -14198,6 +14202,7 @@ const tr: TranslationKeys = {
         checkFailed: 'Sıra kontrolü başarısız oldu. Lütfen biraz sonra tekrar deneyin.',
         removeFailed: 'Bu anahtar kelime kaldırılamadı. Lütfen biraz sonra tekrar deneyin.',
         checkTooSoon: 'Bu anahtar kelime kısa süre önce kontrol edildi. Yaklaşık {{minutes}} dakika sonra tekrar kontrol edebilirsiniz.',
+        siteChecksUsed: 'Bu sitenin sıralama kontrolleri şimdilik kullanıldı. Bu anahtar kelime yaklaşık {{hours}} saat sonra kontrol edilebilir.',
       },
       empty: {
         notAvailableTitle: 'Sıralama takibi planınızda yok',
@@ -14217,6 +14222,7 @@ const tr: TranslationKeys = {
         top50: '11–50 Arası',
         top100: '51–100 Arası',
         notRanked: 'Sıralanmadı',
+        notChecked: 'Henüz kontrol edilmedi',
         topMoversTitle: 'En Büyük Değişimler',
         columnKeyword: 'Anahtar Kelime',
         columnPrevious: 'Önceki',

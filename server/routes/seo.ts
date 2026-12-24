@@ -200,6 +200,7 @@ seoRouter.post('/:workspaceId/crawls', async (req, res) => {
       return res.status(404).json({ error: err.code });
     }
     if (err instanceof CrawlLimitError) {
+      if (err.reason === 'no_pages_in_plan') return res.status(403).json({ error: err.reason, message: err.message, upgrade_required: true });
       return res.status(429).json({ error: err.reason, retryAfterSeconds: err.retryAfterSeconds, message: err.message });
     }
     res.status(500).json({ error: 'create_crawl_failed', detail: (err as Error)?.message });

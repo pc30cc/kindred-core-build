@@ -41,6 +41,7 @@ import { BacklinksCoverageNote, KeywordsCoverageNote, SearchMarketNote } from '.
 import { runFailureText } from './runFailure';
 import { findSection, findLeaf } from './seoNavTree';
 import { prettyUrl } from '@/lib/prettyUrl';
+import { ADDRESS } from './address';
 import { unread } from './unread';
 
 function explorerErrorMessage(err: unknown, t: (k: TranslationKey) => string): string {
@@ -167,7 +168,7 @@ function DomainHeading({ domain }: { domain: string }) {
   return (
     <div className="flex items-center gap-2">
       <Globe2 className="h-4 w-4 text-muted-foreground" />
-      <h2 className="truncate text-base font-semibold">{domain}</h2>
+      <h2 {...ADDRESS} className="truncate text-base font-semibold">{domain}</h2>
       <a
         href={`https://${domain}`}
         target="_blank"
@@ -334,10 +335,10 @@ function LinkTypeDonut({ dofollow, nofollow }: { dofollow: number; nofollow: num
   const total = dofollow + nofollow;
   const data = useMemo(
     () => [
-      { key: 'dofollow', value: dofollow, label: 'dofollow' },
-      { key: 'nofollow', value: nofollow, label: 'nofollow' },
+      { key: 'dofollow', value: dofollow, label: t('seo.backlinks.dofollow') },
+      { key: 'nofollow', value: nofollow, label: t('seo.backlinks.nofollow') },
     ].filter((d) => d.value > 0),
-    [dofollow, nofollow],
+    [t, dofollow, nofollow],
   );
   const dofollowPct = total > 0 ? Math.round((dofollow / total) * 100) : 0;
 
@@ -378,14 +379,14 @@ function LinkTypeDonut({ dofollow, nofollow }: { dofollow: number; nofollow: num
             </div>
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
               <span className="text-xl font-bold tabular-nums">{dofollowPct}%</span>
-              <span className="text-[10px] text-muted-foreground">dofollow</span>
+              <span className="text-[10px] text-muted-foreground">{t('seo.backlinks.dofollow')}</span>
             </div>
           </div>
         )}
         {!art && (
         <div className="mt-2 flex items-center justify-center gap-4 text-xs text-muted-foreground">
           <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-primary" />{t('seo.explorer.stat.dofollow')}</span>
-          <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-slate-400" />nofollow</span>
+          <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-slate-400" />{t('seo.backlinks.nofollow')}</span>
         </div>
         )}
       </CardContent>
@@ -478,14 +479,14 @@ function ExplorerBacklinksView({ workspaceId, domain }: { workspaceId: string; d
                   <TableBody>
                     {(resultsQuery.data?.backlinks || []).map((b) => (
                       <TableRow key={b.id}>
-                        <TableCell className="max-w-[280px] truncate font-medium" title={prettyUrl(b.source_url)}>
+                        <TableCell {...ADDRESS} className="max-w-[280px] truncate font-medium rtl:text-end" title={prettyUrl(b.source_url)}>
                           <a href={b.source_url} target="_blank" rel="noreferrer" className="hover:underline">{b.source_domain}</a>
                         </TableCell>
                         <TableCell className="max-w-[240px] truncate text-muted-foreground">{b.anchor_text || '—'}</TableCell>
                         <TableCell className="text-end tabular-nums">{b.domain_rank ?? '—'}</TableCell>
                         <TableCell className="text-end">
                           <Badge variant={b.is_dofollow ? 'default' : 'outline'} className="text-[10px]">
-                            {b.is_dofollow ? 'dofollow' : 'nofollow'}
+                            {t(b.is_dofollow ? 'seo.backlinks.dofollow' : 'seo.backlinks.nofollow')}
                           </Badge>
                         </TableCell>
                       </TableRow>
@@ -580,7 +581,7 @@ function ExplorerReferringDomainsTable({ workspaceId, scanId }: { workspaceId: s
             <TableBody>
               {(data?.rows || []).map((r) => (
                 <TableRow key={r.domain}>
-                  <TableCell className="max-w-[280px] truncate font-medium">
+                  <TableCell {...ADDRESS} className="max-w-[280px] truncate font-medium rtl:text-end">
                     <a href={`https://${r.domain}`} target="_blank" rel="noreferrer" className="hover:underline">{r.domain}</a>
                   </TableCell>
                   <TableCell className="text-end tabular-nums">{formatCompact(r.backlinkCount)}</TableCell>
@@ -627,8 +628,8 @@ function ExplorerTopPagesTable({ workspaceId, scanId }: { workspaceId: string; s
             <TableBody>
               {(data?.rows || []).map((r) => (
                 <TableRow key={r.url}>
-                  <TableCell className="max-w-[320px] truncate font-medium" title={r.url}>
-                    <a href={r.url} target="_blank" rel="noreferrer" className="hover:underline">{r.url}</a>
+                  <TableCell {...ADDRESS} className="max-w-[320px] truncate font-medium rtl:text-end" title={prettyUrl(r.url)}>
+                    <a href={r.url} target="_blank" rel="noreferrer" className="hover:underline">{prettyUrl(r.url)}</a>
                   </TableCell>
                   <TableCell className="text-end tabular-nums">{formatCompact(r.backlinkCount)}</TableCell>
                   <TableCell className="text-end tabular-nums text-muted-foreground">{formatCompact(r.referringDomainCount)}</TableCell>
@@ -713,8 +714,8 @@ function ExplorerKeywordsView({ workspaceId, domain }: { workspaceId: string; do
                           <Badge variant="outline" className="tabular-nums">{k.position ?? '—'}</Badge>
                         </TableCell>
                         <TableCell className="text-end tabular-nums">{k.traffic_estimate ?? '—'}</TableCell>
-                        <TableCell className="max-w-[220px] truncate text-muted-foreground" title={k.ranking_url || undefined}>
-                          {k.ranking_url ? <a href={k.ranking_url} target="_blank" rel="noreferrer" dir="ltr" className="hover:underline">{prettyUrl(k.ranking_url)}</a> : '—'}
+                        <TableCell {...ADDRESS} className="max-w-[220px] truncate text-muted-foreground rtl:text-end" title={prettyUrl(k.ranking_url) || undefined}>
+                          {k.ranking_url ? <a href={k.ranking_url} target="_blank" rel="noreferrer" className="hover:underline">{prettyUrl(k.ranking_url)}</a> : '—'}
                         </TableCell>
                       </TableRow>
                     ))}
@@ -789,7 +790,7 @@ function ExplorerCompetingDomainsView({ workspaceId, domain }: { workspaceId: st
                   <TableBody>
                     {(resultsQuery.data?.results || []).map((c) => (
                       <TableRow key={c.id}>
-                        <TableCell className="max-w-[280px] truncate font-medium">
+                        <TableCell {...ADDRESS} className="max-w-[280px] truncate font-medium rtl:text-end">
                           <a href={`https://${c.domain}`} target="_blank" rel="noreferrer" className="hover:underline">{c.domain}</a>
                         </TableCell>
                         <TableCell className="text-end tabular-nums">{c.intersections ?? '—'}</TableCell>

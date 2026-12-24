@@ -30,7 +30,8 @@ const keyOf = (s: RankCheckSubject) => ({
 });
 
 /**
- * Seconds until this keyword may be asked for again, 0 when it may now.
+ * Seconds until this keyword may be asked for again, 0 when it may now, and
+ * whose clock says so: the keyword's own or the website's.
  * `maxPerCooldown` also bounds the website: within the cooldown it asks for no
  * more keywords than that, whichever keywords they are.
  */
@@ -38,7 +39,7 @@ export async function rankCheckWaitSeconds(
   config: ServerConfig,
   subject: RankCheckSubject,
   opts: { cooldownHours: number; maxPerCooldown?: number },
-): Promise<number> {
+): Promise<{ seconds: number; clock: 'keyword' | 'site' }> {
   const sb = getServiceClient(config);
   const key = keyOf(subject);
   const { data, error } = await sb
@@ -51,7 +52,7 @@ export async function rankCheckWaitSeconds(
     .maybeSingle();
   if (error) throw new Error(`rank_check_times_read_failed: ${error.message}`);
   const wait = cooldownRetryAfterSeconds((data as { checked_at: string } | null)?.checked_at, opts.cooldownHours);
-  if (wait > 0 || opts.maxPerCooldown === undefined || opts.maxPerCooldown < 0) return wait;
+  if (wait > 0 || opts.maxPerCooldown === undefined || opts.maxPerCooldown < 0) return { seconds: wait, clock: 'keyword' };
 
   const { data: recent, count, error: recentError } = await sb
     .from(TABLE)
@@ -62,8 +63,10 @@ export async function rankCheckWaitSeconds(
     .order('checked_at', { ascending: true })
     .limit(1);
   if (recentError) throw new Error(`rank_check_times_read_failed: ${recentError.message}`);
-  if ((count || 0) < opts.maxPerCooldown) return 0;
-  return cooldownRetryAfterSeconds((recent as Array<{ checked_at: string }> | null)?.[0]?.checked_at, opts.cooldownHours);
+  const seconds = (count || 0) < opts.maxPerCooldown
+    ? 0
+    : cooldownRetryAfterSeconds((recent as Array<{ checked_at: string }> | null)?.[0]?.checked_at, opts.cooldownHours);
+  return { seconds, clock: 'site' };
 }
 
 /** The vendor answered for this keyword just now. */

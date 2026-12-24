@@ -43,6 +43,7 @@ import { ArtTrend } from '@/themes/art/charts/ArtTrend';
 import { ArtBarList } from '@/themes/art/charts/ArtBarList';
 import type { ArtChartKit } from '@/themes/art/charts/kit';
 import { prettyUrl } from '@/lib/prettyUrl';
+import { ADDRESS } from './address';
 import { unread } from './unread';
 import { limitReached } from '../../../../shared/planLimits';
 import {
@@ -592,6 +593,9 @@ function GscOverview({ workspaceId, propertyId }: { workspaceId: string; propert
   );
 }
 
+/** A page's address among the rows; what people searched for is text. */
+const isAddress = (key: string) => /^https?:\/\//i.test(key);
+
 function MiniRankedList({
   title, rows, loading, viewAllHref,
 }: { title: string; rows: SeoGscSearchAnalyticsRow[]; loading: boolean; viewAllHref: string }) {
@@ -618,9 +622,9 @@ function MiniRankedList({
             n={1}
             items={rows.map((r) => ({
               key: r.keys[0],
-              label: r.keys[0],
-              title: r.keys[0],
-              labelDir: 'auto' as const,
+              label: prettyUrl(r.keys[0]),
+              title: prettyUrl(r.keys[0]),
+              labelDir: isAddress(r.keys[0]) ? 'ltr' as const : 'auto' as const,
               value: r.clicks,
               display: art.compact(r.clicks),
             }))}
@@ -629,7 +633,7 @@ function MiniRankedList({
           <div className="space-y-1.5">
             {rows.map((r) => (
               <div key={r.keys[0]} className="flex items-center justify-between gap-3 py-1 text-sm">
-                <span className="truncate text-foreground">{r.keys[0]}</span>
+                <span {...(isAddress(r.keys[0]) ? ADDRESS : undefined)} className="truncate text-foreground">{prettyUrl(r.keys[0])}</span>
                 <span className="shrink-0 tabular-nums text-muted-foreground">{formatCompact(r.clicks)}</span>
               </div>
             ))}
@@ -736,7 +740,7 @@ function GscDimensionPage({
               <TableBody>
                 {rows.map((r) => (
                   <TableRow key={r.keys[0]}>
-                    <TableCell className="max-w-[420px] truncate font-medium" title={r.keys[0]}>{r.keys[0]}</TableCell>
+                    <TableCell {...(dimension === 'page' ? ADDRESS : undefined)} className={`max-w-[420px] truncate font-medium ${dimension === 'page' ? 'rtl:text-end' : ''}`} title={prettyUrl(r.keys[0])}>{prettyUrl(r.keys[0])}</TableCell>
                     <TableCell className="text-end tabular-nums">{formatCompact(r.clicks)}</TableCell>
                     <TableCell className="text-end tabular-nums">{formatCompact(r.impressions)}</TableCell>
                     <TableCell className="text-end tabular-nums">{formatCtr(r.ctr)}</TableCell>

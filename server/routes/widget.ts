@@ -140,7 +140,7 @@ import {
   upsertVisitorPresence,
 } from '../services/widget/crossWidgetIdentity.js';
 import { widgetIdentityRouter } from './widgetIdentity.js';
-import { widgetAttachmentsRouter, attachUploadedFileToMessage, enrichMessagesWithAttachments, enrichMessagesWithReplyTo, isVisitorVisibleMessageMeta, filterVisitorVisibleMessages, visitorReplyPreview, type ReplyToPreview } from './widgetAttachments.js';
+import { widgetAttachmentsRouter, attachUploadedFileToMessage, visitorFileSendable, enrichMessagesWithAttachments, enrichMessagesWithReplyTo, isVisitorVisibleMessageMeta, filterVisitorVisibleMessages, visitorReplyPreview, type ReplyToPreview } from './widgetAttachments.js';
 import { widgetCallbacksRouter } from './widgetCallbacks.js';
 import { widgetDepartmentsRouter } from './widgetDepartments.js';
 import { departmentSupportsChannel, resolveKnownDepartments } from '../services/calls/departments.js';
@@ -2080,6 +2080,9 @@ function runAiAfterVisitorMessage(
     );
 }
 
+/** 409: the file a message names cannot be sent (any more), and the message is nothing without it. */
+const ATTACHMENT_UNAVAILABLE = { error: 'This file can no longer be sent. Attach it again.', code: 'attachment_unavailable' } as const;
+
 widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const parsed = messageSchema.safeParse(req.body);
@@ -2252,6 +2255,16 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
     // contact, nor prove a conversation theirs (the ownership check below is
     // given none), nor land in their conversation.
     const signedVisitorId = (req as WidgetScopedRequest).visitorId || null;
+    // A message that is only a file is nothing without it: one that cannot be
+    // sent any more (its time as an unsent upload is over, another message
+    // carries it, it is not theirs) is refused here, before a conversation is
+    // made or reopened, and the widget shows the message as not sent.
+    const fileOnly = !!data.attachment_id && !messageText;
+    const fileSendable = () => visitorFileSendable(config, {
+      attachmentId: data.attachment_id!, workspaceId, visitorId: signedVisitorId, clientMessageId,
+    });
+    if (fileOnly && !(await fileSendable())) return res.status(409).json(ATTACHMENT_UNAVAILABLE);
+
     let visitorScopeRead: Promise<VisitorConversationScope | null> | null = null;
     const visitorScope = () => (visitorScopeRead ??= signedVisitorId
       ? resolveVisitorConversationScope(supabase, workspaceId, signedVisitorId)
@@ -2801,6 +2814,35 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
       }
     }
 
+    // Phase 6a — Bind uploaded attachment to this message + conversation.
+    // Skipped on a duplicate replay — already bound by the original send.
+    // Before anything is told, reopened or routed: a message that is only a
+    // file and lost it is taken back.
+    if (!duplicate && data.attachment_id && insertedMsg?.id) {
+      // The signed visitor's own upload only (widgetAttachments.ts UPLOADER_COLUMN).
+      const ok = await attachUploadedFileToMessage(
+        config, data.attachment_id, workspaceId, convId!, insertedMsg.id, { visitorId: signedVisitorId },
+      );
+      if (!ok) {
+        // With a text the text goes on alone; the attachment just won't be linked.
+        console.warn('[widget] Failed to attach', data.attachment_id, 'to message', insertedMsg.id);
+        if (fileOnly) {
+          const { error: dropErr } = await supabase.from('conversation_messages').delete().eq('id', insertedMsg.id);
+          if (dropErr) console.warn('[widget] could not take back the empty message:', dropErr.message);
+          // The file is still free: the write failed, and the widget sends
+          // the message again (into this conversation, by its client key).
+          if (await fileSendable()) throw new Error('attachment_bind_failed');
+          // Another message took it meanwhile. A conversation made for this
+          // one alone goes too: it would stay in the Inbox empty.
+          if (createdConversation) {
+            const { data: held, error: heldErr } = await supabase.from('conversation_messages').select('id').eq('conversation_id', convId).limit(1);
+            if (!heldErr && !held?.length) await supabase.from('conversations').delete().eq('id', convId).eq('workspace_id', workspaceId);
+          }
+          return res.status(409).json(ATTACHMENT_UNAVAILABLE);
+        }
+      }
+    }
+
     // AI Proactive Nudge attribution — best-effort, never blocks the message.
     // Skipped on a duplicate replay: the original send already attributed
     // this nudge exactly once.
@@ -2870,19 +2912,6 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
       });
     }
 
-
-    // Phase 6a — Bind uploaded attachment to this message + conversation.
-    // Skipped on a duplicate replay — already bound by the original send.
-    if (!duplicate && data.attachment_id && insertedMsg?.id) {
-      // The signed visitor's own upload only (widgetAttachments.ts UPLOADER_COLUMN).
-      const ok = await attachUploadedFileToMessage(
-        config, data.attachment_id, workspaceId, convId!, insertedMsg.id, { visitorId: signedVisitorId },
-      );
-      if (!ok) {
-        // Don't fail the message; the attachment just won't be linked.
-        console.warn('[widget] Failed to attach', data.attachment_id, 'to message', insertedMsg.id);
-      }
-    }
 
     // Pass E12-Hardening — when platform AI is OFF, ensure this conversation
     // is NOT stuck in Automated (restoreMainInboxWhenAiOff).

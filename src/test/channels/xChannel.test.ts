@@ -5,11 +5,11 @@
  * Bot-API translator. The connection as a whole: xConnection.test.ts.
  */
 import { createHmac } from 'node:crypto';
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { buildOAuth1Header, downloadFile, percentEncode, pollDmEvents } from '../../../channels/providers/x/client.js';
 import { parseXCredential, redactXToken, serializeXCredential, type XOAuth1Credential } from '../../../shared/channels/xCredential.js';
 import { xDmEventsToBotUpdates } from '../../../server/services/channels/x/toBotUpdate.js';
-import type { XDmEvent } from '../../../shared/channels/xDmEvent.js';
+import { xEventIdAt, type XDmEvent } from '../../../shared/channels/xDmEvent.js';
 
 // A test asks no name server.
 vi.mock('node:dns/promises', async (importOriginal) => {
@@ -139,11 +139,24 @@ describe('X files', () => {
         { media_key: '3_2', type: 'photo', url: 'https://pbs.twimg.com/photo.jpg' },
       ] },
     }));
-    const [event] = await pollDmEvents(signedIn, null);
+    const { events: [event] } = await pollDmEvents(signedIn, null);
     expect(event.mediaUrls).toEqual([
       { kind: 'video', url: 'https://video.twimg.com/832000.mp4' },
       { kind: 'photo', url: 'https://pbs.twimg.com/photo.jpg' },
     ]);
+  });
+
+  it('a message carries the name of who wrote it, not only the username', async () => {
+    answerWith(JSON.stringify({
+      data: [
+        { id: '11', event_type: 'MessageCreate', sender_id: '7', dm_conversation_id: '1-7', text: 'hello' },
+        { id: '10', event_type: 'MessageCreate', sender_id: '8', dm_conversation_id: '1-8', text: 'hi' },
+      ],
+      includes: { users: [{ id: '7', username: 'sara', name: 'Sara' }] },
+    }));
+    const { events } = await pollDmEvents(signedIn, null);
+    expect(Object.fromEntries(events.map((event) => [event.senderId, [event.senderName, event.senderUsername]]))).toEqual({ 7: ['Sara', 'sara'], 8: [null, null] });
+    expect(new URL(requests[0].url).searchParams.get('user.fields')).toBe('username,name');
   });
 
   it('a picture only the two people may see is read through the API, and the token goes nowhere else', async () => {
@@ -157,6 +170,63 @@ describe('X files', () => {
   });
 });
 
+describe('reading X costs the owner money', () => {
+  const signedIn = serializeXCredential({ kind: 'oauth2', clientId: 'c', clientSecret: 's', accessToken: 'the-token', refreshToken: 'r', expiresAt: 5 });
+  const HOUR = 60 * 60_000;
+  let asked: number[];
+  let oneSizeOnly: boolean;
+
+  /** An account with `fresh` messages written after the mark, and any number of old ones behind them. */
+  function account(fresh: number, lastSeenMs: number): string {
+    const since = BigInt(xEventIdAt(lastSeenMs));
+    const idOf = (index: number) => String(index < fresh ? since + BigInt(fresh - index) : since - BigInt(index - fresh));
+    asked = [];
+    vi.stubGlobal('fetch', async (input: string | URL) => {
+      const query = new URL(String(input)).searchParams;
+      const size = Number(query.get('max_results'));
+      asked.push(size);
+      const [from, firstSize] = (query.get('pagination_token') ?? `0:${size}`).split(':').map(Number);
+      if (oneSizeOnly && size !== firstSize) return new Response(JSON.stringify({ title: 'Invalid Request' }), { status: 400 });
+      const data = Array.from({ length: size }, (_, n) => ({ id: idOf(from + n), event_type: 'MessageCreate', sender_id: '7', dm_conversation_id: '1-7', text: 'x' }));
+      return new Response(JSON.stringify({ data, meta: { next_token: `${from + size}:${firstSize}` } }));
+    });
+    return since.toString();
+  }
+  const read = async (fresh: number, lastSeenMs: number) => {
+    const { events, pages, complete } = await pollDmEvents(signedIn, account(fresh, lastSeenMs));
+    expect(new Set(events.map(({ id }) => id)).size).toBe(fresh);
+    return { asked, pages, complete };
+  };
+  beforeEach(() => {
+    oneSizeOnly = false;
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('so a quiet account is asked for one message, and one in conversation for ten', async () => {
+    expect(await read(0, Date.now() - 2 * HOUR)).toEqual({ asked: [1], pages: 1, complete: true });
+    expect(await read(3, Date.now() - HOUR / 2)).toEqual({ asked: [10], pages: 1, complete: true });
+  });
+
+  it('and for a few times as many as were new, so that a rush does not buy the whole history', async () => {
+    // The small first request has room within X's limit, so the next look need not wait for it.
+    expect(await read(1, Date.now() - 2 * HOUR)).toEqual({ asked: [1, 10], pages: 1, complete: true });
+    expect(await read(12, Date.now())).toEqual({ asked: [10, 30], pages: 2, complete: true });
+    expect(await read(200, Date.now())).toEqual({ asked: [10, 30, 100, 100], pages: 4, complete: true });
+  });
+
+  it('and stops where X would refuse the next request', async () => {
+    const { events, ...rest } = await pollDmEvents(signedIn, account(5_000, Date.now()));
+    expect(rest).toEqual({ pages: 14, complete: false });
+    expect(events).toHaveLength(10 + 30 + 12 * 100);
+  });
+
+  it('and reads everything also when X wants all pages of one size', async () => {
+    oneSizeOnly = true;
+    expect(await read(12, Date.now())).toEqual({ asked: [10, 30, 100], pages: 3, complete: true });
+    expect(await read(150, Date.now())).toEqual({ asked: [10, 30, 100, 100], pages: 4, complete: true });
+  });
+});
+
 describe('X DM events → Bot-API updates', () => {
   const baseEvent: XDmEvent = {
     id: '1900000000000000001',
@@ -166,14 +236,21 @@ describe('X DM events → Bot-API updates', () => {
     dmConversationId: 'dm-conv-1',
     senderId: 'user-42',
     senderUsername: 'someone',
+    senderName: 'Some One',
     mediaUrls: [],
   };
 
   it('translates a text DM into a Bot-API message keyed by the conversation id', () => {
     const [update] = xDmEventsToBotUpdates([baseEvent], 'self-1');
     expect(update.message.chat).toMatchObject({ id: 'dm-conv-1' });
-    expect(update.message.from).toMatchObject({ id: 'user-42' });
+    expect(update.message.from).toMatchObject({ id: 'user-42', first_name: 'Some One', username: 'someone' });
     expect(update.message.text).toBe('Hello there');
+  });
+
+  it('calls a sender without a name by their username, and only without one by their number', () => {
+    const called = (sender: Partial<XDmEvent>) => xDmEventsToBotUpdates([{ ...baseEvent, senderName: null, ...sender }], 'self-1')[0].message.from.first_name;
+    expect(called({})).toBe('@someone');
+    expect(called({ senderUsername: null })).toBe('user-42');
   });
 
   it('drops the connected account\'s own outbound echoes', () => {
@@ -181,9 +258,10 @@ describe('X DM events → Bot-API updates', () => {
     expect(updates).toEqual([]);
   });
 
-  it('drops events with neither text nor a resolvable attachment', () => {
-    const updates = xDmEventsToBotUpdates([{ ...baseEvent, text: null }], 'self-1');
-    expect(updates).toEqual([]);
+  it('tells the team of a message that has nothing to show', () => {
+    const [update] = xDmEventsToBotUpdates([{ ...baseEvent, text: null }], 'self-1');
+    expect(update.message.notice).toEqual({ kind: 'unsupported' });
+    expect(xDmEventsToBotUpdates([baseEvent], 'self-1')[0].message.notice).toBeUndefined();
   });
 
   it('maps a photo attachment into the shared photo shape', () => {

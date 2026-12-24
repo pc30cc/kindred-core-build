@@ -122,6 +122,7 @@ describe('what comes in', () => {
   ])('off: the %s poll loop ends at its next tick', async (provider, extra) => {
     const pluginId = provider === 'yahoo' ? 'yahoomail' : provider;
     world(pluginId, 'disabled');
+    if (provider === 'yahoo') rows('channel_integrations')[0].external_account_id = 'team@test.local';
     const body = { integration_id: INTEGRATION, workspace_id: WS, ...extra };
     expect((await internal(`${provider}/reschedule-poll`, body)).body.ok).toBe(true);
     expect(rows('channel_jobs')).toEqual([]);
@@ -214,10 +215,37 @@ describe('a reply with a file', () => {
   });
 
   it.each([['of another workspace', { workspace_id: 'ws-2' }], ['that never finished uploading', { status: 'uploading' }]])(
-    'a file %s stays behind; what was written with it still goes, and the reply is not called sent', async (_case, patch) => {
+    'a file %s stays behind, its words with it, and the reply says that it was not delivered', async (_case, patch) => {
       world('telegram', 'installed');
+      rows('conversation_messages').push({ id: MESSAGE, conversation_id: CONVERSATION, metadata: { attachment_id: 'file' } });
       file(patch);
       expect(await send()).toEqual({ accepted: false, result: 'attachment_unavailable' });
-      expect(rows('channel_jobs')).toMatchObject([{ job_type: 'telegram_outbound_message', payload: { text: 'Your invoice' } }]);
+      expect(rows('channel_jobs')).toEqual([]);
+      expect(message().metadata).toMatchObject({ attachment_id: 'file', channel_delivery: 'failed', channel_delivery_error: 'delivery_failed' });
+      expect(publishOperatorEvent).toHaveBeenCalledWith(config, expect.objectContaining({ reason: 'outbound_delivery_failed', message_id: MESSAGE }));
     });
+
+  it.each(['conversations', 'conversation_attachments', 'channel_jobs'])('is never called sent when the database does not answer (%s)', async (table) => {
+    world('telegram', 'installed');
+    rows('conversation_messages').push({ id: MESSAGE, conversation_id: CONVERSATION, metadata: { attachment_id: 'file' } });
+    file();
+    db.failing.add(table);
+    expect(await send()).toEqual({ accepted: false, result: 'failed' });
+    expect(message().metadata).toMatchObject({ channel_delivery: 'failed', channel_delivery_error: 'delivery_failed' });
+  });
+
+  it('opens for 30 days where the customer gets it as a link (X), for six hours where the messenger fetches it', async () => {
+    for (const [provider, seconds] of [['x', 30 * 24 * 3600], ['whatsapp', 6 * 3600]] as const) {
+      db = createFakeServiceDb();
+      holder.db = db;
+      world(provider, 'installed');
+      file();
+      const before = Math.floor(Date.now() / 1000);
+      expect((await send()).result).toBe('enqueued');
+      const [{ url }] = (rows('channel_jobs')[0].payload as { attachments: Array<{ url: string }> }).attachments;
+      const lasts = Number(new URL(url).searchParams.get('exp')) - before;
+      expect(lasts, provider).toBeGreaterThanOrEqual(seconds);
+      expect(lasts, provider).toBeLessThan(seconds + 60);
+    }
+  });
 });

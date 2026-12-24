@@ -12,7 +12,8 @@
  *   - remove: a bot's webhook is taken off by the worker, a store's key is
  *     destroyed, and the settings are still there the next time;
  *   - one store of several (OpenCart) is switched on its own;
- *   - the plan's locks, the platform's own switches and another workspace.
+ *   - the plan's locks, a mailbox without its page, the platform's own switches
+ *     and another workspace.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -293,20 +294,56 @@ suite('plugins: the workspace switches, on the real chain', () => {
     expect((await post('/install', { plugin_id: 'telegram' })).status).toBe(200);
     expect((await one(`SELECT settings FROM public.workspace_plugin_installations WHERE id = $1`, [installation])).settings).toEqual({ welcomeEnabled: false });
     expect((await auditOf(String(installation))).at(-2)).toBe('plugin.removed');
+
+    // The activity says what each job was for, and shows no content of any.
+    const { items } = (await call('GET', `/logs?workspace_id=${ws}&plugin_id=telegram`)).body as { items: Row[] };
+    expect(items.map(({ type, operation, status }) => [type, operation, status])).toEqual([
+      ['provider_operation', 'disconnect', 'pending'],
+      ['telegram_outbound_message', null, 'cancelled'],
+    ]);
+    expect(JSON.stringify(items)).not.toContain('On its way');
+  });
+
+  /** The plan's keys, as the Super Admin saves them. */
+  const planHas = async (keys: Row) => {
+    await q(`UPDATE public.billing_plans SET entitlements = entitlements || $2::jsonb WHERE id = $1`, [plan, JSON.stringify(keys)]);
+    (await import('../../../server/services/billing/planStops.js')).clearPlanStopCache();
+  };
+  const locks = async (on: boolean) => {
+    await q(`INSERT INTO public.billing_settings (edition, locks_enabled) VALUES ('international', $1)
+             ON CONFLICT (edition) DO UPDATE SET locks_enabled = EXCLUDED.locks_enabled`, [on]);
+    (await import('../../../server/services/billing/locks/state.js')).clearLockStateCache();
+    (await import('../../../server/services/billing/planStops.js')).clearPlanStopCache();
+  };
+
+  it('a mailbox is closed with the plan that has no Email Inbox, locks or not, and open again with it', async () => {
+    const { loadConfig } = await import('../../../server/config.js');
+    const { listThreads } = await import('../../../server/services/email/inbox.js');
+    const { channelStopReason } = await import('../../../server/services/plugins/pause.js');
+    const config = loadConfig();
+    await planHas({ yahoomail: true });
+    const { integration } = await connected('yahoo', 'team@test.local', 'team@test.local');
+    const [thread] = await q(
+      `INSERT INTO public.email_threads (workspace_id, integration_id, provider, external_thread_id, subject, last_message_at) VALUES ($1, $2, 'yahoo', 't-1', 'Hello', now()) RETURNING id`,
+      [ws, integration]);
+    const inbox = () => listThreads(config, ws, {}, 'yahoo').then(({ threads }) => threads.map(({ id }) => id), (err: { code: string }) => err.code);
+    expect([(await plugin('yahoomail')).state, await inbox()]).toEqual(['active', [thread.id]]);
+
+    await locks(false);
+    await planHas({ email_inbox: false });
+    expect(await plugin('yahoomail')).toMatchObject({ state: 'stopped', planKeys: { channel: 'yahoomail', modules: ['email_inbox'] } });
+    expect([await channelStopReason(config, ws, 'yahoo'), await inbox()]).toEqual(['plan_locked', 'email_not_connected']);
+    // A client that names no mailbox has always had an empty list for "none is open".
+    expect((await listThreads(config, ws)).threads).toEqual([]);
+
+    // Its own key alone, while the locks are off, stops nothing: as with a messenger.
+    await planHas({ email_inbox: true, yahoomail: false });
+    expect([(await plugin('yahoomail')).state, await channelStopReason(config, ws, 'yahoo'), await inbox()]).toEqual(['active', null, [thread.id]]);
   });
 
   it('a plugin outside the plan cannot be set up, and stops only while the locks are on', async () => {
-    const without = async (keys: Row) => {
-      await q(`UPDATE public.billing_plans SET entitlements = entitlements || $2::jsonb WHERE id = $1`, [plan, JSON.stringify(keys)]);
-    };
-    const locks = async (on: boolean) => {
-      await q(`INSERT INTO public.billing_settings (edition, locks_enabled) VALUES ('international', $1)
-               ON CONFLICT (edition) DO UPDATE SET locks_enabled = EXCLUDED.locks_enabled`, [on]);
-      (await import('../../../server/services/billing/locks/state.js')).clearLockStateCache();
-      (await import('../../../server/services/billing/planStops.js')).clearPlanStopCache();
-    };
     await locks(false);
-    await without({ x: false, instagram: false });
+    await planHas({ x: false, instagram: false });
     expect(await plugin('instagram')).toMatchObject({ state: 'locked', blockedReason: 'plan_locked', planKeys: { channel: 'instagram', modules: [] } });
     expect((await post('/install', { plugin_id: 'instagram' })).body).toMatchObject({ reason: 'plan_locked' });
     expect(await plugin('x')).toMatchObject({ state: 'active', blockedReason: 'plan_locked' });
@@ -316,7 +353,7 @@ suite('plugins: the workspace switches, on the real chain', () => {
     expect((await post('/disable', { plugin_id: 'x' })).status).toBe(200);
     expect((await post('/enable', { plugin_id: 'x' })).body).toMatchObject({ reason: 'plan_locked' });
     await locks(false);
-    await without({ x: true, instagram: true });
+    await planHas({ x: true, instagram: true });
     expect((await post('/enable', { plugin_id: 'x' })).status).toBe(200);
   });
 

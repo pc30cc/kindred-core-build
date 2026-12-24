@@ -19,7 +19,8 @@
 import { createHash } from 'node:crypto';
 import { TelegramApiError, mediaDownloadError, type BotCredential } from '../telegram/client.js';
 import { callGraph, isAccountSubscribed, readMetaCredential, subscribeAccount, type GraphCaller } from '../meta/graph.js';
-import { sendInOrder, splitText } from '../replyParts.js';
+import { sendInOrder, splitText, type OnPart } from '../replyParts.js';
+import { buttonTitle } from '../../../shared/channels/buttonTitle.js';
 import {
   BoundedFetchError,
   assertPublicHttpUrl,
@@ -158,7 +159,7 @@ export function quickRepliesFromReplyMarkup(
       if (!label) return null;
       return {
         content_type: 'text',
-        title: label.slice(0, 20),
+        title: buttonTitle(label),
         payload: String(button?.callback_data ?? label).slice(0, 1000),
       };
     })
@@ -192,17 +193,21 @@ export async function sendMessage(
     replyToMessageId?: number;
     parseMode?: 'HTML' | 'MarkdownV2';
     replyMarkup?: Record<string, unknown>;
+    onPart?: OnPart;
   },
 ): Promise<{ message_id: number | string }> {
   const cred = parseCredential(credential);
   const quickReplies = quickRepliesFromReplyMarkup(input.replyMarkup);
   const parts = textParts(input.text);
-  if (!parts.length) parts.push('…');
+  if (!parts.length) parts.push({ text: '…', left: '' });
   // Quick replies vanish with the next message, so they go with the last one.
-  const messages = parts.map((text, index) =>
-    quickReplies && index === parts.length - 1 ? { text, quick_replies: quickReplies } : { text },
+  const sent = await sendInOrder(
+    parts.map(({ text, left }) => ({
+      left,
+      send: () => send(cred, String(input.chatId), quickReplies && !left ? { text, quick_replies: quickReplies } : { text }),
+    })),
+    input.onPart,
   );
-  const sent = await sendInOrder(messages.map((message) => () => send(cred, String(input.chatId), message)));
   return sent[sent.length - 1];
 }
 
@@ -323,16 +328,19 @@ const MEDIA_TYPES: Record<string, string> = {
 
 export async function sendMedia(
   credential: BotCredential,
-  input: { chatId: number | string; kind: string; url: string; caption?: string | null },
+  input: { chatId: number | string; kind: string; url: string; caption?: string | null; onPart?: OnPart },
 ): Promise<{ message_id: number | string }> {
   const cred = parseCredential(credential);
   const type = MEDIA_TYPES[String(input.kind ?? '').toLowerCase()] ?? 'file';
   // Instagram carries no media caption: it follows as text.
-  const messages = [
-    { attachment: { type, payload: { url: input.url, is_reusable: false } } },
-    ...textParts(input.caption ?? '').map((text) => ({ text })),
-  ];
-  const [media] = await sendInOrder(messages.map((message) => () => send(cred, String(input.chatId), message)));
+  const caption = (input.caption ?? '').trim();
+  const [media] = await sendInOrder(
+    [
+      { message: { attachment: { type, payload: { url: input.url, is_reusable: false } } }, left: caption },
+      ...textParts(caption).map(({ text, left }) => ({ message: { text }, left })),
+    ].map(({ message, left }) => ({ left, send: () => send(cred, String(input.chatId), message) })),
+    input.onPart,
+  );
   return media;
 }
 

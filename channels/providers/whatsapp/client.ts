@@ -14,7 +14,8 @@
 
 import { TelegramApiError, mediaDownloadError, type BotCredential } from '../telegram/client.js';
 import { callGraph, isAccountSubscribed, readMetaCredential, subscribeAccount, type GraphCaller } from '../meta/graph.js';
-import { sendInOrder, splitText } from '../replyParts.js';
+import { sendInOrder, splitText, type OnPart, type TextPart } from '../replyParts.js';
+import { buttonTitle } from '../../../shared/channels/buttonTitle.js';
 import { assertPublicHttpUrl, fetchBytesBounded } from '../../../shared/net/boundedFetch.js';
 import { pluginErrorKeyOf } from '../../../shared/plugins/errorCodes.js';
 
@@ -172,6 +173,12 @@ async function send(
 
 const textMessage = (body: string): Record<string, unknown> => ({ type: 'text', text: { body, preview_url: false } });
 
+/** The button that opens a list, in the words Core sent along. Meta takes 20 characters and no emoji there. */
+function listButton(label: unknown): string {
+  const words = String(label ?? '').replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '').replace(/\s+/g, ' ').trim();
+  return buttonTitle(words) || 'Menu';
+}
+
 /**
  * Translates a Bot-API keyboard into a WhatsApp interactive payload.
  *
@@ -196,7 +203,7 @@ export function interactiveFromReplyMarkup(
       const label = String(button?.text ?? '').trim();
       if (!label) return null;
       const id = String(button?.callback_data ?? label).slice(0, 200);
-      return { id, label: label.slice(0, 20), description: String(button?.text ?? '').slice(0, 72) };
+      return { id, label: buttonTitle(label), description: buttonTitle(label, 72) };
     })
     .filter(Boolean) as Array<{ id: string; label: string; description: string }>;
 
@@ -218,10 +225,9 @@ export function interactiveFromReplyMarkup(
     type: 'list',
     body,
     action: {
-      button: 'Menu',
+      button: listButton(replyMarkup.list_label),
       sections: [
         {
-          title: 'Menu',
           rows: buttons.slice(0, 10).map((b) => ({
             id: b.id,
             title: b.label,
@@ -237,15 +243,22 @@ export function interactiveFromReplyMarkup(
  * The messages one reply needs. Buttons hang on a body of 1,024 characters at
  * most, so a longer text goes out before it and only its end carries them.
  */
-function messagesOf(text: string, replyMarkup: Record<string, unknown> | undefined): Array<Record<string, unknown>> {
+function messagesOf(text: string, replyMarkup: Record<string, unknown> | undefined): Array<{ message: Record<string, unknown>; left: string }> {
   const parts = splitText(text, TEXT_LIMIT, characters);
-  const last = parts.pop() ?? '…';
-  const end = splitText(last, INTERACTIVE_BODY_LIMIT, characters).pop() ?? last;
+  if (!parts.length) parts.push({ text: '…', left: '' });
+  const last = parts[parts.length - 1].text;
+  const end = splitText(last, INTERACTIVE_BODY_LIMIT, characters).pop()?.text ?? last;
   const interactive = interactiveFromReplyMarkup(end, replyMarkup);
-  if (!interactive) return [...parts, last].map(textMessage);
+  if (!interactive) return parts.map(asTextMessage);
   const before = last.slice(0, last.length - end.length).trimEnd();
-  return [...parts, ...(before ? [before] : [])].map(textMessage).concat({ type: 'interactive', interactive });
+  return [
+    ...parts.slice(0, -1).map(asTextMessage),
+    ...(before ? [asTextMessage({ text: before, left: end })] : []),
+    { message: { type: 'interactive', interactive }, left: '' },
+  ];
 }
+
+const asTextMessage = ({ text, left }: TextPart) => ({ message: textMessage(text), left });
 
 export async function sendMessage(
   credential: BotCredential,
@@ -255,11 +268,13 @@ export async function sendMessage(
     replyToMessageId?: number;
     parseMode?: 'HTML' | 'MarkdownV2';
     replyMarkup?: Record<string, unknown>;
+    onPart?: OnPart;
   },
 ): Promise<{ message_id: number | string }> {
   const cred = parseCredential(credential);
   const sent = await sendInOrder(
-    messagesOf(input.text, input.replyMarkup).map((message) => () => send(cred, input.chatId, message)),
+    messagesOf(input.text, input.replyMarkup).map(({ message, left }) => ({ left, send: () => send(cred, input.chatId, message) })),
+    input.onPart,
   );
   return sent[sent.length - 1];
 }
@@ -341,19 +356,27 @@ const MEDIA_TYPES: Record<string, string> = {
 
 export async function sendMedia(
   credential: BotCredential,
-  input: { chatId: number | string; kind: string; url: string; caption?: string | null },
+  input: { chatId: number | string; kind: string; url: string; fileName?: string | null; caption?: string | null; onPart?: OnPart },
 ): Promise<{ message_id: number | string }> {
   const cred = parseCredential(credential);
   const type = MEDIA_TYPES[String(input.kind ?? '').toLowerCase()] ?? 'document';
   const text = (input.caption ?? '').trim();
   // An audio message has no caption; what does not fit in one follows as text.
-  const caption = type === 'audio' ? '' : (splitText(text, CAPTION_LIMIT, characters)[0] ?? '');
-  const following = splitText(text.slice(caption.length), TEXT_LIMIT, characters).map(textMessage);
+  const caption = type === 'audio' ? undefined : splitText(text, CAPTION_LIMIT, characters)[0];
+  const left = caption ? caption.left : text;
+  const file = {
+    link: input.url,
+    ...(caption ? { caption: caption.text } : {}),
+    // Without a name WhatsApp shows the customer the end of our address.
+    ...(type === 'document' && input.fileName ? { filename: input.fileName } : {}),
+  };
 
   const [media] = await sendInOrder(
-    [{ type, [type]: { link: input.url, ...(caption ? { caption } : {}) } }, ...following].map(
-      (message) => () => send(cred, input.chatId, message),
-    ),
+    [
+      { message: { type, [type]: file }, left },
+      ...splitText(left, TEXT_LIMIT, characters).map(asTextMessage),
+    ].map((part) => ({ left: part.left, send: () => send(cred, input.chatId, part.message) })),
+    input.onPart,
   );
   return media;
 }

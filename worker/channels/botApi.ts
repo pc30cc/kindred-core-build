@@ -18,6 +18,7 @@ import * as instagram from '../../channels/providers/instagram/client.js';
 import * as x from '../../channels/providers/x/client.js';
 import { botProvider, type BotProviderDescriptor } from '../../shared/channels/botProviders.js';
 import type { BotCredential } from '../../channels/providers/telegram/client.js';
+import type { OnPart } from '../../channels/providers/replyParts.js';
 
 export type BotApi = {
   getMe(credential: BotCredential): Promise<{ id: number | string; username: string | null; firstName: string | null }>;
@@ -54,6 +55,7 @@ export type BotApi = {
       replyToMessageId?: number;
       parseMode?: 'HTML' | 'MarkdownV2';
       replyMarkup?: Record<string, unknown>;
+      onPart?: OnPart;
     },
   ): Promise<{ message_id: number | string }>;
   sendChatAction(credential: BotCredential, chatId: number | string, action?: 'typing'): Promise<void>;
@@ -72,7 +74,7 @@ export type BotApi = {
   downloadFile(credential: BotCredential, filePath: string, maxBytes: number): Promise<Uint8Array>;
   sendMedia(
     credential: BotCredential,
-    input: { chatId: number | string; kind: string; url: string; caption?: string | null },
+    input: { chatId: number | string; kind: string; url: string; fileName?: string | null; caption?: string | null; onPart?: OnPart },
   ): Promise<{ message_id: number | string }>;
   /**
    * Optional bytes-upload path. Present only for dialects that accept a
@@ -89,6 +91,7 @@ export type BotApi = {
       fileName?: string | null;
       mimeType?: string | null;
       caption?: string | null;
+      onPart?: OnPart;
     },
   ): Promise<{ message_id: number | string }>;
   setMyName(credential: BotCredential, name: string): Promise<void>;

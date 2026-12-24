@@ -29,7 +29,6 @@ import {
   updateIntegration,
 } from '../services/channels/integrations.js';
 import {
-  applyConnectFailure,
   applyConnectSuccess,
   applyDiagnosticsResult,
   applyDisconnectResult,
@@ -48,19 +47,21 @@ import {
   completeOperation,
   getOperation,
   markOperationRunning,
-  type ProviderOperation,
 } from '../services/channels/operations.js';
+import { applyOperationFailure } from '../services/channels/operationFailure.js';
+import { sendCommandList } from '../services/channels/telegram/profile.js';
 import {
   persistContactAvatar,
   persistInboundAttachment,
-  recordMediaFetchFailure,
   recordMediaOutcomes,
   type TelegramMediaOutcome,
 } from '../services/channels/telegram/mediaIngest.js';
-import { applyMessengerProfile, markAvatarChecked } from '../services/channels/telegram/avatarSync.js';
+import { applyMessengerProfile, markAvatarChecked, postponeProfileFetch } from '../services/channels/telegram/avatarSync.js';
 import { continueXPolling } from '../services/channels/x/polling.js';
-import { botJobType, enqueueChannelJob, enqueueNextPoll, queueMetrics } from '../services/channels/jobs.js';
+import { YAHOO_ACCESS_WITHDRAWN, continueYahooPolling, markYahooAccessWithdrawn } from '../services/channels/yahoo/polling.js';
+import { botJobType, enqueueChannelJob, queueMetrics } from '../services/channels/jobs.js';
 import { BOT_PROVIDER_IDS } from '../../shared/channels/botProviders.js';
+import { applyAddressChange, type AddressChange } from '../services/channels/customerAddress.js';
 import { processInboundMessage } from '../services/channels/inboundProcessing.js';
 import { normalizeTelegramUpdate, pressedButtonAsMessage } from '../services/channels/telegram/normalize.js';
 import { noticeText } from '../services/channels/messageParts.js';
@@ -83,8 +84,8 @@ import { emailAttachmentKey } from '../services/storage/keys.js';
 import { notifyEmailMessage } from '../services/push/index.js';
 import { scheduleYahooMailboxChanged } from '../services/email/yahooChangeNotifier.js';
 import { isComposeAttachmentKey, isOwnLegacyEmailAttachmentKey } from '../services/email/inbox.js';
-import { checkStorageUpload, isProviderStopped } from '../services/billing/planStops.js';
-import { channelStopReason, isChannelStopReason, isPluginPaused } from '../services/plugins/pause.js';
+import { checkStorageUpload } from '../services/billing/planStops.js';
+import { channelStopReason, isChannelStopReason } from '../services/plugins/pause.js';
 
 export const internalChannelsRouter = Router();
 
@@ -238,9 +239,9 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
     // provider already speaks the shared envelope.
     const updates =
       dialect === 'whatsapp-cloud'
-        ? whatsappToBotUpdates(body)
+        ? whatsappToBotUpdates(body, integration.external_account_id)
         : dialect === 'instagram-graph'
-          ? instagramToBotUpdates(body)
+          ? instagramToBotUpdates(body, integration.external_account_id)
           : [body];
 
     for (const update of updates) {
@@ -275,6 +276,11 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
  * Updates of a channel the plan has stopped or the workspace switched off
  * (queued before the stop, or polled — X has no webhook) are acknowledged and
  * dropped like at /ingest.
+ *
+ * One that another request has taken but not stored yet answers 500
+ * `inbound_in_progress`: the Worker brings it again, until it is stored or
+ * its claim has run out and it is taken over. An answer of 200 would end its
+ * job, and the message would be lost with a Core that died on it.
  */
 const processSchema = z.object({
   provider: z.enum(BOT_PROVIDER_IDS),
@@ -292,6 +298,16 @@ internalChannelsRouter.post('/process-inbound', async (req: Request, res) => {
 
     const stopped = await channelStopReason(config, parsed.data.workspace_id, parsed.data.provider);
     if (stopped) return res.json({ status: stopped, accepted: false });
+
+    if (parsed.data.update.changed_address) {
+      const change = await applyAddressChange(config, {
+        provider: parsed.data.provider,
+        workspaceId: parsed.data.workspace_id,
+        integrationId: parsed.data.integration_id,
+        change: parsed.data.update.changed_address as AddressChange,
+      });
+      return res.json({ status: 'address_changed', change });
+    }
 
     parsed.data.update = pressedButtonAsMessage(parsed.data.update, parsed.data.provider);
 
@@ -314,10 +330,12 @@ internalChannelsRouter.post('/process-inbound', async (req: Request, res) => {
     if (!normalized) return res.json({ status: 'ignored' });
     if (normalized.notice) {
       const notice = await noticeText(config, normalized.notice);
+      normalized.ownText = normalized.text;
       normalized.text = normalized.text ? `${normalized.text}\n\n${notice}` : notice;
     }
 
     const result = await processInboundMessage(config, normalized);
+    if (result.status === 'in_progress') return res.status(500).json({ error: 'inbound_in_progress' });
     res.json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'unknown error';
@@ -337,7 +355,7 @@ const rescheduleXPollSchema = z.object({
   integration_id: z.string().uuid(),
   workspace_id: z.string().uuid(),
   self_user_id: z.string().min(1).max(64),
-  delay_ms: z.number().int().min(1_000).max(3_600_000).optional(),
+  delay_ms: z.number().int().min(1_000).max(600_000).optional(),
   since: z.string().regex(/^\d{1,32}$/).nullish(),
   received: z.boolean().optional(),
   error_code: z.string().regex(/^x_\w{1,60}$/).nullish(),
@@ -806,12 +824,8 @@ internalChannelsRouter.post('/gmail/outbound-result', async (req: Request, res) 
 
 /**
  * POST /yahoo/reschedule-poll — the ONLY way the Yahoo IMAP poll loop
- * advances to its next tick, exactly mirroring /x/reschedule-poll above
- * (self-rescheduling poll, no push webhook available for third-party IMAP
- * apps) — CORE OWNS EVERY CANONICAL WRITE, `channel_jobs` included, so the
- * Worker asks Core to enqueue the next tick rather than writing it itself.
- * Switched off, the loop ends here like X's; switching it on resumes from
- * the stored watermark, so mail that came meanwhile is read then.
+ * advances to its next look, as /x/reschedule-poll above does for X. What
+ * Core does with it: services/channels/yahoo/polling.ts.
  */
 const rescheduleYahooPollSchema = z.object({
   integration_id: z.string().uuid(),
@@ -821,30 +835,27 @@ const rescheduleYahooPollSchema = z.object({
   // The spam folder's own watermark (pollYahooInbox's `spam`).
   spam_since_uid: z.number().int().positive().nullable().optional(),
   delay_ms: z.number().int().min(1_000).max(600_000).optional(),
+  error_code: z.string().regex(/^yahoo_\w{1,60}$/).nullish(),
+  failures: z.number().int().min(0).max(1_000_000).optional(),
 });
 
 internalChannelsRouter.post('/yahoo/reschedule-poll', async (req: Request, res) => {
   const parsed = rescheduleYahooPollSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_payload' });
+  const { data } = parsed;
 
   try {
-    const config = serverConfigOf(req);
-    if (await isPluginPaused(config, parsed.data.workspace_id, 'yahoo')) return res.json({ ok: true, paused: true });
-    const sb = getServiceClient(config);
-    // At most one waiting run per integration: a forked loop merges back.
-    const { enqueued } = await enqueueNextPoll(sb, {
-      provider: 'yahoo',
-      jobType: 'yahoo_poll_inbox',
-      workspaceId: parsed.data.workspace_id,
-      integrationId: parsed.data.integration_id,
-      payload: {
-        email_address: parsed.data.email_address,
-        since_uid: parsed.data.since_uid ?? null,
-        spam_since_uid: parsed.data.spam_since_uid ?? null,
-      },
-      availableAt: new Date(Date.now() + (parsed.data.delay_ms ?? 75_000)),
+    const next = await continueYahooPolling(serverConfigOf(req), {
+      integrationId: data.integration_id,
+      workspaceId: data.workspace_id,
+      emailAddress: data.email_address,
+      sinceUid: data.since_uid ?? null,
+      spamSinceUid: data.spam_since_uid ?? null,
+      delayMs: data.delay_ms ?? 75_000,
+      errorCode: data.error_code ?? null,
+      failures: data.failures ?? 0,
     });
-    res.json({ ok: true, ...(enqueued ? {} : { already_scheduled: true }) });
+    res.json({ ok: true, next });
   } catch (err) {
     console.error('[internal-channels] yahoo reschedule-poll failed:', err instanceof Error ? err.message : err);
     res.status(500).json({ error: 'reschedule_failed' });
@@ -925,17 +936,13 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
 
   try {
     const config = serverConfigOf(req);
-    // Yahoo Mail is a plan channel: while the plan has stopped it the poller
-    // keeps its checkpoint moving, and what arrives meanwhile is not stored
-    // (simple billing phase 4, D8). No attachment follows a message that is
-    // not new.
-    if (await isProviderStopped(config, data.workspace_id, 'yahoomail')) {
-      return res.json({ thread_id: null, message_id: null, is_new_message: false, accepted: false, reason: 'plan_locked' });
-    }
-    // Switched off by the workspace while this poll ran: the Worker keeps the
-    // watermark before this message, and it is read once Yahoo is on again.
-    if (await isPluginPaused(config, data.workspace_id, 'yahoomail')) {
-      return res.json({ thread_id: null, message_id: null, is_new_message: false, accepted: false, reason: 'plugin_paused' });
+    // Not stored, and no attachment follows. While the plan has stopped the
+    // mailbox the Worker goes past the message (simple billing phase 4, D8);
+    // switched off by the workspace while this poll ran, it stays before it,
+    // and the message is read once Yahoo is on again.
+    const stopped = await channelStopReason(config, data.workspace_id, 'yahoomail');
+    if (stopped) {
+      return res.json({ thread_id: null, message_id: null, is_new_message: false, accepted: false, reason: stopped });
     }
     const sb = getServiceClient(config);
     const externalThreadId = deriveYahooThreadId({
@@ -1176,6 +1183,8 @@ internalChannelsRouter.post('/yahoo/outbound-result', async (req: Request, res) 
     if (data.integration_id) {
       if (data.outcome === 'sent') {
         await updateIntegration(config, data.integration_id, { last_outbound_at: new Date().toISOString() });
+      } else if (data.error_message?.startsWith(YAHOO_ACCESS_WITHDRAWN)) {
+        await markYahooAccessWithdrawn(config, await getIntegrationById(config, data.integration_id));
       } else if (!isChannelStopReason(data.error_message)) {
         await updateIntegration(config, data.integration_id, {
           last_error_code: 'yahoo_send_failed',
@@ -1495,8 +1504,10 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
           webhookUrl: String(payload.webhook_url ?? ''),
           setupWarning: payload.setup_warning ?? null,
         });
-        if (outcome.ok === true) return res.json({ ok: true });
-        return res.json({ ok: false, rollback: true, error: (outcome as { errorCode: string }).errorCode });
+        if (outcome.ok === false) return res.json({ ok: false, rollback: true, error: outcome.errorCode });
+        // A bot just connected shows no commands of its own yet.
+        if (operation.installation_id) void sendCommandList(config, operation.installation_id, operation.requested_by ?? null);
+        return res.json({ ok: true });
       }
       case 'disconnect': {
         await applyDisconnectResult(config, operation, {
@@ -1549,13 +1560,13 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
       case 'avatar_fetch': {
         const contactId = String(operation.request.contact_id ?? '');
         if (contactId && payload.no_photo === true) await markAvatarChecked(config, contactId);
-        // A worker from before the names (a deploy in progress) says nothing of
-        // them: the customer's next message asks again.
+        // A worker from before the names (a deploy in progress) says nothing of them.
         if (contactId && 'name' in payload && !botProvider(operation.provider).messagesNameSender) {
           await applyMessengerProfile(config, {
             workspaceId: operation.workspace_id, contactId, name: payload.name, username: payload.username,
           });
         }
+        if (contactId) await postponeProfileFetch(config, { provider: operation.provider, workspaceId: operation.workspace_id, contactId });
         await completeOperation(config, operation.id, { status: 'succeeded', result: {} });
         return res.json({ ok: true });
       }
@@ -1569,45 +1580,6 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
     res.status(500).json({ error: 'operation_result_failed' });
   }
 });
-
-/** Applies a provider failure to canonical state, per operation kind. */
-async function applyOperationFailure(
-  config: ServerConfig,
-  operation: ProviderOperation,
-  failure: { errorCode: string; errorMessage?: string },
-): Promise<void> {
-  switch (operation.operation) {
-    case 'connect':
-      await applyConnectFailure(config, operation, failure);
-      return;
-    case 'disconnect':
-      // The credential must not outlive a disconnect even if the provider
-      // webhook could not be removed — report it honestly instead.
-      await applyDisconnectResult(config, operation, {
-        webhookRemoved: false,
-        errorCode: failure.errorCode,
-        errorMessage: failure.errorMessage ?? null,
-      });
-      return;
-    case 'webhook_repair':
-      await applyWebhookRepairResult(config, operation, {
-        repaired: false,
-        errorCode: failure.errorCode,
-        errorMessage: failure.errorMessage ?? null,
-      });
-      return;
-    case 'media_fetch':
-      await recordMediaFetchFailure(config, operation, failure.errorMessage ?? failure.errorCode);
-      break;
-    default:
-      break;
-  }
-  await completeOperation(config, operation.id, {
-    status: 'failed',
-    errorCode: failure.errorCode,
-    errorMessage: failure.errorMessage,
-  });
-}
 
 /**
  * POST /media-ingest — raw provider bytes crossing the network boundary.

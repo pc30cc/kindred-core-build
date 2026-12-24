@@ -17,11 +17,12 @@
  * owner typed it into the provider's dashboard (WhatsApp, Instagram), it stays.
  */
 
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { roundedAccountId } from '../../../shared/channels/accountId.js';
 import { isConnectionErrorCode } from '../../../shared/plugins/errorCodes.js';
-import { INVALID_SIGNATURE } from '../../../shared/plugins/state.js';
+import { INVALID_SIGNATURE, isChannelLinked } from '../../../shared/plugins/state.js';
 
 /** The only integration statuses the database will accept. */
 export const CHANNEL_INTEGRATION_STATUSES = ['pending', 'connected', 'disconnected', 'error'] as const;
@@ -90,6 +91,39 @@ export type ChannelIntegrationPatch = Partial<
   Pick<ChannelIntegration, (typeof CHANNEL_INTEGRATION_MUTABLE_COLUMNS)[number]>
 >;
 
+/**
+ * Since when the account is connected. The row itself is as old as the first
+ * attempt, which is all that a connection from before 2026-12 can say.
+ */
+export function connectedSince(row: Pick<ChannelIntegration, 'metadata' | 'created_at'>): string | null {
+  const at = row.metadata?.connected_at;
+  return typeof at === 'string' ? at : (row.created_at ?? null);
+}
+
+/**
+ * What the row says once a mailbox is connected. Signed in again, the same
+ * mailbox goes on where it was; another one starts without the times and the
+ * `readingMarks` of the one before.
+ */
+export function connectedMailbox(integration: ChannelIntegration, email: string, readingMarks: readonly string[]) {
+  const same = isChannelLinked(integration) && integration.external_account_id === email;
+  const metadata = { ...integration.metadata };
+  if (!same) {
+    for (const mark of readingMarks) delete metadata[mark];
+    metadata.connected_at = new Date().toISOString();
+  }
+  return {
+    status: 'connected',
+    external_account_id: email,
+    display_name: email,
+    username: email,
+    ...(same ? {} : { last_inbound_at: null, last_outbound_at: null }),
+    last_error_code: null,
+    last_error_at: null,
+    metadata,
+  } satisfies ChannelIntegrationPatch;
+}
+
 export function newPublicIntegrationId(): string {
   return randomBytes(24).toString('base64url');
 }
@@ -101,14 +135,22 @@ export class DuplicateProviderAccountError extends Error {
   }
 }
 
+type NewIntegration = { workspaceId: string; installationId: string; provider: string };
+
+/**
+ * An installation starts with one integration, which therefore takes its id:
+ * of two requests that create it at once, the second gets the row of the first.
+ */
 export async function createIntegration(
   config: ServerConfig,
-  input: { workspaceId: string; installationId: string; provider: string },
+  input: NewIntegration,
+  id: string = input.installationId,
 ): Promise<ChannelIntegration> {
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('channel_integrations')
     .insert({
+      id,
       public_integration_id: newPublicIntegrationId(),
       workspace_id: input.workspaceId,
       installation_id: input.installationId,
@@ -117,8 +159,37 @@ export async function createIntegration(
     })
     .select('*')
     .single();
+  if (error?.code === '23505') {
+    const existing = await getIntegrationById(config, id);
+    if (existing) return existing;
+  }
   if (error) throw new Error(`integration create failed: ${error.message}`);
   return data as ChannelIntegration;
+}
+
+/**
+ * The row to connect a mailbox on whose emails are copied to us: they hang on
+ * it, so each mailbox has a row of its own. Another one connected later does
+ * not bring the former one's emails back into the list; that one itself does.
+ * `former` are the rows that still hold another mailbox of the installation.
+ */
+export async function integrationForMailbox(
+  config: ServerConfig,
+  input: NewIntegration,
+  email: string,
+): Promise<{ integration: ChannelIntegration; former: ChannelIntegration[] }> {
+  const { data, error } = await getServiceClient(config)
+    .from('channel_integrations')
+    .select('*')
+    .eq('installation_id', input.installationId);
+  if (error) throw new Error(`integration read failed: ${error.message}`);
+  const rows = (data ?? []) as ChannelIntegration[];
+  const addressOf = (row: ChannelIntegration) => (row.external_account_id ?? row.username ?? '').toLowerCase();
+  const integration =
+    rows.find((row) => addressOf(row) === email.toLowerCase()) ??
+    rows.find((row) => !addressOf(row)) ??
+    (await createIntegration(config, input, rows.length ? randomUUID() : undefined));
+  return { integration, former: rows.filter((row) => row.id !== integration.id && row.external_account_id) };
 }
 
 export async function getIntegrationByPublicId(
@@ -158,6 +229,8 @@ export async function getIntegrationForInstallation(
     .from('channel_integrations')
     .select('*')
     .eq('installation_id', installationId)
+    // Of several (integrationForMailbox, or two made at once before 2026-12), the one that holds the account.
+    .order('external_account_id', { ascending: true, nullsFirst: false })
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -215,6 +288,21 @@ export async function claimProviderAccount(
   externalAccountId: string,
 ): Promise<'claimed' | 'owned'> {
   const sb = getServiceClient(config);
+  // An account whose id was stored rounded is not seen by the index: this one
+  // row is looked for by hand. Its own row takes the exact id with the claim.
+  const rounded = roundedAccountId(externalAccountId);
+  if (rounded) {
+    const { data: holder, error: readError } = await sb
+      .from('channel_integrations')
+      .select('id')
+      .eq('provider', integration.provider)
+      .eq('external_account_id', rounded)
+      .neq('id', integration.id)
+      .limit(1)
+      .maybeSingle();
+    if (readError) throw new Error(`provider account claim failed: ${readError.message}`);
+    if (holder) throw new DuplicateProviderAccountError(integration.provider);
+  }
   const { data, error } = await sb.rpc('claim_channel_provider_account', {
     _integration_id: integration.id,
     _provider: integration.provider,

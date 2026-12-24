@@ -355,7 +355,7 @@ const MEDIA_FAILED_LINES: Record<OperatorLocale, Record<MediaProblem, string>> =
     too_large: '📎 مشتری فایلی فرستاد که به‌خاطر حجم زیادش دریافت نشد.',
     type: '📎 مشتری فایلی فرستاد که نوع آن اینجا پشتیبانی نمی‌شود.',
     storage: '📎 مشتری فایلی فرستاد که دریافت نشد، چون فضای ذخیره‌سازی پلن شما پر است.',
-    other: '📎 مشتری فایلی فرستاد که دریافت نشد. اگر به آن نیاز دارید، بخواهید دوباره بفرستد.',
+    other: '📎 مشتری فایلی فرستاد که دریافت نشد. اگر به آن نیاز دارید، از مشتری بخواهید دوباره بفرستد.',
   },
   en: {
     too_large: '📎 The customer sent a file that is too large to be received.',

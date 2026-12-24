@@ -19,9 +19,10 @@
  */
 
 import { createHmac, randomBytes } from 'node:crypto';
+import { transportFailure } from '../apiError.js';
 import { TelegramApiError, mediaDownloadError, type BotCredential } from '../telegram/client.js';
-import { sendInOrder, splitText } from '../replyParts.js';
-import { isNewerXEvent, type XDmEvent } from '../../../shared/channels/xDmEvent.js';
+import { sendInOrder, splitText, type OnPart, type ReplyMessage } from '../replyParts.js';
+import { isNewerXEvent, xEventIdAt, type XDmEvent } from '../../../shared/channels/xDmEvent.js';
 import {
   parseXCredential,
   redactXToken,
@@ -99,7 +100,7 @@ export function buildOAuth1Header(
 type XProblem = { type?: unknown; title?: unknown; detail?: unknown; message?: unknown; retry_after?: unknown };
 type XAnswer<D> = { data?: D; meta?: { next_token?: unknown }; includes?: XIncludes; errors?: XProblem[] };
 
-type XUserRaw = { id?: unknown; username?: string };
+type XUserRaw = { id?: unknown; name?: string; username?: string };
 type XVariantRaw = { bit_rate?: unknown; content_type?: unknown; url?: unknown };
 type XMediaRaw = { media_key?: unknown; type?: unknown; url?: unknown; preview_image_url?: unknown; variants?: XVariantRaw[] };
 type XIncludes = { users?: XUserRaw[]; media?: XMediaRaw[] };
@@ -132,6 +133,7 @@ function reasonOf(status: number, problem: string, cred: XCredential): string | 
   if (status === 402 || problem === 'credits-depleted' || problem === 'usage-capped') return 'x_credits_exhausted';
   if (ACCESS_PROBLEMS.includes(problem)) return 'x_dm_permission_missing';
   if (problem === 'dm-safety-limited' || problem === 'dm-rate-limited') return 'rate_limited';
+  if (problem === 'dm-safety-rejected' || problem === 'dm-bad-url') return 'x_message_refused';
   if (problem.startsWith('dm-')) return 'delivery_failed';
   return null;
 }
@@ -170,7 +172,7 @@ function authorizationOf(cred: XCredential, method: 'GET' | 'POST', url: string,
 
 async function requestOnce<D>(cred: XCredential, request: XRequest): Promise<XAnswer<D>> {
   const url = `${API_ROOT}/${request.path}`;
-  let response: Response;
+  let response: Response | null = null;
   let raw: string;
   try {
     response = await fetch(request.query ? `${url}?${new URLSearchParams(request.query)}` : url, {
@@ -184,7 +186,7 @@ async function requestOnce<D>(cred: XCredential, request: XRequest): Promise<XAn
     });
     raw = await response.text();
   } catch (err) {
-    throw new TelegramApiError(`X transport failure on ${request.path}: ${redactXToken(String((err as Error).message))}`, 0, null, null, true);
+    throw transportFailure(`X transport failure on ${request.path}: ${redactXToken(String((err as Error).message))}`, response);
   }
 
   let body: (XProblem & XAnswer<D>) | null = null;
@@ -244,13 +246,18 @@ export async function getWebhookInfo() {
 
 /**
  * X bills every message it answers with, and once a UTC day the same ones
- * again, so the usual look, which finds nothing, asks for few. Only when all
- * of them are new (a rush, or a long silence before) more are fetched, in
- * steps that still fit X's 15 requests per 15 minutes.
+ * again, so a look asks for few: ten in a conversation, and one when nobody
+ * has written for an hour. Only when all of them are new does it go on, with
+ * a few times as many as it has found: as far as X's 15 requests in 15
+ * minutes allow, with one to spare.
  */
-const FIRST_PAGE = 10;
-const NEXT_PAGE = 100;
-const MAX_PAGES = 3;
+const USUAL_PAGE = 10;
+const LARGEST_PAGE = 100;
+const QUIET_AFTER_MS = 60 * 60_000;
+const MAX_PAGES = 14;
+
+const isQuiet = (since: string | null) => since !== null && isNewerXEvent(xEventIdAt(Date.now() - QUIET_AFTER_MS), since);
+const pageAfter = (found: number) => Math.min(Math.max(found * 3, USUAL_PAGE), LARGEST_PAGE);
 
 /**
  * A video's best file that stays small enough to keep: up to about a megabit
@@ -292,6 +299,7 @@ function dmEventsOf({ data, includes }: XAnswer<XDmEventRaw[]>): XDmEvent[] {
         createdAt: event.created_at ?? null,
         dmConversationId: String(event.dm_conversation_id ?? ''),
         senderId,
+        senderName: users.get(senderId)?.name ?? null,
         senderUsername: users.get(senderId)?.username ?? null,
         mediaUrls: keys.map((key) => attachmentOf(media.get(String(key)))).filter((item) => item !== null),
       };
@@ -299,35 +307,66 @@ function dmEventsOf({ data, includes }: XAnswer<XDmEventRaw[]>): XDmEvent[] {
 }
 
 /**
+ * What one look came to. `pages`: the requests it took, without the small one
+ * a quiet account is asked with, for which X's limit has room. `complete`:
+ * false where X had still older ones to give.
+ */
+export type XDmReading = { events: XDmEvent[]; pages: number; complete: boolean };
+
+/**
  * The direct messages newer than the event `since`, oldest first, across all
  * of the account's conversations, its own among them. X answers newest first
  * and takes no "newer than". Without `since` (a loop begun before it was
  * kept): the latest few.
  */
-export async function pollDmEvents(credential: BotCredential, since: string | null): Promise<XDmEvent[]> {
-  const found: XDmEvent[] = [];
+export async function pollDmEvents(credential: BotCredential, since: string | null): Promise<XDmReading> {
+  const quiet = isQuiet(since);
+  let found: XDmEvent[] = [];
   let nextToken: string | null = null;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const answer: XAnswer<XDmEventRaw[]> = await callX(credential, {
-      method: 'GET',
-      path: 'dm_events',
-      query: {
-        max_results: String(page ? NEXT_PAGE : FIRST_PAGE),
-        event_types: 'MessageCreate',
-        'dm_event.fields': 'id,text,event_type,created_at,dm_conversation_id,sender_id,attachments',
-        expansions: 'sender_id,attachments.media_keys',
-        'media.fields': 'url,type,preview_image_url,variants',
-        'user.fields': 'username',
-        ...(nextToken ? { pagination_token: nextToken } : {}),
-      },
-    });
+  let pages = quiet ? -1 : 0;
+  let oneSize = false;
+  do {
+    pages += 1;
+    const size = oneSize ? LARGEST_PAGE : nextToken ? pageAfter(found.length) : quiet ? 1 : USUAL_PAGE;
+    let answer: XAnswer<XDmEventRaw[]>;
+    try {
+      answer = await dmEventsPage(credential, size, nextToken);
+    } catch (err) {
+      // X does not say whether a page may be larger than the one before it.
+      // Should it refuse that: from the start once more, all in one size.
+      if (!nextToken || oneSize || !(err instanceof TelegramApiError) || err.httpStatus !== 400) throw err;
+      oneSize = true;
+      found = [];
+      answer = await dmEventsPage(credential, LARGEST_PAGE, null);
+      pages += 1;
+    }
     const events = dmEventsOf(answer);
     const fresh = since ? events.filter((event) => isNewerXEvent(event.id, since)) : events;
     found.push(...fresh);
-    nextToken = answer.meta?.next_token ? String(answer.meta.next_token) : null;
-    if (!since || !nextToken || !fresh.length || fresh.length < events.length) break;
-  }
-  return found.sort((a, b) => (isNewerXEvent(a.id, b.id) ? 1 : -1));
+    const mayHaveMore = since !== null && fresh.length > 0 && fresh.length === events.length;
+    nextToken = mayHaveMore && answer.meta?.next_token ? String(answer.meta.next_token) : null;
+  } while (nextToken && pages < MAX_PAGES);
+  return {
+    events: found.sort((a, b) => (isNewerXEvent(a.id, b.id) ? 1 : -1)),
+    pages: Math.max(pages, 1),
+    complete: !nextToken,
+  };
+}
+
+function dmEventsPage(credential: BotCredential, size: number, token: string | null): Promise<XAnswer<XDmEventRaw[]>> {
+  return callX(credential, {
+    method: 'GET',
+    path: 'dm_events',
+    query: {
+      max_results: String(size),
+      event_types: 'MessageCreate',
+      'dm_event.fields': 'id,text,event_type,created_at,dm_conversation_id,sender_id,attachments',
+      expansions: 'sender_id,attachments.media_keys',
+      'media.fields': 'url,type,preview_image_url,variants',
+      'user.fields': 'username,name',
+      ...(token ? { pagination_token: token } : {}),
+    },
+  });
 }
 
 // ── messaging ─────────────────────────────────────────────────────────
@@ -341,13 +380,18 @@ async function sendDm(credential: BotCredential, chatId: number | string, messag
   return { message_id: data?.dm_event_id ?? 0 };
 }
 
-/** Plain text only: X's direct messages take no formatting and no buttons. */
+/** The messages one text needs. Plain text only: X's direct messages take no formatting and no buttons. */
+function messagesOf(credential: BotCredential, chatId: number | string, text: string): ReplyMessage[] {
+  const parts = splitText(text, TEXT_LIMIT, () => 1);
+  if (!parts.length) parts.push({ text: '…', left: '' });
+  return parts.map((part) => ({ left: part.left, send: () => sendDm(credential, chatId, { text: part.text }) }));
+}
+
 export async function sendMessage(
   credential: BotCredential,
-  input: { chatId: number | string; text: string },
+  input: { chatId: number | string; text: string; onPart?: OnPart },
 ): Promise<{ message_id: number | string }> {
-  const parts = splitText(input.text, TEXT_LIMIT, () => 1);
-  const sent = await sendInOrder((parts.length ? parts : ['…']).map((text) => () => sendDm(credential, input.chatId, { text })));
+  const sent = await sendInOrder(messagesOf(credential, input.chatId, input.text), input.onPart);
   return sent[sent.length - 1];
 }
 
@@ -423,22 +467,27 @@ async function uploadImage(credential: BotCredential, imageUrl: string): Promise
 }
 
 /**
- * A picture goes out as a picture. Everything else, and a picture X did not
- * take, goes as a link: an attachment is never lost without a word.
+ * A picture goes out as a picture. Everything else, and a picture X does not
+ * take, goes as a link: an attachment is never lost without a word. Where X
+ * cannot be asked just now, the picture waits instead of becoming a link.
  */
 export async function sendMedia(
   credential: BotCredential,
-  input: { chatId: number | string; kind: string; url: string; caption?: string | null },
+  input: { chatId: number | string; kind: string; url: string; caption?: string | null; onPart?: OnPart },
 ): Promise<{ message_id: number | string }> {
   const caption = input.caption?.trim() ?? '';
-  if (/^(photo|image)$/i.test(input.kind) && caption.length <= TEXT_LIMIT) {
-    const mediaId = await uploadImage(credential, input.url).catch((err: Error) => {
-      console.warn('[channels-worker] x picture goes out as a link:', redactXToken(err.message));
-      return null;
-    });
-    if (mediaId) return sendDm(credential, input.chatId, { ...(caption ? { text: caption } : {}), attachments: [{ media_id: mediaId }] });
-  }
-  return sendMessage(credential, { chatId: input.chatId, text: [caption, input.url].filter(Boolean).join('\n') });
+  const isPicture = /^(photo|image)$/i.test(input.kind) && caption.length <= TEXT_LIMIT;
+  const mediaId = isPicture
+    ? await uploadImage(credential, input.url).catch((err: Error) => {
+        if (err instanceof TelegramApiError && err.retryable) throw err;
+        console.warn('[channels-worker] x picture goes out as a link:', redactXToken(err.message));
+        return null;
+      })
+    : null;
+  if (!mediaId) return sendMessage(credential, { ...input, text: [caption, input.url].filter(Boolean).join('\n') });
+  const picture = { ...(caption ? { text: caption } : {}), attachments: [{ media_id: mediaId }] };
+  const [sent] = await sendInOrder([{ left: '', send: () => sendDm(credential, input.chatId, picture) }]);
+  return sent;
 }
 
 // ── profile (managed inside the X app) ─────────────────────────────────

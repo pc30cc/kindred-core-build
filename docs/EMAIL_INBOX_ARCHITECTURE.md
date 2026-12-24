@@ -97,11 +97,12 @@ A workspace may have a connected Gmail and a connected Yahoo at once.
 
 - **Pick one:** every `/api/email-inbox/:workspaceId/*` route (POSTs
   included) takes an optional query parameter `provider=gmail|yahoo`. Named,
-  only that mailbox is used: not connected → the usual
-  `email_not_connected` (409), and `GET threads` answers an empty list; a
-  Yahoo list is then limited to that mailbox's own rows. Any other non-empty
-  value → 400 `invalid_provider`. Without it, nothing changes: Gmail first,
-  then Yahoo.
+  only that mailbox is used: not connected, switched off in Plugins or not in
+  the plan → the usual `email_not_connected` (409); a Yahoo list is then
+  limited to that mailbox's own rows. Any other non-empty value → 400
+  `invalid_provider`. Without it, nothing changes: Gmail first, then Yahoo,
+  and `GET threads` answers an empty list when neither is open (the Mac and
+  Windows apps name none).
 - **List them:** `GET /api/email-inbox/:workspaceId/mailboxes` →
   `{ "mailboxes": [{ "provider": "gmail", "address": "me@gmail.com",
   "status": "connected", "unread": 12 }, { "provider": "yahoo", … }] }` —

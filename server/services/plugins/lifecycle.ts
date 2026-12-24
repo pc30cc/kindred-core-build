@@ -28,11 +28,12 @@ import { findBotProvider, isBotProvider } from '../../../shared/channels/botProv
 import { isChannelLinked } from '../../../shared/plugins/state.js';
 import { disconnectGmail } from '../channels/gmail/oauth.js';
 import { getIntegrationForInstallation, type ChannelIntegration } from '../channels/integrations.js';
-import { seedPollLoop, stopPollLoop } from '../channels/jobs.js';
+import { stopPollLoop } from '../channels/jobs.js';
 import { cancelStoppedDeliveries } from '../channels/outbound.js';
 import { requestTelegramDisconnect } from '../channels/telegram/setup.js';
 import { startXPolling } from '../channels/x/polling.js';
 import { disconnectYahoo } from '../channels/yahoo/oauth.js';
+import { startYahooPolling } from '../channels/yahoo/polling.js';
 import { getProviderDescriptor, type ProviderDescriptor } from '../commerce/connectors/registry.js';
 import { disconnectConnection, followStoreSwitch } from '../commerce/lifecycle.js';
 import { auditPluginAction } from './audit.js';
@@ -72,20 +73,9 @@ async function followSwitch(config: ServerConfig, integration: ChannelIntegratio
     if (enabled) await startXPolling(config, integration.id, { goOn: !wasOff });
     else await stopPollLoop(sb, integration.id, 'x_poll_dm_events');
   } else if (integration.provider === 'yahoo') {
-    if (!enabled) return stopPollLoop(sb, integration.id, 'yahoo_poll_inbox');
-    const uid = (value: unknown) => (typeof value === 'number' ? value : null);
-    await seedPollLoop(sb, {
-      provider: integration.provider,
-      jobType: 'yahoo_poll_inbox',
-      workspaceId: integration.workspace_id,
-      integrationId: integration.id,
-      // From where it stopped, so the mail of the pause is read too.
-      payload: {
-        email_address: integration.external_account_id,
-        since_uid: uid(integration.metadata?.yahoo_last_uid),
-        spam_since_uid: uid(integration.metadata?.yahoo_last_spam_uid),
-      },
-    });
+    // From where it stopped, so the mail of the pause is read too.
+    if (enabled) await startYahooPolling(config, integration);
+    else await stopPollLoop(sb, integration.id, 'yahoo_poll_inbox');
   }
 }
 

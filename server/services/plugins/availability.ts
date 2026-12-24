@@ -37,8 +37,8 @@ export function planKeysOf(def: PluginDefinition): PluginPlanKeys {
 export interface PluginPlanAccess {
   /** The key the plugin is sold under is in the plan. */
   sold: boolean;
-  /** Everything it needs is: a mailbox is useless without the mailbox page. */
-  complete: boolean;
+  /** So is every other module it needs: a mailbox is useless without the mailbox page. */
+  usable: boolean;
   /** No answer could be read, which is not the same as "not in the plan". */
   unreadable: boolean;
 }
@@ -76,7 +76,7 @@ export function pluginPlanReader(config: ServerConfig, workspaceId: string): (de
     const extras = await Promise.all((def.alsoRequiresModules ?? []).map((key) => ask('module', key)));
     return {
       sold: sold.allowed,
-      complete: sold.allowed && extras.every((answer) => answer.allowed),
+      usable: extras.every((answer) => answer.allowed),
       unreadable: sold.unreadable || extras.some((answer) => answer.unreadable),
     };
   };
@@ -117,8 +117,20 @@ export function platformBlockOf(config: ServerConfig, def: PluginDefinition, sta
 }
 
 export function planBlockOf(access: PluginPlanAccess): PluginBlockReason | null {
-  if (access.complete) return null;
+  if (access.sold && access.usable) return null;
   return access.unreadable ? 'plan_unreadable' : 'plan_locked';
+}
+
+/**
+ * Whether the plan stops what is already connected. A store answers nothing
+ * without its module (services/commerce/gateway.ts) and a mailbox nothing
+ * without its page (billing/planStops.ts, isProviderStopped), whatever the
+ * billing locks say; a messenger works on until they are switched on. An
+ * unreadable plan stops nothing.
+ */
+export function isStoppedByPlan(def: PluginDefinition, access: PluginPlanAccess, locksOn: boolean): boolean {
+  if (!planBlockOf(access) || access.unreadable) return false;
+  return locksOn || def.category === 'commerce' || !access.usable;
 }
 
 export type PluginAvailability =

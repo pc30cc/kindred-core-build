@@ -27,6 +27,8 @@ import { sanitizeText } from './normalize.js';
 
 /** Re-check the photo at most once per period — Telegram avatars rarely change. */
 const REFRESH_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+/** A photo that could not be fetched or kept, and a name nobody could tell. */
+const TRY_AGAIN_AFTER_MS = 60 * 60 * 1000;
 
 export type TelegramAvatarSyncInput = {
   /** Bot provider that owns the account (telegram | bale). */
@@ -106,6 +108,35 @@ export async function markAvatarChecked(config: ServerConfig, contactId: string)
         metadata: { ...((contact?.metadata) || {}), avatar_synced_at: new Date().toISOString() },
       })
       .eq('id', contactId);
+  } catch {
+    /* best effort */
+  }
+}
+
+/**
+ * After the provider was asked, whatever came of it: what is still missing is
+ * asked for again in an hour, not with the customer's next message.
+ */
+export async function postponeProfileFetch(
+  config: ServerConfig,
+  input: { provider: string; workspaceId: string; contactId: string },
+): Promise<void> {
+  try {
+    const contacts = () => getServiceClient(config).from('contacts');
+    const { data } = await contacts().select('metadata').eq('id', input.contactId).eq('workspace_id', input.workspaceId).maybeSingle();
+    if (!data) return;
+    const known = (data as { metadata: Record<string, unknown> | null }).metadata ?? {};
+    const { supportsUserProfilePhotos, messagesNameSender } = botProvider(input.provider);
+    const missing = [
+      ...(supportsUserProfilePhotos ? ['avatar_synced_at'] : []),
+      ...(messagesNameSender ? [] : ['channel_profile_at']),
+    ].filter((mark) => isDue(known[mark]));
+    if (!missing.length) return;
+    const dueInAnHour = new Date(Date.now() - REFRESH_AFTER_MS + TRY_AGAIN_AFTER_MS).toISOString();
+    await contacts()
+      .update({ metadata: { ...known, ...Object.fromEntries(missing.map((mark) => [mark, dueInAnHour])) } })
+      .eq('id', input.contactId)
+      .eq('workspace_id', input.workspaceId);
   } catch {
     /* best effort */
   }

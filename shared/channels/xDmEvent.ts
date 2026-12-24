@@ -17,6 +17,7 @@ export type XDmEvent = {
   createdAt: string | null;
   dmConversationId: string;
   senderId: string;
+  senderName: string | null;
   senderUsername: string | null;
   mediaUrls: Array<{ kind: 'photo' | 'video' | 'audio'; url: string }>;
 };

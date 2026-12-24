@@ -79,19 +79,52 @@ describe('settings parsing', () => {
     expect(parseTelegramSettings({ handlingMode: 'skynet' }).handlingMode).toBe('human_only');
   });
 
-  it('repairs the former Persian closed wording without changing custom copy', () => {
-    const legacy = parseTelegramSettings({
+  it('reads former built-in texts as today’s, without changing custom copy', () => {
+    const today = defaultTelegramSettings();
+    const turkish = parseTelegramSettings({
+      locales: { tr: { welcome: 'Merhaba! Desteğimize hoş geldiniz. Size nasıl yardımcı olabiliriz?', faqTitle: '❓ Sıkça sorulan sorular', back: 'Geri dön' } },
+      commandLocales: { tr: { new: 'Yeni görüşme başlat', faq: 'Sıkça sorulan sorular' } },
+    });
+    expect(turkish.locales.tr).toEqual({ ...today.locales.tr, back: 'Geri dön' });
+    expect(turkish.commandLocales.tr).toEqual(today.commandLocales.tr);
+
+    const saved = parseTelegramSettings({
       locales: {
         fa: {
+          faqTitle: '❓ سوالات متداول',
+          guidesTitle: '📚 مقالات راهنما',
           offlineLocked: '🔒 پشتیبانی در حال حاضر بسته است. لطفاً کمی بعد دوباره سر بزنید؛ در این فاصله می‌توانید سوالات متداول و مقالات راهنما را ببینید.',
         },
       },
+      commandLocales: { fa: { faq: 'سوالات متداول', guides: 'مقالات راهنما' } },
     });
-    expect(legacy.locales.fa.offlineLocked).toContain('آفلاین است');
-    expect(legacy.locales.fa.offlineLocked).not.toContain('بسته است');
+    expect(saved.locales.fa).toEqual(today.locales.fa);
+    expect(saved.commandLocales.fa).toEqual(today.commandLocales.fa);
+    expect(today.locales.fa.offlineLocked).toContain('آفلاین است');
 
-    const custom = parseTelegramSettings({ locales: { fa: { offlineLocked: 'متن سفارشی من' } } });
-    expect(custom.locales.fa.offlineLocked).toBe('متن سفارشی من');
+    const custom = parseTelegramSettings({
+      locales: { fa: { faqTitle: 'سوالات متداول مشتریان', offlineLocked: 'متن سفارشی من' } },
+      commandLocales: { fa: { faq: 'سوالات' } },
+    });
+    expect(custom.locales.fa).toMatchObject({ faqTitle: 'سوالات متداول مشتریان', offlineLocked: 'متن سفارشی من' });
+    expect(custom.commandLocales.fa.faq).toBe('سوالات');
+  });
+
+  it.each(['en', 'fa', 'tr'] as const)('does not send a customer to questions and articles that are switched off (%s)', (locale) => {
+    const closed = (menu: object, text?: string) => {
+      const texts = text === undefined ? {} : { offlineLocked: text };
+      return resolveLocalizedMessage(parseTelegramSettings({ menu, locales: { en: texts, fa: texts, tr: texts } }), locale, 'offlineLocked', locale);
+    };
+    const whole = defaultTelegramSettings().locales[locale].offlineLocked;
+    const shorter = closed({ faqEnabled: false, guidesEnabled: false });
+    expect(closed({ faqEnabled: false })).toBe(whole);
+    // What is left is the same text, still ending in its full stop.
+    expect(shorter.length).toBeLessThan(whole.length - 30);
+    expect(whole.startsWith(shorter.slice(0, -1))).toBe(true);
+    expect(shorter).toMatch(/[^\s؛;—]\.$/);
+    // Emptied, the built-in one stands in for it; a text of their own is theirs.
+    expect(closed({ faqEnabled: false, guidesEnabled: false }, ' ')).toBe(shorter);
+    expect(closed({ faqEnabled: false, guidesEnabled: false }, 'Back at nine; see our FAQ.')).toBe('Back at nine; see our FAQ.');
   });
 });
 

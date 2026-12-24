@@ -7,13 +7,15 @@
  * lock, AI ownership, contact enrichment) stays provider-neutral.
  */
 
+import { sameAccountId } from '../../../../shared/channels/accountId.js';
 import type { MessageNotice } from '../messageParts.js';
 import type { BotUpdate } from '../telegram/normalize.js';
 
 /** The part of Meta's webhook body that is read here; nothing in it is taken on trust. */
-type WebhookBody = { entry?: Array<{ messaging?: MessagingEvent[]; standby?: MessagingEvent[] } | null> };
+type WebhookBody = { entry?: Array<{ id?: unknown; messaging?: MessagingEvent[]; standby?: MessagingEvent[] } | null> };
 type MessagingEvent = {
   sender?: { id?: unknown };
+  recipient?: { id?: unknown };
   timestamp?: unknown;
   read?: unknown;
   delivery?: unknown;
@@ -65,12 +67,23 @@ function webLink(value: unknown): string | null {
 }
 
 /**
+ * Whether both ids are Instagram's own for a professional account, and name
+ * two of them. An account has other ids as well, and one of those may have
+ * been typed when it was connected: of these nobody can tell.
+ */
+function isAnotherAccount(writtenTo: string, accountId: string): boolean {
+  return [writtenTo, accountId].every((id) => /^17841\d{9,}$/.test(id)) && !sameAccountId(writtenTo, accountId);
+}
+
+/**
  * Expands one Meta webhook body into zero or more Bot-API updates.
  *
  * Echoes (messages the business itself sent), reads, deliveries and
- * reactions carry no inbound conversational content and are dropped.
+ * reactions carry no inbound conversational content and are dropped, and so
+ * are messages to another account than the connected one (`accountId`): an
+ * app at Meta has one address for all its accounts.
  */
-export function instagramToBotUpdates(payload: Record<string, unknown>): BotUpdate[] {
+export function instagramToBotUpdates(payload: Record<string, unknown>, accountId: string | null = null): BotUpdate[] {
   const updates: BotUpdate[] = [];
 
   for (const entry of listOf((payload as WebhookBody | null)?.entry)) {
@@ -78,6 +91,7 @@ export function instagramToBotUpdates(payload: Record<string, unknown>): BotUpda
       const senderId = String(event?.sender?.id ?? '');
       if (!senderId) continue;
       if (event?.message?.is_echo || event?.read || event?.delivery || event?.reaction) continue;
+      if (isAnotherAccount(String(event?.recipient?.id ?? entry?.id ?? ''), accountId ?? '')) continue;
 
       const mid = String(event?.message?.mid ?? event?.postback?.mid ?? '');
       const messageId = mid ? shortMessageId(mid) : Math.floor(Date.now() / 1000);

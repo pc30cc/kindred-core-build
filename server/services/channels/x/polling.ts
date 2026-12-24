@@ -29,6 +29,7 @@ const JOB_TYPE = 'x_poll_dm_events';
 /** While the plan does not have X, messages are dropped, and X bills the owner for each it hands out. */
 const PLAN_STOPPED_DELAY_MS = 15 * 60_000;
 /** A limit or an outage passes by itself; only one that lasts is the owner's to know. */
+const PASSING = ['x_poll_429', 'x_poll_failed'];
 const LASTING_FAILURES = 3;
 
 function readUntilOf(integration: ChannelIntegration): string | null {
@@ -36,11 +37,15 @@ function readUntilOf(integration: ChannelIntegration): string | null {
   return typeof kept === 'string' ? kept : null;
 }
 
-/** Starts the reading afresh: from where it stopped (`goOn`), or from now. */
-export async function startXPolling(config: ServerConfig, integrationId: string, options: { goOn: boolean }): Promise<void> {
+/** Starts the reading afresh: from where it stopped (`goOn`), else from the time `from`, which is now. */
+export async function startXPolling(
+  config: ServerConfig,
+  integrationId: string,
+  options: { goOn: boolean; from?: number },
+): Promise<void> {
   const integration = await getIntegrationById(config, integrationId);
   if (!integration?.external_account_id) return;
-  const since = (options.goOn && readUntilOf(integration)) || xEventIdAt(Date.now());
+  const since = (options.goOn && readUntilOf(integration)) || xEventIdAt(options.from ?? Date.now());
   // The next look says whether the old keys are still in use.
   await updateIntegration(config, integration.id, {
     metadata: { ...integration.metadata, x_read_until: since, x_old_keys: false },
@@ -92,7 +97,7 @@ function changesOf(integration: ChannelIntegration, report: XPollReport): Channe
     if (known && known !== 'x_dm_permission_missing') {
       Object.assign(patch, { status: 'connected', last_error_code: null, last_error_at: null });
     }
-  } else if (known !== report.errorCode && (report.errorCode !== 'x_poll_failed' || report.failures >= LASTING_FAILURES)) {
+  } else if (known !== report.errorCode && (!PASSING.includes(report.errorCode) || report.failures >= LASTING_FAILURES)) {
     Object.assign(patch, { last_error_code: report.errorCode, last_error_at: now });
   }
   return patch;

@@ -185,7 +185,7 @@ describe('the list', () => {
     connect('whatsapp');
     const integration = rows('channel_integrations')[0];
     integration.username = '+98 912 000 0000';
-    integration.metadata = { setup_warning: 'number_not_registered', setup_warning_at: '2026-01-02T00:00:00Z', access_token: 'never-shown' };
+    integration.metadata = { webhook_confirmed_at: '2026-01-01T00:00:00Z', setup_warning: 'number_not_registered', setup_warning_at: '2026-01-02T00:00:00Z', access_token: 'never-shown' };
     const entry = await item('whatsapp');
     expect(entry).toMatchObject({
       state: 'attention',

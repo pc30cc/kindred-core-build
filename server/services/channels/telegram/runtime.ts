@@ -280,10 +280,10 @@ export async function handleTelegramInboundFlow(
       screen = buildMainMenu(settings, locale, fallbackLocale);
     } else if (command === 'faq' && isTelegramMenuEntryEnabled(settings, 'faq')) {
       const faq = await listFaqItems(config, input.workspaceId, locale, fallbackLocale).catch(() => []);
-      screen = buildFaqList(settings, faq, locale, fallbackLocale);
+      screen = buildFaqList(settings, faq, locale, fallbackLocale, { provider });
     } else if (command === 'guides' && isTelegramMenuEntryEnabled(settings, 'guides')) {
       const articles = await listHelpArticles(config, input.workspaceId, locale, fallbackLocale).catch(() => []);
-      screen = buildArticleList(settings, articles, 0, locale, fallbackLocale);
+      screen = buildArticleList(settings, articles, locale, fallbackLocale, { provider });
     } else if (command === 'faq' || command === 'guides') {
       // Switched off in the plugin settings — never a dead end, show the menu.
       screen = buildMainMenu(settings, locale, fallbackLocale);
@@ -312,7 +312,7 @@ type TelegramCallbackUpdate = {
   callback_query?: {
     id?: string | number;
     data?: unknown;
-    from?: { language_code?: string | null };
+    from?: { language_code?: string | null; user_ref?: string | null };
     message?: { message_id?: number; chat?: { id?: string | number | null } };
   };
 };
@@ -370,12 +370,13 @@ export async function handleTelegramCallbackQuery(
         workspaceId: ctx.workspaceId,
         integrationId: integration.id,
         chatId: String(chatId),
+        userRef: query.from?.user_ref,
         payload,
         locale,
         fallbackLocale,
       });
     } else {
-      screen = await resolveCallbackScreen(config, ctx.workspaceId, settings, data, locale, fallbackLocale);
+      screen = await resolveCallbackScreen(config, { provider, workspaceId: ctx.workspaceId, settings, payload, locale, fallbackLocale });
     }
     if (!screen) {
       await flush();
@@ -415,6 +416,9 @@ export async function handleTelegramCallbackQuery(
   }
 }
 
+/** The page a "previous" or "next" button asks for: `faq:p:2`, `kb:p:1`. */
+const pageOf = (payload: string): number => Number.parseInt(payload.split(':p:')[1] ?? '', 10) || 0;
+
 /**
  * `tg:dept` (re-open picker) and `tg:dept:<id>` (choose department) taps.
  * The conversation is resolved from the chat's id so the choice is stored on
@@ -428,17 +432,19 @@ async function resolveDepartmentCallback(
     workspaceId: string;
     integrationId: string;
     chatId: string;
+    userRef: string | null | undefined;
     payload: string;
     locale: string;
     fallbackLocale: string;
   },
 ): Promise<{ text: string; replyMarkup: Record<string, unknown> } | null> {
-  if (args.payload === 'dept') {
+  if (args.payload === 'dept' || args.payload.startsWith('dept:p:')) {
     return reopenDepartmentPicker(config, {
       settings: args.settings,
       workspaceId: args.workspaceId,
       locale: args.locale,
       fallbackLocale: args.fallbackLocale,
+      view: { provider: args.provider, page: pageOf(args.payload) },
     });
   }
   const departmentId = args.payload.slice('dept:'.length);
@@ -448,8 +454,10 @@ async function resolveDepartmentCallback(
     workspaceId: args.workspaceId,
     integrationId: args.integrationId,
     chatId: args.chatId,
+    userRef: args.userRef,
   });
   return applyDepartmentChoice(config, {
+    provider: args.provider,
     settings: args.settings,
     workspaceId: args.workspaceId,
     conversationId,
@@ -463,13 +471,17 @@ async function resolveDepartmentCallback(
 
 async function resolveCallbackScreen(
   config: ServerConfig,
-  workspaceId: string,
-  settings: TelegramSettings,
-  data: string,
-  locale: string,
-  fallbackLocale: string,
+  args: {
+    provider: string;
+    workspaceId: string;
+    settings: TelegramSettings;
+    payload: string;
+    locale: string;
+    fallbackLocale: string;
+  },
 ): Promise<{ text: string; replyMarkup: Record<string, unknown> } | null> {
-  const payload = data.slice(TELEGRAM_CALLBACK_PREFIX.length);
+  const { provider, workspaceId, settings, payload, locale, fallbackLocale } = args;
+  const view = { provider, page: pageOf(payload) };
 
   if (payload === 'menu') return buildMainMenu(settings, locale, fallbackLocale);
 
@@ -485,11 +497,10 @@ async function resolveCallbackScreen(
   if (payload === 'faq' || payload.startsWith('faq:')) {
     if (!isTelegramMenuEntryEnabled(settings, 'faq')) return buildMainMenu(settings, locale, fallbackLocale);
     const faq = await listFaqItems(config, workspaceId, locale, fallbackLocale).catch(() => []);
-    if (payload === 'faq') return buildFaqList(settings, faq, locale, fallbackLocale);
-    const index = Number.parseInt(payload.slice(4), 10);
+    const index = Number.parseInt(payload.slice('faq:'.length), 10);
     return Number.isFinite(index)
-      ? buildFaqAnswer(settings, faq, locale, index, fallbackLocale)
-      : buildFaqList(settings, faq, locale, fallbackLocale);
+      ? buildFaqAnswer(settings, faq, locale, index, fallbackLocale, view)
+      : buildFaqList(settings, faq, locale, fallbackLocale, view);
   }
 
   if (payload === 'kb' || payload.startsWith('kb:')) {
@@ -498,10 +509,8 @@ async function resolveCallbackScreen(
     if (payload.startsWith('kb:a:')) {
       const article = articles.find((item) => item.id === payload.slice(5));
       if (article) return buildArticleView(settings, article, locale, fallbackLocale);
-      return buildArticleList(settings, articles, 0, locale, fallbackLocale);
     }
-    const page = payload.startsWith('kb:p:') ? Number.parseInt(payload.slice(5), 10) : 0;
-    return buildArticleList(settings, articles, Number.isFinite(page) ? page : 0, locale, fallbackLocale);
+    return buildArticleList(settings, articles, locale, fallbackLocale, view);
   }
 
   return null;

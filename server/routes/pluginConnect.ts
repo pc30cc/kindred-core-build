@@ -13,7 +13,7 @@ import { redactSecrets } from '../lib/redactSecrets.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { resolvePluginAvailability } from '../services/plugins/availability.js';
-import { getInstallation, installPlugin, setInstallationStatus } from '../services/plugins/state.js';
+import { ensureInstalled } from '../services/plugins/state.js';
 import { pluginCryptoReady } from '../services/plugins/secrets.js';
 import {
   createIntegration,
@@ -108,15 +108,7 @@ export async function connectChannel(
     // owner in front of "connecting" with a credential staged for nothing.
     if (await channelsWorkerOffline(config)) return failed(503, 'channels_worker_offline');
 
-    const installation =
-      (await getInstallation(config, workspaceId, provider)) ??
-      (await installPlugin(config, workspaceId, provider, userId));
-    // A plugin that is switched off is switched on by the connect itself, once
-    // it has succeeded (applyConnectSuccess).
-    if (installation.status === 'uninstalled') {
-      await setInstallationStatus(config, installation.id, 'installed');
-    }
-
+    const installation = await ensureInstalled(config, workspaceId, provider, userId);
     const integration = await ensureIntegration(config, workspaceId, installation.id, provider);
 
     // Core cannot reach the provider: the handshake is executed by the

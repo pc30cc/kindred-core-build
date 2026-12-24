@@ -23,8 +23,8 @@ import {
   type VisibleDepartment,
 } from '../../calls/departments.js';
 import { channelThreadKey } from '../threadKey.js';
-import { channelHasMenu, resolveLocalizedMessage, type TelegramSettings } from './settings.js';
-import { escapeHtml } from './menu.js';
+import { channelHasMenu, normalizeLocale, resolveLocalizedMessage, type TelegramSettings } from './settings.js';
+import { buildListScreen, buildMainMenu, escapeHtml, type ScreenView } from './menu.js';
 
 type PickerStrings = { title: string; hint: string; confirmed: (name: string) => string; changed: string };
 
@@ -44,23 +44,27 @@ function strings(
   };
 }
 
+/** The button that opens the list on WhatsApp: the question itself is too long for its 20 characters. */
+const OPENERS = { en: 'Choose a department', fa: 'انتخاب بخش', tr: 'Departman seçin' };
+
 export type TelegramScreen = { text: string; replyMarkup: Record<string, unknown> };
 
 /** Inline keyboard listing the departments, one per row (readable labels). */
-export function buildDepartmentPicker(
+function buildDepartmentPicker(
   settings: TelegramSettings,
   departments: VisibleDepartment[],
-  locale?: string | null,
-  fallback?: string | null,
+  locale: string | null | undefined,
+  fallback: string | null | undefined,
+  view: ScreenView,
 ): TelegramScreen {
   const s = strings(settings, locale, fallback);
-  const rows = departments.map((d) => [
-    { text: `🏷 ${d.name.slice(0, 48)}`, callback_data: `tg:dept:${d.id}` },
-  ]);
-  return {
-    text: `<b>${escapeHtml(s.title)}</b>\n\n${escapeHtml(s.hint)}`,
-    replyMarkup: { inline_keyboard: rows },
-  };
+  return buildListScreen(settings, locale, fallback, view, {
+    title: s.title,
+    hint: s.hint,
+    opener: OPENERS[normalizeLocale(locale) ?? normalizeLocale(fallback) ?? 'en'],
+    entries: departments.map((d) => ({ title: d.name, mark: '🏷', data: `tg:dept:${d.id}` })),
+    pageData: 'tg:dept:p:',
+  });
 }
 
 async function readConversationMeta(
@@ -76,14 +80,15 @@ async function readConversationMeta(
   return (data as { metadata?: Record<string, unknown> | null } | null)?.metadata || {};
 }
 
+/** Answers whether it was stored. */
 async function patchConversationMeta(
   config: ServerConfig,
   conversationId: string,
   patch: Record<string, unknown>,
-): Promise<void> {
+): Promise<boolean> {
   // Reachable from the vNext path (Telegram conversations are AI-managed),
   // so the merge happens server-side and only touches the picker keys.
-  await patchConversationMetadata(config, conversationId, patch);
+  return patchConversationMetadata(config, conversationId, patch);
 }
 
 /**
@@ -128,14 +133,14 @@ export async function resolveDepartmentPickerScreen(
     if (!channelHasMenu(args.provider)) return null;
 
     await patchConversationMeta(config, args.conversationId, { department_pending: 'true' });
-    return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale);
+    return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale, { provider: args.provider });
   } catch (err) {
     console.warn('[telegram] department picker error:', err instanceof Error ? err.message : err);
     return null;
   }
 }
 
-/** Persists the chosen department on the conversation + timeline. */
+/** Persists the chosen department on the conversation + timeline. Answers whether it was stored. */
 export async function assignConversationDepartment(
   config: ServerConfig,
   args: {
@@ -144,13 +149,14 @@ export async function assignConversationDepartment(
     department: { id: string; name: string };
     auto?: boolean;
   },
-): Promise<void> {
-  await patchConversationMeta(config, args.conversationId, {
+): Promise<boolean> {
+  const stored = await patchConversationMeta(config, args.conversationId, {
     department_id: args.department.id,
     department_name: args.department.name,
     department_pending: 'false',
     department_source: args.auto ? 'auto' : 'visitor',
   });
+  if (!stored) return false;
   void recordConversationEvent(config, {
     workspaceId: args.workspaceId,
     conversationId: args.conversationId,
@@ -163,15 +169,19 @@ export async function assignConversationDepartment(
       source: args.auto ? 'auto' : 'telegram_picker',
     },
   });
+  return true;
 }
 
 /**
  * Handles a `tg:dept:<id>` inline tap: validates the department is still
- * visible, stores it and returns the confirmation screen.
+ * visible, stores it and returns the confirmation screen. Nobody is promised
+ * an answer to a question whose conversation is over: there the main menu
+ * asks the customer to write.
  */
 export async function applyDepartmentChoice(
   config: ServerConfig,
   args: {
+    provider: string;
     settings: TelegramSettings;
     workspaceId: string;
     conversationId: string | null;
@@ -187,15 +197,14 @@ export async function applyDepartmentChoice(
   const chosen = visible.find((d) => d.id === args.departmentId);
   if (!chosen) {
     if (!visible.length) return null;
-    return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale);
+    return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale, { provider: args.provider });
   }
-  if (args.conversationId) {
-    await assignConversationDepartment(config, {
-      workspaceId: args.workspaceId,
-      conversationId: args.conversationId,
-      department: chosen,
-    });
-  }
+  const stored = !!args.conversationId && await assignConversationDepartment(config, {
+    workspaceId: args.workspaceId,
+    conversationId: args.conversationId,
+    department: chosen,
+  });
+  if (!stored) return buildMainMenu(args.settings, args.locale, args.fallbackLocale);
   return {
     text: s.confirmed(chosen.name),
     replyMarkup: {
@@ -204,33 +213,48 @@ export async function applyDepartmentChoice(
   };
 }
 
-/** Re-opens the picker (used by the "change department" button). */
+/** Re-opens the picker (used by the "change department" button), or turns its page. */
 export async function reopenDepartmentPicker(
   config: ServerConfig,
-  args: { settings: TelegramSettings; workspaceId: string; locale?: string | null; fallbackLocale?: string | null },
+  args: { settings: TelegramSettings; workspaceId: string; locale?: string | null; fallbackLocale?: string | null; view: ScreenView },
 ): Promise<TelegramScreen | null> {
   const visible = await resolveWidgetVisibleDepartments(config, args.workspaceId, 'chat').catch(
     () => [] as VisibleDepartment[],
   );
   if (visible.length < 2) return null;
-  return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale);
+  return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale, args.view);
 }
 
-/** The open conversation of a chat, for a button pressed in it. */
+/**
+ * The running conversation of a chat, for a button pressed in it. `userRef`:
+ * the person's other id, where the messenger has one; under it is found who
+ * hides the number their conversation goes by, or shows it now.
+ */
 export async function findTelegramConversationId(
   config: ServerConfig,
-  args: { provider: string; workspaceId: string; integrationId: string; chatId: string },
+  args: { provider: string; workspaceId: string; integrationId: string; chatId: string; userRef?: string | null },
 ): Promise<string | null> {
   const sb = getServiceClient(config);
-  const threadKey = channelThreadKey(args.provider, args.integrationId, args.chatId);
-  const { data } = await sb
-    .from('conversations')
+  const newest = async (metadata: Record<string, unknown>, contactId?: string): Promise<string | null> => {
+    let running = sb
+      .from('conversations')
+      .select('id')
+      .eq('workspace_id', args.workspaceId)
+      .contains('metadata', metadata)
+      .in('status', ['open', 'pending', 'resolved']);
+    if (contactId) running = running.eq('contact_id', contactId);
+    const { data } = await running.order('updated_at', { ascending: false }).limit(1).maybeSingle();
+    return (data as { id: string } | null)?.id ?? null;
+  };
+
+  const found = await newest({ channel_thread_key: channelThreadKey(args.provider, args.integrationId, args.chatId) });
+  if (found || !args.userRef) return found;
+  const { data: contact } = await sb
+    .from('contacts')
     .select('id')
     .eq('workspace_id', args.workspaceId)
-    .contains('metadata', { channel_thread_key: threadKey })
-    .in('status', ['open', 'pending'])
-    .order('updated_at', { ascending: false })
+    .contains('metadata', { channel: args.provider, channel_user_ref: args.userRef })
     .limit(1)
     .maybeSingle();
-  return (data as { id: string } | null)?.id ?? null;
+  return contact ? newest({ channel_integration_id: args.integrationId }, (contact as { id: string }).id) : null;
 }

@@ -21,8 +21,10 @@ import { consumeMailOAuthState, mailOAuthStateParam, type MailOAuthReturn } from
 import { randomToken } from '../../invitations/tokens.js';
 import { isPluginCryptoConfigured } from '../../../lib/pluginCrypto.js';
 import { storePluginSecret, readPluginSecret, deletePluginSecret, pluginCryptoReady } from '../../plugins/secrets.js';
-import { getInstallation, installPlugin, setInstallationStatus } from '../../plugins/state.js';
+import { ensureInstalled, getInstallation, getInstallationById, setInstallationStatus, switchOnConnected } from '../../plugins/state.js';
 import {
+  connectedMailbox,
+  connectedSince,
   createIntegration,
   getIntegrationForInstallation,
   updateIntegration,
@@ -33,7 +35,7 @@ import {
 } from '../../channels/integrations.js';
 import { getGmailOAuthConfig } from './oauthConfig.js';
 import { buildGmailAuthUrl, createGmailAdapter, type GmailAdapter } from '../../../../channels/mail/gmail/client.js';
-import { GmailError, type GmailConnectionInfo } from './types.js';
+import { GmailError, isGmailGrantRevoked, type GmailConnectionInfo } from './types.js';
 import { GMAIL_PLUGIN_ID, GMAIL_REFRESH_TOKEN_KEY } from '../../../../shared/channels/gmailKeys.js';
 
 export { GMAIL_PLUGIN_ID, GMAIL_REFRESH_TOKEN_KEY };
@@ -70,15 +72,7 @@ export async function startGmailOAuth(
   if (!isPluginCryptoConfigured(config.pluginSecretsMasterKey)) throw new GmailError('gmail_not_configured');
   if (!getGmailPubSubTopic()) throw new GmailError('gmail_not_configured', undefined, 'GMAIL_PUBSUB_TOPIC is not set');
 
-  const installation =
-    (await getInstallation(config, workspaceId, GMAIL_PLUGIN_ID)) ??
-    (await installPlugin(config, workspaceId, GMAIL_PLUGIN_ID, userId));
-  // A mailbox that is switched off stays off until the consent is through:
-  // the callback switches it on.
-  if (installation.status === 'uninstalled') {
-    await setInstallationStatus(config, installation.id, 'installed');
-  }
-
+  const installation = await ensureInstalled(config, workspaceId, GMAIL_PLUGIN_ID, userId);
   const token = randomToken(32);
   const sb = getServiceClient(config);
   const { error } = await sb.from('channel_oauth_states').insert({
@@ -113,7 +107,12 @@ export async function handleGmailOAuthCallback(
   const installationId = stateRow.installation_id as string;
 
   const ga = adapter();
-  const tokens = await ga.exchangeCodeForTokens(code);
+  const tokens = await ga.exchangeCodeForTokens(code).catch((err: unknown) => {
+    // The grant here is the code of the sign-in under way: spent or late, and
+    // nobody has withdrawn anything.
+    if (isGmailGrantRevoked(err)) throw new GmailError('gmail_invalid_state', undefined, err.detail);
+    throw err;
+  });
   if (!tokens.refreshToken) {
     throw new GmailError('gmail_auth_failed', undefined, 'Google granted no refresh token — reconnect');
   }
@@ -159,18 +158,14 @@ export async function handleGmailOAuthCallback(
     }
   }
 
+  const row = connectedMailbox(integration, email, ['gmail_history_id', 'gmail_watch_expiration']);
   await updateIntegration(config, integration.id, {
-    status: 'connected',
-    external_account_id: email,
-    display_name: email,
-    username: email,
+    ...row,
     webhook_registered_at: watchMetadata.gmail_history_id ? new Date().toISOString() : null,
-    last_error_code: null,
-    last_error_at: null,
-    metadata: { ...integration.metadata, ...watchMetadata },
+    metadata: { ...row.metadata, ...watchMetadata },
   });
 
-  await setInstallationStatus(config, installationId, 'installed');
+  await switchOnConnected(config, await getInstallationById(config, installationId), userId);
   accessTokenCache.delete(installationId);
 
   return { workspaceId };
@@ -191,7 +186,7 @@ export async function getGmailConnectionInfo(config: ServerConfig, workspaceId: 
     emailAddress: integration.external_account_id,
     status: integration.status,
     lastErrorCode: integration.last_error_code,
-    connectedAt: integration.created_at ?? null,
+    connectedAt: connectedSince(integration),
   };
 }
 
@@ -199,16 +194,17 @@ export async function getGmailConnectionInfo(config: ServerConfig, workspaceId: 
  * Search Console (SEO) connects through the same Google app, and Google takes
  * back everything an account gave an app when one of its tokens is revoked.
  * With the same address still connected there, only our own copy of the Gmail
- * key is destroyed. Unreadable counts as "in use": the key is gone either way.
+ * key is destroyed. What cannot be told counts as "in use" (an address Google
+ * did not tell, a read that failed): the key is gone either way.
  */
-async function searchConsoleUsesAccount(config: ServerConfig, address: string | null): Promise<boolean> {
-  if (!address) return false;
-  const { data, error } = await getServiceClient(config)
-    .from('seo_gsc_connections')
-    .select('id')
-    .eq('google_account_email', address)
-    .limit(1);
-  return !!error || (data ?? []).length > 0;
+async function searchConsoleUsesAccount(config: ServerConfig, workspaceId: string, address: string | null): Promise<boolean> {
+  if (!address) return true;
+  const connections = () => getServiceClient(config).from('seo_gsc_connections').select('id');
+  const [sameAddress, unknownAddress] = await Promise.all([
+    connections().eq('google_account_email', address).limit(1),
+    connections().eq('workspace_id', workspaceId).is('google_account_email', null).limit(1),
+  ]);
+  return !!sameAddress.error || !!unknownAddress.error || (sameAddress.data ?? []).length > 0 || (unknownAddress.data ?? []).length > 0;
 }
 
 export async function disconnectGmail(config: ServerConfig, workspaceId: string): Promise<void> {
@@ -223,7 +219,7 @@ export async function disconnectGmail(config: ServerConfig, workspaceId: string)
       const ga = adapter();
       const tokens = await ga.refreshAccessToken(refreshToken).catch(() => null);
       if (tokens) await ga.stopWatch(tokens.accessToken);
-      if (!(await searchConsoleUsesAccount(config, integration.external_account_id))) await ga.revokeToken(refreshToken);
+      if (!(await searchConsoleUsesAccount(config, workspaceId, integration.external_account_id))) await ga.revokeToken(refreshToken);
     }
   } catch {
     // Best-effort revoke; the local rows are removed regardless below.

@@ -3,7 +3,8 @@
  * server code calls), for the late features' tests: the closed line, the
  * rating, the transcript by email, reactions, the queue and the away thread.
  * Enough of the chain for those services and the widget routes around them:
- * select (with a head count), eq / neq / in / gte / lte / is / contains /
+ * select (with a head count), eq / neq / in / gte / lte / is (eq and is also
+ * on a jsonb text field, `payload->>key`) / contains /
  * not(…, 'is', null) / filter('col->>key', 'eq', v) filters, order, limit,
  * range, single / maybeSingle, insert (… select().single()), update (through
  * `db.beforeUpdate`, a trigger's stand-in), upsert, delete (… select()) and
@@ -198,13 +199,16 @@ export function fakeServiceClient(db: FakeServiceDb) {
         if (opts?.count) counting = true;
         return b;
       },
-      eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return b; },
+      eq: (c: string, v: unknown) => {
+        const [col, key] = c.split('->>');
+        filters.push((r) => (key ? (r[col] as Row | null)?.[key] : r[col]) === v);
+        return b;
+      },
       neq: (c: string, v: unknown) => { filters.push((r) => r[c] !== v); return b; },
       in: (c: string, vs: unknown[]) => { filters.push((r) => vs.includes(r[c])); return b; },
       gt: (c: string, v: unknown) => { filters.push((r) => String(r[c]) > String(v)); return b; },
       gte: (c: string, v: unknown) => { filters.push((r) => String(r[c]) >= String(v)); return b; },
       lte: (c: string, v: unknown) => { filters.push((r) => String(r[c]) <= String(v)); return b; },
-      // Also on a jsonb text field (`payload->>key`).
       is: (c: string, v: unknown) => {
         const [col, key] = c.split('->>');
         filters.push((r) => ((key ? (r[col] as Row | null)?.[key] : r[col]) ?? null) === v);

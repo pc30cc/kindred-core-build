@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   channelProblemOf,
+  channelWarningOf,
   isChannelLinked,
   isPluginConnected,
   latestTime,
@@ -77,8 +78,9 @@ describe('the state of a plugin with something connected', () => {
 
 describe('what is wrong with a connected channel', () => {
   const row = {
-    status: 'connected', external_account_id: '1', webhook_verified_at: '2026-01-01T00:00:00Z',
-    last_inbound_at: null, last_outbound_at: null, last_error_code: null, last_error_at: null, metadata: {},
+    status: 'connected', external_account_id: '1',
+    last_inbound_at: null, last_outbound_at: null, last_error_code: null, last_error_at: null,
+    metadata: { webhook_confirmed_at: '2026-01-01T00:00:00Z' } as Record<string, unknown>,
   };
   const auto = { manualWebhook: false };
   const byHand = { manualWebhook: true };
@@ -102,16 +104,44 @@ describe('what is wrong with a connected channel', () => {
   });
 
   it('is a callback address nobody has entered at the provider yet', () => {
-    const waiting = { ...row, webhook_verified_at: null };
+    // Before 2026-12 a connect wrote `webhook_verified_at` although nobody had called us: it proves nothing.
+    const waiting = { ...row, metadata: {}, webhook_verified_at: '2026-01-01T00:00:00Z' };
     expect(channelProblemOf(waiting, byHand)).toBe('webhook_not_confirmed');
     expect(channelProblemOf(waiting, auto)).toBeNull();
     expect(channelProblemOf({ ...waiting, last_inbound_at: '2026-01-02T00:00:00Z' }, byHand)).toBeNull();
   });
 
   it('is a step a connect left open, until a message arrives', () => {
-    const open = { ...row, metadata: { setup_warning: 'number_not_registered', setup_warning_at: '2026-01-02T00:00:00Z' } };
+    const open = { ...row, metadata: { ...row.metadata, setup_warning: 'number_not_registered', setup_warning_at: '2026-01-02T00:00:00Z' } };
     expect(channelProblemOf(open, byHand)).toBe('number_not_registered');
     expect(channelProblemOf({ ...open, last_inbound_at: '2026-01-03T00:00:00Z' }, byHand)).toBeNull();
+  });
+});
+
+describe('what is worth knowing about a mailbox that works', () => {
+  const mailbox = { status: 'connected', last_error_code: null as string | null, metadata: {} as Record<string, unknown> };
+
+  it.each([
+    ['nothing', {}, null],
+    ['its emails come late', { last_error_code: 'yahoo_poll_failed' }, 'mail_poll_failed'],
+    ['new ones are not announced', { last_error_code: 'gmail_watch_failed' }, 'mail_watch_failed'],
+    ['a broken connection is a problem, not a remark', { status: 'error', last_error_code: 'yahoo_token_revoked' }, null],
+  ])('%s', (_what, change, warning) => {
+    expect(channelWarningOf({ ...mailbox, ...change })).toBe(warning);
+  });
+});
+
+describe('what is wrong with a store', () => {
+  it.each([
+    ['connected', null, null],
+    ['degraded', null, null],
+    // Orders came late once, or the shop was slow: it works.
+    ['degraded', 'commerce_timeout', null],
+    ['degraded', 'schema_unsupported', 'store_schema_unsupported'],
+    ['connected', 'schema_unsupported', null],
+    ['offline', 'commerce_timeout', 'store_offline'],
+  ])('%s with the error %s', (health, lastError, problem) => {
+    expect(storeProblemOf(health, lastError)).toBe(problem);
   });
 });
 

@@ -48,8 +48,8 @@ export interface MailOAuthStateRow {
   expires_at: string;
 }
 
-/** The state, while it is still usable (not consumed, not expired); else null. */
-export async function readMailOAuthState(
+/** The state, used up or too old as it may be: it still says where the connect was started. */
+export async function findMailOAuthState(
   config: ServerConfig,
   provider: MailOAuthProvider,
   /** As the provider sent it back (mailOAuthStateParam). */
@@ -63,11 +63,20 @@ export async function readMailOAuthState(
     .eq('token', token)
     .eq('provider', provider)
     .maybeSingle();
-  if (error || !data) return null;
-  const row = data as MailOAuthStateRow;
-  if (row.consumed_at) return null;
-  if (new Date(row.expires_at).getTime() < Date.now()) return null;
-  return row;
+  return error ? null : (data as MailOAuthStateRow | null);
+}
+
+export const isUsableMailOAuthState = (row: MailOAuthStateRow | null): boolean =>
+  !!row && !row.consumed_at && new Date(row.expires_at).getTime() >= Date.now();
+
+/** The state, while it is still usable (not consumed, not expired); else null. */
+export async function readMailOAuthState(
+  config: ServerConfig,
+  provider: MailOAuthProvider,
+  state: string,
+): Promise<MailOAuthStateRow | null> {
+  const row = await findMailOAuthState(config, provider, state);
+  return isUsableMailOAuthState(row) ? row : null;
 }
 
 /**

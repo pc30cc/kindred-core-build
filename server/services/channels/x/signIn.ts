@@ -10,6 +10,8 @@
  *             tokens right here, before anybody has signed in to the panel,
  *             and the tokens go into the same slot.
  *   complete  the panel takes them out, once, as the member who started.
+ *             The app's keys stay until the account is connected: X shows a
+ *             Client Secret only once, and a refused connect is tried again.
  *
  * The callback is public, and a state alone proves only that SOMEONE started
  * a sign-in: a member could send the consent link to another person and get
@@ -34,7 +36,7 @@ import {
   takeSecretVersion,
   type SecretSlot,
 } from '../../plugins/secrets.js';
-import { getInstallation, installPlugin, setInstallationStatus } from '../../plugins/state.js';
+import { ensureInstalled, getInstallation } from '../../plugins/state.js';
 import { XTokenError, exchangeXCode, grantsDirectMessages, xAuthorizeUrl, type XApp, type XTokens } from './oauth.js';
 
 const PLUGIN_ID = 'x';
@@ -125,10 +127,7 @@ export async function startXSignIn(
   const app = input.app ?? (existing ? await storedApp(config, existing.id) : null);
   if (!app) return { ok: false, reason: 'invalid_credentials' };
 
-  const installation = existing ?? (await installPlugin(config, input.workspaceId, PLUGIN_ID, input.userId));
-  // One that is switched off stays off until the connect has succeeded.
-  if (installation.status === 'uninstalled') await setInstallationStatus(config, installation.id, 'installed');
-
+  const installation = await ensureInstalled(config, input.workspaceId, PLUGIN_ID, input.userId);
   const open: OpenSignIn = {
     token: randomToken(32),
     workspaceId: input.workspaceId,
@@ -212,6 +211,11 @@ export interface FinishedXSignIn {
   take(): Promise<boolean>;
 }
 
+/** A sign-in that is over: the app's keys, and a token no state can name. */
+const usedUp = ({ workspaceId, startedBy, redirectUri, app }: OpenSignIn): OpenSignIn => ({
+  token: '', workspaceId, startedBy, verifier: '', redirectUri, app, expiresAt: 0,
+});
+
 /**
  * The sign-in `userId` may complete: their own, not expired, back from X, and
  * asked for by the browser that came back. Null otherwise, and then nothing is
@@ -226,5 +230,9 @@ export async function finishedXSignIn(
   const { slot, version, open } = found;
   if (open.startedBy !== input.userId || open.expiresAt <= Date.now()) return null;
   if (!open.credential || !open.receipt || !safeEqual(open.receipt, input.receipt)) return null;
-  return { workspaceId: open.workspaceId, credential: open.credential, take: () => takeSecretVersion(slot, version) };
+  return {
+    workspaceId: open.workspaceId,
+    credential: open.credential,
+    take: async () => !!(await replaceSecretVersion(slot, version, JSON.stringify(usedUp(open)))),
+  };
 }

@@ -11,3 +11,10 @@ export function sameAccountId(a: string, b: string): boolean {
   if (a === b) return true;
   return /^\d+$/.test(a) && /^\d+$/.test(b) && Number(a) > Number.MAX_SAFE_INTEGER && Number(a) === Number(b);
 }
+
+/** The id as such an account has it stored, when that is another one; null for ids that were never rounded. */
+export function roundedAccountId(id: string): string | null {
+  if (!/^\d+$/.test(id) || Number(id) <= Number.MAX_SAFE_INTEGER) return null;
+  const rounded = String(Number(id));
+  return rounded === id ? null : rounded;
+}

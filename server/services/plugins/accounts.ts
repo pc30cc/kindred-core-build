@@ -11,11 +11,13 @@ import { getServiceClient } from '../../supabase.js';
 import { findBotProvider, hasManualWebhook } from '../../../shared/channels/botProviders.js';
 import {
   channelProblemOf,
+  channelWarningOf,
   isChannelLinked,
   latestTime,
   storeProblemOf,
   type PluginAccount,
 } from '../../../shared/plugins/state.js';
+import { connectedSince } from '../channels/integrations.js';
 import { getProviderDescriptor } from '../commerce/connectors/registry.js';
 import { pausedInstallationIds } from './pause.js';
 
@@ -26,12 +28,11 @@ type IntegrationRow = {
   external_account_id: string | null;
   display_name: string | null;
   username: string | null;
-  webhook_verified_at: string | null;
   last_inbound_at: string | null;
   last_outbound_at: string | null;
   last_error_code: string | null;
   last_error_at: string | null;
-  /** Read for the step a connect left open at the provider (`setup_warning`). */
+  /** Read for what a connect and the provider left there (channelProblemOf) and since when it is connected. */
   metadata: Record<string, unknown> | null;
   created_at: string | null;
 };
@@ -44,6 +45,7 @@ type StoreRow = {
   store_name: string | null;
   approved_origin: string | null;
   health: string | null;
+  last_error_code: string | null;
   last_seen_at: string | null;
   last_success_at: string | null;
   last_event_at: string | null;
@@ -71,10 +73,11 @@ function channelAccount(row: IntegrationRow, paused: boolean): PluginAccount {
     connectionId: null,
     label: username ? (handle ? `@${username}` : username) : row.display_name?.trim() || null,
     name: row.display_name?.trim() || null,
-    connectedAt: row.created_at,
+    connectedAt: connectedSince(row),
     lastActivityAt: latestTime(row.last_inbound_at, row.last_outbound_at),
     paused,
     problem: channelProblemOf(row, { manualWebhook: hasManualWebhook(row.provider) }),
+    warning: channelWarningOf(row),
   };
 }
 
@@ -94,14 +97,14 @@ export async function listPluginAccounts(
     sb
       .from('channel_integrations')
       .select(
-        'installation_id, provider, status, external_account_id, display_name, username, webhook_verified_at, last_inbound_at, last_outbound_at, last_error_code, last_error_at, metadata, created_at',
+        'installation_id, provider, status, external_account_id, display_name, username, last_inbound_at, last_outbound_at, last_error_code, last_error_at, metadata, created_at',
       )
       .eq('workspace_id', workspaceId)
       .in('status', ['connected', 'error']),
     sb
       .from('commerce_connections')
       .select(
-        'id, installation_id, provider_type, store_id, store_name, approved_origin, health, last_seen_at, last_success_at, last_event_at, last_live_read_at, created_at',
+        'id, installation_id, provider_type, store_id, store_name, approved_origin, health, last_error_code, last_seen_at, last_success_at, last_event_at, last_live_read_at, created_at',
       )
       .eq('workspace_id', workspaceId)
       .is('revoked_at', null)
@@ -132,7 +135,7 @@ export async function listPluginAccounts(
       connectedAt: row.created_at,
       lastActivityAt: latestTime(row.last_success_at, row.last_seen_at, row.last_event_at, row.last_live_read_at),
       paused: paused.has(row.installation_id),
-      problem: storeProblemOf(row.health),
+      problem: storeProblemOf(row.health, row.last_error_code),
     });
   }
   return accounts;

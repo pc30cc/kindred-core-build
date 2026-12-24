@@ -8,18 +8,23 @@
  * it is switched on again. Removing the plugin is another action
  * (services/plugins/lifecycle.ts).
  *
- * WHERE IT IS ASKED — the same places the plan's own stop is
- * (services/billing/planStops.ts), so "off" and "not in the plan" stop
- * exactly the same traffic:
- *   - bots and X:  internalChannels.ts (/ingest, /process-inbound,
- *                  /x/reschedule-poll) for what comes in; for what goes out
+ * WHERE IT IS ASKED. For messengers and mailboxes in one question with the
+ * plan's own stop (channelStopReason below; services/billing/planStops.ts), so
+ * "off" and "not in the plan" stop the same messages:
+ *   - bots and X:  internalChannels.ts (/ingest, /process-inbound) and
+ *                  channels/x/polling.ts for what comes in; for what goes out
  *                  channels/outbound.ts (operators' replies, the AI's
  *                  messages), channels/providerActions.ts (menus, buttons,
  *                  screens) and channels/telegram/offlineDelivery.ts;
- *   - mailboxes:   email/inbox.ts, gmailChangeNotifier.ts and
- *                  internalChannels.ts (/yahoo/*);
+ *   - mailboxes:   email/inbox.ts, email/gmailChangeNotifier.ts,
+ *                  channels/yahoo/polling.ts and internalChannels.ts
+ *                  (/yahoo/upsert-thread-message);
  *   - stores:      the status comes with the connection's own row, so nothing
- *                  there asks this file (commerce/storeSwitch.ts).
+ *                  there asks this file (commerce/storeSwitch.ts). A plan
+ *                  without them stops less: what the assistant reads, not the
+ *                  store's events and the copy of its products.
+ * The loops that read X and Yahoo Mail end with the switch. Without the plan
+ * they only slow down, so nobody has to start them when it has them again.
  *
  * What was already queued when the switch was turned off is cancelled by
  * lifecycle.ts; the channels worker, which hears no cache bus, reads the

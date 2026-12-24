@@ -12,13 +12,17 @@
 
 import type { NormalizedInboundMessage } from '../inboundProcessing.js';
 import { botProvider } from '../../../../shared/channels/botProviders.js';
-import { contactCardText, placeText, pollText, type MessageNotice } from '../messageParts.js';
+import { isButtonOf } from '../../../../shared/channels/buttonTitle.js';
+import {
+  checklistText, contactCardText, placeText, pollText, richMessageParts, type BotFile, type MessageNotice,
+} from '../messageParts.js';
 import { TELEGRAM_CALLBACK_PREFIX } from './menu.js';
 
 /** An update as the Bot API sends it, or as the toBotUpdate.ts of WhatsApp and Instagram shape theirs. */
 export type BotUpdate = Record<string, unknown> & { message?: Record<string, unknown> };
 
-const MAX_TEXT_LENGTH = 8000;
+/** More than the longest message there is: a rich one of Telegram has 32,768 characters, one of X 10,000. */
+const MAX_TEXT_LENGTH = 33_000;
 const MAX_NAME_LENGTH = 120;
 
 export function sanitizeText(input: unknown, max = MAX_TEXT_LENGTH): string {
@@ -27,7 +31,9 @@ export function sanitizeText(input: unknown, max = MAX_TEXT_LENGTH): string {
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
     .trim()
-    .slice(0, max);
+    .slice(0, max)
+    // Half an emoji, which PostgreSQL refuses in a jsonb value.
+    .replace(/\p{Surrogate}/gu, '');
 }
 
 /** A pressed button as whatsapp/ and instagram/toBotUpdate.ts report it. */
@@ -50,21 +56,20 @@ export function pressedButtonAsMessage(update: BotUpdate, provider: string): Bot
   if (!pressed || botProvider(provider).keyboardStyle === 'telegram') return update;
   const data = sanitizeText(pressed.data);
   if (data.startsWith(TELEGRAM_CALLBACK_PREFIX)) return update;
-  // What the button said. Its label is cut to 20 characters on the way out,
-  // and is then the beginning of the whole one.
+  // What the button said: a label of ours in full, for it was cut to fit the
+  // button; a button made at Meta by its words, not by what is behind it.
   const title = sanitizeText(pressed.title);
-  const text = title && !data.startsWith(title) ? title : data;
+  const text = !title || isButtonOf(data, title) ? data : title;
   return { update_id: update.update_id, message: { ...pressed.message, from: pressed.from, text } };
 }
 
 type Ctx = { workspaceId: string; integrationId: string; provider?: string };
 
-/** Messages of Telegram that hold something for people, which it does not give to a bot. */
-const NOT_FOR_BOTS = ['story', 'paid_media', 'game', 'checklist'] as const;
+/** Messages of Telegram that hold something for people, which it does not give to a bot or no chat of ours can show. */
+const NOT_FOR_BOTS = ['story', 'paid_media', 'game', 'widget', 'invoice', 'giveaway', 'giveaway_winners'] as const;
 
 type Place = { latitude?: unknown; longitude?: unknown };
 type ContactCard = { first_name?: unknown; last_name?: unknown; phone_number?: unknown };
-type BotFile = { file_id?: string; file_size?: number | null; file_name?: unknown; mime_type?: unknown };
 
 /** The parts of a message that are neither words nor a file, as Telegram names them. */
 type OtherParts = {
@@ -74,6 +79,7 @@ type OtherParts = {
   /** whatsapp/toBotUpdate.ts gives all the cards of a message, Telegram has one. */
   contact?: ContactCard | ContactCard[];
   poll?: { question?: unknown; options?: unknown };
+  checklist?: { title?: unknown; tasks?: unknown };
   dice?: { emoji?: unknown };
 };
 
@@ -93,6 +99,8 @@ type BotMessage = OtherParts & Partial<Record<(typeof NOT_FOR_BOTS)[number], unk
   date?: number;
   text?: string;
   caption?: string;
+  /** What Telegram's rich text editor makes, instead of `text` (messageParts.ts). */
+  rich_message?: { blocks?: unknown };
   photo?: BotFile[];
   sticker?: BotFile & { is_animated?: boolean; is_video?: boolean; thumbnail?: BotFile; thumb?: BotFile; emoji?: string };
   document?: BotFile;
@@ -115,6 +123,7 @@ function otherPartsText(message: OtherParts, isEdit: boolean): string[] {
       phones: [card.phone_number].flat(),
     })),
     message.poll ? pollText(message.poll) : null,
+    message.checklist ? checklistText(message.checklist) : null,
     typeof message.dice?.emoji === 'string' ? message.dice.emoji : null,
   ];
   return parts.filter((part): part is string => !!part);
@@ -133,43 +142,43 @@ export function normalizeTelegramUpdate(update: BotUpdate, ctx: Ctx): Normalized
   const from = message.from ?? {};
   const name = [from.first_name, from.last_name].filter(Boolean).join(' ');
 
-  const attachments: NormalizedInboundMessage['attachments'] = [];
-  if (Array.isArray(message.photo) && message.photo.length) {
-    const largest = message.photo[message.photo.length - 1];
-    attachments.push({ fileId: largest.file_id, kind: 'photo', size: largest.file_size ?? null });
-  }
   // A moving sticker is a format no browser draws; its preview is a picture.
   const sticker = message.sticker;
   const stickerPicture = sticker?.is_animated || sticker?.is_video ? sticker.thumbnail ?? sticker.thumb : sticker;
-  if (stickerPicture?.file_id) {
-    attachments.push({ fileId: stickerPicture.file_id, kind: 'photo', size: stickerPicture.file_size ?? null });
-  }
-  for (const [kind, media] of [
-    // An animation comes as a document too, for bots that do not know the word.
-    ['document', message.document],
-    ['voice', message.voice],
-    ['audio', message.audio],
-    ['video', message.video ?? message.video_note ?? (message.document ? null : message.animation)],
-  ] as const) {
-    if (media?.file_id) {
-      attachments.push({
-        fileId: media.file_id,
-        kind,
+  const rich = message.rich_message ? richMessageParts(message.rich_message) : null;
+
+  const attachments: NormalizedInboundMessage['attachments'] = [];
+  const addFile = (kind: string, media: BotFile | null | undefined) => {
+    if (!media?.file_id) return;
+    attachments.push({
+      fileId: media.file_id,
+      kind,
+      ...(kind === 'photo' ? {} : {
         fileName: sanitizeText(media.file_name, MAX_NAME_LENGTH) || null,
         mimeType: sanitizeText(media.mime_type, 120) || null,
-        size: media.file_size ?? null,
-      });
-    }
-  }
+      }),
+      size: media.file_size ?? null,
+    });
+  };
+  addFile('photo', [message.photo].flat().pop());
+  addFile('photo', stickerPicture);
+  // An animation comes as a document too, for bots that do not know the word.
+  addFile('document', message.document);
+  addFile('voice', message.voice);
+  addFile('audio', message.audio);
+  addFile('video', message.video ?? message.video_note ?? (message.document ? null : message.animation));
+  for (const { kind, media } of rich?.files ?? []) addFile(kind, media);
 
   const text = sanitizeText([
     message.text ?? message.caption,
+    rich?.text,
     ...otherPartsText(message, message !== update.message),
     sticker && !stickerPicture?.file_id ? sticker.emoji : null,
   ].filter(Boolean).join('\n'));
+  const empty = !text && !attachments.length;
   const notice: MessageNotice | null = message.notice
-    ?? (NOT_FOR_BOTS.some((kind) => message[kind]) ? { kind: 'unsupported' } : null);
-  if (!text && attachments.length === 0 && !notice) return null;
+    ?? (NOT_FOR_BOTS.some((kind) => message[kind]) || (empty && (rich || message.checklist)) ? { kind: 'unsupported' } : null);
+  if (empty && !notice) return null;
 
   return {
     provider: ctx.provider ?? 'telegram',

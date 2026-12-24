@@ -19,6 +19,7 @@
 
 import type { XDmEvent } from '../../../../shared/channels/xDmEvent.js';
 import { sameAccountId } from '../../../../shared/channels/accountId.js';
+import type { MessageNotice } from '../messageParts.js';
 
 type BotUpdate = { update_id: string; message: Record<string, unknown> };
 
@@ -50,14 +51,12 @@ export function xDmEventsToBotUpdates(events: XDmEvent[], selfUserId: string): B
       }
     }
 
-    if (!event.text && Object.keys(attachments).length === 0) continue;
-
     const messageId = shortMessageId(event.id);
     const date = event.createdAt ? Math.floor(new Date(event.createdAt).getTime() / 1000) : Math.floor(Date.now() / 1000);
     const from = {
       id: event.senderId,
       is_bot: false,
-      first_name: event.senderUsername ? `@${event.senderUsername}` : event.senderId,
+      first_name: event.senderName || (event.senderUsername ? `@${event.senderUsername}` : event.senderId),
       last_name: undefined,
       username: event.senderUsername ?? undefined,
       language_code: undefined,
@@ -76,6 +75,7 @@ export function xDmEventsToBotUpdates(events: XDmEvent[], selfUserId: string): B
         date,
         ...(event.text ? { text: event.text } : {}),
         ...attachments,
+        ...(!event.text && !event.mediaUrls.length ? { notice: { kind: 'unsupported' } satisfies MessageNotice } : {}),
       },
     });
   }

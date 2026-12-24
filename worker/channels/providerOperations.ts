@@ -454,11 +454,12 @@ async function runProfileSync(ctx: OperationContext, operation: ProviderOperatio
       await api.setMyName(token, String(profile.name));
       applied.push('name');
     }
-    if (profile.short_description && canProfile) {
+    // An empty description is a wish too: it takes the present one away.
+    if (typeof profile.short_description === 'string' && canProfile) {
       await api.setMyShortDescription(token, String(profile.short_description));
       applied.push('short_description');
     }
-    if (profile.description && canProfile) {
+    if (typeof profile.description === 'string' && canProfile) {
       await api.setMyDescription(token, String(profile.description));
       applied.push('description');
     }
@@ -579,34 +580,48 @@ type OutboundAction = {
   send_on_edit_failure?: boolean;
 };
 
+/** How far a job got with its screens: how many are out, and what is left of the text of the next one. */
+export type ActionProgress = { next: number; textLeft: string | null };
+
+/**
+ * Shows the bot's screens, in order, and tells `onProgress` after each what is
+ * out, so that a run after a failure goes on instead of showing them again.
+ */
 export async function executeOutboundActions(
   ctx: OperationContext,
   integrationId: string,
   actions: OutboundAction[],
   providerId = 'telegram',
+  from: ActionProgress & { onProgress?: (progress: ActionProgress) => Promise<void> } = { next: 0, textLeft: null },
 ): Promise<void> {
   const provider = descriptorFor({ provider: providerId });
   const api = botApiFor(provider);
   const token = await credential(ctx, provider, integrationId, 'live');
 
-  for (const action of actions) {
+  for (const [index, action] of actions.entries()) {
+    if (index < from.next) continue;
     const kind = String(action?.kind ?? '');
     // Providers that ignore `parse_mode` (Bale) must never receive markup —
     // flatten it here, once, for every outbound screen.
     const rendered = renderBotText(provider.id, String(action?.text ?? ''), action?.parse_mode ?? undefined);
-    const text = rendered.text;
-    const parseMode = rendered.parseMode as 'HTML' | 'MarkdownV2' | undefined;
+    // Only plain text is ever cut into parts, so the rest of one is plain too.
+    const rest = index === from.next ? from.textLeft : null;
+    const text = rest ?? rendered.text;
+    const parseMode = rest === null ? (rendered.parseMode as 'HTML' | 'MarkdownV2' | undefined) : undefined;
+    const send = () =>
+      api.sendMessage(token, {
+        chatId: action.chat_id,
+        text,
+        parseMode,
+        replyMarkup: action.reply_markup ?? undefined,
+        onPart: (left) => from.onProgress?.({ next: index, textLeft: left }) ?? Promise.resolve(),
+      });
     try {
       if (kind === 'answer_callback') {
         await api.answerCallbackQuery(token, String(action.callback_query_id), action.text ?? undefined);
       } else if (kind === 'send_message') {
         if (action.typing) await api.sendChatAction(token, action.chat_id, 'typing').catch(() => undefined);
-        await api.sendMessage(token, {
-          chatId: action.chat_id,
-          text,
-          parseMode,
-          replyMarkup: action.reply_markup ?? undefined,
-        });
+        await send();
       } else if (kind === 'edit_message') {
         try {
           if (provider.dialect !== 'telegram-bot') throw new Error('edit_unsupported');
@@ -620,16 +635,8 @@ export async function executeOutboundActions(
         } catch (err) {
           // Telegram refuses to edit old/unchanged bubbles; a fresh screen is
           // strictly better than a dead menu.
-          if (action.send_on_edit_failure || provider.dialect !== 'telegram-bot') {
-            await api.sendMessage(token, {
-              chatId: action.chat_id,
-              text,
-              parseMode,
-              replyMarkup: action.reply_markup ?? undefined,
-            });
-          } else {
-            throw err;
-          }
+          if (action.send_on_edit_failure || provider.dialect !== 'telegram-bot') await send();
+          else throw err;
         }
       }
     } catch (err) {
@@ -642,5 +649,7 @@ export async function executeOutboundActions(
       }
       throw err;
     }
+    // After the last one the job itself ends.
+    if (kind !== 'answer_callback' && index < actions.length - 1) await from.onProgress?.({ next: index + 1, textLeft: null });
   }
 }

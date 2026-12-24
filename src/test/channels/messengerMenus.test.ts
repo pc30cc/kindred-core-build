@@ -30,9 +30,13 @@ const { handleTelegramCallbackQuery, isTelegramMenuInput } = await import('../..
 const { resolveDepartmentPickerScreen } = await import('../../../server/services/channels/telegram/departmentPicker.js');
 const { locksWritingWhenAway, parseTelegramSettings, resolveCommandLabel, resolveLocalizedMessage } =
   await import('../../../server/services/channels/telegram/settings.js');
+const { buildOfflineScreen, buildReplyKeyboard, matchReplyKeyboardCommand } =
+  await import('../../../server/services/channels/telegram/menu.js');
 const { resolveHandoffAckMessage } = await import('../../../server/services/ai-agent/engine/helpers.js');
 const { getOperation, requestProviderOperation } = await import('../../../server/services/channels/operations.js');
 const { clearPluginPauseCache } = await import('../../../server/services/plugins/pause.js');
+const { interactiveFromReplyMarkup } = await import('../../../channels/providers/whatsapp/client.js');
+const { quickRepliesFromReplyMarkup } = await import('../../../channels/providers/instagram/client.js');
 
 const WS = 'ws-1';
 const config = { selfHostBillingUnlimited: true, pluginSecretsMasterKey: 'a'.repeat(64) } as ServerConfig;
@@ -83,6 +87,24 @@ describe('a pressed button of WhatsApp or Instagram', () => {
     expect(await isTelegramMenuInput(config, { provider: 'whatsapp', workspaceId: WS, text: label.slice(0, 20) })).toBe(false);
   });
 
+  it.each(['en', 'tr', 'fa'] as const)('of the menu keyboard opens its screen in every language, though Meta shows 20 characters of it (%s)', (locale) => {
+    const all = parseTelegramSettings({ menu: { faqEnabled: true, guidesEnabled: true } });
+    const keys = ['guides', 'faq', 'new'];
+    const keyboard = buildReplyKeyboard(all, locale);
+    const { action } = interactiveFromReplyMarkup('Menu', keyboard) as { action: { buttons: Array<{ reply: { id: string; title: string } }> } };
+    expect(action.buttons.map(({ reply }) => matchReplyKeyboardCommand(all, said(whatsapp({ button_reply: reply }), 'whatsapp')!))).toEqual(keys);
+    const chips = quickRepliesFromReplyMarkup(keyboard) as Array<{ title: string; payload: string }>;
+    expect(chips.map(({ title, payload }) => matchReplyKeyboardCommand(all, said(instagramToBotUpdates({
+      entry: [{ messaging: [{ sender: { id: '55' }, timestamp: 1700000000000, message: { mid: 'm', text: title, quick_reply: { payload } } }] }],
+    })[0], 'instagram')!))).toEqual(keys);
+  });
+
+  it('of a message template is its label, though its hidden value begins like it', () => {
+    for (const [title, id] of [['No', 'No-Button-Payload'], ['Prices', 'Prices_2026_v2']]) {
+      expect(said(whatsapp({ button_reply: { id, title } }), 'whatsapp')).toBe(title);
+    }
+  });
+
   it('of one of our screens stays a press, and so does every press of Telegram and Bale', () => {
     const ours = whatsapp({ button_reply: { id: 'tg:dept:sales', title: 'Sales' } });
     expect(pressedButtonAsMessage(ours, 'whatsapp')).toBe(ours);
@@ -94,9 +116,41 @@ describe('a pressed button of WhatsApp or Instagram', () => {
   });
 });
 
+describe('the keyboard under the customer’s text field', () => {
+  it('works after its words were changed: the customer has the old one until the bot writes again', async () => {
+    connected('telegram');
+    for (const [label, key] of [['📚 مقالات راهنما', 'guides'], ['❓ سوالات متداول', 'faq'], ['📚 مقاله‌های راهنما', 'guides'], ['❓ پرسش‌های متداول', 'faq'],
+      ['❓ Sıkça sorulan sorular', 'faq'], ['🆕 Yeni görüşme başlat', 'new'], ['🆕 Yeni sohbet başlat', 'new']]) {
+      expect(matchReplyKeyboardCommand(settings, label), label).toBe(key);
+      expect(await isTelegramMenuInput(config, { provider: 'telegram', workspaceId: WS, text: label }), label).toBe(true);
+    }
+  });
+
+  it('works after an entry was switched off: the press is no message to the team', () => {
+    const off = parseTelegramSettings({ menu: { faqEnabled: false, guidesEnabled: false } });
+    expect(JSON.stringify(buildReplyKeyboard(off, 'en'))).not.toContain(resolveCommandLabel(off, 'en', 'faq', 'en'));
+    expect(matchReplyKeyboardCommand(off, resolveCommandLabel(off, 'en', 'faq', 'en'))).toBe('faq');
+  });
+
+  it.each(['en', 'tr', 'fa'] as const)('has a hint in it that ends where a sentence or a word ends (%s)', (locale) => {
+    const hint = String(buildReplyKeyboard(settings, locale).input_field_placeholder);
+    expect(hint.length).toBeLessThanOrEqual(64);
+    const whole = resolveLocalizedMessage(settings, locale, 'menuHint', locale);
+    if (hint !== whole) expect(whole.slice(hint.replace(/…$/, '').length)).toMatch(/^[\s.!?؟;؛—–]/);
+  });
+
+  it('has the start of a long away text in it, up to the last sentence that fits', () => {
+    const away = (offlineInputHint: string) => buildOfflineScreen(parseTelegramSettings({ locales: { en: { offlineInputHint } } }), 'en', 'en', { locked: false }).replyMarkup.input_field_placeholder;
+    expect(away('We are closed. '.repeat(4) + 'Please come back in the morning.')).toBe('We are closed. We are closed. We are closed. We are closed');
+    expect(away('Closed. Please come back tomorrow morning between nine and twelve o’clock')).toBe('Closed. Please come back tomorrow morning between nine and…');
+    expect(away('Closed until nine')).toBe('Closed until nine');
+  });
+});
+
+const changes = () => db.rpcs.filter((call) => call.fn === 'patch_conversation_metadata');
+
 describe('the department question', () => {
   const ask = (provider: string) => resolveDepartmentPickerScreen(config, { provider, settings, workspaceId: WS, conversationId: 'c-1', locale: 'en' });
-  const changes = () => db.rpcs.filter((call) => call.fn === 'patch_conversation_metadata');
 
   it.each(['bale', 'whatsapp', 'instagram'])('is stored on the very chat it was answered in (%s)', async (provider) => {
     connected(provider);
@@ -110,6 +164,55 @@ describe('the department question', () => {
     expect(changes()).toHaveLength(1);
     expect(JSON.stringify(changes()[0].args)).toContain('c-1');
     expect(JSON.stringify(changes()[0].args)).toContain('"department_id":"sales"');
+  });
+
+  describe('whose answer comes late', () => {
+    const said = () => rows('channel_jobs').flatMap((job) => (job.payload as { actions: Array<{ text?: string }> }).actions).map((action) => action.text ?? '').join('\n');
+    const answer = (from: Row = {}, chat = '55') => handleTelegramCallbackQuery(config, {
+      workspaceId: WS, provider: 'whatsapp',
+      update: { callback_query: { id: 'q', data: 'tg:dept:sales', from: { language_code: 'en', ...from }, message: { message_id: 9, chat: { id: chat } } } },
+    });
+    const chat = () => rows('conversations')[0];
+
+    beforeEach(() => {
+      connected('whatsapp');
+      rows('plugin_secrets')[0].secret_key = botProvider('whatsapp').secretKeys.live;
+      Object.assign(chat(), { contact_id: 'sara', metadata: { ...(chat().metadata as Row), channel_integration_id: 'int-1' } });
+      rows('contacts').push({ id: 'sara', workspace_id: WS, metadata: { channel: 'whatsapp', channel_user_ref: 'US.1349' } });
+      // As migration 135 does: the new metadata, or nothing where there is no such conversation.
+      db.rpc = (fn, args) => {
+        const row = fn === 'patch_conversation_metadata' ? rows('conversations').find((one) => one.id === args.p_conversation_id) : null;
+        if (!row) return { data: null, error: null };
+        row.metadata = { ...(row.metadata as Row), ...(args.p_patch as Row) };
+        return { data: row.metadata, error: null };
+      };
+    });
+
+    it('after a colleague resolved the chat is stored and confirmed', async () => {
+      chat().status = 'resolved';
+      await answer();
+      expect(chat().metadata).toMatchObject({ department_id: 'sales', department_pending: 'false' });
+      expect(said()).toContain('Sales');
+    });
+
+    it('from a customer who hides the number since is stored on their chat', async () => {
+      await answer({ user_ref: 'US.1349' }, 'US.1349');
+      expect(chat().metadata).toMatchObject({ department_id: 'sales' });
+      expect(said()).toContain('Sales');
+    });
+
+    it('from somebody else’s id is stored nowhere', async () => {
+      await answer({ user_ref: 'US.2' }, 'US.2');
+      expect(chat().metadata).not.toHaveProperty('department_id');
+    });
+
+    it('when the chat is over promises nobody: the menu asks the customer to write', async () => {
+      chat().status = 'closed';
+      await answer({ user_ref: 'US.1349' });
+      expect(changes()).toEqual([]);
+      expect(said()).toContain(resolveLocalizedMessage(settings, 'en', 'menuHint', 'en').slice(0, 20));
+      expect(said()).not.toContain('Connected to');
+    });
   });
 
   it('is asked once where there are buttons', async () => {
@@ -126,6 +229,113 @@ describe('the department question', () => {
     departments.visible = [{ id: 'sales', name: 'Sales' }];
     expect(await ask('x')).toBeNull();
     expect(JSON.stringify(changes())).toContain('"department_id":"sales"');
+  });
+});
+
+describe('a list longer than one screen', () => {
+  type Shown = { text: string; buttons: Array<{ title: string; data: string }>; opensWith?: string };
+
+  /** The screen as the messenger shows it, after Meta's own limits. */
+  function shown(provider: string, text: string, markup: Row): Shown {
+    if (provider === 'instagram') {
+      const chips = (quickRepliesFromReplyMarkup(markup) ?? []) as Array<{ title: string; payload: string }>;
+      return { text, buttons: chips.map(({ title, payload }) => ({ title, data: payload })) };
+    }
+    if (provider !== 'whatsapp') {
+      const buttons = (markup.inline_keyboard as Array<Array<{ text: string; callback_data: string }>>).flat();
+      return { text, buttons: buttons.map((button) => ({ title: button.text, data: button.callback_data })) };
+    }
+    const { action } = interactiveFromReplyMarkup(text, markup) as {
+      action: { button?: string; sections?: Array<{ rows: Array<{ id: string; title: string }> }>; buttons?: Array<{ reply: { id: string; title: string } }> };
+    };
+    const entries = action.sections?.[0].rows ?? (action.buttons ?? []).map(({ reply }) => reply);
+    return { text, buttons: entries.map(({ id, title }) => ({ title, data: id })), opensWith: action.button };
+  }
+
+  /** What a tap brings: the screen the bot sends. */
+  async function tap(provider: string, data: string): Promise<Shown> {
+    db.tables.channel_jobs = [];
+    await handleTelegramCallbackQuery(config, {
+      workspaceId: WS, provider,
+      update: { callback_query: { id: 'q', data, from: { language_code: 'en' }, message: { message_id: 9, chat: { id: '55' } } } },
+    });
+    const actions = rows('channel_jobs').flatMap((job) => (job.payload as { actions: Row[] }).actions);
+    const screen = actions.find((action) => action.reply_markup)!;
+    return shown(provider, String(screen.text), screen.reply_markup as Row);
+  }
+
+  const everyPage = async (provider: string, data: string): Promise<Shown[]> => {
+    const pages = [await tap(provider, data)];
+    for (;;) {
+      const next = pages[pages.length - 1].buttons.find((button) => button.title.startsWith('Next'));
+      if (!next) return pages;
+      pages.push(await tap(provider, next.data));
+    }
+  };
+
+  function withMenu(provider: string): void {
+    connected(provider, { menu: { faqEnabled: true, guidesEnabled: true } });
+    rows('plugin_secrets')[0].secret_key = botProvider(provider).secretKeys.live;
+  }
+
+  it.each(['telegram', 'bale', 'whatsapp', 'instagram'])('has every question, and the way back on every page (%s)', async (provider) => {
+    withMenu(provider);
+    db.tables.ai_agent_qna = Array.from({ length: 45 }, (_, n) => ({
+      id: `q-${n}`, workspace_id: WS, enabled: true, locale: 'en', updated_at: '2026-01-01', question: `Question ${n + 1}: may I change my delivery address?`, answer: `Answer ${n + 1}`,
+    }));
+    const pages = await everyPage(provider, 'tg:faq');
+    const questions = pages.flatMap((page) => page.buttons.filter(({ data }) => /^tg:faq:\d+$/.test(data)));
+    expect(questions.map(({ data }) => data)).toEqual(Array.from({ length: 45 }, (_, n) => `tg:faq:${n}`));
+    for (const page of pages) {
+      expect(page.buttons.length).toBeLessThanOrEqual(botProvider(provider).maxButtonsPerScreen);
+      expect(page.buttons.at(-1)).toMatchObject({ data: 'tg:menu' });
+      // Whole on the button, or in the text above it under the same number.
+      for (const { title, data } of page.buttons.filter((button) => questions.includes(button))) {
+        const number = Number(data.split(':')[2]) + 1;
+        expect(title).toMatch(new RegExp(`^${number}\\. Question`));
+        expect(`${title}\n${page.text}`).toContain(`${number}. Question ${number}: may I change my delivery address?`);
+      }
+    }
+    // From an answer back to the page it was opened on.
+    const last = await tap(provider, 'tg:faq:44');
+    expect(last.text).toContain('Answer 45');
+    expect(last.buttons[0].data).toBe(`tg:faq:p:${pages.length - 1}`);
+  });
+
+  it('fits on one screen where it can', async () => {
+    withMenu('whatsapp');
+    db.tables.ai_agent_qna = Array.from({ length: 9 }, (_, n) => ({
+      id: `q-${n}`, workspace_id: WS, enabled: true, locale: 'en', updated_at: '2026-01-01', question: `Question ${n + 1}?`, answer: 'x',
+    }));
+    const [page, ...more] = await everyPage('whatsapp', 'tg:faq');
+    expect(more).toEqual([]);
+    expect(page.buttons).toHaveLength(10);
+  });
+
+  it('of departments has every one of them too', async () => {
+    withMenu('whatsapp');
+    departments.visible = Array.from({ length: 14 }, (_, n) => ({ id: `d-${n}`, name: `Team ${n}` }));
+    const pages = await everyPage('whatsapp', 'tg:dept');
+    expect(pages.flatMap((page) => page.buttons).filter(({ data }) => data.startsWith('tg:dept:d-'))).toHaveLength(14);
+    // Short names stand on their buttons, so the text does not list them.
+    expect(pages[0].text).not.toContain('Team 1');
+    await tap('whatsapp', 'tg:dept:d-13');
+    expect(JSON.stringify(changes())).toContain('"department_id":"d-13"');
+  });
+
+  it('is opened on WhatsApp by a button in the customer’s language, without the emoji Meta refuses there', async () => {
+    withMenu('whatsapp');
+    db.tables.ai_agent_qna = Array.from({ length: 4 }, (_, n) => ({
+      id: `q-${n}`, workspace_id: WS, enabled: true, locale: 'en', updated_at: '2026-01-01', question: `Question ${n + 1}?`, answer: 'x',
+    }));
+    expect((await tap('whatsapp', 'tg:faq')).opensWith).toBe('Frequently asked…');
+    departments.visible = Array.from({ length: 4 }, (_, n) => ({ id: `d-${n}`, name: `Team ${n}` }));
+    for (const [locale, words] of [['en', 'Choose a department'], ['tr', 'Departman seçin'], ['fa', 'انتخاب بخش']]) {
+      const screen = await resolveDepartmentPickerScreen(config, { provider: 'whatsapp', settings, workspaceId: WS, conversationId: 'c-1', locale });
+      expect(shown('whatsapp', screen!.text, screen!.replyMarkup as Row).opensWith).toBe(words);
+    }
+    // A job from before the words were sent along.
+    expect(interactiveFromReplyMarkup('x', { inline_keyboard: [1, 2, 3, 4].map((n) => [{ text: `${n}`, callback_data: `${n}` }]) })).toMatchObject({ action: { button: 'Menu' } });
   });
 });
 

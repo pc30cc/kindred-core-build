@@ -14,8 +14,9 @@
  *       start, rows written in the same instant included.
  *   F6  the notes and the timeline keep the plan's retention lock.
  *   F7  a message never describes another workspace's file.
- *   F8  a reply with a file leaves for a messenger as one delivery, and a
- *       messenger that is switched off is refused before anything is written.
+ *   F8  a reply with a file leaves for a messenger as one delivery, also when
+ *       its first request was cut off, under a name the customer can open, and
+ *       a messenger that is switched off is refused before anything is written.
  *   +   the contacts list (and its "N contacts") sees every contact.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
@@ -118,6 +119,7 @@ suite('the operator conversations API, rows past DATABASE_MAX_ROWS (audit 2026-1
     const { conversationsRouter } = await import('../../../server/routes/conversations.js');
     const { conversationNotesRouter } = await import('../../../server/routes/conversationNotes.js');
     const { contactsRouter } = await import('../../../server/routes/contacts.js');
+    const { conversationAttachmentsRouter } = await import('../../../server/routes/conversationAttachments.js');
     const { createSession } = await import('../../../server/services/auth/sessions.js');
     app = express();
     app.use(express.json());
@@ -125,6 +127,7 @@ suite('the operator conversations API, rows past DATABASE_MAX_ROWS (audit 2026-1
     app.use('/api/conversations', conversationsRouter);
     app.use('/api/conversations', conversationNotesRouter);
     app.use('/api/contacts', contactsRouter);
+    app.use('/api/conversation-attachments', conversationAttachmentsRouter);
     for (const id of [owner, a, b, lead, seo, otherOwner]) {
       tokens[id] = (await createSession(config as never, { userId: id, email: `p-${id.slice(0, 8)}@test.local` })).token;
     }
@@ -327,24 +330,33 @@ suite('the operator conversations API, rows past DATABASE_MAX_ROWS (audit 2026-1
     expect(JSON.stringify(row)).not.toContain('application/pdf');
   });
 
-  it('F8 a reply with a file is one delivery to a messenger, its text the caption; switched off, nothing is written', async () => {
+  /** A connected bot, and a chat of it. */
+  const messenger = async (provider: string, account: string) => {
     const installation = String((await one(
-      `INSERT INTO public.workspace_plugin_installations (workspace_id, plugin_id, installed_by) VALUES ($1, 'telegram', $2) RETURNING id`, [ws, owner])).id);
+      `INSERT INTO public.workspace_plugin_installations (workspace_id, plugin_id, installed_by) VALUES ($1, $2, $3) RETURNING id`, [ws, provider, owner])).id);
     const integration = String((await one(
       `INSERT INTO public.channel_integrations (workspace_id, installation_id, provider, public_integration_id, external_account_id, status)
-       VALUES ($1, $2, 'telegram', $3, '700', 'connected') RETURNING id`, [ws, installation, randomUUID()])).id);
+       VALUES ($1, $2, $3, $4, $5, 'connected') RETURNING id`, [ws, installation, provider, randomUUID(), account])).id);
     const cid = await conversation({ assigned: a });
     await q(`UPDATE public.conversations SET metadata = $2 WHERE id = $1`, [
-      cid, JSON.stringify({ channel: 'telegram', channel_integration_id: integration, channel_chat_id: '55' }),
+      cid, JSON.stringify({ channel: provider, channel_integration_id: integration, channel_chat_id: '55' }),
     ]);
     const send = (body: Row) => request(app).post('/api/conversations/send-message').set(as(a)).send({ workspace_id: ws, conversation_id: cid, ...body });
     const deliveries = () => q(`SELECT job_type, status, payload->>'text' AS text, jsonb_array_length(payload->'attachments') AS files
                                 FROM public.channel_jobs WHERE integration_id = $1 ORDER BY created_at`, [integration]);
+    const upload = async () => {
+      const file = randomUUID();
+      await q(`INSERT INTO public.conversation_attachments (id, workspace_id, conversation_id, storage_provider, storage_path, file_name, mime_type, size_bytes, uploaded_by_type, uploaded_by_id, status)
+               VALUES ($1, $2, $3, 'local', $4, 'invoice.pdf', 'application/pdf', 10, 'agent', $5, 'uploaded')`,
+      [file, ws, cid, `workspace/${ws}/attachments/${file}`, a]);
+      return file;
+    };
+    return { installation, cid, send, deliveries, upload };
+  };
 
-    const file = randomUUID();
-    await q(`INSERT INTO public.conversation_attachments (id, workspace_id, conversation_id, storage_provider, storage_path, file_name, mime_type, size_bytes, uploaded_by_type, uploaded_by_id, status)
-             VALUES ($1, $2, $3, 'local', $4, 'invoice.pdf', 'application/pdf', 10, 'agent', $5, 'uploaded')`,
-    [file, ws, cid, `workspace/${ws}/attachments/${file}`, a]);
+  it('F8 a reply with a file is one delivery to a messenger, its text the caption; switched off, nothing is written', async () => {
+    const { installation, cid, send, deliveries, upload } = await messenger('telegram', '700');
+    const file = await upload();
     expect((await send({ body: 'Your invoice', attachment_id: file })).status).toBe(200);
     expect(await deliveries()).toEqual([{ job_type: 'telegram_outbound_media', status: 'pending', text: 'Your invoice', files: 1 }]);
     const { metadata } = await one(`SELECT metadata FROM public.conversation_messages WHERE conversation_id = $1 AND sender_type = 'agent'`, [cid]);
@@ -362,5 +374,72 @@ suite('the operator conversations API, rows past DATABASE_MAX_ROWS (audit 2026-1
     expect([refused.status, refused.body]).toEqual([403, { error: 'plugin_paused' }]);
     expect((await one(`SELECT count(*)::int AS n FROM public.conversation_messages WHERE conversation_id = $1 AND sender_type = 'agent'`, [cid])).n).toBe(2);
     expect(await deliveries()).toHaveLength(2);
+  });
+
+  it('F8 a reply with a file whose request was cut off is finished by the panel\'s next try, once', async () => {
+    const { cid, send, deliveries, upload } = await messenger('bale', '701');
+    /** What a request that stopped after writing the message left behind. */
+    const cutOff = async (key: string, file: string, metadata: Row) => q(
+      `INSERT INTO public.conversation_messages (conversation_id, sender_type, sender_id, body, metadata) VALUES ($1, 'agent', $2, $3, $4)`,
+      [cid, a, key, JSON.stringify({ source: 'inbox', client_message_id: key, attachment_id: file, ...metadata })]);
+    const again = async (key: string, file: string) => (await send({ body: key, attachment_id: file, client_message_id: key, post_send_action: 'resolve' })).body as Row;
+    const stored = async (key: string) => (await one(`SELECT metadata FROM public.conversation_messages WHERE metadata->>'client_message_id' = $1`, [key])).metadata as Row;
+
+    // Before the file was bound: the message still waits for it.
+    const first = await upload();
+    await cutOff('Your invoice', first, { channel_delivery_skip: 'true' });
+    expect(await deliveries()).toEqual([]);
+    expect(await again('Your invoice', first)).toMatchObject({ duplicate: true, delivery: { accepted: true, result: 'enqueued' } });
+    expect(await stored('Your invoice')).toMatchObject({ attachment_id: first });
+    expect(await stored('Your invoice')).not.toHaveProperty('channel_delivery_skip');
+    expect(await one(`SELECT status, message_id IS NOT NULL AS bound FROM public.conversation_attachments WHERE id = $1`, [first])).toEqual({ status: 'attached', bound: true });
+    // And once more, for a panel that heard neither answer.
+    expect(await again('Your invoice', first)).toMatchObject({ duplicate: true, delivery: { accepted: true, result: 'already_enqueued' } });
+    expect(await deliveries()).toEqual([{ job_type: 'bale_outbound_media', status: 'pending', text: 'Your invoice', files: 1 }]);
+
+    // After it: the file is bound, and only its delivery is missing.
+    const second = await upload();
+    await cutOff('The contract', second, { channel_delivery_skip: 'true' });
+    await q(`UPDATE public.conversation_messages SET metadata = metadata - 'channel_delivery_skip' WHERE metadata->>'client_message_id' = 'The contract'`);
+    await q(`UPDATE public.conversation_attachments SET status = 'attached',
+               message_id = (SELECT id FROM public.conversation_messages WHERE metadata->>'client_message_id' = 'The contract') WHERE id = $1`, [second]);
+    expect(await again('The contract', second)).toMatchObject({ delivery: { accepted: true, result: 'enqueued' } });
+    expect((await deliveries()).map((job) => [job.text, job.files])).toEqual([['Your invoice', 1], ['The contract', 1]]);
+
+    // One that is known not to have gone is neither sent now nor called sent.
+    const third = await upload();
+    await cutOff('The offer', third, { channel_delivery_skip: 'true', channel_delivery: 'failed' });
+    await q(`UPDATE public.conversations SET status = 'open' WHERE id = $1`, [cid]);
+    expect(await again('The offer', third)).toMatchObject({ duplicate: true, delivery: { accepted: false }, post_send: { changed: false } });
+    expect(await deliveries()).toHaveLength(2);
+    expect((await one(`SELECT status FROM public.conversations WHERE id = $1`, [cid])).status).toBe('open');
+  });
+
+  it('F8 two requests for one reply with a file make one delivery, and what the messenger said of it stays', async () => {
+    const { send, deliveries, upload } = await messenger('whatsapp', '702');
+    const file = await upload();
+    const body = { body: 'Both at once', attachment_id: file, client_message_id: 'both-at-once' };
+    const answers = await Promise.all([send(body), send(body), send(body)]);
+    expect(answers.map((answer) => [answer.status, (answer.body as { delivery: Row }).delivery.accepted])).toEqual([[200, true], [200, true], [200, true]]);
+    expect(await deliveries()).toEqual([{ job_type: 'whatsapp_outbound_media', status: 'pending', text: 'Both at once', files: 1 }]);
+    await q(`UPDATE public.conversation_messages SET metadata = metadata || '{"channel_delivery": "sent"}' WHERE metadata->>'client_message_id' = 'both-at-once'`);
+    await send(body);
+    const { metadata } = await one(`SELECT metadata FROM public.conversation_messages WHERE metadata->>'client_message_id' = 'both-at-once'`);
+    expect(metadata).toMatchObject({ attachment_id: file, channel_delivery: 'sent' });
+  });
+
+  it('F8 a file keeps its extension whatever language its name is in', async () => {
+    const named = async (file_name: string, mime_type = 'application/pdf') => {
+      const reserved = await request(app).post('/api/conversation-attachments/init').set(as(a)).send({ workspace_id: ws, file_name, mime_type, size_bytes: 10 });
+      expect(reserved.status, JSON.stringify(reserved.body)).toBe(200);
+      return reserved.body.file_name as string;
+    };
+    expect(await named('فاکتور.pdf')).toBe('file.pdf');
+    expect(await named('قرارداد 12.pdf')).toBe('12.pdf');
+    expect(await named('Invoice 2026 (final).pdf')).toBe('Invoice_2026_final.pdf');
+    expect(await named('عکس', 'image/jpeg')).toBe('file.jpg');
+    expect(await named('scan', 'image/png')).toBe('scan.png');
+    expect(await named(`${'long '.repeat(40)}.pdf`)).toMatch(/^[\w.-]{1,80}\.pdf$/);
+    expect(await named('../../etc/passwd')).toBe('etc_passwd.pdf');
   });
 });

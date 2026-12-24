@@ -528,8 +528,9 @@ conversationsRouter.post('/send-message', async (req, res) => {
     /**
      * Idempotency (double-click / client retry). The partial unique index from
      * migration 070 is the real guard — this lookup only avoids a pointless
-     * failing insert. A replay returns the ORIGINAL message and skips the
-     * outbound dispatch, so no second Telegram/WhatsApp/… delivery is queued.
+     * failing insert. A replay returns the ORIGINAL message and queues no
+     * second Telegram/WhatsApp/… delivery; it only finishes the one of a file
+     * whose first request stopped half-way (`heldBack` below).
      */
     let duplicate = false;
     let inserted = null;
@@ -620,8 +621,10 @@ conversationsRouter.post('/send-message', async (req, res) => {
 
 
     // Phase 2 — Bind operator-uploaded attachment to this message + conversation.
-    let attachmentBound = false;
-    if (!duplicate && parsed.data.attachment_id && inserted?.id) {
+    const storedMeta = (inserted?.metadata ?? {}) as Record<string, unknown>;
+    const heldBack = storedMeta.channel_delivery_skip === 'true' && !storedMeta.channel_delivery;
+    let attachmentBound = duplicate && !heldBack && !!storedMeta.attachment_id;
+    if ((!duplicate || heldBack) && parsed.data.attachment_id && inserted?.id) {
       const ok = await attachUploadedFileToMessage(
         config,
         parsed.data.attachment_id,
@@ -638,12 +641,13 @@ conversationsRouter.post('/send-message', async (req, res) => {
         // The message names only a file that is its own: an id that did not
         // bind (another workspace's, already used, gone) is taken back out.
         // It is no longer held back either: its job is made next.
-        const { attachment_id: fileId, channel_delivery_skip: _held, ...kept } = (inserted.metadata ?? {}) as Record<string, unknown>;
+        const { attachment_id: fileId, channel_delivery_skip: _held, ...kept } = storedMeta;
         const metadata = ok ? { ...kept, attachment_id: fileId } : kept;
-        const { error: metadataErr } = await sb
-          .from('conversation_messages')
-          .update({ metadata })
-          .eq('id', inserted.id);
+        let settle = sb.from('conversation_messages').update({ metadata }).eq('id', inserted.id);
+        // Once only: of two requests at once, the second must not write over
+        // what the worker has said about the delivery since.
+        if (heldForFile) settle = settle.filter('metadata->>channel_delivery_skip', 'eq', 'true');
+        const { error: metadataErr } = await settle;
         if (metadataErr) console.warn('[conversations/send-message] could not settle the attachment on the message:', metadataErr.message);
         else inserted = { ...inserted, metadata };
       }
@@ -698,10 +702,12 @@ conversationsRouter.post('/send-message', async (req, res) => {
     // durable. No-op for widget conversations. AWAITED, because Split Send may
     // only change the status once the transport accepted the reply.
     //
-    // An attachment reply takes the MEDIA path (heldForFile above).
+    // An attachment reply takes the MEDIA path (heldForFile above). It is one
+    // job however often it is asked for, so a replay asks too: the first
+    // request may have stopped just before.
     let dispatch: { accepted: boolean; result: string };
-    if (duplicate) {
-      dispatch = { accepted: true, result: 'already_enqueued' };
+    if (duplicate && (!heldForFile || storedMeta.channel_delivery)) {
+      dispatch = { accepted: storedMeta.channel_delivery !== 'failed', result: 'already_enqueued' };
     } else if (attachmentBound && parsed.data.attachment_id) {
       dispatch = await dispatchOutboundFileIfChannelConversation(config, {
         workspaceId: parsed.data.workspace_id,
@@ -711,6 +717,10 @@ conversationsRouter.post('/send-message', async (req, res) => {
         caption: messageBody,
         req,
       });
+      // The message says so already; the panel that sent it hears it here.
+      if (!dispatch.accepted) {
+        inserted = { ...inserted, metadata: { ...inserted.metadata, channel_delivery: 'failed', channel_delivery_error: 'delivery_failed' } };
+      }
     } else {
       dispatch = await dispatchOutboundIfChannelConversation(config, {
         workspaceId: parsed.data.workspace_id,

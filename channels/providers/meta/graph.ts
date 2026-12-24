@@ -6,6 +6,7 @@
  * Authorization header, never in a URL, and is redacted from every error.
  */
 
+import { transportFailure } from '../apiError.js';
 import { TelegramApiError, type BotCredential } from '../telegram/client.js';
 import { botProvider } from '../../../shared/channels/botProviders.js';
 import { redactToken } from '../../../shared/channels/redact.js';
@@ -70,7 +71,7 @@ export async function callGraph<T = unknown>(
 ): Promise<T> {
   const { label } = botProvider(caller.provider);
 
-  let response: Response;
+  let response: Response | null = null;
   let raw: string;
   try {
     response = await fetch(`${caller.apiRoot}/${META_GRAPH_VERSION}/${path}`, {
@@ -84,13 +85,7 @@ export async function callGraph<T = unknown>(
     });
     raw = await response.text();
   } catch (err) {
-    throw new TelegramApiError(
-      `${label} transport failure on ${path}: ${redactToken(String((err as Error).message))}`,
-      0,
-      null,
-      null,
-      true,
-    );
+    throw transportFailure(`${label} transport failure on ${path}: ${redactToken(String((err as Error).message))}`, response);
   }
 
   let parsed: { error?: GraphError } | null = null;

@@ -108,10 +108,59 @@ describe('Telegram and Bale', () => {
       .toEqual([expect.objectContaining({ fileId: 'gif', kind: 'video' })]);
   });
 
-  it('a story, a paid post, a game or a checklist, which bots do not get, leaves a notice', () => {
-    for (const kind of ['story', 'paid_media', 'game', 'checklist']) {
+  it('a checklist gives its title and what is on it, with what is done', () => {
+    expect(telegram({ checklist: { title: 'For the party', tasks: [{ id: 1, text: 'cake', completion_date: 1 }, { id: 2, text: 'candles' }] } })?.text)
+      .toBe('☑️ For the party\n✅ cake\n• candles');
+  });
+
+  it('what is made with the rich text editor arrives with every word, block inside block, and its files', () => {
+    const message = telegram({
+      rich_message: {
+        blocks: [
+          { type: 'heading', text: 'My order', size: 1 },
+          { type: 'paragraph', text: ['It is ', { type: 'bold', text: ['very ', { type: 'italic', text: 'late' }] }, { type: 'custom_emoji', custom_emoji_id: '1', alternative_text: ' 😕' }] },
+          { type: 'paragraph', text: [{ type: 'url', text: 'this one', url: 'https://shop.example/7' }, ', ', { type: 'mention', text: '@sara' }] },
+          { type: 'list', items: [
+            { label: '1.', blocks: [{ type: 'paragraph', text: 'shoes' }, { type: 'list', items: [{ label: '•', blocks: [{ type: 'paragraph', text: 'size 42' }] }] }] },
+            { label: '2.', has_checkbox: true, is_checked: true, blocks: [{ type: 'paragraph', text: 'paid' }] },
+          ] },
+          { type: 'table', cells: [[{ text: 'Item' }, { text: 'Price' }], [{ text: 'Shoes' }, {}]], caption: 'Prices' },
+          { type: 'details', summary: 'More', blocks: [{ type: 'blockquote', blocks: [{ type: 'paragraph', text: 'You said Monday' }], credit: 'Omid' }] },
+          { type: 'divider' },
+          { type: 'collage', blocks: [
+            { type: 'photo', photo: [{ file_id: 'small', file_size: 1 }, { file_id: 'large', file_size: 9 }], caption: { text: 'the box' } },
+            { type: 'document', document: { file_id: 'invoice', file_name: 'invoice.pdf', mime_type: 'application/pdf' } },
+          ] },
+          { type: 'map', location: { latitude: 35.7, longitude: 51.4 }, zoom: 15, width: 1, height: 1 },
+          { type: 'buttons', buttons: [{ text: 'Open' }, { text: 'Close' }] },
+        ],
+      },
+    });
+    expect(message?.text.split('\n')).toEqual([
+      'My order', 'It is very late 😕', 'this one (https://shop.example/7), @sara',
+      '1. shoes', '• size 42', '✅ paid',
+      'Item | Price', 'Shoes', 'Prices',
+      'More', 'You said Monday', 'Omid',
+      'the box', '📍', 'https://www.google.com/maps?q=35.7,51.4', 'Open | Close',
+    ]);
+    expect(message?.attachments).toEqual([
+      expect.objectContaining({ fileId: 'large', kind: 'photo' }),
+      expect.objectContaining({ fileId: 'invoice', kind: 'document', fileName: 'invoice.pdf' }),
+    ]);
+    expect(message?.notice ?? null).toBeNull();
+  });
+
+  it('a story, a paid post, a game, or an empty message of the editor leaves a notice', () => {
+    for (const kind of ['story', 'paid_media', 'game', 'widget', 'invoice', 'giveaway', 'checklist', 'rich_message']) {
       expect(telegram({ [kind]: { id: 1 } })?.notice, kind).toEqual({ kind: 'unsupported' });
     }
+  });
+
+  it('a long message arrives whole, and a cut never leaves half an emoji, which the database refuses', () => {
+    expect(telegram({ text: 'a'.repeat(32_768) })?.text).toHaveLength(32_768);
+    const cut = telegram({ text: `${'a'.repeat(32_999)}😀 and more` })!.text;
+    expect(cut).toHaveLength(32_999);
+    expect(cut).not.toMatch(/\p{Surrogate}/u);
   });
 
   it('what is no message of a customer stays out of the conversation', () => {
@@ -161,8 +210,42 @@ describe('WhatsApp', () => {
       .toBe('two, not three');
   });
 
-  it('what cannot be shown leaves a notice; a reaction, a deletion and an opened chat do not', () => {
+  it('what is written to another number of the same Meta app is not ours', () => {
+    const wroteTo = (phone_number_id?: string) => whatsappToBotUpdates({
+      entry: [{ changes: [{ field: 'messages', value: {
+        ...(phone_number_id ? { metadata: { phone_number_id } } : {}),
+        messages: [{ id: 'wamid.1', from: '15550001111', type: 'text', text: { body: 'hello' } }],
+      } }] }],
+    }, '100200');
+    expect(wroteTo('100200')).toHaveLength(1);
+    expect(wroteTo('100999')).toEqual([]);
+    expect(wroteTo()).toHaveLength(1);
+  });
+
+  it('a customer’s new number is told to the contact, not to the chat', () => {
+    const changed = (system: Fields) => whatsappToBotUpdates({
+      entry: [{ changes: [{ value: { messages: [{ id: 'wamid.1', from: '15550001111', type: 'system', system }] } }] }],
+    });
+    expect(changed({ type: 'user_changed_number', wa_id: '15550002222', user_id: 'US.2', previous_user_id: 'US.1', body: 'Sara changed …' }))
+      .toEqual([expect.objectContaining({ changed_address: { from: '15550001111', fromRef: 'US.1', to: '15550002222', toRef: 'US.2' } })]);
+    // The number is theirs to keep; only the id WhatsApp made is new.
+    expect(changed({ type: 'user_changed_user_id', user_id: 'US.2', previous_user_id: 'US.1' }))
+      .toEqual([expect.objectContaining({ changed_address: { from: '15550001111', fromRef: 'US.1', to: null, toRef: 'US.2' } })]);
+    expect(changed({ type: 'customer_changed_number', new_wa_id: '15550002222' }))
+      .toEqual([expect.objectContaining({ changed_address: expect.objectContaining({ from: '15550001111', to: '15550002222' }) })]);
+    expect(changed({ type: 'customer_identity_changed', identity: 'x' })).toEqual([]);
+  });
+
+  it('a broken card or an empty phone breaks nothing', () => {
+    expect(whatsapp({ type: 'contacts', contacts: [null, { name: { formatted_name: 'Ali' }, phones: [null, { phone: '1' }] }] })?.text).toBe('👤 Ali: 1');
+  });
+
+  it('what cannot be shown leaves a notice; a reaction, a deletion, a pinned message and an opened chat do not', () => {
     expect(whatsapp({ type: 'unsupported', errors: [{ code: 131051 }] })?.notice).toEqual({ kind: 'unsupported' });
+    expect(whatsapp({ type: 'unsupported', unsupported: { type: 'album' } })?.notice).toEqual({ kind: 'unsupported' });
+    for (const type of ['pin', 'keep_in_chat', 'poll_update', 'reaction']) {
+      expect(whatsapp({ type: 'unsupported', unsupported: { type } }), type).toBeNull();
+    }
     expect(whatsapp({ type: 'something_new', something_new: {} })?.notice).toEqual({ kind: 'unsupported' });
     for (const type of ['reaction', 'revoke', 'request_welcome', 'system']) {
       expect(whatsapp({ type, [type]: {} }), type).toBeNull();
@@ -250,6 +333,18 @@ describe('Instagram', () => {
     expect(instagram({ is_unsupported: true })?.notice).toEqual({ kind: 'unsupported' });
     expect(instagram({ is_deleted: true })).toBeNull();
     expect(instagram({ is_echo: true, text: 'our own answer' })).toBeNull();
+  });
+
+  it('what is written to another account of the same Meta app is not ours', () => {
+    const [ours, other] = ['17841400000000001', '17841400000000002'];
+    const wroteTo = (recipient: string | undefined, entry: string) => instagramToBotUpdates({
+      entry: [{ id: entry, messaging: [{ sender: { id: '900' }, ...(recipient ? { recipient: { id: recipient } } : {}), message: { mid: 'mid.1', text: 'hello' } }] }],
+    }, ours);
+    expect(wroteTo(ours, ours)).toHaveLength(1);
+    expect(wroteTo(other, other)).toEqual([]);
+    expect(wroteTo(undefined, other)).toEqual([]);
+    // A page's id, or an id of the older kind, says nothing about the account.
+    expect(wroteTo('112233', '112233')).toHaveLength(1);
   });
 
   it('the customer is nobody yet, not their number', () => {

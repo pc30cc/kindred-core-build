@@ -13,7 +13,7 @@ import { pluginStateOf, type PluginAccount, type PluginBlockReason, type PluginS
 import { planStopsActive } from '../billing/planStops.js';
 import { getPlatformEditionOrNull } from '../platformRegion.js';
 import { listPluginAccounts } from './accounts.js';
-import { planBlockOf, planKeysOf, platformBlockOf, pluginPlanReader, type PluginPlanKeys } from './availability.js';
+import { isStoppedByPlan, planBlockOf, planKeysOf, platformBlockOf, pluginPlanReader, type PluginPlanKeys } from './availability.js';
 import { listInstallations, listPlatformState, toCatalogEntry, type PluginInstallation } from './state.js';
 
 export type PluginCatalogItem = ReturnType<typeof toCatalogEntry> & {
@@ -69,10 +69,7 @@ export async function listPluginCatalog(config: ServerConfig, workspaceId: strin
         state: pluginStateOf({
           accounts,
           blocked: blockedReason,
-          // A store answers nothing without its module, whatever the locks
-          // switch says (services/commerce/gateway.ts), and a mailbox cannot
-          // be opened without the mailbox page. An unreadable plan stops nothing.
-          planStopped: !plan.unreadable && !plan.complete && (stopsActive || def.category === 'commerce' || plan.sold),
+          planStopped: isStoppedByPlan(def, plan, stopsActive),
           // A store is set up on the shop's own site: a row of ours left from
           // a removed store does not mean a set-up is under way.
           started: installed && def.category !== 'commerce',

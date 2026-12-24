@@ -72,8 +72,8 @@ describe('an abandoned inbound claim', () => {
     expect(inboundReclaimVerdict({ status: 'processing', payload: { claimed_at: ago(INBOUND_CLAIM_LEASE_MS + 1000) }, message_id: null }, now)).toBe('abandoned');
   });
 
-  it('is a duplicate while the lease runs: another request is processing it', () => {
-    expect(inboundReclaimVerdict({ status: 'processing', payload: { claimed_at: ago(10_000) }, message_id: null }, now)).toBe('duplicate');
+  it('is in progress while the lease runs: whoever has it may yet store it, or be gone', () => {
+    expect(inboundReclaimVerdict({ status: 'processing', payload: { claimed_at: ago(10_000) }, message_id: null }, now)).toBe('in_progress');
   });
 
   it('is never reclaimed once its message exists (no second copy)', () => {

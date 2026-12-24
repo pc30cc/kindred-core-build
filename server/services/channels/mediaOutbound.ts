@@ -12,19 +12,22 @@
  *   3. enqueue the durable `<provider>_outbound_media` job the Channels
  *      Worker already knows how to execute.
  *
- * The signed URL is scoped to a single attachment id and expires quickly.
+ * The signed URL is scoped to a single attachment id and expires quickly,
+ * except where the customer is the one who opens it.
  */
 
 import crypto from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { botJobType, enqueueChannelJob } from './jobs.js';
-import { dispatchOutboundIfChannelConversation } from './outbound.js';
-import { isBotProvider } from '../../../shared/channels/botProviders.js';
+import { markRepliesUnsent } from './outbound.js';
+import { botProvider, isBotProvider } from '../../../shared/channels/botProviders.js';
 import { resolveSelfApiBaseUrl } from '../calls/rtcResolver.js';
 import { platformSigningSecret } from '../../lib/platformSecret.js';
 
 const URL_TTL_SECONDS = 60 * 60 * 6; // 6h — plenty for retries, short enough to be safe.
+/** The guide says so (src/features/plugins/guides/<locale>/x.ts). */
+const LINK_TTL_SECONDS = 60 * 60 * 24 * 30;
 
 function secret(): Buffer {
   const base = platformSigningSecret() || process.env.WIDGET_SIGNING_SECRET || '';
@@ -77,11 +80,12 @@ type OutboundFileInput = {
 async function enqueueOutboundMedia(config: ServerConfig, input: OutboundFileInput): Promise<MediaIntentResult> {
   const sb = getServiceClient(config);
 
-  const { data: conversation } = await sb
+  const { data: conversation, error: conversationError } = await sb
     .from('conversations')
     .select('metadata')
     .eq('id', input.conversationId)
     .maybeSingle();
+  if (conversationError) throw new Error(conversationError.message);
 
   const metadata = ((conversation as { metadata?: unknown } | null)?.metadata ?? {}) as Record<string, unknown>;
   const provider = String(metadata.channel ?? '');
@@ -91,11 +95,12 @@ async function enqueueOutboundMedia(config: ServerConfig, input: OutboundFileInp
   const chatId = metadata.channel_chat_id as string | undefined;
   if (!integrationId || !chatId) return 'not_a_channel_conversation';
 
-  const { data: att } = await sb
+  const { data: att, error: attachmentError } = await sb
     .from('conversation_attachments')
     .select('id, workspace_id, mime_type, file_name, status')
     .eq('id', input.attachmentId)
     .maybeSingle();
+  if (attachmentError) throw new Error(attachmentError.message);
   if (!att || att.workspace_id !== input.workspaceId) return 'attachment_unavailable';
   if (att.status !== 'uploaded' && att.status !== 'attached') return 'attachment_unavailable';
 
@@ -104,7 +109,7 @@ async function enqueueOutboundMedia(config: ServerConfig, input: OutboundFileInp
   const apiBase = await resolveSelfApiBaseUrl(config, input.req);
   if (!apiBase || !/^https?:\/\//i.test(apiBase)) return 'base_url_unresolved';
 
-  const exp = Math.floor(Date.now() / 1000) + URL_TTL_SECONDS;
+  const exp = Math.floor(Date.now() / 1000) + (botProvider(provider).sendsFilesAsLinks ? LINK_TTL_SECONDS : URL_TTL_SECONDS);
   const sig = signAttachmentAccess(att.id as string, exp);
   // Relative path is stored too: the worker can rebuild the URL against its
   // own internal base if the absolute host becomes unreachable later.
@@ -152,7 +157,8 @@ async function enqueueOutboundMedia(config: ServerConfig, input: OutboundFileInp
 /**
  * Awaitable dispatch of a reply that carries a file (the file's side of
  * outbound.ts dispatchOutboundIfChannelConversation). Never throws. When the
- * file cannot go, what was written with it still does, and the reply is not
+ * file cannot go, nothing does ("Your invoice" without the invoice helps
+ * nobody): the message says that it was not delivered, and the reply is not
  * reported as accepted.
  */
 export async function dispatchOutboundFileIfChannelConversation(
@@ -166,6 +172,9 @@ export async function dispatchOutboundFileIfChannelConversation(
     console.warn('[channels] outbound media enqueue failed:', (err as Error).message);
   }
   const accepted = result === 'enqueued' || result === 'already_enqueued' || result === 'not_a_channel_conversation';
-  if (!accepted) await dispatchOutboundIfChannelConversation(config, { ...input, body: input.caption });
+  if (!accepted) {
+    await markRepliesUnsent(config, { workspaceId: input.workspaceId, messageIds: [input.messageId], reason: 'delivery_failed' })
+      .catch((err: Error) => console.warn('[channels] could not mark the reply as not delivered:', err.message));
+  }
   return { accepted, result };
 }

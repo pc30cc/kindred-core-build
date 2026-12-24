@@ -23,6 +23,7 @@ import { notifyInboundMessage } from '../push/index.js';
 import { maybeRunAiAssistantAfterVisitorMessage } from '../ai-agent/engine.js';
 import { routeHumanBoundConversation } from '../chatRouting.js';
 import { handleTelegramInboundFlow, isTelegramMenuInput } from './telegram/runtime.js';
+import { sanitizeText } from './telegram/normalize.js';
 import { channelThreadKey } from './threadKey.js';
 import { insertContactWithVisitorCode } from '../widget/visitorCode.js';
 import { anonCodeFrom } from '../widget/anonymousContact.js';
@@ -58,11 +59,16 @@ export type NormalizedInboundMessage = {
     chatType?: string | null;
   } | null;
   text: string;
+  /** What the customer wrote, where `text` tells the team something about the message as well. */
+  ownText?: string;
   attachments?: Array<{ fileId: string; kind: string; fileName?: string | null; mimeType?: string | null; size?: number | null }>;
   /** What the message needs said about it, in the operators' language (messageParts.ts). */
   notice?: MessageNotice | null;
   sentAt: string | null;
 };
+
+/** What the AI is given of one message; a customer may write several times as much. */
+const AI_QUESTION_LENGTH = 8000;
 
 /** The conversation_messages row processInboundMessage inserts and reads back. */
 interface InsertedChannelMessage {
@@ -76,7 +82,8 @@ interface InsertedChannelMessage {
 }
 
 export type InboundResult = {
-  status: 'processed' | 'duplicate' | 'ignored';
+  /** `in_progress`: another request has it and has not stored it yet; whoever hands it over asks again. */
+  status: 'processed' | 'duplicate' | 'ignored' | 'in_progress';
   conversationId?: string;
   messageId?: string;
   contactId?: string;
@@ -91,6 +98,8 @@ async function ensureChannelContact(
   // Where a message does not say who wrote it, the name comes later, with the
   // photo (telegram/avatarSync.ts), and a next message must not take it away.
   const named = !isBotProvider(input.provider) || botProvider(input.provider).messagesNameSender;
+  // Nor does one of WhatsApp that came with the bare number, or a username only.
+  const saysName = named && !!input.senderName && input.senderName !== input.externalUserId;
   const userRef = input.externalUserRef ?? null;
 
   const address = {
@@ -139,7 +148,9 @@ async function ensureChannelContact(
     // undefined drops out of the stored JSON, so it counts as a change).
     const prevMetadata = row.metadata || {};
     const channelMetadata: Record<string, unknown> = {
-      ...(keepsAddress ? {} : address), ...about, ...(named ? names : {}),
+      ...(keepsAddress ? {} : address),
+      ...about,
+      ...(saysName ? names : named && input.senderUsername ? { channel_username: input.senderUsername } : {}),
     };
     const nameChanged = mayTakeMessengerName(row, nextName, input.externalUserId);
     const metadataChanged = Object.entries(channelMetadata).some(([key, value]) => prevMetadata[key] !== value);
@@ -378,17 +389,22 @@ function receiptClaimedAt(row: InboundReceiptRow): string | null {
  *     the queue's retry must not be acknowledged while the message is lost);
  *   - 'abandoned': 'processing', no message stored, and the claim older than
  *     the lease; reclaim it;
+ *   - 'in_progress': the same within the lease: whoever has it may yet store
+ *     it, or be gone. Not a duplicate, for the message is not here;
  *   - 'duplicate': anything else.
  * Receipts written before the claim time was recorded fall back to their
  * creation time.
  */
-export function inboundReclaimVerdict(row: InboundReceiptRow | null, nowMs: number): 'failed' | 'abandoned' | 'duplicate' {
+export function inboundReclaimVerdict(
+  row: InboundReceiptRow | null,
+  nowMs: number,
+): 'failed' | 'abandoned' | 'in_progress' | 'duplicate' {
   if (!row) return 'duplicate';
   if (row.status === 'failed') return 'failed';
   if (row.status !== 'processing' || row.message_id) return 'duplicate';
   const since = Date.parse(receiptClaimedAt(row) ?? row.created_at ?? '');
   if (!Number.isFinite(since)) return 'duplicate';
-  return nowMs - since > INBOUND_CLAIM_LEASE_MS ? 'abandoned' : 'duplicate';
+  return nowMs - since > INBOUND_CLAIM_LEASE_MS ? 'abandoned' : 'in_progress';
 }
 
 export async function processInboundMessage(
@@ -405,8 +421,8 @@ export async function processInboundMessage(
   //    costs a read. The plain INSERT wrote the heap tuple and then aborted
   //    on the unique violation — a transaction id, WAL and a dead tuple for
   //    every re-delivered event (measured on PostgreSQL 16: 224 bytes of WAL
-  //    per duplicate, versus none), and X polling re-posts every recent
-  //    message on every poll.
+  //    per duplicate, versus none), and X's messages are handed over again
+  //    for as long as an older one of the same look waits to be taken in.
   const claimedAt = new Date().toISOString();
   const { data: claimedRows, error: dedupeError } = await sb
     .from('channel_inbound_events')
@@ -435,7 +451,7 @@ export async function processInboundMessage(
       .maybeSingle();
     if (existingError) throw new Error(`inbound dedupe lookup failed: ${existingError.message}`);
     const verdict = inboundReclaimVerdict(existing as InboundReceiptRow | null, Date.now());
-    if (verdict === 'duplicate') return { status: 'duplicate' };
+    if (verdict === 'duplicate' || verdict === 'in_progress') return { status: verdict };
 
     // Compare-and-set on what was read, so two re-deliveries racing for the
     // same receipt cannot both take it.
@@ -455,7 +471,7 @@ export async function processInboundMessage(
     }
     const { data: reclaimed, error: reclaimError } = await reclaim.select('id');
     if (reclaimError) throw new Error(`inbound retry claim failed: ${reclaimError.message}`);
-    if (!reclaimed?.length) return { status: 'duplicate' };
+    if (!reclaimed?.length) return { status: 'in_progress' };
     if (verdict === 'abandoned') {
       console.warn('[channels] reclaimed an abandoned inbound event', {
         integrationId: input.integrationId,
@@ -705,13 +721,15 @@ export async function processInboundMessage(
     // AI Agent runs through the SAME entry point as the widget, so mode,
     // human-takeover blocking and safety gates behave identically. Telegram
     // additionally requires ai_first (entitlement-gated) mode and skips this
-    // for recognized slash commands, which are already answered above.
-    if (aiAllowed && !telegramCommandHandled && (aiPromptOverride || input.text.trim())) {
+    // for recognized slash commands, which are already answered above. It is
+    // asked what the customer wrote, never what the team is told about it.
+    const question = aiPromptOverride || sanitizeText(input.ownText ?? input.text, AI_QUESTION_LENGTH);
+    if (aiAllowed && !telegramCommandHandled && question) {
       void maybeRunAiAssistantAfterVisitorMessage(config, {
         workspaceId: input.workspaceId,
         conversationId: conversation.id,
         visitorMessageId: insertedMsg.id,
-        question: aiPromptOverride || input.text,
+        question,
         locale: replyLocale || undefined,
       })
         .then((r) => {
@@ -725,12 +743,13 @@ export async function processInboundMessage(
     // answer (AI off or suggest-only, Telegram's human-only handling, or
     // auto-reply-when-offline while the team is online), gets an operator
     // now — the same rule as the widget. Menu taps and answered commands are
-    // navigation, not a request for a person.
+    // navigation, not a request for a person. A message that is nothing but
+    // our note to the team (a story, something no chat can show) is theirs.
     if (!menuCommand && !telegramCommandHandled) {
       void routeHumanBoundConversation(config, {
         workspaceId: input.workspaceId,
         conversationId: conversation.id,
-        platformAiOff: aiAllowed ? undefined : true,
+        platformAiOff: aiAllowed && (question || !input.notice) ? undefined : true,
         reopened: lifecycle.transition === 'reopened_resolved',
       });
     }

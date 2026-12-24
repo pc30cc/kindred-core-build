@@ -5,10 +5,10 @@
  * provider is a double (`onProvider`): every request that does not go to the
  * local port is answered by it, and one it does not know fails the test.
  *
- * The database keeps what the connect flow leans on: one account per
- * integration (`channel_integrations_account_unique` and its two RPCs), one
- * open operation of a kind per integration, and the claim of a job. A claim
- * does not wait for a retry's time to come.
+ * The database keeps what the connect flow leans on: one row per id, one
+ * account per integration (`channel_integrations_account_unique` and its two
+ * RPCs), one open operation of a kind per integration, and the claim of a job.
+ * A claim does not wait for a retry's time to come.
  *
  * The test file mocks `server/supabase.js` with `stackDb.client`, and the
  * session with `workspaceAuth` as it needs it.
@@ -20,7 +20,7 @@ import express, { type RequestHandler } from 'express';
 import { vi } from 'vitest';
 
 export type Row = Record<string, unknown>;
-type Answer = { data: unknown; error: { code?: string; message: string } | null };
+type Answer = { data: unknown; error: { code?: string; message: string } | null; count?: number };
 
 const OPEN = ['pending', 'running'];
 
@@ -36,6 +36,8 @@ export class StackDb {
   tables: Record<string, Row[]> = {};
   /** Every row as it was written, so that nothing secret can pass unseen. */
   writes: Array<{ table: string; row: Row }> = [];
+  /** Updates the database does not answer, once each; `written`: it took place all the same. */
+  outages: Array<{ table: string; when: (patch: Row) => boolean; written?: boolean }> = [];
 
   rows(table: string): Row[] {
     return (this.tables[table] ??= []);
@@ -44,10 +46,12 @@ export class StackDb {
   reset(): void {
     this.tables = {};
     this.writes = [];
+    this.outages = [];
   }
 
   private conflict(table: string, row: Row, self?: Row): boolean {
     const others = this.rows(table).filter((other) => other !== self);
+    if (others.some((other) => other.id === row.id)) return true;
     if (table === 'channel_integrations' && row.external_account_id) {
       return others.some((other) => other.provider === row.provider && other.external_account_id === row.external_account_id);
     }
@@ -80,26 +84,29 @@ export class StackDb {
   private from(table: string) {
     const filters: Array<(row: Row) => boolean> = [];
     let columns: string[] | null = null;
-    let sort: { column: string; ascending: boolean } | null = null;
+    const sorts: Array<{ column: string; ascending: boolean }> = [];
     let max = Infinity;
     let returning = true;
     let work: () => Answer = () => {
-      let found = this.rows(table).filter((row) => filters.every((filter) => filter(row)));
-      if (sort) {
-        const { column, ascending } = sort;
+      const found = this.rows(table).filter((row) => filters.every((filter) => filter(row))).map((row, index) => ({ row, index }));
+      found.sort((a, b) => {
+        for (const { column, ascending } of sorts) {
+          const [left, right] = [a.row[column] ?? null, b.row[column] ?? null];
+          // Nothing comes last, whichever way (`nullsFirst: false`).
+          if ((left === null) !== (right === null)) return left === null ? 1 : -1;
+          const order = left === null ? 0 : String(left).localeCompare(String(right));
+          if (order) return ascending ? order : -order;
+        }
         // Rows of one instant: the later one counts as the newer.
-        found = found
-          .map((row, index) => ({ row, index }))
-          .sort((a, b) => (String(a.row[column]).localeCompare(String(b.row[column])) || a.index - b.index) * (ascending ? 1 : -1))
-          .map(({ row }) => row);
-      }
-      return { data: found.slice(0, max), error: null };
+        return sorts.at(-1)?.ascending === false ? b.index - a.index : a.index - b.index;
+      });
+      return { data: found.slice(0, max).map(({ row }) => row), error: null };
     };
     const matching = () => this.rows(table).filter((row) => filters.every((filter) => filter(row)));
 
     const run = (): Answer => {
       const { data, error } = work();
-      if (error || !returning) return { data: null, error };
+      if (error || !returning) return { data: null, error, count: (data as Row[] | null)?.length };
       const project = (row: Row) => (columns ? Object.fromEntries(columns.map((column) => [column, row[column] ?? null])) : row);
       return { data: (data as Row[]).map((row) => structuredClone(project(row))), error: null };
     };
@@ -129,13 +136,17 @@ export class StackDb {
       update: (patch: Row) => {
         returning = false;
         work = () => {
+          const outage = this.outages.find((one) => one.table === table && one.when(patch));
+          if (outage) this.outages.splice(this.outages.indexOf(outage), 1);
+          const unanswered: Answer = { data: null, error: { message: 'connection terminated' } };
+          if (outage && !outage.written) return unanswered;
           const found = matching();
           for (const row of found) {
             if (this.conflict(table, { ...row, ...patch }, row)) return { data: null, error: { code: '23505', message: 'duplicate key value' } };
             Object.assign(row, structuredClone(patch));
             this.writes.push({ table, row: structuredClone(row) });
           }
-          return { data: found, error: null };
+          return outage ? unanswered : { data: found, error: null };
         };
         return builder;
       },
@@ -153,8 +164,9 @@ export class StackDb {
       in: (path: string, values: unknown[]) => (filters.push((row) => values.includes(read(row, path))), builder),
       is: (path: string, value: unknown) => (filters.push((row) => read(row, path) === value), builder),
       gte: (path: string, value: string) => (filters.push((row) => String(read(row, path)) >= value), builder),
+      lt: (path: string, value: string) => (filters.push((row) => String(read(row, path)) < value), builder),
       filter: (path: string, _operator: 'eq', value: unknown) => (filters.push((row) => read(row, path) === value), builder),
-      order: (column: string, options?: { ascending?: boolean }) => ((sort = { column, ascending: options?.ascending !== false }), builder),
+      order: (column: string, options?: { ascending?: boolean; nullsFirst?: false }) => (sorts.push({ column, ascending: options?.ascending !== false }), builder),
       limit: (count: number) => ((max = count), builder),
       maybeSingle: async () => {
         const { data, error } = run();
@@ -176,6 +188,8 @@ export class StackDb {
       for (const job of claimed) Object.assign(job, { status: 'running', attempt_count: Number(job.attempt_count) + 1, claim_token: randomUUID() });
       return { data: structuredClone(claimed), error: null };
     }
+    // There is one Core here, and it always gets the lease.
+    if (/^observability_\w+_ticker_lease$/.test(name)) return { data: true, error: null };
     const row = this.rows('channel_integrations').find((integration) => integration.id === args._integration_id);
     if (name === 'claim_channel_provider_account') {
       if (!row) return { data: 'missing', error: null };
@@ -200,8 +214,15 @@ export class StackDb {
 export const stackDb = new StackDb();
 
 export type ProviderCall = { method: string; url: URL; body: Row; token: string | null };
-/** What the provider answers: a JSON body with 200, or `[status, body]`. */
-export type ProviderAnswer = Row | [number, Row];
+/** What the provider answers: a JSON body with 200, `[status, body]`, or an answer of any other kind. */
+export type ProviderAnswer = Row | [number, Row] | Response;
+
+/** A request's body, however it was sent: JSON, a form, or none. */
+function bodyOf(body: RequestInit['body']): Row {
+  if (body instanceof FormData || body instanceof URLSearchParams) return Object.fromEntries(body.entries());
+  if (typeof body !== 'string') return {};
+  return body.startsWith('{') ? JSON.parse(body) : Object.fromEntries(new URLSearchParams(body));
+}
 
 /**
  * The provider's side of every request that leaves this machine. The handler
@@ -217,11 +238,12 @@ export function onProvider(handler: (call: ProviderCall) => ProviderAnswer | Pro
     const call: ProviderCall = {
       method: init.method ?? 'GET',
       url,
-      body: typeof init.body === 'string' ? JSON.parse(init.body) : {},
+      body: bodyOf(init.body),
       token: headers.get('authorization')?.replace(/^Bearer /, '') ?? null,
     };
     calls.push(call);
     const answer = await handler(call);
+    if (answer instanceof Response) return answer;
     const [status, body] = Array.isArray(answer) ? answer : [200, answer];
     return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   });

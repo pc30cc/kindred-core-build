@@ -92,6 +92,12 @@ export type BotProviderDescriptor = {
    * is no callback address to register, show or check.
    */
   supportsPolling?: boolean;
+  /**
+   * What is not a picture goes out as a link in the text, which the customer
+   * opens when they like. Elsewhere only the provider fetches our address of
+   * a file, at once.
+   */
+  sendsFilesAsLinks?: boolean;
 };
 
 function secretKeys(provider: BotProviderId) {
@@ -249,6 +255,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     planChannelKey: 'x',
     secretKeys: { ...secretKeys('x'), signIn: 'x_sign_in' },
     supportsPolling: true,
+    sendsFilesAsLinks: true,
   },
 };
 

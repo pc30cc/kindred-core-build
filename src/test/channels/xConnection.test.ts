@@ -57,6 +57,7 @@ vi.mock('../../../server/services/channels/inboundProcessing.js', async (importO
 const { pluginsRouter } = await import('../../../server/routes/plugins.js');
 const { internalChannelsRouter } = await import('../../../server/routes/internalChannels.js');
 const { __channelsWorkerTesting: worker } = await import('../../../worker/channels/index.js');
+const { HAND_OVER_MS } = await import('../../../worker/channels/xPoll.js');
 const { freshXCredential } = await import('../../../worker/channels/xAccessToken.js');
 const { readPluginSecret, storePluginSecret, secretSlot } = await import('../../../server/services/plugins/secrets.js');
 
@@ -295,6 +296,27 @@ describe('signing in on X\'s own page', () => {
     await signIn();
     expect(consentOf(await start({})).get('client_id')).toBe(APP.client_id);
   });
+
+  it('keeps the app for the next try, and not a moment longer', async () => {
+    x.instead['/2/users/me'] = { status: 503, body: {} };
+    expect((await signIn()).status).toBe(424);
+    expect(slots()).toEqual(['x_sign_in']);
+    expect((await view()).signIn).toMatchObject({ clientId: APP.client_id });
+    // What is kept can finish nothing any more.
+    const left = String(await readPluginSecret(config, slot().installationId, 'x_sign_in'));
+    for (const secret of ['access-token-number', 'refresh-token-number']) expect(left).not.toContain(secret);
+
+    x.instead = {};
+    expect((await signIn({})).status).toBe(200);
+    expect(slots()).toEqual([LIVE]);
+
+    // Begun again, not finished, and the account let go: nothing stays.
+    await start({});
+    expect(slots()).toEqual([LIVE, 'x_sign_in']);
+    expect((await core.call('POST', '/api/plugins/bot/x/disconnect', { workspace_id: WORKSPACE })).status).toBe(200);
+    await worker.processBatch();
+    expect(slots()).toEqual([]);
+  });
 });
 
 // ── the token pair ────────────────────────────────────────────────────
@@ -355,14 +377,14 @@ describe('the access token', () => {
     expect(await kept()).toMatchObject({ accessToken: 'access-token-number-2' });
   });
 
-  it('withdrawn at X: said, looked for only four times an hour, and over with the next sign-in', async () => {
+  it('withdrawn at X: said, looked for only six times an hour, and over with the next sign-in', async () => {
     await signIn();
     x.events = [message('before the trouble')];
     await worker.processBatch();
     x.access = x.refresh = 'withdrawn';
     await worker.processBatch();
     expect(await problemShown()).toBe('x_access_withdrawn');
-    expect(waitsFor()).toBeGreaterThan(14 * 60);
+    expect(waitsFor()).toBeGreaterThan(9 * 60);
 
     // What was written meanwhile is read once the access is back.
     x.events = [message('meanwhile'), ...x.events];
@@ -407,6 +429,31 @@ describe('reading messages', () => {
     await worker.processBatch();
     expect(callsTo('/2/dm_events')).toHaveLength(2);
     expect(arrived.texts).toEqual(Array.from({ length: 25 }, (_, n) => `message ${n + 1}`));
+    // X answers 15 requests in 15 minutes: two of them are paid for with time.
+    expect(waitsFor()).toBeGreaterThan(125);
+  });
+
+  it('reads all that was written while nobody could read, in one look', async () => {
+    await signIn();
+    await worker.processBatch();
+    x.events = Array.from({ length: 400 }, (_, n) => message(`message ${n + 1}`)).reverse();
+    await worker.processBatch();
+    expect(arrived.texts).toEqual(Array.from({ length: 400 }, (_, n) => `message ${n + 1}`));
+  });
+
+  it('leaves the rest to the next look when handing over takes long, and loses nothing', async () => {
+    await signIn();
+    await worker.processBatch();
+    x.events = [message('first'), message('second'), message('third')].reverse();
+    const now = Date.now();
+    let looks = 0;
+    // The clock after the reading, then after the first message, then far on.
+    vi.spyOn(Date, 'now').mockImplementation(() => now + (arrived.texts.length ? HAND_OVER_MS + 1_000 : looks++));
+    await worker.processBatch();
+    vi.mocked(Date.now).mockRestore();
+    expect(arrived.texts).toEqual(['first']);
+    await worker.processBatch();
+    expect(arrived.texts).toEqual(['first', 'second', 'third']);
   });
 
   it('accepts an answer with messages and errors side by side', async () => {
@@ -436,9 +483,8 @@ describe('reading messages', () => {
   });
 
   it.each([
-    [402, problem(402, 'credits-depleted'), 'x_credits_exhausted', 15 * 60],
-    [403, problem(403), 'x_dm_permission_missing', 15 * 60],
-    [429, problem(429, 'about:blank', { 'retry-after': '420' }), 'rate_limited', 420],
+    [402, problem(402, 'credits-depleted'), 'x_credits_exhausted', 10 * 60],
+    [403, problem(403), 'x_dm_permission_missing', 10 * 60],
   ])('a refused look (%i) is shown, waits, and is over with the next good one', async (_status, answer, shown, seconds) => {
     await signIn();
     await worker.processBatch();
@@ -456,15 +502,19 @@ describe('reading messages', () => {
     expect(waitsFor()).toBeLessThanOrEqual(65);
   });
 
-  it('an outage of X is shown only when it lasts', async () => {
+  it.each([
+    ['an outage of X', { status: 503, body: 'down' }, 'x_poll_failed', 4 * 65],
+    ['X’s limit on looks', problem(429, 'about:blank', { 'retry-after': '420' }), 'rate_limited', 420],
+  ])('%s is waited for, and shown only when it lasts', async (_trouble, answer, shown, seconds) => {
     await signIn();
-    x.instead['/2/dm_events'] = { status: 503, body: 'down' };
+    x.instead['/2/dm_events'] = answer;
     await worker.processBatch();
     await worker.processBatch();
     expect(await problemShown()).toBeNull();
     await worker.processBatch();
-    expect(await problemShown()).toBe('x_poll_failed');
-    expect(waitsFor()).toBeGreaterThan(4 * 60);
+    expect(await problemShown()).toBe(shown);
+    expect(waitsFor()).toBeGreaterThan(seconds - 5);
+    expect(waitsFor()).toBeLessThanOrEqual(seconds);
   });
 
   it('stops while X is switched off, begins with the present when it is on again, and ends with the connection', async () => {
@@ -490,6 +540,25 @@ describe('reading messages', () => {
     await worker.processBatch();
     expect(x.calls).toEqual([]);
     expect(slots()).toEqual([]);
+  });
+
+  it('signed in again while it is off is on again, and begins with the present', async () => {
+    await signIn();
+    await worker.processBatch();
+    const toggle = (action: string) => core.call('POST', `/api/plugins/${action}`, { workspace_id: WORKSPACE, plugin_id: 'x' });
+    await toggle('disable');
+    // A repair of the connection does not start the reading of an account that is off.
+    await drive(core.call('POST', '/api/plugins/bot/x/reconnect', { workspace_id: WORKSPACE }));
+    expect(waiting()).toEqual([]);
+
+    x.events = [message('during the pause')];
+    lastEventAt = Date.now() + 5;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect((await signIn({})).status).toBe(200);
+    expect(stackDb.rows('workspace_plugin_installations')[0].status).toBe('installed');
+    x.events = [message('after it', { at: Date.now() + 50 }), ...x.events];
+    await worker.processBatch();
+    expect(arrived.texts).toEqual(['after it']);
   });
 
   it('goes on with the four old keys, and asks for a sign-in', async () => {
@@ -579,6 +648,16 @@ describe('answering', () => {
     x.instead['/2/media/upload'] = problem(403, 'missing-scopes');
     await send({ attachments: [{ kind: 'photo', url }] }, true);
     expect(sent()).toEqual([{ text: url }, { text: url }]);
+  });
+
+  it('a picture waits for X where X cannot take it just now, instead of becoming a link', async () => {
+    x.instead['/2/media/upload'] = problem(429, 'about:blank', { 'retry-after': '60' });
+    const job = await send({ attachments: [{ kind: 'photo', url: 'http://93.184.216.34/file' }] }, true);
+    expect(sent()).toEqual([]);
+    expect(job.status).toBe('pending');
+    x.instead = {};
+    await worker.processBatch();
+    expect(sent()).toEqual([{ attachments: [{ media_id: '4242' }] }]);
   });
 
   it('a picture that was uploaded is not sent again as a link when its message is refused', async () => {

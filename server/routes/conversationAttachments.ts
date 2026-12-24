@@ -113,14 +113,18 @@ const EXT_BY_MIME: Record<string, string> = {
   'audio/mpeg': 'mp3', 'audio/wav': 'wav',
 };
 
+/**
+ * The extension is kept apart: a customer's phone opens the file by it, and
+ * of «فاکتور.pdf» nothing else is left ("file.pdf").
+ */
 function safeFileName(name: string, mime: string): string {
-  const stripped = String(name || '')
+  const [, typedStem, extension] = /^(.*)\.([a-z0-9]{1,8})$/is.exec(String(name || '').trim()) ?? [];
+  const stem = (typedStem ?? String(name || ''))
     .replace(/[^\w.-]+/g, '_')
     .replace(/_+/g, '_')
     .replace(/^[._]+|[._]+$/g, '')
-    .slice(0, 80);
-  if (stripped) return stripped;
-  return `file.${EXT_BY_MIME[mime] || 'bin'}`;
+    .slice(0, 71);
+  return `${stem || 'file'}.${extension ?? EXT_BY_MIME[mime] ?? 'bin'}`;
 }
 
 // Workspace-first storage finalization: delegates the actual key

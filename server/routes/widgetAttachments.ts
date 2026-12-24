@@ -768,11 +768,13 @@ export async function attachUploadedFileToMessage(
   visitor?: { visitorId: string | null },
 ): Promise<boolean> {
   const sb = getServiceClient(config);
-  const { row, legacy } = await readAttachmentRow<{ id: string; workspace_id: string; status: string }>(
-    config, attachmentId, 'id, workspace_id, status',
+  const { row, legacy } = await readAttachmentRow<{ id: string; workspace_id: string; status: string; message_id: string | null }>(
+    config, attachmentId, 'id, workspace_id, status, message_id',
   );
 
   if (!row || row.workspace_id !== workspaceId) return false;
+  // Bound already, by the same request sent before (or right now, twice).
+  if (row.status === 'attached' && row.message_id === messageId) return true;
   if (row.status !== 'uploaded') return false;
   if (visitor && !isVisitorsOwnUpload(row, visitor.visitorId, legacy, true)) return false;
 

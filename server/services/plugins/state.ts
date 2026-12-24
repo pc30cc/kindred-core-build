@@ -149,6 +149,16 @@ export async function getInstallation(
   return (data as PluginInstallation | null) ?? null;
 }
 
+export async function getInstallationById(config: ServerConfig, installationId: string): Promise<PluginInstallation | null> {
+  const { data, error } = await getServiceClient(config)
+    .from('workspace_plugin_installations')
+    .select('*')
+    .eq('id', installationId)
+    .maybeSingle();
+  if (error) throw new Error(`installation read failed: ${error.message}`);
+  return (data as PluginInstallation | null) ?? null;
+}
+
 export async function installPlugin(
   config: ServerConfig,
   workspaceId: string,
@@ -180,6 +190,40 @@ export async function installPlugin(
   const installation = data as PluginInstallation;
   await auditPluginAction(config, { workspaceId, userId, action: 'plugin.installed', pluginId, installationId: installation.id });
   return installation;
+}
+
+/**
+ * The installation something is about to be connected through: the one in
+ * place, else a new one. One that was removed is added again; one that is
+ * switched off stays off until the connect has succeeded.
+ */
+export async function ensureInstalled(
+  config: ServerConfig,
+  workspaceId: string,
+  pluginId: string,
+  userId: string,
+): Promise<PluginInstallation> {
+  const existing = await getInstallation(config, workspaceId, pluginId);
+  return existing && existing.status !== 'uninstalled' ? existing : installPlugin(config, workspaceId, pluginId, userId);
+}
+
+/** Switches a plugin on because its account was just connected; one that is on stays as it is. */
+export async function switchOnConnected(
+  config: ServerConfig,
+  installation: Pick<PluginInstallation, 'id' | 'workspace_id' | 'plugin_id' | 'status'>,
+  userId: string | null | undefined,
+): Promise<void> {
+  if (installation.status === 'installed') return;
+  await setInstallationStatus(config, installation.id, 'installed');
+  if (!userId) return;
+  await auditPluginAction(config, {
+    workspaceId: installation.workspace_id,
+    userId,
+    // Removed while its consent page was open: the consent adds it again.
+    action: installation.status === 'disabled' ? 'plugin.enabled' : 'plugin.installed',
+    pluginId: installation.plugin_id,
+    installationId: installation.id,
+  });
 }
 
 export async function setInstallationStatus(

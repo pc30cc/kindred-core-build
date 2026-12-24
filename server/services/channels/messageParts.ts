@@ -52,6 +52,63 @@ export function pollText(poll: { question?: unknown; options?: unknown }): strin
   return joined([`📊 ${question}`, ...options.map((option) => `• ${option}`)]);
 }
 
+/** A checklist: its title and what is on it, what is done marked as done. */
+export function checklistText(checklist: { title?: unknown; tasks?: unknown }): string | null {
+  const title = line(checklist.title);
+  if (!title) return null;
+  const tasks = listOf(checklist.tasks).map(fieldsOf)
+    .map((task) => (line(task.text) ? `${task.completion_date ? '✅' : '•'} ${line(task.text)}` : ''));
+  return joined([`☑️ ${title}`, ...tasks]);
+}
+
+/** The words of a piece of Telegram's rich text, whatever they are dressed in. */
+function richText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map(richText).join('');
+  const { type, url, text, alternative_text, expression, button } = fieldsOf(value);
+  const words = richText(text ?? alternative_text ?? expression ?? fieldsOf(button).text ?? '');
+  // The page behind the words is part of what they say.
+  return type === 'url' && typeof url === 'string' && !words.includes(url) ? `${words} (${url})` : words;
+}
+
+/** The blocks of a rich message that are a file, and the kind of file each is here. */
+const RICH_FILES: Record<string, 'photo' | 'video' | 'audio' | 'document' | 'voice'> = {
+  photo: 'photo', video: 'video', animation: 'video', audio: 'audio', document: 'document', voice_note: 'voice',
+};
+/** A file as the Bot API names it. */
+export type BotFile = { file_id?: string; file_size?: number | null; file_name?: unknown; mime_type?: unknown };
+type RichFile = { kind: (typeof RICH_FILES)[string]; media: BotFile };
+
+/**
+ * What Telegram's rich text editor makes: headings, lists, tables, quotations
+ * and files, one inside the other. The words of each block are lines of their
+ * own, in order; the files come beside them.
+ */
+export function richMessageParts(message: { blocks?: unknown }): { text: string | null; files: RichFile[] } {
+  const files: RichFile[] = [];
+  const linesOf = (value: unknown): string[] => {
+    const block = fieldsOf(value);
+    const type = String(block.type ?? '');
+    // A photo is its sizes, the largest last.
+    if (RICH_FILES[type]) files.push({ kind: RICH_FILES[type], media: fieldsOf([block[type]].flat().pop()) });
+    return [
+      richText(block.summary),
+      richText(block),
+      ...listOf(block.blocks).flatMap(linesOf),
+      ...listOf(block.items).map(fieldsOf).flatMap((item) => {
+        const [first = '', ...rest] = listOf(item.blocks).flatMap(linesOf);
+        return [`${item.is_checked ? '✅' : line(item.label) || '•'} ${first}`.trim(), ...rest];
+      }),
+      ...listOf(block.cells).map((row) => listOf(row).map(richText).filter(Boolean).join(' | ')),
+      listOf(block.buttons).map(richText).filter(Boolean).join(' | '),
+      type === 'map' ? placeText(fieldsOf(block.location)) : null,
+      richText(block.caption),
+      richText(block.credit ?? fieldsOf(block.caption).credit),
+    ].map((words) => String(words ?? '').trim()).filter(Boolean);
+  };
+  return { text: joined(listOf(message.blocks).flatMap(linesOf)), files };
+}
+
 /** An order put together in WhatsApp's catalogue: the products by their own code there. */
 export function catalogueOrderText(order: { text?: unknown; product_items?: unknown }): string | null {
   const items = listOf(order.product_items).map((item) => {

@@ -91,11 +91,14 @@ describe('a part the provider does not take at once', () => {
   const api = botApiFor('telegram');
   const send = () => api.sendMessage(credential(HOSTS.telegram), { chatId: 42, text: words(1200).join(' ') });
 
-  it('waits as long as it is asked to, and goes; the first is not sent twice', async () => {
+  const tooMany = (seconds: number) =>
+    ({ status: 429, body: { ok: false, error_code: 429, description: 'Too Many Requests', parameters: { retry_after: seconds } } });
+
+  it('is waited for where that takes seconds; the first is not sent twice', async () => {
     vi.useFakeTimers();
-    answers = [undefined, { status: 429, body: { ok: false, error_code: 429, description: 'Too Many Requests', parameters: { retry_after: 6 } } }];
+    answers = [undefined, tooMany(2)];
     const sent = send();
-    await vi.advanceTimersByTimeAsync(5_900);
+    await vi.advanceTimersByTimeAsync(1_900);
     expect(calls).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(200);
     await sent;
@@ -103,9 +106,15 @@ describe('a part the provider does not take at once', () => {
     expect(texts()[1]).toBe(texts()[2]);
   });
 
-  it('fails for good when it is refused, so that the first is not sent again', async () => {
+  it('is the caller’s to try again where it takes longer, with how long', async () => {
+    answers = [undefined, tooMany(25)];
+    await expect(send()).rejects.toMatchObject({ retryable: true, retryAfterSeconds: 25 });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('fails for good when it is refused', async () => {
     answers = [undefined, { status: 403, body: { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' } }];
-    await expect(send()).rejects.toMatchObject({ httpStatus: 403, retryable: false, message: expect.stringContaining('message 2 of') });
+    await expect(send()).rejects.toMatchObject({ httpStatus: 403, retryable: false });
     expect(calls).toHaveLength(2);
   });
 

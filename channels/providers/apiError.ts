@@ -16,3 +16,20 @@ export class TelegramApiError extends Error {
     this.name = 'TelegramApiError';
   }
 }
+
+/**
+ * The provider had said yes (2xx) when the rest of its answer was lost. A
+ * question may be asked again; what was to be done is done, and asking again
+ * would do it twice.
+ */
+export class LostAnswerError extends TelegramApiError {
+  constructor(message: string) {
+    super(message, 0, null, null, true);
+    this.name = 'LostAnswerError';
+  }
+}
+
+/** A call that got no answer, or only the head of one (`response`). */
+export function transportFailure(message: string, response: Response | null): TelegramApiError {
+  return response?.ok ? new LostAnswerError(message) : new TelegramApiError(message, 0, null, null, true);
+}

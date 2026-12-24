@@ -9,8 +9,8 @@
 
 import { redactToken } from '../../../shared/channels/redact.js';
 import { BoundedFetchError, fetchBytesBounded } from '../../../shared/net/boundedFetch.js';
-import { TelegramApiError } from '../apiError.js';
-import { sendInOrder, splitText } from '../replyParts.js';
+import { LostAnswerError, TelegramApiError, transportFailure } from '../apiError.js';
+import { sendInOrder, splitText, type OnPart, type ReplyMessage } from '../replyParts.js';
 
 export { redactToken, TelegramApiError };
 
@@ -70,6 +70,9 @@ type TelegramEnvelope<T> = {
   parameters?: { retry_after?: number };
 } | null;
 
+const lostOn = (method: string, response: Response | null, err: unknown) =>
+  transportFailure(`Telegram transport failure on ${method}: ${redactToken(String((err as Error)?.message || err))}`, response);
+
 export async function callTelegram<T = unknown>(
   botToken: BotCredential,
   method: string,
@@ -77,31 +80,21 @@ export async function callTelegram<T = unknown>(
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<T> {
   const { token, apiRoot } = credentialParts(botToken);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-  let response: Response;
+  let response: Response | null = null;
+  let raw: string;
   try {
     response = await fetch(`${apiRoot}/bot${token}/${method}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body ?? {}),
-      signal: controller.signal,
+      signal: AbortSignal.timeout(timeoutMs),
     });
+    raw = await response.text();
   } catch (err) {
-    // Network/timeout failures are always retryable.
-    throw new TelegramApiError(
-      `Telegram transport failure on ${method}: ${redactToken(String((err as Error).message))}`,
-      0,
-      null,
-      null,
-      true,
-    );
-  } finally {
-    clearTimeout(timer);
+    throw lostOn(method, response, err);
   }
 
-  const raw = await response.text();
   let parsed: TelegramEnvelope<T> = null;
   try {
     parsed = raw ? JSON.parse(raw) : null;
@@ -191,22 +184,30 @@ export async function sendMessage(
     parseMode?: 'HTML' | 'MarkdownV2';
     /** Inline / reply keyboard payload, already shaped for the Bot API. */
     replyMarkup?: Record<string, unknown>;
+    onPart?: OnPart;
   },
 ): Promise<{ message_id: number }> {
-  const parts = input.parseMode || input.text.length <= TEXT_LIMIT ? [input.text] : splitText(input.text, TEXT_LIMIT, units);
-  const sent = await sendInOrder(
-    parts.map((text, index) => () =>
-      callTelegram<{ message_id: number }>(botToken, 'sendMessage', {
+  const sent = await sendInOrder(messagesOf(botToken, input), input.onPart);
+  return sent[sent.length - 1];
+}
+
+/** The messages one text needs, the keyboard under the last. */
+function messagesOf(botToken: BotCredential, input: Parameters<typeof sendMessage>[1]): ReplyMessage<{ message_id: number }>[] {
+  const parts = input.parseMode || input.text.length <= TEXT_LIMIT
+    ? [{ text: input.text, left: '' }]
+    : splitText(input.text, TEXT_LIMIT, units);
+  return parts.map(({ text, left }, index) => ({
+    left,
+    send: () =>
+      callTelegram(botToken, 'sendMessage', {
         chat_id: input.chatId,
         text,
         reply_to_message_id: index === 0 ? input.replyToMessageId : undefined,
         parse_mode: input.parseMode,
-        reply_markup: index === parts.length - 1 ? input.replyMarkup : undefined,
+        reply_markup: left ? undefined : input.replyMarkup,
         disable_web_page_preview: true,
       }),
-    ),
-  );
-  return sent[sent.length - 1];
+  }));
 }
 
 /**
@@ -318,7 +319,7 @@ export function telegramMediaMethod(kind: string | null | undefined) {
  */
 export async function sendMedia(
   botToken: BotCredential,
-  input: { chatId: number | string; kind: string; url: string; caption?: string | null },
+  input: { chatId: number | string; kind: string; url: string; caption?: string | null; onPart?: OnPart },
 ): Promise<{ message_id: number }> {
   const { method, field } = telegramMediaMethod(input.kind);
   return sendCaptioned(botToken, input, (caption) =>
@@ -329,16 +330,18 @@ export async function sendMedia(
 /** The file with what fits in its caption; the rest of the text follows it. Answers the file's own id. */
 async function sendCaptioned(
   botToken: BotCredential,
-  input: { chatId: number | string; caption?: string | null },
+  input: { chatId: number | string; caption?: string | null; onPart?: OnPart },
   sendFile: (caption: string | undefined) => Promise<{ message_id: number }>,
 ): Promise<{ message_id: number }> {
-  const text = (input.caption ?? '').trim();
-  const [caption] = splitText(text, CAPTION_LIMIT, units);
-  const rest = text.slice(caption?.length ?? 0).trim();
-  const [file] = await sendInOrder([
-    () => sendFile(caption),
-    ...(rest ? [() => sendMessage(botToken, { chatId: input.chatId, text: rest })] : []),
-  ]);
+  const [first] = splitText(input.caption ?? '', CAPTION_LIMIT, units);
+  const left = first?.left ?? '';
+  const [file] = await sendInOrder(
+    [
+      { left, send: () => sendFile(first?.text) },
+      ...(left ? messagesOf(botToken, { chatId: input.chatId, text: left }) : []),
+    ],
+    input.onPart,
+  );
   return file;
 }
 
@@ -359,6 +362,7 @@ export async function sendMediaBytes(
     fileName?: string | null;
     mimeType?: string | null;
     caption?: string | null;
+    onPart?: OnPart;
   },
   timeoutMs = 60_000,
 ): Promise<{ message_id: number }> {
@@ -386,26 +390,24 @@ async function uploadFile(
     input.fileName || 'file',
   );
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  let response: Response;
+  let response: Response | null = null;
+  let payload: TelegramEnvelope<{ message_id: number }>;
   try {
     response = await fetch(`${apiRoot}/bot${token}/${method}`, {
       method: 'POST',
       body: form,
-      signal: controller.signal,
+      signal: AbortSignal.timeout(timeoutMs),
     });
-  } catch (err: unknown) {
-    const message = (err as { message?: unknown } | null | undefined)?.message;
-    throw new TelegramApiError(
-      `Telegram ${method} upload transport error: ${redactToken(String(message || err))}`,
-      0, null, null, true,
-    );
-  } finally {
-    clearTimeout(timer);
+    const raw = await response.text();
+    try {
+      payload = raw ? JSON.parse(raw) : null;
+    } catch {
+      payload = null; // told by the status below
+    }
+  } catch (err) {
+    throw lostOn(`${method} upload`, response, err);
   }
 
-  const payload: TelegramEnvelope<{ message_id: number }> = await response.json().catch(() => null);
   if (!response.ok || !payload?.ok) {
     const description = redactToken(String(payload?.description ?? response.statusText));
     const retryAfter = payload?.parameters?.retry_after ?? null;
@@ -458,5 +460,9 @@ export async function editMessageText(
     parse_mode: input.parseMode,
     reply_markup: input.replyMarkup,
     disable_web_page_preview: true,
+  }).catch((err: unknown) => {
+    // The message shows this already: done a moment ago, or a button tapped twice.
+    if (err instanceof LostAnswerError || /message is not modified/i.test((err as Error)?.message ?? '')) return;
+    throw err;
   });
 }

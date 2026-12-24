@@ -40,7 +40,7 @@ import { deriveChannelWebhookSecret } from '../../../../shared/channels/webhookS
 import { BOT_PROVIDER_IDS, botProvider, findBotProvider, hasManualWebhook } from '../../../../shared/channels/botProviders.js';
 import { sameAccountId } from '../../../../shared/channels/accountId.js';
 import { pluginErrorKeyOf, type PluginErrorKey } from '../../../../shared/plugins/errorCodes.js';
-import { INVALID_SIGNATURE, isChannelLinked } from '../../../../shared/plugins/state.js';
+import { INVALID_SIGNATURE, addressConfirmedAt, isChannelLinked } from '../../../../shared/plugins/state.js';
 import {
   copyPluginSecret,
   deletePluginSecret,
@@ -67,14 +67,14 @@ import {
   InFlightOperationError,
   completeOperation,
   getOperation,
+  isOperationAbandoned,
   latestOperation,
-  releaseAbandonedOperation,
   requestProviderOperation,
   type ProviderOperation,
 } from '../operations.js';
 import { stopPollLoop } from '../jobs.js';
 import { startXPolling } from '../x/polling.js';
-import { setInstallationStatus } from '../../plugins/state.js';
+import { getInstallationById, switchOnConnected } from '../../plugins/state.js';
 
 /**
  * Credential slot names for a provider. Telegram and Bale keep SEPARATE
@@ -94,25 +94,29 @@ async function dropStagedSecrets(config: ServerConfig, installationId: string, p
   }
 }
 
+/** X's sign-in keeps the owner's app for another try (../x/signIn.ts): not once it is connected, or let go. */
+async function dropSignIn(config: ServerConfig, installationId: string, provider: string): Promise<void> {
+  const { signIn } = keys(provider);
+  if (signIn) await deletePluginSecret(config, installationId, signIn).catch(() => {});
+}
+
 /** Another address, where we register it (integrations.ts says why); nothing elsewhere. */
 function anotherAddress(provider: string): ChannelIntegrationPatch {
   return botProvider(provider).supportsWebhookRegistration ? { public_integration_id: newPublicIntegrationId() } : {};
 }
 
-/** Keeps, or clears, the step a connect left open at the provider (channelProblemOf shows it). */
-function setupWarningPatch(integration: ChannelIntegration, warning: string | null): ChannelIntegrationPatch {
+/** Keeps, or clears, the step a connect left open at the provider (channelProblemOf shows it): for `metadata`. */
+function setupWarningMarks(integration: ChannelIntegration, warning: string | null): Record<string, unknown> {
   if (!warning && !integration.metadata?.setup_warning) return {};
-  return {
-    metadata: {
-      ...integration.metadata,
-      setup_warning: warning,
-      setup_warning_at: warning ? new Date().toISOString() : null,
-    },
-  };
+  return { setup_warning: warning, setup_warning_at: warning ? new Date().toISOString() : null };
 }
 
 /** X has no push: a connected account is read by a self-rescheduling loop (../x/polling.ts). */
-async function startPolling(config: ServerConfig, integration: ChannelIntegration, options: { goOn: boolean }): Promise<void> {
+async function startPolling(
+  config: ServerConfig,
+  integration: ChannelIntegration,
+  options: Parameters<typeof startXPolling>[2],
+): Promise<void> {
   if (!findBotProvider(integration.provider)?.supportsPolling) return;
   await startXPolling(config, integration.id, options).catch((err) => {
     console.error('[channels] could not start reading messages:', err instanceof Error ? err.message : err);
@@ -141,6 +145,8 @@ type ConnectSnapshot = {
   previous_status: ChannelIntegrationStatus;
   /** An account was connected, so this attempt replaces its credential. */
   had_working_integration: boolean;
+  /** The plugin was switched off, and connecting switches it on. Not said by a Core from before. */
+  was_off?: boolean;
 };
 
 function snapshotOf(operation: ProviderOperation): ConnectSnapshot {
@@ -149,26 +155,47 @@ function snapshotOf(operation: ProviderOperation): ConnectSnapshot {
     previous_account_id: snapshot.previous_account_id ?? null,
     previous_status: snapshot.previous_status ?? 'pending',
     had_working_integration: snapshot.had_working_integration === true,
+    was_off: snapshot.was_off,
   };
+}
+
+/**
+ * When this attempt connected the account; null while it has not. The row
+ * carries the mark of the attempt from the same write that made it
+ * `connected`, so an attempt whose end was never heard of (Core restarted, its
+ * answer was lost) is told from one that failed.
+ */
+function connectedAtBy(operation: ProviderOperation, integration: ChannelIntegration): string | null {
+  if (integration.status === 'disconnected') return null;
+  const last = integration.metadata?.last_connect as { operation_id?: unknown; at?: unknown } | undefined;
+  if (last?.operation_id === operation.id) return String(last.at);
+  // Connected by a Core from before the mark. Only this attempt can have done
+  // it: a row that had no account to lose is `pending` while an attempt is open.
+  const byThisOne = integration.status === 'connected' && !snapshotOf(operation).had_working_integration;
+  return byThisOne ? (integration.updated_at ?? new Date().toISOString()) : null;
 }
 
 // ── 1. Request: stage the credential and queue the provider work ──────
 
+const isOpen = (operation: ProviderOperation | null) => operation?.status === 'pending' || operation?.status === 'running';
+
 /**
- * The connect that is still under way, or null. One that nobody is going to
- * finish (its job ended without a word) is settled here like any other
- * failure, so it neither blocks the next one nor leaves a credential behind.
+ * The connect that is still under way, if there is one. One that nobody is
+ * going to finish (its job ended without a word) is settled here like any
+ * other failure, so it neither blocks the next one nor leaves a credential
+ * behind; `settled` says that the row may have changed with it.
  */
-export async function openConnect(config: ServerConfig, integration: ChannelIntegration): Promise<ProviderOperation | null> {
+export async function openConnect(
+  config: ServerConfig,
+  integration: ChannelIntegration,
+): Promise<{ running: ProviderOperation | null; settled: boolean }> {
   const latest = await latestOperation(config, integration.id, 'connect');
-  if (!latest || (latest.status !== 'pending' && latest.status !== 'running')) return null;
-  if (!(await releaseAbandonedOperation(config, integration.id, 'connect'))) return latest;
+  if (!isOpen(latest)) return { running: null, settled: false };
+  if (!(await isOperationAbandoned(config, latest!))) return { running: latest, settled: false };
   // It may also have ended by itself just now, with a result of its own.
-  const settled = await getOperation(config, latest.id);
-  if (settled?.error_code === 'operation_abandoned') {
-    await applyConnectFailure(config, settled, { errorCode: 'operation_abandoned' });
-  }
-  return null;
+  const now = await getOperation(config, latest!.id);
+  if (isOpen(now)) await applyConnectFailure(config, now!, { errorCode: 'operation_abandoned' });
+  return { running: null, settled: true };
 }
 
 /**
@@ -191,16 +218,18 @@ export async function requestTelegramConnect(
 
   // A connect that is still running reads the staged credential, so a second
   // press is refused before it could put another one in its place.
-  if (await openConnect(config, integration)) throw new InFlightOperationError('connect');
+  if ((await openConnect(config, integration)).running) throw new InFlightOperationError('connect');
 
   const { installation_id: installationId, provider } = integration;
   const current = (await getIntegrationById(config, integration.id)) ?? integration;
   const slots = keys(provider);
-  const hadToken = await hasPluginSecret(config, installationId, slots.live).catch(() => false);
+  const hadToken = await hasPluginSecret(config, installationId, slots.live);
+  const installation = await getInstallationById(config, installationId).catch(() => null);
   const snapshot: ConnectSnapshot = {
     previous_account_id: current.external_account_id,
     previous_status: current.status,
     had_working_integration: hadToken && isChannelLinked(current),
+    ...(installation ? { was_off: installation.status === 'disabled' } : {}),
   };
 
   // Stage the credential: write-only slots, the live one is untouched.
@@ -383,6 +412,92 @@ export type ConnectSuccessReport = {
 };
 
 /**
+ * What the row says once the account is connected. What it knows of the
+ * account it held before is no news of another one: with it, a number whose
+ * messages do not arrive yet would read "active, confirmed by Meta".
+ */
+function connectedRow(
+  integration: ChannelIntegration,
+  operation: ProviderOperation,
+  report: ConnectSuccessReport,
+  at: string,
+): ChannelIntegrationPatch {
+  const { had_working_integration: renewed } = snapshotOf(operation);
+  const manual = hasManualWebhook(integration.provider);
+  const before = integration.metadata?.last_account_id;
+  const anotherAccount = !renewed && typeof before === 'string' && !sameAccountId(before, String(report.botId));
+  const forgetAddress = manual && anotherAccount;
+  return {
+    status: 'connected',
+    external_account_id: String(report.botId),
+    display_name: report.firstName,
+    username: report.username,
+    ...(manual ? {} : { webhook_registered_at: at, webhook_verified_at: at }),
+    ...(forgetAddress ? { webhook_registered_at: null, webhook_verified_at: null } : {}),
+    ...(renewed ? {} : { last_inbound_at: null, last_outbound_at: null }),
+    last_error_code: null,
+    last_error_at: null,
+    metadata: {
+      ...integration.metadata,
+      ...setupWarningMarks(integration, report.setupWarning ?? null),
+      ...(forgetAddress ? { webhook_confirmed_at: null } : {}),
+      ...(renewed ? {} : { connected_at: at }),
+      last_connect: { operation_id: operation.id, at },
+    },
+  };
+}
+
+/**
+ * What follows once the account is connected, for whoever gets to it: the
+ * report that connected it, the same report sent again, or the one that finds
+ * the attempt left open. Safe to repeat.
+ */
+async function finishConnect(
+  config: ServerConfig,
+  operation: ProviderOperation,
+  integration: ChannelIntegration,
+  connectedAt: string,
+): Promise<void> {
+  const { installation_id: installationId, provider } = integration;
+  const snapshot = snapshotOf(operation);
+  await dropStagedSecrets(config, installationId, provider);
+  await dropSignIn(config, installationId, provider);
+
+  // Connecting a channel switches it on. Only here, not when the attempt
+  // starts: a failed attempt must not switch on a channel that was off. And
+  // only one that was off then: whoever pressed Off meanwhile meant it.
+  const installation = await getInstallationById(config, installationId).catch(() => null);
+  const isOff = installation?.status === 'disabled';
+  const wasOff = snapshot.was_off ?? isOff;
+  if (installation && wasOff) {
+    await switchOnConnected(config, installation, operation.requested_by).catch((err) => {
+      console.error('[channels] could not switch the connected plugin on:', err instanceof Error ? err.message : err);
+    });
+  }
+
+  // An account that was connected and on all along is read from where it
+  // stopped: signing in again is how a withdrawn access is put right.
+  if (!isOff || wasOff) {
+    await startPolling(config, integration, {
+      goOn: snapshot.had_working_integration && !wasOff,
+      from: new Date(connectedAt).getTime(),
+    });
+  }
+
+  const setupWarning = integration.metadata?.setup_warning;
+  await completeOperation(config, operation.id, {
+    status: 'succeeded',
+    result: {
+      bot: { id: integration.external_account_id, username: integration.username, name: integration.display_name },
+      webhook_url: buildWebhookUrl(config, provider, integration.public_integration_id),
+      verified_at: connectedAt,
+      replaced_previous_token: snapshot.had_working_integration,
+      setup_warning: typeof setupWarning === 'string' ? setupWarning : null,
+    },
+  });
+}
+
+/**
  * Promotion. The staged ciphertext is copied into the live slot WITHOUT ever
  * being decrypted, after the live one is backed up, so a failing state
  * transition restores the exact previous credential.
@@ -404,11 +519,19 @@ export async function applyConnectSuccess(
     await applyConnectFailure(config, operation, { errorCode: 'operation_abandoned' });
     return { ok: false, rollback: true, errorCode: 'operation_abandoned' };
   }
+  // The same report again: the staged credential is live already.
+  const connectedBefore = connectedAtBy(operation, integration);
+  if (connectedBefore) {
+    await finishConnect(config, operation, integration, connectedBefore);
+    return { ok: true, verifiedAt: connectedBefore };
+  }
   const installationId = integration.installation_id;
   const slots = keys(integration.provider);
   const verifiedAt = new Date().toISOString();
+  const row = connectedRow(integration, operation, report, verifiedAt);
 
-  const hadLiveToken = await hasPluginSecret(config, installationId, slots.live).catch(() => false);
+  // Taken for missing, it would be deleted with a failure below.
+  const hadLiveToken = await hasPluginSecret(config, installationId, slots.live);
 
   try {
     if (hadLiveToken) {
@@ -417,18 +540,16 @@ export async function applyConnectSuccess(
     const promoted = await copyPluginSecret(config, installationId, slots.pending, slots.live);
     if (!promoted) throw new Error('staged credential is missing');
 
-    const committed = await updateIntegrationIfStill(config, integration, {
-      status: 'connected',
-      external_account_id: String(report.botId),
-      display_name: report.firstName,
-      username: report.username,
-      ...(hasManualWebhook(integration.provider) ? {} : { webhook_registered_at: verifiedAt, webhook_verified_at: verifiedAt }),
-      last_error_code: null,
-      last_error_at: null,
-      ...setupWarningPatch(integration, report.setupWarning ?? null),
-    });
+    const committed = await updateIntegrationIfStill(config, integration, row);
     if (!committed) throw new Error('the integration was changed meanwhile');
   } catch (err) {
+    // The row may have been written although the answer was lost.
+    const now = await getIntegrationById(config, integration.id).catch(() => null);
+    const connectedAt = now && connectedAtBy(operation, now);
+    if (connectedAt) {
+      await finishConnect(config, operation, now, connectedAt);
+      return { ok: true, verifiedAt: connectedAt };
+    }
     // Restore the exact previous credential, then let the Worker undo the
     // provider-side webhook.
     if (hadLiveToken) {
@@ -443,29 +564,7 @@ export async function applyConnectSuccess(
     return { ok: false, rollback: true, errorCode: 'state_transition_failed' };
   }
 
-  await dropStagedSecrets(config, installationId, integration.provider);
-
-  // Connecting a channel switches it on. Only here, not when the attempt
-  // starts: a failed attempt must not switch on a channel that was off.
-  await setInstallationStatus(config, installationId, 'installed').catch((err) => {
-    console.error('[channels] could not switch the connected plugin on:', err instanceof Error ? err.message : err);
-  });
-
-  // An account that was connected all along is read from where it stopped:
-  // signing in again is how a withdrawn access is put right.
-  await startPolling(config, integration, { goOn: snapshotOf(operation).had_working_integration });
-
-  await completeOperation(config, operation.id, {
-    status: 'succeeded',
-    result: {
-      bot: { id: report.botId, username: report.username, name: report.firstName },
-      webhook_url: report.webhookUrl,
-      verified_at: verifiedAt,
-      replaced_previous_token: hadLiveToken,
-      setup_warning: report.setupWarning ?? null,
-    },
-  });
-
+  await finishConnect(config, operation, { ...integration, ...row }, verifiedAt);
   return { ok: true, verifiedAt };
 }
 
@@ -474,6 +573,9 @@ export async function applyConnectSuccess(
  * connected account stays exactly as it was, and the claim is let go so a
  * retry (or another workspace) can have the account. The reason is the
  * operation's; the row carries it only when nothing is connected.
+ *
+ * An attempt that did connect its account is finished instead: what failed
+ * was only the word of it.
  */
 export async function applyConnectFailure(
   config: ServerConfig,
@@ -482,6 +584,8 @@ export async function applyConnectFailure(
 ): Promise<void> {
   const snapshot = snapshotOf(operation);
   const integration = operation.integration_id ? await getIntegrationById(config, operation.integration_id) : null;
+  const connectedAt = integration && connectedAtBy(operation, integration);
+  if (connectedAt) return finishConnect(config, operation, integration, connectedAt);
 
   if (integration) {
     await dropStagedSecrets(config, integration.installation_id, integration.provider);
@@ -559,21 +663,33 @@ export async function requestTelegramDisconnect(
     for (const provider of BOT_PROVIDER_IDS) {
       await deletePluginSecret(config, installationId, keys(provider).live).catch(() => {});
       await dropStagedSecrets(config, installationId, provider);
+      await dropSignIn(config, installationId, provider);
     }
     return { integration: false, operation: null };
   }
 
   const slots = keys(integration.provider);
   const address = integration.public_integration_id;
+  const manual = hasManualWebhook(integration.provider);
   await dropStagedSecrets(config, installationId, integration.provider);
+  await dropSignIn(config, installationId, integration.provider);
   await releaseProviderAccount(config, integration.id).catch(() => {});
   await updateIntegration(config, integration.id, {
     status: 'disconnected',
-    ...(hasManualWebhook(integration.provider) ? {} : { webhook_registered_at: null, webhook_verified_at: null }),
+    ...(manual ? {} : { webhook_registered_at: null, webhook_verified_at: null }),
+    last_inbound_at: null,
+    last_outbound_at: null,
     last_error_code: null,
     last_error_at: null,
     ...anotherAddress(integration.provider),
-    ...setupWarningPatch(integration, null),
+    metadata: {
+      ...integration.metadata,
+      ...setupWarningMarks(integration, null),
+      // Whether what is known here still counts for the next one (connectedRow).
+      last_account_id: integration.external_account_id ?? integration.metadata?.last_account_id ?? null,
+      // A message that arrived proves the address as well as Meta's own call.
+      ...(manual ? { webhook_confirmed_at: addressConfirmedAt(integration) ?? integration.last_inbound_at } : {}),
+    },
   });
   if (findBotProvider(integration.provider)?.supportsPolling) {
     await stopPollLoop(getServiceClient(config), integration.id, 'x_poll_dm_events').catch(() => {});
@@ -708,15 +824,18 @@ export async function applyWebhookRepairResult(
     // The App secret is not what was checked here: only the next message
     // from Meta can show that it is right.
     const signatureRefused = integration.last_error_code === INVALID_SIGNATURE;
+    const marks = setupWarningMarks(integration, report.setupWarning ?? null);
     await updateIntegrationIfStill(config, integration, {
       status: 'connected',
       ...(botProvider(integration.provider).supportsWebhookRegistration
         ? { webhook_registered_at: now, webhook_verified_at: now }
         : {}),
       ...(signatureRefused ? {} : { last_error_code: null, last_error_at: null }),
-      ...setupWarningPatch(integration, report.setupWarning ?? null),
+      ...(Object.keys(marks).length ? { metadata: { ...integration.metadata, ...marks } } : {}),
     });
-    await startPolling(config, integration, { goOn: true });
+    // One that is switched off is read again when it is switched on.
+    const installation = await getInstallationById(config, integration.installation_id).catch(() => null);
+    if (installation?.status !== 'disabled') await startPolling(config, integration, { goOn: true });
     await completeOperation(config, operation.id, {
       status: 'succeeded',
       result: { repaired: true, webhook_url: report.webhookUrl ?? null },
@@ -749,7 +868,11 @@ export async function confirmManualWebhook(
   const integration = await getIntegrationByPublicId(config, input.publicIntegrationId);
   if (!integration || integration.provider !== input.provider) return false;
   const now = new Date().toISOString();
-  await updateIntegration(config, integration.id, { webhook_registered_at: now, webhook_verified_at: now });
+  await updateIntegration(config, integration.id, {
+    webhook_registered_at: now,
+    webhook_verified_at: now,
+    metadata: { ...integration.metadata, webhook_confirmed_at: now },
+  });
   return true;
 }
 
@@ -830,7 +953,7 @@ export async function telegramDiagnosticsView(
     managesWebhookExternally: hasManualWebhook(integration.provider),
     /** Messages are fetched on a timer; there is no callback address. */
     polls: findBotProvider(integration.provider)?.supportsPolling === true,
-    webhookVerifiedAt: integration.webhook_verified_at,
+    webhookVerifiedAt: hasManualWebhook(integration.provider) ? addressConfirmedAt(integration) : integration.webhook_verified_at,
     /** null while the Worker has not answered yet — never a guess. */
     probeStatus: operation?.status ?? 'unavailable',
     probeError: operation?.status === 'failed' ? operation.error_code : null,

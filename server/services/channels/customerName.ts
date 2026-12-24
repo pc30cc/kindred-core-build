@@ -22,13 +22,13 @@ export function messengerName(name: string | null, username: string | null): str
  * Whether `next`, the messenger's name for the contact now, takes the place
  * of the one the contact has: yes for a contact without a name, and for one
  * whose name is what the messenger said before. A bare number or id is no
- * name, and takes the place of none.
+ * name, and takes the place of none; a username only that of another one.
  */
 export function mayTakeMessengerName(contact: NamedByMessenger, next: string | null, userId: string | null): boolean {
   if (!next || next === contact.name) return false;
   const current = realContactName(contact.name);
   if (!current) return true;
-  if (next === userId) return false;
+  if (next === userId || (next.startsWith('@') && !current.startsWith('@'))) return false;
 
   const said = contact.metadata ?? {};
   // A contact from before these were kept: nobody can tell, so as it was then.

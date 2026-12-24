@@ -30,12 +30,10 @@ describe('POST /send-message — duplicate protection', () => {
   });
 
   it('a replay does not re-publish realtime, re-dispatch or re-attach', () => {
-    // Asserted by what each branch DOES, not by its spelling: the dispatch
-    // used to be a `const dispatch = duplicate ? … : …` and is now an
-    // if/else-if, because an attachment reply gained its own media path.
-    // Same three suppressions either way.
+    // A file whose first request stopped half-way is the one exception
+    // (src/test/integration/conversationsAudit.pg.test.ts runs it).
     expect(route).toContain("? { ok: false, reason: 'duplicate_request' as string | null }");
-    expect(route).toMatch(/if \(duplicate\)[\s\S]{0,160}already_enqueued/);
+    expect(route).toMatch(/if \(duplicate && [\s\S]{0,160}already_enqueued/);
     expect(route).toMatch(/!duplicate && parsed\.data\.attachment_id/);
   });
 

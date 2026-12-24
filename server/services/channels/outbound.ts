@@ -79,9 +79,9 @@ function chunksOf<T>(items: T[]): T[][] {
 }
 
 /** Says on each reply that it never reached the customer, and tells the open panels. */
-async function markRepliesUnsent(
+export async function markRepliesUnsent(
   config: ServerConfig,
-  input: { workspaceId: string; messageIds: string[]; reason: ChannelStopReason },
+  input: { workspaceId: string; messageIds: string[]; reason: ChannelStopReason | 'delivery_failed' },
 ): Promise<void> {
   const sb = getServiceClient(config);
   const newestOf = new Map<string, string>();

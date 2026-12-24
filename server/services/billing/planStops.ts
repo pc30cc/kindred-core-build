@@ -19,7 +19,7 @@ import type { Request, Response } from 'express';
 import type { ServerConfig } from '../../config.js';
 import { checkChannelAccess, checkModuleAccess, requireLimit } from '../../middleware/featureGating.js';
 import { setTrustedGateWorkspaceId } from '../../middleware/gateWorkspace.js';
-import { getPluginDefinition } from '../../plugins/registry.js';
+import { getPluginDefinition, type PluginDefinition } from '../../plugins/registry.js';
 import { isUnreadableEntitlementReason } from './entitlementParse.js';
 import { usageFnForLimit } from './usageResolvers.js';
 import { locksEnabled } from './locks/state.js';
@@ -31,6 +31,10 @@ export interface PlanStopTarget {
   key: string;
 }
 
+function definitionOf(providerOrPluginId: string | null | undefined): PluginDefinition | null {
+  return getPluginDefinition(providerOrPluginId === 'yahoo' ? 'yahoomail' : (providerOrPluginId ?? '')) ?? null;
+}
+
 /**
  * The plan key of a provider or plugin id: Telegram, Bale, WhatsApp,
  * Instagram, X, Gmail and Yahoo Mail are plan channels, the commerce
@@ -38,9 +42,7 @@ export interface PlanStopTarget {
  * plugin `yahoomail`. Null when nothing in the plan gates it.
  */
 export function planTargetOf(providerOrPluginId: string | null | undefined): PlanStopTarget | null {
-  if (!providerOrPluginId) return null;
-  const id = providerOrPluginId === 'yahoo' ? 'yahoomail' : providerOrPluginId;
-  const def = getPluginDefinition(id);
+  const def = definitionOf(providerOrPluginId);
   if (def?.planChannelKey) return { kind: 'channel', key: def.planChannelKey };
   if (def?.planModuleKey) return { kind: 'module', key: def.planModuleKey };
   return null;
@@ -75,10 +77,7 @@ export function clearPlanStopCache(workspaceId?: string): void {
 
 /**
  * Whether the plan in force stops `target` for the workspace: the switch is
- * on and the channel (module) check definitely says no — the override first,
- * then the plan, then the registry default, exactly as the route gates
- * decide. Cached 30 s per workspace and key (ingest runs per webhook).
- * Never throws: anything unreadable stops nothing.
+ * on and the plan does not have it.
  */
 export async function isPlanStopped(
   config: ServerConfig,
@@ -86,7 +85,16 @@ export async function isPlanStopped(
   target: PlanStopTarget | null,
 ): Promise<boolean> {
   if (!target || !workspaceId) return false;
-  if (!(await planStopsActive(config))) return false;
+  return (await planStopsActive(config)) && isOutsidePlan(config, workspaceId, target);
+}
+
+/**
+ * Whether the channel (module) check definitely says no — the override first,
+ * then the plan, then the registry default, exactly as the route gates
+ * decide. Cached 30 s per workspace and key (ingest runs per webhook).
+ * Never throws: anything unreadable is not a "no".
+ */
+async function isOutsidePlan(config: ServerConfig, workspaceId: string, target: PlanStopTarget): Promise<boolean> {
   const cacheKey = `${workspaceId}:${target.kind}:${target.key}`;
   const hit = stopCache.get(cacheKey);
   if (hit && hit.expiresAt > Date.now()) return hit.stopped;
@@ -107,9 +115,23 @@ export async function isPlanStopped(
   }
 }
 
-/** isPlanStopped for a channel provider or plugin id. */
-export function isProviderStopped(config: ServerConfig, workspaceId: string, providerOrPluginId: string | null | undefined): Promise<boolean> {
-  return isPlanStopped(config, workspaceId, planTargetOf(providerOrPluginId));
+/**
+ * isPlanStopped for a channel provider or plugin id. A mailbox is stopped by
+ * a plan without the Email Inbox too, whatever the switch says: that module's
+ * own gate closes the only page its mail can be read on. (The catalog says
+ * the same: plugins/availability.ts, isStoppedByPlan.)
+ */
+export async function isProviderStopped(
+  config: ServerConfig,
+  workspaceId: string,
+  providerOrPluginId: string | null | undefined,
+): Promise<boolean> {
+  if (await isPlanStopped(config, workspaceId, planTargetOf(providerOrPluginId))) return true;
+  if (!workspaceId || config.selfHostBillingUnlimited === true) return false;
+  for (const key of definitionOf(providerOrPluginId)?.alsoRequiresModules ?? []) {
+    if (await isOutsidePlan(config, workspaceId, { kind: 'module', key })) return true;
+  }
+  return false;
 }
 
 /** 403 body of a stopped channel: settings are kept, the plan has to come back. */

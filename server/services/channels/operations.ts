@@ -49,6 +49,7 @@ export type ProviderOperation = {
   result: Record<string, unknown> | null;
   error_code: string | null;
   error_message: string | null;
+  requested_by?: string | null;
   created_at: string;
   updated_at: string;
   completed_at: string | null;
@@ -76,43 +77,77 @@ const SIDE_BY_SIDE: ReadonlySet<ProviderOperationKind> =
 /** An open operation this old with no job behind it was never going to finish. */
 const ABANDONED_AFTER_MS = 30_000;
 
+/** The row with its account, wherever the row keeps it (SIDE_BY_SIDE). */
+function withAccount(operation: ProviderOperation): ProviderOperation {
+  if (operation.integration_id || !SIDE_BY_SIDE.has(operation.operation)) return operation;
+  const account = operation.request.integration_id;
+  return { ...operation, integration_id: typeof account === 'string' ? account : null };
+}
+
 /**
- * Closes the open operation of this kind when nobody is going to finish it:
- * its job ended without reporting back, or never existed. Such a row kept
- * the integration's one slot for this kind for good, so every later connect
- * was refused as "already in flight". True when the slot is free.
+ * Whether nobody is going to finish this open operation: its job ended
+ * without reporting back, or never existed. Such a row keeps the
+ * integration's one slot for its kind for good, so every later connect would
+ * be refused as "already in flight".
  */
-export async function releaseAbandonedOperation(
+export async function isOperationAbandoned(
+  config: ServerConfig,
+  operation: Pick<ProviderOperation, 'id' | 'integration_id' | 'created_at'>,
+): Promise<boolean> {
+  if (Date.now() - new Date(operation.created_at).getTime() < ABANDONED_AFTER_MS) return false;
+  const jobs = getServiceClient(config)
+    .from('channel_jobs')
+    .select('status')
+    .eq('job_type', 'provider_operation')
+    .filter('payload->>operation_id', 'eq', operation.id)
+    .in('status', ['pending', 'running']);
+  const { data, error } = await (operation.integration_id
+    ? jobs.eq('integration_id', operation.integration_id)
+    : jobs.is('integration_id', null)
+  ).limit(1);
+  return !error && !(data ?? []).length;
+}
+
+/** Frees the slot of this kind when its open operation was abandoned. True when it is free. */
+async function releaseAbandonedOperation(
   config: ServerConfig,
   integrationId: string,
   operation: ProviderOperationKind,
 ): Promise<boolean> {
-  const sb = getServiceClient(config);
-  const { data, error } = await sb
+  const { data, error } = await getServiceClient(config)
     .from('channel_provider_operations')
-    .select('id, created_at')
+    .select('id, integration_id, created_at')
     .eq('integration_id', integrationId)
     .eq('operation', operation)
     .in('status', ['pending', 'running'])
     .limit(1)
     .maybeSingle();
   if (error) return false;
-  const open = data as { id: string; created_at: string } | null;
+  const open = data as Pick<ProviderOperation, 'id' | 'integration_id' | 'created_at'> | null;
   if (!open) return true;
-  if (Date.now() - new Date(open.created_at).getTime() < ABANDONED_AFTER_MS) return false;
-
-  const { data: jobs, error: jobsError } = await sb
-    .from('channel_jobs')
-    .select('status')
-    .eq('integration_id', integrationId)
-    .eq('job_type', 'provider_operation')
-    .filter('payload->>operation_id', 'eq', open.id)
-    .in('status', ['pending', 'running'])
-    .limit(1);
-  if (jobsError || (jobs ?? []).length) return false;
-
+  if (!(await isOperationAbandoned(config, open))) return false;
   await completeOperation(config, open.id, { status: 'failed', errorCode: 'operation_abandoned' });
   return true;
+}
+
+/** The operations left open for at least `minAgeMs`, oldest first, that nobody is going to finish. */
+export async function listAbandonedOperations(
+  config: ServerConfig,
+  options: { minAgeMs: number; limit: number },
+): Promise<ProviderOperation[]> {
+  const { data, error } = await getServiceClient(config)
+    .from('channel_provider_operations')
+    .select('*')
+    .in('status', ['pending', 'running'])
+    .lt('created_at', new Date(Date.now() - options.minAgeMs).toISOString())
+    .order('created_at', { ascending: true })
+    .limit(options.limit);
+  if (error) throw new Error(`open operations read failed: ${error.message}`);
+  const abandoned: ProviderOperation[] = [];
+  for (const operation of ((data ?? []) as ProviderOperation[]).map(withAccount)) {
+    if (await isOperationAbandoned(config, operation)) abandoned.push(operation);
+  }
+  return abandoned;
 }
 
 /**
@@ -205,11 +240,7 @@ export async function getOperation(
     .eq('id', operationId)
     .maybeSingle();
   if (error) throw new Error(`provider operation read failed: ${error.message}`);
-  const operation = data as ProviderOperation | null;
-  if (!operation) return null;
-  if (!SIDE_BY_SIDE.has(operation.operation)) return operation;
-  const account = operation.request.integration_id;
-  return { ...operation, integration_id: operation.integration_id ?? (typeof account === 'string' ? account : null) };
+  return data ? withAccount(data as ProviderOperation) : null;
 }
 
 /**

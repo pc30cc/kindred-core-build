@@ -284,14 +284,11 @@ describe('with both mailboxes connected', () => {
 describe('a named mailbox that is not connected', () => {
   beforeEach(() => connect('yahoo'));
 
-  it('lists nothing, as an unconnected inbox always has', async () => {
-    const res = await request(app()).get(`/api/email-inbox/${WS}/threads?provider=gmail`);
-    expect(res.status).toBe(200);
-    expect(res.body).toEqual({ threads: [], nextBefore: null, syncing: false });
-  });
-
-  it('is email_not_connected everywhere else, even with the other one connected', async () => {
+  it('is email_not_connected everywhere, even with the other one connected', async () => {
     const a = app();
+    const list = await request(a).get(`/api/email-inbox/${WS}/threads?provider=gmail`);
+    expect(list.status).toBe(409);
+    expect(list.body.error).toBe('email_not_connected');
     const thread = await request(a).get(`/api/email-inbox/${WS}/threads/${GMAIL_THREAD}?provider=gmail`);
     expect(thread.status).toBe(409);
     expect(thread.body.error).toBe('email_not_connected');

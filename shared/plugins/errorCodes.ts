@@ -16,6 +16,7 @@
 export const PLUGIN_ERROR_KEYS = [
   // Anything
   'network',
+  'session_ended',
   'not_allowed',
   'rate_limited',
   'service_not_ready',
@@ -48,6 +49,7 @@ export const PLUGIN_ERROR_KEYS = [
   'worker_pending',
   'channels_worker_offline',
   'delivery_failed',
+  'file_not_accepted',
   // WhatsApp, Instagram and X
   'permission_missing',
   'account_not_subscribed',
@@ -60,6 +62,7 @@ export const PLUGIN_ERROR_KEYS = [
   'x_dm_permission_missing',
   'x_credits_exhausted',
   'x_poll_failed',
+  'x_message_refused',
   // X's own sign-in page
   'x_app_rejected',
   'x_access_denied',
@@ -76,6 +79,7 @@ export const PLUGIN_ERROR_KEYS = [
   'mail_account_in_use',
   'mail_provider_error',
   'mail_watch_failed',
+  'mail_poll_failed',
   'mail_send_failed',
   'mail_outcome_unknown',
   'mail_attachment_unreadable',
@@ -233,6 +237,8 @@ const META_KEYS: Readonly<Record<number, PluginErrorKey>> = {
   2018108: 'delivery_failed',
   2018278: 'delivery_failed',
   2534022: 'delivery_failed',
+  // The file of this one: its kind or its size.
+  131053: 'file_not_accepted',
 };
 
 function keyOfProviderCode(provider: string, code: number): PluginErrorKey | null {

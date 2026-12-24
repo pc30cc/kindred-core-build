@@ -65,6 +65,8 @@ export interface PluginAccount {
   paused: boolean;
   /** An error code the panel has words for; null while all is well. */
   problem: string | null;
+  /** The same for something it works on with, worth telling its owner (channelWarningOf). */
+  warning?: string | null;
 }
 
 export function pluginStateOf(input: {
@@ -104,7 +106,6 @@ export function isPluginConnected(state: PluginState): boolean {
 type ChannelRow = {
   status: string;
   external_account_id: string | null;
-  webhook_verified_at: string | null;
   last_inbound_at: string | null;
   last_outbound_at: string | null;
   last_error_code: string | null;
@@ -123,6 +124,16 @@ export function isChannelLinked(row: Pick<ChannelRow, 'status' | 'external_accou
 
 /** The step only the owner can do, in the provider's own dashboard, is still open. */
 export const WEBHOOK_NOT_CONFIRMED = 'webhook_not_confirmed';
+
+/**
+ * When Meta called the address its owner entered there, with the right verify
+ * token; null while it has not. The column `webhook_verified_at` does not say
+ * it: until 2026-12 a connect wrote it before Meta had called at all.
+ */
+export function addressConfirmedAt(row: Pick<ChannelRow, 'metadata'>): string | null {
+  const at = row.metadata?.webhook_confirmed_at;
+  return typeof at === 'string' ? at : null;
+}
 
 /** Meta's webhooks arrive with a signature our App secret does not explain, and are refused. */
 export const INVALID_SIGNATURE = 'invalid_signature';
@@ -147,11 +158,22 @@ export function channelProblemOf(row: ChannelRow, options: { manualWebhook: bool
   if (code === INVALID_SIGNATURE) return code;
   if (isConnectionErrorCode(code) && isAfter(row.last_error_at, row.last_outbound_at)) return pluginErrorKeyOf(code);
   if (code?.startsWith('x_poll_')) return pluginErrorKeyOf(code);
-  if (options.manualWebhook && !row.webhook_verified_at && !row.last_inbound_at) return WEBHOOK_NOT_CONFIRMED;
+  if (options.manualWebhook && !addressConfirmedAt(row) && !row.last_inbound_at) return WEBHOOK_NOT_CONFIRMED;
   const { setup_warning: warning, setup_warning_at: since } = row.metadata ?? {};
   if (typeof warning === 'string' && typeof since === 'string' && isAfter(since, row.last_inbound_at)) return warning;
   if (row.metadata?.x_old_keys === true) return 'x_keys_retiring';
   return null;
+}
+
+/**
+ * What the owner of a mailbox should know although it can be read and
+ * answered from, or null: new mail comes late (Yahoo has not let us look for
+ * a while) or unannounced (Google does not renew its alerts).
+ */
+export function channelWarningOf(row: Pick<ChannelRow, 'status' | 'last_error_code'>): string | null {
+  if (row.status !== 'connected') return null;
+  const key = pluginErrorKeyOf(row.last_error_code);
+  return key === 'mail_poll_failed' || key === 'mail_watch_failed' ? key : null;
 }
 
 function isAfter(a: string | null, b: string | null): boolean {
@@ -159,12 +181,15 @@ function isAfter(a: string | null, b: string | null): boolean {
   return !b || new Date(a).getTime() > new Date(b).getTime();
 }
 
-/** Nothing for the owner to do: connected, the handshake under way, or one slow answer. */
-const QUIET_STORE_HEALTH: readonly string[] = ['connected', 'reconnecting', 'degraded'];
-
-/** What is wrong with a connected store, or null (commerce_connections.health). */
-export function storeProblemOf(health: string | null | undefined): string | null {
-  return !health || QUIET_STORE_HEALTH.includes(health) ? null : `store_${health}`;
+/**
+ * What is wrong with a connected store, or null: its `health` and
+ * `last_error_code` in commerce_connections. `degraded` is one slow answer,
+ * which passes by itself, unless the store said that it cannot read some of
+ * its own sections.
+ */
+export function storeProblemOf(health: string | null | undefined, lastErrorCode?: string | null): string | null {
+  if (health === 'degraded') return pluginErrorKeyOf(lastErrorCode) === 'store_schema_unsupported' ? 'store_schema_unsupported' : null;
+  return !health || health === 'connected' || health === 'reconnecting' ? null : `store_${health}`;
 }
 
 /** Newest of the given times, for "last activity". */

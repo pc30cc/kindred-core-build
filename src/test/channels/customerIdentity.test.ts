@@ -3,8 +3,8 @@
  * WHO WROTE: the contact and the conversation a messenger's customer has.
  *
  *  - the name comes from the messenger until somebody of the team writes one;
- *  - a WhatsApp customer who hides their number, or shows it later, stays one
- *    contact in one conversation;
+ *  - a WhatsApp customer who hides their number, shows it later or takes
+ *    another one stays one contact in one conversation;
  *  - on Instagram, where a message carries an id and no name, the name comes
  *    with the photo, once, and the next message does not take it away.
  *
@@ -61,7 +61,8 @@ vi.mock('../../../server/services/chatRouting.js', async (importOriginal) => ({
 }));
 
 const { processInboundMessage } = await import('../../../server/services/channels/inboundProcessing.js');
-const { applyMessengerProfile, markAvatarChecked, syncTelegramContactAvatar } = await import('../../../server/services/channels/telegram/avatarSync.js');
+const { applyAddressChange } = await import('../../../server/services/channels/customerAddress.js');
+const { applyMessengerProfile, markAvatarChecked, postponeProfileFetch, syncTelegramContactAvatar } = await import('../../../server/services/channels/telegram/avatarSync.js');
 const { executeProviderOperation } = await import('../../../worker/channels/providerOperations.js');
 
 type Inbound = Parameters<typeof processInboundMessage>[1];
@@ -100,9 +101,20 @@ function ensureActiveConversation(args: Row) {
   return { data: [{ id: row.id, created: true }], error: null };
 }
 
+/** patch_conversation_metadata (135): merges, and answers with the new metadata; nothing where there is no such row. */
+function patchMetadata(args: Row) {
+  const row = conversations().find((one) => one.id === args.p_conversation_id);
+  if (!row) return { data: null, error: null };
+  row.metadata = { ...(row.metadata as Row), ...(args.p_patch as Row) };
+  return { data: row.metadata, error: null };
+}
+
 beforeEach(() => {
   state.db = createFakeServiceDb();
-  state.db.rpc = (fn, args) => (fn === 'ensure_active_conversation' ? ensureActiveConversation(args) : { data: null, error: null });
+  state.db.rpc = (fn, args) => {
+    if (fn === 'ensure_active_conversation') return ensureActiveConversation(args);
+    return fn === 'patch_conversation_metadata' ? patchMetadata(args) : { data: null, error: null };
+  };
   state.operatorEvents = [];
   state.asked = [];
 });
@@ -145,10 +157,28 @@ describe('the name', () => {
     expect(contacts()[0].name).toBe('Sara');
   });
 
-  it('is not lost to a message that came without one', async () => {
+  it('is not lost to a message that came without one, and follows the messenger again after it', async () => {
     await processInboundMessage(config, from('whatsapp', { id: NUMBER, first: 'Sara' }));
     await processInboundMessage(config, from('whatsapp', { id: NUMBER, first: NUMBER }));
     expect(contacts()[0].name).toBe('Sara');
+    expect(about(contacts()[0])).toMatchObject({ channel_first_name: 'Sara' });
+    await processInboundMessage(config, from('whatsapp', { id: NUMBER, first: 'Sara Karimi' }));
+    expect(contacts()[0].name).toBe('Sara Karimi');
+  });
+
+  it('does not give way to a username that came alone', async () => {
+    await processInboundMessage(config, from('whatsapp', { id: NUMBER, first: 'Sara' }));
+    await processInboundMessage(config, from('whatsapp', { id: NUMBER, username: 'sara.k' }));
+    expect(contacts()[0].name).toBe('Sara');
+    expect(about(contacts()[0])).toMatchObject({ channel_first_name: 'Sara', channel_username: 'sara.k' });
+    await processInboundMessage(config, from('whatsapp', { id: NUMBER, first: 'Sara Karimi', username: 'sara.k' }));
+    expect(contacts()[0].name).toBe('Sara Karimi');
+  });
+
+  it('that is only a username follows the customer to the next one', async () => {
+    await processInboundMessage(config, from('whatsapp', { id: 'US.1', ref: 'US.1', username: 'sara.k' }));
+    await processInboundMessage(config, from('whatsapp', { id: 'US.1', ref: 'US.1', username: 'sara.karimi' }));
+    expect(contacts()[0].name).toBe('@sara.karimi');
   });
 });
 
@@ -190,6 +220,74 @@ describe('a WhatsApp number that is hidden, or shown', () => {
     await processInboundMessage(config, from('whatsapp', { id: 'US.2', ref: 'US.2', first: 'Omid' }));
     expect(contacts().map((row) => row.name)).toEqual(['Sara', 'Omid']);
     expect(conversations()).toHaveLength(2);
+  });
+});
+
+describe('a WhatsApp number that was changed', () => {
+  const NEW = '15550002222';
+  const NEW_REF = 'US.2';
+  const moved = (change: Partial<Parameters<typeof applyAddressChange>[1]['change']>) => applyAddressChange(config, {
+    provider: 'whatsapp', workspaceId: WS, integrationId: 'int-1',
+    change: { from: NUMBER, fromRef: HIDDEN, to: NEW, toRef: NEW_REF, ...change },
+  });
+  const wrote = (id: string, ref: string, text: string) => processInboundMessage(config, from('whatsapp', { id, ref, first: 'Sara' }, text));
+
+  it('goes on in the same chat, with the same contact, and a reply goes to the new number', async () => {
+    await wrote(NUMBER, HIDDEN, 'before');
+    expect(await moved({})).toBe('moved');
+    expect(conversations()[0].metadata).toMatchObject({ channel_chat_id: NEW, channel_thread_key: `whatsapp:int-1:${NEW}` });
+    await wrote(NEW, NEW_REF, 'after');
+
+    expect(contacts()).toHaveLength(1);
+    expect(about(contacts()[0])).toMatchObject({ channel_identity: `whatsapp:${NEW}`, channel_user_id: NEW, channel_chat_id: NEW, channel_user_ref: NEW_REF });
+    expect(conversations()).toHaveLength(1);
+    expect((state.db.tables.conversation_messages ?? []).map((row) => row.body)).toEqual(['before', 'after']);
+  });
+
+  it('that they keep to themselves: the id reaches them, the old number no longer does', async () => {
+    await wrote(NUMBER, HIDDEN, 'before');
+    expect(await moved({ to: null })).toBe('moved');
+    expect(conversations()[0].metadata).toMatchObject({ channel_chat_id: NEW_REF });
+    await wrote(NEW_REF, NEW_REF, 'after');
+    expect([contacts().length, conversations().length]).toEqual([1, 1]);
+  });
+
+  it('finds a customer who was known only by their id', async () => {
+    await wrote(HIDDEN, HIDDEN, 'before');
+    expect(await moved({ from: NUMBER, to: null })).toBe('moved');
+    await wrote(NEW_REF, NEW_REF, 'after');
+    expect([contacts().length, conversations().length]).toEqual([1, 1]);
+  });
+
+  it('leaves a closed chat where it was', async () => {
+    await wrote(NUMBER, HIDDEN, 'before');
+    conversations()[0].status = 'closed';
+    expect(await moved({})).toBe('moved');
+    expect(conversations()[0].metadata).toMatchObject({ channel_chat_id: NUMBER });
+    await wrote(NEW, NEW_REF, 'after');
+    expect(contacts()).toHaveLength(1);
+    expect(conversations().map((row) => row.status)).toEqual(['closed', 'open']);
+  });
+
+  it('merges nobody who has written from the new number already, and knows nobody it has not seen', async () => {
+    expect(await moved({})).toBe('unknown_customer');
+    await wrote(NUMBER, HIDDEN, 'before');
+    await wrote(NEW, NEW_REF, 'already there');
+    expect(await moved({})).toBe('taken');
+    expect(contacts().map((row) => about(row).channel_user_id)).toEqual([NUMBER, NEW]);
+  });
+
+  it('is told once more when the database did not answer half-way, and then finished', async () => {
+    await wrote(NUMBER, HIDDEN, 'before');
+    const update = state.db.beforeUpdate;
+    state.db.beforeUpdate = (table) => { if (table === 'contacts') throw new Error('connection terminated'); };
+    await expect(moved({})).rejects.toThrow('connection terminated');
+    state.db.beforeUpdate = update;
+    expect(await moved({})).toBe('moved');
+    // Told a third time (Meta repeats itself), nothing is left to do.
+    expect(await moved({})).toBe('unknown_customer');
+    await wrote(NEW, NEW_REF, 'after');
+    expect([contacts().length, conversations().length]).toEqual([1, 1]);
   });
 });
 
@@ -290,6 +388,31 @@ describe('a customer without a photo', () => {
     await markAvatarChecked(config, 'c-1');
     await ask();
     expect(state.asked).toHaveLength(1);
+  });
+
+  it('whose photo could not be fetched or kept is asked for it again in an hour', async () => {
+    state.db.tables.contacts = [{ id: 'c-1', workspace_id: WS, name: null, avatar_url: null, avatar_storage_key: null, metadata: { note: 'kept' } }];
+    const about1 = { workspaceId: WS, contactId: 'c-1' };
+    const ask = async (provider: string) => {
+      state.asked = [];
+      await syncTelegramContactAvatar(config, { ...about1, provider, integrationId: 'int-1', telegramUserId: '5' });
+      return state.asked.length;
+    };
+    // Instagram owes the name as well.
+    for (const provider of ['telegram', 'instagram']) {
+      expect(await ask(provider)).toBe(1);
+      await postponeProfileFetch(config, { ...about1, provider });
+      expect(await ask(provider)).toBe(0);
+    }
+    vi.useFakeTimers({ now: Date.now() + 61 * 60_000, toFake: ['Date'] });
+    expect(await ask('instagram')).toBe(1);
+    // A photo that was kept in the meantime is not put off.
+    await markAvatarChecked(config, 'c-1');
+    await postponeProfileFetch(config, { ...about1, provider: 'telegram' });
+    expect(await ask('telegram')).toBe(0);
+    vi.setSystemTime(Date.now() + 2 * 3600_000);
+    expect(await ask('telegram')).toBe(0);
+    expect(contacts()[0].metadata).toMatchObject({ note: 'kept' });
   });
 
   it('WhatsApp, which has no photos to give and says the name itself, is never asked', async () => {

@@ -129,9 +129,9 @@ The Channels Worker polls IMAP (`yahoo_poll_inbox`, every 75 s;
   by Core first, so few mails come to that.
 - **Files** follow the mail one by one, once per message, name and content id
   (`/internal/channels/yahoo/attachment-ingest`), also when Core knew the mail
-  already. A file that ran out of tries, or that Core refuses, keeps a row
-  without a `storage_key` (migration 414), and the thread shows its name as
-  not saved.
+  already. A file that ran out of tries, that Core refuses or that the plan's
+  storage has no room for keeps a row without a `storage_key` (migration 414),
+  and the thread shows its name as not saved.
 - **A mail's time** is when Yahoo received it (INTERNALDATE), as Gmail's is,
   and never later than now. A thread's `last_message_at` only moves forward.
 - **One row, one address.** The stored mail belongs to the

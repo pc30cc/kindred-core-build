@@ -1203,9 +1203,9 @@ internalChannelsRouter.post(
         .maybeSingle();
       if (knownError) throw writeError(knownError, 'attachment unreadable');
       if (known?.storage_key) return res.json({ ok: true, already_stored: true });
-      if (req.query.failed === '1') {
-        const size = Number(req.query.size_bytes);
-        const { error } = known ? { error: null } : await sb.from('email_attachments').insert({
+      const noteMissing = async (size: number) => {
+        if (known) return;
+        const { error } = await sb.from('email_attachments').insert({
           message_id: messageId,
           workspace_id: message.workspace_id,
           filename,
@@ -1215,6 +1215,9 @@ internalChannelsRouter.post(
           content_id: contentId,
         });
         if (error) throw writeError(error, 'attachment insert failed');
+      };
+      if (req.query.failed === '1') {
+        await noteMissing(Number(req.query.size_bytes));
         return res.json({ ok: true });
       }
 
@@ -1222,10 +1225,15 @@ internalChannelsRouter.post(
       if (!bytes.byteLength) return res.status(400).json({ error: 'empty_body' });
 
       // Storage over the plan's limit blocks new files only (simple billing
-      // phase 4): the message is already kept, its file is skipped. Answered
-      // 200 so the poller neither retries nor logs it as a failure.
+      // phase 4): the message is already kept, its file is only noted.
+      // Answered 200 so the poller neither retries nor logs it as a failure;
+      // a limit that could not be read says nothing yet, and is tried again.
       const storage = await checkStorageUpload(config, message.workspace_id);
       if (!storage.allowed) {
+        if (storage.status !== 403) return res.status(502).json({ error: 'storage_limit_unreadable' });
+        await noteMissing(bytes.byteLength).catch((noteErr: Error) => {
+          console.error('[internal-channels] yahoo missing attachment not noted:', noteErr.message);
+        });
         return res.json({ ok: false, skipped: 'storage_limit', status: storage.status });
       }
 

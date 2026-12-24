@@ -403,6 +403,28 @@ suite('289f — Email Inbox replies queued once, with their files checked (real 
       expect((await receive('<files@example.test>')).json!.stored_attachments).toHaveLength(2);
       expect(await upload({ filename: 'scan.pdf' })).toEqual({ status: 200, json: { ok: true } });
       expect((await files()).filter(([name]) => name === 'scan.pdf')).toEqual([['scan.pdf', null, false, 5]]);
+
+      // Past the plan's storage the mail stays and its file is noted. A usage
+      // that cannot be read is no answer: the poller tries again.
+      const { clearLockStateCache } = await import('../../../server/services/billing/locks/state.js');
+      await q(`INSERT INTO public.billing_settings (edition, locks_enabled) VALUES ('international', true)
+               ON CONFLICT (edition) DO UPDATE SET locks_enabled = true`);
+      await q(`INSERT INTO public.workspace_usage_counters (workspace_id, period, storage_bytes)
+               VALUES ($1, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM'), $2)
+               ON CONFLICT (workspace_id, period) DO UPDATE SET storage_bytes = EXCLUDED.storage_bytes`, [ws, 1024 ** 5]);
+      clearLockStateCache();
+      try {
+        await q(`ALTER TABLE public.workspace_usage_counters RENAME TO workspace_usage_counters_away`);
+        expect((await upload({ filename: 'late.pdf' })).status).toBe(502);
+        await q(`ALTER TABLE public.workspace_usage_counters_away RENAME TO workspace_usage_counters`);
+        expect(await upload({ filename: 'late.pdf' })).toEqual({ status: 200, json: { ok: false, skipped: 'storage_limit', status: 403 } });
+        expect((await files()).filter(([, , missing]) => missing)).toEqual([[expect.stringMatching(/^late\.pdf \(.+\)$/), null, true, 5]]);
+      } finally {
+        await q(`ALTER TABLE IF EXISTS public.workspace_usage_counters_away RENAME TO workspace_usage_counters`);
+        await q(`UPDATE public.billing_settings SET locks_enabled = false WHERE edition = 'international'`);
+        await q(`DELETE FROM public.workspace_usage_counters WHERE workspace_id = $1`, [ws]);
+        clearLockStateCache();
+      }
     } finally {
       await q(`DELETE FROM public.provider_configs WHERE workspace_id = $1`, [ws]);
       rmSync(dir, { recursive: true, force: true });

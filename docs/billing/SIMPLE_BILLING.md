@@ -645,7 +645,8 @@ at the next read, without writing anything to the locked rows.
     catalog shows it as stopped. An unreadable plan stops nothing.
   - Storage: only new operator uploads are blocked (AI files, workspace
     icon, call-center avatar; 403 at the limit, 503 when unreadable); an
-    inbound Yahoo Mail attachment is skipped and its message kept.
+    inbound Yahoo Mail attachment is skipped and its message kept, with the
+    file's name shown as not saved.
   - The monthly chat quota: the widget gets `availability.quota_full` and
     shows the leave-a-message form, and those messages are kept (tag
     `over_quota`).

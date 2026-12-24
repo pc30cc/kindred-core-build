@@ -425,9 +425,9 @@ export function isTransientCoreFailure(err: unknown): boolean {
 /**
  * The checkpoint a poll may move to: past every message it read, except that
  * it stops just before the first one Core could not store for a reason that
- * may pass (and that has tries left, yahooMail.ts). The poll used to move past those too, and the mail was never
- * read again. Re-reading the ones after it is harmless: Core's upsert is
- * idempotent on the message id.
+ * may pass (and that has tries left, yahooMail.ts). The poll used to move past
+ * those too, and the mail was never read again. Re-reading the ones after it
+ * is harmless: Core's upsert is idempotent on the message id.
  */
 export function pollCheckpoint(lastUid: number | null, heldBackUids: number[]): number | null {
   if (!heldBackUids.length) return lastUid;

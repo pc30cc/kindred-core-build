@@ -58,8 +58,12 @@ const FAB_CSS = read('public/widget/runtime-fab.css');
 const SMART_CSS = (vm.runInNewContext(/var SMART_CSS = (\[[\s\S]*?\])\.join\(""\);/.exec(read('src/lib/widget/smartClient.js'))![1]) as string[]).join('');
 const SMART_REDUCED = /@media\(prefers-reduced-motion:reduce\)\{([\s\S]*)\}$/.exec(SMART_CSS)![1];
 const SMART_MAIN = SMART_CSS.slice(0, SMART_CSS.indexOf('@media(prefers-reduced-motion:reduce){'));
-/** The bubble's button as the starting commit had it, before it took the readable accent and its ink. */
-const SMART_MAIN_THEN = SMART_MAIN.replace('color:var(--gs-on-primary,#fff);', 'color:#fff;').replace('var(--gs-primary-aa,var(--gs-primary,#3b82f6))', 'var(--gs-primary,#3b82f6)');
+/**
+ * The bubble as the starting commit had it: before its button took the
+ * readable accent and its ink, and its texts their own direction.
+ */
+const SMART_MAIN_THEN = SMART_MAIN.replace('.smart-nudge .smart-title,.smart-nudge .smart-body,.smart-nudge .smart-cta{unicode-bidi:plaintext;}', '')
+  .replace('color:var(--gs-on-primary,#fff);', 'color:#fff;').replace('var(--gs-primary-aa,var(--gs-primary,#3b82f6))', 'var(--gs-primary,#3b82f6)');
 const withoutSmart = (css: string | null) => (css == null ? css : css.replace(SMART_MAIN_THEN, '').replace(SMART_REDUCED, ''));
 /** The host element's rule: no box, so a flex or grid <body> cannot hold the shell. */
 const HOST_RULE = ':host{all:initial;display:contents;}';
@@ -193,11 +197,13 @@ describe('without a style, the launcher is the starting commit\'s, byte for byte
     // And the host element has no box of its own: a rule about the page
     // around the widget (e2e/widgetHostLayout.spec.ts), not the launcher.
     // And the badge's Persian face goes by the widgets' own family name first,
-    // and the text card's corner is in px (0.9rem at 16px), whatever the page's <html> font size.
+    // and the text card's corner is in px (0.9rem at 16px), whatever the page's <html> font size;
+    // each of its lines reads by its own first letter.
     expect(after.styles.map((s) => s!.replace(HOST_RULE, ':host{all:initial;contain:layout style;}').replace('.launcher.lk-kit.square{border-radius:18px;}', '')
       .replace('.launcher.open~.smart-nudge{display:none!important;}', '')
       .replace(PHONE_SHELL, `@media(max-width:640px){${PHONE_SHELL}}`)
       .replace('24px IRANSansWY,IRANSans,', '24px IRANSans,')
+      .replace('.gs-fab-label span{unicode-bidi:plaintext;}', '')
       .replace('border-radius:14.4px;', 'border-radius:.9rem;'))).toEqual(before.styles.map(withoutSmart));
     expect(after.links).toBe(0);
   }, 20_000);

@@ -93,7 +93,7 @@ export function useRowWindow({ count, body, focused, columnsOf }: Options): { pa
     const first = Math.min(near.first, last);
     for (let chunk = 0; chunk < chunks; chunk++) {
       const from = chunk * CHUNK;
-      const before = parts.at(-1);
+      const before = parts[parts.length - 1];
       if ((chunk >= first && chunk <= last) || chunk === kept) {
         if (before && 'to' in before) before.to = from + rowsOf(chunk);
         else parts.push({ from, to: from + rowsOf(chunk) });

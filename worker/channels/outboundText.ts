@@ -16,7 +16,8 @@ import type { BotTextLimit } from '../../shared/channels/botProviders.js';
 const BORDERS: readonly RegExp[] = [
   /\n[^\S\n]*\n/g, // a paragraph
   /\n/g, // a line
-  /(?<!\p{Nd})[.!?؟؛。…]+[)\]"'»”’]*(?=\s)/gu, // a sentence (not a list's "1.")
+  // a sentence (not a list's "1."); a row of marks is read once, from its start
+  /(?:(?<![.!?؟؛。…\p{Nd}])|(?<=\p{Nd}[.!?؟؛。…]))[.!?؟؛。…]+[)\]"'»”’]*(?=\s)/gu,
   /\s/g, // a word
 ];
 

@@ -232,15 +232,15 @@ describe('ConversationAssignmentSection', () => {
     expect(sw.getAttribute('aria-checked')).toBe('false');
   });
 
-  it('a refused save is undone and said', async () => {
-    const onSave = vi.fn(async () => { throw new Error('plan_feature_denied'); });
+  it('a refused save is undone and said, in words', async () => {
+    const onSave = vi.fn(async () => { throw new Error('Feature not available on your current plan'); });
     await mount({ onSave });
     const sw = screen.getByRole('switch') as HTMLButtonElement;
     expect(sw.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(sw);
     await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
       title: 'The change was not saved',
-      description: 'plan_feature_denied',
+      description: expect.stringMatching(/^Your plan /),
       variant: 'destructive',
     })));
     expect(sw.getAttribute('aria-checked')).toBe('true');

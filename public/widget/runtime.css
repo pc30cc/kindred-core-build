@@ -135,6 +135,11 @@ textarea:focus-visible{
 /* What someone wrote (a name, a title, a line) reads by its own first letter,
    so it is cut at its end; it stays on its row's side. In every template. */
 :is(b, div, em, h1, h2, small, span)[dir='auto'] { text-align: -webkit-match-parent; text-align: match-parent; }
+/* The owner's texts: each paragraph by its own first letter, on its box's
+   side; in the welcome bubble from its own side, as in a message. */
+.home-welcome, .smart-title, .smart-body, .smart-cta, .prechat-privacy__text { unicode-bidi: plaintext; }
+.home-welcome, .smart-title, .smart-body, .prechat-privacy__text { text-align: -webkit-match-parent; text-align: match-parent; }
+.welcome-bubble { unicode-bidi: plaintext; text-align: start; }
 .gs-toast.bottom-right { right: 0; }
 .gs-toast.bottom-left { left: 0; }
 .gs-toast.visible { opacity: 1; transform: none; }

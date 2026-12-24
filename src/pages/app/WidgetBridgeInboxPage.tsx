@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Send, Settings, Globe, Loader2, MessageCircleReply, Clock, Bot, MousePointerClick } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { randomUuid } from '@/lib/uuid';
 import { useBridgeSettings, useBridgeInbox } from '@/features/widget-bridge/hooks';
 import { bridgeInboxFilters, type BridgeInboxFilter, type BridgeReplyCheck } from '../../../shared/widgetBridge';
 import { Input } from '@/components/ui/input';
@@ -81,7 +82,7 @@ export default function WidgetBridgeInboxPage() {
     const body = draft.trim();
     if (!canSend || !contact || !body) return;
     if (draftRequest.current?.body !== body || draftRequest.current?.contactId !== contact.id) {
-      draftRequest.current = { body, contactId: contact.id, id: crypto.randomUUID() };
+      draftRequest.current = { body, contactId: contact.id, id: randomUuid() };
     }
     send.mutate(draftRequest.current);
   };

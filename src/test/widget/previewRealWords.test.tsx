@@ -282,4 +282,20 @@ describe('the real states', () => {
     const off = paint('default', { view: 'home', settings: { widget_language: 'fa', fab_animation: false } });
     expect(off.doc.getElementById('gs-launcher')!.classList.contains('pulse')).toBe(false);
   });
+
+  it('the owner\'s status label, offline message and reply time as visitors read them, each by its own first letter', () => {
+    const isolated = (t: string) => `\u2068${t}\u2069`;
+    const settings = {
+      widget_language: 'fa', offline_message: 'Back at 9!', reply_time_text: 'Within an hour!',
+      availability_labels: { fa: { offline: 'تعطیلیم' }, en: { offline: 'Closed' } },
+    };
+    for (const id of ['t1', 't2'] as const) {
+      const away = text(paint(id, { view: 'offline', settings }).panel);
+      expect(away, id).toContain('تعطیلیم');
+      expect(away, id).toContain(isolated('Back at 9!'));
+      expect(text(paint(id, { view: 'home', settings }).panel), id).toContain(isolated('Within an hour!'));
+    }
+    const form = text(paint('default', { view: 'offline', settings }).panel);
+    expect(form.split('Back at 9!').length - 1).toBe(1);
+  });
 });

@@ -118,7 +118,8 @@ assigns automatically.
 
 **When a chat is routed.** At the visitor's first message, unless an AI will
 answer it (the AI is off by default; `suggest_only` never answers;
-`auto_reply_when_offline` answers only while nobody is online). When the AI
+`auto_reply_when_offline` answers only while nobody is online, and the widget
+is told so: with the team online it asks its first form at once). When the AI
 does answer, the chat is routed when it hands over. The AI answers text: a
 file sent without any hands the chat to the team there and then, unless the
 AI is composing its answer to the question before it. A message left in the

@@ -561,7 +561,9 @@ draws it with `inbox.system.closedBy` / `inbox.system.closed`.
 
 **Realtime** (`server/services/realtime/publish.ts`): the visitor's channel `ws:<ws>:conv:<cid>` carries messages
 (the closed line included), typing and seen as before, and of the operator `event` envelopes only the kinds listed in
-`WIDGET_EVENT_FIELDS`, cut to the fields the widget reads (`call:ended`, `message_reactions`); every other operator event goes to
+`WIDGET_EVENT_FIELDS`, cut to the fields the widget reads (`call:ended`, `message_reactions`), and `chat_team` `{conversation_id, team}`
+(the team has the chat, or the AI again; made from the operators' events, without who: Core ends the AI's "thinking"
+row on it, and `/poll` and `/history` say the same as `with_team`); every other operator event goes to
 `ws:<ws>:inbox` only. A new widget-visible kind must be added there with exactly its fields, pinned by a test. The
 operator typing envelope is `{actor, conversation_id, ts, name?, avatar?}`: the typing operator's public name and
 avatar (as on their messages), never an id, e-mail or role.

@@ -336,9 +336,9 @@
           // and these envelopes have no widget-facing meaning. Defensive guard
           // so future operator-only types remain forward-safe.
           if (data && data.type === 'event') {
-            // Phase 8B — the widget acts on three event kinds: `call:incoming`
-            // and `call:ended` (the call sidecar) and `message_reactions` (the
-            // runtime's hook). Every other kind (conversation_updated,
+            // Phase 8B — the widget acts on four event kinds: `call:incoming`
+            // and `call:ended` (the call sidecar), `message_reactions` and
+            // `chat_team` (the runtime's hooks). Every other kind (conversation_updated,
             // note_added, …) is silently dropped. Neither dispatch touches the
             // chat FSM or transport store.
             try {
@@ -358,6 +358,8 @@
               // A message's reactions changed: the runtime's hook (only a
               // template drawing reactions does anything with it).
               if (p && p.kind === 'message_reactions' && hooks.onReaction) hooks.onReaction(p);
+              // Who answers the chat changed: the team, or the AI again.
+              if (p && p.kind === 'chat_team' && hooks.onTeam) hooks.onTeam(p);
             } catch (_) {}
           } else if (data && data.type === 'message' && hooks.onMessage) {
             hooks.onMessage({ channel: ch, messages: [data.payload] });

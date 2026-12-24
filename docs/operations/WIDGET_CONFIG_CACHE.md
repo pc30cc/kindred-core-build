@@ -43,7 +43,9 @@ budget), `server/lib/cacheBus.ts` (cross-node invalidation),
 Computed **per request**, never cached: availability at the current time
 (business hours and personal schedules switch exactly on time), the team's
 online dots, the smart rules' `end_at` filter, the platform AI kill switch
-(15 s cache of its own), content-hashed asset URLs (2 s manifest cache),
+(15 s cache of its own), whether an AI that answers only while the team is
+away answers now (`aiAgent`, from that availability; an open page hears it as
+`ai_agent` in GET /availability), content-hashed asset URLs (2 s manifest cache),
 `apiBase` / `assetBase` from the request, the locale clamp, and everything about
 the visitor: token, cookies, origin checks.
 
@@ -177,6 +179,14 @@ offline-capture and OTP email, storage), so they never grow with identities anyo
 an address keeps the old per-(IP, workspace) cap, and everything one address
 sends one workspace, cookies or not, gets 4x it. A visitor quota can still be used up from many
 addresses (or slowly from one): the limits bound it, they do not prevent it.
+
+An AI nudge's own limits (at most per session, the gap, stop after closing,
+the paid evaluations) are counted per visit of a signed visitor, over every
+page and tab: the visit is their `visitor_sessions` row, over after 30 minutes
+away (24 hours for a visitor nothing is tracked of; the page's token for a
+browser that keeps no identity; `server/services/widget/aiNudge/session.ts`).
+The browser gets the same numbers and stops asking by itself; the server
+decides. The workspace's ceiling per day holds in any case.
 
 `config` is its own category now: an older loader asks GET /config on every
 page view, which used to drain the bootstrap bucket twice. Identities are only

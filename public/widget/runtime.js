@@ -72,6 +72,44 @@
       typeof p.pastBarHtml === 'function' && m.metadata.status === 'resolved');
   }
 
+  /**
+   * The privacy line of the visitor's forms (`p`: { text, url, consent }, `t`:
+   * the words), before it is placed: the owner's sentence or the widget's own,
+   * the policy link (https only) and the consent box. For the dashboard's live
+   * preview too (__gs_runtime.privacyLine).
+   */
+  function privacyLine(p, t) {
+    var box = document.createElement('div');
+    box.className = 'prechat-privacy';
+    box.setAttribute('data-prechat-privacy', '');
+    var line = document.createElement('p');
+    line.className = 'prechat-privacy__text';
+    line.textContent = String(p.text || t('prechatPrivacy'));
+    if (p.url && /^https:\/\//i.test(String(p.url))) {
+      var a = document.createElement('a');
+      a.href = String(p.url);
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = t('privacyPolicyLink');
+      line.appendChild(document.createTextNode(' '));
+      line.appendChild(a);
+    }
+    box.appendChild(line);
+    if (p.consent) {
+      var label = document.createElement('label');
+      label.className = 'prechat-privacy__consent';
+      var cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.setAttribute('data-prechat-consent', '');
+      var span = document.createElement('span');
+      span.textContent = t('privacyConsentLabel');
+      label.appendChild(cb);
+      label.appendChild(span);
+      box.appendChild(label);
+    }
+    return box;
+  }
+
   // The AI's built-in English name, the stored default of an agent the
   // owner never named (shared/systemMessages.ts DEFAULT_AI_AGENT_NAME). The
   // server still sends it, for the runtime.js loaded before this release,
@@ -1870,7 +1908,7 @@
   // and exposes typing/presence as no-op hooks that future drivers can fulfill.
   // ════════════════════════════════════════════════════════════════════
   function createTransport(ctx, transportStore, fsm, isPanelOpen) {
-    var subs = { message: [], typing: [], presence: [], reconnect: [], subscribed: [], connectionstate: [], seen: [], live: [], denied: [] };
+    var subs = { message: [], typing: [], presence: [], reconnect: [], subscribed: [], connectionstate: [], seen: [], live: [], denied: [], team: [], ended: [] };
     var waysBack = 0; // 'reconnect' events so far
     function on(event, fn) {
       if (!subs[event]) return function () {};
@@ -1880,6 +1918,7 @@
         if (i !== -1) subs[event].splice(i, 1);
       };
     }
+    var endedRow = null; // the closed line told last
     function emit(event, payload) {
       if (event === 'reconnect') waysBack += 1;
       // P0-4 — ONE choke point for inbound conversation frames, whatever
@@ -1888,6 +1927,13 @@
       // the chat store). `allMessages` = every frame, so unread counters and
       // call-invitation scanning still see other threads.
       if (event === 'message' && payload && payload.messages) {
+        // The conversation ended (a line after it reopened it), whether or
+        // not the template draws the row. Once: /poll brings it every time.
+        var end = payload.messages[payload.messages.length - 1];
+        if (closedRow(end) && end.id !== endedRow) {
+          endedRow = end.id;
+          emit('ended', { conversation_id: frameConversationId(end) });
+        }
         var all = Array.prototype.filter.call(payload.messages, function (m) { return !hiddenRow(m); });
         var owned = [];
         for (var f = 0; f < all.length; f++) {
@@ -2341,8 +2387,9 @@
             return isPanelOpen && isPanelOpen() ? 4000 : 20000;
           },
           getConversationId: function () { return subscribedConversation; },
-          onConversation: function (cid, status) {
+          onConversation: function (cid, status, team) {
             polledStatus = status;
+            emit('team', { conversation_id: cid, team: team });
             // P0-B — while a fresh intent is armed the poll runs without a
             // cid, so the server answers with the visitor's PREVIOUS thread.
             // Adopting it here is exactly the resurrection bug; refuse.
@@ -2581,6 +2628,8 @@
                   onPresence: function (e) { emit('presence', e); },
                   // A message's reactions changed (runtime-late.js; nothing without it).
                   onReaction: function (p) { ext('reaction', p); },
+                  // The team has the chat, or the AI has it again (server publish.ts chat_team).
+                  onTeam: function (p) { emit('team', p); },
                   // An operator read the visitor's messages (server visitorSeen.ts).
                   onSeen: function (p) { emit('seen', p); },
                   onReconnect: function () { emit('reconnect', {}); },
@@ -2803,7 +2852,7 @@
       loadConversationHistory: loadConversationHistory,
       // The visitor does not wait for the live connection ("Try again" on a
       // waiting message): polling takes over now, not after CONNECT_WAIT_MS.
-      pollNow: function () {
+      retryNow: function () {
         if (rtDriver && rtFallback && browserOnline && fallbackPolicy === 'lenient' && fsm && !fsm.isSendable() && !fsm.isOffline()) rtFallback('visitor_retry');
       },
 
@@ -2928,38 +2977,14 @@
     function privacyInto(scope, before) {
       var p = privacy();
       if (!p || !scope || scope.querySelector('[data-prechat-privacy]')) return null;
-      var box = document.createElement('div');
-      box.className = 'prechat-privacy';
-      box.setAttribute('data-prechat-privacy', '');
-      var line = document.createElement('p');
-      line.className = 'prechat-privacy__text';
-      line.textContent = String(p.text || t('prechatPrivacy'));
-      if (p.url && /^https:\/\//i.test(String(p.url))) {
-        var a = document.createElement('a');
-        a.href = String(p.url);
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        a.textContent = t('privacyPolicyLink');
-        line.appendChild(document.createTextNode(' '));
-        line.appendChild(a);
-      }
-      box.appendChild(line);
-      if (p.consent) {
-        var label = document.createElement('label');
-        label.className = 'prechat-privacy__consent';
-        var cb = document.createElement('input');
-        cb.type = 'checkbox';
-        cb.setAttribute('data-prechat-consent', '');
+      var box = privacyLine(p, t);
+      var cb = box.querySelector('[data-prechat-consent]');
+      if (cb) {
         cb.checked = privacyAccepted;
         cb.addEventListener('change', function () {
           privacyAccepted = !!cb.checked;
           if (privacyAccepted) consentError(box, '');
         });
-        var span = document.createElement('span');
-        span.textContent = t('privacyConsentLabel');
-        label.appendChild(cb);
-        label.appendChild(span);
-        box.appendChild(label);
       }
       if (before && before.parentNode === scope) scope.insertBefore(box, before);
       else scope.appendChild(box);
@@ -3477,7 +3502,12 @@
       ctx.fetchWith(ctx.apiBase + '/api/widget/availability?workspace_id=' + encodeURIComponent(ctx.workspaceId) +
         '&locale=' + encodeURIComponent(ctx.locale || 'en'), {})
         .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (j) { fetching = false; if (j && j.availability) apply(j.availability); })
+        .then(function (j) {
+          fetching = false;
+          // An AI that answers only while the team is away comes and goes with it.
+          if (j && j.ai_agent && ctx.config.aiAgent) Object.assign(ctx.config.aiAgent, j.ai_agent);
+          if (j && j.availability) apply(j.availability);
+        })
         .catch(function () { fetching = false; });
     }
     /** A fresh answer: the state, the offline mode, the labels and the offline message as the server has them now. */
@@ -5656,7 +5686,7 @@
         // soon as polling is up, whatever it failed for before; the visitor's
         // own retry starts its count over.
         updateMessageByLocalId(localId, { failReason: 'offline', failText: t('msgFailOffline'), autoTries: 0 }, onChange);
-        if (transport.pollNow) transport.pollNow();
+        if (transport.retryNow) transport.retryNow();
         return;
       }
       clearAutoResend(localId);
@@ -5721,6 +5751,7 @@
           if (rates[cid]) rates[cid].want = true;
           if (!result.failed) ext('history', cid, result);
           chatStore.set({ freshIntent: false, conversationId: cid });
+          if (callBridge.chatTeam) callBridge.chatTeam({ conversation_id: cid, team: result.withTeam });
           if (!readOnly) transport.subscribeConversation(cid);
           var st = chatStore.get();
           var first = st.historyLoading || String(st.historyFailed) === String(cid);
@@ -8224,6 +8255,8 @@
         sendChanged: function (again) {
           try { if (again ? deriveChatTabState().aiOwnsThread : lastSendFailed()) showAiThinking(); } catch (_) {}
         },
+        // What a thread's history says of who answers it (setChatTeam).
+        chatTeam: function (p) { try { setChatTeam(p); } catch (_) {} },
         // A message of the visitor's opened this conversation: the read
         // marker covers the lines already on screen (markSeenSoon below).
         threadStarted: function (cid) { markSeenSoon(cid, 1000); },
@@ -9975,10 +10008,11 @@
     var DEPT_RETRY_MS = 15000;
     var deptRetryTimer = null;
     var deptRetrying = false;
-    function visitorWriting() {
-      return !!(msgInput && msgInput.value.trim()) || !!body && Array.prototype.some.call(
+    function formTyped() {
+      return !!body && Array.prototype.some.call(
         body.querySelectorAll('[data-fb], [data-prechat]'), function (el) { return el.value !== (el.defaultValue || ''); });
     }
+    function visitorWriting() { return !!(msgInput && msgInput.value.trim()) || formTyped(); }
     /** The chat already has a thread (a new tab of an open conversation: its department was given with its first message). */
     function chatBegun() {
       return !!(chatStore.get().conversationId || (chatStore.get().messages || []).length);
@@ -11690,12 +11724,12 @@
     });
 
     // Re-render body when presence flips so fallback/normal swap takes effect.
-    // Never under a visitor typing into the leave-a-message form: it stays
-    // (the server takes the message whatever the team's state by then).
-    // (Any other repaint keeps what is typed: renderContactFallback.)
+    // Never under a visitor typing into a form (the leave-a-message or the
+    // first one): it stays (the server takes it whatever the team's state by
+    // then). (Any other repaint keeps what is typed: renderContactFallback.)
     presenceStore.subscribe(function () {
       var at = shellStore.get().activeTab;
-      if (at === 'chat' && body && Array.prototype.some.call(body.querySelectorAll('[data-fb]'), function (el) { return el.value !== (el.defaultValue || ''); })) return;
+      if (at === 'chat' && formTyped()) return;
       if (at === 'chat' || at === 'home') renderBody();
     });
 
@@ -12035,7 +12069,8 @@
     // renderAiThinkingRow() — so it reads as "the AI's reply is on its way"
     // rather than a disconnected status line. Hidden as soon as any AI/
     // operator message actually arrives (see the newCount>0 branch in
-    // transport.on('message') below), with a generous timeout as a safety
+    // transport.on('message') below), the team has the chat (setChatTeam) or
+    // it ends, with a generous timeout as a safety
     // net so a provider failure or slow handoff never leaves it stuck.
     // It has its own timer: an operator's typing bar comes and goes beside it.
     var aiThinkingTimer = null;
@@ -12051,8 +12086,26 @@
       return !!msgs.length && msgs[msgs.length - 1].status === 'failed';
     }
     // Nothing answers a message that has not gone (it waits for the
-    // connection, or was refused): the row comes when it is sent again.
-    function showAiThinking() { setAiThinking(!lastSendFailed()); }
+    // connection, or was refused): the row comes when it is sent again. Nor
+    // does the AI in a chat the team has, though nobody wrote there yet.
+    function showAiThinking() { setAiThinking(!lastSendFailed() && (!teamChat || teamChat !== String(chatStore.get().conversationId))); }
+    // The conversation the team has (taken over, assigned, handed over), as the
+    // server last said: a realtime event, /poll or the thread's history. A
+    // backend that does not say (`team` undefined) changes nothing.
+    var teamChat = null;
+    function setChatTeam(p) {
+      var cid = String((p && p.conversation_id) || '');
+      if (!cid || typeof p.team !== 'boolean') return;
+      if (p.team) {
+        teamChat = cid;
+        if (cid === String(chatStore.get().conversationId)) setAiThinking(false);
+      } else if (teamChat === cid) teamChat = null;
+    }
+    transport.on('team', setChatTeam);
+    // Nobody answers a chat that ended, until the visitor writes again.
+    transport.on('ended', function (p) {
+      if (p.conversation_id && String(p.conversation_id) === String(chatStore.get().conversationId)) setAiThinking(false);
+    });
     function hideThinkingIndicator() {
       if (typingHideTimer) { clearTimeout(typingHideTimer); typingHideTimer = null; }
       // Also clears a stray operator-typing bar, if one happened to be
@@ -12573,6 +12626,8 @@
   // The widget's own words, for the dashboard's live preview
   // (WidgetLivePreview.tsx), which paints with them instead of a copy.
   __gs_runtime.t = I18n.t;
+  // And its visitor forms carry the same privacy line.
+  __gs_runtime.privacyLine = privacyLine;
   // The panel's live preview wears the accent by the same rule (WidgetLivePreview.tsx).
   __gs_runtime.readableAccent = Util.readableAccent;
 

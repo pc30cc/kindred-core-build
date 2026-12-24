@@ -810,6 +810,7 @@ window.__gs_smart_start = function (host, config) {
     refusedAt = {};
     session.pages = (Number(session.pages) || 0) + 1;
     navGeneration++;
+    countAiVisit();
     recordJourneyPage();
     writeJson(sessionStore, sessionKey, session);
   }
@@ -820,9 +821,16 @@ window.__gs_smart_start = function (host, config) {
   // keeps them equal).
   var AI_JOURNEY_MAX_PAGES = 12;
   if (!session.journey) session.journey = [];
-  if (!session.aiFreq) {
-    session.aiFreq = { shownInSession: 0, lastShownAt: null, dismissedTopics: [], lastTopic: null, lastEngaged: false, lastFingerprint: null, lastEvalAt: null };
+  // What this tab knows of the visit's nudges. A visit is over once half an
+  // hour passed between two pages, as on the server: a tab kept open longer
+  // starts counting again.
+  function countAiVisit() {
+    if (!session.aiFreq || Date.now() - session.aiFreq.pageAt >= 1800000) {
+      session.aiFreq = { shownInSession: 0, lastShownAt: null, dismissedTopics: [], lastTopic: null, lastEngaged: false, lastFingerprint: null, lastEvalAt: null };
+    }
+    session.aiFreq.pageAt = Date.now();
   }
+  countAiVisit();
   var navGeneration = 0;
   var aiNudgeInFlight = false;
   var aiCfg = (config.smart && config.smart.aiProactive) || { enabled: false, mode: "off" };
@@ -857,12 +865,11 @@ window.__gs_smart_start = function (host, config) {
 
   // Client-side eligibility is a CHEAP pre-filter only — it exists purely
   // so a visitor navigating many pages does not trigger a network call on
-  // every single one. It intentionally does NOT know the workspace's real
-  // frequency ceilings (those stay server-side, see policy.ts) — it uses
-  // conservative local placeholders. The server independently re-runs the
-  // SAME evaluateAiProactiveEligibility function with the real, clamped
-  // policy before ever spending an AI call; this local check can only
-  // ever be MORE permissive than the server, never less safe.
+  // every single one. It counts what this tab showed against the workspace's
+  // own limits (an older server does not send them: loose placeholders). The
+  // server independently re-runs the SAME evaluateAiProactiveEligibility
+  // function, over every page and tab of the visit, before ever spending an
+  // AI call: it stays the judge.
   function aiEligibilityCheck(ctx) {
     if (!SmartEngineRef || !SmartEngineRef.evaluateAiProactiveEligibility) return null;
     if (!aiCfg.enabled || aiCfg.mode === "off") return null;
@@ -876,9 +883,9 @@ window.__gs_smart_start = function (host, config) {
     };
     var localCfg = {
       mode: aiCfg.mode,
-      maxPerSession: 5,
-      cooldownSeconds: 30,
-      stopAfterDismiss: false, // the workspace may allow another one: the server decides
+      maxPerSession: aiCfg.maxPerSession == null ? 5 : aiCfg.maxPerSession,
+      cooldownSeconds: aiCfg.cooldownSeconds == null ? 30 : aiCfg.cooldownSeconds,
+      stopAfterDismiss: aiCfg.stopAfterDismiss === true,
       stopAfterWidgetOpen: true, // no bubble shows beside an open panel; once it closes the page asks again
       stopAfterConversation: !aiCfg.duringConversation,
       mobileEnabled: true,

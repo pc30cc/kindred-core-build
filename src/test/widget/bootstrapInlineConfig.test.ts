@@ -209,6 +209,58 @@ describe('include_config: the GET /config body inline', () => {
   });
 });
 
+describe('an AI that answers only while the team is away', () => {
+  const ANSWERS = { suppressGreeting: true, visitorFacing: true, introCapable: true };
+  const SILENT = { suppressGreeting: false, visitorFacing: false, introCapable: false };
+  const mode = (value: string, teamAway: boolean) => (t: ReturnType<typeof widgetScenarioTables>) => {
+    t.ai_agent_settings[0].mode = value;
+    t.widget_settings[0].business_hours = null;
+    t.user_availability_prefs[0].force_offline = teamAway;
+  };
+  const availabilityNow = (token: string) => request(app).get(`/api/widget/availability?workspace_id=${WS}`)
+    .set('Host', 'api.test').set('Origin', SHOP_ORIGIN).set('X-Widget-Token', token);
+
+  it('the team online: the widget is told the AI does not answer; the team away: that it does', async () => {
+    await scenario({ edition: 'iran', ai: true, smart: false }, mode('auto_reply_when_offline', false));
+    const online = await bootstrapTextPlain({ workspace_id: WS, include_config: true });
+    expect(online.body.config.availability.state).toBe('online');
+    expect(online.body.config.aiAgent).toMatchObject({ ...SILENT, enabled: true, mode: 'auto_reply_when_offline', reason: 'operators_online' });
+    await scenario({ edition: 'iran', ai: true, smart: false }, mode('auto_reply_when_offline', true));
+    const away = await bootstrapTextPlain({ workspace_id: WS, include_config: true });
+    expect(away.body.config.availability.state).toBe('offline');
+    expect(away.body.config.aiAgent).toMatchObject({ ...ANSWERS, providerReady: true, reason: 'ok' });
+  });
+
+  it('nothing of it is remembered: on the same snapshot the last operator leaves on their schedule, the next page view and an open page hear it, without a query', async () => {
+    await scenario({ edition: 'iran', ai: true, smart: false }, (t) => {
+      mode('auto_reply_when_offline', false)(t);
+      t.widget_settings[0].business_hours = { enabled: true, timezone: 'UTC', weekly: { wed: [{ from: '09:00', to: '12:00' }] }, overrides: [] };
+    });
+    vi.setSystemTime(new Date('2026-10-14T11:59:50Z'));
+    const first = await bootstrapTextPlain({ workspace_id: WS, include_config: true });
+    expect(first.body.config.aiAgent).toMatchObject(SILENT);
+    expect((await availabilityNow(first.body.session_token)).body).toMatchObject({ availability: { state: 'online' }, ai_agent: SILENT });
+    holder.db.resetCalls();
+    vi.setSystemTime(new Date('2026-10-14T12:00:01Z'));
+    const next = await bootstrapTextPlain({ workspace_id: WS, include_config: true });
+    expect(next.body.config.aiAgent).toMatchObject(ANSWERS);
+    expect((await availabilityNow(first.body.session_token)).body).toMatchObject({ availability: { state: 'offline' }, ai_agent: ANSWERS });
+    // (The realtime policy keeps its own, shorter memo.)
+    expect(holder.db.calls.log.filter((l) => l !== 'from:realtime_failover_state')).toEqual([]);
+  });
+
+  it('every other mode does not ask the team: its answer is the same online and away, and an open page is not told of it', async () => {
+    for (const [value, says] of [['auto_reply_always', ANSWERS], ['auto_reply_until_human_joins', ANSWERS], ['suggest_only', SILENT]] as const) {
+      for (const away of [true, false]) {
+        await scenario({ edition: 'international', ai: true, smart: false }, mode(value, away));
+        const boot = await bootstrapTextPlain({ workspace_id: WS, include_config: true });
+        expect(boot.body.config.aiAgent, `${value}, ${away ? 'away' : 'online'}`).toMatchObject(says);
+        expect((await availabilityNow(boot.body.session_token)).body).not.toHaveProperty('ai_agent');
+      }
+    }
+  });
+});
+
 describe('unchanged answers', () => {
   it('disabled widget: {disabled, fallback} (+ protocol), no token, no config', async () => {
     await scenario({ edition: 'iran', ai: true, smart: true }, (t) => { t.widget_settings[0].enabled = false; });

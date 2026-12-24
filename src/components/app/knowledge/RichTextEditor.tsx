@@ -1,4 +1,7 @@
 import { useEffect } from 'react';
+import { useTranslation, type TranslationKey } from '@/i18n';
+import { toast } from '@/hooks/use-toast';
+import { hasPicture, isPictureOnly, linkAddress, tablesAsLines } from './pastedHtml';
 import { useEditor, EditorContent, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Link from '@tiptap/extension-link';
@@ -21,7 +24,9 @@ import {
  *
  * Both help centers keep only the tags and attributes shared/kbArticleHtml.ts
  * allows, so an extension that writes a new one (an image, a table, a
- * colour) needs it added there, or visitors never see it.
+ * colour) needs it added there, or visitors never see it. Until it has them,
+ * a pasted table is one line of text per row and a pasted picture is said to
+ * be left out (pastedHtml.ts).
  */
 
 interface RichTextEditorProps {
@@ -57,64 +62,81 @@ function ToolbarButton({
 }
 
 function Toolbar({ editor }: { editor: Editor }) {
+  const { t } = useTranslation();
+  const name = (key: string) => t(`knowledgeBase.editor.toolbar.${key}` as TranslationKey);
   const setLink = () => {
     const previous = editor.getAttributes('link').href as string | undefined;
-    const url = window.prompt('URL', previous || 'https://');
+    const url = window.prompt(name('linkPrompt'), previous || 'https://');
     if (url === null) return;
-    if (!url) {
+    if (!url.trim()) {
       editor.chain().focus().extendMarkRange('link').unsetLink().run();
       return;
     }
-    editor.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
+    const inLink = editor.isActive('link');
+    const href = linkAddress(url);
+    // With nothing to carry the link, its address is its text, and a relative one says nothing on its own.
+    const bare = editor.state.selection.empty && !inLink;
+    if (!href || (bare && /^[/#]/.test(href))) {
+      toast({ title: name('linkRefused'), description: name('linkRefusedHint'), variant: 'destructive' });
+      return;
+    }
+    if (!bare) {
+      editor.chain().focus().extendMarkRange('link').setLink({ href }).run();
+      return;
+    }
+    editor.chain().focus().insertContent([
+      { type: 'text', text: url.trim(), ...(editor.can().setLink({ href }) ? { marks: [{ type: 'link', attrs: { href } }] } : {}) },
+      { type: 'text', text: ' ' },
+    ]).run();
   };
 
   return (
     <div className="flex items-center gap-0.5 px-2 py-1.5 bg-secondary/50 border-b border-border flex-wrap">
-      <ToolbarButton title="Bold" active={editor.isActive('bold')} onClick={() => editor.chain().focus().toggleBold().run()}>
+      <ToolbarButton title={name('bold')} active={editor.isActive('bold')} onClick={() => editor.chain().focus().toggleBold().run()}>
         <Bold className="w-4 h-4" />
       </ToolbarButton>
-      <ToolbarButton title="Italic" active={editor.isActive('italic')} onClick={() => editor.chain().focus().toggleItalic().run()}>
+      <ToolbarButton title={name('italic')} active={editor.isActive('italic')} onClick={() => editor.chain().focus().toggleItalic().run()}>
         <Italic className="w-4 h-4" />
       </ToolbarButton>
-      <ToolbarButton title="Underline" active={editor.isActive('underline')} onClick={() => editor.chain().focus().toggleUnderline().run()}>
+      <ToolbarButton title={name('underline')} active={editor.isActive('underline')} onClick={() => editor.chain().focus().toggleUnderline().run()}>
         <UnderlineIcon className="w-4 h-4" />
       </ToolbarButton>
       <span className="w-px h-5 bg-border mx-1" />
-      <ToolbarButton title="Heading 2" active={editor.isActive('heading', { level: 2 })} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>
+      <ToolbarButton title={name('heading2')} active={editor.isActive('heading', { level: 2 })} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>
         <Heading2 className="w-4 h-4" />
       </ToolbarButton>
-      <ToolbarButton title="Heading 3" active={editor.isActive('heading', { level: 3 })} onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}>
+      <ToolbarButton title={name('heading3')} active={editor.isActive('heading', { level: 3 })} onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}>
         <Heading3 className="w-4 h-4" />
       </ToolbarButton>
       <span className="w-px h-5 bg-border mx-1" />
-      <ToolbarButton title="Bullet list" active={editor.isActive('bulletList')} onClick={() => editor.chain().focus().toggleBulletList().run()}>
+      <ToolbarButton title={name('bulletList')} active={editor.isActive('bulletList')} onClick={() => editor.chain().focus().toggleBulletList().run()}>
         <List className="w-4 h-4" />
       </ToolbarButton>
-      <ToolbarButton title="Numbered list" active={editor.isActive('orderedList')} onClick={() => editor.chain().focus().toggleOrderedList().run()}>
+      <ToolbarButton title={name('numberedList')} active={editor.isActive('orderedList')} onClick={() => editor.chain().focus().toggleOrderedList().run()}>
         <ListOrdered className="w-4 h-4" />
       </ToolbarButton>
       <span className="w-px h-5 bg-border mx-1" />
-      <ToolbarButton title="Link" active={editor.isActive('link')} onClick={setLink}>
+      <ToolbarButton title={name('link')} active={editor.isActive('link')} onClick={setLink}>
         <Link2 className="w-4 h-4" />
       </ToolbarButton>
-      <ToolbarButton title="Remove link" disabled={!editor.isActive('link')} onClick={() => editor.chain().focus().unsetLink().run()}>
+      <ToolbarButton title={name('removeLink')} disabled={!editor.isActive('link')} onClick={() => editor.chain().focus().unsetLink().run()}>
         <Link2Off className="w-4 h-4" />
       </ToolbarButton>
       <span className="w-px h-5 bg-border mx-1" />
-      <ToolbarButton title="Code block" active={editor.isActive('codeBlock')} onClick={() => editor.chain().focus().toggleCodeBlock().run()}>
+      <ToolbarButton title={name('codeBlock')} active={editor.isActive('codeBlock')} onClick={() => editor.chain().focus().toggleCodeBlock().run()}>
         <Code2 className="w-4 h-4" />
       </ToolbarButton>
-      <ToolbarButton title="Quote" active={editor.isActive('blockquote')} onClick={() => editor.chain().focus().toggleBlockquote().run()}>
+      <ToolbarButton title={name('quote')} active={editor.isActive('blockquote')} onClick={() => editor.chain().focus().toggleBlockquote().run()}>
         <Quote className="w-4 h-4" />
       </ToolbarButton>
-      <ToolbarButton title="Divider" onClick={() => editor.chain().focus().setHorizontalRule().run()}>
+      <ToolbarButton title={name('divider')} onClick={() => editor.chain().focus().setHorizontalRule().run()}>
         <Minus className="w-4 h-4" />
       </ToolbarButton>
       <span className="w-px h-5 bg-border mx-1" />
-      <ToolbarButton title="Undo" disabled={!editor.can().undo()} onClick={() => editor.chain().focus().undo().run()}>
+      <ToolbarButton title={name('undo')} disabled={!editor.can().undo()} onClick={() => editor.chain().focus().undo().run()}>
         <Undo2 className="w-4 h-4" />
       </ToolbarButton>
-      <ToolbarButton title="Redo" disabled={!editor.can().redo()} onClick={() => editor.chain().focus().redo().run()}>
+      <ToolbarButton title={name('redo')} disabled={!editor.can().redo()} onClick={() => editor.chain().focus().redo().run()}>
         <Redo2 className="w-4 h-4" />
       </ToolbarButton>
     </div>
@@ -122,6 +144,13 @@ function Toolbar({ editor }: { editor: Editor }) {
 }
 
 export default function RichTextEditor({ value, onChange, placeholder, dir = 'ltr', minHeightClassName = 'min-h-[320px] sm:min-h-[420px]' }: RichTextEditorProps) {
+  const { t } = useTranslation();
+  /** Says that a picture is left out; true when there is nothing else to put in. */
+  const leaveOutPicture = (data: DataTransfer | null): boolean => {
+    if (!hasPicture(data)) return false;
+    toast({ title: t('knowledgeBase.editor.toolbar.pictureRefused') });
+    return isPictureOnly(data);
+  };
   const editor = useEditor({
     extensions: [
       // Its own Link (which opens on a click) and Underline are off: the ones below are used.
@@ -137,6 +166,10 @@ export default function RichTextEditor({ value, onChange, placeholder, dir = 'lt
         class: `prose prose-sm dark:prose-invert max-w-none focus:outline-none px-4 py-3 ${minHeightClassName}`,
         dir,
       },
+      transformPastedHTML: tablesAsLines,
+      handlePaste: (_view, event) => leaveOutPicture(event.clipboardData),
+      // Unhandled, the browser opens a dropped picture in place of the page.
+      handleDrop: (_view, event) => leaveOutPicture(event.dataTransfer),
     },
   });
 

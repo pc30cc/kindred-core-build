@@ -33,7 +33,7 @@ import {
 } from '../services/knowledge-base/locks.js';
 import type { KbQuotaAllow } from '../services/billing/kbArticleQuota.js';
 import { insertWithinPlanLimit } from '../services/billing/planLimitedInsert.js';
-import { kbArticleSlug, kbSlugHasName } from '../../shared/kbArticleSlug.js';
+import { KB_TITLE_MAX, kbArticleSlug, kbSlugHasName } from '../../shared/kbArticleSlug.js';
 
 export const knowledgeBaseRouter: Router = express.Router();
 
@@ -43,7 +43,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const KB_ARTICLE_STATUSES = ['draft', 'published', 'archived'] as const;
 
 const articleInputSchema = z.object({
-  title: z.string().trim().min(1).max(300),
+  title: z.string().trim().min(1).max(KB_TITLE_MAX),
   // Empty or absent: made from the title (withFreeSlug).
   slug: z.string().trim().max(300).default(''),
   content: z.string().max(500_000).default(''),

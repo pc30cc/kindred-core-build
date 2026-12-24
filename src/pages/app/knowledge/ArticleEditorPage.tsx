@@ -7,7 +7,7 @@ import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useKBArticle, useCreateKBArticle, useUpdateKBArticle, useKBLockedText, useKBPermissions, isKBArticleLocked } from '@/hooks/useKnowledgeBase';
 import { KnowledgeBaseApiError } from '@/lib/knowledge-base-api';
-import { kbArticleSlug, kbSlugHasName } from '../../../../shared/kbArticleSlug';
+import { KB_TITLE_MAX, kbArticleSlug, kbSlugHasName } from '../../../../shared/kbArticleSlug';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -153,6 +153,14 @@ export default function ArticleEditorPage() {
    */
   const handleSave = async () => {
     if (readOnly) return;
+    if (form.title.trim().length > KB_TITLE_MAX) {
+      toast({
+        title: t('knowledgeBase.editor.saveFailed'),
+        description: t('knowledgeBase.editor.titleTooLong', { max: KB_TITLE_MAX }),
+        variant: 'destructive',
+      });
+      return;
+    }
     // NOTE: `used_by_ai` is intentionally NOT part of the payload so editing
     // an article never overwrites the AI-consumption flag.
     const payload: KnowledgeBaseArticleInput = {

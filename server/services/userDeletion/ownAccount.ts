@@ -10,8 +10,8 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { publishCacheInvalidation } from '../../lib/cacheBus.js';
-import { endTeamCallsOfMember } from '../calls/teamCallLifecycle.js';
 import { invalidateDepartmentCache } from '../calls/departments.js';
+import { takeMemberOutOfCalls } from '../calls/memberCalls.js';
 import { afterMemberReleased, releasedConversationIds } from '../chatRouting.js';
 import { runInBackground } from '../jobs/background.js';
 import { disconnectMember } from '../realtime/memberConnections.js';
@@ -69,7 +69,7 @@ export type OwnAccountDeletion = { ok: true } | { ok: false; error: 'owns_worksp
 /**
  * A person's own account, whole or not at all. The caller has checked who
  * asks. A refusal changes nothing; a failure throws and changes nothing but
- * their live colleague calls. An account that is gone already is `ok`:
+ * their part of a live call. An account that is gone already is `ok`:
  * deleted is what was asked for.
  */
 export async function deleteOwnAccount(config: ServerConfig, userId: string): Promise<OwnAccountDeletion> {
@@ -77,13 +77,10 @@ export async function deleteOwnAccount(config: ServerConfig, userId: string): Pr
 
   // Their colleague calls end now, while the account the calls name still
   // exists: the colleague's phones stop ringing, or the colleague is not left
-  // in an empty room (docs/operations/TEAM_CALLS.md). Best effort: a failed
-  // read never keeps an account somebody asked to delete.
-  try {
-    await endTeamCallsOfMember(config, userId);
-  } catch (err) {
-    console.warn('[account] delete: ending team calls failed', err instanceof Error ? err.message : err);
-  }
+  // in an empty room (docs/operations/TEAM_CALLS.md). They leave the visitor
+  // calls they are in too. Best effort: a failed read never keeps an account
+  // somebody asked to delete.
+  await takeMemberOutOfCalls(config, userId, null);
 
   // A photo from before the key column is outside users/<id>/, and only these
   // rows say where it is.

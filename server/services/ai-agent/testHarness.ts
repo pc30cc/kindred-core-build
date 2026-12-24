@@ -24,6 +24,7 @@ import { classifyClarifyingReply, resolveClarificationPolicy } from './clarifica
 import { saysNoInformation } from './policy.js';
 import { buildSystemPrompt, buildUserPrompt } from './prompt.js';
 import { detectLimitErrorReason } from './limitHandoff.js';
+import { firstMessageReplyLocale } from './replyLanguage.js';
 import { firstTurnSignals } from './previewTurn.js';
 import { loadPromptInputs } from './promptInputs.js';
 import { resolveAIConfig, executeAICompletion } from '../ai/index.js';
@@ -183,7 +184,8 @@ export async function runDryRunTest(
   const callLLM = input.callLLM !== false;
   const safetyNotes: string[] = [];
   const settings = await getOrCreateSettings(config, input.workspaceId);
-  const locale = input.locale || settings.allowed_locales?.[0] || 'en';
+  // Without a language of its own a test is answered as a visitor who writes the same is.
+  const locale = input.locale || await firstMessageReplyLocale(config, input.workspaceId, settings, input.message);
 
   let hybrid: HybridRetrievalResult;
   try {

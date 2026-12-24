@@ -18,7 +18,7 @@ import { resolvePlaygroundModel } from '../../services/ai/playgroundModel.js';
 import { isValidModelId } from '../../../shared/ai/modelCatalog.js';
 import { maySeeModelNames, reasonWithoutModelNames, withoutModelNames } from '../../services/ai/modelNames.js';
 import type { AIConfig } from '../../../shared/ai/types.js';
-import { loadWorkspaceDefaultLocale } from '../../services/ai-agent/replyLanguage.js';
+import { firstMessageReplyLocale, loadWorkspaceDefaultLocale } from '../../services/ai-agent/replyLanguage.js';
 import { getOrCreateSettings } from '../../services/ai-agent/settings.js';
 import { runPlayground } from '../../services/ai-agent/playground.js';
 import { retrieveHybridSources } from '../../services/ai-agent/retrievalHybrid.js';
@@ -160,7 +160,7 @@ internalQaRouter.post('/playground/test', requireModule('ai_assistant'), async (
     const result = await runPlayground(config, {
       workspaceId,
       question,
-      locale: locale || 'en',
+      locale: locale || await firstMessageReplyLocale(config, workspaceId, await getOrCreateSettings(config, workspaceId), question),
       guidanceOverride,
       modelConfig,
     });
@@ -220,13 +220,14 @@ internalQaRouter.post('/debug/retrieval', async (req: Request, res: Response) =>
   }
 
   try {
+    const language = locale || await firstMessageReplyLocale(config, workspaceId, await getOrCreateSettings(config, workspaceId), message);
     const hybrid = await retrieveHybridSources(config, {
       workspaceId,
       originalMessage: message,
       retrievalQuery: message,
       expandedQuery: message,
-      responseLanguage: locale || 'en',
-      inputLanguage: locale || 'en',
+      responseLanguage: language,
+      inputLanguage: language,
       limit: 8,
       pageContext: pageContext ? {
         currentPageUrl: pageContext.currentPageUrl ?? null,

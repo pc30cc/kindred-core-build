@@ -7,6 +7,7 @@
  *   - the assistant always answers now (answerStrategy.ts), so "no answer" is
  *     a reply that says it has no confirmed information, and "clarification"
  *     one that asks back;
+ *   - a test without a language of its own is answered in its visitor's;
  *   - with "Call the AI model" off there is no reply: the search and the
  *     strategy alone are judged.
  */
@@ -28,6 +29,10 @@ vi.mock('../../../server/services/ai-agent/retrievalHybrid.js', async (importOri
   retrieveHybridSources: async () => ({
     sources: h.sources, hybridUsed: true, retrievalDebug: {}, excludedSummary: {}, pageContextDebug: null,
   }),
+}));
+vi.mock('../../../server/services/platformRegion.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/services/platformRegion.js')>()),
+  getPlatformAllowedLocales: async () => ['en', 'fa', 'tr'],
 }));
 vi.mock('../../../server/services/ai/index.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/ai/index.js')>()),
@@ -91,6 +96,26 @@ describe('the prompt of a test is the prompt of a visitor’s turn', () => {
     h.settings.allow_clarifying_questions = false;
     await turn('…');
     expect(h.prompts[0]).toContain('Do not ask a clarifying question.');
+  });
+});
+
+describe('the language of a test is the one its visitor would be answered in', () => {
+  const language = async (message: string, locale?: string) => {
+    h.sources = [];
+    const { prompt_preview: prompt } = await runDryRunTest({} as never, { workspaceId: WS, message, locale, callLLM: false });
+    return prompt?.system.split('\n').find((line) => /Persian|Turkish|English/.test(line));
+  };
+  it.each([
+    ['هزینهٔ ارسال به شیراز چقدر است؟', 'Persian'],
+    ['Kargo ücreti ne kadar, kaç günde gelir?', 'Turkish'],
+    ['How much is shipping to the north of the country?', 'English'],
+  ])('%s', async (message, expected) => {
+    h.settings.allowed_locales = ['en', 'fa', 'tr'];
+    expect(await language(message)).toContain(expected);
+  });
+  it('a language of its own stays', async () => {
+    h.settings.allowed_locales = ['en', 'fa', 'tr'];
+    expect(await language('How much is shipping to the north of the country?', 'tr')).toContain('Turkish');
   });
 });
 

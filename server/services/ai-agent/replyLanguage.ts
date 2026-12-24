@@ -23,6 +23,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { getPlatformAllowedLocales } from '../platformRegion.js';
 import type { ReplyLanguage } from './settings.js';
 import { decideResponseLanguage, detectInputLanguageDetailed } from './language.js';
 
@@ -203,4 +204,20 @@ export async function visitorReplyLocale(
     conversationShownLocale(config, workspaceId, conversationId, allowList),
   ]);
   return { locale: decide('', data || {}, shown).responseLanguage, sure: false };
+}
+
+/**
+ * The language a visitor who opens a conversation with this message is
+ * answered in, for the test tools: the workspace's default when it pins it,
+ * else visitorReplyLocale's.
+ */
+export async function firstMessageReplyLocale(
+  config: ServerConfig,
+  workspaceId: string,
+  settings: { instructions?: unknown; allowed_locales?: readonly string[] | null },
+  message: string,
+): Promise<string> {
+  const allowList = visitorAllowList(settings.allowed_locales, await getPlatformAllowedLocales(config));
+  return await workspaceDefaultReplyLocale(config, workspaceId, settings, allowList)
+    || (await visitorReplyLocale(config, workspaceId, [message], allowList)).locale;
 }

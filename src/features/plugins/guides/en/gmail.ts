@@ -16,34 +16,36 @@ const guide: PluginGuide = {
     },
     {
       title: 'Know when a new email arrives',
-      body: 'The {{brand}} mobile app tells you about new email, without the sender or the text, so nothing shows on your lock screen.',
+      body: 'The {{brand}} mobile app tells you about new email. The notification shows neither the sender nor the text, so nobody can read them on your lock screen.',
     },
   ],
   requirements: [
-    'The Gmail or Google Workspace account your customers write to, and a way to sign in to it in this browser.',
-    'If a company or school manages the account, its Google Workspace admin may first have to allow our app. How to do that is further down in this guide.',
+    'The Gmail or Google Workspace account your customers write to. You need to be able to sign in to it in this browser.',
+    'If a company or school manages the account, its Google Workspace admin may first have to allow our app. How to do that is in the guide, under **If something goes wrong**.',
     'The owner or admin role in this workspace.',
   ],
   steps: [
     {
       title: 'Sign in with Google',
       body: [
-        'The button below opens Google’s own sign-in page. You type your password there; we never see it.',
+        'If you have not installed the plugin yet, press **Install** at the top of this page first.',
+        'The **Connect with Google** button opens Google’s own sign-in page. You type your password there; we never see it.',
       ],
       slot: 'connect',
     },
     {
       title: 'Choose the right account',
       body: [
-        'Google lists the accounts you use in this browser.',
-        'If your business mailbox is not on the list, press **Use another account** and sign in with it.',
+        'Google lists the accounts you use in this browser. Choose the one your customers write to.',
+        'If it is not on the list, press **Use another account** and sign in with it.',
       ],
     },
     {
       title: 'Allow both permissions',
       body: [
-        'Google shows two permissions: one to read and manage your emails, one to send them. Tick both and press **Continue**.',
-        'Your browser comes back to this page by itself. Finish the sign-in within 15 minutes and in this same browser.',
+        'Google shows two permissions: **Read, compose, and send emails from your Gmail account** and **Send email on your behalf**.',
+        'Tick both and press **Continue**.',
+        'Your browser comes back to this page by itself, and the status turns to **Active**. Finish the sign-in within 15 minutes and in this same browser.',
       ],
     },
     {
@@ -56,7 +58,7 @@ const guide: PluginGuide = {
   ],
   check: [
     'At the top of this page you see **Active** and your email address.',
-    '**Email Inbox** shows the same emails you have in Gmail.',
+    '**Email Inbox** shows the same emails as Gmail’s inbox.',
     'The test email appeared in the panel within a minute, and your reply reached the sender.',
   ],
   turnOff: [
@@ -73,8 +75,8 @@ const guide: PluginGuide = {
     'A workspace holds one Gmail mailbox, and a mailbox works in one workspace only.',
     'Only the owner and the admins of this workspace see the Email Inbox.',
     'Replies can carry files, up to 20 MB for all the attachments of an email together.',
-    'A new email written in the panel cannot carry files, Cc or Bcc yet. Reply all and forward are possible in Gmail only.',
-    'On the web, the panel shows Gmail’s inbox. Spam and archived emails are in Gmail itself.',
+    'In the web panel you cannot yet add files, Cc or Bcc to a new email, reply to all, or forward an email. All of this works in the {{brand}} mobile app and in Gmail itself.',
+    'The web panel shows Gmail’s inbox only. Spam, the archive and other folders are in the {{brand}} mobile app and in Gmail itself.',
     'The AI assistant does not read or answer emails.',
   ],
   privacy: [
@@ -85,16 +87,16 @@ const guide: PluginGuide = {
   ],
   problems: [
     {
-      title: 'Google says your organisation’s admin has blocked access',
-      body: 'An organisation manages this account, and the error is `admin_policy_enforced`. Its Google Workspace admin opens the [Admin console](https://admin.google.com), goes to **Security → Access and data control → API controls**, and in **App access control** sets our app to **Trusted**. Then connect again.',
+      title: 'Google says your organization’s admin has blocked access',
+      body: 'An organization manages this account, and the error is `admin_policy_enforced`. Its Google Workspace admin opens the [Admin console](https://admin.google.com), goes to **Security → Access and data control → API controls**, opens the list of apps under **App access control**, adds our app by the name Google showed you and sets it to **Trusted**. It can take up to 24 hours to take effect. Then connect again.',
     },
     {
       title: 'Google warns that it has not verified this app',
-      body: 'The warning is about our app, not about your account. Contact support before you go on, and we will tell you where it stands.',
+      body: 'The warning is about our app, not about your account. Contact support before you go on.',
     },
     {
-      title: 'After signing in it says a permission is missing',
-      body: 'One of the two Gmail boxes was not ticked on Google’s page. Press **Connect with Google** again and tick both.',
+      title: 'After signing in it says one of the permissions was not given',
+      body: 'One of the two permissions was not ticked on Google’s page. Press **Connect with Google** again and tick both.',
     },
     {
       title: 'It says the time to sign in ran out',
@@ -106,15 +108,15 @@ const guide: PluginGuide = {
     },
     {
       title: 'It worked, and now it says access was withdrawn',
-      body: 'This usually follows a changed Google password, or our access being removed in the Google account. Press **Reconnect** and choose the same mailbox.',
+      body: 'This usually follows a changed Google password, or our access being removed in the Google account. Press **Reconnect** and choose the same mailbox. If it happens again within days, contact support.',
     },
     {
       title: 'An email is in Gmail but not in the panel',
-      body: 'Emails in spam, in the archive or in another folder are not shown here. Move the email back to the inbox in Gmail.',
+      body: 'The web panel shows the inbox only. If the email is in spam, in the archive or in another folder, open it in the {{brand}} mobile app or move it back to the inbox in Gmail.',
     },
     {
       title: 'An email is not sent',
-      body: 'Look at the size of the attachments: together they have to stay under 20 MB. If you have sent a lot today, you may have reached Gmail’s own daily limit; wait until tomorrow.',
+      body: 'Check the size of the attachments: together they can be up to 20 MB. If you have sent a lot today, you may have reached Gmail’s own daily limit; wait until tomorrow.',
     },
   ],
   faq: [
@@ -136,10 +138,10 @@ const guide: PluginGuide = {
     },
     {
       title: 'How many Gmail mailboxes can I connect?',
-      body: 'One in each workspace. To connect a different one, disconnect the current mailbox first or use another workspace.',
+      body: 'One in each workspace. To connect a different one, press **Disconnect** on this page first, or use another workspace.',
     },
     {
-      title: 'Does disconnecting Gmail also end Search Console?',
+      title: 'Does disconnecting Gmail also disconnect Search Console?',
       body: 'No. If the same Google account is connected to Search Console in the SEO section, that connection stays.',
     },
   ],

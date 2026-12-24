@@ -25,6 +25,7 @@ export function guideParamsOf(pluginId: string, locale: Locale): PluginGuidePara
     case 'opencart':
       return {
         label: COMMERCE_PLUGIN_NAMES.openCart[locale],
+        labelLatin: COMMERCE_PLUGIN_NAMES.openCart.en,
         module: COMMERCE_PLUGIN_NAMES.openCartModule[locale],
         code: COMMERCE_PLUGIN_DOWNLOADS.openCartCode,
       };

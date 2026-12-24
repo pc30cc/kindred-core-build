@@ -36,14 +36,14 @@ const guide: PluginGuide = {
     {
       title: 'Create a bot and name it',
       body: [
-        'Send `/newbot`. If you already have a bot, go to step 4.',
+        'If you already have a bot, go to step 4. Otherwise send `/newbot`.',
         'Send the name customers will see at the top of the chat, for example your shop’s name. You can change it later.',
       ],
     },
     {
       title: 'Choose a username for the bot',
       body: [
-        'Use only Latin letters, numbers and underscores, and end it with `bot`, for example `myshop_bot`',
+        'Use at least five characters: Latin letters, numbers and underscores (`_`) only. End it with `bot`, for example `myshop_bot`',
         'If the username is already taken, send another one.',
         'The bot’s link is made from this username, so pick something short that you will keep.',
       ],
@@ -60,15 +60,15 @@ const guide: PluginGuide = {
     {
       title: 'Enter the token here',
       body: [
-        'Enter the token on this page and press **Connect**.',
-        'It usually takes a few seconds, sometimes up to a minute. Once you see the bot’s name, it is connected.',
+        'If you have not installed the plugin yet, press **Install** at the top of this page first. Then enter the token on this page and press **Connect**.',
+        'It usually takes a few seconds, sometimes a minute or two. Once you see the bot’s name, it is connected.',
       ],
       slot: 'connect',
     },
     {
       title: 'Send a test message',
       body: [
-        'From another Telegram account, open your bot’s link, for example `https://t.me/myshop_bot`',
+        'With your own Telegram account, open the bot’s link, for example `https://t.me/myshop_bot`',
         'Press **Start**, then write a message.',
         'The message should appear in the **Inbox**. Answer it there and check that the reply arrives in Telegram.',
       ],
@@ -76,7 +76,7 @@ const guide: PluginGuide = {
     {
       title: 'Share the bot’s link with your customers',
       body: [
-        'Put the link on your website, in your Instagram bio, in your email signature and on your business card.',
+        'Copy the link in the **Connection** section of this page. Put it on your website, in your Instagram bio, in your email signature and on your business card.',
         'Fill in the bot’s name and description in the **Profile** section of this page. You set its photo in BotFather with `/setuserpic`.',
       ],
     },
@@ -89,7 +89,7 @@ const guide: PluginGuide = {
   turnOff: [
     'The bot stays on Telegram, but its messages do not come here and nobody gets a reply, neither from the team nor from the AI assistant.',
     'Messages customers send to the bot in the meantime are not kept and do not arrive after you switch it on again.',
-    'Earlier chats and your settings stay. Switch it on and the bot works again, without connecting it anew.',
+    'Earlier chats and your settings stay. Switch it on and the bot works as before; you do not have to connect it again.',
   ],
   remove: [
     'The bot is disconnected from this workspace and its token is deleted from our servers.',
@@ -120,7 +120,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Customers’ messages do not reach the Inbox',
-      body: 'First check that the plugin is switched on. Then check the connection in the **Connection** section and repair it if it shows a problem. If you also gave this bot to another service or program, remove it there: a bot works with one service at a time.',
+      body: 'First check that the plugin is switched on. Then press **Check connection** in the **Connection** section and, if it shows a problem, **Repair**. If you also gave this bot to another service or program, remove it there: a bot works with one service at a time.',
     },
     {
       title: 'One customer does not get your replies',
@@ -128,17 +128,17 @@ const guide: PluginGuide = {
     },
     {
       title: 'The bot worked and suddenly stopped',
-      body: 'Its token was replaced or revoked in BotFather. Get the new token from BotFather and replace it in the **Connection** section. Your chats and settings stay as they are.',
+      body: 'Its token was replaced or revoked in BotFather. Get the new token from BotFather and enter it in the **Connection** section with **Replace the token**. Your chats and settings stay as they are.',
     },
     {
       title: 'The chat says a customer’s file could not be received',
-      body: 'It was larger than 20 MB, its type is not accepted, or your plan’s storage is full. The message itself says which. Ask the customer to send the file as an image or a smaller PDF.',
+      body: 'It was larger than 20 MB, its type is not accepted, or your plan’s storage is full. The message itself says which. Ask the customer to send the file as an image or a smaller PDF. If the storage is full, choose a larger plan or delete files you no longer need under **Files** in the **Knowledge Base**.',
     },
   ],
   faq: [
     {
       title: 'I lost the bot’s token. What now?',
-      body: 'Send `/mybots` to BotFather, choose the bot and press **API Token**. If someone else may have the token, also press **Revoke current token**. The old token stops working at once, so replace it in the **Connection** section with the new one.',
+      body: 'Send `/mybots` to BotFather, choose the bot and press **API Token**. If someone else may have the token, also press **Revoke current token**. The old token stops working at once, so get the new one and enter it in the **Connection** section with **Replace the token**.',
     },
     {
       title: 'Can I connect a bot I already have?',
@@ -162,7 +162,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'What is the difference between switching off, disconnecting and removing?',
-      body: 'Switching off is for a while: the connection stays, and nothing is received or sent. Disconnecting deletes the token, so that you can connect another bot. Removing does the same and also takes the plugin out of this workspace. Your chats and settings stay in all three cases.',
+      body: 'Switching off is for a while: the connection stays, but nothing is received or sent. Disconnecting deletes the token, so that you can connect another bot. Removing does the same and also takes the plugin out of this workspace. Your chats and settings stay in all three cases.',
     },
   ],
 };

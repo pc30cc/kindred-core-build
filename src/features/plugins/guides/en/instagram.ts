@@ -21,8 +21,10 @@ const guide: PluginGuide = {
   ],
   requirements: [
     'A professional Instagram account (Business or Creator). You do not need a Facebook Page.',
-    'A Facebook account registered at [Meta for Developers](https://developers.facebook.com/), and a **Business portfolio** at Meta.',
-    'The addresses of your website’s privacy policy and terms of service. Meta asks for them before the app can go live.',
+    'A Facebook account registered at [Meta for Developers](https://developers.facebook.com/). If your Facebook is not in English, switch it to English for the set-up, so that the buttons have the names used here.',
+    'A **Business portfolio**, which is your business’s account at Meta. If you have none, open [business.facebook.com](https://business.facebook.com/) and press **Create a business portfolio** in the menu at the top left.',
+    'The addresses of your website’s privacy policy and terms of service. Meta asks for both, and the privacy policy has to say how someone can have their data deleted.',
+    'A computer, if you have one at hand: copying several values between Meta’s pages and this one is hard on a phone.',
     'The owner or admin role in this workspace.',
   ],
   steps: [
@@ -31,65 +33,71 @@ const guide: PluginGuide = {
       body: [
         'In the Instagram app, open your profile and then the menu at the top.',
         'Go to **Messages and story replies**, then **Message controls**.',
-        'Under **Connected tools**, switch on **Allow access to messages**.',
+        'Under **Connected tools**, switch on **Allow access to messages**. If you do not see it, go on and look again once you have created the token.',
       ],
     },
     {
       title: 'Create your app at Meta',
       body: [
+        'An app here is an entry in Meta’s dashboard that allows the connection, not an app on a phone. You do not have to program anything.',
         'Open [My Apps](https://developers.facebook.com/apps), sign in with Facebook and press **Create App**.',
+        'Enter a name for the app and your email address.',
         'Choose the use case **Manage messaging & content on Instagram**.',
-        'Be sure to choose your business’s **Business portfolio**. Without it, the tab you need in the next step is missing.',
+        'Be sure to choose your business’s **Business portfolio**. Without it, the tab you need in the next step is missing. On the last screen, press **Create app**. The app’s dashboard opens.',
       ],
     },
     {
       title: 'Set up the token',
       body: [
         'In your app, go to **Use cases**, then **Customize**, and open the tab **API setup with Unified login**.',
-        'Press **Create new configuration**. Choose **System-user access token** as the token type and **Never** as the expiration.',
-        'Make sure the permissions `instagram_basic` and `instagram_manage_messages` are selected, then save.',
+        'Press **Create new configuration** and choose **System-user access token** as the token type.',
+        'If the expiration offers **Never**, choose it. If it only offers 60 days, create a new token before they are over and enter it in the **Connection** section. Otherwise the connection stops working.',
+        'The permissions `instagram_basic` and `instagram_manage_messages` have to be selected. If they are not, add them with **Edit permissions**. Then save.',
+        'If it asks for a **Redirect URL**, enter your website’s https address.',
       ],
     },
     {
       title: 'Add your Instagram account to the app',
       body: [
-        'In the app’s menu, open **App roles** and add your business’s Instagram account as **Instagram Tester**.',
+        'In the app’s menu, go to **App roles**, then **Roles**, and press **Add People**. Choose **Instagram Tester**, enter your business’s Instagram username and press **Add**.',
         'Sign in to [Instagram’s website](https://www.instagram.com/) with that account and go to **Settings**, **Website permissions**, then **Apps and websites**.',
         'Accept the invitation in the **Tester invites** tab.',
       ],
     },
     {
-      title: 'Copy the token, the account ID and the **App secret**',
+      title: 'Copy the token and the account ID',
       body: [
-        'Go back to **API setup with Unified login**, press **Generate token** and finish the sign-in.',
-        'Copy the token right away. It is not shown again.',
-        'Also copy the Instagram account ID, a number that starts with `1784`',
-        'Go to **App settings**, then **Basic**, press **Show** next to **App secret** and copy the value.',
+        'Go back to **API setup with Unified login**, press **Generate token** and finish the sign-in. If it asks for an **Ad account**, you can skip that.',
+        'Copy the token right away and keep it until you are done. It is not shown again.',
+        'Also copy the Instagram account ID. It is a number that starts with `1784`.',
+      ],
+    },
+    {
+      title: 'Copy the **App secret** and publish the app',
+      body: [
+        'In the app’s menu, go to **App settings**, then **Basic**.',
+        'Next to **App secret**, press **Show** and copy the value. It lets us make sure that every message we receive really comes from Meta.',
+        'On the same page, fill in and save **Privacy Policy URL**, **Terms of Service URL**, **User data deletion**, **App icon** (a square picture of 1024 × 1024 pixels) and **Category**.',
+        'For **User data deletion**, choose **Data deletion instructions URL**. If your privacy policy explains how data is deleted, its address will do.',
+        'Open **Publish** in the app’s menu, complete whatever is still on the list and press **Go live** (on some screens **Publish**). Until the app is published, Meta does not send customers’ messages.',
       ],
     },
     {
       title: 'Enter the values here',
       body: [
-        'Enter the account ID, the token and the **App secret** on this page. Leave the Facebook Page ID empty.',
-        'Press **Connect**.',
+        'If you have not installed the plugin yet, press **Install** at the top of this page first. Then enter the account ID, the token and the **App secret** on this page. Leave **Facebook Page ID** empty.',
+        'Press **Connect**. A moment later this page says that it is connected and shows what is left to do.',
       ],
       slot: 'connect',
     },
     {
       title: 'Give Meta the address for incoming messages',
       body: [
-        'In the tab **API setup with Unified login**, open **Configure webhooks**.',
-        'Copy the callback address and the verify token from this page into **Callback URL** and **Verify token** and confirm.',
-        'Switch on the fields `messages` and `messaging_postbacks`',
+        'In your app at Meta, go to **Use cases**, then **Customize**, and open **Configure webhooks** in the tab **API setup with Unified login**.',
+        'Copy the callback address and the verify token from this page into **Callback URL** and **Verify token**.',
+        'Press **Verify and save**. Then, on the same page at Meta, switch on the fields `messages` and `messaging_postbacks`. Without `messages`, no message arrives.',
       ],
       slot: 'webhook',
-    },
-    {
-      title: 'Publish the app',
-      body: [
-        'Go to **App settings**, then **Basic**, and fill in the privacy policy and terms of service addresses, the icon and the category.',
-        'Go to **Publish**, complete whatever is still on the list and publish the app. Until then, Meta does not send us the messages.',
-      ],
     },
     {
       title: 'Test it from another account',
@@ -107,7 +115,7 @@ const guide: PluginGuide = {
   turnOff: [
     'Direct messages do not come to the Inbox and no reply goes out from here, neither from the team nor from the AI assistant. Instagram itself works as always.',
     'Messages that arrive in the meantime stay in the Instagram app only and do not come here after you switch it on again.',
-    'The account stays connected, and your settings and earlier chats stay too. Switch it on and it works again.',
+    'The account stays connected, and your settings and earlier chats stay too. Switch it on and it works as before; you do not have to connect it again.',
   ],
   remove: [
     'The Instagram account is disconnected from this workspace, and its token and App secret are deleted from our servers.',
@@ -131,16 +139,16 @@ const guide: PluginGuide = {
   ],
   problems: [
     {
-      title: 'It says the token is of the wrong kind',
-      body: 'The token was created in the tab **API setup with Instagram login**. Open **API setup with Unified login** and create the token there.',
+      title: 'It says the token was created another way',
+      body: 'The token was created in the tab **API setup with Instagram login**. Open **API setup with Unified login**, create the token there and enter it again.',
     },
     {
       title: 'The token is not accepted, or stops working after a while',
-      body: 'Part of it is missing, it was revoked, or it lacks the permission `instagram_manage_messages`. Create a new token and replace it in the **Connection** section.',
+      body: 'Part of it is missing, it has expired or was revoked, or it lacks the permission `instagram_manage_messages`. Create a new token and enter it in the **Connection** section with **Enter new details**. You fill in all the values again there.',
     },
     {
       title: 'No message reaches the Inbox',
-      body: 'Check these: the plugin is switched on, **Allow access to messages** is on in the Instagram app (it can switch itself off after a password change), the app is published, and the field `messages` is switched on. Then check the connection in the **Connection** section and repair it if it shows a problem.',
+      body: 'Check these: the plugin is switched on, **Allow access to messages** is on in the Instagram app (it can switch itself off after a password change), the app is published, the field `messages` is switched on, and the **App secret** is right. Then press **Check connection** in the **Connection** section and, if it shows a problem, **Repair**.',
     },
     {
       title: 'Replies reach your test account but not ordinary customers',
@@ -148,11 +156,11 @@ const guide: PluginGuide = {
     },
     {
       title: 'Your reply is not sent',
-      body: 'More than 24 hours have passed since the customer’s last message. You can answer as soon as they write again.',
+      body: 'The reason is under that message in the Inbox. Usually more than 24 hours have passed since the customer’s last message; you can answer as soon as they write again. If they have only just written, they may have blocked your account.',
     },
     {
       title: 'You do not see the tab **API setup with Unified login**',
-      body: 'The app was created without a **Business portfolio**. Create a new app and choose your business portfolio while creating it.',
+      body: 'Your app is not connected to a **Business portfolio**. In your app at Meta, go to **App settings**, then **Basic**, and add your portfolio under **Business portfolio ownership**.',
     },
   ],
   faq: [
@@ -186,7 +194,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'What is the difference between switching off, disconnecting and removing?',
-      body: 'Switching off is for a while: the connection stays, and nothing is received or sent. Disconnecting deletes the token, so that you can connect another account. Removing does the same and also takes the plugin out of this workspace. Your chats and settings stay in all three cases.',
+      body: 'Switching off is for a while: the connection stays, but nothing is received or sent. Disconnecting deletes the token, so that you can connect another account. Removing does the same and also takes the plugin out of this workspace. Your chats and settings stay in all three cases.',
     },
   ],
 };

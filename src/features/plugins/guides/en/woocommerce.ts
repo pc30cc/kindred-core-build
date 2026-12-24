@@ -4,7 +4,7 @@ const guide: PluginGuide = {
   benefits: [
     {
       title: 'Answers from your real products',
-      body: 'The AI assistant finds the product and answers about price, stock, colour, size and buyers’ reviews, with a link to it.',
+      body: 'The AI assistant finds the product and answers about price, stock, color, size and buyers’ reviews, with a link to it.',
     },
     {
       title: '“Where is my order?” answered at once',
@@ -12,7 +12,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Chat on your store, no code',
-      body: 'The plugin shows the chat widget in the store by itself and recognises customers who are signed in.',
+      body: 'The plugin shows the chat widget in the store by itself and recognizes customers who are signed in.',
     },
     {
       title: 'It only reads, and you decide what',
@@ -43,7 +43,7 @@ const guide: PluginGuide = {
       title: 'Give the plugin this panel’s address',
       body: [
         'Open **{{label}}** in the side menu of WordPress.',
-        'Copy the address below and paste it into **{{label}} URL**.',
+        'Copy the address `{{appUrl}}` and paste it into **{{label}} URL**.',
         'Leave **Advanced settings** as they are.',
       ],
       slot: 'address',
@@ -52,7 +52,8 @@ const guide: PluginGuide = {
       title: 'Connect the store',
       body: [
         'Press **Connect to {{label}}**. The approval page of {{brand}} opens.',
-        'Choose this workspace, decide what the assistant may read and press **Approve and connect**. You have ten minutes for this.',
+        'Choose this workspace and decide what the assistant may read. **Orders** and **Shipment tracking** are off at first: switch them on if it should answer “Where is my order?”',
+        'Press **Approve and connect** within ten minutes.',
         'You are taken back to WordPress, which now says **Store connected**.',
       ],
     },
@@ -60,35 +61,35 @@ const guide: PluginGuide = {
       title: 'Show the chat in your store',
       body: [
         'On the same WordPress page tick **Show the chat widget in the store** and press **Save**.',
-        'If you once pasted a widget code into your theme, remove it. While it is there, the assistant does not recognise signed-in customers.',
+        'If you once pasted a widget code into your theme, remove it. While it is there, the assistant does not recognize signed-in customers.',
       ],
     },
     {
       title: 'Wait while your products are read',
       body: [
         'Come back to this page. Your products are read for the first time, and you see how many there are.',
-        'A large store takes longer. Until it is finished, the assistant may not know every product.',
+        'A large store takes longer. Until this is finished, the assistant cannot answer questions about your products or orders.',
       ],
     },
   ],
   check: [
     'On this page the store is **Healthy** and the number of products is shown.',
     'Open the chat on your site and ask for the price or the stock of a product.',
-    'If you allowed orders, sign in to the store as a customer and ask “Where is my last order?”',
+    'If you allowed orders, sign in to the store as a customer and ask “Where is my order?”',
   ],
   turnOff: [
-    'The AI assistant stops reading the store right away and no longer recognises signed-in customers.',
+    'The AI assistant stops reading the store right away and no longer recognizes signed-in customers.',
     'The connection, the settings and the products already read stay. When you switch it on, the products are read again.',
     'The chat still shows on your site. To take it away, untick the chat widget in WordPress.',
   ],
   remove: [
     'The store is disconnected; its connection key and the products copied here are deleted. Nothing changes in the store itself.',
-    'Your conversations and contacts stay.',
+    'Your chats and contacts stay.',
     'Finish it in WordPress too: open **{{label}}**, press **Disconnect**, then deactivate and delete the plugin. Until then the chat stays on your site.',
   ],
   update: [
     'By itself: on the Plugins page of WordPress, press **Enable auto-updates** for this plugin.',
-    'By hand: download the new version, upload it in WordPress as you did the first time and press **Replace current with uploaded**. The connection and the settings stay.',
+    'By hand: download the new version from this page, upload it in WordPress as you did the first time and press **Replace current with uploaded**. The connection and the settings stay.',
   ],
   hideChat: [
     'In WordPress open **{{label}}**, untick **Show the chat widget in the store** and press **Save**.',
@@ -97,8 +98,9 @@ const guide: PluginGuide = {
   limits: [
     'A workspace holds one WooCommerce store. If you connect another store, it takes the place of the first.',
     'The assistant only reads. It does not place or cancel orders, give refunds or create coupons.',
-    'Orders are told only to a customer who is signed in to your store. A guest buyer does not get an order’s status in the chat.',
+    'Order details are given only to a customer who is signed in to your store. A guest buyer cannot get an order’s status in the chat.',
     'Answers about orders also depend on your plan. If it does not include them, this page says **Not in your plan** beside them.',
+    'Tracking codes are read from the WooCommerce Shipment Tracking plugin or one compatible with it. A code written only in an order note is not read.',
     'Unpublished products and coupon codes are not read.',
     'A change of price, stock or product usually arrives quickly. Besides that, we read the changes every 15 minutes.',
     'On a WordPress network with several sites, activate the plugin on each site separately.',
@@ -123,8 +125,12 @@ const guide: PluginGuide = {
       body: 'First sign in to the panel in this browser. Then press the connect button in WordPress again and approve within ten minutes.',
     },
     {
+      title: 'WordPress says the connection confirmation was rejected',
+      body: 'Press the connect button once more. If it is rejected again, this store is connected to another workspace, and a store works in one workspace only. In that workspace, press **Disconnect** on the page of this plugin, then connect again from WordPress.',
+    },
+    {
       title: 'The store is shown as “Unreachable”',
-      body: 'Check that the site opens from outside. Then open `/wp-json/` on your site in a browser: you should see plain text, not a web page. If another page comes up, a security plugin, Cloudflare or maintenance mode is blocking us. Allow that address there.',
+      body: 'Open your site on a phone that uses mobile data: it has to load. Then add `/wp-json/` to the end of your site’s address and open it in a browser: you should see a page full of text that looks like code. If something else comes up, a security plugin, Cloudflare or maintenance mode is blocking us: allow that address there. Visitors from other countries must not be blocked either. Finally, press **Check connection** on this page.',
     },
     {
       title: 'The store’s connection key is not accepted',
@@ -137,6 +143,10 @@ const guide: PluginGuide = {
     {
       title: 'The assistant asks a signed-in customer to sign in',
       body: 'Either a widget code you pasted earlier is still in the theme, or the site’s cache shows them the page of a guest. Remove the code, and keep the account pages out of the cache.',
+    },
+    {
+      title: 'The assistant does not answer about orders',
+      body: 'Check three things: **Orders** is switched on here, it is not marked **Not in your plan**, and the customer is signed in to your store. For tracking codes, **Shipment tracking** has to be on too.',
     },
     {
       title: 'The assistant does not know a new product',

@@ -8,11 +8,11 @@ const guide: PluginGuide = {
     },
     {
       title: 'Live from your WHMCS',
-      body: 'Every answer is read from your WHMCS at that moment. Accounts and invoices are not copied to us.',
+      body: 'Answers are read from your WHMCS itself. We keep no copy of accounts or invoices.',
     },
     {
       title: 'Each client sees only their own account',
-      body: 'Account details are told only to someone who is signed in to the client area and may see them there.',
+      body: 'Account details are given only to someone who is signed in to the client area and may see them there.',
     },
     {
       title: 'Chat in the client area',
@@ -29,8 +29,8 @@ const guide: PluginGuide = {
     {
       title: 'Download the addon and put it on your server',
       body: [
-        'Extract the file in the main WHMCS folder, the one that holds `configuration.php`.',
-        'It adds the folder `{{folder}}`. You may delete `INSTALL.txt`.',
+        'Download the file, upload it to the main WHMCS folder on your server (the one that holds `configuration.php`), for example with your hosting panel’s file manager, and extract it there.',
+        'It adds the folder `{{folder}}`. You may then delete the zip file and `INSTALL.txt`.',
       ],
       slot: 'download',
     },
@@ -52,8 +52,8 @@ const guide: PluginGuide = {
     {
       title: 'See the chat in the client area',
       body: [
-        'Open your WHMCS client area. The chat button is in the corner of the page.',
-        'If you once pasted a widget code into the template, remove it. While it is there, the assistant does not recognise signed-in clients.',
+        'Open the client area of your WHMCS, the pages your clients see. The chat button is in the corner.',
+        'If you once pasted a widget code into the template, remove it. While it is there, the assistant does not recognize signed-in clients.',
       ],
     },
     {
@@ -66,22 +66,22 @@ const guide: PluginGuide = {
   ],
   check: [
     'On this page your WHMCS is **Healthy**. **Check connection** tries it at that moment.',
-    'Open the chat in the client area and ask for the price of one of your services.',
-    'Sign in to the client area as a test client and ask “When is my service due?” With an administrator’s Login as Client, the client is not recognised.',
+    'Open the chat in the client area and ask for the price of one of your services, for example “What is the price of Linux hosting?”',
+    'Sign in to the client area as a test client and ask “When is my service due?” If you go in from the admin area with **Login as Owner**, the client is not recognized.',
   ],
   turnOff: [
-    'The AI assistant stops reading your WHMCS right away and no longer recognises signed-in clients.',
-    'The connection and the settings stay. You can switch it on again whenever you like.',
+    'The AI assistant stops reading your WHMCS right away and no longer recognizes signed-in clients.',
+    'The connection and the sections you chose stay, so you do not have to connect again when you switch it back on.',
     'The chat still shows in the client area. To take it away, untick the widget on the addon’s page in WHMCS.',
   ],
   remove: [
     'Your WHMCS is disconnected and its connection key is deleted here. The data in WHMCS does not change.',
-    'Your conversations and contacts stay.',
+    'Your chats and contacts stay.',
     'Finish it in WHMCS too: under **System Settings → Addon Modules** press **Deactivate** beside **{{addon}}**, then delete the folder `{{folder}}`. Until then the chat stays in the client area.',
   ],
   update: [
-    'By itself: while **Install addon updates automatically** is ticked on the addon’s page in WHMCS, the WHMCS cron looks for a new version every hour and installs it.',
-    'By hand: download the new version, extract it in the main WHMCS folder over the old files and press **Check connection**.',
+    'By itself: while **Install addon updates automatically** is ticked on the addon’s page in WHMCS, the WHMCS cron (its scheduled tasks) looks for a new version every hour and installs it.',
+    'By hand: download the new version from this page, upload it to the main WHMCS folder and extract it there over the old files. Then press **Check connection** on the addon’s page in WHMCS.',
     'Do not press **Deactivate** to update: that deletes the connection and the addon’s settings.',
   ],
   hideChat: [
@@ -91,29 +91,34 @@ const guide: PluginGuide = {
   limits: [
     'A workspace holds one WHMCS. If you connect another one, it takes the place of the first.',
     'The assistant only reads. It does not pay invoices, renew or cancel services, change passwords or DNS, or open tickets.',
-    'A section has to be on in two places: on this page and on the addon’s page in WHMCS. In WHMCS all of them are on from the start.',
-    'Of a ticket, the status and a short part of the latest replies are read, not all of it.',
+    'A section has to be on in two places: on this page and on the addon’s page in WHMCS. In WHMCS all of them are on from the start. If you turn one on in WHMCS later, press **Check connection** on this page afterwards.',
+    'For a ticket, only its status and a short part of the latest replies are read.',
+    'After you change a product or a price in WHMCS, the old answer may still be given for up to 5 minutes (10 for knowledge base articles).',
     'Orders, services, domains, invoices and tickets also depend on your plan. A section it does not include says **Not in your plan** on this page.',
     'The addon’s page in WHMCS is in English or Persian.',
   ],
   privacy: [
-    'Services, domains, invoices, orders and tickets are not copied. They are read from WHMCS at the moment someone asks.',
+    'Services, domains, invoices, orders and tickets are not copied. They are read from WHMCS when the client asks.',
     'The name and email of a signed-in client come with the chat, so your team knows who is asking. You can switch this off on the addon’s page in WHMCS.',
     'Passwords and card details are never read. The connection key is encrypted.',
-    'On the addon’s page in WHMCS, **Sign out all customers from the assistant** ends the access of every recognised client at once.',
+    'On the addon’s page in WHMCS, **Sign out all customers from the assistant** ends the access of every recognized client at once.',
   ],
   problems: [
     {
       title: 'WHMCS says to open the page through your System URL',
-      body: 'You opened the admin area with another address than the **System URL**, for example with or without `www`. Sign in at that address and press the connect button again.',
+      body: 'You opened the admin area at an address other than the **System URL**, for example with or without `www`. Sign in to the admin area at the **System URL** itself and press the connect button again.',
     },
     {
       title: 'While connecting it says the operation could not be completed',
       body: 'Usually the **System URL** does not start with `https://`. Correct it under **System Settings → General Settings** and connect again.',
     },
     {
+      title: 'After the approval, WHMCS says the connection could not be completed',
+      body: 'Press the connect button once more. If it says the same, this WHMCS is connected to another workspace, and it works in one workspace only. In that workspace, press **Disconnect** on the page of this plugin, then connect again.',
+    },
+    {
       title: 'Your WHMCS is shown as “Unreachable”',
-      body: 'Check that the client area opens from outside. Then add `{{folder}}api.php` to the address of your WHMCS and open it in a browser: you should see a short text, not a web page. If another page comes up, a firewall or maintenance mode is blocking us.',
+      body: 'Open the client area on a phone that uses mobile data: it has to load. Then add `{{folder}}api.php` to the end of your WHMCS address and open it in a browser: if you see one short line with `method_not_allowed` in it, the way is open. If another page comes up, a firewall or maintenance mode is blocking us. Visitors from other countries must not be blocked either. Finally, press **Check connection** on this page.',
     },
     {
       title: 'The connection key is not accepted',
@@ -121,7 +126,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'The assistant does not answer about an invoice or a service',
-      body: 'Check three things: the section is on here, it is also on under **Addons → {{addon}}**, and the client is signed in to the client area.',
+      body: 'Check three things: the section is on here, it is also on under **Addons → {{addon}}**, and the client is signed in to the client area. If you have just turned it on in WHMCS, press **Check connection** here.',
     },
     {
       title: 'The assistant asks a signed-in client to sign in',
@@ -133,7 +138,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'A new version does not install by itself',
-      body: 'Automatic updates need the WHMCS cron, the sodium and zip extensions of PHP, and permission to write in `modules/addons`. The exact reason is on the addon’s page, beside **Update status**. Until then, update by hand.',
+      body: 'Automatic updates need three things: the WHMCS cron (its scheduled tasks) running, the sodium and zip modules of PHP, and a `modules/addons` folder that can be written to. The exact reason is on the addon’s page, beside **Update status**. Until then, update by hand.',
     },
   ],
   faq: [

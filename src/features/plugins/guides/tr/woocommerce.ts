@@ -21,8 +21,8 @@ const guide: PluginGuide = {
   ],
   requirements: [
     'WordPress 6.0, WooCommerce 8.0 ve PHP 7.4 veya üstü. WooCommerce etkin olmalı.',
-    'Site `https://` ile açılmalı. WordPress’te **Settings → General** sayfasındaki **WordPress Address** ile **Site Address** aynı olmalı.',
-    'Kalıcı bağlantılar **Plain** seçeneğinde olmamalı (**Settings → Permalinks**).',
+    'Site `https://` ile açılmalı. WordPress’te **Ayarlar → Genel** (Settings → General) sayfasındaki **WordPress Adresi** (WordPress Address) ile **Site Adresi** (Site Address) aynı olmalı.',
+    'Kalıcı bağlantılar (**Ayarlar → Kalıcı bağlantılar**, Settings → Permalinks) **Düz** (Plain) seçeneğinde olmamalı.',
     'WordPress, `example.com/shop` gibi bir klasörde değil, alan adının veya alt alan adının kendisinde kurulu olmalı.',
     'WordPress yöneticisi olmalı ve bu tarayıcıda {{brand}} hesabınıza bu çalışma alanının sahibi veya yöneticisi olarak giriş yapmış olmalısınız.',
   ],
@@ -35,7 +35,7 @@ const guide: PluginGuide = {
     {
       title: 'WordPress’te kurup etkinleştirin',
       body: [
-        'WordPress yönetiminde eklentiler bölümünden yeni eklenti ekleyip dosya yükleme sayfasını açın (**Plugins → Add Plugin → Upload Plugin**).',
+        'WordPress yönetiminde eklentiler bölümünden yeni eklenti ekleyip dosya yükleme sayfasını açın (**Plugins → Add Plugin → Upload Plugin**; eski sürümlerde **Add New**).',
         'Dosyayı seçin, kurma düğmesine (**Install Now**), ardından etkinleştirme düğmesine (**Activate Plugin**) basın.',
       ],
     },
@@ -43,7 +43,7 @@ const guide: PluginGuide = {
       title: 'Eklentiye panelin adresini verin',
       body: [
         'WordPress’in yan menüsünde **{{label}}** sayfasını açın.',
-        'Aşağıdaki adresi kopyalayıp **{{label}} URL** alanına yapıştırın.',
+        '`{{appUrl}}` adresini kopyalayıp **{{label}} URL** alanına yapıştırın.',
         '**Advanced settings** bölümünü olduğu gibi bırakın.',
       ],
       slot: 'address',
@@ -52,7 +52,8 @@ const guide: PluginGuide = {
       title: 'Mağazayı bağlayın',
       body: [
         '**Connect to {{label}}** düğmesine basın. {{brand}} onay sayfası açılır.',
-        'Bu çalışma alanını seçin, asistanın neleri okuyabileceğini belirleyin ve **Onayla ve bağlan** düğmesine basın. Bunun için on dakikanız var.',
+        'Bu çalışma alanını seçin ve asistanın neleri okuyabileceğini belirleyin. **Siparişler** ve **Kargo takibi** başlangıçta kapalıdır; asistan “Siparişim nerede?” sorusunu yanıtlasın istiyorsanız açın.',
+        'On dakika içinde **Onayla ve bağlan** düğmesine basın.',
         'WordPress’e geri dönersiniz; orada **Store connected** yazar.',
       ],
     },
@@ -67,28 +68,28 @@ const guide: PluginGuide = {
       title: 'Ürünlerinizin okunmasını bekleyin',
       body: [
         'Bu sayfaya dönün. Ürünleriniz ilk kez okunur ve kaç ürün olduğunu burada görürsünüz.',
-        'Büyük bir mağaza daha uzun sürer. Bitene kadar asistan bütün ürünleri bilmeyebilir.',
+        'Büyük mağazalarda daha uzun sürer. Tamamlanana kadar asistan ürün ve sipariş sorularını yanıtlayamaz.',
       ],
     },
   ],
   check: [
     'Bu sayfada mağaza **Sağlıklı** görünür ve ürün sayısı yazar.',
     'Sitenizde sohbeti açıp bir ürünün fiyatını veya stoğunu sorun.',
-    'Siparişlere izin verdiyseniz mağazada bir müşteri olarak oturum açıp “Son siparişim nerede?” diye sorun.',
+    'Siparişlere izin verdiyseniz mağazada bir müşteri olarak oturum açıp “Siparişim nerede?” diye sorun.',
   ],
   turnOff: [
-    'Yapay zekâ asistanı mağazayı okumayı hemen bırakır ve oturum açmış müşterileri tanımaz.',
+    'Yapay zekâ asistanı mağazayı okumayı hemen bırakır ve oturum açmış müşterileri artık tanımaz.',
     'Bağlantı, ayarlar ve okunmuş ürünler kalır. Yeniden açtığınızda ürünler baştan okunur.',
     'Sohbet sitenizde görünmeye devam eder. Kaldırmak için WordPress’te sohbet aracının işaretini kaldırın.',
   ],
   remove: [
     'Mağazanın bağlantısı kesilir; bağlantı anahtarı ve buraya kopyalanan ürünler silinir. Mağazanızda hiçbir şey değişmez.',
-    'Konuşmalarınız ve kişileriniz kalır.',
+    'Sohbetleriniz ve kişileriniz kalır.',
     'İşi WordPress’te de tamamlayın: **{{label}}** sayfasını açın, **Disconnect** düğmesine basın, sonra eklentiyi devre dışı bırakıp silin. O zamana kadar sohbet sitenizde kalır.',
   ],
   update: [
     'Kendiliğinden: WordPress’in eklentiler sayfasında bu eklenti için otomatik güncellemeyi açın (**Enable auto-updates**).',
-    'Elle: yeni sürümü indirin, ilk seferdeki gibi WordPress’e yükleyin ve **Replace current with uploaded** düğmesine basın. Bağlantı ve ayarlar kalır.',
+    'Elle: yeni sürümü bu sayfadan indirin, ilk seferdeki gibi WordPress’e yükleyin ve mevcut olanı yüklenenle değiştirme düğmesine (**Replace current with uploaded**) basın. Bağlantı ve ayarlar kalır.',
   ],
   hideChat: [
     'WordPress’te **{{label}}** sayfasını açın, **Show the chat widget in the store** işaretini kaldırın ve **Save** düğmesine basın.',
@@ -99,6 +100,7 @@ const guide: PluginGuide = {
     'Asistan yalnızca okur. Sipariş vermez, iptal etmez, para iadesi yapmaz ve kupon oluşturmaz.',
     'Sipariş bilgisi yalnızca mağazanızda oturum açmış müşteriye söylenir. Üye olmadan alışveriş yapan biri sohbette sipariş durumunu öğrenemez.',
     'Sipariş yanıtları planınıza da bağlıdır. Planınız kapsamıyorsa bu sayfada yanında **Planınızda yok** yazar.',
+    'Takip kodu, WooCommerce Shipment Tracking eklentisinden veya onunla uyumlu bir eklentiden okunur. Yalnızca sipariş notuna yazılmış bir kod okunmaz.',
     'Yayınlanmamış ürünler ve kupon kodları okunmaz.',
     'Fiyat, stok ve ürün değişiklikleri genellikle hemen gelir. Ayrıca değişiklikleri 15 dakikada bir okuruz.',
     'Birden çok siteli WordPress ağında eklentiyi her sitede ayrı ayrı etkinleştirin.',
@@ -112,7 +114,7 @@ const guide: PluginGuide = {
   problems: [
     {
       title: 'WordPress bağlantı isteğinin reddedildiğini söylüyor (kod 400)',
-      body: 'Üç şeye bakın: adres alanında tam olarak `{{appUrl}}` yazmalı, site `https://` ile açılmalı ve WordPress’te **WordPress Address** ile **Site Address** aynı olmalı. Sonra yeniden bağlanın.',
+      body: 'Üç şeye bakın: adres alanında tam olarak `{{appUrl}}` yazmalı, site `https://` ile açılmalı ve WordPress’te **WordPress Adresi** (WordPress Address) ile **Site Adresi** (Site Address) aynı olmalı. Sonra yeniden bağlanın.',
     },
     {
       title: 'WordPress bağlanamadığını söylüyor (Could not connect)',
@@ -123,8 +125,12 @@ const guide: PluginGuide = {
       body: 'Önce bu tarayıcıda panele giriş yapın. Sonra WordPress’te bağlanma düğmesine yeniden basın ve on dakika içinde onaylayın.',
     },
     {
+      title: 'WordPress bağlantı onayının reddedildiğini söylüyor (rejected the connection confirmation)',
+      body: 'Bağlanma düğmesine bir kez daha basın. Yine reddedilirse bu mağaza başka bir çalışma alanına bağlıdır; bir mağaza yalnızca bir çalışma alanında çalışır. O çalışma alanında bu eklentinin sayfasındaki **Bağlantıyı kes** düğmesine basın, sonra WordPress’ten yeniden bağlayın.',
+    },
+    {
       title: 'Mağaza “Ulaşılamıyor” görünüyor',
-      body: 'Sitenin dışarıdan açıldığını kontrol edin. Sonra sitenizin `/wp-json/` adresini tarayıcıda açın; bir web sayfası değil, düz metin görmelisiniz. Başka bir sayfa çıkıyorsa bir güvenlik eklentisi, Cloudflare veya bakım modu bizi engelliyordur. O adrese orada izin verin.',
+      body: 'Sitenizi mobil veri kullanan bir telefonda açın; açılması gerekir. Sonra sitenizin adresinin sonuna `/wp-json/` ekleyip tarayıcıda açın; koda benzeyen metinle dolu bir sayfa görmelisiniz. Başka bir şey çıkıyorsa bir güvenlik eklentisi, Cloudflare veya bakım modu bizi engelliyordur; o adrese orada izin verin. Yurt dışından erişim de kapalı olmamalı. Son olarak bu sayfada **Bağlantıyı kontrol et** düğmesine basın.',
     },
     {
       title: 'Mağazanın bağlantı anahtarı kabul edilmiyor',
@@ -137,6 +143,10 @@ const guide: PluginGuide = {
     {
       title: 'Asistan, oturum açmış müşteriden giriş yapmasını istiyor',
       body: 'Ya daha önce elle eklediğiniz sohbet kodu hâlâ temadadır ya da sitenin önbelleği ona ziyaretçi sayfasını gösteriyordur. Kodu kaldırın ve hesap sayfalarını önbelleğin dışında tutun.',
+    },
+    {
+      title: 'Asistan sipariş sorularını yanıtlamıyor',
+      body: 'Üç şeye bakın: bu sayfada **Siparişler** açık olmalı, yanında **Planınızda yok** yazmamalı ve müşteri mağazanızda oturum açmış olmalı. Takip kodu için **Kargo takibi** de açık olmalı.',
     },
     {
       title: 'Asistan yeni bir ürünü bilmiyor',

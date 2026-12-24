@@ -8,7 +8,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'WHMCS’inizden canlı',
-      body: 'Her yanıt o anda WHMCS’inizden okunur. Hesaplar ve faturalar bize kopyalanmaz.',
+      body: 'Yanıtlar doğrudan WHMCS’inizden okunur. Hesapların ve faturaların kopyası bizde tutulmaz.',
     },
     {
       title: 'Her müşteri yalnızca kendi hesabını görür',
@@ -29,8 +29,8 @@ const guide: PluginGuide = {
     {
       title: 'Eklentiyi indirip sunucuya koyun',
       body: [
-        'Dosyayı WHMCS’in ana klasöründe, `configuration.php` dosyasının bulunduğu yerde arşivden çıkarın.',
-        '`{{folder}}` klasörü eklenir. `INSTALL.txt` dosyasını silebilirsiniz.',
+        'Dosyayı indirin, sunucunuzda WHMCS’in ana klasörüne (`configuration.php` dosyasının bulunduğu yere), örneğin barındırma panelinizin dosya yöneticisiyle yükleyin ve orada arşivden çıkarın.',
+        '`{{folder}}` klasörü eklenir. Ardından zip dosyasını ve `INSTALL.txt` dosyasını silebilirsiniz.',
       ],
       slot: 'download',
     },
@@ -44,15 +44,15 @@ const guide: PluginGuide = {
     {
       title: 'WHMCS’inizi bağlayın',
       body: [
-        '**Addons → {{addon}}** sayfasını açın ve **Connect to {{addon}}** düğmesine basın. Yazılacak bir adres yoktur.',
+        '**Addons → {{addon}}** sayfasını açın ve **Connect to {{addon}}** düğmesine basın. Adres yazmanız gerekmez.',
         '{{brand}} onay sayfasında bu çalışma alanını seçin ve **Onayla ve bağlan** düğmesine basın. Bunun için on dakikanız var.',
         'WHMCS’e geri dönersiniz; orada **Connected** yazar.',
       ],
     },
     {
-      title: 'Sohbeti müşteri alanında görün',
+      title: 'Sohbetin müşteri alanında göründüğüne bakın',
       body: [
-        'WHMCS’in müşteri sayfasını açın. Sohbet düğmesi sayfanın köşesindedir.',
+        'WHMCS müşteri alanını, yani müşterilerinizin gördüğü sayfayı açın. Sohbet düğmesi sayfanın köşesindedir.',
         'Şablona daha önce elle sohbet kodu eklediyseniz onu kaldırın. O kod durdukça asistan oturum açmış müşteriyi tanımaz.',
       ],
     },
@@ -66,22 +66,22 @@ const guide: PluginGuide = {
   ],
   check: [
     'Bu sayfada WHMCS’iniz **Sağlıklı** görünür. **Bağlantıyı kontrol et** düğmesi bunu o anda dener.',
-    'Müşteri alanında sohbeti açıp hizmetlerinizden birinin fiyatını sorun.',
-    'Müşteri alanında bir deneme müşterisiyle oturum açıp “Hizmetim ne zaman yenilenecek?” diye sorun. Yöneticinin Login as Client seçeneğiyle müşteri tanınmaz.',
+    'Müşteri alanında sohbeti açıp hizmetlerinizden birinin fiyatını sorun; örneğin “Linux hosting fiyatı nedir?”',
+    'Müşteri alanında bir deneme müşterisiyle oturum açıp “Hizmetim ne zaman yenilenecek?” diye sorun. Yönetim alanındaki **Login as Owner** ile girerseniz müşteri tanınmaz.',
   ],
   turnOff: [
-    'Yapay zekâ asistanı WHMCS’inizi okumayı hemen bırakır ve oturum açmış müşterileri tanımaz.',
-    'Bağlantı ve ayarlar kalır. İstediğiniz zaman yeniden açabilirsiniz.',
+    'Yapay zekâ asistanı WHMCS’inizi okumayı hemen bırakır ve oturum açmış müşterileri artık tanımaz.',
+    'Bağlantı ve seçtiğiniz bölümler kalır. Yeniden açtığınızda tekrar bağlamanız gerekmez.',
     'Sohbet müşteri alanında görünmeye devam eder. Kaldırmak için WHMCS’teki eklenti sayfasında sohbet aracının işaretini kaldırın.',
   ],
   remove: [
     'WHMCS’inizin bağlantısı kesilir ve bağlantı anahtarı burada silinir. WHMCS’teki bilgiler değişmez.',
-    'Konuşmalarınız ve kişileriniz kalır.',
+    'Sohbetleriniz ve kişileriniz kalır.',
     'İşi WHMCS’te de tamamlayın: **System Settings → Addon Modules** sayfasında **{{addon}}** yanındaki **Deactivate** düğmesine basın, sonra `{{folder}}` klasörünü silin. O zamana kadar sohbet müşteri alanında kalır.',
   ],
   update: [
-    'Kendiliğinden: WHMCS’teki eklenti sayfasında **Install addon updates automatically** işaretli olduğu sürece WHMCS’in cron görevi her saat yeni sürüme bakar ve kurar.',
-    'Elle: yeni sürümü indirin, WHMCS’in ana klasöründe eski dosyaların üzerine açın ve **Check connection** düğmesine basın.',
+    'Kendiliğinden: WHMCS’teki eklenti sayfasında **Install addon updates automatically** işaretli olduğu sürece WHMCS’in cron görevi (zamanlanmış görevler) her saat yeni sürüme bakar ve onu kurar.',
+    'Elle: yeni sürümü bu sayfadan indirin, WHMCS’in ana klasörüne yükleyin ve orada eski dosyaların üzerine çıkarın. Sonra WHMCS’teki eklenti sayfasında **Check connection** düğmesine basın.',
     'Güncellemek için **Deactivate** düğmesine basmayın; bu, bağlantıyı ve eklentinin ayarlarını siler.',
   ],
   hideChat: [
@@ -91,13 +91,14 @@ const guide: PluginGuide = {
   limits: [
     'Bir çalışma alanına bir WHMCS bağlanır. Başka bir WHMCS bağlarsanız öncekinin yerini alır.',
     'Asistan yalnızca okur. Fatura ödemez, hizmet yenilemez veya iptal etmez, şifre ya da DNS değiştirmez ve talep açmaz.',
-    'Bir bölümün iki yerde açık olması gerekir: bu sayfada ve WHMCS’teki eklenti sayfasında. WHMCS’te hepsi baştan açıktır.',
-    'Bir talebin tamamı değil, durumu ve son yanıtlarının kısa bir bölümü okunur.',
+    'Bir bölümün iki yerde açık olması gerekir: bu sayfada ve WHMCS’teki eklenti sayfasında. WHMCS’te hepsi baştan açıktır. Bir bölümü sonradan WHMCS’te açarsanız ardından bu sayfada **Bağlantıyı kontrol et** düğmesine basın.',
+    'Bir talebin yalnızca durumu ve son yanıtlarının kısa bir bölümü okunur.',
+    'WHMCS’te bir ürünü veya fiyatı değiştirdikten sonra 5 dakikaya kadar (bilgi bankası makalelerinde 10 dakikaya kadar) eski yanıt verilebilir.',
     'Siparişler, hizmetler, alan adları, faturalar ve talepler planınıza da bağlıdır. Planınızın kapsamadığı bölümün yanında bu sayfada **Planınızda yok** yazar.',
     'WHMCS’teki eklenti sayfası İngilizce veya Farsçadır.',
   ],
   privacy: [
-    'Hizmetler, alan adları, faturalar, siparişler ve talepler kopyalanmaz. Biri sorduğunda o anda WHMCS’ten okunur.',
+    'Hizmetler, alan adları, faturalar, siparişler ve talepler kopyalanmaz. Müşteri sorduğunda WHMCS’ten okunur.',
     'Oturum açmış müşterinin adı ve e-postası sohbetle birlikte gelir; ekibiniz kiminle konuştuğunu bilir. Bunu WHMCS’teki eklenti sayfasından kapatabilirsiniz.',
     'Şifreler ve kart bilgileri hiçbir zaman okunmaz. Bağlantı anahtarı şifrelenir.',
     'WHMCS’teki eklenti sayfasında **Sign out all customers from the assistant** düğmesi, tanınan bütün müşterilerin erişimini o anda bitirir.',
@@ -105,15 +106,19 @@ const guide: PluginGuide = {
   problems: [
     {
       title: 'WHMCS, sayfayı System URL adresinden açmanızı söylüyor',
-      body: 'Yönetim sayfasını **System URL** dışında bir adresle açtınız; örneğin `www` ile veya `www` olmadan. O adresten giriş yapın ve bağlanma düğmesine yeniden basın.',
+      body: 'Yönetim sayfasını **System URL** dışında bir adresle açtınız; örneğin `www` ile veya `www` olmadan. **System URL** adresinin kendisinden yönetim alanına giriş yapın ve bağlanma düğmesine yeniden basın.',
     },
     {
       title: 'Bağlanırken işlemin tamamlanamadığını söylüyor',
       body: 'Genellikle **System URL** `https://` ile başlamıyordur. **System Settings → General Settings** sayfasında düzeltip yeniden bağlanın.',
     },
     {
+      title: 'Onaydan sonra WHMCS bağlantının tamamlanamadığını söylüyor',
+      body: 'Bağlanma düğmesine bir kez daha basın. Aynısını söylerse bu WHMCS başka bir çalışma alanına bağlıdır; bir WHMCS yalnızca bir çalışma alanında çalışır. O çalışma alanında bu eklentinin sayfasındaki **Bağlantıyı kes** düğmesine basın, sonra yeniden bağlayın.',
+    },
+    {
       title: 'WHMCS’iniz “Ulaşılamıyor” görünüyor',
-      body: 'Müşteri alanının dışarıdan açıldığını kontrol edin. Sonra WHMCS adresinizin sonuna `{{folder}}api.php` ekleyip tarayıcıda açın; bir web sayfası değil, kısa bir metin görmelisiniz. Başka bir sayfa çıkıyorsa bir güvenlik duvarı veya bakım modu bizi engelliyordur.',
+      body: 'Müşteri alanını mobil veri kullanan bir telefonda açın; açılması gerekir. Sonra WHMCS adresinizin sonuna `{{folder}}api.php` ekleyip tarayıcıda açın; içinde `method_not_allowed` yazan kısa bir satır görürseniz yol açıktır. Başka bir sayfa çıkıyorsa bir güvenlik duvarı veya bakım modu bizi engelliyordur. Yurt dışından erişim de kapalı olmamalı. Son olarak bu sayfada **Bağlantıyı kontrol et** düğmesine basın.',
     },
     {
       title: 'Bağlantı anahtarı kabul edilmiyor',
@@ -121,7 +126,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Asistan bir fatura veya hizmet hakkında yanıt vermiyor',
-      body: 'Üç şeye bakın: o bölüm burada açık olmalı, **Addons → {{addon}}** sayfasında da açık olmalı ve müşteri, müşteri alanında oturum açmış olmalı.',
+      body: 'Üç şeye bakın: o bölüm burada açık olmalı, **Addons → {{addon}}** sayfasında da açık olmalı ve müşteri, müşteri alanında oturum açmış olmalı. WHMCS’te yeni açtıysanız burada **Bağlantıyı kontrol et** düğmesine basın.',
     },
     {
       title: 'Asistan, oturum açmış müşteriden giriş yapmasını istiyor',
@@ -133,13 +138,13 @@ const guide: PluginGuide = {
     },
     {
       title: 'Yeni sürüm kendiliğinden kurulmuyor',
-      body: 'Otomatik güncelleme için WHMCS’in cron görevi, PHP’nin sodium ve zip eklentileri ve `modules/addons` klasörüne yazma izni gerekir. Kesin neden eklenti sayfasında, **Update status** yanında yazar. O zamana kadar elle güncelleyin.',
+      body: 'Otomatik güncelleme üç şey ister: WHMCS’in cron görevi (zamanlanmış görevler) çalışmalı, PHP’nin sodium ve zip modülleri açık olmalı ve `modules/addons` klasörüne yazılabilmeli. Kesin neden eklenti sayfasında, **Update status** yanında yazar. O zamana kadar elle güncelleyin.',
     },
   ],
   faq: [
     {
       title: 'Oturum açmamış biri neleri sorabilir?',
-      body: 'Sitenizde herkese açık olanları: ürünler ve fiyatlar; açtıysanız duyurular, bilgi bankası yazıları ve ağ durumu.',
+      body: 'Sitenizde herkese açık olanları: ürünler ve fiyatlar; açtıysanız duyurular, bilgi bankası makaleleri ve ağ durumu.',
     },
     {
       title: 'Bir müşterinin çalışanı onun bütün faturalarını görür mü?',

@@ -8,7 +8,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Meta’s official way',
-      body: 'The connection uses the WhatsApp Cloud API, Meta’s own platform. The number, the app and the WhatsApp account stay in your name.',
+      body: 'The connection uses the WhatsApp Cloud API, Meta’s own platform. Your number and your WhatsApp account stay in your name.',
     },
     {
       title: 'A menu with questions and help articles',
@@ -21,55 +21,68 @@ const guide: PluginGuide = {
   ],
   requirements: [
     'A business and customers in countries Meta serves. According to Meta, businesses in Cuba, Iran, North Korea, Syria, Crimea, Donetsk and Luhansk cannot use the WhatsApp Business Platform, and its messages do not reach people there.',
-    'A Facebook account registered at [Meta for Developers](https://developers.facebook.com/), and a **Business portfolio** at Meta.',
+    'A Facebook account registered at [Meta for Developers](https://developers.facebook.com/). If your Facebook is not in English, switch it to English for the set-up, so that the buttons have the names used here.',
+    'A **Business portfolio**, which is your business’s account at Meta. If you have none, open [business.facebook.com](https://business.facebook.com/) and press **Create a business portfolio** in the menu at the top left.',
     'A phone number that can receive an SMS or a call and is not active in WhatsApp or the WhatsApp Business app. If it is, first delete that number’s account inside the app. Its chats are then gone from the phone.',
-    'A payment method for Meta. Meta charges for the messages, we do not.',
-    'The addresses of your website’s privacy policy and terms of service. Meta asks for them before the app can go live.',
+    'A payment method for Meta, such as a credit card. Meta charges for the messages, we do not.',
+    'The addresses of your website’s privacy policy and terms of service. Meta asks for both, and the privacy policy has to say how someone can have their data deleted.',
+    'A computer, if you have one at hand: copying several values between Meta’s pages and this one is hard on a phone.',
     'The owner or admin role in this workspace.',
   ],
   steps: [
     {
       title: 'Create your app at Meta',
       body: [
+        'An app here is an entry in Meta’s dashboard that allows the connection, not an app on a phone. You do not have to program anything.',
         'Open [My Apps](https://developers.facebook.com/apps), sign in with Facebook and press **Create App**.',
         'Enter a name for the app and your email address.',
         'Choose the use case **Connect with customers through WhatsApp**.',
-        'Choose your business’s **Business portfolio** and finish creating the app.',
+        'Choose your business’s **Business portfolio** and, on the last screen, press **Create app**. The app’s dashboard opens.',
       ],
     },
     {
       title: 'Add your number and copy two IDs',
       body: [
         'In your app, go to **Use cases**, then **Customize**, and open **API Setup** in the side menu.',
-        'Add your business number and confirm it with the code that comes by SMS or call.',
-        'Copy the two numbers **Phone number ID** and **WhatsApp Business Account ID**. Neither of them is the phone number itself.',
+        'Press **Add phone number**, enter your business’s display name and number, and confirm the number with the code that comes by SMS or call.',
+        'Under **From**, choose this number, not Meta’s test number.',
+        'Copy the two numbers **Phone number ID** and **WhatsApp Business Account ID** (on newer screens **Messaging account ID**) and keep them until you are done. Neither of them is the phone number itself.',
       ],
     },
     {
-      title: 'Copy the **App secret**',
+      title: 'Copy the **App secret** and publish the app',
       body: [
         'In the app’s menu, go to **App settings**, then **Basic**.',
-        'Next to **App secret**, press **Show** and copy the value.',
-        'It lets us make sure that every message we receive really comes from Meta.',
+        'Next to **App secret**, press **Show** and copy the value. It lets us make sure that every message we receive really comes from Meta.',
+        'On the same page, fill in and save **Privacy Policy URL**, **Terms of Service URL**, **User data deletion**, **App icon** (a square picture of 1024 × 1024 pixels) and **Category**.',
+        'For **User data deletion**, choose **Data deletion instructions URL**. If your privacy policy explains how data is deleted, its address will do.',
+        'Open **Publish** in the app’s menu, complete whatever is still on the list and press **Go live** (on some screens **Publish**). Until the app is published, Meta does not send customers’ messages.',
+      ],
+    },
+    {
+      title: 'Add a payment method for the messages',
+      body: [
+        'Open [WhatsApp Manager](https://business.facebook.com/wa/manage/home/). If you see several accounts, choose the one with your number.',
+        'Go to **Overview**, press **Add payment method** and add your card.',
       ],
     },
     {
       title: 'Create a permanent token',
       body: [
-        'Open [Meta’s business settings](https://business.facebook.com/settings), go to **Users**, then **System users**, and press **Add** to create a system user.',
-        'Press **Assign assets** and give this user your app with **Manage app** and your WhatsApp account with full control.',
-        'Press **Generate token** and choose your app. If the expiration offers **Never**, choose it.',
+        'Open [Meta’s business settings](https://business.facebook.com/settings), go to **Users**, then **System users**, and press **Add**. Enter any name, choose the role **Admin** and create the system user.',
+        'Press **Assign assets**. Give this user your app with **Manage app** and your WhatsApp account with **Full control**. If the list also has **Messaging accounts**, give full control of yours there too.',
+        'Press **Generate token** and choose your app. If the expiration offers **Never**, choose it. If it only offers 60 days, create a new token before they are over and enter it in the **Connection** section. Otherwise the connection stops working.',
         'Tick these two permissions: `whatsapp_business_messaging` and `whatsapp_business_management`',
-        'Copy the token right away. It is not shown again.',
+        'Copy the token right away and keep it until you are done. It is not shown again.',
         'Do not use the temporary token from the **API Setup** page. It soon stops working.',
       ],
     },
     {
       title: 'Enter the values here',
       body: [
-        'Enter the two IDs, the token and the **App secret** on this page.',
+        'If you have not installed the plugin yet, press **Install** at the top of this page first. Then enter the two IDs, the token and the **App secret** on this page.',
         'If the number is new, also choose a six-digit PIN and write it down. If the number already has two-step verification, enter the PIN it has.',
-        'Press **Connect**.',
+        'Press **Connect**. A moment later this page says that it is connected and shows what is left to do.',
       ],
       slot: 'connect',
     },
@@ -78,25 +91,16 @@ const guide: PluginGuide = {
       body: [
         'In your app at Meta, go to **Use cases**, then **Customize**, then **Configuration**.',
         'Copy the callback address and the verify token from this page into **Callback URL** and **Verify token**.',
-        'Press **Verify and save**.',
-        'In the list on the same page, switch on **Subscribe** for the field `messages`.',
+        'Press **Verify and save**. Then, on the same page at Meta, switch on **Subscribe** for `messages` in the list **Webhook fields**. Without it, no message arrives.',
       ],
       slot: 'webhook',
-    },
-    {
-      title: 'Add a payment method and publish the app',
-      body: [
-        'In **WhatsApp Manager**, open **Overview**, press **Add payment method** and add your card.',
-        'In your app at Meta, go to **App settings**, then **Basic**, and fill in the privacy policy and terms of service addresses, the icon and the category.',
-        'Go to **Publish**, complete whatever is still on the list and publish the app. Until then, messages from ordinary customers do not arrive.',
-      ],
     },
     {
       title: 'Test it from another phone',
       body: [
         'Send a WhatsApp message to your business number from another number.',
         'The message should appear in the **Inbox**. Answer it there and check that the reply arrives in WhatsApp.',
-        'Share the chat link with your customers: `https://wa.me/` followed by the number with its country code and without a leading zero, for example `https://wa.me/15551234567`',
+        'In the **Connection** section, copy the link under **Link for your customers** and share it with them.',
       ],
     },
   ],
@@ -108,7 +112,7 @@ const guide: PluginGuide = {
   turnOff: [
     'WhatsApp messages do not come to the Inbox and no reply goes out from here, neither from the team nor from the AI assistant.',
     'Messages that arrive in the meantime are not kept and do not come in after you switch it on again.',
-    'The number stays connected, and your settings and earlier chats stay too. Switch it on and it works again.',
+    'The number stays connected, and your settings and earlier chats stay too. Switch it on and it works as before; you do not have to connect it again.',
   ],
   remove: [
     'The number is disconnected from this workspace, and its token and App secret are deleted from our servers.',
@@ -120,9 +124,9 @@ const guide: PluginGuide = {
     'You can answer for 24 hours after the customer’s last message. After that you wait until they write again. This is WhatsApp’s rule.',
     'The customer has to write first. You cannot start a chat or send bulk or marketing messages from here.',
     'Meta delivers 1,000 replies per number and month for free and charges your payment method for the rest. Without a payment method, sending stops after those.',
-    'A number connected here does not work in WhatsApp or the WhatsApp Business app at the same time.',
+    'One number per workspace, and that number does not work in WhatsApp or the WhatsApp Business app at the same time.',
     'You receive photos, audio, MP4 videos, PDFs and text files up to 25 MB. Word, Excel and zip files do not arrive; the chat only says that the customer sent a file.',
-    'A sticker arrives as a still picture, a location as a link that opens the map, and a contact or an order from your catalogue as text. What WhatsApp does not hand over, such as a poll, is only announced in the chat.',
+    'A sticker arrives as a still picture, a location as a link that opens the map, and a contact card or an order from your catalog as text. What WhatsApp does not hand over, such as a poll, is not shown; the chat only says that the customer sent a message that cannot be shown here.',
     'WhatsApp lets customers hide their number behind a username. You then see their name and username, and answer them as usual.',
     'From the Inbox you can send PDFs and text files up to 25 MB, and JPG or PNG images up to 5 MB. WhatsApp does not accept larger images.',
   ],
@@ -134,7 +138,7 @@ const guide: PluginGuide = {
   problems: [
     {
       title: 'The token is not accepted, or stops working after a while',
-      body: 'You used the temporary token from **API Setup**, the token had an expiry date, or one of the two permissions is missing. Create a new token with both permissions under **System users** and replace it in the **Connection** section.',
+      body: 'You used the temporary token from **API Setup**, the token has expired, or one of the two permissions is missing. Create a new token with both permissions under **System users** and enter it in the **Connection** section with **Enter new details**. You fill in all the values again there.',
     },
     {
       title: 'It says the number is not registered yet',
@@ -142,23 +146,23 @@ const guide: PluginGuide = {
     },
     {
       title: 'The PIN is not accepted',
-      body: 'The number already has a PIN for two-step verification. Enter that one, or change it in **WhatsApp Manager**. Do not keep trying: after several attempts Meta blocks the registration for up to 72 hours.',
+      body: 'The number already has a PIN for two-step verification. Enter that one, or change it in [WhatsApp Manager](https://business.facebook.com/wa/manage/home/), in the number’s settings under **Two-step verification**. Do not keep trying: after several attempts Meta blocks the registration for up to 72 hours.',
     },
     {
       title: 'Meta shows an error at **Verify and save**',
-      body: 'The callback address or the verify token was not copied completely. Copy both again with the copy buttons on this page, empty Meta’s fields and paste them in.',
+      body: 'The callback address or the verify token was not copied completely. Copy both again with the copy buttons in the **Connection** section, empty Meta’s fields and paste them in.',
     },
     {
       title: 'Customers’ messages do not reach the Inbox',
-      body: 'Check four things: the plugin is switched on, the field `messages` is switched on under **Configuration**, the app is published, and the **App secret** is right. Then check the connection in the **Connection** section and repair it if it shows a problem.',
+      body: 'Check four things: the plugin is switched on, the field `messages` is switched on under **Configuration**, the app is published, and the **App secret** is right. Then press **Check connection** in the **Connection** section and, if it shows a problem, **Repair**.',
     },
     {
       title: 'Your reply does not reach the customer',
-      body: 'If their last message is more than 24 hours old, wait until they write again. Otherwise check in **WhatsApp Manager** that a payment method is set and the account is not restricted.',
+      body: 'The reason is under that message in the Inbox. If the customer’s last message is more than 24 hours old, wait until they write again. Otherwise check in [WhatsApp Manager](https://business.facebook.com/wa/manage/home/) that your payment method works, no bill is unpaid and the account is not restricted. After a payment problem is solved, it can take up to 24 hours.',
     },
     {
       title: 'Meta refuses the number when you add it',
-      body: 'The number is still active in WhatsApp or the WhatsApp Business app. Delete that number’s account inside the app and try again a little later.',
+      body: 'Usually the number is still active in WhatsApp or the WhatsApp Business app. Delete that number’s account inside the app and try again a little later.',
     },
   ],
   faq: [
@@ -180,11 +184,11 @@ const guide: PluginGuide = {
     },
     {
       title: 'Why can I not answer a customer after a day?',
-      body: 'WhatsApp allows free replies for 24 hours after the customer’s last message. As soon as they write again, the 24 hours start anew.',
+      body: 'WhatsApp lets you answer for 24 hours after the customer’s last message. As soon as they write again, you have another 24 hours.',
     },
     {
       title: 'Do I have to verify my business with Meta?',
-      body: 'Not to start and to answer customers. If Meta asks for **Business verification** later, you do it in Meta’s business settings.',
+      body: 'Not to start and to answer customers. **App Review** is not needed either, because the app only serves your own business. If Meta asks for **Business verification** later, you do it in Meta’s business settings.',
     },
     {
       title: 'How do customers open the menu?',
@@ -192,7 +196,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'What is the difference between switching off, disconnecting and removing?',
-      body: 'Switching off is for a while: the connection stays, and nothing is received or sent. Disconnecting deletes the token, so that you can connect another number. Removing does the same and also takes the plugin out of this workspace. Your chats and settings stay in all three cases.',
+      body: 'Switching off is for a while: the connection stays, but nothing is received or sent. Disconnecting deletes the token, so that you can connect another number. Removing does the same and also takes the plugin out of this workspace. Your chats and settings stay in all three cases.',
     },
   ],
 };

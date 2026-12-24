@@ -11,8 +11,8 @@ const guide: PluginGuide = {
       body: 'Müşteriler bir çalışanın kişisel hesabıyla değil, işletmenizin botuyla konuşur. Botun adını ve açıklamasını bu panelden ayarlarsınız.',
     },
     {
-      title: 'Soru ve yardım yazıları menüsü',
-      body: 'Bilgi Bankanızdaki sorular ve yazılar botun içinde okunur, ekipten kimse çevrimiçi değilken bile.',
+      title: 'Soru ve yardım makaleleri menüsü',
+      body: 'Bilgi Bankanızdaki sorular ve makaleler botun içinde okunur, ekipten kimse çevrimiçi değilken bile.',
     },
     {
       title: 'Yapay zekâ asistanının desteği',
@@ -28,7 +28,7 @@ const guide: PluginGuide = {
     {
       title: 'Telegram’da BotFather’ı açın',
       body: [
-        '[BotFather](https://t.me/BotFather) sayfasına gidin. Bot oluşturmak için Telegram’ın kendi botudur.',
+        '[BotFather](https://t.me/BotFather) sayfasına gidin. Telegram’ın bot oluşturmaya yarayan resmî botudur.',
         'Adının yanında mavi tik olmalı. Tik yoksa resmî bot değildir, onunla devam etmeyin.',
         '**Start** (Başlat) düğmesine basın.',
       ],
@@ -36,16 +36,16 @@ const guide: PluginGuide = {
     {
       title: 'Botu oluşturun ve adını gönderin',
       body: [
-        '`/newbot` komutunu gönderin. Zaten bir botunuz varsa 4. adıma geçin.',
+        'Zaten bir botunuz varsa 4. adıma geçin. Yoksa `/newbot` komutunu gönderin.',
         'Müşterilerin sohbetin üstünde göreceği adı gönderin, örneğin mağazanızın adını. Sonradan değiştirebilirsiniz.',
       ],
     },
     {
       title: 'Bota bir kullanıcı adı verin',
       body: [
-        'Yalnızca İngilizce harf, rakam ve alt çizgi kullanın; ad `bot` ile bitmeli, örneğin `myshop_bot`',
+        'En az beş karakter olmalı; yalnızca İngilizce harf, rakam ve alt çizgi (`_`) kullanın. Ad `bot` ile bitmeli, örneğin `myshop_bot`',
         'Bu ad alınmışsa başka bir ad gönderin.',
-        'Botun bağlantısı bu addan oluşur; kısa ve kalıcı bir ad seçin.',
+        'Botun adresi bu addan oluşur; kısa ve kalıcı bir ad seçin.',
       ],
     },
     {
@@ -54,29 +54,29 @@ const guide: PluginGuide = {
         'BotFather size bir belirteç (token) gönderir: birkaç rakam, iki nokta ve uzun bir dizi. Şuna benzer: `123456789:AAE…`',
         'Botunuz zaten var mı? `/mybots` komutunu gönderin, botu seçin ve **API Token** düğmesine basın.',
         'Belirtecin tamamını, iki noktadan önceki rakamlarla birlikte kopyalayın.',
-        'Belirteç, botun parolası gibidir. Kimseye vermeyin, destek ekibine bile.',
+        'Belirteç, botun şifresi gibidir. Kimseye vermeyin, destek ekibine bile.',
       ],
     },
     {
       title: 'Belirteci buraya girin',
       body: [
-        'Belirteci bu sayfaya girin ve **Bağla** düğmesine basın.',
-        'Genellikle birkaç saniye, bazen bir dakika kadar sürer. Botun adını gördüğünüzde bağlanmış demektir.',
+        'Eklentiyi henüz kurmadıysanız önce bu sayfanın üstündeki **Kur** düğmesine basın. Sonra belirteci bu sayfaya girin ve **Bağla** düğmesine basın.',
+        'Genellikle birkaç saniye, bazen bir iki dakika sürer. Botun adını gördüğünüzde bağlanmış demektir.',
       ],
       slot: 'connect',
     },
     {
       title: 'Bir deneme mesajı gönderin',
       body: [
-        'Başka bir Telegram hesabıyla kendi botunuzun bağlantısını açın, örneğin `https://t.me/myshop_bot`',
+        'Kendi Telegram hesabınızla botun adresini açın, örneğin `https://t.me/myshop_bot`',
         '**Start** (Başlat) düğmesine basın ve bir mesaj yazın.',
-        'Mesaj **Gelen Kutusu** içinde görünmeli. Oradan yanıtlayın ve yanıtın Telegram’a ulaştığını kontrol edin.',
+        'Mesaj **Gelen Kutusu**’nda görünmeli. Oradan yanıtlayın ve yanıtın Telegram’a ulaştığını kontrol edin.',
       ],
     },
     {
-      title: 'Botun bağlantısını müşterilerinize verin',
+      title: 'Botun adresini müşterilerinize verin',
       body: [
-        'Bağlantıyı web sitenize, Instagram profilinize, e-posta imzanıza ve kartvizitinize ekleyin.',
+        'Botun adresini bu sayfanın **Bağlantı** bölümünden kopyalayın; web sitenize, Instagram profilinize, e-posta imzanıza ve kartvizitinize ekleyin.',
         'Botun adını ve açıklamasını bu sayfanın **Profil** bölümünde tamamlayın. Fotoğrafını BotFather’da `/setuserpic` komutuyla koyarsınız.',
       ],
     },
@@ -89,7 +89,7 @@ const guide: PluginGuide = {
   turnOff: [
     'Bot Telegram’da kalır, ancak mesajları buraya gelmez ve kimse yanıt almaz; ne ekipten ne de yapay zekâ asistanından.',
     'Bu sürede bota yazılan mesajlar saklanmaz ve yeniden açtığınızda da gelmez.',
-    'Önceki sohbetler ve ayarlar kalır. Açtığınızda bot, yeniden bağlamadan çalışır.',
+    'Önceki sohbetler ve ayarlar kalır. Yeniden açtığınızda bot eskisi gibi çalışır; tekrar bağlamanız gerekmez.',
   ],
   remove: [
     'Botun bu çalışma alanıyla bağlantısı kesilir ve belirteci sunucularımızdan silinir.',
@@ -120,7 +120,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Müşterilerin mesajları Gelen Kutusu’na gelmiyor',
-      body: 'Önce eklentinin açık olduğuna bakın. Ardından **Bağlantı** bölümünde bağlantıyı kontrol edin, sorun varsa onarın. Aynı botu başka bir hizmete veya programa da verdiyseniz oradan kaldırın; bir bot aynı anda tek bir hizmetle çalışır.',
+      body: 'Önce eklentinin açık olduğundan emin olun. Ardından **Bağlantı** bölümünde **Bağlantıyı kontrol et** düğmesine, sorun gösterirse **Onar** düğmesine basın. Aynı botu başka bir hizmete veya programa da verdiyseniz oradan kaldırın; bir bot aynı anda tek bir hizmetle çalışır.',
     },
     {
       title: 'Yanıtınız bir müşteriye ulaşmıyor',
@@ -128,17 +128,17 @@ const guide: PluginGuide = {
     },
     {
       title: 'Bot çalışıyordu, birden durdu',
-      body: 'Belirteç BotFather’da değiştirilmiş veya iptal edilmiştir. Yeni belirteci BotFather’dan alın ve **Bağlantı** bölümünde değiştirin. Sohbetleriniz ve ayarlarınız olduğu gibi kalır.',
+      body: 'Belirteç BotFather’da değiştirilmiş veya iptal edilmiştir. Yeni belirteci BotFather’dan alın ve **Bağlantı** bölümünde **Belirteci değiştir** ile girin. Sohbetleriniz ve ayarlarınız olduğu gibi kalır.',
     },
     {
       title: 'Müşterinin dosyasının alınamadığı yazıyor',
-      body: 'Dosya 20 MB’tan büyüktür, türü kabul edilmiyordur ya da planınızın depolama alanı doludur; nedeni mesajın içinde yazar. Müşteriden dosyayı görsel veya daha küçük bir PDF olarak göndermesini isteyin.',
+      body: 'Dosya 20 MB’tan büyüktür, türü kabul edilmiyordur ya da planınızın depolama alanı doludur; nedeni mesajın içinde yazar. Müşteriden dosyayı görsel veya daha küçük bir PDF olarak göndermesini isteyin. Depolama alanı doluysa daha büyük bir plana geçin ya da **Bilgi Bankası** içindeki **Dosyalar** bölümünden artık gerekmeyen dosyaları silin.',
     },
   ],
   faq: [
     {
       title: 'Botun belirtecini kaybettim. Ne yapmalıyım?',
-      body: 'BotFather’a `/mybots` komutunu gönderin, botu seçin ve **API Token** düğmesine basın. Belirtecin başkasının eline geçtiğini düşünüyorsanız **Revoke current token** düğmesine de basın. Eski belirteç hemen geçersiz olur; yenisini **Bağlantı** bölümünde değiştirin.',
+      body: 'BotFather’a `/mybots` komutunu gönderin, botu seçin ve **API Token** düğmesine basın. Belirtecin başkasının eline geçtiğini düşünüyorsanız **Revoke current token** düğmesine de basın. Eski belirteç hemen geçersiz olur; yenisini alın ve **Bağlantı** bölümünde **Belirteci değiştir** ile girin.',
     },
     {
       title: 'Zaten kullandığım bir botu bağlayabilir miyim?',
@@ -146,7 +146,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Henüz yazmamış müşterilere mesaj gönderebilir miyim?',
-      body: 'Hayır. Telegram, botun ilk yazan olmasına izin vermez. Bağlantıyı müşterilerin göreceği yerlere koyun, sohbeti onlar başlatsın.',
+      body: 'Hayır. Telegram, botun ilk yazan olmasına izin vermez. Botun adresini müşterilerin göreceği yerlere koyun, sohbeti onlar başlatsın.',
     },
     {
       title: 'Yapay zekâ asistanı Telegram’da da yanıt verir mi?',
@@ -162,7 +162,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Kapatmak, bağlantıyı kesmek ve kaldırmak arasındaki fark nedir?',
-      body: 'Kapatmak geçicidir: bağlantı kalır, yalnızca hiçbir şey alınmaz ve gönderilmez. Bağlantıyı kesmek belirteci siler; böylece başka bir bot bağlayabilirsiniz. Kaldırmak aynısını yapar ve eklentiyi de bu çalışma alanından çıkarır. Üçünde de sohbetleriniz ve ayarlarınız kalır.',
+      body: 'Kapatmak geçicidir: bağlantı kalır ama hiçbir şey alınmaz ve gönderilmez. Bağlantıyı kesmek belirteci siler; böylece başka bir bot bağlayabilirsiniz. Kaldırmak aynısını yapar ve eklentiyi de bu çalışma alanından çıkarır. Üçünde de sohbetleriniz ve ayarlarınız kalır.',
     },
   ],
 };

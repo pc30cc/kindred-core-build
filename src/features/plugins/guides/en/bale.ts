@@ -29,14 +29,14 @@ const guide: PluginGuide = {
       title: 'Open Bale’s BotFather',
       body: [
         'Go to [«بازوی پدر»](https://ble.ir/botfather), Bale’s own bot for creating bots.',
-        'Check for the blue tick next to its name. Without the tick it is not the official one: do not go on with it.',
+        'Its username must be exactly `@botfather`. If it is something else, it is not the official one: do not go on with it.',
         'Press **شروع** (Start).',
       ],
     },
     {
       title: 'Create a bot and name it',
       body: [
-        'Press **ساخت بازوی جدید** (create a new bot). If you already have a bot, go to step 4.',
+        'If you already have a bot, go to step 4. Otherwise press **ساخت بازوی جدید** (create a new bot).',
         'Send the name customers will see at the top of the chat, for example your shop’s name.',
       ],
     },
@@ -52,7 +52,7 @@ const guide: PluginGuide = {
       title: 'Copy the bot’s token',
       body: [
         'Bale’s BotFather sends you a token: some digits, a colon and a long string, something like `123456789:AbC…`',
-        'Already have a bot? Get its token from Bale’s BotFather too.',
+        'Already have a bot? Its token is in the message Bale’s BotFather sent when you created it. If you cannot find it, send `/help` to Bale’s BotFather and use the commands it shows to revoke the old token and get a new one.',
         'Copy the whole token, including the digits before the colon.',
         'Bale’s payment token is something else and does not work here. You need the bot’s own token.',
         'The token works like the bot’s password. Do not give it to anyone, not even to support.',
@@ -61,15 +61,15 @@ const guide: PluginGuide = {
     {
       title: 'Enter the token here',
       body: [
-        'Enter the token on this page and press **Connect**.',
-        'It usually takes a few seconds, sometimes up to a minute. Once you see the bot’s name, it is connected.',
+        'If you have not installed the plugin yet, press **Install** at the top of this page first. Then enter the token on this page and press **Connect**.',
+        'It usually takes a few seconds, sometimes a minute or two. Once you see the bot’s name, it is connected.',
       ],
       slot: 'connect',
     },
     {
       title: 'Send a test message',
       body: [
-        'From another Bale account, open your bot’s link, for example `https://ble.ir/myshop_bot`',
+        'With your own Bale account, open the bot’s link, for example `https://ble.ir/myshop_bot`',
         'Press **شروع** (Start), then write a message.',
         'The message should appear in the **Inbox**. Answer it there and check that the reply arrives in Bale.',
       ],
@@ -77,8 +77,8 @@ const guide: PluginGuide = {
     {
       title: 'Share the bot’s link with your customers',
       body: [
-        'Put the link on your website, in your email signature, on your invoices and on your business card.',
-        'The bot’s name and description cannot be changed from this panel. You set them in Bale itself.',
+        'Copy the link in the **Connection** section of this page. Put it on your website, in your email signature, on your invoices and on your business card.',
+        'The bot’s name and description cannot be changed from this panel. You set them in Bale’s BotFather.',
       ],
     },
   ],
@@ -90,7 +90,7 @@ const guide: PluginGuide = {
   turnOff: [
     'The bot stays on Bale, but its messages do not come here and nobody gets a reply, neither from the team nor from the AI assistant.',
     'Messages customers send to the bot in the meantime are not kept and do not arrive after you switch it on again.',
-    'Earlier chats and your settings stay. Switch it on and the bot works again, without connecting it anew.',
+    'Earlier chats and your settings stay. Switch it on and the bot works as before; you do not have to connect it again.',
   ],
   remove: [
     'The bot is disconnected from this workspace and its token is deleted from our servers.',
@@ -104,16 +104,17 @@ const guide: PluginGuide = {
     'A sticker arrives as a still picture, a location as a link that opens the map, and a contact as text.',
     'The bot is made for private chats with each customer. Do not add it to groups.',
     'One Bale bot per workspace, and one workspace per bot.',
+    'Once a bot has many users, Bale asks its owner to verify their identity so that it can go on working. You do this in Bale’s BotFather, under **ارتقا به سطح ۲** (upgrade to level 2).',
   ],
   privacy: [
     'For everyone who writes, we store their name, username and profile photo in this workspace, together with their messages and files.',
     'The bot’s token is encrypted and never shown to anyone again, not even to you.',
-    'Whoever has the token can write as your bot. If it may have leaked, get a new one from Bale’s BotFather and replace it in the **Connection** section.',
+    'Whoever has the token can write as your bot. If it may have leaked, revoke it in Bale’s BotFather, get a new one and enter it in the **Connection** section with **Replace the token**.',
   ],
   problems: [
     {
       title: 'The token is not accepted',
-      body: 'Part of it is missing, it was changed, or you entered the payment token instead of the bot’s token. Get the bot’s token from Bale’s BotFather again and copy all of it.',
+      body: 'Part of it is missing, it was changed, or you entered the payment token instead of the bot’s token. Find the bot’s token in your chat with Bale’s BotFather (step 4) and copy all of it again.',
     },
     {
       title: 'It says the bot is connected in another workspace',
@@ -121,7 +122,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Customers’ messages do not reach the Inbox',
-      body: 'First check that the plugin is switched on. Then check the connection in the **Connection** section and repair it if it shows a problem. If you also gave this bot to another service or program, remove it there: a bot works with one service at a time.',
+      body: 'First check that the plugin is switched on. Then press **Check connection** in the **Connection** section and, if it shows a problem, **Repair**. If you also gave this bot to another service or program, remove it there: a bot works with one service at a time.',
     },
     {
       title: 'One customer does not get your replies',
@@ -129,11 +130,11 @@ const guide: PluginGuide = {
     },
     {
       title: 'The bot worked and suddenly stopped',
-      body: 'Its token was replaced or revoked in Bale’s BotFather. Get the new token and replace it in the **Connection** section. Your chats and settings stay as they are.',
+      body: 'Its token was replaced or revoked in Bale’s BotFather. Get the new token from Bale’s BotFather and enter it in the **Connection** section with **Replace the token**. Your chats and settings stay as they are.',
     },
     {
       title: 'The chat says a customer’s file could not be received',
-      body: 'It was larger than 20 MB, its type is not accepted, or your plan’s storage is full. The message itself says which. Ask the customer to send the file as an image or a smaller PDF.',
+      body: 'It was larger than 20 MB, its type is not accepted, or your plan’s storage is full. The message itself says which. Ask the customer to send the file as an image or a smaller PDF. If the storage is full, choose a larger plan or delete files you no longer need under **Files** in the **Knowledge Base**.',
     },
   ],
   faq: [
@@ -143,7 +144,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'I lost the bot’s token. What now?',
-      body: 'Revoke the old token in Bale’s BotFather and get a new one. Then replace it in the **Connection** section of this page.',
+      body: 'Look first for the message Bale’s BotFather sent when you created the bot: the token is in it. If you cannot find it, revoke the old token in Bale’s BotFather and get a new one (step 4). Then enter it in the **Connection** section with **Replace the token**.',
     },
     {
       title: 'Can I connect a bot I already have?',
@@ -163,7 +164,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'What is the difference between switching off, disconnecting and removing?',
-      body: 'Switching off is for a while: the connection stays, and nothing is received or sent. Disconnecting deletes the token, so that you can connect another bot. Removing does the same and also takes the plugin out of this workspace. Your chats and settings stay in all three cases.',
+      body: 'Switching off is for a while: the connection stays, but nothing is received or sent. Disconnecting deletes the token, so that you can connect another bot. Removing does the same and also takes the plugin out of this workspace. Your chats and settings stay in all three cases.',
     },
   ],
 };

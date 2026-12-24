@@ -16,29 +16,30 @@ const guide: PluginGuide = {
     },
   ],
   requirements: [
-    'Müşterilerinizin yazdığı Yahoo hesabı ve bu tarayıcıda o hesapla oturum açabilmeniz.',
-    'Planınızın depolama alanında biraz boş yer: yeni e-postalar ve ekleri buraya kopyalanır.',
+    'Müşterilerinizin yazdığı Yahoo hesabı. Bu tarayıcıda o hesaba giriş yapabilmelisiniz.',
+    'Planınızın depolama alanında biraz boş yer: e-postaların ekleri buraya kopyalanır.',
     'Bu çalışma alanında sahip veya yönetici rolü.',
   ],
   steps: [
     {
-      title: 'Yahoo ile oturum açın',
+      title: 'Yahoo ile giriş yapın',
       body: [
-        'Aşağıdaki düğme Yahoo’nun kendi oturum açma sayfasını açar. Şifrenizi orada yazarsınız; biz görmeyiz.',
+        'Eklentiyi henüz kurmadıysanız önce bu sayfanın üstündeki **Kur** düğmesine basın.',
+        '**Yahoo ile bağlan** düğmesi Yahoo’nun kendi giriş sayfasını açar. Şifrenizi orada yazarsınız; biz görmeyiz.',
       ],
       slot: 'connect',
     },
     {
       title: 'Erişime izin verin',
       body: [
-        'Yahoo, bu panelin e-postalarınızı okumasına ve göndermesine izin verip vermediğinizi sorar. Kabul edin.',
-        'Tarayıcınız bu sayfaya kendiliğinden döner. Oturum açmayı 15 dakika içinde ve aynı tarayıcıda tamamlayın.',
+        'Yahoo, bu panelin e-postalarınızı okumasına ve sizin adınıza göndermesine izin verip vermediğinizi sorar. **Agree** (Kabul ediyorum) düğmesine basın.',
+        'Tarayıcınız bu sayfaya kendiliğinden döner ve durum **Etkin** olur. Girişi 15 dakika içinde ve aynı tarayıcıda tamamlayın.',
       ],
     },
     {
       title: 'E-postalarınızı bekleyin',
       body: [
-        'Bir iki dakika sonra gelen kutunuzdaki son 25 e-posta **E-posta Kutusu** bölümünde görünür.',
+        'Menüden **E-posta Kutusu** bölümünü açın. Bir iki dakika sonra gelen kutunuzdaki son 25 e-posta orada görünür.',
         'Daha eski e-postalar Yahoo’da kalır. Bundan sonra her yeni e-posta kendiliğinden gelir.',
       ],
     },
@@ -58,24 +59,26 @@ const guide: PluginGuide = {
   turnOff: [
     'Bu posta kutusu panelde kapanır: e-posta okunmaz, gönderilmez ve yeni e-posta kopyalanmaz.',
     'E-postalar her zamanki gibi Yahoo’ya gelmeye devam eder.',
-    'Yeniden açtığınızda bu arada gelen e-postalar da okunur. Tekrar oturum açmazsınız.',
+    'Yeniden açtığınızda bu arada gelen e-postalar da okunur. Tekrar giriş yapmanız gerekmez.',
   ],
   remove: [
     'Yahoo Mail’inize erişimimiz silinir ve posta kutusu panelden kaldırılır.',
-    'E-postalarınız Yahoo’da kalır. Buraya kopyalanmış olanlar da saklanır ve planınızın depolama alanında yer tutmaya devam eder.',
-    'Uygulamamızı Yahoo’dan da kaldırmak için Yahoo hesabınızın güvenlik sayfasında **External connections** bölümünü açın.',
+    'E-postalarınız Yahoo’da kalır. Buraya kopyalanmış olanlar da saklanır; ekleri planınızın depolama alanında yer tutmaya devam eder.',
+    'Uygulamamızı Yahoo’dan da kaldırmak için Yahoo hesabınızın güvenlik sayfasında **External connections** (Harici bağlantılar) bölümünü açın ve uygulamamızı oradan kaldırın.',
   ],
   limits: [
     'Bir çalışma alanına bir Yahoo kutusu bağlanır ve bir kutu yalnızca bir çalışma alanında çalışır.',
     'E-posta Kutusu bölümünü yalnızca bu çalışma alanının sahibi ve yöneticileri görür.',
     'Bağlanınca yalnızca son 25 e-posta gelir. Sonrasında yaklaşık dakikada bir yeni e-postaya bakarız.',
     'Okundu işareti ve yıldızlar yalnızca panelde kalır, Yahoo’ya kaydedilmez.',
-    'Yanıtlara dosya ekleyebilirsiniz. Panelden yazdığınız yeni e-postaya şimdilik dosya, bilgi (Cc) veya gizli (Bcc) alıcı eklenemez.',
+    'Yanıtlara dosya ekleyebilirsiniz; Yahoo bir e-postanın bütün ekleri için birlikte en fazla 25 MB kabul eder.',
+    'Web panelinde yeni e-postaya şimdilik dosya, bilgi (Cc) veya gizli (Bcc) alıcı ekleyemez, tümünü yanıtlayamaz ve e-posta iletemezsiniz. Bunların hepsini {{brand}} mobil uygulamasında veya Yahoo’nun kendisinde yapabilirsiniz.',
     'Yapay zekâ asistanı e-postaları okumaz ve yanıtlamaz.',
   ],
   privacy: [
-    'Gelen kutunuzdaki yeni e-postalar ve ekleri, panelde okuyabilmeniz için sunucularımıza kopyalanır. Kopyalar planınızın depolama alanını kullanır.',
-    'Bağlantıyı kesseniz veya eklentiyi kaldırsanız da bu kopyalar kalır. Silinmesini isterseniz destek ekibine yazın.',
+    'Gelen kutunuzdaki yeni e-postalar, panelden gönderdikleriniz ve bunların ekleri, panelde okuyabilmeniz için sunucularımızda saklanır. Ekler planınızın depolama alanını kullanır.',
+    'Burada saklananlar, bağlantıyı kesseniz veya eklentiyi kaldırsanız da kalır. Silinmesini isterseniz destek ekibine yazın.',
+    'Yahoo’nun Spam klasörüne de bakarız ama oradan yalnızca buradaki konuşmalarınıza gelen yanıtları saklarız.',
     'Yahoo’daki hiçbir e-postayı silmeyiz veya taşımayız.',
     'Erişim anahtarı şifrelenir ve kimseye gösterilmez.',
   ],
@@ -85,38 +88,38 @@ const guide: PluginGuide = {
       body: 'Bunu sizin değil, bizim düzeltmemiz gerekir. Lütfen destek ekibine yazın.',
     },
     {
-      title: 'Oturum açma süresinin dolduğunu söylüyor',
-      body: 'Oturum açma 15 dakika içinde, aynı tarayıcıda ve aynı panel hesabıyla tamamlanmalıdır. Bu sayfadan yeniden başlayın.',
+      title: 'Giriş süresinin dolduğunu söylüyor',
+      body: 'Giriş 15 dakika içinde, aynı tarayıcıda ve aynı panel hesabıyla tamamlanmalıdır. Bu sayfadan yeniden başlayın.',
     },
     {
-      title: 'Kutunun başka bir çalışma alanına bağlı olduğunu söylüyor',
-      body: 'Bir posta kutusu yalnızca bir çalışma alanında çalışır. Diğer çalışma alanında bağlantısını kesin veya burada başka bir kutu bağlayın.',
+      title: 'Posta kutusunun başka bir çalışma alanında bağlı olduğunu söylüyor',
+      body: 'Bir posta kutusu yalnızca bir çalışma alanında çalışır. Diğer çalışma alanındaki bağlantısını kesin veya buraya başka bir posta kutusu bağlayın.',
     },
     {
       title: 'Yeni e-postalar gelmiyor',
-      body: 'Bir iki dakika bekleyin. Gelmezse Yahoo’nun Spam klasörüne bakın. Bu sayfanın üstünde **İlgilenilmeli** yazıyorsa **Yeniden bağlan** düğmesine basın.',
+      body: 'Bir iki dakika bekleyin. Gelmezse Yahoo’da Spam klasörüne bakın; e-posta oradaysa gelen kutusuna taşıyın, buraya da gelir. Bu sayfanın üstünde **İlgilenilmeli** yazıyorsa **Yeniden bağlan** düğmesine basın.',
     },
     {
       title: 'E-posta geldi ama eki yok',
-      body: 'Planınızın depolama alanı dolmuş. Eski dosyaları silin veya daha büyük bir plana geçin; ekin kendisi Yahoo’da duruyor.',
+      body: 'Planınızın depolama alanı dolu olduğu için ek kopyalanmadı; Yahoo’da duruyor. Eklerin yeniden buraya gelmesi için Bilgi Bankası’ndaki gereksiz dosyaları silin veya daha büyük bir plana geçin.',
     },
     {
-      title: 'Yanıtın gönderilip gönderilmediği belli değil',
+      title: 'Bir e-postanın gidip gitmediği belli değil',
       body: 'Yeniden göndermeden önce Yahoo’nun Gönderilenler klasörüne bakın. E-posta orada yoksa bir kez daha gönderin.',
     },
   ],
   faq: [
     {
       title: 'Yahoo şifremi görüyor musunuz?',
-      body: 'Hayır. Yahoo’nun kendi sayfasında oturum açarsınız, biz yalnızca izin alırız. İzni istediğiniz zaman geri alabilirsiniz.',
+      body: 'Hayır. Yahoo’nun kendi sayfasında giriş yaparsınız, biz yalnızca izin alırız. İzni istediğiniz zaman buradan veya Yahoo hesabınızın güvenlik sayfasından geri alabilirsiniz.',
     },
     {
       title: 'Eski e-postalarım neden yok?',
       body: 'Depolama alanınız dolmasın diye bağlanınca yalnızca son 25 e-posta gelir. Diğerleri Yahoo’da, bıraktığınız yerdedir.',
     },
     {
-      title: 'Burada bir e-postaya yıldız koyarsam Yahoo’da da yıldızlı olur mu?',
-      body: 'Hayır. Okundu işareti ve yıldızlar yalnızca panelde kalır.',
+      title: 'Yahoo’nun kendisinde yanıt verirsem panelde görünür mü?',
+      body: 'Hayır. Panel yalnızca gelen kutunuza gelenleri ve buradan gönderdiklerinizi gösterir. Yahoo’da yazdığınız yanıt orada kalır.',
     },
     {
       title: 'Yapay zekâ asistanı e-postaları yanıtlar mı?',

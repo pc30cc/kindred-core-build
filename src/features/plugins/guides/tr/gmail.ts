@@ -16,34 +16,36 @@ const guide: PluginGuide = {
     },
     {
       title: 'Yeni e-postadan haberiniz olur',
-      body: '{{brand}} mobil uygulaması yeni e-postayı bildirir; göndereni ve metni yazmaz, kilit ekranınızda bir şey görünmez.',
+      body: '{{brand}} mobil uygulaması yeni e-postayı bildirir. Bildirimde gönderen ve metin yer almaz; kilit ekranınızda kimse bunları okuyamaz.',
     },
   ],
   requirements: [
-    'Müşterilerinizin yazdığı Gmail veya Google Workspace hesabı ve bu tarayıcıda o hesapla oturum açabilmeniz.',
-    'Hesabı bir şirket veya okul yönetiyorsa, Google Workspace yöneticisinin önce uygulamamıza izin vermesi gerekebilir. Nasıl yapılacağı bu kılavuzun sonlarında yazıyor.',
+    'Müşterilerinizin yazdığı Gmail veya Google Workspace hesabı. Bu tarayıcıda o hesaba giriş yapabilmelisiniz.',
+    'Hesabı bir şirket veya okul yönetiyorsa, Google Workspace yöneticisinin önce uygulamamıza izin vermesi gerekebilir. Nasıl yapılacağı kılavuzun **Bir sorun olursa** bölümünde yazıyor.',
     'Bu çalışma alanında sahip veya yönetici rolü.',
   ],
   steps: [
     {
-      title: 'Google ile oturum açın',
+      title: 'Google ile giriş yapın',
       body: [
-        'Aşağıdaki düğme Google’ın kendi oturum açma sayfasını açar. Şifrenizi orada yazarsınız; biz görmeyiz.',
+        'Eklentiyi henüz kurmadıysanız önce bu sayfanın üstündeki **Kur** düğmesine basın.',
+        '**Google ile bağlan** düğmesi Google’ın kendi giriş sayfasını açar. Şifrenizi orada yazarsınız; biz görmeyiz.',
       ],
       slot: 'connect',
     },
     {
       title: 'Doğru hesabı seçin',
       body: [
-        'Google bu tarayıcıda kullandığınız hesapları listeler.',
-        'İşletmenizin posta kutusu listede yoksa **Use another account** seçeneğine basın ve o hesapla oturum açın.',
+        'Google bu tarayıcıda kullandığınız hesapları listeler. Müşterilerinizin yazdığı hesabı seçin.',
+        'Hesap listede yoksa **Use another account** (Başka bir hesap kullan) seçeneğine basın ve o hesapla giriş yapın.',
       ],
     },
     {
       title: 'İki izni de verin',
       body: [
-        'Google iki izin gösterir: biri e-postalarınızı okumak ve yönetmek, diğeri göndermek için. İkisini de işaretleyip **Continue** düğmesine basın.',
-        'Tarayıcınız bu sayfaya kendiliğinden döner. Oturum açmayı 15 dakika içinde ve aynı tarayıcıda tamamlayın.',
+        'Google iki izin gösterir: **Read, compose, and send emails from your Gmail account** (e-postalarınızı okumak, yazmak ve göndermek) ve **Send email on your behalf** (sizin adınıza e-posta göndermek).',
+        'İkisini de işaretleyip **Continue** (Devam) düğmesine basın.',
+        'Tarayıcınız bu sayfaya kendiliğinden döner ve durum **Etkin** olur. Girişi 15 dakika içinde ve aynı tarayıcıda tamamlayın.',
       ],
     },
     {
@@ -56,25 +58,25 @@ const guide: PluginGuide = {
   ],
   check: [
     'Bu sayfanın üstünde **Etkin** yazar ve e-posta adresiniz görünür.',
-    '**E-posta Kutusu** bölümünde Gmail’deki e-postaların aynısını görürsünüz.',
+    '**E-posta Kutusu** bölümünde Gmail’in gelen kutusundaki e-postaların aynısını görürsünüz.',
     'Deneme e-postası bir dakika içinde panelde göründü ve yanıtınız gönderene ulaştı.',
   ],
   turnOff: [
     'Bu posta kutusu panelde kapanır: e-posta okunmaz, gönderilmez ve yeni e-posta bildirilmez.',
     'E-postalar her zamanki gibi Gmail’inize gelmeye devam eder. Hiçbir şey kaybolmaz.',
-    'Erişim izni saklanır; yeniden açtığınızda tekrar oturum açmanız gerekmez.',
+    'Erişim izni saklanır; yeniden açtığınızda tekrar giriş yapmanız gerekmez.',
   ],
   remove: [
     'Gmail’inize erişimimiz silinir ve posta kutusu panelden kaldırılır.',
     'E-postalarınız Gmail’de kalır. Orada hiçbir şey silinmez veya taşınmaz.',
-    'Daha sonra yeniden gerekirse Google ile baştan oturum açarsınız.',
+    'Daha sonra yeniden gerekirse Google ile baştan giriş yaparsınız.',
   ],
   limits: [
     'Bir çalışma alanına bir Gmail kutusu bağlanır ve bir kutu yalnızca bir çalışma alanında çalışır.',
     'E-posta Kutusu bölümünü yalnızca bu çalışma alanının sahibi ve yöneticileri görür.',
     'Yanıtlara dosya ekleyebilirsiniz; bir e-postanın bütün ekleri birlikte en fazla 20 MB olabilir.',
-    'Panelden yazdığınız yeni e-postaya şimdilik dosya, bilgi (Cc) veya gizli (Bcc) alıcı eklenemez. Tümünü yanıtlama ve iletme yalnızca Gmail’de yapılır.',
-    'Web paneli Gmail’in gelen kutusunu gösterir. Spam ve arşivlenmiş e-postalar Gmail’dedir.',
+    'Web panelinde yeni e-postaya şimdilik dosya, bilgi (Cc) veya gizli (Bcc) alıcı ekleyemez, tümünü yanıtlayamaz ve e-posta iletemezsiniz. Bunların hepsini {{brand}} mobil uygulamasında veya Gmail’in kendisinde yapabilirsiniz.',
+    'Web paneli yalnızca Gmail’in gelen kutusunu gösterir. Spam, arşiv ve diğer klasörleri {{brand}} mobil uygulamasında veya Gmail’in kendisinde görürsünüz.',
     'Yapay zekâ asistanı e-postaları okumaz ve yanıtlamaz.',
   ],
   privacy: [
@@ -86,41 +88,41 @@ const guide: PluginGuide = {
   problems: [
     {
       title: 'Google, kuruluş yöneticinizin erişimi engellediğini söylüyor',
-      body: 'Bu hesabı bir kuruluş yönetiyor ve hata `admin_policy_enforced` olarak geliyor. Google Workspace yöneticisi [Admin console](https://admin.google.com) sayfasını açar, **Security → Access and data control → API controls** bölümüne gider ve **App access control** içinde uygulamamızı **Trusted** yapar. Ardından yeniden bağlanın.',
+      body: 'Bu hesabı bir kuruluş yönetiyor ve hata `admin_policy_enforced` olarak geliyor. Google Workspace yöneticisi [Admin console](https://admin.google.com) sayfasını açar, **Security → Access and data control → API controls** bölümüne gider, **App access control** altındaki uygulama listesini açar, uygulamamızı Google’ın size gösterdiği adla ekler ve **Trusted** yapar. Değişikliğin etkili olması 24 saati bulabilir. Ardından yeniden bağlanın.',
     },
     {
       title: 'Google bu uygulamayı doğrulamadığını belirtiyor',
-      body: 'Uyarı bizim uygulamamızla ilgilidir, hesabınızla değil. Devam etmeden önce destek ekibine yazın; durumu size bildirelim.',
+      body: 'Uyarı bizim uygulamamızla ilgilidir, hesabınızla değil. Devam etmeden önce destek ekibine yazın.',
     },
     {
-      title: 'Oturum açtıktan sonra bir iznin eksik olduğunu söylüyor',
-      body: 'Google’ın sayfasında iki Gmail kutusundan biri işaretlenmemiş. **Google ile bağlan** düğmesine yeniden basın ve ikisini de işaretleyin.',
+      title: 'Giriş yaptıktan sonra izinlerden birinin verilmediğini söylüyor',
+      body: 'Google’ın sayfasında iki izinden biri işaretlenmemiş. **Google ile bağlan** düğmesine yeniden basın ve ikisini de işaretleyin.',
     },
     {
-      title: 'Oturum açma süresinin dolduğunu söylüyor',
-      body: 'Oturum açma 15 dakika içinde, aynı tarayıcıda ve aynı panel hesabıyla tamamlanmalıdır. Bu sayfadan yeniden başlayın.',
+      title: 'Giriş süresinin dolduğunu söylüyor',
+      body: 'Giriş 15 dakika içinde, aynı tarayıcıda ve aynı panel hesabıyla tamamlanmalıdır. Bu sayfadan yeniden başlayın.',
     },
     {
-      title: 'Kutunun başka bir çalışma alanına bağlı olduğunu söylüyor',
-      body: 'Bir posta kutusu yalnızca bir çalışma alanında çalışır. Diğer çalışma alanında bağlantısını kesin veya burada başka bir kutu bağlayın.',
+      title: 'Posta kutusunun başka bir çalışma alanında bağlı olduğunu söylüyor',
+      body: 'Bir posta kutusu yalnızca bir çalışma alanında çalışır. Diğer çalışma alanındaki bağlantısını kesin veya buraya başka bir posta kutusu bağlayın.',
     },
     {
       title: 'Çalışıyordu, şimdi erişimin geri alındığını söylüyor',
-      body: 'Genellikle Google şifresi değişince veya Google hesabındaki erişim kaldırılınca olur. **Yeniden bağlan** düğmesine basın ve aynı kutuyu seçin.',
+      body: 'Genellikle Google şifresi değişince veya Google hesabındaki erişim kaldırılınca olur. **Yeniden bağlan** düğmesine basın ve aynı kutuyu seçin. Birkaç gün içinde yeniden olursa destek ekibine yazın.',
     },
     {
       title: 'Gmail’de olan bir e-posta panelde yok',
-      body: 'Spam’deki, arşivdeki veya başka bir klasördeki e-postalar burada görünmez. E-postayı Gmail’de gelen kutusuna geri taşıyın.',
+      body: 'Web paneli yalnızca gelen kutusunu gösterir. E-posta Spam’de, arşivde veya başka bir klasördeyse {{brand}} mobil uygulamasında açın ya da Gmail’de gelen kutusuna geri taşıyın.',
     },
     {
       title: 'E-posta gönderilmiyor',
-      body: 'Eklerin boyutuna bakın; hepsi birlikte 20 MB’ın altında olmalı. Bugün çok e-posta gönderdiyseniz Gmail’in kendi günlük sınırına ulaşmış olabilirsiniz; yarına kadar bekleyin.',
+      body: 'Eklerin boyutunu kontrol edin; hepsi birlikte en fazla 20 MB olabilir. Bugün çok e-posta gönderdiyseniz Gmail’in kendi günlük sınırına ulaşmış olabilirsiniz; yarına kadar bekleyin.',
     },
   ],
   faq: [
     {
       title: 'Gmail şifremi görüyor musunuz?',
-      body: 'Hayır. Google’ın kendi sayfasında oturum açarsınız, biz yalnızca izin alırız. İzni istediğiniz zaman buradan veya Google hesabınızın ayarlarından geri alabilirsiniz.',
+      body: 'Hayır. Google’ın kendi sayfasında giriş yaparsınız, biz yalnızca izin alırız. İzni istediğiniz zaman buradan veya Google hesabınızın ayarlarından geri alabilirsiniz.',
     },
     {
       title: 'Kendi alan adımızdaki şirket e-postasını bağlayabilir miyim?',
@@ -136,10 +138,10 @@ const guide: PluginGuide = {
     },
     {
       title: 'Kaç Gmail kutusu bağlayabilirim?',
-      body: 'Her çalışma alanında bir tane. Başka bir kutu bağlamak için önce mevcut bağlantıyı kesin veya başka bir çalışma alanı kullanın.',
+      body: 'Her çalışma alanında bir tane. Başka bir kutu bağlamak için önce bu sayfada **Bağlantıyı kes** düğmesine basın veya başka bir çalışma alanı kullanın.',
     },
     {
-      title: 'Gmail bağlantısını kesersem Search Console da kopar mı?',
+      title: 'Gmail bağlantısını kesersem Search Console bağlantısı da kesilir mi?',
       body: 'Hayır. Aynı Google hesabını SEO bölümünde Search Console’a da bağladıysanız o bağlantı kalır.',
     },
   ],

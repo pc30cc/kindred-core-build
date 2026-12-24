@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * Migrations 416 to 416d and the code beside them, on a database built by the
+ * Migrations 416 to 416f and the code beside them, on a database built by the
  * whole chain:
  *
  *   · the hourly reliability figures read the events the platform writes, and
@@ -9,7 +9,10 @@
  *   · a crawl beside an ended job is closed (416c);
  *   · an auto action or an enforcement action an admin ended is not started
  *     again for what was going on then (416d, autoActions.ts,
- *     enforcementEngine.ts).
+ *     enforcementEngine.ts);
+ *   · the built-in heap alert compares the heap with its limit (416f).
+ *
+ * 416e (an SEO run ends with its job) is in seoRunStart.pg.test.ts.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -130,6 +133,33 @@ suite('416 — reliability figures and overridden actions', () => {
     // A built-in rule's shape is pinned as before.
     await expect(q(`UPDATE public.enforcement_rules SET condition_json = '{}' WHERE slug = 'platform_uptime_breach_degraded'`)).rejects.toThrow('builtin');
     await q(`UPDATE public.enforcement_rules SET enabled = false WHERE slug = 'platform_uptime_breach_degraded'`);
+  });
+
+  it('the heap alert measures the heap against its limit, and an alert of the old measure ends', async () => {
+    const rule = () => one(`SELECT metric, warn_threshold::float8 AS warn, critical_threshold::float8 AS critical, enabled FROM public.alert_rules WHERE slug = 'heap_usage_high'`);
+    expect(await rule()).toEqual({ metric: 'heap_used_over_limit', warn: 0.75, critical: 0.9, enabled: true });
+
+    await q(`UPDATE public.alert_rules SET metric = 'heap_used_over_total', warn_threshold = 0.8 WHERE slug = 'heap_usage_high'`);
+    const open = (slug: string) => q(
+      `INSERT INTO public.alert_events (rule_id, rule_slug, severity, state, window_seconds, details, webhook_status, webhook_attempts)
+       SELECT id, slug, 'critical', 'open', 600, '{"opened": {"severity": "critical"}}', 'failed', 5 FROM public.alert_rules WHERE slug = $1`, [slug]);
+    await open('heap_usage_high');
+    await open('rss_memory_high');
+    await again('416f');
+    // What an admin set stays; only this rule's alert ends, as the server ends one.
+    expect(await rule()).toMatchObject({ metric: 'heap_used_over_limit', warn: 0.8 });
+    const alerts = () => q(`SELECT rule_slug, state, severity, resolved_at IS NOT NULL AS ended, webhook_status, webhook_attempts, details->'opened'->>'severity' AS opened,
+                                   details->'resolved'->>'reason' AS reason FROM public.alert_events ORDER BY rule_slug, fired_at`);
+    expect(await alerts()).toEqual([
+      { rule_slug: 'heap_usage_high', state: 'resolved', severity: 'critical', ended: true, webhook_status: 'pending', webhook_attempts: 0, opened: 'critical', reason: 'measure_changed' },
+      { rule_slug: 'rss_memory_high', state: 'open', severity: 'critical', ended: false, webhook_status: 'failed', webhook_attempts: 5, opened: 'critical', reason: null },
+    ]);
+
+    // An alert of the new measure is not touched by a second run.
+    await open('heap_usage_high');
+    await again('416f');
+    expect((await alerts()).map((a) => a.state)).toEqual(['resolved', 'open', 'open']);
+    await q(`UPDATE public.alert_rules SET warn_threshold = 0.75 WHERE slug = 'heap_usage_high'`);
   });
 
   it('a crawl left open beside an ended job is closed, one that runs is not', async () => {

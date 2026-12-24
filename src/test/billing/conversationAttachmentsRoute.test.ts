@@ -59,9 +59,11 @@ const sbMock = {
           state.updates.push({ table, patch });
           const error = state.keepFails && patch.status === "uploaded" ? { message: "write failed" } : null;
           // The row is there: an update that asks for what it changed gets it.
-          return Object.assign(Promise.resolve({ data: null, error }), {
+          const answer = Object.assign(Promise.resolve({ data: null, error }), {
+            eq: (): unknown => answer,
             select: async () => ({ data: error ? null : [{ id: state.attachmentRow?.id }], error }),
           });
+          return answer;
         },
       }),
     };

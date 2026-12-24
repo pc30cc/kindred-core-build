@@ -55,7 +55,11 @@ function table(name: string) {
       eq: () => {
         db.updates.push(patch);
         // The operator route reads back whether the row is still there.
-        return Object.assign(Promise.resolve({ data: null, error: null }), { select: async () => ({ data: [{ id: 'att-new' }], error: null }) });
+        const answer = Object.assign(Promise.resolve({ data: null, error: null }), {
+          eq: (): unknown => answer,
+          select: async () => ({ data: [{ id: 'att-new' }], error: null }),
+        });
+        return answer;
       },
     }),
   };

@@ -30,7 +30,8 @@ const sbMock = {
           state.updates.push({ table, patch });
           const failed = state.keepFails && patch.status === "uploaded";
           const answer = failed ? { data: null, error: { message: "write failed" } } : { data: [state.attachmentRow], error: null };
-          return Object.assign(Promise.resolve(answer), { select: async () => answer });
+          const answered = Object.assign(Promise.resolve(answer), { eq: (): unknown => answered, select: async () => answer });
+          return answered;
         },
       }),
     };

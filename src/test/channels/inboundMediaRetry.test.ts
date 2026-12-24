@@ -21,15 +21,23 @@ vi.mock('../../../server/supabase.js', () => ({
   getAnonClient: () => db.client(),
 }));
 
-const media = vi.hoisted(() => ({ recorded: [] as any[], stored: [] as string[] }));
-vi.mock('../../../server/services/channels/telegram/mediaIngest.js', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  recordMediaOutcomes: async (_config: unknown, _messageId: string, outcomes: any[]) => { media.recorded.push(outcomes); },
-  persistInboundAttachment: async (_config: unknown, input: any) => {
-    media.stored.push(input.fileId);
-    return { fileId: input.fileId, kind: input.kind, status: 'stored', attachmentId: `att-${input.fileId}` };
-  },
-}));
+const media = vi.hoisted(() => ({ recorded: [] as any[], stored: [] as string[], failures: [] as Error[] }));
+vi.mock('../../../server/services/channels/telegram/mediaIngest.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../../server/services/channels/telegram/mediaIngest.js')>();
+  return {
+    ...original,
+    recordMediaOutcomes: async (...args: Parameters<typeof original.recordMediaOutcomes>) => {
+      await original.recordMediaOutcomes(...args);
+      media.recorded.push(args[2]);
+    },
+    persistInboundAttachment: async (_config: unknown, input: any) => {
+      const failure = media.failures.shift();
+      if (failure) throw failure;
+      media.stored.push(input.fileId);
+      return { fileId: input.fileId, kind: input.kind, status: 'stored', attachmentId: `att-${input.fileId}` };
+    },
+  };
+});
 
 const provider = vi.hoisted(() => ({ asked: [] as string[], failures: {} as Record<string, Error[]> }));
 vi.mock('../../../worker/channels/botApi.js', () => ({
@@ -74,7 +82,7 @@ describe('fetching a customer\'s files', () => {
 
   beforeEach(async () => {
     db.reset();
-    Object.assign(media, { recorded: [], stored: [] });
+    Object.assign(media, { recorded: [], stored: [], failures: [] });
     Object.assign(provider, { asked: [], failures: {} });
     for (const statuses of Object.values(refusals)) statuses.length = 0;
     db.newIntegration({ id: INTEGRATION_ID, workspace_id: WORKSPACE_ID, installation_id: 'inst-1', status: 'connected' });
@@ -120,6 +128,22 @@ describe('fetching a customer\'s files', () => {
     expect(media.recorded).toEqual([[stored('a')]]);
   });
 
+  it('sends a file again that Core could not store for the moment, and says why once it gives up', async () => {
+    media.failures = [new Error('disk full')];
+    await request('a');
+    await attempt();
+    expect(media.recorded).toEqual([]);
+    await attempt();
+    expect(media.recorded).toEqual([[stored('a')]]);
+
+    media.failures = Array.from({ length: 5 }, () => new Error('disk full'));
+    await request('b');
+    db.jobs.shift();
+    for (let round = 0; round < job().max_attempts; round += 1) await attempt();
+    expect(media.recorded.at(-1)).toEqual([failed('b')]);
+    expect(media.recorded.at(-1)[0].error).toContain('disk full');
+  });
+
   it('spends no attempt on a Core that is being replaced', async () => {
     refusals['/media-ingest'].push(503);
     await request('a');
@@ -149,6 +173,17 @@ describe('fetching a customer\'s files', () => {
     await attempt();
     expect(media.stored).toEqual(['a']);
     expect(media.recorded).toEqual([[stored('a')]]);
+  });
+
+  it.each(['failNextSelect', 'failNextUpdate'] as const)('says how a file ended again when the message could not be written (%s)', async (failure) => {
+    db.messages.push({ id: MESSAGE_ID, metadata: { attachments: [{ fileId: 'a', kind: 'photo', status: 'pending' }] } });
+    db[failure] = 'conversation_messages';
+    await request('a');
+    await attempt();
+    expect(db.messages[0].metadata.attachments[0].status).toBe('pending');
+    await attempt();
+    expect(db.messages[0].metadata.attachments).toEqual([stored('a')]);
+    expect(media.stored).toEqual(['a']);
   });
 
   it('keeps the files it stored when the fetch ends before the others', async () => {

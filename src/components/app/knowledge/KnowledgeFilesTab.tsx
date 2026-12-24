@@ -9,7 +9,9 @@ import { toast } from '@/hooks/use-toast';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { lastSyncFailure } from '@/pages/app/ai-agent/syncErrorText';
+import { lastSyncFailure, syncCodeText } from '@/pages/app/ai-agent/syncErrorText';
+import { isolate } from '@/pages/app/ai-agent/testRunLabels';
+import { syncMessageText, syncStatusText } from '@/pages/app/ai-agent/syncLogText';
 import { FileText, Loader2, RefreshCw, Pause, Play, Trash2, Upload, AlertTriangle, Eye, ScrollText, Search } from 'lucide-react';
 
 const ACCEPT = '.txt,.md,.markdown,.csv,.pdf,text/plain,text/markdown,text/csv,application/pdf';
@@ -75,7 +77,9 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
   const [logsData, setLogsData] = useState<Awaited<ReturnType<typeof aiAgentApi.getAiFileLogs>> | null>(null);
 
   function errorLabel(code?: string): string {
-    return code ? tr(`error.${code}`, tr('error.default', 'Unknown error')) : tr('error.default', 'Unknown error');
+    // An upload's own words first, then the words every sync's error has.
+    const words = code && (tr(`error.${code}`, '') || syncCodeText(t, code));
+    return words || tr('error.default', 'Unknown error');
   }
 
   /** What the reader of a file noted about it, in words. */
@@ -313,10 +317,10 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
                   <FileText className="h-5 w-5 text-muted-foreground shrink-0" />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-sm font-medium truncate">{s.name}</p>
+                      <p className="text-sm font-medium truncate" data-latin-digits>{s.name}</p>
                       <Badge variant={statusVariant}>{tr(`status.${s.status}`, s.status)}</Badge>
                       {jobStatus && jobStatus !== 'completed' && (
-                        <Badge variant={jobStatus === 'failed' ? 'destructive' : 'outline'}>{tr('job', 'job: {{status}}', { status: jobStatus })}</Badge>
+                        <Badge variant={jobStatus === 'failed' ? 'destructive' : 'outline'}>{tr('job', 'job: {{status}}', { status: tr(`status.${jobStatus}`, jobStatus) })}</Badge>
                       )}
                       {m.parser && <Badge variant="outline">{m.parser}</Badge>}
                       {m.page_count ? <Badge variant="outline">{tr('pages', '{{count}} pages', { count: String(m.page_count) })}</Badge> : null}
@@ -364,7 +368,7 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
         <DialogContent className="max-w-2xl" dir={dir}>
           <DialogHeader>
-            <DialogTitle>{tr('previewTitle', 'Preview · {{name}}', { name: previewData?.file_name || '…' })}</DialogTitle>
+            <DialogTitle>{tr('previewTitle', 'Preview · {{name}}', { name: previewData?.file_name ? isolate(previewData.file_name) : '…' })}</DialogTitle>
             <DialogDescription>
               {previewData ? (
                 <>{tr('status.label', 'Status')}: {tr(`status.${previewData.status}`, previewData.status)}{previewData.parser ? ` · ${previewData.parser}` : ''}{previewData.page_count ? ` · ${tr('pages', '{{count}} pages', { count: String(previewData.page_count) })}` : ''}{previewData.text_length ? ` · ${tr('charsTotal', '{{count}} chars total', { count: String(previewData.text_length) })}` : ''}</>
@@ -422,10 +426,10 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
                   {logsData.items.map((l) => (
                     <div key={l.id} className="text-xs border-b border-border/40 pb-1">
                       <div className="flex items-center gap-2">
-                        <Badge variant="outline" className="text-[10px]">{l.status}</Badge>
+                        <Badge variant="outline" className="text-[10px]">{syncStatusText(t, l.status)}</Badge>
                         <span className="text-muted-foreground ms-auto">{new Date(l.created_at).toLocaleString()}</span>
                       </div>
-                      {l.message && <p className="text-muted-foreground mt-0.5">{l.message}</p>}
+                      {l.message && <p className="text-muted-foreground mt-0.5 break-words">{syncMessageText(t, l.message)}</p>}
                     </div>
                   ))}
                   {logsData.items.length === 0 && <p className="text-xs text-muted-foreground">{tr('noEvents', 'No events yet.')}</p>}

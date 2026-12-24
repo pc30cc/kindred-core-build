@@ -18,6 +18,7 @@ import { toast } from '@/hooks/use-toast';
 import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { apiErrorCode } from './apiErrorCode';
 import { lastSyncFailure } from './syncErrorText';
+import { syncMessageText, syncStatusText } from './syncLogText';
 import { Globe, Plus, RefreshCw, Trash2, Loader2, AlertCircle, Info, ChevronDown, ChevronRight } from 'lucide-react';
 
 type TFn = ReturnType<typeof useTranslation>['t'];
@@ -302,7 +303,7 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
                   </button>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-medium text-sm">{s.name}</span>
+                      <span className="font-medium text-sm" data-latin-digits>{s.name}</span>
                       <StatusBadge status={isSyncing(s, latestJobs[s.id]) ? 'syncing' : s.status} t={t} />
                       <RefreshSelect value={s.refresh_interval} onChange={(v) => setRefreshInterval(s, v)}
                         className="h-6 w-auto gap-1 rounded-full px-2 text-[10px] font-semibold" />
@@ -354,12 +355,12 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
                     ) : (
                       <div className="space-y-1.5">
                         {logs[s.id].map((l) => (
-                          <div key={l.id} className="text-xs flex gap-3 items-start">
-                            <Badge variant="outline" className="text-[10px]">{l.status}</Badge>
+                          <div key={l.id} className="text-xs flex flex-wrap gap-x-3 gap-y-1 items-start">
+                            <Badge variant="outline" className="text-[10px]">{syncStatusText(t, l.status)}</Badge>
                             <span className="text-muted-foreground tabular-nums">
                               {new Date(l.created_at).toLocaleString()}
                             </span>
-                            <span className="flex-1">{l.message || ''}</span>
+                            <span className="flex-1 min-w-0 break-words">{syncMessageText(t, l.message)}</span>
                             {l.pages_found > 0 && <span className="text-muted-foreground">{t('aiAgent.webPages.pagesFound', { n: l.pages_found })}</span>}
                             {l.chunks_created > 0 && <span className="text-muted-foreground">{t('aiAgent.webPages.chunksCreated', { n: l.chunks_created })}</span>}
                             {l.errors > 0 && <span className="text-destructive">{t('aiAgent.webPages.errorsCount', { n: l.errors })}</span>}

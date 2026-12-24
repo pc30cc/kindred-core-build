@@ -5,16 +5,28 @@ type Translate = (key: TranslationKey, params?: Record<string, string | number>)
 
 const TABLES = ['aiAgent.overview.syncCode', 'knowledgeBase.files.error'];
 
-/** A sync's error in words. One with no words of its own (a page's answer, a server's message) is shown as it came. */
+/**
+ * A sync's error in words, with the page it is about when it names one
+ * ("http_503: https://…"). An error with no words of its own (a server's
+ * message) is shown as it came.
+ */
 export function syncErrorText(t: Translate, error: string): string {
-  if (/^[a-z_]+$/.test(error)) {
-    for (const table of TABLES) {
-      const key = `${table}.${error}`;
-      const words = t(key as TranslationKey);
-      if (words && words !== key) return words;
-    }
+  const [, code, detail] = error.match(/^([a-z0-9_]+)(?::\s*(.+))?$/s) ?? [];
+  const words = code ? syncCodeText(t, code) : null;
+  if (!words) return isolate(error);
+  return detail && /^https?:\/\/\S+$/.test(detail) ? `${words} (${isolate(detail)})` : words;
+}
+
+/** The words of a sync's error code; null for one that has none. */
+export function syncCodeText(t: Translate, code: string): string | null {
+  const status = code.match(/^http_(\d{3})$/)?.[1];
+  if (status) return t('aiAgent.overview.syncCode.http_error', { status });
+  for (const table of TABLES) {
+    const key = `${table}.${code}`;
+    const words = t(key as TranslationKey);
+    if (words && words !== key) return words;
   }
-  return isolate(error);
+  return null;
 }
 
 /**

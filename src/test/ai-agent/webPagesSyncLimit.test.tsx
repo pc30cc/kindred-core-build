@@ -112,7 +112,7 @@ describe('website sources: a sync under way', () => {
     render(<WebPagesPage embedded />);
     expect(await screen.findByText('aiAgent.webPages.status.syncing')).toBeInTheDocument();
     fireEvent.click(expander());
-    expect(await screen.findByText('Worker started')).toBeInTheDocument();
+    expect(await screen.findByText('aiAgent.overview.syncMessage.worker_started')).toBeInTheDocument();
 
     api.listDataSources.mockResolvedValue({ items: [source('active')] });
     api.getDataSourceJobs.mockResolvedValue({ items: [{ status: 'completed', last_error: null }] });

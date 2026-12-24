@@ -15,6 +15,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { rebuildResultToast } from './rebuildToast';
+import { syncErrorText } from './syncErrorText';
+import { syncMessageText, syncStatusText } from './syncLogText';
 
 type TFn = ReturnType<typeof useTranslation>['t'];
 type SyncLogRow = Pick<SourceSyncLog, 'id' | 'status' | 'message' | 'pages_found' | 'chunks_created' | 'created_at'>;
@@ -49,69 +51,6 @@ const CONTRACT_LABEL = new Map<string, TranslationKey>([
   ['cross-workspace data', 'aiAgent.train.contract.crossWorkspace'],
   ['spam conversation content', 'aiAgent.train.contract.spam'],
 ]);
-
-// Sync-log statuses, worker codes and messages, in the Overview page's words (aiAgent.overview.*).
-const SYNC_STATUS = new Map<string, TranslationKey>([
-  ['queued', 'aiAgent.overview.syncStatus.queued'],
-  ['started', 'aiAgent.overview.syncStatus.started'],
-  ['running', 'aiAgent.overview.syncStatus.running'],
-  ['completed', 'aiAgent.overview.syncStatus.completed'],
-  ['failed', 'aiAgent.overview.syncStatus.failed'],
-  ['partial', 'aiAgent.overview.syncStatus.partial'],
-  ['cancelled', 'aiAgent.overview.syncStatus.cancelled'],
-  ['skipped', 'aiAgent.overview.syncStatus.skipped'],
-  ['file_upload_received', 'aiAgent.overview.syncStatus.file_upload_received'],
-  ['file_stored', 'aiAgent.overview.syncStatus.file_stored'],
-  ['file_job_queued', 'aiAgent.overview.syncStatus.file_job_queued'],
-  ['file_job_started', 'aiAgent.overview.syncStatus.file_job_started'],
-  ['file_job_retry_queued', 'aiAgent.overview.syncStatus.file_job_retry_queued'],
-  ['file_job_failed_non_retryable', 'aiAgent.overview.syncStatus.file_job_failed_non_retryable'],
-  ['file_ingest_skipped_source_deleted', 'aiAgent.overview.syncStatus.file_ingest_skipped_source_deleted'],
-  ['file_ingest_skipped_source_paused', 'aiAgent.overview.syncStatus.file_ingest_skipped_source_paused'],
-  ['file_ingest_skipped_job_cancelled', 'aiAgent.overview.syncStatus.file_ingest_skipped_job_cancelled'],
-  ['file_ingest_completion_skipped_job_cancelled', 'aiAgent.overview.syncStatus.file_ingest_completion_skipped_job_cancelled'],
-  ['file_ingest_finalization_aborted', 'aiAgent.overview.syncStatus.file_ingest_finalization_aborted'],
-]);
-const SYNC_CODE = new Map<string, TranslationKey>([
-  ['download_failed', 'aiAgent.overview.syncCode.download_failed'],
-  ['storage_temporary_failure', 'aiAgent.overview.syncCode.storage_temporary_failure'],
-  ['embedder_temporary_failure', 'aiAgent.overview.syncCode.embedder_temporary_failure'],
-  ['source_paused', 'aiAgent.overview.syncCode.source_paused'],
-  ['source_deleted', 'aiAgent.overview.syncCode.source_deleted'],
-  ['source_cancelled', 'aiAgent.overview.syncCode.source_cancelled'],
-  ['job_cancelled', 'aiAgent.overview.syncCode.job_cancelled'],
-  ['file_ingest_failed', 'aiAgent.overview.syncCode.file_ingest_failed'],
-  ['sync_file_ingestion_disabled', 'aiAgent.overview.syncCode.sync_file_ingestion_disabled'],
-  ['unsupported_file_type', 'aiAgent.overview.syncCode.unsupported_file_type'],
-  ['file_too_large', 'aiAgent.overview.syncCode.file_too_large'],
-  ['parse_failed', 'aiAgent.overview.syncCode.parse_failed'],
-  ['empty_document', 'aiAgent.overview.syncCode.empty_document'],
-  ['ai_billing_denied', 'aiAgent.overview.syncCode.ai_billing_denied'],
-  ['max_attempts_exceeded', 'aiAgent.overview.syncCode.max_attempts_exceeded'],
-  ['sync_interrupted', 'aiAgent.overview.syncCode.sync_interrupted'],
-  ['sync_cancelled', 'aiAgent.overview.syncCode.sync_cancelled'],
-  ['no_workspace_domain', 'aiAgent.overview.syncCode.no_workspace_domain'],
-  ['missing', 'aiAgent.overview.syncCode.missing'],
-  ['unknown', 'aiAgent.overview.syncCode.unknown'],
-]);
-const SYNC_MESSAGE = new Map<string, TranslationKey>([
-  ['Worker started', 'aiAgent.overview.syncMessage.worker_started'],
-  ['Sync completed', 'aiAgent.overview.syncMessage.sync_completed'],
-  ['Sync job queued', 'aiAgent.overview.syncMessage.sync_queued'],
-  ['Sync job queued (admin bypass)', 'aiAgent.overview.syncMessage.sync_queued_admin'],
-  ['Retry sync job queued', 'aiAgent.overview.syncMessage.retry_queued'],
-  ['Retry sync job queued (admin bypass)', 'aiAgent.overview.syncMessage.retry_queued_admin'],
-  ['Original stored', 'aiAgent.overview.syncMessage.original_stored'],
-  ['Ingestion job queued', 'aiAgent.overview.syncMessage.ingestion_queued'],
-]);
-const SYNC_MESSAGE_PREFIX: Array<[RegExp, TranslationKey, 'name' | 'value']> = [
-  [/^Upload accepted:\s*(.+)$/i, 'aiAgent.overview.syncMessage.upload_accepted', 'name'],
-  [/^Crawl failed:\s*(.+)$/i, 'aiAgent.overview.syncMessage.crawl_failed', 'value'],
-  [/^job_status=(.+)$/i, 'aiAgent.overview.syncMessage.job_status', 'value'],
-  [/^source_status=(.+)$/i, 'aiAgent.overview.syncMessage.source_status', 'value'],
-  [/^complete_lost_race:(.+)$/i, 'aiAgent.overview.syncMessage.complete_lost_race', 'value'],
-  [/^fail_lost_race:(.+)$/i, 'aiAgent.overview.syncMessage.fail_lost_race', 'value'],
-];
 
 /**
  * A warning in the Overview page's words (aiAgent.overview.warning.*), read
@@ -187,22 +126,6 @@ export default function TrainPage({ embedded = false }: { embedded?: boolean }) 
     return key ? t(key) : undefined;
   };
   const typeText = (sourceType: string) => fromMap(TYPE_LABEL, sourceType) ?? sourceType;
-  const statusText = (status: string) => fromMap(SYNC_STATUS, status) ?? status;
-  /** A worker code (download_failed, source_paused…) in words, when known. */
-  const codeText = (code: string) => fromMap(SYNC_CODE, code) ?? fromMap(SYNC_STATUS, code) ?? code;
-  const messageText = (raw: string | null | undefined): string => {
-    const msg = (raw || '').trim();
-    if (!msg) return '';
-    const exact = fromMap(SYNC_MESSAGE, msg);
-    if (exact) return exact;
-    for (const [re, key, param] of SYNC_MESSAGE_PREFIX) {
-      const hit = msg.match(re);
-      if (!hit) continue;
-      const value = param === 'value' ? codeText(hit[1].trim()) : hit[1].trim();
-      return t(key, { [param]: value });
-    }
-    return /^[a-z0-9_]+$/.test(msg) ? codeText(msg) : msg;
-  };
   /** A model or provider name; the server's "noop" means there is none. */
   const indexValue = (value: string) => (
     value === 'noop' ? t('aiAgent.train.index.none') : <span className="font-mono" dir="ltr">{value}</span>
@@ -260,7 +183,7 @@ export default function TrainPage({ embedded = false }: { embedded?: boolean }) 
               return (
                 <div key={`${w.code}-${i}`} dir="auto" className={`rounded-md border px-3 py-2 text-sm ${SEVERITY[w.severity] || ''}`}>
                   {text}
-                  {detail && <span className="block text-xs opacity-80 mt-0.5"><bdi>{codeText(detail)}</bdi></span>}
+                  {detail && <span className="block text-xs opacity-80 mt-0.5"><bdi>{syncErrorText(t, detail)}</bdi></span>}
                 </div>
               );
             })}
@@ -307,9 +230,9 @@ export default function TrainPage({ embedded = false }: { embedded?: boolean }) 
               <p className="text-xs text-muted-foreground">{t('aiAgent.train.noSyncs')}</p>
             ) : (data.recentSyncLogs as unknown as SyncLogRow[]).slice(0, 8).map((l) => (
               <div key={l.id} className="flex items-start gap-2 text-xs py-1.5 border-b last:border-b-0">
-                <Badge variant="outline" className="text-[10px] shrink-0">{statusText(l.status)}</Badge>
+                <Badge variant="outline" className="text-[10px] shrink-0">{syncStatusText(t, l.status)}</Badge>
                 <span className="flex-1 truncate">
-                  <bdi>{messageText(l.message) || t('aiAgent.train.syncSummary', { pages: l.pages_found, chunks: l.chunks_created })}</bdi>
+                  <bdi>{syncMessageText(t, l.message) || t('aiAgent.train.syncSummary', { pages: l.pages_found, chunks: l.chunks_created })}</bdi>
                 </span>
                 <span className="tabular-nums text-muted-foreground shrink-0">{new Date(l.created_at).toLocaleTimeString()}</span>
               </div>

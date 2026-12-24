@@ -21,7 +21,7 @@ const guide: PluginGuide = {
   ],
   requirements: [
     'OpenCart `4.1.x` or `3.0.5.x`, and PHP 8.1 or newer. The version is at the bottom of the OpenCart admin page.',
-    'The store’s address starts with `https://`',
+    'The store’s address starts with `https://`.',
     'Your OpenCart user may change extensions.',
     'You are signed in to {{brand}} in this browser as the owner or an admin of this workspace.',
   ],
@@ -87,7 +87,7 @@ const guide: PluginGuide = {
     'The chat still shows on your site. To take it away, switch the chat widget off in the OpenCart module.',
   ],
   remove: [
-    'Every OpenCart store is disconnected from this workspace. Nothing changes in the stores themselves.',
+    'Every OpenCart store is disconnected from this workspace and its connection key is deleted here. Nothing changes in the stores themselves.',
     'Your conversations and contacts stay.',
     'Finish it in OpenCart too: under **Extensions → Extensions → Modules** press **Uninstall** beside **{{module}}**. On 4.1, then delete the package in **Installer** as well. Until then the chat stays on your site.',
   ],
@@ -105,6 +105,7 @@ const guide: PluginGuide = {
     'Each store is connected on its own. You can connect several OpenCart stores to one workspace.',
     'The assistant only reads. It does not place or cancel orders, give refunds or create coupons.',
     'Orders are told only to a customer who is signed in to your store. A guest buyer does not get an order’s status in the chat.',
+    'Answers about orders also depend on your plan. If it does not include them, this page says **Not in your plan** beside them.',
     'OpenCart does not record separately whether an order is paid, so the assistant tells the order’s own status only.',
     'Version 4.0 and versions older than 3.0.5 are not supported.',
   ],

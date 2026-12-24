@@ -75,7 +75,7 @@ const guide: PluginGuide = {
     'Sohbet müşteri alanında görünmeye devam eder. Kaldırmak için WHMCS’teki eklenti sayfasında sohbet aracının işaretini kaldırın.',
   ],
   remove: [
-    'WHMCS’inizin bağlantısı kesilir. İçindeki bilgiler değişmez.',
+    'WHMCS’inizin bağlantısı kesilir ve bağlantı anahtarı burada silinir. WHMCS’teki bilgiler değişmez.',
     'Konuşmalarınız ve kişileriniz kalır.',
     'İşi WHMCS’te de tamamlayın: **System Settings → Addon Modules** sayfasında **{{addon}}** yanındaki **Deactivate** düğmesine basın, sonra `{{folder}}` klasörünü silin. O zamana kadar sohbet müşteri alanında kalır.',
   ],
@@ -93,6 +93,7 @@ const guide: PluginGuide = {
     'Asistan yalnızca okur. Fatura ödemez, hizmet yenilemez veya iptal etmez, şifre ya da DNS değiştirmez ve talep açmaz.',
     'Bir bölümün iki yerde açık olması gerekir: bu sayfada ve WHMCS’teki eklenti sayfasında. WHMCS’te hepsi baştan açıktır.',
     'Bir talebin tamamı değil, durumu ve son yanıtlarının kısa bir bölümü okunur.',
+    'Siparişler, hizmetler, alan adları, faturalar ve talepler planınıza da bağlıdır. Planınızın kapsamadığı bölümün yanında bu sayfada **Planınızda yok** yazar.',
     'WHMCS’teki eklenti sayfası İngilizce veya Farsçadır.',
   ],
   privacy: [

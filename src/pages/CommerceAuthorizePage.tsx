@@ -70,7 +70,7 @@ function Request({ state }: { state: string }) {
   const expired = over === 'expired' || data.expired;
   return (
     <Panel className="space-y-6 p-5 sm:p-6">
-      <Heading request={data} />
+      <Heading request={data} asks={!expired} />
       {expired
         ? <Expired request={data} back={backToShop(data.providerType, data.redirectUri, state, 'expired')} />
         : <Question state={state} request={data} onOver={setOver} />}
@@ -79,8 +79,8 @@ function Request({ state }: { state: string }) {
   );
 }
 
-/** Which plugin, and which site is asking. */
-function Heading({ request }: { request: PairingRequest }) {
+/** Which plugin, and which site; what it asks, while that can still be answered. */
+function Heading({ request, asks }: { request: PairingRequest; asks: boolean }) {
   const { t } = useTranslation();
   const { nameOf } = usePluginNames();
   const store = shortAddress(request.storeUrl ?? request.requestedOrigin);
@@ -90,7 +90,7 @@ function Heading({ request }: { request: PairingRequest }) {
       <div className="min-w-0 space-y-1.5">
         <h1 className="text-lg font-semibold leading-snug text-foreground">{t('commerceAuthorize.title', { plugin: nameOf(request.providerType) })}</h1>
         <p className="break-words text-sm leading-relaxed text-muted-foreground">
-          <TLatin text={(vars) => t('commerceAuthorize.asks', vars)} values={{ store }} />
+          <TLatin text={(vars) => (asks ? t('commerceAuthorize.asks', vars) : vars.store)} values={{ store }} />
         </p>
       </div>
     </div>

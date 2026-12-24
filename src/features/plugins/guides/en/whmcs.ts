@@ -29,8 +29,8 @@ const guide: PluginGuide = {
     {
       title: 'Download the addon and put it on your server',
       body: [
-        'Extract the file in the main WHMCS folder, the one with `configuration.php`',
-        'It adds the folder `{{folder}}`. You may delete `INSTALL.txt`',
+        'Extract the file in the main WHMCS folder, the one that holds `configuration.php`.',
+        'It adds the folder `{{folder}}`. You may delete `INSTALL.txt`.',
       ],
       slot: 'download',
     },
@@ -75,7 +75,7 @@ const guide: PluginGuide = {
     'The chat still shows in the client area. To take it away, untick the widget on the addon’s page in WHMCS.',
   ],
   remove: [
-    'Your WHMCS is disconnected. Its data does not change.',
+    'Your WHMCS is disconnected and its connection key is deleted here. The data in WHMCS does not change.',
     'Your conversations and contacts stay.',
     'Finish it in WHMCS too: under **System Settings → Addon Modules** press **Deactivate** beside **{{addon}}**, then delete the folder `{{folder}}`. Until then the chat stays in the client area.',
   ],
@@ -93,6 +93,7 @@ const guide: PluginGuide = {
     'The assistant only reads. It does not pay invoices, renew or cancel services, change passwords or DNS, or open tickets.',
     'A section has to be on in two places: on this page and on the addon’s page in WHMCS. In WHMCS all of them are on from the start.',
     'Of a ticket, the status and a short part of the latest replies are read, not all of it.',
+    'Orders, services, domains, invoices and tickets also depend on your plan. A section it does not include says **Not in your plan** on this page.',
     'The addon’s page in WHMCS is in English or Persian.',
   ],
   privacy: [

@@ -8,7 +8,7 @@ const guide: PluginGuide = {
     },
     {
       title: '“Where is my order?” answered at once',
-      body: 'A customer signed in to your store gets the status and tracking code of their order right in the chat.',
+      body: 'A customer signed in to your store gets the status of their order, and its tracking code if there is one, right in the chat.',
     },
     {
       title: 'Chat on your store, no code',
@@ -23,7 +23,7 @@ const guide: PluginGuide = {
     'WordPress 6.0, WooCommerce 8.0 and PHP 7.4 or newer, with WooCommerce active.',
     'The site opens with `https://`. In WordPress, under **Settings → General**, **WordPress Address** and **Site Address** are the same.',
     'Permalinks are not set to **Plain** (**Settings → Permalinks**).',
-    'WordPress is on the domain or a subdomain itself, not in a folder such as `example.com/shop`',
+    'WordPress runs on the domain or on a subdomain. A folder such as `example.com/shop` does not work.',
     'You are a WordPress administrator, and signed in to {{brand}} in this browser as the owner or an admin of this workspace.',
   ],
   steps: [
@@ -82,7 +82,7 @@ const guide: PluginGuide = {
     'The chat still shows on your site. To take it away, untick the chat widget in WordPress.',
   ],
   remove: [
-    'The store is disconnected and the products copied here are deleted. Nothing changes in the store itself.',
+    'The store is disconnected; its connection key and the products copied here are deleted. Nothing changes in the store itself.',
     'Your conversations and contacts stay.',
     'Finish it in WordPress too: open **{{label}}**, press **Disconnect**, then deactivate and delete the plugin. Until then the chat stays on your site.',
   ],
@@ -98,6 +98,7 @@ const guide: PluginGuide = {
     'A workspace holds one WooCommerce store. If you connect another store, it takes the place of the first.',
     'The assistant only reads. It does not place or cancel orders, give refunds or create coupons.',
     'Orders are told only to a customer who is signed in to your store. A guest buyer does not get an order’s status in the chat.',
+    'Answers about orders also depend on your plan. If it does not include them, this page says **Not in your plan** beside them.',
     'Unpublished products and coupon codes are not read.',
     'A change of price, stock or product usually arrives quickly. Besides that, we read the changes every 15 minutes.',
     'On a WordPress network with several sites, activate the plugin on each site separately.',
@@ -115,7 +116,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'WordPress says “Could not connect”',
-      body: 'Your site’s server cannot reach us. Ask your hosting company to allow outgoing connections to `{{appUrl}}`',
+      body: 'Your site’s server cannot reach us. Ask your hosting company to allow outgoing connections to `{{appUrl}}`.',
     },
     {
       title: 'The approval page does not open, or it has expired',

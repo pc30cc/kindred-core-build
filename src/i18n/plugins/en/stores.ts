@@ -143,7 +143,7 @@ export const pluginsStoresEn = {
     name: 'OpenCart',
     description: 'The AI assistant answers product, price, stock, review and order questions live from your OpenCart store.',
     download: 'Download for OpenCart {{version}}',
-    downloadHint: 'Your version is at the bottom of the OpenCart admin page. Versions 4.0 and older than 3.0.5 are not supported. Do not open or rename the file.',
+    downloadHint: 'Your version is at the bottom of the OpenCart admin page. Versions 4.0 and older than 3.0.5 are not supported.',
     disconnectThere: 'Your store is not told about this: open our module in OpenCart and press “Disconnect” for this store too. Until then it keeps saying connected, and the chat stays on the store.',
     connect: {
       title: 'Connect another store',

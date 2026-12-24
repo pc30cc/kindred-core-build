@@ -145,7 +145,7 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
     name: 'OpenCart',
     description: 'Yapay zekâ asistanı ürün, fiyat, stok, yorum ve sipariş sorularını OpenCart mağazanızdan canlı olarak yanıtlar.',
     download: 'OpenCart {{version}} için indir',
-    downloadHint: 'Sürümünüz OpenCart yönetim sayfasının altında yazar. 4.0 ve 3.0.5 öncesi sürümler desteklenmez. Dosyayı açmayın, adını değiştirmeyin.',
+    downloadHint: 'Sürümünüz OpenCart yönetim sayfasının altında yazar. 4.0 ve 3.0.5 öncesi sürümler desteklenmez.',
     disconnectThere: 'Mağazanız bundan haberdar edilmez: OpenCart’ta da modülümüzü açıp bu mağaza için “Bağlantıyı kes”e basın. O zamana kadar orada bağlı görünür ve sohbet mağazada kalır.',
     connect: {
       title: 'Başka bir mağaza bağlayın',

@@ -62,7 +62,7 @@ const guide: PluginGuide = {
     {
       title: 'Mağazayı bağlayın',
       body: [
-        'Mağazanın yanında {{label}} bağlantı düğmesine basın. Yazılacak bir adres yoktur.',
+        'Mağazanın yanındaki **{{label}}’a bağlan** düğmesine basın. Yazılacak bir adres yoktur.',
         '{{brand}} onay sayfasında bu çalışma alanını seçin, asistanın neleri okuyabileceğini belirleyin ve **Onayla ve bağlan** düğmesine basın. Bunun için on dakikanız var.',
         'OpenCart’a geri dönersiniz. Modül kendiliğinden açılmazsa **Modüle dön** düğmesine basın.',
       ],
@@ -87,7 +87,7 @@ const guide: PluginGuide = {
     'Sohbet sitenizde görünmeye devam eder. Kaldırmak için OpenCart modülünde sohbet aracını kapatın.',
   ],
   remove: [
-    'Bütün OpenCart mağazalarının bu çalışma alanıyla bağlantısı kesilir. Mağazalarda hiçbir şey değişmez.',
+    'Bütün OpenCart mağazalarının bu çalışma alanıyla bağlantısı kesilir ve bağlantı anahtarları burada silinir. Mağazalarda hiçbir şey değişmez.',
     'Konuşmalarınız ve kişileriniz kalır.',
     'İşi OpenCart’ta da tamamlayın: **Extensions → Extensions → Modules** sayfasında **{{module}}** yanındaki **Uninstall** düğmesine basın. 4.1 sürümünde ardından paketi **Installer** sayfasından da silin. O zamana kadar sohbet sitenizde kalır.',
   ],
@@ -105,6 +105,7 @@ const guide: PluginGuide = {
     'Her mağaza ayrı bağlanır. Bir çalışma alanına birden fazla OpenCart mağazası bağlayabilirsiniz.',
     'Asistan yalnızca okur. Sipariş vermez, iptal etmez, para iadesi yapmaz ve kupon oluşturmaz.',
     'Sipariş bilgisi yalnızca mağazanızda oturum açmış müşteriye söylenir. Üye olmadan alışveriş yapan biri sohbette sipariş durumunu öğrenemez.',
+    'Sipariş yanıtları planınıza da bağlıdır. Planınız kapsamıyorsa bu sayfada yanında **Planınızda yok** yazar.',
     'OpenCart bir siparişin ödenip ödenmediğini ayrıca kaydetmez; asistan yalnızca siparişin kendi durumunu söyler.',
     '4.0 sürümü ve 3.0.5’ten eski sürümler desteklenmez.',
   ],

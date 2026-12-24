@@ -8,7 +8,7 @@ const guide: PluginGuide = {
     },
     {
       title: '“Siparişim nerede?” anında yanıtlanır',
-      body: 'Mağazanızda oturum açmış müşteri, siparişinin durumunu ve takip kodunu sohbette hemen öğrenir.',
+      body: 'Mağazanızda oturum açmış müşteri, siparişinin durumunu ve varsa kargo takip kodunu sohbette hemen öğrenir.',
     },
     {
       title: 'Kod yazmadan mağazada sohbet',
@@ -82,7 +82,7 @@ const guide: PluginGuide = {
     'Sohbet sitenizde görünmeye devam eder. Kaldırmak için WordPress’te sohbet aracının işaretini kaldırın.',
   ],
   remove: [
-    'Mağazanın bağlantısı kesilir ve buraya kopyalanan ürünler silinir. Mağazanızda hiçbir şey değişmez.',
+    'Mağazanın bağlantısı kesilir; bağlantı anahtarı ve buraya kopyalanan ürünler silinir. Mağazanızda hiçbir şey değişmez.',
     'Konuşmalarınız ve kişileriniz kalır.',
     'İşi WordPress’te de tamamlayın: **{{label}}** sayfasını açın, **Disconnect** düğmesine basın, sonra eklentiyi devre dışı bırakıp silin. O zamana kadar sohbet sitenizde kalır.',
   ],
@@ -98,6 +98,7 @@ const guide: PluginGuide = {
     'Bir çalışma alanına bir WooCommerce mağazası bağlanır. Başka bir mağaza bağlarsanız öncekinin yerini alır.',
     'Asistan yalnızca okur. Sipariş vermez, iptal etmez, para iadesi yapmaz ve kupon oluşturmaz.',
     'Sipariş bilgisi yalnızca mağazanızda oturum açmış müşteriye söylenir. Üye olmadan alışveriş yapan biri sohbette sipariş durumunu öğrenemez.',
+    'Sipariş yanıtları planınıza da bağlıdır. Planınız kapsamıyorsa bu sayfada yanında **Planınızda yok** yazar.',
     'Yayınlanmamış ürünler ve kupon kodları okunmaz.',
     'Fiyat, stok ve ürün değişiklikleri genellikle hemen gelir. Ayrıca değişiklikleri 15 dakikada bir okuruz.',
     'Birden çok siteli WordPress ağında eklentiyi her sitede ayrı ayrı etkinleştirin.',

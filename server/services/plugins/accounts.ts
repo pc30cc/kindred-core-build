@@ -8,7 +8,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { findBotProvider } from '../../../shared/channels/botProviders.js';
+import { findBotProvider, hasManualWebhook } from '../../../shared/channels/botProviders.js';
 import {
   channelProblemOf,
   isChannelLinked,
@@ -74,9 +74,7 @@ function channelAccount(row: IntegrationRow, paused: boolean): PluginAccount {
     connectedAt: row.created_at,
     lastActivityAt: latestTime(row.last_inbound_at, row.last_outbound_at),
     paused,
-    problem: channelProblemOf(row, {
-      manualWebhook: !!bot && !bot.supportsWebhookRegistration && !bot.supportsPolling,
-    }),
+    problem: channelProblemOf(row, { manualWebhook: hasManualWebhook(row.provider) }),
   };
 }
 

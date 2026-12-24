@@ -60,8 +60,9 @@ Flow:
 
 1. **Connect:** OAuth stores the refresh token and starts `users.watch`
    (`INBOX`). Nothing is imported. The provider's callback exchanges
-   nothing: it hands the code and state to the panel (`/email?mail_oauth=`),
-   which finishes with the signed-in member's session
+   nothing: it hands the code and state to the page the sign-in started from
+   (the Email page or the mailbox's page in Plugins, `?mail_oauth=`), which
+   finishes with the signed-in member's session
    (`POST /api/plugins/{gmail,yahoo}/oauth/complete`), and only the member
    who started the connect can (`server/services/channels/mailOAuthState.ts`;
    a consent link sent to someone else connects nothing).

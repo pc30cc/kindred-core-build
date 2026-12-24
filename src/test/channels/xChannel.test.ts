@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * X (Twitter) DM channel, piece by piece: OAuth 1.0a request signing, the two
  * kinds of credential, the files a message comes with, and the DM-event →
@@ -9,6 +10,12 @@ import { buildOAuth1Header, downloadFile, percentEncode, pollDmEvents } from '..
 import { parseXCredential, redactXToken, serializeXCredential, type XOAuth1Credential } from '../../../shared/channels/xCredential.js';
 import { xDmEventsToBotUpdates } from '../../../server/services/channels/x/toBotUpdate.js';
 import type { XDmEvent } from '../../../shared/channels/xDmEvent.js';
+
+// A test asks no name server.
+vi.mock('node:dns/promises', async (importOriginal) => {
+  const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+  return { ...(await importOriginal<object>()), lookup, default: { lookup } };
+});
 
 const CRED: XOAuth1Credential = {
   kind: 'oauth1',
@@ -140,7 +147,6 @@ describe('X files', () => {
   });
 
   it('a picture only the two people may see is read through the API, and the token goes nowhere else', async () => {
-    vi.mock('node:dns/promises', () => ({ lookup: async () => [{ address: '93.184.216.34', family: 4 }] }));
     answerWith('bytes');
     await downloadFile(signedIn, 'https://ton.twitter.com/1.1/ton/data/dm/11/22/picture.jpg', 100);
     await downloadFile(signedIn, 'https://pbs.twimg.com/photo.jpg', 100);

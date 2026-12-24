@@ -607,9 +607,9 @@ new setting; a widget file cached from before works with the new server, and the
   voice layout, an icon beside their name on 09), and with their camera off the call shows D32, their face, and Sf when
   minimised. The panel reads it from the publications of the engine's room at each render, so it is right for a visitor
   who joins later too; the operator's `<video>` stays on the page, out of sight, because one taken off it stops.
-- **The media client** is asked for when the call begins to wait, never on a page load without a call. It is loaded once and serves the call that waits for it when it arrives (`connectStatus`
-  `loading_media_client`), so a visitor who hangs up and calls again while it loads is connected; a call that is over
-  never is.
+- **The media client** is asked for when the call begins to wait, never on a page load without a call. It is loaded once
+  and serves the call that waits for it when it arrives (`connectStatus` `loading_media_client`), so a visitor who hangs
+  up and calls again while it loads is connected; a call that is over never is.
 - **Failures are silent**: a `connectStatus` that is not up or on its way (`MEDIA_ON` in the engine) ends the ring of a
   resumed call and the hold of a transfer, and none starts behind it.
 - **The consent to a recording** is for one call: leaving the call or its form clears the switch. The whole row

@@ -96,7 +96,7 @@ describe('the Persian panel keeps what people wrote as written', () => {
     const { container } = render(
       <NoteRow
         note={{ id: 'n1', body: 'Order A1234, tracking 9876', created_at: created, updated_at: created, author: { full_name: 'Ali', email: null, avatar_url: null } } as never}
-        canEdit={false} isDeleting={false} isUpdating={false} onUpdate={async () => {}} onDelete={() => {}} t={faT}
+        canEdit={false} isDeleting={false} isUpdating={false} onUpdate={async () => true} onDelete={() => {}} t={faT}
       />,
     );
     installPersianDigits();

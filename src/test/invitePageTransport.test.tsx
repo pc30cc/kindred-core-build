@@ -107,7 +107,7 @@ describe('InvitePage transport recovery and request-id hygiene', () => {
   it('shows an end date only for an invitation that ends', async () => {
     const open = async (days: number) => {
       const expires_at = new Date(Date.now() + days * 86_400_000).toISOString();
-      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ...PREVIEW_OK, preview: { ...PREVIEW_OK.preview, expires_at } })) as any);
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ...PREVIEW_OK, preview: { ...PREVIEW_OK.preview, expires_at } })));
       window.history.replaceState(null, '', `/invite#token=${encodeURIComponent(TOKEN)}&p=m`);
       const view = render(<InvitePage />);
       await screen.findByRole('button', { name: /send code/i });

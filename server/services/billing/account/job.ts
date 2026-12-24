@@ -23,7 +23,9 @@
  * registered, upgrade charges still pending, cards still to cancel at Paddle,
  * and renewals Paddle charged whose event never came. Also every 5 minutes,
  * the open checkouts (runSimpleBillingRecheck → recheck.ts): a gateway that
- * did not answer when the customer came back is asked again.
+ * did not answer when the customer came back is asked again; and waiting
+ * card-to-card requests the platform admins were not told of yet
+ * (cardTransferMail.ts, at most one mail an hour).
  *
  * Every step is idempotent in SQL (and each mail is recorded before it is
  * sent), so a second replica or a rerun does no harm; the ticker lease only
@@ -37,6 +39,7 @@ import { SHORT_LIVED_CHECKOUT_PROVIDERS } from './index.js';
 import { billingIntervalLabel, billingMailKey, localizedPlanName, planNamesFor, sendBillingEmail } from './notify.js';
 import { afterPlanChange, processDue } from './plans.js';
 import { runCardJob, type CardJobReport } from './card.js';
+import { tellAdminsOfCardTransfers } from './cardTransferMail.js';
 import { recheckOpenCheckouts, RECHECK_TICK_MS, type RecheckReport } from './recheck.js';
 import { runLockRetention, type LockRetentionReport } from '../locks/retention.js';
 
@@ -54,6 +57,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
 let dueTimer: ReturnType<typeof setInterval> | null = null;
 let cardTimer: ReturnType<typeof setInterval> | null = null;
 let recheckTimer: ReturnType<typeof setInterval> | null = null;
+let transferTimer: ReturnType<typeof setInterval> | null = null;
 let first: ReturnType<typeof setTimeout> | null = null;
 let running = false;
 let dueRunning = false;
@@ -67,7 +71,8 @@ export function startSimpleBillingJob(config: ServerConfig): void {
   dueTimer = setInterval(() => void runSimpleBillingDue(config), DUE_TICK_MS);
   cardTimer = setInterval(() => void runSimpleBillingCard(config), DUE_TICK_MS);
   recheckTimer = setInterval(() => void runSimpleBillingRecheck(config), RECHECK_TICK_MS);
-  for (const t of [first, timer, dueTimer, cardTimer, recheckTimer] as Array<{ unref?: () => void } | null>) t?.unref?.();
+  transferTimer = setInterval(() => void tellAdminsOfCardTransfers(config), DUE_TICK_MS);
+  for (const t of [first, timer, dueTimer, cardTimer, recheckTimer, transferTimer] as Array<{ unref?: () => void } | null>) t?.unref?.();
 }
 
 export function stopSimpleBillingJob(): void {
@@ -76,11 +81,13 @@ export function stopSimpleBillingJob(): void {
   if (dueTimer) clearInterval(dueTimer);
   if (cardTimer) clearInterval(cardTimer);
   if (recheckTimer) clearInterval(recheckTimer);
+  if (transferTimer) clearInterval(transferTimer);
   first = null;
   timer = null;
   dueTimer = null;
   cardTimer = null;
   recheckTimer = null;
+  transferTimer = null;
 }
 
 export interface SimpleBillingJobReport {

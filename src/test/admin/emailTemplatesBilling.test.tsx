@@ -66,6 +66,7 @@ const OWN_VARIABLES: Record<string, string[]> = {
   billing_card_removed: ['{card}', '{reason}', '{plan_name}', '{period_end}'],
   billing_locked_data_deletion: ['{plan_name}', '{days_left}', '{deletion_date}', '{locked_summary}', '{export_url}'],
   billing_ai_pack_purchased: ['{pack_name}', '{credit}', '{amount}', '{balance}', '{ai_balance}'],
+  billing_transfer_rejected: ['{amount}', '{reference}', '{reason}'],
 };
 const CARD_SLUGS = ['billing_card_renewed', 'billing_card_payment_failed', 'billing_card_removed'];
 const EVERY_BILLING_MAIL = ['{brand}', '{year}', '{support_email}', '{workspace}', '{billing_url}'];
@@ -85,9 +86,13 @@ function senderSlugs(): string[] {
   return [...source.slice(start, end).matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
 }
 
-/** Every {placeholder} migration 291 (the content every sent template has now) writes for a slug, in any language. */
+/**
+ * Every {placeholder} the migrations write for a slug, in any language: 291
+ * (the content every older template has now) and 440 (card to card).
+ */
 function seededPlaceholders(): Map<string, Set<string>> {
-  const sql = readFileSync('database/migrations/291_email_templates_redesign.sql', 'utf8');
+  const sql = ['291_email_templates_redesign.sql', '440_card_transfer_mails.sql']
+    .map((file) => readFileSync(`database/migrations/${file}`, 'utf8')).join('\n;\n');
   const out = new Map<string, Set<string>>();
   const rows = sql.split(/^ {2}-- ([a-z_]+) \((?:fa|en|tr)\)$/m);
   for (let i = 1; i < rows.length; i += 2) {

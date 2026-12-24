@@ -14,7 +14,10 @@
  *      it, and replays; another amount recomputes VAT;
  *   C5 rejection with a reason; withdrawal by the workspace; neither twice;
  *   C6 the receipt file: its workspace and a Super Admin read it, another
- *      workspace does not.
+ *      workspace does not;
+ *   C7 the platform admins are mailed about waiting requests, at most once an
+ *      hour, and what arrived inside the hour is told after it;
+ *   C8 the person who sent a refused transfer is mailed, with the reason.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
@@ -27,13 +30,15 @@ if (process.env.REQUIRE_BILLING_DB === '1' && !DSN) {
 const suite = DSN ? describe : describe.skip;
 
 const captured = vi.hoisted(() => ({
-  emails: [] as Array<{ to: string; templateSlug?: string; data: Record<string, string> }>,
+  emails: [] as Array<{ to: string; templateSlug?: string; data: Record<string, string>; localized?: Record<string, Record<string, string>> }>,
+  failMail: false,
   files: new Map<string, { data: Buffer; contentType: string; owner: string }>(),
 }));
 vi.mock('../../../server/services/email/index.js', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  const send = async (_c: unknown, req: { to: string; templateSlug?: string; templateData?: Record<string, string> }) => {
-    captured.emails.push({ to: req.to, templateSlug: req.templateSlug, data: req.templateData ?? {} });
+  const send = async (_c: unknown, req: { to: string; templateSlug?: string; templateData?: Record<string, string>; localizedData?: Record<string, Record<string, string>> }) => {
+    if (captured.failMail) return { success: false, error: 'provider down' };
+    captured.emails.push({ to: req.to, templateSlug: req.templateSlug, data: req.templateData ?? {}, localized: req.localizedData });
     return { success: true, provider: 'capture', id: `m-${captured.emails.length}` };
   };
   return { ...actual, sendEmail: send, sendPlatformEmail: send };
@@ -260,4 +265,77 @@ suite('card-to-card service against the real chain', () => {
     const other = await workspace();
     expect(await codeOf(svc.readCardTransferReceipt(config, item.id, other.ws))).toBe('CARD_TRANSFER_NOT_FOUND');
   });
+
+  it('C7 the platform admins hear of waiting requests, at most once an hour', async () => {
+    const { tellAdminsOfCardTransfers } = await import('../../../server/services/billing/account/cardTransferMail.js');
+    const told = () => captured.emails.filter((m) => m.templateSlug === 'card_transfer_waiting');
+    const anHourPasses = () => q(`UPDATE public.billing_settings SET card_transfer_told_at = card_transfer_told_at - interval '61 minutes' WHERE edition = 'iran'`);
+    const waiting = async () => Number((await one(`SELECT count(*) AS n FROM public.billing_card_transfers WHERE status = 'pending'`)).n);
+    const admins = [randomUUID(), randomUUID()];
+    for (const [i, id] of admins.entries()) {
+      await q(`INSERT INTO public.profiles (id, email) VALUES ($1, $2)`, [id, `platform-${i}@test.local`]);
+      await q(`INSERT INTO public.user_roles (user_id, role) VALUES ($1, 'admin')`, [id]);
+    }
+    await q(`UPDATE public.billing_settings SET card_transfer_told_at = NULL WHERE edition = 'iran'`);
+    captured.emails.length = 0;
+
+    // A request arrives: every platform admin gets one mail with how many wait.
+    const { ws, owner } = await workspace();
+    await create(ws, owner);
+    await vi.waitFor(() => expect(told()).toHaveLength(2), { timeout: 8000 });
+    expect(told().map((m) => m.to).sort()).toEqual(['platform-0@test.local', 'platform-1@test.local']);
+    expect(told()[0].localized?.en.count).toBe(String(await waiting()));
+    expect(told()[0].data.action_url).toMatch(/\/admin\/finance\?tab=cardTransfers$/);
+
+    // Another one inside the hour waits for the next mail; it is not forgotten.
+    await create(ws, owner);
+    expect(await tellAdminsOfCardTransfers(config)).toBe(0);
+    expect(told()).toHaveLength(2);
+    await q(`UPDATE public.billing_card_transfers SET created_at = created_at - interval '60 minutes' WHERE status = 'pending'`);
+    await anHourPasses();
+    expect(await tellAdminsOfCardTransfers(config)).toBe(2);
+    expect(told().at(-1)?.localized?.en.count).toBe(String(await waiting()));
+
+    // Nothing new since: an hour alone sends no mail.
+    await anHourPasses();
+    await q(`UPDATE public.billing_card_transfers SET created_at = created_at - interval '3 hours' WHERE status = 'pending'`);
+    expect(await tellAdminsOfCardTransfers(config)).toBe(0);
+
+    // One came in since, and nobody could be told: the hour is given back, and the next look mails.
+    await q(`UPDATE public.billing_card_transfers SET created_at = now()
+              WHERE id = (SELECT id FROM public.billing_card_transfers WHERE status = 'pending' LIMIT 1)`);
+    const before = (await one(`SELECT card_transfer_told_at AS at FROM public.billing_settings WHERE edition = 'iran'`)).at;
+    captured.failMail = true;
+    expect(await tellAdminsOfCardTransfers(config)).toBe(0);
+    captured.failMail = false;
+    expect((await one(`SELECT card_transfer_told_at AS at FROM public.billing_settings WHERE edition = 'iran'`)).at).toEqual(before);
+    // Two processes at once: one of them mails.
+    captured.emails.length = 0;
+    const both = await Promise.all([tellAdminsOfCardTransfers(config), tellAdminsOfCardTransfers(config)]);
+    expect(both.sort()).toEqual([0, 2]);
+    expect(told()).toHaveLength(2);
+    await q(`DELETE FROM public.user_roles WHERE user_id = ANY($1)`, [admins]);
+  }, 30_000);
+
+  it('C8 the person who sent a refused transfer is told why', async () => {
+    const { drainEmailOutbox } = await import('../../../server/services/email/outbox.js');
+    const { ws } = await workspace();
+    // Sent by an admin of the workspace, not its owner.
+    const sender = randomUUID();
+    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'sender@test.local')`, [sender]);
+    const item = await create(ws, sender);
+    const toSender = () => captured.emails.filter((m) => m.to === 'sender@test.local');
+    await svc.rejectCardTransfer(config, { requestId: item.id, adminId: randomUUID(), reason: 'Amount not received' });
+    await vi.waitFor(async () => {
+      await drainEmailOutbox(config);
+      expect(toSender().map((m) => m.templateSlug)).toEqual(['billing_transfer_rejected']);
+    }, { timeout: 8000 });
+    expect(toSender()[0]).toMatchObject({
+      data: { workspace: 'Shop', reason: 'Amount not received', reference: item.reference, amount: expect.stringMatching(/550[,٬]000|۵۵۰٬۰۰۰/) },
+    });
+    // The second refusal is no refusal, and mails nobody.
+    expect(await codeOf(svc.rejectCardTransfer(config, { requestId: item.id, adminId: randomUUID(), reason: 'again' }))).toBe('CARD_TRANSFER_NOT_PENDING');
+    await drainEmailOutbox(config);
+    expect(toSender()).toHaveLength(1);
+  }, 30_000);
 });

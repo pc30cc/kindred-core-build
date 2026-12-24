@@ -406,7 +406,9 @@ error code, as the billing page reads it), `billing_card_removed`, and for
 phase 4 `billing_locked_data_deletion` (locked data is deleted on
 `{deletion_date}`, sent 30 and 7 days before with `{days_left}`; also
 `{plan_name}`, `{locked_summary}` such as "12 articles, 340 contacts", and
-`{export_url}`; migration 265, both editions). A card
+`{export_url}`; migration 265, both editions), and for card to card in the
+Iranian edition `billing_transfer_rejected` (`{amount}`, `{reference}`,
+`{reason}`; migration 440), which goes to the person who sent the transfer. A card
 Paddle names no type for is "Card •••• 4242" in English and only "•••• 4242"
 in Persian and Turkish, whose templates already say "card".
 The server fills the variables in the edition's way (Toman, Persian digits
@@ -1417,6 +1419,16 @@ from the balance as usual.
   a gateway payment. Approving again replays. Reject needs a reason, shown to
   the workspace. Both write an audit row (`billing.card_transfer_approved` /
   `billing.card_transfer_rejected`).
+- **Who is told** (migration 440). The Card to card tab of Finance carries the
+  number of requests awaiting review. Every platform admin gets the mail
+  `card_transfer_waiting` when a request arrives, at most once an hour
+  (`billing_settings.card_transfer_told_at`, taken with one conditional
+  UPDATE; `account/cardTransferMail.ts`): a request that comes inside the
+  hour is told after it by the billing job, and an hour with nothing new
+  sends none. The person who sent a request that is rejected gets
+  `billing_transfer_rejected` with the reason (the workspace's billing
+  recipient when that account has no address). Both templates are in
+  Branding → Email templates; only the Iranian edition sends them.
 
 ### Pricing-page tabs and the badge (migration 305)
 

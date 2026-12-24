@@ -1935,7 +1935,7 @@ function checkTrackedKeywordErrorMessage(t: (key: string, opts?: Record<string, 
     if (err.upgradeRequired) return t('seo.rankTracking.limits.module_not_available');
     switch (err.code) {
       case 'max_keywords_reached': return t('seo.rankTracking.limits.max_keywords_reached');
-      case 'site_checks_used': return t('seo.rankTracking.errors.siteChecksUsed', { hours: Math.max(1, Math.ceil((err.retryAfterSeconds ?? 0) / 3600)) });
+      case 'site_checks_used': return t('seo.rankTracking.errors.siteChecksUsed', { minutes: Math.max(1, Math.round((err.retryAfterSeconds ?? 0) / 60)) });
       case 'frequency_limit': return t('seo.rankTracking.errors.checkTooSoon', { minutes: Math.max(1, Math.round((err.retryAfterSeconds ?? 0) / 60)) });
     }
   }

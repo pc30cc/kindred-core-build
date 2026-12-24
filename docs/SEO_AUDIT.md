@@ -342,7 +342,8 @@ server/index.ts (Backend API process)
   vendor call: it is throttled to one check per keyword per hour, counted
   from the keyword's last check, and one at a time (429 `frequency_limit`
   with `retryAfterSeconds`; audit 2026-11-04). A website also asks for no
-  more keywords by hand within an hour than its plan tracks.
+  more keywords by hand within an hour than its plan tracks (429
+  `site_checks_used`).
 - **The clock is the keyword's, not its row's** (migration 390c). When a
   keyword was last asked for is kept per workspace, host, keyword and device
   in `seo_rank_check_times`, so a keyword (or its website) removed and added
@@ -368,7 +369,8 @@ server/index.ts (Backend API process)
 
 The plan cooldowns are checked when a run is started, before any job is
 queued, and a run inside one is refused with 429 `frequency_limit` and
-`retryAfterSeconds`. The plan's number of open runs, the cooldown, the job and
+`retryAfterSeconds`. On a plan whose `seo_max_pages_per_crawl` is 0 an audit is
+refused with 403 `no_pages_in_plan`. The plan's number of open runs, the cooldown, the job and
 the run's row are one step in the database, one start at a time per workspace
 (`seo_run_start()`, migration 390c, called by `server/services/seo/startRun.ts`),
 so requests sent together start no more runs than one after another. Each

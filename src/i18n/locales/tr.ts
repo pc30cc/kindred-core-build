@@ -14202,7 +14202,7 @@ const tr: TranslationKeys = {
         checkFailed: 'Sıra kontrolü başarısız oldu. Lütfen biraz sonra tekrar deneyin.',
         removeFailed: 'Bu anahtar kelime kaldırılamadı. Lütfen biraz sonra tekrar deneyin.',
         checkTooSoon: 'Bu anahtar kelime kısa süre önce kontrol edildi. Yaklaşık {{minutes}} dakika sonra tekrar kontrol edebilirsiniz.',
-        siteChecksUsed: 'Bu sitenin sıralama kontrolleri şimdilik kullanıldı. Bu anahtar kelime yaklaşık {{hours}} saat sonra kontrol edilebilir.',
+        siteChecksUsed: 'Bu sitenin sıralama kontrolleri şimdilik kullanıldı. Bu anahtar kelime yaklaşık {{minutes}} dakika sonra kontrol edilebilir.',
       },
       empty: {
         notAvailableTitle: 'Sıralama takibi planınızda yok',

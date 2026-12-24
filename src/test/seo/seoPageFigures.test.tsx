@@ -106,6 +106,7 @@ beforeEach(() => {
   localStorage.clear();
   h.explored = [];
   h.tracked = 0;
+  h.unchecked = false;
   h.refuse.clear();
   h.seeds.mockReset().mockResolvedValue({ run: { id: 'run', status: 'queued' } });
 });
@@ -185,7 +186,6 @@ describe('the SEO pages', () => {
     open('rank-tracker/trackedKeywords');
     await screen.findByText(en.seo.rankTracking.pendingFirstCheck);
     expect(screen.queryByText(en.seo.rankTracking.notRanked)).toBeNull();
-    h.unchecked = false;
   });
 
   it('Persian commas set seed keywords apart', async () => {

@@ -14221,7 +14221,7 @@ const en = {
         checkFailed: 'Rank check failed. Please try again in a moment.',
         removeFailed: 'Could not remove this keyword. Please try again in a moment.',
         checkTooSoon: 'This keyword was checked recently. You can check it again in about {{minutes}} minute(s).',
-        siteChecksUsed: 'This site has used its rank checks for now. This keyword can be checked in about {{hours}} hour(s).',
+        siteChecksUsed: 'This site has used its rank checks for now. This keyword can be checked in about {{minutes}} minute(s).',
       },
       empty: {
         notAvailableTitle: 'Rank tracking is not on your plan',

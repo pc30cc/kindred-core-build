@@ -658,6 +658,19 @@ export const visitorRateLimiter = rateLimit({
 // route also passes through a bounded process-global ceiling (below).
 
 /**
+ * How a web page answers a request over a limit, instead of the API's JSON:
+ * its route sets `res.locals.tooManyPage` in front of the limiters (the help
+ * center's search). Everything else keeps the JSON below.
+ */
+export type TooManyPage = (retryAfterSeconds: number) => void;
+
+function refuseOverLimit(res: Response, retryAfter: number, body: Record<string, unknown>): void {
+  const page = res.locals.tooManyPage as TooManyPage | undefined;
+  if (page) { page(retryAfter); return; }
+  res.status(429).json({ ...body, retry_after: retryAfter });
+}
+
+/**
  * Per-process global ceiling — deliberately generous vs. real traffic. It is
  * per PROCESS: with N API processes (replicas, regions) the platform-wide
  * figure is N times `max()`. Mount it AFTER the route's per-IP limiter: it is
@@ -675,7 +688,7 @@ function globalCeiling(name: string, max: () => number, windowMs = 60_000) {
     if (count > max()) {
       const retryAfter = Math.max(1, Math.ceil((resetAt - now) / 1000));
       res.setHeader('Retry-After', String(retryAfter));
-      return res.status(429).json({ error: 'Service is busy, please retry.', code: 'PREAUTH_GLOBAL_LIMIT', scope: name, retry_after: retryAfter });
+      return refuseOverLimit(res, retryAfter, { error: 'Service is busy, please retry.', code: 'PREAUTH_GLOBAL_LIMIT', scope: name });
     }
     next();
   };
@@ -695,7 +708,7 @@ function preAuthLimiter(scope: string, max: () => number) {
     keyGenerator: (req) => `${scope}:${ipBucket(req)}`,
     handler: async (req, res) => {
       logRateLimited(req, 'info', { endpoint: req.originalUrl, limit: `${max()}/min/ip`, scope });
-      res.status(429).json({ error: 'Too many requests. Please retry shortly.', code: 'PREAUTH_RATE_LIMITED', retry_after: retryAfterSeconds(req) });
+      refuseOverLimit(res, retryAfterSeconds(req), { error: 'Too many requests. Please retry shortly.', code: 'PREAUTH_RATE_LIMITED' });
     },
   });
 }

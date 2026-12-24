@@ -174,7 +174,7 @@ export default function OperatorAssistAnalyticsPage() {
             />
           </div>
 
-          <div className="grid md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <SummaryCard label={t('aiAgent.assistAnalytics.summary.positive')} value={a.summary.positive} />
             <SummaryCard label={t('aiAgent.assistAnalytics.summary.neutral')} value={a.summary.neutral} />
             <SummaryCard label={t('aiAgent.assistAnalytics.summary.negative')} value={a.summary.negative} tone={a.summary.negative > 0 ? 'warn' : 'default'} />
@@ -244,7 +244,7 @@ export default function OperatorAssistAnalyticsPage() {
           </Card>
           )}
 
-          <div className="grid md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <Card>
               <CardHeader><CardTitle className="text-sm">{t('aiAgent.assistAnalytics.byReason.title')}</CardTitle></CardHeader>
               <CardContent>

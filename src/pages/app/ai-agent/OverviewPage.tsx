@@ -284,7 +284,7 @@ export default function OverviewPage() {
           <CardTitle className="text-base flex items-center gap-2"><Zap className="h-4 w-4 text-primary" /> {tr('sectionQuick', 'Quick actions')}</CardTitle>
           <CardDescription>{tr('sectionQuickDesc', 'Most common next steps for your AI Agent.')}</CardDescription>
         </CardHeader>
-        <CardContent className="grid sm:grid-cols-2 gap-2.5 pt-5">
+        <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-5">
           {/* Knowledge is managed in the Knowledge Base: these open its tabs. */}
           <QuickAction tone="emerald" icon={Plus} label={tr('action.addQna', 'Add Q&A')} onClick={go(kbTabPath('qna'))} isRtl={isRtl} />
           {kbTabs.web && <QuickAction tone="sky" icon={Globe} label={tr('action.addWeb', 'Add web page source')} onClick={go(kbTabPath('web'))} isRtl={isRtl} />}
@@ -296,7 +296,7 @@ export default function OverviewPage() {
       <TestAiPanel />
 
       {/* Recent activity */}
-      <div className="grid lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card className="border-border/60">
           <CardHeader className="pb-3">
             <CardTitle className="text-sm flex items-center gap-2"><ActivityIcon className="h-4 w-4 text-primary" /> {tr('sectionRecentRuns', 'Recent AI runs')}</CardTitle>

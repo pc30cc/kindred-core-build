@@ -273,7 +273,7 @@ export default function TrainPage({ embedded = false }: { embedded?: boolean }) 
           <CardTitle className="text-base">{t('aiAgent.train.quickActions')}</CardTitle>
           <CardDescription>{t('aiAgent.train.quickActionsDesc')}</CardDescription>
         </CardHeader>
-        <CardContent className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
+        <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
           {/* Each is a tab of the Knowledge Base, where knowledge is managed. */}
           <Action icon={MessageCircleQuestion} label={t('aiAgent.train.action.addQna')} onClick={() => navigate(wsPath(kbTabPath('qna')))} />
           <Action icon={Globe} label={t('aiAgent.train.action.addWebPage')} onClick={() => navigate(wsPath(kbTabPath('web')))} />
@@ -284,7 +284,7 @@ export default function TrainPage({ embedded = false }: { embedded?: boolean }) 
         </CardContent>
       </Card>
 
-      <div className="grid lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card>
           <CardHeader><CardTitle className="text-sm">{t('aiAgent.train.sourcesByType')}</CardTitle></CardHeader>
           <CardContent className="space-y-1.5">
@@ -325,7 +325,7 @@ export default function TrainPage({ embedded = false }: { embedded?: boolean }) 
           </CardTitle>
           <CardDescription>{t('aiAgent.train.contract.desc')}</CardDescription>
         </CardHeader>
-        <CardContent className="grid md:grid-cols-2 gap-4 text-xs">
+        <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
           <div>
             <p className="font-medium text-emerald-700 dark:text-emerald-400 mb-1.5 flex items-center gap-1.5"><ShieldCheck className="h-3.5 w-3.5" /> {t('aiAgent.train.contract.allowed')}</p>
             <ul className="space-y-1 text-muted-foreground list-disc list-inside">

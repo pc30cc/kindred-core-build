@@ -377,7 +377,7 @@ export function AdvancedSettings({
           </Group>
 
           <Group value="limits" title={t('aiAgent.persona.advanced.limitsTitle')} desc={t('aiAgent.persona.advanced.limitsDesc')}>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <CountField
                 form={form}
                 field="max_replies_per_conversation"

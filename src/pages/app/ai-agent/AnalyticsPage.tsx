@@ -138,7 +138,7 @@ export default function AnalyticsPage() {
         ))}
       </div>
 
-      <div className="grid lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card>
           <CardHeader>
             <CardTitle className="text-base">{t('aiAgent.analytics.topTopics.title')}</CardTitle>
@@ -150,9 +150,9 @@ export default function AnalyticsPage() {
             ) : (
               <div className="space-y-1.5">
                 {topTopics.map(([slug, count]) => (
-                  <div key={slug} className="flex items-center justify-between text-sm">
+                  <div key={slug} className="flex items-center justify-between gap-2 text-sm">
                     <span className="truncate">{slug}</span>
-                    <Badge variant="secondary">{count}</Badge>
+                    <Badge variant="secondary" className="shrink-0">{count}</Badge>
                   </div>
                 ))}
               </div>
@@ -168,9 +168,9 @@ export default function AnalyticsPage() {
             ) : (
               <div className="space-y-1.5">
                 {topReasons.map(([reason, count]) => (
-                  <div key={reason} className="flex items-center justify-between text-sm">
+                  <div key={reason} className="flex items-center justify-between gap-2 text-sm">
                     <span className="truncate">{reasonLabel(reason)}</span>
-                    <Badge variant="outline">{count}</Badge>
+                    <Badge variant="outline" className="shrink-0">{count}</Badge>
                   </div>
                 ))}
               </div>

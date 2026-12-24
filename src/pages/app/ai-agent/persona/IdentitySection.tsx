@@ -101,7 +101,7 @@ export function IdentitySection({
       title={t('aiAgent.persona.identity.title')}
       desc={t('aiAgent.persona.identity.desc')}
     >
-      <div className="grid gap-5 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-start">
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-start">
         <div className="space-y-2">
           <p className="text-sm font-medium leading-none">{t('aiAgent.persona.identity.avatar')}</p>
           <div className="flex items-center gap-3">

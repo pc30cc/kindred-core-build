@@ -966,10 +966,11 @@ async function autoStartRecordingOnAccept(
 async function operatorRelay(
   config: ServerConfig,
   callId: string,
+  operatorId: string,
   req: Request,
 ): Promise<{ turn?: { urls: string[]; username: string | null; credential: string | null }; ice_policy?: string }> {
   try {
-    const { network, turn, countryLimited } = await buildTokenNetworkBundle(config, callId, 60 * 60, req);
+    const { network, turn, countryLimited } = await buildTokenNetworkBundle(config, callId, 60 * 60, req, operatorId);
     if (!countryLimited || turn.urls.length === 0) return {};
     return {
       turn: { urls: turn.urls, username: turn.username, credential: turn.credential },
@@ -1161,7 +1162,7 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
     }
     const identity = tok.identity ?? memberParticipantIdentity(ctx.config, req.params.id, 'operator', ctx.userId);
     const connect = await buildClientConnectInfo(ctx.config, providerId, providerRoomId, identity);
-    const relay = await operatorRelay(ctx.config, req.params.id, req);
+    const relay = await operatorRelay(ctx.config, req.params.id, ctx.userId, req);
     res.json({
       ok: true,
       provider: providerId,
@@ -1427,7 +1428,7 @@ callCenterRouter.post('/calls/:id/recording/start', async (req, res) => {
     res.json(r);
   } catch (e) {
     if (e instanceof RecordingControlException) {
-      return res.status(e.httpStatus).json({ error: e.code });
+      return res.status(e.httpStatus).json({ error: e.code, ...(e.httpStatus === 503 ? { retryable: true } : {}) });
     }
     res.status(500).json({ error: 'recording_start_failed', message: e instanceof Error ? e.message : String(e) });
   }

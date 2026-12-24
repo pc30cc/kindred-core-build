@@ -154,14 +154,9 @@ export function replaceStartTags(html: string, name: string, replacement: string
 
 /**
  * Every `<name …>` with what it holds up to the next `</name>`; what is
- * nested inside is part of it. With `wanted`, only the elements whose
- * attributes it accepts.
+ * nested inside is part of it.
  */
-export function* elements(
-  html: string,
-  name: string,
-  wanted?: (attrs: string) => boolean,
-): Generator<{ attrs: string; inner: string }> {
+export function* elements(html: string, name: string): Generator<{ attrs: string; inner: string }> {
   const endOf = tagEnds(html);
   const opener = new RegExp(`<${name}\\b`, 'gi');
   const closer = new RegExp(`</${name}>`, 'gi');
@@ -170,7 +165,6 @@ export function* elements(
     if (end < 0) return;
     const attrs = html.slice(opener.lastIndex, end);
     opener.lastIndex = end + 1;
-    if (wanted && !wanted(attrs)) continue;
     closer.lastIndex = end + 1;
     const close = closer.exec(html);
     if (!close) return; // nor after a later opener
@@ -230,6 +224,51 @@ export function removeComments(html: string): string {
 }
 
 /**
+ * A page split as a browser splits it before it reads the tags: `markup` is
+ * the HTML without its comments, scripts, styles and templates, none of which
+ * holds a tag of the page, and `scripts` are its scripts. Whichever opens
+ * first holds the other: a "<!--" in a script opens no comment, and a script
+ * inside a comment is none. What is never closed stays in the markup, and so
+ * does a template a browser shows: the content of an element's shadow root.
+ */
+export function splitPage(html: string): { markup: string; scripts: { attrs: string; inner: string }[] } {
+  const endOf = tagEnds(html);
+  // `<style-guide>` is an element of the page's own.
+  const opener = /<!--|<(script|style|template)(?=[\s/>])/gi;
+  // One search per kind ('' the comments); null once no closer of it is left.
+  const closers = new Map<string, RegExp | null>([
+    ['', /-->/g], ['script', /<\/script\s*>/gi], ['style', /<\/style\s*>/gi], ['template', /<\/template\s*>/gi],
+  ]);
+  const scripts: { attrs: string; inner: string }[] = [];
+  let markup = '';
+  let from = 0;
+  for (let m = opener.exec(html); m; m = opener.exec(html)) {
+    const name = (m[1] ?? '').toLowerCase();
+    const closer = closers.get(name);
+    if (!closer) continue;
+    // `<!-->` is a whole comment.
+    const inside = name ? endOf(m.index) + 1 : m.index + 2;
+    if (inside === 0) break; // no ">" is left
+    const attrs = html.slice(opener.lastIndex, inside - 1);
+    if (name === 'template' && attributesOf(attrs).has('shadowrootmode')) {
+      opener.lastIndex = inside;
+      continue;
+    }
+    closer.lastIndex = inside;
+    const close = closer.exec(html);
+    if (!close) {
+      closers.set(name, null);
+      continue;
+    }
+    if (name === 'script') scripts.push({ attrs, inner: html.slice(inside, close.index) });
+    markup += html.slice(from, m.index) + (name ? ' ' : '');
+    from = closer.lastIndex;
+    opener.lastIndex = from;
+  }
+  return { markup: markup + html.slice(from), scripts };
+}
+
+/**
  * Markdown links (`[label](target)`), or images (`![label](target)`) with
  * `image`, as `replace` answers; null keeps one as it is written. The target
  * ends at the first ")". With `bare`, one with white space in it is no link.
@@ -270,10 +309,36 @@ export function replaceMarkdownLinks(
   return out + text.slice(from);
 }
 
-/** The last match of a global pattern in a text (an attribute written twice: the later one). */
-export function lastMatch(text: string, pattern: RegExp): RegExpExecArray | null {
-  let last: RegExpExecArray | null = null;
-  pattern.lastIndex = 0;
-  for (let m = pattern.exec(text); m; m = pattern.exec(text)) last = m;
-  return last;
+const ENTITIES = new Map(Object.entries({
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
+  zwnj: '\u200c', zwj: '\u200d', lrm: '\u200e', rlm: '\u200f',
+  ndash: '–', mdash: '—', hellip: '…', laquo: '«', raquo: '»', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”',
+  bull: '•', middot: '·', times: '×', copy: '©', reg: '®', trade: '™',
+}));
+
+/** The text its entities stand for: the common names, and every character given by its number. Decoded once. */
+export function decodeEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity: string) => {
+    if (entity[0] !== '#') return ENTITIES.get(entity.toLowerCase()) ?? match;
+    const hex = entity[1] === 'x' || entity[1] === 'X';
+    const code = Number.parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
+    const half = code >= 0xd800 && code <= 0xdfff;
+    return code > 0 && code <= 0x10ffff && !half ? String.fromCodePoint(code) : match;
+  });
+}
+
+const ATTRIBUTE = /([^\s/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']\S*)))?/g;
+
+/**
+ * The attributes of a tag (`attrs` of the readers above) as a browser reads
+ * them: by their whole name, in lower case, with or without quotes, the first
+ * of two with one name, entities decoded; '' for one without a value.
+ */
+export function attributesOf(attrs: string): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const [, written, double, single, bare] of attrs.matchAll(ATTRIBUTE)) {
+    const name = written.toLowerCase();
+    if (!found.has(name)) found.set(name, decodeEntities(double ?? single ?? bare ?? ''));
+  }
+  return found;
 }

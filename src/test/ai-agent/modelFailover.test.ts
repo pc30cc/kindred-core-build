@@ -69,6 +69,10 @@ const WS = 'ws-1';
 type Answer = 'ok' | { status: number; body: Record<string, unknown> } | 'unreachable' | 'hang';
 let script: Record<string, Answer>;
 let hits: Array<{ provider: string; model: string; apiKey: string }>;
+/** The whole body of each runtime call. */
+let sent: any[];
+/** Extra fields of an answer. */
+let extra: Record<string, unknown>;
 
 const fail = (providerStatus: number, errorClass: string, message = `error ${providerStatus}`) => ({
   status: 424,
@@ -78,6 +82,7 @@ const fail = (providerStatus: number, errorClass: string, message = `error ${pro
 function installRuntime() {
   vi.stubGlobal('fetch', vi.fn((_url: any, init: any) => {
     const body = JSON.parse(String(init.body));
+    sent.push(body);
     // Like the executor: the request's model wins over the config's.
     const { provider, apiKey } = body.config;
     const model = body.request?.model || body.config.model;
@@ -94,7 +99,7 @@ function installRuntime() {
         new Response(
           JSON.stringify({
             ok: true,
-            response: { text: `answer from ${model}`, model, provider: 'openai', promptTokens: 10, completionTokens: 5, totalTokens: 15, latencyMs: 3 },
+            response: { text: `answer from ${model}`, model, provider: 'openai', promptTokens: 10, completionTokens: 5, totalTokens: 15, latencyMs: 3, ...extra },
           }),
           { status: 200 },
         ),
@@ -128,11 +133,14 @@ beforeEach(() => {
   fakeSb = makeFakeSupabase();
   script = {};
   hits = [];
+  sent = [];
+  extra = {};
   billing.failed.length = 0;
   billing.usage.length = 0;
   billing.unpriced.clear();
   billing.budget.mockReset();
   billing.budget.mockResolvedValue(undefined);
+  policy.kind = 'interactive';
   policy.maxAttempts = 3;
   policy.deadlineMs = 40_000;
   resetAiHealth();
@@ -313,6 +321,22 @@ describe('failover rules', () => {
     expect(hits.map((h) => h.model)).toEqual(['slow']);
   });
 
+  it('a background call lets the runtime use its whole attempt for one request; an interactive one leaves time for the next model', async () => {
+    const cfg = routed([{ provider: 'openai', model: 'a' }]);
+    await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi' });
+    expect(sent[0]).not.toHaveProperty('timeoutMs');
+
+    policy.kind = 'background';
+    policy.deadlineMs = 90_000;
+    await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi' });
+    expect(sent[1].timeoutMs).toBe(45_000);
+
+    policy.deadlineMs = 20_000;
+    await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi' });
+    expect(sent[2].timeoutMs).toBeGreaterThan(19_000);
+    expect(sent[2].timeoutMs).toBeLessThanOrEqual(20_000);
+  });
+
   it('an explicit request.model (playground override) is a single attempt on that model', async () => {
     const cfg = routed([{ provider: 'openai', model: 'a' }, { provider: 'openai', model: 'b' }]);
     script['openai/x'] = fail(404, 'model_unavailable');
@@ -442,6 +466,15 @@ describe('billing of attempts (recorded through the run context)', () => {
     expect(billing.usage[0]).toMatchObject({ stepKind: 'COMPLETION', stepSeq: 3, attemptNo: 2, failover: true });
     expect(billing.usage[0].usage.provider).toBe('anthropic');
     expect(billing.usage[0].usage.requestedModel).toBe('claude-x');
+  });
+
+  it('the cached part of the prompt is recorded as cached input', async () => {
+    extra = { promptTokens: 3000, completionTokens: 100, totalTokens: 3100, cachedInputTokens: 2560 };
+    const ctx: any = { runId: 'r1', mode: 'METER_ONLY', stepSeq: 0, entryPoint: 'agent_turn' };
+    await executeAICompletionWithConfig(CONFIG, routed([{ provider: 'openai', model: 'a' }]), { workspaceId: WS, prompt: 'hi' }, ctx);
+    expect(billing.usage[0].usage.components.map((c: any) => [c.componentType, c.quantity])).toEqual([
+      ['INPUT_TOKENS', '440'], ['CACHED_INPUT_TOKENS', '2560'], ['OUTPUT_TOKENS', '100'],
+    ]);
   });
 
   it('ENFORCED: an unpriced model is skipped before any provider call and does not burn the provider', async () => {

@@ -1,6 +1,6 @@
 /**
  * An in-memory stand-in for the supabase-js query builder, for the widget
- * config tests: enough of the API (select / eq / in / is / gt / order /
+ * config tests: enough of the API (select / eq / in / is / gt / or / order /
  * limit / maybeSingle / single / rpc) for the bootstrap, config and snapshot
  * paths, and a counter of every `from()` and `rpc()` call so a test can
  * prove how many database operations a request issued.
@@ -36,6 +36,24 @@ function project(row: Row, columns: string): Row {
     if (name in row) out[alias] = row[name];
   }
   return out;
+}
+
+/** A column, or one key of a JSON column (`metadata->>visitor_id`). */
+function valueOf(row: Row, col: string): unknown {
+  const [column, key] = col.split('->>');
+  return key === undefined ? row[column] : (row[column] as Row | null | undefined)?.[key];
+}
+
+/** An `or` of `eq`, `is.null` and `in.(…)` conditions; one with another condition does not filter. */
+function anyOf(list: string): (r: Row) => boolean {
+  const tests = (list.match(/[^,(]+(?:\([^)]*\))?/g) || []).map((part) => {
+    const [, col, op, value] = part.match(/^([\w>-]+)\.(eq|is|in)\.(.*)$/) || [];
+    if (op === 'eq') return (r: Row) => String(valueOf(r, col) ?? '') === value;
+    if (op === 'is' && value === 'null') return (r: Row) => valueOf(r, col) == null;
+    if (op === 'in') return (r: Row) => value.slice(1, -1).split(',').includes(String(valueOf(r, col) ?? ''));
+    return () => true;
+  });
+  return (r) => tests.some((matches) => matches(r));
 }
 
 export function createFakeDb(tables: Record<string, Row[]>, options: FakeDbOptions = {}): FakeDb {
@@ -84,6 +102,7 @@ export function createFakeDb(tables: Record<string, Row[]>, options: FakeDbOptio
       in(col: string, vals: unknown[]) { filters.push((r) => vals.includes(r[col])); return proxy; },
       is(col: string, val: unknown) { filters.push((r) => (val === null ? r[col] == null : r[col] === val)); return proxy; },
       gt(col: string, val: number) { filters.push((r) => Number(r[col]) > val); return proxy; },
+      or(list: string) { filters.push(anyOf(list)); return proxy; },
       order(col: string, opts?: { ascending?: boolean }) { orderBy.push({ col, asc: opts?.ascending !== false }); return proxy; },
       limit(n: number) { limit = n; return proxy; },
       maybeSingle() { mode = 'maybe'; return Promise.resolve(run()); },

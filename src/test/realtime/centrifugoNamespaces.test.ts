@@ -16,9 +16,10 @@
  * the backend reads presence with the API key, and resubscribe recovery comes
  * from `force_recovery`, which needs neither option.
  *
- * The namespaces are written out four times (the three compose files, which
- * are what Coolify runs, and the reference config.json) plus the cross-node
- * integration script: they must stay identical.
+ * The namespaces are written out five times (docker-compose.yml, the three
+ * compose files of a Centrifugo of its own, which are what Coolify runs, and
+ * the reference config.json) plus the cross-node integration script: they must
+ * stay identical.
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -27,6 +28,7 @@ import { join } from 'node:path';
 type Namespace = Record<string, unknown> & { name: string };
 
 const COMPOSE_FILES = [
+  'docker-compose.yml',
   'docker-compose.centrifugo.yml',
   'docker-compose.centrifugo-redis.yml',
   'docker-compose.realtime-cluster.yml',

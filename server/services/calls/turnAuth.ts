@@ -17,6 +17,20 @@ export interface TimeLimitedTurnCreds {
   expiresAt: number;
 }
 
+/**
+ * The name part of a relay username, `r<16 hex>`: one per holder (one side of
+ * one call, or one member), the same on every credential that holder gets.
+ * The relay counts its per-user quota by this part (coturn leaves the expiry
+ * before the colon out of it), so a caller has one share of the relay's ports
+ * however many tokens they ask for. It is all the relay logs and all a packet
+ * capture shows: a keyed hash that names nobody, new every UTC day so that it
+ * follows nobody for longer.
+ */
+export function turnHolderName(sharedSecret: string, holder: string): string {
+  const day = Math.floor(Date.now() / 86_400_000);
+  return 'r' + createHmac('sha256', sharedSecret).update(`turn-holder:${day}:${holder}`).digest('hex').slice(0, 16);
+}
+
 export function mintTurnCreds(opts: {
   sharedSecret: string;
   identity?: string;

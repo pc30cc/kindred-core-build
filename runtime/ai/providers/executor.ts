@@ -46,6 +46,27 @@ const AI_HTTP_TIMEOUT_MS = readBoundedEnvInt('AI_HTTP_TIMEOUT_MS', 12000, 1000, 
 const AI_RETRY_ATTEMPTS = readBoundedEnvInt('AI_RETRY_ATTEMPTS', 2, 1, 5);
 const AI_TOTAL_BUDGET_MS = readBoundedEnvInt('AI_TOTAL_BUDGET_MS', 28000, 1000, 120000);
 
+/** How long one provider request may take, and one call with its retries. */
+export interface CallLimits {
+  requestMs: number;
+  totalMs: number;
+}
+
+const REALTIME_LIMITS: CallLimits = { requestMs: AI_HTTP_TIMEOUT_MS, totalMs: AI_TOTAL_BUDGET_MS };
+const MAX_CALL_MS = 120_000;
+
+/**
+ * The limits of a call. A caller that says how long it waits (`timeoutMs`:
+ * Core's background calls, which write long texts) may have it all for one
+ * request, and nothing runs on after it stopped waiting. Any other call
+ * keeps the realtime policy above.
+ */
+export function limitsFor(timeoutMs: unknown): CallLimits {
+  if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs < 1) return REALTIME_LIMITS;
+  const ms = Math.min(Math.trunc(timeoutMs), MAX_CALL_MS);
+  return { requestMs: ms, totalMs: ms };
+}
+
 export type { JsonResponse };
 
 /** Loose view of a thrown fetch / transport error (fields read defensively). */
@@ -108,7 +129,7 @@ async function readJsonUnderDeadline(res: Response, signal: AbortSignal): Promis
 }
 
 /**
- * Single shared wall-clock deadline (AI_TOTAL_BUDGET_MS) covering connect,
+ * Single shared wall-clock deadline (`budgetMs`) covering connect,
  * TLS, upload, response headers, retry backoff, response BODY download and
  * JSON parsing.
  */
@@ -118,14 +139,15 @@ export async function requestJsonWithRetry(
   maxAttempts = 3,
   timeoutMs = AI_HTTP_TIMEOUT_MS,
   fetchImpl?: HttpFetch,
+  budgetMs = AI_TOTAL_BUDGET_MS,
 ): Promise<JsonResponse> {
   const doFetch: HttpFetch = fetchImpl ?? ((input, requestInit) => fetch(input, requestInit));
   let lastErr: unknown;
-  const deadline = Date.now() + AI_TOTAL_BUDGET_MS;
+  const deadline = Date.now() + budgetMs;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
-      throw new ProviderTransportError('budget', `AI request exceeded the ${AI_TOTAL_BUDGET_MS}ms total budget`);
+      throw new ProviderTransportError('budget', `AI request exceeded the ${budgetMs}ms total budget`);
     }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), Math.min(timeoutMs, remaining));
@@ -245,6 +267,14 @@ export function reasoningCompletionTokens(maxTokens: number): number {
   return Math.max(REASONING_MIN_COMPLETION_TOKENS, (maxTokens || 0) + REASONING_TOKEN_HEADROOM);
 }
 
+/**
+ * Gemini models that think before they answer (2.5, every later generation
+ * and the "-latest" aliases): `maxOutputTokens` holds the thinking too, so
+ * they get the same headroom.
+ */
+export function usesThinkingBudget(model: string): boolean {
+  return /(^|\/)gemini-(2\.5|[3-9]|[1-9]\d|(flash|pro)\b.*-latest)/i.test(String(model || '').trim());
+}
 
 /**
  * Chat body for an OpenAI-compatible model. 'classic' sends max_tokens and
@@ -288,7 +318,7 @@ export function shapeOpenAIBody(
   return body;
 }
 
-async function callOpenAI(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetch): Promise<AIResponse> {
+async function callOpenAI(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetch, limits: CallLimits = REALTIME_LIMITS): Promise<AIResponse> {
   const start = Date.now();
   const baseUrl = config.baseUrl || PROVIDER_BASE_URLS.openai;
   const model = req.model || config.model || 'gpt-4o-mini';
@@ -304,7 +334,7 @@ async function callOpenAI(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetc
       method: 'POST',
       headers,
       body: JSON.stringify(body),
-    }, AI_RETRY_ATTEMPTS, AI_HTTP_TIMEOUT_MS, fetchImpl);
+    }, AI_RETRY_ATTEMPTS, limits.requestMs, fetchImpl, limits.totalMs);
 
   let shape: 'classic' | 'completion' = usesCompletionTokenParam(model) ? 'completion' : 'classic';
   let res = await send(shapeOpenAIBody(model, req, config, shape));
@@ -347,16 +377,14 @@ async function callOpenAI(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetc
     ...(providerModel ? { providerModel } : {}),
     ...(parsed.toolCalls ? { toolCalls: parsed.toolCalls } : {}),
     ...(parsed.finishReason ? { finishReason: parsed.finishReason } : {}),
-    promptTokens: parsed.usage.promptTokens,
-    completionTokens: parsed.usage.completionTokens,
-    totalTokens: parsed.usage.totalTokens,
+    ...parsed.usage,
     latencyMs,
   };
 }
 
 // ─── Anthropic ───────────────────────────────────────────────────
 
-async function callAnthropic(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetch): Promise<AIResponse> {
+async function callAnthropic(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetch, limits: CallLimits = REALTIME_LIMITS): Promise<AIResponse> {
   const start = Date.now();
   const model = req.model || config.model || 'claude-sonnet-4-20250514';
 
@@ -385,7 +413,7 @@ async function callAnthropic(config: AIConfig, req: AIRequest, fetchImpl?: HttpF
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
-  }, AI_RETRY_ATTEMPTS, AI_HTTP_TIMEOUT_MS, fetchImpl);
+  }, AI_RETRY_ATTEMPTS, limits.requestMs, fetchImpl, limits.totalMs);
 
   if (!res.ok) {
     throw new ProviderHttpError('Anthropic', res);
@@ -402,18 +430,17 @@ async function callAnthropic(config: AIConfig, req: AIRequest, fetchImpl?: HttpF
     ...(providerModel ? { providerModel } : {}),
     ...(parsed.toolCalls ? { toolCalls: parsed.toolCalls } : {}),
     ...(parsed.finishReason ? { finishReason: parsed.finishReason } : {}),
-    promptTokens: parsed.usage.promptTokens,
-    completionTokens: parsed.usage.completionTokens,
-    totalTokens: parsed.usage.totalTokens,
+    ...parsed.usage,
     latencyMs,
   };
 }
 
 // ─── Google Gemini ───────────────────────────────────────────────
 
-async function callGemini(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetch): Promise<AIResponse> {
+async function callGemini(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetch, limits: CallLimits = REALTIME_LIMITS): Promise<AIResponse> {
   const start = Date.now();
   const model = req.model || config.model || 'gemini-2.5-flash';
+  const maxTokens = req.maxTokens || config.maxTokens || 4096;
 
   const body: JsonBody = {
     contents: [
@@ -424,7 +451,7 @@ async function callGemini(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetc
       { role: 'user', parts: [{ text: req.prompt }] },
     ],
     generationConfig: {
-      maxOutputTokens: req.maxTokens || config.maxTokens || 4096,
+      maxOutputTokens: usesThinkingBudget(model) ? reasoningCompletionTokens(maxTokens) : maxTokens,
       temperature: req.temperature ?? config.temperature ?? 0.7,
       ...(req.jsonMode ? { responseMimeType: 'application/json' } : {}),
     },
@@ -442,8 +469,9 @@ async function callGemini(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetc
       body: JSON.stringify(body),
     },
     AI_RETRY_ATTEMPTS,
-    AI_HTTP_TIMEOUT_MS,
+    limits.requestMs,
     fetchImpl,
+    limits.totalMs,
   );
 
   if (!res.ok) {
@@ -461,9 +489,7 @@ async function callGemini(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetc
     ...(providerModel ? { providerModel } : {}),
     ...(parsed.toolCalls ? { toolCalls: parsed.toolCalls } : {}),
     ...(parsed.finishReason ? { finishReason: parsed.finishReason } : {}),
-    promptTokens: parsed.usage.promptTokens,
-    completionTokens: parsed.usage.completionTokens,
-    totalTokens: parsed.usage.totalTokens,
+    ...parsed.usage,
     latencyMs,
   };
 }
@@ -472,7 +498,7 @@ async function callGemini(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetc
 
 const providerHandlers: Record<
   string,
-  (config: AIConfig, req: AIRequest, fetchImpl?: HttpFetch) => Promise<AIResponse>
+  (config: AIConfig, req: AIRequest, fetchImpl?: HttpFetch, limits?: CallLimits) => Promise<AIResponse>
 > = {
   openai: callOpenAI,
   azure_openai: callOpenAI, // Same API, different baseUrl
@@ -501,13 +527,14 @@ export async function executeProviderCompletion(
   aiConfig: AIConfig,
   request: AIRequest,
   fetchImpl?: HttpFetch,
+  limits?: CallLimits,
 ): Promise<AIResponse> {
   const handler = providerHandlers[aiConfig.provider];
   if (!handler) {
     throw new Error(`Unsupported AI provider: ${aiConfig.provider}`);
   }
   assertProviderConfig(aiConfig);
-  return handler(aiConfig, request, fetchImpl);
+  return handler(aiConfig, request, fetchImpl, limits);
 }
 
 /** Test a provider connection with a minimal completion. */

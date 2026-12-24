@@ -462,7 +462,7 @@ authSecurityRouter.post('/signup', authRateLimiter, async (req, res) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error('[auth] Signup error:', message, err);
-    return res.status(500).json({ error: message || 'Internal error' });
+    return res.status(500).json({ error: 'Internal error' });
   }
 });
 

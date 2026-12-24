@@ -125,8 +125,8 @@ services:
       # ws:<ws>:inbox history (audit 2026-11-04). No client calls them; the
       # backend reads presence with the API key, and resubscribe recovery
       # comes from `force_recovery` and needs neither option. The guard is
-      # src/test/realtime/centrifugoNamespaces.test.ts; keep the four copies
-      # (this file, docker-compose.centrifugo-redis.yml,
+      # src/test/realtime/centrifugoNamespaces.test.ts; keep the five copies
+      # (this file, docker-compose.yml, docker-compose.centrifugo-redis.yml,
       # docker-compose.realtime-cluster.yml, deploy/centrifugo/config.json)
       # identical.
       CENTRIFUGO_NAMESPACES: >-

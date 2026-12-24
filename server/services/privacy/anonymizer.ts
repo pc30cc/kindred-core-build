@@ -120,9 +120,9 @@ function check(step: string, error: { code?: string; message?: string } | null |
   if (error && !relationMissing(error)) throw new Error(`anonymize: ${step} failed: ${error.message}`);
 }
 
-/** Whether nothing is stored any more: deleted, or the storage has no such file. */
+/** Whether nothing is stored any more: deleted, the storage has no such file, or the key can name none. */
 function isGone(result: StorageResult): boolean {
-  return result.success || result.httpStatus === 404;
+  return result.success || result.httpStatus === 404 || result.invalidKey === true;
 }
 
 /** A key of ours in storage (never an empty value or an outside address). */

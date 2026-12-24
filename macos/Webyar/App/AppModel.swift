@@ -160,8 +160,7 @@ final class AppModel {
     @ObservationIgnored private var handedSeen = Set<String>()
     @ObservationIgnored private var ringSince = Date()
     @ObservationIgnored private var ringTimer: Timer?
-    /// The server treats a 45 s ring as missed.
-    private let ringFor: TimeInterval = 45
+    @ObservationIgnored private var turns = RingTurns()
 
     @ObservationIgnored private var countsPoller: Poller?
     @ObservationIgnored private var planPoller: Poller?
@@ -887,8 +886,14 @@ final class AppModel {
         route = isAllowed(target) ? target : Route.home(plan)
     }
 
+    /// Opened from the banner or a notice: the desk on that call, and the banner to the next
+    /// caller, unless this one is being answered.
     func openCall(_ id: String, answer: Bool) {
-        if ringing?.callSessionId == id { stopRinging() }
+        turns.seen(to: id)
+        if ringing?.callSessionId == id {
+            stopRinging()
+            if !answer { ringNext() }
+        }
         guard isAllowed(.calls) else { return }
         pendingCall = (id, answer)
         route = .calls
@@ -944,7 +949,7 @@ final class AppModel {
             Task { @MainActor in
                 guard let self else { t.invalidate(); return }
                 // Keep ringing like a phone until someone acts, then fall silent but leave the banner up.
-                if self.ringing == nil || Date().timeIntervalSince(self.ringSince) > self.ringFor { t.invalidate(); return }
+                if self.ringing == nil || Date().timeIntervalSince(self.ringSince) > RingTurns.ringFor { t.invalidate(); return }
                 if self.settings.notificationSound && !CallCoordinator.shared.isBusy { Chime.play() }
             }
         }
@@ -957,18 +962,13 @@ final class AppModel {
         guard let r = ringing, let q = callQueue else { return }
         if !q.queue.contains(where: { $0.callSessionId == r.callSessionId }) {
             stopRinging()
-            ringNext(excluding: r.callSessionId)
+            ringNext()
         }
     }
 
-    /// The next caller still waiting, and new enough to ring for (one that came in while another
-    /// rang was not rung, and is only known by the line now).
-    private func ringNext(excluding id: String) {
-        guard let q = callQueue else { return }
-        let now = Date()
-        if let next = q.queue.first(where: { $0.callSessionId != id && ($0.createdAt.map { now.timeIntervalSince($0) < ringFor } ?? false) }) {
-            ring(next)
-        }
+    /// After one call leaves the line or is seen to, rings the next one that is still new enough to ring.
+    private func ringNext() {
+        if let next = callQueue.flatMap({ turns.next(in: $0.queue) }) { ring(next) }
     }
 
     // MARK: Calls handed over by a colleague
@@ -1072,6 +1072,7 @@ final class AppModel {
     func rejectRinging() async {
         guard let entry = ringing, let ws = workspace else { return }
         ringTimer?.invalidate()
+        turns.seen(to: entry.callSessionId)
         do {
             try await api.rejectCall(workspaceId: ws.id, callId: entry.callSessionId)
         } catch {
@@ -1080,7 +1081,7 @@ final class AppModel {
         // A poll during the reject may already have moved the banner on to the next caller.
         guard ringing?.callSessionId == entry.callSessionId else { return }
         stopRinging()
-        ringNext(excluding: entry.callSessionId)
+        ringNext()
         callQueue?.kick()
     }
 

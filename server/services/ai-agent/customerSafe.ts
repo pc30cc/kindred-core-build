@@ -22,6 +22,7 @@ import { isUnreadableEntitlementReason } from '../billing/entitlementParse.js';
 import { AI_ADVANCED_TOOLS_KEY, aiAdvancedToolsAllowed } from '../../../shared/aiAdvancedTools.js';
 import type { AgentSettings, ReplyLanguage } from './settings.js';
 import { getPlatformAiAgentSettings } from './platformSettings.js';
+import { imageTypeOfBytes } from '../storage/imageBytes.js';
 import { resolveReplyLanguage } from './replyLanguage.js';
 import { resolveMaxAssistAttempts } from './handoffPolicy.js';
 
@@ -383,24 +384,7 @@ export function validateAvatarBytes(opts: {
     return { ok: false, error: 'mime_extension_mismatch' };
   }
 
-  // Magic bytes
-  let detected: string | null = null;
-  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
-    detected = 'image/png';
-  } else if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-    detected = 'image/jpeg';
-  } else if (
-    buf.length >= 12 &&
-    buf.toString('ascii', 0, 4) === 'RIFF' &&
-    buf.toString('ascii', 8, 12) === 'WEBP'
-  ) {
-    detected = 'image/webp';
-  } else if (
-    buf.length >= 6 &&
-    (buf.toString('ascii', 0, 6) === 'GIF87a' || buf.toString('ascii', 0, 6) === 'GIF89a')
-  ) {
-    detected = 'image/gif';
-  }
+  const detected = imageTypeOfBytes(buf)?.mime;
   if (!detected) return { ok: false, error: 'unrecognized_image_bytes' };
   if (detected !== extMime) return { ok: false, error: 'magic_bytes_mismatch' };
 

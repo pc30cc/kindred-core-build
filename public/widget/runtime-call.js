@@ -166,6 +166,8 @@
   var precaptured = null;
   var emitter = createEmitter();
   var state = 'idle';
+  // The other side has been in this call's room (see emitRemote).
+  var peerSeen = false;
   var lastRemote = { audio: null, video: null, audioTrack: null, videoTrack: null };
   var lastLocalVideo = null;
   var micEnabled = false;
@@ -194,30 +196,42 @@
     emitter.emit('state', state);
   }
 
+  // What the other side sends, and whether they are there: `peer` is 'none'
+  // (not in the room yet), 'in' or 'left'; `muted` their microphone switched
+  // off. A camera switched off leaves its (black) track on the room: it is no
+  // picture, so `video` is null and `cameraOff` says why.
   function emitRemote(LK) {
     var firstAudio = null, firstVideo = null;
     var firstAudioTrack = null, firstVideoTrack = null;
+    var here = 0, mics = 0, micsOff = 0, camerasOn = 0;
     if (room) {
       room.remoteParticipants.forEach(function (p) {
+        here += 1;
         p.trackPublications.forEach(function (pub) {
+          if (pub.kind === LK.Track.Kind.Audio) { mics += 1; if (pub.isMuted) micsOff += 1; }
+          if (pub.kind === LK.Track.Kind.Video && !pub.isMuted) camerasOn += 1;
           if (!pub.track) return;
           var mst = pub.track.mediaStreamTrack || null;
           if (pub.kind === LK.Track.Kind.Audio && !firstAudio) {
             firstAudio = mst;
             firstAudioTrack = pub.track;
           }
-          if (pub.kind === LK.Track.Kind.Video && !firstVideo) {
+          if (pub.kind === LK.Track.Kind.Video && !pub.isMuted && !firstVideo) {
             firstVideo = mst;
             firstVideoTrack = pub.track;
           }
         });
       });
     }
+    if (here) peerSeen = true;
     lastRemote = {
       audio: firstAudio,
       video: firstVideo,
       audioTrack: firstAudioTrack,
       videoTrack: firstVideoTrack,
+      peer: here ? 'in' : peerSeen ? 'left' : 'none',
+      muted: mics > 0 && mics === micsOff,
+      cameraOff: here > 0 && !camerasOn,
     };
     try {
       dlog('emit remote', {
@@ -402,6 +416,7 @@
     alreadyTornDown = false;
     connecting = true;
     connectedAt = 0;
+    peerSeen = false;
     setState('connecting');
     dlog('connect start', {
       callId: opts.callId || null,

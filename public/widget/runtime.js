@@ -1247,6 +1247,9 @@
         csHangup: 'End call',
         csClose: 'Close',
         csWaitingPeer: 'Waiting for the other side\u2026',
+        csPeerLeft: 'Operator left the call.',
+        csPeerMuted: 'Operator is muted',
+        csPeerCamOff: 'The operator\u2019s camera is off',
         // Canonical engine error codes (mirrors server callErrorBody)
         csErrSdkMissing: 'Call service unavailable. Please refresh and try again.',
         csErrSdkLoad: 'Could not load the call service. Check your network and retry.',
@@ -1504,6 +1507,9 @@
         csHangup: 'پایان تماس',
         csClose: 'بستن',
         csWaitingPeer: 'در انتظار طرف مقابل…',
+        csPeerLeft: 'اپراتور تماس را ترک کرد.',
+        csPeerMuted: 'میکروفون اپراتور خاموش است',
+        csPeerCamOff: 'دوربین اپراتور خاموش است',
         csAudioCall: 'تماس صوتی',
         csVideoCall: 'تماس تصویری',
         csSwitchCamera: 'تعویض دوربین',
@@ -1752,6 +1758,9 @@
         csHangup: 'Aramayı sonlandır',
         csClose: 'Kapat',
         csWaitingPeer: 'Karşı taraf bekleniyor…',
+        csPeerLeft: 'Operatör aramadan ayrıldı.',
+        csPeerMuted: 'Operatör sessizde',
+        csPeerCamOff: 'Operatörün kamerası kapalı',
         csAudioCall: 'Sesli arama',
         csVideoCall: 'Görüntülü arama',
         csSwitchCamera: 'Kamerayı değiştir',
@@ -6927,7 +6936,9 @@
       previousTab: 'chat',  // restored when the surface closes
       micEnabled: false,
       cameraEnabled: false,
-      remote: { audio: null, video: null }, // MediaStreamTracks (live)
+      // MediaStreamTracks (live), and what the engine knows of the other
+      // side: `peer` ('none' | 'in' | 'left'), `muted`, `cameraOff`.
+      remote: { audio: null, video: null },
       localVideo: null,
       error: null,          // { code, message }
       connectedAt: 0,       // ms epoch — timer baseline
@@ -6985,7 +6996,12 @@
         }
       });
       engine.on('remote', function (tracks) {
-        callSurfaceStore.set({ remote: tracks || { audio: null, video: null } });
+        var cur = callSurfaceStore.get();
+        var patch = { remote: tracks || { audio: null, video: null } };
+        // The card has no room for words: an operator who leaves is told on
+        // the whole surface, once.
+        if (cur.phase === 'connected' && (cur.remote || {}).peer === 'in' && patch.remote.peer === 'left') patch.minimized = false;
+        callSurfaceStore.set(patch);
       });
       engine.on('local', function (payload) {
         callSurfaceStore.set({ localVideo: (payload && payload.video) || null });
@@ -7160,13 +7176,21 @@
       return msg || t('csErrUnknown') || 'Something went wrong.';
     }
 
-    /** Format seconds → mm:ss. */
+    // The call's time, in the digits the thread's line about it has.
     function csFormatDuration(sec) {
-      var s = Math.max(0, Math.floor(sec || 0));
-      var mm = String(Math.floor(s / 60)); if (mm.length < 2) mm = '0' + mm;
-      var ss = String(s % 60); if (ss.length < 2) ss = '0' + ss;
-      return mm + ':' + ss;
+      return callDurationLabel(ctx.locale, Math.max(0, Math.floor(sec || 0)));
     }
+
+    // A chat's call lives in this page: leaving it ends the call, so while
+    // one is joined (and only then) the browser asks first.
+    function askBeforeLeaving(ev) {
+      ev.preventDefault();
+      ev.returnValue = true; // what browsers before 2023 read
+    }
+    callSurfaceStore.subscribe(function () {
+      var joined = /^(connecting|connected|reconnecting)$/.test(callSurfaceStore.get().phase);
+      window[joined ? 'addEventListener' : 'removeEventListener']('beforeunload', askBeforeLeaving);
+    });
 
     // Inline SVG icon set — Shadow-DOM safe, no external font dependency.
     var GS_ICON = {
@@ -7192,8 +7216,8 @@
      *
      * Layouts:
      *   - Video call: remote video full-bleed, polished local PiP, control
-     *     bar with mic/cam/switch/hangup. Camera-off shows a tile, never a
-     *     frozen frame.
+     *     bar with mic/cam/switch/hangup. Camera-off shows a tile, the
+     *     other side's their face (a silhouette), never a frozen frame.
      *   - Audio call: dedicated voice screen — avatar orb, animated
      *     equalizer, live timer, mic + speaker(future) + hangup. No
      *     <video> element so there is no black rectangle.
@@ -7254,15 +7278,6 @@
       // Not "more than one camera" — "a front and a back camera". A laptop
       // with a second webcam has nothing to flip to.
       var canSwitchCam = isVideo && s.canSwitchCamera === true;
-      var statusKey = phase === 'connecting' ? 'csConnecting'
-        : phase === 'reconnecting' ? 'csReconnecting'
-        : phase === 'connected' ? (isVideo ? 'csVideoCall' : 'csAudioCall')
-        : phase === 'ended' ? 'csEnded'
-        : '';
-      var statusText = phase === 'failed' ? callErrorMessage(s.error)
-        : statusKey ? (t(statusKey) || statusKey)
-        : '';
-      var showWaiting = phase === 'connected' && isVideo && !hasRemoteVideo;
       // Build a skeleton signature — only rebuild innerHTML when the
       // structural shape changes. Live data (timer, srcObject) updates
       // in place to avoid tearing down <video> mid-playback.
@@ -7271,14 +7286,13 @@
         s.micEnabled ? '1' : '0',
         s.cameraEnabled ? '1' : '0',
         canSwitchCam ? 'm' : 's',
-        showWaiting ? 'w' : '-',
       ].join('|');
       var existing = container.querySelector('[data-call-surface]');
       var sigChanged = !existing || existing.getAttribute('data-call-sig') !== sig;
 
       if (!sigChanged) {
         bindCallTracks(container, s);
-        updateCallSurfaceLive(container, s, statusText);
+        updateCallSurfaceLive(container, s);
         return;
       }
 
@@ -7290,13 +7304,13 @@
         html += '    <audio data-call-remote-audio autoplay></audio>';
         // Remote placeholder (no remote video yet)
         html += '    <div class="gs-call-stage-placeholder" data-call-remote-placeholder' + (hasRemoteVideo ? ' hidden' : '') + '>';
-        html += '      <div class="gs-call-stage-orb" aria-hidden="true">' + GS_ICON.phone + '</div>';
-        html += '      <div class="gs-call-stage-msg" data-call-remote-msg>' + Util.escapeHtml(showWaiting ? (t('csWaitingPeer') || 'Waiting…') : (t('csConnecting') || 'Connecting…')) + '</div>';
+        html += '      <div class="gs-call-stage-orb" data-call-orb aria-hidden="true"></div>';
+        html += '      <div class="gs-call-stage-msg" data-call-remote-msg></div>';
         html += '    </div>';
         // Top bar — status + live timer
         html += '    <div class="gs-call-topbar">';
         html += '      <span class="gs-call-topbar-dot" data-call-phase-dot></span>';
-        html += '      <span class="gs-call-topbar-status" data-call-status>' + Util.escapeHtml(statusText) + '</span>';
+        html += '      <span class="gs-call-topbar-status" data-call-status></span>';
         html += '      <span class="gs-call-topbar-timer" data-call-timer>00:00</span>';
         html += renderSizeButton();
         html += '    </div>';
@@ -7333,7 +7347,7 @@
         html += '      <span class="gs-call-voice-pulse"></span>';
         html += '      <span class="gs-call-voice-icon">' + GS_ICON.phone + '</span>';
         html += '    </div>';
-        html += '    <div class="gs-call-voice-status" data-call-status>' + Util.escapeHtml(statusText) + '</div>';
+        html += '    <div class="gs-call-voice-status" data-call-status></div>';
         html += '    <div class="gs-call-voice-timer" data-call-timer>00:00</div>';
         html += '    <div class="gs-call-eq" aria-hidden="true">';
         for (var bi = 0; bi < 7; bi++) {
@@ -7353,7 +7367,7 @@
       }
       container.innerHTML = html;
       bindCallTracks(container, s);
-      updateCallSurfaceLive(container, s, statusText);
+      updateCallSurfaceLive(container, s);
 
       var surfaceEl = container.querySelector('[data-call-surface]');
       if (surfaceEl) {
@@ -7419,12 +7433,36 @@
       return html;
     }
 
+    /** The status line; connected, what the visitor should know of the operator comes first. */
+    function callStatusText(s) {
+      var remote = s.remote || {};
+      if (s.phase === 'failed') return callErrorMessage(s.error);
+      var key = s.phase === 'connecting' ? 'csConnecting'
+        : s.phase === 'reconnecting' ? 'csReconnecting'
+        : s.phase === 'ended' ? 'csEnded'
+        : s.phase !== 'connected' ? ''
+        : remote.peer === 'left' ? 'csPeerLeft'
+        : remote.muted ? 'csPeerMuted'
+        : s.channel === 'video' ? 'csVideoCall' : 'csAudioCall';
+      return key ? (t(key) || key) : '';
+    }
+
+    /** Their face without a photo: the platform's silhouette (runtime.css's --wy-person). */
+    var PERSON_FACE = '<span style="width:62%;height:62%;background:currentColor;-webkit-mask:var(--wy-person) center/contain no-repeat;mask:var(--wy-person) center/contain no-repeat"></span>';
+
+    /** Writes `html` into `el` only when it is not what `key` last wrote there. */
+    function paintOnce(el, key, html) {
+      if (!el || el.__gsPainted === key) return;
+      el.__gsPainted = key;
+      el.innerHTML = html;
+    }
+
     /**
      * Update only the dynamic bits inside an already-rendered surface:
      * status text, live timer, local PiP visibility, remote placeholder.
      * Avoids destroying the <video> element while a call is alive.
      */
-    function updateCallSurfaceLive(container, s, statusText) {
+    function updateCallSurfaceLive(container, s) {
       try {
         // The size control is deliberately outside the render signature, so
         // its label is refreshed here rather than by a rebuild.
@@ -7434,8 +7472,16 @@
           sizeBtn.setAttribute('aria-label', sizeLabel);
           sizeBtn.setAttribute('title', sizeLabel);
         }
-        var statusEl = container.querySelector('[data-call-status]');
-        if (statusEl && statusEl.textContent !== statusText) statusEl.textContent = statusText || '';
+        var remote = s.remote || {};
+        var live = s.phase === 'connected';
+        var quiet = live && (remote.muted || remote.peer === 'left');
+        var statusText = callStatusText(s);
+        var mark = live && remote.muted && remote.peer !== 'left'
+          ? '<span data-call-peer-muted aria-hidden="true" style="display:inline-block;vertical-align:-2px;margin-inline-end:5px">' + GS_ICON.micOff.replace(/"20"/g, '"14"') + '</span>' : '';
+        paintOnce(container.querySelector('[data-call-status]'), statusText, mark + Util.escapeHtml(statusText));
+        // No sound to draw while the other side sends none.
+        var eqEl = container.querySelector('.gs-call-eq');
+        if (eqEl) eqEl.style.visibility = quiet ? 'hidden' : '';
         var timerEl = container.querySelector('[data-call-timer]');
         if (timerEl) {
           var dur = 0;
@@ -7465,7 +7511,10 @@
           if (hasRemote) rmEl.setAttribute('hidden', 'hidden');
           else rmEl.removeAttribute('hidden');
           var rmMsg = container.querySelector('[data-call-remote-msg]');
-          if (rmMsg) rmMsg.textContent = (s.phase === 'connected') ? (t('csWaitingPeer') || 'Waiting…') : (t('csConnecting') || 'Connecting…');
+          var face = live && remote.peer === 'in' && !!remote.cameraOff;
+          var msg = t(!live ? 'csConnecting' : face ? 'csPeerCamOff' : remote.peer === 'left' ? 'csPeerLeft' : 'csWaitingPeer') || '';
+          paintOnce(container.querySelector('[data-call-orb]'), face ? 'face' : 'phone', face ? PERSON_FACE : GS_ICON.phone);
+          if (rmMsg && rmMsg.textContent !== msg) rmMsg.textContent = msg;
         }
       } catch (_) { /* noop */ }
     }
@@ -7483,7 +7532,7 @@
           // and the timer stood still between store changes.
           var h = callHost();
           var surf = h && h.querySelector && h.querySelector('[data-call-surface]');
-          if (surf) updateCallSurfaceLive(surf, s, surf.querySelector('[data-call-status]') ? surf.querySelector('[data-call-status]').textContent : '');
+          if (surf) updateCallSurfaceLive(surf, s);
         }
       } catch (_) {}
     }, 1000);

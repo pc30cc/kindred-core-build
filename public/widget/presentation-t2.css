@@ -1461,6 +1461,8 @@ mark { padding: 0 1px; border-radius: 3px; background: var(--a22); color: inheri
 .gs-call-host.is-mini .gs-call-voice-stage { padding: 10px; gap: 4px; }
 .gs-call-host.is-mini .gs-call-voice-orb { width: 44px; height: 44px; margin-bottom: 0; }
 .gs-call-host.is-mini .gs-call-voice-orb svg { width: 18px; height: 18px; }
+.gs-call-host.is-mini .gs-call-stage-orb { width: 32px; height: 32px; }
+.gs-call-host.is-mini .gs-call-stage-msg { display: none; }
 .gs-call-host.is-mini .gs-call-voice-timer { font-size: 12px; }
 .gs-call-host.is-mini .gs-call-stage,
 .gs-call-host.is-mini .gs-call-voice-stage { cursor: zoom-in; }

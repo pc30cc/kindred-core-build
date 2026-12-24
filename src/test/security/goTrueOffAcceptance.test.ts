@@ -17,10 +17,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import express from 'express';
 import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import cookieParser from 'cookie-parser';
 import crypto from 'node:crypto';
 
-type Row = Record<string, any>;
+type Row = Record<string, unknown>;
 const db: Record<string, Row[]> = {};
 
 vi.mock('../../../server/supabase.js', () => ({
@@ -30,9 +31,9 @@ vi.mock('../../../server/supabase.js', () => ({
       const filters: Array<(r: Row) => boolean> = [];
       let orderCol: string | null = null;
       let orderAsc = true;
-      const builder: any = {
+      const builder = {
         select: () => builder,
-        eq(col: string, val: any) { filters.push((r) => r[col] === val); return builder; },
+        eq(col: string, val: unknown) { filters.push((r) => r[col] === val); return builder; },
         order(col: string, opts?: { ascending?: boolean }) { orderCol = col; orderAsc = opts?.ascending ?? true; return builder; },
         limit: () => builder,
         single: async () => {
@@ -43,17 +44,17 @@ vi.mock('../../../server/supabase.js', () => ({
           let matched = rows.filter((r) => filters.every((f) => f(r)));
           if (orderCol) {
             const c = orderCol;
-            matched = [...matched].sort((a, b) => (a[c] === b[c] ? 0 : (a[c] > b[c] ? 1 : -1) * (orderAsc ? 1 : -1)));
+            matched = [...matched].sort((a, b) => (a[c] === b[c] ? 0 : (String(a[c]) > String(b[c]) ? 1 : -1) * (orderAsc ? 1 : -1)));
           }
           return { data: matched[0] ?? null, error: null };
         },
         update: (patch: Row) => ({
-          eq: (col: string, val: any) => {
+          eq: (col: string, val: unknown) => {
             let updated: Row | null = null;
             for (const r of rows) if (r[col] === val) { Object.assign(r, patch); updated = r; }
-            const result = Promise.resolve({ error: null }) as any;
-            result.select = () => ({ single: async () => ({ data: updated, error: updated ? null : { message: 'not found' } }) });
-            return result;
+            return Object.assign(Promise.resolve({ error: null }), {
+              select: () => ({ single: async () => ({ data: updated, error: updated ? null : { message: 'not found' } }) }),
+            });
           },
         }),
         upsert: (row: Row, { onConflict }: { onConflict: string }) => {
@@ -63,20 +64,20 @@ vi.mock('../../../server/supabase.js', () => ({
         },
         insert: (row: Row) => Promise.resolve({ error: null }).then(() => { rows.push(row); return { error: null }; }),
         delete: () => ({
-          eq: (col: string, val: any) => {
+          eq: (col: string, val: unknown) => {
             const idx = rows.findIndex((r) => r[col] === val);
             if (idx >= 0) rows.splice(idx, 1);
             return Promise.resolve({ error: null });
           },
         }),
-        then(resolve: any) {
+        then(resolve: (answer: unknown) => unknown) {
           const matched = rows.filter((r) => filters.every((f) => f(r)));
           return resolve({ data: matched, error: null });
         },
       };
       return builder;
     },
-    rpc: async (name: string, args: any) => {
+    rpc: async (name: string, args: Row) => {
       if (name === 'is_workspace_member') {
         const member = (db.workspace_members || []).find((m) => m.workspace_id === args._workspace_id && m.user_id === args._user_id);
         return { data: !!member, error: null };
@@ -114,7 +115,7 @@ const { adminRouter } = await import('../../../server/routes/admin.js');
 
 const app = express();
 app.use((req, _res, next) => {
-  (req as any).serverConfig = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k', corsOrigins: ['*'] };
+  Object.assign(req, { serverConfig: { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k', corsOrigins: ['*'] } });
   next();
 });
 app.use(cookieParser());
@@ -124,13 +125,13 @@ app.use('/api/widget-settings', widgetSettingsRouter);
 app.use('/api/admin', adminRouter);
 
 const server = http.createServer(app).listen(0);
-const port = () => (server.address() as any).port;
+const port = () => (server.address() as AddressInfo).port;
 
 function call(
   method: string,
   path: string,
   opts: { cookieToken?: string; bearerOnly?: string; body?: unknown } = {},
-): Promise<{ status: number; json: any }> {
+): Promise<{ status: number; json: Row }> {
   const payload = opts.body === undefined ? null : JSON.stringify(opts.body);
   const headers: Record<string, string> = {};
   if (payload) {
@@ -144,7 +145,7 @@ function call(
       let d = '';
       res.on('data', (c) => (d += c));
       res.on('end', () => {
-        let json: any = {};
+        let json: Row;
         try { json = JSON.parse(d || '{}'); } catch { json = { raw: d }; }
         resolve({ status: res.statusCode || 0, json });
       });

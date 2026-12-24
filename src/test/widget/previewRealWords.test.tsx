@@ -5,7 +5,8 @@
  * drifts), in the real states: the offline behaviour the workspace chose,
  * whether the team is online now, the chat switched off, the pre-chat form
  * the server asks, the welcome the server sends (none while the AI agent
- * greets), the owner's composer text, the button's pulse played twice.
+ * greets), the owner's composer text, the button's pulse played twice, the
+ * colour as a readable accent with its ink.
  *
  * Each case runs the frame's own script in a page of its own with the real
  * runtime.js, renderer and extras evaluated into it.
@@ -102,6 +103,18 @@ describe('the widget\'s own words', () => {
     const source = readFileSync(resolve(process.cwd(), 'src/components/app/widget/WidgetLivePreview.tsx'), 'utf8');
     expect(source).not.toMatch(/\bDICTS\b/);
     expect(source).not.toContain("prechatTitle: 'پیش از شروع'");
+  });
+});
+
+describe('the accent', () => {
+  it.each([
+    ['a light colour: dark text on it', '#F5C518', '#f5c518', '#1c2024'],
+    ['a dark colour: white text on it', '#7A1FA2', '#7a1fa2', '#ffffff'],
+  ])('%s, as Core puts it on the shell', (_name, colour, bg, ink) => {
+    const { doc } = paint('default', { view: 'home', settings: { widget_language: 'fa', primary_color: colour } });
+    const shell = doc.querySelector('.shell') as HTMLElement;
+    expect(shell.style.getPropertyValue('--gs-primary-aa')).toBe(bg);
+    expect(shell.style.getPropertyValue('--gs-on-primary')).toBe(ink);
   });
 });
 

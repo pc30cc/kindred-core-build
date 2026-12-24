@@ -150,7 +150,7 @@ describe('AdvancedRoutingSection', () => {
       await waitFor(() => expect(quietGroup().textContent).toContain('Close quiet conversations automatically'));
       // Every chat channel (owner, 2026-10-26; migration 286), never the App
       // Review account; the Email inbox has no open or closed state.
-      expect(quietGroup().textContent).toContain('Every chat channel: the website widget, Telegram, Bale, WhatsApp, Instagram, X and platform support; never spam, never the App Review account');
+      expect(quietGroup().textContent).toContain('Every chat channel: the website widget, the connected messengers and platform support; never spam, never the App Review account');
       expect(quietGroup().textContent).toContain('the Email inbox has no open or closed state and is not affected');
       expect(quietGroup().textContent).not.toContain('Website widget only');
       expect(quietGroup().textContent).toContain('never the AI');
@@ -252,7 +252,7 @@ describe('AdvancedRoutingSection', () => {
       await mount('fa');
       await waitFor(() => expect(quietGroup().textContent).toContain('بستن خودکار گفتگوهای بی‌پیام'));
       expect(quietGroup().textContent).not.toContain('بی‌پیام ویجت');
-      expect(quietGroup().textContent).toContain('همهٔ کانال‌های گفتگو: ویجت وب‌سایت، تلگرام، بله، واتس‌اپ، اینستاگرام، ایکس و پشتیبانی پلتفرم');
+      expect(quietGroup().textContent).toContain('همهٔ کانال‌های گفتگو: ویجت وب‌سایت، پیام‌رسان‌های متصل و پشتیبانی پلتفرم');
       expect(quietGroup().textContent).toContain('گفتگوهای بی‌پیام');
       expect(quietGroup().textContent).not.toContain('بی‌فعالیت');
     });

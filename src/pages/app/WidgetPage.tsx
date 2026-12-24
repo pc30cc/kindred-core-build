@@ -32,6 +32,8 @@ import { WidgetSaveStatus } from '@/components/app/widget/WidgetSaveStatus';
 import { useWidgetSettingsDraft } from '@/hooks/useWidgetSettingsDraft';
 import { cn } from '@/lib/utils';
 import { PhoneVerificationGate } from '@/features/phone-verification/PhoneVerificationGate';
+import { EmbedCodeReady } from '@/components/app/widget/EmbedCodeReady';
+import { WidgetLoadFailed } from '@/components/app/widget/WidgetLoadFailed';
 import { PrechatSection } from '@/components/app/widget/PrechatSection';
 import { WidgetLivePreview, FAB_ICONS, type PreviewView } from '@/components/app/widget/WidgetLivePreview';
 import { TemplateChoiceCard } from '@/components/app/widget/TemplateChoiceCard';
@@ -86,12 +88,18 @@ function normalizeDomainInput(input: string): string {
   let raw = input.trim();
   raw = raw.replace(/^https?:\/\//i, '');
   raw = raw.replace(/^www\./i, '');
-  raw = raw.replace(/\/+$/, '');
-  return raw.toLowerCase();
+  raw = raw.replace(/\/+$/, '').toLowerCase();
+  // A name outside ASCII («فروشگاه.ایران») in the form a browser sends it.
+  if (/[\u0080-\uFFFF]/.test(raw) && !/[\s/?#:@]/.test(raw)) {
+    try {
+      raw = new URL(`http://${raw}`).hostname;
+    } catch { /* not a host name: refused by isValidDomain */ }
+  }
+  return raw;
 }
 
 function isValidDomain(d: string): boolean {
-  return /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(d);
+  return /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)$/.test(d);
 }
 
 /** The page's tabs, as `?tab=` may name them (the tab strip below lists them in order). */
@@ -102,7 +110,7 @@ function WidgetPageContent() {
   const { isInternational, edition } = useEdition();
   const workspace = useCurrentWorkspace();
   const wsPath = useWorkspacePath();
-  const { data: widget, isLoading } = useWidgetSettings(workspace?.id);
+  const { data: widget, isLoading, isFetching: settingsFetching, refetch: refetchSettings } = useWidgetSettings(workspace?.id);
   // The chat widget templates the Super Admin keeps enabled, and this
   // workspace's choice. A backend without the catalog answers 404: no picker.
   const { data: templateView, refetch: refetchTemplates } = useWorkspaceWidgetCatalog(workspace?.id, locale);
@@ -112,7 +120,8 @@ function WidgetPageContent() {
   const previewOperator = (workspaceMembers || []).find((m) => m.avatar_url) || (workspaceMembers || [])[0];
   const { branding, platformName } = useBrandingContext();
   // Single source of truth — widget URLs come from platform widget settings only.
-  const { data: platformWidget } = useWidgetPlatformPublicSettings();
+  const platformQuery = useWidgetPlatformPublicSettings();
+  const platformWidget = platformQuery.data;
   // Powered-by footer is platform-owned + plan-gated; the preview must show
   // exactly what production renders.
   const { data: effectiveEnts, loading: entsLoading, error: entsError } = useWorkspaceEffectiveEntitlements(workspace?.id || null);
@@ -469,16 +478,32 @@ function WidgetPageContent() {
     saveNow({ [field]: value } as Partial<WidgetSettings>);
   };
 
+  /**
+   * A domains save sends the whole list, so each one starts from the list the
+   * server holds: one at a time, and only once that list is loaded.
+   */
+  const [domainsSaving, setDomainsSaving] = useState(false);
+  const saveDomains = async (next: string[]) => {
+    setDomainsSaving(true);
+    try {
+      // Refused, or no answer: what the server holds is read again first.
+      if (!(await saveNow({ allowed_domains: next }))) await refetchSettings();
+    } finally {
+      setDomainsSaving(false);
+    }
+  };
+
   const verifiedDomains = (workspaceDomains || []).filter((d) => d.verified && d.domain);
 
   const handleAddDomain = () => {
+    if (!widget || domainsSaving) return;
     const normalized = normalizeDomainInput(newDomain);
     if (!normalized) return;
     if (!isValidDomain(normalized)) {
       setDomainError(t('widgetPage.domains.invalid'));
       return;
     }
-    const current = widget?.allowed_domains || [];
+    const current = widget.allowed_domains || [];
     if (current.includes(normalized)) {
       setDomainError(t('widgetPage.domains.duplicate'));
       return;
@@ -490,13 +515,13 @@ function WidgetPageContent() {
       return;
     }
     setDomainError('');
-    saveNow({ allowed_domains: [...current, normalized] });
+    void saveDomains([...current, normalized]);
     setNewDomain('');
   };
 
   const handleRemoveDomain = (domain: string) => {
-    const current = widget?.allowed_domains || [];
-    saveNow({ allowed_domains: current.filter(d => d !== domain) });
+    if (!widget || domainsSaving) return;
+    void saveDomains((widget.allowed_domains || []).filter(d => d !== domain));
   };
 
   /**
@@ -548,6 +573,12 @@ function WidgetPageContent() {
         </div>
       </div>
     );
+  }
+
+  // Settings that could not be read are not empty settings: nothing here may
+  // be edited from the defaults.
+  if (!widget) {
+    return <WidgetLoadFailed busy={settingsFetching} onRetry={() => void refetchSettings()} />;
   }
 
   return (
@@ -1301,7 +1332,7 @@ function WidgetPageContent() {
                         onChange={e => { setNewDomain(e.target.value); setDomainError(''); }}
                         onKeyDown={e => e.key === 'Enter' && handleAddDomain()}
                       />
-                      <Button onClick={handleAddDomain} variant="outline" size="sm" className="shrink-0">{t('widgetPage.domains.add')}</Button>
+                      <Button onClick={handleAddDomain} disabled={domainsSaving} variant="outline" size="sm" className="shrink-0">{t('widgetPage.domains.add')}</Button>
                     </div>
                     {domainError && <p className="text-xs text-destructive">{domainError}</p>}
                   </div>
@@ -1313,7 +1344,7 @@ function WidgetPageContent() {
                           <span className="text-sm font-mono">{domain}</span>
                           <span className="text-xs text-muted-foreground ms-2">(+ www.{domain})</span>
                         </div>
-                        <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => handleRemoveDomain(domain)}>{t('widgetPage.domains.remove')}</Button>
+                        <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={domainsSaving} onClick={() => handleRemoveDomain(domain)}>{t('widgetPage.domains.remove')}</Button>
                       </div>
                     ))}
                   </div>
@@ -1372,13 +1403,16 @@ function WidgetPageContent() {
                   </CardTitle>
                   <CardDescription>
                     {t('widget.installInstructions')}
-                    <span className="flex items-center gap-1 mt-1 text-xs">
-                      <ExternalLink className="h-3 w-3" />
-                      {t('widgetPage.install.loaderUrl')}: <span dir="ltr" className="font-mono">{urls.loaderUrl}</span>
-                    </span>
+                    {!urls.apiMissing && (
+                      <span className="flex items-center gap-1 mt-1 text-xs">
+                        <ExternalLink className="h-3 w-3" />
+                        {t('widgetPage.install.loaderUrl')}: <span dir="ltr" className="font-mono">{urls.loaderUrl}</span>
+                      </span>
+                    )}
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
+                  <EmbedCodeReady urls={urls} query={platformQuery}>
                   <div className="relative">
                     <pre dir="ltr" className="bg-muted rounded-lg p-4 text-xs overflow-x-auto font-mono whitespace-pre border border-border text-start">
                       {windowEmbedCode}
@@ -1388,9 +1422,11 @@ function WidgetPageContent() {
                       <span className="ms-1 text-xs">{copiedVariant === 'window' ? t('common.copied') : t('common.copy')}</span>
                     </Button>
                   </div>
+                  </EmbedCodeReady>
                 </CardContent>
               </Card>
 
+              {!urls.apiMissing && (
               <Card className="card-elevated">
                 <CardHeader className="pb-3">
                   <CardTitle className="text-base flex items-center gap-2">
@@ -1418,6 +1454,7 @@ function WidgetPageContent() {
                   )}
                 </CardContent>
               </Card>
+              )}
               </div>
             </TabsContent>
         </div>
@@ -1486,7 +1523,8 @@ export default function WidgetPage() {
   const workspace = useCurrentWorkspace();
   return (
     <PhoneVerificationGate purpose="widget_access" workspaceId={workspace?.id} mode="full_page">
-      <WidgetPageContent />
+      {/* One page per workspace: what waits is sent to the one it was typed for. */}
+      <WidgetPageContent key={workspace?.id} />
     </PhoneVerificationGate>
   );
 }

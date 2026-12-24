@@ -35,7 +35,7 @@ import type { WidgetSettings, BusinessHoursConfig } from '@/types/models';
 import { toast } from '@/hooks/use-toast';
 import { API_BASE } from '@/lib/apiBase';
 import { WeeklyHoursEditor } from './WeeklyHoursEditor';
-import { hoursProblem } from './businessHoursProblems';
+import { hoursProblem, isOverrideDate } from './businessHoursProblems';
 import { MAX_INTERVALS_PER_DAY } from '../../../../shared/callbackSlots';
 
 const DAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
@@ -227,8 +227,9 @@ export function AvailabilitySection({
   }, [activeLocales.join(',')]);
   const [testing, setTesting] = useState(false);
 
-  // Hours on with an interval that would never match are kept as a draft
-  // only (the server refuses them); hours off apply to nothing and save.
+  // Hours on with an interval that would never match, or a special day whose
+  // date was cleared, are kept as a draft only (the server refuses them);
+  // hours off apply to nothing and save.
   const updateHours = (next: BusinessHoursConfig, delay = 500) =>
     onChange({ business_hours: next }, { delay, draftOnly: next.enabled && hoursProblem(next) !== null });
 
@@ -238,7 +239,9 @@ export function AvailabilitySection({
     if (on && !anyInterval(hours)) {
       updateHours({ ...hours, enabled: true, weekly: startHours.weekly }, 0);
     } else {
-      updateHours({ ...hours, enabled: on }, 0);
+      // A special day without a date is none: turning the hours off is never
+      // refused for one being edited.
+      updateHours({ ...hours, enabled: on, overrides: (hours.overrides || []).filter((ov) => isOverrideDate(ov.date)) }, 0);
     }
   };
 

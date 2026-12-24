@@ -305,6 +305,12 @@ suppressed address (289; hard bounces of the address and complaints, fed by
 `/api/email-events/{resend,sendgrid,relay}` and the relay's bounce watcher;
 a 5.7.x refusal of our sending suppresses nothing and is alerted) is never
 mailed. A container that sends mail must be on the coolify network.
+A visitor who left before an operator answered is mailed, five minutes later,
+that there is a reply (owner, 2026-12-24; migration 310;
+`server/services/visitorReplyEmail.ts`; the workspace's switch is in Widget →
+Behavior, on by default): never the reply's text or anything the visitor
+typed, because the address is not verified. The other visitor mails stay off
+(`shared/visitorEmail.ts`).
 How it works, DNS, rollout and the way back to Resend:
 `docs/operations/EMAIL.md`.
 

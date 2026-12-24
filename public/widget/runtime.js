@@ -10540,6 +10540,13 @@
         });
     }
 
+    /** When the server stored the newest line the visitor was sent and has on screen (0: none). */
+    function shownUpTo() {
+      return (chatStore.get().messages || []).reduce(function (last, m) {
+        return m.sender !== 'visitor' && m.serverAt > last ? m.serverAt : last;
+      }, 0);
+    }
+
     // Durable read marker so the unread badge reflects reality across
     // reloads and devices. Fire-and-forget; failure just leaves the badge.
     function markConversationRead(conversationId) {
@@ -10551,12 +10558,15 @@
       }
       delete readOwed[conversationId];
       readLastAt = Date.now();
+      var shownAt = String(chatStore.get().conversationId) === String(conversationId) ? shownUpTo() : 0;
       try {
         ctx.fetchWith(ctx.apiBase + '/api/widget/conversations/' +
           encodeURIComponent(conversationId) + '/read', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ workspace_id: ctx.workspaceId }),
+          body: JSON.stringify(shownAt
+            ? { workspace_id: ctx.workspaceId, shown_at: new Date(shownAt).toISOString() }
+            : { workspace_id: ctx.workspaceId }),
         }).then(function () {
           var cs = conversationsStore.get();
           if (convMeta[conversationId]) convMeta[conversationId].unreadReplies = 0;
@@ -10576,8 +10586,9 @@
     // in view, the replies a thread had when the panel opens on it, the
     // first lines of a conversation the visitor just started. `readOwed`
     // holds the threads with replies the marker may not cover yet. At most
-    // one request every few seconds: the marker is the server's clock, so
-    // the last one covers every reply before it.
+    // one request every few seconds: it names the time of the newest line
+    // shown (`shown_at`, the server's own), so the last one covers every
+    // reply before it and none that has not come.
     var readOwed = {};
     var readTimer = null;
     var readLastAt = 0;

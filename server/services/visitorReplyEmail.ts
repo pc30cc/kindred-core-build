@@ -320,15 +320,19 @@ async function unseenReply(sb: ServiceClient, row: NoticeRow, now: number): Prom
   const [wrote, replied, read] = await Promise.all([
     messages('contact', 1),
     messages('agent', REPLY_ROWS),
-    sb.from('widget_conversation_reads').select('last_read_at').eq('conversation_id', row.conversation_id)
+    sb.from('widget_conversation_reads').select('last_read_at, updated_at').eq('conversation_id', row.conversation_id)
       .order('last_read_at', { ascending: false }).limit(1),
   ]);
   const visitorMessage = rowsOf<{ created_at: unknown }>(wrote)[0];
   if (!visitorMessage) return 'no_visitor_message';
-  const lastThere = Math.max(timeOf(visitorMessage.created_at), timeOf(rowsOf<{ last_read_at: unknown }>(read)[0]?.last_read_at));
+  const marker = rowsOf<{ last_read_at: unknown; updated_at: unknown }>(read)[0];
+  // Up to where they have seen the thread, and when they were last in it
+  // (the marker names the newest line shown; its `updated_at` is when).
+  const seenUpTo = Math.max(timeOf(visitorMessage.created_at), timeOf(marker?.last_read_at));
+  const lastThere = Math.max(seenUpTo, timeOf(marker?.updated_at));
   // Newest first.
   const unseen = rowsOf<{ id: string; created_at: unknown; metadata: unknown }>(replied)
-    .filter((m) => isVisitorVisibleMessageMeta(m.metadata) && timeOf(m.created_at) > lastThere);
+    .filter((m) => isVisitorVisibleMessageMeta(m.metadata) && timeOf(m.created_at) > seenUpTo);
   if (!unseen.length) return 'seen';
   const told = timeOf(row.last_sent_at);
   if (told > lastThere && now - told < REPLY_NOTICE_REPEAT_MS) return 'already_told';

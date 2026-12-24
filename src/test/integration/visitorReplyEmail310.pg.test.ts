@@ -224,6 +224,17 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     expect(await passFor(before)).toEqual({ queued: 1 });
   });
 
+  it('a visitor who came back and read up to the reply they were told of is told of the next one', async () => {
+    // The marker names the newest line shown (older than the mail about it);
+    // when it was written says they were there since.
+    const cid = await visitorChat();
+    expect(await passFor(cid, '9 minutes')).toEqual({ queued: 1 });
+    await q(`UPDATE public.visitor_reply_notices SET last_sent_at = now() - interval '8 minutes' WHERE conversation_id = $1`, [cid]);
+    await q(`INSERT INTO public.widget_conversation_reads (workspace_id, conversation_id, visitor_id, last_read_at, updated_at)
+             VALUES ($1, $2, 'v', now() - interval '9 minutes', now() - interval '7 minutes')`, [ws, cid]);
+    expect(await passFor(cid)).toEqual({ queued: 1 });
+  });
+
   it('a new reply in a chat that goes on waits its own five minutes', async () => {
     const cid = await visitorChat();
     // Answered, read and written in again; then the next reply, ten seconds

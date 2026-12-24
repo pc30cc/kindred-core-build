@@ -611,6 +611,12 @@ function attachSocketHandlers(conn: SharedConnection): void {
       try { conn.pending[id]({ error: { message: 'socket_closed' } }); } catch { /* noop */ }
       delete conn.pending[id];
     }
+    // 4000-4499: the server closed it because this person's rights changed
+    // (server/services/realtime/memberConnections.ts). The kept channel tokens
+    // were given by the old rights: every channel asks for a new one.
+    if (ev && ev.code >= 4000 && ev.code < 4500) {
+      conn.subTokens.forEach((entry) => { entry.token = ''; entry.expiresAt = 0; });
+    }
     rtDebug('centrifugo', 'socket closed', { code: ev?.code, reason: ev?.reason });
     conn.subs.forEach((set) => set.forEach((h) => h.onStatus?.('closed')));
     if (!conn.disposed) scheduleReconnect(conn);

@@ -17,6 +17,7 @@
  * the addresses of a sitemap are kept, never its text.
  */
 import { seoFetch } from './seoFetch.js';
+import { decodeEntities, removeComments } from '../../../../shared/markupScan.js';
 import { canonicalize, isSameDomain } from '../../ai-agent/crawler/urlRules.js';
 
 export type SitemapDiscoveredVia = 'robots' | 'default_path' | 'sitemap_index';
@@ -41,17 +42,17 @@ const SITEMAP_TIMEOUT_MS = 15_000;
 const SITEMAP_MAX_BYTES = 20 * 1024 * 1024;
 
 /**
- * The addresses of a sitemap, the first MAX_URLS_PER_SITEMAP of them. The
- * pattern takes everything up to the next "<" and the white space is trimmed
- * here: a `<loc>` that is never closed is read once.
+ * The addresses of a sitemap, the first MAX_URLS_PER_SITEMAP of them, their
+ * entities decoded, or as they stand in a CDATA section. The pattern takes
+ * everything up to the next "<" and the white space is trimmed here: a `<loc>`
+ * that is never closed is read once.
  */
 export function extractLocs(xml: string): string[] {
   const out: string[] = [];
-  const re = /<loc>([^<]*)<\/loc>/gi;
-  let m: RegExpExecArray | null;
-  while (out.length < MAX_URLS_PER_SITEMAP && (m = re.exec(xml)) !== null) {
-    const loc = m[1].trim();
+  for (const [, plain, section] of removeComments(xml).matchAll(/<loc>([^<]*)(?:<!\[CDATA\[([^<]*))?<\/loc>/gi)) {
+    const loc = (section === undefined ? decodeEntities(plain) : section.split(']]>')[0]).trim();
     if (loc) out.push(loc);
+    if (out.length === MAX_URLS_PER_SITEMAP) break;
   }
   return out;
 }

@@ -11,6 +11,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Phone, Video, Search, Copy, Star, Play, Download, Mic, Link as LinkIcon } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { copyText } from '@/lib/clipboard';
 import { RecordingTimeline } from '@/components/recordings/RecordingTimeline';
 import { useTranslation } from '@/i18n';
 import { readableError } from '@/lib/errorText';
@@ -854,7 +855,10 @@ export default function CallsPage() {
                 </div>
               )}
               <div className="flex gap-2">
-                <Button size="sm" variant="outline" onClick={() => { navigator.clipboard.writeText(detail.call.id); toast({ title: t('callCenter.calls.callIdCopied') }); }}>
+                <Button size="sm" variant="outline" onClick={async () => {
+                  if (await copyText(detail.call.id)) toast({ title: t('callCenter.calls.callIdCopied') });
+                  else toast({ title: t('common.copyFailed'), variant: 'destructive' });
+                }}>
                   <Copy className="h-3.5 w-3.5 me-1" /> {t('callCenter.calls.copyId')}
                 </Button>
                 {['active', 'ringing', 'connecting'].includes(detail.call.state) && (

@@ -28,8 +28,9 @@
  *         → CallControlPlane.retention_default_days, for an answer
  *           without a number of days
  *
- * A plan that could not be read is not a plan without the key: no
- * number is known, so none is used (null).
+ * A plan that could not be read is not a plan without the key, and
+ * settings that could not be read are not their defaults: no number
+ * is known, so none is used (null).
  *
  * The first two are read through the existing canonical RPC
  * `check_workspace_entitlement`, so plan / override semantics
@@ -60,7 +61,7 @@ export function isRetentionUnmanaged(policy: string | null | undefined, expiresA
   return (policy == null || policy === RETENTION_UNSTAMPED) && expiresAt == null;
 }
 
-/** The retention columns for a recording made at `createdAtIso`; `null` is a plan that could not be read. */
+/** The retention columns for a recording made at `createdAtIso`; `null` is a plan (or the platform's default) that could not be read. */
 export function retentionStamp(
   createdAtIso: string,
   eff: EffectiveRecordingRetention | null,
@@ -72,7 +73,7 @@ export function retentionStamp(
   };
 }
 
-/** The workspace's effective retention, or null while its plan cannot be read. */
+/** The workspace's effective retention, or null while what decides it cannot be read. */
 export async function resolveEffectiveRecordingRetentionDays(
   config: ServerConfig,
   workspaceId: string,
@@ -93,14 +94,15 @@ export async function resolveEffectiveRecordingRetentionDays(
     return null;
   }
 
-  // 2) Global control plane default (currently `retention_default_days`).
+  // 2) Global control plane default (currently `retention_default_days`). Strict:
+  // unread settings answer with the built-in 30 days, which nobody chose.
   try {
-    const plane = await loadCallControlPlane(config);
+    const plane = await loadCallControlPlane(config, false, { strict: true });
     if (typeof plane.retention_default_days === 'number') {
       return { days: plane.retention_default_days, source: 'control_plane_default' };
     }
   } catch {
-    /* fall through */
+    return null;
   }
 
   // 3) Conservative fallback. Matches the control-plane default constant.

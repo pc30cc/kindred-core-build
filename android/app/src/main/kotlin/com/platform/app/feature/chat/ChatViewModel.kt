@@ -18,6 +18,7 @@ import com.platform.app.core.net.ApiError
 import com.platform.app.core.net.Assignee
 import com.platform.app.core.net.ServerApi
 import com.platform.app.core.runCatchingUnlessCancelled
+import com.platform.app.core.typedSince
 import com.platform.app.core.sync.OlderLoad
 import com.platform.app.core.sync.OlderState
 import com.platform.app.core.sync.SendOutcome
@@ -417,11 +418,15 @@ class ChatViewModel(
                 _sending.value = false
                 return@launch
             }
-            // Only what was sent: anything typed since stays.
-            _draft.compareAndSet(typed, "")
+            sentFrom(id, typed)
             _sending.value = false
             deliver(scope, localId, shortcutsUsed)
         }
+    }
+
+    /** [typed] has gone out of [id]'s box: anything added to it since stays, as the next message. */
+    private fun sentFrom(id: String, typed: String) {
+        if (conversationId == id) _draft.update { typedSince(typed, it) }
     }
 
     /**
@@ -565,7 +570,7 @@ class ChatViewModel(
                 notSent(it)
                 return@launch
             }
-            _draft.compareAndSet(typed, "")
+            sentFrom(id, typed)
             _sending.value = false
             deliver(scope, localId, emptyList())
         }
@@ -666,7 +671,7 @@ class ChatViewModel(
             runCatchingUnlessCancelled { api.aiSayNow(id, body, voice, attempt.clientMessageId) }
                 .onSuccess {
                     sayNowAttempt = null
-                    _draft.compareAndSet(typed, "")
+                    sentFrom(id, typed)
                     refresh("say now")
                     // Say-now hands the thread back to the AI: its row has
                     // to move to the AI's queue and its composer change.

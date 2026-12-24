@@ -388,8 +388,9 @@ struct Composer: View {
     private func sendWithAI(_ active: SayNowModel) {
         let body = text
         Task {
-            // The answer can take a while: words typed meanwhile stay.
-            if await active.send(body, language: language), text == body { text = "" }
+            // The answer can take a while: words typed meanwhile stay, as the
+            // next message.
+            if await active.send(body, language: language) { text = SayNowModel.typed(since: body, in: text) }
         }
     }
 

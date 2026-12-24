@@ -948,9 +948,9 @@ actor SampleAPI: WebyarAPI {
         samplePrefs
     }
 
-    func updateNotificationPrefs(_ prefs: NotificationPrefs) async throws -> NotificationPrefs {
-        samplePrefs = prefs
-        return prefs
+    func updateNotificationPrefs(_ changes: NotificationPrefsUpdate) async throws -> NotificationPrefs {
+        samplePrefs = changes.after
+        return samplePrefs
     }
 
     // MARK: - App configuration

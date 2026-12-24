@@ -552,7 +552,12 @@ public sealed partial class ChatView : UserControl
             _sayNowIds.Sent(conversationId, body);
             if (conversationId != _id) return;
             // Only the words that went out: what was typed meanwhile is the next message.
-            if (TypedText.Clean(Composer.Text) == body) Composer.Text = string.Empty;
+            var left = TypedText.Since(body, Composer.Text);
+            if (left != Composer.Text)
+            {
+                Composer.Text = left;
+                Composer.SelectionStart = Composer.Text.Length;
+            }
             Error.Severity = InfoBarSeverity.Success;
             Error.Message = s["sayNowSent"];
             Error.ActionButton = null;

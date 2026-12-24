@@ -101,10 +101,24 @@ final class ChatOutbox {
         return (draft, draftFile)
     }
 
-    /// The AI said it: out of the reply box, wherever that is by now. Anything typed since stays.
+    /// The AI said it: out of the reply box, wherever that is by now. Anything typed after it stays.
     func said(_ body: String) {
-        if draft.trimmingCharacters(in: .whitespacesAndNewlines) == body { draft = "" }
-        if let shown, shown.draft.trimmingCharacters(in: .whitespacesAndNewlines) == body { shown.draft = "" }
+        draft = Self.typed(since: body, in: draft)
+        if let shown {
+            let left = Self.typed(since: body, in: shown.draft)
+            if left != shown.draft { shown.draft = left }
+        }
+    }
+
+    /// `now` without the words that went out at its start. Words changed since stay whole: which of
+    /// them went is the operator's to tell.
+    private static func typed(since sent: String, in now: String) -> String {
+        let text = now.drop(while: \.isWhitespace)
+        guard !sent.isEmpty, text.hasPrefix(sent) else { return now }
+        let rest = text.dropFirst(sent.count)
+        // "Monday" that became "Mondays" was changed, not added to.
+        if let next = rest.first, next.isLetter || next.isNumber { return now }
+        return String(rest.drop(while: \.isWhitespace))
     }
 
     var failedIds: [String] { rows.filter(\.failed).compactMap(\.clientId) }

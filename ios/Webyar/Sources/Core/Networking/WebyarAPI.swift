@@ -191,7 +191,7 @@ protocol WebyarAPI: SupportAPI, EmailAPI {
     func deleteAccount(password: String) async throws -> AccountDeletion
 
     func notificationPrefs() async throws -> NotificationPrefs
-    func updateNotificationPrefs(_ prefs: NotificationPrefs) async throws -> NotificationPrefs
+    func updateNotificationPrefs(_ changes: NotificationPrefsUpdate) async throws -> NotificationPrefs
 
     /// Which sections Super Admin has switched on for the iPhone app.
     func mobileAppConfig() async throws -> MobileAppConfig

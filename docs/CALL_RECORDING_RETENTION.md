@@ -38,11 +38,12 @@ Precedence (first hit wins):
    an answer without a number of days
 4. Fallback constant 30
 
-A plan that **cannot be read** (a database error) is none of these: no
-number is known, so none is used. The recording is stored with
+A plan that **cannot be read** (a database error) is none of these, nor
+are call settings that cannot be read when step 3 asks them: no number is
+known, so none is used. The recording is stored with
 `retention_policy = 'pending'` and no expiry, which the janitor never
-deletes, and each sweep stamps such rows with the plan's own value,
-counted from `created_at`, as soon as the plan answers. The Super Admin's
+deletes, and each sweep stamps such rows with the effective value,
+counted from `created_at`, as soon as it can be read. The Super Admin's
 *restore* and *adopt* actions answer `503 plan_unavailable` meanwhile and
 change nothing.
 

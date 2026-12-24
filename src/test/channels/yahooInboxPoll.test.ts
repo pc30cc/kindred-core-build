@@ -13,7 +13,9 @@
  *   - a checkpoint holds only for the numbering it was read under
  *     (UIDVALIDITY): once the server numbers a folder anew, it is read as if
  *     for the first time;
- *   - while a backlog lasts the worker polls again soon.
+ *   - while a backlog lasts the worker polls again soon;
+ *   - a mail that can never be read or stored is passed over, counted, and the
+ *     mail behind it is read.
  */
 import type { AddressInfo } from 'node:net';
 import express from 'express';
@@ -27,6 +29,8 @@ interface FakeMail {
   internalDate?: Date;
   date?: string;
   inReplyTo?: string;
+  /** Header lines of its own, besides the usual ones. */
+  headers?: string[];
   /** Reading its source breaks the connection. */
   breaks?: boolean;
   /** The connection closes once it has been read. */
@@ -44,7 +48,7 @@ const imap = vi.hoisted(() => ({
 
 function sourceOf(mail: FakeMail): Buffer {
   return Buffer.from([
-    `Message-ID: <mail-${mail.uid}@example.test>`,
+    ...(mail.headers ?? [`Message-ID: <mail-${mail.uid}@example.test>`]),
     `Date: ${mail.date ?? 'Tue, 01 Dec 2026 10:00:00 +0000'}`,
     'From: ali@example.test',
     'To: support@acme.test',
@@ -204,6 +208,33 @@ describe('one poll of the inbox', () => {
   });
 });
 
+describe('a mail unlike the others', () => {
+  it('is passed over when it cannot be parsed, and the mail behind it is read', async () => {
+    // A header block past what the parser takes.
+    const headers = Array.from({ length: 1_200 }, (_, i) => `X-Filler-${i}: ${'y'.repeat(900)}`);
+    imap.folders = { INBOX: [{ uid: 1, headers }, ...mails(2, 3)], Bulk: [{ uid: 7, headers, inReplyTo: '<ours@acme.test>' }] };
+    const result = await poll({ sinceUid: null, spam: { sinceUid: null } });
+    expect(result.messages.map((m) => m.uid)).toEqual([2, 3]);
+    expect(result).toMatchObject({ lastUid: 3, unreadable: [1], spam: { messages: [], lastUid: 7, unreadable: [7] } });
+
+    // Alone, and with the connection lost right after it.
+    imap.folders.INBOX = [{ uid: 1, headers }, { uid: 2, breaks: true }];
+    expect(await poll({ sinceUid: null })).toMatchObject({ messages: [], lastUid: 1, unreadable: [1], more: true });
+  });
+
+  it('is read without the NULs in its ids and addresses, and an empty id is none', async () => {
+    imap.folders.INBOX = [
+      { uid: 1, headers: ['Message-ID: <a\0b@x.test>', 'References: <r\0oot@x.test>', 'Cc: =?utf-8?Q?a=00b?=@c.test', 'Reply-To: =?utf-8?Q?a=00b?=@c.test'], inReplyTo: '<o\0urs@x.test>' },
+      { uid: 2, headers: ['Message-ID: \0', 'References: <>'], inReplyTo: '<>' },
+    ];
+    const { messages: [first, second] } = await poll({ sinceUid: null });
+    expect(first).toMatchObject({
+      messageIdHeader: '<ab@x.test>', references: ['<root@x.test>'], inReplyTo: '<ours@x.test>', ccAddresses: ['ab@c.test'], replyToAddresses: ['ab@c.test'],
+    });
+    expect(second).toMatchObject({ messageIdHeader: null, references: [], inReplyTo: null });
+  });
+});
+
 describe('replies filed as spam', () => {
   it('are found behind a flood of spam, and nothing else is downloaded', async () => {
     imap.folders = {
@@ -267,6 +298,8 @@ describe('the worker', () => {
   const calls: Array<{ path: string; body: any }> = [];
   /** Message ids Core cannot store just now. */
   const refused = new Set<string>();
+  /** Message ids Core can never store. */
+  const unstorable = new Set<string>();
   let server: { url: string; close: () => Promise<void> };
   let job: Record<string, any> | null;
 
@@ -303,6 +336,7 @@ describe('the worker', () => {
     });
     app.post(/^\/internal\/channels\/.+/, (req, res) => {
       calls.push({ path: req.path.replace('/internal/channels/yahoo/', ''), body: req.body });
+      if (unstorable.has(req.body?.message?.external_message_id)) return void res.status(422).json({ error: 'mail_not_storable' });
       if (refused.has(req.body?.message?.external_message_id)) return void res.status(500).json({ error: 'yahoo_upsert_failed' });
       res.json({ ok: true, thread_id: 't', message_id: 'm', is_new_message: true });
     });
@@ -317,6 +351,7 @@ describe('the worker', () => {
   beforeEach(() => {
     calls.length = 0;
     refused.clear();
+    unstorable.clear();
     __channelsWorkerTesting.configure({ sb, coreBaseUrl: server.url, coreSecret: 'internal-secret-value' });
   });
 
@@ -344,6 +379,14 @@ describe('the worker', () => {
       .toEqual(range(1001, 1060).map((uid) => `<mail-${uid}@example.test>`));
     expect(next.map((n) => n.since_uid)).toEqual([1025, 1050, 1060]);
     expect(next.map((n) => n.delay_ms)).toEqual([5_000, 5_000, 75_000]);
+  });
+
+  it('goes past a mail that can never be stored, and says how many it passed over', async () => {
+    imap.folders.INBOX = mails(1001, 1060);
+    unstorable.add('<mail-1001@example.test>');
+    expect(await run(1000)).toMatchObject({ since_uid: 1025, delay_ms: 5_000 });
+    const lines = vi.mocked(console.error).mock.calls.map((args) => args.join(' ')).filter((line) => line.includes('passed over'));
+    expect(lines).toEqual([`[channels-worker] yahoo mailbox ${INTEGRATION_ID}: 1 mail(s) passed over, they can never be stored (inbox UIDs: 1001; spam UIDs: none)`]);
   });
 
   it('waits the usual time when the next mail is one Core could not store', async () => {

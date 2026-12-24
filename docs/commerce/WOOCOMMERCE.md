@@ -95,9 +95,17 @@ not change it. A product without tax is sent exactly as its price is stored.
 
 Changing the tax settings, a tax rate or the currency changes every price and
 no product's modified date. The plugin keeps the moment
-(`webyar_wc_prices_since`): the next periodic sync (every 15 minutes) then
-gets the whole catalogue once, with that moment as the products' version. A
-shop with taxes gets the same once after updating from an older build.
+(`webyar_wc_prices_since`): the next periodic sync (every 15 minutes), and at
+most the one after it, then gets the whole catalogue, with that moment as the
+products' version. A shop with taxes gets the same after updating from an
+older build.
+
+The settings are noticed when they are saved, the tax rates at the start of
+each export: what a round price is shown as, per tax class, is compared with
+the last time (`webyar_wc_taxes_shown`). A rate that changes nothing the
+shop's own country is shown changes no product, so a tax service that stores a
+rate per shopper's address during the checkout (TaxJar, WooCommerce Tax) costs
+neither the checkout nor the sync anything.
 
 ## Order numbers
 

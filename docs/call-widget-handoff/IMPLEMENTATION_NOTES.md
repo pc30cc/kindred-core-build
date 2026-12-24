@@ -422,10 +422,10 @@ below are ones the shipped clients already handle):
   minted: of two operators accepting at once, one gets it, the other `409 call_already_accepted`. `/assign` and
   `/transfer` of a call another operator holds need an elevated role, as a takeover does.
 - `/api/calls/:id/*` on a call-centre call follows the console's rule (`services/callCenter/callOwnership.ts`): an
-  operator role, and the call held by the caller (or offered to them, or handed over by them and not taken yet, or an
-  elevated role). `/token` is always the caller's own: `participant_id` is ignored, `participant_type: 'visitor'` is
-  refused (`403 visitor_token_not_allowed`), and a call that is over answers `409 call_not_active`. `/recording/stop`
-  stops only an egress of that call.
+  operator role, and the call held by the caller (or offered to them, or handed to the team while they are on it and not
+  taken yet, or an elevated role). `/token` is always the caller's own: `participant_id` is ignored,
+  `participant_type: 'visitor'` is refused (`403 visitor_token_not_allowed`), and a call that is over answers
+  `409 call_not_active`. `/recording/stop` stops only an egress of that call.
 - `call_center_agent_presence.active_call_count` is set from the call-centre calls the operator holds (ringing,
   connecting, active) on every accept, end, reject, cancel, transfer and `room_finished`, instead of counted up and down.
 - Round robin takes turns in the order of the operators' priority, then id. A department's last pick is in
@@ -440,9 +440,12 @@ below are ones the shipped clients already handle):
   its queue entry is `offered` (one operator) or `queued` (the whole team), with `accepted_at` kept, which tells it from
   a new call: the ticker neither offers it, nor passes it on, nor misses it, and it counts among the active calls, not
   the waiting ones. `GET /queue` answers it in the additive `handed_over` for the operator it was given to by name, and
-  in `queue` for everyone but the one who handed it over when it went to a department nobody was picked in; then every
-  other available phone rings too. A department's pick is never the operator handing the call over. Answering it is an
-  ordinary accept. Until someone does, the operator who handed it to the team may still end it. The end of a call, by
+  in `queue` for everyone but the operator on it when it went to a department nobody was picked in; then every other
+  available phone rings too. The operator on it is `call_sessions.transfer_from_agent_id`: whoever answered it last and
+  stays in the room until a colleague comes, not the lead who moved their call nor a colleague who passed it on
+  unanswered (`routing.ts operatorOnCall`; who moved it is the actor in `call_events`). A department's pick is never
+  that operator, nor the one handing the call over. Answering it is an ordinary accept. Until someone does, the
+  operator on a call handed to the team may still end, record and rejoin it. The end of a call, by
   whatever way, takes its entry out of the line (`callStateGuards.ts closeQueueEntryOfEndedCall`), and `GET /queue`
   never lists a call that is over.
 - The call an operator answered at the web panel's Live Desk is kept above the routes (`src/features/calls/

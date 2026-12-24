@@ -215,7 +215,7 @@ struct InboxView: View {
     /// phone, and only then is that one conversation asked for — never every
     /// queue in turn. If the server no longer shows it to this operator, the
     /// inbox is still the right place to be left, which beats a dead end or a
-    /// blank screen.
+    /// blank screen. `couldNotOpen` then has a reply that did not go said there.
     ///
     /// The target is taken only once its screen is known. Taking it changes
     /// `pendingOpenKey`, and SwiftUI then cancels the very task this runs in:
@@ -246,7 +246,7 @@ struct InboxView: View {
             guard !appState.workspaces.contains(where: { $0.id == target.workspaceID }) else { return }
             // Not theirs, or not to be learned now. The inbox is where they
             // are left.
-            _ = take(target)
+            if take(target) { push.couldNotOpen(target) }
             return
         }
 
@@ -277,7 +277,10 @@ struct InboxView: View {
             }
             // The banner was about the thread already on screen: nothing to open.
             guard take(target), push.viewing != conversationID else { return }
-            guard let conversation = found, conversation.workspaceId == appState.selectedWorkspace?.id else { return }
+            guard let conversation = found, conversation.workspaceId == appState.selectedWorkspace?.id else {
+                push.couldNotOpen(target)
+                return
+            }
             path.append(conversation)
 
         case .colleague(_, let peerID):
@@ -291,7 +294,10 @@ struct InboxView: View {
                     .colleagues.first { $0.userId == peerID }
             }
             guard take(target), push.viewingColleague != peerID else { return }
-            guard let colleague = found, appState.selectedWorkspace?.id == workspaceID else { return }
+            guard let colleague = found, appState.selectedWorkspace?.id == workspaceID else {
+                push.couldNotOpen(target)
+                return
+            }
             path.append(colleague)
 
         case .email(_, let threadID, let provider):

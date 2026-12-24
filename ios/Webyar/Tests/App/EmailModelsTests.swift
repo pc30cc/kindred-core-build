@@ -603,7 +603,7 @@ final class EmailComposeModelTests: XCTestCase {
         }
     }
 
-    func testTheSameMailTriedAgainKeepsItsIdAndAChangedOneGetsItsOwn() async {
+    func testAMailKeepsItsIdHoweverOftenItIsTriedAndCorrected() async {
         let server = MailServer()
         let model = EmailComposeModel(api: server)
         await model.start(workspaceID: "w1", sourceThreadID: nil, mode: nil, mailbox: nil, provider: nil, folder: nil)
@@ -621,10 +621,9 @@ final class EmailComposeModelTests: XCTestCase {
 
         let ids = await server.attempts.map(\.requestID)
         XCTAssertEqual(ids.count, 5)
-        XCTAssertEqual(ids[0], ids[1], "a mail whose answer was lost may have gone out")
-        XCTAssertNotEqual(ids[1], ids[2], "a corrected mail is another mail")
-        XCTAssertNotEqual(ids[2], ids[3], "and so is one with a file more")
-        XCTAssertEqual(ids[3], ids[4])
+        // The server tells a corrected mail from a repeated one by what it says,
+        // and takes the files again that this mail already named.
+        XCTAssertEqual(Set(ids).count, 1)
         // What the server takes for one: 8 to 100 letters, digits and hyphens.
         for id in ids {
             XCTAssertNotNil(id?.range(of: "^[A-Za-z0-9-]{8,100}$", options: .regularExpression), "\(id ?? "none")")

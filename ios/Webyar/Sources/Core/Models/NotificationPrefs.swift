@@ -120,6 +120,42 @@ struct NotificationPrefsResponse: Decodable, Sendable {
     let prefs: NotificationPrefs
 }
 
+/// One save: the settings that differ between two rows, and no other.
+///
+/// The row is shared by every phone the operator carries. A setting this one
+/// did not touch may have been changed on another since it was read here, so
+/// it is not sent: the server keeps what it holds for a key it is not given.
+struct NotificationPrefsUpdate: Encodable, Equatable, Sendable {
+    /// The row the server last answered with.
+    let before: NotificationPrefs
+    /// The same row with the operator's changes.
+    let after: NotificationPrefs
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: NotificationPrefs.CodingKeys.self)
+        func encodeChange<Value: Encodable & Equatable>(
+            _ key: NotificationPrefs.CodingKeys, _ setting: KeyPath<NotificationPrefs, Value>
+        ) throws {
+            guard after[keyPath: setting] != before[keyPath: setting] else { return }
+            try container.encode(after[keyPath: setting], forKey: key)
+        }
+        try encodeChange(.disableAll, \.disableAll)
+        try encodeChange(.pushScope, \.pushScope)
+        try encodeChange(.pushPreview, \.pushPreview)
+        try encodeChange(.pushInternalNotes, \.pushInternalNotes)
+        try encodeChange(.pushTeamChat, \.pushTeamChat)
+        try encodeChange(.pushAssignments, \.pushAssignments)
+        try encodeChange(.pushEmail, \.pushEmail)
+        try encodeChange(.playSound, \.playSound)
+        try encodeChange(.pushWhenOnline, \.pushWhenOnline)
+        try encodeChange(.pushWhenOffline, \.pushWhenOffline)
+        try encodeChange(.quietHoursEnabled, \.quietHoursEnabled)
+        try encodeChange(.quietHoursStart, \.quietHoursStart)
+        try encodeChange(.quietHoursEnd, \.quietHoursEnd)
+        try encodeChange(.quietHoursTimezone, \.quietHoursTimezone)
+    }
+}
+
 /// What the server says about this device once it has been registered.
 struct PushRegistration: Decodable, Sendable {
     /// Whether the platform has credentials for this device's transport at

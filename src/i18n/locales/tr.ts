@@ -7250,7 +7250,7 @@ const tr: TranslationKeys = {
     },
     audit: { title: 'Denetim Günlüğü', subtitle: 'Platformdaki tüm değişikliklerin izi — kim, ne zaman, neyi değiştirdi.', entity: 'Varlık', empty: 'Bu filtrelerle kayıt bulunamadı', before: 'Önce', after: 'Sonra', searchPlaceholder: 'İşlem, varlık veya IP ara…', resultCount: '{{count}} kayıt', pageOf: 'Sayfa {{current}} / {{total}}', columns: { workspace: 'Çalışma alanı', ip: 'IP adresi' }, filters: { action: 'İşlem', entity: 'Varlık', allActions: 'Tüm işlemler', allEntities: 'Tüm varlıklar', from: 'Başlangıç', to: 'Bitiş', reset: 'Filtreleri temizle' } },
     domains: { title: 'Alan Adları', subtitle: 'Tüm çalışma alanlarına kayıtlı özel alan adları.', domain: 'Alan adı', verified: 'Doğrulandı', primary: 'Birincil', empty: 'Kayıtlı alan adı yok', actions: 'İşlemler', setPrimary: 'Birincil yap', updated: 'Alan adı güncellendi' },
-    featureFlags: { title: 'Özellik Bayrakları', subtitle: 'Özelliklerin platform genelindeki kullanılabilirliğini yönetin.', key: 'Anahtar', updated: 'Özellik bayrağı güncellendi', updateFailed: 'Özellik bayrağı güncellenemedi' },
+    featureFlags: { title: 'Özellik Bayrakları', subtitle: 'Tüm platform için, her çalışma alanında aynı anda geçerli anahtarlar.', key: 'Anahtar', updated: 'Özellik bayrağı güncellendi', updateFailed: 'Özellik bayrağı güncellenemedi' },
     security: {
       title: 'Güvenlik Merkezi', subtitle: 'Gerçek zamanlı güvenlik izleme, tehdit algılama ve erişim kontrolü.', liveMonitoring: 'Canlı izleme',
       stats: { failedLogins: 'Başarısız girişler (24 sa)', rateLimited: 'Hız sınırı (24 sa)', blockedIps: 'Engellenen IP’ler', unresolved: 'Çözülmemiş kritik' },

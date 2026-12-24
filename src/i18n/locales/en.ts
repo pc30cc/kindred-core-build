@@ -7264,7 +7264,7 @@ const en = {
     },
     audit: { title: 'Audit Log', subtitle: 'Full platform change trail — who changed what, and when.', entity: 'Entity', empty: 'No records match these filters', before: 'Before', after: 'After', searchPlaceholder: 'Search action, entity or IP…', resultCount: '{{count}} records', pageOf: 'Page {{current}} of {{total}}', columns: { workspace: 'Workspace', ip: 'IP address' }, filters: { action: 'Action', entity: 'Entity', allActions: 'All actions', allEntities: 'All entities', from: 'From', to: 'To', reset: 'Clear filters' } },
     domains: { title: 'Domains', subtitle: 'All custom domains registered across every workspace.', domain: 'Domain', verified: 'Verified', primary: 'Primary', empty: 'No domains registered', actions: 'Actions', setPrimary: 'Set primary', updated: 'Domain updated' },
-    featureFlags: { title: 'Feature Flags', subtitle: 'Control global feature availability across the entire platform.', key: 'Key', updated: 'Feature flag updated', updateFailed: 'Could not update the feature flag' },
+    featureFlags: { title: 'Feature Flags', subtitle: 'Switches for the whole platform, for every workspace at once.', key: 'Key', updated: 'Feature flag updated', updateFailed: 'Could not update the feature flag' },
     security: {
       title: 'Security Center', subtitle: 'Real-time security monitoring, threat detection and access control.', liveMonitoring: 'Live monitoring',
       stats: { failedLogins: 'Failed logins (24h)', rateLimited: 'Rate limited (24h)', blockedIps: 'Blocked IPs', unresolved: 'Unresolved critical' },

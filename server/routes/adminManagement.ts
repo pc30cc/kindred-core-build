@@ -23,6 +23,7 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
+import { PLATFORM_FLAG_KEYS } from '../../shared/platformFlags.js';
 import { AI_MODEL_ROUTING_KEY, isAiRoutingProtectedKey, readStoredRouting } from '../../shared/ai/modelRouting.js';
 import { getSmsProviderInfo } from '../services/sms/index.js';
 import { insertAuditLogRows, markChangeRecorded, recordAdminChange, recordAudit } from '../services/auditLog.js';
@@ -514,11 +515,13 @@ adminManagementRouter.post('/workspaces/:workspaceId/deletion-retry', async (req
 });
 
 // ── Feature flags (platform-wide, workspace_id IS NULL) ────────────────
+// Only the flags the code reads (shared/platformFlags.ts): a switch nothing reads would promise a change.
 adminManagementRouter.get('/feature-flags', async (req, res) => {
   if (!(await requirePlatformAdmin(req, res))) return;
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
-  const { data, error } = await sb.from('feature_flags').select('*').is('workspace_id', null).order('key');
+  const { data, error } = await sb.from('feature_flags').select('*').is('workspace_id', null)
+    .in('key', [...PLATFORM_FLAG_KEYS]).order('key');
   if (error) return res.status(500).json({ error: error.message });
   return res.json({ flags: data });
 });

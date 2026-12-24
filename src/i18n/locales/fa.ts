@@ -7247,7 +7247,7 @@ const fa: TranslationKeys = {
     },
     audit: { title: 'لاگ حسابرسی', subtitle: 'ردپای کامل تمام تغییرات مهم پلتفرم؛ چه کسی، چه زمانی، چه چیزی را تغییر داد.', entity: 'موجودیت', empty: 'رکوردی با این فیلترها پیدا نشد', before: 'مقدار قبلی', after: 'مقدار جدید', searchPlaceholder: 'جست‌وجو در عملیات، موجودیت یا IP…', resultCount: '{{count}} رکورد', pageOf: 'صفحه {{current}} از {{total}}', columns: { workspace: 'فضای کاری', ip: 'آدرس IP' }, filters: { action: 'عملیات', entity: 'موجودیت', allActions: 'همه عملیات‌ها', allEntities: 'همه موجودیت‌ها', from: 'از تاریخ', to: 'تا تاریخ', reset: 'پاک کردن فیلترها' } },
     domains: { title: 'دامنه‌ها', subtitle: 'تمام دامنه‌های اختصاصی ثبت‌شده در فضاهای کاری.', domain: 'دامنه', verified: 'تأییدشده', primary: 'اصلی', empty: 'دامنه‌ای ثبت نشده است', actions: 'عملیات', setPrimary: 'اصلی کن', updated: 'دامنه به‌روزرسانی شد' },
-    featureFlags: { title: 'پرچم‌های ویژگی', subtitle: 'دسترسی سراسری قابلیت‌ها را در کل پلتفرم کنترل کنید.', key: 'کلید', updated: 'پرچم ویژگی به‌روزرسانی شد', updateFailed: 'به‌روزرسانی پرچم ویژگی ناموفق بود' },
+    featureFlags: { title: 'پرچم‌های ویژگی', subtitle: 'کلیدهایی برای کل پلتفرم، برای همهٔ فضاهای کاری با هم.', key: 'کلید', updated: 'پرچم ویژگی به‌روزرسانی شد', updateFailed: 'به‌روزرسانی پرچم ویژگی ناموفق بود' },
     security: {
       title: 'مرکز امنیت', subtitle: 'پایش لحظه‌ای امنیت، شناسایی تهدید و کنترل دسترسی.', liveMonitoring: 'پایش زنده',
       stats: { failedLogins: 'ورودهای ناموفق (۲۴ ساعت)', rateLimited: 'محدودشده‌ها (۲۴ ساعت)', blockedIps: 'IPهای مسدود', unresolved: 'بحرانی‌های حل‌نشده' },

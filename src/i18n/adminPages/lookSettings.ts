@@ -18,6 +18,8 @@ export const adminLookSettingsEn = {
     off: 'Off',
     listTitle: 'Platform flags',
     listHint: 'A change applies to every workspace at once.',
+    names: { onboarding_guide: 'Getting-started guide' },
+    descriptions: { onboarding_guide: 'The intro, the welcome card, the tour and the setup checklist a person sees after their first sign-in to the web panel.' },
   },
 };
 export const adminLookSettingsFa: typeof adminLookSettingsEn = {
@@ -36,6 +38,8 @@ export const adminLookSettingsFa: typeof adminLookSettingsEn = {
     off: 'خاموش',
     listTitle: 'پرچم‌های پلتفرم',
     listHint: 'هر تغییر هم‌زمان روی همهٔ فضاهای کاری اعمال می‌شود.',
+    names: { onboarding_guide: 'راهنمای شروع کار' },
+    descriptions: { onboarding_guide: 'آنچه هر کس پس از اولین ورود به پنل وب می‌بیند: معرفی، کارت خوش‌آمد، تور آشنایی و فهرست راه‌اندازی.' },
   },
 };
 export const adminLookSettingsTr: typeof adminLookSettingsEn = {
@@ -54,5 +58,7 @@ export const adminLookSettingsTr: typeof adminLookSettingsEn = {
     off: 'Kapalı',
     listTitle: 'Platform bayrakları',
     listHint: 'Bir değişiklik tüm çalışma alanlarına aynı anda uygulanır.',
+    names: { onboarding_guide: 'Başlangıç rehberi' },
+    descriptions: { onboarding_guide: 'Kişinin web paneline ilk girişinden sonra gördükleri: tanıtım, karşılama kartı, tur ve kurulum listesi.' },
   },
 };

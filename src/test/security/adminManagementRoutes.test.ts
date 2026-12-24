@@ -584,3 +584,13 @@ describe('what serves each provider type', () => {
     expect((await call('GET', '/api/admin/management/provider-states', 'ordinary-token')).status).toBe(403);
   });
 });
+
+describe('the platform flags', () => {
+  it('are the ones the code reads; the other rows stay in the table and are not offered', async () => {
+    db.user_roles = [{ user_id: ADMIN_USER, role: 'admin' }];
+    db.feature_flags = ['widget', 'onboarding_guide', 'visitor_tracking'].map((key) => ({ id: key, key, enabled: true, workspace_id: null }));
+    const res = await call('GET', '/api/admin/management/feature-flags', 'admin-token');
+    expect((res.json.flags as Row[]).map((f) => f.key)).toEqual(['onboarding_guide']);
+    expect(db.feature_flags).toHaveLength(3);
+  });
+});

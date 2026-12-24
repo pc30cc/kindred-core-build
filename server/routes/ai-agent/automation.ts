@@ -12,6 +12,7 @@ import { getServiceClient } from '../../supabase.js';
 import { detectTopics } from '../../services/ai-agent/topics/detector.js';
 import { DEFAULT_TOPICS } from '../../services/ai-agent/topics/defaults.js';
 import { lowerCaseText } from '../../lib/lowerCase.js';
+import { cutText } from '../../../shared/cutText.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 import type { TopicRecord } from '../../services/ai-agent/topics/types.js';
 import {
@@ -246,11 +247,8 @@ const topicCreateSchema = z.object({
 
 /** A topic's slug from its name, in the name's own letters (a Persian name has no Latin ones). */
 function slugify(s: string): string {
-  return lowerCaseText(s)
-    .normalize('NFKC')
-    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
-    .slice(0, 100)
-    .replace(/^-+|-+$/g, '') || 'topic';
+  const words = lowerCaseText(s).normalize('NFKC').replace(/[^\p{L}\p{M}\p{N}]+/gu, '-');
+  return cutText(words, 100).replace(/^-+|-+$/g, '') || 'topic';
 }
 
 /** uq_ai_topics_workspace_slug: a workspace has one topic per slug. */

@@ -75,6 +75,10 @@ describe('the price form', () => {
   it('a chat model has an input and an output price', async () => {
     expect(await publish('gpt-6-luna', '0.10', '0.50')).toEqual([['INPUT_TOKENS', '0.10'], ['OUTPUT_TOKENS', '0.50']]);
   });
+
+  it('takes Persian and Arabic digits, with either decimal point', async () => {
+    expect(await publish('gpt-6-luna', '۰٫۱۰', ' ٠.٥٠ ')).toEqual([['INPUT_TOKENS', '0.10'], ['OUTPUT_TOKENS', '0.50']]);
+  });
 });
 
 it('a first read that failed is no default configuration: it says so and is read again', async () => {

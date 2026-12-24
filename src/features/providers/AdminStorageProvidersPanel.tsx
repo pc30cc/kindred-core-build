@@ -386,6 +386,9 @@ export function AdminStorageProvidersPanel() {
   // repair. The server refuses it either way; this mirrors that.
   const canServeUrls = entry?.canServePublicUrls !== false;
   const canPromote = !!entry && entry.enabled && entry.synchronized && canServeUrls;
+  const blockedReason = removeBlocked ? t('adminProviders.storage.removePrimaryBlocked')
+    : entry && !isPrimary && !canServeUrls ? t('adminProviders.storage.promoteNoPublicUrl')
+      : null;
   const primaryEntry = pool?.primary ? entryOf(pool, pool.primary) : undefined;
   const primaryVendor = vendors.find((v) => v.name === pool?.primary);
   const mirrors = (pool?.providers ?? []).filter((p) => !p.isPrimary && p.enabled);
@@ -691,12 +694,16 @@ export function AdminStorageProvidersPanel() {
                       className="text-destructive hover:text-destructive hover:bg-destructive/10"
                       onClick={() => setRemoveOpen(true)}
                       disabled={removeBlocked || remove.isPending}
-                      title={removeBlocked ? t('adminProviders.storage.removePrimaryBlocked') : undefined}
                     >
                       <Trash2 className="h-3.5 w-3.5 me-1.5" />
                       {t('adminProviders.storage.remove')}
                     </Button>
                   </div>
+                )}
+                {/* Why a control above is off, where nothing else on the page says
+                    it: a disabled button takes no pointer, so a title never shows. */}
+                {blockedReason && (
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">{blockedReason}</p>
                 )}
 
                 {!pool ? (

@@ -127,8 +127,17 @@ describe('removing a storage vendor', () => {
   it('does not offer to remove the primary while other vendors are left', async () => {
     await open('Bunny');
     expect(button(T.storage.remove).disabled).toBe(true);
+    expect(screen.getByText(T.storage.removePrimaryBlocked)).toBeTruthy();
     pick('Amazon S3');
     expect(button(T.storage.remove).disabled).toBe(false);
+    expect(screen.queryByText(T.storage.removePrimaryBlocked)).toBeNull();
+  });
+
+  it('says why a vendor without a public address cannot become the primary', async () => {
+    pool = { ...pool, providers: [provider('bunny_storage', { isPrimary: true }), provider('cloudflare_r2', { synchronized: true, canServePublicUrls: false })] };
+    await open('Cloudflare R2');
+    expect(button(T.storage.makePrimary).disabled).toBe(true);
+    expect(screen.getByText(T.storage.promoteNoPublicUrl)).toBeTruthy();
   });
 
   it('goes back to the primary once the vendor is gone', async () => {

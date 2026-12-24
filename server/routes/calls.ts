@@ -786,7 +786,8 @@ callsRouter.get('/:id/state', async (req, res) => {
     }
     const { data: participants } = await ctx.sb
       .from('call_participants').select('*').eq('call_session_id', ctx.session.id);
-    res.json({ session: ctx.session, participants: participants ?? [], provider_state: providerState });
+    // `server_time`: a panel that comes back to the call counts from `connected_at` on its own clock.
+    res.json({ session: ctx.session, participants: participants ?? [], provider_state: providerState, server_time: new Date().toISOString() });
   } catch (err) {
     return handleProviderError(res, err);
   }

@@ -17,14 +17,14 @@ const state = vi.hoisted(() => ({
   queue: [] as Record<string, unknown>[],
   handedOver: undefined as Record<string, unknown>[] | undefined,
   accept: null as unknown as ReturnType<typeof vi.fn>,
-  reject: vi.fn(async () => ({ ok: true })),
+  reject: null as unknown as ReturnType<typeof vi.fn>,
   capabilities: undefined as Record<string, unknown> | undefined,
 }));
 
 vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace: { id: 'ws-1' }, notFound: false }) }));
 vi.mock('@/lib/call-center-api', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/call-center-api')>();
-  return { ...real, callCenterApi: { ...real.callCenterApi, acceptCall: (...a: unknown[]) => state.accept(...a), rejectCall: state.reject } };
+  return { ...real, callCenterApi: { ...real.callCenterApi, acceptCall: (...a: unknown[]) => state.accept(...a), rejectCall: (...a: unknown[]) => state.reject(...a) } };
 });
 const rows = () => [...state.queue, ...(state.handedOver ?? [])];
 vi.mock('@/hooks/useCallCenter', () => ({
@@ -81,9 +81,11 @@ const declines = () => screen.queryAllByRole('button', { name: en.callCenter.des
 beforeEach(() => {
   state.queue = [];
   state.handedOver = [];
+  state.capabilities = undefined;
+  state.reject = vi.fn(async () => ({ ok: true }));
   state.accept = vi.fn(async () => ({ ok: true, token: 'tok', connect: { supported: true, provider: 'livekit' } }));
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); sessionStorage.clear(); });
 
 describe('a call in progress handed over', { timeout: 30_000 }, () => {
   it('to this operator by name: answered or declined from the desk, never ended from outside', async () => {
@@ -93,11 +95,7 @@ describe('a call in progress handed over', { timeout: 30_000 }, () => {
     expect(screen.getByText(en.callCenter.events.call_transferred)).toBeTruthy();
     // The row and the call's own header.
     await waitFor(() => expect(answers()).toHaveLength(2));
-    // Whatever their role: it is theirs to refuse, and goes to the others.
-    state.capabilities = { viewer_may_operate: true, viewer_may_decline_for_all: false };
     expect(declines()).toHaveLength(2);
-    fireEvent.click(declines()[0]);
-    await waitFor(() => expect(state.reject).toHaveBeenCalledWith('ws-1', 'c1'));
     expect(screen.queryByRole('button', { name: en.callCenter.queue.end, hidden: true })).toBeNull();
     // Its clock runs from the hand-over, not from the visitor's call.
     expect(screen.getAllByText(/^0:[0-5]\d$/).length).toBeGreaterThan(0);
@@ -106,6 +104,33 @@ describe('a call in progress handed over', { timeout: 30_000 }, () => {
     fireEvent.click(answers()[0]);
     await screen.findByTestId('console');
     expect(state.accept).toHaveBeenCalledWith('ws-1', 'c1');
+  });
+
+  it('refused: off this operator\'s desk at once and while it is everyone\'s, until it is handed over again', async () => {
+    const offer = ago(5);
+    const everyones = ago(0);
+    state.reject = vi.fn(async () => ({ ok: true, offered_since: everyones }));
+    // Whatever their role: it is theirs to refuse, and goes to the others.
+    state.capabilities = { viewer_may_operate: true, viewer_may_decline_for_all: false };
+    state.handedOver = [entry('c1', 'Sara Ahmadi', 'active', { state: 'offered', accepted_at: ago(500), last_routing_at: offer })];
+    mount();
+    await screen.findAllByText('Sara Ahmadi');
+    fireEvent.click(declines()[0]);
+    await waitFor(() => expect(screen.queryByText('Sara Ahmadi')).toBeNull());
+    expect(state.reject).toHaveBeenCalledWith('ws-1', 'c1');
+    cleanup();
+    // The others' offer, as the database writes the same moment.
+    state.queue = [entry('c1', 'Sara Ahmadi', 'active', { accepted_at: ago(500), last_routing_at: everyones.replace('Z', '+00:00') }), entry('c2', 'Reza Karimi', 'pending')];
+    state.handedOver = [];
+    mount();
+    await screen.findAllByText('Reza Karimi');
+    expect(screen.queryByText('Sara Ahmadi')).toBeNull();
+    expect(screen.getByRole('button', { name: en.callCenter.desk.showPutAway.replace('{{n}}', '1') })).toBeTruthy();
+    cleanup();
+    state.queue = [];
+    state.handedOver = [entry('c1', 'Sara Ahmadi', 'active', { state: 'offered', accepted_at: ago(500), last_routing_at: new Date(Date.now() + 1000).toISOString() })];
+    mount();
+    expect((await screen.findAllByText('Sara Ahmadi')).length).toBeGreaterThan(0);
   });
 
   it('to the whole team, beside a new call: only the new call can be declined', async () => {

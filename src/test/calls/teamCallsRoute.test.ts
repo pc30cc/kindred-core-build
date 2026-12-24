@@ -830,7 +830,10 @@ describe('the generic call routes', () => {
     // The same route answers for any other call of the workspace.
     const chatCall = crypto.randomUUID();
     h.db.tables.call_sessions.push({ id: chatCall, workspace_id: WS, provider: 'livekit', provider_room_id: null, state: 'active', entry_source: 'chat', metadata: {} });
-    expect((await request(app).get(`/api/calls/${chatCall}/state`).set(as(OTHER))).status).toBe(200);
+    const state = await request(app).get(`/api/calls/${chatCall}/state`).set(as(OTHER));
+    expect(state.status).toBe(200);
+    // The clock its times are on.
+    expect(Math.abs(Date.parse(state.body.server_time) - Date.now())).toBeLessThan(60_000);
   });
 });
 

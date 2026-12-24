@@ -29,6 +29,7 @@ import {
   workspacePrivacyStorageRefusalForRaw,
 } from '../services/privacy/storageResolver.js';
 import { hydrateUserAvatars } from '../services/storage/urlResolver.js';
+import { callWaitSeconds } from '../services/calls/callWait.js';
 import { redactEmailLogRows } from '../services/email/redactLogMetadata.js';
 
 export const workspaceIntegrationsRouter = Router();
@@ -75,7 +76,7 @@ workspaceIntegrationsRouter.get('/:workspaceId/email-logs', async (req, res) => 
 
 // ── Contact channel badges + call history ──────────────────────────────
 const CALL_SESSION_COLUMNS =
-  'id, context_id, call_type, direction, state, entry_source, duration_seconds, wait_seconds, created_at, started_at, connected_at, ended_at, end_reason, assigned_agent_id, recording_enabled, recording_state, visitor_name, visitor_phone, visitor_email';
+  'id, context_id, call_type, direction, state, entry_source, duration_seconds, created_at, started_at, connected_at, ended_at, end_reason, assigned_agent_id, recording_enabled, recording_state, visitor_name, visitor_phone, visitor_email';
 
 workspaceIntegrationsRouter.get('/:workspaceId/contact-channels', async (req, res) => {
   const config = serverConfigOf(req);
@@ -196,7 +197,7 @@ workspaceIntegrationsRouter.get('/:workspaceId/contacts/:contactId/calls', async
       state: s.state,
       entry_source: s.entry_source ?? null,
       duration_seconds: s.duration_seconds ?? null,
-      wait_seconds: s.wait_seconds ?? null,
+      wait_seconds: callWaitSeconds(s),
       created_at: s.created_at,
       ended_at: s.ended_at ?? null,
       end_reason: s.end_reason ?? null,

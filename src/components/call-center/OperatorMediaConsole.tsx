@@ -883,7 +883,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
     : quality === 'poor' ? 'text-warning' : 'text-call-stage-foreground/60';
 
   return (
-    <div className="rounded-lg overflow-hidden border bg-call-stage text-call-stage-foreground shadow-md" data-call-surface="">
+    // Clipped, not hidden: a box that hides its overflow holds its own sticky row.
+    <div className="rounded-lg overflow-clip border bg-call-stage text-call-stage-foreground shadow-md" data-call-surface="">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2 bg-call-stage/90 border-b border-call-stage-foreground/10">
         <div className="flex min-w-0 items-center gap-2 text-xs">
@@ -1116,8 +1117,11 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       )}
 
       {/* Controls — ONE toolbar for the whole call: media, recording,
-          transfer and hang-up, in the order an operator reaches for them. */}
-      <div className="flex items-center justify-center gap-2 px-4 py-3 bg-call-stage/90 border-t border-call-stage-foreground/10 flex-wrap">
+          transfer and hang-up, in the order an operator reaches for them.
+          Where the console is taller than its place (the desk's column, the
+          floating window, a phone's page), the row stays at the bottom edge
+          of what is in sight. */}
+      <div data-console="controls" className="sticky bottom-0 z-10 flex items-center justify-center gap-x-1.5 gap-y-2 px-2 py-2.5 [&_button]:gap-0 [&_button]:px-2.5 bg-call-stage border-t border-call-stage-foreground/10 flex-wrap">
         <Button type="button" variant={micOn ? 'secondary' : 'destructive'} size="sm"
           onClick={toggleMic} disabled={!isLive}
           title={micOn ? t('callCenter.console.muteTitle') : t('callCenter.console.unmuteTitle')}>

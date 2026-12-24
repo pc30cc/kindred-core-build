@@ -49,6 +49,7 @@ vi.mock('@/hooks/useCallCenter', () => ({
   useCallCenterOverview: () => ({ data: undefined }),
   useCallCenterCapabilities: () => ({ data: undefined }),
   useCallCenterSettings: () => ({ data: undefined }),
+  useCallCenterAgentPresence: () => ({ data: { presence: [{ user_id: 'bob', full_name: 'Bob Green', email: 'bob@example.com' }] } }),
 }));
 vi.mock('@/hooks/useVisitorNetwork', () => ({ useVisitorNetworkBatchBySession: () => ({ data: undefined, isPending: false }) }));
 vi.mock('@/hooks/useGeoEnrichmentRealtime', () => ({ useGeoEnrichmentRealtime: () => undefined }));
@@ -406,6 +407,29 @@ describe('a call this operator handed over', () => {
     expect(screen.queryByText(en.callCenter.transfer.waiting)).toBeNull();
     expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ title: en.callCenter.transfer.notTaken }));
     expect(shown().externalEndedReason).toBeNull();
+  });
+
+  it('taken: the desk says by whom, still takes a note, and has nothing that ends or moves their call', async () => {
+    await handedOver('bob');
+    h.events = [...h.events, { event_type: 'call_accepted', actor_id: 'bob' }];
+    act(() => update());
+    act(() => (h.console as ConsoleProps).onEndedConfirmed(false));
+    const { desk, queue } = en.callCenter;
+    expect(screen.getByText(desk.wrapUp)).toBeTruthy();
+    expect(screen.getByText(desk.handedOverTo.replace('{{name}}', 'Bob Green'))).toBeTruthy();
+    expect(screen.queryByText(desk.wrapUpHint)).toBeNull();
+    expect(screen.getByTestId('notes')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: queue.end, hidden: true })).toBeNull();
+    // On a phone it is still first: the numbers follow it.
+    expect(screen.getByText(queue.liveDesk).closest('[data-page="call-center-live"] > *')!.className).toContain('max-md:order-last');
+    // Moved by a lead: the operator is not told that they did it.
+    h.events = h.events.map((e) => (e.event_type === 'call_transferred' ? { ...e, actor_id: 'lead' } : e));
+    act(() => update());
+    expect(screen.getByText(desk.nowWith.replace('{{name}}', 'Bob Green'))).toBeTruthy();
+    // And once it is over, it is over.
+    h.calls.a = { ...h.calls.a, state: 'ended' };
+    act(() => update());
+    expect(screen.getByText(desk.wrapUpHint)).toBeTruthy();
   });
 
   it('taken over by a lead, with no hand-over: the console stays as it is', async () => {

@@ -116,10 +116,14 @@ async function offerToEveryone(
   return true;
 }
 
-/** The colleague a call in progress is offered to does not take it. False when it is not theirs to refuse (any more). */
+/**
+ * The colleague a call in progress is offered to does not take it. Answers
+ * since when it is everyone's (the row's `last_routing_at`: their own desk
+ * leaves that offer out), or null when it is not theirs to refuse (any more).
+ */
 export async function refuseHandOver(
   config: ServerConfig, args: { workspaceId: string; callSessionId: string; userId: string },
-): Promise<boolean> {
+): Promise<string | null> {
   const { data, error } = await getServiceClient(config).from('call_queue_entries')
     .select(ENTRY_COLS)
     .eq('workspace_id', args.workspaceId).eq('call_session_id', args.callSessionId)
@@ -128,7 +132,9 @@ export async function refuseHandOver(
     .not('accepted_at', 'is', null)
     .maybeSingle();
   if (error) throw error;
-  return !!data && offerToEveryone(config, data as HandedOverEntry, { since: Date.now(), reason: 'transfer_refused' });
+  const since = Date.now();
+  return data && await offerToEveryone(config, data as HandedOverEntry, { since, reason: 'transfer_refused' })
+    ? new Date(since).toISOString() : null;
 }
 
 /** Nobody took it: back to the operator who is still on it, or the end. False when it is left as it is. */

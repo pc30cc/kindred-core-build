@@ -9,6 +9,7 @@ import { toast } from '@/hooks/use-toast';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { searchable, textMatcher } from '@/lib/searchText';
 import { formatFileSize, formatMb } from '@/lib/storageUnits';
 import { lastSyncFailure } from '@/pages/app/ai-agent/syncErrorText';
 import { FileText, Loader2, RefreshCw, Pause, Play, Trash2, Upload, AlertTriangle, Eye, ScrollText, Search } from 'lucide-react';
@@ -107,7 +108,7 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
   async function handleFiles(files: FileList | null) {
     if (!wsId || !files || !files.length) return;
     if (limits && !limits.storageReady) {
-      toast({ title: tr('storageNotReady', 'Storage not ready'), description: errorLabel(limits.storageError || 'storage_not_ready'), variant: 'destructive' });
+      toast({ title: tr('storageNotReadyTitle', 'Files cannot be uploaded right now'), description: tr('storageNotReadyHint', 'Please try again later. If it stays this way, contact support.'), variant: 'destructive' });
       return;
     }
     setUploading(true);
@@ -185,7 +186,7 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
         if ((m.job_status || '') !== statusFilter) return false;
       } else if (s.status !== statusFilter) return false;
     }
-    if (search.trim() && !(s.name || '').toLowerCase().includes(search.trim().toLowerCase())) return false;
+    if (search.trim() && !textMatcher(search)(searchable(s.name || ''))) return false;
     return true;
   });
 

@@ -106,6 +106,7 @@ services:
       - PHONE_VERIFICATION_PEPPER=${PHONE_VERIFICATION_PEPPER:-}
       - GENERIC_VERIFICATION_PEPPER=${GENERIC_VERIFICATION_PEPPER:-}
       - SELF_HOST_SEAT_LIMIT=${SELF_HOST_SEAT_LIMIT:-}
+      - SELF_HOST_BILLING_MODE=${SELF_HOST_BILLING_MODE:-}
     volumes:
       # Persistent GeoIP data volume. The backend reads the .mmdb file from
       # /app/data (configured in Super Admin → Map & Geo) and the optional
@@ -232,6 +233,7 @@ services:
       - INVITATION_LINK_KEY_VERSION=${INVITATION_LINK_KEY_VERSION:-1}
       - INVITATION_OTP_PEPPER=${INVITATION_OTP_PEPPER}
       - SELF_HOST_SEAT_LIMIT=${SELF_HOST_SEAT_LIMIT:-}
+      - SELF_HOST_BILLING_MODE=${SELF_HOST_BILLING_MODE:-}
       - RESEND_API_KEY=${RESEND_API_KEY:-}
       - SENDGRID_API_KEY=${SENDGRID_API_KEY:-}
       - SMTP_HOST=${SMTP_HOST:-}

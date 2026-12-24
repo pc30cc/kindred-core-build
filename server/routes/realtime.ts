@@ -17,7 +17,8 @@ import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import {
   resolveRealtimeProvider,
-  loadRealtimeConfig,
+  readRealtimeConfig,
+  settingsErrorStatus,
   saveRealtimeConfig,
   maskedConfig,
   getCentrifugoDriver,
@@ -88,6 +89,7 @@ import { emitMetric } from '../services/observability/metrics.js';
 import { getMonitoringCollector } from '../services/observability/collector/index.js';
 import { realtimeControlRouter } from './realtimeControl.js';
 import { resolveEffectivePolicy } from '../services/realtime/effectivePolicy.js';
+import { resolveActiveTransport } from '../services/realtime/activeTransport.js';
 import { recordRealtimeProviderAudit } from '../services/realtime/providerAudit.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
 import { INBOX_NOT_ALLOWED, mayUseInbox } from '../lib/inboxAccess.js';
@@ -248,7 +250,7 @@ realtimeRouter.post('/connect', async (req, res) => {
     }
 
     const [resolved, effective_policy] = await Promise.all([
-      resolveRealtimeProvider(config),
+      resolveActiveTransport(config),
       // Not the call channels: this answer has never carried them.
       resolveEffectivePolicy(config, { workspaceId: parsed.data.workspace_id, callChannels: null }),
     ]);
@@ -286,12 +288,16 @@ realtimeRouter.post('/connect', async (req, res) => {
 
     // Polling fallback / built-in → no token needed; widget keeps polling.
     if (resolved.effective_vendor === 'polling_builtin') {
-      emitMetric(config, {
-        metric: 'realtime.fallback_engaged',
-        workspaceId: parsed.data.workspace_id,
-        driver: 'polling_builtin',
-        tags: { source: resolved.source },
-      });
+      // The platform being on polling (a lock, a failover) is not this
+      // connection falling back.
+      if (effective_policy.effective_provider === 'centrifugo') {
+        emitMetric(config, {
+          metric: 'realtime.fallback_engaged',
+          workspaceId: parsed.data.workspace_id,
+          driver: 'polling_builtin',
+          tags: { source: resolved.source },
+        });
+      }
       return res.json({
         vendor: 'polling_builtin',
         capabilities: resolved.capabilities,
@@ -623,17 +629,14 @@ const subscribeSchema = z.object({
   transport: transportHintSchema,
 });
 
+// `realtime.subscribe_failed` (here and in the operator routes) counts the
+// server's own failures only: a request that is not valid, or not signed in,
+// says nothing about realtime, and the alerts and the failover read this count.
 realtimeRouter.post('/subscribe', perfHttpMiddleware('realtime.subscribe'), async (req, res) => {
   const config: ServerConfig = serverConfigOf(req);
   try {
     const parsed = subscribeSchema.safeParse(req.body);
     if (!parsed.success) {
-      emitMetric(config, {
-        metric: 'realtime.subscribe_failed',
-        driver: 'centrifugo',
-        source: 'widget',
-        tags: { endpoint: 'subscribe', reason: 'invalid_request' },
-      });
       return res.status(400).json({ error: 'Invalid request' });
     }
 
@@ -822,7 +825,7 @@ realtimeRouter.post('/operator-connect', perfHttpMiddleware('realtime.operator_c
     // operator client can honor failover/degradation decisions on every
     // (re)connect without a separate round-trip.
     const [resolved, effective_policy] = await Promise.all([
-      resolveRealtimeProvider(config),
+      resolveActiveTransport(config),
       // Not the call channels: this answer has never carried them.
       resolveEffectivePolicy(config, { workspaceId: parsed.data.workspace_id, callChannels: null }),
     ]);
@@ -931,12 +934,6 @@ realtimeRouter.post('/operator-subscribe', async (req, res) => {
   try {
     const parsed = operatorSubscribeSchema.safeParse(req.body);
     if (!parsed.success) {
-      emitMetric(config, {
-        metric: 'realtime.subscribe_failed',
-        driver: 'centrifugo',
-        source: 'operator',
-        tags: { endpoint: 'operator-subscribe', reason: 'invalid_request' },
-      });
       return res.status(400).json({ error: 'Invalid request' });
     }
     const user = await authorizeOperator(req, res, config, parsed.data.workspace_id, { inbox: true });
@@ -1109,12 +1106,6 @@ realtimeRouter.post('/operator-inbox-subscribe', async (req, res) => {
   try {
     const parsed = operatorInboxSubscribeSchema.safeParse(req.body);
     if (!parsed.success) {
-      emitMetric(config, {
-        metric: 'realtime.subscribe_failed',
-        driver: 'centrifugo',
-        source: 'operator',
-        tags: { endpoint: 'operator-inbox-subscribe', reason: 'invalid_request' },
-      });
       return res.status(400).json({ error: 'Invalid request' });
     }
     const user = await authorizeOperator(req, res, config, parsed.data.workspace_id, { inbox: true });
@@ -1159,12 +1150,6 @@ realtimeRouter.post('/operator-visitors-subscribe', async (req, res) => {
   try {
     const parsed = operatorVisitorsSubscribeSchema.safeParse(req.body);
     if (!parsed.success) {
-      emitMetric(config, {
-        metric: 'realtime.subscribe_failed',
-        driver: 'centrifugo',
-        source: 'operator',
-        tags: { endpoint: 'operator-visitors-subscribe', reason: 'invalid_request' },
-      });
       return res.status(400).json({ error: 'Invalid request' });
     }
     const user = await authorizeOperator(req, res, config, parsed.data.workspace_id);
@@ -1238,8 +1223,12 @@ realtimeRouter.get('/admin/visitor-presence', requireAdmin, async (req, res) => 
 
 realtimeRouter.get('/admin/config', requireAdmin, async (req, res) => {
   const config: ServerConfig = serverConfigOf(req);
-  const cfg = await loadRealtimeConfig(config, true);
-  res.json({ config: maskedConfig(cfg) });
+  try {
+    res.json({ config: maskedConfig(await readRealtimeConfig(config)) });
+  } catch (err) {
+    console.error('[realtime/admin/config GET] error:', err);
+    res.status(settingsErrorStatus(err, 500)).json({ error: errMessage(err) || 'Internal error' });
+  }
 });
 
 const adminUpdateSchema = z.object({
@@ -1271,13 +1260,17 @@ realtimeRouter.put('/admin/config', requireAdmin, async (req, res) => {
     const parsed = adminUpdateSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'Invalid payload', details: parsed.error.flatten() });
 
-    const prev = await loadRealtimeConfig(config, true);
+    const prev = await readRealtimeConfig(config);
 
     // Merge: keep previously stored secrets if the new payload omits them
-    // (so admins can update non-secret fields without re-entering keys).
+    // (so admins can update non-secret fields without re-entering keys). With
+    // another vendor the whole block stays as stored, unused, for the way back.
     const mergedCentrifugo = parsed.data.vendor === 'centrifugo'
       ? mergeCentrifugo(prev.centrifugo, parsed.data.centrifugo)
-      : undefined;
+      : prev.centrifugo;
+    if (parsed.data.vendor === 'centrifugo' && (!mergedCentrifugo?.api_key || !mergedCentrifugo.token_hmac_secret)) {
+      return res.status(400).json({ error: 'Centrifugo needs its API key and token HMAC secret' });
+    }
 
     const next: RealtimeProviderConfig = {
       vendor: parsed.data.vendor,
@@ -1328,15 +1321,21 @@ realtimeRouter.put('/admin/config', requireAdmin, async (req, res) => {
     res.json({ ok: true, config: maskedConfig(next) });
   } catch (err) {
     console.error('[realtime/admin/config PUT] error:', err);
-    res.status(500).json({ error: errMessage(err) || 'Internal error' });
+    res.status(settingsErrorStatus(err, 500)).json({ error: errMessage(err) || 'Internal error' });
   }
 });
 
 realtimeRouter.post('/admin/test', requireAdmin, async (req, res) => {
   const config: ServerConfig = serverConfigOf(req);
+  let cfg: RealtimeProviderConfig;
+  try {
+    cfg = await readRealtimeConfig(config);
+  } catch (err) {
+    // Nothing was probed, so this is not the provider's status.
+    return res.status(settingsErrorStatus(err, 500)).json({ error: errMessage(err) || 'Internal error' });
+  }
   try {
     const adminUserId = adminUserIdOf(res);
-    const cfg = await loadRealtimeConfig(config, true);
 
     if (cfg.vendor !== 'centrifugo' || !cfg.centrifugo) {
       return res.json({ status: 'unknown', message: 'No active Centrifugo provider to test' });
@@ -1456,7 +1455,7 @@ async function auditNodeAction(
 realtimeRouter.get('/admin/nodes', requireAdmin, async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
-    const cfg = await loadRealtimeConfig(config, true);
+    const cfg = await readRealtimeConfig(config);
     const nodes = await listNodes(config);
     const health = nodes.length
       ? await getClusterHealth(nodes, cfg.centrifugo?.api_key || '', { force: req.query.refresh === '1' })
@@ -1484,7 +1483,7 @@ realtimeRouter.post('/admin/nodes', requireAdmin, async (req, res) => {
     await auditNodeAction(req, res, 'node_add', { id: parsed.data.id ?? null, ws_url: parsed.data.ws_url });
     res.json({ ok: true, nodes });
   } catch (err) {
-    res.status(400).json({ error: errMessage(err) || 'Internal error' });
+    res.status(settingsErrorStatus(err, 400)).json({ error: errMessage(err) || 'Internal error' });
   }
 });
 
@@ -1497,7 +1496,7 @@ realtimeRouter.put('/admin/nodes/:id', requireAdmin, async (req, res) => {
     await auditNodeAction(req, res, 'node_update', { id: req.params.id, patch: parsed.data });
     res.json({ ok: true, nodes });
   } catch (err) {
-    res.status(400).json({ error: errMessage(err) || 'Internal error' });
+    res.status(settingsErrorStatus(err, 400)).json({ error: errMessage(err) || 'Internal error' });
   }
 });
 
@@ -1508,7 +1507,7 @@ realtimeRouter.delete('/admin/nodes/:id', requireAdmin, async (req, res) => {
     await auditNodeAction(req, res, 'node_remove', { id: req.params.id });
     res.json({ ok: true, nodes });
   } catch (err) {
-    res.status(400).json({ error: errMessage(err) || 'Internal error' });
+    res.status(settingsErrorStatus(err, 400)).json({ error: errMessage(err) || 'Internal error' });
   }
 });
 
@@ -1525,7 +1524,7 @@ realtimeRouter.post('/admin/nodes/:id/drain', requireAdmin, async (req, res) => 
     await auditNodeAction(req, res, draining ? 'node_drain' : 'node_resume', { id: req.params.id });
     res.json({ ok: true, nodes });
   } catch (err) {
-    res.status(400).json({ error: errMessage(err) || 'Internal error' });
+    res.status(settingsErrorStatus(err, 400)).json({ error: errMessage(err) || 'Internal error' });
   }
 });
 
@@ -1533,7 +1532,7 @@ realtimeRouter.post('/admin/nodes/:id/drain', requireAdmin, async (req, res) => 
 realtimeRouter.post('/admin/nodes/:id/test', requireAdmin, async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
-    const cfg = await loadRealtimeConfig(config, true);
+    const cfg = await readRealtimeConfig(config);
     const nodes = await listNodes(config);
     const node = nodes.find((n) => n.id === req.params.id);
     if (!node) return res.status(404).json({ error: 'Node not found' });
@@ -1548,7 +1547,7 @@ realtimeRouter.post('/admin/nodes/:id/test', requireAdmin, async (req, res) => {
 realtimeRouter.post('/admin/nodes/test-all', requireAdmin, async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
-    const cfg = await loadRealtimeConfig(config, true);
+    const cfg = await readRealtimeConfig(config);
     const nodes = await listNodes(config);
     const health = await getClusterHealth(nodes, cfg.centrifugo?.api_key || '', { force: true });
     res.json({ health });
@@ -1561,10 +1560,10 @@ realtimeRouter.post('/admin/nodes/test-all', requireAdmin, async (req, res) => {
 realtimeRouter.post('/admin/preflight', requireAdmin, async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
-    const cfg = await loadRealtimeConfig(config, true);
+    const cfg = await readRealtimeConfig(config);
     res.json(await preflightTopology(cfg));
   } catch (err) {
-    res.status(500).json({ error: errMessage(err) || 'Internal error' });
+    res.status(settingsErrorStatus(err, 500)).json({ error: errMessage(err) || 'Internal error' });
   }
 });
 

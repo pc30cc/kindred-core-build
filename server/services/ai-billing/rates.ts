@@ -151,13 +151,18 @@ export async function resolveSellPolicy(
   });
 }
 
-/** Provider-currency cost of one usage component, in the rate card currency. */
+/**
+ * Provider-currency cost of one usage component, in the rate card currency.
+ * Cached input is input: a card that gives it no price of its own prices it
+ * as the rest of the prompt.
+ */
 export function priceComponent(
   card: RateCardSnapshot,
   componentType: string,
   quantity: string | number,
 ): { amount: D.Dec; matched: boolean } {
-  const comp = card.components.find((c) => c.component_type === componentType);
+  const comp = card.components.find((c) => c.component_type === componentType)
+    ?? (componentType === 'CACHED_INPUT_TOKENS' ? card.components.find((c) => c.component_type === 'INPUT_TOKENS') : undefined);
   if (!comp) return { amount: 0n, matched: false };
   const qty = D.fromString(quantity);
   const unit = D.fromString(comp.unit_amount);

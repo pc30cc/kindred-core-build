@@ -47,8 +47,9 @@ and is never sent back to the browser; leaving the field blank keeps it.
 
 **Schedule.** The backend checks every 5 minutes. The first run is the first slot at the
 chosen hour after the schedule was switched on; after that, one interval after the
-previous scheduled attempt (successful or not), at the chosen hour. A run is never
-repeated within one slot. If a backup cannot even start (no pg_dump, FTP not set),
+previous scheduled attempt (successful or not), at the chosen hour. A run is not
+repeated within one slot, except one that a restart of the server cut off: it is made
+again at the next check, twice at most. If a backup cannot even start (no pg_dump, FTP not set),
 one failed run is recorded for the slot, so the history shows why.
 `DATABASE_BACKUP_SCHEDULER=off` disables the scheduler on an instance.
 
@@ -169,11 +170,15 @@ above are the ones to rely on.
 ### The JSON restore
 
 Super Admin → Database restores a JSON backup (never a `.dump`) through
-`admin_restore_database` (331). The browser sends the file in one request of
-at most 50 MB; a larger database is moved with the SQL dump or a `.dump`.
+`admin_restore_backup` (412), once RESTORE has been typed under the file's
+name. The browser sends the file in one request of at most 50 MB; a larger
+database is moved with the SQL dump or a `.dump`.
 
-- **All or nothing.** The tables are loaded in one transaction. A table that
-  cannot be loaded is an error naming it, and the database stays as it was. A
+- **All or nothing.** The structure and the tables are loaded in one
+  transaction (`admin_restore_database`). A table that cannot be loaded is an
+  error naming it (never a value of the file), and the database stays as it
+  was. So are rows of a table this database does not have; the archive's
+  tables (`billing_v2_archive.…`) are in the file to be read, not loaded. A
   file whose download stopped half way (one saved by an older version says so
   inside) is refused before anything is touched.
 - **The structure** of a full backup is applied before the rows, statement by
@@ -181,8 +186,11 @@ at most 50 MB; a larger database is moved with the SQL dump or a `.dump`.
   ran a migration the file was made without, its own structure is the newer one
   and is kept (the page says so); only the rows are loaded, and a column added
   since keeps its default.
-- **Replaced:** every table in the file, and a newer table whose rows refer to
-  one of them. A table the file does not have is otherwise left alone.
+- **Replaced:** every table in the file, and no other. A table the file does
+  not have keeps its rows, but for those whose parent is gone after the load:
+  they follow their key like the ones below. A saved card it does not have
+  stays with its workspace, and is ended at the provider when the workspace is
+  not in the file.
 - **Never emptied:** the migration ledger (untouched), the money archives, the
   history of backups and the tickers' leases; the file only adds rows they
   lack. Payments and ledger rows made after the backup go to 269's archives,

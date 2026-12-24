@@ -50,6 +50,27 @@ const MAX_WEBHOOK_ATTEMPTS = 5;
 // webhook_last_attempt_at is older than the next backoff tier.
 const BACKOFF_MS = [0, 60_000, 5 * 60_000, 30 * 60_000, 60 * 60_000];
 
+/** The saved settings, straight from the database. Throws when they cannot be read. */
+export async function readAlertFlags(config: ServerConfig): Promise<AlertEngineFlags> {
+  const { data, error } = await getServiceClient(config)
+    .from('widget_platform_settings')
+    .select('alerting_enabled, alert_webhook_url, alert_webhook_secret')
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return {
+    alertingEnabled: data?.alerting_enabled !== false,
+    webhookUrl:
+      typeof data?.alert_webhook_url === 'string' && data.alert_webhook_url.trim()
+        ? data.alert_webhook_url.trim()
+        : null,
+    webhookSecret:
+      typeof data?.alert_webhook_secret === 'string' && data.alert_webhook_secret.trim()
+        ? data.alert_webhook_secret.trim()
+        : null,
+  };
+}
+
 /**
  * The alerting settings, cached for a minute. When they cannot be read the
  * last ones read stay in force and the next call reads again; without any,
@@ -59,24 +80,7 @@ export async function loadAlertFlags(config: ServerConfig): Promise<AlertEngineF
   const now = Date.now();
   if (flagCache && now - flagCache.ts < FLAG_CACHE_TTL_MS) return flagCache.value;
   try {
-    const sb = getServiceClient(config);
-    const { data, error } = await sb
-      .from('widget_platform_settings')
-      .select('alerting_enabled, alert_webhook_url, alert_webhook_secret')
-      .limit(1)
-      .maybeSingle();
-    if (error) throw new Error(error.message);
-    const value: AlertEngineFlags = {
-      alertingEnabled: data?.alerting_enabled !== false,
-      webhookUrl:
-        typeof data?.alert_webhook_url === 'string' && data.alert_webhook_url.trim()
-          ? data.alert_webhook_url.trim()
-          : null,
-      webhookSecret:
-        typeof data?.alert_webhook_secret === 'string' && data.alert_webhook_secret.trim()
-          ? data.alert_webhook_secret.trim()
-          : null,
-    };
+    const value = await readAlertFlags(config);
     flagCache = { value, ts: now };
     return value;
   } catch (err) {
@@ -116,8 +120,8 @@ export async function runAlertCycle(config: ServerConfig): Promise<EvaluateResul
 
   try {
     result = await evaluateAlertRulesInMemory(config);
-  } catch (err: any) {
-    emitLog(config, 'warn', 'alert_evaluator_threw', { error: err?.message || 'unknown' });
+  } catch (err) {
+    emitLog(config, 'warn', 'alert_evaluator_threw', { error: (err as Error)?.message || 'unknown' });
   }
 
   // Pending webhook dispatch is independent of the evaluator's success. While
@@ -125,8 +129,8 @@ export async function runAlertCycle(config: ServerConfig): Promise<EvaluateResul
   // marked as never to be sent.
   try {
     if (!flags.unread) await dispatchPendingWebhooks(config, flags);
-  } catch (err: any) {
-    emitLog(config, 'warn', 'alert_webhook_dispatch_threw', { error: err?.message || 'unknown' });
+  } catch (err) {
+    emitLog(config, 'warn', 'alert_webhook_dispatch_threw', { error: (err as Error)?.message || 'unknown' });
   }
 
   return result;
@@ -291,10 +295,10 @@ async function deliverWebhook(
       .update({ webhook_last_error: `${res.status}: ${errText}` })
       .eq('id', row.id);
     return false;
-  } catch (err: any) {
+  } catch (err) {
     await getServiceClient(config)
       .from('alert_events')
-      .update({ webhook_last_error: String(err?.message || 'fetch_error').slice(0, 256) })
+      .update({ webhook_last_error: String((err as Error)?.message || 'fetch_error').slice(0, 256) })
       .eq('id', row.id);
     return false;
   } finally {

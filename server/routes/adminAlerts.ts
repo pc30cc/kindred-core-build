@@ -20,7 +20,7 @@ import { invalidatePlatformPublicConfig } from '../services/platformPublicConfig
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import {
   runAlertCycle,
-  loadAlertFlags,
+  readAlertFlags,
   __resetAlertFlagCacheForTests,
 } from '../services/observability/alerting.js';
 
@@ -143,9 +143,7 @@ adminAlertsRouter.post('/evaluate', async (req, res) => {
 adminAlertsRouter.get('/webhook', async (req, res) => {
   try {
     const config: ServerConfig = (req as unknown as AdminAlertsRequest).serverConfig;
-    const flags = await loadAlertFlags(config);
-    // The panel saves the address it was shown back with the switch.
-    if (flags.unread) return res.status(500).json({ error: 'Failed to load webhook config' });
+    const flags = await readAlertFlags(config);
     res.json({
       alerting_enabled: flags.alertingEnabled,
       webhook_url: flags.webhookUrl,
@@ -165,7 +163,8 @@ const WebhookSchema = z.object({
     .max(2048)
     .regex(/^https?:\/\//, 'Must start with http:// or https://')
     .nullable()
-    .or(z.literal('')),
+    .or(z.literal(''))
+    .optional(),
   webhook_secret: z.string().trim().max(256).nullable().or(z.literal('')).optional(),
 });
 
@@ -177,12 +176,11 @@ adminAlertsRouter.put('/webhook', async (req, res) => {
       return res.status(400).json({ error: parsed.error.flatten() });
     }
     const sb = getServiceClient(config);
-    const update: Record<string, unknown> = {
-      alert_webhook_url:
-        parsed.data.webhook_url === '' || parsed.data.webhook_url == null
-          ? null
-          : parsed.data.webhook_url,
-    };
+    // A field the request leaves out stays as saved; null or '' clears it.
+    const update: Record<string, unknown> = {};
+    if (parsed.data.webhook_url !== undefined) {
+      update.alert_webhook_url = parsed.data.webhook_url || null;
+    }
     if (parsed.data.alerting_enabled !== undefined) {
       update.alerting_enabled = parsed.data.alerting_enabled;
     }
@@ -192,12 +190,16 @@ adminAlertsRouter.put('/webhook', async (req, res) => {
           ? null
           : parsed.data.webhook_secret;
     }
+    if (Object.keys(update).length === 0) {
+      return res.status(400).json({ error: 'Nothing to update' });
+    }
     // widget_platform_settings is a singleton — update the first row.
-    const { data: existing } = await sb
+    const { data: existing, error: readError } = await sb
       .from('widget_platform_settings')
       .select('id')
       .limit(1)
       .maybeSingle();
+    if (readError) return res.status(500).json({ error: readError.message });
     if (!existing?.id) {
       return res.status(500).json({ error: 'widget_platform_settings row not found' });
     }

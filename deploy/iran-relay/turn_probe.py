@@ -12,15 +12,21 @@ as an open one.
     TURN_SECRET_FILE=/root/webyar-turn-ir/secret python3 turn_probe.py 185.213.167.216 3478 tcp
 
 Settings (environment):
-  TURN_SECRET_FILE  file holding the relay's shared secret (required). It is
-                    read, never printed; neither is the password made from it.
+  TURN_SECRET_FILE  file holding the relay's shared secret (required, unless
+                    TURN_USERNAME is set). It is read, never printed; neither
+                    is the password made from it.
+  TURN_USERNAME     a credential that exists already, for a TURN server without
+  TURN_PASSWORD_FILE  a shared secret: LiveKit's own hands each participant one
+                    (deploy/livekit/README.md §5.4). The password is read from
+                    the file, never printed.
   PEER_IP           the peer the relay must reach (default 5.39.70.213, LiveKit)
   PEER_PORT         where on it a plain STUN Binding is answered (default 3478,
                     LiveKit's own TURN). LiveKit's media ports (50000-50100)
                     answer STUN only inside a call's ICE session, and a TURN
                     permission is for the address, not the port, so this
                     proves the path, not LiveKit's firewall for that range.
-  DENIED_PEER       a peer the relay must refuse (default 1.1.1.1)
+  DENIED_PEER       peers the relay must refuse, separated by commas (default
+                    1.1.1.1)
   PINGS             Binding requests sent through the relay (default 5)
 
 Exit status 0 when every check passes, 1 when one fails, 2 on bad usage.
@@ -67,6 +73,9 @@ XOR_MAPPED_ADDRESS = 0x0020
 FINGERPRINT = 0x8028
 
 UDP_PROTOCOL = 17
+NO_ANSWER = -1
+# How a relay refuses a peer: 403 (coturn), or an error without a code.
+REFUSALS = (0, 403)
 CREDENTIAL_TTL_SECONDS = 600
 
 
@@ -112,10 +121,12 @@ class Message:
         self.attrs = attrs
 
     def error(self):
-        """(code, reason) of an error response, else None."""
-        value = self.attrs.get(ERROR_CODE)
-        if self.cls != ERROR or value is None or len(value) < 4:
+        """(code, reason) of an error response, else None; code 0 when it names none."""
+        if self.cls != ERROR:
             return None
+        value = self.attrs.get(ERROR_CODE)
+        if value is None or len(value) < 4:
+            return 0, 'without an error code'
         return (value[2] & 0x7) * 100 + value[3], value[4:].decode('utf-8', 'replace').strip()
 
 
@@ -271,16 +282,12 @@ class Transport:
 
 
 class Session:
-    """An allocation on the relay under one minted credential."""
+    """An allocation on the relay under one credential."""
 
-    def __init__(self, transport, secret):
+    def __init__(self, transport, username, password):
         self.t = transport
-        # Minted as turnAuth.ts does: `<expiry>:<sub>`, password the base64
-        # HMAC-SHA1 of it under the shared secret. The sub names the probe in
-        # the relay's log, as nothing about a call or a member names a token.
-        expiry = int(time.time()) + CREDENTIAL_TTL_SECONDS
-        self.username = ('%d:probe%s' % (expiry, secrets.token_hex(4))).encode()
-        self.password = base64.b64encode(hmac.new(secret, self.username, hashlib.sha1).digest())
+        self.username = username
+        self.password = password
         self.realm = None
         self.nonce = None
         self.key = None
@@ -344,7 +351,7 @@ class Session:
             raise ProbeError('only IPv4 peers are checked (%s)' % ip)
         msg = self.request(CREATE_PERMISSION, [attr(XOR_PEER_ADDRESS, xor_address(ip, 0, b''))])
         if msg is None:
-            return (0, 'no answer')
+            return (NO_ANSWER, 'no answer')
         return msg.error()
 
     def ping(self, ip, port, wait=2.0):
@@ -394,23 +401,38 @@ def env_int(name, default):
         raise ProbeError('%s must be a number' % name)
 
 
-def read_secret(path):
+def read_secret(name):
+    """The one line in the file the variable names."""
+    path = os.environ.get(name, '').strip()
     if not path:
-        raise ProbeError('set TURN_SECRET_FILE to the file holding the relay\'s shared secret')
+        raise ProbeError('set %s to the file holding it' % name)
     try:
         with open(path, 'rb') as handle:
             mode = os.fstat(handle.fileno()).st_mode
             raw = handle.read()
     except OSError as err:
-        raise ProbeError('cannot read TURN_SECRET_FILE: %s' % err)
+        raise ProbeError('cannot read %s: %s' % (name, err))
     if mode & 0o077:
         print('warning: %s can be read by more than its owner (chmod 600 it)' % path, file=sys.stderr)
     # configure.sh writes the file's content into coturn's config with CR and
     # LF removed; the same here, so both sides use the same bytes.
     secret = raw.replace(b'\r', b'').replace(b'\n', b'')
     if not secret:
-        raise ProbeError('TURN_SECRET_FILE is empty')
+        raise ProbeError('%s is empty' % name)
     return secret
+
+
+def credential():
+    """(username, password): the one given, else one minted with the shared secret."""
+    given = os.environ.get('TURN_USERNAME', '').strip()
+    if given:
+        return given.encode(), read_secret('TURN_PASSWORD_FILE')
+    # Minted as turnAuth.ts does: `<expiry>:<sub>`, password the base64
+    # HMAC-SHA1 of it under the shared secret. The sub names the probe in the
+    # relay's log, as nothing about a call or a member names a token.
+    secret = read_secret('TURN_SECRET_FILE')
+    username = ('%d:probe%s' % (int(time.time()) + CREDENTIAL_TTL_SECONDS, secrets.token_hex(4))).encode()
+    return username, base64.b64encode(hmac.new(secret, username, hashlib.sha1).digest())
 
 
 def main(argv):
@@ -427,15 +449,14 @@ def main(argv):
     ok = True
     transport = None
     try:
-        secret = read_secret(os.environ.get('TURN_SECRET_FILE', '').strip())
+        username, password = credential()
         peer_ip = os.environ.get('PEER_IP', '').strip() or '5.39.70.213'
         peer_port = env_int('PEER_PORT', 3478)
-        denied = os.environ.get('DENIED_PEER', '').strip() or '1.1.1.1'
+        denied = [ip.strip() for ip in os.environ.get('DENIED_PEER', '').split(',') if ip.strip()] or ['1.1.1.1']
         pings = max(1, env_int('PINGS', 5))
 
         transport = Transport(host, port, proto)
-        session = Session(transport, secret)
-        del secret
+        session = Session(transport, username, password)
 
         relayed, mapped, lifetime = session.allocate()
         print('allocate ok: relayed address %s, the relay sees us as %s, lifetime %s s' % (
@@ -460,15 +481,16 @@ def main(argv):
                 ok = False
                 print('%s answered 0/%d on port %d: the relay cannot reach it over UDP' % (peer_ip, pings, peer_port))
 
-        err = session.permission(denied)
-        if err and err[0] == 403:
-            print('permission to %s (must be refused): REFUSED 403' % denied)
-        elif err:
-            ok = False
-            print('permission to %s (must be refused): unexpected answer %d %s' % (denied, err[0], err[1]))
-        else:
-            ok = False
-            print('permission to %s (must be refused): ACCEPTED, the relay forwards to any peer (denied-peer-ip missing)' % denied)
+        for ip in denied:
+            err = session.permission(ip)
+            if err and err[0] in REFUSALS:
+                print('permission to %s (must be refused): REFUSED %s' % (ip, err[0] or err[1]))
+            elif err:
+                ok = False
+                print('permission to %s (must be refused): unexpected answer %d %s' % (ip, err[0], err[1]))
+            else:
+                ok = False
+                print('permission to %s (must be refused): ACCEPTED, the relay forwards to peers that are not LiveKit' % ip)
 
         session.release()
     except ProbeError as err:

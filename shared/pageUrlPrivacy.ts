@@ -5,7 +5,8 @@
  *
  * Query parameter names are matched case-insensitively (`?Token=`,
  * `?ACCESS_TOKEN=` are the same secret as `?token=`), and any name ending in
- * one of the credential words (`reset_token`, `client-secret`) counts too.
+ * one of the credential words (`reset_token`, `client-secret`, `resetToken`)
+ * counts too.
  *
  * The widgets carry their own copy of this list (public/widget/runtime-chat.js
  * `SENSITIVE_QS`, public/call-widget/runtime.js `SENSITIVE_QS`): they strip
@@ -22,8 +23,9 @@ export const SENSITIVE_URL_PARAM_TAIL = /(^|[_-])(token|secret|password|passwd|p
 
 /** Whether a query parameter `name` is never kept (case-insensitive). */
 export function isSensitiveUrlParam(name: string): boolean {
-  const k = String(name).toLowerCase();
-  return SENSITIVE_URL_PARAMS.includes(k) || SENSITIVE_URL_PARAM_TAIL.test(k);
+  // `resetToken` ends in a word as `reset_token` does.
+  return SENSITIVE_URL_PARAMS.includes(name.toLowerCase())
+    || SENSITIVE_URL_PARAM_TAIL.test(name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase());
 }
 
 /** `url` without its sensitive query parameters and its fragment (changed in place, and returned). */

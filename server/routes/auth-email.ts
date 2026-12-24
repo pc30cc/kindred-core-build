@@ -27,6 +27,7 @@ import {
   EmailOtpChallengeGoneError,
 } from '../services/auth/emailOtp.js';
 import { getClientIp } from '../utils/clientIp.js';
+import { disconnectMember } from '../services/realtime/memberConnections.js';
 
 
 export const authEmailRouter = Router();
@@ -35,16 +36,10 @@ function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-function getErrorMessage(error: unknown, fallback: string = 'Internal error'): string {
-  if (error instanceof Error && error.message.trim()) return error.message;
-  if (typeof error === 'string' && error.trim()) return error;
-  return fallback;
-}
-
+/** What went wrong is for the log; the caller reads a fixed sentence. */
 function handleRouteError(res: Response, scope: string, error: unknown) {
-  const message = getErrorMessage(error);
-  console.error(scope, message, error);
-  return res.status(500).json({ error: message });
+  console.error(scope, error);
+  return res.status(500).json({ error: 'Internal error' });
 }
 
 /** The server config the app puts on every request. */
@@ -213,6 +208,7 @@ authEmailRouter.post('/reset-password', async (req, res) => {
       return res.status(400).json({ error: 'Invalid or expired token' });
     }
 
+    void disconnectMember(config, redeemed.redeemed_user_id);
     // The new password works at once, also where the old one was mistyped.
     forgetLoginFailures(redeemed.redeemed_email);
 

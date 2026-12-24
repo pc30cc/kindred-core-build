@@ -150,6 +150,9 @@ export default function EnforcementPanel() {
       <AdminPanel icon={ShieldAlert} title={t('admin.observability.enforcement.safety.title' as TranslationKey)} description={t('admin.observability.enforcement.safety.description' as TranslationKey)}>
         <div className="space-y-4">
           {flagsQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>}
+          {flagsQ.isError && !flags && (
+            <p role="alert" className="text-destructive text-sm">{t('admin.observability.metrics.loadFailed' as TranslationKey)}</p>
+          )}
           {flags && (
             <div className="grid gap-4 sm:grid-cols-3">
               <div className="flex items-center justify-between rounded-md border border-border p-3">
@@ -199,7 +202,7 @@ export default function EnforcementPanel() {
           )}
           <div className="flex items-center justify-between border-t border-border pt-3">
             <div className="flex items-center gap-2">
-              {flags?.kill_switch ? (
+              {!flags ? null : flags.kill_switch ? (
                 <Badge className="bg-destructive/15 text-destructive">
                   <ShieldOff className="me-1 h-3 w-3" /> {t('admin.observability.enforcement.disabled' as TranslationKey)}
                 </Badge>

@@ -147,12 +147,14 @@ async function activateAnyCriticalDegraded(config: ServerConfig): Promise<number
   if (overridesError) throw new Error(overridesError.message);
   const overriddenAt = (overrides || [])[0]?.ended_at as string | undefined;
 
-  // Find any open critical alert.
+  // Find any open critical alert that is about the system. A burst of refused
+  // requests is worth an alert, but the system refusing them is working.
   let openAlerts = sb
     .from('alert_events')
     .select('id, rule_slug, severity, metric_value, threshold_value, window_seconds')
     .eq('state', 'open')
-    .eq('severity', 'critical');
+    .eq('severity', 'critical')
+    .neq('rule_slug', 'channel_ownership_reject_burst');
   if (overriddenAt) openAlerts = openAlerts.gt('fired_at', overriddenAt);
   const { data: alerts } = await openAlerts
     .order('fired_at', { ascending: false })

@@ -96,6 +96,9 @@ export interface EffectivePolicySnapshot {
 /** TTL the client may treat the snapshot as fresh for. */
 const POLICY_SNAPSHOT_TTL_MS = 60_000;
 
+/** The version of the fallback snapshot: a real one is a digest. */
+export const SAFE_DEFAULT_POLICY_VERSION = 'safe-default';
+
 const SAFE_DEFAULT: EffectivePolicySnapshot = {
   effective_provider: 'centrifugo',
   provider_locked: false,
@@ -121,7 +124,7 @@ const SAFE_DEFAULT: EffectivePolicySnapshot = {
   visitor_initiated_video: false,
   pre_chat_required: false,
   failover_epoch: 'safe-default',
-  policy_version: 'safe-default',
+  policy_version: SAFE_DEFAULT_POLICY_VERSION,
   expires_at: Date.now() + POLICY_SNAPSHOT_TTL_MS,
 };
 

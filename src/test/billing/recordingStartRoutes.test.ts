@@ -150,6 +150,19 @@ describe("recording start gating — deny-on-create / allow-cleanup", () => {
     expect(startCenterMock).not.toHaveBeenCalled();
   });
 
+  it("a plan that could not be read is a 503 to try again on both starts, never an upgrade", async () => {
+    state.effective = { ...fullEff, recording_enabled: false, unreadable: true, plan: { voice_video: true, call_recording: true } };
+    for (const [router, path] of [[callCenterRouter, "/calls/:id/recording/start"], [callsRouter, "/:id/recording/start"]] as const) {
+      const { req, res, get } = makeReqRes({
+        body: { recording_type: "composite", workspaceId: "11111111-1111-1111-1111-111111111111" },
+      });
+      await findHandler(router, "post", path)(req, res, () => {});
+      expect(get()).toEqual({ statusCode: 503, jsonBody: { error: "entitlement_status_unavailable", retryable: true } });
+    }
+    expect(startCenterMock).not.toHaveBeenCalled();
+    expect(startCallsMock).not.toHaveBeenCalled();
+  });
+
   it("call-center start: proceeds when composer allows", async () => {
     startCenterMock.mockResolvedValue({ ok: true });
     const handler = findHandler(callCenterRouter, "post", "/calls/:id/recording/start");

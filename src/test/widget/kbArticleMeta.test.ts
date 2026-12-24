@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   selects: [] as Array<{ table: string; columns: string }>,
   missingColumn: false,
   member: true,
+  authorName: ' Sara   Rezaei ',
   article: null as Record<string, unknown> | null,
 }));
 
@@ -34,7 +35,7 @@ vi.mock('../../../server/supabase.js', () => ({
         eq: self, order: self, in: self, is: self, or: self, limit: self,
         maybeSingle: async () => {
           if (table === 'workspace_members') return { data: h.member ? { user_id: AUTHOR } : null, error: null };
-          if (table === 'profiles') return { data: { full_name: ' Sara   Rezaei ' }, error: null };
+          if (table === 'profiles') return { data: { full_name: h.authorName }, error: null };
           return { data: null, error: null };
         },
         then: (resolve: (r: unknown) => unknown) => {
@@ -70,6 +71,7 @@ beforeEach(() => {
   h.selects = [];
   h.missingColumn = false;
   h.member = true;
+  h.authorName = ' Sara   Rezaei ';
   h.article = { ...ROW };
 });
 
@@ -101,6 +103,13 @@ describe('GET /api/widget/kb/article', () => {
     h.member = true;
     h.article = { ...ROW, author_user_id: null };
     expect((await get({ meta: '1' })).body.article.author_name).toBeNull();
+  });
+
+  it('meta=1: an e-mail address typed as the profile\'s name is no byline', async () => {
+    h.authorName = ' sara@shop.example ';
+    const res = await get({ meta: '1' });
+    expect(res.body.article.author_name).toBeNull();
+    expect(JSON.stringify(res.body)).not.toContain('sara@');
   });
 
   it('meta=1 before migration 276: today\'s columns again, 200 without a byline', async () => {

@@ -106,6 +106,8 @@ export interface RealtimeProviderConfig {
   fallback_policy: FallbackPolicy;            // 'lenient' (default) | 'strict'
   fallback_vendor: 'polling_builtin' | null;
   centrifugo?: Partial<CentrifugoConfig>;
+  /** When it was saved (epoch ms), as read from the row; never written into it. */
+  saved_at?: number;
 }
 
 /** Effective deployment mode of a (possibly legacy) config. Never throws. */
@@ -277,6 +279,9 @@ export function isVisitorsChannel(channel: string, workspaceId: string): boolean
  * is hidden or closed. Centrifugo's presence API over this channel is the
  * primary source of truth for "who is connected right now" — PostgreSQL is
  * only a fallback. Widget/visitor tokens MUST NEVER be issuable here.
+ *
+ * It also carries the call centre's events, ids only (callCenter/realtime.ts):
+ * its members are the workspace's, of any role.
  */
 export function buildOperatorPresenceChannelName(workspaceId: string): string {
   return `ws:${workspaceId}:operators`;

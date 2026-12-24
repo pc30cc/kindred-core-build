@@ -54,6 +54,8 @@ import { afterMemberReleased, releaseMemberChats, releasedConversationIds } from
 import { canUseInbox } from '../../shared/chatRoles.js';
 import { readWithColumnFallback } from '../lib/missingColumn.js';
 import { hiddenMembersFor } from '../services/teamVisibility.js';
+import { disconnectMember } from '../services/realtime/memberConnections.js';
+import { takeMemberOutOfCalls } from '../services/calls/memberCalls.js';
 
 export const workspaceMembersRouter = Router();
 
@@ -354,6 +356,8 @@ workspaceMembersRouter.patch('/:memberId', async (req, res) => {
       method: 'member_role_changed',
     });
   }
+  // Their open connections were joined with the old role's rights.
+  void disconnectMember(config, (member as { user_id: string }).user_id);
   publishCacheInvalidation([`widget:${workspaceId}`]);
   return res.json({ ok: true });
 });
@@ -425,6 +429,8 @@ workspaceMembersRouter.patch('/:memberId/suspension', async (req, res) => {
   afterSeatChange(config, workspaceId);
   if (parsedBody.data.suspended) {
     void releaseMemberChats(config, { workspaceId, userId: targetUserId, method: 'member_suspended' });
+    void disconnectMember(config, targetUserId);
+    void takeMemberOutOfCalls(config, targetUserId, workspaceId);
     const { error: deskError } = await sb
       .from('call_center_agent_presence')
       .update({ status: 'offline' })
@@ -542,24 +548,17 @@ workspaceMembersRouter.delete('/:memberId', async (req, res) => {
   // Removing a member must also clear the invitation that seated them:
   // an already-accepted invitation is a spent record, and leaving it behind
   // both clutters the invitation list and collides with a fresh re-invite.
+  // It is the one this person accepted, whatever their address is by now.
   // The consent record given with it stays (migration 319b). A failure is
   // logged and changes nothing else: the member is removed already, and the
   // list's own Delete still clears the invitation.
   const purgeAcceptedInvitation = async () => {
     try {
-      const { data: profile, error: profileError } = await sb
-        .from('profiles')
-        .select('email')
-        .eq('id', (member as { user_id: string }).user_id)
-        .maybeSingle();
-      if (profileError) throw new Error(profileError.message);
-      const email = String(profile?.email || '').trim().toLowerCase();
-      if (!email) return;
       const { error } = await sb
         .from('workspace_invitations')
         .delete()
         .eq('workspace_id', workspaceId)
-        .eq('invited_email_normalized', email)
+        .eq('accepted_by', (member as { user_id: string }).user_id)
         .eq('status', 'accepted');
       if (error) throw new Error(error.message);
     } catch (err) {
@@ -573,7 +572,9 @@ workspaceMembersRouter.delete('/:memberId', async (req, res) => {
   // routed again. A database before 278b releases nothing itself, so they
   // are released here (the member is gone by now, which changes nothing).
   const removedUserId = (member as { user_id: string }).user_id;
-  const rerouteReleased = (result: unknown) => {
+  const afterRemoval = (result: unknown) => {
+    void disconnectMember(config, removedUserId);
+    void takeMemberOutOfCalls(config, removedUserId, workspaceId);
     const released = (result as { released_conversation_ids?: unknown } | null)?.released_conversation_ids;
     if (Array.isArray(released)) {
       void afterMemberReleased(config, {
@@ -594,7 +595,7 @@ workspaceMembersRouter.delete('/:memberId', async (req, res) => {
     if (error) return sendOffboardError(res, error.message);
     await purgeAcceptedInvitation();
     afterSeatChange(config, workspaceId);
-    rerouteReleased(data);
+    afterRemoval(data);
     // The widget's team stack and availability follow the member set.
     publishCacheInvalidation([`widget:${workspaceId}`]);
     return res.json({ ok: true, replayed: false, offboarding: data });
@@ -616,7 +617,7 @@ workspaceMembersRouter.delete('/:memberId', async (req, res) => {
   await purgeAcceptedInvitation();
   if (!outcome.replayed) {
     afterSeatChange(config, workspaceId);
-    rerouteReleased(outcome.result);
+    afterRemoval(outcome.result);
   }
   publishCacheInvalidation([`widget:${workspaceId}`]);
   return res.json({

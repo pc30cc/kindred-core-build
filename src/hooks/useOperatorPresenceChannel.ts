@@ -11,15 +11,21 @@
  * customer-facing availability is computed from manual status + personal
  * schedule and never from this subscription.
  *
+ * The channel also tells the panel what changed in the call center
+ * (server/services/callCenter/realtime.ts): refreshCallCenter.
+ *
  * When the resolved provider is not Centrifugo (polling / disabled /
  * Supabase, which does not advertise presence), this hook is a no-op and the
  * server keeps using the `operator_presence_live` database fallback fed by
  * `useOperatorHeartbeat`.
  */
 import { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { refreshCallCenter } from '@/features/calls/callCenterLive';
 import { keepSubscribed } from '@/realtime/keepSubscribed';
 
 export function useOperatorPresenceChannel(workspaceId: string | undefined) {
+  const qc = useQueryClient();
   useEffect(() => {
     if (!workspaceId) return;
     let leaveChannel: (() => void) | null = null;
@@ -29,8 +35,11 @@ export function useOperatorPresenceChannel(workspaceId: string | undefined) {
     // whole session: keepSubscribed and the Centrifugo adapter try again until
     // the channel is held, and join it again whenever it is lost.
     const join = () => {
-      leaveChannel ??= keepSubscribed(workspaceId, `ws:${workspaceId}:operators`, {}, { vendors: ['centrifugo'] });
+      leaveChannel ??= keepSubscribed(workspaceId, `ws:${workspaceId}:operators`, {
+        onEvent: (payload) => refreshCallCenter(qc, workspaceId, payload),
+      }, { vendors: ['centrifugo'] });
     };
+
     const leave = () => {
       leaveChannel?.();
       leaveChannel = null;
@@ -52,5 +61,5 @@ export function useOperatorPresenceChannel(workspaceId: string | undefined) {
       window.removeEventListener('pagehide', leave);
       leave();
     };
-  }, [workspaceId]);
+  }, [workspaceId, qc]);
 }

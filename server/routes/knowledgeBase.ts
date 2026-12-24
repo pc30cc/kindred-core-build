@@ -30,6 +30,8 @@ import {
   kbArticleLockedBody,
   resolveKbLock,
 } from '../services/knowledge-base/locks.js';
+import type { KbQuotaAllow } from '../services/billing/kbArticleQuota.js';
+import { insertWithinPlanLimit } from '../services/billing/planLimitedInsert.js';
 import { kbArticleSlug, kbSlugHasName } from '../../shared/kbArticleSlug.js';
 
 export const knowledgeBaseRouter: Router = express.Router();
@@ -168,17 +170,19 @@ async function assertOwnership(
  *
  * Fail-closed: an unreadable plan or an unreadable count denies with a
  * retryable 503 rather than silently allowing an over-quota insert.
- * Returns false when the response has already been written.
+ * Returns null when the response has already been written, else the quota the
+ * article is then written under (planLimitedInsert.ts counts again as it
+ * writes).
  */
 async function enforceArticleQuota(
   g: { config: ServerConfig; workspaceId: string },
   res: Response,
-): Promise<boolean> {
+): Promise<KbQuotaAllow | null> {
   const { resolveKbArticleQuota, isKbQuotaDenied } = await import('../services/billing/kbArticleQuota.js');
   const quota = await resolveKbArticleQuota(g.config, g.workspaceId);
-  if (!isKbQuotaDenied(quota)) return true;
+  if (!isKbQuotaDenied(quota)) return quota;
   res.status(quota.status).json(quota.body);
-  return false;
+  return null;
 }
 
 /** Whether the article is locked by the plan (fail open: unreadable = not locked). */
@@ -398,7 +402,8 @@ knowledgeBaseRouter.post('/articles', async (req: Request, res: Response) => {
   const parsed = articleInputSchema.safeParse((req.body as { article?: unknown })?.article ?? req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_article' });
   if (await denyIfCannotPublish(g, parsed.data.status, res)) return;
-  if (!(await enforceArticleQuota(g, res))) return;
+  const quota = await enforceArticleQuota(g, res);
+  if (!quota) return;
 
   if (parsed.data.category_id) {
     const ok = await assertOwnership(
@@ -409,11 +414,10 @@ knowledgeBaseRouter.post('/articles', async (req: Request, res: Response) => {
   const author = await resolveArticleAuthor(g, parsed.data.author_user_id, true, res);
   if (!author) return;
   const { author_user_id: _requested, ...fields } = parsed.data;
-  const insertRow = (row: Record<string, unknown>) => getServiceClient(g.config)
-    .from('knowledge_base_articles')
-    .insert(row)
-    .select()
-    .single();
+  const insertRow = async (row: Record<string, unknown>) => {
+    const made = await insertWithinPlanLimit(getServiceClient(g.config), 'kb_article', g.workspaceId, [row], quota.limit);
+    return { made, error: made.verdict === 'error' ? made.error : null };
+  };
   const insert = async (slug: string) => {
     const row = { ...fields, slug, workspace_id: g.workspaceId };
     const result = await insertRow({ ...row, author_user_id: author.author ?? null });
@@ -421,12 +425,17 @@ knowledgeBaseRouter.post('/articles', async (req: Request, res: Response) => {
     return isMissingAuthorColumn(result.error) ? insertRow(row) : result;
   };
   // Hyphens alone are what a panel opened before this one made of a Persian title.
-  const { data, error } = kbSlugHasName(fields.slug)
+  const { made, error } = kbSlugHasName(fields.slug)
     ? await insert(fields.slug)
     : await withFreeSlug(fields.title, insert);
   if (isTaken(error)) return res.status(409).json({ error: 'slug_taken' });
-  if (error) return res.status(500).json({ error: 'insert_failed' });
-  return res.status(201).json({ article: data });
+  if (made.verdict === 'limit_reached') {
+    const { kbArticleLimitReached } = await import('../services/billing/kbArticleQuota.js');
+    const denied = kbArticleLimitReached(quota, made.used);
+    return res.status(denied.status).json(denied.body);
+  }
+  if (made.verdict === 'error') return res.status(500).json({ error: 'insert_failed' });
+  return res.status(201).json({ article: made.row });
 });
 
 knowledgeBaseRouter.patch('/articles/:articleId', async (req: Request, res: Response) => {

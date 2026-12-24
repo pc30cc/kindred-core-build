@@ -95,6 +95,11 @@ the actual crawl happens in a separate worker process/container.
   they are kept on that crawl's row of the page (`seo_crawl_url_membership`,
   migration 399) and not with the stored content, which an unchanged page
   shares with earlier crawls.
+- **Reading a page** (`htmlParse.ts` over `shared/markupScan.ts`): its tags as a
+  browser reads them. Attributes with or without quotes, entities decoded,
+  relative links and the canonical from the page's `<base href>`; what stands in
+  a comment, a script, a style or a template is no tag of the page. `noscript`
+  counts, since the crawler runs no script.
 - **Sitemaps**: the ones robots.txt declares; `/sitemap.xml` is tried only when
   none of them can be read, and is recorded only when a sitemap is there. A site
   with neither has `sitemapCount` 0 and no sitemap error. A sitemap may be a

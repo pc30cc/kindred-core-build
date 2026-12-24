@@ -172,6 +172,7 @@ vi.mock('../../../server/supabase.js', () => ({
             };
             const chain = {
               eq: (col: string, val: unknown) => { filters.push((r) => r[col] === val); return chain; },
+              in: (col: string, vals: unknown[]) => { filters.push((r) => vals.includes(r[col])); return chain; },
               select: () => ({
                 maybeSingle: async () => apply(),
               }),

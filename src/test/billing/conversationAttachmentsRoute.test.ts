@@ -52,9 +52,12 @@ const sbMock = {
         return { data: null, error: null };
       },
       update: (patch: Row) => ({
-        eq: async () => {
+        eq: () => {
           state.updates.push({ table, patch });
-          return { data: null, error: null };
+          // The row is there: an update that asks for what it changed gets it.
+          return Object.assign(Promise.resolve({ data: null, error: null }), {
+            select: async () => ({ data: [{ id: state.attachmentRow?.id }], error: null }),
+          });
         },
       }),
     };

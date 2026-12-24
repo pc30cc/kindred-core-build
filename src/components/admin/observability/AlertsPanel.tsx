@@ -89,6 +89,8 @@ function RuleRow({ rule }: { rule: AlertRule }) {
             value={warn}
             onChange={(e) => setWarn(e.target.value)}
             onBlur={() => {
+              // An emptied field is not a threshold of zero: it goes back to the saved one.
+              if (!warn.trim()) { setWarn(String(rule.warn_threshold)); return; }
               const n = Number(warn);
               if (Number.isFinite(n) && n !== rule.warn_threshold) {
                 mut.mutate({ warn_threshold: n });
@@ -106,6 +108,7 @@ function RuleRow({ rule }: { rule: AlertRule }) {
             value={critical}
             onChange={(e) => setCritical(e.target.value)}
             onBlur={() => {
+              if (!critical.trim()) { setCritical(String(rule.critical_threshold)); return; }
               const n = Number(critical);
               if (Number.isFinite(n) && n !== rule.critical_threshold) {
                 mut.mutate({ critical_threshold: n });
@@ -124,6 +127,7 @@ function RuleRow({ rule }: { rule: AlertRule }) {
             value={windowSec}
             onChange={(e) => setWindowSec(e.target.value)}
             onBlur={() => {
+              if (!windowSec.trim()) { setWindowSec(String(rule.window_seconds)); return; }
               const n = parseInt(windowSec, 10);
               if (Number.isFinite(n) && n !== rule.window_seconds) {
                 mut.mutate({ window_seconds: n });
@@ -168,19 +172,24 @@ function WebhookConfigCard() {
       }),
   });
 
-  // Both saves write the address too, so they wait until the saved one is read.
   const toggleMut = useMutation({
-    mutationFn: (enabled: boolean) =>
-      updateAlertWebhookConfig({
-        alerting_enabled: enabled,
-        webhook_url: cfgQ.data?.webhook_url ?? null,
-      }),
+    // Only the switch: the saved address is not this control's to send.
+    mutationFn: (enabled: boolean) => updateAlertWebhookConfig({ alerting_enabled: enabled }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin-alert-webhook'] }),
+    onError: (err: Error) =>
+      toast({
+        title: t('admin.observability.alerts.saveFailed' as TranslationKey),
+        description: err.message,
+        variant: 'destructive',
+      }),
   });
 
   return (
-    <AdminPanel icon={Webhook} title={t('admin.observability.alerts.webhookTitle' as TranslationKey)} action={<><Switch checked={cfgQ.data?.alerting_enabled !== false} disabled={!cfgQ.data} onCheckedChange={(v) => toggleMut.mutate(v)} /></>}>
+    <AdminPanel icon={Webhook} title={t('admin.observability.alerts.webhookTitle' as TranslationKey)} action={<><Switch checked={!!cfgQ.data && cfgQ.data.alerting_enabled !== false} disabled={!cfgQ.data || toggleMut.isPending} onCheckedChange={(v) => toggleMut.mutate(v)} /></>}>
       <div className="space-y-3">
+        {cfgQ.isError && !cfgQ.data && (
+          <p role="alert" className="text-xs text-destructive">{t('admin.observability.metrics.loadFailed' as TranslationKey)}</p>
+        )}
         <p className="text-xs text-muted-foreground">
           {t('admin.observability.alerts.webhookDescriptionBefore' as TranslationKey)}{' '}
           <code className="font-mono">X-Alert-Signature</code>{' '}
@@ -211,7 +220,7 @@ function WebhookConfigCard() {
         <div className="flex justify-end">
           <Button
             size="sm"
-            disabled={saveMut.isPending || !cfgQ.data}
+            disabled={!cfgQ.data || saveMut.isPending}
             onClick={() =>
               saveMut.mutate({
                 webhook_url: url.trim() === '' ? null : url.trim(),

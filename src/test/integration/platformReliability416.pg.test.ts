@@ -315,7 +315,7 @@ suite('416 — reliability figures and overridden actions', () => {
     const cycle = async () => (await import('../../../server/services/observability/autoActions.js')).runAutoActionCycle(config);
 
     it('stays ended while the alerts open at that time are, and starts for a later one', async () => {
-      const slugs = (await q('SELECT slug FROM public.alert_rules ORDER BY slug LIMIT 2')).map((r) => r.slug as string);
+      const slugs = ['event_loop_lag_sustained', 'rss_memory_high'];
       // Both ways an action starts: by its own alert rule (in the database)
       // and by any critical alert (in the server).
       await q(`UPDATE public.auto_action_definitions SET enabled = true, trigger_rule_slug = $1, min_severity = 'warn' WHERE action_type = 'disable_typing_temporarily'`, [slugs[0]]);
@@ -337,8 +337,7 @@ suite('416 — reliability figures and overridden actions', () => {
     });
 
     it('an action that ran out is started again while its alert is open', async () => {
-      const { slug } = await one('SELECT slug FROM public.alert_rules ORDER BY slug LIMIT 1');
-      await alert(slug as string, 'critical', 20);
+      await alert('rss_memory_high', 'critical', 20);
       await cycle();
       await q(`UPDATE public.auto_action_events SET state = 'expired', ended_at = now(), started_at = now() - interval '1 hour'`);
       await cycle();
@@ -369,15 +368,14 @@ suite('416 — reliability figures and overridden actions', () => {
 
     it('is not started again by the alert rate for the alerts of that time', async () => {
       const enforce = async () => (await import('../../../server/services/observability/enforcementEngine.js')).runEnforcementCycle(config);
-      const { slug } = await one('SELECT slug FROM public.alert_rules ORDER BY slug LIMIT 1');
-      for (let i = 1; i <= 5; i++) await alert(slug as string, 'critical', i);
+      for (let i = 1; i <= 5; i++) await alert('rss_memory_high', 'critical', i);
       await enforce();
       expect(await active()).toEqual(['operator_load_shedding', 'priority_only_mode']);
       await end('priority_only_mode');
       await end('operator_load_shedding');
       await enforce();
       expect(await active()).toEqual([]);
-      for (let i = 0; i < 5; i++) await alert(slug as string, 'critical', 0);
+      for (let i = 0; i < 5; i++) await alert('rss_memory_high', 'critical', 0);
       await enforce();
       expect(await active()).toEqual(['operator_load_shedding', 'priority_only_mode']);
     });

@@ -11,6 +11,7 @@ import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './AuthContext';
 import { clearEffectiveEntitlementsCache } from '@/hooks/useEntitlements';
+import { clearComposerDrafts } from '@/lib/composerDrafts';
 
 export function IdentityCacheBoundary({ children }: { children: React.ReactNode }) {
   const { user, isLoading } = useAuth();
@@ -31,6 +32,8 @@ export function IdentityCacheBoundary({ children }: { children: React.ReactNode 
       queryClient.clear();
       // The plan snapshot lives outside react-query; it goes with the identity too.
       clearEffectiveEntitlementsCache();
+      // So do the messages this person wrote and did not send.
+      clearComposerDrafts();
     }
   }, [identity, isLoading, queryClient]);
 

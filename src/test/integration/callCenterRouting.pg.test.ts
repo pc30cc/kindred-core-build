@@ -174,6 +174,19 @@ suite('call-centre routing on PostgreSQL', { timeout: 60_000 }, () => {
     expect(await desk(bob)).toEqual({ queue: [], handed: [] });
   });
 
+  it('an offer nobody took goes back to the line by its own offer time, as the database holds it', async () => {
+    const { offerEntry, reapStaleOffers } = await import('../../../server/services/calls/queue.js');
+    const id = await routedCall();
+    const { id: entryId } = await one(`SELECT id FROM public.call_queue_entries WHERE call_session_id = $1`, [id]);
+    const offer = await offerEntry(config, entryId as string, ann);
+    expect(await reapStaleOffers(config)).toEqual({ requeued: 0, missed: 0 });
+    // To the microsecond, which a JavaScript date does not hold.
+    await q(`UPDATE public.call_queue_entries SET last_offer_expires_at = date_trunc('second', now()) - interval '1 second' + interval '123456 microseconds'
+              WHERE id = $1`, [offer.id]);
+    expect(await reapStaleOffers(config)).toEqual({ requeued: 1, missed: 0 });
+    expect(await entryOf(id)).toMatchObject({ state: 'queued', offered_to_user_id: null });
+  });
+
   it('a visitor who is in the line again for a newer call: the hand-over stands, and that call keeps its place', async () => {
     const id = await routedCall();
     await answered(id, ann);

@@ -27,7 +27,7 @@ const fake = vi.hoisted(() => ({
   unreachable: new Set<string>(),
   closed: [] as string[],
   operatorEvents: [] as Array<{ payload: Record<string, unknown>; opts?: { skipConversationChannel?: boolean } }>,
-  callCenterEvents: [] as Array<{ callId: string; type: string; payload: Record<string, unknown> }>,
+  callCenterEvents: [] as Array<{ type: string; payload: Record<string, unknown> }>,
 }));
 
 vi.mock('../../../server/services/calls/providerResolver.js', async (orig) => ({
@@ -51,8 +51,8 @@ vi.mock('../../../server/services/realtime/publish.js', async (orig) => ({
 }));
 vi.mock('../../../server/services/callCenter/realtime.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/callCenter/realtime.js')>()),
-  publishCallEvent: async (_config: unknown, _ws: string, callId: string, type: string, payload: Record<string, unknown>) => {
-    fake.callCenterEvents.push({ callId, type, payload });
+  publishQueueEvent: async (_config: unknown, _ws: string, type: string, payload: Record<string, unknown>) => {
+    fake.callCenterEvents.push({ type, payload });
   },
 }));
 
@@ -202,7 +202,7 @@ suite('stale active calls (staleActiveSweep.ts)', () => {
       }),
       opts: { skipConversationChannel: true },
     }]);
-    expect(fake.callCenterEvents).toEqual([{ callId: id, type: 'call_ended', payload: { call_id: id, state: 'ended', reason: 'stale_active' } }]);
+    expect(fake.callCenterEvents).toEqual([{ type: 'call_ended', payload: { call_id: id } }]);
 
     // Run again, then a late room_finished: nothing moves, nothing is billed again.
     expect(await sweep()).toEqual({ checked: 0, ended: 0, kept: 0 });

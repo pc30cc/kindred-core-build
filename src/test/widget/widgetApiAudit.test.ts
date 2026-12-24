@@ -514,6 +514,18 @@ describe('widgetapi-10 — the widget’s call queue', () => {
   });
 });
 
+describe('a file with no text', () => {
+  it('is routing\'s, not a question for the AI; a message with text is the AI\'s as before', async () => {
+    const conv = conversation();
+    expect((await send({ attachment_id: randomUUID(), client_message_id: `cm-${randomUUID()}` })).status).toBe(200);
+    expect(state.routed).toEqual([expect.objectContaining({ conversationId: conv.id, fileOnly: true })]);
+    expect(state.aiRuns).toEqual([]);
+    expect((await send({ message: 'سلام', client_message_id: `cm-${randomUUID()}` })).status).toBe(200);
+    expect(state.routed[1]).toMatchObject({ fileOnly: false });
+    expect(state.aiRuns).toHaveLength(1);
+  });
+});
+
 describe('the widget’s call queue answers what the visitor asked for', () => {
   it('the entry’s id, state, channel and times: never who it was offered to, nor the row’s other columns', async () => {
     const times = { created_at: QUEUE_ROW.created_at, expires_at: QUEUE_ROW.expires_at };

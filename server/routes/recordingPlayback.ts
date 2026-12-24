@@ -114,7 +114,10 @@ recordingPlaybackRouter.get('/:id', async (req, res) => {
     .select('id, storage_path, recording_type, created_at, call_sessions!inner(workspace_id)')
     .eq('id', id)
     .maybeSingle();
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) {
+    console.error('[recording-playback] recording_unavailable:', error.message);
+    return res.status(500).json({ error: 'recording_unavailable' });
+  }
   if (!row) return res.status(404).json({ error: 'not_found' });
   const recordingRow = row as unknown as CallRecordingRow;
 

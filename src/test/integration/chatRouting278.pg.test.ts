@@ -290,6 +290,32 @@ suite('chat routing on a real database (278)', () => {
     expect(await claim(held, [b])).toEqual({ outcome: 'none', picked_user_id: null });
   });
 
+  it('S5b the timeout takes a chat only from an operator who has not answered since it was given to them (406)', async () => {
+    const release = async (cid: string, from: string) =>
+      (await one(`SELECT public.chat_routing_release($1, $2, $3, 'all_busy') AS ok`, [ws, cid, from])).ok;
+    const holder = async (cid: string) => (await one(`SELECT assigned_to FROM public.conversations WHERE id = $1`, [cid])).assigned_to;
+    const given = async () => {
+      const cid = await conversation(ws);
+      await claim(cid, [a], 'given');
+      return cid;
+    };
+    const answered = await given();
+    await message(answered, 'agent', a);
+    expect(await release(answered, a)).toBe(false);
+    expect(await claim(answered, [b], 'least_busy', 'team', 'timeout_reassign', a)).toEqual({ outcome: 'assignment_changed', picked_user_id: a });
+    expect(await holder(answered)).toBe(a);
+    expect((await one(`SELECT skip_user_ids FROM public.chat_routing_state WHERE conversation_id = $1`, [answered])).skip_user_ids).toEqual([]);
+    // Somebody else's message, or their own from before this assignment, is no answer.
+    const silent = await given();
+    await message(silent, 'agent', b);
+    await message(silent, 'agent', a);
+    await q(`UPDATE public.conversation_messages SET created_at = now() - interval '1 hour' WHERE conversation_id = $1 AND sender_id = $2`, [silent, a]);
+    expect(await release(silent, a)).toBe(true);
+    expect(await holder(silent)).toBeNull();
+    const next = await given();
+    expect(await claim(next, [b], 'least_busy', 'team', 'timeout_reassign', a)).toEqual({ outcome: 'assigned', picked_user_id: b });
+  });
+
   it('S6 the load count is a range on its partial index', async () => {
     await q('SET enable_seqscan = off');
     const plan = (await q(`EXPLAIN SELECT count(*) FROM public.conversations c2
@@ -343,6 +369,13 @@ suite('chat routing on a real database (278)', () => {
         timeout_due_at IS NULL AS no_timeout FROM public.chat_routing_state WHERE workspace_id = $1`, [ws]))
       .map((r) => [r.conversation_id, r]));
     expect(states[preDone]).toMatchObject({ no_deadline: true });
+    // Still owed: a pass that never came to an outcome is made up for two minutes later (406);
+    // the wait or the assignment routing ends with clears it.
+    expect(states[pre]).toMatchObject({ no_deadline: false });
+    await q(`UPDATE public.chat_routing_state SET prechat_deadline = now() - interval '1 second' WHERE conversation_id = $1`, [pre]);
+    expect(await due()).toEqual([`prechat:${pre}`]);
+    await claim(pre, [b], 'given');
+    expect((await one(`SELECT prechat_deadline FROM public.chat_routing_state WHERE conversation_id = $1`, [pre])).prechat_deadline).toBeNull();
     expect(states[preLater]).toMatchObject({ no_deadline: false });
     expect(states[taken]).toMatchObject({ not_waiting: true });
     expect(states[wait]).toMatchObject({ not_waiting: false });
@@ -476,7 +509,8 @@ suite('chat routing on a real database (278)', () => {
     await q(`INSERT INTO public.app_runtime_config (key, value) VALUES ('global_advanced_routing', '{"general_pool_enabled": false}')`);
     resetCaches();
     const waits = await conversation(ws, { meta: { department_id: dept } });
-    expect(await routing.routeConversationToOperator(config as never, { workspaceId: ws, conversationId: waits })).toEqual({ outcome: 'no_eligible_agent', assignedTo: null });
+    expect(await routing.routeConversationToOperator(config as never, { workspaceId: ws, conversationId: waits }))
+      .toEqual({ outcome: 'no_eligible_agent', assignedTo: null, departmentPoolOnly: true });
     // The owner is here: the owner fallback (global policy) takes it.
     state.presence.set(owner, 'active');
     expect(await routing.routeConversationToOperator(config as never, { workspaceId: ws, conversationId: waits })).toEqual({ outcome: 'assigned_owner_fallback', assignedTo: owner });

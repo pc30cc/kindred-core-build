@@ -23,14 +23,14 @@ export interface WorkspaceCallChannels {
 }
 
 /**
- * Null when the plan could not be read: an outage is not a denial, so the
- * caller goes by the platform's and the workspace's own switches (the request
- * itself still refuses what it cannot check).
+ * Null when the plan or the switches behind it could not be read: an outage is
+ * not a denial, so the caller goes by the platform's and the workspace's own
+ * switches (the request itself still refuses what it cannot check).
  */
 export async function loadWorkspaceCallChannels(config: ServerConfig, workspaceId: string): Promise<WorkspaceCallChannels | null> {
   try {
     const eff = await loadEffectiveCallEntitlements(config, workspaceId);
-    if (eff.plan_readable === false) return null;
+    if (eff.unreadable) return null;
     return {
       visitor: { voice: eff.visitor_voice_enabled, video: eff.visitor_video_enabled, callback: eff.callbacks_enabled },
       plan: {

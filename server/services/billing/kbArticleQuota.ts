@@ -13,6 +13,11 @@
  * through the SQL transaction and so silently exceeded the plan cap.
  *
  * Fail-closed: an unreadable plan or an unreadable count denies (503).
+ *
+ * The article is then written under the same limit by a counted write
+ * (planLimitedInsert.ts, migration 394), so two that arrive together do not
+ * both take the last place; one that finds it taken answers
+ * `kbArticleLimitReached`.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
@@ -24,6 +29,8 @@ export interface KbQuotaAllow {
   limit: number | null;
   used: number | null;
   remaining: number;
+  /** The plan's slug, for the answer when the write finds the last place taken. */
+  plan?: string | null;
 }
 export interface KbQuotaDenial {
   ok: false;
@@ -73,21 +80,28 @@ export async function resolveKbArticleQuota(
   }
 
   if (count >= limit) {
-    return {
-      ok: false,
-      status: 403,
-      body: {
-        error: 'Limit reached: max_kb_articles',
-        feature: 'max_kb_articles',
-        plan: info.value.plan?.slug ?? null,
-        limit,
-        used: count,
-        upgrade_required: true,
-      },
-    };
+    return kbArticleLimitReached({ plan: info.value.plan?.slug ?? null, limit }, count);
   }
 
-  return { ok: true, unlimited: false, limit, used: count, remaining: limit - count };
+  return { ok: true, unlimited: false, limit, used: count, remaining: limit - count, plan: info.value.plan?.slug ?? null };
+}
+
+export function kbArticleLimitReached(
+  quota: { plan?: string | null; limit: number | null },
+  used: number,
+): KbQuotaDenial {
+  return {
+    ok: false,
+    status: 403,
+    body: {
+      error: 'Limit reached: max_kb_articles',
+      feature: 'max_kb_articles',
+      plan: quota.plan ?? null,
+      limit: quota.limit,
+      used,
+      upgrade_required: true,
+    },
+  };
 }
 
 export function isKbQuotaDenied(q: KbArticleQuota): q is KbQuotaDenial {

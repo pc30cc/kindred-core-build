@@ -6,7 +6,7 @@
  * badge.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 const i18n = vi.hoisted(() => ({
@@ -155,6 +155,26 @@ describe('the plan picker\'s tabs', () => {
     fireEvent.mouseDown(tabs[0], { button: 0 });
     expect(within(dialog).getByTestId('plan-group-tab-human').getAttribute('aria-selected')).toBe('true');
     expect(shown(dialog)).toEqual(['free', 'biz']);
+  });
+
+  it('brings the amount of a chosen plan into view, and only then', async () => {
+    const seen: Array<string | undefined> = [];
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: HTMLElement) { seen.push(this.dataset.testid); };
+    try {
+      api.quote.mockResolvedValue({
+        kind: 'scheduled', plan_id: 'free', billing_interval: 'monthly', price_minor: 0, period_price_minor: 0, credit_minor: 0,
+        balance_minor: 1000, net_minor: 0, lock_report: null,
+      });
+      api.plans.mockResolvedValue({ currency: 'USD', plans: PLANS });
+      const dialog = await openPicker();
+      await waitFor(() => expect(shown(dialog)).toContain('free'));
+      expect(seen).not.toContain('plan-quote');
+      fireEvent.click(within(within(dialog).getByTestId('plan-option-free')).getByRole('button', { name: 'billing.account.picker.select' }));
+      await waitFor(() => expect(seen).toContain('plan-quote'));
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
   });
 
   it('shows the Most popular badge on the plans the Super Admin marked', async () => {

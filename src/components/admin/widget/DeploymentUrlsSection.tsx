@@ -33,6 +33,8 @@ import {
 } from '@/lib/widget-admin-api';
 import type { WidgetPlatformSettings } from '@/hooks/useWidgetPlatformSettings';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { fieldProblemText } from '@/lib/refusedFields';
+import { changedFieldProblems } from '../../../../shared/platformFields';
 
 interface Props {
   settings: WidgetPlatformSettings;
@@ -154,6 +156,9 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
     );
   }, [draft, settings]);
 
+  // Addresses typed here that no snippet could use; one stored earlier may stay.
+  const problems = changedFieldProblems(draft, settings as unknown as Record<string, unknown>);
+
   const handleSave = () => {
     onSave({
       widget_loader_base_url: draft.widget_loader_base_url.trim() || null,
@@ -236,15 +241,20 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
             <div key={field.key} className="space-y-2 rounded-lg border border-border p-4">
               <div className="flex items-center gap-2">
                 <field.icon className="h-4 w-4 text-primary" />
-                <Label className="text-sm font-medium">{t(`admin.widgetSettingsPage.urls.fields.${field.key}.label` as TranslationKey)}</Label>
+                <Label htmlFor={field.key} className="text-sm font-medium">{t(`admin.widgetSettingsPage.urls.fields.${field.key}.label` as TranslationKey)}</Label>
               </div>
               <p className="text-xs text-muted-foreground">{t(`admin.widgetSettingsPage.urls.fields.${field.key}.description` as TranslationKey)}</p>
               <Input
+                id={field.key}
+                aria-invalid={problems.some((p) => p.field === field.key)}
                 value={(draft[field.key as keyof typeof draft] as string) || ''}
                 onChange={(e) => setDraft((d) => ({ ...d, [field.key]: e.target.value }))}
                 placeholder={field.placeholder}
                 className="font-mono text-xs"
               />
+              {problems.filter((p) => p.field === field.key).map((p) => (
+                <p key={p.field} role="alert" className="text-xs text-destructive">{fieldProblemText(t, p)}</p>
+              ))}
             </div>
           ))}
 
@@ -252,7 +262,7 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
             <Button variant="ghost" size="sm" onClick={handleReset} disabled={!isDirty || saving}>
               {t('admin.widgetSettingsPage.urls.reset' as TranslationKey)}
             </Button>
-            <Button size="sm" onClick={handleSave} disabled={!isDirty || saving}>
+            <Button size="sm" onClick={handleSave} disabled={!isDirty || saving || problems.length > 0}>
               {saving ? <Loader2 className="h-4 w-4 animate-spin me-1.5" /> : null}
               {t('admin.widgetSettingsPage.urls.save' as TranslationKey)}
             </Button>
@@ -380,7 +390,7 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
             <Button variant="ghost" size="sm" onClick={handleReset} disabled={!isDirty || saving}>
               {t('admin.widgetSettingsPage.urls.reset' as TranslationKey)}
             </Button>
-            <Button size="sm" onClick={handleSave} disabled={!isDirty || saving}>
+            <Button size="sm" onClick={handleSave} disabled={!isDirty || saving || problems.length > 0}>
               {saving ? <Loader2 className="h-4 w-4 animate-spin me-1.5" /> : null}
               {t('admin.widgetSettingsPage.urls.save' as TranslationKey)}
             </Button>

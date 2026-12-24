@@ -23,6 +23,7 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
+import { changedFieldProblems } from '../../shared/platformFields.js';
 import { PLATFORM_FLAG_KEYS } from '../../shared/platformFlags.js';
 import { AI_MODEL_ROUTING_KEY, isAiRoutingProtectedKey, readStoredRouting } from '../../shared/ai/modelRouting.js';
 import { getSmsProviderInfo } from '../services/sms/index.js';
@@ -771,7 +772,7 @@ adminManagementRouter.post('/email-templates', async (req, res) => {
     if (!respondEditionUnavailable(res, e)) res.status(500).json({ error: 'EDITION_READ_FAILED' });
     return;
   }
-  if (await refuseTemplateContent(res, config, { ...parsed.data, edition })) return;
+  if (await refuseTemplateContent(res, config, { edition, slug: parsed.data.slug, locale: parsed.data.locale, subject: parsed.data.subject, html_body: parsed.data.html_body })) return;
   // One platform row per (edition, slug, locale): a second save of the same
   // template updates it instead of adding a twin.
   const { data: existing } = await sb
@@ -822,7 +823,7 @@ adminManagementRouter.put('/email-templates/:id', async (req, res) => {
   if ('error' in row) return res.status(500).json({ error: row.error });
   if (!parsed.data.is_active && isSentTemplate(row.slug)) return refuseSentTemplateRemoval(res);
   // No such row: the update below finds nothing, and says so.
-  if (row.slug && await refuseTemplateContent(res, config, { ...parsed.data, edition, slug: row.slug, locale: row.locale })) return;
+  if (row.slug && await refuseTemplateContent(res, config, { edition, slug: row.slug, locale: row.locale, subject: parsed.data.subject, html_body: parsed.data.html_body })) return;
   const { data, error } = await sb
     .from('email_templates')
     .update(parsed.data)
@@ -1117,7 +1118,8 @@ const platformDomainsSchema = z.object({
   // rather than writing a second, competing answer for the same URL.
   public_base_url: z.string().max(2000).nullable().optional(),
   help_center_base_url: z.string().max(2000).nullable().optional(),
-  email_base_url: z.string().max(2000).nullable().optional(),
+  // `email_base_url` is not here either: no mail reads it (their links are the
+  // app address's, services/auth-email.ts). Its column stays.
 });
 
 // Reads of the three rows the Branding page edits. They used to be read
@@ -1160,7 +1162,10 @@ adminManagementRouter.put('/platform-domains', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
   const sb = getServiceClient(serverConfigOf(req));
   const payload = { ...parsed.data, updated_at: new Date().toISOString() };
-  const { data: existing } = await sb.from('platform_domains').select('*').limit(1).maybeSingle();
+  const { data: existing, error: readError } = await sb.from('platform_domains').select('*').limit(1).maybeSingle();
+  if (readError) return res.status(500).json({ error: readError.message });
+  const fields = changedFieldProblems(parsed.data, existing as Record<string, unknown> | null);
+  if (fields.length) return res.status(400).json({ error: 'Invalid input', fields });
   const { data, error } = existing
     ? await sb
         .from('platform_domains')
@@ -1199,7 +1204,10 @@ adminManagementRouter.put('/platform-branding', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
   const sb = getServiceClient(serverConfigOf(req));
   const payload = { ...parsed.data, updated_at: new Date().toISOString() };
-  const { data: existing } = await sb.from('platform_branding').select('id').limit(1).maybeSingle();
+  const { data: existing, error: readError } = await sb.from('platform_branding').select('*').limit(1).maybeSingle();
+  if (readError) return res.status(500).json({ error: readError.message });
+  const fields = changedFieldProblems(parsed.data, existing as Record<string, unknown> | null);
+  if (fields.length) return res.status(400).json({ error: 'Invalid input', fields });
   const { data, error } = existing
     ? await sb
         .from('platform_branding')

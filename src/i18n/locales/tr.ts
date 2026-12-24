@@ -9,6 +9,7 @@ import { adminSystemMonitorTr } from '../adminPages/systemMonitor';
 import { adminDataStorageTr } from '../adminPages/dataStorage';
 import { adminSecurityVerifyTr } from '../adminPages/securityVerify';
 import { adminBrandingTr } from '../adminPages/branding';
+import { adminRefusedFieldsTr } from '../adminPages/refusedFields';
 import { adminLookSettingsTr } from '../adminPages/lookSettings';
 import { adminNotificationsTr } from '../adminPages/notifications';
 import { adminMobileAppTr } from '../adminPages/mobileApp';
@@ -31,6 +32,7 @@ const tr: TranslationKeys = {
     securityVerify: adminSecurityVerifyTr,
     branding: adminBrandingTr,
     lookSettings: adminLookSettingsTr,
+    refusedFields: adminRefusedFieldsTr,
     notifications: adminNotificationsTr,
     mobileApp: adminMobileAppTr,
     desktopApps: adminDesktopAppsTr,
@@ -7179,7 +7181,7 @@ const tr: TranslationKeys = {
         test: { send: 'Bana test gönder', sending: 'Gönderiliyor…', sent: 'Test {{email}} adresine gönderildi.', hint: 'Kendi adresinize, örnek değerlerle gönderilir.', failed: 'Test gönderilemedi ({{code}}).', limit: 'Şimdilik çok fazla test gönderildi. Birkaç dakika sonra yeniden deneyin.', noAddress: 'Hesabınızda testi gönderecek doğrulanmış bir e-posta adresi yok.' },
         unsaved: { badge: 'Kaydedilmemiş değişiklikler', confirm: 'Bu şablonda kaydedilmemiş değişiklikler var. Vazgeçilsin mi?', leave: 'Bir e-posta şablonunda kaydedilmemiş değişiklikler var. Vazgeçilsin mi?' },
       },
-      domains: { title: 'Platform alan adı URL’leri', description: 'Ayrı ön yüz, arka uç ve widget dağıtımlarında, e-postalarda, SEO’da ve genel sayfalarda kullanılan temel URL’ler.', saved: 'Alan adı URL’leri kaydedildi', fields: { primary_domain: { label: 'Birincil alan adı', hint: 'Platformun ana alan adı' }, canonical_base_url: { label: 'Canonical temel URL', hint: 'SEO canonical etiketleri için kullanılır' }, app_base_url: { label: 'Uygulama / panel URL’si', hint: 'Kullanıcı uygulaması ve panel adresi' }, api_base_url: { label: 'API temel URL’si', hint: 'Platform API adresi' }, public_base_url: { label: 'Genel site URL’si', hint: 'Pazarlama sitesi ve genel kaynak' }, help_center_base_url: { label: 'Yardım merkezi URL’si', hint: 'Genel yardım merkezinin adresi' }, email_base_url: { label: 'E-posta temel URL’si', hint: 'E-posta içindeki bağlantıların temel adresi' } } },
+      domains: { title: 'Platform alan adı URL’leri', description: 'Ayrı ön yüz, arka uç ve widget dağıtımlarında, e-postalarda, SEO’da ve genel sayfalarda kullanılan temel URL’ler.', saved: 'Alan adı URL’leri kaydedildi', fields: { primary_domain: { label: 'Birincil alan adı', hint: 'Platformun ana alan adı' }, canonical_base_url: { label: 'Canonical temel URL', hint: 'SEO canonical etiketleri için kullanılır' }, app_base_url: { label: 'Uygulama / panel URL’si', hint: 'Kullanıcı uygulaması ve panel adresi' }, api_base_url: { label: 'API temel URL’si', hint: 'Platform API adresi' }, public_base_url: { label: 'Genel site URL’si', hint: 'Pazarlama sitesi ve genel kaynak' }, help_center_base_url: { label: 'Yardım merkezi URL’si', hint: 'Genel yardım merkezinin adresi' } } },
     },
     aiAgentControl: {
       title: 'Yapay zekâ asistanı kontrol merkezi', subtitle: 'Yapay zekâ asistanının platform genelindeki kontrolleri. Değişiklikler tüm çalışma alanlarına uygulanır.', saved: 'Kaydedildi', savedDescription: 'Platform yapay zekâ asistanı ayarları güncellendi.', saveFailed: 'Kaydetme başarısız', unableToSave: 'Kaydedilemedi', loadFailed: 'Platform yapay zekâ asistanı ayarları yüklenemedi.', saveChanges: 'Değişiklikleri kaydet', adminNotice: 'Genel süper yöneticiler bu seçeneklerden bağımsız olarak gelişmiş yapay zekâ araçlarına her zaman erişebilir. Müşteri seçenekleri yalnızca yönetici olmayan çalışma alanı kullanıcılarını etkiler.',

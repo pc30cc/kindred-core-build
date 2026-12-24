@@ -525,6 +525,9 @@ describe('workspace deletion — async, storage-aware enqueue', () => {
     expect((await call('POST', at(`/users/${ORDINARY_USER}/roles`), 'admin-token', { role: 'moderator' })).status).toBe(200);
     expect((await call('DELETE', at(`/users/${ORDINARY_USER}/roles/moderator`), 'admin-token')).status).toBe(200);
     expect((await call('PUT', at('/platform-settings'), 'admin-token', { signup_enabled: false })).status).toBe(200);
+    expect((await call('PUT', at('/platform-domains'), 'admin-token', { app_base_url: 'javascript:alert(1)' })).status).toBe(400);
+    const word = await call('PUT', at('/platform-branding'), 'admin-token', { primary_color: 'blueish' });
+    expect([word.status, (word.json as { fields: unknown }).fields]).toEqual([400, [{ field: 'primary_color', code: 'color' }]]);
     expect((await call('PUT', at('/platform-domains'), 'admin-token', { app_base_url: 'https://new.test' })).status).toBe(200);
     expect((await call('PATCH', at('/feature-flags/f1'), 'admin-token', { enabled: false })).status).toBe(200);
     expect((await call('PUT', at('/runtime-config/default_cdn_provider'), 'admin-token', {

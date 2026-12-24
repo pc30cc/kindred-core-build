@@ -31,6 +31,9 @@ import {
   type PlatformDomains,
 } from '@/hooks/usePlatformBranding';
 import { useI18n, useTranslation } from '@/i18n';
+import { fieldProblemText } from '@/lib/refusedFields';
+import { changedFieldProblems, type FieldProblem } from '../../../shared/platformFields';
+import { WIDGET_COLOR_PATTERN } from '../../../shared/widgetColor';
 import { useInternationalMode } from '@/lib/internationalMode';
 import { UI_ACCENT_SWATCH, UI_FONT_SIZE_PX, type UiAccent, type UiFontSize } from '@/lib/ui-preferences';
 
@@ -65,10 +68,13 @@ function useStillHeld<T>(form: T) {
 
 // ── Reusable field row ──
 function FieldRow({
-  label, desc, value, onChange, type = 'text', placeholder,
+  label, desc, value, onChange, type = 'text', placeholder, problem,
 }: {
   label: string; desc?: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string;
+  /** What is wrong with the value typed (shared/platformFields.ts): said under the field. */
+  problem?: FieldProblem;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="grid gap-1.5">
       <Label className="text-sm font-medium text-foreground">{label}</Label>
@@ -76,13 +82,14 @@ function FieldRow({
       <div className="flex gap-2">
         {type === 'color' ? (
           <>
-            <Input type="color" value={value || '#3B82F6'} onChange={(e) => onChange(e.target.value)} className="w-12 h-10 p-1 shrink-0" />
-            <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder="#3B82F6" className="font-mono" />
+            <Input type="color" value={WIDGET_COLOR_PATTERN.test(value) ? value : '#3B82F6'} onChange={(e) => onChange(e.target.value)} className="w-12 h-10 p-1 shrink-0" />
+            <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder="#3B82F6" className="font-mono" aria-label={label} aria-invalid={!!problem} />
           </>
         ) : (
-          <Input type={type} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} />
+          <Input type={type} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={label} aria-invalid={!!problem} />
         )}
       </div>
+      {problem && <p role="alert" className="text-xs text-destructive">{fieldProblemText(t, problem)}</p>}
     </div>
   );
 }
@@ -100,6 +107,10 @@ function VisualIdentitySection() {
   useEffect(() => { if (branding && !dirty) setForm(branding); }, [branding, dirty]);
 
   const set = (key: keyof PlatformBranding, val: string | boolean) => { setForm((p) => ({ ...p, [key]: val })); setDirty(true); };
+
+  // Colours typed here that are none; one stored earlier may stay.
+  const problems = changedFieldProblems(form as Record<string, unknown>, branding as unknown as Record<string, unknown> | null);
+  const problemOf = (field: string) => problems.find((p) => p.field === field);
 
   const handleSave = () => {
     // The old URL fields are not edited here any more (only cleared, below):
@@ -141,7 +152,7 @@ function VisualIdentitySection() {
       tone="info"
       title={t('admin.brandingPage.identity.title')}
       description={t('admin.brandingPage.identity.description')}
-      action=<Button size="sm" onClick={handleSave} disabled={!dirty || update.isPending}>
+      action=<Button size="sm" onClick={handleSave} disabled={!dirty || update.isPending || problems.length > 0}>
             {update.isPending ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}{t('admin.brandingPage.common.save')}
           </Button>
     >
@@ -171,8 +182,8 @@ function VisualIdentitySection() {
 
         <Separator />
         <div className="grid gap-5 md:grid-cols-2">
-          <FieldRow label={t('admin.brandingPage.identity.primaryColor')} type="color" value={form.primary_color ?? '#3B82F6'} onChange={(v) => set('primary_color', v)} />
-          <FieldRow label={t('admin.brandingPage.identity.secondaryColor')} type="color" value={form.secondary_color ?? '#6366F1'} onChange={(v) => set('secondary_color', v)} />
+          <FieldRow label={t('admin.brandingPage.identity.primaryColor')} type="color" value={form.primary_color ?? '#3B82F6'} onChange={(v) => set('primary_color', v)} problem={problemOf('primary_color')} />
+          <FieldRow label={t('admin.brandingPage.identity.secondaryColor')} type="color" value={form.secondary_color ?? '#6366F1'} onChange={(v) => set('secondary_color', v)} problem={problemOf('secondary_color')} />
         </div>
 
         <Separator />
@@ -188,7 +199,7 @@ function VisualIdentitySection() {
           </div>
           <div className="grid gap-5 md:grid-cols-2">
             <FieldRow label={t('admin.brandingPage.identity.pwaShortName')} desc={t('admin.brandingPage.identity.pwaShortNameHint')} value={form.pwa_short_name ?? ''} onChange={(v) => set('pwa_short_name', v)} placeholder={t('admin.brandingPage.identity.pwaShortNamePlaceholder')} />
-            <FieldRow label={t('admin.brandingPage.identity.pwaBackgroundColor')} type="color" value={form.pwa_background_color ?? '#ffffff'} onChange={(v) => set('pwa_background_color', v)} />
+            <FieldRow label={t('admin.brandingPage.identity.pwaBackgroundColor')} type="color" value={form.pwa_background_color ?? '#ffffff'} onChange={(v) => set('pwa_background_color', v)} problem={problemOf('pwa_background_color')} />
           </div>
         </div>
 
@@ -865,7 +876,6 @@ const DOMAIN_FIELDS: { key: keyof PlatformDomains; placeholder: string }[] = [
   { key: 'api_base_url', placeholder: 'https://api.example.com' },
   { key: 'public_base_url', placeholder: 'https://example.com' },
   { key: 'help_center_base_url', placeholder: 'https://help.example.com' },
-  { key: 'email_base_url', placeholder: 'https://example.com' },
 ];
 
 function DomainUrlsSection() {
@@ -880,6 +890,9 @@ function DomainUrlsSection() {
   useEffect(() => { if (domains && !dirty) setForm(domains); }, [domains, dirty]);
 
   const set = (key: keyof PlatformDomains, val: string) => { setForm((p) => ({ ...p, [key]: val })); setDirty(true); };
+
+  // Addresses typed here that are none; one stored earlier may stay.
+  const problems = changedFieldProblems(form as Record<string, unknown>, domains as unknown as Record<string, unknown> | null);
 
   const handleSave = () => {
     const { id, created_at, updated_at, ...rest } = form;
@@ -898,14 +911,14 @@ function DomainUrlsSection() {
       tone="neutral"
       title={t('admin.brandingPage.domains.title')}
       description={t('admin.brandingPage.domains.description')}
-      action=<Button size="sm" onClick={handleSave} disabled={!dirty || update.isPending}>
+      action=<Button size="sm" onClick={handleSave} disabled={!dirty || update.isPending || problems.length > 0}>
             {update.isPending ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}{t('admin.brandingPage.common.save')}
           </Button>
     >
     <div>
         <div className="grid gap-5 md:grid-cols-2">
           {DOMAIN_FIELDS.map((f) => (
-            <FieldRow key={f.key} label={t(`admin.brandingPage.domains.fields.${f.key}.label` as never)} desc={t(`admin.brandingPage.domains.fields.${f.key}.hint` as never)} value={(form as Record<string, unknown>)?.[f.key] as string ?? ''} onChange={(v) => set(f.key, v)} placeholder={f.placeholder} />
+            <FieldRow key={f.key} label={t(`admin.brandingPage.domains.fields.${f.key}.label` as never)} desc={t(`admin.brandingPage.domains.fields.${f.key}.hint` as never)} value={(form as Record<string, unknown>)?.[f.key] as string ?? ''} onChange={(v) => set(f.key, v)} placeholder={f.placeholder} problem={problems.find((p) => p.field === f.key)} />
           ))}
         </div>
       </div>

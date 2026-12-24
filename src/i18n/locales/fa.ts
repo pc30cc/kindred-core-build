@@ -9,6 +9,7 @@ import { adminSystemMonitorFa } from '../adminPages/systemMonitor';
 import { adminDataStorageFa } from '../adminPages/dataStorage';
 import { adminSecurityVerifyFa } from '../adminPages/securityVerify';
 import { adminBrandingFa } from '../adminPages/branding';
+import { adminRefusedFieldsFa } from '../adminPages/refusedFields';
 import { adminLookSettingsFa } from '../adminPages/lookSettings';
 import { adminNotificationsFa } from '../adminPages/notifications';
 import { adminMobileAppFa } from '../adminPages/mobileApp';
@@ -31,6 +32,7 @@ const fa: TranslationKeys = {
     securityVerify: adminSecurityVerifyFa,
     branding: adminBrandingFa,
     lookSettings: adminLookSettingsFa,
+    refusedFields: adminRefusedFieldsFa,
     notifications: adminNotificationsFa,
     mobileApp: adminMobileAppFa,
     desktopApps: adminDesktopAppsFa,
@@ -7176,7 +7178,7 @@ const fa: TranslationKeys = {
         test: { send: 'یک ایمیل آزمایشی برایم بفرست', sending: 'در حال فرستادن…', sent: 'ایمیل آزمایشی به {{email}} فرستاده شد.', hint: 'به نشانی خودتان و با مقدارهای نمونه فرستاده می‌شود.', failed: 'ایمیل آزمایشی فرستاده نشد ({{code}}).', limit: 'فعلاً آزمایش‌های زیادی فرستاده‌اید. چند دقیقهٔ دیگر دوباره امتحان کنید.', noAddress: 'حساب شما نشانی ایمیل تأییدشده‌ای برای فرستادن آزمایش ندارد.' },
         unsaved: { badge: 'تغییرات ذخیره‌نشده', confirm: 'تغییرات این قالب ذخیره نشده است. از آن‌ها صرف‌نظر می‌کنید؟', leave: 'تغییرات یک قالب ایمیل ذخیره نشده است. از آن‌ها صرف‌نظر می‌کنید؟' },
       },
-      domains: { title: 'آدرس دامنه‌های پلتفرم', description: 'آدرس‌های پایه مورد استفاده در استقرار جداگانه رابط، سرور و ویجت، ایمیل‌ها، سئو و صفحات عمومی.', saved: 'آدرس دامنه‌ها ذخیره شد', fields: { primary_domain: { label: 'دامنه اصلی', hint: 'دامنه اصلی پلتفرم' }, canonical_base_url: { label: 'آدرس پایه Canonical', hint: 'برای تگ‌های canonical سئو استفاده می‌شود' }, app_base_url: { label: 'آدرس اپ / پنل', hint: 'نشانی برنامه و پنل کاربران' }, api_base_url: { label: 'آدرس پایه API', hint: 'نشانی API پلتفرم' }, public_base_url: { label: 'آدرس سایت عمومی', hint: 'سایت بازاریابی و مبدأ عمومی' }, help_center_base_url: { label: 'آدرس مرکز راهنما', hint: 'نشانی مرکز راهنمای عمومی' }, email_base_url: { label: 'آدرس پایه ایمیل', hint: 'نشانی پایه پیوندهای داخل ایمیل' } } },
+      domains: { title: 'آدرس دامنه‌های پلتفرم', description: 'آدرس‌های پایه مورد استفاده در استقرار جداگانه رابط، سرور و ویجت، ایمیل‌ها، سئو و صفحات عمومی.', saved: 'آدرس دامنه‌ها ذخیره شد', fields: { primary_domain: { label: 'دامنه اصلی', hint: 'دامنه اصلی پلتفرم' }, canonical_base_url: { label: 'آدرس پایه Canonical', hint: 'برای تگ‌های canonical سئو استفاده می‌شود' }, app_base_url: { label: 'آدرس اپ / پنل', hint: 'نشانی برنامه و پنل کاربران' }, api_base_url: { label: 'آدرس پایه API', hint: 'نشانی API پلتفرم' }, public_base_url: { label: 'آدرس سایت عمومی', hint: 'سایت بازاریابی و مبدأ عمومی' }, help_center_base_url: { label: 'آدرس مرکز راهنما', hint: 'نشانی مرکز راهنمای عمومی' } } },
     },
     aiAgentControl: {
       title: 'مرکز کنترل دستیار هوش مصنوعی', subtitle: 'کنترل‌های سراسری قابلیت دستیار هوش مصنوعی که روی تمام فضاهای کاری اعمال می‌شوند.', saved: 'ذخیره شد', savedDescription: 'تنظیمات سراسری دستیار هوش مصنوعی به‌روزرسانی شد.', saveFailed: 'ذخیره ناموفق بود', unableToSave: 'ذخیره انجام نشد', loadFailed: 'بارگذاری تنظیمات سراسری دستیار هوش مصنوعی ناموفق بود.', saveChanges: 'ذخیره تغییرات', adminNotice: 'سوپرادمین‌های سراسری مستقل از این گزینه‌ها همیشه به ابزارهای پیشرفته هوش مصنوعی دسترسی دارند. این گزینه‌ها فقط کاربران غیرمدیر فضاهای کاری را کنترل می‌کنند.',

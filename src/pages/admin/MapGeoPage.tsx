@@ -14,6 +14,8 @@ import { mapGeoApi, type MapGeoSettings, type MaxmindRuntimeHealth } from '@/lib
 import { NumberInput } from '@/components/admin/settings/NumberInput';
 import { MapTilesPreview } from '@/components/admin/MapTilesPreview';
 import { unknownTilePlaceholders } from '../../../shared/mapTiles';
+import { tileAddressProblem } from '../../../shared/platformFields';
+import { fieldProblemText } from '@/lib/refusedFields';
 
 /**
  * Tile provider presets — all free / no-key sources, picked for visual
@@ -297,6 +299,10 @@ export default function MapGeoPage() {
   const retentionDays = draft.geo.raw_ip_retention_days;
   const retentionDaysValid = retentionDays !== null && Number.isInteger(retentionDays) && retentionDays >= 0 && retentionDays <= 365;
   const unknownPlaceholders = unknownTilePlaceholders(draft.tiles.url_template ?? '');
+  // An address or a pair of zooms stored earlier may stay until it is edited.
+  const addressProblem = draft.tiles.url_template === settings.tiles.url_template ? null : tileAddressProblem(draft.tiles.url_template ?? '');
+  const zoomOrderWrong = draft.tiles.min_zoom > draft.tiles.max_zoom
+    && (draft.tiles.min_zoom !== settings.tiles.min_zoom || draft.tiles.max_zoom !== settings.tiles.max_zoom);
   const tilesUnconfigured = !settings.tiles.url_template;
   const currentPreset = TILE_PRESETS.find((p) => p.url === settings.tiles.url_template);
   const tilesHealthLabel = (status: string) => (
@@ -521,12 +527,15 @@ export default function MapGeoPage() {
                 <Input
                   id="map-tile-url"
                   dir="ltr"
-                  aria-invalid={unknownPlaceholders.length > 0}
+                  aria-invalid={unknownPlaceholders.length > 0 || !!addressProblem}
                   value={draft.tiles.url_template}
                   onChange={(e) => setField('tiles', { url_template: e.target.value })}
                 />
                 {unknownPlaceholders.length > 0 && (
                   <p role="alert" className="text-xs text-destructive">{t('admin.mapGeo.tiles.unknownPlaceholder', { names: unknownPlaceholders.join(' ') })}</p>
+                )}
+                {!unknownPlaceholders.length && addressProblem && (
+                  <p role="alert" className="text-xs text-destructive">{fieldProblemText(t, { code: addressProblem })}</p>
                 )}
                 <p className="text-xs text-muted-foreground">{t('admin.mapGeo.tiles.urlTemplateHint')}</p></div>
               <div className="space-y-2"><Label>{t('admin.mapGeo.tiles.attribution')}</Label>
@@ -535,13 +544,14 @@ export default function MapGeoPage() {
                   onChange={(e) => setField('tiles', { attribution: e.target.value })}
                 /></div>
               <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2"><Label>{t('admin.mapGeo.tiles.minZoom')}</Label>
-                  <Input type="number" value={draft.tiles.min_zoom}
+                <div className="space-y-2"><Label htmlFor="map-min-zoom">{t('admin.mapGeo.tiles.minZoom')}</Label>
+                  <Input id="map-min-zoom" aria-invalid={zoomOrderWrong} type="number" value={draft.tiles.min_zoom}
                     onChange={(e) => setField('tiles', { min_zoom: Number(e.target.value) })} /></div>
-                <div className="space-y-2"><Label>{t('admin.mapGeo.tiles.maxZoom')}</Label>
-                  <Input type="number" value={draft.tiles.max_zoom}
+                <div className="space-y-2"><Label htmlFor="map-max-zoom">{t('admin.mapGeo.tiles.maxZoom')}</Label>
+                  <Input id="map-max-zoom" type="number" value={draft.tiles.max_zoom}
                     onChange={(e) => setField('tiles', { max_zoom: Number(e.target.value) })} /></div>
               </div>
+              {zoomOrderWrong && <p role="alert" className="text-xs text-destructive">{fieldProblemText(t, { code: 'zoom_order' })}</p>}
               {/* Display + initial framing */}
               <div className="space-y-4 border-t pt-5">
                 <div className="flex items-start gap-2">
@@ -641,7 +651,7 @@ export default function MapGeoPage() {
                   </StatusPill>
                 </div>
               )}
-              <SectionFooter sections={['tiles', 'display', 'behavior']} valid={!unknownPlaceholders.length} />
+              <SectionFooter sections={['tiles', 'display', 'behavior']} valid={!unknownPlaceholders.length && !addressProblem && !zoomOrderWrong} />
             </div>
           </AdminPanel>
         </TabsContent>

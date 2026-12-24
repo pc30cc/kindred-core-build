@@ -8,6 +8,7 @@ import { adminSystemMonitorEn } from '../adminPages/systemMonitor';
 import { adminDataStorageEn } from '../adminPages/dataStorage';
 import { adminSecurityVerifyEn } from '../adminPages/securityVerify';
 import { adminBrandingEn } from '../adminPages/branding';
+import { adminRefusedFieldsEn } from '../adminPages/refusedFields';
 import { adminLookSettingsEn } from '../adminPages/lookSettings';
 import { adminNotificationsEn } from '../adminPages/notifications';
 import { adminMobileAppEn } from '../adminPages/mobileApp';
@@ -29,6 +30,7 @@ const en = {
     securityVerify: adminSecurityVerifyEn,
     branding: adminBrandingEn,
     lookSettings: adminLookSettingsEn,
+    refusedFields: adminRefusedFieldsEn,
     notifications: adminNotificationsEn,
     mobileApp: adminMobileAppEn,
     desktopApps: adminDesktopAppsEn,
@@ -7193,7 +7195,7 @@ const en = {
         test: { send: 'Send me a test', sending: 'Sending…', sent: 'Test sent to {{email}}.', hint: 'Sent to your own address, with sample values.', failed: 'The test could not be sent ({{code}}).', limit: 'Too many tests for now. Try again in a few minutes.', noAddress: 'Your account has no verified email address to send the test to.' },
         unsaved: { badge: 'Unsaved changes', confirm: 'You have unsaved changes to this template. Leave them?', leave: 'You have unsaved changes to an email template. Leave them?' },
       },
-      domains: { title: 'Platform domain URLs', description: 'Base URLs used across split frontend/backend widget deployments, emails, SEO and public pages.', saved: 'Domain URLs saved', fields: { primary_domain: { label: 'Primary domain', hint: 'Main platform domain' }, canonical_base_url: { label: 'Canonical base URL', hint: 'Used for SEO canonical tags' }, app_base_url: { label: 'App / panel URL', hint: 'Address of the user application and panel' }, api_base_url: { label: 'API base URL', hint: 'Address of the platform API' }, public_base_url: { label: 'Public site URL', hint: 'Marketing site and public-facing origin' }, help_center_base_url: { label: 'Help center URL', hint: 'Address of the public help center' }, email_base_url: { label: 'Email base URL', hint: 'Base address for links inside emails' } } },
+      domains: { title: 'Platform domain URLs', description: 'Base URLs used across split frontend/backend widget deployments, emails, SEO and public pages.', saved: 'Domain URLs saved', fields: { primary_domain: { label: 'Primary domain', hint: 'Main platform domain' }, canonical_base_url: { label: 'Canonical base URL', hint: 'Used for SEO canonical tags' }, app_base_url: { label: 'App / panel URL', hint: 'Address of the user application and panel' }, api_base_url: { label: 'API base URL', hint: 'Address of the platform API' }, public_base_url: { label: 'Public site URL', hint: 'Marketing site and public-facing origin' }, help_center_base_url: { label: 'Help center URL', hint: 'Address of the public help center' } } },
     },
     aiAgentControl: {
       title: 'AI Agent control center', subtitle: 'Platform-wide controls for the AI Agent feature. Changes apply to every workspace.', saved: 'Saved', savedDescription: 'Platform AI Agent settings updated.', saveFailed: 'Save failed', unableToSave: 'Unable to save', loadFailed: 'Failed to load platform AI Agent settings.', saveChanges: 'Save changes', adminNotice: 'Global super admins always retain access to advanced AI tools regardless of these toggles. Customer toggles only affect non-admin workspace users.',

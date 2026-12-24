@@ -69,7 +69,6 @@ export interface BackupRun {
 }
 
 export interface BackupHealthRow {
-  checksum?: string | null;
   kind: BackupKind;
   backup_id: string;
   status: BackupStatus;
@@ -82,6 +81,8 @@ export interface BackupHealthRow {
   last_restore_tested_at: string | null;
   destination: string | null;
   lsn: string | null;
+  checksum: string | null;
+  metadata: Record<string, unknown>;
 }
 
 export interface WalStatus {
@@ -245,14 +246,15 @@ export function deriveAlerts(input: {
     if ((row.age_seconds ?? Infinity) > MAX_AGE_SECONDS[kind]) {
       alerts.push({ scope: kind, severity: 'critical', code: 'backup_too_old' });
     }
-    if (!isOffsite(row.destination)) {
+    // A run still going has neither its destination nor its checksum yet.
+    if (row.status !== 'running' && !isOffsite(row.destination)) {
       // The single most dangerous failure mode: a backup that dies with the server.
       alerts.push({ scope: kind, severity: 'critical', code: 'backup_not_offsite' });
     }
     if (!row.encrypted) {
       alerts.push({ scope: kind, severity: 'warning', code: 'backup_not_encrypted' });
     }
-    if (!row.checksum) {
+    if (row.status === 'succeeded' && !row.checksum) {
       alerts.push({ scope: kind, severity: 'warning', code: 'checksum_missing' });
     }
     if (row.verification_status === 'failed') {
@@ -285,7 +287,7 @@ export function deriveAlerts(input: {
   // A remote repository that cannot be read is reported by the host agent as a
   // metadata flag on the run it failed to write.
   for (const row of input.latest) {
-    const meta = (row as unknown as { metadata?: Record<string, unknown> }).metadata || {};
+    const meta = row.metadata;
     if (meta.repository_unreachable === true) {
       alerts.push({ scope: row.kind, severity: 'critical', code: 'remote_repository_unreachable' });
     }
@@ -458,10 +460,26 @@ function parseSchedule(): { kind: BackupKind; cron: string | null; next_run_at: 
   }
 }
 
+/** The latest run of each kind, with what backup_health() leaves out: its checksum and metadata. */
+async function latestRuns(config: ServerConfig): Promise<BackupHealthRow[]> {
+  const rows = ((await rpc<Omit<BackupHealthRow, 'checksum' | 'metadata'>[]>(config, 'backup_health')) || []).filter(Boolean);
+  if (rows.length === 0) return [];
+  const { data, error } = await getServiceClient(config)
+    .from('backup_runs')
+    .select('kind, backup_id, checksum, metadata')
+    .in('backup_id', rows.map((r) => r.backup_id));
+  if (error) throw new BackupError('backup_list_failed', error.message);
+  const recorded = (data || []) as Pick<BackupRun, 'kind' | 'backup_id' | 'checksum' | 'metadata'>[];
+  return rows.map((row) => {
+    const run = recorded.find((r) => r.kind === row.kind && r.backup_id === row.backup_id);
+    return { ...row, checksum: run?.checksum ?? null, metadata: run?.metadata ?? {} };
+  });
+}
+
 export async function getBackupOverview(config: ServerConfig): Promise<BackupOverview> {
   const sb = getServiceClient(config);
 
-  const latest = ((await rpc<BackupHealthRow[]>(config, 'backup_health')) || []).filter(Boolean);
+  const latest = await latestRuns(config);
 
   let wal: WalStatus | null = null;
   try {

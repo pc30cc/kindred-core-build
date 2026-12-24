@@ -30,7 +30,7 @@ export default function SettingsDomainsPage() {
   const qc = useQueryClient();
   const [newDomain, setNewDomain] = useState('');
 
-  const { data: domains, isLoading } = useWorkspaceDomains(workspace?.id);
+  const { data: domains, isLoading, isError, isFetching, refetch } = useWorkspaceDomains(workspace?.id);
 
   const failed = (err: unknown) => toast({
     title: t('settings.domainsPage.failed'),
@@ -113,6 +113,13 @@ export default function SettingsDomainsPage() {
         <CardContent className="space-y-3">
           {isLoading ? (
             <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+          ) : isError && !domains ? (
+            <div role="alert" className="text-center py-6 space-y-3">
+              <p className="text-sm text-destructive">{t('settings.domainsPage.loadFailed')}</p>
+              <Button variant="outline" size="sm" disabled={isFetching} onClick={() => void refetch()}>
+                {t('common.retry')}
+              </Button>
+            </div>
           ) : !domains?.length ? (
             <div className="text-center py-6">
               <Globe className="h-8 w-8 text-muted-foreground mx-auto mb-2" />

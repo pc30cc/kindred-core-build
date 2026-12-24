@@ -119,7 +119,7 @@ function applyDefaults(row: Partial<PlatformAiAgentSettings>): PlatformAiAgentSe
     updated_at: row.updated_at || now,
     ...DEFAULTS,
     ...row,
-    metadata: (row.metadata as Record<string, unknown> | undefined) || {},
+    metadata: { ...((row.metadata as Record<string, unknown> | undefined) || {}) },
   } as PlatformAiAgentSettings;
 }
 
@@ -143,6 +143,8 @@ export async function getPlatformAiAgentSettings(
     // be reported so security-relevant callers can fail closed.
     if (error && !isPlatformSettingsTableMissing(error)) lookupFailed = true;
     value = applyDefaults((data as Partial<PlatformAiAgentSettings> | null) || {});
+    // The mark of a failed read belongs to that read alone, never to the row.
+    delete value.metadata.__lookup_failed;
   } catch {
     lookupFailed = true;
     value = applyDefaults({});
@@ -227,6 +229,8 @@ export async function updatePlatformAiAgentSettings(
 
   const sb = getServiceClient(config);
   const current = await getPlatformAiAgentSettings(config);
+  // What is saved is built on what is stored: not known, nothing is saved.
+  if (isPlatformSettingsLookupFailed(current)) throw new Error('platform_ai_settings_unavailable');
 
   // Build audit summary: only changed keys with old → new values.
   const changes: Record<string, { old: unknown; new: unknown }> = {};

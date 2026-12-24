@@ -403,6 +403,148 @@ describe('POST /offline-messages: the department the visitor chose', () => {
   });
 });
 
+describe('POST /offline-messages: the field only a script fills', () => {
+  it.each([
+    ['the leave-a-message form', {}],
+    ['the away thread', { client_message_id: 'local_1760778000000_ab12cd' }],
+  ])('%s: a quiet success, nothing stored, pushed or mailed, whatever is in it', async (_name, extra) => {
+    for (const honeypot of ['http://spam.example', 'x'.repeat(20_000)]) {
+      const res = await leave({ message: 'buy now', honeypot, ...extra });
+      expect(res).toMatchObject({ status: 200, body: { ok: true, captured: false, conversation_id: null } });
+    }
+    await tick();
+    expect(state.db.inserts).toHaveLength(0);
+    expect(state.pushes).toHaveLength(0);
+    expect(state.sent).toHaveLength(0);
+  });
+});
+
+describe('POST /offline-messages: a message that could not be stored', () => {
+  const CMID = 'local_1760778000000_ab12cd';
+  const failed = { code: '57014', message: 'canceling statement due to statement timeout' };
+
+  it.each([
+    ['the leave-a-message form', {}],
+    ['the away thread', { client_message_id: CMID }],
+  ])('%s: refused so it can be sent again, no empty conversation, nobody told', async (_name, extra) => {
+    state.db.failInserts = { conversation_messages: failed };
+    const res = await leave({ message: 'سلام', ...extra });
+    expect(res).toMatchObject({ status: 500, body: { error: 'capture_failed' } });
+    await tick();
+    expect(state.db.tables.conversations).toEqual([]);
+    expect(state.pushes).toHaveLength(0);
+    expect(state.routed).toHaveLength(0);
+    expect(state.events).toHaveLength(0);
+    expect(state.sent).toHaveLength(0);
+
+    // Sent again, it is captured as any other.
+    state.db.failInserts = undefined;
+    const again = await leave({ message: 'سلام', ...extra });
+    expect(again).toMatchObject({ status: 200, body: { ok: true, captured: true } });
+    expect(state.db.tables.conversations).toHaveLength(1);
+    expect(state.db.tables.conversation_messages).toEqual([expect.objectContaining({ conversation_id: again.body.conversation_id, body: 'سلام' })]);
+  });
+
+  it('an insert that stored the message and lost its answer: the conversation stays, and the retry finds it', async () => {
+    const conversationId = randomUUID();
+    state.db.failInserts = { conversation_messages: failed };
+    state.db.beforeInsert = (table, row) => {
+      if (table !== 'conversations') return;
+      row.id = conversationId;
+      state.db.tables.conversation_messages = [{
+        id: randomUUID(), conversation_id: conversationId, sender_type: 'contact', body: 'سلام', created_at: new Date(NOW).toISOString(),
+        metadata: { source: 'offline_capture', visitor_id: 'visitor-1', client_message_id: CMID },
+      }];
+    };
+    const res = await leave({ message: 'سلام', client_message_id: CMID });
+    expect(res).toMatchObject({ status: 500, body: { error: 'capture_failed' } });
+    expect(state.db.tables.conversations).toHaveLength(1);
+
+    state.db.failInserts = undefined;
+    const again = await leave({ message: 'سلام', client_message_id: CMID });
+    expect(again).toMatchObject({ status: 200, body: { ok: true, captured: true, conversation_id: conversationId } });
+    expect(state.db.tables.conversation_messages).toHaveLength(1);
+  });
+
+  it('a retry never takes an empty conversation for its message: the message goes in', async () => {
+    // Left by an earlier try whose conversation could not be taken back.
+    const empty = randomUUID();
+    state.db.tables.conversations = [{
+      id: empty, workspace_id: WS, status: 'open', contact_id: null, visitor_session_id: null, created_at: new Date(NOW - 1000).toISOString(),
+      metadata: { source: 'offline_capture', visitor_id: 'visitor-1', channel_thread_key: `widget_cmid:${CMID}` },
+    }];
+    const res = await leave({ message: 'سلام', client_message_id: CMID });
+    expect(res).toMatchObject({ status: 200, body: { ok: true, captured: true } });
+    const stored = state.db.tables.conversation_messages!;
+    expect(stored).toEqual([expect.objectContaining({ conversation_id: res.body.conversation_id, body: 'سلام' })]);
+    expect(res.body.message_id).toBe(stored[0].id);
+    // And the retry after that finds it.
+    expect((await leave({ message: 'سلام', client_message_id: CMID })).body).toMatchObject({ conversation_id: res.body.conversation_id, message_id: stored[0].id });
+    expect(state.db.tables.conversation_messages).toHaveLength(1);
+  });
+});
+
+describe('the away thread of a visitor who is not tracked (no session, no contact): theirs like any other', () => {
+  const VISITOR = '77777777-7777-4777-8777-777777777777';
+  const OTHER = '88888888-8888-4888-8888-888888888888';
+  const list = () => call('GET', `/api/widget/conversations?workspace_id=${WS}`);
+  const poll = () => call('GET', `/api/widget/poll?workspace_id=${WS}`);
+
+  /** The message left away, answered by an operator since. */
+  async function answered(): Promise<string> {
+    const res = await leave({ message: 'سلام، قیمت؟', client_message_id: 'local_1760778000000_ab12cd' });
+    const id = res.body.conversation_id as string;
+    expect(state.db.tables.conversations![0]).toMatchObject({ id, contact_id: null, visitor_session_id: null });
+    state.db.tables.conversations![0].updated_at = new Date(NOW).toISOString();
+    state.db.tables.conversation_messages!.push({
+      id: randomUUID(), conversation_id: id, sender_type: 'agent', sender_id: SARA, body: 'بفرمایید', metadata: {}, created_at: new Date(NOW + 1000).toISOString(),
+    });
+    return id;
+  }
+
+  beforeEach(() => {
+    state.visitor = VISITOR;
+    state.db.honourOr = true;
+  });
+
+  it('their list and the poll without an id find it, with the reply', async () => {
+    const id = await answered();
+    const listed = await list();
+    expect((listed.body.conversations as Row[]).map((c) => c.id)).toEqual([id]);
+    const polled = await poll();
+    expect(polled.body.conversation_id).toBe(id);
+    expect((polled.body.messages as Row[]).map((m) => m.text)).toEqual(['سلام، قیمت؟', 'بفرمایید']);
+  });
+
+  it('reading it is recorded', async () => {
+    const id = await answered();
+    const res = await call('POST', `/api/widget/conversations/${id}/read`, { workspace_id: WS });
+    expect(res.status).toBe(200);
+    expect(state.db.tables.widget_conversation_reads).toEqual([expect.objectContaining({ conversation_id: id, visitor_id: VISITOR })]);
+  });
+
+  it('what they write next while still away goes on in it', async () => {
+    const id = await answered();
+    const res = await leave({ message: 'هنوز منتظرم', client_message_id: 'local_1760778000001_zz99yy' });
+    expect(res.body).toMatchObject({ conversation_id: id, continued: true });
+    expect(state.db.tables.conversations).toHaveLength(1);
+  });
+
+  it('makes no contact: the pre-chat form is still asked where the workspace asks it', async () => {
+    await answered();
+    expect(state.db.tables.contacts || []).toHaveLength(0);
+  });
+
+  it('it is nobody else\'s', async () => {
+    const id = await answered();
+    state.visitor = OTHER;
+    expect((await list()).body.conversations).toEqual([]);
+    expect((await poll()).body.conversation_id).toBeNull();
+    expect((await call('POST', `/api/widget/conversations/${id}/read`, { workspace_id: WS })).status).toBe(404);
+    expect(state.db.tables.widget_conversation_reads || []).toHaveLength(0);
+  });
+});
+
 describe('the offline-message mail to the owners', () => {
   it('the visitor\'s name, address and message: never in the subject or the template\'s text part, escaped for the HTML and the fallback HTML', async () => {
     const evil = '<img src=x onerror="alert(1)"> & "co"';

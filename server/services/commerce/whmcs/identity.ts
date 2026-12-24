@@ -187,7 +187,8 @@ export async function verifyAndBindWhmcsIdentity(
   if (link && link.external_user_id !== payload.uid) fail('a new visitor is required for a different WHMCS user');
   const syncContact = async () => {
     const result = await syncWhmcsContact(sb, {
-      workspaceId, visitorId, installationId: payload.iss, userId: payload.uid,
+      workspaceId, visitorId, installationId: payload.iss, connectionId: connection.id, userId: payload.uid,
+      linkedBefore: !!link,
       name: payload.name, email: payload.email, emailVerified: payload.email_verified,
     });
     if (result?.changed) {

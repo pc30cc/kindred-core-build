@@ -3,7 +3,8 @@
  *
  * Production: run as a separate process/container (Dockerfile.worker).
  * Local dev: server/index.ts can also boot this loop in-process when
- * AI_KB_WORKER_INPROC=1 (default off) — same processor, no duplication.
+ * AI_KB_INTELLIGENCE_WORKER_INPROC=1 (or the deprecated
+ * AI_KB_WORKER_INPROC=1; both default off) — same processor, no duplication.
  *
  * The worker polls public.ai_kb_jobs for queued rows, claims one with a
  * conditional UPDATE (status='queued' -> 'running'), then runs the
@@ -15,6 +16,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { dataClientFor, workerDatabaseConfig } from '../../server/db/index.js';
 import { processJob } from './processor.js';
+import { aiKbFailure } from '../../server/services/ai-kb/dto.js';
 import { DbJobQueueProvider, type JobQueueProvider } from '../../server/services/ai-kb/queue.js';
 import { loadConfig } from '../../server/config.js';
 import { drainKnowledgeBaseChangeEvents } from '../../server/services/ai-agent/knowledgeIndex/kbEvents.js';
@@ -193,7 +195,7 @@ async function tick(sb: SupabaseClient, queue: JobQueueProvider, env: WorkerEnv)
       // with up-to-date local counters, so we don't log stale ones here.
     } catch (err) {
       log('job failed', { jobId: job.id, error: err?.message });
-      await queue.failJob(job.id, err?.message || 'unknown');
+      await queue.failJob(job.id, aiKbFailure('job_failed', err?.message || 'unknown'));
       await queue.recordEvent(job.id, job.workspace_id, 'error', 'Job failed', { error: err?.message });
     } finally {
       inFlight.delete(job.id);
@@ -245,7 +247,7 @@ export function startAiKbWorker(envOverride?: Partial<WorkerEnv>) {
   const sb = createWorkerClient(env);
   const queue: JobQueueProvider = new DbJobQueueProvider(sb);
   const standalone = process.env.AI_KB_WORKER_STANDALONE === '1';
-  const inproc = process.env.AI_KB_WORKER_INPROC === '1';
+  const inproc = process.env.AI_KB_INTELLIGENCE_WORKER_INPROC === '1' || process.env.AI_KB_WORKER_INPROC === '1';
   log('started', {
     workerId: env.workerId,
     interval: POLL_INTERVAL_MS,

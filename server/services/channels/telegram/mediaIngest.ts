@@ -23,6 +23,8 @@ import { redactToken } from '../../../../shared/channels/redact.js';
 import { requestProviderOperation, type ProviderOperation } from '../operations.js';
 import { uploadFile, resolveStorageConfig } from '../../storage/index.js';
 import { chatAttachmentKey } from '../../storage/keys.js';
+import { attachmentDisplayName, attachmentKeyName } from '../../attachmentFileName.js';
+import { fileNameOfPath, inboundMediaType } from '../mediaType.js';
 import { requireLimit } from '../../../middleware/featureGating.js';
 import { usageFnForLimit } from '../../billing/usageResolvers.js';
 
@@ -58,30 +60,13 @@ const ALLOWED_MIMES = new Set([
   'video/mp4',
 ]);
 
-const EXT_BY_MIME: Record<string, string> = {
-  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
-  'application/pdf': 'pdf', 'text/plain': 'txt',
-  'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'audio/wav': 'wav',
-  'video/mp4': 'mp4',
-};
-
-function safeFileName(name: string, mime: string): string {
-  const stripped = String(name || '')
-    .replace(/[^\w.-]+/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^[._]+|[._]+$/g, '')
-    .slice(0, 80);
-  if (stripped) return stripped;
-  return `file.${EXT_BY_MIME[mime] || 'bin'}`;
-}
-
 /**
  * Identical convention to conversationAttachments.ts / widgetAttachments.ts
  * — all three now delegate the actual key construction to the central
  * chatAttachmentKey() builder (server/services/storage/keys.ts).
  */
 function buildStoragePath(workspaceId: string, fileName: string, mime: string): string {
-  return chatAttachmentKey({ workspaceId, fileName: safeFileName(fileName, mime) });
+  return chatAttachmentKey({ workspaceId, fileName: attachmentKeyName(fileName, mime) });
 }
 
 /**
@@ -172,23 +157,6 @@ export async function requestTelegramMediaFetch(
   }
 }
 
-export function resolveInboundMimeType(
-  declaredMime: string | null | undefined,
-  kind: string,
-  filePath: string,
-): string {
-  if (declaredMime) return declaredMime.toLowerCase();
-  if (kind === 'photo') return 'image/jpeg';
-  const ext = (filePath.split('.').pop() || '').toLowerCase();
-  const byExt: Record<string, string> = {
-    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
-    pdf: 'application/pdf', txt: 'text/plain',
-    ogg: 'audio/ogg', oga: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav',
-    mp4: 'video/mp4',
-  };
-  return byExt[ext] || 'application/octet-stream';
-}
-
 /**
  * Persists ONE attachment delivered by the worker. Never throws: the caller
  * gets an outcome it can safely write into message metadata.
@@ -211,17 +179,14 @@ export async function persistInboundAttachment(
   try {
     if (input.bytes.byteLength > HARD_MAX_BYTES) throw new Error('file_too_large');
 
-    const mimeType = resolveInboundMimeType(input.mimeType, input.kind, input.filePath || input.fileName || '');
+    const mimeType = inboundMediaType({ ...input, declared: input.mimeType });
     if (!ALLOWED_MIMES.has(mimeType)) throw new Error(`mime_type_not_allowed:${mimeType}`);
 
     // Same storage_mb entitlement gate as the HTTP upload routes.
     const quota = await checkStorageQuota(config, input.workspaceId);
     if (!quota.allowed) throw new Error(quota.reason || 'storage_mb_limit_reached');
 
-    const fileName = safeFileName(
-      input.fileName || (input.filePath || '').split('/').pop() || `telegram-${input.kind}`,
-      mimeType,
-    );
+    const fileName = attachmentDisplayName(input.fileName || fileNameOfPath(input.filePath) || input.kind, mimeType);
     const storagePath = buildStoragePath(input.workspaceId, fileName, mimeType);
 
     const storageConfig = await resolveStorageConfig(config, input.workspaceId);

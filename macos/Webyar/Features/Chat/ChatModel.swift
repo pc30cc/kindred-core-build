@@ -65,7 +65,8 @@ struct ChatRow: Identifiable, Equatable {
 
 /// One thread's replies still on their way, or failed and waiting for Retry. The inbox keeps one per
 /// conversation, so a reply that fails after the operator has moved to another thread is there again,
-/// with Retry, when they come back — not dropped with the thread's model.
+/// with Retry, when they come back — not dropped with the thread's model. A half-written reply and
+/// its file wait here too while another thread is open.
 @MainActor
 final class ChatOutbox {
     typealias File = (name: String, mime: String, data: Data)
@@ -82,7 +83,30 @@ final class ChatOutbox {
     /// The thread's model on screen, redrawn as deliveries finish (nil while the thread is closed).
     weak var shown: ChatModel?
 
-    var isEmpty: Bool { rows.isEmpty }
+    /// What was in the reply box when the thread was left.
+    private var draft = ""
+    private var draftFile: File?
+
+    var isEmpty: Bool { rows.isEmpty && draft.isEmpty && draftFile == nil }
+
+    /// The thread is left: its reply box waits here.
+    func keepDraft(_ text: String, file: File?) {
+        draft = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : text
+        draftFile = file
+    }
+
+    /// The thread is open again: the reply box has it back.
+    func takeDraft() -> (text: String, file: File?) {
+        defer { keepDraft("", file: nil) }
+        return (draft, draftFile)
+    }
+
+    /// The AI said it: out of the reply box, wherever that is by now. Anything typed since stays.
+    func said(_ body: String) {
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines) == body { draft = "" }
+        if let shown, shown.draft.trimmingCharacters(in: .whitespacesAndNewlines) == body { shown.draft = "" }
+    }
+
     var failedIds: [String] { rows.filter(\.failed).compactMap(\.clientId) }
 
     func add(_ row: ChatRow, then: PostSendAction, file: File?) {
@@ -219,6 +243,9 @@ final class ChatModel {
         box = outbox
         workspaceId = app.workspace?.id
         sendAction = UserDefaults.standard.string(forKey: sendActionKey).flatMap(PostSendAction.init(rawValue:)) ?? .none
+        (draft, pendingFile) = outbox.takeDraft()
+        // The AI took the conversation meanwhile: it says words, not files.
+        if aiMode { pendingFile = nil }
         // At the length cap the note goes into the card, whatever the view is doing.
         recorder.onLimit = { [weak self] in self?.stopRecording(keep: true) }
     }
@@ -268,6 +295,7 @@ final class ChatModel {
         deltaSoon?.cancel()
         events?.cancelNow()
         recorder.cancel()
+        box.keepDraft(draft, file: pendingFile)
         if box.shown === self { box.shown = nil }
     }
 
@@ -421,6 +449,13 @@ final class ChatModel {
         let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let file = pendingFile
         guard !body.isEmpty || file != nil, let ws = app.workspace else { return }
+        // A placeholder nothing could fill (a typo, an unknown name) is said here instead of being
+        // read by the visitor; the draft stays to be put right. The AI writes its own words.
+        let leftover = aiMode ? [] : CannedText.unresolved(in: body)
+        guard leftover.isEmpty else {
+            notice = Notice(severity: .warning, message: app.strings.get("unresolvedPlaceholder", ["placeholders": leftover.joined(separator: " ")]))
+            return
+        }
         sentCount += 1
         if aiMode {
             // One say-now at a time: a second Enter while the first is out would reach the visitor twice.
@@ -541,7 +576,7 @@ final class ChatModel {
             try await app.api.aiSayNow(id, body: body, attribution: voice, clientMessageId: Self.sayNowIds.id(for: dictation))
             Self.sayNowIds.sent(dictation)
             // Keep whatever was typed while it was out.
-            if draft.trimmingCharacters(in: .whitespacesAndNewlines) == body { draft = "" }
+            box.said(body)
             notice = Notice(severity: .success, message: s["sayNowSent"])
             poller?.kick()
             onChanged?()
@@ -785,7 +820,13 @@ final class ChatModel {
     }
 
     func useCanned(_ r: CannedResponse) {
-        draft = r.body
+        draft = CannedText.interpolate(r.body, CannedText.Context(
+            contactName: conversation?.contacts?.name,
+            contactEmail: conversation?.contacts?.email,
+            workspaceName: app.workspace?.name,
+            agentName: app.user?.fullName,
+            agentEmail: app.user?.email
+        ))
         guard let ws = app.workspace else { return }
         Task { try? await app.api.trackCannedUse(r.id, workspaceId: ws.id) }
     }

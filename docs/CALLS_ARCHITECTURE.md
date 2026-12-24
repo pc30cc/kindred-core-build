@@ -36,6 +36,15 @@ decline, or hang up — it never starts a call.
 
 - `OperatorCallContext` (`src/features/calls/OperatorCallContext.tsx`)
   owns the active-call state machine for a workspace tab.
+- While an invitation waits, the context reads it every 4 s
+  (`GET /api/call-invitations/:id`): realtime reaches it only through
+  the Inbox's open conversation. The tab that sent the invitation keeps
+  it over a reload (`sessionStorage`) and is the only one that rings and
+  joins; away from its conversation it shows a small notice with Cancel.
+- A cancel (`POST /api/call-invitations/:id/cancel`) answers the
+  invitation as it really is. `joined` means the visitor was faster:
+  the operator goes on to connect, and the card and the timeline stay
+  the join's. The visitor's decline follows the same rule.
 - `FloatingOperatorCallWindow` is the single UI surface for an
   in-progress call. It hosts:
   - `VideoCallStage` for video calls

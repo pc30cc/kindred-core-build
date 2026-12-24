@@ -19,6 +19,10 @@ STARTED="$(now_iso)"
 # gets its own subdirectory so two runs can never write (or delete) each
 # other's artefacts, and the whole run directory is removed at the end.
 RUN_DIR="$(mktemp -d "$WORKDIR/$BACKUP_ID.XXXXXX")"
+# It holds a plain copy of the database, so it goes however the run ends; what
+# a killed container left there goes with a later run.
+trap 'rm -rf "$BACKUP_TMP" "$RUN_DIR"' EXIT
+find "$WORKDIR" -mindepth 1 -maxdepth 1 -type d -name 'logical-*' -mmin +1440 -exec rm -rf {} +
 DUMP="$RUN_DIR/$BACKUP_ID.dump"
 DEST_PREFIX="${WALG_S3_PREFIX%/postgres}/postgres/logical"
 

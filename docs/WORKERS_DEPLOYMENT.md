@@ -10,7 +10,8 @@ Dockerfile.
 | `WORKER_KIND` | Loop                              | Queue table                |
 |---------------|-----------------------------------|----------------------------|
 | `intelligence` (default) | AI KB Builder pipeline | `public.ai_kb_jobs`        |
-| `source-sync` | Data Hub website source sync      | `public.ai_source_sync_jobs` |
+| `source-sync` | Data Hub website sync + uploaded AI files | `public.ai_source_sync_jobs` (every `job_type`) |
+| `file-ingest` | Uploaded AI files only, for a dedicated container beside `source-sync` (optional) | `public.ai_source_sync_jobs` (`job_type='file_ingest'`) |
 | `seo-crawler` | SEO / Website Audit crawler + backlink scans + keyword research + performance audits (all pluggable vendors) | `public.background_jobs` (`job_type IN ('seo_crawl','seo_backlink_scan','seo_keyword_research','seo_performance_audit')`) |
 | `commerce-sync` | Commerce catalog sync + periodic reconciliation | `public.commerce_sync_jobs` |
 | `all`         | Every loop in same process (dev only) | all of the above        |
@@ -36,9 +37,19 @@ Create one service per worker below, all from the same repo and the same
 1. **Intelligence Worker**
    - `WORKER_KIND=intelligence`
    - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`
-2. **Source Sync Worker**
+2. **Source Sync Worker** — website syncs and the AI agent's uploaded files.
+   Syncs come from the panel's buttons and, for a website with a refresh
+   interval (daily, weekly, monthly), from the backend's hourly ticker
+   (`server/services/ai-agent/sourceRefreshTicker.ts`); both count in the
+   plan's monthly sync jobs, and the worker takes the buttons' jobs first.
+   It runs one job at a time, so a file waits behind a crawl; a second
+   container with `WORKER_KIND=file-ingest` takes files at once.
    - `WORKER_KIND=source-sync`
    - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`
+   - Optional: `AI_SOURCE_JOB_TYPES`, a comma-separated list that replaces the
+     kind's job types (`website_sync`, `website_rebuild`, `file_ingest`, or
+     `all`). Leave it unset unless another container takes the rest: a job
+     type nobody claims stays queued.
 3. **Commerce Sync Worker** — REQUIRED for any workspace with a connected
    store. Without it a newly paired store stays stuck: `commerce_sync_jobs`
    holds an `initial_sync` row that nothing ever claims, so the product

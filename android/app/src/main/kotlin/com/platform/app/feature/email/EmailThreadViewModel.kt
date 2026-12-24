@@ -111,7 +111,12 @@ class EmailThreadViewModel(
                         runCatching { api.setEmailThreadRead(workspace, id, isRead = true, mailbox = mailbox) }
                     }
                 }
-                .onFailure { _state.value = EmailThreadState.Failed(it.displayText(language())) }
+                .onFailure {
+                    if (workspace != workspaceId || id != threadId) return@onFailure
+                    // A mail on screen stays there when it could not be read again.
+                    if (_state.value is EmailThreadState.Loaded) return@onFailure
+                    _state.value = EmailThreadState.Failed(it.displayText(language()))
+                }
         }
     }
 
@@ -155,8 +160,8 @@ class EmailThreadViewModel(
      * Who a reply goes to.
      *
      * The last person who wrote in, which is what "reply" means to everyone
-     * who has ever used a mail client. Falling back to the thread's
-     * participants covers a thread we only ever sent to.
+     * who has ever used a mail client. In a thread we only ever sent to,
+     * whoever the last mail went to; then the thread's participants.
      */
     fun recipients(mailbox: String?): List<String> {
         // Bare addresses: Gmail's senders arrive as `Name <a@b>`, and the
@@ -165,6 +170,7 @@ class EmailThreadViewModel(
         messages.lastOrNull { !it.isOutbound }?.fromAddress
             ?.let(EmailComposeViewModel::address)?.takeIf { it.isNotEmpty() }
             ?.let { return listOf(it) }
+        EmailComposeViewModel.sentTo(messages, mailbox).takeIf { it.isNotEmpty() }?.let { return it }
 
         val all = _thread.value?.participants.orEmpty()
             .map { EmailComposeViewModel.address(it.email) }

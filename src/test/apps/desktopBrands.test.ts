@@ -29,6 +29,11 @@ function merged(files: string[]): Record<string, Record<string, string>> {
   return out;
 }
 
+/** Bale is a channel of the Iranian edition only (shared/edition.ts). */
+const IRANIAN_CHANNEL = /\bBale\b|(?<![\p{L}\u200c])بله(?![\p{L}\u200c])/u;
+/** Lines RESPOK words differently for what it offers, not for its name. */
+const EDITION_LINES = ['loginFeatureInbox'];
+
 /** Every line that names WebYar must have RESPOK's wording, which never names WebYar. */
 function expectCovered(base: Record<string, Record<string, string>>, overlay: Record<string, Record<string, string>>) {
   for (const [lang, lines] of Object.entries(base)) {
@@ -41,7 +46,7 @@ function expectCovered(base: Record<string, Record<string, string>>, overlay: Re
     for (const [key, text] of Object.entries(lines)) {
       expect(base[lang]?.[key], `${lang}.${key} is not a line of the base table`).toBeDefined();
       expect(WEBYAR.test(text), `${lang}.${key}: ${text}`).toBe(false);
-      expect(text).toMatch(/RESPOK/);
+      if (!EDITION_LINES.includes(key)) expect(text).toMatch(/RESPOK/);
     }
   }
 }
@@ -63,6 +68,17 @@ describe('RESPOK wording', () => {
     for (const [lang, lines] of Object.entries(json(SHARED_RESPOK))) {
       for (const key of Object.keys(lines)) {
         if (mac[lang]?.[key] !== undefined) expect(macRespok[lang]?.[key], `${lang}.${key}`).toBeDefined();
+      }
+    }
+  });
+
+  it('offers no channel of the Iranian edition', () => {
+    for (const lang of ['en', 'fa', 'tr']) {
+      const shown = { ...json(SHARED)[lang], ...merged(MAC)[lang], ...json(SHARED_RESPOK)[lang], ...json(MAC_RESPOK)[lang] };
+      for (const [key, text] of Object.entries(shown)) {
+        // The channel's own name, shown beside a conversation that came through it.
+        if (key === 'channelBale') continue;
+        expect(IRANIAN_CHANNEL.test(text), `${lang}.${key}: ${text}`).toBe(false);
       }
     }
   });

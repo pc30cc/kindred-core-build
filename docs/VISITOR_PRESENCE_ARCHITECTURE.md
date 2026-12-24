@@ -48,9 +48,21 @@ v2 inverts the direction: **Postgres proposes, Centrifugo confirms.**
 | May this heartbeat skip its write? | The per-session `presence_lease`, verified server-side |
 | What page are they on, what did they do? | Postgres — always |
 
-There is exactly one resolver. The Visitors list and
-`/api/visitors/presence-by-conversation` both go through
-`resolveVisitorPresenceForSessions()` + `applyVisitorPresence()`.
+There is exactly one resolver. The Visitors list, a visitor's own card
+(`GET /api/visitor-intel/:id`) and
+`/api/visitor-intel/presence-by-conversation` (the Inbox) all go through
+`resolveVisitorPresenceForSessions()` + `visitorStatus()`
+(`server/services/visitors/intelligence.ts`), and Web Analytics' live visitor
+count asks the same resolver. The stored status ages
+(`mergeStatus()`: online, then idle, then offline) only where realtime cannot
+tell; where it can, a visitor who is not connected is offline. The browser
+shows that answer as it is and never ages it by `updated_at`.
+
+A session has one `visitor_presence` row (unique index
+`visitor_presence_session_unique`, migration 326). The chat widget and the
+call widget of one page start it at the same moment; the insert that comes
+second is refused and updates the row that is there
+(`upsertVisitorPresence()`, `server/services/widget/crossWidgetIdentity.ts`).
 
 ## Write discipline is per session, not per workspace
 

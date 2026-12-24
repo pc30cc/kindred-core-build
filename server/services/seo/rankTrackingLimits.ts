@@ -16,6 +16,8 @@
  * money.
  */
 import type { ServerConfig } from '../../config.js';
+import { checkModuleAccess } from '../../middleware/featureGating.js';
+import { isUnreadableEntitlementReason } from '../billing/entitlementParse.js';
 import { readServicePlanInfo, registryLimits, servicePlanIdentity } from '../billing/servicePlanLimits.js';
 import { getServiceClient } from '../../supabase.js';
 
@@ -41,12 +43,37 @@ export async function resolveRankTrackingLimits(config: ServerConfig, workspaceI
   return { ...servicePlanIdentity(info), limits: registryLimits(info, SEO_RANK_TRACKING_PLAN_KEYS) };
 }
 
-export async function countActiveTrackedKeywords(config: ServerConfig, websiteId: string): Promise<number> {
-  const sb = getServiceClient(config);
-  const { count } = await sb
+export type RankTrackingRefusal = 'module_not_available' | 'max_keywords_reached';
+
+/**
+ * Why the plan in force does not cover checking this keyword, or null when it
+ * does. A keyword stays on the list when the plan ends or gets smaller: it is
+ * not checked while the plan has no rank tracking, and of a list longer than
+ * the plan's number the oldest are checked. A plan that cannot be read is an
+ * error, not a yes: every check is a paid vendor call.
+ */
+export async function rankTrackingRefusal(
+  config: ServerConfig,
+  row: { workspace_id: string; website_id: string; created_at: string },
+  limits: SeoRankTrackingLimits,
+): Promise<RankTrackingRefusal | null> {
+  for (const module of ['seo', 'seo_rank_tracking']) {
+    const access = await checkModuleAccess(config.supabaseUrl, config.supabaseServiceRoleKey, row.workspace_id, module, {
+      selfHostBillingUnlimited: config.selfHostBillingUnlimited === true,
+    });
+    if (access.allowed) continue;
+    if (isUnreadableEntitlementReason(access.reason)) throw new Error('rank_tracking_plan_unreadable');
+    return 'module_not_available';
+  }
+  const max = limits.seo_rank_tracking_max_keywords;
+  if (max === 0) return 'module_not_available';
+  if (max < 0) return null;
+  const { count, error } = await getServiceClient(config)
     .from('seo_tracked_keywords')
     .select('id', { count: 'exact', head: true })
-    .eq('website_id', websiteId)
-    .eq('is_active', true);
-  return count || 0;
+    .eq('website_id', row.website_id)
+    .eq('is_active', true)
+    .lt('created_at', row.created_at);
+  if (error) throw new Error(`rank_tracking_count_failed: ${error.message}`);
+  return (count || 0) >= max ? 'max_keywords_reached' : null;
 }

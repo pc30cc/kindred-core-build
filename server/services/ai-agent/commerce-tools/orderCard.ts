@@ -49,6 +49,8 @@ export interface OrderStatusCard {
 /** What the card needs of a store order: a full order, or a summary with the plugin's optional item fields. */
 export interface StoreOrderInput {
   externalId: unknown;
+  /** The number the customer knows it by, where the store sends one: the one drawn. */
+  number?: unknown;
   status: OrderStatus | string;
   lineItems?: CommerceOrderLineItem[] | null;
   itemSummary?: string | null;
@@ -141,7 +143,7 @@ function otherLines(count: number): number {
 export function orderCardFromStore(order: StoreOrderInput | null | undefined, tracking: TrackingResult | null | undefined): OrderStatusCard | null {
   try {
     if (!order) return null;
-    const number = orderNumber(order.externalId);
+    const number = orderNumber(order.number ?? order.externalId);
     if (!number) return null;
     const lines = Array.isArray(order.lineItems) ? order.lineItems.filter((l) => l && typeof l === 'object') : null;
     let summary: string | null;

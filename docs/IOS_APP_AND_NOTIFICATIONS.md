@@ -126,6 +126,11 @@ translated and a CI check could reuse the same verdicts without the prose.
   app registers the matching `UNNotificationCategory` in
   `ios/Webyar/Sources/Core/Push/PushController.swift`. An id that exists on only one side
   produces a banner with no buttons — never a crash.
+- **Mentions** come from internal notes: a colleague whose full name the note
+  says, or `@` and the first name (`server/services/noteMentions.ts`), is told
+  "X mentioned you" also under "Only when I am mentioned", with notes switched
+  off, and (unless this policy says otherwise) in quiet hours. The payload's
+  `type` stays `internal_note`.
 - **Templates** are per event type and per locale, with a separate variant for
   a recipient who turned previews off. That private variant is the text that
   reaches a locked screen, so it must never contain the message body.
@@ -144,7 +149,9 @@ action back. `REPLY` is a **foreground** action: a
 background send would need a notification service extension, and a button that
 silently fails is worse than one that opens the thread. The typed text arrives
 as `inputValue` and is sent with an idempotency key, so a replayed action event
-sends exactly once.
+sends exactly once. A reply that does not go opens the thread with its words
+back in the composer and an alert saying why; sent from there unchanged, it
+carries the same key.
 
 ## Building
 

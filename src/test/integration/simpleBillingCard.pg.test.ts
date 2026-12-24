@@ -1315,6 +1315,29 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
     await invariants('S15 refund');
   });
 
+  it('S15 a refund of a card renewal reported before the renewal itself is delivered again until the renewal is recorded', async () => {
+    const ws = await newWorkspace('Card S15 refund first');
+    const { subId, cardId } = await buyWithCard(ws, 'pro');
+    await toPaddleDate(ws, subId, MINUTE);
+    const renewal = fake.transactionsOf(subId).find((x) => x.origin === 'subscription_recurring')!;
+    fake.adjust(renewal.id, 'refund');
+    const early = await fake.deliver({ only: (e) => e.event.event_type === 'adjustment.updated' });
+    expect(early.map((r) => r.status)).toEqual([500]);
+    expect(await q(`SELECT 1 FROM public.billing_account_payments WHERE provider_ref = $1`, [renewal.id])).toEqual([]);
+
+    // The renewal's own notifications, then the refund again: recorded, and taken back.
+    await settle();
+    expect(await one(`SELECT status, refunded_minor FROM public.billing_account_payments WHERE provider_ref = $1`, [renewal.id]))
+      .toMatchObject({ status: 'succeeded', refunded_minor: '2900' });
+    expect(await accountOf(ws)).toMatchObject({ auto_renew: false, next_period_prepaid_minor: null, balance_minor: '0' });
+    expect(await cardRow(cardId)).toMatchObject({ status: 'active', cancel_intent: 'period_end' });
+    await toPeriodEnd(ws, MINUTE);
+    expect((await dueJob()).errors).toEqual([]);
+    await settle();
+    await noChargeAfter(ws, subId);
+    await invariants('S15 refund first');
+  });
+
   it('S15 a stray renewal on a period already paid, refunded: auto-renew stays on, and the next period renews as usual', async () => {
     const ws = await newWorkspace('Card S15 stray');
     const { subId, cardId } = await buyWithCard(ws, 'pro');

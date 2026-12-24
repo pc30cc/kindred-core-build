@@ -68,11 +68,17 @@ final class AnalyticsViewModelTests: XCTestCase {
 
     // MARK: - Ranges
 
-    func testRangesCountBackFromTodayInUTC() {
+    func testRangesCountBackFromToday() {
         XCTAssertEqual(AnalyticsRange.week.bounds(now: noon), AnalyticsDateRange(start: "2026-09-21", end: "2026-09-27"))
         XCTAssertEqual(AnalyticsRange.week.previousBounds(now: noon), AnalyticsDateRange(start: "2026-09-14", end: "2026-09-20"))
         XCTAssertEqual(AnalyticsRange.month.bounds(now: noon).start, "2026-08-31")
         XCTAssertEqual(AnalyticsRange.quarter.bounds(now: noon).start, "2026-06-30")
+    }
+
+    /// 21:00 UTC is half past midnight in Tehran: today is the brand's day, not UTC's or the phone's.
+    func testTodayIsTheBrandsDay() {
+        let late = noon.addingTimeInterval(9 * 3600)
+        XCTAssertEqual(AnalyticsRange.week.bounds(now: late).end, AppBrand.id == "respok" ? "2026-09-27" : "2026-09-28")
     }
 
     func testChangeIsRelativeToThePeriodBefore() {
@@ -207,5 +213,23 @@ final class AnalyticsViewModelTests: XCTestCase {
         XCTAssertEqual(AnalyticsFormat.country("Türkiye", .en).flag, "🇹🇷")
         XCTAssertEqual(AnalyticsFormat.day("2026-09-27").map { Int($0.timeIntervalSince1970) }, 1_790_467_200)
         XCTAssertFalse(AnalyticsFormat.percent(0.004, .en).hasPrefix("0%"), "a small share is not rounded to nothing")
+    }
+
+    /// The server counts in UTC days, so a day is drawn, named and picked at
+    /// its UTC noon, wherever the phone is.
+    func testTheTrendsDaysAreTheServersDays() throws {
+        let days = try (20...26).map { try XCTUnwrap(AnalyticsFormat.day("2026-09-\($0)")) }
+        let named = AnalyticsFormat.axisDays(days)
+        XCTAssertEqual(named, [20, 22, 24, 26].compactMap { AnalyticsFormat.day("2026-09-\($0)") }.map(AnalyticsFormat.middle(of:)))
+        XCTAssertEqual(
+            named.map { AnalyticsFormat.dayLabel($0, .en) },
+            [days[0], days[2], days[4], days[6]].map { AnalyticsFormat.dayLabel($0, .en) }
+        )
+        XCTAssertEqual(AnalyticsFormat.middle(of: days[0]).timeIntervalSince(days[0]), 12 * 3600)
+
+        let quarter = (0..<90).map { days[0].addingTimeInterval(Double($0) * 86_400) }
+        XCTAssertEqual(AnalyticsFormat.axisDays(quarter).count, 4)
+        XCTAssertEqual(AnalyticsFormat.axisDays([days[0]]).count, 1)
+        XCTAssertEqual(AnalyticsFormat.axisDays([]), [])
     }
 }

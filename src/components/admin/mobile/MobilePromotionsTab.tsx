@@ -26,6 +26,7 @@ import {
   SettingsSection, FieldGrid, TextField, TextAreaField, SwitchField,
 } from '@/components/admin/settings/SettingsFields';
 import type { MobileAppSettings } from '@/hooks/useMobileApp';
+import { pacingInvalid } from './fieldRules';
 
 const LOCALES = ['en', 'fa', 'tr'] as const;
 type Locale = (typeof LOCALES)[number];
@@ -173,6 +174,7 @@ export function MobilePromotionsTab({
             hint={t('admin.mobileApp.promotions.intervalHint') as string}
             value={String(draft.ads_min_interval_minutes ?? 360)}
             onChange={(v) => set({ ads_min_interval_minutes: Number(v) || 0 })}
+            invalid={pacingInvalid(draft.ads_min_interval_minutes ?? 360, 'ads_min_interval_minutes')}
             type="number"
             dir="ltr"
           />
@@ -181,6 +183,7 @@ export function MobilePromotionsTab({
             hint={t('admin.mobileApp.promotions.perDayHint') as string}
             value={String(draft.ads_max_per_day ?? 3)}
             onChange={(v) => set({ ads_max_per_day: Number(v) || 0 })}
+            invalid={pacingInvalid(draft.ads_max_per_day ?? 3, 'ads_max_per_day')}
             type="number"
             dir="ltr"
           />
@@ -189,6 +192,7 @@ export function MobilePromotionsTab({
             hint={t('admin.mobileApp.promotions.afterLaunchesHint') as string}
             value={String(draft.ads_start_after_launches ?? 2)}
             onChange={(v) => set({ ads_start_after_launches: Number(v) || 0 })}
+            invalid={pacingInvalid(draft.ads_start_after_launches ?? 2, 'ads_start_after_launches')}
             type="number"
             dir="ltr"
           />

@@ -17,6 +17,9 @@
  *    dedupe_key = `${type}:${messageId}`) with a UNIQUE index: a provider
  *    re-delivery or an internal retry produces zero extra visible
  *    notifications.
+ *  • Bounded per person: past the Super Admin's ceiling a minute, one more of
+ *    what they were already told of is recorded as suppressed and not sent; a
+ *    call, and the first word of a conversation, always go (claimDispatch).
  *  • Multi-device fanout with independent failures: a dead token on one phone
  *    is disabled and never blocks the others.
  *  • Payloads carry identifiers only — routing hints, never authorization.
@@ -34,6 +37,7 @@ import { sendApnsAlert, isApnsConfigured, nativeBundleId } from './apns.js';
 import { listActiveDevices, disableToken, type PushDeviceRow } from './devices.js';
 import { resolveRecipients, unreadBadgeCount, type PushEventType, type Recipient } from './recipients.js';
 import { contactDisplayName, type NamedContact } from './contactName.js';
+import { cutText } from '../../../shared/cutText.js';
 import {
   DEFAULT_CATEGORIES,
   loadPushPlatformSettings,
@@ -63,6 +67,7 @@ export interface InboundPushInput {
   channel?: string | null;
   eventType?: PushEventType;
   actorId?: string | null;
+  /** Who an internal note names (services/noteMentions.ts). */
   mentionedUserIds?: string[];
   attachmentCount?: number;
   /** The workspace's name, for templates that use `{{workspace}}`. */
@@ -372,32 +377,36 @@ export async function notifyInboundMessage(
 
       // Idempotency gate: the UNIQUE index rejects the second attempt for the
       // same (workspace, user, message) — that rejection IS the suppression.
-      const { error: claimError } = await sb.from('push_dispatch_log').insert({
+      const claimed = await claimDispatch(config, policy, {
         workspace_id: input.workspaceId,
         user_id: recipient.userId,
         conversation_id: input.conversationId,
         message_id: input.messageId,
         notification_type: eventType,
         dedupe_key: dedupeKey,
-        status: 'attempted',
       });
-      if (claimError) continue; // duplicate (or logging outage) → stay silent
+      if (!claimed) continue; // duplicate, over the ceiling (or logging outage) → stay silent
 
       const badge = policy.badge_enabled
         ? await unreadBadgeCount(config, recipient.userId, input.workspaceId)
         : undefined;
+      // The colleague a note names reads that they were mentioned; everyone
+      // else it reaches reads that there is a note.
+      const told: PushEventType = eventType === 'internal_note' && input.mentionedUserIds?.includes(recipient.userId)
+        ? 'mention'
+        : eventType;
       const { title, body } = renderContent(
         { ...content, senderName: senderFor(recipient.locale) },
-        eventType,
+        told,
         recipient.preview,
         policy,
         recipient.locale,
       );
-      const apns = apnsDeliveryFor(policy, eventType, input);
+      const apns = apnsDeliveryFor(policy, told, input);
 
       const collapseId = policy.collapse_enabled ? `conv-${input.conversationId}` : undefined;
 
-      const { accepted, failed } = await deliver(config, recipient, devices, {
+      const outcome = await deliver(config, recipient, devices, {
         title,
         body,
         data,
@@ -413,9 +422,7 @@ export async function notifyInboundMessage(
         recipient.userId,
         dedupeKey,
         devices.length,
-        accepted,
-        failed,
-        accepted > 0 ? 'sent' : 'failed',
+        outcome,
       );
     }
   } catch (err) {
@@ -477,16 +484,15 @@ export async function notifyTeamMessage(config: ServerConfig, input: TeamPushInp
 
     const sb = getServiceClient(config);
     const dedupeKey = `${eventType}:${input.messageId}`;
-    const { error: claimError } = await sb.from('push_dispatch_log').insert({
+    const claimed = await claimDispatch(config, policy, {
       workspace_id: input.workspaceId,
       user_id: recipient.userId,
       conversation_id: null,
       message_id: input.messageId,
       notification_type: eventType,
       dedupe_key: dedupeKey,
-      status: 'attempted',
     });
-    if (claimError) return; // duplicate (or logging outage) → stay silent
+    if (!claimed) return; // duplicate, over the ceiling (or logging outage) → stay silent
 
     const { data: sender } = await sb
       .from('profiles')
@@ -507,7 +513,7 @@ export async function notifyTeamMessage(config: ServerConfig, input: TeamPushInp
       : undefined;
     // One thread per colleague, as the app shows them.
     const thread = `team-${input.senderId}`;
-    const { accepted, failed } = await deliver(config, recipient, devices, {
+    const outcome = await deliver(config, recipient, devices, {
       title,
       body,
       data: {
@@ -528,9 +534,7 @@ export async function notifyTeamMessage(config: ServerConfig, input: TeamPushInp
       recipient.userId,
       dedupeKey,
       devices.length,
-      accepted,
-      failed,
-      accepted > 0 ? 'sent' : 'failed',
+      outcome,
     );
   } catch (err) {
     // A team message is already saved and on its way over realtime.
@@ -613,16 +617,15 @@ export async function notifyTeamCallMissed(config: ServerConfig, input: TeamCall
 
     const sb = getServiceClient(config);
     const dedupeKey = `${eventType}:${input.callId}`;
-    const { error: claimError } = await sb.from('push_dispatch_log').insert({
+    const claimed = await claimDispatch(config, policy, {
       workspace_id: input.workspaceId,
       user_id: recipient.userId,
       conversation_id: null,
       message_id: null,
       notification_type: eventType,
       dedupe_key: dedupeKey,
-      status: 'attempted',
     });
-    if (claimError) return; // duplicate (or logging outage) → stay silent
+    if (!claimed) return; // duplicate, over the ceiling (or logging outage) → stay silent
 
     const { data: caller } = await sb
       .from('profiles')
@@ -637,7 +640,7 @@ export async function notifyTeamCallMissed(config: ServerConfig, input: TeamCall
     const badge = policy.badge_enabled
       ? await unreadBadgeCount(config, recipient.userId, input.workspaceId)
       : undefined;
-    const { accepted, failed } = await deliver(config, recipient, devices, {
+    const outcome = await deliver(config, recipient, devices, {
       title,
       body,
       data: {
@@ -660,9 +663,7 @@ export async function notifyTeamCallMissed(config: ServerConfig, input: TeamCall
       recipient.userId,
       dedupeKey,
       devices.length,
-      accepted,
-      failed,
-      accepted > 0 ? 'sent' : 'failed',
+      outcome,
     );
   } catch (err) {
     // The call is already over; nothing to undo.
@@ -741,18 +742,16 @@ export async function notifySupportReply(config: ServerConfig, input: SupportRep
     const devices = await listActiveDevices(config, [recipient.userId]);
     if (!devices.length) return;
 
-    const sb = getServiceClient(config);
     const dedupeKey = `${eventType}:${input.messageId}`;
-    const { error: claimError } = await sb.from('push_dispatch_log').insert({
+    const claimed = await claimDispatch(config, policy, {
       workspace_id: input.workspaceId,
       user_id: recipient.userId,
       conversation_id: null,
       message_id: input.messageId,
       notification_type: eventType,
       dedupe_key: dedupeKey,
-      status: 'attempted',
     });
-    if (claimError) return; // duplicate (or logging outage) → stay silent
+    if (!claimed) return; // duplicate, over the ceiling (or logging outage) → stay silent
 
     const { title, body } = renderSupportContent(
       { senderName: input.senderName, text: input.text },
@@ -760,7 +759,7 @@ export async function notifySupportReply(config: ServerConfig, input: SupportRep
       recipient.locale,
     );
     const thread = `support-${input.threadId}`;
-    const { accepted, failed } = await deliver(config, recipient, devices, {
+    const outcome = await deliver(config, recipient, devices, {
       title,
       body,
       data: {
@@ -780,9 +779,7 @@ export async function notifySupportReply(config: ServerConfig, input: SupportRep
       recipient.userId,
       dedupeKey,
       devices.length,
-      accepted,
-      failed,
-      accepted > 0 ? 'sent' : 'failed',
+      outcome,
     );
   } catch (err) {
     // The reply is already saved and on its way over realtime.
@@ -833,7 +830,6 @@ async function pushToRecipients(
 ): Promise<void> {
   const { policy } = input;
   if (!input.recipients.length) return;
-  const sb = getServiceClient(config);
   const devicesByUser = new Map<string, PushDeviceRow[]>();
   for (const device of await listActiveDevices(config, input.recipients.map((r) => r.userId))) {
     const list = devicesByUser.get(device.user_id);
@@ -843,22 +839,21 @@ async function pushToRecipients(
   for (const recipient of input.recipients) {
     const devices = devicesByUser.get(recipient.userId) ?? [];
     if (!devices.length) continue;
-    const { error: claimError } = await sb.from('push_dispatch_log').insert({
+    const claimed = await claimDispatch(config, policy, {
       workspace_id: input.workspaceId,
       user_id: recipient.userId,
       conversation_id: input.conversationId ?? null,
       message_id: input.messageId ?? null,
       notification_type: input.eventType,
       dedupe_key: input.dedupeKey,
-      status: 'attempted',
     });
-    if (claimError) continue;
+    if (!claimed) continue;
 
     const badge = policy.badge_enabled
       ? await unreadBadgeCount(config, recipient.userId, input.workspaceId)
       : undefined;
     const { title, body } = input.render(recipient);
-    const { accepted, failed } = await deliver(config, recipient, devices, {
+    const outcome = await deliver(config, recipient, devices, {
       title,
       body,
       data: input.data,
@@ -867,7 +862,7 @@ async function pushToRecipients(
       apns: apnsDeliveryFor(policy, input.eventType, { workspaceId: input.workspaceId, conversationId: input.thread }),
       androidChannelId: policy.android_channel_id,
     });
-    await finish(config, input.workspaceId, recipient.userId, input.dedupeKey, devices.length, accepted, failed, accepted > 0 ? 'sent' : 'failed');
+    await finish(config, input.workspaceId, recipient.userId, input.dedupeKey, devices.length, outcome);
   }
 }
 
@@ -1219,6 +1214,74 @@ interface Outgoing {
   androidChannelId?: string;
 }
 
+/** How far back `throttle_per_user_per_minute` looks. */
+const THROTTLE_WINDOW_MS = 60_000;
+
+/** Somebody called and got no answer: said once per call, so no ceiling holds it back. */
+const NEVER_THROTTLED: ReadonlySet<PushEventType> = new Set<PushEventType>(['team_call_missed', 'callback_request']);
+
+/**
+ * Takes this event for this person: true when it is theirs to be sent now.
+ *
+ * The row is the idempotency gate (its UNIQUE index refuses the second
+ * attempt), and the ceiling of notifications per person per minute (Super
+ * Admin → Notifications → Policy) is read before it: an event past it is
+ * written down as suppressed and not sent. Only what went to a phone counts,
+ * so a steady stream still gets the ceiling's number through each minute, and
+ * a minute of failed sends holds nothing back.
+ *
+ * Past the ceiling only a repeat is held: something of the same kind, about
+ * the same conversation, was sent in that minute. One talkative visitor never
+ * keeps another one's first message, a chat just assigned or a colleague's
+ * first word from the phone. A missed call always goes. A count that fails
+ * sends.
+ */
+async function claimDispatch(
+  config: ServerConfig,
+  policy: PushPlatformSettings,
+  row: {
+    workspace_id: string;
+    user_id: string;
+    conversation_id: string | null;
+    message_id: string | null;
+    notification_type: PushEventType;
+    dedupe_key: string;
+  },
+): Promise<boolean> {
+  const sb = getServiceClient(config);
+  const ceiling = Number(policy.throttle_per_user_per_minute);
+  let throttled = false;
+  if (ceiling > 0 && !NEVER_THROTTLED.has(row.notification_type)) {
+    const lastMinute = () => sb
+      .from('push_dispatch_log')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', row.user_id)
+      .in('status', ['attempted', 'sent'])
+      .gt('created_at', new Date(Date.now() - THROTTLE_WINDOW_MS).toISOString());
+    const all = await lastMinute();
+    if (!all.error && (all.count ?? 0) >= ceiling) {
+      const alike = lastMinute().eq('notification_type', row.notification_type);
+      const told = await (row.conversation_id ? alike.eq('conversation_id', row.conversation_id) : alike);
+      throttled = !told.error && (told.count ?? 0) > 0;
+    }
+  }
+  const { error } = await sb.from('push_dispatch_log').insert({
+    ...row,
+    ...(throttled ? { status: 'suppressed', suppressed_reason: 'throttled' } : { status: 'attempted' }),
+  });
+  return !error && !throttled;
+}
+
+/** What a send came to on one person's devices, and why the first one that failed did. */
+interface DeliveryOutcome {
+  accepted: number;
+  failed: number;
+  error?: string;
+}
+
+/** The longest title that is sent: a name is shorter, and an oversized message is refused whole. */
+const MAX_TITLE = 180;
+
 /**
  * Sends [message] to each of [recipient]'s devices, independently: a dead
  * token on one phone is disabled and never blocks the others.
@@ -1228,9 +1291,11 @@ async function deliver(
   recipient: Recipient,
   devices: PushDeviceRow[],
   message: Outgoing,
-): Promise<{ accepted: number; failed: number }> {
+): Promise<DeliveryOutcome> {
   let accepted = 0;
   let failed = 0;
+  let error: string | undefined;
+  const title = truncate(message.title, MAX_TITLE);
   for (const device of devices) {
     // The row says which door. Both transports answer with the same three
     // things that matter here — did it go, is the address dead, what did
@@ -1238,7 +1303,7 @@ async function deliver(
     const outcome = device.transport === 'apns'
       ? await sendApnsAlert({
           token: device.push_token,
-          title: message.title,
+          title,
           body: message.body,
           data: message.data,
           badge: message.badge,
@@ -1249,7 +1314,7 @@ async function deliver(
         })
       : await sendFcmMessage({
           token: device.push_token,
-          title: message.title,
+          title,
           body: message.body,
           data: message.data,
           badge: message.badge,
@@ -1262,6 +1327,8 @@ async function deliver(
       accepted += 1;
     } else {
       failed += 1;
+      const reason = ('reason' in outcome ? outcome.reason : 'error' in outcome ? outcome.error : undefined) || 'unknown';
+      error ??= `${device.transport} ${outcome.status ?? 0}: ${reason}`.slice(0, 300);
       if (outcome.unregistered) {
         await disableToken(
           config,
@@ -1283,7 +1350,7 @@ async function deliver(
       }
     }
   }
-  return { accepted, failed };
+  return { accepted, failed, error };
 }
 
 async function finish(
@@ -1292,18 +1359,17 @@ async function finish(
   userId: string,
   dedupeKey: string,
   deviceCount: number,
-  accepted: number,
-  failed: number,
-  status: string,
+  outcome: DeliveryOutcome,
 ): Promise<void> {
   const sb = getServiceClient(config);
   await sb
     .from('push_dispatch_log')
     .update({
       device_count: deviceCount,
-      accepted_count: accepted,
-      failed_count: failed,
-      status,
+      accepted_count: outcome.accepted,
+      failed_count: outcome.failed,
+      status: outcome.accepted > 0 ? 'sent' : 'failed',
+      ...(outcome.error ? { error: outcome.error } : {}),
     })
     .eq('workspace_id', workspaceId)
     .eq('user_id', userId)
@@ -1401,5 +1467,5 @@ function apnsDeliveryFor(
 }
 
 function truncate(value: string, max = 180): string {
-  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+  return value.length > max ? `${cutText(value, max - 1)}…` : value;
 }

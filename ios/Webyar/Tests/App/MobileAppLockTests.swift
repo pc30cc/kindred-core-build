@@ -402,27 +402,23 @@ final class MobileAppLockTests: XCTestCase {
     /// reports every push first, then ends one that may not ring).
     func testARingForALockedWorkspaceDoesNotRing() throws {
         let ring = try ring(workspaceID: "w-lock")
-        let now = ring.expiresAt.addingTimeInterval(-30)
         MobileAppLock.record(workspaceID: "w-lock", locked: true, defaults: suite)
         let locked = MobileAppLock.isLocked(workspaceID: ring.workspaceID, defaults: suite)
-        XCTAssertFalse(ring.mayRing(now: now, holdsAudio: false, signedIn: true, workspaceLocked: locked))
+        XCTAssertFalse(ring.mayRing(holdsAudio: false, signedIn: true, workspaceLocked: locked))
     }
 
     func testARingForAnotherWorkspaceStillRings() throws {
         MobileAppLock.record(workspaceID: "w-lock", locked: true, defaults: suite)
         let ring = try ring(workspaceID: "w-open")
-        let now = ring.expiresAt.addingTimeInterval(-30)
         let locked = MobileAppLock.isLocked(workspaceID: ring.workspaceID, defaults: suite)
         XCTAssertFalse(locked)
-        XCTAssertTrue(ring.mayRing(now: now, holdsAudio: false, signedIn: true, workspaceLocked: locked))
+        XCTAssertTrue(ring.mayRing(holdsAudio: false, signedIn: true, workspaceLocked: locked))
     }
 
     /// The lock is one more reason among the ones a ring already had.
     func testTheOtherReasonsStillEndARing() throws {
         let ring = try ring(workspaceID: "w-open")
-        let now = ring.expiresAt.addingTimeInterval(-30)
-        XCTAssertFalse(ring.mayRing(now: ring.expiresAt, holdsAudio: false, signedIn: true, workspaceLocked: false), "ran out")
-        XCTAssertFalse(ring.mayRing(now: now, holdsAudio: true, signedIn: true, workspaceLocked: false), "another call")
-        XCTAssertFalse(ring.mayRing(now: now, holdsAudio: false, signedIn: false, workspaceLocked: false), "nobody here")
+        XCTAssertFalse(ring.mayRing(holdsAudio: true, signedIn: true, workspaceLocked: false), "another call")
+        XCTAssertFalse(ring.mayRing(holdsAudio: false, signedIn: false, workspaceLocked: false), "nobody here")
     }
 }

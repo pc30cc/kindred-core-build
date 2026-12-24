@@ -9,7 +9,7 @@ async function get<T>(path: string): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, { credentials: 'include' });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(body.error || `API error: ${res.status}`);
+    throw Object.assign(new Error(body.error || `API error: ${res.status}`), { status: res.status });
   }
   return res.json();
 }

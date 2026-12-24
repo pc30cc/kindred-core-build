@@ -17,13 +17,13 @@ internal data class MailName(val name: String?, val email: String) {
     val display: String get() = name ?: email
 
     companion object {
-        private val NAMED = Regex("^\\s*\"?([^\"<]*?)\"?\\s*<([^>]+)>\\s*$")
-
         fun parse(raw: String?): MailName {
             val value = raw.orEmpty().trim()
-            val match = NAMED.matchEntire(value)
-                ?: return MailName(null, value)
-            return MailName(match.groupValues[1].trim().takeIf { it.isNotEmpty() }, match.groupValues[2].trim())
+            val open = value.indexOf('<')
+            val email = if (open >= 0 && value.endsWith('>')) value.substring(open + 1, value.length - 1) else ""
+            val name = value.substring(0, open.coerceAtLeast(0)).trim().removePrefix("\"").removeSuffix("\"")
+            if (email.isEmpty() || '>' in email || '"' in name) return MailName(null, value)
+            return MailName(name.trim().takeIf { it.isNotEmpty() }, email.trim())
         }
     }
 }
@@ -76,6 +76,33 @@ object EmailReader {
         return runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
+    /**
+     * What the page may load and do, said before anything of a mail stands on
+     * it: pictures and web fonts, its styles, and nothing else — no frame, no
+     * form sent anywhere, no other base address.
+     */
+    private const val POLICY = "default-src 'none'; img-src https: http: data:; font-src https: http: data:; " +
+        "style-src 'unsafe-inline'; form-action 'none'; frame-src 'none'; base-uri 'none'"
+
+    /**
+     * The box each mail stands in.
+     *
+     * An `<object>` with nothing to load draws what is inside it, and to the
+     * browser's parser it is a wall: no end tag inside one closes anything
+     * outside it, however the tags before it were nested. [MailHtml] never
+     * lets a mail write an `<object>` of its own and closes every table, so
+     * the only thing that ends the box is [BOX_CLOSE].
+     *
+     * It carries no class of the mail's, so no rule of the mail's stylesheet
+     * names it: what the mail says about its own page (`body{position:fixed}`)
+     * stays inside.
+     */
+    private const val BOX_OPEN = "<object class=\"w-c\" role=\"group\">"
+    private const val BOX_CLOSE = "</object>"
+
+    /**
+     * Synchronous and as long as the mail: call it off the main thread.
+     */
     fun document(
         subject: String?,
         messages: List<EmailMessageView>,
@@ -88,6 +115,7 @@ object EmailReader {
         // the sender's face and the subject on the left. A mail's own text
         // keeps its direction — a Persian mail still reads right to left.
         out.append("<!doctype html><html dir=\"ltr\"><head><meta charset=\"utf-8\">")
+            .append("<meta http-equiv=\"Content-Security-Policy\" content=\"").append(POLICY).append("\">")
             .append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
             .append("<style>").append(CSS).append(SIDE).append(FIT).append("</style></head><body>")
 
@@ -171,7 +199,7 @@ object EmailReader {
     private fun scopeOf(index: Int) = "m$index"
 
     private fun body(out: StringBuilder, m: EmailMessageView, language: Language, scope: String) {
-        out.append("<div class=\"w-b ").append(scope).append("\" dir=\"auto\">")
+        out.append(BOX_OPEN).append("<div class=\"w-b ").append(scope).append("\" dir=\"auto\">")
         val html = m.htmlBody?.takeIf { it.isNotBlank() }
         if (html != null) {
             out.append(sanitize(html, m.attachments.orEmpty(), scope))
@@ -187,7 +215,7 @@ object EmailReader {
                     .append("</summary><pre class=\"w-t\">").append(escape(quoted)).append("</pre></details>")
             }
         }
-        out.append("</div>")
+        out.append("</div>").append(BOX_CLOSE)
         // Inline pictures are part of the body, not files to open.
         val files = m.attachments.orEmpty().filter { !isInline(it, html) }
         if (files.isNotEmpty()) {
@@ -255,25 +283,6 @@ object EmailReader {
 
     // MARK: - The mail's own HTML
 
-    private val DROP_WITH_CONTENT = Regex(
-        "<(script|iframe|frameset|frame|object|applet|noembed|textarea|select|template|title)\\b[^>]*>.*?</\\1\\s*>",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-    )
-    private val DROP_TAG = Regex(
-        "</?(script|iframe|frameset|frame|object|applet|embed|meta|base|link|form|input|button|textarea|select|option|html|head|body|title|xmp|plaintext)\\b[^>]*>",
-        RegexOption.IGNORE_CASE,
-    )
-    private val DOCTYPE = Regex("<!doctype[^>]*>", RegexOption.IGNORE_CASE)
-    private val EVENT_ATTRIBUTE = Regex("\\s+on[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)", RegexOption.IGNORE_CASE)
-    private val SCRIPT_URL = Regex("(href|src|action|formaction|xlink:href)\\s*=\\s*([\"']?)\\s*(javascript|vbscript|data:text/html)[^\"'\\s>]*\\2", RegexOption.IGNORE_CASE)
-    private val CID_SRC = Regex("(src\\s*=\\s*)([\"']?)cid:([^\"'\\s>]+)\\2", RegexOption.IGNORE_CASE)
-    private val STYLE_BLOCK = Regex("(<style\\b[^>]*>)(.*?)(</style\\s*>)", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-    private val STYLE_OPEN = Regex("<style\\b", RegexOption.IGNORE_CASE)
-    /** A start tag with its attributes (quoted values may hold `>`). */
-    private val START_TAG = Regex("<([a-zA-Z][a-zA-Z0-9]*)(\\s(?:[^<>\"']|\"[^\"]*\"|'[^']*')*)?>")
-    private val WIDTH_ATTRIBUTE = Regex("(\\s)width\\s*=\\s*([\"']?)\\s*(\\d+(?:\\.\\d+)?)\\s*(?:px)?\\s*\\2(?=[\\s/]|$)", RegexOption.IGNORE_CASE)
-    private val STYLE_ATTRIBUTE = Regex("(\\sstyle\\s*=\\s*)(\"[^\"]*\"|'[^']*')", RegexOption.IGNORE_CASE)
-    private val FIXED_WIDTH = Regex("(^|;)\\s*(min-width|width)\\s*:\\s*(\\d+(?:\\.\\d+)?)px\\s*(!\\s*important)?\\s*(?=;|$)", RegexOption.IGNORE_CASE)
     private val WHITESPACE = Regex("\\s+")
 
     /**
@@ -284,94 +293,14 @@ object EmailReader {
      * first: it keeps a mail from bringing a form, a frame onto some other
      * page, or a `<meta refresh>` that would navigate on its own. Styles and
      * pictures stay — they are what makes a mail look like itself.
-     *
-     * A mail cut off mid-way does not take the rest of the page with it: an
-     * unclosed `<style>` would read everything after it as CSS, and an unclosed
-     * comment would hide it, so the first is cut and the second closed.
      */
     internal fun sanitize(html: String, attachments: List<EmailAttachmentView>, scope: String = "m0"): String {
-        var out = DROP_WITH_CONTENT.replace(html, "")
-        // A style element's text ends at its first `</style`, for the WebView
-        // as for this; scoping only rearranges what is inside, so it can
-        // never make one either.
-        out = STYLE_BLOCK.replace(out) { match -> "<style>" + MailCss.scope(match.groupValues[2], scope) + "</style>" }
-        // Every closed one was just rewritten; a `<style` with no end after
-        // it can only be the last, and the mail is cut there.
-        STYLE_OPEN.findAll(out).lastOrNull()
-            ?.takeIf { out.indexOf("</style>", it.range.first, ignoreCase = true) < 0 }
-            ?.let { open -> out = out.substring(0, open.range.first) }
-        if (out.lastIndexOf("<!--") > out.lastIndexOf("-->")) out += "-->"
-        out = fluid(out)
-        out = DOCTYPE.replace(out, "")
-        out = DROP_TAG.replace(out, "")
-        out = EVENT_ATTRIBUTE.replace(out, "")
-        out = SCRIPT_URL.replace(out) { "${it.groupValues[1]}=\"#\"" }
         // Inline pictures: `cid:<content id>` → the app's own URL for that part.
-        val byCid = attachments.mapNotNull { a ->
-            a.contentId?.trim()?.removePrefix("<")?.removeSuffix(">")?.takeIf { it.isNotEmpty() }?.lowercase()?.let { it to a.id }
+        val inline = attachments.mapNotNull { a ->
+            a.contentId?.trim()?.removePrefix("<")?.removeSuffix(">")?.takeIf { it.isNotEmpty() }?.lowercase()?.let { it to inlineUrl(a.id) }
         }.toMap()
-        if (byCid.isNotEmpty()) {
-            out = CID_SRC.replace(out) { match ->
-                val id = byCid[match.groupValues[3].lowercase()] ?: return@replace match.value
-                "${match.groupValues[1]}\"${inlineUrl(id)}\""
-            }
-        }
-        return out
+        return MailHtml.clean(html, scope, inline)
     }
-
-    /** Elements whose fixed width is a desktop column's, not something drawn at a size (pictures keep theirs). */
-    private val FLUID = setOf(
-        "table", "tbody", "thead", "tfoot", "tr", "td", "th", "col", "colgroup", "div", "p", "span", "center", "a",
-        "font", "section", "article", "header", "footer", "main", "nav", "aside", "blockquote", "ul", "ol", "li",
-        "dl", "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6", "figure", "address", "pre",
-    )
-    private val CELLS = setOf("td", "th", "col", "colgroup")
-
-    /**
-     * A mail's desktop widths let go of, so it reflows to the phone.
-     *
-     * A 600-pixel mail is fixed widths all the way down: the wrapper table,
-     * each column's cell, the boxes inside them. `max-width` cannot undo them
-     * — a table is never narrower than its fixed-width contents — so they are
-     * rewritten where they stand: a wide table becomes the column's full
-     * width, a cell's width is left to the table, and a box of a hundred
-     * pixels or more takes the width it is given. `min-width` goes. Pictures,
-     * and the small fixed things (spacers, icons), keep their sizes.
-     */
-    private fun fluid(html: String): String = START_TAG.replace(html) { tag ->
-        val name = tag.groupValues[1].lowercase()
-        val attributes = tag.groupValues[2]
-        if (name !in FLUID || attributes.isEmpty()) return@replace tag.value
-        var rewritten = WIDTH_ATTRIBUTE.replace(attributes) { width ->
-            val px = width.groupValues[3].toDouble()
-            when {
-                name == "table" && px >= WIDE_PX -> "${width.groupValues[1]}width=\"100%\""
-                name == "table" || name in CELLS || px >= BOX_PX -> width.groupValues[1]
-                else -> width.value
-            }
-        }
-        rewritten = STYLE_ATTRIBUTE.replace(rewritten) { style ->
-            val quoted = style.groupValues[2]
-            val quote = quoted.first()
-            val declarations = FIXED_WIDTH.replace(quoted.substring(1, quoted.length - 1)) { d ->
-                val separator = d.groupValues[1]
-                val px = d.groupValues[3].toDouble()
-                when {
-                    d.groupValues[2].equals("min-width", ignoreCase = true) -> separator
-                    name == "table" && px >= WIDE_PX -> "${separator}width:100%"
-                    name == "table" || name in CELLS || px >= BOX_PX -> "${separator}width:auto"
-                    else -> d.value
-                }
-            }
-            "${style.groupValues[1]}$quote$declarations$quote"
-        }
-        "<${tag.groupValues[1]}$rewritten>"
-    }
-
-    /** A table this wide is a page column: it becomes the phone's. */
-    internal const val WIDE_PX = 300.0
-    /** A box this wide has a desktop width; narrower is a spacer or an icon. */
-    private const val BOX_PX = 100.0
 
     internal fun escape(text: String): String {
         val sb = StringBuilder(text.length + 16)
@@ -390,6 +319,9 @@ object EmailReader {
 
     private const val PERSON = "M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.5-8 5.5V21h16v-1.5c0-3-3.6-5.5-8-5.5z"
 
+    /** The faces the page's own lines are drawn in. A mail may not bring one under these names ([MailCss]). */
+    internal const val FACES = "Vazirmatn,'Noto Naskh Arabic','Noto Sans Arabic',Roboto,'Segoe UI',Tahoma"
+
     /**
      * The Windows reader's stylesheet (`EmailPage.xaml.cs`), with a phone's
      * adjustments: the app's own Persian face first, and a header that
@@ -403,7 +335,7 @@ object EmailReader {
      */
     private val CSS = listOf(
         "html,body{background:#ffffff}",
-        "body{margin:0;padding:14px 16px 24px;font-family:Vazirmatn,'Noto Naskh Arabic','Noto Sans Arabic',Roboto,'Segoe UI',Tahoma,sans-serif;font-size:15px;line-height:1.6;color:#1f2633;-webkit-text-size-adjust:100%;overflow-wrap:break-word}",
+        "body{margin:0;padding:14px 16px 24px;font-family:$FACES,sans-serif;font-size:15px;line-height:1.6;color:#1f2633;-webkit-text-size-adjust:100%;overflow-wrap:break-word}",
         "a{color:#2f6ae0}",
         ".w-s{font-size:19px;line-height:1.4;font-weight:700;color:#0f1729;margin:2px 0 4px;overflow-wrap:anywhere}",
         ".w-s,.w-cnt,.w-hd{position:relative;z-index:1;background:#ffffff}",
@@ -461,16 +393,17 @@ object EmailReader {
      * than overflowing.
      *
      * `:not(#w):not(#w)` lifts these above anything a mail's own stylesheet
-     * says, including its `!important` class rules. The box itself is a
-     * containing block (`transform`) so a mail's fixed-position element stays
-     * inside the mail instead of floating over the reader.
+     * says, including its `!important` class rules. The box around it (`.w-c`)
+     * is a containing block (`transform`) and clips, so whatever a mail
+     * positions stays inside the mail instead of floating over the reader.
      *
-     * What is still wider after all that ([fluid] does the heavy lifting)
+     * What is still wider after all that ([MailWidths] does the heavy lifting)
      * scrolls sideways inside the mail's own box. It cannot be left to the
      * page: in a right-to-left page, whatever sticks out on the right is
      * beyond the start of the page and can never be scrolled to.
      */
     private val FIT = listOf(
+        ".w-c{display:block;width:100%;position:relative;z-index:0;transform:translateZ(0);overflow:hidden}",
         ".w-b{position:relative;z-index:0;transform:translateZ(0);overflow-wrap:anywhere;overflow-x:auto;overflow-y:hidden}",
         ".w-b:not(#w):not(#w),.w-b:not(#w):not(#w) *{max-width:100%!important;min-width:0!important;box-sizing:border-box!important}",
         ".w-b:not(#w):not(#w) img{height:auto!important}",

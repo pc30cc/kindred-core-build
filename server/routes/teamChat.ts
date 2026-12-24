@@ -9,7 +9,7 @@
  * ─── ROUTES ────────────────────────────────────────────────────────
  *   GET  /api/team-chat/colleagues?workspace_id=  → directory + unread + last msg
  *   GET  /api/team-chat/thread?workspace_id=&peer_id=[&limit=]
- *   POST /api/team-chat/messages   { workspace_id, recipient_id, body }
+ *   POST /api/team-chat/messages   { workspace_id, recipient_id, body[, attachment_id, reply_to_id, client_message_id] }
  *   POST /api/team-chat/read       { workspace_id, peer_id }
  *
  * A colleague call leaves one line in the two members' thread, written by
@@ -28,11 +28,17 @@
  * is also pushed to the recipient's phones, which realtime does not reach
  * once the app is closed; that never holds up the response either.
  *
+ * A client may name a send with `client_message_id` and repeat it after an
+ * answer it never got: the repeat is answered with the message as it was
+ * stored, and announces and pushes nothing. The name decides the row's id, so
+ * the primary key is what keeps two copies of one send apart from two messages.
+ *
  * Two members a pair hides from each other (services/teamVisibility.ts,
  * migration 295) are not in each other's colleague list, and the thread and
  * a send between them answer as if the other were not a member.
  */
 
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
@@ -42,8 +48,11 @@ import { hydrateUserAvatars } from '../services/storage/urlResolver.js';
 import { publishTeamEvent } from '../services/realtime/publish.js';
 import { notifyTeamMessage } from '../services/push/index.js';
 import { readWithColumnFallback } from '../lib/missingColumn.js';
+import { keyPage, readRowsByKey } from '../lib/pagedRows.js';
+import { errorMessage } from '../lib/errorMessage.js';
 import { teamCallChatViews } from '../services/calls/teamCallChat.js';
 import { hiddenMembersFor, areHiddenFromEachOther } from '../services/teamVisibility.js';
+import { cutText } from '../../shared/cutText.js';
 
 export const teamChatRouter = Router();
 
@@ -84,6 +93,9 @@ type TeamMessageRow = {
 /** The columns a message is read with, and the ones before migration 294 added `call_session_id`. */
 const MESSAGE_COLUMNS_BEFORE_294 = 'id, sender_id, recipient_id, body, attachment_id, reply_to_id, read_at, created_at';
 const MESSAGE_COLUMNS = `${MESSAGE_COLUMNS_BEFORE_294}, call_session_id`;
+
+/** The newest messages /colleagues takes its previews from, all colleagues together. */
+const RECENT_MESSAGES = 500;
 
 /** The visitor-safe attachment shape the team-chat surface renders. */
 type AttachmentSummary = {
@@ -147,7 +159,7 @@ teamChatRouter.get('/colleagues', async (req, res) => {
     const members = (memberRows ?? []).filter((m) => !hidden.has(m.user_id));
 
     const ids = members.map((m) => m.user_id).filter(Boolean);
-    const [{ data: profiles }, { data: msgRows }] = await Promise.all([
+    const [{ data: profiles }, { data: msgRows, error: msgError }, { data: unreadRows, error: unreadError }] = await Promise.all([
       ids.length
         ? sb.from('profiles').select('id, full_name, email, avatar_storage_key').in('id', ids)
         : Promise.resolve({ data: [] }),
@@ -157,12 +169,21 @@ teamChatRouter.get('/colleagues', async (req, res) => {
           .eq('workspace_id', workspaceId)
           .or(`sender_id.eq.${auth.userId},recipient_id.eq.${auth.userId}`)
           .order('created_at', { ascending: false })
-          .limit(500),
+          .limit(RECENT_MESSAGES),
         MESSAGE_COLUMNS,
         MESSAGE_COLUMNS_BEFORE_294,
         ['call_session_id'],
       ),
+      // Every unread message, however old: the window below only holds the
+      // newest messages of all their chats together.
+      readRowsByKey<{ id: string; sender_id: string }>('id', (after, size) => keyPage(sb
+        .from('team_messages')
+        .select('id, sender_id')
+        .eq('workspace_id', workspaceId)
+        .eq('recipient_id', auth.userId)
+        .is('read_at', null), 'id', after, size)),
     ]);
+    if (msgError || unreadError) return res.status(500).json({ error: errorMessage(msgError || unreadError) });
     const msgs = (msgRows ?? []) as TeamMessageRow[];
 
     await hydrateUserAvatars(config, (profiles ?? []));
@@ -173,9 +194,29 @@ teamChatRouter.get('/colleagues', async (req, res) => {
     for (const m of msgs) {
       const peer = m.sender_id === auth.userId ? m.recipient_id : m.sender_id;
       if (!lastByPeer.has(peer)) lastByPeer.set(peer, m);
-      if (m.recipient_id === auth.userId && !m.read_at) {
-        unreadByPeer.set(peer, (unreadByPeer.get(peer) ?? 0) + 1);
-      }
+    }
+    for (const m of unreadRows) unreadByPeer.set(m.sender_id, (unreadByPeer.get(m.sender_id) ?? 0) + 1);
+
+    // A full window may leave out a colleague written to longer ago: their
+    // last message is read on its own.
+    const older = msgs.length < RECENT_MESSAGES ? [] : ids.filter((id) => id !== auth.userId && !lastByPeer.has(id));
+    for (let i = 0; i < older.length; i += 10) {
+      await Promise.all(older.slice(i, i + 10).map(async (peer) => {
+        const { data, error } = await readWithColumnFallback(
+          (columns) => sb.from('team_messages')
+            .select(columns)
+            .eq('workspace_id', workspaceId)
+            .or(`and(sender_id.eq.${auth.userId},recipient_id.eq.${peer}),and(sender_id.eq.${peer},recipient_id.eq.${auth.userId})`)
+            .order('created_at', { ascending: false })
+            .limit(1),
+          MESSAGE_COLUMNS,
+          MESSAGE_COLUMNS_BEFORE_294,
+          ['call_session_id'],
+        );
+        if (error) throw error;
+        const last = ((data ?? []) as TeamMessageRow[])[0];
+        if (last) lastByPeer.set(peer, last);
+      }));
     }
 
     // Preview rows need to say "sent a photo/voice message" instead of an
@@ -206,7 +247,7 @@ teamChatRouter.get('/colleagues', async (req, res) => {
           unread: unreadByPeer.get(m.user_id) ?? 0,
           last_message: last
             ? {
-                body: String(last.body || '').slice(0, 160),
+                body: cutText(String(last.body || ''), 160),
                 created_at: last.created_at,
                 outgoing: last.sender_id === auth.userId,
                 attachment_kind: last.attachment_id
@@ -238,7 +279,7 @@ teamChatRouter.get('/thread', async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
     const workspaceId = String(req.query.workspace_id || '');
-    const peerId = String(req.query.peer_id || '');
+    const peerId = String(req.query.peer_id || '').toLowerCase();
     if (!workspaceId || !peerId) return res.status(400).json({ error: 'workspace_id and peer_id required' });
     // peer_id is spliced into the PostgREST `or` filter below, so it must be a
     // bare uuid: a value such as `x),sender_id.neq.x,and(sender_id.eq.x` would
@@ -288,16 +329,35 @@ teamChatRouter.get('/thread', async (req, res) => {
 });
 
 // ═══ POST /api/team-chat/messages ══════════════════════════════════
+// The other member's id is read as the database writes it (lower case): it is
+// compared as text with the session's id and the hidden pairs, and published.
 const sendSchema = z.object({
   workspace_id: z.string().uuid(),
-  recipient_id: z.string().uuid(),
+  recipient_id: z.string().uuid().toLowerCase(),
   body: z.string().trim().max(5000).default(''),
   attachment_id: z.string().uuid().nullable().optional(),
   /** An earlier message between the same two operators that this one answers. */
   reply_to_id: z.string().uuid().nullable().optional(),
+  /** One id per message, the same on every try (the rule of routes/conversations.ts). */
+  client_message_id: z.string().min(8).max(64).optional(),
 }).refine((v) => v.body.length > 0 || !!v.attachment_id, {
   message: 'body or attachment_id required',
 });
+
+/**
+ * The row id of a message its client named. Of this sender, recipient and
+ * workspace, so nobody else's name for a message leads to the same row.
+ */
+function sentMessageId(workspaceId: string, senderId: string, recipientId: string, clientMessageId: string): string {
+  const b = crypto.createHash('sha256')
+    .update(JSON.stringify(['team-message', workspaceId, senderId, recipientId, clientMessageId]))
+    .digest()
+    .subarray(0, 16);
+  b[6] = (b[6] & 0x0f) | 0x80; // version 8: an id of our own making (RFC 9562)
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const hex = b.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 teamChatRouter.post('/messages', async (req, res) => {
   try {
@@ -368,11 +428,34 @@ teamChatRouter.post('/messages', async (req, res) => {
 
     // Exactly these columns: a line of a call (`call_session_id`) is the
     // server's to write, never a member's (the schema above drops any other key).
+    const clientMessageId = parsed.data.client_message_id;
+    const id = clientMessageId ? sentMessageId(workspace_id, auth.userId, recipient_id, clientMessageId) : null;
     const { data: inserted, error } = await sb
       .from('team_messages')
-      .insert({ workspace_id, sender_id: auth.userId, recipient_id, body, attachment_id: attachmentId, reply_to_id: replyTo })
-      .select('id, sender_id, recipient_id, body, attachment_id, reply_to_id, read_at, created_at')
+      .insert({
+        ...(id ? { id } : {}),
+        workspace_id, sender_id: auth.userId, recipient_id, body, attachment_id: attachmentId, reply_to_id: replyTo,
+      })
+      .select(MESSAGE_COLUMNS_BEFORE_294)
       .single();
+    if (id && (error as { code?: string } | null)?.code === '23505') {
+      // The first try had arrived: answered as it was, and told to nobody twice.
+      const { data: sent } = await sb
+        .from('team_messages')
+        .select(MESSAGE_COLUMNS_BEFORE_294)
+        .eq('id', id)
+        .eq('workspace_id', workspace_id)
+        .eq('sender_id', auth.userId)
+        .eq('recipient_id', recipient_id)
+        .maybeSingle();
+      if (sent) {
+        const atts = await hydrateAttachments(sb, workspace_id, sent.attachment_id ? [sent.attachment_id] : []);
+        return res.json({
+          ok: true,
+          message: { ...sent, attachment: atts.get(String(sent.attachment_id)) ?? null, call: null },
+        });
+      }
+    }
     if (error || !inserted) return res.status(500).json({ error: error?.message || 'Insert failed' });
 
     if (attachmentId) {
@@ -407,7 +490,7 @@ teamChatRouter.post('/messages', async (req, res) => {
 // ═══ POST /api/team-chat/read ══════════════════════════════════════
 const readSchema = z.object({
   workspace_id: z.string().uuid(),
-  peer_id: z.string().uuid(),
+  peer_id: z.string().uuid().toLowerCase(),
 });
 
 teamChatRouter.post('/read', async (req, res) => {

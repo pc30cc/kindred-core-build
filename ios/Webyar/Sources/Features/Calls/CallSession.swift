@@ -11,7 +11,7 @@ import LiveKit
 enum CallPhase: Equatable, Sendable {
     /// The invitation is out; the visitor has not answered.
     case waiting
-    /// They answered; we are joining the room.
+    /// They answered; we are joining the room, or waiting in it for them.
     case connecting
     /// Both sides are in.
     case connected
@@ -80,6 +80,8 @@ final class CallSession {
     }
     /// The visitor, once they are actually in the room.
     private(set) var visitorPresent = false
+    /// This side is in the room, with what it could publish.
+    @ObservationIgnored private var hasJoined = false
     private(set) var isMuted = false
     private(set) var isCameraOn: Bool
     private(set) var isSpeakerOn = true
@@ -120,6 +122,17 @@ final class CallSession {
     private let api: any WebyarAPI
     private var callSessionID: String?
     private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var joinTimer: Task<Void, Never>?
+    /// An accepted call whose visitor is not in the room by then: they closed
+    /// the page, or their connection never got there. Longer than a colleague
+    /// call's 30 s (`CallManager`), because the visitor's browser may still be
+    /// loading the call and connecting through the relay.
+    private static let joinTimeout: Duration = .seconds(45)
+    /// End was pressed on an invitation still out, and the server is being
+    /// asked what became of it (`takeBack`).
+    @ObservationIgnored private var takingBack = false
+    /// How long that answer is waited for.
+    private static let takeBackWait: TimeInterval = 3
     private var roomDelegate: RoomObserver?
     /// Whether a colleague call holds this phone's audio. A visitor who
     /// answered while the app was suspended is never joined beside one: the
@@ -175,6 +188,9 @@ final class CallSession {
             }
             do {
                 let invitation = try await api.invitation(id: invitationID)
+                // End was pressed while this read was out: what the
+                // invitation became is `takeBack`'s to act on.
+                guard !Task.isCancelled else { return }
                 if let sessionID = invitation.callSessionId, invitation.isJoined {
                     callSessionID = sessionID
                     // A colleague call started meanwhile (the app was asleep
@@ -214,6 +230,7 @@ final class CallSession {
 
     private func join(callSessionID: String) async {
         phase = .connecting
+        startJoinTimer()
         do {
             let credentials = try await api.callToken(
                 callSessionID: callSessionID,
@@ -235,7 +252,7 @@ final class CallSession {
 
             // RESPOK never joins a call on a WebYar server, whatever its own names (`AppBrand`).
             guard let url = credentials.signallingURL, AppBrand.accepts(url) else {
-                phase = .ended(.failed("no_server_url"))
+                await finish(.failed("no_server_url"))
                 return
             }
 
@@ -247,6 +264,10 @@ final class CallSession {
             room.add(delegate: observer)
             roomDelegate = observer
             self.room = room
+
+            // `AudioManager` is the whole app's and keeps what the last call
+            // chose: every call starts where its own button says it is.
+            AudioManager.shared.isSpeakerOutputPreferred = isSpeakerOn
 
             try await room.connect(
                 url: url,
@@ -290,10 +311,11 @@ final class CallSession {
                 guard await stillJoining(room) else { return }
             }
 
-            phase = .connected
-            connectedAt = Date()
-            refreshVisitorPresence()
+            // Connected only if the visitor is here too; otherwise the room
+            // says when they come in, or the join timer ends the wait.
+            hasJoined = true
             syncTracks()
+            refreshVisitorPresence()
         } catch {
             // Only a failure to reach the room itself gets here now — unless
             // the call was ended while connecting, in which case the throw is
@@ -302,6 +324,28 @@ final class CallSession {
             guard phase == .connecting else { return }
             await finish(.failed(Self.describe(error)))
         }
+    }
+
+    private func startJoinTimer() {
+        joinTimer?.cancel()
+        joinTimer = Task { [weak self] in
+            try? await Task.sleep(for: Self.joinTimeout)
+            guard !Task.isCancelled, let self, self.phase == .connecting else { return }
+            // In the room and nobody there: the visitor has gone. Not in it
+            // yet: the join itself never landed. In a task of its own, since
+            // `finish` cancels this one.
+            let outcome: CallOutcome = self.hasJoined ? .visitorLeft : .failed("join_timeout")
+            Task { await self.finish(outcome) }
+        }
+    }
+
+    /// Both sides are in: the call is on, and its timer starts. Asked again
+    /// whenever either half of that may have become true.
+    private func goLive() {
+        guard phase == .connecting, hasJoined, visitorPresent else { return }
+        joinTimer?.cancel()
+        phase = .connected
+        connectedAt = Date()
     }
 
     /// Whether `room` is still the call being joined.
@@ -339,20 +383,50 @@ final class CallSession {
 
     // MARK: - Controls
 
+    /// The latest mute and camera presses: a late answer from the room for an
+    /// earlier press (on, off, on in quick succession) changes nothing.
+    @ObservationIgnored private var micPress = 0
+    @ObservationIgnored private var cameraPress = 0
+
+    /// A microphone that would not start is shown muted, never live and
+    /// silent; one that did takes its warning with it.
     func toggleMute() {
         guard let room else { return }
         let next = !isMuted
         isMuted = next
-        Task { try? await room.localParticipant.setMicrophone(enabled: !next) }
+        micPress += 1
+        let press = micPress
+        Task {
+            do {
+                try await room.localParticipant.setMicrophone(enabled: !next)
+                guard !next, press == micPress else { return }
+                if degraded == .noMicrophone { degraded = nil }
+            } catch {
+                guard !next, press == micPress, phase == .connected else { return }
+                isMuted = true
+                degraded = .noMicrophone
+            }
+        }
     }
 
+    /// The camera, by the same rule.
     func toggleCamera() {
         guard let room, channel == .video else { return }
         let next = !isCameraOn
         isCameraOn = next
+        cameraPress += 1
+        let press = cameraPress
         Task {
-            _ = try? await room.localParticipant.setCamera(enabled: next)
-            if next { CallCamera.allowWhileMultitasking(room.localParticipant) }
+            do {
+                try await room.localParticipant.setCamera(enabled: next)
+                guard next, press == cameraPress else { return }
+                CallCamera.allowWhileMultitasking(room.localParticipant)
+                if degraded == .noCamera { degraded = nil }
+            } catch {
+                guard next, press == cameraPress, phase == .connected else { return }
+                isCameraOn = false
+                if degraded == nil { degraded = .noCamera }
+            }
         }
     }
 
@@ -367,9 +441,56 @@ final class CallSession {
         AudioManager.shared.isSpeakerOutputPreferred = isSpeakerOn
     }
 
-    /// Ends the call for both sides.
+    /// Ends the call for both sides. An invitation the visitor has not
+    /// answered, as far as this phone knows, is taken back first; pressed
+    /// again meanwhile, the call ends here at once.
     func hangUp() async {
+        if phase == .waiting, !takingBack {
+            takeBack()
+        } else {
+            await finish(.hungUp)
+        }
+    }
+
+    /// The call's screen has gone (a workspace switch, a sign-out): the call
+    /// ends at once, whatever its invitation turns out to be. Nothing is
+    /// joined with no screen left to end it from.
+    func leave() async {
         await finish(.hungUp)
+    }
+
+    /// Cancels the invitation, and goes by what the server says it is: the
+    /// visitor's answer can be a poll old before this phone hears it, and a
+    /// visitor who has joined is in a call. That call is joined, not shown as
+    /// ended. The server gets a moment to say so; past it, or on a failure,
+    /// the call ends here, and one that turns out joined is hung up.
+    private func takeBack() {
+        takingBack = true
+        pollTask?.cancel()
+        // A task of its own: the call ending here must not lose the answer.
+        let asking = Task { () -> String? in
+            guard let sessionID = try? await api.cancelInvitation(id: invitationID).joinedSessionID else { return nil }
+            if phase.isLive {
+                // From here on, ending the call hangs up on this session.
+                callSessionID = sessionID
+            } else {
+                try? await api.hangUp(callSessionID: sessionID)
+            }
+            return sessionID
+        }
+        pollTask = Task { [weak self] in
+            let answer = await SignOutRace.value(by: Date().addingTimeInterval(Self.takeBackWait)) { await asking.value }
+            guard let self, self.phase == .waiting else { return }
+            guard let sessionID = answer ?? nil else {
+                await self.finish(.hungUp)
+                return
+            }
+            guard !self.colleagueCallOn() else {
+                await self.finish(.failed(Self.colleagueCallReason))
+                return
+            }
+            await self.join(callSessionID: sessionID)
+        }
     }
 
     /// Called when the room itself dropped.
@@ -405,21 +526,26 @@ final class CallSession {
         phase = .ended(outcome)
         pollTask?.cancel()
         pollTask = nil
+        joinTimer?.cancel()
+        joinTimer = nil
 
         // The server is told alongside the teardown, not before it: on a slow
         // or dead link the request can take a minute, and the microphone and
         // camera must not stay on the visitor's screen that long after the
         // operator hung up (CallManager does the same for colleague calls).
-        let tell = Task { [api, callSessionID, invitationID] in
+        let tell = Task { [api, callSessionID, invitationID, takingBack] in
             if let callSessionID {
                 // Idempotent server-side, which is what makes it safe to send
                 // even when the visitor hung up first and the call is already
                 // over as far as the server is concerned.
                 try? await api.hangUp(callSessionID: callSessionID)
-            } else {
+            } else if !takingBack {
                 // Never answered: there is no session to end, only an offer to
-                // withdraw.
-                try? await api.cancelInvitation(id: invitationID)
+                // withdraw. A visitor who accepted it first is in a call
+                // nobody will come to, so it is hung up.
+                if let joined = try? await api.cancelInvitation(id: invitationID).joinedSessionID {
+                    try? await api.hangUp(callSessionID: joined)
+                }
             }
         }
         await teardown()
@@ -428,6 +554,7 @@ final class CallSession {
 
     fileprivate func refreshVisitorPresence() {
         visitorPresent = !(room?.remoteParticipants.isEmpty ?? true)
+        goLive()
     }
 
     /// Re-reads which cameras are actually sending. Cheap enough to call from

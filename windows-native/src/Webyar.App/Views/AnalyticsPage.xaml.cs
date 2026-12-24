@@ -47,7 +47,8 @@ public sealed partial class AnalyticsPage : Page
     private int? _live;
 
     private readonly HashSet<string> _loading = [];
-    private string? _error;
+    /// <summary>What went wrong, by report: each page of the list shows only its own.</summary>
+    private readonly Dictionary<string, string> _errors = [];
     /// <summary>The server says the plan does not include web analytics (it may have changed since the sidebar last looked).</summary>
     private bool _locked;
 
@@ -164,7 +165,7 @@ public sealed partial class AnalyticsPage : Page
         _breakdowns.Clear();
         _pageLists.Clear();
         _events = null;
-        _error = null;
+        _errors.Clear();
     }
 
     // ── Loading ──
@@ -204,7 +205,7 @@ public sealed partial class AnalyticsPage : Page
                 break;
             }
             case AnalyticsSection.Technology:
-                foreach (var dim in TechDimensions)
+                foreach (var dim in AnalyticsSections.TechDimensions)
                 {
                     var key = "tech." + dim;
                     if (!_breakdowns.ContainsKey(key)) Fetch(key, false, (ws, a, b, ct) => Host.Api.AnalyticsTechnologyAsync(ws, dim, a, b, ct), v => _breakdowns[key] = v);
@@ -216,8 +217,6 @@ public sealed partial class AnalyticsPage : Page
         }
     }
 
-    private static readonly string[] TechDimensions = ["device", "os", "browser"];
-
     /// <summary>
     /// One report for the range on show; its answer is kept only if the range
     /// is still the same. A `quiet` report is only an extra: when it fails the
@@ -228,7 +227,7 @@ public sealed partial class AnalyticsPage : Page
         if (Host.Workspace is not { } ws || !_loading.Add(key)) return;
         var gen = _generation;
         var (start, end) = _range.Bounds(DateTimeOffset.UtcNow);
-        if (!quiet) _error = null;
+        if (!quiet) _errors.Remove(key);
         try
         {
             var value = await request(ws.Id, start, end, CancellationToken.None);
@@ -247,7 +246,7 @@ public sealed partial class AnalyticsPage : Page
         {
             if (gen != _generation || quiet || !_shown) return;
             if (e is not ApiException { Failure: ApiFailure.Transport }) Log.Error($"web analytics {key}", e);
-            _error = ErrorText.For(e, Host.Strings);
+            _errors[key] = ErrorText.For(e, Host.Strings);
         }
         finally
         {
@@ -331,8 +330,9 @@ public sealed partial class AnalyticsPage : Page
         SectionTitle.Text = s[_section.TitleKey()];
         SectionHint.Text = $"{s[_section.HintKey()]} · {s[_range.RangeKey()]}";
 
-        ErrorBar.IsOpen = _error is not null;
-        ErrorBar.Message = _error ?? string.Empty;
+        var error = _section.FirstError(_sourceDimension, _pagesKind, _geoDimension, _errors);
+        ErrorBar.IsOpen = error is not null;
+        ErrorBar.Message = error ?? string.Empty;
         TruncatedNote.Visibility = Truncated ? Visibility.Visible : Visibility.Collapsed;
 
         var ui = new AnalyticsUi(s);
@@ -353,7 +353,7 @@ public sealed partial class AnalyticsPage : Page
         AnalyticsSection.Sources => _breakdowns.GetValueOrDefault("sources." + _sourceDimension)?.Truncated == true,
         AnalyticsSection.Pages => _pageLists.GetValueOrDefault("pages." + _pagesKind)?.Truncated == true,
         AnalyticsSection.Geography => _breakdowns.GetValueOrDefault("geo." + _geoDimension)?.Truncated == true,
-        AnalyticsSection.Technology => TechDimensions.Any(d => _breakdowns.GetValueOrDefault("tech." + d)?.Truncated == true),
+        AnalyticsSection.Technology => AnalyticsSections.TechDimensions.Any(d => _breakdowns.GetValueOrDefault("tech." + d)?.Truncated == true),
         AnalyticsSection.Events => _events?.Truncated == true,
         _ => false,
     };
@@ -509,7 +509,7 @@ public sealed partial class AnalyticsPage : Page
         var tint = AnalyticsSection.Events.Tint();
         var rows = _events?.Rows ?? [];
         UIElement body;
-        if (_events is null) body = ui.Placeholder(120, true);
+        if (_events is null) body = ui.Placeholder(120, _loading.Contains("events"));
         else if (rows.Count == 0) body = ui.Empty(AnalyticsSection.Events.Glyph(), s["waNoEvents"], s["waNoEventsHint"], tint);
         else body = ui.EventsTable(rows, tint);
         return ui.Card(s["waEvents"], AnalyticsSection.Events.Glyph(), tint, null, body);

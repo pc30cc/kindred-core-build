@@ -27,6 +27,7 @@ import { isRoutableChatRole } from '../../shared/chatRoles.js';
 import { isSeatLocked } from '../lib/workspaceAuth.js';
 import { supervisesInbox } from '../lib/inboxAccess.js';
 import { recordAuditAndEvent } from './conversationEvents.js';
+import { patchConversationMetadata } from './conversationMetadata.js';
 import { publishOperatorEvent } from './realtime/publish.js';
 import { notifyAssignment } from './push/index.js';
 import { markHumanTakeover } from './ai-agent/handoffState.js';
@@ -136,6 +137,10 @@ export async function compareAndAssign(
  * routing run in the background, in that order, so the Inbox reads "X
  * unassigned" first; the visitor reads the next operator's "joined" when
  * that operator first writes. Never throws.
+ *
+ * Given to a person, a department transfer's "this department only" is over
+ * (docs/operations/CHAT_ROUTING.md, "By hand"), whichever route gave it: when
+ * this returns, that is written.
  */
 export async function announceManualAssignment(
   config: ServerConfig,
@@ -153,6 +158,7 @@ export async function announceManualAssignment(
     stamp?: string | null;
   },
 ): Promise<void> {
+  if (a.to) await endDepartmentOnly(config, a.workspaceId, a.conversationId);
   const method = a.method || 'manual';
   void recordAuditAndEvent(config, {
     workspaceId: a.workspaceId,
@@ -201,6 +207,21 @@ export async function announceManualAssignment(
       }
     }
   })();
+}
+
+/** Drops `routing_department_only` where it is set, or may be (a failed read). Best-effort. */
+async function endDepartmentOnly(config: ServerConfig, workspaceId: string, conversationId: string): Promise<void> {
+  try {
+    const { data, error } = await getServiceClient(config)
+      .from('conversations')
+      .select('metadata')
+      .eq('id', conversationId)
+      .eq('workspace_id', workspaceId)
+      .maybeSingle();
+    const metadata = (data as { metadata?: Record<string, unknown> | null } | null)?.metadata;
+    if (!error && metadata?.routing_department_only !== true) return;
+    await patchConversationMetadata(config, conversationId, { routing_department_only: null }, workspaceId);
+  } catch { /* the assignment itself landed */ }
 }
 
 /**

@@ -66,6 +66,9 @@ namespace Webyar.Setup
 
         /// <summary>The app's cache and WebView2 profile (see the app's AppPaths); disposable.</summary>
         private static string DataDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), PackId);
+
+        /// <summary>The copies of attachments the app hands to other apps (its AppPaths.OpenedFiles).</summary>
+        private static string OpenedFilesDir => Path.Combine(Path.GetTempPath(), ExeBase);
         public static string AppExe => Path.Combine(InstallDir, "current", ExeName);
 
         /// <summary>The all-users install of versions 2.2 to 2.5.1, replaced by this one.</summary>
@@ -297,6 +300,7 @@ namespace Webyar.Setup
             {
                 TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), PackId));
                 TryDelete(DataDir);
+                TryDelete(OpenedFilesDir);
             }
             TryDelete(InstallDir);
             await Task.Delay(250, ct);
@@ -435,7 +439,7 @@ namespace Webyar.Setup
             catch (Exception e) { Log("settings: " + e.Message); }
         }
 
-        /// <summary>The settings the app already has, so a silent update keeps the operator's choices.</summary>
+        /// <summary>The settings the app already has, so an update keeps the operator's choices, with or without a window.</summary>
         public static InstallOptions CurrentOptions()
         {
             var o = new InstallOptions

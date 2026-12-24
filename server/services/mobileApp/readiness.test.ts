@@ -115,6 +115,28 @@ describe('App Store readiness', () => {
     expect(verdict(acknowledged, 'screenshots')).toBe('pass');
   });
 
+  it('marks what an acknowledgement settles, and an acknowledgement settles exactly that', () => {
+    // Nothing on the project or the push side known: every kind of `manual` is in the list.
+    const bare = input({ supports_dark_mode: false, cap_push_notifications: false, contains_third_party_content: true }, { nativeProjectAvailable: false });
+    const before = evaluateReadiness(bare);
+    const settled = before.filter((c) => c.acknowledgeable).map((c) => c.id);
+    expect(settled).toEqual([
+      'screenshots', 'demoAccountPassword', 'ageRating', 'storeDescription', 'keywords', 'contentRights',
+      'minimumFunctionality', 'dataSafetyAccuracy', 'crashFree', 'deviceTested',
+    ]);
+    // Acknowledge every check there is: only those move, and only to `pass`.
+    const checklist = Object.fromEntries(before.map((c) => [c.id, { done: true }]));
+    const after = evaluateReadiness({ ...bare, settings: { ...bare.settings, checklist } });
+    expect(after.filter((c, i) => c.status !== before[i].status).map((c) => c.id)).toEqual(settled);
+    for (const id of settled) expect(verdict(after, id)).toBe('pass');
+    // The Apple id clears this one, not a tick.
+    expect(verdict(after, 'appStoreConnectRecord')).toBe('manual');
+    // What needs no confirmation offers none.
+    const none = evaluateReadiness(input({ demo_account_required: false, contains_third_party_content: false }));
+    expect(none.filter((c) => c.acknowledgeable).map((c) => c.id)).not.toContain('contentRights');
+    expect(none.filter((c) => c.acknowledgeable).map((c) => c.id)).not.toContain('demoAccountPassword');
+  });
+
   it('blocks submission while any blocker is open and clears once none are', () => {
     const blocked = summarize(evaluateReadiness(input()));
     expect(blocked.submittable).toBe(false);

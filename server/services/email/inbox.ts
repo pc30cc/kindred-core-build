@@ -33,6 +33,7 @@ import { getInstallation } from '../plugins/state.js';
 import { getIntegrationForInstallation, type ChannelIntegration } from '../channels/integrations.js';
 import { enqueueChannelJob } from '../channels/jobs.js';
 import { uploadFile, getFileUrl, downloadFile } from '../storage/index.js';
+import { cleanFileName } from '../attachmentFileName.js';
 import { assertSafeStorageKey, emailAttachmentKey, workspaceRoot } from '../storage/keys.js';
 import { mailboxSenderName } from './mailboxSender.js';
 import { GMAIL_PLUGIN_ID } from '../channels/gmail/oauth.js';
@@ -51,6 +52,7 @@ import {
   listGmailFolders,
 } from './gmailLive.js';
 import { TABLE_FOLDERS, type EmailFolder, type MailFolderSummary, type SystemFolder } from './folders.js';
+import { cutText } from '../../../shared/cutText.js';
 
 /** A mailbox provider the inbox can serve; `?provider=` on every `/api/email-inbox` route. */
 export type EmailProvider = 'gmail' | 'yahoo';
@@ -125,6 +127,8 @@ interface EmailMessageRow {
   external_message_id: string;
   direction: 'inbound' | 'outbound';
   from_address: string;
+  /** Since migration 383; absent before it. */
+  reply_to_addresses?: unknown;
   to_addresses: unknown;
   cc_addresses: unknown;
   bcc_addresses: unknown;
@@ -142,6 +146,8 @@ export interface EmailMessageView {
   externalMessageId: string;
   direction: 'inbound' | 'outbound';
   fromAddress: string;
+  /** Where the mail asks to be answered (Reply-To); empty when it names nowhere else. */
+  replyToAddresses: unknown;
   toAddresses: unknown;
   ccAddresses: unknown;
   bccAddresses: unknown;
@@ -419,7 +425,8 @@ export async function getThread(
 
   const { data: messages, error: messagesError } = await sb
     .from('email_messages')
-    .select('id, external_message_id, direction, from_address, to_addresses, cc_addresses, bcc_addresses, text_body, html_body, snippet, is_read, delivery_status, delivery_error, sent_at')
+    // Every column, so a database without 383's reply_to_addresses still answers.
+    .select('*')
     .eq('thread_id', threadId)
     .order('sent_at', { ascending: true });
   if (messagesError) throw new EmailInboxError('email_provider_error', messagesError.message);
@@ -445,6 +452,7 @@ export async function getThread(
       externalMessageId: m.external_message_id,
       direction: m.direction,
       fromAddress: m.from_address,
+      replyToAddresses: m.reply_to_addresses ?? [],
       toAddresses: m.to_addresses,
       ccAddresses: m.cc_addresses,
       bccAddresses: m.bcc_addresses,
@@ -648,6 +656,11 @@ export interface StagedAttachment {
   sizeBytes: number;
 }
 
+/** What a file sent with a mail is called: its own name, in any language (its storage key is ASCII, keys.ts). */
+export function composeAttachmentName(filename: string): string {
+  return [...cleanFileName(filename)].slice(0, 150).join('') || 'attachment';
+}
+
 export async function stageComposeAttachment(
   config: ServerConfig,
   workspaceId: string,
@@ -655,11 +668,11 @@ export async function stageComposeAttachment(
   contentType: string,
   bytes: Buffer,
 ): Promise<StagedAttachment> {
-  const safeName = filename.replace(/[^\w.-]+/g, '_').slice(0, 150) || 'attachment';
-  const fileKey = emailAttachmentKey({ workspaceId, fileName: safeName });
+  const name = composeAttachmentName(filename);
+  const fileKey = emailAttachmentKey({ workspaceId, fileName: name });
   const result = await uploadFile(config, { workspaceId, fileKey, data: bytes, contentType });
   if (!result.success || !result.fileKey) throw new EmailInboxError('email_attachment_upload_failed', result.error);
-  return { storageKey: result.fileKey, filename: safeName, contentType, sizeBytes: bytes.byteLength };
+  return { storageKey: result.fileKey, filename: name, contentType, sizeBytes: bytes.byteLength };
 }
 
 /** A key stageComposeAttachment (or inbound ingest) writes for this workspace. */
@@ -751,8 +764,10 @@ export function sanitizeEmailSubject(subject: string): string {
   return String(subject ?? '').replace(/[\r\n\0]+/g, ' ');
 }
 
+/** The answer's subject. A mail without a subject is answered without one. */
 export function subjectWithReplyPrefix(subject: string): string {
   const clean = sanitizeEmailSubject(subject);
+  if (!clean.trim()) return '';
   return /^re:/i.test(clean.trim()) ? clean : `Re: ${clean}`;
 }
 
@@ -889,7 +904,8 @@ export async function composeReply(
           integration_id: integration.id,
           provider: integration.provider,
           external_thread_id: isGmail ? `pending-${messageId}` : messageId,
-          subject,
+          // Null when there is none, as a received mail's is kept.
+          subject: subject.trim() ? subject : null,
           participants: input.to.map((email) => ({ email })),
           last_message_at: sentAt,
           is_read: true,
@@ -918,7 +934,7 @@ export async function composeReply(
         bcc_addresses: (input.bcc ?? []).map((email) => ({ email })),
         text_body: input.textBody,
         html_body: input.htmlBody ?? null,
-        snippet: input.textBody.slice(0, 200),
+        snippet: cutText(input.textBody, 200),
         is_read: true,
         sent_by: userId,
         sent_at: sentAt,

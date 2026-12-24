@@ -37,6 +37,7 @@ import com.platform.app.ui.components.SearchState
 import com.platform.app.ui.components.SkeletonList
 import com.platform.app.ui.components.UnreadBadge
 import com.platform.app.ui.components.bidiContent
+import com.platform.app.ui.components.pullable
 import com.platform.app.ui.design.Space
 import com.platform.app.ui.design.AppTheme
 import androidx.compose.animation.AnimatedVisibility
@@ -135,7 +136,7 @@ fun ColleaguesScreen(
                             Str.colleaguesEmptyTitle(language)
                         },
                         body = if (searching) null else Str.colleaguesEmptyBody(language),
-                        modifier = Modifier.testTag(A11y.COLLEAGUES_EMPTY),
+                        modifier = Modifier.pullable().testTag(A11y.COLLEAGUES_EMPTY),
                     )
                 } else {
                     val (chats, others) = remember(state.colleagues) { groups(state.colleagues) }

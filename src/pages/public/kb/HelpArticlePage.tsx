@@ -5,6 +5,7 @@ import { fetchKbArticle, type KbArticle } from '@/lib/kb-api';
 import { sanitizeKbHtml } from '@/lib/sanitizeKbHtml';
 import { SUPPORTED_LOCALES, type Locale, isRtl } from '@/i18n/config';
 import { HelpBrandHead } from './HelpBrandHead';
+import { HelpUnavailable } from './HelpUnavailable';
 import { HelpDefaultRedirect } from '@/components/help/HelpDefaultRedirect';
 
 const HELP_LABEL: Record<Locale, string> = {
@@ -18,13 +19,19 @@ export default function HelpArticlePage() {
   const norm = (locale || '').toLowerCase();
   const valid = (SUPPORTED_LOCALES as readonly string[]).includes(norm) ? (norm as Locale) : null;
   const [article, setArticle] = useState<KbArticle | null | undefined>(undefined);
+  // The read failed; `attempt` asks again.
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!valid || !slug) return;
     let alive = true;
-    fetchKbArticle(valid, slug).then((a) => { if (alive) setArticle(a); });
+    setFailed(false);
+    fetchKbArticle(valid, slug)
+      .then((a) => { if (alive) setArticle(a); })
+      .catch(() => { if (alive) { setArticle(undefined); setFailed(true); } });
     return () => { alive = false; };
-  }, [valid, slug]);
+  }, [valid, slug, attempt]);
 
   const description = useMemo(() => {
     if (!article) return '';
@@ -73,6 +80,7 @@ export default function HelpArticlePage() {
       <nav className="text-sm text-muted-foreground mb-4">
         <Link to={`/help/${valid}`} className="hover:text-foreground">{HELP_LABEL[valid]}</Link>
       </nav>
+      {failed ? <HelpUnavailable locale={valid} onRetry={() => setAttempt((n) => n + 1)} /> : null}
       <h1 className="text-3xl md:text-4xl font-bold tracking-tight text-foreground mb-3">
         {article?.title || ''}
       </h1>

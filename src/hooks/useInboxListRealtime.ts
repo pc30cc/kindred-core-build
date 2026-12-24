@@ -221,6 +221,14 @@ export function useInboxListRealtime(workspaceId: string | undefined, viewerId?:
           invalidateThrottled(qc, ['inbox-unread', workspaceId]);
           return;
         }
+        // "Delete all conversations": no row to patch, every list and
+        // number is read again.
+        if (kind === 'conversations_deleted') {
+          for (const key of ['conversations', 'inbox-counts', 'inbox-tab-counts', 'inbox-unread']) {
+            invalidateThrottled(qc, [key, workspaceId]);
+          }
+          return;
+        }
         if (kind === 'visitor_read') {
           const readAt = (payload as { visitor_last_read_at?: unknown }).visitor_last_read_at;
           if (typeof readAt !== 'string' || !payload.conversation_id) return;

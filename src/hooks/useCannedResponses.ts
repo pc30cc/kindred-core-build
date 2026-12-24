@@ -2,7 +2,7 @@
  * Phase 6 — React Query hooks for canned responses.
  *
  * Cache key shape:
- *   ['canned-responses', workspaceId, locale, q?]
+ *   ['canned-responses', workspaceId, locale, q?, 'active' | 'all']
  *
  * Why include locale in the key:
  *   The server returns operator-locale rows first, then fallback locales.
@@ -22,7 +22,8 @@
  *     is advisory; we avoid network churn during heavy operator use.
  *
  * Consumption guidance:
- *   - Settings page → useCannedResponses({ workspaceId, locale }) with no q.
+ *   - Settings page → useCannedResponses({ workspaceId, locale, includeInactive: true })
+ *     with no q: a reply switched off stays there to be switched on again.
  *     Items are pre-sorted: operator-locale first, then fallback locales.
  *     Each item carries its own `locale` field — render a badge when it
  *     differs from the operator locale.
@@ -40,11 +41,11 @@ import {
   type CannedUpdateInput,
 } from '@/lib/canned-responses-api';
 
-type ListKey = ['canned-responses', string, CannedLocale, string];
+type ListKey = ['canned-responses', string, CannedLocale, string, 'active' | 'all'];
 
 /** Stable cache key — empty q normalizes to ''. */
-function listKey(workspaceId: string, locale: CannedLocale, q = ''): ListKey {
-  return ['canned-responses', workspaceId, locale, q];
+function listKey(workspaceId: string, locale: CannedLocale, q: string, includeInactive: boolean): ListKey {
+  return ['canned-responses', workspaceId, locale, q, includeInactive ? 'all' : 'active'];
 }
 
 /** Match any cached list for a workspace, regardless of locale or q. */
@@ -58,8 +59,10 @@ export interface UseCannedResponsesArgs {
   locale: CannedLocale | undefined;
   /** Slash-trigger / settings search. Empty string = list mode. */
   q?: string;
-  /** Max items to return; server clamps to 1..50. */
+  /** Max items to return; server clamps to 1..50 (1..500 with includeInactive). */
   limit?: number;
+  /** List the replies that are switched off too (settings page only). */
+  includeInactive?: boolean;
   /** Disable the query (e.g. picker not open). */
   enabled?: boolean;
 }
@@ -74,16 +77,18 @@ export function useCannedResponses({
   locale,
   q = '',
   limit,
+  includeInactive = false,
   enabled = true,
 }: UseCannedResponsesArgs) {
   return useQuery({
-    queryKey: workspaceId && locale ? listKey(workspaceId, locale, q) : ['canned-responses', 'idle'],
+    queryKey: workspaceId && locale ? listKey(workspaceId, locale, q, includeInactive) : ['canned-responses', 'idle'],
     queryFn: async () => {
       const data = await cannedResponsesApi.list({
         workspace_id: workspaceId!,
         locale: locale!,
         q: q || undefined,
         limit,
+        include_inactive: includeInactive,
       });
       return data;
     },

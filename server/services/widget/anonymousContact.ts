@@ -26,11 +26,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { insertContactWithVisitorCode, backfillVisitorCode } from './visitorCode.js';
 import { toAsciiDigits } from '../phoneVerification/phone.js';
-import {
-  findContactByProvenIdentifiers,
-  isContactIdentityConflict,
-  placeUnverifiedIdentifiers,
-} from './claimedIdentity.js';
+import { isContactIdentityConflict, placeUnverifiedIdentifiers } from './claimedIdentity.js';
+import { findVisitorContact } from './visitorContact.js';
 
 /** Legacy-only: the literal name value earlier versions of this module wrote
  * for an anonymous contact. New rows use `name: null` instead — see the
@@ -91,22 +88,6 @@ async function backfillVisitorCodeIfMissing(
   await backfillVisitorCode(sb, contactId);
 }
 
-/**
- * A concurrent widget request can win the workspace-scoped email/phone
- * unique-index race after our initial lookup but before our insert. For a
- * PROVEN identity the losing insert adopts the winner instead of creating a
- * conversation with contact_id=null. An unproven (visitor-typed) identity
- * never adopts it — see ensureVisitorContact.
- */
-async function findContactAfterIdentityConflict(
-  sb: SupabaseClient,
-  workspaceId: string,
-  email: string | null,
-  phone: string | null,
-): Promise<{ id: string; visitor_code?: string | null } | null> {
-  return findContactByProvenIdentifiers(sb, workspaceId, email, phone, null);
-}
-
 export interface EnsureVisitorContactInput {
   workspaceId: string;
   visitorId?: string | null;
@@ -114,14 +95,8 @@ export interface EnsureVisitorContactInput {
   name?: string | null;
   email?: string | null;
   phone?: string | null;
-  /**
-   * true ONLY when email/phone come from a server-verified source (a signed
-   * store identity assertion). Visitor-typed values (POST /message
-   * `visitor_email` / `visitor_phone`) must leave this unset: they are then
-   * stored on the visitor's own/new contact as an unverified claim and never
-   * used to find — or link the visitor to — an existing contact.
-   */
-  identityVerified?: boolean;
+  /** Called when a contact was made for the visitor (not when one of theirs was found). */
+  onCreated?: () => void;
 }
 
 function errorMessage(err: unknown): string {
@@ -129,9 +104,15 @@ function errorMessage(err: unknown): string {
 }
 
 /**
- * Find (by visitor_id metadata, or — for a proven identity only — by
- * email / phone) or create the contact for a visitor. Returns null only when
- * there is no identifier at all to anchor on or the insert failed.
+ * Find the visitor's own contact (visitorContact.ts: the one their sessions
+ * are linked to, so a customer the store or a code has identified on this
+ * device keeps their contact, else the one made for their visitor id) or
+ * create one. Returns null only when a read or the insert failed.
+ *
+ * Name, email and phone are what a visitor typed (POST /message): they are
+ * stored on a NEW contact only, as an unverified claim, and never used to
+ * find — or link the visitor to — an existing one. A signed identity goes
+ * through mergeVisitorIdentity instead.
  */
 export async function ensureVisitorContact(
   sb: SupabaseClient,
@@ -142,36 +123,23 @@ export async function ensureVisitorContact(
   const email = (input.email || '').trim().toLowerCase() || null;
   // Persian and Arabic-Indic digits as ASCII first (what a Persian keyboard types).
   const phone = toAsciiDigits(input.phone || '').trim().replace(/[^\d+]/g, '') || null;
-  const verified = input.identityVerified === true;
 
   try {
     if (visitorId) {
-      const { data } = await sb
-        .from('contacts').select('id, visitor_code')
-        .eq('workspace_id', workspaceId)
-        .contains('metadata', { visitor_id: visitorId })
-        .limit(1).maybeSingle();
-      if (data?.id) {
-        await linkContactToSessions(sb, workspaceId, data.id, visitorId, input.sessionId || null);
-        await backfillVisitorCodeIfMissing(sb, data.id, data.visitor_code);
-        return data.id as string;
-      }
-    }
-    if (verified && (email || phone)) {
-      const existing = await findContactByProvenIdentifiers(sb, workspaceId, email, phone, null);
-      if (existing?.id) {
-        await linkContactToSessions(sb, workspaceId, existing.id, visitorId, input.sessionId || null);
-        await backfillVisitorCodeIfMissing(sb, existing.id, existing.visitor_code);
-        return existing.id;
+      const own = await findVisitorContact<{ id: string; visitor_code?: string | null }>(
+        sb, workspaceId, visitorId, 'id, visitor_code',
+      );
+      if (own?.id) {
+        await linkContactToSessions(sb, workspaceId, own.id, visitorId, input.sessionId || null);
+        await backfillVisitorCodeIfMissing(sb, own.id, own.visitor_code);
+        return own.id;
       }
     }
 
     // Unproven identifiers never select an existing contact: they are stored
     // on the NEW contact only when nobody else holds them, and always as a
     // claim in metadata so the operator still sees what the visitor typed.
-    const placement = verified
-      ? { email, phone, metadata: {} as Record<string, string> }
-      : await placeUnverifiedIdentifiers(sb, workspaceId, email, phone, null);
+    const placement = await placeUnverifiedIdentifiers(sb, workspaceId, email, phone, null);
 
     const seed = visitorId || input.sessionId || `${Date.now()}`;
     const hasIdentity = !!(input.name || email || phone);
@@ -196,20 +164,11 @@ export async function ensureVisitorContact(
       sb, buildPayloadWith({ email: placement.email, phone: placement.phone }), 'id',
     );
     if (error && isContactIdentityConflict(error)) {
-      if (verified) {
-        const existing = await findContactAfterIdentityConflict(sb, workspaceId, email, phone);
-        if (existing?.id) {
-          await linkContactToSessions(sb, workspaceId, existing.id, visitorId, input.sessionId || null);
-          await backfillVisitorCodeIfMissing(sb, existing.id, existing.visitor_code);
-          return existing.id;
-        }
-      } else {
-        // Someone else took the address between our check and our insert.
-        // Keep the claim in metadata only — never adopt their contact.
-        ({ data: created, error } = await insertContactWithVisitorCode(
-          sb, buildPayloadWith({ email: null, phone: null }), 'id',
-        ));
-      }
+      // Someone else took the address between our check and our insert.
+      // Keep the claim in metadata only — never adopt their contact.
+      ({ data: created, error } = await insertContactWithVisitorCode(
+        sb, buildPayloadWith({ email: null, phone: null }), 'id',
+      ));
     }
     if (error) {
       console.warn('[anonymousContact] insert failed:', (error as { message?: string }).message ?? error);
@@ -217,6 +176,7 @@ export async function ensureVisitorContact(
     }
     const createdId = (created as { id?: string } | null)?.id ?? null;
     if (createdId) {
+      input.onCreated?.();
       await linkContactToSessions(sb, workspaceId, createdId, visitorId, input.sessionId || null);
     }
     return createdId;

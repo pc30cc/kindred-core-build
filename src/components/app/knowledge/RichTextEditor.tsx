@@ -124,7 +124,8 @@ function Toolbar({ editor }: { editor: Editor }) {
 export default function RichTextEditor({ value, onChange, placeholder, dir = 'ltr', minHeightClassName = 'min-h-[320px] sm:min-h-[420px]' }: RichTextEditorProps) {
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({ heading: { levels: [2, 3] } }),
+      // Its own Link (which opens on a click) and Underline are off: the ones below are used.
+      StarterKit.configure({ heading: { levels: [2, 3] }, link: false, underline: false }),
       Underline,
       Link.configure({ openOnClick: false, autolink: true }),
       Placeholder.configure({ placeholder: placeholder || '' }),

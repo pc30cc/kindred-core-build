@@ -31,7 +31,7 @@ import { Input } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { callCenterApi } from '@/lib/call-center-api';
+import { callCenterApi, waitingSince } from '@/lib/call-center-api';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from '@/hooks/use-toast';
@@ -47,7 +47,7 @@ import OperatorMediaConsole, { type OperatorConnectInfo } from '@/components/cal
 import { useTranslation } from '@/i18n';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { contactDisplayName } from '@/lib/contact-display';
-import { formatTime } from '@/lib/date';
+import { formatTime, formatTimeOrDay } from '@/lib/date';
 import {
   callEventLabel, callStateLabel, endReasonLabel,
   recordingReasonLabel, recordingStateLabel,
@@ -191,7 +191,8 @@ function VisitorCallHistory({
   logHref: string;
 }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useCallCenterCalls(workspaceId);
+  // The server looks through every call, not the newest page of the log.
+  const { data, isLoading } = useCallCenterCalls(workspaceId, { sameVisitorAs: currentCallId, limit: 50 });
 
   const history = useMemo(() => {
     const all = data?.calls || [];
@@ -225,7 +226,7 @@ function VisitorCallHistory({
             <span className="ms-auto shrink-0 tabular-nums text-muted-foreground">
               {c.duration_seconds ? clock(c.duration_seconds) : t('callCenter.history.noDuration')}
             </span>
-            <span className="shrink-0 tabular-nums text-muted-foreground">{formatTime(c.created_at)}</span>
+            <span className="shrink-0 tabular-nums text-muted-foreground">{formatTimeOrDay(c.created_at)}</span>
           </li>
         ))}
       </ul>
@@ -266,14 +267,24 @@ export default function LiveQueuePage() {
   const transferEnabled = (settingsBundle as { platform?: { call_transfer_enabled?: boolean } } | undefined)
     ?.platform?.call_transfer_enabled !== false;
 
+  /**
+   * Every call this operator may answer: the calls in progress a colleague
+   * handed to them first, then the line. A row with `accepted_at` is a call
+   * in progress: it is answered (the operator joins its room), never declined.
+   */
+  const rawQueue = useMemo(() => [...(data?.handed_over || []), ...(data?.queue || [])], [data]);
+
   // Operator-side new-call notification sound. Plays a short chime whenever
-  // a fresh entry appears in the queue (governed by platform setting).
+  // a fresh entry appears in the queue, a call handed over included
+  // (governed by platform setting).
   const knownCallIdsRef = useRef<{ set: Set<string>; primed: boolean }>({ set: new Set(), primed: false });
   useEffect(() => {
     const enabled = (settingsBundle as { platform?: { operator_new_call_sound_enabled?: boolean } } | undefined)
       ?.platform?.operator_new_call_sound_enabled !== false;
     if (!enabled) return;
-    const ids = (data?.queue || []).map((q) => q.call_session_id).filter(Boolean) as string[];
+    // A call handed over is news again, though it was in the line before.
+    const ids = rawQueue.filter((q) => q.call_session_id)
+      .map((q) => (q.accepted_at ? `${q.call_session_id}@${q.last_routing_at}` : q.call_session_id));
     const r = knownCallIdsRef.current;
     if (!r.primed) {
       r.primed = true;
@@ -306,7 +317,7 @@ export default function LiveQueuePage() {
       });
       setTimeout(() => { try { void ctx.close(); } catch { /* */ } }, 1200);
     } catch { /* swallow */ }
-  }, [data?.queue, settingsBundle]);
+  }, [rawQueue, settingsBundle]);
 
   // Faster status sync while in active console
   useEffect(() => {
@@ -317,7 +328,6 @@ export default function LiveQueuePage() {
     return () => clearInterval(timer);
   }, [accepted?.callId, qc]);
 
-  const rawQueue = data?.queue || [];
   const queue = useMemo(() => {
     const q = rawQueue.filter((entry) => {
       const c = entry.call_session ?? null;
@@ -336,8 +346,8 @@ export default function LiveQueuePage() {
       return true;
     });
     q.sort((a, b) => {
-      const ta = new Date(a.created_at).getTime();
-      const tb = new Date(b.created_at).getTime();
+      const ta = new Date(waitingSince(a)).getTime();
+      const tb = new Date(waitingSince(b)).getTime();
       return sortMode === 'wait_desc' ? ta - tb : tb - ta;
     });
     return q;
@@ -367,17 +377,18 @@ export default function LiveQueuePage() {
   // (shared/callCenter/visitorPageUrl.ts): the request body is theirs to write.
   const selectedPage = detail ? visitorPageUrl(detail.call.page_url, detail.call.origin) : null;
 
-  // Queue analytics
-  const queueStats = useMemo(() => {
+  // Queue analytics, read against the clock on every tick: a caller waiting
+  // alone changes no row, and still waits longer.
+  const queueStats = (() => {
     if (rawQueue.length === 0) return { count: 0, longest: 0, avg: 0, voice: 0, video: 0, breached: 0 };
-    const waits = rawQueue.map((q) => elapsedSince(q.created_at));
+    const waits = rawQueue.map((q) => elapsedSince(waitingSince(q)));
     const longest = Math.max(...waits);
     const avg = Math.round(waits.reduce((a, b) => a + b, 0) / waits.length);
     const voice = rawQueue.filter((q) => (q.channel || 'voice') !== 'video').length;
     const video = rawQueue.length - voice;
     const breached = waits.filter((w) => w > SLA_BREACH_SECONDS).length;
     return { count: rawQueue.length, longest, avg, voice, video, breached };
-  }, [rawQueue]);
+  })();
 
   // Auto-select first queue item — done in effect, not during render
   useEffect(() => {
@@ -487,6 +498,11 @@ export default function LiveQueuePage() {
   const preCall = (callMeta.pre_call_form || callMeta.preCallForm) as Record<string, unknown> | null;
   const recordingMeta = callMeta.recording as { state?: string } | undefined;
   const isActive = !!detail && ['active', 'ringing', 'connecting'].includes(detail.call.state);
+
+  /** The selected call is in progress and was handed over: this operator may take it. */
+  const handedOverToMe = isActive && accepted?.callId !== detail.call.id
+    && rawQueue.some((q) => q.call_session_id === detail.call.id && !!q.accepted_at);
+  const canAnswer = !!detail && (detail.call.state === 'pending' || handedOverToMe);
 
   // Detect external end from backend state for the active console call
   const externalEndedReason = useMemo<
@@ -673,10 +689,11 @@ export default function LiveQueuePage() {
 
             {queue.map((q, idx) => {
               const c = q.call_session ?? null;
-              const tone = urgencyTone(q.created_at);
+              const since = waitingSince(q);
+              const tone = urgencyTone(since);
               const isSel = selectedCallId === q.call_session_id;
               const isAccepted = accepted?.callId === q.call_session_id;
-              const waitSec = elapsedSince(q.created_at);
+              const waitSec = elapsedSince(since);
               const slaPct = Math.min(100, (waitSec / SLA_BREACH_SECONDS) * 100);
               const isVideo = q.channel === 'video' || c?.call_type === 'video';
               const net = c?.visitor_session_id ? networkBySession?.[c.visitor_session_id] ?? null : null;
@@ -746,6 +763,11 @@ export default function LiveQueuePage() {
                           {q.priority > 0 && (
                             <StatusChip tone="info" className="h-4 px-1.5 text-[9px]">P{q.priority}</StatusChip>
                           )}
+                          {q.accepted_at && !isAccepted && (
+                            <StatusChip tone="info" className="h-4 px-1.5 text-[9px]">
+                              {callEventLabel(t, 'call_transferred')}
+                            </StatusChip>
+                          )}
                           {isAccepted && (
                             <StatusChip tone="success" dot pulse className="h-4 px-1.5 text-[9px]">
                               {t('callCenter.queue.onCallBadge')}
@@ -774,13 +796,15 @@ export default function LiveQueuePage() {
                     <ToneBar className="mt-2.5" tone={tone} value={slaPct} />
 
                     <div className="mt-2.5 flex gap-1.5">
-                      <Button
-                        variant="outline" size="sm" className="h-7 flex-1 text-xs"
-                        onClick={(e) => { e.stopPropagation(); reject(q.call_session_id); }}
-                        disabled={busy === q.call_session_id || isAccepted}
-                      >
-                        {t('callCenter.desk.decline')}
-                      </Button>
+                      {!q.accepted_at && (
+                        <Button
+                          variant="outline" size="sm" className="h-7 flex-1 text-xs"
+                          onClick={(e) => { e.stopPropagation(); reject(q.call_session_id); }}
+                          disabled={busy === q.call_session_id || isAccepted}
+                        >
+                          {t('callCenter.desk.decline')}
+                        </Button>
+                      )}
                       <Button
                         size="sm" className="h-7 flex-1 text-xs"
                         onClick={(e) => { e.stopPropagation(); accept(q.call_session_id); }}
@@ -881,11 +905,13 @@ export default function LiveQueuePage() {
                     </div>
                   </div>
                   <div className="flex gap-2">
-                    {detail.call.state === 'pending' && (
+                    {canAnswer && (
                       <>
-                        <Button variant="outline" onClick={() => reject(detail.call.id)}>
-                          {t('callCenter.desk.decline')}
-                        </Button>
+                        {!handedOverToMe && (
+                          <Button variant="outline" onClick={() => reject(detail.call.id)}>
+                            {t('callCenter.desk.decline')}
+                          </Button>
+                        )}
                         <Button onClick={() => accept(detail.call.id)} disabled={busy === detail.call.id}>
                           {busy === detail.call.id
                             ? <Loader2 className="me-1.5 h-4 w-4 animate-spin" />
@@ -894,7 +920,7 @@ export default function LiveQueuePage() {
                         </Button>
                       </>
                     )}
-                    {isActive && !(accepted && accepted.callId === detail.call.id) && (
+                    {isActive && !handedOverToMe && !(accepted && accepted.callId === detail.call.id) && (
                       <>
                         <TransferCallDialog
                           workspaceId={workspace?.id}
@@ -972,7 +998,7 @@ export default function LiveQueuePage() {
                     title={t('callCenter.queue.mediaIdle')}
                     hint={t('callCenter.queue.mediaIdleHint')}
                     action={
-                      detail.call.state === 'pending' ? (
+                      canAnswer ? (
                         <Button size="sm" onClick={() => accept(detail.call.id)} disabled={busy === detail.call.id}>
                           <PhoneCall className="me-1.5 h-3.5 w-3.5" /> {t('callCenter.queue.acceptNow')}
                         </Button>

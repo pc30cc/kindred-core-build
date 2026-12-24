@@ -31,7 +31,10 @@ export function useKBCategories(workspaceId: string | undefined, locale?: string
  * owner can still read and delete it) but is hidden from the help center,
  * the widget and the AI, and cannot be edited.
  */
-export type KnowledgeBaseListArticle = KnowledgeBaseArticleWithCategory & { locked?: boolean };
+export type KnowledgeBaseListArticle = KnowledgeBaseArticleWithCategory & {
+  locked?: boolean;
+  feedback?: { helpful: number; neutral: number; notHelpful: number };
+};
 
 export function isKBArticleLocked(article: { locked?: unknown } | null | undefined): boolean {
   return article?.locked === true;
@@ -42,6 +45,20 @@ export function useKBArticles(workspaceId: string | undefined, locale?: string, 
     queryKey: ['kb-articles', workspaceId, locale, status],
     queryFn: () => knowledgeBaseApi.listArticles(workspaceId!, locale, status),
     enabled: !!workspaceId,
+  });
+}
+
+/**
+ * One article, read on its own for the editor. It is not kept once the editor
+ * closes: the form is filled from the first answer, so that must be the
+ * article as it is saved now, not a copy from an earlier visit.
+ */
+export function useKBArticle(workspaceId: string | undefined, id: string | undefined) {
+  return useQuery<KnowledgeBaseListArticle>({
+    queryKey: ['kb-articles', workspaceId, 'article', id],
+    queryFn: () => knowledgeBaseApi.getArticle(workspaceId!, id!),
+    enabled: !!workspaceId && !!id,
+    gcTime: 0,
   });
 }
 

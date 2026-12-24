@@ -254,13 +254,25 @@
   // Not where this browser last heard "disabled": a switched-off widget
   // costs the host page nothing but the bootstrap.
   var offKey = 'ccw_off:' + (workspaceId || publicKey) + ':' + apiBase;
-  function knownOff(value) {
+  /** A localStorage value: read, or written ('' removes it). */
+  function stored(key, value) {
     try {
-      if (value === undefined) return window.localStorage.getItem(offKey) === '1';
-      if (value) window.localStorage.setItem(offKey, '1'); else window.localStorage.removeItem(offKey);
+      if (value === undefined) return window.localStorage.getItem(key);
+      if (value) window.localStorage.setItem(key, value); else window.localStorage.removeItem(key);
     } catch (_) {}
-    return false;
+    return null;
   }
+
+  // A browser that keeps no cookie of ours (Safari, Brave) is the same
+  // visitor on its next page through the signed credential the bootstrap
+  // answers with (server/services/widget/visitorIdentity.ts). It is kept where
+  // the chat widget keeps it, so the two are one visitor as with the cookie,
+  // and what clears it there clears it here. The chat widget's own answer
+  // always wins: written only while the key still holds what was sent.
+  // An embed by public key learns its workspace from the bootstrap.
+  var wsKey = 'ccw_ws:' + publicKey;
+  var visitorKey = 'gs:vc:' + (workspaceId || stored(wsKey));
+  var sentVisitor = stored(visitorKey);
   // A call to restore opens its panel at mount: its module starts together
   // with the page-load files (same moment, not counted by the mount).
   function startFiles() {
@@ -271,13 +283,14 @@
   if (!pageLoaded) {
     window.addEventListener('load', function () {
       pageLoaded = true;
-      if (BUILD && !knownOff()) startFiles();
+      if (BUILD && !stored(offKey)) startFiles();
     });
   }
-  if (BUILD && !knownOff() && pageLoaded) startFiles();
+  if (BUILD && !stored(offKey) && pageLoaded) startFiles();
 
   var bootstrapHeaders = { 'Accept': 'application/json' };
   if (activeSession) bootstrapHeaders['x-cc-active-call'] = activeSession;
+  if (sentVisitor) bootstrapHeaders['x-widget-visitor'] = sentVisitor;
   // A rate limit, a server error or no answer at all is asked again, once,
   // after the server's Retry-After (at most 10 s; 2 s when it names none)
   // plus a random half second, so visitors do not come back in step.
@@ -305,17 +318,29 @@
       .then(function (resp) {
         var body = resp.body || {};
         if (!resp.ok || body.status !== 'ok') {
+          // No answer at all is asked again without the visitor: an API that
+          // does not take the header (a rollback) refuses it before it is sent.
+          if (!resp.status) {
+            delete bootstrapHeaders['x-widget-visitor'];
+            sentVisitor = null;
+          }
           if ((resp.status === 0 || resp.status === 429 || resp.status >= 500) &&
               retryBootstrap(resp.retryAfter || body.retry_after || body.retryAfter)) return;
           // Switched off, unknown workspace or a site not allowed: remember
           // it (not a server error, a rate limit or no answer, which pass).
-          if (resp.body && resp.status > 0 && resp.status < 500 && resp.status !== 429) knownOff(true);
+          if (resp.body && resp.status < 500 && resp.status !== 429) stored(offKey, '1');
           if (body.status === 'disabled') return; // silent: globally disabled
           dwarn('[call-widget] bootstrap failed', resp);
           return;
         }
         bootstrap = resp.body;
-        knownOff(false);
+        stored(offKey, '');
+        if (!workspaceId) {
+          stored(wsKey, body.workspace_id);
+          visitorKey = 'gs:vc:' + body.workspace_id;
+        }
+        // '' where the cookie arrives; an older API answers none: nothing is written.
+        if (stored(visitorKey) === sentVisitor) stored(visitorKey, body.visitor_credential);
         if (!BUILD) fallbackSuffix = '?v=' + versionToken();
         // A template whose files this build did not start (raw source, or a
         // template naming another script) is requested now; a module already

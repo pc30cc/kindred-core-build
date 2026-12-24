@@ -28,6 +28,9 @@ export interface BrandRadarSettings {
   updatedAt: string;
 }
 
+/** The names a stored check is read for: the current ones, whatever they were when it ran. */
+export type TrackedNames = Pick<BrandRadarSettings, 'brandName' | 'competitorNames'>;
+
 function toSettings(row: Record<string, any>): BrandRadarSettings {
   return {
     id: row.id,
@@ -109,16 +112,19 @@ export async function createTopic(
   if (!label || !prompt) throw new BrandRadarValidationError('invalid_topic');
 
   const sb = getServiceClient(config);
-  const { count } = await sb.from('brand_radar_topics').select('id', { count: 'exact', head: true }).eq('workspace_id', args.workspaceId);
-  if ((count || 0) >= args.maxTopics) throw new BrandRadarValidationError('topic_limit_reached');
-
-  const { data, error } = await sb
-    .from('brand_radar_topics')
-    .insert({ workspace_id: args.workspaceId, label, prompt, created_by: args.userId })
-    .select('*')
-    .single();
-  if (error || !data) throw new Error(`brand_radar_topic_create_failed: ${error?.message}`);
-  return toTopic(data);
+  // Counted and written under the workspace's lock (migration 388), so topics
+  // saved at once stay within the plan too.
+  const { data, error } = await sb.rpc('brand_radar_topic_create', {
+    p_workspace_id: args.workspaceId,
+    p_label: label,
+    p_prompt: prompt,
+    p_created_by: args.userId,
+    p_max_topics: args.maxTopics,
+  });
+  const answer = data as { verdict?: string; topic?: Parameters<typeof toTopic>[0] } | null;
+  if (answer?.verdict === 'limit_reached') throw new BrandRadarValidationError('topic_limit_reached');
+  if (error || !answer?.topic) throw new Error(`brand_radar_topic_create_failed: ${error?.message}`);
+  return toTopic(answer.topic);
 }
 
 export async function deleteTopic(config: ServerConfig, workspaceId: string, topicId: string): Promise<void> {

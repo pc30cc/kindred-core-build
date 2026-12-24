@@ -299,7 +299,7 @@ final class CallManager {
     /// push is done with.
     ///
     /// Every one is reported to CallKit — iOS's condition for delivering VoIP
-    /// pushes at all. One that is not a well-formed, unexpired colleague
+    /// pushes at all. One that is not a well-formed colleague
     /// ring, that arrives with nobody signed in here, while another call
     /// holds this phone, or for a workspace whose plan has the mobile app off
     /// (`TeamCallRing.mayRing`), is reported and ended at once. One that is is left
@@ -341,7 +341,6 @@ final class CallManager {
         let visitorCallOn = visitorCall != .none
         let accepted: TeamCallRing? = ring.flatMap { ring in
             guard ring.mayRing(
-                now: now,
                 holdsAudio: holdsAudio || visitorCallOn,
                 signedIn: TokenStore.read() != nil,
                 workspaceLocked: MobileAppLock.isLocked(workspaceID: ring.workspaceID)
@@ -356,7 +355,7 @@ final class CallManager {
             // Only inviting a visitor (no room yet): ended on this phone
             // alone, and the other phones may still answer. Either way
             // nothing touches the audio, and no `rang` is sent.
-            if let ring, visitorCall == .live, !holdsAudio, !ring.isExpired(now: now), TokenStore.read() != nil {
+            if let ring, visitorCall == .live, !holdsAudio, TokenStore.read() != nil {
                 tell(.decline, callID: ring.callID, answering: nil)
             }
             // Ended for what this phone last read of that workspace's plan,
@@ -385,7 +384,7 @@ final class CallManager {
         )
         takeAudio()
         watch(ring.callID, now: true)
-        ringUntil(TeamCallTiming.deadline(expiresAt: ring.expiresAt, receivedAt: now), uuid: uuid)
+        ringUntil(TeamCallTiming.deadline(from: now), uuid: uuid)
     }
 
     /// Reports the ring to CallKit, at once. Its answer comes back later: a
@@ -527,7 +526,7 @@ final class CallManager {
         }
         watch(placed.id, now: false)
         ringUntil(
-            TeamCallTiming.deadline(expiresAt: placed.expiresAt, receivedAt: Date())
+            TeamCallTiming.deadline(from: Date())
                 .addingTimeInterval(TeamCallTiming.callerGrace),
             uuid: uuid
         )
@@ -606,7 +605,7 @@ final class CallManager {
 
     /// Stops the ring at its deadline when the server's word has not come.
     ///
-    /// On the phone that rings, at `expires_at` (`TeamCallTiming.deadline`),
+    /// On the phone that rings, one ring after it began (`TeamCallTiming.deadline`),
     /// and without a word to the server: its ticker is turning the call
     /// `missed`. On the caller's, a little after (`callerGrace`), and with a
     /// hang-up: the server, not this phone, knows whether the colleague
@@ -724,10 +723,7 @@ final class CallManager {
             // Best effort, as a visitor call's: what will not start degrades
             // the call rather than dropping it.
             let muted = self.call?.isMuted ?? false
-            if !(await room.setMicrophone(enabled: !muted)) {
-                self.call?.isMuted = true
-                self.call?.degraded = .noMicrophone
-            }
+            if !(await room.setMicrophone(enabled: !muted)) { microphoneRefused(uuid) }
             if call.channel == .video, self.call?.isCameraOn == true, !(await room.setCamera(enabled: true)) {
                 self.call?.isCameraOn = false
                 if self.call?.degraded == nil { self.call?.degraded = .noCamera }
@@ -861,8 +857,7 @@ final class CallManager {
         do {
             try TeamCallAudio.activated()
         } catch {
-            call?.isMuted = true
-            if call?.degraded == nil { call?.degraded = .noMicrophone }
+            if let uuid = call?.uuid { microphoneRefused(uuid) }
         }
         applyRoute()
     }
@@ -936,10 +931,40 @@ final class CallManager {
         }
     }
 
+    /// The latest mute and camera presses: a late answer from the room for an
+    /// earlier press (on, off, on in quick succession) changes nothing.
+    @ObservationIgnored private var micPress = 0
+    @ObservationIgnored private var cameraPress = 0
+
+    /// A microphone that would not start is shown muted, never live and
+    /// silent; one that did takes its warning with it. Before the room is
+    /// joined only the choice is kept: `join` applies it.
     private func setMuted(_ muted: Bool) {
         call?.isMuted = muted
-        guard let room else { return }
-        Task { _ = await room.setMicrophone(enabled: !muted) }
+        micPress += 1
+        let press = micPress
+        guard let uuid = call?.uuid, let room, room.isJoined else { return }
+        Task {
+            let started = await room.setMicrophone(enabled: !muted)
+            guard !muted, press == micPress, isCurrent(uuid) else { return }
+            if !started {
+                microphoneRefused(uuid)
+            } else if call?.degraded == .noMicrophone {
+                call?.degraded = nil
+            }
+        }
+    }
+
+    /// The microphone did not start: the call is muted, and says why. CallKit
+    /// is told too, so that its button agrees and the next Unmute is a change
+    /// to it.
+    private func microphoneRefused(_ uuid: UUID) {
+        guard isCurrent(uuid), let call else { return }
+        self.call?.degraded = .noMicrophone
+        guard !call.isMuted else { return }
+        self.call?.isMuted = true
+        guard call.knownToCallKit else { return }
+        callKit.controller.request(CXTransaction(action: CXSetMutedCallAction(call: uuid, muted: true))) { @Sendable _ in }
     }
 
     /// Earpiece or loudspeaker, for a voice call.
@@ -951,17 +976,26 @@ final class CallManager {
     }
 
     /// The camera on and off, for a video call: answered with it off is a
-    /// video call all the same.
+    /// video call all the same. What did not start is shown as off, as the
+    /// microphone is.
     func toggleCamera() {
         guard let call, call.channel == .video, !call.phase.isOver else { return }
         let on = !call.isCameraOn
         self.call?.isCameraOn = on
-        guard let room else { return }
+        cameraPress += 1
+        let press = cameraPress
+        guard let room, room.isJoined else { return }
         Task {
-            if !(await room.setCamera(enabled: on)), on {
+            let started = await room.setCamera(enabled: on)
+            guard isCurrent(call.uuid) else { return }
+            syncTracks()
+            guard on, press == cameraPress else { return }
+            if !started {
                 self.call?.isCameraOn = false
+                if self.call?.degraded == nil { self.call?.degraded = .noCamera }
+            } else if self.call?.degraded == .noCamera {
+                self.call?.degraded = nil
             }
-            self.syncTracks()
         }
     }
 
@@ -1396,8 +1430,9 @@ final class CallKitBridge: NSObject, @preconcurrency CXProviderDelegate {
     }
 }
 
-/// Waiting on sign-out's requests no longer than it may, without cancelling
-/// them: each runs in a task of its own, and only the waiting stops.
+/// Waiting on requests no longer than it may, without cancelling them: each
+/// runs in a task of its own, and only the waiting stops. Sign-out's, and a
+/// visitor call's invitation being taken back (`CallSession.takeBack`).
 enum SignOutRace {
     /// Runs `work` and returns when it finishes or at `deadline`, whichever
     /// is first.

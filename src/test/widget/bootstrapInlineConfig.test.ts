@@ -67,7 +67,7 @@ function buildApp() {
   // server/index.ts: the body parser, then cookies, then the widget mounts.
   app.use(jsonBodyParser());
   app.use(cookieParser());
-  app.use(['/api/widget/bootstrap', '/api/widget/boot'], widgetCorsMiddleware(), sec.widgetBootstrapGlobalCeiling, sec.widgetBootstrapRateLimiter);
+  app.use(['/api/widget/bootstrap', '/api/widget/boot'], widgetCorsMiddleware(), sec.widgetBootstrapRateLimiter, sec.widgetBootstrapGlobalCeiling);
   app.post('/api/widget/track-probe', (req, res) => res.json({ body: req.body ?? null }));
   app.use('/api/widget', widgetCorsMiddleware(), sec.widgetRateLimiter, sec.widgetWorkspaceRateLimiter, sec.widgetSessionRateLimiter, widgetRouter);
   // server/index.ts's error handler: body-parser's 4xx keep their status.

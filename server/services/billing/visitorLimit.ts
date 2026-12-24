@@ -112,7 +112,7 @@ export async function enforceMaxVisitorsLimitIfNewThisMonth(
     res.status(400).json({ error: 'Missing workspaceId for limit check' });
     return false;
   }
-  setTrustedGateWorkspaceId(req, workspaceId);
+  setTrustedGateWorkspaceId(req, workspaceId, { visitor: true });
   let proceeded = false;
   await visitorLimitMiddleware(req, res, () => {
     proceeded = true;

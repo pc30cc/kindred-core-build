@@ -50,6 +50,7 @@ struct RootView: View {
             app.reopenMainWindow = { openWindow(id: "main") }
         }
         .onChange(of: app.strings.language) { _, l in Typeface.persian = l == .fa }
+        // The pointer over this window; keys, clicks and the other windows are AppDelegate.watchActivity's.
         .onContinuousHover { _ in app.noteInteraction() }
         .navigationTitle(app.workspace?.name.isEmpty == false ? app.workspace!.name : app.strings["appName"])
     }

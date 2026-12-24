@@ -10,6 +10,7 @@
  * Postgres instance.
  */
 import { vi } from 'vitest';
+import { fakeSeoRunStart } from './seoRunStart.js';
 
 export type FakeTables = Record<string, any[]>;
 
@@ -170,6 +171,7 @@ function applyFilters(rows: any[], filters: Array<{ col: string; op: string; val
       switch (f.op) {
         case 'eq': return v === f.val;
         case 'neq': return v !== f.val;
+        case 'is': return (v ?? null) === f.val;
         case 'in': return Array.isArray(f.val) && f.val.includes(v);
         case 'gte': return v >= f.val;
         case 'gt': return v > f.val;
@@ -300,6 +302,7 @@ export function makeFakeSupabase(tables: FakeTables) {
       },
       eq(c: string, v: any) { filters.push({ col: c, op: 'eq', val: v }); return builder; },
       neq(c: string, v: any) { filters.push({ col: c, op: 'neq', val: v }); return builder; },
+      is(c: string, v: unknown) { filters.push({ col: c, op: 'is', val: v }); return builder; },
       in(c: string, v: any[]) { filters.push({ col: c, op: 'in', val: v }); return builder; },
       gte(c: string, v: any) { filters.push({ col: c, op: 'gte', val: v }); return builder; },
       gt(c: string, v: any) { filters.push({ col: c, op: 'gt', val: v }); return builder; },
@@ -311,7 +314,11 @@ export function makeFakeSupabase(tables: FakeTables) {
       range(a: number, b: number) { rangeSpec = [a, b]; return builder; },
       limit(n: number) { limitSpec = n; return builder; },
       insert(payload: any) { pendingOp = { type: 'insert', payload }; return builder; },
-      update(payload: any) { pendingOp = { type: 'update', payload }; return builder; },
+      update(payload: any, opts?: { count?: string }) {
+        if (opts?.count) wantCount = true;
+        pendingOp = { type: 'update', payload };
+        return builder;
+      },
       upsert(payload: any, opts?: { onConflict?: string }) { pendingOp = { type: 'upsert', payload, onConflict: opts?.onConflict }; return builder; },
       delete() { pendingOp = { type: 'delete' }; return builder; },
       maybeSingle: () => execute('maybeSingle'),
@@ -321,5 +328,18 @@ export function makeFakeSupabase(tables: FakeTables) {
     return builder;
   }
 
-  return { from, rpc: vi.fn(async () => ({ data: null, error: null })) };
+  function insert(name: string, row: Record<string, unknown>) {
+    const now = new Date().toISOString();
+    const inserted = { id: randomId(), created_at: now, updated_at: now, ...TABLE_DEFAULTS[name], ...row };
+    (tables[name] ??= []).push(inserted);
+    return inserted;
+  }
+
+  return {
+    from,
+    rpc: vi.fn(async (fn: string, args: Record<string, unknown> = {}) => ({
+      data: fn === 'seo_run_start' ? fakeSeoRunStart(tables, args, insert) : null,
+      error: null,
+    })),
+  };
 }

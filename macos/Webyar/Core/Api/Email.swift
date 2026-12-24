@@ -157,6 +157,22 @@ struct MailboxConnection: Decodable, Sendable {
     var status: String?
 }
 
+/// The workspace's connected mailboxes, Gmail before Yahoo. The first is the one the thread and
+/// send routes work on when a request names none, as this app's never do.
+struct MailboxList: Decodable, Sendable {
+    struct Entry: Decodable, Sendable {
+        var address: String?
+        var status: String?
+    }
+
+    var mailboxes: [Entry]?
+
+    var connection: MailboxConnection {
+        guard let first = mailboxes?.first else { return MailboxConnection(connected: false) }
+        return MailboxConnection(connected: true, emailAddress: first.address, status: first.status)
+    }
+}
+
 /// A file uploaded ahead of a send; the send call attaches it.
 struct StagedEmailAttachment: Decodable, Hashable, Sendable {
     var storageKey: String
@@ -228,11 +244,19 @@ extension WebyarAPI {
         try await client.call("POST", Self.mailbox(workspaceId) + "/send", body: payload, timeout: attachments.isEmpty ? 60 : 180)
     }
 
-    /// The connected mailbox, for "connected as …"; nil when none (or no Gmail plugin).
+    /// The mailbox this app reads and sends from; nil when that could not be read.
     func mailboxConnection(workspaceId: String) async -> MailboxConnection? {
-        struct R: Decodable { var connection: MailboxConnection? }
-        let r: R? = try? await client.get("/api/plugins/gmail/connection", query: [("workspace_id", workspaceId)])
-        return r?.connection
+        do {
+            let list: MailboxList = try await client.get(Self.mailbox(workspaceId) + "/mailboxes")
+            return list.connection
+        } catch let e as ApiError where e.status == 404 {
+            // A server from before `/mailboxes` can only say so for Gmail.
+            struct R: Decodable { var connection: MailboxConnection? }
+            let r: R? = try? await client.get("/api/plugins/gmail/connection", query: [("workspace_id", workspaceId)])
+            return r?.connection
+        } catch {
+            return nil
+        }
     }
 
     /// An attachment's bytes: its storage URL, fetched with the session when it is the API's own.
@@ -244,6 +268,13 @@ extension WebyarAPI {
         return data
     }
 
+    /// For public links: like the API client, nothing of what it fetches stays in a URLCache.
+    private static let publicFiles: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
+
     private func fetchEmailAttachment(_ a: EmailAttachmentView) async throws -> Data {
         // The signed-in route first: it works for any provider (no public URL, private buckets) and
         // after a provider or CDN change. The public link is only for servers without it.
@@ -252,7 +283,7 @@ extension WebyarAPI {
         if raw.hasPrefix("/api/") { return try await client.bytes(raw) }
         guard let url = client.absolute(raw) else { throw ApiError(failure: .server, status: 404) }
         do {
-            let (data, response) = try await URLSession.shared.data(from: url)
+            let (data, response) = try await Self.publicFiles.data(from: url)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard (200..<300).contains(status) else { throw ApiError(failure: .server, status: status) }
             return data

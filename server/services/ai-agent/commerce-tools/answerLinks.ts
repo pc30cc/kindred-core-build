@@ -126,12 +126,25 @@ function hostOf(url: string): string | null {
  */
 const MIN_SIMILARITY = 0.6;
 
-export function repairCommerceLinks(text: string, allowedUrls: readonly string[]): string {
+/** Pages known to be real; the same page with or without its closing slash. */
+function pageSet(urls: readonly (string | null | undefined)[]): (url: string) => boolean {
+  const bare = (url: string) => url.replace(/\/+$/, '');
+  const pages = new Set(urls.filter((u): u is string => !!u).map(bare));
+  return (url) => pages.has(bare(url));
+}
+
+/**
+ * `knownPages` are real pages that are no candidates for a repair: the pages
+ * of this answer's sources and the workspace's own links. One of them on the
+ * shop's host is left exactly as it is.
+ */
+export function repairCommerceLinks(text: string, allowedUrls: readonly string[], knownPages: readonly (string | null | undefined)[] = []): string {
   const source = String(text ?? '');
   if (!source || !allowedUrls.length) return source;
 
   const allowed = [...new Set(allowedUrls.filter(Boolean))];
   const allowedSet = new Set(allowed);
+  const known = pageSet(knownPages);
   const allowedHosts = new Set(allowed.map(hostOf).filter((h): h is string => !!h));
   const candidates = allowed.map((url) => ({ url, print: fingerprint(url) }));
 
@@ -140,7 +153,7 @@ export function repairCommerceLinks(text: string, allowedUrls: readonly string[]
     const trailing = match.match(TRAILING_PUNCTUATION)?.[0] ?? '';
     const url = trailing ? match.slice(0, -trailing.length) : match;
 
-    if (allowedSet.has(url)) return match;
+    if (allowedSet.has(url) || known(url)) return match;
     const host = hostOf(url);
     // Not a store host: someone else's link, and none of this code's business.
     if (!host || !allowedHosts.has(host)) return match;
@@ -187,8 +200,10 @@ export async function verifyStoreLinks(
     pagePath?: string | null;
     /** Direct stores: the conversation whose listed items vouch for links. */
     conversationId?: string | null;
-    /** Direct stores: store links handed to the model this turn. */
+    /** Store links handed to the model this turn. */
     allowedUrls?: readonly string[];
+    /** Real pages the model was given that are no products: its sources, the workspace's own links. */
+    knownPages?: readonly (string | null | undefined)[];
   } = {},
 ): Promise<string> {
   const source = String(text ?? '');
@@ -214,6 +229,7 @@ export async function verifyStoreLinks(
   }
 
   const found = source.match(URL_PATTERN) ?? [];
+  const known = pageSet(opts.knownPages ?? []);
   // The shop's own front page is always a real page — it needs no product to
   // vouch for it, and it has no path to match one with. Without this it was
   // dropped like an invented link, and «لینک صفحه فروشگاه همینه:» reached a
@@ -221,7 +237,7 @@ export async function verifyStoreLinks(
   const onStore = [...new Set(
     found
       .map(withoutTrailingPunctuation)
-      .filter((u) => hostOf(u) === storeHost && !isStoreFrontPage(u)),
+      .filter((u) => hostOf(u) === storeHost && !isStoreFrontPage(u) && !known(u)),
   )];
   if (!onStore.length) return source;
 
@@ -235,9 +251,19 @@ export async function verifyStoreLinks(
   const verified = new Set((exact ?? []).map((r: { canonical_url: string }) => r.canonical_url));
   if (onStore.every((u) => verified.has(u))) return source;
 
-  // Something needs resolving or repairing, so the catalogue comes out. The
-  // row window is bounded: a shop with more products than this still gets
-  // its links checked, just against the most recently updated slice.
+  // `?p=<id>` is the form the model was given to copy: the product is looked
+  // up by its id, however large the catalogue is.
+  const productId = (url: string): string | null => {
+    try { return new URL(url).searchParams.get('p'); } catch { return null; }
+  };
+  const ids = [...new Set(onStore.map(productId).filter((id): id is string => !!id))].slice(0, 50);
+  const { data: named } = ids.length
+    ? await sb.from('commerce_products').select('external_id, canonical_url').eq('connection_id', connection.id).in('external_id', ids)
+    : { data: [] };
+
+  // What is left may need repairing, so the catalogue comes out. The row
+  // window is bounded: a shop with more products than this still gets a
+  // retyped link repaired, just against the most recently updated slice.
   const { data: rows } = await sb
     .from('commerce_products')
     .select('external_id, canonical_url')
@@ -246,26 +272,30 @@ export async function verifyStoreLinks(
     .order('updated_at', { ascending: false })
     .limit(CATALOGUE_WINDOW);
 
-  const catalogue = (rows ?? []) as Array<{ external_id: string; canonical_url: string }>;
+  type Row = { external_id: string; canonical_url: string };
+  const catalogue = [...(rows ?? []), ...((named ?? []) as Row[]).filter((r) => r.canonical_url)] as Row[];
   if (!catalogue.length) return source;
 
-  // `?p=<id>` is the form the model was given to copy; map it straight back
-  // to the permalink rather than making the matcher guess at it.
+  // Mapped straight back to the permalink rather than making the matcher guess at it.
   const byExternalId = new Map(catalogue.map((r) => [String(r.external_id), r.canonical_url]));
   const store = String(connection.store_id || '').replace(/\/+$/, '');
   const resolved = source.replace(URL_PATTERN, (match) => {
     const trailing = match.match(TRAILING_PUNCTUATION)?.[0] ?? '';
     const url = trailing ? match.slice(0, -trailing.length) : match;
     if (hostOf(url) !== storeHost) return match;
-    let id: string | null = null;
-    try { id = new URL(url).searchParams.get('p'); } catch { /* not parseable */ }
+    const id = productId(url);
     const canonical = id ? byExternalId.get(id) : undefined;
     return canonical ? canonical + trailing : match;
   });
 
   // Both spellings of the front page are named, so neither is mistaken for a
-  // product link that failed to match.
-  return repairCommerceLinks(resolved, [...byExternalId.values(), store, `${store}/`]);
+  // product link that failed to match. A link the index or this turn's tools
+  // vouch for is right as it is, inside the window or not.
+  return repairCommerceLinks(
+    resolved,
+    [...byExternalId.values(), store, `${store}/`],
+    [...verified, ...(opts.allowedUrls ?? []), ...(opts.knownPages ?? [])],
+  );
 }
 
 /**
@@ -283,9 +313,10 @@ async function verifyDirectStoreLinks(
   source: string,
   connection: CommerceConnectionRow,
   storeHost: string,
-  opts: { conversationId?: string | null; allowedUrls?: readonly string[] },
+  opts: { conversationId?: string | null; allowedUrls?: readonly string[]; knownPages?: readonly (string | null | undefined)[] },
 ): Promise<string> {
-  const onStore = (source.match(URL_PATTERN) ?? []).map(withoutTrailingPunctuation).filter((u) => hostOf(u) === storeHost && !isStoreFrontPage(u));
+  const known = pageSet(opts.knownPages ?? []);
+  const onStore = (source.match(URL_PATTERN) ?? []).map(withoutTrailingPunctuation).filter((u) => hostOf(u) === storeHost && !isStoreFrontPage(u) && !known(u));
   if (!onStore.length) return source;
   const allowed = new Set<string>(opts.allowedUrls ?? []);
   if (onStore.some((u) => !allowed.has(u)) && opts.conversationId) {
@@ -295,7 +326,12 @@ async function verifyDirectStoreLinks(
     if (refs?.connection_id === connection.id && Array.isArray(refs.urls)) for (const u of refs.urls) if (typeof u === 'string') allowed.add(u);
   }
   const store = String(connection.store_id || '').replace(/\/+$/, '');
-  return repairCommerceLinks(source, [...allowed, store, `${store}/`]);
+  return repairCommerceLinks(source, [...allowed, store, `${store}/`], opts.knownPages);
+}
+
+/** The addresses written in a text the model was given. */
+export function urlsInText(text: string | null | undefined): string[] {
+  return (String(text ?? '').match(URL_PATTERN) ?? []).map(withoutTrailingPunctuation);
 }
 
 /** Every URL this turn's commerce tools put in front of the model. */

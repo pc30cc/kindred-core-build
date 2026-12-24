@@ -139,6 +139,16 @@ describe('what comes back is data, bounded and store-bound', () => {
     expect(r.products[1].stock.state).toBe('unknown');
   });
 
+  it('keeps "the store does not show reviews" apart from "no reviews yet"', async () => {
+    answers.push({ status: 200, json: { products: [
+      { id: '1', name: 'Hidden', rating: null, review_count: null },
+      { id: '2', name: 'None yet', rating: null, review_count: 0 },
+      { id: '3', name: 'Some', rating: 4.5, review_count: 2 },
+    ] } });
+    const r = await connector().searchDirect(ctx(), {}, {});
+    expect(r.products.map((p) => [p.rating, p.reviewCount])).toEqual([[null, null], [null, 0], [4.5, 2]]);
+  });
+
   it('passes the store-formatted price through untouched', async () => {
     answers.push({ status: 200, json: { products: [{ id: '40', name: 'آیفون', price: { amount: '6160000', currency: 'IRT', formatted: '6,160,000 تومان', tax_included: true }, stock: { state: 'in_stock' } }] } });
     const r = await connector().searchDirect(ctx(), {}, {});

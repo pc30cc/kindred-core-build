@@ -86,8 +86,9 @@ suite('billing locks: locked-data export and retention deletion against the real
     state.clearLockStateCache();
   }
 
+  /** The episodes ('start' only says since when chats are locked: 381). */
   const clocks = () => q(`SELECT kind, episode_key, since, cutoff_at, locked_count, notice_30_at, notice_7_at, deleted_at
-                            FROM public.billing_lock_clocks WHERE workspace_id = $1 ORDER BY kind, since`, [ws]);
+                            FROM public.billing_lock_clocks WHERE workspace_id = $1 AND episode_key <> 'start' ORDER BY kind, since`, [ws]);
   const open = async (kind: string) => (await clocks()).filter((c) => c.kind === kind && c.deleted_at === null);
   const shift = (kind: string, set: string) =>
     q(`UPDATE public.billing_lock_clocks SET ${set} WHERE workspace_id = $1 AND kind = $2 AND deleted_at IS NULL`, [ws, kind]);
@@ -146,8 +147,8 @@ suite('billing locks: locked-data export and retention deletion against the real
     contactOld = String((await one(`INSERT INTO public.contacts (workspace_id, name, email, created_at)
       VALUES ($1, 'Kept Person', 'kept@acme.test', now() - interval '100 days') RETURNING id`, [ws])).id);
     avatarKey = `workspace/${ws}/avatars/contacts/${randomUUID()}.png`;
-    contactNew = String((await one(`INSERT INTO public.contacts (workspace_id, name, email, phone, avatar_storage_key, created_at)
-      VALUES ($1, 'Locked Person', 'locked@acme.test', '=1+2', $2, now() - interval '90 days') RETURNING id`, [ws, avatarKey])).id);
+    contactNew = String((await one(`INSERT INTO public.contacts (workspace_id, name, email, phone, avatar_storage_key, metadata, created_at)
+      VALUES ($1, 'Locked Person', 'locked@acme.test', '=1+2', $2, '{"city":"Shiraz","first_ip":"203.0.113.77"}', now() - interval '90 days') RETURNING id`, [ws, avatarKey])).id);
     put(avatarKey, 'png');
     // Spam is never counted, never locked, never deleted (D1).
     await q(`INSERT INTO public.contacts (workspace_id, name, email, is_spam, created_at) VALUES ($1, 'Spam', 'spam@x.test', true, now())`, [ws]);
@@ -182,7 +183,7 @@ suite('billing locks: locked-data export and retention deletion against the real
     app.use('/api/billing/account', billingLockExportRouter);
     for (const id of [owner, agent]) tokens[id] = (await createSession(config, { userId: id, email: `${id}@test.local` })).token;
     expect(await state.readLocksEnabled(config)).toBe(false);
-  });
+  }, 60_000);
 
   it('switch off: nothing is observed or sent, and an episode left open is removed', async () => {
     await q(`INSERT INTO public.billing_lock_clocks (workspace_id, kind, episode_key, since, notice_30_at)
@@ -254,6 +255,8 @@ suite('billing locks: locked-data export and retention deletion against the real
     }
     expect(text).toContain('locked@acme.test');
     expect(text).toContain("'=1+2"); // a formula is defused in the CSV
+    expect(text).toContain('Shiraz');
+    expect(text).not.toContain('203.0.113.77'); // an address is no part of the contact's data
     expect(text).toContain('Locked article');
     expect(text).toContain('old answer');
     expect(text).not.toContain('kept@acme.test');
@@ -284,7 +287,7 @@ suite('billing locks: locked-data export and retention deletion against the real
     const inFlight: Row[] = [];
     mail.inFlight = async () => {
       inFlight.push(...await q(`SELECT kind, notice_30_at, notice_30_claimed_at FROM public.billing_lock_clocks
-                                 WHERE workspace_id = $1 AND deleted_at IS NULL ORDER BY kind`, [ws]));
+                                 WHERE workspace_id = $1 AND deleted_at IS NULL AND episode_key <> 'start' ORDER BY kind`, [ws]));
     };
     let report: Awaited<ReturnType<typeof run>>;
     try {

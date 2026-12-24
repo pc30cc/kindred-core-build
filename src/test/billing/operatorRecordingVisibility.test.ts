@@ -8,6 +8,7 @@
  *   • playback-token responses never include storage_path / provider URLs
  *   • the minted token is hard-coded to disposition='inline' for operators
  */
+import { Writable } from 'node:stream';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const WS_OK = '11111111-1111-1111-1111-111111111111';
@@ -77,16 +78,18 @@ vi.mock('../../../server/services/auth/sessions.js', () => ({
 vi.mock('../../../server/services/storage/index.js', async () => {
   // The archive routes resolve LiveKit's own recording-storage config via
   // recordingStorageResolver.js (mocked below) and then read bytes through
-  // downloadWithConfig — every other export is stubbed to a harmless no-op
+  // downloadRangeWithConfig — every other export is stubbed to a harmless no-op
   // so importing the call-center router does not blow up.
   return {
     downloadFile: async (_cfg: unknown, _ws: string, key: string) => {
       if (key === 'missing.mp4') return { success: false, error: 'gone' };
       return { success: true, data: Buffer.from(`bytes:${key}`) };
     },
-    downloadWithConfig: async (_cfg: unknown, key: string) => {
-      if (key === 'missing.mp4') return { success: false, error: 'gone' };
-      return { success: true, data: Buffer.from(`bytes:${key}`) };
+    downloadRangeWithConfig: async (_cfg: unknown, key: string, range: string) => {
+      if (key === 'missing.mp4') return { success: false, status: 404, error: 'gone' };
+      const file = Buffer.from(`bytes:${key}`);
+      const [from, to] = range.replace('bytes=', '').split('-').map(Number);
+      return { success: true, status: 206, data: file.subarray(from, to + 1), contentRange: `bytes ${from}-${to}/${file.length}` };
     },
     uploadFile: async () => ({ success: false, error: 'noop' }),
     deleteFile: async () => ({ success: false, error: 'noop' }),
@@ -477,15 +480,15 @@ describe('POST /calls/:id/recordings/archive', () => {
   function makeRes() {
     let statusCode = 200;
     let jsonBody: MockJsonBody = {};
-    let sent: Buffer | string | null = null;
+    const sent: Buffer[] = [];
     const headers: Record<string, string> = {};
-    const res: MockRes = {
+    // The archive is streamed into the response.
+    const res = Object.assign(new Writable({ write(chunk: Buffer, _enc, done) { sent.push(Buffer.from(chunk)); done(); } }), {
       status(c: number) { statusCode = c; return res; },
       json(b: MockJsonBody) { jsonBody = b; return res; },
       setHeader(k: string, v: unknown) { headers[k.toLowerCase()] = String(v); },
-      send(b: Buffer | string) { sent = b; return res; },
-    };
-    return { res, get: () => ({ statusCode, jsonBody, sent, headers }) };
+    }) as Writable & MockRes;
+    return { res, get: () => ({ statusCode, jsonBody, sent: Buffer.concat(sent), headers }) };
   }
 
   it('returns a ZIP for authorized recordings and excludes cross-workspace rows via manifest', async () => {
@@ -515,10 +518,10 @@ describe('POST /calls/:id/recordings/archive', () => {
     expect(headers['x-archive-included']).toBe('1');
     expect(headers['x-archive-excluded']).toBe('1');
     // PK\x03\x04 magic
-    expect(Buffer.isBuffer(sent)).toBe(true);
-    expect((sent as Buffer).slice(0, 4).toString('hex')).toBe('504b0304');
+    expect(sent.length).toBe(Number(headers['content-length']));
+    expect(sent.subarray(0, 4).toString('hex')).toBe('504b0304');
     // Storage path of cross-workspace row must not appear in the response.
-    expect((sent as Buffer).toString('binary')).not.toContain('x.mp4');
+    expect(sent.toString('binary')).not.toContain('x.mp4');
   });
 
   it('returns 404 when no recording could be packaged', async () => {
@@ -592,15 +595,15 @@ describe('POST /workspaces/recordings/archive (multi-call)', () => {
   function makeRes() {
     let statusCode = 200;
     let jsonBody: MockJsonBody = {};
-    let sent: Buffer | string | null = null;
+    const sent: Buffer[] = [];
     const headers: Record<string, string> = {};
-    const res: MockRes = {
+    // The archive is streamed into the response.
+    const res = Object.assign(new Writable({ write(chunk: Buffer, _enc, done) { sent.push(Buffer.from(chunk)); done(); } }), {
       status(c: number) { statusCode = c; return res; },
       json(b: MockJsonBody) { jsonBody = b; return res; },
       setHeader(k: string, v: unknown) { headers[k.toLowerCase()] = String(v); },
-      send(b: Buffer | string) { sent = b; return res; },
-    };
-    return { res, get: () => ({ statusCode, jsonBody, sent, headers }) };
+    }) as Writable & MockRes;
+    return { res, get: () => ({ statusCode, jsonBody, sent: Buffer.concat(sent), headers }) };
   }
 
   it('packages recordings across multiple calls and isolates cross-workspace items', async () => {
@@ -633,10 +636,10 @@ describe('POST /workspaces/recordings/archive (multi-call)', () => {
     expect(headers['x-archive-included']).toBe('2');
     expect(headers['x-archive-excluded']).toBe('1');
     expect(headers['x-archive-calls']).toBe('2');
-    expect(Buffer.isBuffer(sent)).toBe(true);
-    expect((sent as Buffer).slice(0, 4).toString('hex')).toBe('504b0304');
+    expect(sent.length).toBe(Number(headers['content-length']));
+    expect(sent.subarray(0, 4).toString('hex')).toBe('504b0304');
     // Cross-workspace storage path must never appear in the ZIP bytes.
-    expect((sent as Buffer).toString('binary')).not.toContain('x.mp4');
+    expect(sent.toString('binary')).not.toContain('x.mp4');
   });
 
   it('rejects when a recording_id is bound to a different call than supplied (no cross-call leak)', async () => {

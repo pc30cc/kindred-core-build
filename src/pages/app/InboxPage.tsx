@@ -11,7 +11,7 @@ import { emitInvitationChanged } from '@/lib/call-invitations-events';
 import { emitCallEnded } from '@/lib/call-end-events';
 import { useGeoEnrichmentRealtime } from '@/hooks/useGeoEnrichmentRealtime';
 import { useVisitorPresenceForConversation } from '@/hooks/useVisitorPresence';
-import { conversationsApi, newClientMessageId } from '@/lib/conversations-api';
+import { conversationsApi, isAttachmentUnavailable, newClientMessageId } from '@/lib/conversations-api';
 import { useQueryClient } from '@tanstack/react-query';
 import { useIsGlobalAdmin } from '@/hooks/useAdmin';
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
@@ -453,7 +453,14 @@ export default function InboxPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deepLinkConvId]);
 
-  const { data: listedConversations, isLoading: isLoadingConvos, isPlaceholderData: isStaleConvos } = useConversations(
+  const {
+    data: listedConversations,
+    isLoading: isLoadingConvos,
+    isPlaceholderData: isStaleConvos,
+    hasOlder: listHasOlder,
+    loadingOlder: listLoadingOlder,
+    loadOlder: loadOlderConversations,
+  } = useConversations(
     workspace?.id,
     filter === 'all' ? undefined : filter === 'resolved' ? 'resolved,closed' : filter,
     queue,
@@ -466,6 +473,8 @@ export default function InboxPage() {
       : { scope },
   );
   const conversations = listedConversations as InboxConversation[] | undefined;
+  // How many are listed; "+" while the list goes on past the pages read.
+  const listedCount = `${conversations?.length || 0}${listHasOlder ? '+' : ''}`;
   // A chat locked by the plan's retention (phase 4) is never read: the server
   // answers 403 conversation_locked, and the thread shows the locked panel.
   const selectedLocked = !!conversations?.find((c) => c.id === selectedId)?.locked_by_retention;
@@ -750,6 +759,8 @@ export default function InboxPage() {
   };
   const [att, setAtt] = useState<AttState>(initialAttState);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  /** The conversation the composer is on now, for an answer that comes later. */
+  const composerConversationRef = useRef(selectedId);
 
   const resetAttachment = useCallback(() => setAtt(initialAttState), []);
 
@@ -1104,7 +1115,7 @@ export default function InboxPage() {
     // publish + React-Query invalidate (in useSendMessage.onSuccess) will
     // reconcile the message into the thread within milliseconds.
     const draftBody = message;
-    const draftAttachmentId = hasAttachment ? att.attachmentId : null;
+    const draftAttachment = hasAttachment ? att : null;
     // One idempotency key per logical message. It survives a failed attempt so
     // that retrying the restored draft can never deliver the message twice.
     const clientMessageId = pendingSendKeyRef.current ?? newClientMessageId();
@@ -1115,7 +1126,7 @@ export default function InboxPage() {
     sendMessage.mutate(
       {
         body: draftBody,
-        attachmentId: draftAttachmentId,
+        attachmentId: draftAttachment?.attachmentId ?? null,
         clientMessageId,
         // Internal notes never travel through this composer path, and the
         // status transition is applied server-side only after the message row
@@ -1124,8 +1135,9 @@ export default function InboxPage() {
       },
       {
         onSuccess: (sent: unknown) => {
-          const res = sent as { post_send?: { changed?: boolean; blocked?: string | null } } | null;
+          const res = sent as { attachment_unavailable?: boolean; post_send?: { changed?: boolean; blocked?: string | null } } | null;
           pendingSendKeyRef.current = null;
+          if (res?.attachment_unavailable) toast({ title: t('inbox.attachNotSent'), variant: 'destructive' });
           const action = actionOverride ?? sendAction;
           if (action === 'none') return;
           // Status buckets changed → refresh tab counters immediately, and
@@ -1146,10 +1158,16 @@ export default function InboxPage() {
             });
           }
         },
-        onError: () => {
+        onError: (err: unknown) => {
           // Restore draft on failure so the operator can retry without
-          // losing what they typed.
+          // losing what they typed, or the file: ready to send again, or to
+          // be uploaded again when the server can no longer send it.
           setMessage(draftBody);
+          if (!draftAttachment || composerConversationRef.current !== selectedId) return;
+          const restored: AttState = isAttachmentUnavailable(err)
+            ? { ...draftAttachment, attachmentId: null, status: 'error', error: t('inbox.attachNotSent') }
+            : draftAttachment;
+          setAtt((now) => (now.status === 'idle' ? restored : now));
         },
       },
     );
@@ -1163,6 +1181,7 @@ export default function InboxPage() {
     setGuidanceRequestId(null);
     setVisitorTypingUntil(0);
     lastTypingSentRef.current = 0;
+    composerConversationRef.current = selectedId;
     resetAttachment();
   }, [selectedId, resetAttachment]);
 
@@ -1523,7 +1542,7 @@ export default function InboxPage() {
               <Inbox data-inbox="list-icon" className="w-[18px] h-[18px] text-primary" />
               <h2 className="text-[15px] font-bold text-foreground">{t('inbox.title') || 'Inbox'}</h2>
               <span data-inbox="list-count" className="text-[11px] bg-primary/15 text-primary px-1.5 py-0.5 rounded-full font-semibold tabular-nums">
-                {conversations?.length || 0}
+                {listedCount}
               </span>
               {totalUnread > 0 && (
                 <span
@@ -1611,7 +1630,7 @@ export default function InboxPage() {
                   <AlertDialogHeader>
                     <AlertDialogTitle>{t('inbox.deleteAllTitle') || 'Delete all conversations?'}</AlertDialogTitle>
                     <AlertDialogDescription>
-                      {(t('inbox.deleteAllDesc') || 'This will permanently delete all {{count}} conversation(s).').replace('{{count}}', String(conversations?.length || 0))}
+                      {(t('inbox.deleteAllDesc') || 'This will permanently delete all {{count}} conversation(s).').replace('{{count}}', listedCount)}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
@@ -1650,7 +1669,7 @@ export default function InboxPage() {
                 </>
               )}
               <span className="ms-auto text-[11px] bg-secondary text-foreground/70 px-1.5 py-0.5 rounded-full font-bold tabular-nums">
-                {conversations?.length || 0}
+                {listedCount}
               </span>
             </div>
           )}
@@ -2057,6 +2076,21 @@ export default function InboxPage() {
                 </div>
               );
             })
+          )}
+          {/* The list's further pages. Also under a search or a filter that
+              matches nothing yet: it looks through the rows read so far. */}
+          {listHasOlder && (
+            <div className="flex justify-center py-3" data-inbox="list-load-older">
+              <button
+                type="button"
+                className="rounded-full border border-border/60 bg-card px-3 py-1 text-xs text-muted-foreground hover:bg-secondary/60 disabled:opacity-60"
+                disabled={listLoadingOlder}
+                onClick={() => { void loadOlderConversations(); }}
+              >
+                {listLoadingOlder ? <Loader2 className="inline h-3 w-3 animate-spin" aria-hidden /> : null}
+                <span className={listLoadingOlder ? 'ms-1.5' : undefined}>{t('inbox.loadOlderConversations')}</span>
+              </button>
+            </div>
           )}
         </ScrollArea>
 

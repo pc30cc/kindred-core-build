@@ -27,7 +27,9 @@ const continuityCookies: string[] = [];
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => db.client }));
 
-vi.mock('../../../server/services/widget/security.js', () => ({
+// The real ownership rule, for the request that asks it (`owns` below).
+vi.mock('../../../server/services/widget/security.js', async (importOriginal) => ({
+  realOwnership: (await importOriginal<typeof import('../../../server/services/widget/security.js')>()).verifyConversationOwnership,
   createSessionToken: () => 'wss_test',
   verifySessionToken: () => ({ valid: true, workspaceId: WS }),
   verifyTokenForRefresh: () => ({ valid: true, workspaceId: WS }),
@@ -93,6 +95,10 @@ vi.mock('../../../server/services/conversationLifecycle.js', () => ({
 }));
 
 const { widgetRouter } = await import('../../../server/routes/widget.js');
+const { syncStoreContact } = await import('../../../server/services/commerce/storeContact.js');
+const { realOwnership } = await import('../../../server/services/widget/security.js') as unknown as {
+  realOwnership: typeof import('../../../server/services/widget/security.js').verifyConversationOwnership;
+};
 
 const app = express();
 app.use((req, _res, next) => {
@@ -213,5 +219,77 @@ describe('C6 — POST /offline-messages with another customer\'s email', () => {
     const own = db.rows('contacts').find((c) => c.id === conv.contact_id) as Row;
     expect(own.email).toBe('nora@example.com');
     expect((own.metadata as Row).source).toBe('offline_capture');
+  });
+
+  it('a second address typed later never leaves the first one looking proven', async () => {
+    const contactOf = (res: { body: Row }) => {
+      const conv = db.rows('conversations').find((c) => c.id === res.body.conversation_id) as Row;
+      return db.rows('contacts').find((c) => c.id === conv.contact_id) as Row;
+    };
+    const first = await postMessage('nora-visitor', { message: 'hi there', email: 'nora@example.com' }, '/api/widget/offline-messages');
+    // Somebody else's address: the first one stays, and stays a claim.
+    const second = await postMessage('nora-visitor', { message: 'me again', email: VICTIM_EMAIL }, '/api/widget/offline-messages');
+    expect(contactOf(second).id).toBe(contactOf(first).id);
+    expect(contactOf(second).email).toBe('nora@example.com');
+    expect(contactOf(second).metadata).toMatchObject({ unverified_email: 'nora@example.com', other_email: VICTIM_EMAIL });
+    // A free one: it takes the first one's place, marker and all.
+    const third = await postMessage('nora-visitor', { message: 'and again', email: 'nora.new@example.com' }, '/api/widget/offline-messages');
+    expect(contactOf(third).email).toBe('nora.new@example.com');
+    expect(contactOf(third).metadata).toMatchObject({ unverified_email: 'nora.new@example.com', other_email: 'nora@example.com' });
+  });
+});
+
+describe('a customer the store signed in on a second device', () => {
+  const owns = async (visitor: string, conversationId: string) => (await realOwnership(
+    {} as never, conversationId, WS, null, null, { headers: { 'x-test-visitor': visitor } } as unknown as Request,
+  )).valid;
+  // The shop knows them as customer 10, and their contact carries that id.
+  const CUSTOMER = { connectionId: 'conn', installationId: 'inst', customerId: '10', linkedCustomerId: null, freshVisitorOnSwitch: false };
+  beforeEach(() => {
+    const contact = db.rows('contacts').find((c) => c.id === VICTIM_CONTACT) as Row;
+    contact.metadata = { ...(contact.metadata as Row), 'store_customer:inst': '10' };
+  });
+  async function signInOnSecondDevice(): Promise<void> {
+    db.rows('visitor_sessions').push({ id: '88888888-8888-4888-8888-888888888888', workspace_id: WS, visitor_id: 'second-device', contact_id: null, last_seen_at: new Date().toISOString() });
+    await syncStoreContact({} as never, db.client as never, WS, 'second-device', { name: 'Victoria', email: VICTIM_EMAIL }, CUSTOMER);
+  }
+
+  it('writes as that customer: no new anonymous contact, and the live thread goes on', async () => {
+    await signInOnSecondDevice();
+    const res = await postMessage('second-device', { message: 'hello from my phone' });
+    expect(res.status).toBe(200);
+    expect(res.body.conversation_id).toBe(VICTIM_CONV);
+    expect(db.rows('contacts')).toHaveLength(1);
+    expect(messagesIn(VICTIM_CONV).filter((m) => m.sender_type === 'contact').map((m) => m.body)).toEqual(['hello from my phone']);
+  });
+
+  it('a new conversation is filed under that customer too', async () => {
+    (db.rows('conversations')[0] as Row).status = 'closed';
+    await signInOnSecondDevice();
+    const res = await postMessage('second-device', { message: 'hello from my phone' });
+    const conv = db.rows('conversations').find((c) => c.id === res.body.conversation_id) as Row;
+    expect(conv.id).not.toBe(VICTIM_CONV);
+    expect(conv.contact_id).toBe(VICTIM_CONTACT);
+    expect(db.rows('contacts')).toHaveLength(1);
+  });
+
+  it('owns what the list and the history show there: the widget\'s threads of the contact, and nothing else', async () => {
+    expect(await owns('second-device', VICTIM_CONV)).toBe(false);
+    await signInOnSecondDevice();
+    expect(await owns('second-device', VICTIM_CONV)).toBe(true);
+    expect(await owns('somebody-else', VICTIM_CONV)).toBe(false);
+    // The same contact's thread on another channel is not the widget's.
+    db.rows('conversations').push({ id: '99999999-9999-4999-8999-999999999999', workspace_id: WS, contact_id: VICTIM_CONTACT, visitor_session_id: null, status: 'open', metadata: { channel: 'telegram' }, updated_at: new Date(Date.now() + 1000).toISOString() });
+    expect(await owns('second-device', '99999999-9999-4999-8999-999999999999')).toBe(false);
+  });
+
+  it('can mark that thread read, and none of another channel', async () => {
+    const telegram = '99999999-9999-4999-8999-999999999999';
+    db.rows('conversations').push({ id: telegram, workspace_id: WS, contact_id: VICTIM_CONTACT, visitor_session_id: null, status: 'open', metadata: { channel: 'telegram' }, updated_at: new Date().toISOString() });
+    const read = (id = VICTIM_CONV) => postMessage('second-device', {}, `/api/widget/conversations/${id}/read`);
+    expect((await read()).status).toBe(404);
+    await signInOnSecondDevice();
+    expect((await read()).status).toBe(200);
+    expect((await read(telegram)).status).toBe(404);
   });
 });

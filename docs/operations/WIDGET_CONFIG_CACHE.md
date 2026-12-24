@@ -60,7 +60,8 @@ Rules common to the three caches:
   lifetime is over, so a blip can never outlive it, even while background
   rebuilds are refused by the budget. A `widget_settings` read that failed
   does not switch the origin allow-list off: the bootstrap then reads the
-  rules itself and fails closed.
+  rules itself and fails closed. Nor does a plan that could not be read: the
+  stored list stays in force and the plan is asked again after 5 s.
 - **Single flight** per key; a build that was running when its key was
   invalidated answers the requests already waiting on it but is never stored.
 - **Rebuild budget.** Full snapshot rebuilds (~30 queries in 3 parallel waves
@@ -114,8 +115,8 @@ Layers a widget request passes, outermost first (all per process, in memory):
 
 | Layer | Bucket | Default |
 |---|---|---|
-| `widgetBootstrapGlobalCeiling` / `callWidgetBootstrapGlobalCeiling` | the process | 12000 / 6000 per min |
 | `widgetBootstrapRateLimiter` / `callWidgetBootstrapRateLimiter` | `req.ip` | 600 per min each |
+| `widgetBootstrapGlobalCeiling` / `callWidgetBootstrapGlobalCeiling` | the process, requests the layer above admitted | 12000 / 6000 per min |
 | `widgetRateLimiter`, `widgetWorkspaceRateLimiter` (its `ip:` fallback) | `req.ip` | 1200 per min |
 | `widgetSessionRateLimiter` / `callWidgetSessionRateLimiter` | the token's nonce (one per session lineage) | 300 / 120 per min |
 | `widgetRateLimit(category)` on each chat route | see below | see below |
@@ -135,10 +136,12 @@ never opens a new bucket.
 New cookies are minted only by bootstraps without one, or with
 `fresh_visitor` (counted like one without), which that anonymous cap bounds.
 The call widget's bootstrap (GET /api/call-widget/bootstrap) has the same
-anonymous bucket for a request without a valid visitor cookie
+anonymous bucket for a request without a valid visitor cookie or credential
 (`takeAnonymousCallBootstrap`, `call_bootstrap`: 60 per minute per (IP,
 workspace)): each such request mints a visitor and a `visitor_sessions` row
-counted against the workspace's monthly visitor quota. On the chat side that
+counted against the workspace's monthly visitor quota. Its loader keeps the
+credential under the chat widget's key (`gs:vc:<workspace>`), so in a browser
+that drops the cookie the two widgets are still one visitor. On the chat side that
 row comes from POST /track, whose `visitor_id` is the client's: its insert
 branch, and that of POST /api/visitors/track, share one budget of 60 new
 rows per minute per (IP, workspace) (`takeNewVisitorSession`). That slows
@@ -155,6 +158,7 @@ cannot rotate through its own /64. Per minute:
 | `poll` | /poll, /history, … | 60 | 600 | 6000 |
 | `refresh` | /session/refresh | 20 | 200 | 2000 |
 | `message` | /message, OTP, pre-chat, offline capture, … | 15 | 15 | 60 |
+| `nudge` | POST /nudge/evaluate (an AI nudge) | 10 | 15 | 60 |
 | `upload` | attachments | 10 | 10 | 40 |
 | `transcript` | POST /conversations/:id/transcript (per 10 minutes) | 3 | 3 | 10 |
 | `kb_suggest` | GET /kb-suggest (instant answers) | 30 | 30 | 300 |
@@ -168,8 +172,8 @@ summaries), at most 2,000 entries that found something and 2,000 that found
 nothing (an LRU each, so made-up drafts never push a real one out); reading
 times per article version, at most 20,000.
 
-`message` and `upload` cost money (AI replies, offline-capture and OTP email,
-storage), so they never grow with identities anyone can mint: without a cookie
+`message`, `nudge` and `upload` cost money (AI replies and nudges,
+offline-capture and OTP email, storage), so they never grow with identities anyone can mint: without a cookie
 an address keeps the old per-(IP, workspace) cap, and everything one address
 sends one workspace, cookies or not, gets 4x it. A visitor quota can still be used up from many
 addresses (or slowly from one): the limits bound it, they do not prevent it.
@@ -179,6 +183,24 @@ page view, which used to drain the bootstrap bucket twice. Identities are only
 ever ones the server signed; never a raw workspace id (a pre-auth limit keyed
 on one would let anyone drain a victim's quota) and never the token nonce (the
 per-session layer is exactly one: `widgetSessionRateLimiter`).
+
+A process ceiling is one counter for everybody, so it always sits behind its
+route's per-IP limiter (the bootstraps, the help center's `/api/widget/kb/*`
+and `/api/visitors` alike): a request refused for its own address is not
+counted, and one busy address never uses up the other visitors' allowance.
+
+**How large a body may be.** A JSON body is parsed on the one event loop, so
+every path reads at most 64 KB unless the caller is identified first
+(`server/middleware/bodyGate.ts`, behind the IP block and the abuse check): a
+valid session on the signed-in API, or the internal secret on
+`/internal/channels`, may send 50 MB. Bodies over 16 KB that nobody signed
+also spend one bucket per address (600 per minute, 429 with `retry_after`; the
+rest of the page's calls are far smaller, so a widget never meets it). The
+widget's attachment upload reads its body in its own route, after the token,
+the upload bucket and the reserved row, up to that file's declared size. What
+a signed-in body holds besides its strings stops at 2 MB (a large one is a
+file); the Super Admin's restore of a JSON backup is rows, so its route reads
+it itself, up to the same 50 MB, once the admin is known.
 
 **429s say how long.** Every widget and call-widget limiter answers 429 with
 `retry_after` (the real seconds until its window resets) and a `Retry-After`
@@ -280,9 +302,12 @@ every 30 s, single flight, in the background; an `ipblock` invalidation (the
 admin block / unblock routes publish it) makes every process reload before its
 next answer. It still fails closed (503 `IP_CHECK_UNAVAILABLE`) when there is
 nothing to answer from: never loaded, or the last good load is older than
-5 min, and the reload fails (retried after 2 s). The key is unchanged: `req.ip`
-(else the socket address), compared as text like the SQL function; an end
-time is re-checked on every request.
+5 min, and the reload fails (retried after 2 s). The key is `req.ip` (else the
+socket address); an end time is re-checked on every request.
+
+A row is one address, never a range: the admin route stores the canonical form
+(`normalizeIp`, the form `req.ip` has) and answers 400 `invalid_ip` for anything
+else, and a row saved earlier in another spelling is compared in that form too.
 
 ## The page view's other calls
 

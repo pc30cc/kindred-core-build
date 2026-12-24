@@ -10362,6 +10362,8 @@ const tr: TranslationKeys = {
         ok: 'Sorun yok',
         explicit_human_request: 'Ziyaretçi açıkça bir kişi istedi',
         routing_rule: 'Yönlendirme kuralı',
+        trigger_handoff: 'Mesaj tetikleyicisi',
+        workflow_handoff: 'İş akışı',
         human_only_action: 'İnsan eylemi gerektiriyor',
         owner_policy: 'Çalışma alanı politikası',
         insufficient_verified_info_requires_human: 'Yeterli doğrulanmış bilgi yok',

@@ -21,7 +21,7 @@ import {
   PRE_STRATEGY_ROUTING_TRIGGER_TYPES,
 } from '../runtime/routingRuntime.js';
 import { evaluateMessageTriggers, type TriggerEvaluationResult } from '../runtime/triggerRuntime.js';
-import { evaluateWorkflows, buildWorkflowMetadata, triggerMatchesEvent, type WorkflowEvaluationResult } from '../runtime/workflowRuntime.js';
+import { evaluateWorkflows, buildWorkflowMetadata, triggerMatchesEvent } from '../runtime/workflowRuntime.js';
 import { executeRuntimeActions } from '../runtime/actionExecutor.js';
 import { executeMatchedWorkflows, buildExecutedWorkflowMetadata } from '../runtime/workflowExecutor.js';
 import type { RuntimeAction, RuntimeEvaluationContext } from '../runtime/types.js';
@@ -128,7 +128,6 @@ export async function runAutomationStage(
   });
 
   let triggerResult: TriggerEvaluationResult | null = null;
-  const workflowResult: WorkflowEvaluationResult | null = null;
   // Pass D — aggregated execution state across all workflow events fired pre-retrieval.
   let workflowStopAi = false;
   let workflowHandoffExecuted = false;

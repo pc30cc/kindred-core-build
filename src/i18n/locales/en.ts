@@ -10379,6 +10379,8 @@ const en = {
         ok: 'OK',
         explicit_human_request: 'Visitor explicitly asked for a human',
         routing_rule: 'Routing rule',
+        trigger_handoff: 'Message trigger',
+        workflow_handoff: 'Workflow',
         human_only_action: 'Requires a human action',
         owner_policy: 'Workspace policy',
         insufficient_verified_info_requires_human: 'Not enough verified information',

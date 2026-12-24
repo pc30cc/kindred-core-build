@@ -6,6 +6,7 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fa from '@/i18n/locales/fa';
 import type { Contact } from '@/types/models';
 import type { OperatorActivityStats } from '@/lib/operator-activity-api';
 import { makeFakeSupabase } from '../ai-agent/helpers/engineFixtures.js';
@@ -18,6 +19,10 @@ const { exportSummaryCsv, exportDetailedCsv, exportOperatorCsv } = await import(
 const { exportRegressionBatchCsv } = await import('../../../server/services/ai-agent/regressionRunner.js');
 const { contactsCsv } = await import('../../../server/services/billing/locks/exportWorker.js');
 const { csvCell, csvFile, csvText } = await import('../../../shared/csv');
+
+/** The panel's words, as the page's `t` gives them. */
+const words = (messages: unknown) => (key: string) =>
+  String(key.split('.').reduce<unknown>((at, part) => (at as Record<string, unknown> | undefined)?.[part], messages) ?? key);
 
 const BOM = '\uFEFF';
 const FORMULA = '=SUM(B2,"x")';
@@ -94,15 +99,18 @@ describe('the operator activity export', () => {
       conversations_assigned: 3, conversations_resolved: 2, conversations_auto_closed: 0, last_seen: null, daily: { '2026-10-20': 90 },
     };
     const data = { since: '2026-10-01', days: 7, online_time_tracked: true, operators: [operator] } as unknown as OperatorActivityStats;
-    exportSummaryCsv(data);
-    exportDetailedCsv(data);
-    exportOperatorCsv(data.operators[0], data);
+    const t = words(fa);
+    exportSummaryCsv(data, t);
+    exportDetailedCsv(data, t);
+    exportOperatorCsv(data.operators[0], data, t);
     await vi.waitFor(() => expect(files).toHaveLength(3));
     for (const file of files) {
       expect(file.startsWith(BOM)).toBe(true);
       expect(file.startsWith(BOM + BOM)).toBe(false);
-      expect(file).toContain(`${FORMULA_CELL},a@x.test,agent,online,,90,1.50,90,1,90,5,3,2,0,`);
+      expect(file).toContain(`${FORMULA_CELL},a@x.test,اپراتور,آنلاین,,90,1.50,90,1,90,5,3,2,0,`);
       expect(file).not.toMatch(/(^|[\r\n,"])=/);
+      // Every heading is the panel's language.
+      expect(file.replaceAll(FORMULA_CELL, '').replaceAll('a@x.test', '').match(/[A-Za-z_]{2,}/g)).toBeNull();
     }
   });
 });

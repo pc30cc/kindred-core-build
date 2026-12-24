@@ -16,6 +16,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
+import en from '@/i18n/locales/en';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const state = vi.hoisted(() => ({ stats: null as unknown }));
@@ -28,8 +29,12 @@ vi.mock('@/lib/operator-activity-api', async (orig) => ({
 }));
 
 const { default: OperatorActivityPage } = await import('@/pages/app/settings/OperatorActivityPage');
-const { exportSummaryCsv, exportDetailedCsv } = await import('@/lib/operator-activity-export');
+const { exportSummaryCsv } = await import('@/lib/operator-activity-export');
 const { I18nProvider } = await import('@/i18n');
+
+/** The panel's words, as the page's `t` gives them. */
+const words = (messages: unknown) => (key: string) =>
+  String(key.split('.').reduce<unknown>((at, part) => (at as Record<string, unknown> | undefined)?.[part], messages) ?? key);
 
 type Row = Record<string, unknown>;
 
@@ -117,15 +122,23 @@ describe('Operator Activity page — live presence, no fake online time', () => 
     expect(screen.getByText(/Last activity/)).toBeTruthy();
   });
 
-  it('the CSV exports leave the unrecorded columns out and carry the presence', async () => {
+  it('the CSV export leaves the unrecorded columns out and carries the presence', async () => {
     const data = untracked() as unknown as Parameters<typeof exportSummaryCsv>[0];
-    exportSummaryCsv(data);
-    exportDetailedCsv(data);
-    await vi.waitFor(() => expect(csv).toHaveLength(2));
-    for (const file of csv) {
-      expect(file).toContain('presence_state');
-      expect(file).not.toContain('online_minutes');
-      expect(file).toContain('Sara,sara@x.test,agent,online,active,5,3,2');
-    }
+    exportSummaryCsv(data, words(en));
+    await vi.waitFor(() => expect(csv).toHaveLength(1));
+    expect(csv[0]).toContain(en.operatorActivity.csv.presence);
+    expect(csv[0]).not.toContain(en.operatorActivity.csv.onlineMinutes);
+    expect(csv[0]).toContain(`Sara,sara@x.test,${en.invitations.roles.agent},Online,Active,5,3,2`);
+  });
+
+  it('the detailed export is offered only when it has more in it: the online time of each day', async () => {
+    state.stats = untracked();
+    await mount();
+    expect(screen.getByText(en.operatorActivity.export.summary)).toBeTruthy();
+    expect(screen.queryByText(en.operatorActivity.export.detailed)).toBeNull();
+    cleanup();
+    state.stats = { ...untracked(), online_time_tracked: true };
+    await mount();
+    expect(screen.getByText(en.operatorActivity.export.detailed)).toBeTruthy();
   });
 });

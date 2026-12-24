@@ -110,6 +110,10 @@ const { myOperatorStatus, manualChoiceOf } = await import('@/lib/myOperatorStatu
 
 afterEach(() => { cleanup(); state.updates = []; state.toasts = []; });
 
+/** The panel's words, as the page's `t` gives them. */
+const words = (messages: unknown) => (key: string) =>
+  String(key.split('.').reduce<unknown>((at, part) => (at as Record<string, unknown> | undefined)?.[part], messages) ?? key);
+
 function mountWith(node: React.ReactNode, locale: 'en' | 'fa' = 'en') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -179,11 +183,12 @@ describe('Operator Activity', () => {
   });
 
   it('its CSV leaves the online-time columns out while they are not recorded', () => {
-    const [head, first] = summaryRows(report());
-    expect(head).not.toContain('online_minutes');
-    expect(head).toContain('presence_state');
-    expect(first[head.indexOf('presence_state')]).toBe('active');
-    expect(summaryRows(report({ online_time_tracked: true }))[0]).toContain('online_minutes');
+    const t = words(en);
+    const csv = en.operatorActivity.csv;
+    const [head, first] = summaryRows(report(), t);
+    expect(head).not.toContain(csv.onlineMinutes);
+    expect(first[head.indexOf(csv.presence)]).toBe(en.presenceState.active);
+    expect(summaryRows(report({ online_time_tracked: true }), t)[0]).toContain(csv.onlineMinutes);
   });
 });
 

@@ -166,6 +166,24 @@ export async function getIntegrationForInstallation(
   return (data as ChannelIntegration | null) ?? null;
 }
 
+/**
+ * Whether this workspace's integration takes no replies any more:
+ * disconnected, or removed. False when it cannot be told.
+ */
+export async function isIntegrationOff(config: ServerConfig, workspaceId: string, integrationId: string): Promise<boolean> {
+  const { data, error } = await getServiceClient(config)
+    .from('channel_integrations')
+    .select('status')
+    .eq('id', integrationId)
+    .eq('workspace_id', workspaceId)
+    .maybeSingle();
+  if (error) {
+    console.warn('[channels] integration status read failed:', error.message);
+    return false;
+  }
+  return !data || (data as { status?: string }).status === 'disconnected';
+}
+
 export async function updateIntegration(
   config: ServerConfig,
   integrationId: string,

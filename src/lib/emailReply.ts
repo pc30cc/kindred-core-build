@@ -52,3 +52,31 @@ export function replyRecipients(
   }
   return others(participants).slice(0, 1);
 }
+
+/** What the server takes as an address (the zod rule of POST /email-inbox/:id/send). */
+const ADDRESS = /^(?!\.)(?!.*\.\.)[A-Z0-9_'+\-.]*[A-Z0-9_+-]@(?:[A-Z0-9][A-Z0-9-]*\.)+[A-Z]{2,}$/i;
+
+/**
+ * The addresses written in a "To" field, each once: a Latin or Persian comma,
+ * a semicolon (either script's) or a line break stands between two, and
+ * "Name <address>" counts as its address. `wrong` holds, as written, what no
+ * mail can be sent to.
+ */
+export function readRecipients(text: string): { list: string[]; wrong: string[] } {
+  const list: string[] = [];
+  const wrong: string[] = [];
+  const seen = new Set<string>();
+  // Direction marks and other invisible characters come along when an address is copied.
+  for (const part of text.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').split(/[,،;؛\r\n]+/)) {
+    const written = part.trim();
+    if (!written) continue;
+    const { email } = parseAddress(written);
+    if (!ADDRESS.test(email)) {
+      wrong.push(written);
+    } else if (!seen.has(email.toLowerCase())) {
+      seen.add(email.toLowerCase());
+      list.push(email);
+    }
+  }
+  return { list, wrong };
+}

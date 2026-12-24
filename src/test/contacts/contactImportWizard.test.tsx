@@ -108,6 +108,14 @@ describe('the contacts import', () => {
     })));
   });
 
+  it('a plan with no room for the contacts is said with where to upgrade it, never the server\'s own text', async () => {
+    const says = en.planRefusal.limits.max_contacts;
+    await importFile(csv, 403, { error: 'limit_exceeded', feature: 'max_contacts', limit: 100, used: 99, requested: 2, inserted: 0, upgrade_required: true });
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: en.contacts.importFailed, description: says })));
+    const one = Object.assign(new Error('Limit reached: max_contacts'), { status: 403, body: { error: 'Limit reached: max_contacts', feature: 'max_contacts', upgrade_required: true } });
+    expect(contactSaveError(one, ((k: string) => k) as never)).toBe(says);
+  });
+
   it('keeps any other error’s own words', () => {
     const t = (key: string) => `t:${key}`;
     expect(contactSaveError(new Error('contact_exists'), t as never)).toBe('t:contacts.alreadyExists');

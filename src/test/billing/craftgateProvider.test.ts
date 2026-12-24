@@ -19,6 +19,7 @@ const req: CheckoutRequest = {
   interval: 'monthly',
   currency: 'TRY',
   callbackUrl: 'https://app.test.localhost/callback',
+  description: 'Brand: Plan renewal',
   customerEmail: 'buyer@test.localhost',
   customerName: 'Test Buyer',
   metadata: { amount: '14990' },
@@ -70,7 +71,7 @@ describe('craftgate createCheckoutSession', () => {
     expect(payload.paymentGroup).toBe('LISTING_OR_SUBSCRIPTION');
     expect(payload.callbackUrl).toBe('https://app.test.localhost/callback');
     expect(payload.conversationId).toMatch(/^ws-1_\d+$/);
-    expect(payload.items).toEqual([{ name: 'Plan plan-pro', price: 149.9 }]);
+    expect(payload.items).toEqual([{ name: 'Brand: Plan renewal', price: 149.9 }]);
   });
 
   it.each([['USD'], ['EUR'], ['gbp']])('charges a %s price in that currency (it was always sent as TRY)', async (currency) => {

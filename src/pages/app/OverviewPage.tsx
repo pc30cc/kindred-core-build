@@ -503,7 +503,7 @@ export default function OverviewPage() {
               ...(contactsInPlan
                 ? [{ label: tr('dashboard.statContacts'), used: contactUsed, limit: contactLimit, grad: 'from-amber-500 to-orange-500' }]
                 : []),
-              { label: tr('dashboard.statTeamOnline'), used: seatUsed, limit: seatLimit, grad: 'from-rose-500 to-pink-500' },
+              { label: tr('dashboard.usageMembers'), used: seatUsed, limit: seatLimit, grad: 'from-rose-500 to-pink-500' },
               // The snapshot already reads the legacy KB keys enforcement falls back to.
               { label: tr('dashboard.statKbArticles'), used: articles?.length ?? 0, limit: limitNum('max_kb_articles'), grad: 'from-cyan-500 to-sky-500' },
             ].map((row) => {

@@ -33,7 +33,8 @@ interface RichTextEditorProps {
   value: string;
   onChange: (html: string) => void;
   placeholder?: string;
-  dir?: 'ltr' | 'rtl';
+  /** 'auto': by what is written (a mail); an article has its own language. */
+  dir?: 'ltr' | 'rtl' | 'auto';
   minHeightClassName?: string;
 }
 

@@ -6,11 +6,14 @@ import { flagEmoji } from '@/hooks/useVisitorNetwork';
 import { csvFile, readCsvText } from '../../../shared/csv';
 import { isContactExistsError } from '@/lib/contacts-api';
 import { phoneMatcher, searchable, textMatcher, type SearchableText } from '@/lib/searchText';
+import { planRefusalText } from '@/lib/planRefusal';
 import type { TranslationKey } from '@/i18n';
 
 /** What to tell the person when creating, importing or saving a contact failed. */
 export function contactSaveError(err: unknown, t: (key: TranslationKey) => string): string | undefined {
   if (isContactExistsError(err)) return t('contacts.alreadyExists');
+  const plan = planRefusalText(err);
+  if (plan) return plan;
   return err instanceof Error ? err.message : undefined;
 }
 

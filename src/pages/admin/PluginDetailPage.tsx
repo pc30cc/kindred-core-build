@@ -22,6 +22,7 @@ import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
 import { adminPluginsApi, type PluginRolloutStatus } from '@/lib/plugins-api';
+import { pluginName } from '@/lib/pluginName';
 import { ChannelsRuntimePanel } from '@/components/plugins/ChannelsRuntimePanel';
 import { ChannelsWorkerStatus } from '@/components/plugins/ChannelsWorkerStatus';
 import { PluginLogsTable } from '@/components/plugins/PluginLogsTable';
@@ -122,7 +123,7 @@ export default function AdminPluginDetailPage() {
 
       <AdminPageHeader
         icon={Plug}
-        title={<span className="capitalize">{item.id}</span>}
+        title={pluginName(t, item.id)}
         meta={
           <>
             <Badge variant="outline"><bdi>v{item.version}</bdi></Badge>
@@ -152,6 +153,7 @@ export default function AdminPluginDetailPage() {
               <div key={field} className="flex min-h-10 items-center justify-between gap-3">
                 <Label className="text-sm font-normal">{label}</Label>
                 <Switch
+                  aria-label={label}
                   checked={!!current}
                   disabled={update.isPending}
                   onCheckedChange={(v) => update.mutate({ [field]: v })}
@@ -191,6 +193,7 @@ export default function AdminPluginDetailPage() {
                   </p>
                 </div>
                 <Switch
+                  aria-label={t('plugins.admin.aiEnabled')}
                   checked={aiEnabled}
                   disabled={update.isPending}
                   onCheckedChange={(v) =>
@@ -249,6 +252,7 @@ export default function AdminPluginDetailPage() {
                   </p>
                 </div>
                 <Switch
+                  aria-label={t('plugins.admin.menuEventsVisible')}
                   checked={menuEventsVisible}
                   disabled={update.isPending}
                   onCheckedChange={(v) =>

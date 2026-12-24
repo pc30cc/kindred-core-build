@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useAiAgentDiagnostics } from '@/hooks/useAiAgent';
+import { useAiCreditUsedUp } from '@/hooks/useWorkspaceAlerts';
 import { aiAgentApi, operatorAvailabilityStatus } from '@/lib/ai-agent-api';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -120,6 +121,7 @@ export default function OverviewPage() {
   // Who holds the conversations and who is online, as the Activation page
   // showed them before it became part of the behavior page.
   const { data: diag } = useAiAgentDiagnostics(wsId);
+  const creditUsedUp = useAiCreditUsedUp(wsId);
   // Knowledge is managed in the Knowledge Base: its tiles open its tabs.
   const kbTabs = useKnowledgeAiTabs();
 
@@ -139,16 +141,20 @@ export default function OverviewPage() {
   if (!data && overview.isError) return <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => overview.refetch()} />;
   if (!data) return <p className="text-sm text-muted-foreground">{tr('noData', 'No data available yet.')}</p>;
   const c = data.counts;
-  // Live only when the agent is on, in a mode that answers visitors, and has
-  // knowledge to answer from; suggestions-only is its own state.
+  // Live only when the agent is on, in a mode that answers visitors, has
+  // knowledge to answer from and credit to answer with; suggestions-only and
+  // no credit are their own states.
   const agentOn = data.settings.enabled && data.settings.mode !== 'off';
-  const suggestOnly = agentOn && data.settings.mode === 'suggest_only';
-  const ready = agentOn && !suggestOnly && c.activeChunks > 0;
+  const noCredit = agentOn && creditUsedUp;
+  const suggestOnly = agentOn && !noCredit && data.settings.mode === 'suggest_only';
+  const ready = agentOn && !noCredit && !suggestOnly && c.activeChunks > 0;
   const statusLabel = ready
     ? tr('statusReady', 'Ready')
+    : noCredit ? t('aiAgent.overview.statusNoCredit')
     : suggestOnly ? tr('statusSuggest', 'Suggestions only') : tr('statusNotReady', 'Not ready');
   const statusHint = ready
     ? tr('statusReadyHint', 'Your AI Agent is live and answering.')
+    : noCredit ? t('aiAgent.overview.statusNoCreditHint')
     : suggestOnly
       ? tr('statusSuggestHint', 'The assistant suggests replies to your operators and sends nothing to visitors.')
       : tr('statusNotReadyHint', 'Add knowledge or enable the agent to go live.');
@@ -158,7 +164,7 @@ export default function OverviewPage() {
   const availabilityStatus = operatorAvailabilityStatus(availability);
   // Only when the operators are known to be offline and the agent is on in
   // that mode: an unknown state is not "the assistant answers now".
-  const aiAnswersNow = diag?.checks.settings_enabled === true
+  const aiAnswersNow = !noCredit && diag?.checks.settings_enabled === true
     && diag.checks.mode === 'auto_reply_when_offline'
     && availabilityStatus === 'offline';
 
@@ -171,7 +177,7 @@ export default function OverviewPage() {
         subtitle={tr('subtitle', 'Status, knowledge readiness, recent activity, and notices for your AI Agent.')}
         meta={
           <>
-            <span data-ai-overview-status={ready ? 'ready' : suggestOnly ? 'suggest' : 'not-ready'} className={cn(
+            <span data-ai-overview-status={ready ? 'ready' : noCredit ? 'no-credit' : suggestOnly ? 'suggest' : 'not-ready'} className={cn(
               'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium border',
               ready
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
@@ -181,6 +187,11 @@ export default function OverviewPage() {
               {statusLabel}
             </span>
             <span className="text-xs text-muted-foreground">{statusHint}</span>
+            {noCredit && (
+              <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => navigate(wsPath('/billing'))}>
+                {t('aiAgent.overview.addCredit')}
+              </Button>
+            )}
           </>
         }
         actions={

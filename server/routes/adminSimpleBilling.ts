@@ -31,7 +31,7 @@ import {
   listAdminPayments,
   revenueReport,
 } from '../services/billing/account/adminReports.js';
-import { insertAuditLogRows } from '../services/auditLog.js';
+import { insertAuditLogRows, readForRecord, recordAdminChange } from '../services/auditLog.js';
 import { attachAccountDetailLogo, attachAccountListLogos } from '../services/admin/userFaces.js';
 import {
   ACCOUNT_CURRENCIES,
@@ -121,6 +121,19 @@ function aiPacksOfSettings(edition: Edition, stored: Record<string, unknown>) {
   return { ai_currencies: currencies, ai_packs: packs };
 }
 
+/** A save of the billing settings (seller, VAT, receipt prefix, AI packs), for the change trail on Finance: only what it sent. */
+function recordSettingsChange(req: Request, cfg: ReturnType<typeof serverConfigOf>, before: object | null, row: Record<string, unknown>): Promise<void> {
+  const was = before as Record<string, unknown> | null;
+  return recordAdminChange(cfg, getServiceClient(cfg), {
+    actorId: adminIdOf(req),
+    ip: req.ip,
+    action: 'admin.billing_settings.updated',
+    entityType: 'billing_settings',
+    before: Object.fromEntries(Object.keys(row).map((field) => [field, field === 'edition' ? row.edition : was?.[field]])),
+    after: row,
+  });
+}
+
 adminSimpleBillingRouter.put('/settings', async (req, res) => {
   const parsed = settingsSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'INVALID_REQUEST' });
@@ -148,8 +161,10 @@ adminSimpleBillingRouter.put('/settings', async (req, res) => {
     };
     // Sent only when the form sent them, so saving the seller never overwrites the packs.
     if (aiPacks) row.ai_packs = aiPacks;
+    const before = await readForRecord(() => getBillingSettings(cfg, edition));
     const { error } = await getServiceClient(cfg).from('billing_settings').upsert(row, { onConflict: 'edition' });
     if (error) throw new Error(error.message);
+    await recordSettingsChange(req, cfg, before, row);
     const packs = aiPacks
       ? { ai_currencies: AI_PACK_CURRENCIES[edition], ai_packs: aiPacks }
       : aiPacksOfSettings(edition, (await getBillingSettings(cfg, edition)).ai_packs);
@@ -216,8 +231,10 @@ adminSimpleBillingRouter.put('/ai-packs', async (req, res) => {
       updated_at: new Date().toISOString(),
       updated_by: adminIdOf(req),
     };
+    const before = await readForRecord(() => getBillingSettings(cfg, edition));
     const { error } = await getServiceClient(cfg).from('billing_settings').upsert(row, { onConflict: 'edition' });
     if (error) throw new Error(error.message);
+    await recordSettingsChange(req, cfg, before, row);
     res.json(await aiPacksView(cfg, edition, valid.packs));
   } catch (e) {
     editionFail(res, e);
@@ -459,7 +476,18 @@ adminSimpleBillingRouter.put('/card-transfer/settings', async (req, res) => {
   const adminId = adminIdOf(req);
   if (!adminId) return res.status(401).json({ error: 'UNAUTHENTICATED' });
   try {
-    res.json({ settings: await saveCardTransferSettings(serverConfigOf(req), req.body, adminId) });
+    const cfg = serverConfigOf(req);
+    const before = await readForRecord(() => getCardTransferSettings(cfg));
+    const settings = await saveCardTransferSettings(cfg, req.body, adminId);
+    await recordAdminChange(cfg, getServiceClient(cfg), {
+      actorId: adminId,
+      ip: req.ip,
+      action: 'admin.card_transfer_settings.updated',
+      entityType: 'billing_settings',
+      before,
+      after: settings,
+    });
+    res.json({ settings });
   } catch (e) {
     editionFail(res, e);
   }

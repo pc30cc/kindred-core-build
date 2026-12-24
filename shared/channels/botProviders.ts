@@ -12,7 +12,7 @@
  * provider id in feature code, read the capability flag instead.
  */
 
-import { replaceStartTags, stripTags } from '../markupScan.js';
+import { attributesOf, replaceStartTags, replaceTags, stripTags } from '../markupScan.js';
 
 export const BOT_PROVIDER_IDS = ['telegram', 'bale', 'whatsapp', 'instagram', 'x'] as const;
 export type BotProviderId = (typeof BOT_PROVIDER_IDS)[number];
@@ -47,6 +47,11 @@ export type BotProviderDescriptor = {
   apiVersion?: string;
   /** Bot API root; the token is appended as `/bot<token>/<method>`. */
   apiRoot: string;
+  /**
+   * A file goes out as a link in the message's text (all, or those the
+   * provider takes no upload of): the customer opens it, not the provider.
+   */
+  writesFileLinks?: boolean;
   /** Accepted shape of a bot credential. */
   tokenPattern: RegExp;
   /**
@@ -260,6 +265,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     keyboardStyle: 'none',
     maxButtonsPerScreen: 0,
     credentialKind: 'x_dm',
+    writesFileLinks: true,
     planChannelKey: 'x',
     secretKeys: secretKeys('x'),
     supportsPolling: true,
@@ -302,14 +308,28 @@ export function decodeEntities(text: string): string {
     .replace(/&amp;/g, '&');
 }
 
-/** Bot-API HTML → readable plain text (line breaks and bullets preserved). */
-export function botHtmlToPlainText(html: string): string {
+/**
+ * Bot-API HTML → readable plain text (line breaks and bullets preserved). A
+ * link's address follows its text, unless `links` is off.
+ */
+export function botHtmlToPlainText(html: string, { links = true }: { links?: boolean } = {}): string {
   const lines = html
     .replace(/<br\s*\/?>(\s*<\/br>)?/gi, '\n')
     .replace(/<\/(p|div|li|h[1-6]|blockquote)>/gi, '\n');
-  return decodeEntities(stripTags(replaceStartTags(lines, 'li', '• '), ''))
+  const items = replaceStartTags(lines, 'li', '• ');
+  return decodeEntities(stripTags(links ? writeOutLinks(items) : items, ''))
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+function writeOutLinks(html: string): string {
+  let href = '';
+  return replaceTags(html, ({ name, attrs, closing }) => {
+    if (name !== 'a') return closing ? `</${name}${attrs}>` : `<${name}${attrs}>`;
+    const written = closing && href ? ` (${href.replace(/&/g, '&amp;').replace(/</g, '&lt;')})` : '';
+    href = closing ? '' : attributesOf(attrs).get('href') ?? '';
+    return written;
+  });
 }
 
 /**

@@ -8816,6 +8816,7 @@ const fa: TranslationKeys = {
       rebuilt: 'فهرست جست‌وجوی دانش بازسازی شد',
       rebuildSummary: '{{embeddings}} بخش آمادهٔ جست‌وجو شد · {{sources}} منبع',
       rebuildLeft: '{{count}} بخش هنوز برای جست‌وجوی معنایی آماده نیست و به‌زودی خودکار آماده می‌شود.',
+      rebuildRefused: 'سرویس هوش مصنوعی {{count}} بخش را نپذیرفت؛ این‌ها فقط با خودِ واژه‌هایشان پیدا می‌شوند، نه با معنا.',
       rebuildFailed: 'بازسازی انجام نشد',
       stats: {
         totalSources: 'همهٔ منابع',

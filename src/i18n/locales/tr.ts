@@ -8818,6 +8818,7 @@ const tr: TranslationKeys = {
       rebuilt: 'Dizin yeniden oluşturuldu',
       rebuildSummary: '{{embeddings}} parça aramaya hazırlandı · {{sources}} kaynak',
       rebuildLeft: '{{count}} parça anlam aramasına henüz hazır değil; kendiliğinden hazırlanacak.',
+      rebuildRefused: 'Yapay zekâ sağlayıcısı {{count}} parçayı kabul etmedi; bunlar anlamlarıyla değil, yalnızca kelimeleriyle bulunur.',
       rebuildFailed: 'Yeniden oluşturma başarısız',
       stats: {
         totalSources: 'Toplam kaynak',

@@ -8835,6 +8835,7 @@ const en = {
       rebuilt: 'Index rebuilt',
       rebuildSummary: '{{embeddings}} embeddings · {{sources}} sources',
       rebuildLeft: '{{count}} sections are not ready for search by meaning yet; they follow on their own.',
+      rebuildRefused: 'The AI provider refused {{count}} sections; they are found by their words only, not by meaning.',
       rebuildFailed: 'Rebuild failed',
       stats: {
         totalSources: 'Total sources',

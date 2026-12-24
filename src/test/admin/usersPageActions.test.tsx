@@ -6,6 +6,8 @@
  *     the form opened with, and the field waits for the number to be read;
  *   - a deletion that ends after the admin left the page leaves them where
  *     they are;
+ *   - an address that is not one, or somebody else's, is said in a sentence;
+ *   - the person's sent emails say which ones are never listed there;
  *   - the plan card: a plan that could not be read is no "no subscription",
  *     and a paid period shows its start.
  */
@@ -37,6 +39,7 @@ const PROFILE = { id: ID, email: 'user@test.local', full_name: 'Some User', comp
 let calls: string[] = [];
 let phone: Promise<unknown>;
 let plan: () => Response;
+let saved: () => Response;
 const json = (body: unknown, code = 200) => new Response(JSON.stringify(body), { status: code, headers: { 'Content-Type': 'application/json' } });
 
 beforeAll(() => {
@@ -46,18 +49,20 @@ beforeEach(() => {
   calls = [];
   phone = Promise.resolve({ phone: '+905551112233', country: 'TR', verified: true });
   plan = () => json({ plan: null, subscription: null });
+  saved = () => json({ success: true });
   for (const f of Object.values(toast)) f.mockReset();
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
     const path = String(url).replace(/^.*?\/api\//, '/').replace(/\?.*$/, '');
     // The sign-in state is read with a POST.
     if (path === '/admin/user-status') return json({});
-    if (method !== 'GET') { calls.push(`${method} ${path}`); return json({ success: true }); }
+    if (method !== 'GET') { calls.push(`${method} ${path}`); return path.endsWith('/profile') ? saved() : json({ success: true }); }
     if (path === '/admin/management/users/count') return json({ count: 1 });
     if (path === '/admin/management/users') return json({ profiles: [PROFILE], users: [PROFILE] });
     if (path === `/admin/management/users/${ID}`) return json({ profile: PROFILE, workspaces: [{ id: WS, name: 'Acme', slug: 'acme', role: 'owner' }], roles: [] });
     if (path.endsWith('/phone-verification')) return json(await phone);
     if (path.endsWith('/roles')) return json({ roles: [] });
+    if (path.endsWith('/messages')) return json({ emails: [], sms: [] });
     if (path === `/plans/workspace/${WS}`) return plan();
     if (path.startsWith('/plans/admin')) return json({ plans: [] });
     return json({});
@@ -130,6 +135,28 @@ describe('the phone in the edit form', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: u.saveChanges }));
     await waitFor(() => expect(calls).toEqual([`PATCH /admin/users/${ID}/profile`, `DELETE /admin/users/${ID}/phone`]));
   });
+});
+
+it.each([
+  ['not an address', { error: 'invalid_email', code: 'invalid_email' }, 400, en.auth.emailInvalid],
+  ["another account's", { error: 'An account with this email already exists', code: 'email_in_use' }, 409, u.emailInUse],
+])('an email that is %s is said in a sentence', async (_name, body, status, sentence) => {
+  saved = () => json(body, status);
+  open(`/admin/users?user=${ID}`);
+  fireEvent.click((await screen.findAllByRole('button', { name: u.editUser }))[0]);
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.change(within(dialog).getByDisplayValue(PROFILE.email), { target: { value: 'someone@' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: u.saveChanges }));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(sentence));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+});
+
+it('the sent emails say which ones are not listed', async () => {
+  open(`/admin/users?user=${ID}`);
+  const tab = await screen.findByRole('tab', { name: u.tabMessages });
+  fireEvent.mouseDown(tab, { button: 0 });
+  fireEvent.click(tab);
+  expect(await screen.findByText(u.messagesEmailsNote)).toBeInTheDocument();
 });
 
 it('a deletion that ends after the admin left does not take them back', async () => {

@@ -3,8 +3,9 @@
  * TypeScript.
  *
  * Eleven producers append here: conversation/audit pairs, commerce, privacy,
- * phone verification, the admin call-recording legal-hold surfaces, admin
- * user deletion, the widget debug-mode toggle, the Map & Geo admin surface
+ * phone verification, the admin call-recording legal-hold surfaces, what a
+ * Super Admin does to an account (deletion, block, password, address, "Login
+ * as user"), the widget debug-mode toggle, the Map & Geo admin surface
  * and the platform call-center settings. Each keeps building its own row
  * shape — this module exists only so there is ONE place where "is the
  * compliance record still being written?" can be answered and gated.

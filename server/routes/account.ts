@@ -44,6 +44,7 @@ import { deleteOwnAccount, legacyAvatarFile } from '../services/userDeletion/own
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { disableOtherDevices } from '../services/push/devices.js';
 import { storeWebsite, websiteEdit } from '../services/ownerWebsite.js';
+import { disconnectMember } from '../services/realtime/memberConnections.js';
 
 export const accountRouter = Router();
 
@@ -475,6 +476,7 @@ accountRouter.post('/change-password', async (req, res) => {
     if (rpcErr) {
       return res.status(500).json({ error: rpcErr.message });
     }
+    void disconnectMember(config, user.id);
     // Their other devices sign in again with the new password: none waits
     // for a lock the old one started.
     forgetLoginFailures(user.email);
@@ -757,6 +759,7 @@ accountRouter.delete('/security/sessions/:id', async (req, res) => {
     }
 
     await revokeSession(config, sessionId, 'logout');
+    void disconnectMember(config, user.id);
     return res.json({ success: true });
   } catch (err: unknown) {
     console.error('[account/security] revoke error:', err);

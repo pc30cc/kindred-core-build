@@ -6,11 +6,9 @@
  *      `provider_type = 'realtime'`, `is_active = true`, `provider_name`
  *      in { 'centrifugo', 'supabase' }. Honored only if the named vendor
  *      has a server-side publisher implementation.
- *   2. Global active vendor — read from `app_runtime_config` via
- *      `loadRealtimeConfig()`. Today this can be 'centrifugo',
- *      'polling_builtin', or 'disabled'. We also accept 'supabase' if a
- *      future migration extends the enum, so this resolver is forward-
- *      compatible.
+ *   2. The platform's transport in use now (activeTransport.ts): the Super
+ *      Admin's lock, the failover engine's choice, else the configured vendor.
+ *      The connect endpoints answer clients from the same function.
  *   3. NoopPublisher fallback — never throws. Polling drives the UI.
  *
  * In-process memoization: a single publisher instance per workspace is
@@ -21,14 +19,14 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { supabaseServicesClient } from '../../db/index.js';
-import { getCentrifugoDriver, loadRealtimeConfig } from './index.js';
+import { getCentrifugoDriver } from './index.js';
 import { CentrifugoPublisher } from './publishers/centrifugo.js';
 import { SupabaseRealtimePublisher } from './publishers/supabase.js';
 import { NoopPublisher } from './publishers/noop.js';
 import type { ServerRealtimePublisher } from './publishers/types.js';
 import { rtDebug, rtWarn } from './debug.js';
-import { loadFailoverState } from './failoverState.js';
-import { loadControlPlane } from './controlPlane.js';
+import { resolveCentrifugoApiEndpoints } from './apiEndpoints.js';
+import { resolveActiveVendor } from './activeTransport.js';
 
 const SUPPORTED_OVERRIDE_VENDORS = new Set(['centrifugo', 'supabase']);
 const CACHE_TTL_MS = 30_000;
@@ -67,6 +65,21 @@ async function fetchWorkspaceOverride(
   }
 }
 
+const centrifugoPublisher = (config: ServerConfig) =>
+  new CentrifugoPublisher(async () =>
+    (await resolveCentrifugoApiEndpoints(config, { earlierSockets: true })).map((e) => e.driver));
+
+/** `publisher`, with a copy to the transport the clients were on before; nobody waits for the copy. */
+function withEarlierSockets(publisher: ServerRealtimePublisher, earlier: ServerRealtimePublisher): ServerRealtimePublisher {
+  return {
+    vendor: publisher.vendor,
+    publish(channel, envelope) {
+      void earlier.publish(channel, envelope).catch(() => undefined);
+      return publisher.publish(channel, envelope);
+    },
+  };
+}
+
 async function buildPublisher(
   config: ServerConfig,
   vendor: 'centrifugo' | 'supabase' | string,
@@ -74,7 +87,7 @@ async function buildPublisher(
   if (vendor === 'centrifugo') {
     const driver = await getCentrifugoDriver(config);
     if (!driver) return new NoopPublisher();
-    return new CentrifugoPublisher(driver);
+    return centrifugoPublisher(config);
   }
   if (vendor === 'supabase') {
     // Supabase Realtime is an optional transport of a Supabase project, not
@@ -106,47 +119,15 @@ export async function resolvePublisher(
     publisher = await buildPublisher(config, override);
     source = 'workspace_override';
   } else {
-    // 2. Phase 6B — failover engine state takes precedence over the static
-    // global vendor. Maps the engine's provider id onto the publisher
-    // vendor namespace ('supabase_realtime' → 'supabase'). Falls back to
-    // the legacy global config if the failover state is unavailable.
-    let effectiveVendor: string | null = null;
-    try {
-      const [policy, state] = await Promise.all([
-        loadControlPlane(config, false),
-        loadFailoverState(config, false),
-      ]);
-      // Manual lock wins.
-      const target = policy.realtime_provider_lock ?? state.effective_provider;
-      if (target === 'supabase_realtime') effectiveVendor = 'supabase';
-      else if (target === 'centrifugo') effectiveVendor = 'centrifugo';
-      else if (target === 'polling_builtin') effectiveVendor = 'polling';
-    } catch {
-      effectiveVendor = null;
-    }
-
-    if (effectiveVendor === 'polling') {
-      // Polling means "no realtime publisher" on the server side.
-      publisher = new NoopPublisher();
-      source = 'fallback';
-    } else if (effectiveVendor === 'centrifugo' || effectiveVendor === 'supabase') {
-      publisher = await buildPublisher(config, effectiveVendor);
-      source = publisher.vendor === 'noop' ? 'fallback' : 'global_default';
-    } else {
-      // Engine state unavailable — preserve legacy behavior.
-      const cfg = await loadRealtimeConfig(config);
-      rtDebug('resolve', 'global config (legacy fallback)', {
-        workspaceId,
-        vendor: cfg.vendor,
-        enabled: cfg.enabled,
-      });
-      if (!cfg.enabled) {
-        publisher = new NoopPublisher();
-        source = 'fallback';
-      } else {
-        publisher = await buildPublisher(config, cfg.vendor);
-        source = publisher.vendor === 'noop' ? 'fallback' : 'global_default';
-      }
+    // 2. The transport in use now, the same answer the clients get.
+    const vendor = await resolveActiveVendor(config);
+    publisher = await buildPublisher(config, vendor);
+    source = publisher.vendor === 'noop' ? 'fallback' : 'global_default';
+    // Another transport by a lock, a failover or a saved change: clients that
+    // joined Centrifugo before it keep their socket until it closes, so what
+    // is published still reaches them.
+    if (vendor !== 'centrifugo' && (await resolveCentrifugoApiEndpoints(config, { earlierSockets: true })).length) {
+      publisher = withEarlierSockets(publisher, centrifugoPublisher(config));
     }
   }
 

@@ -14,6 +14,7 @@ import { endTeamCallsOfMember } from '../calls/teamCallLifecycle.js';
 import { invalidateDepartmentCache } from '../calls/departments.js';
 import { afterMemberReleased, releasedConversationIds } from '../chatRouting.js';
 import { runInBackground } from '../jobs/background.js';
+import { disconnectMember } from '../realtime/memberConnections.js';
 import { deleteFile } from '../storage/index.js';
 
 /** The object of an avatar only its old `avatars/<userId>/...` URL names, and the workspace it was written through. */
@@ -39,9 +40,10 @@ export async function legacyAvatarFile(
 
 /**
  * The rest of the platform hears that the person is gone: their name leaves
- * every widget's team stack on every process, and in each workspace they were
- * in the seat is free and their open chats are announced and routed again, as
- * for a member who is removed. `result` is the deletion function's answer; one
+ * every widget's team stack on every process, no open connection of theirs
+ * outlives the account, and in each workspace they were in the seat is free
+ * and their open chats are announced and routed again, as for a member who is
+ * removed. `result` is the deletion function's answer; one
  * from before migration 413 names no workspace. The routing runs in the
  * background, and nothing here throws.
  */
@@ -53,6 +55,7 @@ export function announceAccountDeleted(config: ServerConfig, userId: string, res
     `user:${userId}`,
     ...left.flatMap(({ workspace_id }) => [`entitlements:${workspace_id}`, `widget:${workspace_id}`]),
   ]);
+  void disconnectMember(config, userId);
   for (const { workspace_id, released_conversation_ids } of left) {
     const conversationIds = releasedConversationIds(released_conversation_ids);
     if (!conversationIds.length) continue;

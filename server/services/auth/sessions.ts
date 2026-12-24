@@ -29,6 +29,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { readSessionToken } from '../../lib/sessionTransport.js';
 import { coalesce } from '../../lib/inflight.js';
+import { disconnectMember } from '../realtime/memberConnections.js';
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const SESSION_COOKIE_NAME = 'gs_session';
@@ -569,6 +570,7 @@ export async function revokeAllSessions(
   if (error) {
     throw new Error(`Failed to revoke sessions: ${error.message}`);
   }
+  if (data?.length) void disconnectMember(config, userId);
   return data?.length ?? 0;
 }
 

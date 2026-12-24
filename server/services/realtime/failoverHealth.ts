@@ -63,16 +63,16 @@ export interface HealthSnapshot {
   providers: Record<RealtimeProviderId, ProviderHealthSignal>;
 }
 
+// A refusal of the request itself (realtime.channel_ownership_reject) says
+// nothing about the provider and counts on neither side.
 const REALTIME_ERROR_METRICS = new Set<string>([
   'realtime.subscribe_failed',
   'realtime.token_refresh_failed',
-  'realtime.channel_ownership_reject',
 ]);
 
 const REALTIME_TOTAL_METRICS = new Set<string>([
   'realtime.subscribe_failed',
   'realtime.token_refresh_failed',
-  'realtime.channel_ownership_reject',
   'realtime.token_minted',
   'realtime.reconnect_attempt',
 ]);
@@ -82,21 +82,26 @@ const REALTIME_PERF_ROUTE_GROUPS = [
   'realtime.subscribe',
 ];
 
+/** Fewer than this in the window, and an error rate or a p95 says nothing. */
+const MIN_SAMPLE = 20;
+
 /**
  * Classify a provider's health from its observed error rate + p95 latency
- * against the configured thresholds.
+ * against the configured thresholds. Each figure needs its own MIN_SAMPLE:
+ * one slow or failed request of three is not a rate. With neither, the
+ * provider's own probe decides (`probeOk`); without a probe it is 'unknown'.
  */
 function classify(
-  errorRate: number | null,
-  p95: number | null,
-  sample: number,
+  observed: { errorRate: number | null; total: number; p95: number | null; p95Sample: number },
+  probeOk: boolean,
   policy: RealtimeFailoverPolicy,
 ): { status: ProviderHealthStatus; reason: string } {
-  // Need a minimum sample to make a non-trivial call. Below that, we can
-  // only rule on errorRate=null (no signal) → 'unknown'.
-  const MIN_SAMPLE = 20;
-  if (sample < MIN_SAMPLE && errorRate === null && p95 === null) {
-    return { status: 'unknown', reason: 'insufficient_samples' };
+  const errorRate = observed.total >= MIN_SAMPLE ? observed.errorRate : null;
+  const p95 = observed.p95Sample >= MIN_SAMPLE ? observed.p95 : null;
+  if (errorRate === null && p95 === null) {
+    return probeOk
+      ? { status: 'healthy', reason: 'probe_ok_insufficient_samples' }
+      : { status: 'unknown', reason: 'insufficient_samples' };
   }
   // Hard unhealthy thresholds.
   if (errorRate !== null && errorRate >= policy.realtime_failover_error_threshold * 2) {
@@ -210,7 +215,7 @@ async function evaluateCentrifugo(
   const { p95, sample } = fetchRealtimeP95(sinceIso);
   const errorRate = total > 0 ? errors / total : null;
   const sampleSize = Math.max(total, sample);
-  const cls = classify(errorRate, p95, sampleSize, policy);
+  const cls = classify({ errorRate, total, p95, p95Sample: sample }, probeStatus === 'healthy', policy);
   // Probe 'degraded' should never improve the picture.
   const status: ProviderHealthStatus =
     probeStatus === 'degraded' && cls.status === 'healthy' ? 'degraded' : cls.status;
@@ -253,7 +258,7 @@ async function evaluateSupabase(
   const { p95, sample } = fetchRealtimeP95(sinceIso);
   const errorRate = total > 0 ? errors / total : null;
   const sampleSize = Math.max(total, sample);
-  const cls = classify(errorRate, p95, sampleSize, policy);
+  const cls = classify({ errorRate, total, p95, p95Sample: sample }, false, policy);
   return {
     provider: 'supabase_realtime',
     status: cls.status,

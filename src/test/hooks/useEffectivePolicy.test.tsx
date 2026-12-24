@@ -9,8 +9,10 @@ import { render, act } from '@testing-library/react';
  */
 const invalidate = vi.fn();
 const renegotiate = vi.fn();
+const noteVendor = vi.fn();
 vi.mock('@/realtime/resolveClientRealtimeProvider', () => ({
   invalidateClientRealtimeCache: (ws: string) => invalidate(ws),
+  noteServerVendor: (ws: string, vendor: string) => noteVendor(ws, vendor),
   renegotiateClientRealtime: (ws: string) => renegotiate(ws),
 }));
 vi.mock('@/realtime/policySnapshot', () => ({ setEffectivePolicySnapshot: () => undefined }));
@@ -18,9 +20,10 @@ vi.mock('@/realtime/policySnapshot', () => ({ setEffectivePolicySnapshot: () => 
 const { useEffectivePolicy } = await import('@/hooks/useEffectivePolicy');
 
 let epoch = 'epoch-1';
+let vendor: string | undefined;
 const fetchMock = vi.fn(async () => ({
   ok: true,
-  json: async () => ({ effective_policy: { failover_epoch: epoch } }),
+  json: async () => ({ vendor, effective_policy: { failover_epoch: epoch } }),
 }));
 
 function Host({ ws }: { ws: string }) {
@@ -38,9 +41,11 @@ async function flush() {
 beforeEach(() => {
   vi.useFakeTimers();
   epoch = 'epoch-1';
+  vendor = undefined;
   fetchMock.mockClear();
   invalidate.mockClear();
   renegotiate.mockClear();
+  noteVendor.mockClear();
   vi.stubGlobal('fetch', fetchMock);
 });
 
@@ -82,5 +87,19 @@ describe('useEffectivePolicy', () => {
     expect(renegotiate).toHaveBeenCalledTimes(1);
     expect(renegotiate).toHaveBeenCalledWith('ws-1');
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('passes on the transport each answer names: a saved change moves no epoch', async () => {
+    render(<Host ws="ws-1" />);
+    await flush();
+    expect(noteVendor).not.toHaveBeenCalled(); // an answer that names none
+
+    vendor = 'supabase';
+    await act(async () => {
+      vi.advanceTimersByTime(30_000);
+    });
+    await flush();
+    expect(noteVendor.mock.calls).toEqual([['ws-1', 'supabase']]);
+    expect(renegotiate).not.toHaveBeenCalled();
   });
 });

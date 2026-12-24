@@ -1430,6 +1430,7 @@ const fa: TranslationKeys = {
     'timeline.method.member_removed': 'اپراتور از تیم خارج شد',
     'timeline.method.member_suspended': 'اپراتور تعلیق شد',
     'timeline.method.member_role_changed': 'نقش تازهٔ اپراتور گفتگو دریافت نمی‌کند',
+    'timeline.method.seat_locked': 'جایگاه اپراتور با پلن غیرفعال شده است',
     'timeline.source.widget': 'گفتگوی سایت',
     'timeline.source.telegram': 'تلگرام',
     'timeline.source.bale': 'بله',

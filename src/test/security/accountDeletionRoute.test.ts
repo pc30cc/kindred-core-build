@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   writes: [] as string[],
   endedCalls: 0,
   invalidated: [] as string[],
+  disconnected: [] as string[],
   avatarUrl: null as string | null,
   removedFiles: [] as unknown[],
   released: [] as unknown[],
@@ -68,6 +69,9 @@ vi.mock('../../../server/lib/cacheBus.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/lib/cacheBus.js')>()),
   publishCacheInvalidation: (scopes: string[]) => { h.invalidated.push(...scopes); },
 }));
+vi.mock('../../../server/services/realtime/memberConnections.js', () => ({
+  disconnectMember: async (_c: unknown, userId: string) => { h.disconnected.push(userId); return true; },
+}));
 vi.mock('../../../server/services/storage/index.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/storage/index.js')>()),
   deleteFile: async (_c: unknown, workspaceId: string, key: string) => { h.removedFiles.push([workspaceId, key]); return { success: true }; },
@@ -103,6 +107,7 @@ beforeEach(() => {
   h.rpc.length = 0;
   h.writes.length = 0;
   h.invalidated.length = 0;
+  h.disconnected.length = 0;
   h.endedCalls = 0;
   h.avatarUrl = null;
   h.removedFiles.length = 0;
@@ -116,6 +121,7 @@ describe('DELETE /api/account', () => {
     expect(h.writes).toEqual([]);
     expect(h.endedCalls).toBe(1);
     expect(h.invalidated).toEqual([`user:${USER}`]);
+    expect(h.disconnected).toEqual([USER]);
   });
 
   it('a deletion that fails signs nobody out, keeps the push devices and shows no database text', async () => {
@@ -124,6 +130,7 @@ describe('DELETE /api/account', () => {
     expect(res.status).toBe(500);
     expect(res.json).toEqual({ error: 'Failed to delete account' });
     expect(h.writes).toEqual([]);
+    expect(h.disconnected).toEqual([]);
   });
 
   it('in each workspace they were in, their open chats are routed again and the seat is free', async () => {

@@ -59,6 +59,8 @@ import { storeWebsite, websiteEdit } from '../services/ownerWebsite.js';
 import { findIdentityById } from '../services/auth/identity.js';
 import { hashPassword, InvalidPasswordError } from '../services/auth/password.js';
 import { issueImpersonationToken } from '../services/auth/impersonation.js';
+import { disconnectMember } from '../services/realtime/memberConnections.js';
+import { takeMemberOutOfCalls } from '../services/calls/memberCalls.js';
 
 export const adminRouter = Router();
 
@@ -303,6 +305,7 @@ adminRouter.post('/change-password', async (req, res) => {
     if (error) {
       return res.status(500).json({ error: error.message });
     }
+    void disconnectMember(config, userId);
     // The person can use it at once. The password is saved already, so a
     // failed look-up only leaves the lock to end by itself.
     const person = await findIdentityById(config, userId).catch(() => null);
@@ -338,9 +341,13 @@ adminRouter.post('/block-user', async (req, res) => {
       return res.status(500).json({ error: error.message });
     }
     blockedAccountsChanged();
-    // Nobody waits on the workspaces: their chats go back to routing after
-    // the answer, as after a suspension.
-    if (blocked) void afterAccountBlocked(config, userId);
+    if (blocked) {
+      // Nobody waits on the workspaces: their chats go back to routing after
+      // the answer, as after a suspension.
+      void afterAccountBlocked(config, userId);
+      void disconnectMember(config, userId);
+      void takeMemberOutOfCalls(config, userId, null);
+    }
 
     res.json({ success: true, blocked });
   } catch (err: unknown) {
@@ -538,6 +545,8 @@ adminRouter.patch('/users/:userId/profile', async (req, res) => {
         return res.status(500).json({ error: error.message });
       }
       const result = Array.isArray(data) ? data[0] : data;
+      // A changed address revoked their sessions.
+      if (result?.changed) void disconnectMember(config, userId);
       return res.json({ success: true, email_changed: !!result?.changed });
     }
 

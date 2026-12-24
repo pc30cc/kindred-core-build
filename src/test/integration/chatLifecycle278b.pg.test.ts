@@ -318,6 +318,9 @@ suite('who has a conversation, on a real database (278b)', () => {
     const winner = await assignee(cid);
     for (const r of results.filter((x) => x.status === 409)) expect(r.body).toEqual({ error: 'already_assigned', assigned_to: winner });
     expect((await request(app).post(`/api/conversations/${cid}/claim`).set(as(winner!)).send({ workspace_id: ws })).body).toEqual({ ok: true, assigned_to: winner });
+    // Taking a chat is work, whichever app it was done in: routing counts them as active.
+    const { getOperatorLastActivity } = await import('../../../server/services/widget/operatorActivity.js');
+    expect(Date.now() - (await getOperatorLastActivity(config, ws, [winner!])).get(winner!)!).toBeLessThan(60_000);
     // One `assigned` event, and nothing for the visitor yet: they read who
     // joined with the winner's first message.
     expect(await until(() => events(cid, 'assigned'), (e) => e.length >= 1)).toHaveLength(1);
@@ -353,8 +356,11 @@ suite('who has a conversation, on a real database (278b)', () => {
     expect((await joinsOf(cid)).map((r) => r.metadata.agent_id).sort()).toEqual([a, b].sort());
     expect(await introducedFirst(cid, a)).toBe(true);
     expect(await introducedFirst(cid, b)).toBe(true);
-    // A reply to a conversation somebody has claims nothing.
+    // A reply to a conversation somebody has claims nothing; it is activity.
+    const { getOperatorLastActivity } = await import('../../../server/services/widget/operatorActivity.js');
+    expect((await getOperatorLastActivity(config, ws, [lead])).has(lead)).toBe(false);
     await send(lead, cid, 'من هم هستم');
+    expect((await getOperatorLastActivity(config, ws, [lead])).has(lead)).toBe(true);
     await new Promise((r) => setTimeout(r, 150));
     expect(await assignee(cid)).toBe(winner);
     expect(await events(cid, 'assigned')).toHaveLength(1);

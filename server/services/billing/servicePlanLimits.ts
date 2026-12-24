@@ -58,6 +58,7 @@ export const UNLIMITED_IS: Readonly<Record<string, number>> = {
   seo_max_pages_per_crawl: 10_000,
   seo_max_depth: 20,
   seo_workspace_concurrent_jobs: 100,
+  seo_site_concurrent_jobs: 100,
   seo_backlinks_max_per_scan: 1_000, // a vendor answer's most
   seo_backlinks_workspace_concurrent_scans: 100,
   seo_keywords_max_per_lookup: 1_000, // a request's most

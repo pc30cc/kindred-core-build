@@ -67,8 +67,12 @@ describe('a cancelled batch', () => {
     expect(h.alerts).toEqual([]);
   });
 
-  it('before its first case runs none', async () => {
-    given(3);
+  it.each([
+    ['before its first case runs none', 3, { total: 0, error: 'cancelled' }],
+    ['with nothing left to retry stays cancelled too', 0, { ok: false, error: 'no_retry_cases_found' }],
+  ])('%s', async (_what, cases, answer) => {
+    given(cases);
+    if (!cases) Object.assign(batch().metadata, { retry_case_ids: ['deleted-case'] });
     // The cancel lands while the runner reads what it is to run.
     let read = false;
     const tables = h.db.tables;
@@ -81,7 +85,7 @@ describe('a cancelled batch', () => {
         return target[table];
       },
     });
-    expect(await runRegressionBatch(CONFIG, 'batch-1')).toMatchObject({ total: 0, error: 'cancelled' });
+    expect(await runRegressionBatch(CONFIG, 'batch-1')).toMatchObject(answer);
     expect(h.runs).toBe(0);
     expect(batch()).toMatchObject({ status: 'cancelled', metadata: { cancelled_at: 'then', cancelled_by: 'u-owner' } });
   });

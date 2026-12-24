@@ -527,6 +527,11 @@ export async function runRegressionBatch(
       .eq('id', batchId).eq('status', 'queued');
   }
 
+  // Progress and the end are written while the batch runs, never over a cancel
+  // and its record (cancelRegressionBatch).
+  const whileRunning = (patch: Record<string, unknown>) => sb.from('ai_agent_regression_batches')
+    .update(patch).eq('id', batchId).eq('status', 'running');
+
   // Resolve schedule config (or defaults).
   let includeEnabledOnly = true;
   let maxCases = 50;
@@ -552,37 +557,33 @@ export async function runRegressionBatch(
   // Hard guard: a retry batch must NEVER fall back to the full enabled-case set.
   if (retryIds !== null) {
     if (retryIds.length === 0) {
-      await sb.from('ai_agent_regression_batches').update({
+      await whileRunning({
         status: 'failed',
         finished_at: new Date().toISOString(),
         last_error: 'no_retry_cases_found',
-      }).eq('id', batchId);
+      });
       return { ok: false, total: 0, passed: 0, failed: 0, errored: 0, error: 'no_retry_cases_found' };
     }
     q = q.in('id', retryIds);
   }
   const { data: cases, error: casesErr } = await q.order('created_at', { ascending: true }).limit(maxCases);
   if (casesErr) {
-    await sb.from('ai_agent_regression_batches').update({
+    await whileRunning({
       status: 'failed',
       finished_at: new Date().toISOString(),
       last_error: `cases_query_failed:${casesErr.message}`,
-    }).eq('id', batchId);
+    });
     return { ok: false, total: 0, passed: 0, failed: 0, errored: 0, error: casesErr.message };
   }
   const list = cases || [];
   if (retryIds !== null && list.length === 0) {
-    await sb.from('ai_agent_regression_batches').update({
+    await whileRunning({
       status: 'failed',
       finished_at: new Date().toISOString(),
       last_error: 'no_retry_cases_found',
-    }).eq('id', batchId);
+    });
     return { ok: false, total: 0, passed: 0, failed: 0, errored: 0, error: 'no_retry_cases_found' };
   }
-  // Progress and the end are written while the batch runs, never over a cancel
-  // and its record (cancelRegressionBatch).
-  const whileRunning = (patch: Record<string, unknown>) => sb.from('ai_agent_regression_batches')
-    .update(patch).eq('id', batchId).eq('status', 'running');
   const startedAtMs = Date.now();
   const baseMeta = { ...((batch.metadata as Record<string, unknown>) || {}) };
   baseMeta.current_case_index = 0;

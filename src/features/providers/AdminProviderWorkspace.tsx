@@ -38,6 +38,7 @@ import {
   type ProviderTypeKey, type ProviderHealth,
 } from '@/providers';
 import { PROVIDER_SCHEMAS, getSchemaForEdition, type ProviderVendor, type ProviderField } from './schemas';
+import { vendorInLanguage } from './schemaWords';
 import { useEdition } from '@/hooks/useEdition';
 import { ProviderConfigForm } from './ProviderConfigForm';
 import { ProviderHealthBadge, ProviderHealthDot } from './ProviderHealthBadge';
@@ -167,12 +168,16 @@ interface Props {
 }
 
 export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
-  const { t, dir } = useI18n();
+  const { t, dir, locale } = useI18n();
   const rtl = dir === 'rtl';
   const qc = useQueryClient();
   // The International edition lists no Iranian vendor (schemas.ts).
   const { edition } = useEdition();
-  const schema = getSchemaForEdition(type, edition);
+  const listedSchema = getSchemaForEdition(type, edition);
+  const schema = useMemo(
+    () => listedSchema && { ...listedSchema, vendors: listedSchema.vendors.map((v) => vendorInLanguage(v, locale)) },
+    [listedSchema, locale],
+  );
   const providers = useRegisteredProviders(type);
   const summary = useProviderSummary();
 
@@ -702,7 +707,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                       </p>
                       <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
                         <span>
-                          {activeVendorSchema.fields.length} {t('adminProviders.panel.fields')}
+                          {t('adminProviders.panel.fields', { count: activeVendorSchema.fields.length })}
                           {activeVendorSchema.fields.some((f) => f.required) && (
                             <> · {activeVendorSchema.fields.filter((f) => f.required).length} {t('adminProviders.panel.requiredShort')}</>
                           )}

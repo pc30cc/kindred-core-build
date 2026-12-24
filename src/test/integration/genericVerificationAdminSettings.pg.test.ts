@@ -515,7 +515,7 @@ suite('Generic Verification Core — Super Admin settings (real PostgreSQL + rea
     expect(res.json.rows.length).toBeGreaterThanOrEqual(1);
     expect(res.json.rows.every((r) => r.purpose === 'signup_email')).toBe(true);
     // Who changed it, by name and address.
-    const who = await db.query(`SELECT full_name, email FROM public.profiles WHERE id = $1`, [res.json.rows[0].actorProfileId]);
+    const who = await db.query(`SELECT full_name, email FROM public.profiles WHERE id = $1`, [(res.json.rows[0] as unknown as { actorProfileId: string }).actorProfileId]);
     expect(res.json.rows[0]).toMatchObject({ actorName: who.rows[0].full_name || null, actorEmail: who.rows[0].email });
   });
 

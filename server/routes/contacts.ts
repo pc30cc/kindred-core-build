@@ -38,6 +38,7 @@ import {
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { INBOX_NOT_ALLOWED, mayUseInbox } from '../lib/inboxAccess.js';
 import { readRows } from '../lib/pagedRows.js';
+import { CONTACT_EMAIL, CONTACT_ROW_LIMITS } from '../../shared/contactRow.js';
 import { storedEmail, storedPhone, withoutKnownContacts } from '../services/contactIdentifiers.js';
 import { isContactIdentityConflict } from '../services/widget/claimedIdentity.js';
 import { hydrateContactAvatars, hydrateUserAvatars } from '../services/storage/urlResolver.js';
@@ -150,20 +151,21 @@ type ContactRow = Record<string, unknown> & {
  * `avatar_url` gets a 400 naming the field, not a silent drop.
  *
  * Email and phone are read in the spelling they are stored in
- * (services/contactIdentifiers.ts); a blank one is none.
+ * (services/contactIdentifiers.ts); a blank one is none. The limits are the
+ * import's too (shared/contactRow.ts).
  */
 const contactSchema = z.object({
   email: z.preprocess(
     (v) => (typeof v === 'string' ? storedEmail(v) : v),
-    z.string().email().max(320).nullable().optional(),
+    z.string().regex(CONTACT_EMAIL, 'Invalid email').max(CONTACT_ROW_LIMITS.email).nullable().optional(),
   ),
-  name: z.string().max(200).nullable().optional(),
+  name: z.string().max(CONTACT_ROW_LIMITS.name).nullable().optional(),
   phone: z.preprocess(
     (v) => (typeof v === 'string' ? storedPhone(v) : v),
-    z.string().max(64).nullable().optional(),
+    z.string().max(CONTACT_ROW_LIMITS.phone).nullable().optional(),
   ),
-  tags: boundedArray(z.string().max(64), 64).optional(),
-  notes: z.string().max(10_000).nullable().optional(),
+  tags: boundedArray(z.string().max(CONTACT_ROW_LIMITS.tag), CONTACT_ROW_LIMITS.tags).optional(),
+  notes: z.string().max(CONTACT_ROW_LIMITS.notes).nullable().optional(),
   metadata: z.record(z.unknown()).optional(),
 }).strict();
 
@@ -173,7 +175,7 @@ const createSchema = contactSchema.extend({
 
 const bulkSchema = z.object({
   workspace_id: z.string().uuid(),
-  contacts: boundedArray(contactSchema, 5_000, 1),
+  contacts: boundedArray(contactSchema, CONTACT_ROW_LIMITS.rows, 1),
 });
 
 async function authorizeWorkspaceMember(

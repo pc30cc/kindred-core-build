@@ -3048,6 +3048,8 @@ const tr: TranslationKeys = {
     submit: 'Çalışma alanı oluştur',
     created: 'Çalışma alanı başarıyla oluşturuldu',
     failed: 'Çalışma alanı oluşturulamadı',
+    ownerOnlyTitle: 'Yeni çalışma alanını hesap sahibi oluşturur',
+    ownerOnlyDesc: 'Siz davetle katıldınız. Hesap sahibinden çalışma alanını oluşturup sizi davet etmesini isteyin.',
     verifyRequired: 'Çalışma alanı oluşturmadan önce e-postanızı doğrulayın',
     verifyRequiredDesc: 'Kaydolurken gönderdiğimiz doğrulama bağlantısı için gelen kutunuzu kontrol edin.',
     usage: 'Kullanılan çalışma alanı',

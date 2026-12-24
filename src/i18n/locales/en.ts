@@ -3058,6 +3058,8 @@ const en = {
     submit: 'Create workspace',
     created: 'Workspace created successfully',
     failed: 'Failed to create workspace',
+    ownerOnlyTitle: 'New workspaces are created by the account owner',
+    ownerOnlyDesc: 'You joined by invitation. Ask the owner to create the workspace and invite you to it.',
     verifyRequired: 'Please verify your email before creating a workspace',
     verifyRequiredDesc: 'Check your inbox for the verification link we sent when you signed up.',
     usage: 'Workspaces used',

@@ -8,10 +8,36 @@
 
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { findHolders, otherKey, sameIdentifier, unverifiedKey } from '../widget/claimedIdentity.js';
 import type {
   PrivacySubjectType,
   ResolvedSubject,
 } from './types.js';
+
+/**
+ * The e-mail addresses only noted on the subject's contacts (typed in the
+ * chat, claimedIdentity.ts): the visitor's reply email goes to such a one too.
+ * One that another contact of the workspace has in its own field is that
+ * contact's, and so are its mails: it goes with that contact.
+ */
+async function notedEmails(
+  sb: ReturnType<typeof getServiceClient>,
+  workspaceId: string,
+  contactIds: string[],
+  known: string[],
+): Promise<string[]> {
+  const { data, error } = await sb.from('contacts').select('metadata').eq('workspace_id', workspaceId).in('id', contactIds);
+  if (error) throw new Error(`the contacts' noted addresses were not read: ${error.message}`);
+  const out: string[] = [];
+  for (const { metadata } of (data || []) as Array<{ metadata: Record<string, unknown> | null }>) {
+    for (const value of [metadata?.[unverifiedKey('email')], metadata?.[otherKey('email')]]) {
+      if (typeof value !== 'string' || !value.trim() || [...known, ...out].some((e) => sameIdentifier('email', e, value))) continue;
+      const { email: holder } = await findHolders(sb, workspaceId, value, null);
+      if (!holder || contactIds.includes(holder.id)) out.push(value);
+    }
+  }
+  return out;
+}
 
 export async function resolveSubject(
   config: ServerConfig,
@@ -34,10 +60,13 @@ export async function resolveSubject(
   }
 
   const raw = (data as any) || {};
+  const contactIds: string[] = Array.isArray(raw.contact_ids) ? raw.contact_ids : [];
+  const emails: string[] = Array.isArray(raw.emails) ? raw.emails : [];
+  const noted = workspaceId && contactIds.length ? await notedEmails(sb, workspaceId, contactIds, emails) : [];
   return {
-    contact_ids: Array.isArray(raw.contact_ids) ? raw.contact_ids : [],
+    contact_ids: contactIds,
     visitor_ids: Array.isArray(raw.visitor_ids) ? raw.visitor_ids : [],
-    emails: Array.isArray(raw.emails) ? raw.emails : [],
+    emails: [...emails, ...noted],
   };
 }
 

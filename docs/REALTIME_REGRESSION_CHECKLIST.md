@@ -204,14 +204,20 @@ do not amend the invariant.
    lists (30 s) and open thread (15 s) are read on a timer.
 7. **No Edge Functions.** All backend logic runs in the Express server
    under `server/`. See `.lovable/memory/features/architecture.md`.
-8. **No widget state waits without an end.** What the visitor writes is held
-   until the state is sendable, so `subscribing` goes over to polling after 20
-   seconds without an ack (`SUBSCRIBE_WAIT_MS` in `runtime.js`), a driver whose
-   connection is not live after 45 seconds does too (`CONNECT_WAIT_MS`: past
-   its first four tries, so a restart of the realtime server stays on it; not
-   under the strict policy), a chat opened without a network is `offline` until
-   the browser says it is back, and a driver that was replaced no longer
-   changes the state.
+8. **No widget state waits without an end.** What the visitor writes waits
+   for the live connection 3 seconds (`DIRECT_WAIT_MS` in `runtime.js`), then
+   goes over plain HTTP, one message at a time in the order written; one that
+   does not get through waits again and is tried less and less often (30
+   seconds at most), never given up while the connection is away. Its thread
+   is polled beside the driver until the driver is live. `subscribing` goes
+   over to polling after 20 seconds without an ack (`SUBSCRIBE_WAIT_MS`), a
+   driver whose connection is not live after 45 seconds does too
+   (`CONNECT_WAIT_MS`: past its first four tries, so a restart of the realtime
+   server stays on it), after about 11 seconds in an open panel of a page that
+   never was live (a network that blocks the socket). The strict policy polls
+   nothing. A chat opened without a network is `offline` until the browser
+   says it is back, and a driver that was replaced no longer changes the
+   state.
 9. **One bubble per message, in the server's order.** The server's copy of a
    message this tab sent takes that message's bubble, told by the key of its
    send (`metadata.client_message_id`, on every delivery path); rows are placed

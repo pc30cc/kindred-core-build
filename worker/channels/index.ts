@@ -1180,7 +1180,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
           }
           heldBack[folder] = again.map((h) => h.uid);
           // Those this poll did not get to keep their count.
-          held[folder] = [...again, ...known.filter((h) => read.lastUid !== null && h.uid > read.lastUid)];
+          held[folder] = [...again, ...known.filter((h) => read.lastUid === null || h.uid > read.lastUid)];
         }
 
         const lastUid = pollCheckpoint(inbox.lastUid, heldBack.inbox);

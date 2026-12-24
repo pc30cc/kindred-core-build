@@ -575,7 +575,10 @@ function SettingsSection() {
   if (brandingLoading || settingsLoading) return <LoadingCard />;
   if (isUnread(settings, settingsFailed)) return <SettingsUnread failed onRetry={() => void refetchSettings()} />;
 
-  const current = forms[activeLocale] ?? {};
+  // The language on screen is always one of the active ones.
+  const shownLocale = activeLocales.includes(activeLocale) ? activeLocale
+    : activeLocales.includes(defaultLocale) ? defaultLocale : activeLocales[0] ?? defaultLocale;
+  const current = forms[shownLocale] ?? {};
   // Turkey and Global pin one language. Iran keeps WebYar's brand, Toman and
   // gateways whatever the dashboard's languages are (shared/panelLanguages.ts).
   const languagesPinned = regionMode === 'turkey' || regionMode === 'global';
@@ -801,7 +804,7 @@ function SettingsSection() {
             description={t('admin.brandingPage.settings.localized.description')}
           >
             <div className="space-y-4">
-              <Tabs value={activeLocale} onValueChange={setActiveLocale}>
+              <Tabs value={shownLocale} onValueChange={setActiveLocale}>
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <AdminTabsList className="sm:max-w-[calc(100%-10rem)]">
                     {activeLocales.map((code) => {
@@ -815,9 +818,9 @@ function SettingsSection() {
                       );
                     })}
                   </AdminTabsList>
-                  <Button size="sm" onClick={() => handleSaveBranding(activeLocale)} disabled={!dirtyLocales.has(activeLocale) || upsert.isPending}>
+                  <Button size="sm" onClick={() => handleSaveBranding(shownLocale)} disabled={!dirtyLocales.has(shownLocale) || upsert.isPending}>
                     {upsert.isPending ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}
-                    {t('admin.brandingPage.settings.localized.saveLocale', { locale: activeLocale.toUpperCase() })}
+                    {t('admin.brandingPage.settings.localized.saveLocale', { locale: shownLocale.toUpperCase() })}
                   </Button>
                 </div>
                 {activeLocales.map((code) => (

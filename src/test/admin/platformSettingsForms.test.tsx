@@ -172,3 +172,14 @@ describe('saving one of several', () => {
     await waitFor(() => expect(srv.puts.at(-1)).toEqual({ signup_enabled: false }));
   });
 });
+
+describe('the localized text tab', () => {
+  it('opens on an active language', async () => {
+    show(<AdminBrandingPage />);
+    openTab('admin.brandingPage.tabs.settings');
+    await screen.findByTestId('timezone-trigger');
+    openTab(`${SETTINGS_TABS}.localized`);
+    expect(await screen.findByDisplayValue('F1')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('E1')).toBeNull();
+  });
+});

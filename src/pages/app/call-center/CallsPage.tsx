@@ -714,7 +714,7 @@ export default function CallsPage() {
                       size="xs"
                     />
                     <div className="min-w-0">
-                      <div className="font-medium truncate">{display}</div>
+                      <div dir="auto" className="font-medium truncate">{display}</div>
                       <VisitorNetworkInline
                         profile={net}
                         t={t}
@@ -746,7 +746,7 @@ export default function CallsPage() {
                     <span className="text-xs text-muted-foreground">—</span>
                   )}
                 </td>
-                <td className="py-2 px-3 text-xs text-muted-foreground truncate max-w-[200px]">{c.page_title || c.page_url || '—'}</td>
+                <td dir="auto" className="py-2 px-3 text-xs text-muted-foreground truncate max-w-[200px]">{c.page_title || c.page_url || '—'}</td>
                 <td className="py-2 px-3 text-xs text-muted-foreground">{new Date(c.created_at).toLocaleString()}</td>
               </tr>
               );
@@ -802,7 +802,7 @@ export default function CallsPage() {
                   <div className="text-xs text-muted-foreground">{t('callCenter.calls.headers.page')}</div>
                   {/* The title is the visitor's to write: plain text. The link
                       reads where it really goes (visitorPageUrl.ts). */}
-                  {detail.call.page_title && <div className="truncate">{detail.call.page_title}</div>}
+                  {detail.call.page_title && <div dir="auto" className="truncate">{detail.call.page_title}</div>}
                   <a href={detailPage.href} target="_blank" rel="noreferrer" dir="ltr" title={detailPage.href} className="underline truncate block">{pageLinkLabel(detailPage)}</a>
                 </div>
               )}

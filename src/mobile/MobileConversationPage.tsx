@@ -359,7 +359,7 @@ export default function MobileConversationPage() {
             )}
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[14px] font-semibold leading-tight text-foreground">
+            <span dir="auto" className="block truncate text-[14px] font-semibold leading-tight text-foreground">
               {name || '…'}
             </span>
             {conversation?.contacts?.email && (
@@ -541,7 +541,7 @@ export default function MobileConversationPage() {
               ) : (
                 <div className="flex items-center gap-2 px-2 py-2 text-[13px]">
                   <FileText className="h-5 w-5 shrink-0 text-primary" />
-                  <span className="min-w-0 flex-1 truncate">{attachment.fileName}</span>
+                  <span dir="auto" className="min-w-0 flex-1 truncate">{attachment.fileName}</span>
                 </div>
               )}
 

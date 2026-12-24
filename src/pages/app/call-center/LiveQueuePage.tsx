@@ -675,7 +675,7 @@ export default function LiveQueuePage() {
             {callToReturnTo && (
               <div role="status" data-return-to-call className="space-y-2 rounded-xl border border-warning/40 bg-warning/10 p-3">
                 <div className="text-xs font-semibold">{t('callCenter.desk.callStillOn')}</div>
-                <div className="truncate text-sm font-medium">
+                <div dir="auto" className="truncate text-sm font-medium">
                   {callToReturnTo.visitor_name || callToReturnTo.visitor_email || callToReturnTo.visitor_phone
                     || t('callCenter.common.anonymousVisitor')}
                 </div>
@@ -781,7 +781,7 @@ export default function LiveQueuePage() {
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <div className="truncate text-sm font-medium">{name}</div>
+                          <div dir="auto" className="truncate text-sm font-medium">{name}</div>
                           <span className="ms-auto rounded bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
                             #{idx + 1}
                           </span>
@@ -811,12 +811,12 @@ export default function LiveQueuePage() {
                           )}
                         </div>
                         {c?.subject && (
-                          <div className="mt-1 truncate text-[11px] text-muted-foreground">{c.subject}</div>
+                          <div dir="auto" className="mt-1 truncate text-[11px] text-muted-foreground">{c.subject}</div>
                         )}
                         {c?.page_title && (
                           <div className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-muted-foreground">
                             <Globe className="h-2.5 w-2.5 shrink-0" />
-                            <span className="truncate">{c.page_title}</span>
+                            <span dir="auto" className="truncate">{c.page_title}</span>
                           </div>
                         )}
                         <div className="mt-0.5 truncate">
@@ -908,7 +908,7 @@ export default function LiveQueuePage() {
                     <div className="line-clamp-2 break-words text-xl font-semibold leading-tight">{visitorLabel}</div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                       {detail.call.visitor_email && (
-                        <span className="inline-flex min-w-0 max-w-full items-center gap-1"><Mail className="h-3 w-3 shrink-0" /><span className="truncate" title={detail.call.visitor_email}>{detail.call.visitor_email}</span></span>
+                        <span className="inline-flex min-w-0 max-w-full items-center gap-1"><Mail className="h-3 w-3 shrink-0" /><span dir="ltr" className="truncate" title={detail.call.visitor_email}>{detail.call.visitor_email}</span></span>
                       )}
                       {detail.call.visitor_phone && (
                         <span className="inline-flex items-center gap-1"><Smartphone className="h-3 w-3" />{detail.call.visitor_phone}</span>
@@ -1035,7 +1035,7 @@ export default function LiveQueuePage() {
                         <div className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">{t('callCenter.queue.email')}</div>
                         <div className="group flex items-center gap-1.5 text-sm">
                           <Mail className="h-3.5 w-3.5 text-muted-foreground" />
-                          <a href={`mailto:${detail.call.visitor_email}`} className="truncate hover:underline">{detail.call.visitor_email}</a>
+                          <a href={`mailto:${detail.call.visitor_email}`} dir="ltr" className="truncate hover:underline">{detail.call.visitor_email}</a>
                           <CopyButton text={detail.call.visitor_email} />
                         </div>
                       </div>
@@ -1072,7 +1072,7 @@ export default function LiveQueuePage() {
                         {/* The title is the visitor's to write: plain text. The
                             link reads where it really goes (visitorPageUrl.ts). */}
                         {selectedPage && detail.call.page_title && (
-                          <div className="truncate text-sm">{detail.call.page_title}</div>
+                          <div dir="auto" className="truncate text-sm">{detail.call.page_title}</div>
                         )}
                         {selectedPage && (
                           <div className="flex items-center gap-1.5 text-sm">

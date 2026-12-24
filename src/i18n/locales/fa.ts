@@ -1469,6 +1469,7 @@ const fa: TranslationKeys = {
     'timeline.source.transfer': 'انتقال توسط اپراتور',
     'timeline.reason.operator_cancelled': 'لغو توسط اپراتور',
     'timeline.reason.superseded': 'دعوت تازه‌تری جای آن آمد',
+    'timeline.reason.conversation_ended': 'گفتگو پایان یافت',
     'timeline.reason.visitor_cancelled': 'لغو توسط بازدیدکننده',
     'timeline.reason.sla_breach': 'زمان پاسخ‌گویی گذشت',
     'timeline.reason.no_answer': 'بدون پاسخ',

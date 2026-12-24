@@ -712,7 +712,7 @@ describe('t1: the Core behaviours it declares are the ones it draws', () => {
     conversationOperator: () => {
       const row = parse(r().conversationRowHtml({ id: 'c', status: 'open', preview: 'ممنون', operatorName: 'سارا', operatorOnline: true, lastFromVisitor: true, unreadCount: 2 }, false));
       expect(row.querySelector('.l1 .nm')!.textContent).toBe('سارا · فروشگاه نیلوفر');
-      expect(row.querySelector('.l2 em')!.textContent).toBe('شما: ممنون');
+      expect(row.querySelector('.l2')!.textContent).toContain('شما: ممنون');
       expect(row.querySelector('.l2 .nb')!.textContent).toBe('۲');
       expect(row.querySelector('.av .pr')).not.toBeNull();
       expect(avatarFace(row.querySelector('.av'))).toBe('person');

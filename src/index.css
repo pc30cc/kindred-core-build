@@ -591,6 +591,15 @@ html[lang="en"] * {
   letter-spacing: -0.025em;
   text-wrap: balance;
 }
+@layer base {
+  /* One line with a direction of its own (a name or title: dir="auto", an
+     address: dir="ltr") is cut at its own end and stays on the panel's side,
+     beside its picture. A text-align class on the element still wins. */
+  :where(.truncate, .line-clamp-1)[dir] {
+    text-align: -webkit-match-parent;
+    text-align: match-parent;
+  }
+}
 /* The tone of a border nobody coloured: in the base layer and without weight
    of its own (`:where`), so a selected, warning or hovered border keeps its
    colour utility. */

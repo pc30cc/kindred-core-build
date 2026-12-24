@@ -120,10 +120,11 @@ it('of a longer list asks for the rows the person scrolls to, and calls no place
   expect(h.batches[1]).toHaveLength(5);
 });
 
-it('a long e-mail reads from its start in the Persian panel', async () => {
-  h.list = [contact(1, { email: 'a-long-address-1864@example.com' })];
+it('a long e-mail reads from its start in the Persian panel, a name by its own letters', async () => {
+  h.list = [contact(1, { name: 'Is that Alexander Montgomery?', email: 'a-long-address-1864@example.com' })];
   open();
   expect((await screen.findByText('a-long-address-1864@example.com')).getAttribute('dir')).toBe('ltr');
+  expect((await screen.findByText('Is that Alexander Montgomery?')).getAttribute('dir')).toBe('auto');
 });
 
 describe('a failed read', () => {

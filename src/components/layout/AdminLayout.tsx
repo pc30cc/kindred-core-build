@@ -11,6 +11,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, Globe, MoreHorizontal, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { ToastsBelow } from '@/components/ui/toast-place';
 
 /**
  * Super Admin's frame: the sidebar, a header with where you are (Super
@@ -93,6 +94,7 @@ export function AdminLayout() {
             )}
           </div>
         </header>
+        <ToastsBelow />
         <main ref={mainRef} className="admin-main flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[1600px] p-3 pb-6 sm:p-6 lg:p-8">
             <Outlet />

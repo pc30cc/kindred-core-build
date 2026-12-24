@@ -49,9 +49,6 @@ interface SidebarCallCardProps {
   workspaceId: string;
   conversationId: string;
   contactName?: string | null;
-  /** Notify the parent inbox so it can keep the sidebar mounted while a
-   *  call is active for this conversation. */
-  onActiveCallChange?: (conversationId: string | null) => void;
 }
 
 interface StatusVisual {
@@ -68,7 +65,7 @@ const STATUS_VISUAL: Record<InvitationStatus, StatusVisual> = {
   declined:  { Icon: PhoneOff,     className: 'bg-destructive/10 border-destructive/30 text-destructive',     labelKey: 'inbox.callInvite.statusDeclined' },
 };
 
-export function SidebarCallCard({ workspaceId, conversationId, contactName, onActiveCallChange }: SidebarCallCardProps) {
+export function SidebarCallCard({ workspaceId, conversationId, contactName }: SidebarCallCardProps) {
   const i18n = useTranslation();
   const safeT = (key: string, fallback = '', vars?: Record<string, string>): string => {
     const value = (i18n.t as unknown as (k: string, v?: Record<string, string>) => string)(key, vars);
@@ -122,15 +119,6 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
 
   // A docked call shows in this card while its conversation is open.
   useLayoutEffect(() => registerDock(conversationId), [registerDock, conversationId]);
-
-  // Notify parent when an active call belongs to this conversation.
-  useEffect(() => {
-    if (surface.phase !== 'idle' && surface.conversationId === conversationId) {
-      onActiveCallChange?.(conversationId);
-    } else if (surface.conversationId !== conversationId) {
-      onActiveCallChange?.(null);
-    }
-  }, [surface.phase, surface.conversationId, conversationId, onActiveCallChange]);
 
   // Refresh latest invite for this conversation on mount + every 4–20s.
   useEffect(() => {
@@ -337,7 +325,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
               )}
             </div>
             {contactName && (
-              <p className="text-[10px] text-muted-foreground truncate ms-6.5">{contactName}</p>
+              <p dir="auto" className="text-[10px] text-muted-foreground truncate ms-6.5">{contactName}</p>
             )}
           </CardHeader>
 
@@ -352,7 +340,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
                     <Loader2 className="w-2.5 h-2.5 animate-spin" aria-hidden="true" />
                     <span aria-live="polite" className="tabular-nums">{remainingLabel}</span>
                   </Badge>
-                  <span className="min-w-0 truncate text-[10px] text-muted-foreground">
+                  <span className="min-w-0 break-words text-end text-[10px] text-muted-foreground">
                     {contactName
                       ? (t('inbox.callInvite.waitingFor', { name: contactName }) || `Waiting for ${contactName}…`)
                       : (t('inbox.callInvite.waitingForVisitor') || 'Waiting for visitor…')}
@@ -472,7 +460,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
       <Card className="border-border/70 shadow-sm" data-call-surface="">
         <CardContent className="p-3 flex items-center gap-2">
           <span className="h-2 w-2 rounded-full bg-success animate-pulse" aria-hidden="true" />
-          <span className="text-[11px] font-medium text-foreground flex-1 truncate">
+          <span className="text-[11px] font-medium text-foreground flex-1 min-w-0">
             {isVideo ? safeT('inbox.callSurface.videoCall', 'Video call') : safeT('inbox.callSurface.audioCall', 'Audio call')} — {safeT('inbox.callSurface.openInFloating', 'open in floating window')}
           </span>
           <Button
@@ -504,10 +492,10 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
         <CardContent className="p-3 flex items-center gap-2">
           <span className="h-2 w-2 rounded-full bg-warning animate-pulse" aria-hidden="true" />
           <div className="flex-1 min-w-0">
-            <div className="text-[11px] font-medium text-foreground truncate">
+            <div className="text-[11px] font-medium text-foreground">
               {safeT('inbox.callSurface.activeOtherConv', 'Active call in another conversation')}
             </div>
-            <div className="text-[10px] text-muted-foreground truncate">
+            <div className="text-[10px] text-muted-foreground">
               {safeT('inbox.callSurface.activeOtherConvHint', 'End it before starting a new one')}
             </div>
           </div>
@@ -552,7 +540,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
                 ? <Video className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400 shrink-0" aria-hidden="true" />
                 : <Phone className="h-3.5 w-3.5 text-warning shrink-0" aria-hidden="true" />}
               <div className="min-w-0 flex-1">
-                <div className="text-[11px] font-semibold text-foreground truncate">
+                <div className="text-[11px] font-semibold text-foreground break-words">
                   {contactName
                     ? (t('inbox.callInvite.waitingFor', { name: contactName }) || `Waiting for ${contactName}…`)
                     : (t('inbox.callInvite.waitingForVisitor') || 'Waiting for visitor…')}

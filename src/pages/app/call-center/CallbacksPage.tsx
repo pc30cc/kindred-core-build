@@ -161,7 +161,7 @@ function CallbackRow({
           </div>
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-semibold truncate">{name}</span>
+              <span dir="auto" className="font-semibold truncate">{name}</span>
               <StatusPill status={c.status} />
               <Badge
                 variant="outline"
@@ -172,7 +172,7 @@ function CallbackRow({
               </Badge>
             </div>
             {subject !== '—' && (
-              <div className="text-sm text-foreground/80 mt-0.5 truncate">{subject}</div>
+              <div dir="auto" className="text-sm text-foreground/80 mt-0.5 truncate">{subject}</div>
             )}
             {message && (
               <div className="text-xs text-muted-foreground mt-1 line-clamp-2 flex gap-1.5">

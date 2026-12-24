@@ -235,6 +235,15 @@ describe('widgetapi-7: one invitation, one call', () => {
     expect(db.call_sessions.map((s) => s.state).sort()).toEqual(['connecting', 'failed']);
   });
 
+  it('a join once the conversation has ended is refused as an invitation that is no longer valid, and makes nothing', async () => {
+    db.conversations[0].status = 'closed';
+    const r = await join(signedAs(VISITOR));
+    expect(r.status).toBe(403);
+    expect(JSON.stringify(r.body)).toContain('invitation_access_denied');
+    expect(db.call_sessions).toEqual([]);
+    expect(db.call_invitations[0].status).toBe('cancelled');
+  });
+
   it('a join after the invitation was joined makes nothing', async () => {
     expect((await join(signedAs(VISITOR))).status).toBe(200);
     const again = await join(signedAs(VISITOR));

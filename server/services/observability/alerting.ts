@@ -79,8 +79,8 @@ export async function loadAlertFlags(config: ServerConfig): Promise<AlertEngineF
     };
     flagCache = { value, ts: now };
     return value;
-  } catch (err: any) {
-    emitLog(config, 'warn', 'alert_settings_read_failed', { error: err?.message || 'unknown' });
+  } catch (err) {
+    emitLog(config, 'warn', 'alert_settings_read_failed', { error: err instanceof Error ? err.message : 'unknown' });
     return flagCache?.value ?? { ...DEFAULT_FLAGS, unread: true };
   }
 }

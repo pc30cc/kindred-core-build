@@ -2,7 +2,9 @@
  * The workspace's card-to-card top-ups (Iranian edition): each submitted
  * receipt with its amount, tracking number and review state — awaiting
  * review, credited, rejected (with the reason) or withdrawn. A request still
- * awaiting review can be withdrawn; the uploaded receipt can be opened.
+ * awaiting review can be withdrawn; the uploaded receipt can be opened. A
+ * list that cannot be read says so, beside the receipts read before it: they
+ * are money already sent, and never look as if they had not arrived.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Building2, ExternalLink, Loader2 } from 'lucide-react';
@@ -35,21 +37,23 @@ export default function CardTransfersCard({
 }) {
   const { t, locale } = useTranslation();
   const [items, setItems] = useState<CardTransferRequest[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       setItems((await accountBillingApi.cardTransfers(workspaceId)).items);
-    } catch {
-      setItems([]);
+      setError(null);
+    } catch (e) {
+      setError(accountErrorText(e, t));
     }
-  }, [workspaceId]);
+  }, [workspaceId, t]);
 
   useEffect(() => {
     void load();
   }, [load, version]);
 
-  if (!items || items.length === 0) return null;
+  if (!items?.length && !error) return null;
 
   const openReceipt = async (id: string) => {
     setWorking(id);
@@ -88,8 +92,14 @@ export default function CardTransfersCard({
         </CardTitle>
       </CardHeader>
       <CardContent>
+        {error && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 pb-3">
+            <p className="text-sm text-destructive">{error}</p>
+            <Button size="sm" variant="outline" onClick={() => void load()}>{t('billing.common.retry')}</Button>
+          </div>
+        )}
         <ul className="divide-y divide-border">
-          {items.map((item) => (
+          {(items ?? []).map((item) => (
             <li key={item.id} className="flex flex-wrap items-start justify-between gap-3 py-3" data-testid={`card-transfer-${item.status}`}>
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">

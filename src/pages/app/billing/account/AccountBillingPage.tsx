@@ -382,7 +382,7 @@ export default function AccountBillingPage({ workspaceId, slug }: { workspaceId:
       </div>
 
       {view.can_manage && view.edition === 'iran' && (
-        <CardTransfersCard workspaceId={workspaceId} version={transferVersion} />
+        <CardTransfersCard key={workspaceId} workspaceId={workspaceId} version={transferVersion} />
       )}
 
       <AiCreditCard

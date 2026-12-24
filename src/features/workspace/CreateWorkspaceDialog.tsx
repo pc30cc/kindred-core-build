@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -30,6 +30,8 @@ export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: Creat
   // The shell keeps this dialog mounted while it is closed.
   const { data: account, isLoading: accountLoading, refetch: readAccountAgain } = useAccount(open);
   const createWorkspace = useCreateWorkspace();
+  // The button is disabled a moment after the press: a second one meanwhile creates nothing.
+  const creating = useRef(false);
   const { t, dir } = useTranslation();
 
   // Plan capacity is resolved server-side (max_workspaces is an
@@ -42,7 +44,7 @@ export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: Creat
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || locked) return;
+    if (!name.trim() || locked || creating.current) return;
     if (!account?.id) {
       // The account could not be read: nothing was created, and it is read again.
       toast.error(t('workspaceCreate.failed'));
@@ -50,6 +52,7 @@ export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: Creat
       return;
     }
 
+    creating.current = true;
     try {
       const newWsId = await createWorkspace.mutateAsync({
         accountId: account.id,
@@ -77,6 +80,8 @@ export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: Creat
       } else {
         toast.error(readableError(err, t('workspaceCreate.failed')));
       }
+    } finally {
+      creating.current = false;
     }
   };
 

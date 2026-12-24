@@ -6,6 +6,7 @@ import { unregisterNativePush } from '@/lib/push/nativePush';
 import { toast } from '@/lib/toast';
 import { readableError } from '@/lib/errorText';
 import { clearEmailCache } from '@/lib/emailCache';
+import { clearComposerDrafts } from '@/lib/composerDrafts';
 import { useSessionAcrossTabs } from './useSessionAcrossTabs';
 
 interface AuthContextValue {
@@ -117,6 +118,7 @@ export function AuthContextProvider({
     }
     // Mailbox copies kept on this device belong to the signed-in user only.
     void clearEmailCache(null);
+    clearComposerDrafts();
     setSession(null);
   }, [provider]);
 

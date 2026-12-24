@@ -924,7 +924,14 @@ export function WidgetLivePreview({
     var body = panel.querySelector('[data-body]');
     var view = GS_PREVIEW.view;
     if (view === 'home') {
-      body.innerHTML = R.homeHtml(GS_PREVIEW.homeVm);
+      /* Away with "Show only the offline message" (and no AI greeting): that
+         message in the start button's place, as Core passes it. */
+      var homeVm = GS_PREVIEW.homeVm;
+      if (homeVm.chatEnabled && !homeVm.isOnline && GS_PREVIEW.offline.mode === 'show_offline_message' && !GS_PREVIEW.config.aiAgent) {
+        homeVm = Object.assign({}, homeVm, { chatEnabled: false });
+        homeVm.notice = homeVm.welcomeMessage = GS_PREVIEW.offline.message || tOr('offlineNotice', 'availOffline');
+      }
+      body.innerHTML = R.homeHtml(homeVm);
     } else if (view === 'list') {
       body.innerHTML = R.conversationListHtml ? R.conversationListHtml(GS_PREVIEW.listVm) : '';
     } else if (view === 'prechat') {

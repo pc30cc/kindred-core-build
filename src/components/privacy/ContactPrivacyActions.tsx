@@ -10,6 +10,7 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useWorkspaceRole, isWorkspaceAdmin } from '@/hooks/useWorkspaceRole';
 import { useCreatePrivacyJob, usePrivacyJobs } from '@/hooks/usePrivacyJobs';
+import { isExportUnavailable } from '@/lib/privacy-api';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -52,7 +53,11 @@ export function ContactPrivacyActions({ contactId, contactLabel }: Props) {
       });
       toast({ title: t('privacy.toast.exportQueued'), description: t('privacy.toast.exportQueuedDesc') });
     } catch (e) {
-      toast({ title: t('privacy.toast.failed'), description: (e as Error)?.message, variant: 'destructive' });
+      toast({
+        title: t('privacy.toast.failed'),
+        description: isExportUnavailable(e) ? t('privacy.toast.exportUnavailable') : (e as Error)?.message,
+        variant: 'destructive',
+      });
     }
   };
 

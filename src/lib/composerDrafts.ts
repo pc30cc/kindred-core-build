@@ -4,8 +4,9 @@
  * their own), the team chat's by colleague. A draft (text and file) belongs
  * to the thread it was made in: another thread opens with its own, this one is
  * there again on return, and an upload or a refused send that ends later goes
- * back to its own thread. In memory only, for the signed-in person
- * (IdentityCacheBoundary clears it when that changes).
+ * back to its own thread. In memory only, for the person who wrote it: their
+ * sign-out (AuthContext) and the next person's sign-in
+ * (IdentityCacheBoundary) clear it.
  */
 import { newClientMessageId } from '@/lib/conversations-api';
 

@@ -150,6 +150,15 @@ describe('the real states', () => {
     expect((panel.querySelector('[data-input-bar]') as HTMLElement).style.display).toBe('none');
   });
 
+  it.each(['default', 't1', 't2'] as const)('%s, the home while away with "show only the offline message": the message, no way to start a chat', (id) => {
+    const { panel } = paint(id, {
+      view: 'home', availabilityState: 'offline',
+      settings: { widget_language: 'fa', offline_mode: 'show_offline_message', offline_message: 'فعلاً در دسترس نیستیم.' },
+    });
+    expect(text(panel)).toContain('فعلاً در دسترس نیستیم.');
+    expect(panel.querySelector('[data-home-action="chat"], [data-home-ask]')).toBeNull();
+  });
+
   it('the offline view, "hide the widget": nothing on the page but the note', () => {
     const { doc } = paint('default', { view: 'offline', hiddenNote: 'پنهان', settings: { widget_language: 'fa', offline_mode: 'hide_widget' } });
     expect(doc.querySelector('.shell')!.hasAttribute('hidden')).toBe(true);

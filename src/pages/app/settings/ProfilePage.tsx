@@ -15,7 +15,8 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useTranslation } from '@/i18n';
+import { useI18n, useTranslation } from '@/i18n';
+import type { Locale } from '@/i18n/config';
 import { readableError } from '@/lib/errorText';
 import { usePanelLanguages } from '@/hooks/usePlatformRegion';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -27,7 +28,8 @@ import {
   changeAccountPassword,
 } from '@/lib/account-api';
 import { canonicalPassword } from '@/lib/latinKeyboard';
-import { resendMyVerificationEmail, ResendVerificationError } from '@/lib/api';
+import { resendErrorText } from '@/features/auth/resendVerification';
+import { resendMyVerificationEmail } from '@/lib/api';
 import { AccountPhoneField } from '@/features/phone-verification/AccountPhoneField';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -80,6 +82,8 @@ const SUPPORTED_AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/
 
 export default function SettingsProfilePage() {
   const { t } = useTranslation();
+  // The language in use, which Settings → Interface changes too.
+  const { locale, setLocale } = useI18n();
   const { locales: allowedLocales, switcher: canSwitchLanguage } = usePanelLanguages();
   const qc = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -97,14 +101,13 @@ export default function SettingsProfilePage() {
       last_name: split.last,
       name: joinName(split.first, split.last),
       phone: me?.phone ?? '',
-      preferred_locale: me?.profile?.preferred_locale ?? 'en',
     };
   }, [me]);
 
   const [firstName, setFirstName] = useState(initial.first_name);
   const [lastName, setLastName] = useState(initial.last_name);
   const [phone, setPhone] = useState(initial.phone);
-  const [locale, setLocale] = useState(initial.preferred_locale);
+  const [nameRefused, setNameRefused] = useState(false);
 
   // A stored value that changed reaches its own field only, and only while
   // nobody has edited it: one field's save answers while the next is typed.
@@ -129,7 +132,6 @@ export default function SettingsProfilePage() {
     setPhone(initial.phone);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the stored number changes, not on typing
   }, [initial.phone]);
-  useEffect(() => { setLocale(initial.preferred_locale); }, [initial.preferred_locale]);
 
   const update = useMutation({
     mutationFn: updateAccount,
@@ -138,7 +140,7 @@ export default function SettingsProfilePage() {
       qc.invalidateQueries({ queryKey: ['profile'] });
     },
     onError: (err: Error) => {
-      toast({ title: t('account.saveError'), description: err?.message, variant: 'destructive' });
+      toast({ title: t('account.saveError'), description: settingsErrorMessage(err, t), variant: 'destructive' });
     },
   });
 
@@ -211,7 +213,12 @@ export default function SettingsProfilePage() {
 
   // Save handlers
   const saveName = () => {
-    if (joinName(firstName, lastName) === initial.name) return;
+    const unchanged = joinName(firstName, lastName) === initial.name;
+    // Both are required: an emptied one is not saved, and the page says so.
+    // (An account that never had a last name may keep it empty.)
+    const emptied = !firstName.trim() || (!lastName.trim() && Boolean(initial.last_name));
+    setNameRefused(emptied && !unchanged);
+    if (unchanged || emptied) return;
     update.mutate({ first_name: firstName, last_name: lastName });
   };
   const savePhone = () => {
@@ -219,7 +226,8 @@ export default function SettingsProfilePage() {
     update.mutate({ phone: phone.trim() || null });
   };
   const onLocaleChange = (v: string) => {
-    setLocale(v);
+    if (v === locale) return;
+    setLocale(v as Locale);
     update.mutate({ preferred_locale: v });
   };
 
@@ -229,7 +237,7 @@ export default function SettingsProfilePage() {
     if (!me?.email) return;
     setVerifySending(true);
     try {
-      const result = await resendMyVerificationEmail(locale || 'en');
+      const result = await resendMyVerificationEmail(locale);
       if (result.already_verified) {
         toast({ title: t('auth.emailAlreadyVerified') });
       } else {
@@ -239,11 +247,7 @@ export default function SettingsProfilePage() {
         });
       }
     } catch (err) {
-      const description =
-        err instanceof ResendVerificationError && err.code === 'too_many_requests'
-          ? t('auth.resendCooldownSeconds').replace('{seconds}', String(err.retryAfterSeconds || 60))
-          : t('auth.resendFailed');
-      toast({ title: t('account.uploadFailed'), description, variant: 'destructive' });
+      toast({ title: t('account.uploadFailed'), description: resendErrorText(err, t), variant: 'destructive' });
     } finally {
       setVerifySending(false);
     }
@@ -298,6 +302,11 @@ export default function SettingsProfilePage() {
             <>
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               {t('account.saving')}
+            </>
+          ) : nameRefused || update.isError ? (
+            <>
+              <AlertCircle className="h-3.5 w-3.5 text-destructive" />
+              {t('account.saveError')}
             </>
           ) : (
             <>
@@ -401,7 +410,12 @@ export default function SettingsProfilePage() {
               value={firstName}
               onChange={(e) => setFirstName(e.target.value)}
               onBlur={saveName}
+              maxLength={60}
+              aria-invalid={nameRefused && !firstName.trim()}
             />
+            {nameRefused && !firstName.trim() && (
+              <p className="text-xs text-destructive" role="alert">{t('account.nameRequired')}</p>
+            )}
             <p className="text-xs text-muted-foreground">{t('account.firstNameHelper')}</p>
           </div>
           <div className="space-y-2 md:col-span-1">
@@ -413,7 +427,12 @@ export default function SettingsProfilePage() {
               value={lastName}
               onChange={(e) => setLastName(e.target.value)}
               onBlur={saveName}
+              maxLength={60}
+              aria-invalid={nameRefused && !lastName.trim()}
             />
+            {nameRefused && !lastName.trim() && (
+              <p className="text-xs text-destructive" role="alert">{t('account.nameRequired')}</p>
+            )}
           </div>
           <div className="space-y-2 md:col-span-1">
             <Label htmlFor="email" className="text-xs font-medium text-muted-foreground">
@@ -462,7 +481,7 @@ export default function SettingsProfilePage() {
             <div>
               <p className="text-sm font-medium text-foreground">{t('account.twoStep')}</p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                {phone ? t('account.twoStepComingSoon') : t('account.twoStepRequiresPhone')}
+                {t('account.twoStepComingSoon')}
               </p>
             </div>
             <Button disabled variant="secondary" size="sm" className="opacity-70">
@@ -487,7 +506,7 @@ export default function SettingsProfilePage() {
             <Label className="text-xs font-medium text-muted-foreground">
               {t('account.preferredLanguage')}
             </Label>
-            <Select value={locale ?? 'en'} onValueChange={onLocaleChange}>
+            <Select value={locale} onValueChange={onLocaleChange}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>

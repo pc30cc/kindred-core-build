@@ -6,6 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { Eye, EyeOff, Loader2, ArrowRight, ShieldCheck, User, Mail, Lock, Check, AlertCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { isSignupEmail } from '@/lib/signupEmail';
 
 function getPasswordStrength(pw: string): { score: number; label: string; color: string } {
   // Shorter than the server takes (8) is never more than weak.
@@ -20,8 +21,6 @@ function getPasswordStrength(pw: string): { score: number; label: string; color:
   if (score <= 3) return { score: 3, label: 'good', color: 'bg-blue-500' };
   return { score: 4, label: 'strong', color: 'bg-green-500' };
 }
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface SignupStepAccountProps {
   firstName: string;
@@ -49,7 +48,7 @@ export default function SignupStepAccount({
   const [focused, setFocused] = useState<string | null>(null);
   const [emailTouched, setEmailTouched] = useState(false);
   const pwStrength = useMemo(() => (password ? getPasswordStrength(password) : null), [password]);
-  const emailValid = useMemo(() => EMAIL_RE.test(email.trim()), [email]);
+  const emailValid = useMemo(() => isSignupEmail(email), [email]);
   const showEmailError = emailTouched && email.length > 0 && !emailValid;
 
   const strengthLabels: Record<string, string> = {

@@ -71,4 +71,32 @@ describe('the open "new workspace" dialog', () => {
     fireEvent.click(submit);
     await waitFor(() => expect(toastError).toHaveBeenCalledWith(en.workspaceCreate.failed));
   });
+
+  it('creates one workspace, however fast the button is pressed again', async () => {
+    const created: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const answer = (body: unknown) => ({ ok: true, status: 200, statusText: '', json: async () => body });
+      if (init?.method === 'POST') { created.push(init.body); return answer({ id: 'ws-2', workspaceId: 'ws-2' }); }
+      if (String(url).endsWith('/api/workspaces/account')) return answer({ account: { id: 'acc-1' } });
+      if (String(url).endsWith('/api/workspaces/capacity')) return answer({ used: 1, limit: 3, canCreate: true, plan: null });
+      return answer({});
+    }));
+    render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <I18nProvider initialLocale="en" initialTranslations={en}>
+            <CreateWorkspaceDialog open onOpenChange={() => undefined} />
+          </I18nProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.change(await screen.findByLabelText(en.workspaceCreate.nameLabel), { target: { value: 'Second' } });
+    const submit = screen.getByRole('button', { name: en.workspaceCreate.submit }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    await waitFor(() => expect(created.length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(created).toHaveLength(1);
+  });
 });

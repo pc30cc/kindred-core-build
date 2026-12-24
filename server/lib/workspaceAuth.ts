@@ -21,11 +21,13 @@ import { isGlobalAdmin } from '../middleware/adminBypass.js';
 import { keepFailureTexts } from '../middleware/failureAnswers.js';
 import * as sessions from '../services/auth/sessions.js';
 import { verifyOriginForMutation, validateSessionToken } from '../services/auth/sessions.js';
+import { rememberRequestSession } from '../services/auth/requestSession.js';
 import { readSessionToken } from './sessionTransport.js';
 import { coalesce } from './inflight.js';
 import { mutationOrigins } from '../services/platformOrigins.js';
 import { resolveLockState } from '../services/billing/locks/state.js';
 import { isMemberLocked } from '../services/billing/locks/predicates.js';
+import { isReadOnlyRole } from '../../shared/readOnlyRole.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -147,6 +149,7 @@ export async function requireUser(req: AuthRequest, res: AuthResponse): Promise<
     res.status(403).json({ error: 'Origin not allowed' });
     return null;
   }
+  rememberRequestSession(req, session.sessionId);
   return session.userId;
 }
 
@@ -186,7 +189,10 @@ export async function isActiveWorkspaceMember(config: ServerConfig, workspaceId:
 
 /**
  * Authenticates the caller and verifies they may act on `workspaceId`.
- * `manage: true` additionally requires workspace owner/admin.
+ * `manage: true` additionally requires workspace owner/admin. `write: true`
+ * is for a route that changes the workspace's shared records or calls an
+ * outside service: a read-only role (shared/readOnlyRole.ts) gets 403
+ * `read_only_role`.
  *
  * A member whose seat the plan has paused gets 403 `seat_locked`, like a
  * suspended one gets `membership_suspended`. `allowSeatLocked: true` lets
@@ -197,7 +203,7 @@ export async function authorizeWorkspaceAccess(
   req: AuthRequest,
   res: AuthResponse,
   workspaceId: unknown,
-  opts: { manage?: boolean; allowSeatLocked?: boolean } = {},
+  opts: { manage?: boolean; write?: boolean; allowSeatLocked?: boolean } = {},
 ): Promise<WorkspaceAuth | null> {
   const userId = await requireUser(req, res);
   if (!userId) return null;
@@ -215,7 +221,7 @@ export async function authorizeWorkspaceAccessFor(
   res: AuthResponse,
   userId: string,
   workspaceId: unknown,
-  opts: { manage?: boolean; allowSeatLocked?: boolean } = {},
+  opts: { manage?: boolean; write?: boolean; allowSeatLocked?: boolean } = {},
 ): Promise<WorkspaceAuth | null> {
   if (typeof workspaceId !== 'string' || !UUID_RE.test(workspaceId)) {
     res.status(400).json({ error: 'Invalid workspaceId' });
@@ -270,6 +276,10 @@ export async function authorizeWorkspaceAccessFor(
 
   if (opts.manage && role !== 'owner' && role !== 'admin') {
     res.status(403).json({ error: 'Insufficient workspace permissions' });
+    return null;
+  }
+  if (opts.write && isReadOnlyRole(role)) {
+    res.status(403).json({ error: 'read_only_role' });
     return null;
   }
   return seatLocked ? { userId, isAdmin: false, role, seatLocked: true } : { userId, isAdmin: false, role };

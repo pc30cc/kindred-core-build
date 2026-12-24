@@ -71,7 +71,7 @@ describe('the server\'s copy of a message this tab sent', () => {
     expect(ids(h)).toEqual(['m1', 's1', 's2']);
   });
 
-  it('the second one reached the server first: the same', async () => {
+  it('the second one reached the server first: each its own id, in the order the server stored them', async () => {
     const h = await thread();
     h.runtime.__test.send('ok');
     h.runtime.__test.send('ok');
@@ -81,7 +81,7 @@ describe('the server\'s copy of a message this tab sent', () => {
     h.emitMessages([own('s1', 'ok', 11, a.clientMessageId)]);
     a.onAccepted({ conversationId: 'c1', messageId: 's1' });
     await flush(5);
-    expect(ids(h)).toEqual(['m1', 's1', 's2']);
+    expect(ids(h)).toEqual(['m1', 's2', 's1']);
   });
 
   it('one that failed with the same words stays failed: it was never stored', async () => {
@@ -181,6 +181,26 @@ describe('the thread\'s order', () => {
     h.releaseHistory();
     await flush(5);
     expect(ids(h)).toEqual(['m1', 'm2', 's1', 'm3', 'm4']);
+  });
+
+  it('messages written while away take the server\'s order once they are stored, whatever stood there before', async () => {
+    const h = await thread();
+    h.runtime.__test.send('three');
+    h.runtime.__test.send('five');
+    const [a, b] = sends(h);
+    // Back online: the team's two, written meanwhile, reach this page first.
+    h.emitMessages([agent('o6', 10), agent('o4', 11)]);
+    expect(bubbles(h).map((m) => m.body)).toEqual(['text of m1', 'three', 'five', 'text of o6', 'text of o4']);
+    a.onAccepted({ conversationId: 'c1', messageId: 's3' });
+    h.emitMessages([own('s3', 'three', 12, a.clientMessageId)]);
+    // The one still on its way keeps its place.
+    expect(bubbles(h).map((m) => m.body)).toEqual(['text of m1', 'five', 'text of o6', 'text of o4', 'three']);
+    h.emitMessages([own('s5', 'five', 13, b.clientMessageId)]);
+    b.onAccepted({ conversationId: 'c1', messageId: 's5' });
+    await flush(5);
+    expect(ids(h)).toEqual(['m1', 'o6', 'o4', 's3', 's5']);
+    const drawn = h.body.textContent || '';
+    expect(drawn.indexOf('text of o4')).toBeLessThan(drawn.indexOf('three'));
   });
 
   it('a new reply goes below the visitor\'s own message, whatever the device\'s clock says', async () => {

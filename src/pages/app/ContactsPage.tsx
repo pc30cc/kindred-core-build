@@ -28,6 +28,8 @@ import {
   MessageSquare, PhoneCall, AlertCircle,
 } from 'lucide-react';
 import { usePlanAccess } from '@/hooks/useEntitlements';
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
+import { isReadOnlyRole } from '../../../shared/readOnlyRole';
 import { cn } from '@/lib/utils';
 import { downloadCsvText } from '@/lib/csvDownload';
 import { toLatinDigits } from '@/lib/persian-digits';
@@ -60,8 +62,11 @@ export default function ContactsPage() {
   // (src/lib/planAccess.ts): offered only when the plan says yes.
   const plan = usePlanAccess(workspace?.id);
   const can = (key: string) => plan.feature(key);
+  // A read-only member (viewer) sees the list and no button that changes it.
+  const { data: role } = useWorkspaceRole(workspace?.id);
+  const readOnly = isReadOnlyRole(role);
   const canCreate = can('contact_create');
-  const canBulk = can('bulk_contact_actions');
+  const canBulk = !readOnly && can('bulk_contact_actions');
   const canTags = can('contact_tags');
   const canImport = can('contact_import');
   const canExport = can('contact_export');
@@ -314,7 +319,7 @@ export default function ContactsPage() {
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <Button
+            {!readOnly && <Button
               data-page-action="import"
               variant="outline"
               size="sm"
@@ -324,9 +329,9 @@ export default function ContactsPage() {
             >
               {canImport ? <Upload className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
               {t('contacts.import')}
-            </Button>
+            </Button>}
 
-            <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+            {!readOnly && <Dialog open={createOpen} onOpenChange={setCreateOpen}>
               {canCreate ? (
                 <DialogTrigger asChild>
                   <Button data-page-action="new" size="sm" className="h-9 text-xs gap-1.5">
@@ -373,7 +378,7 @@ export default function ContactsPage() {
                   </Button>
                 </DialogFooter>
               </DialogContent>
-            </Dialog>
+            </Dialog>}
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -462,6 +467,7 @@ export default function ContactsPage() {
           <EmptyState
             t={t}
             hasContacts={!!contacts?.length}
+            readOnly={readOnly}
             canCreate={canCreate}
             canImport={canImport}
             onAdd={openCreate}
@@ -707,9 +713,11 @@ function Th({ col, label, sortKey, current, dir, onClick, icon: Icon }: {
   );
 }
 
-function EmptyState({ t, hasContacts, canCreate, canImport, onAdd, onImport }: {
+function EmptyState({ t, hasContacts, readOnly, canCreate, canImport, onAdd, onImport }: {
   t: (k: TranslationKey, p?: Record<string, string>) => string;
   hasContacts: boolean;
+  /** A member who only reads: no buttons, and no text that asks for contacts. */
+  readOnly: boolean;
   /** The plan includes adding / importing; when false the button is the header's locked one. */
   canCreate: boolean;
   canImport: boolean;
@@ -724,10 +732,12 @@ function EmptyState({ t, hasContacts, canCreate, canImport, onAdd, onImport }: {
       <h3 className="text-base font-semibold text-foreground">
         {hasContacts ? t('contacts.emptyFilteredTitle') : t('contacts.emptyTitle')}
       </h3>
-      <p className="text-sm text-muted-foreground mt-1 max-w-sm">
-        {hasContacts ? t('contacts.emptyFilteredDesc') : t('contacts.emptyDesc')}
-      </p>
-      {!hasContacts && (
+      {(hasContacts || !readOnly) && (
+        <p className="text-sm text-muted-foreground mt-1 max-w-sm">
+          {hasContacts ? t('contacts.emptyFilteredDesc') : t('contacts.emptyDesc')}
+        </p>
+      )}
+      {!hasContacts && !readOnly && (
         <div className="flex gap-2 mt-5">
           <Button
             onClick={onAdd}

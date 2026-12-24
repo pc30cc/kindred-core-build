@@ -127,6 +127,22 @@ async function rotate() {
 }
 
 describe('a channel follows the socket and the server', () => {
+  it('the end of a connection whose person has other rights now has them read again', async () => {
+    const { onAccessDoubt } = await import('@/lib/accessWatch');
+    const heard = vi.fn();
+    const off = onAccessDoubt('rights', heard);
+    const { listen } = await panel();
+    await listen(INBOX);
+    last().lost(1006);
+    expect(heard).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    last().open();
+    await vi.advanceTimersByTimeAsync(0);
+    last().lost(4100);
+    expect(heard).toHaveBeenCalledTimes(1);
+    off();
+  });
+
   it('is joined with a new token on every new socket', async () => {
     const { listen } = await panel();
     const { said } = await listen(INBOX);

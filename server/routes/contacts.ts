@@ -197,8 +197,9 @@ async function authorizeWorkspaceMember(
   res,
   _config: ServerConfig,
   workspaceId: string,
+  opts: { write?: boolean } = {},
 ): Promise<{ userId: string; role: string | null } | null> {
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, opts);
   if (!auth) return null;
   // Workspace role drives the raw-IP decision (see networkProfile.ts).
   return { userId: auth.userId, role: auth.role };
@@ -246,7 +247,7 @@ contactsRouter.post('/', async (req, res) => {
         issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
       });
     }
-    const auth = await authorizeWorkspaceMember(req, res, config, parsed.data.workspace_id);
+    const auth = await authorizeWorkspaceMember(req, res, config, parsed.data.workspace_id, { write: true });
     if (!auth) return;
 
     // Plan gate: manual contact creation must be entitled, and so must any
@@ -296,7 +297,7 @@ contactsRouter.post('/bulk', async (req, res) => {
         issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
       });
     }
-    const auth = await authorizeWorkspaceMember(req, res, config, parsed.data.workspace_id);
+    const auth = await authorizeWorkspaceMember(req, res, config, parsed.data.workspace_id, { write: true });
     if (!auth) return;
     if (!(await contactsPlanAllows(req, res, config, parsed.data.workspace_id, [
       'contact_import',
@@ -395,16 +396,14 @@ async function loadAndAuthorizeContact(
   config: ServerConfig,
   sb: ReturnType<typeof getServiceClient>,
   contactId: string,
-  opts: { manage?: boolean } = {},
+  opts: { manage?: boolean; write?: boolean } = {},
 ): Promise<{ contact: ContactRow; userId: string | null; inbox: boolean } | null> {
   const { data: contact } = await sb.from('contacts').select('*').eq('id', contactId).maybeSingle();
   if (!contact) {
     res.status(404).json({ error: 'not_found' });
     return null;
   }
-  const auth = opts.manage
-    ? await authorizeWorkspaceAccess(req, res, contact.workspace_id, { manage: true })
-    : await authorizeWorkspaceAccess(req, res, contact.workspace_id);
+  const auth = await authorizeWorkspaceAccess(req, res, contact.workspace_id, opts);
   if (!auth) return null;
   return { contact, userId: auth.userId ?? null, inbox: mayUseInbox(auth) };
 }
@@ -571,7 +570,7 @@ contactsRouter.patch('/:id', async (req, res) => {
       });
     }
     const sb = getServiceClient(config);
-    const loaded = await loadAndAuthorizeContact(req, res, config, sb, req.params.id);
+    const loaded = await loadAndAuthorizeContact(req, res, config, sb, req.params.id, { write: true });
     if (!loaded) return;
     // Editing is a plan feature; so are the tags and notes it may carry.
     const features = ['contact_edit'];
@@ -610,7 +609,7 @@ contactsRouter.delete('/:id', async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
     const sb = getServiceClient(config);
-    const loaded = await loadAndAuthorizeContact(req, res, config, sb, req.params.id);
+    const loaded = await loadAndAuthorizeContact(req, res, config, sb, req.params.id, { write: true });
     if (!loaded) return;
 
     // Deleting stays open for a locked contact (an erasure request, or making
@@ -654,7 +653,7 @@ contactsRouter.post('/bulk-delete', async (req, res) => {
       return res.status(400).json({ error: 'mixed_workspace_batch' });
     }
     const [workspaceId] = workspaceIds;
-    const auth = await authorizeWorkspaceMember(req, res, config, workspaceId);
+    const auth = await authorizeWorkspaceMember(req, res, config, workspaceId, { write: true });
     if (!auth) return;
     if (!(await contactsPlanAllows(req, res, config, workspaceId, ['bulk_contact_actions']))) return;
 

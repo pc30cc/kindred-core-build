@@ -20,6 +20,7 @@ import { canonicalPassword } from '@/lib/latinKeyboard';
 import { AdminPhoneVerificationCard } from '@/features/phone-verification/AdminPhoneVerificationCard';
 import { AdminPhoneField } from '@/features/phone-verification/AdminPhoneField';
 import { WHOLE_NUMBER, phoneSaveError } from '@/features/phone-verification/status';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { PhoneStatusCell } from '@/features/phone-verification/PhoneStatusCell';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
@@ -678,7 +679,11 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       refetch();
       refetchStatus();
     } catch (err) {
-      toast.error(err.message || t('admin.users.userUpdateFailed'));
+      toast.error(
+        err.code === 'email_in_use' ? t('admin.users.emailInUse')
+          : err.code === 'invalid_email' ? t('auth.emailInvalid')
+            : settingsErrorMessage(err, t),
+      );
     } finally {
       setEditLoading(false);
     }
@@ -1670,7 +1675,8 @@ function UserMessagesCard({ userId }: { userId: string }) {
               </TabsTrigger>
             </TabsList>
 
-            <TabsContent value="emails" className="mt-3">
+            <TabsContent value="emails" className="mt-3 space-y-3">
+              <p className="text-xs text-muted-foreground">{t('admin.users.messagesEmailsNote')}</p>
               {data.emails.length === 0 ? (
                 <p className="py-6 text-center text-sm text-muted-foreground">{t('admin.users.messagesNoEmails')}</p>
               ) : (

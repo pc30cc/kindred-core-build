@@ -105,6 +105,12 @@ describe('InvitePage transport recovery and request-id hygiene', () => {
     expect(calls[3].requestId).not.toBe(firstId);
   });
 
+  it('says the password rule before it is sent', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ...PREVIEW_OK, preview: { ...PREVIEW_OK.preview, requires_otp: false } })));
+    render(<InvitePage />);
+    expect(await screen.findByLabelText(en.invite.password)).toHaveAccessibleDescription(en.invite.passwordHint);
+  });
+
   it('shows an end date only for an invitation that ends', async () => {
     const open = async (days: number) => {
       const expires_at = new Date(Date.now() + days * 86_400_000).toISOString();
@@ -223,6 +229,9 @@ describe('InvitePage transport recovery and request-id hygiene', () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: 'INVITATION_NOT_FOUND' }, 404)));
     render(<InvitePage />);
     await screen.findByText('Invalid Invitation');
-    expect(screen.queryByRole('button')).toBeNull();
+    // Nothing to try again here, only the way on.
+    expect(screen.queryByRole('button', { name: en.invite.tryAgain })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: en.invite.goToLogin }));
+    expect(navigate).toHaveBeenCalledWith('/auth/login');
   });
 });

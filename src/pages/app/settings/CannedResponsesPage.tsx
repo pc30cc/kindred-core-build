@@ -18,6 +18,7 @@ import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useWorkspaceRole, isWorkspaceAdmin } from '@/hooks/useWorkspaceRole';
+import { isReadOnlyRole } from '../../../../shared/readOnlyRole';
 import {
   useCannedResponses,
   useCreateCannedResponse,
@@ -56,6 +57,8 @@ export default function SettingsCannedResponsesPage() {
   const { user } = useAuth();
   const { data: role } = useWorkspaceRole(workspace?.id);
   const isAdmin = isWorkspaceAdmin(role);
+  // A read-only member (viewer) reads the replies and changes none.
+  const readOnly = isReadOnlyRole(role);
 
   // The platform's active region/language mode decides which languages a
   // canned response can be authored in — a single-language platform has no
@@ -98,7 +101,7 @@ export default function SettingsCannedResponsesPage() {
   const items = list.data?.items ?? [];
 
   const canManageRow = (row: CannedResponse): boolean => {
-    if (!user) return false;
+    if (!user || readOnly) return false;
     if (isAdmin) return true;
     return row.created_by === user.id;
   };
@@ -146,13 +149,15 @@ export default function SettingsCannedResponsesPage() {
           <h1 className="text-2xl font-bold text-foreground">{t('canned.title')}</h1>
           <p className="text-sm text-muted-foreground mt-1">
             {t('canned.subtitle')}
-            {!isAdmin && ` ${t('canned.memberHint')}`}
+            {!isAdmin && !readOnly && ` ${t('canned.memberHint')}`}
           </p>
         </div>
-        <Button onClick={() => { setServerError(null); setCreateOpen(true); }} disabled={!workspace}>
-          <Plus className="h-4 w-4 me-1.5" />
-          {t('canned.new')}
-        </Button>
+        {!readOnly && (
+          <Button onClick={() => { setServerError(null); setCreateOpen(true); }} disabled={!workspace}>
+            <Plus className="h-4 w-4 me-1.5" />
+            {t('canned.new')}
+          </Button>
+        )}
       </div>
 
       {/* Locale tabs + search */}

@@ -14,6 +14,7 @@ import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { toast } from '@/hooks/use-toast';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { Compass, Plus, Pencil, Trash2, Loader2 } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -259,7 +260,7 @@ export function GuidanceDialog({
     title: '', description: '', rule_type: 'tone' as GuidanceRuleType,
     instruction: '', priority: 100, enabled: true,
   });
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, run } = useOneAtATime();
 
   useEffect(() => {
     if (editing) {
@@ -280,7 +281,6 @@ export function GuidanceDialog({
     if (!form.title.trim()) {
       toast({ title: t('aiAgent.guidance.dialog.titleRequired'), variant: 'destructive' }); return;
     }
-    setSaving(true);
     try {
       if (editing) {
         await aiAgentApi.updateGuidance(editing.id, { ...form });
@@ -290,7 +290,7 @@ export function GuidanceDialog({
       onSaved();
     } catch (e) {
       toast({ title: t('aiAgent.guidance.dialog.saveFailed'), description: errorMessage(e), variant: 'destructive' });
-    } finally { setSaving(false); }
+    }
   }
 
   return (
@@ -347,7 +347,7 @@ export function GuidanceDialog({
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>{t('aiAgent.guidance.dialog.cancel')}</Button>
-          <Button onClick={save} disabled={saving}>
+          <Button onClick={() => run(save)} disabled={saving}>
             {saving && <Loader2 className="h-4 w-4 me-1.5 animate-spin" />}
             {editing ? t('aiAgent.guidance.dialog.save') : t('aiAgent.guidance.dialog.create')}
           </Button>

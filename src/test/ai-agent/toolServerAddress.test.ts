@@ -2,13 +2,14 @@
 /**
  * The addresses of the assistant's tool servers and webhook tools
  * (server/routes/ai-agent/automation.ts): only https on a public host is
- * saved, and a server's test reads the address by the same rule.
+ * saved, and a server's test reads the address by the same rule. A ready
+ * tool is added once by its name.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 
-const db = vi.hoisted(() => ({ writes: [] as Array<Record<string, unknown>>, row: {} as Record<string, unknown> }));
+const db = vi.hoisted(() => ({ writes: [] as Array<Record<string, unknown>>, row: {} as Record<string, unknown>, held: [] as Array<Record<string, unknown>> }));
 vi.mock('node:dns/promises', async (original) => {
   const lookup = async (host: string) => [{ address: host === 'inside.example.com' ? '10.0.0.8' : '93.184.215.14', family: 4 }];
   return { ...(await original<typeof import('node:dns/promises')>()), lookup, default: { lookup } };
@@ -19,6 +20,7 @@ vi.mock('../../../server/supabase.js', () => ({
       const q: Record<string, unknown> = {
         select: () => q,
         eq: () => q,
+        limit: async () => ({ data: db.held, error: null }),
         insert: (r: Record<string, unknown>) => { db.writes.push(r); return q; },
         update: (r: Record<string, unknown>) => { db.writes.push(r); return q; },
         maybeSingle: async () => ({ data: db.row, error: null }),
@@ -45,6 +47,7 @@ const PUBLIC = 'https://mcp.example.com/sse';
 
 beforeEach(() => {
   db.writes = [];
+  db.held = [];
   db.row = { id: 's-1', workspace_id: WS, name: 'mine', server_type: 'mcp', auth_type: 'none', risk_level: 'low' };
 });
 
@@ -75,5 +78,21 @@ describe("a tool's address", () => {
     };
     for (const address of REFUSED) expect([address, await check(address)]).toEqual([address, false]);
     expect(await check(PUBLIC)).toBe(true);
+  });
+});
+
+describe('a ready tool', () => {
+  const add = (tool_type: string) => request(app).post('/ai/tools').send({ workspaceId: WS, name: 'get_order', tool_type });
+
+  it('that is there already is the answer, and no second one is made', async () => {
+    db.held = [{ id: 't-9', name: 'get_order' }];
+    const again = await add('internal');
+    expect([again.status, again.body]).toEqual([200, { item: { id: 't-9', name: 'get_order' }, existed: true }]);
+    expect(db.writes).toEqual([]);
+  });
+
+  it('is made when it is not there', async () => {
+    expect((await add('internal')).status).toBe(201);
+    expect(db.writes).toHaveLength(1);
   });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { aiAgentApi, type MessageTriggerRecord, type MessageTriggerEvent, type MessageTriggerAction } from '@/lib/ai-agent-api';
 import { AiPageHeader } from '@/components/ai-agent/AiPageHeader';
@@ -189,7 +190,7 @@ function TriggerDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
     action_type: 'send_message' as MessageTriggerAction,
     message: '', continueAi: true, delay_seconds: 0, enabled: false,
   });
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, run } = useOneAtATime();
 
   useEffect(() => {
     if (editing) {
@@ -210,7 +211,6 @@ function TriggerDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
   async function save() {
     if (!form.name.trim()) { toast({ title: t('aiAgent.triggers.toast.nameRequired'), variant: 'destructive' }); return; }
     if (form.action_type === 'send_message' && !form.message.trim()) { toast({ title: t('aiAgent.triggers.toast.messageRequired'), variant: 'destructive' }); return; }
-    setSaving(true);
     try {
       // action_json round-trip: send_message always reflects the live
       // Message field (the only editable payload this dialog exposes for
@@ -242,7 +242,6 @@ function TriggerDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
       else await aiAgentApi.createMessageTrigger({ workspaceId, ...payload });
       onSaved();
     } catch (e) { toast({ title: t('aiAgent.triggers.toast.saveFailed'), description: messageOf(e), variant: 'destructive' }); }
-    finally { setSaving(false); }
   }
 
   return (
@@ -330,7 +329,7 @@ function TriggerDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>{t('aiAgent.triggers.dialog.cancel')}</Button>
-          <Button onClick={save} disabled={saving}>
+          <Button onClick={() => run(save)} disabled={saving}>
             {saving && <Loader2 className="h-4 w-4 me-1.5 animate-spin" />}
             {editing ? t('aiAgent.triggers.dialog.saveChanges') : t('aiAgent.triggers.dialog.create')}
           </Button>

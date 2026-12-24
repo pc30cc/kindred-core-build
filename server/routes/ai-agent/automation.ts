@@ -765,6 +765,13 @@ automationRouter.post('/tools', async (req: Request, res: Response) => {
   // High-risk tools cannot be enabled at creation time
   const safeRow = { ...row, enabled: row.risk_level === 'high' ? false : !!row.enabled };
   const sb = getServiceClient(config);
+  // A ready tool is known by its name: the workspace has each once.
+  if (row.tool_type === 'internal') {
+    const { data: held, error: heldError } = await sb.from('ai_agent_tools').select('*')
+      .eq('workspace_id', workspaceId).eq('tool_type', 'internal').eq('name', row.name).limit(1);
+    if (heldError) return res.status(500).json({ error: heldError.message });
+    if (held?.length) return res.json({ item: held[0], existed: true });
+  }
   const { data, error } = await sb.from('ai_agent_tools').insert({ workspace_id: workspaceId, ...safeRow }).select('*').single();
   if (error) return res.status(500).json({ error: error.message });
   return res.status(201).json({ item: data });

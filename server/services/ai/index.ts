@@ -443,7 +443,9 @@ async function runOneCompletion(
       if (ownsRun) await settleAiRun(serverConfig, ctx);
     } catch (err) {
       if (err instanceof AiBillingError && err.code === 'ai_allowance_exhausted') throw err;
-      console.error('[ai-billing] usage recording failed', errorMessageOf(err));
+      // The answer is there: it goes out. recordStepUsage has marked its run;
+      // a run whose settlement failed is settled by recovery.
+      console.error(`[ai-billing] run ${ctx.runId} not recorded or not settled:`, errorMessageOf(err));
     }
   }
 

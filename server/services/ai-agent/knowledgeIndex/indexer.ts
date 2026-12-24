@@ -13,6 +13,8 @@ import { getServiceClient } from '../../../supabase.js';
 import { storableText, type Chunk } from './chunker.js';
 import { chunkHash } from './hash.js';
 import { readRowsByKey, keyPage } from '../../../lib/pagedRows.js';
+import { classifyAttemptError } from '../../ai/failover.js';
+import type { AiFailureClass } from '../../../../shared/ai/failover.js';
 import { EMBED_BATCH_SIZE, resolveEmbeddingProvider, isUsableEmbeddingProvider, type EmbeddingProvider } from '../embeddings/index.js';
 
 
@@ -59,10 +61,29 @@ export interface IndexSourceResult {
   chunksSkipped: number;
   chunksDeleted: number;
   embeddingsGenerated: number;
+  /** Chunks whose embedding failed and may work later: a next pass is worth it. */
   embeddingFailures: number;
+  /**
+   * Chunks the provider will not embed as they are. No pass is planned for
+   * them; one that runs for another reason asks again.
+   */
+  embeddingsRefused: number;
+  /** The provider cannot make this index's vectors at all: the other sources need not ask it. */
+  providerRefuses?: boolean;
   /** Chunks without a vector that `remainingEmbedBudget` left for a later pass. */
   embeddingsPending: number;
 }
+
+/** The provider's final answer about the text itself: the same text gets it again. */
+const TEXT_REFUSED: ReadonlySet<AiFailureClass> = new Set(['bad_request', 'content_filter']);
+/**
+ * The vendor does not have the embedding model. Final for a workspace's own
+ * vendor (nobody else sets it right); the platform's is put right in Super
+ * Admin, so there it is a failure like any other.
+ */
+const MODEL_REFUSED: ReadonlySet<AiFailureClass> = new Set(['model_unavailable', 'model_incompatible', 'unsupported_provider']);
+/** Nothing in it to refuse: a provider that will not embed this one refuses the request, not the text. */
+const PLAIN_TEXT = 'Hello';
 
 /**
  * AI billing — background KB indexing is billable provider work. When the
@@ -117,6 +138,7 @@ export async function indexSource(
     chunksDeleted: 0,
     embeddingsGenerated: 0,
     embeddingFailures: 0,
+    embeddingsRefused: 0,
     embeddingsPending: 0,
   };
 
@@ -206,29 +228,68 @@ export async function indexSource(
         ? null
         : await ensureIndexingRun(config, input.workspaceId, input.sourceType, input.sourceId, embedder);
       const embedCtx = opts?.runCtx ?? ownCtx;
+      const expected = embedder.dimensions;
+      const ownProvider = embedder.scope === 'workspace';
+      let refused = 0;
+      let takesTexts = false;
+      const embedBatch = async (batch: typeof slice): Promise<void> => {
+        let out: number[][];
+        try {
+          out = await embedder.embedTexts(batch.map((t) => t.content), { runCtx: embedCtx });
+        } catch (err) {
+          if (!TEXT_REFUSED.has(classifyAttemptError(err).cls)) throw err;
+          // One text of the batch is refused, and the whole batch with it:
+          // nothing was made or billed. Halved until that text is alone.
+          if (batch.length === 1) {
+            if (!takesTexts) {
+              // It took no text of this source so far: is it the text, or any
+              // text? A question of ours, so it is on no run of the workspace.
+              await embedder.embedTexts([PLAIN_TEXT], { runCtx: null }).catch((plainErr: unknown) => {
+                if (ownProvider && TEXT_REFUSED.has(classifyAttemptError(plainErr).cls)) result.providerRefuses = true;
+                throw plainErr;
+              });
+              takesTexts = true;
+            }
+            refused += 1;
+            console.warn('[knowledgeIndex.indexer] the provider refuses a text:', JSON.stringify({ source: input.sourceId, chunk: batch[0].i }), (err as Error | null)?.message);
+            return;
+          }
+          const half = Math.ceil(batch.length / 2);
+          await embedBatch(batch.slice(0, half));
+          await embedBatch(batch.slice(half));
+          return;
+        }
+        takesTexts = true;
+        let usable = 0;
+        batch.forEach((t, idx) => {
+          const v = Array.isArray(out) ? out[idx] : undefined;
+          if (!isValidEmbedding(v, expected)) return;
+          vectors.set(t.i, v as number[]);
+          usable += 1;
+        });
+        if (usable === batch.length) return;
+        console.warn(
+          '[knowledgeIndex.indexer] rejected invalid embeddings',
+          JSON.stringify({ expected, requested: batch.length, accepted: usable }),
+        );
+        // These vectors were made, and billed: asking the same again would be, too.
+        if (usable > 0) refused += batch.length - usable;
+        else if (ownProvider) result.providerRefuses = true;
+      };
       try {
-        const expected = embedder.dimensions;
         // Batch by batch, so that what one batch gave (and was billed) is
         // kept when a later one fails.
-        for (let at = 0; at < slice.length; at += EMBED_BATCH_SIZE) {
-          const batch = slice.slice(at, at + EMBED_BATCH_SIZE);
-          const out = await embedder.embedTexts(batch.map((t) => t.content), { runCtx: embedCtx });
-          batch.forEach((t, idx) => {
-            const v = Array.isArray(out) ? out[idx] : undefined;
-            if (isValidEmbedding(v, expected)) vectors.set(t.i, v as number[]);
-          });
-        }
-        if (vectors.size < slice.length) {
-          console.warn(
-            '[knowledgeIndex.indexer] rejected invalid embeddings',
-            JSON.stringify({ expected, requested: slice.length, accepted: vectors.size }),
-          );
+        for (let at = 0; at < slice.length && !result.providerRefuses; at += EMBED_BATCH_SIZE) {
+          await embedBatch(slice.slice(at, at + EMBED_BATCH_SIZE));
         }
       } catch (err) {
+        if (ownProvider && MODEL_REFUSED.has(classifyAttemptError(err).cls)) result.providerRefuses = true;
         console.warn('[knowledgeIndex.indexer] embedding batch failed:', (err as Error | null)?.message);
       } finally {
+        const missing = slice.length - vectors.size;
         result.embeddingsGenerated = vectors.size;
-        result.embeddingFailures = slice.length - vectors.size;
+        result.embeddingsRefused = result.providerRefuses ? missing : refused;
+        result.embeddingFailures = missing - result.embeddingsRefused;
         // Settle only the Run we opened ourselves; a caller-owned Run is
         // settled at its own business-operation boundary.
         if (ownCtx) {

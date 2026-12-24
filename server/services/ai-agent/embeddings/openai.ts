@@ -55,6 +55,7 @@ export function buildOpenAIEmbeddingProvider(
     name: cfg.provider,
     model: cfg.model,
     dimensions: cfg.dimensions,
+    scope: cfg.endpointScope,
     async embedTexts(texts: string[], opts?: EmbedOptions): Promise<number[][]> {
       if (!texts.length) return [];
       const out: number[][] = [];

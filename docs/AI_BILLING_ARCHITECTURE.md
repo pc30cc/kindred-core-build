@@ -56,6 +56,10 @@ workspace_ai_wallets
    - different payload → row inserted into `ai_usage_event_conflicts`, run marked
      `UNRESOLVED / INGESTION_CONFLICT`, historical values untouched;
    - new key → `INSERTED`.
+   A step whose write fails after the provider answered is written once more;
+   when that fails too, nothing is charged for it and the run is marked
+   `UNRESOLVED / usage_not_recorded` (Super Admin → AI billing), with its id in
+   the error log.
    `UPDATE`/`DELETE` on usage events and on both ledger tables is blocked by the
    `ai_billing_block_mutation()` trigger.
 3. **Atomic settlement.** `ai_settle_run` charges, allocates per lot, writes the

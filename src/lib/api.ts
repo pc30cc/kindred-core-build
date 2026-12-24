@@ -1141,7 +1141,7 @@ export function restoreDatabaseBackup(payload: unknown) {
     '/api/admin/database/restore',
     {
       method: 'POST',
-      body: JSON.stringify({ payload }),
+      body: JSON.stringify({ payload, confirm: 'RESTORE' }),
     },
   );
 }

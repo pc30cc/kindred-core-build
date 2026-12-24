@@ -9,6 +9,7 @@
  * Self-host only. No external API calls. No LLM calls.
  */
 import { resolveHumanRequestSignal } from '../humanRequest.js';
+import { isPlainSmallTalk } from '../smallTalk.js';
 import type { RoutingRule } from '../runtimeConfig.js';
 import type { RuntimeEvaluationContext, RuntimeAction } from './types.js';
 import { readRuntimeFlags } from './conversationState.js';
@@ -127,6 +128,15 @@ function safeRuleMatches(rule: RoutingRule, ctx: RuntimeEvaluationContext): Matc
   }
 }
 
+/**
+ * A greeting or a thank-you asks nothing, so the AI has not failed to answer
+ * it: the rules on its answer leave such a turn alone. A "yes" to a question
+ * of the AI is not one: it carries on what the visitor asked.
+ */
+function asksNothing(ctx: RuntimeEvaluationContext): boolean {
+  return isPlainSmallTalk(ctx.visitorText) && !ctx.answerStrategy?.answersClarification;
+}
+
 function ruleMatches(rule: RoutingRule, ctx: RuntimeEvaluationContext): MatchResult {
   const cond = (rule.conditions_json as any) || {};
   switch (rule.trigger_type) {
@@ -160,6 +170,7 @@ function ruleMatches(rule: RoutingRule, ctx: RuntimeEvaluationContext): MatchRes
       // built for Message Trigger/Workflow ai_no_answer hooks).
       const unsupported = unsupportedKeysPresent(cond, NO_ANSWER_UNSUPPORTED_KEYS);
       if (unsupported.length) return dormant(`unsupported_condition:${unsupported.join(',')}`);
+      if (asksNothing(ctx)) return match(false);
       const r = ctx.answerStrategy?.reason;
       return match(
         r === 'no_kb_match' || r === 'no_kb_match_silent'
@@ -174,6 +185,8 @@ function ruleMatches(rule: RoutingRule, ctx: RuntimeEvaluationContext): MatchRes
     case 'low_confidence': {
       const unsupported = unsupportedKeysPresent(cond, LOW_CONFIDENCE_UNSUPPORTED_KEYS);
       if (unsupported.length) return dormant(`unsupported_condition:${unsupported.join(',')}`);
+      // Keeping the chat with the AI is right for such a turn, too.
+      if (rule.action_type !== 'keep_ai' && asksNothing(ctx)) return match(false);
       // Deliberately NOT additionally gated on retrievalStrength==='weak' —
       // a conservative-style workspace can legitimately produce
       // reason='low_confidence' with retrievalStrength='medium'; `reason`

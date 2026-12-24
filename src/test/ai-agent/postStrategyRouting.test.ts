@@ -28,7 +28,7 @@ function baseCtx(overrides: Partial<RuntimeEvaluationContext> = {}): RuntimeEval
     workspaceId: 'ws-1',
     conversationId: 'conv-1',
     visitorMessageId: 'vmsg-1',
-    visitorText: 'hello',
+    visitorText: 'Do you ship to Canada?',
     inputLanguage: 'en',
     responseLanguage: 'en',
     topTopic: null,
@@ -518,5 +518,25 @@ describe('9E.3.1 — rewriteKeepAiToSkip', () => {
     const raw = evaluateRoutingRules(ctx);
     const rewritten = rewriteKeepAiToSkip(raw, 'overridden_by_post_hard_handoff');
     expect(rewritten).toEqual(raw);
+  });
+});
+
+describe('the rules on the AI\'s answer and a message that asks nothing', () => {
+  const noAnswer = { reason: 'no_verified_evidence', confidence: 0 };
+  const weak = { reason: 'weak_evidence_only', confidence: 0.2 };
+  const matched = (trigger_type: string, visitorText: string, answerStrategy: RuntimeEvaluationContext['answerStrategy']) =>
+    evaluateRoutingRules(baseCtx({ visitorText, answerStrategy, runtimeConfig: runtimeConfigWith([rule({ trigger_type })]) })).hardHandoff;
+
+  it.each([['no_answer', noAnswer], ['low_confidence', weak]] as const)('%s', (type, strategy) => {
+    expect(matched(type, 'Hello!', strategy)).toBe(false);
+    expect(matched(type, 'ممنون', strategy)).toBe(false);
+    expect(matched(type, 'Hello, do you ship to Canada?', strategy)).toBe(true);
+    // The answer to a question of the AI carries on what the visitor asked.
+    expect(matched(type, 'Evet', { ...strategy, answersClarification: true })).toBe(true);
+  });
+
+  it('a rule that keeps the chat with the AI holds for a thank-you as well', () => {
+    const rules = [rule({ trigger_type: 'low_confidence', action_type: 'keep_ai' })];
+    expect(evaluateRoutingRules(baseCtx({ visitorText: 'ممنون', answerStrategy: weak, runtimeConfig: runtimeConfigWith(rules) })).keepAi).toBe(true);
   });
 });

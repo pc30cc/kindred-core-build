@@ -24,7 +24,11 @@ export interface RuntimeEvaluationContext {
   currentPageUrl?: string | null;
   /** The visitor's contact, for the conditions on it. Null: not read, or not readable. */
   prechat?: { email?: string | null } | null;
-  answerStrategy?: { action?: string; confidence?: number; reason?: string | null } | null;
+  answerStrategy?: {
+    action?: string; confidence?: number; reason?: string | null;
+    /** The message answers a question the AI asked the visitor. */
+    answersClarification?: boolean;
+  } | null;
   /**
    * Precise reason behind the widget's online/offline availability state
    * (see server/services/widget/availability.ts's AvailabilityReason), NOT

@@ -394,7 +394,10 @@ export async function runAnswerStage(
   let postRoutingResult: RoutingEvaluationResult = EMPTY_ROUTING_RESULT;
   if (runtimeCfg?.routingRules?.length) {
     try {
-      const postCtx = buildEvalCtx({ answerStrategy: { reason: strategy.reason, confidence: strategy.confidence } });
+      const postCtx = buildEvalCtx({ answerStrategy: {
+        reason: strategy.reason, confidence: strategy.confidence,
+        answersClarification: built.previousAiAskedClarification,
+      } });
       postRoutingResult = applyStrictKbApplicability(
         evaluateRoutingRulesForTriggerTypes(postCtx, POST_STRATEGY_ROUTING_TRIGGER_TYPES),
         strictBlocked,

@@ -15,7 +15,7 @@
  * or a stale-schema-cache PGRST202 included) fails closed with a 503. Those
  * cases are what keep a hosted install from ever being unlocked by an error.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const rpcMock = vi.fn();
 const counterRowMock = vi.fn();
@@ -46,7 +46,12 @@ vi.mock("@supabase/supabase-js", () => ({
   }),
 }));
 
-import { requireLimit, requireFeature, clearEntitlementCache } from "../../../server/middleware/featureGating";
+import {
+  requireLimit, requireFeature, clearEntitlementCache, checkEntitlementFromDB, checkModuleAccess, checkChannelAccess,
+} from "../../../server/middleware/featureGating";
+import { checkPlanConcurrencyCeiling } from "../../../server/services/calls/concurrencyLimit";
+import { checkPlanMonthlyMinutesCeiling } from "../../../server/services/calls/monthlyMinutesLimit";
+import { resolveEffectiveRecordingRetentionDays } from "../../../server/services/recordings/recordingRetention";
 import { usageFnForLimit } from "../../../server/services/billing/usageResolvers";
 
 type Middleware = ReturnType<typeof requireLimit>;
@@ -230,5 +235,56 @@ describe("requireLimit/requireFeature — explicit self-host billing-less bounda
     await mw(req, res, next);
     expect(next).not.toHaveBeenCalled();
     expect(getResult().statusCode).toBe(503);
+  });
+});
+
+// The checks a service or a worker makes on its own, without a request's
+// config: the mode is the installation's, so it holds for them all.
+describe("SELF_HOST_BILLING_MODE reaches every check, whoever asks", () => {
+  const URL_ = "http://stub";
+  const KEY = "stub-key";
+  const config = { supabaseUrl: URL_, supabaseServiceRoleKey: KEY } as Parameters<typeof checkPlanConcurrencyCeiling>[0];
+  const answers = async (workspaceId: string) => ({
+    feature: await checkEntitlementFromDB(URL_, KEY, workspaceId, "call_recording"),
+    module: await checkModuleAccess(URL_, KEY, workspaceId, "voice_video"),
+    channel: await checkChannelAccess(URL_, KEY, workspaceId, "voice"),
+    calls: await checkPlanConcurrencyCeiling(config, workspaceId),
+    minutes: await checkPlanMonthlyMinutesCeiling(config, workspaceId),
+    retention: await resolveEffectiveRecordingRetentionDays(config, workspaceId),
+  });
+
+  beforeEach(() => {
+    rpcMock.mockReset();
+    clearEntitlementCache();
+    rpcMock.mockImplementation(async (_fn: string, args: { _feature?: string }) => ({
+      data: args._feature?.startsWith("max_") ? { allowed: true, limit: 0, plan: "free" }
+        : args._feature === "recording_retention_days" ? { allowed: true, limit: 7, plan: "free" }
+          : { allowed: false, plan: "free", source: "override" },
+      error: null,
+    }));
+    counterRowMock.mockResolvedValue({ data: { call_minutes_used: 0 }, error: null });
+  });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it("unlimited: allowed without limits, the database is not asked", async () => {
+    vi.stubEnv("SELF_HOST_BILLING_MODE", "unlimited");
+    const got = await answers("shu-every");
+    for (const key of ["feature", "module", "channel"] as const) {
+      expect(got[key], key).toMatchObject({ allowed: true, limit: -1, plan: "self-host-unlimited" });
+    }
+    expect(got.calls).toMatchObject({ allowed: true, limit: -1 });
+    expect(got.minutes).toMatchObject({ allowed: true, limit: -1 });
+    expect(got.retention).toEqual({ days: -1, source: "workspace_or_plan" });
+    expect(rpcMock).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, "", "true", "Unlimited", "limited"])("%j (hosted): the plan is asked and holds", async (mode) => {
+    vi.stubEnv("SELF_HOST_BILLING_MODE", mode);
+    const got = await answers(`shu-hosted-${mode}`);
+    for (const key of ["feature", "module", "channel"] as const) expect(got[key].allowed, key).toBe(false);
+    expect(got.calls.allowed).toBe(false);
+    expect(got.minutes.allowed).toBe(false);
+    expect(got.retention).toEqual({ days: 7, source: "workspace_or_plan" });
+    expect(rpcMock).toHaveBeenCalled();
   });
 });

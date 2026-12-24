@@ -465,6 +465,64 @@ describe('a call in progress handed over', () => {
     expect(rungUsers()).toEqual([BOB]);
   });
 
+  // Until a colleague answers, whoever was on the call is alone with the
+  // visitor, whoever moved it and however often.
+  const move = (user: string, id: string, body: Row) =>
+    as(user).post<Dict>(`/api/call-center/calls/${id}/${'agent_id' in body ? 'assign' : 'transfer'}?workspaceId=${WS}`, body);
+  const TEAM = { to_department_id: DEPT };
+  const MOVES: Array<{ name: string; moves: Array<[by: string, to: Row]>; rung: string[] }> = [
+    { name: 'their own transfer', moves: [[ANN, TEAM]], rung: [BOB, CAN] },
+    { name: 'a lead\'s transfer of their call', moves: [[LEAD, TEAM]], rung: [BOB, CAN] },
+    { name: 'passed on again by a colleague while it waits', moves: [[ANN, TEAM], [BOB, TEAM]], rung: [CAN] },
+    { name: 'passed on by the colleague it was given to by name', moves: [[ANN, { to_agent_id: BOB }], [BOB, TEAM]], rung: [CAN] },
+    { name: 'moved on by a lead from a colleague who did not answer', moves: [[ANN, { to_agent_id: BOB }], [LEAD, TEAM]], rung: [CAN] },
+    { name: 'assigned to a colleague by a lead, who passes it on', moves: [[LEAD, { agent_id: BOB }], [BOB, TEAM]], rung: [CAN] },
+    { name: 'taken from them without naming anyone', moves: [[LEAD, { agent_id: null }], [LEAD, TEAM]], rung: [BOB, CAN] },
+  ];
+  for (const { name, moves, rung } of MOVES) {
+    it(`the operator on the call stays the one on it: ${name}`, async () => {
+      db.workspace_departments[0].cc_routing_mode = 'broadcast';
+      const id = await heldByAnn();
+      for (const [by, to] of moves) {
+        await settle();
+        h.rung.length = 0;
+        expect((await move(by, id, to)).status).toBe(200);
+      }
+      await settle();
+      expect(rungUsers()).toEqual(rung);
+      expect(callRow(id)).toMatchObject({ assigned_agent_id: null, transfer_from_agent_id: ANN });
+      expect(await desk(ANN)).toEqual(NOTHING);
+      for (const other of [BOB, CAN, LEAD]) expect((await desk(other)).queue, other).toEqual([id]);
+
+      const end = (user: string) => as(user).post<Dict>(`/api/call-center/calls/${id}/end?workspaceId=${WS}`, {});
+      expect((await end(BOB)).status).toBe(403);
+      expect((await end(ANN)).status).toBe(200);
+      expect(callRow(id).state).toBe('ended');
+    });
+  }
+
+  it('passed on unanswered, the next pick is neither the operator on the call nor the one passing it on', async () => {
+    db.workspace_departments[0].cc_routing_mode = 'least_busy';
+    const id = await heldByAnn();
+    await transfer(ANN, id, { to_agent_id: BOB });
+    const busy = { [ANN]: 0, [BOB]: 1, [CAN]: 5 } as Record<string, number>;
+    for (const p of db.call_center_agent_presence) p.active_call_count = busy[p.user_id as string] ?? 0;
+    const r = await transfer(BOB, id, TEAM);
+    expect(r.body.assigned_agent_id).toBe(CAN);
+    expect(callRow(id).transfer_from_agent_id).toBe(ANN);
+  });
+
+  it('once a colleague answered, they are the one on the call', async () => {
+    db.workspace_departments[0].cc_routing_mode = 'broadcast';
+    const id = await heldByAnn();
+    await transfer(ANN, id, { to_agent_id: BOB });
+    expect((await accept(BOB, id)).status).toBe(200);
+    expect((await transfer(LEAD, id, TEAM)).status).toBe(200);
+    expect(callRow(id).transfer_from_agent_id).toBe(BOB);
+    expect(await desk(BOB)).toEqual(NOTHING);
+    expect((await desk(ANN)).queue).toEqual([id]);
+  });
+
   it('a waiting call passed on stays a waiting call', async () => {
     db.call_center_settings[0].routing_mode = 'broadcast';
     const id = waitingCall();
@@ -472,5 +530,9 @@ describe('a call in progress handed over', () => {
     expect(entryOf(id)).toMatchObject({ state: 'queued', assigned_agent_id: BOB, accepted_at: null });
     expect((await desk(CAN)).queue).toEqual([id]);
     expect((await accept(CAN, id)).status).toBe(200);
+    // Nobody was on it; the one who answered it is.
+    db.workspace_departments[0].cc_routing_mode = 'broadcast';
+    expect((await transfer(LEAD, id, TEAM)).status).toBe(200);
+    expect(callRow(id).transfer_from_agent_id).toBe(CAN);
   });
 });

@@ -30,6 +30,7 @@ import { isAllowanceExhausted } from '../../server/services/ai-billing/errors.js
 import { DbJobQueueProvider } from '../../server/services/ai-kb/queue.js';
 import type { AiKbJobRow } from '../../server/services/ai-kb/types.js';
 import { envFlagEnabled, type ServerConfig } from '../../server/config.js';
+import { selfHostBillingUnlimited } from '../../server/lib/selfHostMode.js';
 import { aiKbFailure, type AiKbPublicErrorCode } from '../../server/services/ai-kb/dto.js';
 import { normalizeArticleHtml } from '../../server/services/ai-kb/htmlNormalize.js';
 import { workerLog } from './index.js';
@@ -466,7 +467,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     corsOrigins: ['*'],
     rateLimitWindowMs: 60000,
     rateLimitMax: 100,
-    selfHostBillingUnlimited: false,
+    selfHostBillingUnlimited: selfHostBillingUnlimited(),
     // Provider isolation: Core/worker never calls a provider directly, it
     // calls the AI Runtime. Without these the worker's AI calls fail with
     // `runtime_not_configured`.

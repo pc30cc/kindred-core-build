@@ -53,7 +53,11 @@ function buildApp() {
   app.use('/api/', abuseDetectionMiddleware());
   app.use(jsonBodyGate());
   app.use(jsonBodyParser());
-  app.post('/api/email-inbox/:workspaceId/attachments', express.raw({ type: '*/*', limit: '25mb' }), handler);
+  app.post([
+    '/api/email-inbox/:workspaceId/attachments',
+    '/internal/channels/media-ingest',
+    '/internal/channels/:mailbox/attachment-ingest',
+  ], express.raw({ type: '*/*', limit: '25mb' }), handler);
   app.all('*', handler);
   app.use((err: Error & { status?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     res.status(Number(err.status) || 500).json({ error: 'parser' });
@@ -222,10 +226,16 @@ describe('what is not parsed at all', () => {
     expect(Math.max(0, ...sizes)).toBeLessThan(1024);
   });
 
-  it('a .json file sent as raw bytes: its route gets the bytes', async () => {
-    const bytes = JSON.stringify({ hello: 'world' });
-    const res = await post('/api/email-inbox/ws-1/attachments?filename=a.json', bytes, { bearer: SESSION });
-    expect(res.body).toEqual({ ok: true, raw: true, size: bytes.length });
+  it.each([
+    '/api/email-inbox/ws-1/attachments',
+    '/internal/channels/yahoo/attachment-ingest',
+    '/internal/channels/gmail/attachment-ingest',
+    '/internal/channels/media-ingest',
+  ])('a .json file sent as raw bytes to %s: its route gets the bytes, valid JSON or not', async (path) => {
+    for (const bytes of [JSON.stringify({ hello: 'world' }), '{ not json']) {
+      const res = await post(`${path}?filename=a.json`, bytes, { bearer: SESSION });
+      expect(res.body).toEqual({ ok: true, raw: true, size: bytes.length });
+    }
   });
 });
 

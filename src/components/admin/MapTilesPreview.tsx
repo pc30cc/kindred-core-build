@@ -63,9 +63,13 @@ export function MapTilesPreview({
   useEffect(() => {
     const map = mapRef.current; const layer = layerRef.current;
     if (!map || !layer) return;
-    layer.options.attribution = attribution;
-    map.attributionControl?.removeAttribution(layer.getAttribution() || '');
-    if (attribution) map.attributionControl?.addAttribution(attribution);
+    // The credit on the map now is taken off before the new one is added.
+    const previous = layer.getAttribution() || '';
+    if (previous !== attribution) {
+      if (previous) map.attributionControl?.removeAttribution(previous);
+      layer.options.attribution = attribution;
+      if (attribution) map.attributionControl?.addAttribution(attribution);
+    }
     layer.options.minZoom = Math.max(0, minZoom || 0);
     layer.options.maxZoom = maxZoom || 19;
   }, [attribution, minZoom, maxZoom]);

@@ -31,6 +31,9 @@ import { deliveryErrorKey, deliveryStatusKey, failedDeliveries } from '@/feature
 import { invitationEnd } from '@/features/invitations/expiry';
 import { invitationErrorCode, invitationErrorKey } from '@/features/invitations/errors';
 import { listDepartments } from '@/lib/workspace-departments-api';
+import { httpStatusOf } from '@/lib/queryRetry';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
+import { ReadPending } from '@/components/common/ReadPending';
 
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -173,7 +176,7 @@ export function InvitationManagement({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [oneTimeLink, setOneTimeLink] = useState<string | null>(null);
 
-  const { data: members = [] } = useQuery({
+  const membersQuery = useQuery({
     queryKey: ['ws-members', workspaceId],
     queryFn: async () => {
       const { members: rows } = await api<{ members: Array<{ user_id: string; role: string }> }>(`/api/workspace-members?workspaceId=${workspaceId}`);
@@ -181,14 +184,15 @@ export function InvitationManagement({
     },
     enabled: !!workspaceId,
   });
+  const members = membersQuery.data;
 
   const myRole = useMemo(
-    () => members.find((m) => m.user_id === user?.id)?.role,
+    () => members?.find((m) => m.user_id === user?.id)?.role,
     [members, user?.id],
   );
   const canManage = myRole === 'owner' || myRole === 'admin';
 
-  const { data: invitations = [], isLoading, isError } = useQuery({
+  const { data: invitations = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['ws-invitations', workspaceId],
     queryFn: async () => {
       const { invitations: rows } = await api<{ invitations: InvitationRow[] }>(
@@ -292,6 +296,22 @@ export function InvitationManagement({
     else toast.error(t('invitations.toastCopyFailed'));
   };
 
+  // Who may manage is known from the members only: a list that could not be read is no refusal.
+  if (!members && httpStatusOf(membersQuery.error) !== 403) {
+    return (
+      <Card className="border-border/60">
+        <ReadPending
+          query={membersQuery}
+          skeleton={(
+            <div className="p-8 text-center" role="status" aria-label={t('common.loading')}>
+              <Loader2 className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
+            </div>
+          )}
+        />
+      </Card>
+    );
+  }
+
   if (!canManage) {
     return (
       <Card className="border-border/60 p-6" data-testid="invitations-forbidden">
@@ -330,7 +350,7 @@ export function InvitationManagement({
           <Loader2 className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
         </div>
       ) : isError ? (
-        <p className="p-8 text-center text-sm text-destructive">{t('invitations.errors.INTERNAL_ERROR')}</p>
+        <LoadFailed title={t('invitations.errors.INTERNAL_ERROR')} onRetry={refetch} />
       ) : scoped.length === 0 ? (
         <div className="py-12 text-center" data-testid="invitations-empty">
           <Mail className="mx-auto mb-3 h-8 w-8 text-muted-foreground/50" />
@@ -538,13 +558,14 @@ function StatusBadge({ status, archived }: { status: string; archived: boolean }
 
 function InvitationDetail({ invitationId, invitation }: { invitationId: string; invitation: InvitationRow }) {
   const { t, locale } = useTranslation();
-  const { data, isLoading } = useQuery({
+  const { data, isError, refetch } = useQuery({
     queryKey: invitationDetailKey(invitationId),
     queryFn: () => readInvitationDetail(invitationId),
   });
 
-  if (isLoading) {
-    return (
+  // The departments and the deliveries come with this read: neither is "none" before it.
+  if (!data) {
+    return isError ? <LoadFailed title={t('common.loadFailed')} onRetry={refetch} /> : (
       <div className="mt-3 rounded-md border border-border/60 p-3 text-xs text-muted-foreground">
         {t('invitations.loading')}
       </div>
@@ -729,11 +750,12 @@ export function InvitationFormDialog({
   const [pickedDepartments, setPickedDepartments] = useState<string[] | null>(null);
   const [touched, setTouched] = useState(false);
 
-  const { data: departments = [] } = useQuery({
+  const departmentList = useQuery({
     queryKey: ['ws-departments-list', workspaceId],
     queryFn: () => listDepartments(workspaceId),
     enabled: mode === 'customer_facing',
   });
+  const departments = departmentList.data ?? [];
 
   // An edit starts from the invitation's departments, so it waits for them:
   // what is saved replaces all of them. Read each time the form opens, never
@@ -746,6 +768,7 @@ export function InvitationFormDialog({
   });
   const departmentIds = pickedDepartments ?? detail.data?.departmentIds ?? [];
   const departmentsUnread = isEdit && mode === 'customer_facing' && !detail.data;
+  const unreadError = (departmentsUnread && detail.error) || (!departmentList.data && departmentList.error);
 
   const errors = {
     firstName: firstName.trim() ? '' : 'invitations.validationFirstName',
@@ -899,11 +922,11 @@ export function InvitationFormDialog({
               <Label className="text-xs">{t('invitations.fieldDepartments')}</Label>
               <div className="max-h-36 space-y-1 overflow-y-auto rounded-md border border-border/60 p-2"
                    data-testid="invitation-departments">
-                {departmentsUnread ? (
-                  detail.isError ? (
+                {departmentsUnread || !departmentList.data ? (
+                  unreadError ? (
                     <div className="flex items-center justify-between gap-2 p-2 text-xs text-destructive" role="alert">
-                      <span>{t(invitationErrorKey(detail.error))}</span>
-                      <Button type="button" variant="outline" size="sm" onClick={() => { void detail.refetch(); }}>
+                      <span>{t(invitationErrorKey(unreadError))}</span>
+                      <Button type="button" variant="outline" size="sm" onClick={() => { void (detail.isError ? detail : departmentList).refetch(); }}>
                         {t('common.retry')}
                       </Button>
                     </div>

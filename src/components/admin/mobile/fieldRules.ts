@@ -20,6 +20,3 @@ export const PACING_MAX = {
   ads_max_per_day: 20,
   ads_start_after_launches: 50,
 } as const;
-
-export const pacingInvalid = (value: number, key: keyof typeof PACING_MAX) =>
-  !Number.isInteger(value) || value < 0 || value > PACING_MAX[key];

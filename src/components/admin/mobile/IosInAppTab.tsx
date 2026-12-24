@@ -13,7 +13,7 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { Label } from '@/components/ui/label';
 import { SettingsSection, FieldGrid, SwitchField, SelectField, TextField } from '@/components/admin/settings/SettingsFields';
 import { ANDROID_LANGUAGES, type AndroidLanguage, type MobileAppSettings } from '@/hooks/useMobileApp';
-import { httpsInvalid, supportLinkInvalid } from './fieldRules';
+import { mobileProblems, useProblemWords } from '@/components/admin/settings/appProblems';
 
 /** As long as the server takes a Website name in one language. */
 const WEBSITE_LABEL_MAX = 40;
@@ -26,6 +26,7 @@ export function IosInAppTab({
   set: (patch: Partial<MobileAppSettings>) => void;
 }) {
   const { t } = useTranslation();
+  const words = useProblemWords(mobileProblems(draft));
   const websiteLabel = draft.ios_app_website_label ?? {};
 
   const setWebsiteLabel = (language: AndroidLanguage, value: string) => {
@@ -130,7 +131,7 @@ export function IosInAppTab({
             value={draft.ios_app_support_url ?? ''}
             placeholder="https://t.me/…"
             dir="ltr"
-            invalid={supportLinkInvalid(draft.ios_app_support_url)}
+            invalid={words('ios_app_support_url')}
             onChange={(value) => set({ ios_app_support_url: value || null })}
           />
           <TextField
@@ -139,7 +140,7 @@ export function IosInAppTab({
             value={draft.ios_app_website_url ?? ''}
             placeholder="https://…"
             dir="ltr"
-            invalid={httpsInvalid(draft.ios_app_website_url)}
+            invalid={words('ios_app_website_url')}
             onChange={(value) => set({ ios_app_website_url: value || null })}
           />
         </FieldGrid>

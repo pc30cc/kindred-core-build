@@ -9,6 +9,7 @@ import {
   SettingsSection, FieldGrid, TextField, SwitchField,
 } from '@/components/admin/settings/SettingsFields';
 import type { DesktopAppSettings } from '@/hooks/useDesktopApp';
+import { desktopProblems, useProblemWords } from '@/components/admin/settings/appProblems';
 
 export function DesktopBehaviourTab({
   draft,
@@ -18,6 +19,7 @@ export function DesktopBehaviourTab({
   set: (patch: Partial<DesktopAppSettings>) => void;
 }) {
   const { t } = useTranslation();
+  const words = useProblemWords(desktopProblems(draft));
 
   return (
     <div className="space-y-4">
@@ -39,7 +41,7 @@ export function DesktopBehaviourTab({
             hint={t('admin.desktopApp.behaviour.pollIntervalHint')}
             value={String(draft.poll_interval_seconds)}
             dir="ltr"
-            invalid={draft.poll_interval_seconds < 5 || draft.poll_interval_seconds > 300}
+            invalid={words('poll_interval_seconds')}
             onChange={(value) => set({ poll_interval_seconds: Number(value) || 0 })}
           />
           <TextField
@@ -49,7 +51,7 @@ export function DesktopBehaviourTab({
             value={String(draft.poll_interval_realtime_seconds)}
             dir="ltr"
             disabled={!draft.realtime_enabled}
-            invalid={draft.poll_interval_realtime_seconds < 15 || draft.poll_interval_realtime_seconds > 900}
+            invalid={words('poll_interval_realtime_seconds')}
             onChange={(value) => set({ poll_interval_realtime_seconds: Number(value) || 0 })}
           />
         </FieldGrid>

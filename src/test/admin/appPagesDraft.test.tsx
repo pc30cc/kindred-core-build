@@ -79,7 +79,7 @@ const saveBar = () => screen.queryByText(/common\.unsaved$/);
 beforeEach(() => { srv.puts = []; srv.down = false; srv.hold = false; srv.finish = null; });
 
 const PAGES: Array<[string, () => ReactNode, unknown, string, string, Row]> = [
-  ['Mobile', () => <MobileAppPage />, MOBILE_APP_DEFAULTS, 'admin.mobileApp.tabs.identity', 'bundle_id', { android_maintenance_enabled: true }],
+  ['Mobile', () => <MobileAppPage />, MOBILE_APP_DEFAULTS, 'admin.mobileApp.tabs.identity', 'marketing_url', { android_maintenance_enabled: true }],
   ['Windows', () => <DesktopAppPage />, DESKTOP_APP_DEFAULTS, 'admin.desktopApp.tabs.updates', 'download_url', { minimum_supported_version: '1.2.0' }],
   ['macOS', () => <MacosAppPage />, MACOS_APP_DEFAULTS, 'admin.macosApp.tabs.updates', 'download_url', { minimum_supported_version: '1.2.0' }],
 ];
@@ -146,6 +146,38 @@ it('marking an App Store requirement as done keeps the unsaved fields', async ()
   await waitFor(() => expect(srv.row.updated_at).toBe('ticked'));
   openTab('admin.mobileApp.tabs.identity');
   expect(await screen.findByDisplayValue('com.example.two')).toBeInTheDocument();
+});
+
+describe('a value the server would refuse', () => {
+  const P = 'adminPages.refusedFields.problems';
+
+  it.each([
+    ['Windows', () => <DesktopAppPage />, DESKTOP_APP_DEFAULTS, 'admin.desktopApp.tabs.updates', 'admin.desktopApp.tabs.behaviour', 'latest_version'],
+    ['Mobile', () => <MobileAppPage />, MOBILE_APP_DEFAULTS, 'admin.mobileApp.tabs.build', 'admin.mobileApp.tabs.identity', 'marketing_version'],
+  ] as const)('%s: a version that is none is told at its field, and holds the save back', async (_name, page, defaults, tab, other, field) => {
+    srv.row = { ...(defaults as unknown as Row), [field]: '7.7.7', checklist: {}, updated_at: 'v0' };
+    show(page());
+    await screen.findByRole('tab', { name: tab });
+    openTab(tab);
+    await type('7.7.7', 'abc');
+    const typed = screen.getByDisplayValue('abc');
+    expect(document.getElementById(typed.getAttribute('aria-describedby')!)).toHaveTextContent(`${P}.version`);
+    expect(screen.getByRole('button', { name: /common\.save$/ })).toBeDisabled();
+    // From another tab, the save bar leads to it.
+    openTab(other);
+    fireEvent.click(await screen.findByRole('button', { name: 'admin.macosApp.common.showIssue' }));
+    fireEvent.change(await screen.findByDisplayValue('abc'), { target: { value: '7.7.8' } });
+    save();
+    await waitFor(() => expect(srv.puts).toEqual([{ [field]: '7.7.8' }]));
+  });
+
+  it('one stored before the rule does not hold back the rest of the page', async () => {
+    srv.row = { ...(DESKTOP_APP_DEFAULTS as unknown as Row), latest_version: 'old', download_url: 'https://a.example.com', updated_at: 'v0' };
+    show(<DesktopAppPage />);
+    await type('https://a.example.com', 'https://b.example.com');
+    save();
+    await waitFor(() => expect(srv.puts).toEqual([{ download_url: 'https://b.example.com' }]));
+  });
 });
 
 describe('what could not be read is not "nothing here"', () => {

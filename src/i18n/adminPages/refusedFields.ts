@@ -23,6 +23,8 @@ export const adminRefusedFieldsEn = {
     tile_placeholder: 'The address has a placeholder the map cannot fill.',
     zoom_order: 'The smallest zoom cannot be above the largest one.',
     threshold_order: 'The critical limit cannot be below the warning one.',
+    version: 'Write a version in numbers and dots, like 1.4.0.',
+    support_link: 'Write a link that starts with https://, mailto: or tel:.',
   },
   tooManyTests: 'Too many tests in a short time. Wait a minute and try again.',
 };
@@ -47,6 +49,8 @@ export const adminRefusedFieldsFa: typeof adminRefusedFieldsEn = {
     tile_placeholder: 'این نشانی جای‌نگهداری دارد که نقشه نمی‌تواند پر کند.',
     zoom_order: 'کمترین بزرگ‌نمایی نمی‌تواند از بیشترین آن بیشتر باشد.',
     threshold_order: 'حد بحرانی نمی‌تواند از حد هشدار کمتر باشد.',
+    version: 'نسخه را با عدد و نقطه بنویسید، مانند \u20661.4.0\u2069.',
+    support_link: 'پیوندی بنویسید که با \u2066https://\u2069، \u2066mailto:\u2069 یا \u2066tel:\u2069 شروع شود.',
   },
   tooManyTests: 'در زمانی کوتاه آزمایش‌های زیادی انجام شد. یک دقیقه صبر کنید و دوباره امتحان کنید.',
 };
@@ -71,6 +75,8 @@ export const adminRefusedFieldsTr: typeof adminRefusedFieldsEn = {
     tile_placeholder: 'Adreste haritanın dolduramadığı bir yer tutucu var.',
     zoom_order: 'En küçük yakınlaştırma en büyüğünden yüksek olamaz.',
     threshold_order: 'Kritik sınır, uyarı sınırının altında olamaz.',
+    version: 'Sürümü sayı ve noktalarla yazın, örneğin 1.4.0.',
+    support_link: 'https://, mailto: veya tel: ile başlayan bir bağlantı yazın.',
   },
   tooManyTests: 'Kısa sürede çok fazla test yapıldı. Bir dakika bekleyip yeniden deneyin.',
 };

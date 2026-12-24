@@ -1312,7 +1312,8 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
     const r = await resolveEffectiveCallProvider(config, ws.workspace_id);
     providerId = r.id;
   } catch (e) {
-    return res.status(503).json({ error: 'provider_not_configured', message: String(e?.message || e) });
+    console.error('[call-widget/calls/request] provider_not_configured:', e);
+    return res.status(503).json({ error: 'provider_not_configured' });
   }
   // Concurrency / queue limit
   const sb = getServiceClient(config);
@@ -1335,7 +1336,9 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
   // Both ceilings may deny; first denial wins. Distinct denial shape
   // (error = 'plan_limit_reached' | 'plan_forbidden') so callers can
   // distinguish the two knobs.
+  // A plan or a count that could not be read is an outage to try again (503).
   const planConc = await checkPlanConcurrencyCeiling(config, ws.workspace_id);
+  if (planConc.reason === 'usage_unavailable') return res.status(503).json({ error: planConc.reason, capability: 'max_concurrent_calls', retryable: true });
   if (!planConc.allowed) {
     return res.status(planConc.reason === 'plan_limit_reached' ? 429 : 403).json(planConcurrencyDenialBody(planConc, { visitor: true }));
   }
@@ -1348,6 +1351,7 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
   // capability = 'max_call_minutes_per_month') so widget callers can
   // tell which ceiling fired.
   const planMins = await checkPlanMonthlyMinutesCeiling(config, ws.workspace_id);
+  if (planMins.reason === 'usage_unavailable') return res.status(503).json({ error: planMins.reason, capability: 'max_call_minutes_per_month', retryable: true });
   if (!planMins.allowed) {
     return res.status(planMins.reason === 'plan_limit_reached' ? 429 : 403).json(planMinutesDenialBody(planMins, { visitor: true }));
   }
@@ -1438,7 +1442,7 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
       department_id: chosenDepartmentId,
       call_type: dbCallType,
     });
-    return res.status(500).json({ error: 'call_create_failed', message: callErr?.message || 'insert_returned_no_row' });
+    return res.status(500).json({ error: 'call_create_failed' });
   }
 
   const place = await joinCallQueue(config, {
@@ -2015,7 +2019,10 @@ callWidgetRouter.post('/callbacks/request', async (req, res) => {
       ip_hash: ipHash,
     },
   }).select('*').maybeSingle();
-  if (error) return res.status(500).json({ error: 'callback_create_failed', message: error.message });
+  if (error) {
+    console.error('[call-widget/callbacks/request] callback_create_failed:', error.message);
+    return res.status(500).json({ error: 'callback_create_failed' });
+  }
   await publishQueueEvent(config, ws.workspace_id, 'callback_requested', { callback_id: data!.id });
   void notifyCallbackRequest(config, {
     workspaceId: ws.workspace_id,

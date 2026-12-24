@@ -39,8 +39,8 @@ type Dict = Record<string, unknown>;
 type Turn = { urls: string[]; username: string | null; credential: string | null };
 
 const relay = vi.hoisted(() => ({
-  /** What buildTokenNetworkBundle was asked: the call, the TTL and the request's probe header. */
-  asked: [] as Array<{ callId: string; ttl: number; probe: string | null; hasReq: boolean }>,
+  /** What buildTokenNetworkBundle was asked: the call, the TTL, the request's probe header and the member it is for. */
+  asked: [] as Array<{ callId: string; ttl: number; probe: string | null; hasReq: boolean; member?: string }>,
   turn: { urls: [] as string[], username: null as string | null, credential: null as string | null },
   icePolicy: 'all' as string,
   /** The builder's `countryLimited`: the stored relay names its countries. */
@@ -79,8 +79,8 @@ vi.mock('../../../server/services/calls/providerResolver.js', async (importOrigi
 });
 vi.mock('../../../server/services/calls/participantToken.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/calls/participantToken.js')>()),
-  buildTokenNetworkBundle: async (_config: unknown, callId: string, ttl: number, req?: { headers?: Dict } | null) => {
-    relay.asked.push({ callId, ttl, probe: (req?.headers?.['x-relay-probe'] as string | undefined) ?? null, hasReq: !!req });
+  buildTokenNetworkBundle: async (_config: unknown, callId: string, ttl: number, req?: { headers?: Dict } | null, member?: string) => {
+    relay.asked.push({ callId, ttl, probe: (req?.headers?.['x-relay-probe'] as string | undefined) ?? null, hasReq: !!req, member });
     if (relay.fail) throw new Error('call_rtc_endpoints unreadable');
     // As the builder answers: the stored row's other fields ride on `turn`.
     const turn = {
@@ -243,7 +243,7 @@ describe('the operator\'s accept (and the console\'s Reconnect, which accepts ag
     expect(r.body.turn).toEqual(RELAY);
     expect(r.body.ice_policy).toBe('all');
     expect(r.body.connect).toMatchObject({ supported: true, provider: 'livekit', turn: RELAY, ice_policy: 'all' });
-    expect(relay.asked).toEqual([{ callId: call.id, ttl: 3600, probe: 'operator-in-iran', hasReq: true }]);
+    expect(relay.asked).toEqual([{ callId: call.id, ttl: 3600, probe: 'operator-in-iran', hasReq: true, member: A }]);
     expect(Object.keys(r.body.turn!).sort()).toEqual(['credential', 'urls', 'username']);
     expect(r.text).not.toContain('countries');
     expect(r.text).not.toContain('static_secret_present');

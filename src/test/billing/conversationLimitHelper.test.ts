@@ -35,7 +35,7 @@ vi.mock("@supabase/supabase-js", () => ({
   }),
 }));
 
-import { enforceMaxConversationsLimit } from "../../../server/services/billing/conversationLimit";
+import { checkMaxConversationsAllowance, enforceMaxConversationsLimit } from "../../../server/services/billing/conversationLimit";
 import { clearEntitlementCache } from "../../../server/middleware/featureGating";
 
 function makeReqRes(body: Record<string, unknown> = { workspace_id: "ws-c" }) {
@@ -137,5 +137,30 @@ describe("enforceMaxConversationsLimit — runtime behavior", () => {
     expect(getStatus()).toBe(403);
     expect(rpcMock).toHaveBeenCalledTimes(1);
     expect(rpcMock.mock.calls[0][1]._workspace_id).toBe("ws-c");
+  });
+});
+
+describe("checkMaxConversationsAllowance — the same decision without a request", () => {
+  const config = { supabaseUrl: "http://stub", supabaseServiceRoleKey: "key" } as never;
+
+  beforeEach(() => {
+    rpcMock.mockReset();
+    counterRowMock.mockReset();
+    clearEntitlementCache();
+    rpcMock.mockResolvedValue({ data: { allowed: true, limit: 50, plan: "free" }, error: null });
+  });
+
+  it("allows below the cap and refuses at it", async () => {
+    counterRowMock.mockResolvedValue({ data: { conversations_count: 49 }, error: null });
+    expect(await checkMaxConversationsAllowance(config, "ws-c")).toMatchObject({ allowed: true, used: 49 });
+    counterRowMock.mockResolvedValue({ data: { conversations_count: 50 }, error: null });
+    expect(await checkMaxConversationsAllowance(config, "ws-c")).toMatchObject({ allowed: false, reason: "limit_reached" });
+  });
+
+  it("refuses, to be tried again, when the count cannot be read", async () => {
+    counterRowMock.mockResolvedValue({ data: null, error: { message: "connection lost" } });
+    expect(await checkMaxConversationsAllowance(config, "ws-c")).toEqual({
+      allowed: false, reason: "usage_unavailable", retryable: true, plan: "free",
+    });
   });
 });

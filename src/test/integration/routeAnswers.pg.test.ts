@@ -44,7 +44,7 @@ suite('what the routes answer to a request they cannot carry out', () => {
   const ws = randomUUID();
   const unknown = randomUUID();
   const tokens: Record<string, string> = {};
-  const send = (method: 'get' | 'post' | 'patch' | 'delete', path: string, body?: object, user = owner) => {
+  const send = (method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, body?: object, user = owner) => {
     const r = request(app)[method](path).set({ Authorization: `Bearer ${tokens[user]}` });
     return body === undefined ? r : r.send(body);
   };
@@ -164,6 +164,16 @@ suite('what the routes answer to a request they cannot carry out', () => {
       for (const res of results) expectAnswer(res, 200);
       expect(await q(`SELECT play_sound FROM public.user_notification_prefs WHERE user_id = $1 AND platform = 'web'`, [owner]))
         .toEqual([{ play_sound: false }]);
+    });
+
+    it('two first saves of one language of the branding at once both land, a later one keeps the rest', async () => {
+      const path = '/api/admin/management/platform-branding-localized';
+      const results = await Promise.all(Array.from({ length: 4 }, () => send('put', path, { locale: 'de', meta_title: 'Titel' }, superAdmin)));
+      for (const res of results) expectAnswer(res, 200);
+      const later = await send('put', path, { locale: 'de', platform_name: 'Marke' }, superAdmin);
+      expect(later.body.branding).toMatchObject({ locale: 'de', platform_name: 'Marke', meta_title: 'Titel' });
+      expect(await q(`SELECT platform_name, meta_title FROM public.platform_branding_localized WHERE locale = 'de'`))
+        .toEqual([{ platform_name: 'Marke', meta_title: 'Titel' }]);
     });
 
     it("an operator's first two availability changes at once both land", async () => {

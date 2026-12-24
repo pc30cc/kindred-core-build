@@ -127,8 +127,9 @@ edition), and the frontend image serves them from `/downloads/` (no caching, a
 hard 404 rather than the SPA page — see `nginx.conf.template`). The Traefik
 rules above leave each brand's own `.apk` alone for that reason, and send the
 other brand's (`/downloads/Webyar-*` on app.respok.app, `/downloads/RESPOK-*` on
-app.webyar.ai) here, where it answers 404. The frontend Dockerfiles fail the
-build if WebYar's APK is missing.
+app.webyar.ai) here, where it answers 404. The frontend build
+leaves the other brand's APK and sidecar out, and its image fails if its own
+APK is missing or the other's is there (`scripts/build/assertDist.mjs`).
 
 | | WebYar | RESPOK |
 | --- | --- | --- |

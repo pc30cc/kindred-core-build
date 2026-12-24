@@ -30,6 +30,7 @@ import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { uploadFile, deleteFile, uploadForOwner, deleteForOwner } from '../services/storage/index.js';
 import { createStorageUrlResolver, hydrateUserAvatars } from '../services/storage/urlResolver.js';
 import { userAvatarKey, workspaceBrandingKey } from '../services/storage/keys.js';
+import { imageTypeOfBytes } from '../services/storage/imageBytes.js';
 import { resolveVisitorGeo } from '../services/geo/index.js';
 import { hashIp, getClientIp } from '../utils/clientIp.js';
 import { issueVerificationEmail } from '../services/auth-email.js';
@@ -242,14 +243,6 @@ const avatarSchema = z.object({
   fileName: z.string().max(160).optional(),
 });
 
-function extFromContentType(ct: string): string {
-  const m = ct.toLowerCase();
-  if (m.includes('png')) return 'png';
-  if (m.includes('webp')) return 'webp';
-  if (m.includes('gif')) return 'gif';
-  return 'jpg';
-}
-
 interface ProfileRow {
   id: string;
   email: string;
@@ -354,17 +347,18 @@ accountRouter.post('/avatar', async (req, res) => {
     if (buffer.length > 10 * 1024 * 1024) {
       return res.status(413).json({ error: 'Avatar must be smaller than 10 MB' });
     }
+    const image = imageTypeOfBytes(buffer);
+    if (!image) return res.status(415).json({ error: 'unsupported_image_type' });
 
     const existingProfile = await ensureProfileRow(config, user);
 
-    const ext = extFromContentType(parsed.data.contentType);
-    const fileKey = userAvatarKey({ userId: user.id, ext });
+    const fileKey = userAvatarKey({ userId: user.id, ext: image.ext });
 
     const result = await uploadForOwner(config, {
       owner: { kind: 'user', userId: user.id },
       fileKey,
       data: buffer,
-      contentType: parsed.data.contentType,
+      contentType: image.mime,
     });
 
     if (!result.success || !result.url) {
@@ -896,7 +890,7 @@ accountRouter.post('/workspace-icon', async (req, res) => {
       return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten().fieldErrors });
     }
 
-    const { workspaceId, contentType } = parsed.data;
+    const { workspaceId } = parsed.data;
     // Also answers 403 seat_locked for a seat the plan paused (simple billing
     // phase 4). Storage over the limit takes no new file (the icon counts
     // toward storage_mb), only while billing locks are on.
@@ -907,17 +901,18 @@ accountRouter.post('/workspace-icon', async (req, res) => {
     if (buffer.length > 5 * 1024 * 1024) {
       return res.status(413).json({ error: 'Icon must be smaller than 5 MB' });
     }
+    const image = imageTypeOfBytes(buffer);
+    if (!image) return res.status(415).json({ error: 'unsupported_image_type' });
 
     if (!(await storageUploadAllowed(config, workspaceId, res))) return;
 
-    const ext = extFromContentType(contentType);
-    const fileKey = workspaceBrandingKey({ workspaceId, fileName: `icon-${Date.now()}.${ext}` });
+    const fileKey = workspaceBrandingKey({ workspaceId, fileName: `icon-${Date.now()}.${image.ext}` });
 
     const result = await uploadForOwner(config, {
       owner: { kind: 'workspace', workspaceId },
       fileKey,
       data: buffer,
-      contentType,
+      contentType: image.mime,
     });
     if (!result.success || !result.url) {
       return res.status(500).json({ error: result.error || 'Upload failed' });

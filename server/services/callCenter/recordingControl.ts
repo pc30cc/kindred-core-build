@@ -21,6 +21,7 @@ import {
   getPlatformCallCenterSettings,
 } from './settings.js';
 import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
+import { isUnreadableEntitlementReason } from '../billing/entitlementParse.js';
 import { resolveUsage } from '../billing/usageResolvers.js';
 import { CallProviderNotReadyError } from '../calls/providers/types.js';
 import { RecordingStartRefused, claimRecordingStart, isRecordingRunning, recordingIdOf } from '../calls/recordingStart.js';
@@ -41,7 +42,10 @@ export type RecordingControlError =
   | 'recording_start_failed'
   | 'recording_stop_failed'
   | 'recording_count_limit_reached'
-  | 'recording_storage_limit_reached';
+  | 'recording_storage_limit_reached'
+  // The plan or its usage could not be read: 503, to be tried again.
+  | 'entitlement_status_unavailable'
+  | 'usage_status_unavailable';
 
 export class RecordingControlException extends Error {
   constructor(
@@ -53,6 +57,15 @@ export class RecordingControlException extends Error {
     this.name = 'RecordingControlException';
   }
 }
+
+/** checkEntitlementFromDB, where a ceiling that could not be read refuses the start and never reads as "no limit". */
+const readableEntitlement: typeof checkEntitlementFromDB = async (...args) => {
+  const ent = await checkEntitlementFromDB(...args);
+  if (isUnreadableEntitlementReason(ent.reason)) {
+    throw new RecordingControlException('entitlement_status_unavailable', 503, ent.reason);
+  }
+  return ent;
+};
 
 interface CallRow {
   id: string;
@@ -271,7 +284,7 @@ export async function startCallCenterRecording(
   // Plan-level numeric ceilings — count + storage. Lifetime occupancy
   // semantics (deletes free capacity). -1 = unlimited.
   try {
-    const countEnt = await checkEntitlementFromDB(
+    const countEnt = await readableEntitlement(
       config.supabaseUrl,
       config.supabaseServiceRoleKey,
       args.workspaceId,
@@ -286,8 +299,9 @@ export async function startCallCenterRecording(
           `limit=${countEnt.limit} used=${usage.value}`,
         );
       }
+      if (!usage.supported) throw new RecordingControlException('usage_status_unavailable', 503, usage.reasonIfUnsupported);
     }
-    const sizeEnt = await checkEntitlementFromDB(
+    const sizeEnt = await readableEntitlement(
       config.supabaseUrl,
       config.supabaseServiceRoleKey,
       args.workspaceId,
@@ -307,13 +321,14 @@ export async function startCallCenterRecording(
           `limit_mb=${limitMb} used_mb=${usage.value}`,
         );
       }
+      if (!usage.supported) throw new RecordingControlException('usage_status_unavailable', 503, usage.reasonIfUnsupported);
     }
   } catch (e: unknown) {
     if (e instanceof RecordingControlException) throw e;
     // Fail-closed on entitlement RPC errors.
     throw new RecordingControlException(
-      'recording_disabled',
-      403,
+      'entitlement_status_unavailable',
+      503,
       `entitlement_check_failed:${errMessage(e)}`,
     );
   }

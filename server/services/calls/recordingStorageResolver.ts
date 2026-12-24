@@ -50,8 +50,13 @@ export function mapLiveKitRecordingStorage(rs: LiveKitRecordingStorage): Storage
   };
 }
 
-/** Resolves the current LiveKit recording_storage config as a StorageConfig. Throws RecordingStorageNotConfigured if unset. */
+/**
+ * Resolves the current LiveKit recording_storage config as a StorageConfig.
+ * Throws RecordingStorageNotConfigured if unset, and another error when the
+ * settings could not be read: a file is never looked for, or taken as gone,
+ * on a guess.
+ */
 export async function resolveRecordingStorageConfig(config: ServerConfig): Promise<StorageConfig> {
-  const lk = await loadLiveKitConfig(config);
+  const lk = await loadLiveKitConfig(config, false, { strict: true });
   return mapLiveKitRecordingStorage(lk.recording_storage);
 }

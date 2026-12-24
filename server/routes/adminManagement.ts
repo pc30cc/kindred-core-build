@@ -1158,19 +1158,12 @@ adminManagementRouter.put('/platform-branding-localized', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
   const sb = getServiceClient(serverConfigOf(req));
   const payload = { ...parsed.data, updated_at: new Date().toISOString() };
-  const { data: existing } = await sb
+  // One row per language: two first saves of one at once both land.
+  const { data, error } = await sb
     .from('platform_branding_localized')
-    .select('id')
-    .eq('locale', parsed.data.locale)
+    .upsert(payload, { onConflict: 'locale' })
+    .select()
     .maybeSingle();
-  const { data, error } = existing
-    ? await sb
-        .from('platform_branding_localized')
-        .update(payload)
-        .eq('id', (existing as { id: string }).id)
-        .select()
-        .maybeSingle()
-    : await sb.from('platform_branding_localized').insert(payload).select().maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
   // platform_name is the widget's powered-by brand and platform_display_name.
   invalidatePlatformPublicConfig();

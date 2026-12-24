@@ -30,6 +30,7 @@ vi.mock('../../../server/supabase.js', async () => {
 const { adminStorageProvidersRouter, __resetStorageAdminRateLimit } =
   await import('../../../server/routes/adminStorageProviders.js');
 const { syncStorageReplica } = await import('../../../server/services/storage/index.js');
+const { PROVIDER_SCHEMAS } = await import('../../features/providers/schemas');
 
 // ── Minimal express harness ──────────────────────────────────────
 
@@ -302,5 +303,22 @@ describe('POST /:providerName/primary — promotion gate', () => {
     // Distinctive values: a two-letter one ('sk') also matched random temp-dir names.
     expect(JSON.stringify(res.body)).not.toContain(MIRROR_ACCESS_KEY);
     expect(JSON.stringify(res.body)).not.toContain(MIRROR_SECRET_KEY);
+  });
+
+  it('returns no field any storage vendor takes as a password, a connection string included', async () => {
+    const fields = PROVIDER_SCHEMAS.storage.vendors.flatMap((vendor) => vendor.fields.filter((f) => f.type === 'password').map((f) => f.key));
+    const secrets = [...new Set([...fields, 'connection_string'])];
+    const pool = runtimeConfig.get('storage_provider_pool') as { providers: Record<string, { config: Record<string, string> }> };
+    pool.providers.s3.config = { bucket: 'mirror', region: 'us-east-1', ...Object.fromEntries(secrets.map((key) => [key, `stored-${key}`])) };
+
+    const res = await call('get', '/', {}, undefined);
+    const mirror = (res.body as { providers: { name: string; config: Record<string, unknown>; secretKeys: string[] }[] }).providers.find((p) => p.name === 's3')!;
+    expect(mirror.config).toEqual({ bucket: 'mirror', region: 'us-east-1' });
+    expect([...mirror.secretKeys].sort()).toEqual([...secrets].sort());
+
+    // The form never had them, so a save leaves them blank: they stay.
+    const saved = await call('put', '/:providerName', { providerName: 's3' }, { config: { bucket: 'mirror', region: 'us-east-1', connection_string: '' } });
+    expect(saved.statusCode).toBe(200);
+    expect((getEntry('s3') as { config: Record<string, string> }).config.connection_string).toBe('stored-connection_string');
   });
 });

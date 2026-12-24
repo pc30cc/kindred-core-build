@@ -19,7 +19,7 @@ import { assignedPlanApplies, type SubscriptionPlanState } from '../services/bil
 import { getTrustedGateWorkspaceId, isVisitorGateCaller } from './gateWorkspace.js';
 import { invalidateLocal, onInvalidate } from '../lib/cacheBus.js';
 
-interface EntitlementResult {
+export interface EntitlementResult {
   allowed: boolean;
   limit?: number;
   plan?: string;

@@ -95,11 +95,10 @@ interface InviteApiBody {
 /**
  * Phase 0.4 — no invitation mutation may leave the UI stuck. A rejected fetch,
  * an aborted request, a non-JSON body or a 5xx all resolve to a normal result
- * with `transportUnknown = true`, so the caller can re-enable its button and
- * RETRY WITH THE SAME requestId (the server may already have committed).
- * `notYet` covers those and the two refusals that pass by themselves: too many
- * requests, and the same request still running. None of them says anything
- * about the invitation.
+ * with `notYet = true`, so the caller can re-enable its button and RETRY WITH
+ * THE SAME requestId (the server may already have committed). So do the two
+ * refusals that pass by themselves: too many requests, and the same request
+ * still running. None of them says anything about the invitation or the code.
  */
 async function postJson(path: string, body: unknown, timeoutMs = 30_000) {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -114,12 +113,11 @@ async function postJson(path: string, body: unknown, timeoutMs = 30_000) {
     });
     let data: InviteApiBody = {};
     try { data = (await res.json()) as InviteApiBody; } catch { data = {}; }
-    const transportUnknown = res.status >= 500;
-    const notYet = transportUnknown || res.status === 429 || data?.error === 'IDEMPOTENCY_IN_PROGRESS';
-    return { ok: res.ok, status: res.status, data, transportUnknown, notYet } as const;
+    const notYet = res.status >= 500 || res.status === 429 || data?.error === 'IDEMPOTENCY_IN_PROGRESS';
+    return { ok: res.ok, status: res.status, data, notYet } as const;
   } catch {
     // Network rejection / abort / timeout: outcome genuinely unknown.
-    return { ok: false, status: 0, data: {} as InviteApiBody, transportUnknown: true, notYet: true } as const;
+    return { ok: false, status: 0, data: {} as InviteApiBody, notYet: true } as const;
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -250,9 +248,9 @@ export default function InvitePage() {
       requestIds.reset('otp_request');
       otpDeliveredRef.current = false;
     }
-    let ok = false; let status = 0; let transportUnknown = false;
+    let ok = false; let status = 0; let notYet = false;
     try {
-      ({ ok, status, transportUnknown } = await postJson('/api/workspace-invitations/otp/request', {
+      ({ ok, status, notYet } = await postJson('/api/workspace-invitations/otp/request', {
         requestId: requestIds.get('otp_request'),
         token: tokenRef.current,
         purpose: purposeRef.current,
@@ -262,14 +260,8 @@ export default function InvitePage() {
       setOtpSending(false);
     }
     if (!ok) {
-      if (transportUnknown) {
-        // Outcome unknown: keep the SAME requestId so the retry is a replay.
-        toast.error(t('invite.networkError'));
-        return;
-      }
-      toast.error(status === 429
-        ? t('invite.otpRateLimited')
-        : t('invite.otpFailed'));
+      // Outcome unknown: keep the SAME requestId so the retry is a replay.
+      toast.error(notYet ? notYetText(status) : t('invite.otpFailed'));
       return;
     }
     otpDeliveredRef.current = true;
@@ -278,20 +270,14 @@ export default function InvitePage() {
 
   const verifyOtp = async () => {
     if (!tokenRef.current) return;
-    const { ok, status, transportUnknown } = await postJson('/api/workspace-invitations/otp/verify', {
+    const { ok, status, notYet } = await postJson('/api/workspace-invitations/otp/verify', {
       requestId: requestIds.get('otp_verify', `code-rev:${rev('otp_verify')}`),
       token: tokenRef.current,
       purpose: purposeRef.current,
       code: otpCode,
     });
     if (!ok) {
-      if (transportUnknown) {
-        toast.error(t('invite.networkError'));
-        return;
-      }
-      toast.error(status === 429
-        ? t('invite.otpRateLimited')
-        : t('invite.otpInvalid'));
+      toast.error(notYet ? notYetText(status) : t('invite.otpInvalid'));
       return;
     }
     setOtpCode('');

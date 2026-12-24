@@ -54,6 +54,8 @@ vi.mock('@/features/invitations/requestIds', async (orig) => {
 });
 
 import InvitePage from '../pages/auth/InvitePage';
+import { toast } from '@/lib/toast';
+import en from '@/i18n/locales/en';
 
 const PREVIEW_OK = {
   preview: { workspace_name: 'Acme', role: 'agent', masked_email: 'a***@x.io', account_exists: false, requires_otp: true },
@@ -183,6 +185,21 @@ describe('InvitePage transport recovery and request-id hygiene', () => {
     await waitFor(() => expect(logins).toBe(1));
     fireEvent.click(await screen.findByRole('button', { name: /go to login/i }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/auth/login?invited=1'));
+  });
+
+  it('does not call a code wrong while its first check still runs (pressed twice)', async () => {
+    let checks = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (!url.endsWith('/otp/verify')) return jsonResponse(PREVIEW_OK);
+      checks += 1;
+      return checks === 1 ? jsonResponse({ error: 'IDEMPOTENCY_IN_PROGRESS' }, 409) : jsonResponse({ error: 'OTP_INVALID' }, 400);
+    }));
+    render(<InvitePage />);
+    fireEvent.change(await screen.findByLabelText(/code/i), { target: { value: CODE } });
+    fireEvent.click(screen.getByRole('button', { name: /verify/i }));
+    await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith(en.invite.networkError));
+    fireEvent.click(screen.getByRole('button', { name: /verify/i }));
+    await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith(en.invite.otpInvalid));
   });
 
   it('says a dead invitation is dead', async () => {

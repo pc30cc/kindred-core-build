@@ -16,9 +16,13 @@ vi.mock("../../../server/middleware/featureGating.js", () => ({
   },
 }));
 
-const plane: { value: any } = { value: { retention_default_days: 30 } };
+const plane: { value: any; unreadable?: boolean } = { value: { retention_default_days: 30 } };
 vi.mock("../../../server/services/calls/controlPlane.js", () => ({
-  loadCallControlPlane: async () => plane.value,
+  // As the real one: a failed read answers with the built-in settings, unless strict.
+  loadCallControlPlane: async (_config: unknown, _refresh?: boolean, opts: { strict?: boolean } = {}) => {
+    if (plane.unreadable && opts.strict) throw new Error("connection lost");
+    return plane.unreadable ? { retention_default_days: 30 } : plane.value;
+  },
 }));
 
 import {
@@ -33,6 +37,7 @@ describe("recording_retention_days — effective resolver", () => {
   beforeEach(() => {
     ent.value = { allowed: true, limit: 30, plan: "pro" };
     plane.value = { retention_default_days: 30 };
+    plane.unreadable = false;
   });
 
   it("uses workspace/plan limit when present", async () => {
@@ -58,6 +63,17 @@ describe("recording_retention_days — effective resolver", () => {
     ]) {
       ent.value = answer;
       expect(await resolveEffectiveRecordingRetentionDays(cfg, WS), answer.reason).toBeNull();
+    }
+  });
+
+  it("knows none either while the platform's default cannot be read: never the built-in one", async () => {
+    for (const answer of [{ allowed: false, plan: "none", reason: "no_plan_found" }, { allowed: true, plan: "pro" }]) {
+      ent.value = answer;
+      plane.unreadable = true;
+      expect(await resolveEffectiveRecordingRetentionDays(cfg, WS)).toBeNull();
+      plane.unreadable = false;
+      plane.value = { retention_default_days: 90 };
+      expect(await resolveEffectiveRecordingRetentionDays(cfg, WS)).toEqual({ days: 90, source: "control_plane_default" });
     }
   });
 

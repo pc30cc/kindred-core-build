@@ -14457,6 +14457,7 @@ const tr: TranslationKeys = {
       trackedKeywords: 'Takip Edilen Anahtar Kelimeler',
       avgPosition: 'Ort. Sıralama',
       inTop10: 'İlk 10\'da',
+      checkNow: 'Sıralamayı şimdi kontrol et',
       addKeyword: 'Anahtar Kelime Ekle',
       addKeywordPlaceholder: 'Takip edilecek bir anahtar kelime girin…',
       columnKeyword: 'Anahtar Kelime',

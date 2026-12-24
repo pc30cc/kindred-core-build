@@ -46,6 +46,8 @@ import { NewerRunNote } from './RunNotice';
 import { findSection, findLeaf } from './seoNavTree';
 import { prettyUrl } from '@/lib/prettyUrl';
 import { ADDRESS } from './address';
+import { WebLink } from './WebLink';
+import { ReadPending } from '@/components/common/ReadPending';
 import { unread } from './unread';
 
 function explorerErrorMessage(err: unknown, t: (k: TranslationKey, params?: Record<string, string>) => string): string {
@@ -181,6 +183,7 @@ function DomainHeading({ domain }: { domain: string }) {
         href={`https://${domain}`}
         target="_blank"
         rel="noreferrer"
+        aria-label={domain}
         className="text-muted-foreground transition-colors hover:text-foreground"
       >
         <ExternalLink className="h-3.5 w-3.5" />
@@ -501,9 +504,9 @@ function ExplorerBacklinksView({ workspaceId, domain }: { workspaceId: string; d
 
           <Card>
             <CardContent className="pt-6">
-              {resultsQuery.isLoading ? (
-                <SkeletonTable rows={8} columns={4} />
-              ) : (resultsQuery.data?.backlinks.length || 0) === 0 ? (
+              {!resultsQuery.data ? (
+                <ReadPending query={resultsQuery} skeleton={<SkeletonTable rows={8} columns={4} />} />
+              ) : resultsQuery.data.backlinks.length === 0 ? (
                 <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.explorer.noData')}</p>
               ) : (
                 <Table>
@@ -516,10 +519,10 @@ function ExplorerBacklinksView({ workspaceId, domain }: { workspaceId: string; d
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {(resultsQuery.data?.backlinks || []).map((b) => (
+                    {resultsQuery.data.backlinks.map((b) => (
                       <TableRow key={b.id}>
                         <TableCell {...ADDRESS} className="max-w-[280px] truncate font-medium rtl:text-end" title={prettyUrl(b.source_url)}>
-                          <a href={b.source_url} target="_blank" rel="noreferrer" className="hover:underline">{b.source_domain}</a>
+                          <WebLink href={b.source_url}>{b.source_domain}</WebLink>
                         </TableCell>
                         <TableCell className="max-w-[240px] truncate text-muted-foreground">{b.anchor_text || '—'}</TableCell>
                         <TableCell className="text-end tabular-nums">{b.domain_rank ?? '—'}</TableCell>
@@ -598,13 +601,13 @@ function ExplorerReferringDomainsView({ workspaceId, domain }: { workspaceId: st
 
 function ExplorerReferringDomainsTable({ workspaceId, scanId }: { workspaceId: string; scanId: string }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useExplorerReferringDomains(workspaceId, scanId, { limit: 100 });
+  const query = useExplorerReferringDomains(workspaceId, scanId, { limit: 100 });
   return (
     <Card>
       <CardContent className="pt-6">
-        {isLoading ? (
-          <SkeletonTable rows={8} columns={3} />
-        ) : (data?.rows.length || 0) === 0 ? (
+        {!query.data ? (
+          <ReadPending query={query} skeleton={<SkeletonTable rows={8} columns={3} />} />
+        ) : query.data.rows.length === 0 ? (
           <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.explorer.noData')}</p>
         ) : (
           <Table>
@@ -617,7 +620,7 @@ function ExplorerReferringDomainsTable({ workspaceId, scanId }: { workspaceId: s
               </TableRow>
             </TableHeader>
             <TableBody>
-              {(data?.rows || []).map((r) => (
+              {query.data.rows.map((r) => (
                 <TableRow key={r.domain}>
                   <TableCell {...ADDRESS} className="max-w-[280px] truncate font-medium rtl:text-end">
                     <a href={`https://${r.domain}`} target="_blank" rel="noreferrer" className="hover:underline">{r.domain}</a>
@@ -645,13 +648,13 @@ function ExplorerTopPagesView({ workspaceId, domain }: { workspaceId: string; do
 
 function ExplorerTopPagesTable({ workspaceId, scanId }: { workspaceId: string; scanId: string }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useExplorerTopPages(workspaceId, scanId, { limit: 100 });
+  const query = useExplorerTopPages(workspaceId, scanId, { limit: 100 });
   return (
     <Card>
       <CardContent className="pt-6">
-        {isLoading ? (
-          <SkeletonTable rows={8} columns={3} />
-        ) : (data?.rows.length || 0) === 0 ? (
+        {!query.data ? (
+          <ReadPending query={query} skeleton={<SkeletonTable rows={8} columns={3} />} />
+        ) : query.data.rows.length === 0 ? (
           <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.explorer.noData')}</p>
         ) : (
           <Table>
@@ -664,10 +667,10 @@ function ExplorerTopPagesTable({ workspaceId, scanId }: { workspaceId: string; s
               </TableRow>
             </TableHeader>
             <TableBody>
-              {(data?.rows || []).map((r) => (
+              {query.data.rows.map((r) => (
                 <TableRow key={r.url}>
                   <TableCell {...ADDRESS} className="max-w-[320px] truncate font-medium rtl:text-end" title={prettyUrl(r.url)}>
-                    <a href={r.url} target="_blank" rel="noreferrer" className="hover:underline">{prettyUrl(r.url)}</a>
+                    <WebLink href={r.url}>{prettyUrl(r.url)}</WebLink>
                   </TableCell>
                   <TableCell className="text-end tabular-nums">{formatCompact(r.backlinkCount)}</TableCell>
                   <TableCell className="text-end tabular-nums text-muted-foreground">{formatCompact(r.referringDomainCount)}</TableCell>
@@ -727,9 +730,9 @@ function ExplorerKeywordsView({ workspaceId, domain }: { workspaceId: string; do
           <SearchMarketNote />
           <Card>
             <CardContent className="pt-6">
-              {resultsQuery.isLoading ? (
-                <SkeletonTable rows={8} columns={5} />
-              ) : (resultsQuery.data?.results.length || 0) === 0 ? (
+              {!resultsQuery.data ? (
+                <ReadPending query={resultsQuery} skeleton={<SkeletonTable rows={8} columns={5} />} />
+              ) : resultsQuery.data.results.length === 0 ? (
                 <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.explorer.noData')}</p>
               ) : (
                 <Table>
@@ -743,7 +746,7 @@ function ExplorerKeywordsView({ workspaceId, domain }: { workspaceId: string; do
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {(resultsQuery.data?.results || []).map((k) => (
+                    {resultsQuery.data.results.map((k) => (
                       <TableRow key={k.id}>
                         <TableCell className="max-w-[260px] truncate font-medium" title={k.keyword}>{k.keyword}</TableCell>
                         <TableCell className="text-end tabular-nums">{k.search_volume ?? '—'}</TableCell>
@@ -752,7 +755,7 @@ function ExplorerKeywordsView({ workspaceId, domain }: { workspaceId: string; do
                         </TableCell>
                         <TableCell className="text-end tabular-nums">{k.traffic_estimate ?? '—'}</TableCell>
                         <TableCell {...ADDRESS} className="max-w-[220px] truncate text-muted-foreground rtl:text-end" title={prettyUrl(k.ranking_url) || undefined}>
-                          {k.ranking_url ? <a href={k.ranking_url} target="_blank" rel="noreferrer" className="hover:underline">{prettyUrl(k.ranking_url)}</a> : '—'}
+                          {k.ranking_url ? <WebLink href={k.ranking_url}>{prettyUrl(k.ranking_url)}</WebLink> : '—'}
                         </TableCell>
                       </TableRow>
                     ))}
@@ -810,9 +813,9 @@ function ExplorerCompetingDomainsView({ workspaceId, domain }: { workspaceId: st
           <SearchMarketNote />
           <Card>
             <CardContent className="pt-6">
-              {resultsQuery.isLoading ? (
-                <SkeletonTable rows={8} columns={3} />
-              ) : (resultsQuery.data?.results.length || 0) === 0 ? (
+              {!resultsQuery.data ? (
+                <ReadPending query={resultsQuery} skeleton={<SkeletonTable rows={8} columns={3} />} />
+              ) : resultsQuery.data.results.length === 0 ? (
                 <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.explorer.noData')}</p>
               ) : (
                 <Table>
@@ -824,7 +827,7 @@ function ExplorerCompetingDomainsView({ workspaceId, domain }: { workspaceId: st
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {(resultsQuery.data?.results || []).map((c) => (
+                    {resultsQuery.data.results.map((c) => (
                       <TableRow key={c.id}>
                         <TableCell {...ADDRESS} className="max-w-[280px] truncate font-medium rtl:text-end">
                           <a href={`https://${c.domain}`} target="_blank" rel="noreferrer" className="hover:underline">{c.domain}</a>

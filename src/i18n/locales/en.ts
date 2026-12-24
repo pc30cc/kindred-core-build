@@ -14477,6 +14477,7 @@ const en = {
       trackedKeywords: 'Tracked Keywords',
       avgPosition: 'Avg. Position',
       inTop10: 'In Top 10',
+      checkNow: 'Check the rank now',
       addKeyword: 'Add Keyword',
       addKeywordPlaceholder: 'Enter a keyword to track…',
       columnKeyword: 'Keyword',

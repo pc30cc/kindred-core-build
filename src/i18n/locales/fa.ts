@@ -14455,6 +14455,7 @@ const fa: TranslationKeys = {
       trackedKeywords: 'کلمات کلیدی تحت پایش',
       avgPosition: 'میانگین رتبه',
       inTop10: 'در ۱۰ نتیجه برتر',
+      checkNow: 'بررسی رتبه همین حالا',
       addKeyword: 'افزودن کلمه کلیدی',
       addKeywordPlaceholder: 'کلمه کلیدی برای پایش وارد کنید…',
       columnKeyword: 'کلمه کلیدی',

@@ -29,6 +29,7 @@ import {
   AlertDialog, AlertDialogTrigger, AlertDialogContent, AlertDialogHeader, AlertDialogTitle,
   AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
 } from '@/components/ui/alert-dialog';
+import { Skeleton } from '@/components/ui/skeleton';
 import { SkeletonStats, SkeletonTable } from '@/components/common/Skeletons';
 import { ReadPending } from '@/components/common/ReadPending';
 import { PlanLockedOverlay } from '@/components/plan/PlanLockedOverlay';
@@ -500,11 +501,11 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
   const { data: settingsData } = useBrandRadarSettings(workspaceId);
   const limitsQuery = useBrandRadarLimits(workspaceId);
   const limitsData = limitsQuery.data;
-  const { data: sitesData } = useSeoSites(workspaceId);
+  const sitesQuery = useSeoSites(workspaceId);
   const saveSettings = useSaveBrandRadarSettings(workspaceId);
 
   const settings = settingsData?.settings;
-  const sites = sitesData?.sites || [];
+  const sites = sitesQuery.data?.sites || [];
   // A limit that was not read holds nothing back here: the server refuses what is over it.
   const maxCompetitors = limitsData?.limits.brand_radar_max_competitors ?? UNLIMITED;
   const maxLabel = (key: string) => (limitsData ? limitLabel(limitsData, key, t('seo.limits.unlimited')) : '—');
@@ -578,12 +579,12 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
 
           <div className="flex flex-col gap-1.5">
             <label className="text-xs font-medium text-muted-foreground">{t('seo.brandRadar.settings.siteLabel')}</label>
-            <Select value={siteId} onValueChange={setSiteId}>
+            {!sitesQuery.data ? <ReadPending query={sitesQuery} skeleton={<Skeleton className="h-9 w-full" />} /> : <Select value={siteId} onValueChange={setSiteId}>
               <SelectTrigger className="h-9 text-sm"><SelectValue placeholder={t('seo.brandRadar.settings.sitePlaceholder')} /></SelectTrigger>
               <SelectContent>
                 {sites.map((s) => <SelectItem key={s.id} value={s.id}>{s.domain}</SelectItem>)}
               </SelectContent>
-            </Select>
+            </Select>}
             <p className="text-[11px] text-muted-foreground">{t('seo.brandRadar.settings.siteHint')}</p>
           </div>
 
@@ -617,7 +618,7 @@ function TopicsSettingsCard({ workspaceId, maxTopics, maxTopicsLabel }: { worksp
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
         <div>
           <CardTitle className="text-base">{t('seo.brandRadar.settings.topicsTitle')}</CardTitle>
-          <CardDescription>{t('seo.brandRadar.settings.topicsDescription', { current: topics.length, max: maxTopicsLabel })}</CardDescription>
+          <CardDescription>{t('seo.brandRadar.settings.topicsDescription', { current: topicsQuery.data ? topics.length : '—', max: maxTopicsLabel })}</CardDescription>
         </div>
         <CreateTopicDialog workspaceId={workspaceId} disabled={!topicsQuery.data || limitReached(topics.length, maxTopics)} />
       </CardHeader>

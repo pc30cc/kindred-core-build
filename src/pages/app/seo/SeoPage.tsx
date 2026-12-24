@@ -44,6 +44,9 @@ import { SkeletonStats, SkeletonTable } from '@/components/common/Skeletons';
 import { PlanLockedOverlay } from '@/components/plan/PlanLockedOverlay';
 import { prettyUrl } from '@/lib/prettyUrl';
 import { ADDRESS } from './address';
+import { WebLink } from './WebLink';
+import { ReadPending } from '@/components/common/ReadPending';
+import { isWebAddress } from '../../../../shared/platformFields';
 import { limitIsUnlimited } from '@/lib/planLimitLabel';
 import {
   Radar, RefreshCw, AlertTriangle, CheckCircle2, XCircle, ArrowLeft, ExternalLink, Link2, Lock,
@@ -489,13 +492,15 @@ function SeoDashboard({
   subsectionKey: string;
 }) {
   const { t } = useTranslation();
-  const { data: issuesData } = useCrawlIssues(workspaceId, crawl.id, { limit: 200 });
-  const issues = issuesData?.issues || [];
+  const issuesRead = useCrawlIssues(workspaceId, crawl.id, { limit: 200 });
+  const issues = issuesRead.data?.issues || [];
+  /** A count of the issues, once they are read. */
+  const count = (n: number) => (issuesRead.data ? n : '—');
   // Kinds of issue, as the severity box and the issue list count them; the pages are on each issue.
   const critical = issues.filter((i) => i.severity === 'critical' || i.severity === 'high').length;
   const warnings = issues.filter((i) => i.severity === 'medium' || i.severity === 'low').length;
   // Every kind of issue has one row and one check that looks for it.
-  const checks = issuesData?.checks_total;
+  const checks = issuesRead.data?.checks_total;
   const passed = checks === undefined ? '—' : Math.max(0, checks - new Set(issues.map((i) => i.issue_type)).size);
 
   return (
@@ -505,8 +510,8 @@ function SeoDashboard({
           <StatCard label={t('seo.summary.seoScore')} value={<ScoreRing score={crawl.score} />} />
           <StatCard label={t('seo.summary.lastCrawl')} value={crawl.finished_at ? <span className="whitespace-nowrap text-base">{new Date(crawl.finished_at).toLocaleDateString()}</span> : t('seo.summary.never')} />
           <StatCard label={t('seo.summary.pagesCrawled')} value={crawl.pages_crawled} />
-          <StatCard label={t('seo.summary.criticalIssues')} value={critical} accent="text-destructive" />
-          <StatCard label={t('seo.summary.warnings')} value={warnings} accent="text-amber-500" />
+          <StatCard label={t('seo.summary.criticalIssues')} value={count(critical)} accent="text-destructive" />
+          <StatCard label={t('seo.summary.warnings')} value={count(warnings)} accent="text-amber-500" />
           <StatCard label={t('seo.summary.passedChecks')} value={passed} accent="text-emerald-500" />
         </div>
         {onRunAgain && (
@@ -524,7 +529,9 @@ function SeoDashboard({
         </p>
       )}
 
-      {subsectionKey === 'overview' && <OverviewTab crawl={crawl} issues={issues} />}
+      {subsectionKey === 'overview' && (
+        unread([issuesRead], t('seo.errors.loadFailed'), <SkeletonTable rows={5} />) ?? <OverviewTab crawl={crawl} issues={issues} />
+      )}
       {subsectionKey === 'issues' && <IssuesTab workspaceId={workspaceId} crawlId={crawl.id} />}
       {subsectionKey === 'pages' && <PagesTab workspaceId={workspaceId} crawlId={crawl.id} />}
       {subsectionKey === 'links' && <LinksTab workspaceId={workspaceId} crawlId={crawl.id} />}
@@ -757,13 +764,15 @@ function AffectedUrlsPanel({
                 >
                   <Copy className="h-3.5 w-3.5" />
                 </Button>
-                <a
-                  href={u.url} target="_blank" rel="noopener noreferrer"
-                  className="shrink-0 rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                  title={t('seo.issues.openUrl')}
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
+                {isWebAddress(u.url) && (
+                  <a
+                    href={u.url} target="_blank" rel="noopener noreferrer"
+                    className="shrink-0 rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    title={t('seo.issues.openUrl')}
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                )}
               </li>
             );
           })}
@@ -786,8 +795,8 @@ function IssuesTab({ workspaceId, crawlId }: { workspaceId: string; crawlId: str
   const [severity, setSeverity] = useState<string | undefined>(undefined);
   const [category, setCategory] = useState<string | undefined>(undefined);
   const [selected, setSelected] = useState<SeoIssue | null>(null);
-  const { data } = useCrawlIssues(workspaceId, crawlId, { severity, category, limit: 100 });
-  const issues = data?.issues || [];
+  const issuesRead = useCrawlIssues(workspaceId, crawlId, { severity, category, limit: 100 });
+  const issues = issuesRead.data?.issues || [];
 
   if (selected) {
     return (
@@ -834,7 +843,7 @@ function IssuesTab({ workspaceId, crawlId }: { workspaceId: string; crawlId: str
           </SelectContent>
         </Select>
       </div>
-      <Card>
+      {!issuesRead.data ? <ReadPending query={issuesRead} skeleton={<SkeletonTable rows={6} />} /> : <Card>
         <Table>
           <TableHeader>
             <TableRow>
@@ -858,7 +867,7 @@ function IssuesTab({ workspaceId, crawlId }: { workspaceId: string; crawlId: str
             ))}
           </TableBody>
         </Table>
-      </Card>
+      </Card>}
     </div>
   );
 }
@@ -868,13 +877,13 @@ function PagesTab({ workspaceId, crawlId }: { workspaceId: string; crawlId: stri
   const [search, setSearch] = useState('');
   const [offset, setOffset] = useState(0);
   const limit = 50;
-  const { data, isLoading } = useCrawlPages(workspaceId, crawlId, { search: search || undefined, limit, offset });
-  const pages = data?.pages || [];
+  const pagesRead = useCrawlPages(workspaceId, crawlId, { search: search || undefined, limit, offset });
+  const pages = pagesRead.data?.pages || [];
 
   return (
     <div className="mt-4 space-y-3">
       <Input placeholder={t('seo.pages.searchPlaceholder')} value={search} onChange={(e) => { setSearch(e.target.value); setOffset(0); }} className="max-w-sm" />
-      {isLoading ? <SkeletonTable rows={6} /> : (
+      {!pagesRead.data ? <ReadPending query={pagesRead} skeleton={<SkeletonTable rows={6} />} /> : (
         <Card>
           <Table>
             <TableHeader>
@@ -893,7 +902,7 @@ function PagesTab({ workspaceId, crawlId }: { workspaceId: string; crawlId: stri
               )}
               {pages.map((p) => (
                 <TableRow key={p.id}>
-                  <TableCell className="max-w-xs"><a {...ADDRESS} href={p.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 hover:underline rtl:justify-end"><span className="truncate">{prettyUrl(p.url)}</span><ExternalLink className="h-3 w-3 shrink-0" /></a></TableCell>
+                  <TableCell className="max-w-xs"><WebLink {...ADDRESS} href={p.url} icon className="flex items-center gap-1 rtl:justify-end"><span className="truncate">{prettyUrl(p.url)}</span></WebLink></TableCell>
                   <TableCell>{p.http_status ?? '—'}</TableCell>
                   <TableCell>{p.is_indexable ? t('seo.pages.indexable') : t('seo.pages.nonIndexable')}</TableCell>
                   <TableCell className="max-w-xs truncate">{p.title || '—'}</TableCell>
@@ -918,9 +927,9 @@ function LinksTab({ workspaceId, crawlId }: { workspaceId: string; crawlId: stri
   const [filter, setFilter] = useState<'broken' | 'external'>('broken');
   const [offset, setOffset] = useState(0);
   const limit = 100;
-  const { data, isLoading } = useCrawlLinks(workspaceId, crawlId, { ...(filter === 'broken' ? { broken: true } : { external: true }), limit, offset });
-  const links = data?.links || [];
-  const total = data?.total ?? 0;
+  const linksRead = useCrawlLinks(workspaceId, crawlId, { ...(filter === 'broken' ? { broken: true } : { external: true }), limit, offset });
+  const links = linksRead.data?.links || [];
+  const total = linksRead.data?.total ?? 0;
   const show = (next: 'broken' | 'external') => { setFilter(next); setOffset(0); };
 
   return (
@@ -929,7 +938,7 @@ function LinksTab({ workspaceId, crawlId }: { workspaceId: string; crawlId: stri
         <Button size="sm" variant={filter === 'broken' ? 'default' : 'outline'} onClick={() => show('broken')}>{t('seo.links.broken')}</Button>
         <Button size="sm" variant={filter === 'external' ? 'default' : 'outline'} onClick={() => show('external')}>{t('seo.links.external')}</Button>
       </div>
-      {isLoading ? <SkeletonTable rows={6} /> : <Card>
+      {!linksRead.data ? <ReadPending query={linksRead} skeleton={<SkeletonTable rows={6} />} /> : <Card>
         <Table>
           <TableHeader>
             <TableRow>
@@ -969,8 +978,8 @@ function LinksTab({ workspaceId, crawlId }: { workspaceId: string; crawlId: stri
 
 function SitemapTab({ workspaceId, crawlId, crawl }: { workspaceId: string; crawlId: string; crawl: SeoCrawl }) {
   const { t } = useTranslation();
-  const { data } = useCrawlSitemaps(workspaceId, crawlId);
-  const sitemaps = data?.sitemaps || [];
+  const sitemapsRead = useCrawlSitemaps(workspaceId, crawlId);
+  const sitemaps = sitemapsRead.data?.sitemaps || [];
 
   return (
     <div className="mt-4 space-y-4">
@@ -980,7 +989,7 @@ function SitemapTab({ workspaceId, crawlId, crawl }: { workspaceId: string; craw
         <StatCard label={t('seo.sitemap.missingFromSitemap')} value={crawl.sitemap_summary?.crawledButMissingFromSitemap ?? 0} accent="text-amber-500" />
         <StatCard label={t('seo.sitemap.notCrawled')} value={crawl.sitemap_summary?.sitemapUrlsNotCrawled ?? 0} accent="text-amber-500" />
       </div>
-      <Card>
+      {!sitemapsRead.data ? <ReadPending query={sitemapsRead} skeleton={<SkeletonTable rows={3} />} /> : <Card>
         <Table>
           <TableHeader>
             <TableRow>
@@ -1006,7 +1015,7 @@ function SitemapTab({ workspaceId, crawlId, crawl }: { workspaceId: string; craw
             ))}
           </TableBody>
         </Table>
-      </Card>
+      </Card>}
     </div>
   );
 }
@@ -1188,6 +1197,7 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
         <GradientStatCard icon={Search} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={stats.seo ?? '—'} label={t('seo.performance.avgSeoScore')} />
       </div>
 
+      {!resultsRead.data ? <ReadPending query={resultsRead} skeleton={<SkeletonTable rows={5} columns={7} />} /> : <>
       {/* Chart */}
       <div className="relative overflow-hidden rounded-2xl border border-border/60 bg-card p-5 shadow-sm">
         <h4 className="mb-2 text-sm font-semibold text-foreground">{t('seo.performance.chartTitle')}</h4>
@@ -1251,9 +1261,9 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
             {results.map((r) => (
               <TableRow key={r.id}>
                 <TableCell className="max-w-xs">
-                  <a {...ADDRESS} href={r.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-primary hover:underline rtl:justify-end">
-                    <span className="truncate">{prettyUrl(r.url)}</span> <ExternalLink className="h-3 w-3 shrink-0" />
-                  </a>
+                  <WebLink {...ADDRESS} href={r.url} icon className="flex items-center gap-1 rtl:justify-end" linkClassName="text-primary">
+                    <span className="truncate">{prettyUrl(r.url)}</span>
+                  </WebLink>
                 </TableCell>
                 <TableCell><Badge variant="outline" className={`text-[10px] ${scoreBadgeClass(r.performance_score)}`}>{r.performance_score ?? '—'}</Badge></TableCell>
                 <TableCell><Badge variant="outline" className={`text-[10px] ${scoreBadgeClass(r.accessibility_score)}`}>{r.accessibility_score ?? '—'}</Badge></TableCell>
@@ -1266,6 +1276,7 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
           </TableBody>
         </Table>
       </Card>
+      </>}
     </div>
   );
 }
@@ -1365,8 +1376,8 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
   // The last scan that completed stays on the page while a newer one runs, or after one that failed.
   const shown = scan?.status === 'completed' ? scan : latestData?.completed ?? null;
   const isRunning = !!scan && !TERMINAL_SEO_STATUSES.has(scan.status);
-  const { data: backlinksData } = useBacklinks(workspaceId, shown?.id, { limit: 100 });
-  const backlinks = backlinksData?.backlinks || [];
+  const backlinksRead = useBacklinks(workspaceId, shown?.id, { limit: 100 });
+  const backlinks = backlinksRead.data?.backlinks || [];
 
   const maxPerScan = limitsData?.limits.seo_backlinks_max_per_scan ?? 0;
   const moduleAvailable = maxPerScan !== 0;
@@ -1533,7 +1544,7 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
         <div className="relative overflow-hidden rounded-2xl border border-border/60 bg-card p-5 shadow-sm lg:col-span-3">
           <h4 className="mb-2 text-sm font-semibold text-foreground">{t('seo.backlinks.topDomainsChartTitle')}</h4>
           {topDomains.length === 0 ? (
-            <p className="flex h-[200px] items-center justify-center text-xs text-muted-foreground">{t('seo.backlinks.empty.noBacklinks')}</p>
+            <p className="flex h-[200px] items-center justify-center text-xs text-muted-foreground">{backlinksRead.data ? t('seo.backlinks.empty.noBacklinks') : '—'}</p>
           ) : art ? (
             <ArtBarList
               className="mt-3"
@@ -1566,7 +1577,7 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
       </div>
 
       {/* Table */}
-      <Card className="overflow-hidden">
+      {!backlinksRead.data ? <ReadPending query={backlinksRead} skeleton={<SkeletonTable rows={6} />} /> : <Card className="overflow-hidden">
         <Table>
           <TableHeader>
             <TableRow>
@@ -1583,9 +1594,9 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
             {backlinks.map((b) => (
               <TableRow key={b.id}>
                 <TableCell className="max-w-xs">
-                  <a {...ADDRESS} href={b.source_url} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-primary hover:underline rtl:justify-end">
-                    <span className="truncate">{b.source_domain}</span> <ExternalLink className="h-3 w-3 shrink-0" />
-                  </a>
+                  <WebLink {...ADDRESS} href={b.source_url} icon className="flex items-center gap-1 rtl:justify-end" linkClassName="text-primary">
+                    <span className="truncate">{b.source_domain}</span>
+                  </WebLink>
                   {b.is_new && <Badge variant="outline" className="ms-2 border-emerald-500/40 text-[9px] text-emerald-500">{t('seo.backlinks.newBadge')}</Badge>}
                 </TableCell>
                 <TableCell className="max-w-xs truncate text-muted-foreground">{b.anchor_text || '—'}</TableCell>
@@ -1602,7 +1613,7 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
             ))}
           </TableBody>
         </Table>
-      </Card>
+      </Card>}
     </div>
   );
 }
@@ -1653,8 +1664,8 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
   // The last lookup that completed stays on the page while a newer one runs, or after one that failed.
   const shown = run?.status === 'completed' ? run : latestData?.completed ?? null;
   const isRunning = !!run && !TERMINAL_SEO_STATUSES.has(run.status);
-  const { data: resultsData } = useKeywordResults(workspaceId, shown?.id, { limit: 200 });
-  const results = resultsData?.results || [];
+  const resultsRead = useKeywordResults(workspaceId, shown?.id, { limit: 200 });
+  const results = resultsRead.data?.results || [];
 
   const maxPerLookup = limitsData?.limits.seo_keywords_max_per_lookup ?? 0;
   const moduleAvailable = maxPerLookup !== 0;
@@ -1788,9 +1799,9 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <GradientStatCard icon={Search} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={shown.total_keywords ?? 0} label={t('seo.keywords.totalKeywords')} />
-        <GradientStatCard icon={TrendingUp} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={stats.avgVolume.toLocaleString()} label={t('seo.keywords.avgVolume')} />
-        <GradientStatCard icon={Sparkles} iconGradient="from-emerald-500 to-teal-500" blobColor="bg-emerald-500/15" value={`$${stats.avgCpc.toFixed(2)}`} label={t('seo.keywords.avgCpc')} />
-        <GradientStatCard icon={AlertTriangle} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={stats.highCompetition} label={t('seo.keywords.highCompetition')} />
+        <GradientStatCard icon={TrendingUp} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={resultsRead.data ? stats.avgVolume.toLocaleString() : '—'} label={t('seo.keywords.avgVolume')} />
+        <GradientStatCard icon={Sparkles} iconGradient="from-emerald-500 to-teal-500" blobColor="bg-emerald-500/15" value={resultsRead.data ? `$${stats.avgCpc.toFixed(2)}` : '—'} label={t('seo.keywords.avgCpc')} />
+        <GradientStatCard icon={AlertTriangle} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={resultsRead.data ? stats.highCompetition : '—'} label={t('seo.keywords.highCompetition')} />
       </div>
       <SearchMarketNote />
 
@@ -1827,7 +1838,7 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
         </div>
       )}
 
-      <Card className="overflow-hidden">
+      {!resultsRead.data ? <ReadPending query={resultsRead} skeleton={<SkeletonTable rows={6} />} /> : <Card className="overflow-hidden">
         <Table>
           <TableHeader>
             <TableRow>
@@ -1860,7 +1871,7 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
             ))}
           </TableBody>
         </Table>
-      </Card>
+      </Card>}
     </div>
   );
 }
@@ -1901,12 +1912,13 @@ function positionBadgeClass(position: number | null): string {
 
 function RankHistoryChart({ workspaceId, keywordId }: { workspaceId: string; keywordId: string }) {
   const { t } = useTranslation();
-  const { data } = useRankChecks(workspaceId, keywordId);
+  const checksRead = useRankChecks(workspaceId, keywordId);
   // Art draws the history with its chart kit (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
-  const checks = data?.checks || [];
+  const checks = checksRead.data?.checks || [];
   const points = checks.map((c) => ({ date: new Date(c.checked_at).toLocaleDateString(), position: c.position }));
 
+  if (!checksRead.data) return <ReadPending query={checksRead} skeleton={<SkeletonTable rows={3} columns={2} withHeader={false} />} />;
   if (points.length === 0) {
     return <p className="p-6 text-center text-xs text-muted-foreground">{t('seo.rankTracking.empty.noHistory')}</p>;
   }
@@ -2053,6 +2065,7 @@ function RankTrackingTab({ workspaceId, siteId }: { workspaceId: string; siteId:
                   <TableCell className="text-end">
                     <Button
                       size="sm" variant="ghost"
+                      aria-label={`${t('seo.rankTracking.checkNow')}: ${k.keyword}`}
                       disabled={checkNow.isPending}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -2422,9 +2435,9 @@ function HistoryTab({ workspaceId, crawlId, read, onOpen }: {
     <div className="mt-4 space-y-4">
       {crawlId && (
         <div className="grid grid-cols-3 gap-4">
-          <StatCard label={t('seo.history.newIssues')} value={comparison?.newIssues.length ?? 0} accent="text-amber-500" />
-          <StatCard label={t('seo.history.resolvedIssues')} value={comparison?.resolvedIssues.length ?? 0} accent="text-emerald-500" />
-          <StatCard label={t('seo.history.persistentIssues')} value={comparison?.persistentIssues.length ?? 0} />
+          <StatCard label={t('seo.history.newIssues')} value={comparison?.newIssues.length ?? '—'} accent="text-amber-500" />
+          <StatCard label={t('seo.history.resolvedIssues')} value={comparison?.resolvedIssues.length ?? '—'} accent="text-emerald-500" />
+          <StatCard label={t('seo.history.persistentIssues')} value={comparison?.persistentIssues.length ?? '—'} />
         </div>
       )}
       {comparison && !comparison.hasPrevious && (

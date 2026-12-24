@@ -103,6 +103,7 @@ suite('another shop with the same plugin', () => {
     Object.assign(process.env, {
       DATABASE_URL: chain.url,
       PLATFORM_SIGNING_SECRET: 'signing-secret-for-this-test-only-0123456789',
+      PLUGIN_SECRETS_MASTER_KEY: 'a'.repeat(64),
       SUPABASE_URL: 'https://legacy-project.supabase.co',
       SUPABASE_ANON_KEY: 'legacy-anon-key-value',
       SUPABASE_SERVICE_ROLE_KEY: 'legacy-service-role-key-value-at-least-32',
@@ -111,6 +112,15 @@ suite('another shop with the same plugin', () => {
     delete process.env.DATABASE_MODE;
     await q(`INSERT INTO public.profiles (id, email) VALUES ($1, $2)`, [owner, `o-${owner.slice(0, 8)}@test.local`]);
     await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Acme', $2, $3)`, [ws, `ws-${ws.slice(0, 8)}`, owner]);
+    // A shop is connected only where the plan has the plugin and the platform has it on.
+    await q(`UPDATE public.plugin_platform_state SET enabled = true, installable = true, maintenance_mode = false, rollout_status = 'public' WHERE plugin_id = 'woocommerce'`);
+    const [plan] = await q(
+      `INSERT INTO public.billing_plans (name, slug, prices, limits, entitlements, is_active, is_free, is_hidden, sort_order)
+       VALUES ('Stores', 'stores-x', '{"USD": {"monthly": 900, "yearly": 9000}}', '{}', '{"commerce": true}', true, false, false, 10) RETURNING id`);
+    await q(
+      `INSERT INTO public.workspace_subscriptions (workspace_id, plan_id, status, billing_interval, provider_name, current_period_start, current_period_end)
+       VALUES ($1, $2, 'active', 'monthly', 'account', now(), now() + interval '20 days')
+       ON CONFLICT (workspace_id) DO UPDATE SET plan_id = EXCLUDED.plan_id, status = 'active', current_period_end = EXCLUDED.current_period_end`, [ws, plan.id]);
     const { loadConfig } = await import('../../../server/config.js');
     config = loadConfig() as never;
     sync = await import('../../../server/services/commerce/sync.js');

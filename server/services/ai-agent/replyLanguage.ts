@@ -24,7 +24,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import type { ReplyLanguage } from './settings.js';
-import { decideResponseLanguage, detectInputLanguageDetailed } from './language.js';
+import { decideResponseLanguage, saysLanguage } from './language.js';
 
 /** 'fa-IR' → 'fa'; '' for nothing. */
 export function baseLocale(v: unknown): string {
@@ -102,6 +102,21 @@ export async function workspaceDefaultReplyLocale(
   return pinnedReplyLocale(mode, await loadWorkspaceDefaultLocale(config, workspaceId), allowList);
 }
 
+/**
+ * The language the visitor answers to, from what they wrote (newest first):
+ * their latest message that says it, by the rule a message's own answer
+ * follows (German and French count as English where English is offered). Null
+ * when none does.
+ */
+function writtenLocale(textsNewestFirst: Iterable<string>, allowList: readonly string[]): string | null {
+  const allowedLocales = [...allowList];
+  for (const visitorText of textsNewestFirst) {
+    const decision = decideResponseLanguage({ visitorText, allowedLocales });
+    if (saysLanguage(decision)) return decision.responseLanguage;
+  }
+  return null;
+}
+
 /** How far back the visitor's own messages are read for their language. */
 const EARLIER_MESSAGES_READ = 10;
 
@@ -125,12 +140,10 @@ export async function earlierVisitorLocale(
       .eq('sender_type', 'contact')
       .order('created_at', { ascending: false })
       .limit(EARLIER_MESSAGES_READ);
-    for (const row of (data || []) as Array<{ body?: unknown }>) {
-      const { language } = detectInputLanguageDetailed(String(row.body || ''), { allowedLocales: allowList });
-      if (allowList.includes(language)) return language;
-    }
-  } catch { /* the widget's language */ }
-  return null;
+    return writtenLocale(((data || []) as Array<{ body?: unknown }>).map((row) => String(row.body || '')), allowList);
+  } catch {
+    return null; // the widget's language
+  }
 }
 
 /**
@@ -173,10 +186,9 @@ export async function conversationShownLocale(
  * engine, by the engine's own rule (decideResponseLanguage): what the visitor
  * writes in, else what their widget shows, else the workspace's.
  *
- * `visitorTexts` are the visitor's messages, oldest first. The last one
- * decides; when it alone does not say it in a language the workspace answers
- * in (a greeting two languages share), all of them together do. `sure` is
- * false when the language is a fallback.
+ * `visitorTexts` are the visitor's messages, oldest first. The last one that
+ * says its language decides, as in the engine (writtenLocale). `sure` is false
+ * when the language is a fallback.
  */
 export async function visitorReplyLocale(
   config: ServerConfig,
@@ -185,14 +197,8 @@ export async function visitorReplyLocale(
   allowList: readonly string[],
   conversationId?: string | null,
 ): Promise<{ locale: string; sure: boolean }> {
-  const texts = visitorTexts.filter((text) => text.trim());
-  const allowedLocales = [...allowList];
-  const decide = (visitorText: string, ws: { widget_locale?: string | null; default_locale?: string | null } = {}, shownLocale: string | null = null) => (
-    decideResponseLanguage({ visitorText, shownLocale, widgetLocale: ws.widget_locale, workspaceLocale: ws.default_locale, allowedLocales }));
-  for (const text of [texts[texts.length - 1] || '', texts.join('\n')]) {
-    const decision = decide(text);
-    if (decision.source === 'visitor_detected' || decision.source === 'other_language') return { locale: decision.responseLanguage, sure: true };
-  }
+  const written = writtenLocale([...visitorTexts].reverse(), allowList);
+  if (written) return { locale: written, sure: true };
   if (allowList.length === 1) return { locale: allowList[0], sure: false };
   const [{ data }, shown] = await Promise.all([
     getServiceClient(config)
@@ -202,5 +208,9 @@ export async function visitorReplyLocale(
       .maybeSingle(),
     conversationShownLocale(config, workspaceId, conversationId, allowList),
   ]);
-  return { locale: decide('', data || {}, shown).responseLanguage, sure: false };
+  const ws = (data || {}) as { widget_locale?: string | null; default_locale?: string | null };
+  const { responseLanguage } = decideResponseLanguage({
+    visitorText: '', shownLocale: shown, widgetLocale: ws.widget_locale, workspaceLocale: ws.default_locale, allowedLocales: [...allowList],
+  });
+  return { locale: responseLanguage, sure: false };
 }

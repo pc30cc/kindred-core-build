@@ -159,6 +159,14 @@ describe('"Say now" and what the visitor wrote', () => {
     expect(await sayNowLanguage()).toBe('fa');
   });
 
+  it('the latest message that says it decides, as in an answer of the AI', async () => {
+    const wrote = (...newestFirst: string[]) => { h.messages = newestFirst.map((body, i) => ({ id: `m-${9 - i}`, sender_type: 'contact', body })); };
+    wrote('ok', 'Wo ist mein Paket', 'Siparişim nerede? Kargo kaç günde gelir, ne zaman teslim edilir?');
+    expect(await sayNowLanguage()).toBe('en');
+    wrote('ok', 'Siparişim nerede?', 'Where is my order, please? When will it be delivered to my address?');
+    expect(await sayNowLanguage()).toBe('tr');
+  });
+
   it("nothing tells the language: the widget's, then the workspace's, not the first of the list", async () => {
     h.visitorText = '12345';
     expect(await sayNowLanguage()).toBe('tr');

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { applySeoHead } from '@/lib/seoHead';
+import { applySeoHead, clearSeoHead } from '@/lib/seoHead';
 import { fetchKbCategories, type KbCategory } from '@/lib/kb-api';
 import { SUPPORTED_LOCALES, type Locale, isRtl } from '@/i18n/config';
 import { KbSearchBox } from './KbSearchBox';
@@ -39,6 +39,7 @@ export default function HelpIndexPage() {
     return () => { alive = false; };
   }, [valid, attempt]);
 
+  useEffect(() => clearSeoHead, []);
   useEffect(() => {
     if (!valid) return;
     const origin = window.location.origin;

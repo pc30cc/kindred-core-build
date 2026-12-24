@@ -72,6 +72,8 @@ export interface LiveMessageView {
   externalMessageId: string;
   direction: 'inbound' | 'outbound';
   fromAddress: string;
+  /** Where the mail asks to be answered (Reply-To); empty when it names nowhere else. */
+  replyToAddresses: Array<{ email: string }>;
   toAddresses: Array<{ email: string }>;
   ccAddresses: Array<{ email: string }>;
   bccAddresses: Array<{ email: string }>;
@@ -254,8 +256,9 @@ function visibleMessages(raw: Record<string, unknown>, folder?: EmailFolder): Pa
 
 /**
  * Whom a row names. Most folders show who wrote to us: the latest message not
- * sent from this mailbox, falling back to the first sender for threads we
- * started. Sent and Drafts show whom the mail is to, as mail clients do there.
+ * sent from this mailbox. A thread nobody answered shows whom our last mail
+ * was to (the apps also answer such a thread there), as Sent and Drafts always
+ * do, like mail clients.
  */
 function rowPeople(messages: ParsedGmailMessage[], folder: EmailFolder | undefined): string[] {
   if (folder === 'sent' || folder === 'drafts') {
@@ -264,8 +267,10 @@ function rowPeople(messages: ParsedGmailMessage[], folder: EmailFolder | undefin
     return mine.toAddresses;
   }
   const lastInbound = [...messages].reverse().find((m) => !m.labelIds.includes('SENT'));
-  const sender = lastInbound?.fromAddress || messages[0].fromAddress;
-  return sender ? [sender] : [];
+  if (lastInbound?.fromAddress) return [lastInbound.fromAddress];
+  const written = lastInbound ? undefined : [...messages].reverse().find((m) => m.toAddresses.length);
+  if (written) return written.toAddresses;
+  return messages[0].fromAddress ? [messages[0].fromAddress] : [];
 }
 
 function summarize(raw: Record<string, unknown>, fallbackSnippet: string | null, folder?: EmailFolder): LiveThreadSummary | null {
@@ -420,6 +425,7 @@ function messageView(workspaceId: string, m: ParsedGmailMessage): LiveMessageVie
     externalMessageId: m.messageIdHeader || `gmail-${m.id}`,
     direction: m.labelIds.includes('SENT') || m.labelIds.includes('DRAFT') ? 'outbound' : 'inbound',
     fromAddress: m.fromAddress || '',
+    replyToAddresses: m.replyToAddresses.map((email) => ({ email })),
     toAddresses: m.toAddresses.map((email) => ({ email })),
     ccAddresses: m.ccAddresses.map((email) => ({ email })),
     bccAddresses: m.bccAddresses.map((email) => ({ email })),

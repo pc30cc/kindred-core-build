@@ -120,8 +120,53 @@ public sealed partial class MainWindow : Window
             // Offline at launch: keep the session and show the shell, which retries on its own.
             Log.Error("restore session", e);
             await EnterAsync();
+            _ = IdentifyLaterAsync();
         }
     }
+
+    /// <summary>
+    /// The launch could not ask who is signed in: asks again until the server
+    /// answers, then opens the shell as theirs (their own messages, presence,
+    /// notifications and the PC's copy all go by who they are).
+    /// </summary>
+    private async Task IdentifyLaterAsync()
+    {
+        var wait = TimeSpan.FromSeconds(5);
+        while (true)
+        {
+            await Task.Delay(wait);
+            if (wait < TimeSpan.FromMinutes(1)) wait *= 2;
+            // Signed out, or signed in again, in the meantime.
+            if (!Unidentified) return;
+            // Opening the shell again would end a call: after it.
+            if (LiveCall.IsBusy) continue;
+            try
+            {
+                var user = await Host.Api.CurrentUserAsync();
+                if (!Unidentified) return;
+                Host.User = user;
+            }
+            catch (ApiException e) when (e.Failure == ApiFailure.Unauthorized)
+            {
+                // The Unauthorized event has already started the sign-out.
+                return;
+            }
+            catch (Exception e)
+            {
+                if (e is not ApiException { Failure: ApiFailure.Transport }) Log.Error("identify", e);
+                continue;
+            }
+            Shell?.Teardown();
+            Host.StopPresence();
+            Splash.Visibility = Visibility.Visible;
+            await EnterAsync();
+            RootFrame.BackStack.Clear();
+            return;
+        }
+    }
+
+    /// <summary>The shell is open on a session whose operator is not known yet.</summary>
+    private bool Unidentified => Host.User is null && Host.Client.HasSession && Shell is not null && !_signingOut;
 
     /// <summary>
     /// Opens the shell straight from the PC's copy — only the copy that
@@ -168,15 +213,12 @@ public sealed partial class MainWindow : Window
             if (Host.Scope != scope) return;
             Host.User = user;
             var fresh = await Host.Api.WorkspacesAsync();
-            if (Host.Scope != scope || fresh.Count == 0) return;
-            var gone = Host.Workspaces.Where(w => fresh.All(f => f.Id != w.Id)).Select(w => w.Id).ToList();
+            if (Host.Scope != scope) return;
             Host.Workspaces = fresh;
-            if (Host.Local is { } store)
-            {
-                // Removed from a workspace: its conversations leave this PC too.
-                foreach (var id in gone) await store.DeleteWorkspaceAsync(id);
-            }
+            await ForgetLostWorkspacesAsync(fresh);
             await Host.SaveSessionAsync();
+            // Signed out or switched while the PC's copy was brought up to date.
+            if (Host.Scope != scope) return;
             if (fresh.FirstOrDefault(w => w.Id == Host.Workspace?.Id) is { } current)
             {
                 Host.Workspace = current;
@@ -184,7 +226,8 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                await SwitchWorkspaceAsync(fresh[0]);
+                // Out of the last one too: the shell stays, with nothing in it.
+                await SwitchWorkspaceAsync(fresh.FirstOrDefault());
             }
         }
         catch (ApiException e) when (e.Failure == ApiFailure.Unauthorized)
@@ -197,14 +240,29 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>Removed from a workspace: its conversations leave this PC too. <paramref name="fresh"/> is the server's own answer, never a failed read.</summary>
+    private static async Task ForgetLostWorkspacesAsync(IReadOnlyList<Workspace> fresh)
+    {
+        if (Host.Local is not { } store) return;
+        // By the copy's own list: the one in memory may have been read again since the launch.
+        var (_, saved) = await store.LoadSessionAsync();
+        foreach (var w in saved.Where(w => fresh.All(f => f.Id != w.Id))) await store.DeleteWorkspaceAsync(w.Id);
+    }
+
     /// <summary>After a sign-in or a restored session: pick the workspace and open the shell.</summary>
     public async Task EnterAsync()
     {
+        // Another account's saved workspace is not opened for this one unless their own list has it.
+        var savedFor = Host.Settings.SessionUserId ?? Host.Settings.LastUserId;
+        var savedIsTheirs = Host.User is null || savedFor is null || savedFor == Host.User.Id;
         if (Host.User is { } user) await Host.AttachAccountAsync(user);
+        var answered = false;
         try
         {
             Host.Workspaces = await Host.Api.WorkspacesAsync();
+            answered = true;
             Log.Write($"workspaces: {Host.Workspaces.Count}");
+            await ForgetLostWorkspacesAsync(Host.Workspaces);
         }
         catch (ApiException e) when (e.Failure != ApiFailure.Unauthorized)
         {
@@ -212,11 +270,12 @@ public sealed partial class MainWindow : Window
             // Offline: the workspaces this PC knew for this account.
             if (Host.Workspaces.Count == 0 && Host.Local is { } store) Host.Workspaces = (await store.LoadSessionAsync()).Workspaces;
         }
+        // The saved workspace stands in for a list that could not be read; an account without any opens none.
         Host.Workspace = Host.Workspaces.FirstOrDefault(w => w.Id == Host.Settings.WorkspaceId) ?? Host.Workspaces.FirstOrDefault()
-            ?? (Host.Settings.WorkspaceId is { } id ? new Workspace(id, string.Empty) : null);
-        if (Host.Workspace is not null && Host.Workspace.Id != Host.Settings.WorkspaceId)
+            ?? (!answered && savedIsTheirs && Host.Settings.WorkspaceId is { } id ? new Workspace(id, string.Empty) : null);
+        if (Host.Workspace?.Id != Host.Settings.WorkspaceId)
         {
-            Host.Settings.WorkspaceId = Host.Workspace.Id;
+            Host.Settings.WorkspaceId = Host.Workspace?.Id;
             Host.Settings.Save();
         }
         await Host.SaveSessionAsync();
@@ -257,17 +316,17 @@ public sealed partial class MainWindow : Window
         await presence;
     }
 
-    /// <summary>Moves to another of the operator's workspaces, as the web's workspace menu does.</summary>
-    public async Task SwitchWorkspaceAsync(Workspace workspace)
+    /// <summary>Moves to another of the operator's workspaces, as the web's workspace menu does; to none when they are in none any more.</summary>
+    public async Task SwitchWorkspaceAsync(Workspace? workspace)
     {
-        if (workspace.Id == Host.Workspace?.Id) return;
+        if (workspace?.Id == Host.Workspace?.Id) return;
         // A call belongs to the workspace it started in.
         await LiveCall.EndForQuitAsync(TimeSpan.FromSeconds(2));
         // Cancel the old workspace's work, switch scope, then draw the new one from the PC and sync.
         Shell?.Teardown();
         Host.StopPresence();
         Host.Workspace = workspace;
-        Host.Settings.WorkspaceId = workspace.Id;
+        Host.Settings.WorkspaceId = workspace?.Id;
         Host.Settings.Save();
         App.Current.SetUnread(0);
         Splash.Visibility = Visibility.Visible;
@@ -325,9 +384,13 @@ public sealed partial class MainWindow : Window
                 // A lapsed session: its token is dead, and the next launch must not show this copy before a sign-in.
                 Host.Client.DiscardSession();
             }
+            Host.Settings.LastUserId = Host.Settings.SessionUserId ?? Host.Settings.LastUserId;
             Host.Settings.SessionUserId = null;
             Host.Settings.Save();
             await Host.DetachAccountAsync(deleteData: false);
+            Host.Workspaces = [];
+            // Visitors' names and messages in the notification centre go with the operator.
+            Host.Notifier.Clear();
             ForgetAccountData();
             _ = Task.Run(OpenedFiles.Clear);
             ShowLogin();

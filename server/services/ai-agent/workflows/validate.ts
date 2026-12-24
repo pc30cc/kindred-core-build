@@ -6,6 +6,7 @@
  * and reports what *would* trigger / *would* run.
  */
 import { pageAddressContains } from '../../../lib/pageAddress.js';
+import { normalizeWorkflowSteps, pickStepMessage } from '../runtime/workflowSteps.js';
 
 export const ALLOWED_TRIGGERS = [
   'conversation_started',
@@ -38,6 +39,9 @@ export const ALLOWED_ACTION_TYPES = [
   'mark_priority',
   'add_tag',
   'create_ticket',
+  // The runtime's own names of the first two.
+  'send_message',
+  'ask_question',
 ] as const;
 
 export type WorkflowDraft = {
@@ -92,8 +96,13 @@ export function validateWorkflow(draft: WorkflowDraft): ValidationResult {
       else if (!(ALLOWED_ACTION_TYPES as readonly string[]).includes(a.type)) {
         errors.push(`Step ${idx + 1}: unsupported action "${a.type}". External tools and code execution are not allowed.`);
       }
-      if (a.type === 'send_ai_message' && !a.template && !a.message) {
-        errors.push(`Step ${idx + 1}: "send_ai_message" requires a template or message.`);
+      // Read the way the runtime reads it: what passes here has something to do there.
+      const { actionType, payload } = normalizeWorkflowSteps([step])[0];
+      if ((actionType === 'send_message' || actionType === 'ask_question') && !pickStepMessage(payload, undefined)) {
+        errors.push(`Step ${idx + 1}: "${a.type}" requires a template or message.`);
+      }
+      if (actionType === 'add_tag' && !String(payload.tag || payload.value || '').trim()) {
+        errors.push(`Step ${idx + 1}: "add_tag" requires a tag.`);
       }
       if (a.type === 'assign_team' && !a.team_id) {
         errors.push(`Step ${idx + 1}: "assign_team" requires team_id.`);
@@ -135,9 +144,7 @@ function evalCondition(c: any, ctx: NonNullable<PreviewInput['sampleContext']>):
     case 'visitor_email_exists': return !!ctx.visitorEmail;
     case 'ai_confidence_below':
       return typeof c.value === 'number' && (ctx.aiConfidence ?? 1) < c.value;
-    case 'business_hours_status':
-      return c.value === 'open' ? !!ctx.businessHoursOpen : !ctx.businessHoursOpen;
-    case 'plan_feature_available': return true; // always allow in preview
+    // The runtime cannot tell these yet, and stops there (workflowRuntime.ts).
     default: return false;
   }
 }
@@ -162,9 +169,9 @@ export function previewWorkflow(input: PreviewInput): PreviewResult {
   const steps = Array.isArray(input.workflowDraft?.steps_json) ? input.workflowDraft!.steps_json! : [];
   for (const step of steps) {
     if (step?.type === 'condition') {
-      if (evalCondition(step.condition, ctx)) {
-        matchedConditions.push(String(step.condition?.type));
-      }
+      // As at runtime: nothing after a condition that is not met.
+      if (!evalCondition(step.condition, ctx)) break;
+      matchedConditions.push(String(step.condition?.type));
     } else if (step?.type === 'action') {
       plannedActions.push({ type: String(step.action?.type || ''), details: step.action || {} });
     }

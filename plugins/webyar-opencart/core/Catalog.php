@@ -17,7 +17,8 @@ namespace WebYar\OpenCart;
  * (`count_total`), because `has_more` from a page_size+1 read is free.
  *
  * Visibility is exactly the storefront's: enabled, date_available passed,
- * assigned to THIS store, described in the chosen language. Prices come from
+ * assigned to THIS store, described in the chosen language. Reviews and
+ * ratings only while OpenCart's own "Allow Reviews" is on. Prices come from
  * the store's own price SQL for the effective customer group, then OpenCart's
  * own Tax and Currency objects — never a conversion or rounding of ours.
  */
@@ -132,7 +133,14 @@ final class Catalog {
 			$unsupported[] = 'attributes';
 		}
 
-		$order = $this->orderBy((string)($in['sort'] ?? ''), $terms !== []);
+		$sort = (string)($in['sort'] ?? '');
+
+		if ($sort === 'rating' && !$this->reviewsShown()) {
+			$unsupported[] = 'sort:reviews_turned_off';
+			$sort = '';
+		}
+
+		$order = $this->orderBy($sort, $terms !== []);
 		$sql = 'SELECT ' . $this->summaryColumns() . ', (' . $score . ') AS `score`' . $this->fromVisible() . ' WHERE ' . implode(' AND ', $where)
 			. ($having ? ' HAVING ' . implode(' AND ', $having) : '')
 			. ' ORDER BY ' . $order . ' LIMIT ' . (($page - 1) * $size) . ',' . ($size + 1);
@@ -223,6 +231,10 @@ final class Catalog {
 
 	/** @return array<string,mixed> */
 	public function reviews(array $in): array {
+		if (!$this->reviewsShown()) {
+			throw new ApiError('disabled_by_store', 403);
+		}
+
 		$id = (int)($in['product_id'] ?? 0);
 		$page = max(1, min(50, (int)($in['page'] ?? 1)));
 		$size = max(1, min(Protocol::MAX_REVIEWS, (int)($in['page_size'] ?? 3)));
@@ -287,6 +299,11 @@ final class Catalog {
 		];
 	}
 
+	/** OpenCart's "Allow Reviews": off takes the reviews, the stars and the rating sort off the storefront. */
+	private function reviewsShown(): bool {
+		return (bool)$this->platform->config('config_review_status');
+	}
+
 	private function fromVisible(): string {
 		return ' FROM ' . $this->db->t('product_to_store') . ' `p2s`'
 			. ' INNER JOIN ' . $this->db->t('product') . ' `p` ON (`p`.`product_id` = `p2s`.`product_id`)'
@@ -300,8 +317,10 @@ final class Catalog {
 
 		return '`p`.`product_id`, `p`.`model`, `p`.`image`, `p`.`quantity`, `p`.`price`, `p`.`tax_class_id`, `p`.`minimum`, `p`.`date_added`, `p`.`sort_order`, `pd`.`name`, `m`.`name` AS `manufacturer`, `ss`.`name` AS `stock_status`, '
 			. $statements['discount'] . ', ' . $statements['special']
-			. ', (SELECT AVG(`rv`.`rating`) FROM ' . $this->db->t('review') . ' `rv` WHERE `rv`.`product_id` = `p`.`product_id` AND `rv`.`status` = 1) AS `rating`'
-			. ', (SELECT COUNT(*) FROM ' . $this->db->t('review') . ' `rc` WHERE `rc`.`product_id` = `p`.`product_id` AND `rc`.`status` = 1) AS `reviews`'
+			. ($this->reviewsShown()
+				? ', (SELECT AVG(`rv`.`rating`) FROM ' . $this->db->t('review') . ' `rv` WHERE `rv`.`product_id` = `p`.`product_id` AND `rv`.`status` = 1) AS `rating`'
+					. ', (SELECT COUNT(*) FROM ' . $this->db->t('review') . ' `rc` WHERE `rc`.`product_id` = `p`.`product_id` AND `rc`.`status` = 1) AS `reviews`'
+				: ', NULL AS `rating`, NULL AS `reviews`')
 			. ', (SELECT COUNT(*) FROM ' . $this->db->t('product_option') . ' `po` WHERE `po`.`product_id` = `p`.`product_id`) AS `option_count`';
 	}
 
@@ -482,7 +501,8 @@ final class Catalog {
 			'image'        => $row['image'] ? $this->platform->imageUrl((string)$row['image']) : null,
 			'stock'        => $stock,
 			'rating'       => $row['rating'] !== null ? round((float)$row['rating'], 1) : null,
-			'review_count' => (int)$row['reviews'],
+			// null, not 0: the shop does not say how many there are.
+			'review_count' => $row['reviews'] !== null ? (int)$row['reviews'] : null,
 			'has_options'  => (int)$row['option_count'] > 0,
 		];
 

@@ -92,7 +92,7 @@ async function acquireLease(config: ServerConfig): Promise<boolean> {
   if (!existing) {
     const { error } = await sb
       .from('app_runtime_config')
-      .insert({ key: LOCK_KEY, value: { lease_until: leaseUntil } as any });
+      .insert({ key: LOCK_KEY, value: { lease_until: leaseUntil } });
     // A concurrent replica may have inserted first — fall through to the
     // conditional update below, which will then correctly refuse.
     if (!error) return true;
@@ -101,7 +101,7 @@ async function acquireLease(config: ServerConfig): Promise<boolean> {
   // already expired. Two replicas racing here → exactly one gets a row back.
   const { data } = await sb
     .from('app_runtime_config')
-    .update({ value: { lease_until: leaseUntil } as any })
+    .update({ value: { lease_until: leaseUntil } })
     .eq('key', LOCK_KEY)
     .lt('value->>lease_until', now.toISOString())
     .select('key');
@@ -113,7 +113,7 @@ async function releaseLease(config: ServerConfig): Promise<void> {
     const sb = getServiceClient(config);
     await sb
       .from('app_runtime_config')
-      .update({ value: { lease_until: new Date(0).toISOString() } as any })
+      .update({ value: { lease_until: new Date(0).toISOString() } })
       .eq('key', LOCK_KEY);
   } catch { /* best effort */ }
 }
@@ -155,6 +155,16 @@ async function defaultFetchArchive(url: string, auth: string): Promise<Buffer> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Only the outcome is written. The credentials, mode, edition and interval read
+ * before the download may have been changed on the Map & Geo page since.
+ */
+async function recordRun(config: ServerConfig, status: 'success' | 'failed', error: string | null): Promise<void> {
+  await patchMapGeoSettings(config, {
+    maxmind_update: { last_run_at: new Date().toISOString(), last_status: status, last_error: error },
+  });
 }
 
 /**
@@ -216,27 +226,13 @@ export async function runMaxmindUpdate(
     await fs.rename(stagePath, dbPath);
     invalidateMaxmindReader(dbPath);
 
-    await patchMapGeoSettings(config, {
-      maxmind_update: {
-        ...upd,
-        last_run_at: new Date().toISOString(),
-        last_status: 'success',
-        last_error: null,
-      },
-    } as any);
+    await recordRun(config, 'success', null);
     console.log('[geo:maxmind_update] database updated', { db_path: dbPath, size_bytes: mmdb.length });
     return { ok: true, status: 'updated', db_path: dbPath, size_bytes: mmdb.length };
   } catch (err) {
     const reason = redactSecrets((err as Error).message || 'Unknown error');
     await fs.unlink(stagePath).catch(() => {});
-    await patchMapGeoSettings(config, {
-      maxmind_update: {
-        ...upd,
-        last_run_at: new Date().toISOString(),
-        last_status: 'failed',
-        last_error: reason,
-      },
-    } as any).catch(() => {});
+    await recordRun(config, 'failed', reason).catch(() => {});
     console.warn('[geo:maxmind_update] update failed:', reason);
     return { ok: false, status: 'failed', reason };
   } finally {

@@ -8,7 +8,7 @@
  * shallow metadata merge + compare-and-swap on `ai_memory.rev`) so the tests
  * exercise the same persistence contract the deployed database provides.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 
 const WS = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const CONV = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
@@ -185,6 +185,8 @@ beforeEach(() => {
 const freshness = () => import('../../../server/services/ai-agent/freshness.js');
 const wm = () => import('../../../server/services/ai-agent/workingMemory.js');
 const hs = () => import('../../../server/services/ai-agent/handoffState.js');
+// A handoff loads the pre-chat rules on its first use: not on a test's clock.
+beforeAll(async () => { await import('../../../server/services/widget/prechatEffective.js'); }, 60_000);
 const hp = () => import('../../../server/services/ai-agent/handoffPolicy.js');
 const gd = () => import('../../../server/services/ai-agent/guidance.js');
 
@@ -372,7 +374,7 @@ describe('F — human guidance conflicting with the knowledge base', () => {
 // ── G ────────────────────────────────────────────────────────────────
 describe('G — new visitor message during generation', () => {
   it('the in-flight run is stale and reports the superseding message', async () => {
-    messages.push({ id: 'newer', conversation_id: CONV, sender_type: 'contact', created_at: '2026-01-01T10:00:05.000Z' });
+    messages.push({ id: 'newer', conversation_id: CONV, sender_type: 'contact', body: 'And the price?', created_at: '2026-01-01T10:00:05.000Z' });
     const v = await check();
     expect(v.fresh).toBe(false);
     expect(v.reason).toBe('superseded_by_newer_visitor_message');

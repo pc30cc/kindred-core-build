@@ -49,11 +49,11 @@ platformPublicRouter.get('/config', async (req, res) => {
  * their cache and never wait for it.
  *
  * Never fails the page: an unreadable configuration answers an empty boot
- * object (the page then behaves as it always did).
+ * object (the page then behaves as it always did), which is not stored.
  */
 platformPublicRouter.get('/boot.js', async (req, res) => {
   const config = (req as unknown as { serverConfig: ServerConfig }).serverConfig;
-  let boot: Record<string, unknown> = {};
+  let boot: Record<string, unknown> | null = null;
   try {
     const body = await getPlatformPublicConfig(config);
     if (body) {
@@ -84,16 +84,16 @@ platformPublicRouter.get('/boot.js', async (req, res) => {
       };
     }
   } catch {
-    boot = {};
+    boot = null;
   }
   res.type('application/javascript');
   // Short-lived: a Super Admin change shows within a minute, and a browser
   // only asks for it until it has cached the edition anyway.
-  res.set('Cache-Control', 'public, max-age=60');
+  res.set('Cache-Control', boot ? 'public, max-age=60' : 'no-store');
   // The dashboard may live on another origin than the API (app. vs api.).
   res.set('Cross-Origin-Resource-Policy', 'cross-origin');
   // JSON is a JavaScript expression; `<` is escaped so the text can never
   // close a script element.
-  const json = JSON.stringify(boot).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+  const json = JSON.stringify(boot ?? {}).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   return res.send(`window.__PLATFORM_BOOT__=${json};`);
 });

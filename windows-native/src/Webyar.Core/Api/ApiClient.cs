@@ -16,16 +16,29 @@ public sealed class ApiClient : IDisposable
     /// <summary>The bootstrap the very first request goes to — the same one the iOS build compiles in.</summary>
     public static readonly Uri DefaultOrigin = new(Brand.ApiOrigin);
 
+    /// <summary>A hung request is worse than a failed one: fail fast enough to show a retry.</summary>
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// A file going up or coming down, in all. 25 MB (33 as base64) needs this
+    /// long on a line of half a megabit; cut off sooner, every retry would
+    /// start again and end the same way.
+    /// </summary>
+    public static readonly TimeSpan TransferTimeout = TimeSpan.FromMinutes(10);
+
+    private readonly TimeProvider _clock;
     private readonly HttpClient _http;
     private readonly ISessionStore _session;
     private Uri _origin;
 
-    public ApiClient(ISessionStore session, Uri? origin = null, HttpMessageHandler? handler = null, string? appVersion = null)
+    public ApiClient(ISessionStore session, Uri? origin = null, HttpMessageHandler? handler = null, string? appVersion = null, TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _session = session;
         // A stored origin this build may not use (RESPOK's outside respok.app) is not used.
         _origin = origin is not null && Accepts(origin) ? new Uri(origin.GetLeftPart(UriPartial.Authority)) : DefaultOrigin;
-        _http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
+        // Reaching the server has its own short limit, so a long transfer still fails fast when offline.
+        _http = handler is null ? new HttpClient(new SocketsHttpHandler { ConnectTimeout = RequestTimeout }) : new HttpClient(handler, disposeHandler: false);
         _http.Timeout = Timeout.InfiniteTimeSpan; // per request, below
         _http.DefaultRequestHeaders.UserAgent.ParseAdd($"Mozilla/5.0 (Windows NT 10.0; Win64; x64) {Brand.AgentToken}/{appVersion ?? "0"}");
         _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -52,16 +65,18 @@ public sealed class ApiClient : IDisposable
     public Task<T> GetAsync<T>(string path, IEnumerable<KeyValuePair<string, string?>>? query = null, CancellationToken ct = default) =>
         SendAsync<T>(HttpMethod.Get, path, query, body: null, ct);
 
-    public Task<T> PostAsync<T>(string path, object? body = null, CancellationToken ct = default) =>
-        SendAsync<T>(HttpMethod.Post, path, query: null, body, ct);
+    /// <param name="timeout">For a request the server needs longer for than usual (<see cref="RequestTimeout"/>).</param>
+    public Task<T> PostAsync<T>(string path, object? body = null, CancellationToken ct = default, TimeSpan? timeout = null) =>
+        SendAsync<T>(HttpMethod.Post, path, query: null, body, ct, timeout: timeout);
 
-    public Task SendAsync(HttpMethod method, string path, object? body = null, IEnumerable<KeyValuePair<string, string?>>? query = null, CancellationToken ct = default) =>
-        SendAsync<JsonElement?>(method, path, query, body, ct, expectBody: false);
+    /// <inheritdoc cref="PostAsync{T}"/>
+    public Task SendAsync(HttpMethod method, string path, object? body = null, IEnumerable<KeyValuePair<string, string?>>? query = null, CancellationToken ct = default, TimeSpan? timeout = null) =>
+        SendAsync<JsonElement?>(method, path, query, body, ct, expectBody: false, timeout);
 
     public async Task<byte[]> GetBytesAsync(string path, CancellationToken ct = default)
     {
         using var request = Build(HttpMethod.Get, path, null, null);
-        using var response = await Execute(request, TimeSpan.FromSeconds(60), ct).ConfigureAwait(false);
+        using var response = await Execute(request, TransferTimeout, ct).ConfigureAwait(false);
         await ThrowIfFailed(response, ct).ConfigureAwait(false);
         var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
         Traffic.Received(bytes.LongLength);
@@ -78,7 +93,7 @@ public sealed class ApiClient : IDisposable
     {
         using var request = Build(HttpMethod.Get, path, query, null);
         if (!string.IsNullOrEmpty(etag) && EntityTagHeaderValue.TryParse(etag, out var tag)) request.Headers.IfNoneMatch.Add(tag);
-        using var response = await Execute(request, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+        using var response = await Execute(request, RequestTimeout, ct).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NotModified && !string.IsNullOrEmpty(etag))
         {
             Traffic.NotModified();
@@ -100,10 +115,10 @@ public sealed class ApiClient : IDisposable
         return new Conditional<T>(false, value, response.Headers.ETag?.ToString(), bytes);
     }
 
-    internal async Task<T> SendAsync<T>(HttpMethod method, string path, IEnumerable<KeyValuePair<string, string?>>? query, object? body, CancellationToken ct, bool expectBody = true)
+    internal async Task<T> SendAsync<T>(HttpMethod method, string path, IEnumerable<KeyValuePair<string, string?>>? query, object? body, CancellationToken ct, bool expectBody = true, TimeSpan? timeout = null)
     {
         using var request = Build(method, path, query, body);
-        using var response = await Execute(request, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+        using var response = await Execute(request, timeout ?? RequestTimeout, ct).ConfigureAwait(false);
         await ThrowIfFailed(response, ct).ConfigureAwait(false);
         if (!expectBody) return default!;
         try
@@ -238,9 +253,8 @@ public sealed class ApiClient : IDisposable
 
     private async Task<HttpResponseMessage> Execute(HttpRequestMessage request, TimeSpan timeout, CancellationToken ct)
     {
-        // A hung request is worse than a failed one: fail fast enough to show a retry.
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(timeout);
+        using var limit = new CancellationTokenSource(timeout, _clock);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
         Traffic.Sent();
         try
         {

@@ -40,6 +40,8 @@ export interface InsertAiMessageInput {
    * metadata is exactly what it always was.
    */
   orderCard?: OrderStatusCard | null;
+  /** The client's id for the request behind this message; unique in its conversation (migration 070). */
+  clientMessageId?: string | null;
 }
 
 export async function insertAiMessage(
@@ -81,6 +83,7 @@ export async function insertAiMessage(
     // Only templates that draw the card read these; every other reader (the
     // default widget, the inbox, channels, the apps) shows the body.
     ...(input.orderCard ? { kind: 'order_status', order: input.orderCard } : {}),
+    ...(input.clientMessageId ? { client_message_id: input.clientMessageId } : {}),
   };
 
   const { data: row, error } = await sb

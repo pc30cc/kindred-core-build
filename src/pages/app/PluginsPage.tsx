@@ -48,8 +48,8 @@ export default function PluginsPage() {
 
   const uninstall = useMutation({
     mutationFn: (pluginId: string) => pluginsApi.uninstall(workspaceId, pluginId),
-    onSuccess: () => {
-      toast({ title: t('plugins.telegram.disconnected') });
+    onSuccess: (_result, pluginId) => {
+      toast({ title: t('plugins.telegram.disconnected', { provider: localizedName({ id: pluginId }) }) });
       qc.invalidateQueries({ queryKey: ['plugins'] });
     },
     onError: (err: Error) =>
@@ -59,7 +59,7 @@ export default function PluginsPage() {
   // Only shipped plugins have localized copy; everything else falls back to
   // its registry id so a newly added "coming soon" entry never renders a raw
   // translation key.
-  function localizedName(item: PluginCatalogItem) {
+  function localizedName(item: Pick<PluginCatalogItem, 'id'>) {
     const key = `plugins.${item.id}.name`;
     const label = t(key as never);
     return label === key ? item.id : label;

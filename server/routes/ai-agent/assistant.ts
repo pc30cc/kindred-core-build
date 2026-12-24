@@ -17,6 +17,7 @@ import {
   type AgentSettings,
 } from '../../services/ai-agent/settings.js';
 import { getKnowledgeStatus } from '../../services/ai-agent/retrieval.js';
+import { syncKnowledgeSource } from '../../services/ai-agent/knowledgeIndex/sync.js';
 import { applyKbUnlockedFilter, resolveKbLock } from '../../services/knowledge-base/locks.js';
 import { listRuns } from '../../services/ai-agent/logs.js';
 import { resolveAIConfig } from '../../services/ai/index.js';
@@ -196,6 +197,11 @@ assistantRouter.put('/settings', async (req: Request, res: Response) => {
 
   try {
     const updated = await updateSettings(config, workspaceId, patch as Partial<AgentSettings>);
+    // The business profile is a source of the knowledge index too: what was
+    // changed or cleared here is changed or cleared there. Best-effort.
+    if ('business_description' in patch || 'instructions' in patch) {
+      void syncKnowledgeSource(config, { workspaceId, sourceType: 'business_profile', sourceId: workspaceId });
+    }
     return res.json({ settings: toCustomerSafeAiAgentSettings(updated, await resolveAgentLogoUrl(config, workspaceId, updated)) });
   } catch (err) {
     return res.status(500).json({ error: 'update_failed', details: err?.message });

@@ -29,8 +29,8 @@ import {
   updateInstallationSettings,
   updatePlatformState,
 } from '../services/plugins/state.js';
+import { uninstallPlugin } from '../services/plugins/uninstall.js';
 import {
-  deletePluginSecret,
   hasPluginSecret,
   pluginCryptoReady,
 } from '../services/plugins/secrets.js';
@@ -268,16 +268,7 @@ pluginsRouter.post('/uninstall', async (req, res) => {
   if (!auth) return;
 
   try {
-    const config = serverConfigOf(req);
-    const installation = await getInstallation(config, workspaceId, pluginId);
-    if (!installation) return res.json({ ok: true });
-
-    // Provider-side cleanup first so no orphan webhook keeps delivering.
-    if (isBotProvider(pluginId)) {
-      await requestTelegramDisconnect(config, installation.id, auth.userId);
-      await deletePluginSecret(config, installation.id, botProvider(pluginId).secretKeys.live);
-    }
-    await setInstallationStatus(config, installation.id, 'uninstalled');
+    await uninstallPlugin(serverConfigOf(req), workspaceId, pluginId, auth.userId);
     res.json({ ok: true });
   } catch (err) {
     console.error('[plugins] uninstall failed:', err);

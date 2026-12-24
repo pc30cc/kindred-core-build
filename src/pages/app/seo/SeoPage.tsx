@@ -9,6 +9,7 @@ import { GscInsightsSection } from './GscInsightsSection';
 import { SiteExplorerSection } from './SiteExplorerSection';
 import { BotAnalyticsSection } from './BotAnalyticsSection';
 import { BrandRadarSection } from './BrandRadarSection';
+import { BacklinksCoverageNote, SearchMarketNote } from './SeoDataNotes';
 import {
   useSeoSites, useSeoLimits, useLatestCrawl, useCrawlHistory, useStartCrawl, useCancelCrawl,
   useCrawl, useCrawlPages, useCrawlIssues, useIssueAffectedUrls, useCrawlLinks, useCrawlSitemaps,
@@ -1341,6 +1342,7 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
         <GradientStatCard icon={TrendingUp} iconGradient="from-emerald-500 to-teal-500" blobColor="bg-emerald-500/15" value={`${dofollowPct}%`} label={t('seo.backlinks.dofollowShare')} />
         <GradientStatCard icon={Sparkles} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={scan.new_backlinks ?? 0} label={t('seo.backlinks.newBacklinks')} />
       </div>
+      <BacklinksCoverageNote scan={scan} />
 
       {/* Charts */}
       <div className="grid gap-4 lg:grid-cols-5">
@@ -1629,6 +1631,7 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
         <GradientStatCard icon={Sparkles} iconGradient="from-emerald-500 to-teal-500" blobColor="bg-emerald-500/15" value={`$${stats.avgCpc.toFixed(2)}`} label={t('seo.keywords.avgCpc')} />
         <GradientStatCard icon={AlertTriangle} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={stats.highCompetition} label={t('seo.keywords.highCompetition')} />
       </div>
+      <SearchMarketNote />
 
       {topKeywords.length > 0 && (
         <div className="relative overflow-hidden rounded-2xl border border-border/60 bg-card p-5 shadow-sm">
@@ -1711,6 +1714,17 @@ function addTrackedKeywordErrorMessage(t: (key: string, opts?: Record<string, un
     }
   }
   return t('seo.rankTracking.errors.addFailed');
+}
+
+function checkTrackedKeywordErrorMessage(t: (key: string, opts?: Record<string, unknown>) => string, err: unknown): string {
+  if (err instanceof SeoApiError) {
+    if (err.upgradeRequired) return t('seo.rankTracking.limits.module_not_available');
+    switch (err.code) {
+      case 'max_keywords_reached': return t('seo.rankTracking.limits.max_keywords_reached');
+      case 'frequency_limit': return t('seo.rankTracking.errors.checkTooSoon', { minutes: Math.max(1, Math.round((err.retryAfterSeconds ?? 0) / 60)) });
+    }
+  }
+  return t('seo.rankTracking.errors.checkFailed');
 }
 
 function positionBadgeClass(position: number | null): string {
@@ -1874,11 +1888,7 @@ function RankTrackingTab({ workspaceId, siteId }: { workspaceId: string; siteId:
                       onClick={(e) => {
                         e.stopPropagation();
                         checkNow.mutate(k.id, {
-                          onError: (err) => toast.error(
-                            err instanceof SeoApiError && err.code === 'frequency_limit'
-                              ? t('seo.rankTracking.errors.checkTooSoon', { minutes: Math.max(1, Math.round((err.retryAfterSeconds ?? 0) / 60)) })
-                              : t('seo.rankTracking.errors.checkFailed'),
-                          ),
+                          onError: (err) => toast.error(checkTrackedKeywordErrorMessage(t, err)),
                         });
                       }}
                     >

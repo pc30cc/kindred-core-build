@@ -212,6 +212,7 @@ describe('C16 — max_replies_per_conversation', () => {
       conversations: [
         {
           id: DEFAULT_CONVERSATION_ID,
+          workspace_id: DEFAULT_WORKSPACE_ID,
           metadata: { ai_limit_handoff_sent: true, ai_limit_handoff_reason: 'max_replies_reached' },
         },
       ],

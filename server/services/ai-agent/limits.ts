@@ -64,7 +64,15 @@ export async function resolveAiAgentDataLimits(
   };
 }
 
-/** Count workspace's Data Hub sync jobs in the current calendar month. */
+/** Job types that are a website sync; a file's job (`file_ingest`) is not one. */
+export const WEBSITE_JOB_TYPES = ['website_sync', 'website_rebuild'];
+
+/**
+ * The workspace's website sync jobs of the current calendar month (UTC), what
+ * the plan's "Web Pages: Sync jobs / month" counts. Uploaded files share the
+ * queue and have limits of their own. Throws when the count cannot be read: a
+ * 0 in its place would be a month without a single sync.
+ */
 export async function countSourceJobsThisMonth(
   config: ServerConfig,
   workspaceId: string,
@@ -73,10 +81,12 @@ export async function countSourceJobsThisMonth(
   const sb = getServiceClient(config);
   const start = new Date();
   start.setUTCDate(1); start.setUTCHours(0, 0, 0, 0);
-  const { count } = await sb
+  const { count, error } = await sb
     .from('ai_source_sync_jobs')
     .select('id', { count: 'exact', head: true })
     .eq('workspace_id', workspaceId)
+    .in('job_type', WEBSITE_JOB_TYPES)
     .gte('created_at', start.toISOString());
+  if (error) throw new Error(`source_job_count_failed: ${error.message}`);
   return count || 0;
 }

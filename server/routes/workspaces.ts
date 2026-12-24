@@ -179,7 +179,7 @@ workspacesRouter.get('/account', async (req, res) => {
 // and is unbounded resource-exhaustion griefing). Routing it through the
 // session-derived userId here closes that off — the RPC is now only ever
 // invoked with the caller's own id, mirroring how /api/workspaces (POST,
-// above/below) already calls create_workspace_atomic.
+// above/below) already calls create_workspace_within_limit.
 workspacesRouter.post('/provision-account', async (req, res) => {
   const config: ServerConfig = serverConfigOf(req);
   const userId = await requireUser(req, res);
@@ -204,13 +204,14 @@ workspacesRouter.post('/provision-account', async (req, res) => {
   // The workspace this creates verifies its account owner's website
   // (trg_workspaces_auto_register_owner_domain). The account is the caller's
   // first one, as the RPC picks it, or a new one the caller owns.
-  const { data: firstAccount } = await sb
+  const { data: firstAccount, error: firstAccountError } = await sb
     .from('account_members')
     .select('account_id')
     .eq('user_id', userId)
     .order('created_at', { ascending: true })
     .limit(1)
     .maybeSingle();
+  if (firstAccountError) return res.status(500).json({ error: firstAccountError.message });
   const accountId = (firstAccount as { account_id?: string } | null)?.account_id;
   const ownerId = (accountId && (await accountOwnerId(config, accountId))) || userId;
   await dropPlatformWebsite(config, ownerId, accountId);
@@ -233,9 +234,10 @@ workspacesRouter.post('/provision-account', async (req, res) => {
   // The RPC creates a workspace only while the account has none, and that
   // INSERT verifies the owner's website unchecked (the trigger): refused
   // first while the origin resolver hands it to another account's workspace.
-  const { data: firstWorkspace } = accountId
+  const { data: firstWorkspace, error: firstWorkspaceError } = accountId
     ? await sb.from('workspaces').select('id').eq('account_id', accountId).limit(1).maybeSingle()
-    : { data: null };
+    : { data: null, error: null };
+  if (firstWorkspaceError) return res.status(500).json({ error: firstWorkspaceError.message });
   if (!firstWorkspace && (await isOwnerWebsiteTaken(config, ownerId))) {
     return res.status(409).json({ error: 'DOMAIN_TAKEN', code: 'DOMAIN_TAKEN' });
   }
@@ -244,19 +246,22 @@ workspacesRouter.post('/provision-account', async (req, res) => {
   if (isVerifiedDomainConflict(error)) return res.status(409).json({ error: 'DOMAIN_TAKEN', code: 'DOMAIN_TAKEN' });
   if (error) return res.status(500).json({ error: error.message });
 
-  // NEW signups only: give the freshly created workspace its starting plan
-  // (trial or free) per the platform policy. Never touches a workspace that
-  // already has a subscription, so changing the setting is not retroactive.
-  const { data: ownWs } = await sb
-    .from('workspaces')
-    .select('id')
-    .eq('owner_id', userId)
-    .order('created_at', { ascending: true })
-    .limit(1)
-    .maybeSingle();
-  if (ownWs?.id) {
-    try { await applySignupPlanToWorkspace(config, (ownWs as { id: string }).id); }
-    catch (e) { console.error('[provision-account] signup plan failed:', e); }
+  // NEW signups only: the workspace this call created gets its starting plan
+  // (trial or free) per the platform policy. An account that already had one
+  // keeps what it has, with or without a subscription, so changing the
+  // setting is not retroactive.
+  if (!firstWorkspace) {
+    const { data: newWs } = await sb
+      .from('workspaces')
+      .select('id')
+      .eq('owner_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (newWs?.id) {
+      try { await applySignupPlanToWorkspace(config, (newWs as { id: string }).id); }
+      catch (e) { console.error('[provision-account] signup plan failed:', e); }
+    }
   }
   return res.json({ ok: true });
 });
@@ -304,10 +309,12 @@ async function resolveWorkspaceCapacity(
   accountId: string,
 ): Promise<WorkspaceCapacity> {
   const sb = getServiceClient(config);
-  const { data: rows } = await sb
+  const { data: rows, error } = await sb
     .from('workspaces')
     .select('id')
     .eq('account_id', accountId);
+  // Unread is not "none": the account would look empty, and on no plan.
+  if (error) throw new Error(`workspace_capacity_read_failed: ${error.message}`);
   const ids = (rows || []).map((r) => r.id as string);
   const used = ids.length;
 
@@ -383,10 +390,10 @@ workspacesRouter.post('/', async (req, res) => {
   // target account's workspace count and plan, and its 403 body reports
   // them (limit/used/plan). Evaluating it for an arbitrary client-supplied
   // accountId would let a non-member probe another tenant's plan/usage and
-  // would mask the real rejection reason. create_workspace_atomic still
-  // performs its own is_account_member check (the authoritative, race-free
-  // one); this early check only keeps the cap from running for strangers,
-  // and answers exactly as that RPC would.
+  // would mask the real rejection reason. create_workspace_within_limit
+  // still performs its own is_account_member check (the authoritative,
+  // race-free one); this early check only keeps the cap from running for
+  // strangers, and answers exactly as that RPC would.
   const { data: membership, error: memberErr } = await sb
     .from('account_members')
     .select('account_id')
@@ -400,16 +407,15 @@ workspacesRouter.post('/', async (req, res) => {
   // Plan cap — enforced server-side so the UI gate can never be the only
   // thing standing between a client and an over-quota workspace.
   const capacity = await resolveWorkspaceCapacity(config, parsed.data.accountId);
-  if (!capacity.canCreate) {
-    return res.status(403).json({
-      error: 'workspace_limit_reached',
-      feature: 'max_workspaces',
-      limit: capacity.limit,
-      used: capacity.used,
-      plan: capacity.plan,
-      upgrade_required: true,
-    });
-  }
+  const limitReached = (used: number) => res.status(403).json({
+    error: 'workspace_limit_reached',
+    feature: 'max_workspaces',
+    limit: capacity.limit,
+    used,
+    plan: capacity.plan,
+    upgrade_required: true,
+  });
+  if (!capacity.canCreate) return limitReached(capacity.used);
 
   // The new workspace verifies the account OWNER's website (the trigger),
   // so a platform host stored there is dropped first, and one the origin
@@ -420,22 +426,25 @@ workspacesRouter.post('/', async (req, res) => {
     return res.status(409).json({ error: 'DOMAIN_TAKEN', code: 'DOMAIN_TAKEN' });
   }
 
-  // `create_workspace_atomic` is SECURITY DEFINER but takes `_user_id`
-  // explicitly rather than reading auth.uid() — it does its own
-  // is_account_member(_account_id, _user_id) check internally, so a caller
-  // who isn't a member of accountId is rejected by the function itself,
-  // not by anything client-supplied here.
-  const { data, error } = await sb.rpc('create_workspace_atomic', {
+  // `create_workspace_within_limit` (migration 319d) counts the account's
+  // workspaces again under the account's lock and writes the new one in the
+  // same step, so requests sent together do not each pass the check above.
+  // It is SECURITY DEFINER but takes `_user_id` explicitly rather than
+  // reading auth.uid() — it does its own is_account_member(_account_id,
+  // _user_id) check internally, so a caller who isn't a member of accountId
+  // is rejected by the function itself, not by anything client-supplied here.
+  const { data, error } = await sb.rpc('create_workspace_within_limit', {
     _account_id: parsed.data.accountId,
     _name: parsed.data.name,
-    _slug: '',
     _user_id: userId,
+    _max_workspaces: capacity.limit,
   });
   if (isVerifiedDomainConflict(error)) return res.status(409).json({ error: 'DOMAIN_TAKEN', code: 'DOMAIN_TAKEN' });
   if (error) return res.status(400).json({ error: error.message });
+  const verdict = data as { verdict?: string; workspace_id?: string; used?: number } | null;
+  if (verdict?.verdict === 'limit_reached') return limitReached(verdict.used ?? capacity.used);
 
-
-  return res.json({ workspaceId: data as string });
+  return res.json({ workspaceId: verdict?.workspace_id });
 });
 
 // ═══════════════════ DYNAMIC ROUTES (/:workspaceId/...) ═══════════════════

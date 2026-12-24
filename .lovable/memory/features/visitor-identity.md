@@ -19,7 +19,7 @@ type: feature
 - `POST /api/widget/identity/prechat` validates required fields, then calls `mergeVisitorIdentity()`
 - Merge logic (server/services/widget/identityMerge.ts):
   1. Find contact by visitor_id (sessions or contact metadata)
-  2. Fallback: dedupe by email then phone
+  2. A PROVEN email/phone (verify/confirm) finds the contact that owns it; a typed one, and the profile of a signed-in store customer, never selects another contact (claimedIdentity.ts). A store customer is found by the store's customer id (commerce/storeContact.ts)
   3. Otherwise create new contact
   4. NEVER overwrite existing non-null name/email/phone
   5. SQL function `merge_visitor_into_contact()` atomically links sessions + re-links conversations + writes audit row to `identity_merges`
@@ -29,6 +29,7 @@ type: feature
 - Single-use, 10min TTL, max 5 attempts, constant-time hash compare
 - Routes: `POST /api/widget/identity/verify/{request,confirm}`
 - On confirm → auto-merges identity with method=`email`|`phone`
+- `request` answers 501 `verification_delivery_unavailable` until a channel delivers the code
 
 **Layer 4 — Cross-device continuity**
 - `user_continuity_tokens` table (HMAC-SHA256 hashed, 90d TTL, revocable)

@@ -68,10 +68,20 @@ final class CoreTests: XCTestCase {
 
     func testSystemText() {
         XCTAssertEqual(SystemText.of(.object(["kind": .string("routing_agent_joined"), "agent_name": .string("Sara")]), en), "Sara joined the conversation")
+        XCTAssertEqual(SystemText.of(.object(["kind": .string("support_rating"), "score": .number(4)]), fa), "به این گفتگو ۴ از ۵ امتیاز داد")
+    }
+
+    func testARatingsScoreIsInTheReadersDigits() {
+        let rating = JSONValue.object(["kind": .string("support_rating"), "score": .number(4)])
+        XCTAssertEqual(SystemText.of(rating, en), "Rated the conversation 4/5")
+        XCTAssertEqual(SystemText.of(rating, Strings(.fa)), "به این گفتگو ۴ از ۵ امتیاز داد")
     }
 
     func testErrorText() {
-        XCTAssertEqual(ErrorText.of(ApiError(failure: .server, status: 404, serverMessage: "nope"), en), "nope")
+        XCTAssertEqual(ErrorText.of(ApiError(failure: .server, status: 404, serverMessage: "No such conversation"), en), "No such conversation")
+        // A code is not words: it reads as its status, in English too.
+        XCTAssertEqual(ErrorText.of(ApiError(failure: .server, status: 403, serverMessage: "seat_locked"), en), en["errorNotAllowed"])
+        XCTAssertEqual(ErrorText.of(ApiError(failure: .server, status: 500, serverMessage: "email_provider_error"), en), en["errorServerProblem"])
         XCTAssertEqual(ErrorText.of(ApiError(failure: .transport), en), en["offlineBody"])
     }
 

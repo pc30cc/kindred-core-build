@@ -24,6 +24,7 @@ import {
   checkEntitlementFromDB,
   checkModuleAccess,
 } from '../../middleware/featureGating.js';
+import { isUnreadableEntitlementReason } from '../billing/entitlementParse.js';
 
 export interface PlanCallEntitlements {
   voice_video: boolean;     // module
@@ -54,6 +55,12 @@ export interface EffectiveCallEntitlements {
   call_center_enabled: boolean;
   plan: PlanCallEntitlements;
   runtime: EffectiveCallChannels;
+  /**
+   * False when part of the plan could not be read, so a `false` above may be
+   * an outage and not the plan's answer. The routes that make a call refuse
+   * either way; what only describes the workspace must not call it a denial.
+   */
+  plan_readable?: boolean;
 }
 
 /**
@@ -138,5 +145,8 @@ export async function loadEffectiveCallEntitlements(
     call_callbacks: !!callbacksFeat.allowed,
   };
 
-  return composeCallEntitlements(plan, runtime);
+  const plan_readable = [voiceVideoMod, callCenterMod, voiceCh, videoCh, recordingFeat, queueFeat, callbacksFeat]
+    .every((r) => !isUnreadableEntitlementReason(r.reason) && r.plan !== 'error');
+
+  return { ...composeCallEntitlements(plan, runtime), plan_readable };
 }

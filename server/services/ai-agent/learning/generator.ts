@@ -21,9 +21,10 @@ import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { isConversationSpam } from '../spamGuard.js';
 import { isAiAgentMessage, isHumanOperatorMessage } from '../handoffState.js';
-import { detectInputLanguage } from '../language.js';
+import { detectInputLanguageDetailed } from '../language.js';
 import { normalizeQuestion } from './normalize.js';
 import { isAnswerLearnable, isQuestionLearnable } from './safety.js';
+import { cutText } from '../../../../shared/cutText.js';
 
 export type CandidateReason =
   | 'no_answer'
@@ -164,7 +165,7 @@ export async function generatePendingCandidates(
       }
     }
 
-    const detected = detectInputLanguage(question);
+    const detected = detectInputLanguageDetailed(question).language;
     const locale = detected !== 'unknown' ? detected : null;
     const pageCtx = run?.metadata?.page_context || null;
     const selectedSources = run?.metadata?.retrieval?.selected_sources
@@ -184,7 +185,7 @@ export async function generatePendingCandidates(
       locale,
       status: 'pending',
       confidence_score: confidence,
-      suggested_title: question.slice(0, 120),
+      suggested_title: cutText(question, 120),
       suggested_answer: suggestedAnswer,
       reason: effectiveReason,
       metadata: {

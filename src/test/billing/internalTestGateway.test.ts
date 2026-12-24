@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
   internalTestProvider,
   signOutcome,
@@ -102,5 +102,40 @@ describe('internal test gateway provider', () => {
         authority: ref, status: 'NOK', rsig: signOutcome(ref, 'NOK'), amount: '1500000',
       }),
     ).resolves.toMatchObject({ verified: false, status: 'canceled' });
+  });
+});
+
+describe('the key the test gateway signs with', () => {
+  const NAMES = ['INTERNAL_TEST_GATEWAY_SECRET', 'SESSION_SECRET', 'JWT_SECRET', 'CORE_INTERNAL_SECRET', 'PLATFORM_SIGNING_SECRET', 'SUPABASE_SERVICE_ROLE_KEY'];
+  const only = (env: Record<string, string>) => {
+    for (const name of NAMES) vi.stubEnv(name, env[name] ?? '');
+  };
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it('is the platform signing secret when no secret of its own is set', () => {
+    only({ PLATFORM_SIGNING_SECRET: 'a'.repeat(32) });
+    const first = signOutcome('TESTGW-ABC', 'OK');
+    expect(signOutcome('TESTGW-ABC', 'OK')).toBe(first);
+    only({ PLATFORM_SIGNING_SECRET: 'b'.repeat(32) });
+    expect(signOutcome('TESTGW-ABC', 'OK')).not.toBe(first);
+  });
+
+  it('stays the gateway\'s own secret when that one is set', () => {
+    only({ CORE_INTERNAL_SECRET: 'core-secret', PLATFORM_SIGNING_SECRET: 'a'.repeat(32) });
+    const first = signOutcome('TESTGW-ABC', 'OK');
+    only({ CORE_INTERNAL_SECRET: 'core-secret', PLATFORM_SIGNING_SECRET: 'b'.repeat(32) });
+    expect(signOutcome('TESTGW-ABC', 'OK')).toBe(first);
+  });
+
+  it('is never a fixed text: without any secret each process has its own', async () => {
+    only({});
+    const first = signOutcome('TESTGW-ABC', 'OK');
+    expect(signOutcome('TESTGW-ABC', 'OK')).toBe(first);
+    vi.resetModules();
+    const other = await import('../../../server/services/billing/providers/internal-test.js');
+    expect(other.signOutcome('TESTGW-ABC', 'OK')).not.toBe(first);
   });
 });

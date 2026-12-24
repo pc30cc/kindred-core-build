@@ -20,7 +20,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { IRAN_BRAND_PATTERNS } from '../../../scripts/build/brandAudit.mjs';
 import { compileMo, parsePo, readMo, respokName, respokText } from '../../../scripts/build/pluginEdition.mjs';
 import { checkDist, editionDownloads } from '../../../scripts/build/assertDist.mjs';
@@ -67,6 +67,17 @@ describe.skipIf(!HAS_ZIP)('commerce plugin editions, built from one source', () 
 
   afterAll(() => {
     if (work) rmSync(work, { recursive: true, force: true });
+  });
+
+  it('the WooCommerce manifests name the WordPress the plugin was tested up to, not the WooCommerce', () => {
+    // WordPress shows `tested` as its own version in the update details.
+    const readme = readFileSync(join(root, 'plugins', 'webyar-woocommerce', 'readme.txt'), 'utf8');
+    const wordpress = readme.match(/^Tested up to: (.+)$/m)?.[1];
+    expect(wordpress).toMatch(/^\d+\.\d+$/);
+    expect(wordpress).not.toBe(readme.match(/^WC tested up to: (.+)$/m)?.[1]);
+    for (const file of [join(out.iran, 'webyar-woocommerce.json'), join(out.respok, 'respok-woocommerce.json')]) {
+      expect(JSON.parse(readFileSync(file, 'utf8')).tested, file).toBe(wordpress);
+    }
   });
 
   describe('the RESPOK packages', () => {
@@ -206,11 +217,11 @@ describe.skipIf(!HAS_ZIP)('commerce plugin editions, built from one source', () 
       const tree = join(work, 'octree');
       const src = join(root, 'plugins', 'webyar-opencart');
       const dst = join(tree, 'plugins', 'respok-opencart');
-      for (const sub of ['core', 'i18n', join('tests', 'unit'), join('tests', 'fixtures')]) {
-        for (const name of readdirSync(join(src, sub))) {
-          if (!statSync(join(src, sub, name)).isFile()) continue;
-          mkdirSync(join(dst, sub), { recursive: true });
-          writeFileSync(join(dst, sub, respokName(name)), respokText(readFileSync(join(src, sub, name), 'utf8')));
+      for (const sub of ['core', 'i18n', 'oc3', 'oc4', join('tests', 'unit'), join('tests', 'fixtures')]) {
+        for (const file of walk(join(src, sub))) {
+          const target = join(dst, respokName(relative(src, file)));
+          mkdirSync(dirname(target), { recursive: true });
+          writeFileSync(target, respokText(readFileSync(file, 'utf8')));
         }
       }
       const vectorFile = join(dst, 'tests', 'fixtures', 'signing-vector.json');
@@ -224,7 +235,7 @@ describe.skipIf(!HAS_ZIP)('commerce plugin editions, built from one source', () 
       // Including the checks that unpack the real 4.1 and 3.0 packages.
       const original = execFileSync('php', [join(src, 'tests', 'unit', 'run.php')], { encoding: 'utf8' });
       expect(output.match(/(\d+) passed/)?.[1]).toBe(original.match(/(\d+) passed/)?.[1]);
-    });
+    }, 60_000);
   });
 
   describe('the Iran packages', () => {
@@ -266,10 +277,10 @@ describe('the rewrite', () => {
     expect(respokName('webyar-woocommerce-fa_IR.mo')).toBe('respok-woocommerce-fa_IR.mo');
   });
 
-  it('compiles a .po exactly as the committed .mo reads', () => {
+  it.each(['fa_IR', 'tr_TR'])('compiles a .po exactly as the committed .mo reads (%s)', (locale) => {
     const dir = join(root, 'plugins', 'webyar-woocommerce', 'languages');
-    const po = readFileSync(join(dir, 'webyar-woocommerce-fa_IR.po'), 'utf8');
-    const committed = readMo(readFileSync(join(dir, 'webyar-woocommerce-fa_IR.mo')));
+    const po = readFileSync(join(dir, `webyar-woocommerce-${locale}.po`), 'utf8');
+    const committed = readMo(readFileSync(join(dir, `webyar-woocommerce-${locale}.mo`)));
     expect(readMo(compileMo(po))).toEqual(committed);
     expect(parsePo(po).length).toBe(committed.size);
   });

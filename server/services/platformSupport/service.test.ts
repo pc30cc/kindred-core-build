@@ -48,11 +48,16 @@ vi.mock('../storage/index.js', () => ({
   resolveStorageConfig: vi.fn(async () => ({ provider: 'bunny_storage' })),
   uploadFile: vi.fn(async () => ({ success: true, provider: 'arvan_storage' })),
   downloadFile: vi.fn(async () => ({ success: true, data: Buffer.from('file bytes') })),
+  deleteFile: vi.fn(async () => ({ success: true })),
 }));
-vi.mock('../storage/keys.js', () => ({
-  chatAttachmentKey: ({ workspaceId, fileName }: { workspaceId: string; fileName: string }) =>
-    `workspace/${workspaceId}/attachments/chat/2026/09/key-${fileName}`,
-}));
+vi.mock('../storage/keys.js', () => {
+  // Every upload has a key of its own, as the real builder's uuid makes it.
+  let keys = 0;
+  return {
+    chatAttachmentKey: ({ workspaceId, fileName }: { workspaceId: string; fileName: string }) =>
+      `workspace/${workspaceId}/attachments/chat/2026/09/key${++keys}-${fileName}`,
+  };
+});
 
 import {
   attachmentFile,
@@ -68,7 +73,7 @@ import {
 import { onSupportConversationChanged } from './changes.js';
 import { notifyInboundMessage, notifySupportReply } from '../push/index.js';
 import { publishOperatorEvent, publishSupportEvent } from '../realtime/publish.js';
-import { uploadFile } from '../storage/index.js';
+import { deleteFile, uploadFile } from '../storage/index.js';
 import { applyInboundConversationLifecycle } from '../conversationLifecycle.js';
 
 const config = {} as ServerConfig;
@@ -233,6 +238,19 @@ describe('writing', () => {
     expect(again.conversation.id).toBe(first.conversation.id);
     expect(messages()).toHaveLength(1);
     expect(db.table('conversations')).toHaveLength(1);
+  });
+
+  it('sent again while the first send is still running, is one message, told to the team once', async () => {
+    const { userId } = operator();
+    const { conversation } = await say(userId, 'hello');
+    vi.clearAllMocks();
+    const send = () => say(userId, 'one more thing', 'client-raced', { conversationId: conversation.id });
+    const [first, second] = await Promise.all([send(), send()]);
+    expect(second.item.id).toBe(first.item.id);
+    expect(messages()).toHaveLength(2);
+    expect(notifyInboundMessage).toHaveBeenCalledTimes(1);
+    expect(applyInboundConversationLifecycle).toHaveBeenCalledTimes(1);
+    expect(publishSupportEvent).toHaveBeenCalledTimes(1);
   });
 
   it('keeps writing to the open conversation, and starts a new one once it has ended', async () => {
@@ -424,6 +442,107 @@ describe('writing', () => {
   });
 });
 
+describe('the operator as the team\'s contact', () => {
+  const contacts = () => db.table('contacts').filter((c) => c.workspace_id === 'ws-support');
+  const meta = (row: Record<string, unknown>) => row.metadata as Record<string, unknown>;
+  const contactOf = (conversationId: string) =>
+    contacts().find((c) => c.id === db.table('conversations').find((conv) => conv.id === conversationId)!.contact_id)!;
+
+  function addContact(fields: Record<string, unknown>) {
+    const row = {
+      id: `contact-${Math.random().toString(36).slice(2, 10)}`,
+      workspace_id: 'ws-support', name: null, email: null, avatar_url: null, avatar_storage_key: null, metadata: {}, ...fields,
+    };
+    db.table('contacts').push(row);
+    return row;
+  }
+
+  it('is the contact the team already keeps under their email', async () => {
+    const { userId, email } = operator();
+    const kept = addContact({ name: 'S. Ahmadi', email, metadata: { source: 'import', city: 'Shiraz' } });
+    const { conversation } = await say(userId, 'hello');
+    expect(contacts()).toHaveLength(1);
+    expect(contactOf(conversation.id)).toMatchObject({ id: kept.id, name: 'Sara Ahmadi', email });
+    expect(meta(contactOf(conversation.id))).toMatchObject({ platform_user_id: userId, city: 'Shiraz' });
+  });
+
+  it('is that contact however the team spelled the address', async () => {
+    const { userId } = operator('Ali Karimi', 'ali.karimi@customer.example');
+    const kept = addContact({ name: 'A. Karimi', email: 'Ali.Karimi@Customer.example', metadata: { source: 'import' } });
+    const { conversation } = await say(userId, 'hello');
+    expect(contacts()).toHaveLength(1);
+    expect(contactOf(conversation.id)).toMatchObject({ id: kept.id, name: 'Ali Karimi', email: 'Ali.Karimi@Customer.example' });
+    expect(meta(contactOf(conversation.id))).toMatchObject({ platform_user_id: userId, source: 'platform_support' });
+    await say(userId, 'and one more', nextId(), { conversationId: conversation.id });
+    expect(contacts()).toHaveLength(1);
+    // Another address is another person, whatever characters it holds.
+    const other = operator('A. B.', 'a_b@customer.example');
+    const lookalike = addContact({ name: 'Somebody', email: 'AxB@customer.example' });
+    const second = await say(other.userId, 'hello');
+    expect(contactOf(second.conversation.id)).toMatchObject({ name: 'A. B.', email: other.email });
+    expect(lookalike).toMatchObject({ name: 'Somebody', email: 'AxB@customer.example', metadata: {} });
+  });
+
+  it('follows their profile while somebody else\'s contact holds the address in capitals', async () => {
+    const { userId } = operator('Sara Ahmadi', 'sara.a@customer.example');
+    const theirs = addContact({ name: 'Somebody', email: 'Sara.A@customer.example', metadata: { source: 'widget', visitor_id: 'visitor-3' } });
+    const { conversation } = await say(userId, 'hello');
+    expect(contactOf(conversation.id)).toMatchObject({ name: 'Sara Ahmadi', email: null });
+    db.table('profiles').find((p) => p.id === userId)!.full_name = 'Sara A.';
+    await say(userId, 'again', nextId(), { conversationId: conversation.id });
+    expect(contactOf(conversation.id)).toMatchObject({ name: 'Sara A.', email: null });
+    expect(theirs).toMatchObject({ name: 'Somebody', email: 'Sara.A@customer.example' });
+    expect(contacts()).toHaveLength(2);
+  });
+
+  it.each([
+    ['who only typed that email', null],
+    ['who typed that email, then another one', 'other@customer.example'],
+  ])('is never a website visitor\'s, %s: theirs is a new one, and the address goes to it', async (_whose, typedLater) => {
+    const { userId, email } = operator();
+    const visitor = addContact({ name: 'Somebody', email, metadata: { source: 'widget', visitor_id: 'visitor-1', unverified_email: typedLater ?? email } });
+    const { conversation } = await say(userId, 'about my account');
+    const mine = contactOf(conversation.id);
+    expect(mine.id).not.toBe(visitor.id);
+    expect(mine).toMatchObject({ name: 'Sara Ahmadi', email });
+    expect(meta(mine).visitor_id).toBeUndefined();
+    // The visitor keeps their own contact, and the team what they typed.
+    expect(contacts().find((c) => c.id === visitor.id)).toMatchObject({
+      name: 'Somebody', email: null,
+      metadata: { source: 'widget', visitor_id: 'visitor-1', unverified_email: email, ...(typedLater ? { other_email: typedLater } : {}) },
+    });
+    // The next message stays with the operator's contact.
+    await say(userId, 'and one more', nextId(), { conversationId: conversation.id });
+    expect(contacts()).toHaveLength(2);
+  });
+
+  it.each([
+    ['a website visitor\'s contact', { source: 'widget', visitor_id: 'visitor-2' }],
+    ['another channel\'s contact', { source: 'telegram', channel: 'telegram', channel_identity: 'telegram:42' }],
+    ['another operator\'s contact', { source: 'platform_support', channel: 'platform_support', channel_identity: 'platform_support:user-other' }],
+  ])('is not %s, whoever put the email on it: that one is left as it is', async (_whose, metadata) => {
+    const { userId, email } = operator();
+    const theirs = addContact({ name: 'Somebody', email, metadata });
+    const before = structuredClone(theirs);
+    const { conversation } = await say(userId, 'hello');
+    const mine = contactOf(conversation.id);
+    expect(mine.id).not.toBe(theirs.id);
+    expect(mine).toMatchObject({ name: 'Sara Ahmadi', email: null });
+    expect(meta(mine)).toMatchObject({ platform_user_id: userId, channel_identity: `platform_support:${userId}` });
+    expect(theirs).toEqual(before);
+
+    // Their profile still follows them while the address stays taken…
+    db.table('profiles').find((p) => p.id === userId)!.full_name = 'Sara A.';
+    await say(userId, 'again', nextId(), { conversationId: conversation.id });
+    expect(contactOf(conversation.id)).toMatchObject({ id: mine.id, name: 'Sara A.', email: null });
+    // …and the address joins it once it is free.
+    theirs.email = null as never;
+    await say(userId, 'and again', nextId(), { conversationId: conversation.id });
+    expect(contactOf(conversation.id)).toMatchObject({ id: mine.id, email });
+    expect(contacts()).toHaveLength(2);
+  });
+});
+
 describe('history', () => {
   it('shows who joined, never an internal notice, and the team by name', async () => {
     const { userId } = operator();
@@ -551,6 +670,48 @@ describe('files', () => {
     });
     expect(again.item.id).toBe(item.id);
     expect(db.table('conversation_attachments')).toHaveLength(1);
+  });
+
+  const sendFile = (userId: string, clientMessageId: string) =>
+    sendAttachment(config, userId, { fileName: 'invoice.pdf', mimeType: 'application/pdf', data: png(64), clientMessageId, client: 'android' });
+
+  it('sent again while the first send is still running, is one message with one file, told to the team once', async () => {
+    const { userId } = operator();
+    await say(userId, 'hello');
+    vi.clearAllMocks();
+    const [first, second] = await Promise.all([sendFile(userId, 'file-0010'), sendFile(userId, 'file-0010')]);
+    expect(second.item.id).toBe(first.item.id);
+    expect(messages()).toHaveLength(2);
+
+    const files = db.table('conversation_attachments');
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatchObject({ message_id: first.item.id, status: 'attached' });
+    for (const { item } of [first, second]) expect(item.attachments.map((a) => a.id)).toEqual([files[0].id]);
+    // The second copy is not kept in storage either.
+    const uploaded = vi.mocked(uploadFile).mock.calls.map(([, file]) => file.fileKey);
+    expect(uploaded).toHaveLength(2);
+    expect(vi.mocked(deleteFile).mock.calls).toEqual([
+      [config, 'ws-support', uploaded.find((key) => key !== files[0].storage_path)],
+    ]);
+
+    expect(notifyInboundMessage).toHaveBeenCalledTimes(1);
+    expect(applyInboundConversationLifecycle).toHaveBeenCalledTimes(1);
+  });
+
+  it('whose first send lands during the second one\'s upload keeps the first copy only', async () => {
+    const { userId } = operator();
+    let first: Awaited<ReturnType<typeof sendFile>> | null = null;
+    vi.mocked(uploadFile).mockImplementationOnce(async () => {
+      first = await sendFile(userId, 'file-0011');
+      return { success: true, provider: 'arvan_storage' };
+    });
+    const second = await sendFile(userId, 'file-0011');
+    expect(second.item.id).toBe(first!.item.id);
+    expect(db.table('conversation_attachments')).toEqual([
+      expect.objectContaining({ id: first!.item.attachments[0].id, message_id: first!.item.id, status: 'attached' }),
+    ]);
+    expect(deleteFile).toHaveBeenCalledTimes(1);
+    expect(notifyInboundMessage).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a file over 2 MB, or of another type', async () => {

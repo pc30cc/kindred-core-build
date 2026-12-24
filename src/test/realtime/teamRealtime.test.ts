@@ -26,6 +26,8 @@ vi.mock('../../../server/lib/workspaceAuth.js', () => ({
 
 // ── A database that answers just what the team-chat writes ask ──────
 const writes: Array<{ table: string; op: string; values?: unknown }> = [];
+/** Ids already in the table: a second insert under one is refused, as the primary key refuses it. */
+const taken = new Set<string>();
 vi.mock('../../../server/supabase.js', () => {
   const client = {
     rpc: async () => ({ data: true, error: null }),
@@ -36,13 +38,14 @@ vi.mock('../../../server/supabase.js', () => {
       for (const m of ['select', 'eq', 'is', 'in', 'order', 'limit']) b[m] = () => b;
       b.insert = (v: unknown) => { op = 'insert'; values = v; return b; };
       b.update = (v: unknown) => { op = 'update'; values = v; return b; };
-      b.maybeSingle = async () => ({ data: null, error: null });
+      const row = { id: MSG, sender_id: ME, recipient_id: PEER, body: 'hi', attachment_id: null, reply_to_id: null, read_at: null, created_at: new Date().toISOString() };
+      b.maybeSingle = async () => ({ data: table === 'team_messages' && taken.size ? row : null, error: null });
       b.single = async () => {
         writes.push({ table, op, values });
-        return {
-          data: { id: MSG, sender_id: ME, recipient_id: PEER, body: 'hi', attachment_id: null, reply_to_id: null, read_at: null, created_at: new Date().toISOString() },
-          error: null,
-        };
+        const id = (values as { id?: string } | undefined)?.id;
+        if (id && taken.has(id)) return { data: null, error: { code: '23505', message: 'duplicate key value' } };
+        if (id) taken.add(id);
+        return { data: row, error: null };
       };
       // `await sb.from(..).update(..).eq(..)…` resolves the builder itself.
       b.then = (resolve: (v: unknown) => void) => { writes.push({ table, op, values }); resolve({ data: null, error: null }); };
@@ -127,6 +130,7 @@ beforeEach(() => {
   published.length = 0;
   writes.length = 0;
   pushed.length = 0;
+  taken.clear();
 });
 
 describe('POST /api/realtime/operator-user-subscribe', () => {
@@ -189,6 +193,17 @@ describe('team-chat writes announce themselves', () => {
     expect(pushed).toEqual([
       { workspaceId: WS, senderId: ME, recipientId: PEER, messageId: MSG, text: 'hi', hasAttachment: false },
     ]);
+  });
+
+  it('a send repeated under its id is told and pushed once', async () => {
+    const body = { workspace_id: WS, recipient_id: PEER, body: 'hi', client_message_id: 'message-1' };
+    const first = await post('/api/team-chat/messages', body);
+    const again = await post('/api/team-chat/messages', body);
+    await settle();
+    expect([first.status, again.status]).toEqual([200, 200]);
+    expect((again.body?.message as { id: string }).id).toBe(MSG);
+    expect(published).toHaveLength(2);
+    expect(pushed).toHaveLength(1);
   });
 
   it('a read pushes nothing', async () => {

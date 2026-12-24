@@ -156,7 +156,9 @@ export default function TeamDepartmentsPage() {
   const removeDept = useMutation({
     mutationFn: (id: string) => deleteDepartment(wsId!, id),
     onSuccess: () => { toast.success(t('teamDept.toastDeptDeleted')); invalidateDepts(); },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(t(e.message.includes('department_in_pending_invitation')
+      ? 'teamDept.toastDeptInvited'
+      : 'teamDept.toastDeptDeleteFailed')),
   });
 
   /* ─── Members (customer-facing only) ─── */

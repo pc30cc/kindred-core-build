@@ -17,11 +17,10 @@ const runLogs: any[] = [];
 
 const fakeSb = {
   from: (_table: string) => ({
-    select: () => ({
-      eq: () => ({
-        maybeSingle: async () => ({ data: { metadata: convMeta } }),
-      }),
-    }),
+    select: () => {
+      const read = { eq: () => read, maybeSingle: async () => ({ data: { metadata: convMeta } }) };
+      return read;
+    },
     update: () => ({ eq: async () => ({ error: null }) }),
   }),
   rpc: async (_fn: string, args: any) => {
@@ -131,6 +130,24 @@ describe('runLimitHandoff — commit-first contract', () => {
     expect(second.sentMessage).toBe(false);
     expect(insertCalls).toHaveLength(1);
     expect(commitCalls).toHaveLength(1);
+  });
+
+  it('a chat a person holds: nothing is written, said or routed', async () => {
+    convMeta = { ai_state: 'human_active', human_takeover_at: '2026-01-01T10:00:00.000Z' };
+    const before = { ...convMeta };
+    const res = await call();
+    expect(res).toMatchObject({ committed: false, held: 'person', sentMessage: false });
+    expect(convMeta).toEqual(before);
+    expect([commitCalls, insertCalls, routeCalls]).toEqual([[], [], []]);
+    expect(runLogs).toMatchObject([{ runType: 'skip', status: 'skipped', skipReason: 'human_already_joined' }]);
+  });
+
+  it('a handoff that already waits, whatever its reason, is not made or announced again', async () => {
+    convMeta = { ai_state: 'needs_human', ai_handoff_requested: true, ai_handoff_reason: 'human_request' };
+    const res = await call();
+    expect(res).toMatchObject({ committed: true, duplicate: true, held: 'waiting', sentMessage: false });
+    expect(convMeta.ai_handoff_reason).toBe('human_request');
+    expect([commitCalls, insertCalls, routeCalls]).toEqual([[], [], []]);
   });
 
   it('fallback_behavior=silent commits durably without a visitor message', async () => {

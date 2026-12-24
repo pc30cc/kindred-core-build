@@ -382,6 +382,8 @@ export interface CallCenterEffectiveCaps {
 export interface RecordingCapability {
   enabled_by_platform: boolean;
   enabled_by_plan: boolean;
+  /** The Voice & Video recording switches (Super Admin's and Settings → Providers). Absent from an older backend. */
+  enabled_by_channels?: boolean;
   enabled_by_workspace: boolean;
   consent_required: boolean;
   provider_supported: boolean;
@@ -416,8 +418,9 @@ export interface CallCenterRecordingStatus {
 export interface CallCenterRecordingStartResponse {
   ok: true;
   recording_state: 'recording' | 'pending';
-  recording_id_masked: string;
-  has_artifact: true;
+  /** Null while a recording already on its way (`idempotent`) has no id yet. */
+  recording_id_masked: string | null;
+  has_artifact: boolean;
   provider: string;
   started_at: string;
   idempotent?: boolean;
@@ -493,7 +496,16 @@ export interface QueueEntry {
   channel: string;
   priority: number;
   created_at: string;
+  /** Set on a call in progress that was handed over: when it was first answered. */
+  accepted_at?: string | null;
+  /** When it was last routed: for a call handed over, when that was. */
+  last_routing_at?: string | null;
   call_session?: CallSession;
+}
+
+/** Since when a row of the line waits for an operator: a call handed over waits for the colleague from then. */
+export function waitingSince(entry: Pick<QueueEntry, 'created_at' | 'accepted_at' | 'last_routing_at'>): string {
+  return (entry.accepted_at && entry.last_routing_at) || entry.created_at;
 }
 
 export interface CallbackRequest {
@@ -611,6 +623,16 @@ export interface TransferCallPayload {
   reason?: string | null;
 }
 
+/** The call log's filters; the server applies them to every call, not to the page. */
+export interface CallLogFilters {
+  status?: string;
+  type?: string;
+  /** Text in the visitor's name, e-mail or phone. */
+  search?: string;
+  /** The other calls of this call's visitor. */
+  sameVisitorAs?: string;
+}
+
 // ── Workspace API ────────────────────────────────────────────────
 export const callCenterApi = {
   getCapabilities: (workspaceId: string) =>
@@ -622,6 +644,8 @@ export const callCenterApi = {
       settings: CallCenterWorkspaceSettings; platform: CallCenterPlatformSettings; effective: CallCenterEffectiveCaps; recording?: RecordingCapability;
       /** The registered website the call widget runs on beside allowed_domains (absent from an older backend). */
       registered_domains?: string[];
+      /** The call channels the plan includes; null when it could not be read (absent from an older backend). */
+      plan_channels?: { voice: boolean; video: boolean; callback: boolean } | null;
     }>(
       `/api/call-center/settings?workspaceId=${encodeURIComponent(workspaceId)}`,
     ),
@@ -633,10 +657,14 @@ export const callCenterApi = {
   getOverview: (workspaceId: string) =>
     jsonFetch<CallCenterOverview>(`/api/call-center/overview?workspaceId=${encodeURIComponent(workspaceId)}`),
   listQueue: (workspaceId: string) =>
-    jsonFetch<{ queue: QueueEntry[] }>(`/api/call-center/queue?workspaceId=${encodeURIComponent(workspaceId)}`),
-  listCalls: (workspaceId: string, filters?: { status?: string; limit?: number; offset?: number }) => {
+    // `handed_over`: calls in progress a colleague gave to this operator by name.
+    jsonFetch<{ queue: QueueEntry[]; handed_over?: QueueEntry[] }>(`/api/call-center/queue?workspaceId=${encodeURIComponent(workspaceId)}`),
+  listCalls: (workspaceId: string, filters?: CallLogFilters & { limit?: number; offset?: number }) => {
     const p = new URLSearchParams({ workspaceId });
     if (filters?.status) p.set('status', filters.status);
+    if (filters?.type) p.set('type', filters.type);
+    if (filters?.search) p.set('search', filters.search);
+    if (filters?.sameVisitorAs) p.set('same_visitor_as', filters.sameVisitorAs);
     if (filters?.limit) p.set('limit', String(filters.limit));
     if (filters?.offset) p.set('offset', String(filters.offset));
     return jsonFetch<{ calls: CallSession[] }>(`/api/call-center/calls?${p}`);

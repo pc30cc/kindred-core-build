@@ -23,6 +23,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
+import { databaseSettings } from '../db/pool.js';
 import { getClientIp } from '../utils/clientIp.js';
 import {
   publishConversationEvent,
@@ -46,6 +47,8 @@ import { resolveWorkspaceAgentLogoUrl } from '../services/ai-agent/settings.js';
 import { maybeCreateLearningCandidateFromOperatorReply } from '../services/ai-agent/learning/candidates.js';
 import { markSpam, unmarkSpam } from '../services/spam/state.js';
 import { enforceMaxConversationsLimit } from '../services/billing/conversationLimit.js';
+import { chatAttachmentPaths, eachLimited } from '../services/billing/locks/retention.js';
+import { deleteFile } from '../services/storage/index.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { authorizeInboxAccess, holdsInboxSeat, supervisesInbox } from '../lib/inboxAccess.js';
 import { keyPage, readRows, readRowsByKey, ROWS_PAGE } from '../lib/pagedRows.js';
@@ -58,7 +61,7 @@ import {
   takeOverConversation,
 } from '../services/conversationAssignment.js';
 import { continueConversationThread, endConversationThread } from '../services/conversationLifecycle.js';
-import { findLiveVisitorConversation, resolveVisitorConversationScope, type VisitorConversationScope } from '../services/widget/visitorConversations.js';
+import { findLiveVisitorConversation, resolveVisitorConversationScope, type LiveVisitorConversation, type VisitorConversationScope } from '../services/widget/visitorConversations.js';
 import {
   dropReplyJoin,
   introduceOperatorBeforeReply,
@@ -133,6 +136,12 @@ export const conversationsRouter = Router();
 
 const ALLOWED_STATUSES = ['open', 'pending', 'resolved', 'closed'] as const;
 const ALLOWED_PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const;
+
+/** 409: the file a reply names cannot be sent (any more); the operator attaches it again. */
+const ATTACHMENT_UNAVAILABLE = {
+  error: 'This file can no longer be sent. Attach it again.',
+  code: 'attachment_unavailable',
+} as const;
 
 const sendMessageSchema = z.object({
   conversation_id: z.string().uuid(),
@@ -520,6 +529,25 @@ conversationsRouter.post('/send-message', async (req, res) => {
     const MESSAGE_COLUMNS =
       'id, conversation_id, sender_type, sender_id, body, created_at, metadata, seen_at';
 
+    // A reply that is only a file is nothing without it: a file that cannot be
+    // sent any more (the 24 h an unsent upload is kept are over, another
+    // message carries it, it is another workspace's) is refused below, before
+    // anything is written, and the composer keeps the draft. (With a text, the
+    // text leaves on its own.) Read before the replay lookup: a file the
+    // original request already sent is found there with its message.
+    let fileReady = true;
+    if (parsed.data.attachment_id && !messageBody.trim()) {
+      const { data: file, error: fileErr } = await sb
+        .from('conversation_attachments')
+        .select('id')
+        .eq('id', parsed.data.attachment_id)
+        .eq('workspace_id', parsed.data.workspace_id)
+        .eq('status', 'uploaded')
+        .maybeSingle();
+      if (fileErr) return res.status(500).json({ error: fileErr.message });
+      fileReady = !!file;
+    }
+
     /**
      * Idempotency (double-click / client retry). The partial unique index from
      * migration 070 is the real guard — this lookup only avoids a pointless
@@ -537,6 +565,8 @@ conversationsRouter.post('/send-message', async (req, res) => {
         .maybeSingle();
       if (prior) { inserted = prior; duplicate = true; }
     }
+
+    if (!inserted && !fileReady) return res.status(409).json(ATTACHMENT_UNAVAILABLE);
 
     // A reply may only quote a message of the same conversation.
     let replyTo: string | null = null;
@@ -556,6 +586,7 @@ conversationsRouter.post('/send-message', async (req, res) => {
     // under the conversation's lock, so two messages sent at once write one
     // line, and the line is its own insert, strictly before the reply.
     let join: ReplyJoinRow | null = null;
+    let attachmentBound = false;
     const releaseReplyLock = duplicate ? null : await lockConversationReplies(parsed.data.conversation_id);
     try {
       if (!duplicate) {
@@ -604,6 +635,40 @@ conversationsRouter.post('/send-message', async (req, res) => {
         await dropReplyJoin(config, join.id);
         join = null;
       }
+
+      // Phase 2 — Bind operator-uploaded attachment to this message + conversation.
+      // Under the lock: a message taken back here was never the operator's
+      // introduction for the next one.
+      if (!duplicate && parsed.data.attachment_id && inserted?.id) {
+        attachmentBound = await attachUploadedFileToMessage(
+          config,
+          parsed.data.attachment_id,
+          parsed.data.workspace_id,
+          parsed.data.conversation_id,
+          inserted.id,
+        );
+        if (!attachmentBound) {
+          console.warn('[conversations/send-message] failed to attach',
+            parsed.data.attachment_id, 'to', inserted.id);
+          if (!messageBody.trim()) {
+            // Taken since the check above (two replies naming one file at
+            // once): the message and its join line go, before anyone is told.
+            const { error: dropErr } = await sb.from('conversation_messages').delete().eq('id', inserted.id);
+            if (dropErr) console.warn('[conversations/send-message] could not take back the empty message:', dropErr.message);
+            if (join) await dropReplyJoin(config, join.id);
+            return res.status(409).json(ATTACHMENT_UNAVAILABLE);
+          }
+          // The message names only a file that is its own: an id that did not
+          // bind (another workspace's, already used, gone) is taken back out.
+          const { attachment_id: _unbound, ...kept } = (inserted.metadata ?? {}) as Record<string, unknown>;
+          const { error: unbindErr } = await sb
+            .from('conversation_messages')
+            .update({ metadata: kept })
+            .eq('id', inserted.id);
+          if (unbindErr) console.warn('[conversations/send-message] could not drop the unbound attachment_id:', unbindErr.message);
+          else inserted = { ...inserted, metadata: kept };
+        }
+      }
     } finally {
       releaseReplyLock?.();
     }
@@ -613,32 +678,6 @@ conversationsRouter.post('/send-message', async (req, res) => {
       await publishReplyJoin(config, parsed.data.workspace_id, join);
     }
 
-
-    // Phase 2 — Bind operator-uploaded attachment to this message + conversation.
-    let attachmentBound = false;
-    if (!duplicate && parsed.data.attachment_id && inserted?.id) {
-      const ok = await attachUploadedFileToMessage(
-        config,
-        parsed.data.attachment_id,
-        parsed.data.workspace_id,
-        parsed.data.conversation_id,
-        inserted.id,
-      );
-      attachmentBound = ok;
-      if (!ok) {
-        console.warn('[conversations/send-message] failed to attach',
-          parsed.data.attachment_id, 'to', inserted.id);
-        // The message names only a file that is its own: an id that did not
-        // bind (another workspace's, already used, gone) is taken back out.
-        const { attachment_id: _unbound, ...kept } = (inserted.metadata ?? {}) as Record<string, unknown>;
-        const { error: unbindErr } = await sb
-          .from('conversation_messages')
-          .update({ metadata: kept })
-          .eq('id', inserted.id);
-        if (unbindErr) console.warn('[conversations/send-message] could not drop the unbound attachment_id:', unbindErr.message);
-        else inserted = { ...inserted, metadata: kept };
-      }
-    }
 
     // Bump conversation timestamp (and reopen if needed).
     if (!duplicate) {
@@ -689,15 +728,19 @@ conversationsRouter.post('/send-message', async (req, res) => {
     // durable. No-op for widget conversations. AWAITED, because Split Send may
     // only change the status once the transport accepted the reply.
     //
-    // An attachment reply takes the MEDIA path: the DB trigger only enqueues
-    // text, so a file-only (or file+caption) reply would otherwise never leave
-    // the platform.
+    // A reply with a file takes the MEDIA path, its text as the caption: the DB
+    // trigger queues text replies only (migration 324).
+    // A replay of one asks for the file again, in case the original request
+    // ended before it queued it: the message still has one delivery.
+    const replayedFile = duplicate && !!parsed.data.attachment_id
+      && (inserted?.metadata as Record<string, unknown> | null)?.attachment_id === parsed.data.attachment_id;
     let dispatch: { accepted: boolean; result: string };
-    if (duplicate) {
+    if (duplicate && !replayedFile) {
       dispatch = { accepted: true, result: 'already_enqueued' };
-    } else if (attachmentBound && parsed.data.attachment_id) {
+    } else if ((attachmentBound || replayedFile) && parsed.data.attachment_id) {
+      let mediaResult: string;
       try {
-        const mediaResult = await enqueueOutboundMediaIfChannelConversation(config, {
+        mediaResult = await enqueueOutboundMediaIfChannelConversation(config, {
           workspaceId: parsed.data.workspace_id,
           conversationId: parsed.data.conversation_id,
           messageId: inserted.id,
@@ -705,11 +748,22 @@ conversationsRouter.post('/send-message', async (req, res) => {
           caption: messageBody,
           req,
         });
-        dispatch = { accepted: true, result: mediaResult };
       } catch (err) {
         console.warn('[conversations/send-message] outbound media enqueue failed:', err?.message);
-        dispatch = { accepted: false, result: 'failed' };
+        mediaResult = 'failed';
       }
+      const fileQueued = !['attachment_unavailable', 'base_url_unresolved', 'failed'].includes(mediaResult);
+      if (!fileQueued) {
+        // The file cannot leave. Its text still does; the send is not
+        // reported as delivered, so "Send & resolve" keeps the chat open.
+        await dispatchOutboundIfChannelConversation(config, {
+          workspaceId: parsed.data.workspace_id,
+          conversationId: parsed.data.conversation_id,
+          messageId: inserted.id,
+          body: messageBody,
+        });
+      }
+      dispatch = { accepted: fileQueued, result: mediaResult };
     } else {
       dispatch = await dispatchOutboundIfChannelConversation(config, {
         workspaceId: parsed.data.workspace_id,
@@ -786,7 +840,7 @@ conversationsRouter.post('/send-message', async (req, res) => {
     }
 
     // Phase 3 — record attachment_added event (timeline-only) when applicable.
-    if (!duplicate && parsed.data.attachment_id) {
+    if (attachmentBound) {
       void recordConversationEvent(config, {
         workspaceId: parsed.data.workspace_id,
         conversationId: parsed.data.conversation_id,
@@ -848,6 +902,8 @@ conversationsRouter.post('/send-message', async (req, res) => {
       ok: true,
       message: enriched,
       duplicate,
+      // The text was sent and its file was not (it can no longer be sent).
+      ...(!duplicate && parsed.data.attachment_id && !attachmentBound ? { attachment_unavailable: true } : {}),
       delivery: { accepted: dispatch.accepted, result: dispatch.result },
       realtime: { published: pub.ok, reason: pub.reason ?? null },
       post_send: {
@@ -912,7 +968,7 @@ conversationsRouter.post('/start-from-visitor', async (req, res) => {
       ? await resolveVisitorConversationScope(sb, parsed.data.workspace_id, String(session.visitor_id))
       : { visitorId: '', sessionIds: [], contactId: null };
     if (!scope.sessionIds.includes(String(session.id))) scope.sessionIds.push(String(session.id));
-    let existing = await findLiveVisitorConversation(sb, parsed.data.workspace_id, scope)
+    let live = await findLiveVisitorConversation(sb, parsed.data.workspace_id, scope)
       ?? await findLiveVisitorConversation(sb, parsed.data.workspace_id, scope, { includeUnansweredGreeting: true });
     // A chat the plan locked (no activity within its data_retention_days) is
     // not continued: reaching out would move its updated_at and so unlock
@@ -922,8 +978,10 @@ conversationsRouter.post('/start-from-visitor', async (req, res) => {
     // live one, so the widget makes it current). Not a 403: the web panel
     // and the apps open whatever id this answers, and a refusal would leave
     // the operator no way to reach a returning visitor at all.
-    if (existing && (await conversationLockedNow(config, parsed.data.workspace_id, { id: existing.id, updated_at: existing.updatedAt })).locked) {
-      existing = null;
+    let setAside: string | null = null;
+    if (live && (await conversationLockedNow(config, parsed.data.workspace_id, { id: live.id, updated_at: live.updatedAt })).locked) {
+      setAside = live.id;
+      live = null;
     }
 
     // The operator reaching out is who the visitor's answer goes to (R-29):
@@ -931,7 +989,7 @@ conversationsRouter.post('/start-from-visitor', async (req, res) => {
     // when nobody has it yet (taken atomically, as a claim), or when it was
     // resolved (its operator's thread is over).
     const owner = auth.isAdmin ? null : auth.userId;
-    if (existing?.id) {
+    const continueWith = async (existing: LiveVisitorConversation) => {
       const workspaceId = parsed.data.workspace_id;
       // Resolved is only out of the Inbox: reaching out continues it, so it
       // is open again, in the operator's lists (reopenForOperator). Whether
@@ -1012,7 +1070,8 @@ conversationsRouter.post('/start-from-visitor', async (req, res) => {
         }).catch(() => undefined);
       }
       return res.json({ ok: true, conversation_id: existing.id, created: false });
-    }
+    };
+    if (live) return await continueWith(live);
 
     // Phase 5 — enforce max_conversations only on the actual creation
     // branch. Reuse of the visitor's live conversation above does not
@@ -1026,40 +1085,45 @@ conversationsRouter.post('/start-from-visitor', async (req, res) => {
     // composes their first message in the inbox, which routes through the
     // existing /send-message endpoint (carrying realtime publish, attachments,
     // and timeline events for free).
-    const { data: created, error: createErr } = await sb
-      .from('conversations')
-      .insert({
-        workspace_id: parsed.data.workspace_id,
-        visitor_session_id: parsed.data.visitor_session_id,
-        contact_id: session.contact_id ?? null,
-        status: 'open',
-        priority: 'normal',
-        assigned_to: owner,
-      })
-      .select('id')
-      .single();
-
-    if (createErr || !created) {
+    //
+    // Match-or-create under the visitor's lock, the one their own first
+    // message takes (routes/widget.ts): of two operators reaching out at once,
+    // or one while the visitor writes, the second continues the conversation
+    // the first made. Matched by the session only: the contact also carries
+    // other channels' threads. A chat set aside above is still the session's,
+    // so what is matched then is the conversation made in its place.
+    const inPlaceOf = setAside ? `outreach_after:${setAside}` : null;
+    const { data: ensured, error: createErr } = await sb.rpc('ensure_active_conversation', {
+      p_workspace_id: parsed.data.workspace_id,
+      p_lock_key: session.visitor_id ? `visitor:${session.visitor_id}` : `session:${session.id}`,
+      p_match_thread_key: inPlaceOf,
+      p_match_session_id: setAside ? null : session.id,
+      p_contact_id: session.contact_id ?? null,
+      p_visitor_session_id: session.id,
+      p_metadata: inPlaceOf ? { channel_thread_key: inPlaceOf } : {},
+    });
+    const made = (Array.isArray(ensured) ? ensured[0] : ensured) as { id?: string; created?: boolean } | null | undefined;
+    if (createErr || !made?.id) {
       return res.status(500).json({ error: createErr?.message || 'Create failed' });
     }
+    if (!made.created) {
+      const raced = await findLiveVisitorConversation(sb, parsed.data.workspace_id, scope, { includeUnansweredGreeting: true });
+      return raced ? await continueWith(raced) : res.json({ ok: true, conversation_id: made.id, created: false });
+    }
     if (owner) {
-      void recordAuditAndEvent(config, {
+      await claimUnassigned(config, {
         workspaceId: parsed.data.workspace_id,
-        conversationId: created.id,
-        actorType: 'agent',
+        conversationId: made.id,
         actorId: owner,
-        eventType: 'assigned',
-        auditAction: 'conversation.assigned',
-        oldValue: { assigned_to: null },
-        newValue: { assigned_to: owner },
-        payload: { from: null, to: owner, method: 'manual', source: 'visitor_outreach' },
+        method: 'manual',
+        source: 'visitor_outreach',
       });
     }
 
     // Timeline event so the inbox shows where this conversation came from.
     void recordConversationEvent(config, {
       workspaceId: parsed.data.workspace_id,
-      conversationId: created.id,
+      conversationId: made.id,
       eventType: 'conversation_started',
       actorType: 'agent',
       actorId: auth.userId,
@@ -1070,7 +1134,7 @@ conversationsRouter.post('/start-from-visitor', async (req, res) => {
       },
     });
 
-    return res.json({ ok: true, conversation_id: created.id, created: true });
+    return res.json({ ok: true, conversation_id: made.id, created: true });
   } catch (err) {
     console.error('[conversations/start-from-visitor] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });
@@ -1733,6 +1797,15 @@ const listQuerySchema = z.object({
   scope: z.enum(['mine', 'all']).optional().default('mine'),
 });
 
+/** Conversations per page of the list (under the default DATABASE_MAX_ROWS). */
+export const LIST_PAGE = 1000;
+
+/**
+ * The list a page at a time, newest activity first (updated_at, ties by id):
+ * `?limit=<n>` (1 to LIST_PAGE, which is also the default) and
+ * `?before=<updated_at>&before_id=<id>`, exactly as the page before gave them
+ * in `older`. `older` is null once the end of the list is reached.
+ */
 conversationsRouter.get('/', async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
@@ -1746,6 +1819,10 @@ conversationsRouter.get('/', async (req, res) => {
     if (idsParsed.ok === false) {
       return res.status(400).json({ error: 'Invalid query', details: { ids: [idsParsed.error] } });
     }
+    const before = parseThreadBefore(req.query.before, req.query.before_id);
+    if (before === 'invalid') return res.status(400).json({ error: 'invalid_before' });
+    const limit = parseThreadLimit(req.query.limit);
+    if (limit === 'invalid') return res.status(400).json({ error: 'invalid_limit' });
     const auth = await authorizeWorkspaceMember(req, res, config, workspace_id);
     if (!auth) return;
     // Supervisors (owner, admin, team lead: shared/chatRoles.ts) keep the
@@ -1768,11 +1845,15 @@ conversationsRouter.get('/', async (req, res) => {
       assignedToMe: assigned_to_me,
       canSeeAllAssignments,
       ids: idsParsed.ids,
+      before: before ? { updatedAt: before.createdAt, id: before.id } : null,
+      limit,
     });
     if (listed.error) return res.status(500).json({ error: listed.error });
     // The ids are echoed so a client can tell this answer from an older
     // server's, which ignores `ids` and sends the whole queue.
-    return res.json(idsParsed.ids ? { conversations: listed.rows, ids: idsParsed.ids } : { conversations: listed.rows });
+    return res.json(idsParsed.ids
+      ? { conversations: listed.rows, ids: idsParsed.ids }
+      : { conversations: listed.rows, older: listed.older });
   } catch (err) {
     console.error('[conversations list] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });
@@ -1790,6 +1871,43 @@ interface ListOptions {
   canSeeAllAssignments: boolean;
   /** Narrow to these conversations (`?ids=`, or one id for `GET /:id`). */
   ids: string[] | null;
+  /** The page before this row: the last one of the page a client holds. */
+  before?: { updatedAt: string; id: string } | null;
+  /** Rows per page (LIST_PAGE without one). */
+  limit?: number | null;
+}
+
+/** Where a list's next page starts, as the route hands it back. */
+type ListOlder = { before: string; before_id: string } | null;
+
+/**
+ * The ids of the page, when a finished conversation's owner decides
+ * who sees it (conversation_inbox_page, migration 325): the cut then falls on
+ * the operator's own rows. Null when it cannot be read; the list then reads
+ * its newest rows and leaves out what is not theirs, as before 325.
+ */
+async function readOwnInboxPage(
+  sb: ReturnType<typeof getServiceClient>,
+  args: {
+    p_workspace_id: string; p_user_id: string; p_statuses: string[] | null; p_needs_human: boolean; p_with_ai: boolean;
+    p_assigned_to: string | null; p_before: string | null; p_before_id: string | null; p_limit: number;
+  },
+): Promise<string[] | null> {
+  const { data, error } = await sb.rpc('conversation_inbox_page', args);
+  if (error) {
+    if (error.code !== 'PGRST202' && error.code !== '42883') {
+      console.warn('[conversations] inbox page read failed, reading the newest rows instead:', error.message);
+    }
+    return null;
+  }
+  return Array.isArray(data) ? data.map((r: { id: string }) => r.id) : null;
+}
+
+/** Whether a read came back full, so the list may go on past it. */
+function pageIsFull(rows: number, asked: number): boolean {
+  // The data layer returns no more rows than its own cap, whatever was asked.
+  const cap = databaseSettings()?.maxRows ?? LIST_PAGE;
+  return rows > 0 && rows >= (cap > 0 ? Math.min(asked, cap) : asked);
 }
 
 /**
@@ -1803,9 +1921,10 @@ async function listConversationRows(
   config: ServerConfig,
   auth: { userId: string },
   opts: ListOptions,
-): Promise<{ rows: Array<Record<string, unknown>>; error: string | null }> {
+): Promise<{ rows: Array<Record<string, unknown>>; older: ListOlder; error: string | null }> {
   const { workspaceId, queue, status, needsHuman, assignedToMe, canSeeAllAssignments } = opts;
   const onlyIds = opts.ids;
+  const pageSize = opts.limit ?? LIST_PAGE;
   const sb = getServiceClient(config);
   // The plan's locks (phase 4) are read alongside the list; the contact join
   // also reads what its lock is judged by (dropped again below).
@@ -1814,7 +1933,12 @@ async function listConversationRows(
     .from('conversations')
     .select(`*, contacts(avatar_url, avatar_storage_key, visitor_code, ${CONTACT_LOCK_COLUMNS})`)
     .eq('workspace_id', workspaceId)
-    .order('updated_at', { ascending: false });
+    .order('updated_at', { ascending: false })
+    .order('id', { ascending: false });
+
+  // The ids of an operator's own page, when who handled a finished
+  // conversation decides it (below); the rows are read by id then.
+  let ownPage: string[] | null = null;
 
   // A targeted read: the same query, narrowed to the rows a client named.
   if (onlyIds && onlyIds.length > 0) q = q.in('id', onlyIds);
@@ -1846,20 +1970,50 @@ async function listConversationRows(
       // team leads still get the full workspace view.
       q = q.or(`assigned_to.is.null,assigned_to.eq.${auth.userId}`);
     }
+    let wanted: string[] | null = null;
     if (status && status !== 'all') {
       const parts = status.split(',').map((x) => x.trim()).filter(Boolean);
       // "Resolved" is the finished tab: resolved and closed, as the tab's
       // count (/inbox-tab-counts) and the desktop console ('resolved,closed')
       // already read it. iOS, windows-native, Electron and the web mobile
       // inbox ask for 'resolved' alone and would never list a closed one.
-      const wanted = parts.length === 1 && parts[0] === 'resolved' ? ['resolved', 'closed'] : parts;
+      wanted = parts.length === 1 && parts[0] === 'resolved' ? ['resolved', 'closed'] : parts;
       q = wanted.length > 1 ? q.in('status', wanted) : q.eq('status', wanted[0]);
     }
+    // A finished conversation belongs to who handled it (the rule at the end
+    // of this function). Where one can be listed, the page is cut from the
+    // operator's own rows, never from everyone's.
+    if (!onlyIds && !canSeeAllAssignments && (!wanted || wanted.some((s) => s === 'resolved' || s === 'closed'))) {
+      ownPage = await readOwnInboxPage(sb, {
+        p_workspace_id: workspaceId,
+        p_user_id: auth.userId,
+        p_statuses: wanted,
+        p_needs_human: needsHuman,
+        p_with_ai: closedOnly,
+        p_assigned_to: assignedToMe ?? null,
+        p_before: opts.before?.updatedAt ?? null,
+        p_before_id: opts.before?.id ?? null,
+        p_limit: pageSize,
+      });
+    }
+  }
+  if (ownPage) {
+    if (ownPage.length === 0) return { rows: [], older: null, error: null };
+    q = q.in('id', ownPage);
+  } else if (!onlyIds) {
+    if (opts.before) q = q.lte('updated_at', opts.before.updatedAt).or(listedBefore(opts.before.updatedAt, opts.before.id));
+    q = q.limit(pageSize);
   }
 
   const [{ data, error }, locks] = await Promise.all([q, locksPending]);
-  if (error) return { rows: [], error: error.message };
+  if (error) return { rows: [], older: null, error: error.message };
   const convos = (data || []);
+  // Where the next page starts: after the last row READ, whatever the queue's
+  // rules below leave out of this one.
+  const last = onlyIds ? undefined : convos[convos.length - 1];
+  const older: ListOlder = last?.updated_at && pageIsFull((ownPage ?? convos).length, pageSize)
+    ? { before: String(last.updated_at), before_id: String(last.id) }
+    : null;
   // Plan locks (phase 4). A chat past the plan's retention is listed, marked
   // `locked_by_retention`, without its preview; a contact over the plan's
   // limit is joined redacted with `locked: true` (D4: the chat stays usable,
@@ -2033,7 +2187,12 @@ async function listConversationRows(
     c.waiting_since = null;
   }
 
-  return { rows: result, error: null };
+  return { rows: result, older, error: null };
+}
+
+/** The rows after (updated_at, id) in list order (newest first), as a PostgREST `or`. */
+function listedBefore(updatedAt: string, id: string): string {
+  return `updated_at.lt."${updatedAt}",and(updated_at.eq."${updatedAt}",id.lt.${id})`;
 }
 
 // ─── Inbox counters: one query for both counter endpoints ────────────
@@ -2731,7 +2890,10 @@ conversationsRouter.post('/:id/seen', async (req, res) => {
 //   - here: the channel replies still waiting to be sent (`channel_jobs`
 //     pending, cancelled with `conversation_deleted`), so no worker sends a
 //     message that no longer exists. One a worker already holds is left to
-//     finish.
+//     finish;
+//   - here: the stored files of those attachments' rows, once the rows are
+//     gone (they alone name them). They leave the workspace's storage number
+//     with them. One that storage will not delete is counted in the log.
 // Left as they are (logs and counters, nothing acts on them): the AI's run
 // and suggestion logs, push and inbound-event logs, usage counters, and a
 // pending digest's `conversation_ids` (it reads the conversations again
@@ -2758,6 +2920,7 @@ conversationsRouter.delete('/', async (req, res) => {
     await cancelWorkspaceChatReplies(sb, workspaceId);
 
     let deleted = 0;
+    let filesLeft = 0;
     for (;;) {
       const { data: batch, error: fetchErr } = await sb
         .from('conversations')
@@ -2773,6 +2936,7 @@ conversationsRouter.delete('/', async (req, res) => {
         const { error } = await sb.from(table).delete().eq('workspace_id', workspaceId).in('conversation_id', ids);
         if (error) return res.status(500).json({ error: error.message, deleted });
       }
+      const files = [...(await chatAttachmentPaths(sb, workspaceId, ids)).values()].flat();
       // Messages and the rest go by cascade.
       const { error: convErr, count } = await sb
         .from('conversations')
@@ -2783,7 +2947,10 @@ conversationsRouter.delete('/', async (req, res) => {
       // Never loop on a batch that will not go.
       if (count === 0) return res.status(500).json({ error: 'delete_made_no_progress', deleted });
       deleted += count ?? ids.length;
+      const cleared = await eachLimited(files, (path) => deleteFile(config, workspaceId, path));
+      filesLeft += cleared.filter((r) => !r.success).length;
     }
+    if (filesLeft) console.warn(`[conversations delete-all] ${filesLeft} file(s) of deleted conversations of ${workspaceId} could not be deleted`);
     return res.json({ deleted });
   } catch (err) {
     console.error('[conversations delete-all] error:', err);

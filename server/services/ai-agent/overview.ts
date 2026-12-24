@@ -8,6 +8,7 @@ import { resolveHumanRequestSignal } from './humanRequest.js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { getOrCreateSettings } from './settings.js';
+import { promptGuidanceRules } from './prompt.js';
 import { getKnowledgeIndexStatus } from './knowledgeIndex/sync.js';
 
 export interface OverviewWarning {
@@ -46,7 +47,7 @@ export async function buildOverview(config: ServerConfig, workspaceId: string) {
     sb.from('ai_knowledge_chunks').select('*', { count: 'exact', head: true })
       .eq('workspace_id', workspaceId).eq('status', 'active'),
     sb.from('ai_knowledge_chunks').select('*', { count: 'exact', head: true })
-      .eq('workspace_id', workspaceId).not('embedding', 'is', null),
+      .eq('workspace_id', workspaceId).eq('status', 'active').not('embedding', 'is', null),
     sb.from('ai_agent_runs').select('*', { count: 'exact', head: true })
       .eq('workspace_id', workspaceId).gte('created_at', since24),
     sb.from('ai_agent_runs').select('*', { count: 'exact', head: true })
@@ -407,7 +408,7 @@ export async function runDryRun(
   return {
     language: { detected: detectedLang, confidence: langDetail.confidence, mixed: langDetail.mixed },
     topics: topicResult,
-    guidanceRulesApplied: (runtimeCfg?.guidanceRules || []).map((g) => ({ id: g.id, title: g.title, type: g.type })),
+    guidanceRulesApplied: promptGuidanceRules(runtimeCfg?.guidanceRules).map((g) => ({ id: g.id, title: g.title, type: g.type })),
     retrieval: {
       query: input.message,
       sourceCount: sources.length,

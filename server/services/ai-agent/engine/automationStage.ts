@@ -234,6 +234,17 @@ export async function runAutomationStage(
       config, workspaceId, conversationId,
       responseLanguage: locale, settings, runId: null,
     }, triggerResult.executed);
+    // Not run after all: a person holds the chat (actionExecutor.ts).
+    const stoodBack = triggerResult.executed.filter((a) => !a.executed);
+    if (stoodBack.length) {
+      const ids = new Set(stoodBack.map((a) => a.sourceId));
+      triggerMeta = {
+        ...triggerMeta,
+        executed: triggerMeta.executed.filter((e) => !ids.has(e.id)),
+        skipped: [...triggerMeta.skipped, ...stoodBack.map((a) => ({ id: a.sourceId, name: a.sourceName, reason: a.skippedReason || null }))],
+      };
+      decisionTimeline.push('trigger_skipped_chat_held');
+    }
     if (exec.insertedMessageIds.length) {
       triggerMessageId = exec.insertedMessageIds[0];
       decisionTimeline.push('trigger_message_sent');
@@ -249,7 +260,7 @@ export async function runAutomationStage(
     }
     // continue_ai=false on any send_message stops further AI work.
     const blockingSend = triggerResult.executed.find(
-      (a) => a.type === 'reply_template' && (a.payload as any)?.continue_ai !== true,
+      (a) => a.executed && a.type === 'reply_template' && (a.payload as any)?.continue_ai !== true,
     );
     if (blockingSend) {
       stoppedByTrigger = true;

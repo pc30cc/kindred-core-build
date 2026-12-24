@@ -49,7 +49,7 @@ struct ContactProfileView: View {
                 ContactHeaderCard(model: model, item: item, contact: contact)
                 Picker("", selection: $model.tab) {
                     Text(s["contactOverview"]).tag(ContactTab.overview)
-                    Text(s["contactConversations"]).tag(ContactTab.chats)
+                    if app.plan.canUseInbox { Text(s["contactConversations"]).tag(ContactTab.chats) }
                     Text(s["contactCalls"]).tag(ContactTab.calls)
                     Text(s["contactNotes"]).tag(ContactTab.notes)
                 }
@@ -139,12 +139,14 @@ struct ContactHeaderCard: View {
                 .glassButton()
                 .controlSize(.large)
             }
-            Button { model.openLatest() } label: {
-                Label(s["ccOpenConversation"], systemImage: "bubble.left.and.bubble.right")
+            if app.plan.canUseInbox {
+                Button { model.openLatest() } label: {
+                    Label(s["ccOpenConversation"], systemImage: "bubble.left.and.bubble.right")
+                }
+                .prominentButton()
+                .controlSize(.large)
+                .disabled((model.chats ?? []).isEmpty)
             }
-            .prominentButton()
-            .controlSize(.large)
-            .disabled((model.chats ?? []).isEmpty)
         }
     }
 
@@ -155,7 +157,7 @@ struct ContactHeaderCard: View {
         let first: String = contact.createdAt.map { Display.shortDate($0, s.language) } ?? "—"
         let updated: String = (contact.updatedAt ?? contact.createdAt).map { Display.listStamp($0, s) } ?? "—"
         return HStack(spacing: 10) {
-            ContactStat(value: chats, label: s["contactConversations"], valueSize: 18, foreground: Palette.brand, background: Palette.brandSoft)
+            if app.plan.canUseInbox { ContactStat(value: chats, label: s["contactConversations"], valueSize: 18, foreground: Palette.brand, background: Palette.brandSoft) }
             ContactStat(value: calls, label: s["contactCalls"], valueSize: 18, foreground: Palette.success, background: Palette.successSoft)
             ContactStat(value: first, label: s["firstSeen"], valueSize: 14, foreground: Palette.ai, background: Palette.aiSoft)
             ContactStat(value: updated, label: s["contactUpdated"], valueSize: 14, foreground: Palette.text, background: Palette.elevated)
@@ -416,8 +418,32 @@ struct ContactCallRow: View {
 
     private var video: Bool { call.callType == "video" }
 
-    private var missed: Bool {
-        ["missed", "no_answer", "rejected", "failed", "cancelled"].contains(call.state ?? "")
+    enum Outcome { case live, missed, ended }
+
+    /// Every call of the contact is listed, one that is still waiting or going on too.
+    static func outcome(_ state: String?) -> Outcome {
+        switch state {
+        case "pending", "ringing", "connecting", "active": return .live
+        case "missed", "no_answer", "rejected", "failed", "cancelled": return .missed
+        default: return .ended
+        }
+    }
+
+    /// (foreground, background) of the row's icon and of the chip that says how the call stands.
+    private var colors: (Color, Color) {
+        switch Self.outcome(call.state) {
+        case .live: return (Palette.brand, Palette.brandSoft)
+        case .missed: return (Palette.danger, Palette.dangerSoft)
+        case .ended: return (Palette.success, Palette.successSoft)
+        }
+    }
+
+    static func stateText(_ state: String?, _ s: Strings) -> String {
+        switch outcome(state) {
+        case .live: return CallDeskText.state(state, s)
+        case .missed: return s["ccStateMissed"]
+        case .ended: return s["callStateEnded"]
+        }
     }
 
     var body: some View {
@@ -425,9 +451,9 @@ struct ContactCallRow: View {
         HStack(alignment: .center, spacing: 14) {
             Image(systemName: video ? "video.fill" : "phone.fill")
                 .font(.system(size: 14))
-                .foregroundStyle(missed ? Palette.danger : Palette.success)
+                .foregroundStyle(colors.0)
                 .frame(width: 36, height: 36)
-                .background(missed ? Palette.dangerSoft : Palette.successSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(colors.1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 top(s)
                 Text(verbatim: details(s)).appFont(12.5).foregroundStyle(Palette.text2).lineLimit(1)
@@ -445,11 +471,7 @@ struct ContactCallRow: View {
             if let dir = call.direction, !dir.isEmpty {
                 Chip(text: s[dir == "outbound" ? "callOutbound" : "callInbound"], foreground: Palette.text2, background: Palette.elevated)
             }
-            if missed {
-                Chip(text: s["ccStateMissed"], foreground: Palette.danger, background: Palette.dangerSoft)
-            } else {
-                Chip(text: s["callStateEnded"], foreground: Palette.success, background: Palette.successSoft)
-            }
+            Chip(text: Self.stateText(call.state, s), foreground: colors.0, background: colors.1)
             if call.recordingAvailable == true && app.plan.callRecordings {
                 Chip(text: s["callRecorded"], foreground: Palette.ai, background: Palette.aiSoft, systemImage: "record.circle")
             }

@@ -20,10 +20,10 @@
  * old Dockerfile.worker keep working without env changes.
  */
 
-// 'file-ingest' is an alias for 'source-sync' — both kinds poll
-// public.ai_source_sync_jobs and dispatch by job_type. Operators run a
-// dedicated container with WORKER_KIND=file-ingest for production isolation,
-// or WORKER_KIND=source-sync to handle both website and file ingestion.
+// 'file-ingest' and 'source-sync' run the same loop over
+// public.ai_source_sync_jobs. WORKER_KIND=source-sync takes website syncs and
+// uploaded files; WORKER_KIND=file-ingest is an optional dedicated container
+// for files alone (sourceJobTypesFor in worker/source-sync/index.ts).
 // 'regression-runner' (E10) polls ai_agent_regression_batches and schedules.
 // 'channels' polls public.channel_jobs for plugin channel traffic (Telegram
 // inbound/outbound). It is intentionally a SEPARATE kind so channel volume
@@ -78,12 +78,16 @@ if (!process.env.DATABASE_POOL_MAX?.trim()) {
 
 console.log('[worker] starting', { kinds: [...KINDS] });
 
-// Node's default for an unhandled rejection is to kill the process — and
-// with it every loop this container runs. Log it instead, never silently.
-// (The intelligence loop registers its own handlers too; this covers all
-// other kinds.)
+// Node's default for an unhandled rejection, and for an error thrown in an
+// event callback, is to kill the process — and with it every loop this
+// container runs. Log it instead, never silently, as the API process does
+// (server/lib/asyncErrors.ts). (The intelligence loop registers its own
+// handlers too; this covers all other kinds.)
 process.on('unhandledRejection', (reason) => {
   console.error('[worker] unhandledRejection:', reason);
+});
+process.on('uncaughtException', (err, origin) => {
+  console.error(`[worker] uncaughtException (${origin}):`, err);
 });
 
 async function main() {

@@ -173,6 +173,7 @@ private struct AnalyticsTrendCard: View {
         let date: Date
         let value: Int
         var id: Date { date }
+        var middle: Date { AnalyticsFormat.middle(of: date) }
     }
 
     private var points: [Point] {
@@ -213,21 +214,21 @@ private struct AnalyticsTrendCard: View {
     private func chart(_ points: [Point], tint: Color) -> some View {
         Chart {
             ForEach(points) { point in
-                AreaMark(x: .value("Day", point.date, unit: .day), y: .value("Count", point.value))
+                AreaMark(x: .value("Day", point.middle), y: .value("Count", point.value))
                     .interpolationMethod(.monotone)
                     .foregroundStyle(
                         LinearGradient(colors: [tint.opacity(0.28), tint.opacity(0.02)], startPoint: .top, endPoint: .bottom)
                     )
-                LineMark(x: .value("Day", point.date, unit: .day), y: .value("Count", point.value))
+                LineMark(x: .value("Day", point.middle), y: .value("Count", point.value))
                     .interpolationMethod(.monotone)
                     .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                     .foregroundStyle(tint)
             }
             if let point = nearest(points) {
-                RuleMark(x: .value("Day", point.date, unit: .day))
+                RuleMark(x: .value("Day", point.middle))
                     .foregroundStyle(Theme.Palette.labelTertiary)
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                PointMark(x: .value("Day", point.date, unit: .day), y: .value("Count", point.value))
+                PointMark(x: .value("Day", point.middle), y: .value("Count", point.value))
                     .symbolSize(60)
                     .foregroundStyle(tint)
                     .annotation(position: .top, spacing: 6, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
@@ -236,6 +237,8 @@ private struct AnalyticsTrendCard: View {
             }
         }
         .chartXSelection(value: $selected)
+        // The whole range, through the end of its last day.
+        .chartXScale(domain: points[0].date...points[points.count - 1].date.addingTimeInterval(86_400))
         .chartYAxis {
             AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
                 AxisGridLine().foregroundStyle(Theme.Palette.separator.opacity(0.5))
@@ -249,7 +252,7 @@ private struct AnalyticsTrendCard: View {
             }
         }
         .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 4)) { value in
+            AxisMarks(values: AnalyticsFormat.axisDays(points.map(\.date))) { value in
                 AxisValueLabel {
                     if let date = value.as(Date.self) {
                         Text(AnalyticsFormat.dayLabel(date, language))
@@ -284,7 +287,7 @@ private struct AnalyticsTrendCard: View {
 
     private func nearest(_ points: [Point]) -> Point? {
         guard let selected else { return nil }
-        return points.min { abs($0.date.timeIntervalSince(selected)) < abs($1.date.timeIntervalSince(selected)) }
+        return points.min { abs($0.middle.timeIntervalSince(selected)) < abs($1.middle.timeIntervalSince(selected)) }
     }
 }
 

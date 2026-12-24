@@ -31,6 +31,7 @@ import { simpleParser, type ParsedMail, type AddressObject } from 'mailparser';
 import nodemailer from 'nodemailer';
 import { YahooError } from '../../../server/services/channels/yahoo/types.js';
 import { SMTP_TIMEOUTS } from '../../../server/services/email/providers/smtp.js';
+import { cutText } from '../../../shared/cutText.js';
 
 export const YAHOO_TIMEOUT_MS = 20_000;
 export const YAHOO_AUTH_URL = 'https://api.login.yahoo.com/oauth2/request_auth';
@@ -69,6 +70,9 @@ export function buildYahooAuthUrl(config: YahooOAuthConfig, state: string): stri
   return `${YAHOO_AUTH_URL}?${params.toString()}`;
 }
 
+/** The token endpoint's own words for a grant that is over (RFC 6749 §5.2, sent with a 400; and Yahoo's). */
+const GRANT_REFUSED = /^(invalid_grant|invalid_refresh_token)$/i;
+
 async function requestJson(
   url: string,
   init: RequestInit,
@@ -86,7 +90,7 @@ async function requestJson(
       const description = typeof body?.error_description === 'string' ? body.error_description : '';
       const detail = `Yahoo ${res.status} @ ${url.replace(/\?.*$/, '')} — ${[reason, description].filter(Boolean).join(': ') || '(no error detail)'}`;
       console.error(`[yahoo] ${url.replace(/\?.*$/, '')} returned ${res.status}: ${reason || description}`);
-      if (reason === 'invalid_grant') throw new YahooError('yahoo_token_revoked', undefined, detail);
+      if (GRANT_REFUSED.test(reason)) throw new YahooError('yahoo_token_revoked', undefined, detail);
       throw new YahooError('yahoo_auth_failed', undefined, detail);
     }
     if (!res.ok) {
@@ -94,7 +98,12 @@ async function requestJson(
       try { bodyText = (await res.text()).slice(0, 300); } catch { /* ignore */ }
       const endpoint = url.replace(/\?.*$/, '');
       console.error(`[yahoo] ${endpoint} returned ${res.status}: ${bodyText || '(empty body)'}`);
-      throw new YahooError('yahoo_provider_error', undefined, `Yahoo ${res.status} @ ${endpoint} — ${bodyText || '(empty body)'}`);
+      const reason = /"error"\s*:\s*"([^"]*)"/.exec(bodyText)?.[1] ?? '';
+      throw new YahooError(
+        GRANT_REFUSED.test(reason) ? 'yahoo_token_revoked' : 'yahoo_provider_error',
+        undefined,
+        `Yahoo ${res.status} @ ${endpoint} — ${bodyText || '(empty body)'}`,
+      );
     }
     try {
       return await res.json();
@@ -198,6 +207,8 @@ export interface YahooParsedMessage {
   references: string[];
   subject: string | null;
   fromAddress: string | null;
+  /** Where the mail asks to be answered; empty without a Reply-To. */
+  replyToAddresses: string[];
   toAddresses: string[];
   ccAddresses: string[];
   bccAddresses: string[];
@@ -230,22 +241,27 @@ function toIsoDate(value: Date | string | null | undefined): string | null {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
-function toYahooParsedMessage(uid: number, parsed: ParsedMail, receivedAt: Date | string | undefined): YahooParsedMessage {
+/** Some mailers leave NULs in a text (UTF-16 declared as something else): they say nothing, and no database keeps them. */
+const withoutNul = (value: string | undefined): string => (value ?? '').split('\u0000').join('');
+
+export function toYahooParsedMessage(uid: number, parsed: ParsedMail, receivedAt?: Date | string): YahooParsedMessage {
   const referencesRaw = parsed.references;
+  const text = withoutNul(parsed.text) || null;
   const references = Array.isArray(referencesRaw) ? referencesRaw : referencesRaw ? [referencesRaw] : [];
   return {
     uid,
     messageIdHeader: parsed.messageId || null,
     inReplyTo: Array.isArray(parsed.inReplyTo) ? parsed.inReplyTo[0] || null : parsed.inReplyTo || null,
     references,
-    subject: parsed.subject || null,
+    subject: withoutNul(parsed.subject) || null,
     fromAddress: flattenAddresses(parsed.from)[0] || null,
+    replyToAddresses: flattenAddresses(parsed.replyTo),
     toAddresses: flattenAddresses(parsed.to),
     ccAddresses: flattenAddresses(parsed.cc),
     bccAddresses: flattenAddresses(parsed.bcc),
-    textBody: parsed.text || null,
-    htmlBody: typeof parsed.html === 'string' ? parsed.html : null,
-    snippet: (parsed.text || '').slice(0, 200) || null,
+    textBody: text,
+    htmlBody: typeof parsed.html === 'string' ? withoutNul(parsed.html) : null,
+    snippet: cutText(text ?? '', 200) || null,
     date: toIsoDate(receivedAt) ?? toIsoDate(parsed.date),
     attachments: (parsed.attachments || []).map((att) => ({
       filename: att.filename || 'attachment',

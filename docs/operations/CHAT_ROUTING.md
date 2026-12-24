@@ -52,6 +52,21 @@ only while unassigned).
   busy conversation used to blank the others). `needs_reply` is the newest
   turn's (`needsReply.ts`: a customer who writes again after an answer is
   owed), `waiting_since` the first customer turn after the last answer.
+- The list answers a page at a time, newest activity first (`updated_at`,
+  ties by `id`): 1000 conversations (fewer when `DATABASE_MAX_ROWS` is
+  lower), or `?limit=1…1000`, with `older: { before, before_id }` while the
+  list goes on; the same query with `?before=…&before_id=…` reads the next
+  page. A targeted read (`?ids=`) has no `older`. A finished conversation
+  belongs to who handled it: an operator lists it only when nobody else
+  holds it and either no operator wrote in it or they did themselves.
+  Migration 325's `conversation_inbox_page()` applies that rule before the
+  page is cut (the same condition as the Resolved tab's number,
+  `conversation_inbox_counters`), so colleagues' finished conversations
+  never crowd an operator's own out of their list; without the function the
+  route reads the newest rows and leaves out the ones that are not theirs.
+  The web panel shows "Load earlier conversations" under the list
+  (`useConversations`: `hasOlder`, `loadOlder`; a refetch reads every page
+  loaded). The native apps read the first page only.
 - A thread (`GET /api/conversations/:id/messages`) answers its newest 1000
   messages (fewer when `DATABASE_MAX_ROWS` is lower), in thread order, with
   `older: { before, before_id }` while there are earlier ones; the same
@@ -75,6 +90,11 @@ only while unassigned).
   deleting a note stays allowed). "Delete all conversations" deletes every
   one in batches, with its notes and timeline, and cancels the channel
   replies still waiting to be sent (`channel_jobs`, `conversation_deleted`).
+  The stored files of each batch go once its rows are gone, which also frees
+  them from the workspace's storage; one that storage will not delete is
+  counted in the backend's log. A file taken out of the composer
+  (`DELETE /api/conversation-attachments/:id`) goes with its row too; one a
+  message already carries stays (409 `attachment_in_use`).
 - A suspended, seat-paused or removed member is never routed a chat. When a
   member is removed, suspended or moved to a role without the Inbox, their
   open chats are released (278b); those active in the last 24 hours are
@@ -199,6 +219,25 @@ arriving at the same moment spread out instead of all landing on one person.
   nobody holds; a thread its operator keeps (or reopens by hand) is a human
   takeover, and the AI, in either auto mode, never answers a conversation an
   operator holds.
+- **Who holds a chat** is one rule (`server/services/ai-agent/conversationHold.ts`),
+  read again right before the AI writes a message or a state. A person holds
+  it once it was taken over, or is assigned to somebody who has written in it:
+  the AI writes nothing to the visitor (no acknowledgement, no automation),
+  changes no state and hands nothing off; suggestions for the operator go on.
+  A handoff that already waits is not made or announced again. "Pause after a
+  human reply" off: a plain reply that left the chat unassigned and not taken
+  over does not hold it. "Stop on handoff" off: a handoff that already waited
+  when the visitor wrote does not stop the AI's answer, and the chat keeps its
+  place with the team. A file without a word never cancels the answer to the
+  question before it. Say Now follows the same rule: a chat the AI does not
+  have is answered 409 `not_ai_managed`, and nothing is sent.
+- **The AI's reply limits.** "Automatic replies per conversation" counts the
+  AI's own replies in this thread; its greeting and Say Now are not among
+  them. "Replies per hour (whole workspace)" counts the automatic replies of
+  the last hour over all the workspace's conversations (the run log), and does
+  not touch suggestions. A visitor who meets a limit is handed to the team,
+  once in every thread: the mark of that handoff ends with the thread
+  (`threadEndPatch`).
 - **Reaching out** (Visitors → Start chat, `POST
   /api/conversations/start-from-visitor`, R-29): the operator writes in the
   visitor's live conversation (open, pending or resolved), never a second
@@ -210,13 +249,19 @@ arriving at the same moment spread out instead of all landing on one person.
   platform admin reaching out takes nothing: the reopened chat keeps its
   operator, who is looked at again, as for any reopen, when the visitor
   answers. A chat the plan locked (past its retention) is never continued:
-  the outreach starts a new conversation.
+  the outreach starts a new conversation. A new one is made under the
+  visitor's lock (`ensure_active_conversation`, the one their own first
+  message takes), so two operators reaching out at once, or one while the
+  visitor writes, end up in the same conversation.
 - **Phones**: a customer message in an unassigned chat reaches those whose
   push scope is "All conversations"; "Assigned to me" (`push_scope`
   `assigned`, the wording of the phone and desktop apps) is their own
   conversations only. "The AI handed this conversation to your team" is sent
   only for a real handoff (`ai_handoff_at`), never for a chat the AI never
-  had.
+  had. An internal note reaches whoever the chat's messages would, and every
+  colleague it names, whatever their scope and quiet hours
+  (`server/services/noteMentions.ts`: a member's full name, or `@` and the
+  first name).
 - Every assignment and unassignment is a timeline event with its method
   (`auto`, `round_robin`, `last_agent`, `owner_fallback`, `timeout_reassign`,
   `take_over`, `first_reply`, `manual`, `manual_claim`, and the release
@@ -239,7 +284,7 @@ suspended, seat-paused or staff.
 | Receive chats (per member, owner included) | Workspace: Team & departments | `workspace_members.receives_chats` | on |
 | Max (per member) | Team & departments | `workspace_members.max_concurrent_chats` (1–50, empty = the workspace default) | empty |
 | Departments and their members | Team & departments | `workspace_departments`, `workspace_department_members` | none |
-| My availability (Appear offline, Show me as available to visitors, schedule) | Each operator: Availability | `user_availability_prefs` | available, no schedule |
+| My availability (Appear offline, Show me as available to visitors, schedule) | Each operator: Availability | `user_availability_prefs` (`timezone` NULL = never picked: the language's or browser's zone is shown, and stored when the schedule starts, 323) | available, no schedule |
 | My status: Online / Away from desk / Offline | Each operator: the account menu | `user_availability_prefs.manual_away` (282) with `force_offline` | Online |
 | Use the general pool | Super Admin → Widget settings → Routing | global advanced-routing policy, `general_pool_enabled` | on |
 | Return returning visitors to the same operator (platform) | Same page | `last_agent_routing_enabled` (off = off for every workspace) | on |

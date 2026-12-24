@@ -49,7 +49,7 @@ vi.mock('../../../server/services/auth/identity.js', async (importOriginal) => (
   ...(await importOriginal<typeof import('../../../server/services/auth/identity.js')>()),
   findIdentityById: async (_c: unknown, id: string) => ({ id, email: null }),
 }));
-vi.mock('../../../server/services/privacy/identity.js', () => ({ resolveSubject: async () => ({ emails: [] }) }));
+vi.mock('../../../server/services/privacy/identity.js', () => ({ resolveSubject: async () => ({ contact_ids: [], visitor_ids: [], emails: [] }) }));
 vi.mock('../../../server/services/privacy/audit.js', () => ({ writePrivacyAudit: async () => undefined }));
 vi.mock('../../../server/services/storage/index.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/storage/index.js')>()),

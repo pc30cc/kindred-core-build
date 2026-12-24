@@ -26,6 +26,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -259,10 +262,27 @@ private val BUBBLE_MAX_WIDTH = 300.dp
  *
  * A drag is the operator taking over, and the pin lets go until the next
  * message arrives. Reading back through a thread should not be fought.
+ *
+ * Nor should any other way of scrolling back — a screen reader's, a
+ * keyboard's, a mouse wheel's. Those are no drag; the list reports them
+ * through nested scrolling, and reports neither this pin's own scroll nor a
+ * row that grows. So the connection returned here has to be on the list:
+ * `Modifier.nestedScroll(…)`.
+ *
+ * [newestKey] is the newest row's key, never only the count: a thread the
+ * server answers with its newest N messages stays at N rows for good.
  */
 @Composable
-fun StickToNewest(listState: LazyListState, rowCount: Int, newestKey: Any? = rowCount) {
+fun rememberStickToNewest(listState: LazyListState, rowCount: Int, newestKey: Any?): NestedScrollConnection {
     var pinned by remember { mutableStateOf(true) }
+    val readingBack = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (consumed.y > 0f) pinned = false
+                return Offset.Zero
+            }
+        }
+    }
 
     LaunchedEffect(listState) {
         listState.interactionSource.interactions.collect { interaction ->
@@ -270,10 +290,10 @@ fun StickToNewest(listState: LazyListState, rowCount: Int, newestKey: Any? = row
         }
     }
     // A new message re-pins: it is the thing the operator is waiting for.
-    // Keyed on the newest row, not the count, where the screen can put an
+    // Keyed on the newest row, not the count, because the screen can put an
     // earlier page in front (the chat): those rows are not new messages, and
     // re-pinning on them would throw the operator back to the bottom while
-    // they read up. Without a key it is the count, as before.
+    // they read up.
     LaunchedEffect(newestKey) { pinned = true }
 
     LaunchedEffect(listState, rowCount, pinned) {
@@ -283,9 +303,12 @@ fun StickToNewest(listState: LazyListState, rowCount: Int, newestKey: Any? = row
         // to false once there is nothing below. Two states, so this runs
         // twice per growth rather than on every frame.
         snapshotFlow { listState.canScrollForward }.collect { more ->
-            if (more) listState.scrollToItem(rowCount - 1, PAST_THE_END)
+            // Asked again: a scroll back lets go of the pin and makes this
+            // true in the same step.
+            if (more && pinned) listState.scrollToItem(rowCount - 1, PAST_THE_END)
         }
     }
+    return readingBack
 }
 
 /**

@@ -253,25 +253,15 @@ final class TeamCallTests: XCTestCase {
         XCTAssertEqual(active(.outgoing, .calling).peerName(.en), "Colleague")
     }
 
-    /// The phone that rings stops at `expires_at`, with no allowance past
-    /// it, and never rings longer than one ring.
-    func testARingEndsAtItsExpiryAndRingsNoLongerThanOneRing() throws {
+    /// A ring lasts one ring from when it began on this phone, whatever its
+    /// clock says beside the server's.
+    func testARingLastsOneRingByThePhonesOwnClock() throws {
         let ring = try XCTUnwrap(TeamCallRing(payload: ringPayload))
-        let expires = ring.expiresAt
-        XCTAssertFalse(ring.isExpired(now: expires.addingTimeInterval(-1)))
-        XCTAssertTrue(ring.isExpired(now: expires))
-        XCTAssertTrue(ring.isExpired(now: expires.addingTimeInterval(1)))
-
-        // On time: the server's expiry, exactly.
-        let onTime = expires.addingTimeInterval(-40)
-        XCTAssertEqual(TeamCallTiming.deadline(expiresAt: expires, receivedAt: onTime), expires)
-        // A phone whose clock is behind sees a far-off expiry: it still
-        // rings for one ring only.
-        let received = expires.addingTimeInterval(-600)
-        XCTAssertEqual(
-            TeamCallTiming.deadline(expiresAt: expires, receivedAt: received),
-            received.addingTimeInterval(TeamCallTiming.ringSeconds)
-        )
+        for clock in [-600.0, -40, 0, 90, 3600] {
+            let began = ring.expiresAt.addingTimeInterval(clock)
+            XCTAssertEqual(TeamCallTiming.deadline(from: began).timeIntervalSince(began), TeamCallTiming.ringSeconds)
+        }
+        XCTAssertEqual(TeamCallTiming.ringSeconds, 45)
         // The caller's phone waits a little past it for the server's word.
         XCTAssertGreaterThan(TeamCallTiming.callerGrace, 7, "the ticker's 5 s and a 2 s poll")
     }

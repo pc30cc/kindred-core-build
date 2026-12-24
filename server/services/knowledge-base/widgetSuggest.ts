@@ -30,6 +30,7 @@ import { MemoCache } from '../../lib/memoCache.js';
 import { getServiceClient } from '../../supabase.js';
 import { stripAngles } from '../../../shared/markupScan.js';
 import { kbFoldedSearch } from './foldedSearch.js';
+import { withKbSearchSlot } from './searchSlots.js';
 import { resolveKbLock } from './locks.js';
 import { publicArticles } from './publicArticles.js';
 
@@ -100,9 +101,9 @@ function kbFoldDrops(ch: string): boolean {
  * joiners, the tatweel and the Arabic marks (the hamza above among them)
  * taken out, so «پيگيري», «كد تخفيف», «میخواهم», «خانۀ» / «خانهٔ» and «۲۰۲۶»
  * meet «پیگیری», «کد تخفیف», «می‌خواهم», «خانه» and «2026».
- * EXACTLY what the database's public.kb_search_fold does (migration 280a),
- * save the case, which ILIKE folds there; the search's words are compared
- * with folded columns.
+ * EXACTLY what the database's public.kb_search_fold does (migrations 280a,
+ * 379b), save the case, which the search lower-cases there; the search's
+ * words are compared with folded columns.
  */
 export function kbFold(text: string): string {
   return kbFoldIndexed(text).text;
@@ -393,12 +394,16 @@ async function readRows(config: ServerConfig, workspaceId: string, words: string
   const columns = 'id, title, slug, excerpt, locale, updated_at';
   // Folded on both sides (migration 280a); without it, the plain ILIKE, each
   // word also as the visitor typed it.
-  const { data, error } = await kbFoldedSearch(config, workspaceId, columns, lock, words, { content: false, widgetOnly: true }, KB_SUGGEST_WINDOW)
+  // One of the few searches that run at one time (searchSlots.ts).
+  const found = await withKbSearchSlot(workspaceId, async () =>
+    await kbFoldedSearch(config, workspaceId, columns, lock, words, { content: false, widgetOnly: true }, KB_SUGGEST_WINDOW)
     ?? await publicArticles(config, workspaceId, columns, lock)
       .eq('visible_in_widget', true)
       .or(kbSuggestOrFilter([...new Set([...words, ...typed])]))
       .order('updated_at', { ascending: false })
-      .limit(KB_SUGGEST_WINDOW);
+      .limit(KB_SUGGEST_WINDOW));
+  if (!found) throw new Error('kb-suggest: too many searches at once');
+  const { data, error } = found;
   if (error) throw new Error(`kb-suggest read failed: ${error.message}`);
   return hitsOf(((data ?? []) as unknown as KbSuggestRow[]).filter((r) => r && r.id && r.slug), words);
 }

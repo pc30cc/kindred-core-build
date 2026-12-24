@@ -20,6 +20,7 @@ import type { AIConfig } from '../../../shared/ai/types.js';
 import { getOrCreateSettings } from '../../services/ai-agent/settings.js';
 import { runPlayground } from '../../services/ai-agent/playground.js';
 import { retrieveHybridSources } from '../../services/ai-agent/retrievalHybrid.js';
+import { ANSWERING_SOURCE_STATUSES } from '../../services/ai-agent/sourcePolicy.js';
 import { getSourceHealth, type HealthSourceType } from '../../services/ai-agent/sourceHealth.js';
 import { runDryRun } from '../../services/ai-agent/overview.js';
 import { applyKbUnlockedFilter, resolveKbLock } from '../../services/knowledge-base/locks.js';
@@ -780,7 +781,7 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
   if (activeBy.file.size) {
     const ids = Array.from(activeBy.file).slice(0, 50);
     const { data: files } = await sb.from('ai_data_sources')
-      .select('id, name, metadata').eq('workspace_id', workspaceId).eq('source_type', 'file').eq('status', 'active').in('id', ids).limit(1);
+      .select('id, name, metadata').eq('workspace_id', workspaceId).eq('source_type', 'file').in('status', [...ANSWERING_SOURCE_STATUSES]).in('id', ids).limit(1);
     const row = (files || [])[0];
     if (row) {
       const meta = row.metadata || {};
@@ -789,11 +790,11 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
     } else { skippedReasons.push('file:no_active_source_row'); }
   } else { skippedReasons.push('file:no_active_chunks'); }
 
-  // Web page (chunk-level, parent must be active website)
+  // Web page (chunk-level, its website neither paused nor deleted)
   if (webPageParents.size) {
     const parentIds = Array.from(new Set(Array.from(webPageParents.values()).map((v) => v.source_id)));
     const { data: parents } = await sb.from('ai_data_sources')
-      .select('id, name, status, metadata').eq('workspace_id', workspaceId).eq('source_type', 'website').eq('status', 'active').in('id', parentIds).limit(50);
+      .select('id, name, status, metadata').eq('workspace_id', workspaceId).eq('source_type', 'website').in('status', [...ANSWERING_SOURCE_STATUSES]).in('id', parentIds).limit(50);
     const activeParentIds = new Set((parents || []).map((p: { id: string }) => p.id));
     let chosen: { chunkSourceId: string; url: string | null; title: string | null } | null = null;
     for (const [chunkSourceId, info] of webPageParents.entries()) {

@@ -10,16 +10,35 @@ export type Channel =
   | 'direct' | 'organic_search' | 'paid_search' | 'organic_social'
   | 'paid_social' | 'email' | 'referral' | 'other';
 
-const SEARCH_ENGINES = [
-  'google.', 'bing.com', 'yahoo.', 'duckduckgo.com', 'baidu.com', 'yandex.',
-  'ecosia.org', 'startpage.com', 'ask.com',
+/** Sites that count with all their subdomains. */
+const SEARCH_DOMAINS = ['bing.com', 'duckduckgo.com', 'baidu.com', 'ecosia.org', 'startpage.com', 'ask.com'];
+
+/**
+ * The engines with a domain per country, and only the hosts that search
+ * there: their mail, documents, accounts and assistants are other services.
+ */
+const COUNTRY_TLD = '(?:[a-z]{2,3}|com?\\.[a-z]{2})';
+const SEARCH_HOSTS = [
+  new RegExp(`^(?:(?:m|images|news|encrypted|scholar)\\.)?google\\.${COUNTRY_TLD}$`),
+  new RegExp(`^(?:(?:[a-z-]+\\.)?search\\.)?yahoo\\.${COUNTRY_TLD}$`),
+  new RegExp(`^(?:(?:m|images|news)\\.)?yandex\\.${COUNTRY_TLD}$`),
+  /^ya\.ru$/,
+  // Google's search box on Android (android-app://<package>/).
+  /^com\.google\.android\.googlequicksearchbox$/,
 ];
 
-const SOCIAL_NETWORKS = [
+const SOCIAL_DOMAINS = [
   'facebook.com', 'fb.com', 'instagram.com', 'twitter.com', 'x.com', 't.co',
-  'linkedin.com', 'pinterest.', 'reddit.com', 'tiktok.com', 'youtube.com',
+  'linkedin.com', 'reddit.com', 'tiktok.com', 'youtube.com',
   'snapchat.com', 'telegram.org', 't.me', 'whatsapp.com',
 ];
+const SOCIAL_HOSTS = [new RegExp(`(?:^|\\.)pinterest\\.${COUNTRY_TLD}$`)];
+
+/** The names those networks go by in utm_source, alone or first in a longer one ("facebook_ads"). */
+const SOCIAL_SOURCE_NAMES = new Set([
+  'facebook', 'fb', 'meta', 'instagram', 'insta', 'ig', 'twitter', 'x', 'linkedin', 'pinterest',
+  'reddit', 'tiktok', 'youtube', 'snapchat', 'telegram', 'whatsapp',
+]);
 
 function hostnameOf(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -31,8 +50,29 @@ function hostnameOf(url: string | null | undefined): string | null {
   }
 }
 
-function matchesAny(host: string, needles: string[]): boolean {
-  return needles.some((n) => host.includes(n));
+/** A host is a site's own when it is the domain or one of its subdomains, never when it only contains the name. */
+function belongsTo(host: string, domains: string[], hosts: RegExp[]): boolean {
+  return domains.some((d) => host === d || host.endsWith(`.${d}`)) || hosts.some((re) => re.test(host));
+}
+
+const isSearchHost = (host: string) => belongsTo(host, SEARCH_DOMAINS, SEARCH_HOSTS);
+const isSocialHost = (host: string) => belongsTo(host, SOCIAL_DOMAINS, SOCIAL_HOSTS);
+
+/** utm_source is free text: a network's name ("facebook", "ig_story") or its address ("m.facebook.com"). */
+function isSocialSource(source: string): boolean {
+  if (SOCIAL_SOURCE_NAMES.has(source.split(/[^a-z0-9]+/)[0])) return true;
+  const host = hostnameOf(source);
+  return !!host && isSocialHost(host);
+}
+
+/**
+ * The referrer as a source: none when it is one of the workspace's own sites
+ * (or their subdomains). A visitor back after 30 idle minutes starts another
+ * session from a page of the site, which is not where they came from.
+ */
+export function externalReferrer(referrer: string | null, ownDomains: string[]): string | null {
+  const host = hostnameOf(referrer);
+  return host && belongsTo(host, ownDomains, []) ? null : referrer;
 }
 
 export function classifyChannel(input: { referrer: string | null; utmSource: string | null; utmMedium: string | null }): Channel {
@@ -40,16 +80,16 @@ export function classifyChannel(input: { referrer: string | null; utmSource: str
   const source = (input.utmSource || '').toLowerCase().trim();
 
   if (medium === 'email' || medium === 'newsletter') return 'email';
-  if (medium === 'cpc' || medium === 'ppc' || medium === 'paid' || medium.startsWith('paid')) {
-    if (source && matchesAny(source, SOCIAL_NETWORKS.map((s) => s.replace(/\.$/, '')))) return 'paid_social';
-    return 'paid_search';
+  if (/^(?:paid[\s_-]*social|social[\s_-]*paid)$/.test(medium)) return 'paid_social';
+  if (medium === 'cpc' || medium === 'ppc' || medium.startsWith('paid')) {
+    return isSocialSource(source) ? 'paid_social' : 'paid_search';
   }
-  if (medium === 'social' || medium === 'social-paid') return medium === 'social-paid' ? 'paid_social' : 'organic_social';
+  if (medium === 'social') return 'organic_social';
 
   const referrerHost = hostnameOf(input.referrer);
   if (!referrerHost) return input.utmSource ? 'referral' : 'direct';
-  if (matchesAny(referrerHost, SEARCH_ENGINES)) return 'organic_search';
-  if (matchesAny(referrerHost, SOCIAL_NETWORKS)) return 'organic_social';
+  if (isSearchHost(referrerHost)) return 'organic_search';
+  if (isSocialHost(referrerHost)) return 'organic_social';
   return 'referral';
 }
 

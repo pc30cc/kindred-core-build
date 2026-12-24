@@ -9,7 +9,7 @@
  *  - Search Demand reads the workspace's already-connected GSC property.
  * See database/migrations/147_brand_radar.sql's header comment.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Sparkles, Search, Globe2, Users, Settings as SettingsIcon, Plus, Trash2, Play,
@@ -40,20 +40,12 @@ import {
   useWebVisibility, useRunWebVisibility,
   useSearchDemand, useBrandRadarOverview, useBrandRadarCompetitors,
 } from '@/hooks/useBrandRadar';
+import { useAnalyticsRange, type RangePreset } from '@/hooks/useAnalyticsRange';
 import { BrandRadarApiError } from '@/lib/brandRadar-api';
 import { GradientStatCard } from './SeoPage';
 
-// ─── Date range (mirrors WebAnalyticsSection.tsx) ──────────────────────
+// ─── Formatting ───────────────────────────────────────────────────────
 
-type RangePreset = '7d' | '28d' | '90d';
-function isoDate(d: Date): string { return d.toISOString().slice(0, 10); }
-function rangeForPreset(preset: RangePreset): { startDate: string; endDate: string } {
-  const end = new Date();
-  const days = preset === '7d' ? 7 : preset === '28d' ? 28 : 90;
-  const start = new Date(end);
-  start.setUTCDate(start.getUTCDate() - (days - 1));
-  return { startDate: isoDate(start), endDate: isoDate(end) };
-}
 function formatCompact(v: number): string {
   return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(v);
 }
@@ -85,7 +77,7 @@ export function BrandRadarSection({ workspaceId, subsectionKey }: { workspaceId:
 function BrandRadarInner({ workspaceId, subsectionKey }: { workspaceId: string; subsectionKey: string }) {
   const { t } = useTranslation();
   const [preset, setPreset] = useState<RangePreset>('28d');
-  const range = useMemo(() => rangeForPreset(preset), [preset]);
+  const range = useAnalyticsRange(preset);
   const { data: settingsData } = useBrandRadarSettings(workspaceId);
   const hasSettings = !!settingsData?.settings;
 
@@ -351,7 +343,7 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
           <TableHeader>
             <TableRow>
               <TableHead>{t('seo.brandRadar.column.term' as any)}</TableHead>
-              <TableHead className="text-end">{t('seo.brandRadar.column.position' as any)}</TableHead>
+              <TableHead className="text-end">{t('seo.brandRadar.column.yourPosition' as any)}</TableHead>
               <TableHead>{t('seo.brandRadar.column.rankingUrl' as any)}</TableHead>
               <TableHead className="text-end">{t('seo.brandRadar.column.checkedAt' as any)}</TableHead>
             </TableRow>
@@ -453,8 +445,8 @@ function CompetitorsView({ workspaceId, range }: { workspaceId: string; range: {
             <TableRow>
               <TableHead>{t('seo.brandRadar.column.name' as any)}</TableHead>
               <TableHead className="text-end">{t('seo.brandRadar.column.aiMentionRate' as any)}</TableHead>
-              <TableHead className="text-end">{t('seo.brandRadar.column.position' as any)}</TableHead>
-              <TableHead className="text-end">{t('seo.brandRadar.column.clicks' as any)}</TableHead>
+              <TableHead className="text-end">{t('seo.brandRadar.column.yourPosition' as any)}</TableHead>
+              <TableHead className="text-end">{t('seo.brandRadar.column.yourClicks' as any)}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

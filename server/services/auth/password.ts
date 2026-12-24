@@ -10,6 +10,7 @@
  * predates a future parameter bump.
  */
 import { hash as argon2Hash, verify as argon2Verify } from '@node-rs/argon2';
+import { stripInvisible, toLatinKeyboard } from '../../../shared/latinKeyboard.js';
 
 // @node-rs/argon2 exports `Algorithm` as a `const enum`, which this
 // project's `isolatedModules` tsconfig setting forbids importing across
@@ -42,22 +43,19 @@ function assertValidPassword(password: unknown): asserts password is string {
   }
 }
 
-/** Hash a plaintext password. Throws InvalidPasswordError for policy violations — never hashes an out-of-policy password. */
+/**
+ * Hash a plaintext password. Throws InvalidPasswordError for policy violations — never hashes an out-of-policy password.
+ * Invisible marks a keyboard or a paste adds are left out: nobody can see or retype them.
+ */
 export async function hashPassword(password: string): Promise<string> {
   assertValidPassword(password);
-  return argon2Hash(password, { ...CURRENT_PARAMS });
+  const visible = stripInvisible(password);
+  assertValidPassword(visible);
+  return argon2Hash(visible, { ...CURRENT_PARAMS });
 }
 
-/**
- * Verify a plaintext password against a stored Argon2 hash. Never throws on
- * a wrong password — returns false. Only throws for genuinely malformed
- * input (not a policy check; login callers should treat any throw as a
- * verification failure, not surface it to the client).
- */
-export async function verifyPassword(hash: string, password: string): Promise<boolean> {
-  if (typeof password !== 'string' || password.length === 0 || password.length > MAX_PASSWORD_LENGTH) {
-    return false;
-  }
+async function matches(hash: string, password: string): Promise<boolean> {
+  if (password.length === 0) return false;
   try {
     return await argon2Verify(hash, password);
   } catch {
@@ -65,6 +63,34 @@ export async function verifyPassword(hash: string, password: string): Promise<bo
     // treat as a verification failure, not a crash.
     return false;
   }
+}
+
+/**
+ * The form of a typed password that a stored Argon2 hash was made from, or
+ * null when it is wrong. A masked field hides what a keyboard really sent, and
+ * the panel's forms store the Latin keys of what is typed while the apps store
+ * the letters, so one password can reach us in more than one form. It is
+ * compared as typed first; only when that fails and it holds a non-ASCII
+ * character, without invisible marks and then as the Latin keys it was typed
+ * on. For the caller this is one attempt, whatever the number of forms.
+ *
+ * Never throws on a wrong password (not a policy check; callers treat null as
+ * a verification failure).
+ */
+export async function matchTypedPassword(hash: string, password: string): Promise<string | null> {
+  if (typeof password !== 'string' || password.length === 0 || password.length > MAX_PASSWORD_LENGTH) {
+    return null;
+  }
+  if (await matches(hash, password)) return password;
+  for (const form of new Set([stripInvisible(password), toLatinKeyboard(password)])) {
+    if (form !== password && (await matches(hash, form))) return form;
+  }
+  return null;
+}
+
+/** Whether a typed password is the one behind a stored hash (`matchTypedPassword`). */
+export async function verifyPassword(hash: string, password: string): Promise<boolean> {
+  return (await matchTypedPassword(hash, password)) !== null;
 }
 
 /**

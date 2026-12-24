@@ -211,7 +211,7 @@ final class ContactsModel {
         let id = item.id
         do {
             async let full = app.api.contact(id)
-            async let chatList = app.api.contactConversations(id)
+            async let chatList = conversations(of: id)
             async let callList = app.api.contactCalls(workspaceId: ws.id, contactId: id)
             let fetched: Contact? = try await full
             guard gen == detailGeneration else { return }
@@ -230,6 +230,13 @@ final class ContactsModel {
             detailError = "\(app.strings["contactLoadFailed"]) — \(ErrorText.of(error, app.strings))"
             detailLoading = false
         }
+    }
+
+    /// A contact's conversations are the inbox's: a role without one is refused them, and asking would
+    /// leave the rest of the page unread too.
+    private func conversations(of id: String) async throws -> [ContactConversation]? {
+        guard app.plan.canUseInbox else { return nil }
+        return try await app.api.contactConversations(id)
     }
 
     // MARK: Actions

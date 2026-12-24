@@ -43,6 +43,7 @@ import { ArtTrend } from '@/themes/art/charts/ArtTrend';
 import { ArtBarList } from '@/themes/art/charts/ArtBarList';
 import type { ArtChartKit } from '@/themes/art/charts/kit';
 import { prettyUrl } from '@/lib/prettyUrl';
+import { unread } from './unread';
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip,
 } from 'recharts';
@@ -150,9 +151,11 @@ function useGscOAuthReturn(workspaceId: string): boolean {
 
 function GscInsightsInner({ workspaceId, subsectionKey }: { workspaceId: string; subsectionKey: string }) {
   const finishingConnect = useGscOAuthReturn(workspaceId);
-  const { data: connectionData, isLoading: connectionLoading } = useGscConnection(workspaceId);
-  const { data: propertiesData, isLoading: propertiesLoading } = useGscProperties(workspaceId);
-  const properties = propertiesData?.properties || [];
+  const { t } = useTranslation();
+  const connectionRead = useGscConnection(workspaceId);
+  const connectionData = connectionRead.data;
+  const propertiesRead = useGscProperties(workspaceId);
+  const properties = propertiesRead.data?.properties || [];
   const [propertyId, setPropertyId] = useState<string | undefined>(undefined);
 
   useEffect(() => {
@@ -161,7 +164,9 @@ function GscInsightsInner({ workspaceId, subsectionKey }: { workspaceId: string;
     setPropertyId(primary?.id);
   }, [properties, propertyId]);
 
-  if (finishingConnect || connectionLoading || propertiesLoading) return <SkeletonStats count={4} />;
+  if (finishingConnect) return <SkeletonStats count={4} />;
+  const notRead = unread([connectionRead, propertiesRead], t('seo.errors.loadFailed'), <SkeletonStats count={4} />);
+  if (notRead) return notRead;
 
   const connection = connectionData?.connection;
 

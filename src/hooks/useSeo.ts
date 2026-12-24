@@ -16,7 +16,7 @@ import {
   getRankTrackingLimits, listTrackedKeywords, addTrackedKeyword, removeTrackedKeyword, listRankChecks, checkTrackedKeywordNow,
   getRankTrackingOverview, getRankTrackingLandscape, getRankTrackingCompetitors,
   getPerformanceLimits, getLatestPerformanceAudit, startPerformanceAudit, listPerformanceResults,
-  type SeoPerformanceAudit,
+  type SeoPerformanceAudit, type SeoTrackedKeyword,
   getGscLimits, getGscConnection, startGscOAuth, completeGscOAuth, disconnectGsc, listGscProperties,
   listGscAvailableSites, linkGscProperty, unlinkGscProperty, setPrimaryGscProperty,
   queryGscSearchAnalytics, type SeoGscDimension,
@@ -297,10 +297,23 @@ export function useRankTrackingLimits(workspaceId?: string) {
   });
 }
 
+/** Rows the server returns per read of the watchlist, at most. */
+const TRACKED_KEYWORDS_PAGE = 500;
+
+/** The whole watchlist: its count, its figures and its "remove" cover every keyword the plan counts. */
+async function readAllTrackedKeywords(workspaceId: string, siteId: string) {
+  const byId = new Map<string, SeoTrackedKeyword>();
+  for (let offset = 0; ; offset += TRACKED_KEYWORDS_PAGE) {
+    const page = await listTrackedKeywords(workspaceId, siteId, { limit: TRACKED_KEYWORDS_PAGE, offset });
+    for (const row of page.keywords) byId.set(row.id, row);
+    if (page.keywords.length < TRACKED_KEYWORDS_PAGE) return { keywords: [...byId.values()], total: byId.size };
+  }
+}
+
 export function useTrackedKeywords(workspaceId?: string, siteId?: string) {
   return useQuery({
     queryKey: ['seo-tracked-keywords', workspaceId, siteId],
-    queryFn: () => listTrackedKeywords(workspaceId!, siteId!),
+    queryFn: () => readAllTrackedKeywords(workspaceId!, siteId!),
     enabled: !!workspaceId && !!siteId,
   });
 }

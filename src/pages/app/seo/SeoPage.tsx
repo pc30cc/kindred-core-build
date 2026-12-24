@@ -32,6 +32,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Progress } from '@/components/ui/progress';
 import { LoadFailed } from '@/components/inbox/LoadFailed';
+import { unread } from './unread';
 import { SkeletonStats, SkeletonTable } from '@/components/common/Skeletons';
 import { PlanLockedOverlay } from '@/components/plan/PlanLockedOverlay';
 import { prettyUrl } from '@/lib/prettyUrl';
@@ -157,7 +158,8 @@ export default function SeoPage() {
     }
   }, [sectionParam, subsectionParam, activeSection, navigate, wsPath]);
 
-  const { data: sitesData, isLoading: sitesLoading } = useSeoSites(workspaceId);
+  const sitesRead = useSeoSites(workspaceId);
+  const { data: sitesData, isLoading: sitesLoading } = sitesRead;
   const sites = sitesData?.sites || [];
   const [siteId, setSiteId] = useState<string | undefined>(undefined);
 
@@ -174,13 +176,13 @@ export default function SeoPage() {
       <div className="p-6">
         <PageHeader section={activeSection} />
 
-        <Card className="mt-6">
+        {unread([sitesRead], t('seo.errors.loadFailed'), <SkeletonStats count={4} />) ?? <Card className="mt-6">
           <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
             <Radar className="h-10 w-10 text-muted-foreground" />
             <h3 className="text-lg font-semibold">{t('seo.empty.noSitesTitle')}</h3>
             <p className="max-w-md text-sm text-muted-foreground">{t('seo.empty.noSitesDescription')}</p>
           </CardContent>
-        </Card>
+        </Card>}
       </div>
     );
   }
@@ -283,7 +285,8 @@ function RankTrackerSection({ workspaceId, siteId, subsectionKey }: { workspaceI
 function SiteAuditSection({ workspaceId, siteId, subsectionKey }: { workspaceId: string; siteId: string; subsectionKey: string }) {
   const { t } = useTranslation();
   const { data: limitsData } = useSeoLimits(workspaceId);
-  const { data: latestData, isLoading: latestLoading } = useLatestCrawl(workspaceId, siteId);
+  const latestRead = useLatestCrawl(workspaceId, siteId);
+  const latestData = latestRead.data;
   const { data: historyData } = useCrawlHistory(workspaceId, siteId, 20, 0);
   const startCrawl = useStartCrawl(workspaceId);
   const cancelCrawl = useCancelCrawl(workspaceId);
@@ -301,9 +304,10 @@ function SiteAuditSection({ workspaceId, siteId, subsectionKey }: { workspaceId:
     });
   };
 
-  if (latestLoading) return <SkeletonStats count={4} />;
-
   if (!crawl) {
+    const notRead = unread([latestRead], t('seo.errors.loadFailed'), <SkeletonStats count={4} />);
+    if (notRead) return notRead;
+
     return (
       <Card>
         <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
@@ -956,8 +960,10 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
   const { t } = useTranslation();
   // Art draws the scores as ranked bars in Lighthouse's bands (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
-  const { data: limitsData } = usePerformanceLimits(workspaceId);
-  const { data: latestData, isLoading } = useLatestPerformanceAudit(workspaceId, crawlId);
+  const limitsRead = usePerformanceLimits(workspaceId);
+  const limitsData = limitsRead.data;
+  const dataRead = useLatestPerformanceAudit(workspaceId, crawlId);
+  const latestData = dataRead.data;
   const startAudit = useStartPerformanceAudit(workspaceId);
   const audit = latestData?.audit || null;
   const isRunning = !!audit && !TERMINAL_SEO_STATUSES.has(audit.status);
@@ -1000,7 +1006,8 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
     labelStyle: { color: 'hsl(var(--muted-foreground))' },
   };
 
-  if (isLoading) return <div className="mt-4"><SkeletonStats count={4} /></div>;
+  const notRead = unread([limitsRead, dataRead], t('seo.errors.loadFailed'), <div className="mt-4"><SkeletonStats count={4} /></div>);
+  if (notRead) return notRead;
 
   if (!moduleAvailable) {
     return (
@@ -1253,8 +1260,10 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
   const { t } = useTranslation();
   // Art draws the link types as its donut and the domains as ranked bars (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
-  const { data: limitsData } = useBacklinksLimits(workspaceId);
-  const { data: latestData, isLoading } = useLatestBacklinkScan(workspaceId, siteId);
+  const limitsRead = useBacklinksLimits(workspaceId);
+  const limitsData = limitsRead.data;
+  const dataRead = useLatestBacklinkScan(workspaceId, siteId);
+  const latestData = dataRead.data;
   const startScan = useStartBacklinkScan(workspaceId);
   const scan = latestData?.scan || null;
   const isRunning = !!scan && !TERMINAL_SEO_STATUSES.has(scan.status);
@@ -1296,7 +1305,8 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
     labelStyle: { color: 'hsl(var(--muted-foreground))' },
   };
 
-  if (isLoading) return <div className="mt-4"><SkeletonStats count={4} /></div>;
+  const notRead = unread([limitsRead, dataRead], t('seo.errors.loadFailed'), <div className="mt-4"><SkeletonStats count={4} /></div>);
+  if (notRead) return notRead;
 
   if (!moduleAvailable) {
     return (
@@ -1530,8 +1540,10 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
   const { t } = useTranslation();
   // Art draws the top keywords as ranked bars (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
-  const { data: limitsData } = useKeywordsLimits(workspaceId);
-  const { data: latestData, isLoading } = useLatestKeywordRun(workspaceId, siteId);
+  const limitsRead = useKeywordsLimits(workspaceId);
+  const limitsData = limitsRead.data;
+  const dataRead = useLatestKeywordRun(workspaceId, siteId);
+  const latestData = dataRead.data;
   const startRun = useStartKeywordRun(workspaceId);
   const run = latestData?.run || null;
   const isRunning = !!run && !TERMINAL_SEO_STATUSES.has(run.status);
@@ -1573,7 +1585,8 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
     labelStyle: { color: 'hsl(var(--muted-foreground))' },
   };
 
-  if (isLoading) return <div className="mt-4"><SkeletonStats count={4} /></div>;
+  const notRead = unread([limitsRead, dataRead], t('seo.errors.loadFailed'), <div className="mt-4"><SkeletonStats count={4} /></div>);
+  if (notRead) return notRead;
 
   if (!moduleAvailable) {
     return (
@@ -1821,8 +1834,10 @@ function RankHistoryChart({ workspaceId, keywordId }: { workspaceId: string; key
 
 function RankTrackingTab({ workspaceId, siteId }: { workspaceId: string; siteId: string }) {
   const { t } = useTranslation();
-  const { data: limitsData } = useRankTrackingLimits(workspaceId);
-  const { data: keywordsData, isLoading } = useTrackedKeywords(workspaceId, siteId);
+  const limitsRead = useRankTrackingLimits(workspaceId);
+  const limitsData = limitsRead.data;
+  const dataRead = useTrackedKeywords(workspaceId, siteId);
+  const keywordsData = dataRead.data;
   const addKeyword = useAddTrackedKeyword(workspaceId);
   const removeKeyword = useRemoveTrackedKeyword(workspaceId);
   const checkNow = useCheckTrackedKeywordNow(workspaceId);
@@ -1850,7 +1865,8 @@ function RankTrackingTab({ workspaceId, siteId }: { workspaceId: string; siteId:
     });
   };
 
-  if (isLoading) return <div className="mt-4"><SkeletonStats count={4} /></div>;
+  const notRead = unread([limitsRead, dataRead], t('seo.errors.loadFailed'), <div className="mt-4"><SkeletonStats count={4} /></div>);
+  if (notRead) return notRead;
 
   if (!moduleAvailable) {
     return (
@@ -1973,12 +1989,15 @@ function RankTrackingOverviewTab({ workspaceId, siteId }: { workspaceId: string;
   const { t } = useTranslation();
   // Art draws the distribution as one bar of its parts (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
-  const { data: limitsData } = useRankTrackingLimits(workspaceId);
-  const { data, isLoading } = useRankTrackingOverview(workspaceId, siteId);
+  const limitsRead = useRankTrackingLimits(workspaceId);
+  const limitsData = limitsRead.data;
+  const dataRead = useRankTrackingOverview(workspaceId, siteId);
+  const data = dataRead.data;
   const maxKeywords = limitsData?.limits.seo_rank_tracking_max_keywords ?? 0;
   const moduleAvailable = maxKeywords > 0;
 
-  if (isLoading) return <div className="mt-4"><SkeletonStats count={4} /></div>;
+  const notRead = unread([limitsRead, dataRead], t('seo.errors.loadFailed'), <div className="mt-4"><SkeletonStats count={4} /></div>);
+  if (notRead) return notRead;
 
   if (!moduleAvailable) {
     return (
@@ -2088,13 +2107,16 @@ function RankTrackingLandscapeTab({ workspaceId, siteId }: { workspaceId: string
   const { t } = useTranslation();
   // Art draws both trends with its chart kit (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
-  const { data: limitsData } = useRankTrackingLimits(workspaceId);
-  const { data, isLoading } = useRankTrackingLandscape(workspaceId, siteId, 90);
+  const limitsRead = useRankTrackingLimits(workspaceId);
+  const limitsData = limitsRead.data;
+  const dataRead = useRankTrackingLandscape(workspaceId, siteId, 90);
+  const data = dataRead.data;
   const maxKeywords = limitsData?.limits.seo_rank_tracking_max_keywords ?? 0;
   const moduleAvailable = maxKeywords > 0;
   const points = data?.points || [];
 
-  if (isLoading) return <div className="mt-4"><SkeletonStats count={2} /></div>;
+  const notRead = unread([limitsRead, dataRead], t('seo.errors.loadFailed'), <div className="mt-4"><SkeletonStats count={2} /></div>);
+  if (notRead) return notRead;
 
   if (!moduleAvailable) {
     return (
@@ -2182,13 +2204,16 @@ function RankTrackingLandscapeTab({ workspaceId, siteId }: { workspaceId: string
 
 function RankTrackingCompetitorsTab({ workspaceId, siteId }: { workspaceId: string; siteId: string }) {
   const { t } = useTranslation();
-  const { data: limitsData } = useRankTrackingLimits(workspaceId);
-  const { data, isLoading } = useRankTrackingCompetitors(workspaceId, siteId);
+  const limitsRead = useRankTrackingLimits(workspaceId);
+  const limitsData = limitsRead.data;
+  const dataRead = useRankTrackingCompetitors(workspaceId, siteId);
+  const data = dataRead.data;
   const maxKeywords = limitsData?.limits.seo_rank_tracking_max_keywords ?? 0;
   const moduleAvailable = maxKeywords > 0;
   const rows = data?.rows || [];
 
-  if (isLoading) return <div className="mt-4"><SkeletonStats count={4} /></div>;
+  const notRead = unread([limitsRead, dataRead], t('seo.errors.loadFailed'), <div className="mt-4"><SkeletonStats count={4} /></div>);
+  if (notRead) return notRead;
 
   if (!moduleAvailable) {
     return (

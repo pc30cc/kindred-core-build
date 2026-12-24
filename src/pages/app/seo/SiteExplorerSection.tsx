@@ -30,7 +30,6 @@ import { SeoRoadmapPlaceholder } from './SeoRoadmapPlaceholder';
 import { toast } from '@/lib/toast';
 import {
   useSeoSites,
-  
   useLatestExplorerBacklinkScan, useStartExplorerBacklinkScan, useExplorerBacklinks,
   useExplorerReferringDomains, useExplorerTopPages,
   useLatestExplorerKeywordScan, useStartExplorerKeywordScan, useExplorerKeywords,
@@ -41,6 +40,7 @@ import { GradientStatCard } from './SeoPage';
 import { BacklinksCoverageNote, SearchMarketNote } from './SeoDataNotes';
 import { findSection, findLeaf } from './seoNavTree';
 import { prettyUrl } from '@/lib/prettyUrl';
+import { unread } from './unread';
 
 function explorerErrorMessage(err: unknown, t: (k: TranslationKey) => string): string {
   if (err instanceof SeoApiError) {
@@ -75,11 +75,32 @@ export function SiteExplorerSection({ workspaceId, subsectionKey }: { workspaceI
   );
 }
 
+/** The host a typed address names, by the server's rule (siteResolver.ts normalizeExplorerDomain); null when it names none. */
+function typedHost(text: string): string | null {
+  const address = text.trim();
+  try {
+    const { hostname } = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(address) ? address : `https://${address}`);
+    const host = hostname.replace(/^www\./, '');
+    return host.includes('.') && !/^\d{1,3}(\.\d{1,3}){3}$/.test(host) ? host : null;
+  } catch {
+    return null;
+  }
+}
+
 function SiteExplorerInner({ workspaceId, subsectionKey }: { workspaceId: string; subsectionKey: string }) {
   const { t } = useTranslation();
   const [activeDomain, setActiveDomain] = useState<string | undefined>(undefined);
-  const { data: sitesData, isLoading: sitesLoading } = useSeoSites(workspaceId);
+  const { data: sitesData } = useSeoSites(workspaceId);
   const ownDomain = (sitesData?.sites || []).find((s) => s.is_primary)?.domain || sitesData?.sites?.[0]?.domain;
+  // The box starts with the workspace's own site and takes any other domain.
+  const [typed, setTyped] = useState<string | undefined>(undefined);
+  const search = typed ?? ownDomain ?? '';
+
+  const explore = () => {
+    const host = typedHost(search);
+    if (host) setActiveDomain(host);
+    else toast.error(t('seo.explorer.errors.invalid_domain'));
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -87,19 +108,20 @@ function SiteExplorerInner({ workspaceId, subsectionKey }: { workspaceId: string
         <CardContent className="flex flex-col gap-3 p-4">
           <form
             className="flex items-center gap-2"
-            onSubmit={(e) => { e.preventDefault(); if (ownDomain) setActiveDomain(ownDomain); }}
+            onSubmit={(e) => { e.preventDefault(); explore(); }}
           >
             <div className="relative flex-1">
               <Globe2 className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                value={ownDomain || ''}
-                readOnly
+                value={search}
+                onChange={(e) => setTyped(e.target.value)}
                 dir="ltr"
+                aria-label={t('seo.explorer.search.placeholder')}
                 placeholder={t('seo.explorer.search.placeholder')}
                 className="ps-9 text-start"
               />
             </div>
-            <Button type="submit" className="gap-2" disabled={!ownDomain || sitesLoading}>
+            <Button type="submit" className="gap-2" disabled={!search.trim()}>
               <Search className="h-4 w-4" />{t('seo.explorer.search.cta')}
             </Button>
           </form>
@@ -215,7 +237,8 @@ function ExplorerOverview({ workspaceId, domain }: { workspaceId: string; domain
     try { await startKeywordScan.mutateAsync(domain); } catch (err) { toast.error(explorerErrorMessage(err, t)); }
   };
 
-  if (backlinkScanQuery.isLoading || keywordScanQuery.isLoading) return <SkeletonStats count={4} />;
+  const notRead = unread([backlinkScanQuery, keywordScanQuery], t('seo.errors.loadFailed'), <SkeletonStats count={4} />);
+  if (notRead) return notRead;
 
   const backlinkScan = backlinkScanQuery.data?.scan ?? null;
   const keywordScan = keywordScanQuery.data?.scan ?? null;
@@ -389,7 +412,8 @@ function ExplorerBacklinksView({ workspaceId, domain }: { workspaceId: string; d
     try { await startScan.mutateAsync(domain); } catch (err) { toast.error(explorerErrorMessage(err, t)); }
   };
 
-  if (scanQuery.isLoading) return <SkeletonTable rows={8} columns={5} />;
+  const notRead = unread([scanQuery], t('seo.errors.loadFailed'), <SkeletonTable rows={8} columns={5} />);
+  if (notRead) return notRead;
 
   return (
     <div className="flex flex-col gap-4">
@@ -498,7 +522,8 @@ function ExplorerBacklinkRollupShell({
     try { await startScan.mutateAsync(domain); } catch (err) { toast.error(explorerErrorMessage(err, t)); }
   };
 
-  if (scanQuery.isLoading) return <SkeletonTable rows={8} columns={4} />;
+  const notRead = unread([scanQuery], t('seo.errors.loadFailed'), <SkeletonTable rows={8} columns={4} />);
+  if (notRead) return notRead;
 
   return (
     <div className="flex flex-col gap-4">
@@ -637,7 +662,8 @@ function ExplorerKeywordsView({ workspaceId, domain }: { workspaceId: string; do
     try { await startScan.mutateAsync(domain); } catch (err) { toast.error(explorerErrorMessage(err, t)); }
   };
 
-  if (scanQuery.isLoading) return <SkeletonTable rows={8} columns={5} />;
+  const notRead = unread([scanQuery], t('seo.errors.loadFailed'), <SkeletonTable rows={8} columns={5} />);
+  if (notRead) return notRead;
 
   return (
     <div className="flex flex-col gap-4">
@@ -721,7 +747,8 @@ function ExplorerCompetingDomainsView({ workspaceId, domain }: { workspaceId: st
     try { await startScan.mutateAsync(domain); } catch (err) { toast.error(explorerErrorMessage(err, t)); }
   };
 
-  if (scanQuery.isLoading) return <SkeletonTable rows={8} columns={4} />;
+  const notRead = unread([scanQuery], t('seo.errors.loadFailed'), <SkeletonTable rows={8} columns={4} />);
+  if (notRead) return notRead;
 
   return (
     <div className="flex flex-col gap-4">

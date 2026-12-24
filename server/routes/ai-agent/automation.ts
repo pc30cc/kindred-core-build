@@ -14,6 +14,7 @@ import { defaultTopics } from '../../services/ai-agent/topics/defaults.js';
 import { loadWorkspaceDefaultLocale } from '../../services/ai-agent/replyLanguage.js';
 import { lowerCaseText } from '../../lib/lowerCase.js';
 import { cutText } from '../../../shared/cutText.js';
+import { getPlatformAllowedLocales } from '../../services/platformRegion.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 import type { TopicRecord } from '../../services/ai-agent/topics/types.js';
 import {
@@ -389,7 +390,7 @@ automationRouter.post('/topics/test', async (req: Request, res: Response) => {
     .select('*')
     .eq('workspace_id', parsed.data.workspaceId)
     .eq('enabled', true);
-  const result = detectTopics(parsed.data.text, (topics || []) as TopicRecord[]);
+  const result = detectTopics(parsed.data.text, (topics || []) as TopicRecord[], await getPlatformAllowedLocales(config));
   if (parsed.data.language) result.language = parsed.data.language;
   return res.json(result);
 });

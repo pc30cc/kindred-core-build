@@ -97,6 +97,9 @@ the platform's settings have arrived, and a failed settings read never
 moves the dashboard's language: the browser keeps the last good settings,
 or waits for the first (`usePlatformRegionSettings`). On the server a
 failed read offers every language, so an operator's own choice is kept.
+A person who opens an invitation and has picked no language reads the page
+in the invitation's (`workspace_invitations.locale`) when it is one of the
+dashboard's languages: for that visit, not as their pick.
 
 What visitors and customers read keeps the region's rule
 (`getPlatformAllowedLocales`, `clampLocaleToPlatformRegion`,

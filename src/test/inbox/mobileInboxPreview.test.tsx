@@ -16,7 +16,8 @@ import fa from '@/i18n/locales/fa';
 const DICT = fa as unknown as Record<string, Record<string, string>>;
 function t(key: string, params?: Record<string, string | number>) {
   const dot = key.indexOf('.');
-  let v = DICT[key.slice(0, dot)]?.[key.slice(dot + 1)] ?? key;
+  const held = key.split('.').reduce<unknown>((at, part) => (at as Record<string, unknown> | undefined)?.[part], DICT);
+  let v = DICT[key.slice(0, dot)]?.[key.slice(dot + 1)] ?? (typeof held === 'string' ? held : key);
   for (const [p, val] of Object.entries(params || {})) v = v.split(`{{${p}}}`).join(String(val));
   return v;
 }
@@ -87,6 +88,23 @@ describe('the mobile inbox list preview', () => {
       conversation('c2', { sender_type: 'agent', sender_id: 'me', body: '', attachment_kind: 'file' }),
     ];
     expect(previews()).toEqual(['Mina یک تصویر ارسال کرد', 'شما یک فایل ارسال کردید']);
+  });
+
+  it('says which file did not come instead of a dash', () => {
+    rows.list = [conversation('c1', {
+      sender_type: 'contact', body: '', attachment_kind: null, missing_files: [{ name: 'report.docx', kind: 'file', reason: 'kind', limit_mb: null }],
+    })];
+    expect(previews()).toEqual(['فایل «report.docx» نرسید: این نوع فایل پذیرفته نمی‌شود']);
+  });
+
+  it('says that the last reply was not delivered', () => {
+    rows.list = [
+      conversation('c1', { sender_type: 'agent', sender_id: 'me', body: 'سلام', delivery_failure: 'blocked' }),
+      conversation('c2', { sender_type: 'agent', sender_id: 'me', body: 'سلام' }),
+    ];
+    expect(previews()).toEqual(['↩ سلام', '↩ سلام']);
+    expect([...document.querySelectorAll('[data-inbox="row-not-delivered"]')].map((line) => line.textContent?.trim()))
+      .toEqual(['تحویل نشد: مشتری این کانال را مسدود کرده است']);
   });
 
   it('still shows a reply body with its marker', () => {

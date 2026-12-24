@@ -45,6 +45,7 @@ import { isReadOnlyRole } from '../../../shared/readOnlyRole';
 import { systemMessageText, type SystemMessageMeta } from '@/lib/systemMessageText';
 import { CONVERSATION_STATUS_BADGE, conversationStatusLabel, normalizeConversationStatus } from '@/lib/conversationStatus';
 import { isPlaceholderSubject } from '../../../shared/conversationSubject';
+import { missingFilesText, type MissingFile } from '../../../shared/channels/missingFile';
 
 type LabelT = (k: TranslationKey) => string;
 
@@ -483,7 +484,9 @@ export default function ContactDetailPage() {
                                   // rebuilt from metadata rather than shown raw.
                                   const preview = systemMessageText(
                                     conv.last_message_meta as SystemMessageMeta | null, t,
-                                  ) ?? (conv.last_message_erased ? t('inbox.system.erased') : conv.last_message_body);
+                                  ) ?? (conv.last_message_erased ? t('inbox.system.erased') : conv.last_message_missing_files?.length
+                                    ? missingFilesText(conv.last_message_missing_files as MissingFile[], t, locale)
+                                    : conv.last_message_body);
                                   return preview ? (
                                     <p dir="auto" className="text-xs text-muted-foreground line-clamp-1 mt-1">
                                       {preview}

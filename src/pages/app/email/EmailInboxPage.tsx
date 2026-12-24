@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import DOMPurify from 'dompurify';
 import { Mail, Star, Paperclip, Send, X, RefreshCw, Loader2, AlertCircle, CheckCircle2, Clock, Search, ChevronLeft, ChevronRight, Reply } from 'lucide-react';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
@@ -14,10 +14,15 @@ import { OperatorAvatarFallback } from '@/components/ui/operator-avatar-fallback
 import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import RichTextEditor from '@/components/app/knowledge/RichTextEditor';
+import { ToastsBelow } from '@/components/ui/toast-place';
 import { toast } from '@/hooks/use-toast';
+import { useInboxColumns } from '@/hooks/useInboxColumns';
+import { useMailDraft, useUnsentMail } from '@/hooks/useMailDraft';
+import { composerDraftsEpoch } from '@/lib/composerDrafts';
 import { cn } from '@/lib/utils';
 import { usePanelTheme } from '@/themes/usePanelTheme';
 import { isArtFamilyTheme } from '../../../../shared/panelThemes';
+import { mailFailureReason } from '../../../../shared/channels/mailFailure';
 import { PERSON_SILHOUETTE } from '../../../../shared/avatarGlyphs';
 import { personTone } from '@/components/inbox/personTone';
 import readerFont400 from '@/assets/fonts/iransans-400.woff2?url';
@@ -32,6 +37,8 @@ import {
   useGmailConnection,
   useStartGmailOAuth,
   useYahooConnection,
+  useStartYahooOAuth,
+  useForgetOnRevoked,
   useEmailMailboxSync,
   threadBodyVersion,
 } from '@/hooks/useEmailInbox';
@@ -104,38 +111,72 @@ function formatAddresses(list: Array<{ email: string }>): string {
 
 // ─── Connect gate ───────────────────────────────────────────────────────
 //
-// Offers Gmail only. Yahoo Mail's backend stays in place, but Yahoo grants
-// its Mail API (mail-r/mail-w) only under a commercial agreement, so a
-// connect button would always fail. Once connected the page re-renders
-// straight into the inbox.
+// A new mailbox is a Gmail one. Yahoo Mail's backend stays in place, but
+// Yahoo grants its Mail API (mail-r/mail-w) only under a commercial
+// agreement, so a connect button would always fail. A mailbox that was
+// connected and is not any more (`lost`) is named, and can be connected
+// again whichever it is; beside a lost Yahoo one a Gmail can be connected
+// instead. Once connected the page re-renders straight into the inbox.
 
-function ConnectEmailCard({ workspaceId }: { workspaceId: string }) {
+const PROVIDER_NAME: Record<EmailMailbox, string> = { gmail: 'Gmail', yahoo: 'Yahoo Mail' };
+
+function ConnectEmailCard({ workspaceId, lost, offerGmail }: {
+  workspaceId: string;
+  lost: { mailbox: EmailMailbox; address: string | null } | null;
+  /** The workspace has no Gmail mailbox on the page yet. */
+  offerGmail: boolean;
+}) {
   const { t } = useTranslation();
-  const startGmailOAuth = useStartGmailOAuth(workspaceId);
+  const starts = { gmail: useStartGmailOAuth(workspaceId), yahoo: useStartYahooOAuth(workspaceId) };
+  const unsent = useUnsentMail(workspaceId);
+  const first = lost?.mailbox ?? 'gmail';
+  const offered: EmailMailbox[] = first === 'yahoo' && offerGmail ? ['yahoo', 'gmail'] : [first];
+  const pending = starts.gmail.isPending || starts.yahoo.isPending;
 
-  const handleConnectGmail = async () => {
+  const connect = async (mailbox: EmailMailbox) => {
+    // What is written and not sent lives in this page only, so the provider's
+    // page opens beside it. The tab is opened within the click, or the
+    // browser blocks it.
+    const tab = unsent ? window.open('', '_blank') : null;
+    if (unsent && !tab) {
+      toast({ title: t('emailInbox.newTabBlocked'), variant: 'destructive' });
+      return;
+    }
     try {
-      const result = await startGmailOAuth.mutateAsync();
-      window.location.href = result.url;
+      const { url } = await starts[mailbox].mutateAsync();
+      if (tab) {
+        tab.opener = null;
+        tab.location.href = url;
+      } else {
+        window.location.href = url;
+      }
     } catch {
-      toast({ title: t('emailInbox.connectFailed'), variant: 'destructive' });
+      tab?.close();
+      toast({ title: mailbox === 'gmail' ? t('emailInbox.connectFailed') : t('emailInbox.oauthFailed', { provider: PROVIDER_NAME[mailbox] }), variant: 'destructive' });
     }
   };
 
   return (
-    <div data-email="connect" className="flex h-full flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
-      <div data-email="connect-icon" className="flex h-16 w-16 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-300">
+    <div data-email="connect" data-lost={lost ? lost.mailbox : undefined} className="flex h-full flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
+      <div data-email="connect-icon" className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-300">
         <Mail className="h-8 w-8" />
       </div>
-      <div className="max-w-md space-y-1.5">
-        <h2 className="text-lg font-semibold text-foreground">{t('emailInbox.connectTitle')}</h2>
-        <p className="text-sm text-muted-foreground">{t('emailInbox.connectDescription')}</p>
+      <div className="max-w-md space-y-1.5" role={lost ? 'alert' : undefined}>
+        <h2 className="text-lg font-semibold text-foreground">{t(lost ? 'emailInbox.lostTitle' : 'emailInbox.connectTitle')}</h2>
+        <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]" data-latin-digits={lost ? '' : undefined}>
+          {lost
+            ? t('emailInbox.lostDescription', { address: `\u2068${lost.address ?? PROVIDER_NAME[lost.mailbox]}\u2069` })
+            : t('emailInbox.connectDescription')}
+        </p>
+        {unsent && <p className="text-sm text-muted-foreground">{t('emailInbox.unsentKept')}</p>}
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2">
-        <Button onClick={handleConnectGmail} disabled={startGmailOAuth.isPending} size="lg" className="gap-2">
-          {startGmailOAuth.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
-          {t('emailInbox.connectGmail')}
-        </Button>
+        {offered.map((m) => (
+          <Button key={m} onClick={() => connect(m)} disabled={pending} size="lg" variant={m === first ? 'default' : 'outline'} className="gap-2">
+            {starts[m].isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
+            {t(m === 'gmail' ? 'emailInbox.connectGmail' : 'emailInbox.connectYahoo')}
+          </Button>
+        ))}
       </div>
     </div>
   );
@@ -210,12 +251,15 @@ function ThreadListSkeleton() {
 }
 
 function ThreadList({
-  workspaceId, scope, mailbox, activeThreadId, onSelect, onRows,
+  workspaceId, scope, mailbox, activeThreadId, width, hidden, onSelect, onRows,
 }: {
   workspaceId: string;
   scope: string | null;
   mailbox: EmailMailbox;
   activeThreadId: string | null;
+  /** Beside the open mail; undefined where the two take turns. */
+  width: number | undefined;
+  hidden: boolean;
   onSelect: (thread: EmailThreadSummary) => void;
   onRows: (threads: EmailThreadSummary[]) => void;
 }) {
@@ -254,7 +298,11 @@ function ThreadList({
   );
 
   return (
-    <div data-email="list" className="flex h-full w-[360px] min-w-0 shrink-0 flex-col border-e border-border">
+    <div
+      data-email="list"
+      className={cn('h-full w-full min-w-0 shrink-0 flex-col border-border', hidden ? 'hidden' : 'flex', width !== undefined && 'border-e')}
+      style={width === undefined ? undefined : { width }}
+    >
       <div data-email="list-search" className="flex items-center gap-2 border-b border-border p-3">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -272,7 +320,8 @@ function ThreadList({
           className="h-8 w-8 shrink-0"
           onClick={() => refetch()}
           disabled={isFetching}
-          {...(isArt ? { 'aria-label': syncing ? t('emailInbox.syncing') : t('inbox.refresh'), title: syncing ? t('emailInbox.syncing') : t('inbox.refresh') } : null)}
+          aria-label={syncing ? t('emailInbox.syncing') : t('inbox.refresh')}
+          title={syncing ? t('emailInbox.syncing') : t('inbox.refresh')}
         >
           <RefreshCw className={cn('h-3.5 w-3.5', isFetching && 'animate-spin')} />
         </Button>
@@ -288,6 +337,7 @@ function ThreadList({
         )}
       </div>
       )}
+      <ToastsBelow />
       {/* Radix's viewport wraps children in a display:table div, which lets long
           rows overflow instead of truncating; force it back to block. */}
       <ScrollArea data-email="rows" className="flex-1 [&_[data-radix-scroll-area-viewport]>div]:!block">
@@ -323,20 +373,35 @@ function ThreadList({
 
 // ─── Message pieces ──────────────────────────────────────────────────────
 
-function DeliveryStatusBadge({ message }: { message: EmailMessageView }) {
+/**
+ * What to do about a mail that did not go out, null for any other. The text
+ * the server keeps with it is for support and is not shown.
+ */
+function failureText(message: EmailMessageView, mailbox: EmailMailbox, t: (k: TranslationKey, params?: Record<string, string>) => string): string | null {
+  if (message.deliveryStatus !== 'failed') return null;
+  return t(`emailInbox.notSent.${mailFailureReason(message.deliveryError)}`, { provider: PROVIDER_NAME[mailbox] });
+}
+
+function DeliveryStatusBadge({ message, mailbox }: { message: EmailMessageView; mailbox: EmailMailbox }) {
   const { t } = useTranslation();
   if (message.direction !== 'outbound') return null;
   if (message.deliveryStatus === 'queued') {
-    return <Badge variant="outline" className="gap-1 text-xs"><Clock className="h-3 w-3" />{t('emailInbox.statusQueued')}</Badge>;
+    return <Badge variant="outline" className="shrink-0 gap-1 text-xs"><Clock className="h-3 w-3" />{t('emailInbox.statusQueued')}</Badge>;
   }
   if (message.deliveryStatus === 'failed') {
     return (
-      <Badge variant="destructive" className="gap-1 text-xs" title={message.deliveryError || undefined}>
+      <Badge variant="destructive" className="shrink-0 gap-1 text-xs" title={failureText(message, mailbox, t) ?? undefined}>
         <AlertCircle className="h-3 w-3" />{t('emailInbox.statusFailed')}
       </Badge>
     );
   }
-  return <Badge variant="outline" className="gap-1 text-xs text-emerald-600 dark:text-emerald-400"><CheckCircle2 className="h-3 w-3" />{t('emailInbox.statusSent')}</Badge>;
+  return <Badge variant="outline" className="shrink-0 gap-1 text-xs text-emerald-600 dark:text-emerald-400"><CheckCircle2 className="h-3 w-3" />{t('emailInbox.statusSent')}</Badge>;
+}
+
+/** A send the server refused or did not answer: what was written stays where it was. */
+function toastMailNotSent(err: unknown, t: (k: TranslationKey) => string): void {
+  const gone = err instanceof EmailInboxApiError && err.code === 'email_not_connected';
+  toast({ title: t('emailInbox.sendFailed'), description: t(gone ? 'emailInbox.lostTitle' : 'emailInbox.sendFailedKept'), variant: 'destructive' });
 }
 
 /** The direction goes with the mail: each reader's program would else lay Persian out as English. */
@@ -344,65 +409,65 @@ const directedMail = (html: string) => `<div dir="auto">${html}</div>`;
 
 // ─── Reply composer (inline, bottom of thread) ─────────────────────────
 
-type ComposerAttachment = { filename: string; staged?: StagedEmailAttachment; file?: File };
-
 function ReplyComposer({
-  workspaceId, scope, mailbox, threadId, defaultTo, defaultSubject,
-}: { workspaceId: string; scope: string | null; mailbox: EmailMailbox; threadId: string; defaultTo: string[]; defaultSubject: string }) {
+  workspaceId, scope, mailbox, threadId, defaultTo, defaultSubject, onePane,
+}: { workspaceId: string; scope: string | null; mailbox: EmailMailbox; threadId: string; defaultTo: string[]; defaultSubject: string; onePane: boolean }) {
   const live = mailbox === 'gmail';
   const { t, dir } = useTranslation();
-  const [html, setHtml] = useState('');
-  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  // The reply belongs to its mail: it waits there while another one is open,
+  // and a send or an upload that ends later finds it there.
+  const { html, files: attachments, sending, patch, now } = useMailDraft(workspaceId, threadId);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const sendEmailMutation = useSendEmail(workspaceId, scope, mailbox);
-  // Art: the reply waits as one line under the message and opens on a click
-  // (the message keeps the room); classic keeps the editor open.
-  const isArt = isArtFamilyTheme(usePanelTheme().theme);
+  const forgetOnRevoked = useForgetOnRevoked(workspaceId, scope, mailbox);
+  // Art, and a phone in any look: the reply waits as one line under the
+  // message and opens on a click (the message keeps the room); classic keeps
+  // the editor open.
+  const folds = isArtFamilyTheme(usePanelTheme().theme) || onePane;
   const [open, setOpen] = useState(false);
   const composerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!isArt || !open) return;
+    if (!folds || !open) return;
     const frame = requestAnimationFrame(() => composerRef.current?.querySelector<HTMLElement>('.ProseMirror')?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [isArt, open]);
+  }, [folds, open]);
 
   const plainText = useMemo(() => htmlToPlainText(html), [html]);
-  // What the box holds now, for a send that ends after more was written in it.
-  const written = useRef({ html, attachments });
-  useEffect(() => { written.current = { html, attachments }; }, [html, attachments]);
 
   const handleFiles = async (files: File[]) => {
     if (!files.length) return;
     // A live (Gmail) inbox stores nothing: files stay in the browser and go
     // out with the reply itself.
     if (live) {
-      setAttachments((prev) => [...prev, ...files.map((file) => ({ filename: file.name, file }))]);
+      patch((d) => ({ files: [...d.files, ...files.map((file) => ({ filename: file.name, file }))] }));
       return;
     }
     setUploading(true);
+    const epoch = composerDraftsEpoch();
     try {
       const staged = await Promise.all(files.map((f) => uploadEmailAttachment(workspaceId, f, mailbox)));
-      setAttachments((prev) => [...prev, ...staged.map((a) => ({ filename: a.filename, staged: a }))]);
-    } catch {
+      if (epoch === composerDraftsEpoch()) patch((d) => ({ files: [...d.files, ...staged.map((a) => ({ filename: a.filename, staged: a }))] }));
+    } catch (err) {
+      forgetOnRevoked(err);
       toast({ title: t('emailInbox.attachmentUploadFailed'), variant: 'destructive' });
     } finally {
       setUploading(false);
     }
   };
 
-  const [sending, setSending] = useState(false);
-  // One id per reply, kept across retries until it goes out, so a retry after
-  // a timeout cannot send it twice.
-  const requestIdRef = useRef<string>(crypto.randomUUID());
   const handleSend = async () => {
     // Reading attachments happens before the request starts, so the
     // mutation's own pending flag would leave a window for a second click.
-    if (!plainText || sending) return;
-    setSending(true);
+    const { sending: onItsWay, requestId } = now();
+    if (!plainText || onItsWay) return;
+    // One id per reply, kept across retries until it goes out, so a retry
+    // after a timeout cannot send it twice.
+    const clientRequestId = requestId ?? crypto.randomUUID();
+    patch({ sending: true, requestId: clientRequestId });
     try {
       await sendEmailMutation.mutateAsync({
-        clientRequestId: requestIdRef.current,
+        clientRequestId,
         threadId,
         to: defaultTo,
         subject: defaultSubject,
@@ -419,21 +484,19 @@ function ReplyComposer({
       });
       // Only what went leaves the box: what was written or attached while it
       // was on its way is the next reply.
-      const next = mailTypedSince(html, written.current.html);
-      const files = written.current.attachments.filter((a) => !attachments.includes(a));
-      setHtml(next);
-      setAttachments(files);
+      const left = now();
+      const next = mailTypedSince(html, left.html);
+      const files = left.files.filter((a) => !attachments.includes(a));
+      patch({ html: next, files, requestId: null, sending: false });
       if (!next && !files.length) setOpen(false);
-      requestIdRef.current = crypto.randomUUID();
       toast({ title: t('emailInbox.sent') });
     } catch (err) {
-      toast({ title: t('emailInbox.sendFailed'), description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
-    } finally {
-      setSending(false);
+      patch({ sending: false });
+      toastMailNotSent(err, t);
     }
   };
 
-  if (isArt && !open) {
+  if (folds && !open) {
     // A draft left closed shows its first words instead of the prompt.
     return (
       <button
@@ -441,7 +504,7 @@ function ReplyComposer({
         data-email="reply-open"
         data-draft={plainText || attachments.length > 0 ? 'true' : undefined}
         onClick={() => setOpen(true)}
-        className="flex h-11 w-full min-w-0 items-center gap-2.5 rounded-full px-4 text-start text-sm"
+        className="flex h-11 w-full min-w-0 items-center gap-2.5 rounded-full border border-input bg-background px-4 text-start text-sm text-muted-foreground"
       >
         <Reply className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span dir="auto" className="min-w-0 flex-1 truncate">
@@ -453,13 +516,16 @@ function ReplyComposer({
   }
 
   return (
-    <div ref={composerRef} data-email="composer" className="rounded-lg border border-border bg-card">
-      <div data-email="composer-to" className="border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
-        {t('emailInbox.replyingTo')} <span data-latin-digits="">{defaultTo.join(', ')}</span>
-        {isArt && (
+    // A long reply scrolls in its editor: the mail above it keeps its room, and Send stays in sight.
+    <div ref={composerRef} data-email="composer" className="rounded-lg border border-border bg-card [&_.ProseMirror]:max-h-[35dvh] [&_.ProseMirror]:overflow-y-auto">
+      <div data-email="composer-to" className="flex items-center gap-1 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
+        <span className="shrink-0">{t('emailInbox.replyingTo')}</span>
+        <span dir="auto" className="min-w-0 [overflow-wrap:anywhere]" data-latin-digits="">{defaultTo.join(', ')}</span>
+        {folds && (
           <button
             type="button"
             data-email="reply-close"
+            className="ms-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => setOpen(false)}
             aria-label={t('artInbox.closeReply')}
             title={t('artInbox.closeReply')}
@@ -468,21 +534,21 @@ function ReplyComposer({
           </button>
         )}
       </div>
-      <RichTextEditor value={html} onChange={setHtml} placeholder={t('emailInbox.replyPlaceholder')} dir={plainText ? 'auto' : dir} minHeightClassName="min-h-[120px]" />
+      <RichTextEditor value={html} onChange={(next) => patch({ html: next })} placeholder={t('emailInbox.replyPlaceholder')} dir={plainText ? 'auto' : dir} minHeightClassName={onePane ? 'min-h-[72px]' : 'min-h-[120px]'} />
       {attachments.length > 0 && (
         <div className="flex flex-wrap gap-2 border-t border-border px-3 py-2">
           {attachments.map((att, i) => (
-            <span key={i} className="flex items-center gap-1 rounded-md bg-secondary/60 px-2 py-1 text-xs">
-              <Paperclip className="h-3 w-3" />
-              {att.filename}
-              <button type="button" onClick={() => setAttachments((prev) => prev.filter((_, idx) => idx !== i))}>
+            <span key={i} className="flex min-w-0 max-w-full items-center gap-1 rounded-md bg-secondary/60 px-2 py-1 text-xs">
+              <Paperclip className="h-3 w-3 shrink-0" />
+              <span dir="auto" className="min-w-0 truncate">{att.filename}</span>
+              <button type="button" className="shrink-0" aria-label={t('emailInbox.removeFile')} onClick={() => patch((d) => ({ files: d.files.filter((f) => f !== att) }))}>
                 <X className="h-3 w-3" />
               </button>
             </span>
           ))}
         </div>
       )}
-      <div data-email="composer-actions" className="flex items-center justify-between border-t border-border px-3 py-2">
+      <div data-email="composer-actions" className={cn('flex items-center justify-between border-t border-border px-3 py-2', onePane && 'sticky bottom-0 rounded-b-lg bg-card')}>
         <input
           ref={fileInputRef}
           type="file"
@@ -547,7 +613,9 @@ function attachmentHref(att: EmailMessageView['attachments'][number], mailbox: E
 /** What the reader needs besides the messages: whose mailbox they are in, and the pictures read so far. */
 type ReaderFiles = { mailbox: EmailMailbox; pictures: MailPictures };
 
-function bodyHtml(m: EmailMessageView, t: (k: string) => string, files: ReaderFiles): string {
+type Words = (k: string, params?: Record<string, string>) => string;
+
+function bodyHtml(m: EmailMessageView, t: Words, files: ReaderFiles): string {
   const isHtml = !!(m.htmlBody && m.htmlBody.trim());
   // `data-kind`: a theme's reader stylesheet can tell an HTML mail (written
   // for a light page) from plain text, message by message.
@@ -571,7 +639,8 @@ function bodyHtml(m: EmailMessageView, t: (k: string) => string, files: ReaderFi
     }
     parts.push('</div>');
   }
-  if (m.deliveryError) parts.push(`<div class="err" dir="auto">${escapeHtml(m.deliveryError)}</div>`);
+  const failure = failureText(m, files.mailbox, t);
+  if (failure) parts.push(`<div class="err">${escapeHtml(failure)}</div>`);
   return parts.join('');
 }
 
@@ -583,7 +652,7 @@ function bodyHtml(m: EmailMessageView, t: (k: string) => string, files: ReaderFi
  */
 type ArtReader = { css: string };
 
-function readerDocument(messages: EmailMessageView[], files: ReaderFiles, dir: string, locale: string, t: (k: string) => string, extraCss = '', art?: ArtReader): string {
+function readerDocument(messages: EmailMessageView[], files: ReaderFiles, dir: string, locale: string, t: Words, extraCss = '', art?: ArtReader): string {
   const css = [
     'html,body{background:#ffffff}',
     "body{margin:0;padding:14px 18px 20px;font-family:'Segoe UI Variable Text','Segoe UI',Vazirmatn,Tahoma,system-ui,sans-serif;font-size:14px;line-height:1.55;color:#1f2633}",
@@ -659,7 +728,7 @@ function formatAddressList(list: Array<{ email: string }>): string {
   return list.map((a) => a.email).join(', ');
 }
 
-function LatestMessageHeader({ message }: { message: EmailMessageView }) {
+function LatestMessageHeader({ message, mailbox }: { message: EmailMessageView; mailbox: EmailMailbox }) {
   const { t, locale } = useTranslation();
   const from = parseAddress(message.fromAddress);
   return (
@@ -673,10 +742,11 @@ function LatestMessageHeader({ message }: { message: EmailMessageView }) {
         )}
       </Avatar>
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <span dir="auto" data-latin-digits="" className="truncate text-sm font-semibold text-foreground">{from.name}</span>
+        {/* On a phone the date goes under a long name, so both can be read. */}
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 sm:flex-nowrap">
+          <span dir="auto" data-latin-digits="" className="max-w-full truncate text-sm font-semibold text-foreground">{from.name}</span>
           <span dir="ltr" className="hidden truncate text-xs text-muted-foreground sm:inline" data-latin-digits="">&lt;{from.email}&gt;</span>
-          <DeliveryStatusBadge message={message} />
+          <DeliveryStatusBadge message={message} mailbox={mailbox} />
           <span className="ms-auto shrink-0 text-xs text-muted-foreground">{fullDate(message.sentAt, locale)}</span>
         </div>
         <div dir="auto" data-latin-digits="" className="mt-0.5 truncate text-xs text-muted-foreground">
@@ -829,11 +899,14 @@ function ThreadReader({ messages, mailbox }: { messages: EmailMessageView[]; mai
   const artCss = useArtReaderCss(isArtFamilyTheme(usePanelTheme().theme));
   const pictures = useMailPictures(messages, mailbox);
   const doc = useMemo(
-    () => readerDocument(messages, { mailbox, pictures }, dir || 'ltr', locale, (k) => t(k as TranslationKey), '', artCss ? { css: artCss } : undefined),
+    () => readerDocument(messages, { mailbox, pictures }, dir || 'ltr', locale, (k, params) => t(k as TranslationKey, params), '', artCss ? { css: artCss } : undefined),
     [messages, mailbox, pictures, dir, locale, t, artCss],
   );
   return (
     <iframe
+      // A frame that loads a second document leaves an entry in the browser's
+      // history, and Back would undo that first; a new frame leaves none.
+      key={doc}
       data-email="sheet"
       title="email"
       srcDoc={doc}
@@ -848,8 +921,26 @@ function ThreadReader({ messages, mailbox }: { messages: EmailMessageView[]; mai
 
 // ─── Thread view ────────────────────────────────────────────────────────
 
+/** Where the open mail stands in the list's place: the way back to it. */
+function BackToMails({ onBack }: { onBack: () => void }) {
+  const { t, dir } = useTranslation();
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      data-email="back"
+      className="h-9 w-9 shrink-0"
+      aria-label={t('artInbox.backToEmails')}
+      title={t('artInbox.backToEmails')}
+      onClick={onBack}
+    >
+      {dir === 'rtl' ? <ChevronRight className="h-5 w-5" /> : <ChevronLeft className="h-5 w-5" />}
+    </Button>
+  );
+}
+
 function ThreadView({
-  workspaceId, scope, mailbox, account, threadId, row,
+  workspaceId, scope, mailbox, account, threadId, row, onePane, onBack,
 }: {
   workspaceId: string;
   scope: string | null;
@@ -858,11 +949,11 @@ function ThreadView({
   account: string;
   threadId: string;
   row: { isRead: boolean; isStarred: boolean; version: string | null } | null;
+  /** It covers the list. */
+  onePane: boolean;
+  onBack: () => void;
 }) {
-  const { t, dir } = useTranslation();
-  const isArt = isArtFamilyTheme(usePanelTheme().theme);
-  const navigate = useNavigate();
-  const wsPath = useWorkspacePath();
+  const { t } = useTranslation();
   const { data, isLoading, error, refetch } = useEmailThread(workspaceId, scope, threadId, row, mailbox);
   const setRead = useSetEmailThreadRead(workspaceId, scope, mailbox);
   const setStarred = useSetEmailThreadStarred(workspaceId, scope, mailbox);
@@ -883,7 +974,7 @@ function ThreadView({
         <div className="flex flex-wrap items-center justify-center gap-2">
           {!gone && <Button variant="outline" size="sm" onClick={() => void refetch()}>{t('emailInbox.retry')}</Button>}
           {/* On a phone the reader stands in the list's place. */}
-          <Button variant="ghost" size="sm" onClick={() => navigate(wsPath('/email'))}>{t('artInbox.backToEmails')}</Button>
+          <Button variant="ghost" size="sm" onClick={onBack}>{t('artInbox.backToEmails')}</Button>
         </div>
       </div>
     );
@@ -892,6 +983,7 @@ function ThreadView({
   if (isLoading || !data) {
     return (
       <div data-email="reader" className="flex min-w-0 flex-1 flex-col gap-4 p-4">
+        {onePane && <BackToMails onBack={onBack} />}
         <Skeleton className="h-6 w-2/3" />
         <div className="flex items-center gap-3"><Skeleton className="h-8 w-8 rounded-full" /><Skeleton className="h-4 w-48" /></div>
         <Skeleton className="h-40 w-full" />
@@ -907,37 +999,25 @@ function ThreadView({
   return (
     <div data-email="reader" className="flex min-w-0 flex-1 flex-col">
       <div data-email="reader-header" className="flex items-center gap-2 border-b border-border px-4 py-3">
-        {/* Art on a phone: the reader replaces the list, so it needs a way back. */}
-        {isArt && (
-          <Button
-            variant="ghost"
-            size="icon"
-            data-email="back"
-            className="h-9 w-9 shrink-0 md:hidden"
-            aria-label={t('artInbox.backToEmails')}
-            title={t('artInbox.backToEmails')}
-            onClick={() => navigate(wsPath('/email'))}
-          >
-            {dir === 'rtl' ? <ChevronRight className="h-5 w-5" /> : <ChevronLeft className="h-5 w-5" />}
-          </Button>
-        )}
+        {onePane && <BackToMails onBack={onBack} />}
         <h2 dir="auto" className="min-w-0 flex-1 truncate text-base font-semibold text-foreground">{thread.subject || t('emailInbox.noSubject')}</h2>
         <Button
           variant="ghost"
           size="icon"
-          className="h-8 w-8"
+          className="h-8 w-8 shrink-0"
           onClick={() => setStarred.mutate({ threadId, starred: !thread.isStarred })}
         >
           <Star className={cn('h-4 w-4', thread.isStarred && 'fill-amber-400 text-amber-400')} />
         </Button>
       </div>
-      {messages.length > 0 && <LatestMessageHeader message={messages[messages.length - 1]} />}
+      <ToastsBelow />
+      {messages.length > 0 && <LatestMessageHeader message={messages[messages.length - 1]} mailbox={mailbox} />}
       <div data-email="sheet-frame" className="flex min-h-0 flex-1">
         <ThreadReader messages={messages} mailbox={mailbox} />
       </div>
       {replyTo.length > 0 && (
-        <div data-email="reply" className="border-t border-border p-4">
-          <ReplyComposer workspaceId={workspaceId} scope={scope} mailbox={mailbox} threadId={threadId} defaultTo={replyTo} defaultSubject={thread.subject || ''} />
+        <div data-email="reply" className={cn('border-t border-border', onePane ? 'min-h-0 overflow-y-auto p-3' : 'p-4')}>
+          <ReplyComposer workspaceId={workspaceId} scope={scope} mailbox={mailbox} threadId={threadId} defaultTo={replyTo} defaultSubject={thread.subject || ''} onePane={onePane} />
         </div>
       )}
     </div>
@@ -948,57 +1028,54 @@ function ThreadView({
 
 function ComposeDialog({ workspaceId, scope, mailbox, open, onOpenChange }: { workspaceId: string; scope: string | null; mailbox: EmailMailbox; open: boolean; onOpenChange: (v: boolean) => void }) {
   const { t, dir } = useTranslation();
-  const [to, setTo] = useState('');
+  // Kept like a reply: closed, or with the mailbox lost, it is still there.
+  const { to, subject, html, sending, patch, now } = useMailDraft(workspaceId, null);
+  const setTo = (next: string) => patch({ to: next });
   // Shown once sending was tried, and gone as soon as the field is right.
   const [toChecked, setToChecked] = useState(false);
-  const [subject, setSubject] = useState('');
-  const [html, setHtml] = useState('');
   const sendEmailMutation = useSendEmail(workspaceId, scope, mailbox);
-  const requestIdRef = useRef<string>(crypto.randomUUID());
   const toRef = useRef<HTMLInputElement>(null);
-  // Each opening of the dialog is a new email.
-  useEffect(() => {
-    if (open) requestIdRef.current = crypto.randomUUID();
-    setToChecked(false);
-  }, [open]);
+  useEffect(() => { setToChecked(false); }, [open]);
 
   const plainText = useMemo(() => htmlToPlainText(html), [html]);
   const { list: toList, wrong } = useMemo(() => readRecipients(to), [to]);
   const toError = toChecked && wrong.length > 0
     ? t(wrong.length > 1 ? 'emailInbox.wrongAddresses' : 'emailInbox.wrongAddress', { address: wrong.map((a) => `\u2068${a}\u2069`).join(t('emailInbox.listSeparator')) })
     : null;
-  // What the dialog holds now, for a send that ends after more was written in it.
-  const written = useRef({ to, subject, html });
-  useEffect(() => { written.current = { to, subject, html }; }, [to, subject, html]);
 
   const handleSend = async () => {
-    if (!plainText || sendEmailMutation.isPending) return;
+    const { sending: onItsWay, requestId } = now();
+    if (!plainText || onItsWay) return;
     if (wrong.length || !toList.length) {
       setToChecked(true);
       toRef.current?.focus();
       return;
     }
+    // Kept until it goes out: a retry cannot send it twice.
+    const clientRequestId = requestId ?? crypto.randomUUID();
+    patch({ sending: true, requestId: clientRequestId });
     try {
       await sendEmailMutation.mutateAsync({
-        clientRequestId: requestIdRef.current,
+        clientRequestId,
         to: toList,
         subject: subject.trim(),
         textBody: plainText,
         htmlBody: directedMail(html),
       });
-      requestIdRef.current = crypto.randomUUID();
       // Only the mail that went leaves the dialog: what was written while it
       // was on its way stays, with whom it is to.
-      const now = written.current;
-      const next = mailTypedSince(html, now.html);
-      setHtml(next);
-      if (!next && now.to === to && now.subject === subject) {
-        setTo(''); setSubject(''); setToChecked(false);
+      const left = now();
+      const next = mailTypedSince(html, left.html);
+      patch({ html: next, requestId: null, sending: false });
+      if (!next && left.to === to && left.subject === subject) {
+        patch({ to: '', subject: '' });
+        setToChecked(false);
         onOpenChange(false);
       }
       toast({ title: t('emailInbox.sent') });
     } catch (err) {
-      toast({ title: t('emailInbox.sendFailed'), description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
+      patch({ sending: false });
+      toastMailNotSent(err, t);
     }
   };
 
@@ -1030,16 +1107,16 @@ function ComposeDialog({ workspaceId, scope, mailbox, open, onOpenChange }: { wo
             data-latin-digits=""
           />
           {toError && <p id="compose-to-error" role="alert" className="text-xs text-destructive [overflow-wrap:anywhere]" data-latin-digits="">{toError}</p>}
-          <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder={t('emailInbox.subjectPlaceholder')} />
-          <RichTextEditor value={html} onChange={setHtml} placeholder={t('emailInbox.bodyPlaceholder')} dir={plainText ? 'auto' : dir} minHeightClassName="min-h-[180px]" />
+          <Input value={subject} onChange={(e) => patch({ subject: e.target.value })} placeholder={t('emailInbox.subjectPlaceholder')} />
+          <RichTextEditor value={html} onChange={(next) => patch({ html: next })} placeholder={t('emailInbox.bodyPlaceholder')} dir={plainText ? 'auto' : dir} minHeightClassName="min-h-[180px]" />
         </div>
         <DialogFooter>
           <Button
             onClick={handleSend}
-            disabled={!to.trim() || !plainText || sendEmailMutation.isPending}
+            disabled={!to.trim() || !plainText || sending}
             className="gap-1.5"
           >
-            {sendEmailMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             {t('emailInbox.send')}
           </Button>
         </DialogFooter>
@@ -1069,6 +1146,9 @@ function oauthFailureText(reason: string | null, provider: string, t: (k: Transl
   return t(key ?? 'plugins.error.generic', { provider });
 }
 
+/** The list's own width; it gives way to the open mail (useInboxColumns). */
+const LIST_WIDTH = 360;
+
 // ─── Page shell ─────────────────────────────────────────────────────────
 
 export default function EmailInboxPage() {
@@ -1080,6 +1160,21 @@ export default function EmailInboxPage() {
   const { threadId } = useParams<{ threadId?: string }>();
   const [composeOpen, setComposeOpen] = useState(false);
   const { user } = useAuth();
+  // The list beside the open mail, or, on a phone and wherever the mail would
+  // be left too little room, the two in turns (the Inbox's rule).
+  const isArt = isArtFamilyTheme(usePanelTheme().theme);
+  const { sideBySide, listWidth, pageRef } = useInboxColumns({ listWidth: LIST_WIDTH, detailsWidth: 0, art: isArt });
+  const onePane = !sideBySide;
+  // The address carries the open mail, so Back closes it. Its history entry
+  // says how many entries lie between it and the list: the page's own way
+  // back goes back by that many and leaves none of them behind.
+  const { state: entry } = useLocation();
+  const mailDepth = Number((entry as { mailDepth?: unknown } | null)?.mailDepth) || 0;
+  const openThread = (id: string) => {
+    if (id === threadId) return;
+    navigate(wsPath(`/email/${id}`), { state: { mailDepth: !threadId ? 1 : mailDepth && mailDepth + 1 } });
+  };
+  const closeThread = () => (mailDepth > 0 ? navigate(-mailDepth) : navigate(wsPath('/email'), { replace: true }));
   // The list's current rows: an open thread takes its cache version and
   // read/star flags from its row, so it follows list refreshes.
   const [rows, setRows] = useState<Map<string, EmailThreadSummary>>(() => new Map());
@@ -1126,7 +1221,7 @@ export default function EmailInboxPage() {
   useEffect(() => {
     const provider = searchParams.has('yahoo') ? 'yahoo' : searchParams.has('gmail') ? 'gmail' : null;
     if (!provider) return;
-    const name = provider === 'yahoo' ? 'Yahoo Mail' : 'Gmail';
+    const name = PROVIDER_NAME[provider];
     if (searchParams.get(provider) === 'connected') {
       toast({ title: t('emailInbox.oauthConnected', { provider: name }) });
     } else {
@@ -1154,16 +1249,27 @@ export default function EmailInboxPage() {
   // A connected Gmail inbox is read live.
   const gmailConnected = !!gmailConnectionData?.connection.connected;
   const yahooConnected = !!yahooConnectionData?.connection.connected;
+  // One that was connected and is not any more (its access was withdrawn)
+  // stays on the page's list, to be connected again; the page does not leave
+  // it for the other one on its own.
+  const isLost = (m: EmailMailbox) => (m === 'gmail' ? gmailConnectionData : yahooConnectionData)?.connection.status === 'error';
+  const here = { gmail: gmailConnected || isLost('gmail'), yahoo: yahooConnected || isLost('yahoo') };
   const [pickedMailbox, setPickedMailbox] = useState<EmailMailbox | null>(null);
+  const shownMailbox = useRef<EmailMailbox | null>(null);
   const mailbox: EmailMailbox | null =
-    pickedMailbox === 'yahoo' && yahooConnected ? 'yahoo'
-      : gmailConnected ? 'gmail'
-        : yahooConnected ? 'yahoo'
-          : null;
+    pickedMailbox && here[pickedMailbox] ? pickedMailbox
+      : shownMailbox.current && isLost(shownMailbox.current) ? shownMailbox.current
+        : gmailConnected ? 'gmail'
+          : yahooConnected ? 'yahoo'
+            : here.gmail ? 'gmail'
+              : here.yahoo ? 'yahoo'
+                : null;
+  useEffect(() => { shownMailbox.current = mailbox; }, [mailbox]);
+  const lost = !!mailbox && isLost(mailbox);
   const accountOf = (m: EmailMailbox) =>
     (m === 'gmail' ? gmailConnectionData?.connection.emailAddress : yahooConnectionData?.connection.emailAddress) ?? null;
   const connectedAccount = mailbox ? accountOf(mailbox) : null;
-  const live = mailbox === 'gmail';
+  const live = mailbox === 'gmail' && !lost;
   // Only the live (Gmail) inbox keeps a device cache; Yahoo reads the server.
   const scope = live && user?.id && workspaceId && connectedAccount
     ? emailCacheScope(user.id, workspaceId, connectedAccount)
@@ -1202,20 +1308,17 @@ export default function EmailInboxPage() {
     );
   }
 
-  if (!mailbox || !connectedAccount) {
-    return <ConnectEmailCard workspaceId={workspaceId} />;
-  }
+  const connectAgain = mailbox && lost ? <ConnectEmailCard key={mailbox} workspaceId={workspaceId} lost={{ mailbox, address: connectedAccount }} offerGmail={!here.gmail} /> : null;
+  if (!mailbox || (!lost && !connectedAccount)) return <ConnectEmailCard workspaceId={workspaceId} lost={null} offerGmail />;
+  const both = here.gmail && here.yahoo;
+  if (connectAgain && !both) return connectAgain;
 
   return (
-    <div
-      data-email="page"
-      // On a phone the open thread replaces the list (Art: inbox.css).
-      data-email-thread-open={threadId ? 'true' : 'false'}
-      className="flex h-full min-h-0 flex-col"
-    >
-      <div data-email="bar" className="flex items-center gap-3 border-b border-border px-4 py-2.5">
-        <Mail className="h-4 w-4 text-muted-foreground" />
-        {gmailConnected && yahooConnected ? (
+    <div ref={pageRef} data-email="page" className="flex h-full min-h-0 flex-col">
+      {/* Where the open mail covers the list, it covers the mailbox's bar too. */}
+      <div data-email="bar" className={cn('items-center gap-3 border-b border-border px-4 py-2.5', onePane && threadId && !lost ? 'hidden' : 'flex')}>
+        <Mail className="h-4 w-4 shrink-0 text-muted-foreground" />
+        {both ? (
           <select
             data-email="mailbox-picker"
             aria-label={t('emailInbox.mailbox')}
@@ -1227,24 +1330,29 @@ export default function EmailInboxPage() {
             className="h-8 min-w-0 rounded-md border border-input bg-background px-2 text-sm font-medium text-foreground"
           >
             {(['gmail', 'yahoo'] as const).map((m) => (
-              <option key={m} value={m}>{accountOf(m) ?? m}</option>
+              <option key={m} value={m}>{(accountOf(m) ?? PROVIDER_NAME[m]) + (isLost(m) ? ` (${t('emailInbox.lostShort')})` : '')}</option>
             ))}
           </select>
         ) : (
-          <span className="text-sm font-medium text-foreground" data-latin-digits="">{connectedAccount}</span>
+          <span dir="ltr" className="min-w-0 truncate text-sm font-medium text-foreground" title={connectedAccount ?? undefined} data-latin-digits="">{connectedAccount}</span>
         )}
-        <Button size="sm" className="ms-auto gap-1.5" onClick={() => setComposeOpen(true)}>
-          <Send className="h-3.5 w-3.5" />
-          {t('emailInbox.compose')}
-        </Button>
+        {!lost && (
+          <Button size="sm" className="ms-auto shrink-0 gap-1.5" onClick={() => setComposeOpen(true)}>
+            <Send className="h-3.5 w-3.5" />
+            {t('emailInbox.compose')}
+          </Button>
+        )}
       </div>
+      {connectAgain ?? (
       <div className="flex min-h-0 flex-1">
         <ThreadList
           workspaceId={workspaceId}
           scope={scope}
           mailbox={mailbox}
           activeThreadId={threadId || null}
-          onSelect={(thread) => navigate(wsPath(`/email/${thread.id}`))}
+          width={onePane ? undefined : listWidth}
+          hidden={onePane && !!threadId}
+          onSelect={(thread) => openThread(thread.id)}
           onRows={onRows}
         />
         {threadId ? (
@@ -1253,15 +1361,18 @@ export default function EmailInboxPage() {
             workspaceId={workspaceId}
             scope={scope}
             mailbox={mailbox}
-            account={connectedAccount}
+            account={connectedAccount ?? ''}
             threadId={threadId}
             row={openRowView}
+            onePane={onePane}
+            onBack={closeThread}
           />
         ) : (
-          <div data-email="empty" className="flex flex-1 items-center justify-center text-sm text-muted-foreground">{t('emailInbox.selectThread')}</div>
+          <div data-email="empty" className={cn('flex-1 items-center justify-center text-sm text-muted-foreground', onePane ? 'hidden' : 'flex')}>{t('emailInbox.selectThread')}</div>
         )}
       </div>
-      <ComposeDialog workspaceId={workspaceId} scope={scope} mailbox={mailbox} open={composeOpen} onOpenChange={setComposeOpen} />
+      )}
+      <ComposeDialog workspaceId={workspaceId} scope={scope} mailbox={mailbox} open={composeOpen && !lost} onOpenChange={setComposeOpen} />
     </div>
   );
 }

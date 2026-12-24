@@ -230,7 +230,7 @@
       if (!feat('chatHeader') || typeof P.chatHeaderHtml !== 'function') return;
       var header = chatQ('[data-chat-header]');
       if (!header) return;
-      var p = presenceStore.get();
+      var p = ctx.headerPresence();
       var cs = chatStore.get();
       var vm = {
         online: p.status === 'online' && p.liveChatEnabled !== false,
@@ -264,7 +264,7 @@
       if (sig === chatHeaderSignature) return;
       chatHeaderSignature = sig;
       header.innerHTML = P.chatHeaderHtml(vm);
-      renderHeaderPresence(presenceStore.get());
+      renderHeaderPresence(p);
     }
     // The presence line the header may show is looked up in the chat frame
     // (built detached, so a panel query never finds it) after every header

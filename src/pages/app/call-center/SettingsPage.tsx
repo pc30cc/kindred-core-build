@@ -1378,6 +1378,7 @@ function CallWidgetPreview({ settings, platform, chat, members, departments, rec
  * the column's width and centred.
  */
 function ScaledPreviewFrame({ device, srcDoc, frameKey }: { device: PreviewDevice; srcDoc: string; frameKey: string }) {
+  const { t } = useTranslation();
   const box = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState(0);
   useLayoutEffect(() => {
@@ -1403,7 +1404,7 @@ function ScaledPreviewFrame({ device, srcDoc, frameKey }: { device: PreviewDevic
     >
       <iframe
         key={frameKey}
-        title="Call Widget live preview"
+        title={t('callCenter.settingsPage.livePreview')}
         sandbox="allow-scripts allow-same-origin"
         srcDoc={srcDoc}
         className="absolute top-0 border-0"

@@ -38,6 +38,7 @@ vi.mock('../../../server/services/widget/operatorPresenceSource.js', () => ({
 
 const { queueTranscript, sweepUnreadDigest } = await import('../../../server/services/notificationEmail/producers.js');
 const { dispatchNotificationEmails, templateValues } = await import('../../../server/services/notificationEmail/dispatcher.js');
+const { billingRecipient } = await import('../../../server/services/billing/account/notify.js');
 const { invalidateNotificationEmailSettingsCache } = await import('../../../server/services/notificationEmail/settings.js');
 const { resolveRecipients } = await import('../../../server/services/push/recipients.js');
 const { __resetOperatorLocaleCache } = await import('../../../server/services/operatorLocale.js');
@@ -262,6 +263,22 @@ describe('an operator who never chose a language', () => {
     });
     await dispatchNotificationEmails(CONFIG);
     expect(sent).toEqual([expect.objectContaining({ to: 'en@example.test', locale: 'fa' })]);
+  });
+
+  it('is mailed and billed in the language they signed up in, when it is offered', async () => {
+    platform({ region_mode: 'multi', active_locales: ['en', 'tr'], default_locale: 'en' });
+    db.profiles[1].signup_locale = 'tr';
+    db.workspaces = [{ id: WS, name: 'Shop', owner_id: EN_OP }];
+    db.notification_email_jobs.push({
+      id: 'job-1', user_id: EN_OP, workspace_id: WS, type: 'unread_messages', payload: { count: 1 },
+      locale: null, attempts: 0, status: 'pending', scheduled_for: '2026-10-18T00:00:00Z', dedupe_key: 'k',
+    });
+    await dispatchNotificationEmails(CONFIG);
+    expect(sent).toEqual([expect.objectContaining({ to: 'en@example.test', locale: 'tr' })]);
+    expect(await billingRecipient(CONFIG, WS)).toMatchObject({ email: 'en@example.test', locale: 'tr' });
+    // Their own choice wins over it.
+    db.profiles[1].preferred_locale = 'en';
+    expect(await billingRecipient(CONFIG, WS)).toMatchObject({ locale: 'en' });
   });
 
   it('gets push copy in the platform language, not English', async () => {

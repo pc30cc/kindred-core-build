@@ -13,22 +13,12 @@
  * Only the languages a canned response can have (en, fa, tr) count.
  */
 import type { CannedLocale } from '@/lib/canned-responses-api';
+import { readLatinLanguage } from '../../shared/latinLanguage';
 
 const LOCALES: readonly CannedLocale[] = ['en', 'fa', 'tr'];
 
-/** Perso-Arabic script (Persian and Arabic share it; fa is the only such reply language). */
-const ARABIC_SCRIPT = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/g;
-const LATIN_LETTER = /[A-Za-zÀ-ɏ]/g;
-/** Letters only Turkish writes among the three languages. */
-const TURKISH_LETTER = /[ğĞşŞıİ]/g;
-/** Letters Turkish shares with other Latin languages, a weaker sign. */
-const TURKISH_SHARED = /[çÇöÖüÜ]/g;
-const TURKISH_WORDS = /(?:^|[^\p{L}])(merhaba|selam|teşekkür(?:ler)?|lütfen|nasıl|fiyat|sipariş|kargo|yardım|evet|hayır|iyi günler|tamam|bir|ve|için|bu|ne)(?=$|[^\p{L}])/giu;
-const ENGLISH_WORDS = /(?:^|[^\p{L}])(hi|hello|thanks|thank you|please|the|and|is|my|order|help|how|what|where|when|can|you)(?=$|[^\p{L}])/giu;
-
-function count(text: string, re: RegExp): number {
-  return text.match(re)?.length ?? 0;
-}
+/** Words in the Perso-Arabic script (Persian and Arabic share it; fa is the only such reply language). */
+const ARABIC_SCRIPT_WORD = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF\u200c]{2,}/g;
 
 /** A reply language tag ('fa-IR' → 'fa'), or null when none of the three. */
 export function replyLocaleOf(tag: string | null | undefined): CannedLocale | null {
@@ -37,22 +27,16 @@ export function replyLocaleOf(tag: string | null | undefined): CannedLocale | nu
 }
 
 /**
- * The language of a visitor's text, or null when it cannot tell (too short,
- * digits, emoji, or as much of one script as the other).
+ * The language of a visitor's text, or null when it does not say it ("ok",
+ * digits, a name): the AI agent's rule (shared/latinLanguage.ts).
  */
 export function detectReplyLocale(text: string | null | undefined): CannedLocale | null {
   const s = String(text ?? '');
-  const arabic = count(s, ARABIC_SCRIPT);
-  const latin = count(s, LATIN_LETTER);
-  if (arabic + latin < 2) return null;
-  if (arabic > latin) return 'fa';
-  if (latin > arabic) {
-    const turkish = count(s, TURKISH_LETTER) * 3 + count(s, TURKISH_SHARED) + count(s, TURKISH_WORDS) * 2;
-    const english = count(s, ENGLISH_WORDS) * 2;
-    if (turkish > english) return 'tr';
-    return latin >= 3 ? 'en' : null;
-  }
-  return null;
+  const arabic = s.match(ARABIC_SCRIPT_WORD)?.length ?? 0;
+  const latin = readLatinLanguage(s);
+  if (arabic > 0 && arabic >= latin.turkish + latin.english + latin.other) return 'fa';
+  // Another Latin language (German, French) is answered in English.
+  return latin.language === 'unknown' ? null : latin.language === 'other' ? 'en' : latin.language;
 }
 
 export interface ReplyLocaleSources {

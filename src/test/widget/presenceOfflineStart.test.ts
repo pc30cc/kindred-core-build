@@ -218,6 +218,36 @@ describe('default, the team away at load', () => {
     expect(composer(h).disabled).toBe(false);
   });
 
+  // Nobody of the team is connected, but no hours say it is closed: the state
+  // stays online, and the header must not promise minutes above "nobody is online".
+  it.each(['default', 't1', 't2'] as const)('%s, the thread says nobody is online: the header is the away one until a person joins', async (renderer) => {
+    const at = (i: number) => new Date(Date.now() - (10 - i) * 1000).toISOString();
+    const row = (id: string, i: number, sender: string, metadata: Record<string, unknown>) => ({ id, role: sender === 'system' ? 'system' : 'agent', sender_type: sender, text: 'x', time: at(i), conversation_id: 'c1', metadata });
+    const status = async (last: Record<string, unknown>[]) => {
+      resetWindow();
+      const h = boot({
+        renderer,
+        config: { availability: { state: 'online', offline_mode: 'capture_message' } },
+        conversations: [{ id: 'c1' }],
+        history: { c1: [{ id: 'm1', role: 'visitor', sender_type: 'contact', text: 'سلام', time: at(0), conversation_id: 'c1' }, ...last] },
+      });
+      await flush(20);
+      h.runtime.__test.openConversation('c1');
+      await flush(40);
+      return /status-(\w+)/.exec(h.q('[data-presence]')?.className || '')?.[1];
+    };
+    const nobody = row('m2', 1, 'system', { kind: 'routing_no_agent_available', reason: 'nobody_online' });
+    const queue = row('m2', 1, 'system', { kind: 'routing_in_queue', reason: 'nobody_online' });
+    const ai = row('m3', 2, 'ai', { source: 'ai_agent' });
+    expect(await status([])).toBe('online');
+    expect(await status([nobody])).toBe('offline');
+    expect(await status([queue, ai])).toBe('offline');
+    expect(await status([row('m2', 1, 'system', { kind: 'routing_in_queue', reason: 'all_busy' })])).toBe('online');
+    expect(await status([row('m2', 1, 'system', { kind: 'routing_in_queue' })])).toBe('online');
+    expect(await status([nobody, row('m4', 3, 'system', { kind: 'routing_agent_joined', agent_name: 'Sara' })])).toBe('online');
+    expect(await status([nobody, row('m4', 3, 'agent', {})])).toBe('online');
+  });
+
   // "Show only the offline message": nothing offers a conversation or says an answer comes.
   const NOTICE = { ...AWAY, offline_mode: 'show_offline_message', offline_message: 'امروز تعطیل هستیم.' };
   const DOORS = '[data-home-action="chat"], [data-home-ask], [data-kb-action="switch-chat"], [data-home-action="track-order"]';

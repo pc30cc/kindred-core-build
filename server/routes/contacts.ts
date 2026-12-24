@@ -49,7 +49,7 @@ import {
 } from '../services/widget/claimedIdentity.js';
 import { hydrateContactAvatars, hydrateUserAvatars } from '../services/storage/urlResolver.js';
 import { operatorLocale } from '../services/operatorLocale.js';
-import { operatorErasedText, withOperatorSystemBody } from '../services/operatorSystemText.js';
+import { missingFileFields, operatorErasedText, withOperatorSystemBody } from '../services/operatorSystemText.js';
 import {
   contactLockedBody,
   contactRowForPanel,
@@ -532,7 +532,9 @@ contactsRouter.get('/:id/conversations', async (req, res) => {
       const last = mine.length ? lastById.get(mine[mine.length - 1].id) ?? null : null;
       // Stored in English: written in the reader's language for a client
       // that prints the body, the stand-in names nulled in the metadata.
-      const lastMessage = last ? withOperatorSystemBody(last, readerLocale) : null;
+      const lastMessage = last
+        ? { ...withOperatorSystemBody(last, readerLocale), ...missingFileFields(last, readerLocale) }
+        : null;
       return {
         ...c,
         handled_by_ai: hasAi,
@@ -547,6 +549,9 @@ contactsRouter.get('/:id/conversations', async (req, res) => {
           lastMessage?.sender_type === 'system' ? (lastMessage.metadata ?? null) : null,
         // The visitor's message was erased: the page says so in its own language.
         ...(last && operatorErasedText(last, readerLocale) !== null ? { last_message_erased: true } : {}),
+        // The last message is nothing but files that did not come: a client
+        // that words them itself does so in place of the body.
+        ...(lastMessage?.body_is_notice ? { last_message_missing_files: lastMessage.missing_files } : {}),
         message_count: mine.length,
         locked_by_retention: false,
       };

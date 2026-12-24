@@ -41,9 +41,9 @@ describe('Telegram and Bale', () => {
     expect(read({ update_id: 2, edited_message: { chat: { id: 5 }, location: { latitude: 35.7, longitude: 51.4, live_period: 900 } } })).toBeNull();
   });
 
-  it('a contact card is the name and the number', () => {
-    expect(telegram({ contact: { first_name: 'Sara', last_name: 'Ahmadi', phone_number: '+989120000000' } })).toEqual(text('👤 Sara Ahmadi\n+989120000000'));
-    expect(telegram({ contact: { phone_number: '+989120000000' } })).toEqual(text('👤 +989120000000'));
+  it('a contact card is the name and the number, which reads from its plus on in a Persian line too', () => {
+    expect(telegram({ contact: { first_name: 'Sara', last_name: 'Ahmadi', phone_number: '+989120000000' } })).toEqual(text('👤 Sara Ahmadi\n\u200E+989120000000'));
+    expect(telegram({ contact: { phone_number: '+989120000000' } })).toEqual(text('👤 \u200E+989120000000'));
   });
 
   it('a sticker is its emoji, a die its value, a poll its question and answers', () => {
@@ -86,7 +86,7 @@ describe('WhatsApp', () => {
         { name: { formatted_name: 'Ali Kaya' }, phones: [{ phone: '+90 555 000 0000' }, { phone: '+90 555 000 0001' }] },
         { name: { formatted_name: 'Ece' }, phones: [] },
       ],
-    })).toEqual([text('👤 Ali Kaya\n+90 555 000 0000, +90 555 000 0001\n👤 Ece')]);
+    })).toEqual([text('👤 Ali Kaya\n\u200E+90 555 000 0000, +90 555 000 0001\n👤 Ece')]);
   });
 
   it('an order is its lines and the note', () => {

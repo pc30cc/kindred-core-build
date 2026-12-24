@@ -9,6 +9,10 @@
  * no environment, and the parent ends it when it takes too long or grows too
  * large. The work is page by page: at the text cap, or when the time for
  * whole documents is up, what was read so far is the answer (`truncated`).
+ *
+ * A page with right-to-left letters is put together from its glyphs
+ * (pdfRtlText.mjs), which takes all its drawing operators into memory. A file
+ * whose drawings are too much for that is read once more as pdf.js gives it.
  */
 import { fork } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -53,6 +57,9 @@ export class PdfTextError extends Error {
   }
 }
 
+/** Sent before the first page that is read from its glyphs. */
+type ChildNotice = { fromGlyphs: true };
+
 type ChildAnswer =
   | ({ ok: true } & PdfText)
   | { ok: false; unavailable?: boolean; message: string };
@@ -68,7 +75,19 @@ async function residentMb(pid: number | undefined): Promise<number | null> {
   } catch { return null; }
 }
 
-export function extractPdfText(data: Uint8Array, limits: PdfTextLimits): Promise<PdfText> {
+export async function extractPdfText(data: Uint8Array, limits: PdfTextLimits): Promise<PdfText> {
+  const reading = { fromGlyphs: false };
+  try {
+    return await readInChild(data, limits, reading);
+  } catch (err) {
+    const tooLarge = err instanceof PdfTextError && (err.reason === 'memory_limit' || err.reason === 'ended');
+    if (!tooLarge || !reading.fromGlyphs) throw err;
+    return readInChild(data, limits, null);
+  }
+}
+
+/** One reading of the file. `reading` says whether it came to a page read from its glyphs; null: no page is. */
+function readInChild(data: Uint8Array, limits: PdfTextLimits, reading: { fromGlyphs: boolean } | null): Promise<PdfText> {
   return new Promise((resolve, reject) => {
     const child = fork(CHILD, [], {
       execArgv: [`--max-old-space-size=${limits.maxHeapMb}`],
@@ -96,9 +115,11 @@ export function extractPdfText(data: Uint8Array, limits: PdfTextLimits): Promise
       void residentMb(child.pid).then((mb) => { if (mb !== null && mb > limits.maxRssMb) fail('memory_limit'); });
     }, RSS_CHECK_MS);
 
-    child.once('message', (raw) => {
-      const answer = raw as ChildAnswer;
-      if (answer.ok === true) {
+    child.on('message', (raw) => {
+      const answer = raw as ChildNotice | ChildAnswer;
+      if ('fromGlyphs' in answer) {
+        if (reading) reading.fromGlyphs = true;
+      } else if (answer.ok === true) {
         const { text, pageCount, truncated } = answer;
         settle(() => resolve({ text, pageCount, truncated }));
       } else {
@@ -108,7 +129,7 @@ export function extractPdfText(data: Uint8Array, limits: PdfTextLimits): Promise
     child.on('error', (err) => fail('unavailable', err.message));
     child.once('exit', (code, signal) => fail('ended', `pdf parser ended (${signal ?? code})`));
     child.send(
-      { data, maxChars: limits.maxChars, softTimeoutMs: limits.softTimeoutMs },
+      { data, maxChars: limits.maxChars, softTimeoutMs: limits.softTimeoutMs, glyphs: reading !== null },
       (err) => { if (err) fail('unavailable', err.message); },
     );
   });

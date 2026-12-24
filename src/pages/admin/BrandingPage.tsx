@@ -392,6 +392,7 @@ import { REGION_MODES, REGION_LOCALES, REGION_CURRENCY, isRegionMode, setCachedR
 import { PANEL_LOCALES, isPanelLocale, panelLanguagesFor } from '../../../shared/panelLanguages';
 import { PLATFORM_PUBLIC_CONFIG_QUERY_KEY } from '@/lib/platformPublicConfig';
 import { TimeZoneSelect } from '@/components/common/TimeZoneSelect';
+import { timeZoneSelectLabels } from '@/lib/timeZones';
 import type { PlatformRegionSettings } from '@/hooks/usePlatformRegion';
 import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
@@ -691,12 +692,7 @@ function SettingsSection() {
                     value={timezone}
                     onChange={(zone) => { setTimezone(zone); setSettingsDirty(true); }}
                     locale={uiLocale}
-                    labels={{
-                      search: t('admin.brandingPage.settings.general.timezoneSearch'),
-                      noResults: t('admin.brandingPage.settings.general.timezoneNoResults'),
-                      suggested: t('admin.brandingPage.settings.general.timezoneSuggested'),
-                      all: t('admin.brandingPage.settings.general.timezoneAll'),
-                    }}
+                    labels={timeZoneSelectLabels(t)}
                   />
                 </div>
                 <div className="grid gap-1.5">

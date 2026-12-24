@@ -11,6 +11,22 @@ const API_BASE = RESOLVED_API_BASE || '';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
+/**
+ * A message that is nothing but files that did not come carries a sentence as
+ * its `body`, for the apps that show text only (`body_is_notice`). The panel
+ * draws those files itself (`missing_files`): here the body is the empty one
+ * that is stored, so nothing quotes, copies or searches the sentence.
+ */
+function asWritten<T>(row: T): T {
+  return (row as { body_is_notice?: boolean } | null)?.body_is_notice ? { ...row, body: '' } : row;
+}
+
+function rowAsWritten<T>(conversation: T): T {
+  const last = (conversation as { last_message?: unknown } | null)?.last_message;
+  const written = asWritten(last);
+  return written === last ? conversation : { ...conversation, last_message: written };
+}
+
 export interface SendMessageResult {
   ok: boolean;
   message: {
@@ -374,7 +390,8 @@ export const conversationsApi = {
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) throw Object.assign(new Error((json as { error?: string }).error || `Conversation failed: ${res.status}`), { status: res.status });
-    return json as { conversation: Record<string, unknown> | null };
+    const { conversation } = json as { conversation: Record<string, unknown> | null };
+    return { ...json, conversation: rowAsWritten(conversation) };
   },
 
   /**
@@ -439,7 +456,7 @@ export const conversationsApi = {
     const res = await fetch(`${API_BASE}/api/conversations?${q}`, { credentials: 'include', headers: JSON_HEADERS });
     const json = await res.json();
     if (!res.ok) throw Object.assign(new Error(json.error || `List failed: ${res.status}`), { status: res.status });
-    return json;
+    return { ...json, conversations: (json.conversations ?? []).map(rowAsWritten) };
   },
 
   async getInboxCounts(workspaceId: string, scope: 'mine' | 'all' = 'mine'): Promise<{ main: number; automated: number; needs_human: number; spam: number }> {
@@ -499,7 +516,7 @@ export const conversationsApi = {
     const json = await res.json();
     if (!res.ok) throw Object.assign(new Error(json.error || `Messages failed: ${res.status}`), { status: res.status });
     // An older server sends no `older`: a page it answers is the thread.
-    return { ...json, older: json.older ?? null };
+    return { ...json, messages: (json.messages ?? []).map(asWritten), older: json.older ?? null };
   },
 
   /** Mark every unseen visitor message in a conversation as seen. */

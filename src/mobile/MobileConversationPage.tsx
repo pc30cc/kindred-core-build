@@ -56,6 +56,9 @@ import { useKeepScrollOnPrepend } from '@/hooks/useKeepScrollOnPrepend';
 import { useKeepThreadSeen } from '@/features/notifications/keepThreadSeen';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { MessageAttachmentView } from '@/components/inbox/MessageAttachmentView';
+import { MissingFiles } from '@/components/inbox/MissingFiles';
+import { ChannelDeliveryFailed } from '@/components/inbox/ChannelDelivery';
+import type { MissingFile } from '../../shared/channels/missingFile';
 import { contactDisplayName, type ContactDisplayT } from '@/lib/contact-display';
 import { formatTime, formatDate } from '@/lib/date';
 import { erasedMessageText, systemMessageText, type SystemMessageMeta } from '@/lib/systemMessageText';
@@ -88,6 +91,7 @@ interface TimelineMessage {
   created_at: string;
   attachments?: TimelineAttachment[] | null;
   attachment?: TimelineAttachment | null;
+  missing_files?: MissingFile[] | null;
   seen_at?: string | null;
   read_at?: string | null;
   metadata?: SystemMessageMeta | null;
@@ -501,6 +505,7 @@ export default function MobileConversationPage() {
                         ))}
                       </div>
                     )}
+                    <MissingFiles files={m.missing_files} t={displayT} locale={locale} dir={dir as 'ltr' | 'rtl'} />
                     {body && (
                       <p dir="auto" data-latin-digits="" className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">
                         {body}
@@ -517,6 +522,9 @@ export default function MobileConversationPage() {
                     </span>
                   </div>
                 </div>
+                {isOutbound && (
+                  <ChannelDeliveryFailed metadata={m.metadata as Record<string, unknown> | null | undefined} t={displayT} dir={dir as 'ltr' | 'rtl'} />
+                )}
                 {/* Reactions, shown (reacting is the desktop inbox's). */}
                 {m.reactions?.length ? (
                   <div className="px-1">

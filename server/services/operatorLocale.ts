@@ -7,7 +7,9 @@
  * billingRecipient) and migration 158 (profiles no longer default to 'en',
  * so the platform's default can apply):
  *
- *   profiles.preferred_locale (base tag, fa/en/tr), when the panel offers it
+ *   profiles.preferred_locale (base tag, fa/en/tr), when the panel offers it:
+ *     the person's own choice, written by a language switcher only
+ *   → profiles.signup_locale, the one they signed up in, on the same terms
  *   → platform_settings.default_locale, when the panel offers it
  *   → the panel's first language
  *   → 'en'
@@ -105,21 +107,44 @@ export async function operatorFallbackLocale(config: ServerConfig): Promise<Oper
   return fallbackInflight;
 }
 
+/** The columns of `profiles` a person's language is read from (operatorLocaleOf). */
+export const PERSON_LOCALE_COLUMNS = 'preferred_locale, signup_locale';
+
+export interface PersonLocaleRow {
+  preferred_locale?: unknown;
+  signup_locale?: unknown;
+}
+
 /**
- * The operator's language from a preferred_locale the caller has already
- * read (push, the email dispatcher): kept when it is fa/en/tr and the
- * platform offers it, else operatorFallbackLocale.
+ * The language of a person whose profile the caller has already read: the
+ * one they chose, else the one they signed up in, when it is fa/en/tr and
+ * the platform offers it; null when neither is.
  */
+export async function personLocale(config: ServerConfig, profile: PersonLocaleRow | null | undefined): Promise<OperatorLocale | null> {
+  const allowed = await offeredLocales(config);
+  return personLocaleAmong(allowed, profile);
+}
+
+function personLocaleAmong(allowed: readonly OperatorLocale[], profile: PersonLocaleRow | null | undefined): OperatorLocale | null {
+  return [profile?.preferred_locale, profile?.signup_locale]
+    .map(baseTag)
+    .find((locale): locale is OperatorLocale => offers(allowed, locale)) ?? null;
+}
+
+/** personLocale, else operatorFallbackLocale. */
+export async function operatorLocaleOf(config: ServerConfig, profile: PersonLocaleRow | null | undefined): Promise<OperatorLocale> {
+  return (await personLocale(config, profile)) ?? operatorFallbackLocale(config);
+}
+
+/** One language tag as the operator's: kept when it is fa/en/tr and the platform offers it, else operatorFallbackLocale. */
 export async function operatorLocaleFrom(config: ServerConfig, preferred: unknown): Promise<OperatorLocale> {
-  const chosen = baseTag(preferred);
-  if (chosen && offers(await offeredLocales(config), chosen)) return chosen;
-  return operatorFallbackLocale(config);
+  return operatorLocaleOf(config, { preferred_locale: preferred });
 }
 
 /**
  * Each operator's language, in one profiles read. Every id in `userIds`
- * gets a value: the profile's preferred_locale when it is fa/en/tr and the
- * platform offers it, else operatorFallbackLocale. A failed read gives
+ * gets a value: the profile's language (personLocale), else
+ * operatorFallbackLocale. A failed read gives
  * everyone the fallback.
  */
 export async function operatorLocales(
@@ -133,13 +158,13 @@ export async function operatorLocales(
   try {
     const sb = getServiceClient(config);
     const [{ data, error }, allowed] = await Promise.all([
-      sb.from('profiles').select('id, preferred_locale').in('id', ids),
+      sb.from('profiles').select(`id, ${PERSON_LOCALE_COLUMNS}`).in('id', ids),
       offeredLocales(config),
     ]);
     if (!error) {
-      for (const row of (data ?? []) as Array<{ id?: unknown; preferred_locale?: unknown }>) {
-        const locale = baseTag(row.preferred_locale);
-        if (offers(allowed, locale) && row.id != null) chosen.set(String(row.id), locale);
+      for (const row of (data ?? []) as Array<PersonLocaleRow & { id?: unknown }>) {
+        const locale = personLocaleAmong(allowed, row);
+        if (locale && row.id != null) chosen.set(String(row.id), locale);
       }
     }
   } catch {

@@ -54,6 +54,7 @@ import {
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { settingsErrorMessage } from '@/lib/settingsErrors';
+import { useEdition } from '@/hooks/useEdition';
 import {
   AlertCircle,
   Camera,
@@ -74,6 +75,7 @@ export default function SettingsProfilePage() {
   const { t } = useTranslation();
   // The language in use, which Settings → Interface changes too.
   const { locale, setLocale } = useI18n();
+  const { edition } = useEdition();
   const { locales: allowedLocales, switcher: canSwitchLanguage } = usePanelLanguages();
   const qc = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -89,6 +91,7 @@ export default function SettingsProfilePage() {
   const [name, setName] = useState(initial.name);
   const [phone, setPhone] = useState(initial.phone);
   const [nameRefused, setNameRefused] = useState(false);
+  const [phoneRefused, setPhoneRefused] = useState(false);
 
   // A stored value that changed reaches its own field only, and only while
   // nobody has edited it: one field's save answers while the next is typed.
@@ -115,6 +118,17 @@ export default function SettingsProfilePage() {
     },
     onError: (err: Error) => {
       toast({ title: t('account.saveError'), description: settingsErrorMessage(err, t), variant: 'destructive' });
+    },
+  });
+
+  // The server checks the number as the phone verification does; what it
+  // refuses is said under the field.
+  const savePhoneNumber = useMutation({
+    mutationFn: (value: string | null) => updateAccount({ phone: value }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['account', 'me'] }); },
+    onError: (err: Error) => {
+      if (err.message === 'phone_invalid' || err.message === 'phone_country_not_supported') setPhoneRefused(true);
+      else toast({ title: t('account.saveError'), description: settingsErrorMessage(err, t), variant: 'destructive' });
     },
   });
 
@@ -194,8 +208,17 @@ export default function SettingsProfilePage() {
     update.mutate({ full_name: next });
   };
   const savePhone = () => {
-    if (phone.trim() === initial.phone) return;
-    update.mutate({ phone: phone.trim() || null });
+    const typed = phone.trim();
+    setPhoneRefused(false);
+    if (typed === initial.phone) return;
+    savePhoneNumber.mutate(typed || null, {
+      onSuccess: ({ profile }) => {
+        // Stored in international form: shown so, unless it is edited again.
+        const stored = typeof profile?.phone === 'string' ? profile.phone : typed;
+        syncedPhone.current = stored;
+        setPhone((now) => (now.trim() === typed ? stored : now));
+      },
+    });
   };
   const onLocaleChange = (v: string) => {
     if (v === locale) return;
@@ -410,11 +433,18 @@ export default function SettingsProfilePage() {
                   </Label>
                   <Input
                     id="phone"
+                    inputMode="tel"
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
+                    onChange={(e) => { setPhoneRefused(false); setPhone(e.target.value); }}
                     onBlur={savePhone}
-                    placeholder={t('account.phonePlaceholder')}
+                    placeholder={t('account.phonePlaceholder', { number: edition !== 'international' ? '+989121234567' : locale === 'tr' ? '+905551234567' : '+16281234567' })}
+                    aria-invalid={phoneRefused}
                   />
+                  {phoneRefused && (
+                    <p className="text-xs text-destructive" role="alert">
+                      {t(edition === 'international' ? 'workspaceInfo.phoneInvalidIntl' : 'workspaceInfo.phoneInvalidIran')}
+                    </p>
+                  )}
                   <p className="text-xs text-muted-foreground">{t('account.phoneHelper')}</p>
                 </div>
               }

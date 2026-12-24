@@ -3,6 +3,9 @@
  *
  *   · a reply the channel did not take says so under its bubble, with the
  *     reason in words; one still on its way, or sent, says nothing;
+ *     the conversation's row in the list says the same of the last one;
+ *   · a customer's file that did not come is a card with its name and the
+ *     reason, and the row says so in place of "sent a file";
  *   · while the channel is disconnected a line above the composer says it,
  *     with the way to the channel's settings for owners and admins only;
  *   · the call invitation, a card in the website's chat, is offered in the
@@ -20,6 +23,7 @@ const held = vi.hoisted(() => ({
   channel: 'telegram' as string | undefined,
   off: false,
   messages: [] as Array<Record<string, unknown>>,
+  last: null as Record<string, unknown> | null,
 }));
 
 vi.mock('@/i18n', () => ({ useTranslation: () => ({ t: (k: string, v?: Record<string, string>) => (v?.channel ? `${k}:${v.channel}` : k), dir: 'ltr', locale: 'en' }) }));
@@ -68,7 +72,7 @@ vi.mock('@/hooks/useConversations', () => ({
     data: [{
       id: 'c-1', workspace_id: 'ws-1', status: 'open', subject: 'Chat', assigned_to: 'me',
       metadata: held.channel ? { channel: held.channel } : {}, contacts: { name: 'Sara' }, contact_id: null,
-      created_at: '2026-10-25T08:00:00Z', updated_at: '2026-10-25T09:00:00Z', last_message_at: '2026-10-25T09:00:00Z', unread_count: 0,
+      created_at: '2026-10-25T08:00:00Z', updated_at: '2026-10-25T09:00:00Z', last_message_at: '2026-10-25T09:00:00Z', unread_count: 0, last_message: held.last,
     }],
     isLoading: false, isPlaceholderData: false, hasOlder: false, loadingOlder: false, loadOlder: async () => undefined,
   }),
@@ -108,7 +112,7 @@ async function open() {
 
 afterEach(() => {
   cleanup();
-  Object.assign(held, { role: 'owner', channel: 'telegram', off: false, messages: [] });
+  Object.assign(held, { role: 'owner', channel: 'telegram', off: false, messages: [], last: null });
 });
 
 describe('a conversation of a messaging channel', () => {
@@ -125,6 +129,32 @@ describe('a conversation of a messaging channel', () => {
     expect(marks.map((m) => m.textContent?.trim())).toEqual([
       'inbox.notDelivered.blocked', 'inbox.notDelivered.other', 'inbox.notDelivered.disconnected',
     ]);
+  });
+
+  it('says in the row that the last reply was not delivered', async () => {
+    held.last = { body: 'سلام', sender_type: 'agent', sender_id: 'me', created_at: '2026-10-25T09:00:00Z', delivery_failure: 'blocked' };
+    const row = (await open()).querySelector('[data-conv-id="c-1"]')!;
+    expect(row.querySelector('[data-inbox="preview"]')!.textContent).toContain('سلام');
+    expect(row.querySelector('[data-inbox="row-not-delivered"]')!.textContent?.trim()).toBe('inbox.notDelivered.blocked');
+    cleanup();
+    held.last = { ...held.last, delivery_failure: undefined };
+    expect((await open()).querySelector('[data-inbox="row-not-delivered"]')).toBeNull();
+  });
+
+  it('shows a file that did not come by its name and the reason, in the thread and in the row', async () => {
+    const missing_files = [
+      { name: 'report.docx', kind: 'file', reason: 'kind', limit_mb: null },
+      { name: null, kind: 'image', reason: 'fetch', limit_mb: null },
+    ];
+    held.last = { body: '', sender_type: 'contact', created_at: '2026-10-25T09:00:00Z', attachment_kind: null, missing_files };
+    held.messages = [{ id: '1', conversation_id: 'c-1', sender_type: 'contact', sender_id: null, body: '', created_at: '2026-10-25T09:00:00Z', metadata: {}, missing_files }];
+    const container = await open();
+    const cards = [...container.querySelectorAll('[data-inbox="bubble"] [data-inbox="missing-file"]')];
+    expect(cards.map((card) => card.getAttribute('data-reason'))).toEqual(['kind', 'fetch']);
+    expect(cards[0].textContent).toContain('report.docx');
+    expect(cards[1].textContent).toContain('inbox.missingFile.image');
+    expect(container.querySelector('[data-inbox="bubble"] button')).toBeNull();
+    expect(container.querySelector('[data-conv-id="c-1"] [data-inbox="preview"]')!.textContent).toBe('inbox.missingFile.named inbox.missingFile.unnamed'.replace(' ', '\n'));
   });
 
   it('says above the composer that the channel is disconnected, with the way to its settings', async () => {

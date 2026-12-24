@@ -30,6 +30,7 @@ import {
 import { usePlanAccess } from '@/hooks/useEntitlements';
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 import { isReadOnlyRole } from '../../../shared/readOnlyRole';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/utils';
 import { downloadCsvText } from '@/lib/csvDownload';
 import { toast } from '@/hooks/use-toast';
@@ -50,6 +51,7 @@ type SortKey = 'name' | 'email' | 'company' | 'last_active' | 'score';
 
 export default function ContactsPage() {
   const { t, dir, locale } = useTranslation();
+  const phone = useIsMobile();
   const navigate = useNavigate();
   const { slug: wsSlug } = useParams();
   const workspace = useCurrentWorkspace();
@@ -495,7 +497,9 @@ export default function ContactsPage() {
             onImport={openImport}
           />
         ) : (
-          <table className="w-full text-sm">
+          // The whole table fits a laptop; narrower screens keep the columns that
+          // say who a contact is; on a phone the address is under the name.
+          <table className="w-full text-sm max-md:table-fixed max-2xl:[&_td]:px-2 max-2xl:[&_th]:px-2">
             <thead className="bg-card sticky top-0 z-10 border-b border-border">
               <tr className="text-[11px] uppercase tracking-wide text-muted-foreground font-semibold">
                 {canBulk && (
@@ -507,14 +511,14 @@ export default function ContactsPage() {
                   </th>
                 )}
                 <Th col="name" label={t('contacts.colName')} sortKey="name" current={sortBy} dir={sortDir} onClick={toggleSort} icon={Users} />
-                <Th col="email" label={t('contacts.colEmail')} sortKey="email" current={sortBy} dir={sortDir} onClick={toggleSort} icon={Mail} />
-                <th data-col="source" className="text-start p-3 font-semibold">{t('contacts.colSource')}</th>
-                <th data-col="location" className="text-start p-3 font-semibold">{t('contacts.colLocation')}</th>
-                <Th col="company" label={t('contacts.colCompany')} sortKey="company" current={sortBy} dir={sortDir} onClick={toggleSort} />
-                {canTags && <th data-col="segments" className="text-start p-3 font-semibold">{t('contacts.colSegments')}</th>}
-                <Th col="last-active" label={t('contacts.colLastActive')} sortKey="last_active" current={sortBy} dir={sortDir} onClick={toggleSort} />
-                <Th col="score" label={t('contacts.colScore')} sortKey="score" current={sortBy} dir={sortDir} onClick={toggleSort} icon={Star} />
-                <th data-col="preview" className="w-16 text-center p-3 font-semibold">{t('contacts.colPreview')}</th>
+                <Th col="email" className="max-md:hidden" label={t('contacts.colEmail')} sortKey="email" current={sortBy} dir={sortDir} onClick={toggleSort} icon={Mail} />
+                <th data-col="source" className="max-lg:hidden text-start p-3 font-semibold">{t('contacts.colSource')}</th>
+                <th data-col="location" className="max-md:hidden text-start p-3 font-semibold">{t('contacts.colLocation')}</th>
+                <Th col="company" className="max-lg:hidden" label={t('contacts.colCompany')} sortKey="company" current={sortBy} dir={sortDir} onClick={toggleSort} />
+                {canTags && <th data-col="segments" className="max-md:hidden text-start p-3 font-semibold">{t('contacts.colSegments')}</th>}
+                <Th col="last-active" className="max-md:w-28" label={t('contacts.colLastActive')} sortKey="last_active" current={sortBy} dir={sortDir} onClick={toggleSort} />
+                <Th col="score" className="max-xl:hidden" label={t('contacts.colScore')} sortKey="score" current={sortBy} dir={sortDir} onClick={toggleSort} icon={Star} />
+                <th data-col="preview" className="max-md:hidden w-16 text-center p-3 font-semibold">{t('contacts.colPreview')}</th>
               </tr>
             </thead>
             <tbody ref={rowsRef}>
@@ -572,25 +576,30 @@ export default function ContactsPage() {
                               countryName={net?.geo?.country}
                               size="sm"
                             />
-                            <span dir="auto" className="font-medium text-foreground truncate">{name}</span>
+                            <span className="min-w-0 md:max-w-[155px] 2xl:max-w-[260px]">
+                              <span dir="auto" className="block truncate font-medium text-foreground ltr:text-left rtl:text-right">{name}</span>
+                              {phone && c.email && (
+                                <span data-phone-email dir="ltr" className="block truncate text-xs text-muted-foreground rtl:text-right" data-latin-digits="">{c.email}</span>
+                              )}
+                            </span>
                           </>
                         )}
                       </div>
                     </td>
-                    <td data-col="email" className="p-3 text-muted-foreground max-w-[200px]">
+                    <td data-col="email" className="max-md:hidden p-3 text-muted-foreground max-w-[150px] 2xl:max-w-[220px]">
                       {/* Left to right: a long address is cut at its end. */}
                       <span dir="ltr" className="block truncate rtl:text-right" data-latin-digits="">{c.email || '—'}</span>
                     </td>
-                    <td data-col="source" className="p-3">
+                    <td data-col="source" className="max-lg:hidden p-3">
                       <SourceBadge info={channels?.[c.id]} metadata={(c as { metadata?: Record<string, unknown> | null }).metadata} t={t} />
                     </td>
-                    <td data-col="location" className="p-3 text-muted-foreground">
+                    <td data-col="location" className="max-md:hidden p-3 text-muted-foreground">
                       {identityLoading(c.id) ? (
                         <Skeleton className="h-4 w-24" />
                       ) : loc.label ? (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex max-w-[140px] items-center 2xl:max-w-[240px] gap-1.5" title={loc.label}>
                           {loc.flag && <span>{loc.flag}</span>}
-                          <span className="truncate">{loc.label}</span>
+                          <span className="min-w-0 truncate">{loc.label}</span>
                         </div>
                       ) : asked.has(c.id) || net ? (
                         <span className="text-muted-foreground/50 italic text-xs">{t('contacts.unknown')}</span>
@@ -600,11 +609,11 @@ export default function ContactsPage() {
                       )}
                     </td>
 
-                    <td data-col="company" className="p-3 text-muted-foreground">
+                    <td data-col="company" className="max-lg:hidden p-3 text-muted-foreground">
                       {company || <span className="text-muted-foreground/50 italic text-xs">{t('contacts.unknown')}</span>}
                     </td>
                     {canTags && (
-                    <td data-col="segments" className="p-3">
+                    <td data-col="segments" className="max-md:hidden p-3">
                       {(c.tags ?? []).length === 0 ? (
                         <span className="text-muted-foreground/50 italic text-xs">{t('contacts.noSegments')}</span>
                       ) : (
@@ -620,7 +629,7 @@ export default function ContactsPage() {
                     </td>
                     )}
                     <td data-col="last-active" className="p-3 text-muted-foreground text-xs">{timeAgo(c.updated_at ?? c.created_at)}</td>
-                    <td data-col="score" className="p-3">
+                    <td data-col="score" className="max-xl:hidden p-3">
                       <div className="flex items-center gap-0.5">
                         {[1, 2, 3, 4, 5].map((n) => (
                           <Star
@@ -633,8 +642,8 @@ export default function ContactsPage() {
                         ))}
                       </div>
                     </td>
-                    <td data-col="preview" className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
-                      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs gap-1" onClick={() => openContact(c.id)}>
+                    <td data-col="preview" className="max-md:hidden p-3 text-center" onClick={(e) => e.stopPropagation()}>
+                      <Button size="sm" variant="ghost" className="h-7 px-1 text-xs gap-1 2xl:px-2" onClick={() => openContact(c.id)}>
                         <Eye className="w-3 h-3" />{t('contacts.preview')}
                       </Button>
                     </td>
@@ -705,26 +714,27 @@ function LockedContactRow({ id, canBulk, canTags, label, badge, tooltip, since }
           </Badge>
         </div>
       </td>
-      <td data-col="email" className="p-3 pointer-events-none">{blurred}</td>
-      <td data-col="source" className="p-3 pointer-events-none">{blurred}</td>
-      <td data-col="location" className="p-3 pointer-events-none">{blurred}</td>
-      <td data-col="company" className="p-3 pointer-events-none">{blurred}</td>
-      {canTags && <td data-col="segments" className="p-3 pointer-events-none">{blurred}</td>}
+      <td data-col="email" className="max-md:hidden p-3 pointer-events-none">{blurred}</td>
+      <td data-col="source" className="max-lg:hidden p-3 pointer-events-none">{blurred}</td>
+      <td data-col="location" className="max-md:hidden p-3 pointer-events-none">{blurred}</td>
+      <td data-col="company" className="max-lg:hidden p-3 pointer-events-none">{blurred}</td>
+      {canTags && <td data-col="segments" className="max-md:hidden p-3 pointer-events-none">{blurred}</td>}
       <td data-col="last-active" className="p-3 text-muted-foreground text-xs">{since}</td>
-      <td data-col="score" className="p-3 pointer-events-none">{blurred}</td>
-      <td data-col="preview" className="p-3" />
+      <td data-col="score" className="max-xl:hidden p-3 pointer-events-none">{blurred}</td>
+      <td data-col="preview" className="max-md:hidden p-3" />
     </tr>
   );
 }
 
-function Th({ col, label, sortKey, current, dir, onClick, icon: Icon }: {
+function Th({ col, className, label, sortKey, current, dir, onClick, icon: Icon }: {
   /** A hook for the Art theme's narrow layouts (which columns a phone shows). */
   col?: string;
+  className?: string;
   label: string; sortKey: SortKey; current: SortKey; dir: 'asc' | 'desc'; onClick: (k: SortKey) => void; icon?: React.ElementType;
 }) {
   const active = current === sortKey;
   return (
-    <th data-col={col} className="text-start p-3 font-semibold">
+    <th data-col={col} className={cn('text-start p-3 font-semibold', className)}>
       <button
         className={cn(
           'flex items-center gap-1.5 hover:text-foreground transition-colors',

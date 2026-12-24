@@ -524,7 +524,9 @@ aiBillingRouter.post('/admin/pricing/exchange-rates', async (req, res) => {
   if (!rate) return res.status(400).json({ error: 'invalid_rate' });
   try {
     const edition = await getPlatformEdition(cfg(req));
-    if (!isCurrencyAllowedInEdition(parsed.data.from, edition) || !isCurrencyAllowedInEdition(parsed.data.to, edition)) {
+    // USD→IRR is the scale of the AI credit itself (the wallet's unit) in both editions; no price is in it.
+    const walletScale = parsed.data.from === 'USD' && parsed.data.to === 'IRR';
+    if (!walletScale && (!isCurrencyAllowedInEdition(parsed.data.from, edition) || !isCurrencyAllowedInEdition(parsed.data.to, edition))) {
       return res.status(400).json({ error: 'CURRENCY_NOT_AVAILABLE_IN_EDITION' });
     }
   } catch (e) {

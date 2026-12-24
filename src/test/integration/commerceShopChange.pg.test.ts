@@ -15,7 +15,9 @@
  *   P3 a sync still walking the first shop when the second is connected
  *      writes nothing to the second;
  *   P4 the record of what the assistant did stays;
- *   P5 permissions switched at the same moment all hold, the others stay.
+ *   P5 permissions switched at the same moment all hold, the others stay;
+ *   P6 every approval is one row of the audit log: who approved it and the
+ *      request's own id, no part of its state.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -130,6 +132,13 @@ suite('another shop with the same plugin', () => {
     expect(await connect(FIRST)).toBe(first);
     expect(await installations()).toEqual(firstInstallation);
     expect(await titles(first)).toEqual(['Red shoe', 'Blue shoe']);
+  });
+
+  it('P6 the approval is recorded once, with who gave it and the id of the request', async () => {
+    const [request] = await q(`SELECT id, state FROM public.commerce_pairing_requests WHERE workspace_id = $1 ORDER BY created_at LIMIT 1`, [ws]);
+    const approvals = await q(`SELECT * FROM public.audit_logs WHERE workspace_id = $1 AND action = 'commerce.pairing.approved' AND entity_id = $2`, [ws, request.id]);
+    expect(approvals).toMatchObject([{ user_id: owner, entity_type: 'commerce_pairing' }]);
+    expect(JSON.stringify(approvals)).not.toContain(String(request.state));
   });
 
   it('P2 another shop starts from nothing and is indexed whole; P4 the record of calls stays', async () => {

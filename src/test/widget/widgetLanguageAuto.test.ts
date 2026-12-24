@@ -89,4 +89,15 @@ describe('the /config body\'s language', () => {
     await fresh('iran', 'auto', 'fa');
     expect((await body('iran', 'en-US,en;q=0.9')).locale).toBe('fa');
   });
+
+  it('the AI is told the same language for a message that does not say its own', async () => {
+    const shown = (acceptLanguage?: string) => snapshotMod.visitorWidgetLocale(config, WS, acceptLanguage);
+    await fresh('international', 'auto', 'en');
+    expect(await shown('tr-TR,tr;q=0.9,en;q=0.8')).toBe('tr');
+    expect(await shown('de-DE,de;q=0.9')).toBe('en');
+    await fresh('international', 'en', 'tr');
+    expect(await shown('tr-TR,tr')).toBe('en');
+    await fresh('iran', 'auto', 'fa');
+    expect(await shown('en-US,en;q=0.9')).toBe('fa');
+  });
 });

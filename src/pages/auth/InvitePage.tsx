@@ -12,7 +12,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useTranslation } from '@/i18n';
+import { useI18n } from '@/i18n';
+import type { Locale } from '@/i18n/config';
+import { LanguageSelector } from '@/components/auth/LanguageSelector';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -75,6 +77,11 @@ interface PolicyVersion {
   document_url: string | null;
 }
 
+interface Policies {
+  terms: PolicyVersion | null;
+  privacy: PolicyVersion | null;
+}
+
 /** Reads and immediately erases the token from the URL fragment. */
 function consumeFragmentToken(): { token: string | null; purpose: Purpose } {
   const raw = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
@@ -90,7 +97,9 @@ function consumeFragmentToken(): { token: string | null; purpose: Purpose } {
 /** The invitation endpoints' JSON bodies; every field is optional. */
 interface InviteApiBody {
   preview?: Preview;
-  policies?: { terms: PolicyVersion | null; privacy: PolicyVersion | null };
+  policies?: Policies;
+  /** The language the invitation was written in (absent from an older backend). */
+  locale?: Locale | null;
   error?: string;
   loginPath?: string;
   session?: string;
@@ -128,7 +137,7 @@ async function postJson(path: string, body: unknown, timeoutMs = 30_000) {
 }
 
 export default function InvitePage() {
-  const { t, locale, dir } = useTranslation();
+  const { t, locale, dir, suggestLocale } = useI18n();
   const navigate = useNavigate();
   const { user, isLoading: authLoading, signOut } = useAuth();
   /**
@@ -166,51 +175,92 @@ export default function InvitePage() {
 
   const [state, setState] = useState<FlowState>('loading');
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [policies, setPolicies] = useState<{ terms: PolicyVersion | null; privacy: PolicyVersion | null }>({ terms: null, privacy: null });
+  const [policies, setPolicies] = useState<Policies>({ terms: null, privacy: null });
   const [otpCode, setOtpCode] = useState('');
   const [otpSending, setOtpSending] = useState(false);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [consent, setConsent] = useState(false);
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  /** The language `policies` were asked for in. */
+  const policiesLocaleRef = useRef(locale);
 
+  /** The invitation as the server describes it: with the token, or from the context cookie once it was exchanged. */
+  const readInvitation = useCallback(() => {
+    const token = tokenRef.current;
+    return token
+      ? postJson('/api/workspace-invitations/preview', { token, purpose: purposeRef.current, locale })
+      : postJson('/api/workspace-invitations/context-preview', { locale });
+  }, [locale]);
+
+  /**
+   * Exchanges the token for a short-lived HttpOnly context cookie, after
+   * which nothing on this page or in a URL carries the invitation's secret.
+   */
+  const exchangeToken = useCallback(async () => {
+    const answer = await postJson('/api/workspace-invitations/login-context', {
+      requestId: requestIds.get('login_context'),
+      token: tokenRef.current,
+      purpose: purposeRef.current,
+    });
+    // Outcome unknown: the token is kept, and the same action may be retried.
+    if (answer.ok || !answer.notYet) tokenRef.current = null;
+    return answer;
+  }, [requestIds]);
 
   const loadPreview = useCallback(async () => {
-    const token = tokenRef.current;
-    if (!token) {
-      const { ok, data, notYet } = await postJson('/api/workspace-invitations/context-preview', { locale });
-      if (!ok || !data?.preview) { setState(notYet ? 'unavailable' : 'invalid'); return; }
+    const show = (data: InviteApiBody) => {
       setPreview(data.preview as Preview);
       setPolicies(data.policies || { terms: null, privacy: null });
+      policiesLocaleRef.current = locale;
+      suggestLocale(data.locale ?? null);
+    };
+    const continueSignedIn = async () => {
+      const { ok, data, notYet } = await readInvitation();
+      if (!ok || !data?.preview) { setState(notYet ? 'unavailable' : 'invalid'); return; }
+      show(data);
       setExistingContinuation(true);
       setState(user ? 'ready' : 'account_exists_login_required');
-      return;
-    }
+    };
+    if (!tokenRef.current) { await continueSignedIn(); return; }
 
-    const { ok, data, notYet } = await postJson('/api/workspace-invitations/preview', {
-      token,
-      purpose: purposeRef.current,
-      locale,
-    });
+    const { ok, data, notYet } = await readInvitation();
     if (!ok || !data?.preview) { setState(notYet ? 'unavailable' : 'invalid'); return; }
-
-    setPreview(data.preview as Preview);
-    setPolicies(data.policies || { terms: null, privacy: null });
+    show(data);
 
     if ((data.preview as Preview).account_exists) {
-      setState('account_exists_login_required');
+      if (!user) { setState('account_exists_login_required'); return; }
+      // Signed in already: there is nothing to go to the sign-in page for.
+      const exchanged = await exchangeToken();
+      if (!exchanged.ok) { setState(exchanged.notYet ? 'unavailable' : 'invalid'); return; }
+      await continueSignedIn();
     } else if ((data.preview as Preview).requires_otp) {
       setState('otp_required');
     } else {
       setState('ready');
     }
-  }, [locale, user]);
+  }, [locale, user, readInvitation, exchangeToken, suggestLocale]);
 
   useEffect(() => {
     if (authLoading || initializedRef.current) return;
     initializedRef.current = true;
     void loadPreview();
   }, [loadPreview, authLoading]);
+
+  // The terms are read in the language of the page: another one, another
+  // document, which the person has not agreed to yet.
+  useEffect(() => {
+    if (!preview || policiesLocaleRef.current === locale) return;
+    policiesLocaleRef.current = locale;
+    let current = true;
+    void readInvitation().then(({ ok, data }) => {
+      if (!current || !ok || !data.policies) return;
+      if (policies.terms?.id === data.policies.terms?.id && policies.privacy?.id === data.policies.privacy?.id) return;
+      setPolicies(data.policies);
+      setConsent(false);
+    });
+    return () => { current = false; };
+  }, [preview, policies, locale, readInvitation]);
 
   const notYetText = (status: number) => t(status === 429 ? 'invite.otpRateLimited' : 'invite.networkError');
 
@@ -296,23 +346,12 @@ export default function InvitePage() {
       navigate('/auth/login?invited=1');
       return;
     }
-    // The token is exchanged for a short-lived HttpOnly context cookie; the
-    // redirect URL below carries no invitation secret at all.
-    const { ok, status, data, notYet } = await postJson('/api/workspace-invitations/login-context', {
-      requestId: requestIds.get('login_context'),
-      token: tokenRef.current,
-      purpose: purposeRef.current,
-    });
+    const { ok, status, data, notYet } = await exchangeToken();
     if (!ok) {
-      if (notYet) {
-        toast.error(notYetText(status));
-        return; // token kept: the same logical action may be retried
-      }
-      tokenRef.current = null;
-      setState('invalid');
+      if (notYet) toast.error(notYetText(status));
+      else setState('invalid');
       return;
     }
-    tokenRef.current = null;
     navigate(inAppRedirect(data?.loginPath ? String(data.loginPath) : null, '/auth/login?invited=1'));
   };
 
@@ -329,7 +368,7 @@ export default function InvitePage() {
         // Intent = NON-SECRET revision + consent versions + purpose. Changing
         // the password bumps the revision, so it is a new logical action, and
         // the raw password/token is never retained anywhere.
-        `pw-rev:${rev('accept_new')}|${policies.terms.id}|${policies.privacy.id}|${purposeRef.current}`,
+        `pw-rev:${rev('accept_new')}|${policies.terms.id}|${policies.privacy.id}|${purposeRef.current}|${locale}`,
       ),
       token: tokenRef.current,
       purpose: purposeRef.current,
@@ -375,7 +414,10 @@ export default function InvitePage() {
   const shell = (children: React.ReactNode) => (
     <div className="min-h-screen flex" dir={dir}>
       <div className={`flex-1 flex items-center justify-center bg-background px-6 py-12 ${isRtl ? 'order-2' : 'order-1'}`}>
-        <div className="w-full max-w-xl">{children}</div>
+        <div className="w-full max-w-xl space-y-6">
+          {children}
+          <LanguageSelector />
+        </div>
       </div>
 
       <div

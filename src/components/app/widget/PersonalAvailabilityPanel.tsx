@@ -30,13 +30,8 @@ import { Card } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { TimeZoneSelect } from '@/components/common/TimeZoneSelect';
+import { timeZoneOffset, timeZoneSelectLabels } from '@/lib/timeZones';
 import { cn } from '@/lib/utils';
 import { weekOrder } from '@/lib/weekOrder';
 import { intervalsProblem } from './businessHoursProblems';
@@ -54,57 +49,6 @@ const DAY_LABELS_DEFAULT: Record<DayKey, string> = {
   mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu',
   fri: 'Fri', sat: 'Sat', sun: 'Sun',
 };
-
-const TIMEZONES = [
-  'UTC',
-  'Europe/Istanbul',
-  'Europe/London',
-  'Europe/Berlin',
-  'Europe/Paris',
-  'Europe/Madrid',
-  'Europe/Amsterdam',
-  'America/New_York',
-  'America/Chicago',
-  'America/Denver',
-  'America/Los_Angeles',
-  'America/Sao_Paulo',
-  'Asia/Tehran',
-  'Asia/Dubai',
-  'Asia/Riyadh',
-  'Asia/Karachi',
-  'Asia/Kolkata',
-  'Asia/Singapore',
-  'Asia/Shanghai',
-  'Asia/Tokyo',
-  'Asia/Seoul',
-  'Australia/Sydney',
-  'Pacific/Auckland',
-];
-
-function tzLabel(tz: string, locale: string): string {
-  try {
-    const parts = new Intl.DateTimeFormat(locale, { timeZone: tz, timeZoneName: 'long' })
-      .formatToParts(new Date());
-    const name = parts.find((p) => p.type === 'timeZoneName')?.value;
-    if (name && name !== tz) return name;
-  } catch {
-    /* ignore */
-  }
-  return tz;
-}
-
-function formatTzOffset(tz: string): string {
-  try {
-    const fmt = new Intl.DateTimeFormat('en-US', {
-      timeZone: tz,
-      timeZoneName: 'shortOffset',
-    });
-    const part = fmt.formatToParts(new Date()).find((p) => p.type === 'timeZoneName');
-    return part?.value?.replace('GMT', 'UTC') || 'UTC';
-  } catch {
-    return 'UTC';
-  }
-}
 
 interface DayChipProps {
   day: DayKey;
@@ -267,10 +211,6 @@ export function PersonalAvailabilityPanel() {
   const status = data?.status;
   const scheduleLocked = prefs.force_offline;
   const intervalsLocked = scheduleLocked || !prefs.schedule_enabled;
-  // The operator's own zone may be none of the list's: the saved one (the
-  // server starts from the browser's) and this browser's are offered too.
-  const zones = [...new Set([...TIMEZONES, prefs.timezone, Intl.DateTimeFormat().resolvedOptions().timeZone])].filter(Boolean);
-
   return (
     <div className="space-y-5" dir={dir}>
       {/* Section header */}
@@ -420,25 +360,16 @@ export function PersonalAvailabilityPanel() {
         <SectionHeader
           icon={Globe2}
           title={t('availabilityPage.timezone')}
-          hint={String(t('availabilityPage.timezoneHint')).replace('{offset}', formatTzOffset(prefs.timezone))}
+          hint={String(t('availabilityPage.timezoneHint')).replace('{offset}', timeZoneOffset(prefs.timezone))}
         />
         <div className="mt-4 max-w-sm">
-          <Select
+          <TimeZoneSelect
             value={prefs.timezone}
+            onChange={(zone) => setSetting('timezone', zone)}
+            locale={locale}
+            labels={timeZoneSelectLabels(t)}
             disabled={scheduleLocked}
-            onValueChange={(v) => setSetting('timezone', v)}
-          >
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {zones.map((tz) => (
-                <SelectItem key={tz} value={tz}>
-                  {tzLabel(tz, locale)} <span dir="ltr">({formatTzOffset(tz)})</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
         </div>
       </Card>
 

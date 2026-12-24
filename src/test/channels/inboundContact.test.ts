@@ -79,6 +79,27 @@ beforeEach(() => {
   };
 });
 
+describe('the time of a channel\'s last message', () => {
+  it('is written where the message is stored, whichever channel brought it, and never by one seen before', async () => {
+    state.db.tables.channel_integrations = [{ id: 'int-1', last_inbound_at: null }, { id: 'int-2', last_inbound_at: null }];
+    // X has no webhook: its messages come from the worker's poll, straight to here.
+    await processInboundMessage(config, { ...inbound(), provider: 'x' });
+    const [ours, other] = rows('channel_integrations');
+    expect(Date.now() - Date.parse(String(ours.last_inbound_at))).toBeLessThan(60_000);
+    expect(other.last_inbound_at).toBeNull();
+
+    ours.last_inbound_at = null;
+    await expect(processInboundMessage(config, { ...inbound(), provider: 'x' })).resolves.toEqual({ status: 'duplicate' });
+    expect(ours.last_inbound_at).toBeNull();
+  });
+
+  it('does not cost the message when it cannot be written', async () => {
+    state.db.failing.add('channel_integrations');
+    await expect(processInboundMessage(config, inbound())).resolves.toMatchObject({ status: 'processed' });
+    expect(rows('conversation_messages')).toHaveLength(1);
+  });
+});
+
 describe('the contact of a channel message', () => {
   it('a lookup that fails leaves the message to the next try, and everything as it was', async () => {
     state.db.failing.add('contacts');

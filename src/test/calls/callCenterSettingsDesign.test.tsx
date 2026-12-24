@@ -148,7 +148,7 @@ interface PreviewBoot {
 
 /** The preview's bootstrap, as the frame's mount reads it. */
 function previewBoot(container: HTMLElement = document.body) {
-  const frame = container.querySelector<HTMLIFrameElement>('iframe[title="Call Widget live preview"]')!;
+  const frame = container.querySelector<HTMLIFrameElement>('[data-preview-frame] > iframe[title]')!;
   const doc = new DOMParser().parseFromString(frame.getAttribute('srcdoc') || '', 'text/html');
   const json = doc.getElementById('ccw-preview-bootstrap')!.textContent || '';
   return { frame, doc, boot: JSON.parse(json) as PreviewBoot };

@@ -7,6 +7,8 @@
  * The sentence is the dashboard's (`shared/systemMessageText.ts`, the same
  * code); the strings are a copy of the keys it reads from
  * `src/i18n/locales/{fa,en,tr}.ts`, which the server image does not carry.
+ * A customer's file that did not come is told the same way
+ * (missingFileFields below, for a row that would show nothing at all).
  * `src/test/inbox/operatorSystemText.test.ts` holds every value equal to the
  * dashboard's and every key the localizer reads present here, so a change to
  * a locale file fails the test until it is copied.
@@ -19,6 +21,7 @@
  */
 import { erasedMessageText, systemMessageText, type SystemMessageMeta } from '../../shared/systemMessageText.js';
 import { isPlaceholderName } from '../../shared/systemMessages.js';
+import { channelFileEntries, missingFiles, missingFilesText, type MissingFile } from '../../shared/channels/missingFile.js';
 import { REQUESTER_KIND } from './platformSupport/requester.js';
 import type { OperatorLocale } from './operatorLocale.js';
 
@@ -33,6 +36,17 @@ export const OPERATOR_SYSTEM_STRINGS: Record<OperatorLocale, Record<string, stri
     'inbox.callInvite.statusExpired': 'منقضی',
     'inbox.callInvite.statusJoined': 'پیوست',
     'inbox.callInvite.statusPending': 'در انتظار',
+    'inbox.missingFile.image': 'عکس',
+    'inbox.missingFile.audio': 'فایل صوتی',
+    'inbox.missingFile.video': 'ویدیو',
+    'inbox.missingFile.file': 'فایل',
+    'inbox.missingFile.named': 'فایل «{name}» نرسید: {reason}',
+    'inbox.missingFile.unnamed': '{name} نرسید: {reason}',
+    'inbox.missingFile.reason_kind': 'این نوع فایل پذیرفته نمی‌شود',
+    'inbox.missingFile.reason_size': 'حجم فایل زیاد است',
+    'inbox.missingFile.reason_sizeLimit': 'حجم فایل زیاد است (حداکثر {limit} مگابایت)',
+    'inbox.missingFile.reason_storage': 'فضای ذخیره‌سازی پر شده است',
+    'inbox.missingFile.reason_fetch': 'دریافت آن از پیام‌رسان ممکن نشد',
     'inbox.requester.title': 'مشخصات درخواست‌کننده',
     'inbox.system.agentJoined': '{name} به گفتگو پیوست',
     'inbox.system.agentJoinedGeneric': 'یکی از همکاران به گفتگو پیوست',
@@ -65,6 +79,17 @@ export const OPERATOR_SYSTEM_STRINGS: Record<OperatorLocale, Record<string, stri
     'inbox.callInvite.statusExpired': 'Expired',
     'inbox.callInvite.statusJoined': 'Joined',
     'inbox.callInvite.statusPending': 'Pending',
+    'inbox.missingFile.image': 'Photo',
+    'inbox.missingFile.audio': 'Audio file',
+    'inbox.missingFile.video': 'Video',
+    'inbox.missingFile.file': 'File',
+    'inbox.missingFile.named': 'The file “{name}” did not arrive: {reason}',
+    'inbox.missingFile.unnamed': '{name} did not arrive: {reason}',
+    'inbox.missingFile.reason_kind': 'this kind of file is not accepted',
+    'inbox.missingFile.reason_size': 'the file is too large',
+    'inbox.missingFile.reason_sizeLimit': 'the file is too large (up to {limit} MB)',
+    'inbox.missingFile.reason_storage': 'the workspace’s storage is full',
+    'inbox.missingFile.reason_fetch': 'it could not be fetched from the messenger',
     'inbox.requester.title': 'Who is asking',
     'inbox.system.agentJoined': '{name} joined the conversation',
     'inbox.system.agentJoinedGeneric': 'A colleague joined the conversation',
@@ -97,6 +122,17 @@ export const OPERATOR_SYSTEM_STRINGS: Record<OperatorLocale, Record<string, stri
     'inbox.callInvite.statusExpired': 'Süresi doldu',
     'inbox.callInvite.statusJoined': 'Katıldı',
     'inbox.callInvite.statusPending': 'Bekliyor',
+    'inbox.missingFile.image': 'Fotoğraf',
+    'inbox.missingFile.audio': 'Ses dosyası',
+    'inbox.missingFile.video': 'Video',
+    'inbox.missingFile.file': 'Dosya',
+    'inbox.missingFile.named': 'Dosya ulaşmadı (“{name}”): {reason}',
+    'inbox.missingFile.unnamed': '{name} ulaşmadı: {reason}',
+    'inbox.missingFile.reason_kind': 'bu tür dosya kabul edilmiyor',
+    'inbox.missingFile.reason_size': 'dosya çok büyük',
+    'inbox.missingFile.reason_sizeLimit': 'dosya çok büyük (en fazla {limit} MB)',
+    'inbox.missingFile.reason_storage': 'çalışma alanının depolama alanı dolu',
+    'inbox.missingFile.reason_fetch': 'mesajlaşma uygulamasından alınamadı',
     'inbox.requester.title': 'Talep eden',
     'inbox.system.agentJoined': '{name} sohbete katıldı',
     'inbox.system.agentJoinedGeneric': 'Bir meslektaşımız sohbete katıldı',
@@ -181,4 +217,30 @@ export function withOperatorSystemBody<R extends { sender_type?: unknown; body?:
   const metadata = withoutPlaceholderNames(row.metadata);
   if (text === null && metadata === row.metadata) return row;
   return { ...row, ...(text !== null ? { body: text } : {}), metadata };
+}
+
+/** What a row says of a customer's files that did not come. */
+export type MissingFileFields = { missing_files?: MissingFile[]; body?: string; body_is_notice?: true };
+
+/**
+ * Beside a message row of the operator API: the customer's files that did not
+ * come (shared/channels/missingFile.ts); nothing for any other row.
+ *
+ * A message that is nothing but such files would be an empty bubble in an app
+ * that draws no card for them, so its `body` is the sentence, in the
+ * operator's language, with `body_is_notice`: the web panel draws its card
+ * and takes the body for the empty one it is. The stored row keeps its empty
+ * body, which is what the AI, the search and the transcripts read.
+ */
+export function missingFileFields(
+  row: { sender_type?: unknown; body?: unknown; metadata?: unknown },
+  locale: OperatorLocale,
+): MissingFileFields {
+  if (row.sender_type !== 'contact') return {};
+  const missing = missingFiles(row.metadata);
+  if (missing.length === 0) return {};
+  const nothingElse = !String(row.body ?? '').trim() && missing.length === channelFileEntries(row.metadata).length;
+  if (!nothingElse) return { missing_files: missing };
+  const strings = OPERATOR_SYSTEM_STRINGS[locale] ?? OPERATOR_SYSTEM_STRINGS.en;
+  return { missing_files: missing, body: missingFilesText(missing, (key) => strings[key] ?? key, locale), body_is_notice: true };
 }

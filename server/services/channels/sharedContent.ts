@@ -32,11 +32,19 @@ function placeText(message: Shared): string | null {
   return `📍 ${lines(venue?.title, venue?.address, `https://www.google.com/maps?q=${latitude},${longitude}`)}`;
 }
 
+/**
+ * U+200E before a number: its plus stays in front of it in a right-to-left
+ * text too. Not an isolate, which would end in a mark after the last digit,
+ * where a number picked up to be dialled must end.
+ */
+const LTR_MARK = '\u200E';
+
 /** One card, or several (WhatsApp sends them in one message). */
 function contactText({ contact }: Shared): string | null {
   const cards = ([contact].flat() as Card[]).map((card) => {
     const name = [card?.first_name, card?.last_name].filter(Boolean).join(' ');
-    return lines(name, card?.phone_number);
+    const number = String(card?.phone_number ?? '').trim();
+    return lines(name, number && `${LTR_MARK}${number}`);
   });
   return lines(...cards.filter(Boolean).map((card) => `👤 ${card}`)) || null;
 }

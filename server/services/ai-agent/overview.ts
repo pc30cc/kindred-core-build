@@ -319,6 +319,8 @@ export async function runDryRun(
 ) {
   const sb = getServiceClient(config);
   const { detectInputLanguageDetailed } = await import('./language.js');
+  const { visitorAllowList, visitorReplyLocale } = await import('./replyLanguage.js');
+  const { getPlatformAllowedLocales } = await import('../platformRegion.js');
   const { detectTopics } = await import('./topics/detector.js');
   const { loadAiAgentRuntimeConfig } = await import('./runtimeConfig.js');
   const { evaluateRoutingRules, buildRoutingMetadata } = await import('./runtime/routingRuntime.js');
@@ -327,8 +329,12 @@ export async function runDryRun(
   const { evaluateInternalTools, buildToolMetadata } = await import('./runtime/toolRuntime.js');
   const { dryRunMatchedWorkflows } = await import('./runtime/workflowExecutor.js');
 
-  const langDetail = detectInputLanguageDetailed(input.message);
+  const settings = await getOrCreateSettings(config, input.workspaceId);
+  const allowList = visitorAllowList(settings.allowed_locales, await getPlatformAllowedLocales(config));
+  const langDetail = detectInputLanguageDetailed(input.message, { allowedLocales: allowList });
   const detectedLang = langDetail.language;
+  const responseLanguage = input.visitorLocale
+    || (await visitorReplyLocale(config, input.workspaceId, [input.message], allowList)).locale;
   const decisionTimeline: string[] = ['runtime_config_loaded', 'conversation_state_loaded'];
 
   // Load full runtime config (cached) so the dry-run uses the same evaluators.
@@ -338,18 +344,17 @@ export async function runDryRun(
   const { data: topicRows } = await sb
     .from('ai_agent_topics').select('*')
     .eq('workspace_id', input.workspaceId).eq('enabled', true);
-  const topicResult = detectTopics(input.message, (topicRows || []) as TopicRecord[]);
+  const topicResult = detectTopics(input.message, (topicRows || []) as TopicRecord[], allowList);
   if (topicResult.detectedTopics?.length) decisionTimeline.push('topics_detected');
 
   // Routing — use the same C2 evaluator as the runtime engine.
-  const settings = await getOrCreateSettings(config, input.workspaceId);
   const topTopic = topicResult.detectedTopics?.[0] || null;
   const routingResult = evaluateRoutingRules({
     workspaceId: input.workspaceId,
     conversationId: null,
     visitorText: input.message,
-    inputLanguage: detectedLang || 'en',
-    responseLanguage: input.visitorLocale || detectedLang || 'en',
+    inputLanguage: detectedLang,
+    responseLanguage,
     topTopic: topTopic,
     detectedTopics: topicResult.detectedTopics || [],
     settings,
@@ -366,8 +371,8 @@ export async function runDryRun(
     workspaceId: input.workspaceId,
     conversationId: null,
     visitorText: input.message,
-    inputLanguage: detectedLang || 'en',
-    responseLanguage: input.visitorLocale || detectedLang || 'en',
+    inputLanguage: detectedLang,
+    responseLanguage,
     topTopic: topTopic,
     detectedTopics: topicResult.detectedTopics || [],
     settings,
@@ -440,7 +445,7 @@ export async function runDryRun(
     : await loadPreviewSources(config, {
         workspaceId: input.workspaceId,
         question: input.message,
-        locale: input.visitorLocale || detectedLang || 'en',
+        locale: responseLanguage,
         pageUrl: input.pageUrl,
       });
   const decision = routingResult.hardHandoff

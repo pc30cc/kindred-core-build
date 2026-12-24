@@ -72,6 +72,7 @@ vi.mock('../../../../server/supabase.js', () => {
           return b;
         },
         eq: (col: string, val: unknown) => { filters.push((r) => r[col] === val); return b; },
+        is: (col: string, val: unknown) => { filters.push((r) => (r[col] ?? null) === val); return b; },
         in: (col: string, vals: unknown[]) => { filters.push((r) => vals.includes(r[col])); return b; },
         gte: (col: string, val: unknown) => { filters.push((r) => String(r[col]) >= String(val)); return b; },
         order: (col: string, opts?: { ascending?: boolean }) => { order = { col, asc: opts?.ascending !== false }; return b; },
@@ -676,6 +677,15 @@ describe('/settings and the AI packs', () => {
       ai_currencies: ['USD', 'TRY'],
       ai_packs: { USD: [{ id: 'm', price_minor: 2000, credit_minor: 2200, active: true }], TRY: [] },
     });
+  });
+
+  it('GET names the open USD→IRR rate and its date, null without one (the plan form reads the AI credit through it)', async () => {
+    expect((await call('GET', '/settings', 'admin-token')).json.ai_usd_rate).toBeNull();
+    h.db.ai_exchange_rates = [
+      { from_currency: 'USD', to_currency: 'IRR', rate: '900000', effective_from: '2026-11-01T00:00:00Z', effective_to: '2026-12-01T00:00:00Z' },
+      { from_currency: 'USD', to_currency: 'IRR', rate: '1300000.5', effective_from: '2026-12-01T00:00:00Z', effective_to: null },
+    ];
+    expect((await call('GET', '/settings', 'admin-token')).json.ai_usd_rate).toEqual({ rate: 1_300_000.5, since: '2026-12-01T00:00:00Z' });
   });
 
   it('PUT without ai_packs keeps the stored packs; an invalid ai_packs is 400 and writes nothing', async () => {

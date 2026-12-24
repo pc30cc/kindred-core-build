@@ -84,7 +84,9 @@ import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { nameInitials } from '@/lib/nameInitials';
 import { MessageAttachmentView, humanSize } from '@/components/inbox/MessageAttachmentView';
 import { ChannelBadge, ChannelIdentityCard, resolveChannelKey } from '@/components/inbox/ChannelBadge';
-import { ChannelDeliveryFailed, ChannelOffNotice } from '@/components/inbox/ChannelDelivery';
+import { ChannelDeliveryFailed, ChannelOffNotice, NotDeliveredLine } from '@/components/inbox/ChannelDelivery';
+import { MissingFiles } from '@/components/inbox/MissingFiles';
+import { missingFilesText, type MissingFile } from '../../../shared/channels/missingFile';
 import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
 import { ContactDrawer } from '@/features/contacts/ContactDrawer';
 import { threadOnScreen, useKeepThreadSeen } from '@/features/notifications/keepThreadSeen';
@@ -1899,7 +1901,7 @@ export default function InboxPage() {
                         )}>
                           {(() => {
                             const last = conv?.last_message as
-                              | { body: string; sender_type: string; sender_id?: string | null; sender_name?: string | null; attachment_kind?: string | null; system_kind?: string | null; system_meta?: SystemMessageMeta | null; erased?: boolean }
+                              | { body: string; missing_files?: MissingFile[] | null; sender_type: string; sender_id?: string | null; sender_name?: string | null; attachment_kind?: string | null; system_kind?: string | null; system_meta?: SystemMessageMeta | null; erased?: boolean }
                               | null
                               | undefined;
                             // Every system notice is persisted in English and
@@ -1928,6 +1930,10 @@ export default function InboxPage() {
                             // The body as written (a code «A1234» keeps its
                             // Latin digits in the Persian panel, I-04).
                             if (last?.body) return <PreviewWords prefix={prefix}>{last.body}</PreviewWords>;
+                            // Nothing but files that did not come: which, and why.
+                            if (last?.missing_files?.length && !last.attachment_kind) {
+                              return missingFilesText(last.missing_files, t, locale);
+                            }
                             // Attachment-only turn: describe the media instead
                             // of falling through to "no messages yet". A whole
                             // sentence, not `prefix` + a verb fragment — the
@@ -1967,6 +1973,15 @@ export default function InboxPage() {
                           </span>
                         )}
                       </div>
+                      {conv.last_message?.delivery_failure && (
+                        <NotDeliveredLine
+                          reason={conv.last_message.delivery_failure}
+                          t={t}
+                          dir={dir as 'ltr' | 'rtl'}
+                          mark="row-not-delivered"
+                          className="mt-0 mb-1.5"
+                        />
+                      )}
                       {/* Row 3: Status + meta */}
                       <div data-inbox="row-meta" className="flex items-center gap-1.5 flex-wrap">
                         <span data-inbox="row-status" data-status={conv.status ?? 'open'} className={cn(
@@ -2703,6 +2718,8 @@ export default function InboxPage() {
                             </div>
                           );
                         })()}
+
+                        <MissingFiles files={msg.missing_files} t={t} locale={locale} dir={dir as 'ltr' | 'rtl'} />
 
                         {(() => {
                           // Quoted replies arrive as leading "> author: text" lines.

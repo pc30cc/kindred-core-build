@@ -525,6 +525,9 @@ describe('POST /api/widget/message — duplicate-send idempotency (behavioral)',
       attachment_id: crypto.randomUUID(),
     });
     expect(aiRunSpy).toHaveBeenCalledTimes(1);
+    // The widget's language is a hint for the AI, never the answer's language.
+    expect(aiRunSpy.mock.calls[0][1]).toHaveProperty('shownLocale');
+    expect(aiRunSpy.mock.calls[0][1].locale).toBeUndefined();
     expect(publishSpy).toHaveBeenCalledTimes(1);
     expect(pushSpy).toHaveBeenCalledTimes(1);
     expect(attachSpy).toHaveBeenCalledTimes(1);

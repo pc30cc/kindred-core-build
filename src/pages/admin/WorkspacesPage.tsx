@@ -15,6 +15,7 @@
  */
 import { useState, useDeferredValue, useCallback, useEffect, useRef } from 'react';
 import type { ElementType, ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useSearchParams, Link } from 'react-router-dom';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { Card, CardContent } from '@/components/ui/card';
@@ -32,6 +33,7 @@ import {
 import {
   useAdminWorkspaces, useAdminWorkspaceCount,
   useAdminWorkspaceDetail, useAdminDeleteWorkspace, useAdminUserDetail,
+  useAdminWorkspaceDeletion, useAdminRetryWorkspaceDeletion,
 } from '@/hooks/useAdmin';
 import type { AdminPhoneStatusFilter, AdminWorkspaceRow } from '@/hooks/useAdmin';
 import { PhoneStatusCell } from '@/features/phone-verification/PhoneStatusCell';
@@ -178,10 +180,17 @@ export default function AdminWorkspacesPage() {
     if (!deleteTarget) return;
     try {
       await deleteMutation.mutateAsync(deleteTarget.id);
-      toast.success(t('admin.workspacesPage.deleted'));
-      if (selectedId === deleteTarget.id) setSelectedId(null);
+      // Only queued: the workspace's page follows it to its end.
+      toast.success(t('admin.workspacesPage.ui.deletionStarted'));
       setDeleteTarget(null);
     } catch (err) {
+      // An earlier deletion failed for good: its page has the reason and the retry.
+      if ((err as { body?: { retry_endpoint?: string } } | null)?.body?.retry_endpoint) {
+        toast.error(t('admin.workspacesPage.ui.deletionFailed'));
+        setSelectedId(deleteTarget.id);
+        setDeleteTarget(null);
+        return;
+      }
       toast.error((err instanceof Error && err.message) || t('admin.workspacesPage.deleteFailed'));
     }
   };
@@ -492,6 +501,30 @@ function WorkspaceDetailView({
   const [selectedMember, setSelectedMember] = useState<WorkspaceMember | null>(null);
 
   const ws = detail?.workspace;
+  const qc = useQueryClient();
+  const { data: deletionJob } = useAdminWorkspaceDeletion(ws?.status === 'deleting' ? ws.id : null);
+  const retryDeletion = useAdminRetryWorkspaceDeletion();
+  const deletionFailed = ws?.status === 'deleting' && deletionJob?.status === 'failed';
+  const deletionDone = ws?.status === 'deleting' && deletionJob?.status === 'completed';
+  useEffect(() => {
+    if (!deletionDone) return;
+    toast.success(t('admin.workspacesPage.deleted'));
+    qc.invalidateQueries({ queryKey: ['admin-workspaces'] });
+    qc.invalidateQueries({ queryKey: ['admin-workspace-count'] });
+    qc.removeQueries({ queryKey: ['admin-workspace-detail', ws?.id] });
+    onBack();
+    // Once, when the deletion ends.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deletionDone]);
+  const handleRetryDeletion = async () => {
+    if (!ws) return;
+    try {
+      await retryDeletion.mutateAsync(ws.id);
+      toast.success(t('admin.workspacesPage.ui.deletionStarted'));
+    } catch (err) {
+      toast.error((err instanceof Error && err.message) || t('admin.workspacesPage.deleteFailed'));
+    }
+  };
   const backButton = (
     <nav className="flex items-center gap-1.5 text-sm text-muted-foreground">
       <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 -ms-1.5 hover:bg-muted hover:text-foreground">
@@ -571,7 +604,9 @@ function WorkspaceDetailView({
             <div className="min-w-0 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="truncate text-xl font-bold tracking-tight">{ws.name}</h1>
-                {deleting
+                {deletionFailed
+                  ? <StatusPill tone="danger" icon={XCircle}>{t('admin.workspacesPage.ui.deletionFailedShort')}</StatusPill>
+                  : deleting
                   ? <StatusPill tone="danger" icon={Loader2}>{t('admin.workspacesPage.ui.deleting')}</StatusPill>
                   : <StatusPill tone="success" icon={CheckCircle2}>{t('admin.workspacesPage.ui.active')}</StatusPill>}
               </div>
@@ -634,7 +669,22 @@ function WorkspaceDetailView({
         </div>
       </Card>
 
-      {deleting && (
+      {deletionFailed && (
+        <div role="alert" className="flex flex-col gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm sm:flex-row sm:items-start">
+          <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="text-destructive">{t('admin.workspacesPage.ui.deletionFailed')}</p>
+            {deletionJob?.error_message && (
+              <p className="break-words font-mono text-xs text-muted-foreground" dir="ltr">{deletionJob.error_message}</p>
+            )}
+          </div>
+          <Button size="sm" variant="outline" onClick={handleRetryDeletion} disabled={retryDeletion.isPending}>
+            {retryDeletion.isPending && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
+            {t('admin.workspacesPage.ui.retryDeletion')}
+          </Button>
+        </div>
+      )}
+      {deleting && !deletionFailed && (
         <div className="flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm">
           <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-destructive" />
           <p className="text-destructive">{t('admin.workspacesPage.ui.deletingBanner')}</p>

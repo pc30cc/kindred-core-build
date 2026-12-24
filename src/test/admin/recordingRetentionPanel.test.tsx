@@ -518,6 +518,20 @@ describe('RecordingRetentionPanel', () => {
     expect(body.days).toBe(0);
   });
 
+  it('an empty days box is asked for, never sent as 0', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ items: FIXTURE_ROWS, total: FIXTURE_ROWS.length, limit: 25, offset: 0 }),
+    } as Response);
+    renderPanel();
+    fireEvent.click(await screen.findByTestId('retention-override-open-rec-1'));
+    fireEvent.change(await screen.findByTestId('retention-override-days-rec-1'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('retention-override-submit-rec-1'));
+    const dialog = screen.getByTestId('retention-override-dialog-rec-1');
+    await waitFor(() => expect(dialog.textContent).toContain('daysValidation'));
+    expect(fetchSpy.mock.calls.some(([url]) => String(url).includes('/retention-override'))).toBe(false);
+  });
+
   it('override dialog exposes no delete/purge/backfill or legal-hold mutation', async () => {
     vi.spyOn(global, 'fetch' as any).mockResolvedValue({
       ok: true,

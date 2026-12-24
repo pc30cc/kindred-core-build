@@ -104,7 +104,9 @@ only while unassigned).
 **When a chat is routed.** At the visitor's first message, unless an AI will
 answer it (the AI is off by default; `suggest_only` never answers;
 `auto_reply_when_offline` answers only while nobody is online). When the AI
-does answer, the chat is routed when it hands over. A message left in the
+does answer, the chat is routed when it hands over. The AI answers text: a
+file sent without any hands the chat to the team there and then, unless the
+AI is composing its answer to the question before it. A message left in the
 widget's leave-a-message form is routed too (no visitor notice: the form
 confirmed it), waiting for the ticker when nobody can take it. The away
 thread's first message while the visitor has a live conversation joins that
@@ -126,7 +128,10 @@ transfer, a take-over or a claim that raced the wait's own start). Until such
 a run, those leave the flag; since 287 it no longer holds the inactivity
 close back on a conversation somebody holds. A claim that fails (a database blip) is retried
 by the ticker. If the plan cannot be read for a moment, the stored mode
-stands rather than Manual.
+stands rather than Manual. If the workspace's settings, members or
+departments cannot be read, the last answer stands (departments and members);
+with none, nothing is decided or told: a chat keeps its operator, and one
+nobody holds waits for the ticker.
 
 **Who gets it**, in this order:
 
@@ -233,7 +238,8 @@ arriving at the same moment spread out instead of all landing on one person.
   when the visitor wrote does not stop the AI's answer, and the chat keeps its
   place with the team. A file without a word never cancels the answer to the
   question before it. Say Now follows the same rule: a chat the AI does not
-  have is answered 409 `not_ai_managed`, and nothing is sent.
+  have is answered 409 `not_ai_managed`, and nothing is sent. Routing reads it
+  too: a chat the AI stands back from is never left waiting for its answer.
 - **The AI's reply limits.** "Automatic replies per conversation" counts the
   AI's own replies in this thread; its greeting and Say Now are not among
   them. "Replies per hour (whole workspace)" counts the automatic replies of
@@ -265,6 +271,9 @@ arriving at the same moment spread out instead of all landing on one person.
   colleague it names, whatever their scope and quiet hours
   (`server/services/noteMentions.ts`: a member's full name, or `@` and the
   first name).
+  The web panel (its chime, and a browser banner in the background) is as
+  silent as the phones for spam and while the AI answers a chat nobody holds,
+  and rings once when the AI hands it over and routing gave it to nobody new.
 - Every assignment and unassignment is a timeline event with its method
   (`auto`, `round_robin`, `last_agent`, `owner_fallback`, `timeout_reassign`,
   `take_over`, `first_reply`, `manual`, `manual_claim`, and the release
@@ -324,16 +333,19 @@ chats close at the platform default.
 one replica takes the `chat_routing` lease (`tickerLease`, as the other
 tickers) and asks `chat_routing_due()` for up to 100 due rows of each kind:
 
-- `prechat`: the pre-chat wait ran out (two minutes): route anyway;
+- `prechat`: the pre-chat wait ran out (two minutes): route anyway, and again
+  every two minutes until an attempt comes to an outcome (406);
 - `waiting`: a chat nobody could take: try again. The rows whose retry fell
   due longest ago go first, so more than 100 waiting chats take turns; a
-  pass's rows are tried oldest wait first, and a workspace where nobody was
-  online is skipped for the rest of that pass. A wait that saw activity (the
+  pass's rows are tried oldest wait first, and a workspace where nobody of
+  the whole team was online is skipped for the rest of that pass (a chat only
+  its department may take, whose members are away, holds back no other). A wait that saw activity (the
   visitor wrote, the chat was handed back) in the last hour is retried every
   25 seconds, an older one every 2 minutes; one that nothing but the ticker
   touched for 24 hours is forgotten (it stays in Unassigned, and the
   visitor's next message routes it again), as released chats are;
-- `timeout`: an assignee missed the first-response timeout: reassign.
+- `timeout`: an assignee missed the first-response timeout: reassign, unless
+  they have answered by the time it is their turn (406).
 
 Every step is idempotent (the assignment is `chat_route_claim`'s
 compare-and-set; due rows are handed out under `SKIP LOCKED`), so the lease

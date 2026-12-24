@@ -9,7 +9,7 @@
  * is audited, and an address that still bounces comes back on its own.
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ban, Loader2, Search, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -36,7 +36,7 @@ export function EmailSuppressionsCard() {
   const [offset, setOffset] = useState(0);
   const [pending, setPending] = useState<EmailSuppression | null>(null);
 
-  const { data, isLoading, isError, isFetching } = useQuery({
+  const { data, isLoading, isError, isFetching, isPlaceholderData } = useQuery({
     queryKey: [QUERY_KEY, search, offset],
     queryFn: () => fetchEmailSuppressions({ search, limit: PAGE_SIZE, offset }),
     placeholderData: keepPreviousData,
@@ -65,6 +65,14 @@ export function EmailSuppressionsCard() {
 
   const rows = data?.rows ?? [];
   const total = data?.total ?? 0;
+
+  // The page that was open can be gone: its last address was removed, here or
+  // elsewhere. Step back to the last page there is, never show "none".
+  const pageGone = offset > 0 && (isError || (!!data && !isPlaceholderData && rows.length === 0));
+  useEffect(() => {
+    if (pageGone) setOffset(isError ? 0 : Math.max(0, (Math.ceil(total / PAGE_SIZE) - 1) * PAGE_SIZE));
+  }, [pageGone, isError, total]);
+
   const reasonLabel = (reason: string) => {
     const key = `adminProviders.email.suppressions.reasons.${reason}`;
     const label = t(key as never);
@@ -107,7 +115,7 @@ export function EmailSuppressionsCard() {
           </Button>
         </form>
 
-        {isLoading ? (
+        {isLoading || pageGone ? (
           <div className="flex justify-center py-6"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>
         ) : isError ? (
           <p className="py-3 text-center text-xs text-destructive">{t('adminProviders.email.suppressions.loadFailed')}</p>

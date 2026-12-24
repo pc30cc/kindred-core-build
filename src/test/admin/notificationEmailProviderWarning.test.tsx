@@ -103,3 +103,16 @@ describe('the provider warning', () => {
     expect(await screen.findByText(words.providerMissing)).toBeTruthy();
   });
 });
+
+describe('a save the server refuses', () => {
+  it('puts the switch back to what is saved', async () => {
+    current = stateWith(null, { provider_name: 'smtp', configured: true });
+    renderTab();
+    const master = (await screen.findAllByRole('switch'))[0];
+    expect(master.getAttribute('aria-checked')).toBe('true');
+    fetchMock.mockImplementationOnce(async () => ({ ok: false, status: 500, json: async () => ({ error: 'down' }) }) as never);
+    fireEvent.click(master);
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => (init?.method ?? 'GET') === 'GET').length).toBeGreaterThan(1));
+    await waitFor(() => expect(screen.getAllByRole('switch')[0].getAttribute('aria-checked')).toBe('true'));
+  });
+});

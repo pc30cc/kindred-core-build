@@ -360,6 +360,25 @@ export const widgetRateLimiter = rateLimit({
 });
 
 /**
+ * The widget's realtime routes (connect, subscribe, visitor presence, the
+ * reconnect signal) per address per minute, with the widget's own bound: they
+ * are its traffic, mounted outside /api/widget. A 429 is a "try again later"
+ * for the widget's driver.
+ */
+export const widgetRealtimeRateLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: () => widgetPerIpPerMin(),
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.method === 'OPTIONS',
+  keyGenerator: (req) => `realtime:${ipBucket(req)}`,
+  handler: async (req, res) => {
+    logRateLimited(req, 'info', { endpoint: '/api/realtime', limit: `${widgetPerIpPerMin()}/min` });
+    res.status(429).json({ error: 'Realtime rate limit exceeded.', code: 'RATE_LIMITED', retry_after: retryAfterSeconds(req) });
+  },
+});
+
+/**
  * JSON bodies over 16 KB that nobody signed (no session, no internal secret),
  * per client address, before they are parsed (middleware/bodyGate.ts). Real
  * ones are rare: a very long chat message, a page journey with long titles. It

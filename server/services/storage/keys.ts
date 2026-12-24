@@ -122,9 +122,18 @@ export function chatAttachmentKey(opts: { workspaceId: string; fileName: string;
   return `${workspaceRoot(opts.workspaceId)}/attachments/chat/${yyyy}/${mm}/${newUuid()}-${safeFileName(opts.fileName)}`;
 }
 
+/**
+ * A mail carries files of every type, and a CDN may tell a browser the type by
+ * the end of the key alone (Bunny does): a page, a script or a stylesheet is
+ * stored under a name that says neither. The file keeps its own name on its
+ * `email_attachments` row.
+ */
+const PAGE_OR_SCRIPT_NAME = /\.(?:[a-z]?html?|xht|mht(?:ml)?|xml|xslt?|[cm]?js|css)$/i;
+
 export function emailAttachmentKey(opts: { workspaceId: string; fileName: string; date?: Date }): string {
   const { yyyy, mm } = datePathParts(opts.date);
-  return `${workspaceRoot(opts.workspaceId)}/attachments/email/${yyyy}/${mm}/${newUuid()}-${safeFileName(opts.fileName)}`;
+  const name = safeFileName(opts.fileName);
+  return `${workspaceRoot(opts.workspaceId)}/attachments/email/${yyyy}/${mm}/${newUuid()}-${name}${PAGE_OR_SCRIPT_NAME.test(name) ? '.bin' : ''}`;
 }
 
 export function channelAttachmentKey(opts: {

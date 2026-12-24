@@ -156,6 +156,7 @@ import {
   ipBlockMiddleware,
   emailRateLimiter,
   widgetRateLimiter,
+  widgetRealtimeRateLimiter,
   visitorRateLimiter,
   widgetWorkspaceRateLimiter,
   widgetSessionRateLimiter,
@@ -644,7 +645,7 @@ app.use('/api/admin/map-geo', adminRateLimiter, mapGeoRouter);
 // the same list the app-CORS bypass consults, so classification and policy
 // can never drift apart (that drift is what left /visitor-presence on the
 // first-party app CORS allow-list).
-app.use([...PUBLIC_WIDGET_REALTIME_ROUTES], widgetCorsMiddleware());
+app.use([...PUBLIC_WIDGET_REALTIME_ROUTES], widgetCorsMiddleware(), widgetRealtimeRateLimiter);
 app.use('/api/realtime', realtimeRouter);
 
 // Conversations — backend-mediated agent reply send + realtime publish.

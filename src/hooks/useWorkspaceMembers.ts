@@ -53,7 +53,7 @@ export function useWorkspaceMembers(workspaceId: string | undefined) {
       const res = await fetch(`${API_BASE}/api/workspace-members?workspaceId=${workspaceId}`, { credentials: 'include' });
       if (!res.ok) {
         const body = await res.json().catch(() => ({ error: res.statusText }));
-        throw new Error(body.error || `API error: ${res.status}`);
+        throw Object.assign(new Error(body.error || `API error: ${res.status}`), { status: res.status });
       }
       const { members } = (await res.json()) as { members?: MemberRow[] | null };
       return (members ?? []).map((m) => ({

@@ -37,7 +37,9 @@
  *                                                  existing plan so
  *                                                  this is only hit
  *                                                  for malformed plans)
- *   { allowed: false, reason: 'usage_unavailable' } — count failed
+ *   { allowed: false, reason: 'usage_unavailable' } — the plan or the count
+ *                                                  could not be read (503,
+ *                                                  to be tried again)
  *
  * Allow paths:
  *   { allowed: true, limit: -1 }              — unlimited
@@ -47,6 +49,7 @@
 
 import type { ServerConfig } from '../../config.js';
 import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
+import { isUnreadableEntitlementReason } from '../billing/entitlementParse.js';
 import { resolveUsage } from '../billing/usageResolvers.js';
 
 export type PlanConcurrencyDenialReason =
@@ -84,6 +87,10 @@ export async function checkPlanConcurrencyCeiling(
     return { allowed: false, reason: 'usage_unavailable', detail: `entitlement_lookup_failed:${(err as Error | null)?.message || 'unknown'}` };
   }
 
+  // A plan that could not be read is an outage to try again, not a plan without calls.
+  if (isUnreadableEntitlementReason(ent.reason)) {
+    return { allowed: false, reason: 'usage_unavailable', detail: `entitlement_unreadable:${ent.reason}` };
+  }
   if (!ent.allowed) {
     return { allowed: false, reason: 'plan_forbidden', plan: ent.plan, detail: ent.reason };
   }
@@ -117,6 +124,7 @@ export function planConcurrencyDenialBody(decision: PlanConcurrencyDecision, opt
     capability: 'max_concurrent_calls',
     ...(opts.visitor ? {} : { limit: decision.limit, used: decision.used, plan: decision.plan }),
     upgrade_required: decision.reason === 'plan_limit_reached' || decision.reason === 'plan_forbidden',
+    ...(decision.reason === 'usage_unavailable' ? { retryable: true } : {}),
   };
 }
 /** The call_sessions row call_session_create wrote (every column). */

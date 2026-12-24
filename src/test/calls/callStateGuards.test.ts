@@ -487,12 +487,16 @@ describe('calls-9: the visitor\'s cancel ends the call properly, once', () => {
     expect((await accept(A, call.id)).status).toBe(200);
     callRow(call.id).connected_at = new Date(Date.now() - 30_000).toISOString();
     h.closed.length = 0;
+    // A is in this call; B, who had it before, took another one since.
+    const inCall = (user_id: string, active_call_session_id: string) => ({ workspace_id: WS, user_id, in_call: true, active_call_session_id });
+    db.operator_call_availability = [inCall(A, call.id), inCall(B, 'another-call')];
     const first = await site.post<Dict>(`/api/call-widget/calls/${call.id}/cancel`, {}, { 'x-cc-session': call.session });
     expect(first.status).toBe(200);
     const ended = { ...callRow(call.id) };
     expect(ended).toMatchObject({ state: 'ended', ended_by: 'visitor', end_reason: 'visitor_ended' });
     expect(h.closed).toEqual([`room-${call.id}`]);
     await new Promise((r) => setTimeout(r, 5));
+    expect(db.operator_call_availability.map((r) => [r.user_id, r.in_call])).toEqual([[A, false], [B, true]]);
     const again = await site.post<Dict>(`/api/call-widget/calls/${call.id}/cancel`, {}, { 'x-cc-session': call.session });
     expect(again.status).toBe(200);
     expect(again.body.already).toBe(true);

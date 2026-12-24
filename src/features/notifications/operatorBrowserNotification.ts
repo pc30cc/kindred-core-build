@@ -94,30 +94,39 @@ function parseHhMm(value: string | null | undefined): number | null {
   return h * 60 + min;
 }
 
+/** What decides whether a conversation is the operators' to answer. */
+export interface ConversationHolder {
+  assigned_to?: string | null;
+  ai_state?: string | null;
+  is_spam?: boolean | null;
+}
+
 /**
  * Who a conversation belongs to, from whatever the list has already cached.
  *
  * The realtime event carries a conversation id and nothing about assignment,
  * and refetching the row to decide whether to draw a banner would be a
  * network round trip per message. The inbox list is already in the cache and
- * already carries `assigned_to`.
+ * already carries the row. A list marked stale (nobody is showing it, and
+ * something happened since) does not know any more who has it.
  *
  * `undefined` means "not in the cache" — a conversation this operator has
  * never had on screen. That is NOT the same as unassigned, so a scope that
  * would otherwise filter it out lets it through: the cost of one banner too
  * many is nothing beside the cost of a missed customer.
  */
-export function assigneeFromCache(
+export function holderFromCache(
   qc: QueryClient,
   workspaceId: string | undefined,
   conversationId: string,
-): string | null | undefined {
-  const caches = qc.getQueriesData<unknown>({
+): ConversationHolder | undefined {
+  const lists = qc.getQueryCache().findAll({
     queryKey: workspaceId ? ['conversations', workspaceId] : ['conversations'],
   });
-  for (const [, value] of caches) {
-    for (const row of flattenConversations(value)) {
-      if (String(row.id) === conversationId) return row.assigned_to ?? null;
+  for (const list of lists) {
+    if (list.state.isInvalidated) continue;
+    for (const row of flattenConversations(list.state.data)) {
+      if (String(row.id) === conversationId) return row;
     }
   }
   return undefined;
@@ -129,20 +138,25 @@ export function assigneeFromCache(
  * "not known" let a colleague's every message through.
  * `undefined` only when it cannot be read at all.
  */
-export async function resolveAssignee(
+export async function resolveHolder(
   qc: QueryClient,
   workspaceId: string | undefined,
   conversationId: string,
-): Promise<string | null | undefined> {
-  const cached = assigneeFromCache(qc, workspaceId, conversationId);
+): Promise<ConversationHolder | undefined> {
+  const cached = holderFromCache(qc, workspaceId, conversationId);
   if (cached !== undefined) return cached;
   if (!workspaceId) return undefined;
   try {
     return await qc.fetchQuery({
-      queryKey: assigneeQueryKey(workspaceId, conversationId),
-      queryFn: async () => {
-        const { conversation } = await conversationsApi.getConversation(workspaceId, conversationId);
-        return (conversation?.assigned_to as string | null | undefined) ?? null;
+      queryKey: holderQueryKey(workspaceId, conversationId),
+      queryFn: async (): Promise<ConversationHolder> => {
+        const conversation = (await conversationsApi.getConversation(workspaceId, conversationId))
+          .conversation as ConversationHolder | null;
+        return {
+          assigned_to: conversation?.assigned_to ?? null,
+          ai_state: conversation?.ai_state ?? null,
+          is_spam: conversation?.is_spam ?? false,
+        };
       },
       staleTime: 30_000,
     });
@@ -151,18 +165,18 @@ export async function resolveAssignee(
   }
 }
 
-/** The one-conversation assignee cache resolveAssignee fills (realtime keeps it current). */
-export function assigneeQueryKey(workspaceId: string, conversationId: string) {
-  return ['conversation-assignee', workspaceId, conversationId] as const;
+/** The one-conversation cache resolveHolder fills (realtime keeps it current). */
+export function holderQueryKey(workspaceId: string, conversationId: string) {
+  return ['conversation-holder', workspaceId, conversationId] as const;
 }
 
 /** The list endpoint is paged and has been reshaped before; be forgiving. */
-function flattenConversations(value: unknown): Array<{ id: string; assigned_to?: string | null }> {
+function flattenConversations(value: unknown): Array<ConversationHolder & { id: string }> {
   if (!value) return [];
-  if (Array.isArray(value)) return value as Array<{ id: string; assigned_to?: string | null }>;
+  if (Array.isArray(value)) return value as Array<ConversationHolder & { id: string }>;
   const obj = value as Record<string, unknown>;
   if (Array.isArray(obj.conversations)) {
-    return obj.conversations as Array<{ id: string; assigned_to?: string | null }>;
+    return obj.conversations as Array<ConversationHolder & { id: string }>;
   }
   if (Array.isArray(obj.pages)) {
     return (obj.pages as unknown[]).flatMap(flattenConversations);
@@ -197,6 +211,24 @@ export function passesScope(
   if (assignedTo === null) return true;
   if (viewerId && assignedTo === viewerId) return true;
   return scope === 'all' && othersVisible;
+}
+
+/**
+ * passesScope, for a conversation that is anybody's to answer. Spam is in no
+ * inbox, and a conversation the AI is answering while nobody holds it stays
+ * in the AI's own queue: neither alerts the team, as on the phone
+ * (services/push/dispatch.ts). When the AI hands one over, that is its own
+ * alert (operatorHandoffAlert.ts).
+ */
+export function concernsOperator(
+  scope: NotificationPrefs['push_scope'],
+  holder: ConversationHolder | undefined,
+  viewerId: string | undefined,
+  othersVisible = false,
+): boolean {
+  if (holder?.is_spam) return false;
+  if (holder?.ai_state === 'ai_managed' && !holder.assigned_to) return false;
+  return passesScope(scope, holder && (holder.assigned_to ?? null), viewerId, othersVisible);
 }
 
 /** The text a banner carries, or nothing when previews are off. */
@@ -255,10 +287,10 @@ export function useOperatorBrowserNotifications(options: {
       // The scope applies with or without the preferences read: a
       // colleague's conversation is theirs either way.
       const conversationId = detail.conversation_id ? String(detail.conversation_id) : '';
-      const assignee = conversationId
-        ? await resolveAssignee(qc, workspaceId, conversationId)
+      const holder = conversationId
+        ? await resolveHolder(qc, workspaceId, conversationId)
         : undefined;
-      if (!passesScope(prefs?.push_scope ?? 'all', assignee, viewerId, othersVisible?.() ?? false)) return;
+      if (!concernsOperator(prefs?.push_scope ?? 'all', holder, viewerId, othersVisible?.() ?? false)) return;
       // Looked at again: the tab may have been brought forward meanwhile.
       if (isBeingWatched()) return;
 

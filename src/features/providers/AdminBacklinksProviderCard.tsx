@@ -21,6 +21,8 @@ import {
   adminGetBacklinksProvider, adminSaveBacklinksProvider, adminDeleteBacklinksProvider, adminTestBacklinksProvider,
   type AdminBacklinksProviderInfo, type AdminBacklinksTestResult,
 } from '@/lib/api';
+import { ConfirmRemoveDialog } from './ConfirmRemoveDialog';
+import { SettingsUnread } from './SettingsUnread';
 
 export function AdminBacklinksProviderCard() {
   const { toast } = useToast();
@@ -30,6 +32,8 @@ export function AdminBacklinksProviderCard() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [testResult, setTestResult] = useState<AdminBacklinksTestResult | null>(null);
 
   // Form state. `password` always starts empty — the stored secret is never
@@ -109,6 +113,7 @@ export function AdminBacklinksProviderCard() {
   };
 
   const handleDisable = async () => {
+    setRemoving(true);
     try {
       setInfo(await adminDeleteBacklinksProvider());
       setTestResult(null);
@@ -119,6 +124,8 @@ export function AdminBacklinksProviderCard() {
         description: err instanceof Error ? err.message : t('adminPages.plugins.seo.unknownError'),
         variant: 'destructive',
       });
+    } finally {
+      setRemoving(false);
     }
   };
 
@@ -130,14 +137,16 @@ export function AdminBacklinksProviderCard() {
             <Link2 className="h-4 w-4 text-primary" />
             {t('adminPages.plugins.seo.backlinks.title')}
           </CardTitle>
-          <div className="flex items-center gap-1.5">
-            <Badge variant={info?.configured ? 'default' : 'outline'} className="text-[10px]">
-              {info?.configured ? t('adminPages.plugins.seo.configured') : t('adminPages.plugins.seo.notConfigured')}
-            </Badge>
-            <Badge variant={info?.enabled ? 'default' : 'secondary'} className="text-[10px]">
-              {info?.enabled ? t('adminPages.plugins.seo.enabled') : t('adminPages.plugins.seo.disabled')}
-            </Badge>
-          </div>
+          {info && (
+            <div className="flex items-center gap-1.5">
+              <Badge variant={info.configured ? 'default' : 'outline'} className="text-[10px]">
+                {info.configured ? t('adminPages.plugins.seo.configured') : t('adminPages.plugins.seo.notConfigured')}
+              </Badge>
+              <Badge variant={info.enabled ? 'default' : 'secondary'} className="text-[10px]">
+                {info.enabled ? t('adminPages.plugins.seo.enabled') : t('adminPages.plugins.seo.disabled')}
+              </Badge>
+            </div>
+          )}
         </div>
       </CardHeader>
 
@@ -146,6 +155,8 @@ export function AdminBacklinksProviderCard() {
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('adminPages.plugins.seo.loading')}
           </div>
+        ) : !info ? (
+          <SettingsUnread failed onRetry={() => void load()} />
         ) : (
           <>
             <div className="space-y-1.5 text-xs">
@@ -198,7 +209,7 @@ export function AdminBacklinksProviderCard() {
                 {t('adminPages.plugins.seo.testConnection')}
               </Button>
               {info?.configured && (
-                <Button size="sm" variant="ghost" className="text-destructive" onClick={handleDisable}>
+                <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setRemoveOpen(true)} disabled={removing}>
                   {t('adminPages.plugins.seo.remove')}
                 </Button>
               )}
@@ -261,6 +272,14 @@ export function AdminBacklinksProviderCard() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmRemoveDialog
+        open={removeOpen}
+        onOpenChange={setRemoveOpen}
+        title={t('adminProviders.confirmRemove.title', { name: t('adminPages.plugins.seo.backlinks.title') })}
+        description={t('adminProviders.confirmRemove.credentials')}
+        onConfirm={() => void handleDisable()}
+      />
     </Card>
   );
 }

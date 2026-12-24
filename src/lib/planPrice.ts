@@ -44,7 +44,7 @@ export function planPriceFromDisplay(value: number, currency: string): number {
 /** Persian (U+06F0–06F9) and Arabic-Indic (U+0660–0669) digits. */
 const EASTERN_DIGITS = /[\u06f0-\u06f9\u0660-\u0669]/g;
 
-function toAsciiDigits(text: string): string {
+export function toAsciiDigits(text: string): string {
   return text.replace(EASTERN_DIGITS, (d) => {
     const code = d.charCodeAt(0);
     return String(code >= 0x06f0 ? code - 0x06f0 : code - 0x0660);

@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * 331 and 331b — Super Admin → Database on a real database built by the whole
+ * 331, 331b and 412 — Super Admin → Database on a real database built by the whole
  * chain, through the real routes and data layer (docs/operations/DATABASE_BACKUPS.md).
  *
  *   lists    every table of public is in exactly one of the four lists, so
@@ -11,7 +11,7 @@
  *   restore  a backup comes back whole, or nothing changes: rows in any table
  *            order, generated columns, sequences, rows whose parent the file
  *            lacks; a table that cannot be loaded and a half-written file are
- *            refused;
+ *            refused; a table the file does not hold keeps its rows;
  *   history  old backups are removed however long the history of removed ones;
  *   export   every row once whatever is written meanwhile, the whole
  *            structure in one pass, and the same rights as the source.
@@ -107,7 +107,7 @@ const pay = (db: pg.Client, id: string, ws: string, ledgerId: string | null) => 
   `INSERT INTO billing_account_payments (id, workspace_id, provider, currency, amount_minor, net_minor, tax_minor, status, completed_at, ledger_id)
    VALUES ($1, $2, 'zarinpal', 'IRR', 5000, 5000, 0, 'succeeded', now(), $3)`, [id, ws, ledgerId]);
 
-suite('331, 331b — Super Admin → Database (the whole chain, the real routes)', () => {
+suite('331, 331b, 412 — Super Admin → Database (the whole chain, the real routes)', () => {
   let chain: FullChainDatabase;
   let server: Server;
   let sb: SupabaseClient;
@@ -145,6 +145,7 @@ suite('331, 331b — Super Admin → Database (the whole chain, the real routes)
     });
     return { status: res.status, body: await res.json() as Row };
   };
+  const restore = (body: { payload: unknown }) => http('POST', '/restore', { ...body, confirm: 'RESTORE' });
   const backup = async (full = false) => {
     const res = await http('GET', `/backup${full ? '?full=1' : ''}`);
     expect(res.status).toBe(200);
@@ -382,7 +383,7 @@ suite('331, 331b — Super Admin → Database (the whole chain, the real routes)
 
   it('a file that stopped half way is refused before anything changes', async () => {
     const before = await contents(chain.db);
-    const res = await http('POST', '/restore', { payload: { schema: ['CREATE TABLE public.never (id int);'], tables: { contacts: [], __error__: 'contacts: canceling statement' } } });
+    const res = await restore({ payload: { schema: ['CREATE TABLE public.never (id int);'], tables: { contacts: [], __error__: 'contacts: canceling statement' } } });
     expect(res).toEqual({ status: 400, body: { error: 'backup_incomplete' } });
     await expect(chain.db.query(`SELECT public.admin_restore_database($1, '{"tables":{"contacts":[],"__error__":"x"}}')`, [admin])).rejects.toThrow(/backup_incomplete/);
     expect(await contents(chain.db)).toEqual(before);
@@ -393,7 +394,7 @@ suite('331, 331b — Super Admin → Database (the whole chain, the real routes)
     const file = await backup();
     const before = await contents(chain.db);
     file.tables.contacts.push({ ...file.tables.contacts[0], id: randomUUID(), workspace_id: null });
-    const res = await http('POST', '/restore', { payload: file });
+    const res = await restore({ payload: file });
     expect(res.status).toBe(500);
     expect(res.body.error).toMatch(/^contacts: /);
     expect(await contents(chain.db)).toEqual(before);
@@ -403,7 +404,7 @@ suite('331, 331b — Super Admin → Database (the whole chain, the real routes)
     const file = await backup(true);
     const before = await contents(chain.db);
     const db = chain.db;
-    const asIs = await http('POST', '/restore', { payload: file });
+    const asIs = await restore({ payload: file });
     expect(asIs).toMatchObject({ status: 200, body: { schema: { failed_count: 0 }, schemaKept: false } });
     expect(await contents(db)).toEqual({ ...before, ...Object.fromEntries(Object.entries(await contents(db)).filter(([t]) => t.endsWith('_archive'))) });
 
@@ -420,7 +421,7 @@ suite('331, 331b — Super Admin → Database (the whole chain, the real routes)
     await db.query(`INSERT INTO backup_runs (backup_id, kind, status, started_at) VALUES ('b2', 'logical', 'succeeded', now())`);
     await db.query(`TRUNCATE visitor_page_views RESTART IDENTITY`);
 
-    const res = await http('POST', '/restore', { payload: { ...file, schema: ['CREATE TABLE public.older_structure (id int);'] } });
+    const res = await restore({ payload: { ...file, schema: ['CREATE TABLE public.older_structure (id int);'] } });
     // The structure here is newer than the file's now, so it stays.
     expect(res).toMatchObject({ status: 200, body: { schema: null, schemaKept: true } });
     expect((await db.query(`SELECT to_regclass('public.older_structure') AS t`)).rows[0].t).toBeNull();
@@ -453,7 +454,7 @@ suite('331, 331b — Super Admin → Database (the whole chain, the real routes)
       { ...file.tables.conversation_messages[0], id: randomUUID(), conversation_id: randomUUID() },
       file.tables.conversation_messages[0],
     );
-    const res = await http('POST', '/restore', { payload: file });
+    const res = await restore({ payload: file });
     expect(res).toMatchObject({ status: 200 });
     expect(res.body.result).toMatchObject({
       skipped: { conversation_messages: 1 },
@@ -462,6 +463,116 @@ suite('331, 331b — Super Admin → Database (the whole chain, the real routes)
     expect((await chain.db.query(`SELECT contact_id FROM conversations WHERE id = $1`, [orphan])).rows).toEqual([{ contact_id: null }]);
     expect((await chain.db.query(`SELECT count(*)::int AS n FROM conversation_messages`)).rows[0].n).toBe(1);
   }, 120_000);
+
+  it('without the word that confirms it, nothing is replaced', async () => {
+    const before = await contents(chain.db);
+    const res = await http('POST', '/restore', { payload: await backup() });
+    expect(res).toEqual({ status: 400, body: { error: 'Confirmation required' } });
+    expect(await contents(chain.db)).toEqual(before);
+  }, 120_000);
+
+  it('rows refused after the structure of a full backup take that structure back too', async () => {
+    const before = await contents(chain.db);
+    const contacts = (await backup()).tables.contacts;
+    const file = { schema: ['CREATE TABLE public.from_the_file (id int);'], tables: {
+      _schema_migrations: (await chain.db.query(`SELECT filename FROM _schema_migrations`)).rows,
+      contacts: [{ ...contacts[0], workspace_id: null }],
+    } };
+    const res = await restore({ payload: file });
+    expect(res.status).toBe(500);
+    expect(res.body.error).toMatch(/^contacts: /);
+    expect((await chain.db.query(`SELECT to_regclass('public.from_the_file') AS t`)).rows[0].t).toBeNull();
+    expect(await contents(chain.db)).toEqual(before);
+  }, 120_000);
+
+  it('the error names the table and quotes nothing of the file', async () => {
+    const before = await contents(chain.db);
+    const contacts = (await backup()).tables.contacts;
+    const res = await restore({ payload: { tables: { contacts: [{ ...contacts[0], created_at: 'a private note' }] } } });
+    expect(res.status).toBe(500);
+    expect(res.body.error).toMatch(/^contacts: /);
+    expect(JSON.stringify(res.body)).not.toContain('private note');
+    expect(await contents(chain.db)).toEqual(before);
+  }, 120_000);
+
+  it('rows of a table this database does not have are an error, not left out in silence', async () => {
+    const before = await contents(chain.db);
+    const file = await backup();
+    expect((await restore({ payload: { tables: { ...file.tables, gone_table: [{ id: 1 }] } } })))
+      .toEqual({ status: 500, body: { error: 'gone_table: this database has no such table' } });
+    expect(await contents(chain.db)).toEqual(before);
+    // Without rows there is nothing to lose.
+    expect((await restore({ payload: { tables: { ...file.tables, gone_table: [] } } })).status).toBe(200);
+  }, 120_000);
+
+  it('a table the file does not hold keeps its rows, but for those whose parent is gone', async () => {
+    const db = chain.db;
+    const file = await backup();
+    // The file is older than these tables: they refer to workspaces, payments and ledger rows.
+    const newer = ['workspace_ai_model_choice', 'billing_card_transfers', 'billing_account_cards'];
+    for (const t of newer) delete file.tables[t];
+    const wsLater = randomUUID();
+    await db.query(`INSERT INTO workspaces (id, name, slug, owner_id) VALUES ($1, 'Later', 'later', $2)`, [wsLater, member]);
+    for (const ws of [wsA, wsLater]) {
+      await db.query(`INSERT INTO workspace_ai_model_choice (workspace_id, provider, model_key) VALUES ($1, 'openai', 'm')`, [ws]);
+    }
+    await db.query(`INSERT INTO billing_card_transfers (workspace_id, net_minor, amount_minor, receipt_key, receipt_mime, receipt_size, payment_id, ledger_id)
+                    VALUES ($1, 5000, 5000, 'k', 'image/png', 1, $2, $3)`, [wsA, payment, ledger]);
+    await db.query(`INSERT INTO billing_account_cards (workspace_id, provider, subscription_id, currency, status) VALUES ($1, 'paddle', 'sub_later', 'USD', 'active')`, [wsLater]);
+    const later = randomUUID();
+    await pay(db, later, wsLater, null);
+
+    const res = await restore({ payload: file });
+    expect(res).toMatchObject({ status: 200 });
+    expect(res.body.result).toMatchObject({ adjusted: { workspace_ai_model_choice_workspace_fkey: 1 } });
+    expect((await db.query(`SELECT workspace_id FROM workspace_ai_model_choice`)).rows).toEqual([{ workspace_id: wsA }]);
+    // What it refers to came back under the same id, so the reference is there too.
+    expect((await db.query(`SELECT workspace_id, payment_id, ledger_id FROM billing_card_transfers`)).rows)
+      .toEqual([{ workspace_id: wsA, payment_id: payment, ledger_id: ledger }]);
+    // A card kept goes on; one of a workspace that is gone is ended at the provider.
+    expect((await db.query(`SELECT subscription_id, status, setup_payment_id FROM billing_account_cards
+                              WHERE subscription_id IN ('sub_1', 'sub_later') ORDER BY 1`)).rows).toEqual([
+      { subscription_id: 'sub_1', status: 'active', setup_payment_id: payment },
+      { subscription_id: 'sub_later', status: 'canceling', setup_payment_id: null },
+    ]);
+    // Money that went is in the archive, and the archive's triggers are as they were.
+    expect((await db.query(`SELECT count(*)::int AS n FROM billing_revenue_archive WHERE payment_id = $1`, [later])).rows[0].n).toBe(1);
+    expect((await db.query(`SELECT DISTINCT tgenabled::text AS e FROM pg_trigger
+                             WHERE tgname IN ('trg_billing_account_payments_archive', 'trg_billing_account_ledger_archive')`)).rows).toEqual([{ e: 'O' }]);
+  }, 240_000);
+
+  it('nothing else writes to a replaced table until the restore is done, one a kept table refers to included', async () => {
+    const db = chain.db;
+    const file = await backup();
+    delete file.tables.workspace_ai_model_choice;
+    await db.query('BEGIN');
+    try {
+      await db.query(`SELECT public.admin_restore_database($1, $2)`, [admin, JSON.stringify(file)]);
+      const { rows } = await db.query<{ t: string }>(
+        `SELECT relation::regclass::text AS t FROM pg_locks
+          WHERE pid = pg_backend_pid() AND locktype = 'relation' AND mode = 'AccessExclusiveLock'`);
+      const locked = rows.map((r) => r.t);
+      expect(locked).toEqual(expect.arrayContaining(['workspaces', 'contacts']));
+      expect(locked).not.toContain('workspace_ai_model_choice');
+    } finally {
+      await db.query('ROLLBACK');
+    }
+  }, 120_000);
+
+  it('money a file from before it does not hold stays, and is archived with a workspace that goes', async () => {
+    const db = chain.db;
+    const file = await backup();
+    for (const t of ['billing_account_payments', 'billing_account_ledger', 'billing_card_transfers', 'billing_account_cards']) delete file.tables[t];
+    const wsLater = randomUUID();
+    const later = randomUUID();
+    await db.query(`INSERT INTO workspaces (id, name, slug, owner_id) VALUES ($1, 'Later', 'later', $2)`, [wsLater, member]);
+    await pay(db, later, wsLater, null);
+
+    expect((await restore({ payload: file })).status).toBe(200);
+    expect((await db.query(`SELECT id, ledger_id FROM billing_account_payments`)).rows).toEqual([{ id: payment, ledger_id: ledger }]);
+    expect((await db.query(`SELECT id FROM billing_account_ledger`)).rows).toEqual([{ id: ledger }]);
+    expect((await db.query(`SELECT count(*)::int AS n FROM billing_revenue_archive WHERE payment_id = $1`, [later])).rows[0].n).toBe(1);
+  }, 240_000);
 
   it('server only: no visitor or signed-in role may run any of it', async () => {
     const { rows } = await chain.db.query<{ f: string }>(

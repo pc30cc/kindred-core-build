@@ -256,6 +256,5 @@ export function attachmentPreviewText(
   // subject reads like a fragment in every language this ships in.
   const name = String(sender.name || '').trim()
     || line(t, 'inbox.previewSomeone', 'A visitor');
-  return line(t, `inbox.previewSentBy${suffix}`, `{name} sent ${noun}`)
-    .replace('{name}', name);
+  return fill(line(t, `inbox.previewSentBy${suffix}`, `{name} sent ${noun}`), { name });
 }

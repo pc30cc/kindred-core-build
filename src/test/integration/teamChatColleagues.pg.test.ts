@@ -1,12 +1,14 @@
 // @vitest-environment node
 /**
- * The colleague list (GET /api/team-chat/colleagues) and marking spam, on a
- * database built by the whole chain and the real data layer:
+ * The colleague list (GET /api/team-chat/colleagues), a colleague's thread and
+ * marking spam, on a database built by the whole chain and the real data layer:
  *
  *   C1  a colleague's unread messages and last message are shown however many
  *       messages were exchanged with others since;
  *   C2  marking spam that the database refuses is an error, never "marked",
- *       and every conversation of the contact is named, past one read.
+ *       and every conversation of the contact is named, past one read;
+ *   C3  a thread is read back to its first message, each one once and only
+ *       those of the two members.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -81,6 +83,29 @@ suite('colleague list and spam (real PostgreSQL)', () => {
     expect(of(silent)).toMatchObject({ unread: 0, last_message: null });
     expect(res.body.total_unread).toBe(2);
     expect((res.body.colleagues as Row[])[0].user_id).toBe(quiet);
+  });
+
+  it('C3 a thread is read back page by page', async () => {
+    // Three of one moment, where a page ends.
+    await q(`UPDATE public.team_messages SET created_at = (SELECT created_at FROM public.team_messages WHERE workspace_id = $1 AND body = 'busy 351')
+      WHERE workspace_id = $1 AND body IN ('busy 350', 'busy 352')`, [ws]);
+    const { teamChatRouter } = await import('../../../server/routes/teamChat.js');
+    const app = express();
+    app.use((req, _res, next) => { (req as unknown as Row).serverConfig = config; next(); });
+    app.use('/api/team-chat', teamChatRouter);
+    const sizes: number[] = [];
+    const bodies = new Set<string>();
+    let cursor: Record<string, string> | null = {};
+    while (cursor && sizes.length < 9) {
+      const res = await request(app).get('/api/team-chat/thread').query({ workspace_id: ws, peer_id: busy, limit: '250', ...cursor });
+      expect(res.status).toBe(200);
+      sizes.push(res.body.messages.length);
+      for (const m of res.body.messages as Row[]) bodies.add(String(m.body));
+      cursor = res.body.older;
+    }
+    expect(sizes).toEqual([250, 250, 100]);
+    expect(bodies.size).toBe(600);
+    expect([...bodies].every((b) => b.startsWith('busy '))).toBe(true);
   });
 
   it('C2 spam is marked, or an error', async () => {

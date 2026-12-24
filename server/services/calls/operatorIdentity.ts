@@ -27,6 +27,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { mustDb } from '../../utils/mustDb.js';
 import { launcherInitial } from '../../../shared/launcherStyles.js';
+import { visitorDisplayName } from '../../../shared/systemMessages.js';
 
 export type ParticipantType = 'visitor' | 'operator' | 'admin' | 'internal';
 export type MemberParticipantType = Exclude<ParticipantType, 'visitor'>;
@@ -161,10 +162,10 @@ export async function resolveParticipantId(
  * A profile's own name as a visitor may see it, or empty: the rule of the call
  * status's `operator_name` (`publicPresence.ts` `operatorOwnName`, kept equal by
  * test; not imported, so the media provider does not load the presence memo):
- * trimmed, and a name with nothing that shows is no name.
+ * trimmed, and an e-mail address or a name with nothing that shows is no name.
  */
 export function publicNameOf(fullName: unknown): string {
-  const name = typeof fullName === 'string' ? fullName.trim() : '';
+  const name = visitorDisplayName(fullName);
   return name && launcherInitial([name]) ? name : '';
 }
 

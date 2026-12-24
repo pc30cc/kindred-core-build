@@ -17,7 +17,6 @@ import type {
 export class NoopPublisher implements ServerRealtimePublisher {
   readonly vendor = 'noop' as const;
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   async publish(_channel: string, _envelope: ConversationEventEnvelope): Promise<PublishResult> {
     return { ok: false, reason: 'realtime_disabled_or_unsupported' };
   }

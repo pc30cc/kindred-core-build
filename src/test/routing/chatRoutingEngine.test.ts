@@ -29,7 +29,9 @@ const state = vi.hoisted(() => ({
   planAllows: true,
   /** The plan read fails (resolveWidgetCapability's onUnreadable). */
   planUnreadable: false,
+  aiTurns: new Set<string>(),
   handoffs: [] as Array<Record<string, unknown>>,
+  published: [] as Array<Record<string, unknown>>,
   /** chat_route_claim answers with an error (a timeout, a blip). */
   claimFails: false,
   platformAllowed: true,
@@ -66,7 +68,7 @@ vi.mock('../../../server/services/billing/locks/state.js', async (orig) => ({
   resolveLockState: async () => ({ enabled: false, kb: null, contact: null, member: null, conversation: null }),
 }));
 vi.mock('../../../server/services/realtime/publish.js', () => ({
-  publishOperatorEvent: async () => {},
+  publishOperatorEvent: async (_c: unknown, e: Record<string, unknown>) => { state.published.push(e); },
   publishConversationEvent: async () => {},
   buildMessageEnvelope: (m: unknown) => m,
 }));
@@ -83,6 +85,8 @@ vi.mock('../../../server/services/observability/tickerLease.js', () => ({
   acquireTickerLease: async () => state.leased,
   releaseTickerLease: async () => {},
 }));
+
+vi.mock('../../../server/services/ai-agent/engine.js', () => ({ isAiTurnRunning: (id: string) => state.aiTurns.has(id) }));
 
 const routing = await import('../../../server/services/chatRouting.js');
 const { runChatRoutingOnce } = await import('../../../server/services/chatRoutingTicker.js');
@@ -117,6 +121,8 @@ beforeEach(() => {
   state.planAllows = true;
   state.planUnreadable = false;
   state.handoffs = [];
+  state.aiTurns.clear();
+  state.published = [];
   state.claimFails = false;
   state.platformAllowed = true;
   state.teamOffline = false;
@@ -196,14 +202,52 @@ describe('R-01 a conversation no AI will answer is routed at the visitor\'s mess
     const ai = conversation({ ai_state: 'ai_managed' });
     expect(await routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: ai.id as string })).toBeNull();
     expect(state.claims).toEqual([]);
-    for (const aiState of ['needs_human', 'human_active']) {
-      const c = conversation({ ai_state: aiState });
-      expect((await routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: c.id as string }))?.assignedTo).toBe(ALI);
+    // The engine's own rule: whatever makes the AI stand back is routed, or nobody would answer.
+    for (const meta of [
+      { ai_state: 'needs_human' }, { ai_state: 'human_active' },
+      { human_takeover_at: new Date().toISOString() }, { ai_handoff_requested: true },
+      { routing_pending: true, routing_pending_at: new Date(Date.now() - 60 * 60_000).toISOString() },
+    ]) {
+      const c = conversation(meta);
+      expect((await routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: c.id as string }))?.assignedTo, JSON.stringify(meta)).toBe(ALI);
     }
     // The platform gate says no (channels pass no verdict of their own): routed.
     state.platformAllowed = false;
     const gated = conversation();
     expect((await routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: gated.id as string }))?.assignedTo).toBe(ALI);
+  });
+
+  it('a file with no text the AI would be left with goes to the team, told once; not while an AI turn is running', async () => {
+    state.presence.set(ALI, here());
+    settings({ enabled: true, mode: 'auto_reply_always' });
+    const file = (c: Row) => routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: c.id as string, fileOnly: true });
+    const held = conversation({ ai_state: 'ai_managed', managed_by_ai: true });
+    expect(await file(held)).toEqual({ outcome: 'assigned_auto', assignedTo: ALI });
+    expect(held.metadata).toMatchObject({ ai_state: 'needs_human', managed_by_ai: false, ai_handoff_requested: true });
+    // Nobody can take it: the handoff notification is the team's, once however many files follow.
+    state.presence.clear();
+    const waiting = conversation({ ai_state: 'ai_managed' });
+    expect((await file(waiting))?.outcome).toBe('no_eligible_agent');
+    await file(waiting);
+    expect(state.handoffs.filter((h) => h.conversationId === waiting.id)).toHaveLength(1);
+    expect(state.published.filter((e) => e.reason === 'handoff_waiting').map((e) => e.conversation_id)).toEqual([waiting.id]);
+    // The question before it is being answered: the file is the AI's.
+    state.presence.set(ALI, here());
+    state.aiTurns.add('c-busy');
+    const busy = conversation({ ai_state: 'ai_managed' }, { id: 'c-busy' });
+    expect(await file(busy)).toBeNull();
+    expect(busy).toMatchObject({ assigned_to: null, metadata: { ai_state: 'ai_managed' } });
+  });
+
+  it('a file with no text waits for the pre-chat form as any handoff does', async () => {
+    state.presence.set(ALI, here());
+    settings({ enabled: true, mode: 'auto_reply_always' });
+    state.db.tables.widget_prechat_settings = [{ workspace_id: WS, ask_name: true, ask_email: false, ask_phone: false, prechat_timing: 'after_handoff' }];
+    const c = conversation({ ai_state: 'ai_managed' });
+    expect(await routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: c.id as string, fileOnly: true }))
+      .toEqual({ outcome: 'routing_deferred', assignedTo: null });
+    expect(c.metadata).toMatchObject({ ai_state: 'needs_human', routing_pending: true });
+    expect(c.assigned_to).toBeNull();
   });
 
   it('an AI-held thread routing gives to a person leaves the AI\'s queue (it would be hidden from the Inbox)', async () => {
@@ -309,7 +353,7 @@ describe('who routing asks chat_route_claim for', () => {
     __resetGlobalAdvancedRoutingCache();
     const waits = await route({ department_id: 'd-sales' });
     expect(state.claims.map((x) => x.p_pool_key)).toEqual(['d-sales']);
-    expect(waits.res).toEqual({ outcome: 'all_agents_busy', assignedTo: null });
+    expect(waits.res).toEqual({ outcome: 'all_agents_busy', assignedTo: null, departmentPoolOnly: true });
     expect(notices(waits.c.id)).toEqual(['routing_in_queue']);
     expect(state.db.rpcs.find((r) => r.fn === 'chat_routing_wait' && r.args.p_conversation_id === waits.c.id)?.args.p_reason).toBe('all_busy');
   });
@@ -471,6 +515,18 @@ describe('the routing ticker', () => {
     expect(waiting2.assigned_to).toBe(ALI);
     expect(timedOut.assigned_to).toBe(ALI);
   });
+
+  it('a chat only an absent department may take does not hold back the workspace\'s other chats', async () => {
+    state.db.tables.workspace_departments = [{ id: 'd-sales', workspace_id: WS, name: 'Sales', enabled: true, chat_enabled: true, sort_order: 0 }];
+    state.db.tables.workspace_department_members = [{ workspace_id: WS, department_id: 'd-sales', user_id: CYRUS }];
+    state.presence.set(ALI, here());
+    const forSales = conversation({ routing_notice_sent: true, department_id: 'd-sales', routing_department_only: true });
+    const forAnyone = conversation({ routing_notice_sent: true });
+    dueRows([forSales, forAnyone].map((c) => ({ due_conversation_id: c.id, due_workspace_id: WS, due_kind: 'waiting', due_assignee: null })));
+    expect(await runChatRoutingOnce(config)).toEqual({ prechat: 0, waiting: 2, timeout: 0, assigned: 1 });
+    expect(forSales.assigned_to).toBeNull();
+    expect(forAnyone.assigned_to).toBe(ALI);
+  });
 });
 
 describe('R-08 the AI\'s hand-over line follows who routing can give the visitor', () => {
@@ -503,12 +559,15 @@ describe('what a routing run leaves behind', () => {
     expect((await routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: waiting.id as string, platformAiOff: true }))?.outcome)
       .toBe('no_eligible_agent');
     expect(state.handoffs).toEqual([]);
+    expect(state.published.filter((e) => e.reason === 'handoff_waiting')).toEqual([]);
     // A thread the AI held but will not answer: the team's now, told once.
     state.db.tables.ai_agent_settings = [{ workspace_id: WS, enabled: true, mode: 'suggest_only' }];
     const held = conversation({ ai_state: 'ai_managed' });
     await routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: held.id as string });
     await routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: held.id as string });
     expect(state.handoffs).toEqual([expect.objectContaining({ conversationId: held.id, handoffAt: (held.metadata as Row).ai_handoff_at })]);
+    // The web panels hear it with the phones.
+    expect(state.published.filter((e) => e.reason === 'handoff_waiting')).toEqual([expect.objectContaining({ conversation_id: held.id })]);
   });
 
   it('the ticker retrying a waiting chat with the same answer writes nothing (its updated_at stays)', async () => {
@@ -586,6 +645,15 @@ describe('what a routing run leaves behind', () => {
     expect(c.metadata).toEqual({ routing_pending: true });
   });
 
+  it('a run that broke off waits for the ticker too', async () => {
+    state.presence.set(ALI, here());
+    state.claimAnswer = () => { throw new Error('connection reset'); };
+    const c = conversation();
+    expect(await routing.routeConversationToOperator(config, { workspaceId: WS, conversationId: c.id as string }))
+      .toEqual({ outcome: 'error', assignedTo: null });
+    expect(rpcsOf('chat_routing_wait', c.id).map((r) => r.args.p_reason)).toEqual(['all_busy']);
+  });
+
   it('a plan that cannot be read keeps the stored mode for the run (not Manual); a plan without routing is Manual', async () => {
     state.presence.set(ALI, here());
     state.planUnreadable = true;
@@ -604,7 +672,7 @@ describe('what a routing run leaves behind', () => {
     state.presence.set(OWNER, here());
     const c = conversation({ department_id: 'd-sales', routing_department_only: true });
     expect(await routing.routeConversationToOperator(config, { workspaceId: WS, conversationId: c.id as string }))
-      .toEqual({ outcome: 'no_eligible_agent', assignedTo: null });
+      .toEqual({ outcome: 'no_eligible_agent', assignedTo: null, departmentPoolOnly: true });
     expect(state.claims).toEqual([]);
     state.presence.set(CYRUS, here());
     expect(await routing.routeConversationToOperator(config, { workspaceId: WS, conversationId: c.id as string }))

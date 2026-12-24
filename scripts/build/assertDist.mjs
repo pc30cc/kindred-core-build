@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Fails a frontend image build (Dockerfile.frontend) whose dist/ lacks the
- * downloads its brand serves (scripts/build/brand.mjs), or — in the RESPOK
- * build — still holds the Iran region's. The brand is derived exactly as the
+ * downloads its brand serves (scripts/build/brand.mjs), or still holds the
+ * other brand's. The brand is derived exactly as the
  * build derived it (VITE_BRAND, else VITE_API_BASE_URL), so the Dockerfile
  * needs no brand variable of its own.
  *
@@ -30,7 +30,7 @@ export function editionDownloads(edition) {
   ];
 }
 
-/** Problems with `distDir` for `brand`: missing files, and Iran files in a RESPOK build. */
+/** Problems with `distDir` for `brand`: its own files missing, the other brand's there. */
 export function checkDist(distDir, brand) {
   const problems = [];
   const editions = pluginEditionsFor(brand);
@@ -39,9 +39,10 @@ export function checkDist(distDir, brand) {
       if (!existsSync(join(distDir, rel))) problems.push(`missing ${rel}`);
     }
   }
-  if (brand === 'respok') {
-    for (const rel of editionDownloads('iran')) {
-      if (existsSync(join(distDir, rel))) problems.push(`Iran file in the RESPOK build: ${rel}`);
+  if (brand !== 'both') {
+    const [other, what] = brand === 'respok' ? ['iran', 'Iran file in the RESPOK build'] : ['respok', 'RESPOK file in the Iran build'];
+    for (const rel of editionDownloads(other)) {
+      if (existsSync(join(distDir, rel))) problems.push(`${what}: ${rel}`);
     }
   }
   return problems;

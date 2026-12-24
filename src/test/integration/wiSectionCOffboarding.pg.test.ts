@@ -377,12 +377,14 @@ suite('Workspace Invitations v5.1 §C.3/C.4 — department/consent atomicity and
     `SELECT invitation_id, acceptance_method, terms_version_id, privacy_version_id, accepted_at
        FROM public.workspace_invitation_consents WHERE workspace_id = $1 AND user_id = $2`, [workspaceId, userId]);
 
-  it('C.4k — removing a member clears the invitation that seated them and keeps their consent record', async () => {
+  it('C.4k — removing a member clears the invitation that seated them, whatever their address is now, and keeps their consent record', async () => {
     h.freshAddr();
     const owner = await h.makeOwner(`c4k.owner.${Date.now()}@example.test`);
-    // Both paths of the route: with a requestId and without one.
-    for (const body of [{ requestId: h.rid() }, {}]) {
+    // Both paths of the route: with a requestId and without one. The last
+    // member changed their address after they joined.
+    for (const [body, newEmail] of [[{ requestId: h.rid() }], [{}], [{}, `c4k.moved.${Date.now()}@example.test`]] as const) {
       const member = await onboardMember(owner);
+      if (newEmail) await h.db.query('UPDATE public.profiles SET email = $2 WHERE id = $1', [member.userId, newEmail]);
       const [before] = await consentsOf(owner.workspaceId, member.userId);
       expect(before.invitation_id).toBe(member.invitationId);
 

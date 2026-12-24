@@ -212,6 +212,7 @@ export default function AdminUsersPage() {
   if (selectedUserId) {
     return (
       <UserDetailView
+        key={selectedUserId}
         userId={selectedUserId}
         onBack={closeUser}
       />
@@ -355,7 +356,7 @@ export default function AdminUsersPage() {
                     tabIndex={0}
                     className="group cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none"
                     onClick={() => openUser(p.id)}
-                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openUser(p.id); } }}
+                    onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openUser(p.id); } }}
                   >
                     <TableCell className="py-3">
                       <div className="flex items-center gap-3">
@@ -462,6 +463,18 @@ export default function AdminUsersPage() {
   );
 }
 
+/**
+ * The edit form's phone, as read. `opened_phone` is the number it started
+ * from, null while that is not known: the field is not editable until it is.
+ */
+function phoneFields(read: { phone: string | null; country: string | null } | undefined, fallbackCountry: string) {
+  return {
+    phone: read?.phone || '',
+    phone_country: countryFromE164(read?.phone) || read?.country || fallbackCountry,
+    opened_phone: read ? read.phone || '' : null,
+  };
+}
+
 /* ─── User Detail View ─── */
 function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void }) {
   const { t, dir } = useTranslation();
@@ -500,15 +513,21 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
   // The phone country: Iran in the Iranian edition whatever the dashboard's
   // language, never Iran outside it (src/lib/phone-countries.ts).
   const { edition } = useEdition();
+  const phoneCountry = defaultPhoneCountry(uiLocale, edition);
   const [editForm, setEditForm] = useState({
     full_name: '',
     email: '',
     company_name: '',
     website_domain: '',
     preferred_locale: '',
-    phone: '',
-    phone_country: defaultPhoneCountry(uiLocale, edition),
+    ...phoneFields(undefined, phoneCountry),
   });
+  // The deletion is waited for minutes: only a page still open is left at its end.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const qc = useQueryClient();
 
@@ -526,12 +545,15 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       company_name: pr?.company_name || '',
       website_domain: pr?.website_domain || '',
       preferred_locale: pr?.preferred_locale || '',
-      phone: phoneState?.phone || '',
-      phone_country:
-        countryFromE164(phoneState?.phone) || phoneState?.country || defaultPhoneCountry(uiLocale, edition),
+      ...phoneFields(phoneState, phoneCountry),
     });
     setEditDialog(true);
   };
+  // A number read while the form is open fills its field: nobody could type there before.
+  useEffect(() => {
+    if (!editDialog || !phoneState) return;
+    setEditForm(f => (f.opened_phone === null ? { ...f, ...phoneFields(phoneState, phoneCountry) } : f));
+  }, [editDialog, phoneState, phoneCountry]);
 
   // Get auth status (banned, etc.)
   const { data: authStatus, refetch: refetchStatus } = useQuery({
@@ -632,12 +654,12 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
         preferred_locale: (editForm.preferred_locale as 'fa' | 'en' | 'tr') || null,
         ...(editForm.email && editForm.email !== detail?.profile?.email ? { email: editForm.email } : {}),
       });
-      // Phone lives in its own store; only touch it when the admin changed it.
+      // Phone lives in its own store; only touch it when the admin changed it
+      // from what the form opened with.
       const nextPhone = editForm.phone.trim();
-      const currentPhone = phoneState?.phone || '';
-      if (nextPhone !== currentPhone) {
+      if (editForm.opened_phone !== null && nextPhone !== editForm.opened_phone) {
         if (nextPhone) await adminSetUserPhone(userId, nextPhone, editForm.phone_country);
-        else if (currentPhone) await adminRemoveUserPhone(userId);
+        else await adminRemoveUserPhone(userId);
         qc.invalidateQueries({ queryKey: ['admin-phone-verification', userId] });
       }
       toast.success(t('admin.users.userUpdated'));
@@ -663,8 +685,10 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       qc.invalidateQueries({ queryKey: ['admin-workspaces'] });
       if (outcome.state === 'deleted') {
         toast.success(t('admin.users.deleteUserSuccess'));
-        setDeleteDialog(false);
-        onBack();
+        if (mountedRef.current) {
+          setDeleteDialog(false);
+          onBack();
+        }
       } else if (outcome.state === 'failed') {
         toast.error(
           outcome.reason
@@ -1207,7 +1231,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
             <div className="space-y-1.5 sm:col-span-2">
               <label className="text-xs font-medium text-muted-foreground">{t('admin.users.phoneNumber')}</label>
               <div className="flex gap-2">
-                <Select value={editForm.phone_country} onValueChange={v => setEditForm(f => ({ ...f, phone_country: v }))}>
+                <Select value={editForm.phone_country} disabled={editForm.opened_phone === null} onValueChange={v => setEditForm(f => ({ ...f, phone_country: v }))}>
                   <SelectTrigger className="w-[170px]"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {PHONE_COUNTRIES.map(c => (
@@ -1220,6 +1244,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
                   className="font-mono flex-1"
                   placeholder={editForm.phone_country === 'IR' ? '09121234567' : '5xxxxxxxxx'}
                   value={editForm.phone}
+                  disabled={editForm.opened_phone === null}
                   onChange={e => setEditForm(f => ({ ...f, phone: e.target.value }))}
                 />
               </div>
@@ -1416,7 +1441,7 @@ function LoginHistoryCard({ email, className }: { email: string; className?: str
 function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: string; slug: string; role: string; logo_url?: string | null } }) {
   const { t, dir } = useTranslation();
   const label = useLabel();
-  const { data: planData, isLoading } = useWorkspacePlan(workspace.id);
+  const { data: planData, isLoading, isError, refetch } = useWorkspacePlan(workspace.id);
   const { data: allPlans } = useAdminPlans();
   const assignPlan = useAssignPlan();
   const revokePlan = useRevokePlan();
@@ -1502,13 +1527,19 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
                 {t('admin.users.revokePlan')}
               </Button>
             )}
-            <Button size="sm" variant="outline" className="h-8 gap-1.5" onClick={openDialog} disabled={isLoading}>
+            <Button size="sm" variant="outline" className="h-8 gap-1.5" onClick={openDialog} disabled={!planData}>
               <CreditCard className="h-3.5 w-3.5" />
               {t('admin.users.changePlan')}
             </Button>
           </div>
         </div>
 
+        {isError && !planData ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-sm" role="alert">
+            <span className="text-destructive">{t('admin.users.planLoadFailed')}</span>
+            <Button size="sm" variant="outline" className="h-8" onClick={() => refetch()}>{t('common.retry')}</Button>
+          </div>
+        ) : (
         <div className="grid grid-cols-2 gap-px border-t bg-border sm:grid-cols-4">
           {isLoading ? (
             Array.from({ length: 4 }).map((_, i) => (
@@ -1530,19 +1561,20 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
                   ? <StatusPill tone={hasActiveSub ? 'success' : 'neutral'}>{statusText}</StatusPill>
                   : '—'}
               />
-              <PlanFigure label={sub?.trial_end ? t('admin.users.trialEnd') : t('admin.users.periodStart')} value={<span className="tabular-nums">{fmt(sub?.trial_end || sub?.current_period_start)}</span>} />
+              {/* A bought plan keeps the date its trial ended: only a running trial shows it. */}
+              {sub?.status === 'trialing'
+                ? <PlanFigure label={t('admin.users.trialEnd')} value={<span className="tabular-nums">{fmt(sub.trial_end)}</span>} />
+                : <PlanFigure label={t('admin.users.periodStart')} value={<span className="tabular-nums">{fmt(sub?.current_period_start)}</span>} />}
               <PlanFigure label={t('admin.users.periodEnd')} value={<span className="tabular-nums">{fmt(sub?.current_period_end)}</span>} />
             </>
           )}
         </div>
-        {sub && (sub.provider_name || sub.cancel_at_period_end) && (
+        )}
+        {sub?.cancel_at_period_end && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-2 text-xs text-muted-foreground">
-            {sub.provider_name && <span>{t('admin.users.provider')}: <span className="text-foreground">{sub.provider_name}</span></span>}
-            {sub.cancel_at_period_end && (
-              <span className="inline-flex items-center gap-1 text-warning">
-                <AlertTriangle className="h-3 w-3" /> {t('admin.users.cancelAtPeriodEnd')}
-              </span>
-            )}
+            <span className="inline-flex items-center gap-1 text-warning">
+              <AlertTriangle className="h-3 w-3" /> {t('admin.users.cancelAtPeriodEnd')}
+            </span>
           </div>
         )}
       </CardContent>

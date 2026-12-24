@@ -148,6 +148,22 @@ describe('GET /api/availability — the "You are currently seen as" banner (R-07
   });
 });
 
+describe('GET /api/workspace-departments/:id/fallback and /diagnostics', () => {
+  it('show the platform\'s policy, the one routing follows', async () => {
+    state.global = { owner_fallback_for_audio: false, general_pool_enabled: false };
+    const inForce = { owner_fallback_enabled: true, owner_fallback_for_chat: true, owner_fallback_for_audio: false, owner_fallback_for_video: true, general_pool_enabled: false };
+    const fallback = await request(app()).get('/api/workspace-departments/ws-1/fallback');
+    expect(fallback.body.policy).toMatchObject(inForce);
+    const diagnostics = await request(app()).get('/api/workspace-departments/ws-1/diagnostics?channel=audio');
+    expect(diagnostics.body.diagnostics.fallback_policy).toMatchObject(inForce);
+  });
+
+  it('a workspace saves none of its own: the policy is the Super Admin\'s', async () => {
+    const res = await request(app()).put('/api/workspace-departments/ws-1/fallback').send({ owner_fallback_enabled: false });
+    expect(res.status).toBe(404);
+  });
+});
+
 describe('GET /api/workspace-departments/:id/routing-policy', () => {
   it('nothing stored: every platform rule on (the inactivity close, unreadable here, reads off at 24 h)', async () => {
     const res = await request(app()).get('/api/workspace-departments/ws-1/routing-policy');

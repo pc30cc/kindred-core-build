@@ -108,7 +108,7 @@ recovery comes from `force_recovery: true` (Centrifugo turns recovery on from
 the namespace for token subscriptions, without a history permission), and
 join/leave pushes were already off (`force_push_join_leave: false`; no client
 asks for them). The guard is `src/test/realtime/centrifugoNamespaces.test.ts`
-(it also keeps the four copies and the cross-node integration script
+(it also keeps the five copies and the cross-node integration script
 identical); the live proof is the cross-node integration script's
 `ws_client_history_presence_refused` check
 (`scripts/realtime/cross-node-integration.ts`).

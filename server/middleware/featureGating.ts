@@ -19,7 +19,7 @@ import { assignedPlanApplies, type SubscriptionPlanState } from '../services/bil
 import { getTrustedGateWorkspaceId, isVisitorGateCaller } from './gateWorkspace.js';
 import { invalidateLocal, onInvalidate } from '../lib/cacheBus.js';
 
-interface EntitlementResult {
+export interface EntitlementResult {
   allowed: boolean;
   limit?: number;
   plan?: string;
@@ -542,6 +542,7 @@ export interface BillingPlanRow {
 export interface WorkspaceSubscriptionRow extends SubscriptionPlanState {
   workspace_id?: string;
   billing_interval?: string | null;
+  current_period_start?: string | null;
   past_due_since?: string | null;
   grace_period_ends_at?: string | null;
 }

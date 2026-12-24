@@ -41,6 +41,25 @@ function errorReason(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
 }
 
+/**
+ * The last publish of each topic still going on in this process.
+ *
+ * The client keeps one channel per topic, so two publishes to one topic at the
+ * same time would share it and the first to finish would remove it under the
+ * other. They run one after the other, which keeps their order too.
+ */
+const lastOnTopic = new Map<string, Promise<PublishResult>>();
+
+function inTurn(topic: string, publish: () => Promise<PublishResult>): Promise<PublishResult> {
+  // publishToTopic never rejects, so neither does the chain.
+  const next = (lastOnTopic.get(topic) ?? Promise.resolve()).then(publish);
+  lastOnTopic.set(topic, next);
+  void next.then(() => {
+    if (lastOnTopic.get(topic) === next) lastOnTopic.delete(topic);
+  });
+  return next;
+}
+
 export class SupabaseRealtimePublisher implements ServerRealtimePublisher {
   readonly vendor = 'supabase' as const;
 
@@ -54,7 +73,9 @@ export class SupabaseRealtimePublisher implements ServerRealtimePublisher {
       // Fail closed: never fall back to the guessable canonical name.
       return { ok: false, reason: errorReason(err, 'supabase_topic_unavailable') };
     }
-    const results = await Promise.all(topics.map((topic) => this.publishToTopic(topic, envelope)));
+    const results = await Promise.all(
+      topics.map((topic) => inTurn(topic, () => this.publishToTopic(topic, envelope))),
+    );
     const failed = results.find((r) => !r.ok);
     return failed ?? { ok: true };
   }

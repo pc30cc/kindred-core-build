@@ -44,14 +44,52 @@ function ActionRow({ title, hint, tone, children }: { title: string; hint: strin
   );
 }
 
-function MaintenanceCard() {
+/** A dialog for what cannot be undone: its button works once `word` is typed. */
+function TypeToConfirmDialog({ word, title, description, body, action, icon, working, onConfirm, onClose }: {
+  word: string; title: string; description: string; body: string; action: string; icon: ReactNode;
+  working: boolean; onConfirm: () => void; onClose: () => void;
+}) {
   const { t, dir } = useTranslation();
+  const [typed, setTyped] = useState('');
+  return (
+    <Dialog open onOpenChange={open => { if (!open && !working) onClose(); }}>
+      <DialogContent dir={dir} className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="text-start">{title}</DialogTitle>
+          <DialogDescription className="break-words text-start">{description}</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2 text-start">
+          <p className="text-xs text-muted-foreground">{body}</p>
+          <Input
+            value={typed}
+            onChange={e => setTyped(e.target.value)}
+            placeholder={word}
+            aria-label={body}
+            className="bg-input border-border text-foreground text-start"
+          />
+        </div>
+        <DialogFooter className="gap-2">
+          <Button variant="ghost" disabled={working} onClick={onClose}>
+            {t('admin.database.cancel')}
+          </Button>
+          <Button variant="destructive" disabled={typed.trim() !== word || working} onClick={onConfirm} className="gap-2">
+            {working ? <Loader2 className="h-4 w-4 animate-spin" /> : icon}
+            {working ? t('admin.database.working') : action}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function MaintenanceCard() {
+  const { t } = useTranslation();
   const fileRef = useRef<HTMLInputElement>(null);
   const fullFileRef = useRef<HTMLInputElement>(null);
 
   const [busy, setBusy] = useState<null | 'backup' | 'fullBackup' | 'restore' | 'fullRestore' | 'data' | 'full'>(null);
   const [confirmScope, setConfirmScope] = useState<null | 'data' | 'full'>(null);
-  const [confirmText, setConfirmText] = useState('');
+  const [restoreFile, setRestoreFile] = useState<null | { file: File; full: boolean }>(null);
 
   const handleBackup = async (full = false) => {
     setBusy(full ? 'fullBackup' : 'backup');
@@ -66,7 +104,16 @@ function MaintenanceCard() {
   };
 
 
-  const handleRestoreFile = async (file: File, full = false) => {
+  const closeRestore = () => {
+    setRestoreFile(null);
+    // The same file can be chosen again.
+    if (fileRef.current) fileRef.current.value = '';
+    if (fullFileRef.current) fullFileRef.current.value = '';
+  };
+
+  const runRestore = async () => {
+    if (!restoreFile) return;
+    const { file, full } = restoreFile;
     setBusy(full ? 'fullRestore' : 'restore');
     try {
       const payload = JSON.parse(await file.text());
@@ -78,11 +125,16 @@ function MaintenanceCard() {
       }
     } catch (e) {
       const message = errorMessage(e);
-      toast.error(message === 'backup_incomplete' ? t('admin.database.backupIncomplete') : message || t('admin.database.opFailed'));
+      // '<table>: <reason>' is the server's: that table stopped it, and all of it was undone.
+      const [, table, reason] = /^(\w+): (.+)$/s.exec(message) ?? [];
+      toast.error(
+        message === 'backup_incomplete' ? t('admin.database.backupIncomplete')
+          : table ? t('admin.database.restoreTableFailed', { table, reason })
+            : message || t('admin.database.opFailed'),
+      );
     } finally {
       setBusy(null);
-      if (fileRef.current) fileRef.current.value = '';
-      if (fullFileRef.current) fullFileRef.current.value = '';
+      closeRestore();
     }
   };
 
@@ -94,7 +146,6 @@ function MaintenanceCard() {
       await purgeDatabase(confirmScope);
       toast.success(t('admin.database.purgeDone'));
       setConfirmScope(null);
-      setConfirmText('');
     } catch (e) {
       toast.error(errorMessage(e) || t('admin.database.opFailed'));
     } finally {
@@ -129,7 +180,7 @@ function MaintenanceCard() {
               type="file"
               accept="application/json,.json"
               className="hidden"
-              onChange={e => { const f = e.target.files?.[0]; if (f) void handleRestoreFile(f); }}
+              onChange={e => { const f = e.target.files?.[0]; if (f) setRestoreFile({ file: f, full: false }); }}
             />
             <Button
               variant="outline"
@@ -147,7 +198,7 @@ function MaintenanceCard() {
               type="file"
               accept="application/json,.json"
               className="hidden"
-              onChange={e => { const f = e.target.files?.[0]; if (f) void handleRestoreFile(f, true); }}
+              onChange={e => { const f = e.target.files?.[0]; if (f) setRestoreFile({ file: f, full: true }); }}
             />
             <Button
               variant="outline"
@@ -175,7 +226,7 @@ function MaintenanceCard() {
             <Button
               variant="outline"
               disabled={busy !== null}
-              onClick={() => { setConfirmScope('data'); setConfirmText(''); }}
+              onClick={() => setConfirmScope('data')}
               className="gap-2 border-warning/50 text-warning hover:bg-warning/10"
             >
               <Trash2 className="h-4 w-4" />
@@ -186,7 +237,7 @@ function MaintenanceCard() {
             <Button
               variant="destructive"
               disabled={busy !== null}
-              onClick={() => { setConfirmScope('full'); setConfirmText(''); }}
+              onClick={() => setConfirmScope('full')}
               className="gap-2"
             >
               <Trash2 className="h-4 w-4" />
@@ -196,39 +247,33 @@ function MaintenanceCard() {
         </div>
       </AdminPanel>
 
-      <Dialog open={confirmScope !== null} onOpenChange={open => { if (!open && busy === null) { setConfirmScope(null); setConfirmText(''); } }}>
-        <DialogContent dir={dir} className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-start">{t('admin.database.purgeConfirmTitle')}</DialogTitle>
-            <DialogDescription className="text-start">
-              {confirmScope === 'full' ? t('admin.database.purgeAllDesc') : t('admin.database.purgeDataDesc')}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2 text-start">
-            <p className="text-xs text-muted-foreground">{t('admin.database.purgeConfirmBody')}</p>
-            <Input
-              value={confirmText}
-              onChange={e => setConfirmText(e.target.value)}
-              placeholder={t('admin.database.confirmWord')}
-              className="bg-input border-border text-foreground text-start"
-            />
-          </div>
-          <DialogFooter className="gap-2">
-            <Button variant="ghost" disabled={busy !== null} onClick={() => { setConfirmScope(null); setConfirmText(''); }}>
-              {t('admin.database.cancel')}
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={confirmText.trim() !== 'DELETE' || busy !== null}
-              onClick={runPurge}
-              className="gap-2"
-            >
-              {busy === 'data' || busy === 'full' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-              {busy === 'data' || busy === 'full' ? t('admin.database.working') : t('admin.database.confirm')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {confirmScope && (
+        <TypeToConfirmDialog
+          word="DELETE"
+          title={t('admin.database.purgeConfirmTitle')}
+          description={confirmScope === 'full' ? t('admin.database.purgeAllDesc') : t('admin.database.purgeDataDesc')}
+          body={t('admin.database.purgeConfirmBody')}
+          action={t('admin.database.confirm')}
+          icon={<Trash2 className="h-4 w-4" />}
+          working={busy === 'data' || busy === 'full'}
+          onConfirm={() => void runPurge()}
+          onClose={() => setConfirmScope(null)}
+        />
+      )}
+
+      {restoreFile && (
+        <TypeToConfirmDialog
+          word="RESTORE"
+          title={t('admin.database.restoreConfirmTitle')}
+          description={t('admin.database.restoreConfirmDesc', { file: restoreFile.file.name })}
+          body={t('admin.database.restoreConfirmBody')}
+          action={t('admin.database.restoreConfirm')}
+          icon={<Upload className="h-4 w-4" />}
+          working={busy === 'restore' || busy === 'fullRestore'}
+          onConfirm={() => void runRestore()}
+          onClose={closeRestore}
+        />
+      )}
     </>
   );
 }

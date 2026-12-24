@@ -420,24 +420,37 @@ export interface LegacyProvider {
   fallbackModels: unknown;
 }
 
-/** The legacy plaintext row, read as resolveAIConfig reads it (both shapes); null when it has no key. */
+/**
+ * The legacy plaintext row, read as resolveAIConfig reads it (both shapes);
+ * null when it has no key. A failed read throws: it is never "no row".
+ */
 export async function readLegacyDefaultProvider(config: ServerConfig): Promise<LegacyProvider | null> {
-  const { data } = await getServiceClient(config)
+  return (await readLegacyRow(config))?.legacy ?? null;
+}
+
+/** The same with the row itself, for a write that must keep the rest of it. */
+export async function readLegacyRow(
+  config: ServerConfig,
+): Promise<{ legacy: LegacyProvider; raw: Record<string, unknown>; updatedAt: string | null } | null> {
+  const { data, error } = await getServiceClient(config)
     .from('app_runtime_config')
-    .select('value')
+    .select('value, updated_at')
     .eq('key', 'default_ai_provider')
     .maybeSingle();
-  const raw = asObject((data as { value?: unknown } | null)?.value);
+  if (error) throw new Error(`legacy_provider_read_failed: ${error.message}`);
+  const row = data as { value?: unknown; updated_at?: string | null } | null;
+  const raw = asObject(row?.value);
   const nested = !!raw.config && typeof raw.config === 'object';
   const c = nested ? asObject(raw.config) : raw;
   const apiKey = typeof c.api_key === 'string' ? c.api_key.trim() : '';
   if (!apiKey) return null;
   const provider = String(raw.provider || raw.provider_name || 'openai').trim().toLowerCase();
   const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
-  return {
+  const legacy: LegacyProvider = {
     provider, apiKey, model: str(c.model), baseUrl: str(c.base_url) ?? str(c.endpoint), orgId: str(c.org_id), nested,
     fallbackModels: c.fallback_models ?? raw.fallback_models ?? null,
   };
+  return { legacy, raw, updatedAt: row?.updated_at ?? null };
 }
 
 /**

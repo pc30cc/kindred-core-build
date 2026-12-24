@@ -102,9 +102,17 @@ export interface PushPlatformSettings {
 }
 
 export interface TransportStatus {
+  /** Firebase, which carries to Android (and to iPhones that registered through it). */
   configured: boolean;
   projectId: string | null;
   clientEmailMasked: string | null;
+  /** Apple's own push service, which carries to iPhone. Absent from an older server. */
+  apns?: { configured: boolean };
+}
+
+/** Either transport is a working deployment: the server sends through whichever it has. */
+export function transportReady(transport: TransportStatus): boolean {
+  return transport.configured || Boolean(transport.apns?.configured);
 }
 
 export interface DeviceFleet {
@@ -200,7 +208,7 @@ export function usePurgeDispatchLog() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (days: number) =>
-      adminFetch<{ success: boolean; removed: number; days: number; stats: DispatchLogStats }>(
+      adminFetch<{ success: boolean; removed: number; days: number; stats: DispatchLogStats | null }>(
         '/api/admin/notifications/log/purge',
         { method: 'POST', body: JSON.stringify({ days }) },
       ),

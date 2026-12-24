@@ -60,6 +60,7 @@
 
 import type { Edition } from '../../../shared/edition.js';
 import { EDITION_PROFILE } from '../../../shared/edition.js';
+import { decodeEntities } from '../../../shared/markupScan.js';
 import type { EmailCategory } from './providers/types.js';
 
 /* ───────────────────────────────────────────────────────────── palettes ── */
@@ -1220,20 +1221,6 @@ function preheaderSlot(text: string): string {
 }
 
 /* ──────────────────────────────────────────────────────────── text parts ── */
-
-const ENTITIES: Record<string, string> = {
-  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', zwnj: '‌', zwj: '‍', lrm: '‎', rlm: '‏',
-};
-
-export function decodeEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity: string) => {
-    if (entity[0] === '#') {
-      const code = entity[1] === 'x' || entity[1] === 'X' ? Number.parseInt(entity.slice(2), 16) : Number.parseInt(entity.slice(1), 10);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
-    }
-    return ENTITIES[entity.toLowerCase()] ?? match;
-  });
-}
 
 const TEXT_BLOCKS = new Set([
   'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'table', 'thead', 'tbody', 'tfoot', 'ul', 'ol',

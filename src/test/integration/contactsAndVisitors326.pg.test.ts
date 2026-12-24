@@ -171,7 +171,7 @@ suite('contacts the team writes, visitors it watches (326, 327)', () => {
         invalidatePlatformRegionCache();
       };
       const TAKEN = [409, { error: 'contact_exists', field: 'phone' }];
-      const phones = async (ws: string) => (await q(`SELECT phone FROM public.contacts WHERE workspace_id = $1 AND phone IS NOT NULL ORDER BY phone`, [ws])).map((r) => r.phone);
+      const phones = async (ws: string) => (await q(`SELECT phone FROM public.contacts WHERE workspace_id = $1 AND phone IS NOT NULL ORDER BY phone COLLATE "C"`, [ws])).map((r) => r.phone);
       await region('iran');
       try {
         const ws = await workspace(); // max_contacts 4

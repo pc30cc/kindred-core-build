@@ -115,10 +115,15 @@ suite('Workspace Invitations v5.1 §C.4 residual — offboarding fault injection
     // revokes it, so the rollback must bring it back to pending.
     const pending = await h.call('POST', '/api/workspace-invitations', {
       cookie: owner.cookie,
-      body: h.invitePayload(owner.workspaceId, { email: member.email }),
+      body: h.invitePayload(owner.workspaceId, { email: `c4f.pending.${Date.now()}@example.test` }),
     });
     expect(pending.status, JSON.stringify(pending.json)).toBe(201);
     const pendingId = String(pending.json.invitation.id);
+    // A member is not invited again, so such a row is one from before that rule.
+    await h.db.query(
+      'UPDATE public.workspace_invitations SET invited_email = $2::text, invited_email_normalized = lower($2::text) WHERE id = $1',
+      [pendingId, member.email],
+    );
 
     const auditBefore = await h.countOf(
       `SELECT count(*)::int AS n FROM public.audit_logs WHERE workspace_id = $1`, [owner.workspaceId],

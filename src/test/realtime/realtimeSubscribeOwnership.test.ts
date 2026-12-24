@@ -25,6 +25,9 @@ const STRANGER = '44444444-4444-4444-8444-444444444444';
 
 type Row = Record<string, unknown>;
 const tables: Record<string, Row[]> = {};
+/** The table whose reads fail, if any. */
+let unreadable: string | null = null;
+const metrics = vi.hoisted(() => [] as Array<{ metric: string; tags?: Record<string, unknown> }>);
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
@@ -38,6 +41,7 @@ vi.mock('@supabase/supabase-js', () => ({
       b.order = () => b;
       b.limit = () => b;
       b.maybeSingle = async () => {
+        if (table === unreadable) return { data: null, error: { code: 'XX000', message: 'unavailable' } };
         const rows = (tables[table] || []).filter((r) => filters.every(([c, v]) => r[c] === v));
         return { data: rows[0] ?? null, error: null };
       };
@@ -51,6 +55,11 @@ vi.mock('../../../server/supabase.js', async () => {
   const client = (createClient as unknown as () => unknown)();
   return { getServiceClient: () => client };
 });
+
+vi.mock('../../../server/services/observability/metrics.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/observability/metrics.js')>()),
+  emitMetric: (_config: unknown, m: { metric: string; tags?: Record<string, unknown> }) => { metrics.push(m); },
+}));
 
 const { realtimeRouter } = await import('../../../server/routes/realtime.js');
 const { createSessionToken } = await import('../../../server/services/widget/security.js');
@@ -110,6 +119,8 @@ function request(path: string, headers: Record<string, string>, body: unknown): 
 const widgetToken = () => createSessionToken(WS, '');
 
 beforeEach(() => {
+  unreadable = null;
+  metrics.length = 0;
   tables.conversations = [{
     id: CONV,
     workspace_id: WS,
@@ -155,6 +166,27 @@ describe('POST /api/realtime/subscribe — visitor ownership (H1)', () => {
       { workspace_id: WS, conversation_id: CONV, transport: 'supabase' },
     );
     expect(res.status).toBe(403);
+  });
+});
+
+describe('POST /api/realtime/subscribe — an ownership that could not be read', () => {
+  const subscribe = (visitor: string) => request(
+    '/api/realtime/subscribe',
+    { 'X-Widget-Token': widgetToken(), Cookie: visitorCookie(visitor) },
+    { workspace_id: WS, conversation_id: CONV },
+  );
+  const counted = () => metrics.filter((m) => m.metric.startsWith('realtime.')).map((m) => [m.metric, m.tags?.reason]);
+
+  it.each(['conversations', 'contacts'])('%s: says "try again", not "not yours"', async (table) => {
+    tables.conversations[0] = { ...tables.conversations[0], contact_id: 'c1', metadata: {} };
+    unreadable = table;
+    expect(await subscribe(OWNER)).toEqual({ status: 503, body: { error: 'ownership_unavailable' } });
+    expect(counted()).toEqual([['realtime.subscribe_failed', 'ownership_read_failed']]);
+  });
+
+  it('somebody else\'s conversation is still refused, and counted as that', async () => {
+    expect((await subscribe(STRANGER)).status).toBe(403);
+    expect(counted()).toEqual([['realtime.channel_ownership_reject', 'conversation_not_owned']]);
   });
 });
 

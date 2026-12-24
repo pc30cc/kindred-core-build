@@ -66,14 +66,32 @@ export function announceAccountDeleted(config: ServerConfig, userId: string, res
 
 export type OwnAccountDeletion = { ok: true } | { ok: false; error: 'owns_workspaces' | 'last_platform_admin' };
 
+type Refusal = Extract<OwnAccountDeletion, { ok: false }>['error'];
+
+/** What delete_own_account would refuse now. It stays the judge: a read that failed refuses nothing. */
+async function foreseenRefusal(config: ServerConfig, userId: string): Promise<Refusal | null> {
+  const sb = getServiceClient(config);
+  const [owned, admins] = await Promise.all([
+    sb.from('workspaces').select('id').eq('owner_id', userId).limit(1),
+    sb.from('user_roles').select('user_id').eq('role', 'admin').limit(2),
+  ]);
+  if (!owned.error && owned.data?.length) return 'owns_workspaces';
+  if (!admins.error && admins.data?.length && admins.data.every((row) => row.user_id === userId)) return 'last_platform_admin';
+  return null;
+}
+
 /**
  * A person's own account, whole or not at all. The caller has checked who
- * asks. A refusal, or a failure (which throws), changes nothing but the calls
- * they are in. An account that is gone already is `ok`: deleted is what was
- * asked for.
+ * asks. A refusal changes nothing; a failure (which throws), or a refusal
+ * nobody could foresee, nothing but the calls they are in. An account that is
+ * gone already is `ok`: deleted is what was asked for.
  */
 export async function deleteOwnAccount(config: ServerConfig, userId: string): Promise<OwnAccountDeletion> {
   const sb = getServiceClient(config);
+
+  // Asked before their calls are touched.
+  const refusal = await foreseenRefusal(config, userId);
+  if (refusal) return { ok: false, error: refusal };
 
   // Their colleague calls end now, while the account the calls name still
   // exists: the colleague's phones stop ringing, or the colleague is not left

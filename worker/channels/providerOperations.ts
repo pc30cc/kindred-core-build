@@ -601,9 +601,11 @@ function screenParts(
   parseMode: 'HTML' | 'MarkdownV2' | undefined,
   replyMarkup: unknown,
 ): { parts: string[]; parseMode: 'HTML' | 'MarkdownV2' | undefined } {
-  const visible = parseMode === 'HTML' ? botHtmlToPlainText(text) : text;
-  const parts = splitScreenText(visible, provider.textLimit, hasButtons(replyMarkup));
-  return parts.length > 1 ? { parts, parseMode: undefined } : { parts: [text], parseMode };
+  const isHtml = parseMode === 'HTML';
+  const split = (visible: string) => splitScreenText(visible, provider.textLimit, hasButtons(replyMarkup));
+  const counted = isHtml ? botHtmlToPlainText(text, { links: provider.textFormat !== 'html' }) : text;
+  if (split(counted).length <= 1) return { parts: [text], parseMode };
+  return { parts: split(isHtml ? botHtmlToPlainText(text) : text), parseMode: undefined };
 }
 
 /** A queued action, as Core writes it (server/services/channels/providerActions.ts). */

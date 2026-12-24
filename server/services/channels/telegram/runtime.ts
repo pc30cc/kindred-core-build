@@ -496,8 +496,9 @@ async function resolveCallbackScreen(
     if (!isTelegramMenuEntryEnabled(settings, 'guides')) return buildMainMenu(settings, locale, fallbackLocale);
     const articles = await listHelpArticles(config, workspaceId, locale, fallbackLocale).catch(() => []);
     if (payload.startsWith('kb:a:')) {
-      const article = articles.find((item) => item.id === payload.slice(5));
-      if (article) return buildArticleView(settings, article, locale, fallbackLocale);
+      const [id, , part] = payload.slice('kb:a:'.length).split(':');
+      const article = articles.find((item) => item.id === id);
+      if (article) return buildArticleView(settings, article, locale, fallbackLocale, Number.parseInt(part, 10));
       return buildArticleList(settings, articles, 0, locale, fallbackLocale);
     }
     const page = payload.startsWith('kb:p:') ? Number.parseInt(payload.slice(5), 10) : 0;

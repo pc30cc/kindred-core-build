@@ -71,6 +71,19 @@ final class SendingTests: XCTestCase {
         XCTAssertEqual(ids.id(for: ["thread", "Hello"], now: start), first)
     }
 
+    func testAMailCorrectedWithItsFileStillOnItKeepsItsId() {
+        var ids = SendIds(keep: 3_600)
+        let first = ids.id(for: ["mail", "Hello", "a"], files: ["a"], now: start)
+        XCTAssertEqual(ids.id(for: ["mail", "Hello!", "a"], files: ["a"], now: start), first)
+        // A file added on the way belongs to the same mail from then on.
+        XCTAssertEqual(ids.id(for: ["mail", "Hello!", "a", "b"], files: ["a", "b"], now: start), first)
+        XCTAssertEqual(ids.id(for: ["mail", "Hello", "b"], files: ["b"], now: start), first)
+        // Another file, or none, is another mail.
+        XCTAssertNotEqual(ids.id(for: ["mail", "Hello!", "c"], files: ["c"], now: start), first)
+        XCTAssertNotEqual(ids.id(for: ["mail", "Hello!"], now: start), first)
+        XCTAssertNotEqual(ids.id(for: ["mail", "Hey", "a"], files: ["a"], now: start.addingTimeInterval(3_601)), first)
+    }
+
     func testTheSameWordsAfterTheyWentOutAreANewSend() {
         var ids = SendIds(keep: 3_600)
         let first = ids.id(for: ["thread", "Hello"], now: start)

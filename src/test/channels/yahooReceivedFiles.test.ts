@@ -29,7 +29,7 @@ vi.mock('../../../channels/mail/yahoo/client.js', async (importOriginal) => ({
   createYahooAdapter: () => ({ refreshAccessToken: async () => ({ accessToken: 'access' }) }),
   pollYahooInbox: async () => ({
     messages: [{ uid: 7, fromAddress: 'ali@example.test', toAddresses: [], ccAddresses: [], bccAddresses: [], references: [], attachments: files.map((f) => ({ ...f, contentId: null })) }],
-    lastUid: 7, uidValidity: 1, more: false, spam: null,
+    lastUid: 7, uidValidity: 1, more: false, unreadable: [], spam: null,
   }),
 }));
 

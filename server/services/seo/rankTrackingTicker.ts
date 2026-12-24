@@ -61,6 +61,8 @@ export interface DueKeywordRow {
   device: 'desktop' | 'mobile';
   location_code: number | null;
   created_at: string;
+  /** Null until this row was checked once, whatever its keyword was asked for under an earlier one. */
+  last_checked_at: string | null;
 }
 
 export type RankCheckOutcome =
@@ -114,7 +116,7 @@ async function runOnce(config: ServerConfig): Promise<void> {
     const nowIso = new Date().toISOString();
     const { data: due, error } = await sb
       .from('seo_tracked_keywords')
-      .select('id, workspace_id, website_id, keyword, device, location_code, created_at')
+      .select('id, workspace_id, website_id, keyword, device, location_code, created_at, last_checked_at')
       .eq('is_active', true)
       .lte('next_check_at', nowIso)
       .order('next_check_at', { ascending: true })
@@ -181,6 +183,10 @@ async function runOnce(config: ServerConfig): Promise<void> {
  * One paid check of one keyword, when the plan covers it and it was not asked
  * for within the interval: the plan's for a scheduled check, an hour for a
  * manual one. The scheduled and the manual check are this one function.
+ *
+ * Within the interval a website asks for no more keywords than its plan
+ * tracks, so another keyword in the place of one just checked waits for its
+ * turn. A keyword checked under this row has waited its own interval already.
  */
 export async function checkOneKeyword(
   config: ServerConfig,
@@ -199,9 +205,10 @@ export async function checkOneKeyword(
   if (refusal) return { outcome: refusal };
 
   const subject = { workspaceId: row.workspace_id, host: targetHost, keyword: row.keyword, device: row.device };
-  const wait = await rankCheckWaitSeconds(config, subject, opts.manual
-    ? { cooldownHours: MANUAL_RANK_CHECK_COOLDOWN_HOURS, maxPerCooldown: limits.seo_rank_tracking_max_keywords }
-    : { cooldownHours: limits.seo_rank_tracking_check_frequency_hours });
+  const wait = await rankCheckWaitSeconds(config, subject, {
+    cooldownHours: opts.manual ? MANUAL_RANK_CHECK_COOLDOWN_HOURS : limits.seo_rank_tracking_check_frequency_hours,
+    maxPerCooldown: opts.manual || !row.last_checked_at ? limits.seo_rank_tracking_max_keywords : undefined,
+  });
   if (wait > 0) return { outcome: 'checked_recently', retryAfterSeconds: wait };
 
   const { provider, result } = await checkKeywordRank(config, {

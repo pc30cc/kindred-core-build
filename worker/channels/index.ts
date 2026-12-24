@@ -1111,15 +1111,21 @@ async function handleJob(job: ChannelJob): Promise<void> {
         const { spam } = inbox;
 
         const heldBack: { inbox: number[]; spam: number[] } = { inbox: [], spam: [] };
+        const passedOver = { inbox: [...inbox.unreadable], spam: [...(spam?.unreadable ?? [])] };
         for (const [list, replyOnly] of [[inbox.messages, false], [spam?.messages ?? [], true]] as const) {
           for (const msg of list) {
             try {
               await syncMessage(msg, replyOnly);
             } catch (msgErr) {
               console.error('[channels-worker] yahoo message sync failed:', (msgErr as Error)?.message || msgErr);
-              if (isTransientCoreFailure(msgErr)) heldBack[replyOnly ? 'spam' : 'inbox'].push(msg.uid);
+              (isTransientCoreFailure(msgErr) ? heldBack : passedOver)[replyOnly ? 'spam' : 'inbox'].push(msg.uid);
             }
           }
+        }
+        const lost = passedOver.inbox.length + passedOver.spam.length;
+        if (lost) {
+          // By number only: what is in the mail is nobody's to log.
+          console.error(`[channels-worker] yahoo mailbox ${job.integration_id}: ${lost} mail(s) passed over, they can never be stored (inbox UIDs: ${passedOver.inbox.join(', ') || 'none'}; spam UIDs: ${passedOver.spam.join(', ') || 'none'})`);
         }
 
         const lastUid = pollCheckpoint(inbox.lastUid, heldBack.inbox);

@@ -43,6 +43,7 @@ import { resolveWorkspaceAppUrl } from '../auth-email.js';
 import { operatorFallbackLocale, operatorLocales, operatorMailLocale } from '../operatorLocale.js';
 import { resolveLockState } from '../billing/locks/state.js';
 import { isMemberLocked } from '../billing/locks/predicates.js';
+import { getPlatformEditionOrNull } from '../platformRegion.js';
 import { resolveAvailability } from './availability.js';
 import { parseEmailAddress } from '../../../shared/emailProviders.js';
 import { operatorsDeclining } from '../notificationEmail/queue.js';
@@ -403,12 +404,16 @@ export async function sendOfflineNoticeTest(
   config: ServerConfig,
   input: { workspaceId: string; to: string; locale: string },
 ): Promise<SendResult> {
-  const inboxUrl = await appLink(config, input.workspaceId, '/inbox');
+  const [inboxUrl, edition] = await Promise.all([
+    appLink(config, input.workspaceId, '/inbox'),
+    getPlatformEditionOrNull(config),
+  ]);
   return sendEmail(config, noticeRequest(input.workspaceId, {
     conversationId: 'test-conversation-id',
     message: 'Hello — this is a test message confirming your offline notification pipeline works.',
     name: 'Test Visitor',
     email: 'visitor@example.com',
-    phone: '+989121234567',
+    // A number of the edition's own readers; abroad, one reserved for examples.
+    phone: edition === 'international' ? '+447700900123' : '+989121234567',
   }, inboxUrl, input.to, input.locale));
 }

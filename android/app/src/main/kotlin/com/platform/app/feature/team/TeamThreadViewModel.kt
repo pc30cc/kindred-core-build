@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import com.platform.app.core.runCatchingUnlessCancelled
+import com.platform.app.core.typedSince
 import com.platform.app.core.sync.TeamSignal
 import com.platform.app.core.sync.UnsentFile
 import com.platform.app.core.sync.UnsentStore
@@ -283,10 +284,10 @@ class TeamThreadViewModel(
             session,
             send = { api.sendTeamMessage(workspace, peer, body, attachmentId = null) },
             sent = {
-                // Cleared only if it is still what went: the composer
-                // stays live during the send, and words typed while it
-                // was on its way are the next message, not this one.
-                if (madeIn == opening) _draft.compareAndSet(typed, "")
+                // Only what went: the composer stays live during the send,
+                // and words typed while it was on its way are the next
+                // message, not this one.
+                if (madeIn == opening) _draft.update { typedSince(typed, it) }
             },
             notSent = { error ->
                 // On screen, the words are still in the box.

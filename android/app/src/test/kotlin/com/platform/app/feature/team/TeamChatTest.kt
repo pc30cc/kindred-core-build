@@ -258,6 +258,17 @@ class TeamChatTest {
     private fun settle() = dispatcher.scheduler.advanceUntilIdle()
 
     @Test
+    fun `words added while a message is on its way are the next one`() = runTest(dispatcher) {
+        val (team, _) = visit(SlowApi())
+        team.setDraft("سلام")
+        team.send()
+        testScheduler.advanceTimeBy(50)
+        team.setDraft("سلام فردا هستی؟")
+        settle()
+        assertEquals("فردا هستی؟", team.draft.value)
+    }
+
+    @Test
     fun `a file and a text on their way arrive although the thread was left`() = runTest(dispatcher) {
         val api = SlowApi()
         val (team, owner) = visit(api)

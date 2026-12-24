@@ -75,6 +75,19 @@ final class SayNowModel {
             return false
         }
     }
+
+    /// What stays in the composer once `sent`, the text it held, has gone out:
+    /// whatever was added after it while the AI was writing. Words changed
+    /// since stay whole: which of them went is the operator's to tell.
+    static func typed(since sent: String, in now: String) -> String {
+        let words = sent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = now.drop(while: \.isWhitespace)
+        guard !words.isEmpty, text.hasPrefix(words) else { return now }
+        let rest = text.dropFirst(words.count)
+        // "Monday" that became "Mondays" was changed, not added to.
+        if let next = rest.first, next.isLetter || next.isNumber { return now }
+        return String(rest.drop(while: \.isWhitespace))
+    }
 }
 
 /// Whose voice the AI writes the operator's words in, on the AI composer's

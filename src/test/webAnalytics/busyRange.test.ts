@@ -81,12 +81,35 @@ it('an event counts against the visits of the part it was read from', async () =
   visits(100, 1);
   for (let e = 0; e < 21_000; e += 1) {
     const ms = 5 * DAY_MS + Math.floor((e * 5 * DAY_MS) / 21_000);
-    state.db.tables.web_analytics_events.push({ id: id(e), workspace_id: WS, visitor_session_id: id(Math.floor(ms / (DAY_MS / 10))), event_name: 'scroll', properties: {}, created_at: at(ms) });
+    state.db.tables.web_analytics_events.push({ id: id(e), workspace_id: WS, visitor_session_id: id(Math.floor(ms / (DAY_MS / 10))), event_name: 'scroll', properties: {}, created_at: at(ms), visitor_session: { started_at: at(ms) } });
   }
   const out = await getTrackedEvents(config, WS, RANGE);
   expect(out.truncated).toBe(true);
   expect(out.rows[0]).toMatchObject({ count: 20_000 });
   expect(out.rows[0].conversionRate).toBeGreaterThan(0.95);
+});
+
+it('a visit that began before the part read is on neither side of an event\'s rate', async () => {
+  // Ten visits a day; the last 20,000 events begin on the sixth day, and the
+  // visits of the day before are still sending them.
+  visits(100, 1);
+  for (let e = 0; e < 21_000; e += 1) {
+    const ms = 5 * DAY_MS + Math.floor((e * 5 * DAY_MS) / 21_000);
+    const visit = 40 + (e % 60);
+    state.db.tables.web_analytics_events.push({ id: id(e), workspace_id: WS, visitor_session_id: id(visit), event_name: 'scroll', properties: {}, created_at: at(ms), visitor_session: { started_at: at((visit * DAY_MS) / 10) } });
+  }
+  expect((await getTrackedEvents(config, WS, RANGE)).rows[0]).toMatchObject({ uniqueSessions: 60, conversionRate: 1 });
+});
+
+it('nor is one that began before the range, or whose session is gone', async () => {
+  visits(4, 1);
+  const fired = (n: number, visitor_session_id: string | null, visitor_session: object | null) => ({
+    id: id(n), workspace_id: WS, visitor_session_id, event_name: 'signup', properties: {}, created_at: at(1000 + n), visitor_session,
+  });
+  state.db.tables.web_analytics_events = [
+    fired(1, 'the-night-before', { started_at: at(-60_000) }), fired(2, id(0), { started_at: at(0) }), fired(3, null, null),
+  ];
+  expect((await getTrackedEvents(config, WS, RANGE)).rows).toEqual([{ eventName: 'signup', count: 3, uniqueSessions: 2, conversionRate: 0.25 }]);
 });
 
 it('the bots of the latest days are the ones counted', async () => {

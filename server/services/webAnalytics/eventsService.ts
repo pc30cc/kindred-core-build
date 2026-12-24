@@ -76,6 +76,8 @@ interface EventRow {
   event_name: string;
   properties: Record<string, unknown>;
   created_at: string;
+  /** When the session it fired in began. */
+  visitor_session: { started_at: string | null } | null;
 }
 
 async function loadEvents(config: ServerConfig, workspaceId: string, range: DateRange, eventName?: string): Promise<{ events: EventRow[]; truncated: boolean }> {
@@ -83,7 +85,7 @@ async function loadEvents(config: ServerConfig, workspaceId: string, range: Date
   const { startIso, endIso } = rangeBounds(range, await analyticsTimeZone(config));
   const { rows, truncated, error } = await readLatest<EventRow & { id: string }>((from, to) => {
     let query = sb.from('web_analytics_events')
-      .select('id, visitor_session_id, event_name, properties, created_at')
+      .select<string, EventRow & { id: string }>('id, visitor_session_id, event_name, properties, created_at, visitor_session:visitor_sessions(started_at)')
       .eq('workspace_id', workspaceId)
       .gte('created_at', startIso)
       .lte('created_at', endIso);
@@ -101,18 +103,28 @@ export interface TrackedEventRow {
   eventName: string;
   count: number;
   uniqueSessions: number;
-  /** Fraction (0-1) of the range's sessions in which this event fired at least once. */
+  /**
+   * Fraction (0-1) of the range's sessions in which this event fired at least
+   * once. A session that began before the range (or before the part of it that
+   * was read) is not one of them, also when the event fired in it.
+   */
   conversionRate: number;
 }
 
 export async function getTrackedEvents(config: ServerConfig, workspaceId: string, range: DateRange): Promise<{ rows: TrackedEventRow[]; truncated: boolean }> {
   const { events, truncated } = await loadEvents(config, workspaceId, range);
-  const totalSessions = await getSessionCount(config, workspaceId, range, truncated ? events[0]?.created_at : undefined);
-  const byName = new Map<string, { count: number; sessions: Set<string> }>();
+  const since = truncated && events[0] ? events[0].created_at : rangeBounds(range, await analyticsTimeZone(config)).startIso;
+  const totalSessions = await getSessionCount(config, workspaceId, range, since);
+  const sinceMs = new Date(since).getTime();
+  const byName = new Map<string, { count: number; sessions: Set<string>; begunSince: Set<string> }>();
   for (const e of events) {
-    const bucket = byName.get(e.event_name) || { count: 0, sessions: new Set<string>() };
+    const bucket = byName.get(e.event_name) || { count: 0, sessions: new Set<string>(), begunSince: new Set<string>() };
     bucket.count += 1;
-    if (e.visitor_session_id) bucket.sessions.add(e.visitor_session_id);
+    if (e.visitor_session_id) {
+      bucket.sessions.add(e.visitor_session_id);
+      const began = e.visitor_session?.started_at;
+      if (began && new Date(began).getTime() >= sinceMs) bucket.begunSince.add(e.visitor_session_id);
+    }
     byName.set(e.event_name, bucket);
   }
   const rows = Array.from(byName.entries())
@@ -120,7 +132,7 @@ export async function getTrackedEvents(config: ServerConfig, workspaceId: string
       eventName,
       count: v.count,
       uniqueSessions: v.sessions.size,
-      conversionRate: totalSessions > 0 ? v.sessions.size / totalSessions : 0,
+      conversionRate: totalSessions > 0 ? v.begunSince.size / totalSessions : 0,
     }))
     .sort((a, b) => b.count - a.count);
   return { rows, truncated };

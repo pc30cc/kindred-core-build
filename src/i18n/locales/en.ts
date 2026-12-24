@@ -8267,7 +8267,7 @@ const en = {
       purgeData: 'Delete data',
       purgeDataDesc: 'Delete operational data (conversations, contacts, calls, usage...) — users, settings, the knowledge base and balances are kept',
       purgeAll: 'Delete everything',
-      purgeAllDesc: 'Delete everything including knowledge base, workspaces and settings — only user accounts remain',
+      purgeAllDesc: 'Start over: workspaces, their chats, the knowledge base, balances, and your providers with their keys are deleted. User accounts stay, and so does what ships with the product: its languages, name and addresses, plans, email templates, legal texts, permissions and AI prices. Download the full database first.',
       purgeConfirmTitle: 'Confirm data deletion',
       purgeConfirmBody: 'This action cannot be undone. Type DELETE to continue.',
       cancel: 'Cancel',

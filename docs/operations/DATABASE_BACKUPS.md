@@ -211,11 +211,17 @@ Super Admin → Database's two deletions (`admin_purge_database`, 331):
   queues, usage counters and crawl results. People, settings, content (the
   knowledge base, what the AI was taught, ready replies, a connected shop's
   catalogue) and money stay.
-- **Everything but people** (`full`): the workspaces go as every deleted
+- **Start over** (`full`): the workspaces go as every deleted
   workspace does (their payments to 269's archives, a saved card left to be
-  ended at the provider), then everything else but the sign-in tables and what
-  must outlive it: the migration ledger, the money archives, the history of
-  backups, the tickers' leases, account deletions under way.
+  ended at the provider), then everything else but the sign-in tables, what
+  must outlive it (the migration ledger, the money archives, the history of
+  backups, the tickers' leases, account deletions under way) and, since 443,
+  what ships with the product (`admin_reset_shipped_tables`, a part of the
+  settings list): the edition and its languages, the brand's name, logos and
+  addresses, the email templates, plans, legal texts, permissions, retention
+  policies, AI models and prices, alert rules. The operator's own keys and
+  connections go: providers, `app_runtime_config`, the settings of the payment
+  gateways and the alert webhook. Download the full database first.
 
 Which table is which is written in four functions, `admin_reset_operational_tables`,
 `admin_reset_settings_tables`, `admin_reset_identity_tables` and
@@ -223,7 +229,8 @@ Which table is which is written in four functions, `admin_reset_operational_tabl
 also adds it to one of them** (re-create that function from its latest text);
 `src/test/integration/adminDatabaseTools331.pg.test.ts` fails until it does.
 On a live database a table in none of them is kept by `data` and deleted by
-`full`.
+`full`. A migration that puts rows in a table of settings also adds the table
+to `admin_reset_shipped_tables` (the same test compares it with a new database).
 
 ## Restore
 

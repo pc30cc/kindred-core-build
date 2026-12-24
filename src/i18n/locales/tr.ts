@@ -8249,7 +8249,7 @@ const tr: TranslationKeys = {
       purgeData: 'Verileri sil',
       purgeDataDesc: 'Operasyonel verileri sil (gorusmeler, kisiler, cagrilar, kullanim...) — kullanicilar, ayarlar, bilgi bankasi ve bakiyeler korunur',
       purgeAll: 'Tum verileri sil',
-      purgeAllDesc: 'Bilgi bankasi, calisma alanlari ve ayarlar dahil her seyi sil — sadece kullanici hesaplari kalir',
+      purgeAllDesc: 'Baştan başla: çalışma alanları, sohbetleri, bilgi bankası, bakiyeler ve anahtarlarıyla birlikte sağlayıcılarınız silinir. Kullanıcı hesapları ve ürünle birlikte gelenler kalır: diller, ad ve adresler, planlar, e-posta şablonları, yasal metinler, izinler ve yapay zekâ fiyatları. Önce veritabanının tamamını indirin.',
       purgeConfirmTitle: 'Veri silmeyi onayla',
       purgeConfirmBody: 'Bu islem geri alinamaz. Devam etmek icin DELETE yazin.',
       cancel: 'Iptal',

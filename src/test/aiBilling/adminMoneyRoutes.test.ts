@@ -133,6 +133,21 @@ describe('a typed price', () => {
   });
 });
 
+describe('a body that does not read', () => {
+  it.each([
+    ['/pricing/rate-cards', { provider: '', modelKey: 'm', components: [] }, ['components', 'provider']],
+    ['/pricing/exchange-rates', { from: 'USD', to: 'IRR' }, ['rate']],
+    ['/pricing/sell-policies', {}, ['multiplier']],
+    ['/workspaces/ws-1/credit', { amount: 1, commandKey: 'cmd-123456' }, ['reason']],
+    ['/runs/run-1/refund', { amount: 1, reason: 'r' }, ['commandKey']],
+  ])('%s: a code that is text, and the fields beside it', async (path, body, fields) => {
+    const res = await call(path, body);
+    expect(res).toMatchObject({ status: 400, body: { error: 'invalid_input' } });
+    expect(Object.keys(res.body.fields).sort()).toEqual(fields);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+});
+
 describe('the health page', () => {
   const mismatches = async () => (await call('/health')).body.validationChecklist.reconciliationMismatchWallets;
 

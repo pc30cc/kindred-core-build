@@ -11,7 +11,7 @@
  *      every mutation audited, gated by router-level middleware.
  */
 
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
@@ -80,6 +80,11 @@ function unitPrice(value: string | number): string | null {
 const positiveAmount = (value: string | number) => positiveDecimal(value, 18, D.toStoredIrr);
 
 /** The current UTC calendar month, the cycle the admin health counts read. */
+/** A body that does not read: the code, and which fields it is about. */
+function invalidInput(res: Response, error: z.ZodError) {
+  return res.status(400).json({ error: 'invalid_input', fields: error.flatten().fieldErrors });
+}
+
 function cycleStart(): string {
   const d = new Date();
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString();
@@ -373,7 +378,7 @@ const rateCardSchema = z.object({
 
 aiBillingRouter.post('/admin/pricing/rate-cards', async (req, res) => {
   const parsed = rateCardSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  if (!parsed.success) return invalidInput(res, parsed.error);
   const components: Array<Record<string, string>> = [];
   for (const c of parsed.data.components) {
     const unit_amount = unitPrice(c.unit_amount);
@@ -465,7 +470,7 @@ aiBillingRouter.post('/admin/pricing/exchange-rates', async (req, res) => {
     rate: z.union([z.string(), z.number()]),
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  if (!parsed.success) return invalidInput(res, parsed.error);
   const rate = positiveDecimal(parsed.data.rate, 12, D.toString); // NUMERIC(24,12)
   if (!rate) return res.status(400).json({ error: 'invalid_rate' });
   try {
@@ -497,7 +502,7 @@ aiBillingRouter.post('/admin/pricing/sell-policies', async (req, res) => {
     overagePolicy: z.enum(['CAP_AND_ABSORB', 'HALT_BILLABLE_EXECUTION']).default('CAP_AND_ABSORB'),
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  if (!parsed.success) return invalidInput(res, parsed.error);
   if (parsed.data.scope === 'WORKSPACE' && !parsed.data.workspaceId) {
     return res.status(400).json({ error: 'workspaceId required for workspace scope' });
   }
@@ -716,7 +721,7 @@ aiBillingRouter.post('/admin/workspaces/:workspaceId/credit', async (req, res) =
     commandKey: z.string().min(6).max(120),
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  if (!parsed.success) return invalidInput(res, parsed.error);
   // Credit is only given here: there is no taking it back with a minus sign.
   const amount = positiveAmount(parsed.data.amount);
   if (!amount) return res.status(400).json({ error: 'invalid_amount' });
@@ -751,7 +756,7 @@ aiBillingRouter.post('/admin/runs/:runId/refund', async (req, res) => {
     commandKey: z.string().min(6).max(120),
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  if (!parsed.success) return invalidInput(res, parsed.error);
   const amount = positiveAmount(parsed.data.amount);
   if (!amount) return res.status(400).json({ error: 'invalid_amount' });
   try {

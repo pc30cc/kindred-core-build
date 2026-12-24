@@ -59,6 +59,12 @@ import {
   Timer,
 } from 'lucide-react';
 
+/** What was refused, and the fields it was refused for (server/routes/aiBilling.ts). */
+class RefusedError extends Error {
+  constructor(message: string, readonly fields: string[]) { super(message); }
+}
+const FIELDS_OF_CODE: Record<string, string[]> = { invalid_price: ['components'], invalid_rate: ['rate'], invalid_multiplier: ['multiplier'] };
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}/api/ai-billing${path}`, {
     credentials: 'include',
@@ -66,7 +72,9 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || body.message || `HTTP ${res.status}`);
+  if (!res.ok) {
+    throw new RefusedError(body.error || body.message || `HTTP ${res.status}`, FIELDS_OF_CODE[body.error] ?? Object.keys(body.fields ?? {}));
+  }
   return body as T;
 }
 
@@ -94,6 +102,27 @@ export default function AiBillingPage() {
     const o = v as Record<string, unknown>;
     if (typeof o.message === 'string') return o.message;
     try { return JSON.stringify(v); } catch { return fallback; }
+  };
+
+  /** A publish that was refused, said with the names its fields have on this page. */
+  const refusal = (err: unknown): string => {
+    const names: Record<string, string> = {
+      provider: t('aiBilling.provider'),
+      modelKey: t('aiBilling.model'),
+      components: `${t('aiBilling.inputPerMillion')}, ${t('aiBilling.outputPerMillion')}`,
+      rate: t('aiBilling.fxManual', { unit: tomanLabel(locale) }),
+      multiplier: t('aiBilling.sellPolicy'),
+    };
+    if (err instanceof RefusedError && err.fields.length) {
+      return t('aiBilling.checkFields', { fields: err.fields.map((f) => names[f] ?? f).join(', ') });
+    }
+    return (err as Error).message;
+  };
+  /** An entry point no text names yet is shown as it is stored. */
+  const entryPoint = (value: unknown): string => {
+    const key = `aiBilling.entryPoints.${txt(value)}`;
+    const label = t(key as TranslationKey);
+    return label === key ? txt(value) : label;
   };
 
   const [loading, setLoading] = useState(true);
@@ -197,7 +226,7 @@ export default function AiBillingPage() {
       setFxRate('');
       void load();
     } catch (err: unknown) {
-      toast.error((err as Error).message);
+      toast.error(refusal(err));
     }
   };
 
@@ -208,7 +237,7 @@ export default function AiBillingPage() {
       setMultiplier('');
       void load();
     } catch (err: unknown) {
-      toast.error((err as Error).message);
+      toast.error(refusal(err));
     }
   };
 
@@ -230,7 +259,7 @@ export default function AiBillingPage() {
       setCard({ provider: '', modelKey: '', input: '', output: '' });
       void load();
     } catch (err: unknown) {
-      toast.error((err as Error).message);
+      toast.error(refusal(err));
     }
   };
 
@@ -639,7 +668,7 @@ export default function AiBillingPage() {
                       {txt(r.workspace_name, '') || shortId(r.workspace_id)}
                     </TableCell>
                     <TableCell data-label={t('aiBilling.entryPoint')} className="text-sm">
-                      {t(`aiBilling.entryPoints.${txt(r.entry_point)}` as TranslationKey, { defaultValue: txt(r.entry_point) })}
+                      {entryPoint(r.entry_point)}
                     </TableCell>
                     <TableCell data-label={t('aiBilling.model')} className="text-sm max-md:[overflow-wrap:anywhere]"><bdi dir="ltr" className="font-mono">{txt(r.primary_model)}</bdi></TableCell>
                     <TableCell data-label={t('aiBilling.status')}><Badge variant="outline" className="font-mono text-[11px]">{txt(r.status)}</Badge></TableCell>

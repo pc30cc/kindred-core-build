@@ -3643,6 +3643,7 @@ const en = {
     subtitle: 'Provider cost, margin, pricing and billing health across all workspaces.',
     enforced: 'Enforced mode',
     modeSaved: 'Billing mode updated',
+    checkFields: 'Not saved. Check: {{fields}}',
     published: 'Published',
     publish: 'Publish',
     current: 'Current',
@@ -3673,6 +3674,10 @@ const en = {
       agent_playground: 'Agent playground',
       agent_test_harness: 'Agent test harness',
       assistant_describe_business: 'Business description (agent setup)',
+      agent_reply_now: 'Agent reply on demand (AI reply now)',
+      operator_say_now: 'Operator message sent through the AI',
+      ai_agent_topic_guard: 'Off-topic guard',
+      brand_radar_ai_visibility: 'Brand Radar AI visibility',
     },
 
     status: 'Status',

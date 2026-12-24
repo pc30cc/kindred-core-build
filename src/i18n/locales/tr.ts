@@ -3630,6 +3630,7 @@ const tr: TranslationKeys = {
     subtitle: 'Tüm çalışma alanlarında sağlayıcı maliyeti, kâr marjı, fiyatlandırma ve fatura sağlığı.',
     enforced: 'Zorunlu mod',
     modeSaved: 'Faturalandırma modu güncellendi',
+    checkFields: 'Kaydedilmedi. Şunları denetleyin: {{fields}}',
     published: 'Yayınlandı',
     publish: 'Yayınla',
     current: 'Mevcut',
@@ -3660,6 +3661,10 @@ const tr: TranslationKeys = {
       agent_playground: 'Asistan deneme alanı',
       agent_test_harness: 'Asistan test çalıştırması',
       assistant_describe_business: 'İşletme tanımı (asistan kurulumu)',
+      agent_reply_now: 'Operatörün istediği asistan yanıtı',
+      operator_say_now: 'Operatör mesajının AI ile gönderilmesi',
+      ai_agent_topic_guard: 'Konu dışı soru denetimi',
+      brand_radar_ai_visibility: 'Marka Radarı AI görünürlüğü',
     },
 
     status: 'Durum',

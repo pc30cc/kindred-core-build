@@ -3626,6 +3626,7 @@ const fa: TranslationKeys = {
     subtitle: 'هزینه ارائه‌دهنده، حاشیه سود، قیمت‌گذاری و سلامت صورتحساب همه فضاهای کاری.',
     enforced: 'حالت اعمال محدودیت',
     modeSaved: 'حالت صورتحساب به‌روزرسانی شد',
+    checkFields: 'ذخیره نشد. این موارد را بررسی کنید: {{fields}}',
     published: 'منتشر شد',
     publish: 'انتشار',
     current: 'مقدار فعلی',
@@ -3656,6 +3657,10 @@ const fa: TranslationKeys = {
       agent_playground: 'محیط آزمایش دستیار',
       agent_test_harness: 'اجرای تست‌های خودکار دستیار',
       assistant_describe_business: 'توصیف خودکار کسب‌وکار (راه‌اندازی دستیار)',
+      agent_reply_now: 'پاسخ دستیار به درخواست اپراتور',
+      operator_say_now: 'ارسال پیام اپراتور با هوش مصنوعی',
+      ai_agent_topic_guard: 'تشخیص پرسش‌های خارج از موضوع',
+      brand_radar_ai_visibility: 'دیده‌پذیری هوش مصنوعی در رادار برند',
     },
 
     status: 'وضعیت',

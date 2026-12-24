@@ -59,7 +59,7 @@ export type ProviderOperationRecord = {
   workspace_id: string;
   integration_id: string | null;
   installation_id: string | null;
-  request: Record<string, any>;
+  request: Record<string, unknown>;
 };
 
 /**
@@ -73,11 +73,11 @@ export type CredentialPurpose = 'use' | 'disconnect';
 
 export type OperationContext = {
   /** Authenticated JSON POST to Core. Throws on non-2xx. */
-  corePost: (path: string, body: unknown) => Promise<any>;
+  corePost: <T = unknown>(path: string, body: unknown) => Promise<T>;
   /** Authenticated GET to Core. Throws on non-2xx. */
-  coreGet: (path: string) => Promise<any>;
+  coreGet: <T = unknown>(path: string) => Promise<T>;
   /** Streams raw provider bytes to Core over the internal boundary. */
-  coreUpload: (path: string, bytes: Uint8Array, contentType: string) => Promise<any>;
+  coreUpload: <T = unknown>(path: string, bytes: Uint8Array, contentType: string) => Promise<T>;
   /**
    * Decrypts a credential for an integration. Never leaves the worker.
    * `refused`: one the provider did not take, where it can be renewed (X).
@@ -193,7 +193,7 @@ async function report(
   ctx: OperationContext,
   operation: ProviderOperationRecord,
   body: Record<string, unknown>,
-): Promise<any> {
+): Promise<{ ok?: boolean; rollback?: boolean } | null> {
   return ctx.corePost('/internal/channels/operation-result', {
     operation_id: operation.id,
     ...body,
@@ -438,7 +438,12 @@ async function runProfileSync(ctx: OperationContext, operation: ProviderOperatio
   const provider = descriptorFor(operation);
   const api = botApiFor(provider);
   const token = await credential(ctx, provider, integrationId, 'live');
-  const profile = ((operation.request as any)?.profile ?? {}) as any;
+  const profile = (operation.request?.profile ?? {}) as {
+    name?: unknown;
+    short_description?: unknown;
+    description?: unknown;
+    commands?: Array<{ command: string; description: string }>;
+  };
   const applied: string[] = [];
   // Providers without a bot-profile API (Bale) silently skip those fields
   // instead of failing the whole sync — commands still apply.
@@ -479,10 +484,13 @@ async function runMediaFetch(ctx: OperationContext, operation: ProviderOperation
   const descriptor = descriptorFor(operation);
   const api = botApiFor(descriptor);
   const token = await credential(ctx, descriptor, integrationId, 'live');
-  const request = (operation.request ?? {}) as any;
+  const request = (operation.request ?? {}) as {
+    max_bytes?: unknown;
+    attachments?: Array<{ file_id?: unknown; kind?: unknown; file_name?: unknown; mime_type?: unknown } | null>;
+  };
   const maxBytes = Number(request.max_bytes ?? 25 * 1024 * 1024);
-  const attachments: any[] = Array.isArray(request.attachments) ? request.attachments : [];
-  const outcomes: any[] = [];
+  const attachments = Array.isArray(request.attachments) ? request.attachments : [];
+  const outcomes: unknown[] = [];
 
   for (const attachment of attachments) {
     const fileId = String(attachment?.file_id ?? '');
@@ -503,7 +511,7 @@ async function runMediaFetch(ctx: OperationContext, operation: ProviderOperation
       if (attachment?.file_name) query.set('file_name', String(attachment.file_name));
       if (attachment?.mime_type) query.set('mime_type', String(attachment.mime_type));
 
-      const response = await ctx.coreUpload(
+      const response = await ctx.coreUpload<{ outcome?: unknown } | null>(
         `/internal/channels/media-ingest?${query.toString()}`,
         bytes,
         'application/octet-stream',
@@ -522,22 +530,21 @@ async function runAvatarFetch(ctx: OperationContext, operation: ProviderOperatio
   const provider = descriptorFor(operation);
   const api = botApiFor(provider);
   const token = await credential(ctx, provider, integrationId, 'live');
-  const request = (operation.request ?? {}) as any;
+  const request = operation.request ?? {};
   const userId = String(request.telegram_user_id ?? request.bot_user_id ?? '');
   const maxBytes = Number(request.max_bytes ?? 2 * 1024 * 1024);
 
+  const profile = userId && api.getUserProfile ? await api.getUserProfile(token, userId) : null;
+  // Reported whatever becomes of the photo; empty when the provider did not say.
+  const who = api.getUserProfile ? { name: profile?.name ?? null, username: profile?.username ?? null } : {};
+
   try {
-    const fileId =
-      userId && provider.supportsUserProfilePhotos
-        ? await api.getUserProfilePhotoFileId(token, userId)
-        : null;
-    if (!fileId) {
-      await report(ctx, operation, { status: 'succeeded', result: { no_photo: true } });
-      return;
-    }
-    const meta = await api.getFile(token, fileId);
-    if (meta.file_size && meta.file_size > maxBytes) {
-      await report(ctx, operation, { status: 'succeeded', result: { no_photo: true } });
+    let fileId: string | null = null;
+    if (api.getUserProfile) fileId = profile?.photo ?? null;
+    else if (userId && provider.supportsUserProfilePhotos) fileId = await api.getUserProfilePhotoFileId(token, userId);
+    const meta = fileId ? await api.getFile(token, fileId) : null;
+    if (!meta || (meta.file_size && meta.file_size > maxBytes)) {
+      await report(ctx, operation, { status: 'succeeded', result: { ...who, no_photo: true } });
       return;
     }
     const bytes = await api.downloadFile(token, meta.file_path, maxBytes);
@@ -547,18 +554,35 @@ async function runAvatarFetch(ctx: OperationContext, operation: ProviderOperatio
       file_key_hint: `${userId}-${fileId.slice(-12)}`,
     });
     await ctx.coreUpload(`/internal/channels/media-ingest?${query.toString()}`, bytes, 'image/jpeg');
-    await report(ctx, operation, { status: 'succeeded', result: { stored: true } });
+    await report(ctx, operation, { status: 'succeeded', result: { ...who, stored: true } });
   } catch (err) {
+    if (profile) {
+      await report(ctx, operation, { status: 'succeeded', result: who });
+      return;
+    }
     await report(ctx, operation, { status: 'failed', ...fail(provider, err, 'provider_operation_failed') });
   }
 }
 
 // ── bot UI actions (menus, edits, callback acks) ──────────────────────
 
+/** One action as `serializeAction` of server/services/channels/providerActions.ts writes it. */
+type OutboundAction = {
+  kind?: string;
+  chat_id?: string | number;
+  message_id?: number;
+  callback_query_id?: string;
+  text?: string | null;
+  parse_mode?: string | null;
+  reply_markup?: Record<string, unknown> | null;
+  typing?: boolean;
+  send_on_edit_failure?: boolean;
+};
+
 export async function executeOutboundActions(
   ctx: OperationContext,
   integrationId: string,
-  actions: any[],
+  actions: OutboundAction[],
   providerId = 'telegram',
 ): Promise<void> {
   const provider = descriptorFor({ provider: providerId });
@@ -569,11 +593,7 @@ export async function executeOutboundActions(
     const kind = String(action?.kind ?? '');
     // Providers that ignore `parse_mode` (Bale) must never receive markup —
     // flatten it here, once, for every outbound screen.
-    const rendered = renderBotText(
-      provider.id,
-      String(action?.text ?? ''),
-      (action?.parse_mode as string | undefined) ?? undefined,
-    );
+    const rendered = renderBotText(provider.id, String(action?.text ?? ''), action?.parse_mode ?? undefined);
     const text = rendered.text;
     const parseMode = rendered.parseMode as 'HTML' | 'MarkdownV2' | undefined;
     try {

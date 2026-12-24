@@ -7,7 +7,30 @@
  * lock, AI ownership, contact enrichment) stays provider-neutral.
  */
 
-type BotUpdate = Record<string, any>;
+import type { MessageNotice } from '../messageParts.js';
+import type { BotUpdate } from '../telegram/normalize.js';
+
+/** The part of Meta's webhook body that is read here; nothing in it is taken on trust. */
+type WebhookBody = { entry?: Array<{ messaging?: MessagingEvent[]; standby?: MessagingEvent[] } | null> };
+type MessagingEvent = {
+  sender?: { id?: unknown };
+  timestamp?: unknown;
+  read?: unknown;
+  delivery?: unknown;
+  reaction?: unknown;
+  postback?: { mid?: unknown; payload?: unknown; title?: unknown };
+  message?: {
+    mid?: unknown;
+    text?: unknown;
+    is_echo?: unknown;
+    is_deleted?: unknown;
+    quick_reply?: { payload?: unknown };
+    reply_to?: { story?: { url?: unknown } };
+    attachments?: Array<{ type?: unknown; payload?: { url?: unknown } | null } | null>;
+  };
+};
+
+const listOf = <T>(value: T[] | null | undefined): T[] => (Array.isArray(value) ? value : []);
 
 /** Stable numeric-ish message id for an opaque Instagram message id. */
 function shortMessageId(mid: string): number {
@@ -21,12 +44,25 @@ const ATTACHMENT_KINDS: Record<string, string> = {
   video: 'video',
   audio: 'audio',
   file: 'document',
-  // Stories/reels shares carry a CDN url too; treat them as photos so the
-  // media pipeline can archive them.
-  story_mention: 'photo',
+  // A post somebody passed on: its picture, or its film. `share` is what it
+  // was called until February 2026.
+  ig_post: 'photo',
   share: 'photo',
   ig_reel: 'video',
+  reel: 'video',
 };
+
+/** A story: Meta forbids keeping its picture, so the message links to it. */
+const STORY_KINDS: Record<string, 'story_mention' | 'story_shared'> = {
+  story_mention: 'story_mention',
+  story: 'story_shared',
+  ig_story: 'story_shared',
+};
+
+/** An address of the web, or null: what an operator is shown to open is never anything else. */
+function webLink(value: unknown): string | null {
+  return typeof value === 'string' && /^https:\/\/\S+$/i.test(value) ? value : null;
+}
 
 /**
  * Expands one Meta webhook body into zero or more Bot-API updates.
@@ -34,18 +70,11 @@ const ATTACHMENT_KINDS: Record<string, string> = {
  * Echoes (messages the business itself sent), reads, deliveries and
  * reactions carry no inbound conversational content and are dropped.
  */
-export function instagramToBotUpdates(payload: Record<string, any>): BotUpdate[] {
+export function instagramToBotUpdates(payload: Record<string, unknown>): BotUpdate[] {
   const updates: BotUpdate[] = [];
-  const entries: any[] = Array.isArray(payload?.entry) ? payload.entry : [];
 
-  for (const entry of entries) {
-    const events: any[] = Array.isArray(entry?.messaging)
-      ? entry.messaging
-      : Array.isArray(entry?.standby)
-        ? entry.standby
-        : [];
-
-    for (const event of events) {
+  for (const entry of listOf((payload as WebhookBody | null)?.entry)) {
+    for (const event of listOf(entry?.messaging ?? entry?.standby)) {
       const senderId = String(event?.sender?.id ?? '');
       if (!senderId) continue;
       if (event?.message?.is_echo || event?.read || event?.delivery || event?.reaction) continue;
@@ -54,10 +83,12 @@ export function instagramToBotUpdates(payload: Record<string, any>): BotUpdate[]
       const messageId = mid ? shortMessageId(mid) : Math.floor(Date.now() / 1000);
       const date = event?.timestamp ? Math.floor(Number(event.timestamp) / 1000) : Math.floor(Date.now() / 1000);
 
+      // The event names nobody: the Channels Worker asks for the customer's
+      // name with their photo (telegram/avatarSync.ts).
       const from = {
         id: senderId,
         is_bot: false,
-        first_name: senderId,
+        first_name: undefined,
         last_name: undefined,
         username: undefined,
         language_code: undefined,
@@ -82,34 +113,42 @@ export function instagramToBotUpdates(payload: Record<string, any>): BotUpdate[]
         continue;
       }
 
-      const attachments: Record<string, any> = {};
-      const list: any[] = Array.isArray(event?.message?.attachments) ? event.message.attachments : [];
-      for (const attachment of list) {
-        const target = ATTACHMENT_KINDS[String(attachment?.type ?? '').toLowerCase()];
-        const url = attachment?.payload?.url ? String(attachment.payload.url) : null;
+      const message = event?.message;
+      const answeredStory = webLink(message?.reply_to?.story?.url);
+      let notice: MessageNotice | null = answeredStory ? { kind: 'story_reply', url: answeredStory } : null;
+
+      let text = message?.text ? String(message.text) : null;
+
+      // One message may carry several files; the envelope below has room for
+      // one of a kind, so each after the first is a message of its own.
+      const files: Array<Record<string, unknown>> = [];
+      for (const attachment of listOf(message?.attachments)) {
+        const kind = String(attachment?.type ?? '').toLowerCase();
+        const target = ATTACHMENT_KINDS[kind];
+        const url = webLink(attachment?.payload?.url);
+        if (kind === 'like_heart') text ??= '❤️';
+        if (url && STORY_KINDS[kind]) notice = { kind: STORY_KINDS[kind], url };
         if (!target || !url) continue;
         // Instagram media arrives as an absolute CDN url; the url itself is
         // the file reference (see `channels/providers/instagram/client.ts`).
-        if (target === 'photo') {
-          attachments.photo = [{ file_id: url, file_size: null }];
-        } else {
-          attachments[target] = { file_id: url, mime_type: null, file_name: null, file_size: null };
-        }
+        files.push(target === 'photo'
+          ? { photo: [{ file_id: url, file_size: null }] }
+          : { [target]: { file_id: url, mime_type: null, file_name: null, file_size: null } });
       }
 
-      const text = event?.message?.text ? String(event.message.text) : null;
-      if (!text && Object.keys(attachments).length === 0) continue;
+      if (!text && !notice && !files.length) {
+        // What Instagram keeps from us, or has only just added: the team is
+        // told that something came. A message taken back is not one.
+        if (!mid || !message || message.is_deleted) continue;
+        notice = { kind: 'unsupported' };
+      }
 
-      updates.push({
-        update_id: `${mid || messageId}`,
-        message: {
-          message_id: messageId,
-          from,
-          chat,
-          date,
-          ...(text ? { text } : {}),
-          ...attachments,
-        },
+      const first = { ...(text ? { text } : {}), ...(notice ? { notice } : {}), ...files[0] };
+      [first, ...files.slice(1)].forEach((content, index) => {
+        updates.push({
+          update_id: `${mid || messageId}${index ? `:${index + 1}` : ''}`,
+          message: { message_id: messageId, from, chat, date, ...content },
+        });
       });
     }
   }

@@ -58,7 +58,9 @@ export async function applyProviderDeliveryStatuses(
         .limit(2);
       if (error) throw new Error(error.message);
 
-      const message = (rows ?? [])[0] as any;
+      const message = (rows ?? [])[0] as
+        | { id: string; conversation_id: string; metadata: Record<string, unknown> | null }
+        | undefined;
       if (!message) {
         outcomes.push('unknown_message');
         continue;
@@ -71,12 +73,12 @@ export async function applyProviderDeliveryStatuses(
         .select('id, workspace_id')
         .eq('id', message.conversation_id)
         .maybeSingle();
-      if (!conversation || (conversation as any).workspace_id !== input.workspaceId) {
+      if (!conversation || (conversation as { workspace_id: string }).workspace_id !== input.workspaceId) {
         outcomes.push('unknown_message');
         continue;
       }
 
-      const previousMetadata = ((message.metadata ?? {}) as Record<string, unknown>);
+      const previousMetadata = message.metadata ?? {};
       const transition = resolveDeliveryTransition(
         previousMetadata.channel_delivery as string | undefined,
         status.status,
@@ -127,7 +129,7 @@ export async function applyProviderDeliveryStatuses(
           reason: 'outbound_delivery_failed',
           message_id: message.id,
           updated_at: new Date().toISOString(),
-        } as any);
+        });
         await recordOutboundRefusal(config, input.integrationId, `${input.provider}_${status.errorCode}`);
       } else {
         outcomes.push('applied');

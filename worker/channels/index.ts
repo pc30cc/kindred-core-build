@@ -1363,7 +1363,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
     // ── Bot UI: menus, inline edits, callback acknowledgements ────────
     case 'provider_outbound_action': {
       if (!job.integration_id) throw Object.assign(new Error('action job without integration'), { permanent: true });
-      const actions: unknown[] = Array.isArray(payload.actions) ? payload.actions : [];
+      const actions = Array.isArray(payload.actions) ? payload.actions : [];
       if (!actions.length) return;
       const sending: OperationContext = {
         ...operationContext(),

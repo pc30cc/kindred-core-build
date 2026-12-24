@@ -96,6 +96,14 @@ export type BotApi = {
   setMyDescription(credential: BotCredential, value: string): Promise<void>;
   setMyCommands(credential: BotCredential, commands: Array<{ command: string; description: string }>): Promise<void>;
   getUserProfilePhotoFileId(credential: BotCredential, userId: string | number): Promise<string | null>;
+  /**
+   * Who a customer is, in one question, where a message does not say
+   * (`messagesNameSender` of botProviders.ts); null when it is not told.
+   */
+  getUserProfile?(
+    credential: BotCredential,
+    userId: string | number,
+  ): Promise<{ name: string | null; username: string | null; photo: string | null } | null>;
 };
 
 const TELEGRAM_API: BotApi = {
@@ -161,7 +169,8 @@ const INSTAGRAM_API: BotApi = {
   setMyShortDescription: async () => instagram.setMyShortDescription(),
   setMyDescription: async () => instagram.setMyDescription(),
   setMyCommands: async () => instagram.setMyCommands(),
-  getUserProfilePhotoFileId: instagram.getUserProfilePhotoFileId,
+  getUserProfilePhotoFileId: async (c, userId) => (await instagram.getUserProfile(c, userId))?.photo ?? null,
+  getUserProfile: instagram.getUserProfile,
 };
 
 const X_API: BotApi = {

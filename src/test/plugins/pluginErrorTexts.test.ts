@@ -83,7 +83,7 @@ const NO_WORDS_NEEDED: Record<string, readonly string[]> = {
     'storage_mb_limit_reached', 'too_large', 'upload_failed',
   ],
   'Not a refusal: how a store was chosen, what a delivery report changed, what an open Inbox is told.': [
-    'already_terminal', 'attachments_updated', 'not_failable', 'only_one', 'other_site', 'out_of_order', 'outbound_delivery_failed',
+    'already_terminal', 'attachments_updated', 'contact_updated', 'not_failable', 'only_one', 'other_site', 'out_of_order', 'outbound_delivery_failed',
     'page_origin', 'switched_off',
   ],
 };

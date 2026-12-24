@@ -79,6 +79,7 @@ import { Zap } from 'lucide-react';
 import { OperatorSilhouette, WorkspaceGlyph } from '@/components/ui/avatar-glyphs';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { MessageAttachmentView, humanSize } from '@/components/inbox/MessageAttachmentView';
+import { MessageText } from '@/components/inbox/MessageText';
 import { ChannelBadge, ChannelIdentityCard, resolveChannelKey } from '@/components/inbox/ChannelBadge';
 import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
 import { ContactDrawer } from '@/features/contacts/ContactDrawer';
@@ -2640,7 +2641,7 @@ export default function InboxPage() {
                             // interface only (I-04), so an order code «A1234»
                             // stays copyable.
                             return raw ? (
-                              <p data-latin-digits="" className={cn((msg as { attachment?: unknown }).attachment ? 'mt-2' : '', 'whitespace-pre-wrap break-words')}>{raw}</p>
+                              <p data-latin-digits="" className={cn((msg as { attachment?: unknown }).attachment ? 'mt-2' : '', 'whitespace-pre-wrap break-words')}><MessageText text={raw} /></p>
                             ) : null;
                           }
                           const qText = quoteLines.join('\n').trim();
@@ -2658,7 +2659,7 @@ export default function InboxPage() {
                                 {qAuthor && <div data-latin-digits="" className="font-semibold text-[11px] mb-0.5 opacity-90">{qAuthor}</div>}
                                 <div data-latin-digits="" className="line-clamp-3 whitespace-pre-wrap break-words">{qBody}</div>
                               </div>
-                              {rest && <p data-latin-digits="" className="whitespace-pre-wrap break-words">{rest}</p>}
+                              {rest && <p data-latin-digits="" className="whitespace-pre-wrap break-words"><MessageText text={rest} /></p>}
                             </>
                           );
                         })()}

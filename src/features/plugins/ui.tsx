@@ -141,7 +141,7 @@ export function CopyField({ label, value, hint, className }: { label: string; va
  * that shows it; codes and keys are left to right with Latin digits in every
  * language, and no password manager is asked to keep them.
  */
-export function ConnectField({ label, value, onChange, hint, error, secret = false, optional = false, placeholder, inputMode, maxLength, disabled }: {
+export function ConnectField({ label, value, onChange, hint, error, secret = false, optional = false, recommended = false, placeholder, inputMode, maxLength, disabled }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
@@ -149,6 +149,8 @@ export function ConnectField({ label, value, onChange, hint, error, secret = fal
   error?: string | null;
   secret?: boolean;
   optional?: boolean;
+  /** Not required, but the connection is worse off without it: said instead of "optional". */
+  recommended?: boolean;
   placeholder?: string;
   inputMode?: 'text' | 'numeric';
   maxLength?: number;
@@ -162,7 +164,9 @@ export function ConnectField({ label, value, onChange, hint, error, secret = fal
     <div className="space-y-1.5">
       <Label htmlFor={id}>
         {label}
-        {optional && <span className="ms-1 font-normal text-muted-foreground">({t('plugins.field.optional')})</span>}
+        {(optional || recommended) && (
+          <span className="ms-1 font-normal text-muted-foreground">({t(recommended ? 'plugins.field.recommended' : 'plugins.field.optional')})</span>
+        )}
       </Label>
       <div className="relative">
         <Input

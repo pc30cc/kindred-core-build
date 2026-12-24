@@ -77,7 +77,7 @@ const guide: PluginGuide = {
       title: 'Botun bağlantısını müşterilerinize verin',
       body: [
         'Bağlantıyı web sitenize, Instagram profilinize, e-posta imzanıza ve kartvizitinize ekleyin.',
-        'Botun adını ve açıklamasını bu sayfanın **Bot profili** bölümünde tamamlayın. Fotoğrafını BotFather’da `/setuserpic` komutuyla koyarsınız.',
+        'Botun adını ve açıklamasını bu sayfanın **Profil** bölümünde tamamlayın. Fotoğrafını BotFather’da `/setuserpic` komutuyla koyarsınız.',
       ],
     },
   ],
@@ -100,7 +100,7 @@ const guide: PluginGuide = {
     'Önce müşterinin bota yazması gerekir. Telegram, botların sohbet başlatmasına izin vermez.',
     'Müşteriden 20 MB’a kadar fotoğraf, ses, MP4 video, PDF ve metin dosyası gelir; bu sınırı botlar için Telegram koyar. Word, Excel ve zip dosyaları gelmez; sohbette yalnızca müşterinin bir dosya gönderdiği yazar.',
     'Gelen Kutusu’ndan 10 MB’a kadar görsel, 25 MB’a kadar PDF ve metin dosyası gönderebilirsiniz.',
-    'Çıkartma, konum, kişi kartı, anket ve yuvarlak video mesajları Gelen Kutusu’na gelmez.',
+    'Çıkartma sabit bir görsel, konum haritayı açan bir bağlantı, kişi kartı ve anket ise metin olarak gelir. Canlı konumun yalnızca başladığı noktayı görürsünüz.',
     'Bot, her müşteriyle özel sohbet içindir. Gruplara eklemeyin.',
     'Bir çalışma alanına bir Telegram botu bağlanır ve bir bot yalnızca bir çalışma alanında çalışır.',
   ],
@@ -154,7 +154,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Botun adını ve fotoğrafını nereden değiştiririm?',
-      body: 'Adı ve açıklamayı bu sayfanın **Bot profili** bölümünden. Fotoğrafı BotFather’dan: `/setuserpic` komutunu gönderin, botu seçin ve fotoğrafı yollayın.',
+      body: 'Adı ve açıklamayı bu sayfanın **Profil** bölümünden. Fotoğrafı BotFather’dan: `/setuserpic` komutunu gönderin, botu seçin ve fotoğrafı yollayın.',
     },
     {
       title: 'Müşteriler menüyü nasıl açar?',

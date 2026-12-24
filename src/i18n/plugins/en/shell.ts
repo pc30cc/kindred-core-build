@@ -77,7 +77,7 @@ export const pluginsShellEn = {
     connection: 'Connection',
     messages: 'Messages',
     menu: 'Menu',
-    profile: 'Bot profile',
+    profile: 'Profile',
     activity: 'Activity',
     guide: 'Guide',
   },
@@ -151,7 +151,7 @@ export const pluginsShellEn = {
     requirements: 'Before you start',
     steps: 'Step by step',
     check: 'How to know it works',
-    hideChat: 'Hide the chat on your store',
+    hideChat: 'Hide the chat on your site',
     update: 'Updating',
     turnOff: 'When you switch it off',
     remove: 'When you remove it',
@@ -170,6 +170,7 @@ export const pluginsShellEn = {
     hide: 'Hide',
     required: 'Fill this in',
     optional: 'optional',
+    recommended: 'recommended',
   },
   /** Super Admin → Plugins reads these too. */
   category: {

@@ -328,7 +328,7 @@ export const pluginsChannelsFa: typeof pluginsChannelsEn = {
     field: {
       clientId: {
         label: 'Client ID',
-        hint: 'در اپ شما در ایکس، در **Keys and tokens** و بخش OAuth 2.0.',
+        hint: 'در اپ شما در ایکس، در **Keys and tokens** و بخش `OAuth 2.0`.',
       },
       clientSecret: {
         label: 'Client Secret',

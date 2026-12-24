@@ -25,6 +25,7 @@ interface CredentialField {
   valid: (value: string) => boolean;
   secret?: boolean;
   optional?: boolean;
+  recommended?: boolean;
   numeric?: boolean;
   maxLength: number;
 }
@@ -43,7 +44,7 @@ function fieldsOf(provider: BotProviderId): readonly CredentialField[] {
         { key: 'phone_number_id', valid: isId, numeric: true, maxLength: 64 },
         { key: 'business_account_id', valid: isId, numeric: true, maxLength: 64 },
         { key: 'access_token', valid: isAccessToken, secret: true, maxLength: 512 },
-        { key: 'app_secret', valid: isAppSecret, secret: true, optional: true, maxLength: 256 },
+        { key: 'app_secret', valid: isAppSecret, secret: true, optional: true, recommended: true, maxLength: 256 },
         { key: 'pin', valid: (value) => /^\d{6}$/.test(value), secret: true, optional: true, numeric: true, maxLength: 6 },
       ];
     case 'instagram_graph':
@@ -51,7 +52,7 @@ function fieldsOf(provider: BotProviderId): readonly CredentialField[] {
         { key: 'ig_account_id', valid: isId, numeric: true, maxLength: 64 },
         { key: 'access_token', valid: isAccessToken, secret: true, maxLength: 512 },
         { key: 'page_id', valid: isId, optional: true, numeric: true, maxLength: 64 },
-        { key: 'app_secret', valid: isAppSecret, secret: true, optional: true, maxLength: 256 },
+        { key: 'app_secret', valid: isAppSecret, secret: true, optional: true, recommended: true, maxLength: 256 },
       ];
     default:
       return [{ key: 'bot_token', valid: (value) => value.length <= 200 && bot.tokenPattern.test(value), secret: true, maxLength: 200 }];
@@ -113,6 +114,7 @@ export function CredentialForm({ provider, name, connect, submitLabel, typed, di
           onChange={(value) => setValues((current) => ({ ...current, [field.key]: value }))}
           secret={field.secret}
           optional={field.optional}
+          recommended={field.recommended}
           inputMode={field.numeric ? 'numeric' : undefined}
           maxLength={field.maxLength}
           disabled={busy || disabled}

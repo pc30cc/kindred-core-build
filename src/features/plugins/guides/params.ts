@@ -11,7 +11,11 @@ import type { PluginGuideParams } from './types';
 export function guideParamsOf(pluginId: string, locale: Locale): PluginGuideParams {
   switch (pluginId) {
     case 'woocommerce':
-      return { appUrl: window.location.origin, label: COMMERCE_PLUGIN_NAMES.wooCommerce[locale] };
+      return {
+        appUrl: window.location.origin,
+        label: COMMERCE_PLUGIN_NAMES.wooCommerce[locale],
+        labelLatin: COMMERCE_PLUGIN_NAMES.wooCommerce.en,
+      };
     case 'whmcs':
       return {
         label: COMMERCE_PLUGIN_NAMES.whmcs[locale],

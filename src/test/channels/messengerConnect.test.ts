@@ -469,6 +469,24 @@ describe('an Instagram account', () => {
     expect(Math.max(...parts.map((part) => Buffer.byteLength(part)))).toBeLessThanOrEqual(1000);
     expect(parts.join(' ').split(' ')).toEqual(words);
   });
+
+  it('gives its customers their names, and a worker from before the names is asked again', async () => {
+    const db = stackDb.client();
+    await db.from('contacts').insert({ id: 'c-1', workspace_id: WORKSPACE, name: null, metadata: { channel_user_id: '900', channel_first_name: null } });
+    const answer = async (result: Row) => {
+      const { data } = await db.from('channel_provider_operations').insert({
+        workspace_id: WORKSPACE, provider: 'instagram', operation: 'avatar_fetch', status: 'running', request: { contact_id: 'c-1' },
+      }).select().single();
+      expect((await internal('operation-result', { operation_id: (data as Row).id, status: 'succeeded', result })).status).toBe(200);
+      return stackDb.rows('contacts')[0];
+    };
+    const before = await answer({ no_photo: true });
+    expect(before.name).toBeNull();
+    expect(before.metadata).not.toHaveProperty('channel_profile_at');
+    expect(await answer({ no_photo: true, name: 'Sara', username: 'sara.k' })).toMatchObject({
+      name: 'Sara', metadata: { channel_username: 'sara.k', channel_profile_at: expect.any(String) },
+    });
+  });
 });
 
 // ── X: nothing calls us, so there is no address to compare ────────────

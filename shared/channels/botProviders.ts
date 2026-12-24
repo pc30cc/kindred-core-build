@@ -54,6 +54,11 @@ export type BotProviderDescriptor = {
   /** `getUserProfilePhotos` exists (contact avatar enrichment). */
   supportsUserProfilePhotos: boolean;
   /**
+   * A message says who wrote it. Instagram's carries an id only: the Channels
+   * Worker asks for the name along with the photo.
+   */
+  messagesNameSender: boolean;
+  /**
    * `parse_mode: 'HTML'` is honoured. Bale ignores it and shows the raw tags,
    * so text destined for it must be flattened to plain text first.
    */
@@ -111,6 +116,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     supportsCommands: true,
     supportsChatAction: true,
     supportsUserProfilePhotos: true,
+    messagesNameSender: true,
     supportsHtmlFormatting: true,
     textFormat: 'html',
     supportsWebhookRegistration: true,
@@ -134,6 +140,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     supportsCommands: true,
     supportsChatAction: true,
     supportsUserProfilePhotos: true,
+    messagesNameSender: true,
     supportsHtmlFormatting: false,
     textFormat: 'plain',
     supportsWebhookRegistration: true,
@@ -164,6 +171,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     supportsCommands: false,
     supportsChatAction: true,
     supportsUserProfilePhotos: false,
+    messagesNameSender: true,
     supportsHtmlFormatting: false,
     textFormat: 'whatsapp',
     supportsWebhookRegistration: false,
@@ -198,6 +206,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     supportsChatAction: true,
     // `GET /{igsid}?fields=profile_pic` returns the contact avatar.
     supportsUserProfilePhotos: true,
+    messagesNameSender: false,
     supportsHtmlFormatting: false,
     textFormat: 'plain',
     // Webhooks are subscribed once in the Meta app dashboard.
@@ -229,6 +238,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     supportsChatAction: false,
     // `GET /2/users/:id?user.fields=profile_image_url` returns an avatar URL.
     supportsUserProfilePhotos: true,
+    messagesNameSender: true,
     supportsHtmlFormatting: false,
     textFormat: 'plain',
     supportsWebhookRegistration: false,

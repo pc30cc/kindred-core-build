@@ -27,8 +27,10 @@ import { channelThreadKey } from './threadKey.js';
 import { insertContactWithVisitorCode } from '../widget/visitorCode.js';
 import { anonCodeFrom } from '../widget/anonymousContact.js';
 import { justClosedForInactivity, reopenAfterIdleCloseRace } from '../idleCloseRace.js';
-import { isBotProvider } from '../../../shared/channels/botProviders.js';
+import { botProvider, isBotProvider } from '../../../shared/channels/botProviders.js';
 import { INACTIVITY_CLOSE_CHANNEL_RACE_GRACE_SECONDS } from '../../../shared/inactivityClose.js';
+import type { MessageNotice } from './messageParts.js';
+import { mayTakeMessengerName, messengerName, type NamedByMessenger } from './customerName.js';
 
 export type NormalizedInboundMessage = {
   provider: string;
@@ -39,6 +41,11 @@ export type NormalizedInboundMessage = {
   /** Provider-side conversation/chat id. */
   externalChatId: string;
   externalUserId: string | null;
+  /**
+   * The provider's own id of the same person, where `externalUserId` is not
+   * always the same (WhatsApp: a number, which a customer may hide).
+   */
+  externalUserRef?: string | null;
   senderName: string | null;
   senderUsername: string | null;
   senderLanguage: string | null;
@@ -52,6 +59,8 @@ export type NormalizedInboundMessage = {
   } | null;
   text: string;
   attachments?: Array<{ fileId: string; kind: string; fileName?: string | null; mimeType?: string | null; size?: number | null }>;
+  /** What the message needs said about it, in the operators' language (messageParts.ts). */
+  notice?: MessageNotice | null;
   sentAt: string | null;
 };
 
@@ -79,40 +88,60 @@ async function ensureChannelContact(
   input: NormalizedInboundMessage,
 ): Promise<string | null> {
   const identityKey = `${input.provider}:${input.externalUserId ?? input.externalChatId}`;
+  // Where a message does not say who wrote it, the name comes later, with the
+  // photo (telegram/avatarSync.ts), and a next message must not take it away.
+  const named = !isBotProvider(input.provider) || botProvider(input.provider).messagesNameSender;
+  const userRef = input.externalUserRef ?? null;
 
-  const channelMetadata = {
-    source: input.provider,
-    channel: input.provider,
+  const address = {
     channel_identity: identityKey,
     channel_user_id: input.externalUserId,
     channel_chat_id: input.externalChatId,
+  };
+  const about = {
+    source: input.provider,
+    channel: input.provider,
+    ...(userRef ? { channel_user_ref: userRef } : {}),
+    channel_chat_type: input.senderProfile?.chatType ?? null,
+  };
+  const names = {
     channel_username: input.senderUsername,
     channel_language: input.senderLanguage,
     channel_first_name: input.senderProfile?.firstName ?? null,
     channel_last_name: input.senderProfile?.lastName ?? null,
     channel_is_premium: input.senderProfile?.isPremium ?? false,
-    channel_chat_type: input.senderProfile?.chatType ?? null,
   };
 
-  const { data: existing } = await sb
+  const contactWith = (metadata: Record<string, unknown>) => sb
     .from('contacts')
     .select('id, name, metadata')
     .eq('workspace_id', input.workspaceId)
-    .contains('metadata', { channel_identity: identityKey })
+    .contains('metadata', metadata)
     .limit(1)
     .maybeSingle();
+  let keepsAddress = false;
+  let { data: existing } = await contactWith({ channel_identity: identityKey });
+  if (!existing?.id && userRef) {
+    // The same person under their other id: a WhatsApp number hidden since
+    // the last message, or shown for the first time. Of the two, the contact
+    // keeps the number.
+    ({ data: existing } = await contactWith({ channel: input.provider, channel_user_ref: userRef }));
+    keepsAddress = userRef === input.externalUserId;
+  }
+  const nextName = messengerName(input.senderName, input.senderUsername);
   if (existing?.id) {
-    const row = existing as { id: string; name: string | null; metadata: Record<string, unknown> | null };
+    const row = existing as NamedByMessenger & { id: string };
     // Keep the provider-side identity fresh (renames, new @username, locale)
     // — writing only when something actually changed. This ran on every
     // inbound message from a known sender and almost always rewrote the row
     // with the name and metadata it already had. Each channel field is
     // compared exactly as the merge below would store it (a field that is now
     // undefined drops out of the stored JSON, so it counts as a change).
-    const nextName =
-      input.senderName || (input.senderUsername ? `@${input.senderUsername}` : null);
     const prevMetadata = row.metadata || {};
-    const nameChanged = !!nextName && nextName !== row.name;
+    const channelMetadata: Record<string, unknown> = {
+      ...(keepsAddress ? {} : address), ...about, ...(named ? names : {}),
+    };
+    const nameChanged = mayTakeMessengerName(row, nextName, input.externalUserId);
     const metadataChanged = Object.entries(channelMetadata).some(([key, value]) => prevMetadata[key] !== value);
     if (nameChanged || metadataChanged) {
       await sb
@@ -128,11 +157,13 @@ async function ensureChannelContact(
 
   const buildPayload = (visitorCode: string | null) => ({
     workspace_id: input.workspaceId,
-    name: input.senderName || (input.senderUsername ? `@${input.senderUsername}` : null),
+    name: nextName,
     visitor_code: visitorCode,
     metadata: {
-      ...channelMetadata,
-      anonymous: !input.senderName,
+      ...address,
+      ...about,
+      ...names,
+      anonymous: named && !input.senderName,
       anon_code: anonCodeFrom(identityKey),
     },
   });
@@ -214,6 +245,34 @@ async function reopenThreadAfterIdleCloseRace(
   } catch (err) {
     console.warn('[channels] inactivity close race check failed:', err instanceof Error ? err.message : err);
   }
+}
+
+/**
+ * A conversation is found by its chat's id, and a person who comes under
+ * another id than before (`externalUserRef`) goes on in the one they have:
+ * their message takes its chat id. Both ids reach them.
+ */
+async function inTheirConversation(
+  sb: ServiceClient,
+  input: NormalizedInboundMessage,
+  contactId: string | null,
+): Promise<NormalizedInboundMessage> {
+  if (!input.externalUserRef || !contactId) return input;
+  const { data } = await sb
+    .from('conversations')
+    .select('status, metadata')
+    .eq('workspace_id', input.workspaceId)
+    .eq('contact_id', contactId)
+    .contains('metadata', { channel_integration_id: input.integrationId })
+    .order('updated_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const newest = data as { status: string; metadata: Record<string, unknown> | null } | null;
+  const chatId = newest?.metadata?.channel_chat_id;
+  if (typeof chatId !== 'string' || chatId === input.externalChatId) return input;
+  const goesOn = newest.status !== 'closed'
+    || justClosedForInactivity(newest, Date.now(), INACTIVITY_CLOSE_CHANNEL_RACE_GRACE_SECONDS);
+  return goesOn ? { ...input, externalChatId: chatId } : input;
 }
 
 async function ensureChannelConversation(
@@ -334,9 +393,10 @@ export function inboundReclaimVerdict(row: InboundReceiptRow | null, nowMs: numb
 
 export async function processInboundMessage(
   config: ServerConfig,
-  input: NormalizedInboundMessage,
+  received: NormalizedInboundMessage,
 ): Promise<InboundResult> {
   const sb = getServiceClient(config);
+  let input = received;
 
   // 1. Idempotency gate — insert first, process only if we won the race.
   //    Column names below MUST match public.channel_inbound_events exactly.
@@ -414,6 +474,7 @@ export async function processInboundMessage(
 
   try {
     const contactId = await ensureChannelContact(sb, input);
+    input = await inTheirConversation(sb, input, contactId);
 
     // Profile photo sync — best-effort, never blocks message processing.
     if (contactId && isBotProvider(input.provider)) {

@@ -55,6 +55,7 @@ import { isReplyUndelivered } from '@/features/plugins/replyDelivery';
 import { useReplyRefused } from '@/features/plugins/useReplyRefused';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { MessageAttachmentView } from '@/components/inbox/MessageAttachmentView';
+import { MessageText } from '@/components/inbox/MessageText';
 import { contactDisplayName, type ContactDisplayT } from '@/lib/contact-display';
 import { formatTime, formatDate } from '@/lib/date';
 import { systemMessageText, type SystemMessageMeta } from '@/lib/systemMessageText';
@@ -517,7 +518,7 @@ export default function MobileConversationPage() {
                     )}
                     {m.body && (
                       <p data-latin-digits="" className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">
-                        {m.body}
+                        <MessageText text={m.body} />
                       </p>
                     )}
                     <span className="mt-1 flex items-center justify-end gap-1 text-[11px] text-muted-foreground">

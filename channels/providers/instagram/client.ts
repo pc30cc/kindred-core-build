@@ -354,18 +354,28 @@ export async function setMyCommands(): Promise<void> {
   /* not applicable */
 }
 
-/** Contact avatar: the IG user profile picture URL, used directly. */
-export async function getUserProfilePhotoFileId(
+/**
+ * A customer's name, username and picture (an address that works for a few
+ * days). Meta tells them of those who have written to the account; what it
+ * keeps back, or a refusal, is no error here: the message is already in.
+ */
+export async function getUserProfile(
   credential: BotCredential,
   userId: string | number,
-): Promise<string | null> {
+): Promise<{ name: string | null; username: string | null; photo: string | null } | null> {
   // The id comes from a webhook and becomes part of a path called with the token.
   if (!/^\d{1,32}$/.test(String(userId))) return null;
   try {
-    const cred = parseCredential(credential);
-    const profile = await callGraph<{ profile_pic?: unknown } | null>(cred, 'GET', `${userId}?fields=profile_pic`);
-    const url = profile?.profile_pic ? String(profile.profile_pic) : null;
-    return url && /^https:\/\//i.test(url) ? url : null;
+    const profile = await callGraph<{ name?: unknown; username?: unknown; profile_pic?: unknown } | null>(
+      parseCredential(credential), 'GET', `${userId}?fields=name,username,profile_pic`,
+    );
+    const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value : null);
+    const photo = text(profile?.profile_pic);
+    return {
+      name: text(profile?.name),
+      username: text(profile?.username),
+      photo: photo && /^https:\/\//i.test(photo) ? photo : null,
+    };
   } catch {
     return null;
   }

@@ -77,7 +77,7 @@ const guide: PluginGuide = {
       title: 'Share the bot’s link with your customers',
       body: [
         'Put the link on your website, in your Instagram bio, in your email signature and on your business card.',
-        'Fill in the bot’s name and description in the **Bot profile** section of this page. You set its photo in BotFather with `/setuserpic`.',
+        'Fill in the bot’s name and description in the **Profile** section of this page. You set its photo in BotFather with `/setuserpic`.',
       ],
     },
   ],
@@ -100,7 +100,7 @@ const guide: PluginGuide = {
     'The customer has to write to the bot first. Telegram does not let a bot start a chat.',
     'You receive photos, audio, MP4 videos, PDFs and text files up to 20 MB, which is Telegram’s limit for bots. Word, Excel and zip files do not arrive; the chat only says that the customer sent a file.',
     'From the Inbox you can send images up to 10 MB, and PDFs and text files up to 25 MB.',
-    'Stickers, locations, contacts, polls and round video messages do not reach the Inbox.',
+    'A sticker arrives as a still picture, a location as a link that opens the map, and a contact or a poll as text. A live location shows only where it started.',
     'The bot is made for private chats with each customer. Do not add it to groups.',
     'One Telegram bot per workspace, and one workspace per bot.',
   ],
@@ -154,7 +154,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Where do I change the bot’s name and photo?',
-      body: 'The name and description in the **Bot profile** section of this page. The photo in BotFather: send `/setuserpic`, choose the bot and send the picture.',
+      body: 'The name and description in the **Profile** section of this page. The photo in BotFather: send `/setuserpic`, choose the bot and send the picture.',
     },
     {
       title: 'How do customers open the menu?',

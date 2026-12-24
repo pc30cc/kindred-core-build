@@ -101,7 +101,7 @@ const guide: PluginGuide = {
     'The customer has to write to the bot first. You cannot start a chat from here.',
     'You receive photos, audio, MP4 videos, PDFs and text files up to 20 MB, which is Bale’s limit for bots. Word, Excel and zip files do not arrive; the chat only says that the customer sent a file.',
     'From the Inbox you can send images up to 10 MB, and PDFs and text files up to 25 MB.',
-    'Stickers, locations, contacts and polls do not reach the Inbox.',
+    'A sticker arrives as a still picture, a location as a link that opens the map, and a contact as text.',
     'The bot is made for private chats with each customer. Do not add it to groups.',
     'One Bale bot per workspace, and one workspace per bot.',
   ],

@@ -101,7 +101,7 @@ const guide: PluginGuide = {
     'Önce müşterinin bota yazması gerekir. Buradan sohbet başlatamazsınız.',
     'Müşteriden 20 MB’a kadar fotoğraf, ses, MP4 video, PDF ve metin dosyası gelir; bu sınırı botlar için Bale koyar. Word, Excel ve zip dosyaları gelmez; sohbette yalnızca müşterinin bir dosya gönderdiği yazar.',
     'Gelen Kutusu’ndan 10 MB’a kadar görsel, 25 MB’a kadar PDF ve metin dosyası gönderebilirsiniz.',
-    'Çıkartma, konum, kişi kartı ve anket Gelen Kutusu’na gelmez.',
+    'Çıkartma sabit bir görsel, konum haritayı açan bir bağlantı, kişi kartı ise metin olarak gelir.',
     'Bot, her müşteriyle özel sohbet içindir. Gruplara eklemeyin.',
     'Bir çalışma alanına bir Bale botu bağlanır ve bir bot yalnızca bir çalışma alanında çalışır.',
   ],

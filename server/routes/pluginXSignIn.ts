@@ -42,7 +42,7 @@ pluginXSignInRouter.post('/start', async (req, res) => {
     // Whatever would refuse the connect at the end refuses it here, before the
     // owner has signed in on X's page for nothing.
     const availability = await resolvePluginAvailability(config, workspaceId, 'x');
-    if (availability.ok === false) return res.status(403).json({ error: 'Plugin unavailable', reason: availability.reason });
+    if (availability.ok === false) return res.status(403).json({ error: availability.reason, reason: availability.reason });
     if (await channelsWorkerOffline(config)) return res.status(503).json({ error: 'channels_worker_offline' });
 
     const started = await startXSignIn(config, {

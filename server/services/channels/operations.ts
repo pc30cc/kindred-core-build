@@ -65,10 +65,13 @@ export class InFlightOperationError extends Error {
  * Kinds that run side by side on one account. The database keeps one open
  * operation of a kind per integration, so that a double click is not two
  * connects; but an album is several messages at once, each with a file of its
- * own to fetch, and every picture after the first was refused. Such a row
- * names its account in the request, not in the column that rule is on.
+ * own to fetch, and every picture after the first was refused; and so was the
+ * photo (on Instagram the name too) of whoever wrote while another customer's
+ * was being fetched. Such a row names its account in the request, not in the
+ * column that rule is on.
  */
-const SIDE_BY_SIDE: ReadonlySet<ProviderOperationKind> = new Set<ProviderOperationKind>(['media_fetch']);
+const SIDE_BY_SIDE: ReadonlySet<ProviderOperationKind> =
+  new Set<ProviderOperationKind>(['media_fetch', 'avatar_fetch']);
 
 /** An open operation this old with no job behind it was never going to finish. */
 const ABANDONED_AFTER_MS = 30_000;
@@ -207,6 +210,22 @@ export async function getOperation(
   if (!SIDE_BY_SIDE.has(operation.operation)) return operation;
   const account = operation.request.integration_id;
   return { ...operation, integration_id: operation.integration_id ?? (typeof account === 'string' ? account : null) };
+}
+
+/**
+ * Whether the same question about a contact is on its way already: a new
+ * customer's ten pictures are ten messages, and one look at their photo.
+ */
+export async function isContactBeingFetched(config: ServerConfig, contactId: string): Promise<boolean> {
+  const { data } = await getServiceClient(config)
+    .from('channel_provider_operations')
+    .select('id')
+    .eq('operation', 'avatar_fetch')
+    .in('status', ['pending', 'running'])
+    .gte('created_at', new Date(Date.now() - ABANDONED_AFTER_MS * 4).toISOString())
+    .contains('request', { contact_id: contactId })
+    .limit(1);
+  return !!data?.length;
 }
 
 /** Marks the operation as picked up by a worker. Idempotent. */

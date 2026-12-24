@@ -57,12 +57,13 @@ import {
   recordMediaOutcomes,
   type TelegramMediaOutcome,
 } from '../services/channels/telegram/mediaIngest.js';
-import { markAvatarChecked } from '../services/channels/telegram/avatarSync.js';
+import { applyMessengerProfile, markAvatarChecked } from '../services/channels/telegram/avatarSync.js';
 import { continueXPolling } from '../services/channels/x/polling.js';
 import { botJobType, enqueueChannelJob, enqueueNextPoll, queueMetrics } from '../services/channels/jobs.js';
 import { BOT_PROVIDER_IDS } from '../../shared/channels/botProviders.js';
 import { processInboundMessage } from '../services/channels/inboundProcessing.js';
 import { normalizeTelegramUpdate, pressedButtonAsMessage } from '../services/channels/telegram/normalize.js';
+import { noticeText } from '../services/channels/messageParts.js';
 import { whatsappToBotUpdates } from '../services/channels/whatsapp/toBotUpdate.js';
 import { extractWhatsAppDeliveryStatuses } from '../services/channels/whatsapp/deliveryStatus.js';
 import { applyProviderDeliveryStatuses } from '../services/channels/deliveryStatus.js';
@@ -311,6 +312,10 @@ internalChannelsRouter.post('/process-inbound', async (req: Request, res) => {
       provider: parsed.data.provider,
     });
     if (!normalized) return res.json({ status: 'ignored' });
+    if (normalized.notice) {
+      const notice = await noticeText(config, normalized.notice);
+      normalized.text = normalized.text ? `${normalized.text}\n\n${notice}` : notice;
+    }
 
     const result = await processInboundMessage(config, normalized);
     res.json(result);
@@ -1544,6 +1549,13 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
       case 'avatar_fetch': {
         const contactId = String(operation.request.contact_id ?? '');
         if (contactId && payload.no_photo === true) await markAvatarChecked(config, contactId);
+        // A worker from before the names (a deploy in progress) says nothing of
+        // them: the customer's next message asks again.
+        if (contactId && 'name' in payload && !botProvider(operation.provider).messagesNameSender) {
+          await applyMessengerProfile(config, {
+            workspaceId: operation.workspace_id, contactId, name: payload.name, username: payload.username,
+          });
+        }
         await completeOperation(config, operation.id, { status: 'succeeded', result: {} });
         return res.json({ ok: true });
       }

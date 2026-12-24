@@ -48,6 +48,29 @@ export type FakeSecret = {
 
 const UNIQUE_VIOLATION = '23505';
 
+type Row = Record<string, unknown>;
+type Answer = { data: unknown; error: { code?: string; message: string } | null };
+type Filter = (row: Row) => boolean;
+
+/** What `select()` gives: filters, then the rows that pass. */
+interface SelectChain {
+  eq(col: string, value: unknown): SelectChain;
+  in(col: string, values: unknown[]): SelectChain;
+  contains(col: string, value: Row): SelectChain;
+  order(): SelectChain;
+  limit(): SelectChain;
+  rows(): Row[];
+  maybeSingle(): Promise<Answer>;
+  single(): Promise<Answer>;
+}
+
+/** What `update()` and `delete()` give: awaited, they run. */
+interface WriteChain {
+  select(): WriteChain;
+  eq(col: string, value: unknown): WriteChain;
+  then(resolve: (answer: Answer) => void): void;
+}
+
 export class FakeChannelsDb {
   integrations: FakeIntegration[] = [];
   secrets: FakeSecret[] = [];
@@ -96,17 +119,15 @@ export class FakeChannelsDb {
     );
   }
 
-  private rowsFor(table: string): any[] {
+  private rowsFor(table: string): Row[] {
     if (table === 'channel_integrations') return this.integrations;
     if (table === 'plugin_secrets') return this.secrets;
     throw new Error(`FakeChannelsDb: unsupported table ${table}`);
   }
 
-  client(): any {
-    const db = this;
-
+  client() {
     const selectBuilder = (table: string, columns?: string) => {
-      const filters: Array<(row: any) => boolean> = [];
+      const filters: Filter[] = [];
       // PostgREST returns ONLY the selected columns. Projecting here matters:
       // code that re-inserts a selected row (credential copy) must not carry
       // hidden identity columns along with it.
@@ -114,20 +135,20 @@ export class FakeChannelsDb {
         columns && !columns.includes('*') && !columns.includes('(')
           ? columns.split(',').map((c) => c.trim()).filter(Boolean)
           : null;
-      const project = (row: any) =>
+      const project = (row: Row): Row =>
         row && projected ? Object.fromEntries(projected.map((c) => [c, row[c]])) : row;
-      const api: any = {
-        eq(col: string, value: unknown) {
+      const api: SelectChain = {
+        eq(col, value) {
           filters.push((row) => row[col] === value);
           return api;
         },
-        in(col: string, values: unknown[]) {
+        in(col, values) {
           filters.push((row) => values.includes(row[col]));
           return api;
         },
-        contains(col: string, value: Record<string, unknown>) {
+        contains(col, value) {
           filters.push((row) =>
-            Object.entries(value).every(([k, v]) => (row[col] ?? {})[k] === v),
+            Object.entries(value).every(([k, v]) => ((row[col] ?? {}) as Row)[k] === v),
           );
           return api;
         },
@@ -137,9 +158,7 @@ export class FakeChannelsDb {
         limit() {
           return api;
         },
-        rows() {
-          return db.rowsFor(table).filter((row) => filters.every((f) => f(row))).map(project);
-        },
+        rows: () => this.rowsFor(table).filter((row) => filters.every((f) => f(row))).map(project),
         async maybeSingle() {
           return { data: api.rows()[0] ?? null, error: null };
         },
@@ -152,15 +171,15 @@ export class FakeChannelsDb {
     };
 
     return {
-      from(table: string) {
+      from: (table: string) => {
         return {
           select: (columns?: string) => selectBuilder(table, columns),
 
-          insert(row: any) {
+          insert: (row: Row) => {
             return {
               select: () => ({
-                async single() {
-                  const rows = db.rowsFor(table);
+                single: async () => {
+                  const rows = this.rowsFor(table);
                   const created = { id: `row_${rows.length + 1}`, ...row };
                   rows.push(created);
                   return { data: created, error: null };
@@ -168,8 +187,8 @@ export class FakeChannelsDb {
               }),
             };
           },
-          upsert(row: any) {
-            const rows = db.rowsFor(table);
+          upsert: (row: Row) => {
+            const rows = this.rowsFor(table);
             const existing = rows.find(
               (r) => r.installation_id === row.installation_id && r.secret_key === row.secret_key,
             );
@@ -177,30 +196,30 @@ export class FakeChannelsDb {
             else rows.push({ id: `row_${rows.length + 1}`, ...row });
             return Promise.resolve({ data: null, error: null });
           },
-          update(patch: any) {
-            const filters: Array<(row: any) => boolean> = [];
+          update: (patch: Row) => {
+            const filters: Filter[] = [];
             let returning = false;
-            const runner: any = {
+            const runner: WriteChain = {
               select() {
                 returning = true;
                 return runner;
               },
-              eq(col: string, value: unknown) {
+              eq(col, value) {
                 filters.push((row) => row[col] === value);
                 return runner;
               },
-              then(resolve: (v: any) => void) {
-                if (db.failNextUpdate === table) {
-                  db.failNextUpdate = null;
+              then: (resolve) => {
+                if (this.failNextUpdate === table) {
+                  this.failNextUpdate = null;
                   resolve({ data: null, error: { message: 'simulated transition failure' } });
                   return;
                 }
-                const targets = db.rowsFor(table).filter((row) => filters.every((f) => f(row)));
+                const targets = this.rowsFor(table).filter((row) => filters.every((f) => f(row)));
                 for (const row of targets) {
                   if (
                     table === 'channel_integrations' &&
                     patch.external_account_id != null &&
-                    db.ownershipConflict(row, row.provider, patch.external_account_id)
+                    this.ownershipConflict(row as FakeIntegration, String(row.provider), String(patch.external_account_id))
                   ) {
                     resolve({ data: null, error: { code: UNIQUE_VIOLATION, message: 'duplicate key' } });
                     return;
@@ -212,15 +231,16 @@ export class FakeChannelsDb {
             };
             return runner;
           },
-          delete() {
-            const filters: Array<(row: any) => boolean> = [];
-            const runner: any = {
-              eq(col: string, value: unknown) {
+          delete: () => {
+            const filters: Filter[] = [];
+            const runner: WriteChain = {
+              select: () => runner,
+              eq(col, value) {
                 filters.push((row) => row[col] === value);
                 return runner;
               },
-              then(resolve: (v: any) => void) {
-                const rows = db.rowsFor(table);
+              then: (resolve) => {
+                const rows = this.rowsFor(table);
                 for (let i = rows.length - 1; i >= 0; i -= 1) {
                   if (filters.every((f) => f(rows[i]))) rows.splice(i, 1);
                 }
@@ -232,12 +252,12 @@ export class FakeChannelsDb {
         };
       },
 
-      async rpc(fn: string, args: any) {
+      rpc: async (fn: string, args: Record<string, string>) => {
         if (fn === 'claim_channel_provider_account') {
-          const row = db.integration(args._integration_id);
+          const row = this.integration(args._integration_id);
           if (!row) return { data: 'missing', error: null };
           if (row.external_account_id === args._external_account_id) return { data: 'owned', error: null };
-          if (db.ownershipConflict(row, args._provider, args._external_account_id)) {
+          if (this.ownershipConflict(row, args._provider, args._external_account_id)) {
             return { data: 'conflict', error: null };
           }
           row.external_account_id = args._external_account_id;
@@ -245,7 +265,7 @@ export class FakeChannelsDb {
           return { data: 'claimed', error: null };
         }
         if (fn === 'release_channel_provider_account') {
-          const row = db.integration(args._integration_id);
+          const row = this.integration(args._integration_id);
           if (row) row.external_account_id = null;
           return { data: null, error: null };
         }

@@ -194,7 +194,7 @@ export async function verifyAndBindWhmcsIdentity(
       }, { skipConversationChannel: true });
       for (const conversationId of result.conversationIds) {
         await publishOperatorEvent(config, {
-          kind: 'conversation_updated', workspace_id: workspaceId, conversation_id: conversationId,
+          kind: 'conversation_updated', workspace_id: workspaceId, conversation_id: conversationId, reason: 'contact_updated',
         });
       }
     }

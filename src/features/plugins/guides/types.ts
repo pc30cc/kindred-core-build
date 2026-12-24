@@ -84,6 +84,8 @@ export interface PluginGuideParams {
   appUrl?: string;
   /** The package's name in the shop's admin menu. */
   label?: string;
+  /** The same in a shop whose admin is in English. */
+  labelLatin?: string;
   /** The WHMCS addon's name in Addon Modules. */
   addon?: string;
   /** The OpenCart module's full name in the modules list. */

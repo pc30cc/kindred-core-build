@@ -209,8 +209,17 @@ function typeOfBytes(bytes: Buffer, kind: string): string | null {
   if (has('OggS')) return 'audio/ogg';
   if (has('ID3')) return 'audio/mpeg';
   // These two hold a sound as well as a film; how it was sent tells which.
-  if (has('ftyp', 4)) return isSound ? 'audio/mp4' : kind === 'video' ? 'video/mp4' : null;
+  // Newer pictures come in the first one as well (an iPhone's among them),
+  // under names of their own.
+  if (has('ftyp', 4)) {
+    const brand = bytes.toString('latin1', 8, 12);
+    if (/^(?:hei|hev|mif1|msf1)/.test(brand)) return 'image/heic';
+    if (/^avi[fs]/.test(brand)) return 'image/avif';
+    return isSound ? 'audio/mp4' : kind === 'document' ? null : 'video/mp4';
+  }
   if (has('\x1aE\xdf\xa3')) return isSound ? 'audio/webm' : null;
+  // A page where a file should have been: a link that has expired.
+  if (/^\s*<(?:!doctype|html)\b/i.test(bytes.toString('latin1', 0, 64))) return 'text/html';
   return null;
 }
 

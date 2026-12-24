@@ -33,9 +33,8 @@
   var SENSITIVE_QS = ['token','access_token','refresh_token','id_token','code','otp','password','session','auth','key','secret','api_key','apikey','sig','signature','jwt','email','phone','mobile'];
   var SENSITIVE_QS_TAIL = /(^|[_-])(token|secret|password|passwd|pwd|apikey|jwt)$/;
   function sensitiveParam(name) {
-    // `resetToken` reads as `reset_token`; `apiKey` is in the list as written.
-    var k = String(name).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
-    return SENSITIVE_QS.indexOf(String(name).toLowerCase()) !== -1 || SENSITIVE_QS.indexOf(k) !== -1 || SENSITIVE_QS_TAIL.test(k);
+    // `resetToken` ends in a word as `reset_token` does.
+    return SENSITIVE_QS.indexOf(name.toLowerCase()) !== -1 || SENSITIVE_QS_TAIL.test(name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase());
   }
   function sanitizeUrl(raw) {
     if (!raw || typeof raw !== 'string') return null;
@@ -470,13 +469,15 @@
           .then(function (r) {
             if (stopped) return null;
             if (!r.ok) {
-              // Stale conversation id (closed/deleted/foreign) → drop it so
-              // the next tick re-resolves via cookie identity. Prevents
-              // infinite 403 loops on a recycled cid.
-              if (r.status === 403 && cid && opts.onConversationDenied) {
-                try { opts.onConversationDenied(cid); } catch (_) {}
-              }
-              throw new Error('poll_http_' + r.status);
+              var failed = new Error('poll_http_' + r.status);
+              if (r.status !== 403 || !cid || !opts.onConversationDenied) throw failed;
+              // The server names a conversation it refuses: it is dropped, so
+              // the next tick asks for the visitor's own. Any other 403 (the
+              // session, the page) says nothing about the conversation.
+              return r.json().catch(function () {}).then(function (body) {
+                if (!stopped && body && body.code === 'CONVERSATION_ACCESS_DENIED') opts.onConversationDenied(cid);
+                throw failed;
+              });
             }
             return r.json();
           })

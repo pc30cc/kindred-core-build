@@ -2,11 +2,12 @@
  * Persist signed WHMCS profile data independently of the revocable login grant.
  *
  * What a WHMCS login proves is WHO is signed in: installation + user id. That
- * alone finds a returning customer, on any device. The address in the profile
- * is whatever the user typed there until WHMCS says they have confirmed it, so
- * without that it follows the rules of an address typed in the chat
- * (widget/claimedIdentity.ts): it lands on the visitor's own contact, marked as
- * a claim, and never selects another one.
+ * alone finds a returning customer, on any device; a contact that lost it, or
+ * never got it, is found through the user's earlier links (customerLinks.ts).
+ * The address in the profile is whatever the user typed there until WHMCS says
+ * they have confirmed it, so without that it follows the rules of an address
+ * typed in the chat (widget/claimedIdentity.ts): it lands on the visitor's own
+ * contact, marked as a claim, and never selects another one.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { insertContactWithVisitorCode } from '../../widget/visitorCode.js';
@@ -17,11 +18,16 @@ import {
   unverifiedKey,
 } from '../../widget/claimedIdentity.js';
 import { CommerceError } from '../../../../shared/commerce/types.js';
+import { findContactOfEarlierVisitors } from '../customerLinks.js';
 
 interface Profile {
   workspaceId: string;
   visitorId: string;
   installationId: string;
+  /** Where the user's earlier links are looked up. */
+  connectionId?: string;
+  /** This visitor was linked to this same user before the request. */
+  linkedBefore?: boolean;
   userId: string;
   name?: string;
   email?: string;
@@ -52,6 +58,14 @@ async function findByUser(sb: SupabaseClient, p: Profile): Promise<Contact | nul
     .eq('metadata->>whmcs_installation_id', p.installationId).eq('metadata->>whmcs_user_id', p.userId)
     .order('created_at', { ascending: true }).limit(1).maybeSingle());
 }
+/** The contact of a visitor this user was linked to before, when none carries the user id. */
+async function findByEarlierLink(sb: SupabaseClient, p: Profile): Promise<Contact | null> {
+  if (!p.connectionId) return null;
+  return findContactOfEarlierVisitors<Contact>(
+    sb, { workspaceId: p.workspaceId, connectionId: p.connectionId, visitorId: p.visitorId, subject: 'external_user_id', value: p.userId },
+    columns, contact => !belongsToAnotherUser(contact, p),
+  );
+}
 /** The contact that owns a confirmed address; one that only claimed it gives it up. */
 async function findByConfirmedEmail(sb: SupabaseClient, p: Profile, email: string, own: Contact | null): Promise<Contact | null> {
   const { contact: holder } = await resolveProvenIdentifiers(sb, p.workspaceId, email, null, own?.id ?? null);
@@ -70,7 +84,7 @@ function addressChanges(contact: Contact, email: string, confirmed: boolean, fre
     return { ...(contact.email !== email ? { email } : {}), metadata: contact.metadata?.[claim] ? { [claim]: null } : {} };
   }
   if (contact.email?.trim().toLowerCase() === email) return { metadata: {} };
-  const replaceable = !contact.email || isClaimOnly(contact, 'email', contact.email);
+  const replaceable = !contact.email || isClaimOnly(contact, 'email');
   if (replaceable && free) return { email, metadata: { [claim]: email } };
   return { metadata: { [contact.email ? 'other_email' : claim]: email } };
 }
@@ -90,7 +104,10 @@ export async function syncWhmcsContact(sb: SupabaseClient, p: Profile): Promise<
   if (visitorContact && belongsToAnotherUser(visitorContact, p)) {
     throw new CommerceError('identity_expired', 'a new visitor is required for a different WHMCS user');
   }
-  const own = visitorContact && belongsToThisUser(visitorContact, p) ? visitorContact : await findByUser(sb, p) || visitorContact;
+  const own = visitorContact && belongsToThisUser(visitorContact, p) ? visitorContact
+    : await findByUser(sb, p)
+      || (p.linkedBefore && visitorContact && !visitorContact.metadata?.anonymous ? visitorContact : null)
+      || await findByEarlierLink(sb, p) || visitorContact;
   let confirmed = !!email && p.emailVerified === true;
   let byEmail = confirmed && email ? await findByConfirmedEmail(sb, p, email, own) : null;
   if (byEmail && belongsToAnotherUser(byEmail, p)) {

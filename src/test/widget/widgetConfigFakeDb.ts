@@ -44,7 +44,7 @@ export function createFakeDb(tables: Record<string, Row[]>, options: FakeDbOptio
   function builder(table: string) {
     let columns = '*';
     const filters: Array<(r: Row) => boolean> = [];
-    let orderBy: { col: string; asc: boolean } | null = null;
+    const orderBy: Array<{ col: string; asc: boolean }> = [];
     let limit: number | null = null;
     let mode: 'many' | 'maybe' | 'single' = 'many';
     let write = false;
@@ -55,13 +55,14 @@ export function createFakeDb(tables: Record<string, Row[]>, options: FakeDbOptio
       }
       if (write) return { data: null, error: null };
       let rows = (tables[table] || []).filter((r) => filters.every((f) => f(r)));
-      if (orderBy) {
-        const { col, asc } = orderBy;
+      if (orderBy.length) {
         rows = [...rows].sort((a, b) => {
-          const x = a[col] as number | string;
-          const y = b[col] as number | string;
-          if (x === y) return 0;
-          return (x > y ? 1 : -1) * (asc ? 1 : -1);
+          for (const { col, asc } of orderBy) {
+            const x = a[col] as number | string;
+            const y = b[col] as number | string;
+            if (x !== y) return (x > y ? 1 : -1) * (asc ? 1 : -1);
+          }
+          return 0;
         });
       }
       if (limit !== null) rows = rows.slice(0, limit);
@@ -83,7 +84,7 @@ export function createFakeDb(tables: Record<string, Row[]>, options: FakeDbOptio
       in(col: string, vals: unknown[]) { filters.push((r) => vals.includes(r[col])); return proxy; },
       is(col: string, val: unknown) { filters.push((r) => (val === null ? r[col] == null : r[col] === val)); return proxy; },
       gt(col: string, val: number) { filters.push((r) => Number(r[col]) > val); return proxy; },
-      order(col: string, opts?: { ascending?: boolean }) { orderBy = { col, asc: opts?.ascending !== false }; return proxy; },
+      order(col: string, opts?: { ascending?: boolean }) { orderBy.push({ col, asc: opts?.ascending !== false }); return proxy; },
       limit(n: number) { limit = n; return proxy; },
       maybeSingle() { mode = 'maybe'; return Promise.resolve(run()); },
       single() { mode = 'single'; return Promise.resolve(run()); },

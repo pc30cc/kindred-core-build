@@ -1,6 +1,8 @@
 package com.platform.app.feature.settings
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -129,6 +131,9 @@ class AdminSwitchesTest {
         nameEditable: Boolean = false,
         phoneEditable: Boolean = false,
         photoEditable: Boolean = true,
+        loaded: Boolean = true,
+        loadError: String? = null,
+        onRetryLoad: () -> Unit = {},
     ) = compose.setContent {
         ProfileScreen(
             language = en,
@@ -148,6 +153,9 @@ class AdminSwitchesTest {
             nameEditable = nameEditable,
             phoneEditable = phoneEditable,
             photoEditable = photoEditable,
+            loaded = loaded,
+            loadError = loadError,
+            onRetryLoad = onRetryLoad,
         )
     }
 
@@ -193,6 +201,29 @@ class AdminSwitchesTest {
     fun `nothing editable means no Save button`() {
         profile(phone = "+989121234567")
         compose.onNodeWithText(Str.save(en)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `Save waits for the account to be read`() {
+        profile(phoneEditable = true, loaded = false)
+        compose.onNodeWithText(Str.save(en)).assertIsNotEnabled()
+        compose.onNodeWithTag(A11y.PROFILE_RETRY).assertDoesNotExist()
+    }
+
+    @Test
+    fun `with the account read, Save is ready`() {
+        profile(phoneEditable = true)
+        compose.onNodeWithText(Str.save(en)).assertIsEnabled()
+    }
+
+    @Test
+    fun `an account that could not be read offers a retry`() {
+        var retries = 0
+        profile(nameEditable = true, loaded = false, loadError = "No connection", onRetryLoad = { retries++ })
+        compose.onNodeWithText("No connection").assertIsDisplayed()
+        compose.onNodeWithTag(A11y.PROFILE_RETRY).performClick()
+        assertEquals(1, retries)
+        compose.onNodeWithText(Str.save(en)).assertIsNotEnabled()
     }
 
     @Test

@@ -5,7 +5,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,13 +15,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -29,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.platform.app.core.model.Contact
@@ -49,6 +56,7 @@ import com.platform.app.ui.components.SearchField
 import com.platform.app.ui.components.SearchState
 import com.platform.app.ui.components.SkeletonList
 import com.platform.app.ui.components.bidiContent
+import com.platform.app.ui.components.pullable
 import com.platform.app.ui.components.rowTextAlign
 import com.platform.app.ui.design.Radius
 import com.platform.app.ui.design.Size
@@ -132,7 +140,7 @@ fun ContactsScreen(
                             Str.contactsEmptyTitle(language)
                         },
                         body = if (searching) null else Str.contactsEmptyBody(language),
-                        modifier = Modifier.testTag(A11y.CONTACTS_EMPTY),
+                        modifier = Modifier.pullable().testTag(A11y.CONTACTS_EMPTY),
                     )
                 } else {
                     LazyColumn(
@@ -143,12 +151,16 @@ fun ContactsScreen(
                         ),
                     ) {
                         items(state.contacts, key = { it.id }) { contact ->
-                            ContactRow(
-                                contact = contact,
-                                language = language,
-                                profile = intel[contact.id],
-                                modifier = Modifier.animateItem(),
-                            ) { onOpen(contact) }
+                            if (contact.locked) {
+                                LockedContactRow(contact.id, language, Modifier.animateItem())
+                            } else {
+                                ContactRow(
+                                    contact = contact,
+                                    language = language,
+                                    profile = intel[contact.id],
+                                    modifier = Modifier.animateItem(),
+                                ) { onOpen(contact) }
+                            }
                         }
                     }
                 }
@@ -227,6 +239,52 @@ private fun ContactRow(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+        }
+    }
+}
+
+/**
+ * A contact over the plan's limit, as the dashboard shows it: a lock, that it
+ * is locked and why, and nothing to open.
+ */
+@Composable
+private fun LockedContactRow(id: String, language: Language, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .testTag(A11y.contactRow(id))
+            .semantics(mergeDescendants = true) {}
+            .heightIn(min = Size.rowMinHeight + 8.dp)
+            .padding(horizontal = Space.sm + Space.md, vertical = Space.sm + 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(Size.avatarLarge * 0.68f)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Column(Modifier.weight(1f).padding(start = Space.lg)) {
+            Text(
+                Str.contactLocked(language),
+                style = AppType.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                Str.contactLockedReason(language),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

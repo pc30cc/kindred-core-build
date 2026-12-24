@@ -145,7 +145,6 @@ class TeamCallSession(
 
     /** When this phone started ringing or being rung, for its own deadline. */
     private var ringStartedAt: Instant? = null
-    private var expiresAt: Instant? = null
 
     /** When the call was answered, for the time the room has to bring the two together. */
     private var answeredAt: Instant? = null
@@ -323,6 +322,16 @@ class TeamCallSession(
      */
     fun hangUp() = finish(TeamCallEnd.HUNG_UP, tell = true)
 
+    /**
+     * [hangUp], returning once the server has been told — a call still being
+     * placed or answered included: for a sign-out, after which there is no
+     * session left to tell it with. The caller bounds the wait.
+     */
+    suspend fun endAndTellServer() {
+        hangUp()
+        teardown.settle()
+    }
+
     // MARK: - What the server says
 
     /** A watcher that asks the server, and keeps the phone's own deadlines. */
@@ -349,12 +358,11 @@ class TeamCallSession(
         when (val phase = _phase.value) {
             TeamCallPhase.Calling, TeamCallPhase.Ringing -> {
                 val started = ringStartedAt ?: return false
-                // The server's expiry, but never more than one ring from
-                // when it started here: a clock running behind would
-                // otherwise ring for minutes.
-                val ringEnd = started.plusSeconds(TEAM_CALL_RING_SECONDS)
-                val end = (expiresAt?.takeIf { it.isBefore(ringEnd) } ?: ringEnd).plus(CLOCK_SKEW)
-                if (now.isBefore(end)) return false
+                // One ring from when it started here, on this phone's own
+                // clock. The call's `expires_at` is on the server's, and a
+                // phone set a minute fast or slow is not a ring that is over
+                // or one that has minutes left.
+                if (now.isBefore(started.plusSeconds(TEAM_CALL_RING_SECONDS).plus(RING_GRACE))) return false
                 if (phase == TeamCallPhase.Ringing && direction == Direction.INCOMING) {
                     finish(TeamCallEnd.MISSED, tell = false)
                 } else {
@@ -387,7 +395,6 @@ class TeamCallSession(
     private fun follow(call: TeamCall) {
         if (_phase.value.isOver) return
         adoptPeer(call)
-        call.expiresAt?.let { expiresAt = it }
         TeamCallEnd.resolve(call, myDeviceId)?.let { end ->
             finish(end, tell = false)
             return
@@ -709,8 +716,9 @@ class TeamCallSession(
     )
 
     override fun onCleared() {
-        // Gone from the screen with the call still on — Back, or a sign-out
-        // — is a hang-up, and the server is told so like any other.
+        // Gone from the screen with the call still on is a hang-up, and the
+        // server is told so like any other (a sign-out tells it first, while
+        // it still can: [endAndTellServer]).
         finish(TeamCallEnd.HUNG_UP, tell = true)
         room.release()
         super.onCleared()
@@ -723,8 +731,8 @@ class TeamCallSession(
         /** Once answered, a safety net under the room's own events. */
         const val ANSWERED_POLL_MS = 10_000L
 
-        /** How far this phone's clock may be from the server's before a ring is taken for over. */
-        val CLOCK_SKEW: Duration = Duration.ofSeconds(15)
+        /** How much longer than the server's own ring this phone waits for its word on it. */
+        val RING_GRACE: Duration = Duration.ofSeconds(15)
 
         /** An answered call whose room has not brought the two together by then is not going to. */
         val JOIN_TIMEOUT: Duration = Duration.ofSeconds(30)

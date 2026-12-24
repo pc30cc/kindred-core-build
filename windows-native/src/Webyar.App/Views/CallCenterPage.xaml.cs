@@ -1202,7 +1202,7 @@ public sealed partial class CallCenterPage : Page
 
     private async void OnAddNote(object sender, RoutedEventArgs e)
     {
-        var text = NoteBox.Text.Trim();
+        var text = TypedText.Clean(NoteBox.Text);
         if (text.Length == 0 || _addingNote || _selectedId is not { } id || Host.Workspace is not { } ws) return;
         _addingNote = true;
         AddNoteButton.IsEnabled = false;

@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -70,7 +71,7 @@ import com.platform.app.ui.components.LoadingIndicator
 import com.platform.app.ui.components.MessageBubble
 import com.platform.app.ui.components.OperatorAvatar
 import com.platform.app.ui.components.PrimaryButton
-import com.platform.app.ui.components.StickToNewest
+import com.platform.app.ui.components.rememberStickToNewest
 import com.platform.app.ui.components.WorkspaceAvatar
 import com.platform.app.ui.components.bidiContent
 import com.platform.app.ui.design.Radius
@@ -357,12 +358,13 @@ internal fun SupportTranscript(
     val rows = remember(conversations, items, pending) { supportTimeline(conversations, items, pending) }
     val listState = rememberLazyListState()
     // A transcript opens on its newest message and stays there while that
-    // message settles — see [StickToNewest].
-    StickToNewest(listState, rows.size)
+    // message settles — see [rememberStickToNewest]. The count as well as the
+    // newest row: an unsent message stays last while an answer arrives above it.
+    val readingBack = rememberStickToNewest(listState, rows.size, newestKey = rows.size to rows.lastOrNull()?.key)
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().testTag(A11y.SUPPORT_TRANSCRIPT),
+        modifier = Modifier.fillMaxSize().nestedScroll(readingBack).testTag(A11y.SUPPORT_TRANSCRIPT),
         contentPadding = PaddingValues(horizontal = Space.md, vertical = Space.lg),
     ) {
         items(rows.size, key = { rows[it].key }) { index ->

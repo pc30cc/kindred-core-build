@@ -164,6 +164,11 @@ export interface CommerceOrderLineItem {
 
 export interface CommerceOrder {
   externalId: string;
+  /**
+   * The number the customer knows the order by, where the store may number
+   * its orders itself (WooCommerce plugin 1.2.7+); absent = `externalId`.
+   */
+  number?: string;
   status: OrderStatus;
   currency: string;
   total: Money;
@@ -176,6 +181,8 @@ export interface CommerceOrder {
 
 export interface CommerceOrderSummary {
   externalId: string;
+  /** As on CommerceOrder. */
+  number?: string;
   status: OrderStatus;
   total: Money;
   createdAt: string;

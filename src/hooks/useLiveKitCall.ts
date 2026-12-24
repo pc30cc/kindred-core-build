@@ -175,6 +175,8 @@ export interface UseLiveKitCallApi {
   disconnect(reason: LiveKitDisconnectReason, context?: LiveKitDisconnectContext): Promise<void>;
   toggleMic(): Promise<void>;
   toggleCamera(): Promise<void>;
+  /** Microphone and camera off at once, without waiting: the call is on its way out. */
+  stopSending(): void;
   /**
    * Flip between the front and the back camera. Resolves to the facing that
    * ended up published, or null when the device cannot switch at all.
@@ -544,6 +546,15 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
     refreshLocalVideo();
   }, [refreshLocalVideo]);
 
+  const stopSending = useCallback(() => {
+    const lp = roomRef.current?.localParticipant;
+    if (!lp) return;
+    void lp.setMicrophoneEnabled(false).catch(() => undefined);
+    void lp.setCameraEnabled(false).catch(() => undefined);
+    setMicEnabled(false);
+    setCameraEnabled(false);
+  }, []);
+
   /**
    * Re-read the camera list. Labels and capabilities only become available
    * once camera permission has been granted, so this has to run again after
@@ -716,7 +727,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
 
   return {
     state, error, remote, localVideoTrack, micEnabled, cameraEnabled,
-    connect, disconnect, toggleMic, toggleCamera, switchCamera,
+    connect, disconnect, toggleMic, toggleCamera, stopSending, switchCamera,
     canSwitchCamera, switchingCamera, setVideoQuality, videoQuality,
     setAudioOutput,
   };

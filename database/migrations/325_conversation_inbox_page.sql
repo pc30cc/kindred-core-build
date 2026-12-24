@@ -51,29 +51,31 @@ STABLE
 SET search_path TO 'public', 'pg_temp'
 AS $fn_inbox_page$
   SELECT c.id, c.updated_at
-    FROM public.conversations c
-   WHERE c.workspace_id = p_workspace_id
-     AND NOT c.is_spam
-     AND (p_statuses IS NULL OR c.status::text = ANY (p_statuses))
-     AND CASE WHEN p_needs_human THEN c.ai_state IS NOT DISTINCT FROM 'needs_human'
-              ELSE p_with_ai OR c.ai_state IS DISTINCT FROM 'ai_managed' END
-     AND CASE WHEN p_assigned_to IS NOT NULL THEN c.assigned_to IS NOT DISTINCT FROM p_assigned_to
-              ELSE c.assigned_to IS NULL OR c.assigned_to = p_user_id END
-     AND (p_before IS NULL OR (c.updated_at, c.id) < (p_before, p_before_id))
-     AND (
-       c.status IS NULL OR c.status NOT IN ('resolved', 'closed')
-       OR (
-         (c.assigned_to IS NULL OR c.assigned_to = p_user_id)
-         AND (
-           NOT EXISTS (SELECT 1 FROM public.conversation_messages m
-                        WHERE m.conversation_id = c.id AND m.sender_type = 'agent'
-                          AND m.sender_id IS NOT NULL)
-           OR EXISTS (SELECT 1 FROM public.conversation_messages m
+    FROM (
+      SELECT c.id, c.updated_at, c.status, c.assigned_to
+        FROM public.conversations c
+       WHERE c.workspace_id = p_workspace_id
+         AND NOT c.is_spam
+         AND (p_statuses IS NULL OR c.status::text = ANY (p_statuses))
+         AND CASE WHEN p_needs_human THEN c.ai_state IS NOT DISTINCT FROM 'needs_human'
+                  ELSE p_with_ai OR c.ai_state IS DISTINCT FROM 'ai_managed' END
+         AND CASE WHEN p_assigned_to IS NOT NULL THEN c.assigned_to IS NOT DISTINCT FROM p_assigned_to
+                  ELSE c.assigned_to IS NULL OR c.assigned_to = p_user_id END
+         AND (p_before IS NULL OR (c.updated_at, c.id) < (p_before, p_before_id))
+       ORDER BY c.updated_at DESC, c.id DESC
+       -- Sorted first: who answered is then read, by conversation, only until
+       -- the page is full.
+       OFFSET 0
+    ) c
+   WHERE c.status IS NULL OR c.status NOT IN ('resolved', 'closed')
+      OR (
+        (c.assigned_to IS NULL OR c.assigned_to = p_user_id)
+        -- No operator wrote in it, or this one did.
+        AND coalesce((SELECT bool_or(m.sender_id IS NOT DISTINCT FROM p_user_id)
+                        FROM public.conversation_messages m
                        WHERE m.conversation_id = c.id AND m.sender_type = 'agent'
-                         AND m.sender_id = p_user_id)
-         )
-       )
-     )
+                         AND m.sender_id IS NOT NULL), true)
+      )
    ORDER BY c.updated_at DESC, c.id DESC
    LIMIT least(greatest(coalesce(p_limit, 1000), 1), 1000);
 $fn_inbox_page$;

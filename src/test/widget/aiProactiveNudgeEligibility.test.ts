@@ -169,6 +169,11 @@ describe('computeAiProactiveScore', () => {
     const journey = baseJourney({ previousNudge: { topic: 'pricing', dismissed: true, engaged: false } });
     expect(computeAiProactiveScore(baseCtx(), journey)).toBe(-50);
   });
+  it('penalizes the page whose nudge was dismissed, whatever slug the model gave it', () => {
+    const previousNudge = { topic: 'plan_comparison', bucket: 'pricing', dismissed: true, engaged: false };
+    expect(computeAiProactiveScore(baseCtx(), baseJourney({ previousNudge }))).toBe(-50);
+    expect(computeAiProactiveScore(baseCtx(), baseJourney({ previousNudge: { ...previousNudge, bucket: 'blog' } }))).toBe(0);
+  });
   it('does not penalize when the previous nudge on this topic was engaged, not dismissed', () => {
     const journey = baseJourney({ previousNudge: { topic: 'pricing', dismissed: false, engaged: true } });
     expect(computeAiProactiveScore(baseCtx(), journey)).toBe(0);
@@ -262,12 +267,22 @@ describe('evaluateAiProactiveEligibility — mode and targeting', () => {
 });
 
 describe('evaluateAiProactiveEligibility — frequency, cooldown, dedup', () => {
-  it('suppresses a topic the visitor already dismissed when stopAfterDismiss is true', () => {
+  it.each([
+    ['/pricing', 'pricing'],
+    ['/pricing', 'pricing-help'],
+    ['/products/shoes', 'shoe-size-help'],
+    ['/blog', 'plan_comparison'],
+  ])('stops once the visitor dismissed any nudge when stopAfterDismiss is true: on %s after "%s"', (path, topic) => {
     const config = baseConfig({ stopAfterDismiss: true });
-    const journey = baseJourney({ current: { path: '/pricing', ts: 1 } });
-    const result = evaluateAiProactiveEligibility(config, baseCtx(), journey, { dismissedTopics: ['pricing'] });
+    const journey = baseJourney({ current: { path, ts: 1 } });
+    const result = evaluateAiProactiveEligibility(config, baseCtx(), journey, { dismissedTopics: [topic] });
     expect(result.eligible).toBe(false);
     expect(result.reasons).toContain('AI_TOPIC_DISMISSED');
+  });
+
+  it('nothing dismissed: stopAfterDismiss stops nothing', () => {
+    const result = evaluateAiProactiveEligibility(baseConfig({ stopAfterDismiss: true }), baseCtx(), baseJourney(), { dismissedTopics: [] });
+    expect(result.reasons).not.toContain('AI_TOPIC_DISMISSED');
   });
 
   it('does not suppress a dismissed topic when stopAfterDismiss is false', () => {

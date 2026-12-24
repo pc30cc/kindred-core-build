@@ -68,6 +68,13 @@ final class CoreTests: XCTestCase {
 
     func testSystemText() {
         XCTAssertEqual(SystemText.of(.object(["kind": .string("routing_agent_joined"), "agent_name": .string("Sara")]), en), "Sara joined the conversation")
+        XCTAssertEqual(SystemText.of(.object(["kind": .string("support_rating"), "score": .number(4)]), fa), "به این گفتگو ۴ از ۵ امتیاز داد")
+    }
+
+    func testARatingsScoreIsInTheReadersDigits() {
+        let rating = JSONValue.object(["kind": .string("support_rating"), "score": .number(4)])
+        XCTAssertEqual(SystemText.of(rating, en), "Rated the conversation 4/5")
+        XCTAssertEqual(SystemText.of(rating, Strings(.fa)), "به این گفتگو ۴ از ۵ امتیاز داد")
     }
 
     func testErrorText() {

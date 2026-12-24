@@ -10,7 +10,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Product search/resolve/availability. Structured filters are plain
  * WooCommerce product-query args — price/stock are NEVER inferred
- * semantically (spec §23).
+ * semantically (spec §23). A product a visitor cannot find in the shop
+ * (ProductReader::is_public()) is answered as a missing one on every route.
  */
 final class ProductController {
 
@@ -24,10 +25,12 @@ final class ProductController {
 
 	/**
 	 * Registered once from Plugin::boot() — teaches wc_get_products() the
-	 * price-range query var used by search().
+	 * price-range query var used by search(), and the one that leaves out what
+	 * a visitor cannot find in the shop.
 	 */
 	public static function register_query_filters(): void {
 		add_filter( 'woocommerce_product_data_store_cpt_get_products_query', array( __CLASS__, 'apply_price_range' ), 10, 2 );
+		add_filter( 'woocommerce_product_data_store_cpt_get_products_query', array( ProductReader::class, 'query_public_only' ), 10, 2 );
 	}
 
 	/**
@@ -87,6 +90,8 @@ final class ProductController {
 			'status'   => 'publish',
 			'limit'    => $limit,
 			'paginate' => false,
+
+			ProductReader::PUBLIC_ONLY => true,
 		);
 		if ( $text = $request->get_param( 'text' ) ) {
 			$args['s'] = sanitize_text_field( $text );
@@ -130,6 +135,7 @@ final class ProductController {
 		}
 
 		$products = wc_get_products( $args );
+		$products = array_values( array_filter( $products, array( ProductReader::class, 'is_public' ) ) );
 		$payload  = array_map( array( ProductReader::class, 'to_canonical' ), $products );
 
 		return new \WP_REST_Response(
@@ -148,7 +154,7 @@ final class ProductController {
 		$products = array();
 		foreach ( $ids as $id ) {
 			$product = wc_get_product( (int) $id );
-			if ( $product instanceof \WC_Product ) {
+			if ( $product instanceof \WC_Product && ProductReader::is_public( $product ) ) {
 				$products[] = ProductReader::to_canonical( $product );
 			}
 		}
@@ -180,7 +186,7 @@ final class ProductController {
 		$limit      = min( max( (int) $request->get_param( 'limit' ) ?: 5, 1 ), self::MAX_REVIEWS );
 
 		$product = wc_get_product( $product_id );
-		if ( ! $product instanceof \WC_Product ) {
+		if ( ! $product instanceof \WC_Product || ! ProductReader::is_public( $product ) ) {
 			return new \WP_REST_Response( array( 'found' => false ), 404 );
 		}
 
@@ -223,7 +229,7 @@ final class ProductController {
 		$variant_id = $request->get_param( 'variant_id' );
 
 		$target = $variant_id ? wc_get_product( (int) $variant_id ) : wc_get_product( $product_id );
-		if ( ! $target instanceof \WC_Product ) {
+		if ( ! $target instanceof \WC_Product || ! ProductReader::is_public( $target ) ) {
 			return new \WP_REST_Response( array( 'found' => false ), 404 );
 		}
 
@@ -232,7 +238,7 @@ final class ProductController {
 				'found'           => true,
 				'stock_state'     => $target->is_on_backorder() ? 'backorder' : ( $target->is_in_stock() ? 'in_stock' : 'out_of_stock' ),
 				'stock_quantity'  => $target->managing_stock() ? $target->get_stock_quantity() : null,
-				'effective_price' => (string) $target->get_price(),
+				'effective_price' => (string) ProductReader::display_price( $target, $target->get_price() ),
 				'currency'        => get_woocommerce_currency(),
 			),
 			200

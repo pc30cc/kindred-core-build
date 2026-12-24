@@ -49,6 +49,7 @@ function fakeClient() {
       const b = {
         select: () => b,
         eq: (col: string, val: unknown) => { filters.push((r) => r[col] === val); return b; },
+        neq: (col: string, val: unknown) => { filters.push((r) => r[col] !== val); return b; },
         or: (expr: string) => {
           const parts = expr.split(',').map((p) => {
             const [col, , ...rest] = p.split('.');
@@ -186,7 +187,12 @@ describe('team-chat attachments for staff without an Inbox', () => {
     expect(state.deleted).toEqual(deleted);
   });
 
-  it('still lets only the uploader delete a team-chat file', async () => {
+  it('still lets only the uploader delete a team-chat file, and only while no message carries it', async () => {
+    const sent = await request(app()).delete(`/api/conversation-attachments/att-mine-sent?workspace_id=${WS}`);
+    expect(sent.status).toBe(409);
+    expect(state.tables.conversation_attachments.some((r) => r.id === 'att-mine-sent')).toBe(true);
+    expect(state.deleted).toEqual([]);
+
     const res = await request(app()).delete(`/api/conversation-attachments/att-to-me?workspace_id=${WS}`);
     expect(res.status).toBe(403);
     expect(state.tables.conversation_attachments.some((r) => r.id === 'att-to-me')).toBe(true);

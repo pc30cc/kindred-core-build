@@ -143,10 +143,14 @@ vi.mock('../../../server/services/contactChatLocks.js', () => ({
 }));
 
 const sayNowCalls: Array<{ workspaceId: string; conversationId: string }> = [];
+const sayNowRequestIds: Array<string | null | undefined> = [];
+let sayNowRefusal: { ok: false; reason: string; httpStatus: number } | null = null;
 vi.mock('../../../server/services/ai-agent/sayNow.js', () => ({
   MAX_SAY_NOW_BODY: 2000,
-  operatorSayNow: async (_config: unknown, args: { workspaceId: string; conversationId: string }) => {
+  operatorSayNow: async (_config: unknown, args: { workspaceId: string; conversationId: string; clientMessageId?: string | null }) => {
     sayNowCalls.push({ workspaceId: args.workspaceId, conversationId: args.conversationId });
+    sayNowRequestIds.push(args.clientMessageId);
+    if (sayNowRefusal) return sayNowRefusal;
     return { ok: true, messageId: 'm1', text: 'hi', runId: 'r1' };
   },
 }));
@@ -175,6 +179,8 @@ afterAll(() => {
 
 beforeEach(() => {
   sayNowCalls.length = 0;
+  sayNowRequestIds.length = 0;
+  sayNowRefusal = null;
   lockedConversations = new Set();
 });
 
@@ -270,6 +276,24 @@ describe('the platform guard asks who is calling before it looks at the plan', (
     const r = await call('owner-free', 'GET', `/api/ai-agent/qna?workspaceId=${WS_FREE}`);
     expect(r.status).toBe(403);
     expect(r.body).toMatchObject({ error: 'ai_assistant_plan_required', plan: 'free', upgrade_required: true });
+  });
+});
+
+describe('Say Now: its request id and its refusal', () => {
+  const url = `/api/ai-agent/conversations/${CONV_PAID}/ai-say-now`;
+
+  it('passes the client\'s request id on; without one the request is as before', async () => {
+    expect((await call('owner-paid', 'POST', url, { body: 'hello', client_message_id: 'say-now-0001' })).status).toBe(200);
+    expect((await call('owner-paid', 'POST', url, { body: 'hello' })).status).toBe(200);
+    expect(sayNowRequestIds).toEqual(['say-now-0001', null]);
+    expect((await call('owner-paid', 'POST', url, { body: 'hello', client_message_id: 'short' })).status).toBe(400);
+    expect(sayNowCalls).toHaveLength(2);
+  });
+
+  it('a chat the AI does not have is answered 409 `not_ai_managed`', async () => {
+    sayNowRefusal = { ok: false, reason: 'not_ai_managed', httpStatus: 409 };
+    const r = await call('owner-paid', 'POST', url, { body: 'hello', client_message_id: 'say-now-0002' });
+    expect([r.status, r.body.error]).toEqual([409, 'not_ai_managed']);
   });
 });
 

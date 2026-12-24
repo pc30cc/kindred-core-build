@@ -215,9 +215,10 @@ final class Updater {
 	 * WordPress is about to download a package. If it is this plugin's, the
 	 * download happens HERE: the manifest is fetched and its signature
 	 * checked afresh (nothing cached is trusted for an install), and the
-	 * archive is handed to WordPress only when it matches the signed sha256
-	 * and size. Anything else is refused with a WP_Error, which WordPress
-	 * reports and which leaves the installed plugin untouched.
+	 * archive is handed to WordPress only when it is no older than the
+	 * installed version and matches the signed sha256 and size. Anything
+	 * else is refused with a WP_Error, which WordPress reports and which
+	 * leaves the installed plugin untouched.
 	 *
 	 * @param mixed $reply      false, or what an earlier filter decided
 	 * @param mixed $package    the package URL WordPress was given
@@ -235,6 +236,12 @@ final class Updater {
 		$manifest = self::is_https_url( $base ) ? $this->fetch_verified( $base, $error ) : null;
 		if ( null === $manifest ) {
 			return $this->refuse( $error );
+		}
+		// The package path is the same for every release and an old one stays
+		// validly signed, so the version is checked here, too: an update never
+		// goes back.
+		if ( version_compare( $manifest['version'], WEBYAR_WC_VERSION, '<' ) ) {
+			return $this->refuse( 'older_release' );
 		}
 		if ( ! is_string( $package ) || $package !== $manifest['package'] ) {
 			return $this->refuse( 'package_mismatch' );
@@ -401,6 +408,8 @@ final class Updater {
 			case 'checksum_mismatch':
 			case 'package_mismatch':
 				return __( 'An update was refused because its signature or checksum did not verify', 'webyar-woocommerce' );
+			case 'older_release':
+				return __( 'An update was refused because it is older than the installed version', 'webyar-woocommerce' );
 			case 'insecure_url':
 				return __( 'Updates need an https WebYar URL', 'webyar-woocommerce' );
 			case 'unsupported':

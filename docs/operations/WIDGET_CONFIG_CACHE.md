@@ -136,10 +136,12 @@ never opens a new bucket.
 New cookies are minted only by bootstraps without one, or with
 `fresh_visitor` (counted like one without), which that anonymous cap bounds.
 The call widget's bootstrap (GET /api/call-widget/bootstrap) has the same
-anonymous bucket for a request without a valid visitor cookie
+anonymous bucket for a request without a valid visitor cookie or credential
 (`takeAnonymousCallBootstrap`, `call_bootstrap`: 60 per minute per (IP,
 workspace)): each such request mints a visitor and a `visitor_sessions` row
-counted against the workspace's monthly visitor quota. On the chat side that
+counted against the workspace's monthly visitor quota. Its loader keeps the
+credential under the chat widget's key (`gs:vc:<workspace>`), so in a browser
+that drops the cookie the two widgets are still one visitor. On the chat side that
 row comes from POST /track, whose `visitor_id` is the client's: its insert
 branch, and that of POST /api/visitors/track, share one budget of 60 new
 rows per minute per (IP, workspace) (`takeNewVisitorSession`). That slows
@@ -156,6 +158,7 @@ cannot rotate through its own /64. Per minute:
 | `poll` | /poll, /history, … | 60 | 600 | 6000 |
 | `refresh` | /session/refresh | 20 | 200 | 2000 |
 | `message` | /message, OTP, pre-chat, offline capture, … | 15 | 15 | 60 |
+| `nudge` | POST /nudge/evaluate (an AI nudge) | 10 | 15 | 60 |
 | `upload` | attachments | 10 | 10 | 40 |
 | `transcript` | POST /conversations/:id/transcript (per 10 minutes) | 3 | 3 | 10 |
 | `kb_suggest` | GET /kb-suggest (instant answers) | 30 | 30 | 300 |
@@ -169,8 +172,8 @@ summaries), at most 2,000 entries that found something and 2,000 that found
 nothing (an LRU each, so made-up drafts never push a real one out); reading
 times per article version, at most 20,000.
 
-`message` and `upload` cost money (AI replies, offline-capture and OTP email,
-storage), so they never grow with identities anyone can mint: without a cookie
+`message`, `nudge` and `upload` cost money (AI replies and nudges,
+offline-capture and OTP email, storage), so they never grow with identities anyone can mint: without a cookie
 an address keeps the old per-(IP, workspace) cap, and everything one address
 sends one workspace, cookies or not, gets 4x it. A visitor quota can still be used up from many
 addresses (or slowly from one): the limits bound it, they do not prevent it.

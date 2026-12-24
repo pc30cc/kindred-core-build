@@ -44,7 +44,9 @@ import {
 import { workspaceRoot } from '../../storage/keys.js';
 import { keyPage, readRowsByKey } from '../../../lib/pagedRows.js';
 import { IdleBackoff } from '../../jobs/idleBackoff.js';
+import { withoutStoredIp } from './redact.js';
 import { readLockedIds } from './state.js';
+import { csvFile } from '../../../../shared/csv.js';
 
 export const LOCK_EXPORT_KINDS = ['kb_article', 'contact', 'conversation'] as const;
 export type LockExportKind = (typeof LOCK_EXPORT_KINDS)[number];
@@ -138,21 +140,12 @@ export function publicLockExport(row: LockExportRow | null): Record<string, unkn
 const safeName = (name: string, fallback: string): string =>
   (name || '').normalize('NFC').replace(/[^\p{L}\p{N}._-]+/gu, '_').replace(/^[._]+/, '').slice(0, 80) || fallback;
 
-function csvCell(value: unknown): string {
-  if (value === null || value === undefined) return '';
-  const text = Array.isArray(value) ? value.join('; ') : typeof value === 'object' ? JSON.stringify(value) : String(value);
-  // A leading = + - @ would run as a formula in a spreadsheet.
-  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
-  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-}
-
 const CONTACT_COLUMNS = ['id', 'name', 'email', 'phone', 'tags', 'notes', 'visitor_code', 'created_at', 'updated_at'] as const;
 
 export function contactsCsv(rows: Array<Record<string, unknown>>): string {
-  const lines = [CONTACT_COLUMNS.join(',')];
-  for (const row of rows) lines.push(CONTACT_COLUMNS.map((c) => csvCell(row[c])).join(','));
-  // A BOM, so spreadsheet apps read Persian and Turkish text as UTF-8.
-  return `\uFEFF${lines.join('\r\n')}\r\n`;
+  const cell = (value: unknown) =>
+    Array.isArray(value) ? value.join('; ') : typeof value === 'object' && value !== null ? JSON.stringify(value) : value;
+  return `${csvFile([CONTACT_COLUMNS, ...rows.map((row) => CONTACT_COLUMNS.map((c) => cell(row[c])))])}\r\n`;
 }
 
 type Client = ReturnType<typeof getServiceClient>;
@@ -279,7 +272,7 @@ export async function buildLockedExportZip(
   }
 
   if (kinds.has('contact')) {
-    const rows = await readRows(sb, 'contacts', ws, await lockedIds('contact'));
+    const rows = (await readRows(sb, 'contacts', ws, await lockedIds('contact'))).map(withoutStoredIp);
     zip.add('contacts.json', JSON.stringify(rows, null, 2));
     zip.add('contacts.csv', contactsCsv(rows));
     counts.contact = rows.length;

@@ -6,6 +6,7 @@ import { useApp, colleaguesVisible } from '@/store/app'
 import { usePoll } from '@/hooks/usePoll'
 import { attachmentPreview, contactName, parseDate, preview } from '@/lib/format'
 import { viewing } from '@/features/chat/status'
+import { useInbox } from '@/features/inbox/inboxStore'
 import { colleagueName, refreshColleagues, useColleagues } from '@/features/colleagues/colleaguesStore'
 import { reloadAvailability } from '@/features/settings/useAvailability'
 import { INBOX_EVENT, useInboxRealtime } from './realtime'
@@ -76,8 +77,13 @@ export function BackgroundSync() {
           const ws = s.workspaces.find((w) => w.id === payload.workspaceId)
           if (ws) s.selectWorkspace(ws)
         }
-        if (payload.kind === 'conversation') s.openConversation(payload.id)
-        else if (payload.kind === 'colleague') s.openColleague(payload.id)
+        if (payload.kind === 'conversation') {
+          // It is about an open chat, and the inbox may be showing another queue.
+          const inbox = useInbox.getState()
+          const listed = inbox.state.kind === 'loaded' && inbox.state.conversations.some((c) => c.id === payload.id)
+          if (!listed && inbox.filter !== 'open') inbox.setFilter('open')
+          s.openConversation(payload.id)
+        } else if (payload.kind === 'colleague') s.openColleague(payload.id)
         else if (payload.kind === 'email') s.openEmail(payload.id)
       }),
     [],
@@ -90,6 +96,8 @@ export function BackgroundSync() {
     const total = inboxUnread + colleaguesUnread
     void window.webyar.app.setBadge(total, total > 0 ? badgeImage(total) : null)
   }, [inboxUnread, colleaguesUnread])
+  // Signed out: the taskbar counts nobody's messages.
+  useEffect(() => () => void window.webyar.app.setBadge(0, null), [])
 
   async function preferences(): Promise<NotificationPrefs | null> {
     if (prefs.current && Date.now() - prefsAt.current < 5 * 60_000) return prefs.current
@@ -115,6 +123,8 @@ export function BackgroundSync() {
     async () => {
       if (!workspaceId) return
       const conversations = await api.conversations(workspaceId, 'open')
+      // The answer for a workspace that was left is neither the next one's count nor its baseline.
+      if (useApp.getState().workspace?.id !== workspaceId) return
       const unread = conversations.reduce((n, c) => n + (c.unread_count ?? 0), 0)
       useApp.getState().setUnread('inbox', unread)
 
@@ -170,6 +180,7 @@ export function BackgroundSync() {
         return
       }
       await refreshColleagues(workspaceId)
+      if (useApp.getState().workspace?.id !== workspaceId) return
       const data = useColleagues.getState().data
       if (!data) return
       const stamp = (t?: string | null) => parseDate(t)?.getTime() ?? 0

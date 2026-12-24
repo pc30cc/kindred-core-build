@@ -135,6 +135,7 @@ import { startNodeHealthRefresher } from './services/realtime/healthRefresher.js
 import { startReliabilityRollup } from './services/observability/reliabilityRollupTicker.js';
 import { startEnforcementTicker } from './services/observability/enforcementTicker.js';
 import { startMaxmindUpdateTicker } from './services/geo/maxmindUpdater.js';
+import { startRawIpRetention } from './services/geo/rawIpRetention.js';
 import { startRankTrackingTicker } from './services/seo/rankTrackingTicker.js';
 import { startGmailWatchRenewalTicker } from './services/channels/gmail/watchRenewalTicker.js';
 import { startNotificationEmailTicker } from './services/notificationEmail/ticker.js';
@@ -143,6 +144,7 @@ import { startConversationIdleCloseTicker } from './services/conversationIdleClo
 import { startAiHealthPersistence } from './services/ai/healthPersistence.js';
 import { flushPendingHealthWrites } from './services/ai/catalog.js';
 import { startAiCatalogCheckTicker } from './services/ai/catalogSync.js';
+import { startSourceRefreshTicker } from './services/ai-agent/sourceRefreshTicker.js';
 import { startTeamCallTicker } from './services/teamCallTicker.js';
 import { startAppReviewVisitorsTicker } from './services/appReview/visitorsTicker.js';
 import { startDatabaseBackupScheduler } from './services/backup/databaseBackup.js';
@@ -783,6 +785,10 @@ const httpServer = app.listen(config.port, () => {
   // Visitor tracking data retention (migration 281): 13 months, or the
   // workspace's own period. See server/services/privacy/visitorRetention.ts.
   startVisitorDataRetention(config);
+  // Raw visitor IPs older than Super Admin → Map & Geo's retention period are
+  // removed (every six hours, leased; a no-op before migration 327), and so
+  // are the geo caches' expired rows. See server/services/geo/rawIpRetention.ts.
+  startRawIpRetention(config);
   // GDPR — start privacy job worker (in-process loop).
   startPrivacyWorker(config);
   // Invitation outbox. Self-hosted single-container deployments have no
@@ -1054,6 +1060,11 @@ const httpServer = app.listen(config.port, () => {
   // A mark deferred within its 30 s gap is written before the process exits.
   onProcessShutdown('ai-health-writes', () => flushPendingHealthWrites());
   startAiCatalogCheckTicker(config);
+
+  // Website sources with a refresh interval (daily, weekly, monthly): a sync
+  // is queued once the last one is that old, within the plan's monthly sync
+  // jobs (hourly, leased). See server/services/ai-agent/sourceRefreshTicker.ts.
+  startSourceRefreshTicker(config);
 
   // Colleague calls — a call still ringing 45 s after it was placed is
   // missed: the callee's Android phones stop, both members are told, and the

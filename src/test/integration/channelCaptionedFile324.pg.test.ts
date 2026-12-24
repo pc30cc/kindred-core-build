@@ -134,6 +134,19 @@ suite('a captioned file on a messaging channel (migration 324)', () => {
     expect(await jobs()).toEqual([expect.objectContaining({ job_type: 'telegram_outbound_message', text: 'Hello' })]);
   });
 
+  it('a replay queues the file the original request did not get to, and never a second time', async () => {
+    const cid = await channelConversation('telegram');
+    const body = { conversation_id: cid, body: 'Here is your invoice', attachment_id: await uploaded(cid), client_message_id: `cm-${randomUUID()}` };
+    expect((await send(body)).status).toBe(200);
+    // As if the request had ended between the message and its delivery.
+    await q(`DELETE FROM public.channel_jobs WHERE workspace_id = $1`, [ws]);
+    for (const result of ['enqueued', 'already_enqueued']) {
+      const again = await send(body);
+      expect(again.body).toMatchObject({ duplicate: true, delivery: { accepted: true, result } });
+      expect(await jobs()).toEqual([expect.objectContaining({ job_type: 'telegram_outbound_media', text: 'Here is your invoice' })]);
+    }
+  });
+
   it('an id that is no file of this chat: the text leaves', async () => {
     const cid = await channelConversation('telegram');
     const res = await send({ conversation_id: cid, body: 'Hello', attachment_id: randomUUID() });

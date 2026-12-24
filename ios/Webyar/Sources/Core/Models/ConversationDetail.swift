@@ -117,6 +117,8 @@ struct CallInvitation: Codable, Identifiable, Hashable, Sendable {
 
     var isPending: Bool { status == "pending" }
     var isJoined: Bool { status == "joined" }
+    /// The call this invitation became, once the visitor joined it.
+    var joinedSessionID: String? { isJoined ? callSessionId : nil }
 
     /// Statuses that mean this invitation will never become a call.
     var isTerminal: Bool {

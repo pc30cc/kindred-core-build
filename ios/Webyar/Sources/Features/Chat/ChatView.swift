@@ -42,7 +42,7 @@ struct ChatView: View {
     }
 
     private var capabilities: ComposerCapabilities {
-        ComposerCapabilities.resolve(conversation: conversation, takenOver: actions.didTakeOver)
+        ComposerCapabilities.resolve(aiState: actions.aiState)
     }
 
     /// The saved replies, and what their placeholders resolve against.
@@ -102,7 +102,12 @@ struct ChatView: View {
                     contactAvatarURL: conversation.contact?.avatarURL,
                     visitor: model.visitor,
                     language: language,
-                    onClose: { actions.pendingInvitation = nil }
+                    // An ended call's screen closes itself two seconds later:
+                    // never a call placed since.
+                    onClose: {
+                        guard actions.pendingInvitation?.id == invitation.id else { return }
+                        actions.pendingInvitation = nil
+                    }
                 )
             }
             .background(Theme.Palette.background)
@@ -119,6 +124,10 @@ struct ChatView: View {
                 guard PushController.shared.viewing == conversation.id else { return }
                 PushController.shared.viewing = nil
             }
+            .takesUnsentReplies(
+                for: .conversation(workspaceID: conversation.workspaceId, conversationID: conversation.id),
+                language: language, failure: $model.unsentReplyFailure, take: model.takeBack
+            )
             .navigationBarTitleDisplayMode(.inline)
             // A custom principal item rather than `navigationTitle`: the
             // header carries the visitor's avatar, which is what tells an
@@ -130,7 +139,7 @@ struct ChatView: View {
                         title: title,
                         avatarURL: conversation.contact?.avatarURL,
                         visitor: model.visitor,
-                        aiState: actions.didTakeOver ? .humanActive : AIState.resolve(conversation),
+                        aiState: actions.aiState,
                         language: language,
                         channel: ConversationChannel.of(conversation),
                         platform: ConversationChannel.clientPlatform(conversation)
@@ -155,7 +164,7 @@ struct ChatView: View {
                         // Gone the moment the take-over lands, so the row
                         // cannot be pressed twice on a thread that is already
                         // in this operator's hands.
-                        isAIManaged: AIState.resolve(conversation) == .aiManaged && !actions.didTakeOver,
+                        isAIManaged: capabilities.isAIManaged,
                         onTakeOver: {
                             Task { await actions.takeOver(appState: appState) }
                         },
@@ -226,6 +235,13 @@ struct ChatView: View {
             // every read it would start — ends when the screen goes.
             .task {
                 await model.listen()
+            }
+            // The same for who is answering, the status, the assignee and the
+            // tags: the composer and the menu follow a handoff or a
+            // colleague's take-over while the chat is open.
+            .task {
+                sayNow.onNotManaged = { [actions] in await actions.refresh() }
+                await actions.listen()
             }
             .alert(sayNow.notice ?? "", isPresented: Binding(
                 get: { sayNow.notice != nil },
@@ -330,12 +346,16 @@ struct ChatView: View {
             }
             .alert(
                 Str.saveFailed(language),
-                isPresented: $actions.saveFailed
+                // A sheet over the chat says it itself (`ConversationSheets`).
+                isPresented: Binding(
+                    get: { actions.saveFailed && sheet == nil },
+                    set: { actions.saveFailed = $0 }
+                )
             ) {
                 Button(Str.cancel(language), role: .cancel) {}
             }
             .alert(
-                Str.offlineTitle(language),
+                model.sendFailure?.title(language) ?? "",
                 isPresented: Binding(
                     get: { model.sendFailed },
                     set: { if !$0 { model.dismissSendError() } }
@@ -346,7 +366,7 @@ struct ChatView: View {
                 }
                 Button(Str.cancel(language), role: .cancel) { model.dismissSendError() }
             } message: {
-                Text(Str.offlineBody(language))
+                if let message = model.sendFailure?.message(language) { Text(message) }
             }
     }
 

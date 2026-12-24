@@ -80,7 +80,8 @@ struct RequesterCard: Equatable, Sendable {
         let contacts: Metered
         let conversations: Metered
         let visitors: Metered
-        let aiCredits: Metered
+        /// The plan's monthly AI credit in Rial, the AI wallet's unit; nil when the card does not say.
+        let aiMonthlyCredit: Double?
         let messages: Double
         let storageBytes: Double
         /// The plan's storage limit in MB (-1 unlimited), nil when not set.
@@ -140,7 +141,7 @@ struct RequesterCard: Equatable, Sendable {
             contacts: metered(value["contacts"]),
             conversations: metered(usage?["conversations"]),
             visitors: metered(usage?["visitors"]),
-            aiCredits: metered(usage?["ai_credits"]),
+            aiMonthlyCredit: usage?["ai_monthly_credit_irr"]?.doubleValue,
             messages: usage?["messages"]?.doubleValue ?? 0,
             storageBytes: usage?["storage_bytes"]?.doubleValue ?? 0,
             storageLimitMB: usage?["storage_limit_mb"]?.doubleValue

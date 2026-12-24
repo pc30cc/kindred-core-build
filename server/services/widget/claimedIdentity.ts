@@ -25,10 +25,14 @@
  *    that stays (a proven one, or a claim whose replacement another contact
  *    holds) is kept as `metadata.other_email` / `metadata.other_phone`, and
  *    the marker is left alone.
- *  - A later proven identity (verify/confirm, signed store identity) for an
- *    identifier releases it from a contact that only claimed it instead of
- *    adopting that contact.
+ *  - A later proven identity (verify/confirm, an e-mail the connected store or
+ *    WHMCS says it has confirmed) for an identifier releases it from a contact
+ *    that only claimed it instead of adopting that contact.
  *  - Only proven identifiers resolve to an existing contact.
+ *  - The e-mail and phone of a signed-in store customer's profile are claims
+ *    too: the store signs which customer is here, not that the address is
+ *    theirs. Such a customer is found by the store's own id
+ *    (commerce/storeContact.ts, commerce/whmcs/contact.ts).
  *
  * "The same address" is what the unique indexes on contacts compare: the
  * e-mail without surrounding spaces and in lower case, the phone as its
@@ -141,7 +145,6 @@ async function findHolders(
 export function isClaimOnly(
   row: { metadata?: Record<string, unknown> | null },
   column: IdentifierColumn,
-  _value?: string,
 ): boolean {
   const marker = (row.metadata || {})[unverifiedKey(column)];
   return typeof marker === 'string' && marker !== '';
@@ -156,7 +159,7 @@ export interface ProvenIdentifierResolution {
 }
 
 /**
- * PROVEN identifiers only (verify/confirm, signed store identity): the
+ * PROVEN identifiers only (verify/confirm, an e-mail the store confirmed): the
  * contact that owns this email/phone. A contact that merely CLAIMED the
  * identifier (typed, never verified) and is not the caller's own contact is
  * released instead — its column is cleared (the claim stays in its metadata

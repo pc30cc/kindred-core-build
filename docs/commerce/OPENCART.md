@@ -274,7 +274,9 @@ store returns a 120-second, audience-bound, single-use (nonce) assertion,
 signed with the installation secret. It contains:
 
 - `external_customer_id`, `store_id`, `customer_group_id`;
-- `email` and `name`, only to file the conversation under the right contact;
+- `email`, `name` and `phone`, only for the team to see on the customer's contact.
+  The contact is found by the customer id; the e-mail and phone are claims and never
+  select one ([SECURITY.md](SECURITY.md), "Which contact a signed-in customer gets");
 - an **opaque `session_ref`**: the OpenCart session id, encrypted with the
   *store-local* key. Web Yar can neither read it nor use it as a cookie.
   Encryption is deterministic, so the same session always yields the same
@@ -593,8 +595,8 @@ plugins/webyar-opencart/tests/integration/run.sh down   # stop everything, delet
 The uncached context request now runs once per page **before** widget bootstrap.
 It includes an opaque, store-local customer fingerprint; it never exposes the
 OpenCart session cookie. Guest → customer keeps the visitor and merges the signed
-name/email/phone into the contact. Account switch/logout rotates the visitor and
-clears the contact continuity cookie before chat history restoration. Existing
+name/email/phone into the contact, which carries the customer id from then on.
+Account switch/logout rotates the visitor and clears the contact continuity cookie before chat history restoration. Existing
 links also check whether an old anonymous contact needs repair; unchanged complete
 contacts incur a read, no contact write. The widget refreshes its profile after
 binding succeeds. Legacy lazy embeds retain their previous behavior.

@@ -487,9 +487,12 @@ public sealed partial class ShellPage : Page
     {
         if (_refreshingWorkspaces) return;
         _refreshingWorkspaces = true;
+        var scope = Host.Scope;
         try
         {
             var fresh = await Host.Api.WorkspacesAsync();
+            // Signed out or switched meanwhile: the list belongs to the session that asked.
+            if (Host.Scope != scope) return;
             Log.Write($"workspaces: {fresh.Count}");
             if (fresh.Count > 0 && !fresh.Select(w => w.Id).SequenceEqual(Host.Workspaces.Select(w => w.Id)))
             {
@@ -931,8 +934,7 @@ public sealed partial class ShellPage : Page
 
     private void OnRestartToUpdate(object sender, RoutedEventArgs e)
     {
-        App.Current.PrepareForUpdate();
-        Host.Updates.ApplyAndRestart();
+        App.Current.RestartToUpdate();
     }
 
     private void CheckWindowsNotifications()

@@ -200,9 +200,14 @@ describe('R-01 a conversation no AI will answer is routed at the visitor\'s mess
     const ai = conversation({ ai_state: 'ai_managed' });
     expect(await routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: ai.id as string })).toBeNull();
     expect(state.claims).toEqual([]);
-    for (const aiState of ['needs_human', 'human_active']) {
-      const c = conversation({ ai_state: aiState });
-      expect((await routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: c.id as string }))?.assignedTo).toBe(ALI);
+    // The engine's own rule: whatever makes the AI stand back is routed, or nobody would answer.
+    for (const meta of [
+      { ai_state: 'needs_human' }, { ai_state: 'human_active' },
+      { human_takeover_at: new Date().toISOString() }, { ai_handoff_requested: true },
+      { routing_pending: true, routing_pending_at: new Date(Date.now() - 60 * 60_000).toISOString() },
+    ]) {
+      const c = conversation(meta);
+      expect((await routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: c.id as string }))?.assignedTo, JSON.stringify(meta)).toBe(ALI);
     }
     // The platform gate says no (channels pass no verdict of their own): routed.
     state.platformAllowed = false;

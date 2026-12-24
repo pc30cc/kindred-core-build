@@ -145,26 +145,28 @@ struct SidebarView: View {
         let plan = app.plan
         List(selection: Binding(get: { app.route }, set: { if let r = $0 { app.route = r } })) {
             Section {
-                DisclosureGroup(isExpanded: $inboxOpen) {
-                    sub(.inbox(.open), s["navInboxOpen"], "bubble.left.and.bubble.right", badge: app.unread, color: Palette.brand)
-                    if plan.aiQueue(automated: app.counts.automated) {
-                        sub(.inbox(.ai), s["navInboxAi"], "sparkles", badge: app.counts.automated ?? 0, color: Palette.ai)
-                    }
-                    if plan.needsHumanQueue {
-                        sub(.inbox(.needsHuman), s["navInboxNeedsHuman"], "person.fill.questionmark", badge: app.counts.needsHuman ?? 0, color: Palette.danger)
-                    }
-                    sub(.inbox(.pending), s["navInboxPending"], "clock", badge: 0, color: Palette.brand)
-                    sub(.inbox(.resolved), s["navInboxResolved"], "checkmark.circle", badge: 0, color: Palette.brand)
-                    sub(.inbox(.spam), s["navInboxSpam"], "xmark.bin", badge: app.counts.spam ?? 0, color: Palette.text3)
-                    if plan.emailInbox { sub(.email, s["emailInbox"], "envelope", badge: 0, color: Palette.brand) }
-                    // The other inboxes (Telegram, WhatsApp, …) are pages of the inbox too.
-                    if plan.isAdmin {
-                        ForEach(app.channels.filter { plan.channelInbox($0) }, id: \.self) { key in
-                            sub(.channel(key), Display.channelLabel(key, s), channelIcon(key), badge: 0, color: Palette.brand)
+                if plan.canUseInbox {
+                    DisclosureGroup(isExpanded: $inboxOpen) {
+                        sub(.inbox(.open), s["navInboxOpen"], "bubble.left.and.bubble.right", badge: app.unread, color: Palette.brand)
+                        if plan.aiQueue(automated: app.counts.automated) {
+                            sub(.inbox(.ai), s["navInboxAi"], "sparkles", badge: app.counts.automated ?? 0, color: Palette.ai)
                         }
+                        if plan.needsHumanQueue {
+                            sub(.inbox(.needsHuman), s["navInboxNeedsHuman"], "person.fill.questionmark", badge: app.counts.needsHuman ?? 0, color: Palette.danger)
+                        }
+                        sub(.inbox(.pending), s["navInboxPending"], "clock", badge: 0, color: Palette.brand)
+                        sub(.inbox(.resolved), s["navInboxResolved"], "checkmark.circle", badge: 0, color: Palette.brand)
+                        sub(.inbox(.spam), s["navInboxSpam"], "xmark.bin", badge: app.counts.spam ?? 0, color: Palette.text3)
+                        if plan.emailInbox { sub(.email, s["emailInbox"], "envelope", badge: 0, color: Palette.brand) }
+                        // The other inboxes (Telegram, WhatsApp, …) are pages of the inbox too.
+                        if plan.isAdmin {
+                            ForEach(app.channels.filter { plan.channelInbox($0) }, id: \.self) { key in
+                                sub(.channel(key), Display.channelLabel(key, s), channelIcon(key), badge: 0, color: Palette.brand)
+                            }
+                        }
+                    } label: {
+                        heading(s["tabInbox"], "tray.full.fill", tint: Palette.brand, badge: inboxOpen ? 0 : app.unread, open: $inboxOpen)
                     }
-                } label: {
-                    heading(s["tabInbox"], "tray.full.fill", tint: Palette.brand, badge: inboxOpen ? 0 : app.unread, open: $inboxOpen)
                 }
                 if plan.teamChat {
                     section(.colleagues, s["navColleagues"], "person.2.fill", tint: Color(hex: 0x0EA5A4), badge: app.teamUnread, color: Palette.brand)

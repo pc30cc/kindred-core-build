@@ -19,10 +19,13 @@
  * header, never a body field) and exactly the scope GET /conversations lists:
  * every visitor_sessions row of that id, the contact those sessions are
  * linked to (a proven identity links a second device to the customer's
- * contact, visitorContact.ts), and the contact whose metadata carries the id.
- * So the live conversation here is the one the widget's list makes current:
- * the newest live row by updated_at. What the scope covers, the visitor owns
- * (verifyConversationOwnership in security.ts keeps the same rule).
+ * contact, visitorContact.ts), the contact whose metadata carries the id, and
+ * the conversations whose own metadata names it (a message left while the
+ * team is away by a visitor who is not tracked has neither a session nor a
+ * contact). So the live conversation here is the one the widget's list makes
+ * current: the newest live row by updated_at. What the scope covers, the
+ * visitor owns (verifyConversationOwnership in security.ts keeps the same
+ * rule).
  *
  * Two kinds of row are never live for this purpose:
  *   - another channel's conversation of the same contact (Telegram, WhatsApp,
@@ -137,8 +140,10 @@ export async function resolveVisitorConversationScope(
 
 /**
  * The scope as a PostgREST `.or()` filter on conversations, or null when it
- * matches nothing. Only UUIDs reach the filter string: an id is interpolated,
- * so anything else (a comma, a parenthesis) is dropped rather than parsed.
+ * matches nothing: the same three ways a conversation is the visitor's as
+ * verifyConversationOwnership (security.ts). Only UUIDs reach the filter
+ * string: an id is interpolated, so anything else (a comma, a parenthesis)
+ * is dropped rather than parsed.
  */
 export function scopeOrFilter(scope: VisitorConversationScope | null | undefined): string | null {
   if (!scope) return null;
@@ -149,6 +154,7 @@ export function scopeOrFilter(scope: VisitorConversationScope | null | undefined
     .filter((id): id is string => !!id && UUID_RE.test(id));
   if (contacts.length === 1) parts.push(`contact_id.eq.${contacts[0]}`);
   else if (contacts.length > 1) parts.push(`contact_id.in.(${contacts.join(',')})`);
+  if (UUID_RE.test(scope.visitorId)) parts.push(`metadata->>visitor_id.eq.${scope.visitorId}`);
   return parts.length > 0 ? parts.join(',') : null;
 }
 

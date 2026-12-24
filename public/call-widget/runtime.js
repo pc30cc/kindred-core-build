@@ -211,12 +211,12 @@
     try {
       var u = new URL(String(location.href));
       u.hash = '';
-      var drop = [];
-      u.searchParams.forEach(function (_v, k) {
-        var n = String(k).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
-        if ((SENSITIVE_QS.indexOf(String(k).toLowerCase()) !== -1 || SENSITIVE_QS.indexOf(n) !== -1 || SENSITIVE_QS_TAIL.test(n)) && drop.indexOf(k) === -1) drop.push(k);
+      var query = u.searchParams, drop = [];
+      query.forEach(function (_v, k) {
+        // `resetToken` ends in a word as `reset_token` does.
+        if (SENSITIVE_QS.indexOf(k.toLowerCase()) !== -1 || SENSITIVE_QS_TAIL.test(k.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase())) drop.push(k);
       });
-      for (var i = 0; i < drop.length; i++) u.searchParams.delete(drop[i]);
+      drop.forEach(function (k) { query.delete(k); });
       return u.toString();
     } catch (_) { return null; }
   }
@@ -842,7 +842,7 @@
    */
   CallCenterWidgetCtor.prototype._refresh = function () {
     var self = this;
-    return fetch(this.apiBase + '/api/call-widget/bootstrap?workspaceId=' + encodeURIComponent(this.bootstrap.workspace_id), { credentials: 'include', headers: { Accept: 'application/json' } })
+    return fetch(this.apiBase + '/api/call-widget/bootstrap?workspaceId=' + encodeURIComponent(this.bootstrap.workspace_id), { credentials: 'include', headers: this._asVisitor({}) })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) {
         if (!j || j.status !== 'ok') return null;
@@ -943,12 +943,23 @@
     this.reset();
   };
 
+  /**
+   * `headers`, with who the visitor is in a browser that keeps no cookie of
+   * ours: the bootstrap then answers a credential
+   * (server/services/widget/visitorIdentity.ts).
+   */
+  CallCenterWidgetCtor.prototype._asVisitor = function (headers) {
+    var vc = this.bootstrap && this.bootstrap.visitor_credential;
+    if (vc) headers['x-widget-visitor'] = vc;
+    return headers;
+  };
+
   CallCenterWidgetCtor.prototype.api = function (path, opts) {
     opts = opts || {};
     if (this.preview) {
       return Promise.resolve({ ok: false, status: 409, body: { error: 'preview_mode' } });
     }
-    var headers = { 'Content-Type': 'application/json' };
+    var headers = this._asVisitor({ 'Content-Type': 'application/json' });
     if (this.session) headers['x-cc-session'] = this.session;
     var self = this, mine = this._ownSession();
     if (mine) headers['x-cc-active-call'] = mine;
@@ -1039,7 +1050,7 @@
         // the session its answer is bound to; no queue, no ring.
         var made = r.ok && r.body;
         // (The call another page holds is not this one's to cancel.)
-        if (made && made.call_id && made.call_id !== (self.heldCall || {}).call_id) self._sendCancel(made.call_id, made.session || self.session);
+        if (made && made.call_id && made.call_id !== (self.heldCall || {}).call_id) self._send(made.call_id, '/cancel', made.session || self.session);
         return;
       }
       if (!r.ok) {
@@ -1156,18 +1167,13 @@
     if (!self.endedCallId || !self.ratingValue || self.ratingSending || self.ratingSubmitted) return;
     var id = self.endedCallId;
     self.ratingSending = true;
-    // Even on failure, treat as submitted so the visitor isn't stuck.
-    var done = function () {
+    // Saved or not, the visitor is thanked, never stuck.
+    self._send(id, '/rate', self.session, { rating: self.ratingValue, comment: self.ratingComment || null }).then(function () {
       // Late, once the visitor has left that call: nothing of the next one's.
       if (self.endedCallId !== id) return;
-      self.ratingSending = false;
       self.ratingSubmitted = true;
       self.render();
-    };
-    self.api('/api/call-widget/calls/' + id + '/rate', {
-      method: 'POST',
-      body: { rating: self.ratingValue, comment: self.ratingComment || null },
-    }).then(done, done);
+    });
   };
 
   CallCenterWidgetCtor.prototype.startPolling = function () {
@@ -1864,19 +1870,19 @@
         self.reset();
       }
     };
-    return this._sendCancel(id, sess).then(done);
+    return this._send(id, '/cancel', sess).then(done);
   };
 
   /**
-   * POSTs the cancel of call `id` with its own session; settles once
-   * answered, never rejects. A failed answer (no answer, not JSON, 5xx, 429)
-   * is sent once more 1.5 s later (E4; also the call a cancelled start
+   * POSTs call `id`'s cancel or rating (`what`) with its own session; settles
+   * once answered, never rejects. A failed answer (no answer, not JSON, 5xx,
+   * 429) is sent once more 1.5 s later (E4; also the call a cancelled start
    * request made, E21).
    */
-  CallCenterWidgetCtor.prototype._sendCancel = function (id, sess) {
+  CallCenterWidgetCtor.prototype._send = function (id, what, sess, body) {
     var self = this;
     var send = function () {
-      return self.api('/api/call-widget/calls/' + id + '/cancel', { method: 'POST', headers: { 'x-cc-session': sess } });
+      return self.api('/api/call-widget/calls/' + id + what, { method: 'POST', body: body, headers: { 'x-cc-session': sess } });
     };
     var retry = function () { setTimeout(function () { send().catch(noop); }, 1500); };
     return send().then(function (r) { if (r.status >= 500 || r.status === 429) retry(); }, retry);

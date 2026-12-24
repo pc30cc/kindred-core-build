@@ -8,7 +8,7 @@
  * call's or a callback's page, a nudge's path), and two copies the widgets
  * strip with before sending: public/widget/runtime-chat.js and
  * public/call-widget/runtime.js (`SENSITIVE_QS`, `SENSITIVE_QS_TAIL`). This
- * test keeps the three equal, and runs the chat widget's copy for real.
+ * test keeps the three equal, and runs both widgets' copies for real.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -73,6 +73,19 @@ describe('the widgets carry the same rule', () => {
       expect(src).toContain("replace(/([a-z0-9])([A-Z])/g, '$1_$2')");
     });
   }
+});
+
+describe('the call widget strips before it sends (runtime.js)', () => {
+  const start = CALL_SRC.indexOf('var SENSITIVE_QS = ');
+  const rule = CALL_SRC.slice(start, CALL_SRC.indexOf('function noop()', start));
+  const sent = (href: string) => new Function('window', 'location', `${rule}; return cleanPageUrl();`)({}, { href }) as string | null;
+
+  it('no fragment, no sensitive parameter whatever its case or how often it is there', () => {
+    expect(sent('https://shop.example/p?q=1&Token=a&token=b&token=c&reset_token=d&EMAIL=e%40f.g&resetToken=h&apiKey=i&productKeyword=j&step=2#access_token=z'))
+      .toBe('https://shop.example/p?q=1&productKeyword=j&step=2');
+    expect(sent('https://shop.example/s?q=a+b&tags=x%2Cy')).toBe('https://shop.example/s?q=a+b&tags=x%2Cy');
+    expect(sent('about:blank#x')).toBe('about:blank');
+  });
 });
 
 describe('the chat widget strips before it sends (runtime-chat.js)', () => {

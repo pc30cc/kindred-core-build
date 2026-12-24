@@ -8,6 +8,9 @@
  *     or two tabs make one call: the second join is "already joined", and
  *     the row it began is closed at once (it never counts as a live call).
  *
+ *   - a cancel or a decline that meets a join says "joined": the call goes on,
+ *     and its card and timeline stay the join's.
+ *
  * The real invitations service and the real ownership check, over
  * ../callWidget/fakeDb.ts; the provider makes local rooms and tokens.
  */
@@ -32,6 +35,20 @@ const client = {
   ...fakeClient,
   from: (table: string) => {
     const q = fakeClient.from(table);
+    if (table === 'call_invitations' && seen.pending) {
+      const row = seen.pending;
+      const real = q.maybeSingle.bind(q);
+      q.maybeSingle = async () => (seen.pending ? { data: { ...row }, error: null } : real());
+      const write = q.update.bind(q);
+      q.update = ((patch: Record<string, unknown>) => { seen.pending = null; return write(patch); }) as typeof q.update;
+    }
+    if (table === 'call_invitations' && refuse.invitationWrite) {
+      q.update = () => {
+        refuse.invitationWrite = false;
+        const failed = { eq: () => failed, select: () => failed, maybeSingle: async () => ({ data: null, error: { message: 'connection lost' } }) };
+        return failed as unknown as typeof q;
+      };
+    }
     if (table === 'call_invitations' && stale.reads > 0 && stale.row) {
       const real = q.maybeSingle.bind(q);
       const row = stale.row;
@@ -43,6 +60,10 @@ const client = {
     return q;
   },
 };
+/** The invitation as every read answers it until it is written: the join lands in between. */
+const seen: { pending: Record<string, unknown> | null } = { pending: null };
+/** The next write of an invitation fails (the database did not take it). */
+const refuse = { invitationWrite: false };
 /** The plan's max_concurrent_calls for these tests (-1: none). */
 const plan = vi.hoisted(() => ({ limit: -1 }));
 vi.mock('../../../server/services/calls/concurrencyLimit.js', async (importOriginal) => {
@@ -99,6 +120,7 @@ vi.mock('../../../server/services/calls/participantToken.js', async (importOrigi
 }));
 
 const { widgetCallInvitationsRouter } = await import('../../../server/routes/widgetCallInvitations.js');
+const { cancelInvitation } = await import('../../../server/services/calls/invitations.js');
 const { issueVisitorCredential, VISITOR_CREDENTIAL_HEADER } = await import('../../../server/services/widget/visitorIdentity.js');
 
 const app = express();
@@ -226,5 +248,63 @@ describe('widgetapi-7: one invitation, one call', () => {
     expect(db.call_invitations[0]).toMatchObject({ status: 'pending', call_session_id: null });
     expect(db.call_sessions.every((s) => s.state === 'failed')).toBe(true);
     expect((await join(signedAs(VISITOR))).status).toBe(200);
+  });
+});
+
+describe('a cancel or a decline that meets a join', () => {
+  const card = () => db.conversation_messages[0].metadata as Dict;
+  const events = () => db.conversation_events.map((e) => e.event_type);
+  const act = {
+    cancel: () => cancelInvitation({} as never, 'inv-1', 'op-1'),
+    decline: async () => {
+      const r = await post('/api/widget/call-invitations/inv-1/decline', { workspace_id: WS }, signedAs(VISITOR));
+      return { ok: r.status === 200, ...r.body } as { ok: boolean; invitation?: Dict };
+    },
+  };
+  beforeEach(() => {
+    db.conversation_messages = [{ id: 'card-1', conversation_id: CONV, sender_type: 'system', body: 'x', created_at: null, seen_at: null, metadata: { kind: 'call_invitation', invitation_id: 'inv-1', status: 'pending' } }];
+    db.call_invitations[0].system_message_id = 'card-1';
+  });
+
+  it.each(['cancel', 'decline'] as const)('%s: the invitation is answered as joined, with its call', async (what) => {
+    const pending = { ...db.call_invitations[0] };
+    const joined = await join(signedAs(VISITOR));
+    const before = events();
+    seen.pending = pending;
+    const r = await act[what]();
+    expect(r).toMatchObject({ ok: true, invitation: { status: 'joined' } });
+    // The operator's answer names the call; the visitor's is their card only.
+    if (what === 'cancel') expect(r.invitation).toMatchObject({ call_session_id: joined.body.call_id });
+    expect(card().status).toBe('joined');
+    expect(events()).toEqual(before);
+  });
+
+  it.each([['cancel', 'cancelled'], ['decline', 'declined']] as const)('%s of a pending one ends it, once', async (what, end) => {
+    expect(await act[what]()).toMatchObject({ ok: true, invitation: { status: end } });
+    expect(await act[what]()).toMatchObject({ ok: true, invitation: { status: end } });
+    expect(card().status).toBe(end);
+    expect(events()).toEqual([`call_invitation_${end}`]);
+  });
+
+  it.each(['cancel', 'decline'] as const)('%s that was not written is no success', async (what) => {
+    refuse.invitationWrite = true;
+    expect((await act[what]()).ok).toBe(false);
+    expect(db.call_invitations[0].status).toBe('pending');
+    expect(card().status).toBe('pending');
+    expect(events()).toEqual([]);
+  });
+});
+
+describe('POST /:id/decline: what the visitor is told', () => {
+  it('the invitation as their card shows it, never whose it is', async () => {
+    const decline = () => post('/api/widget/call-invitations/inv-1/decline', { workspace_id: WS }, signedAs(VISITOR));
+    const first = await decline();
+    expect(first.status).toBe(200);
+    expect(first.body.status).toBe('declined');
+    expect(first.body.invitation).toEqual({ id: 'inv-1', status: 'declined', channel: 'audio', expires_at: db.call_invitations[0].expires_at });
+    // A second click finds it declined already.
+    const again = await decline();
+    expect(again.status).toBe(200);
+    expect(JSON.stringify(again.body)).not.toContain('op-1');
   });
 });

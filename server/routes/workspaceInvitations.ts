@@ -19,6 +19,7 @@ import crypto from 'node:crypto';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { invalidateDepartmentCache } from '../services/calls/departments.js';
 import { requireUser as requireSessionUser, authorizeWorkspaceAccessFor } from '../lib/workspaceAuth.js';
 import {
   createSession,
@@ -28,7 +29,8 @@ import {
   SESSION_COOKIE_NAME,
 } from '../services/auth/sessions.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
-import { hashPassword } from '../services/auth/password.js';
+import { hashPassword, verifyPassword } from '../services/auth/password.js';
+import { stripInvisible } from '../../shared/latinKeyboard.js';
 import { allowedOrigins } from '../services/platformOrigins.js';
 import { getClientIp, hashIp } from '../utils/clientIp.js';
 import {
@@ -49,7 +51,7 @@ import {
   PROOF_COOKIE_NAME,
   CONTEXT_COOKIE_NAME,
 } from '../services/invitations/tokens.js';
-import { isEmailVerified } from '../services/auth/identity.js';
+import { findIdentityById, isEmailVerified } from '../services/auth/identity.js';
 import { returnEmailQuota, takeEmailQuota, type EmailQuota, type EmailQuotaVerdict } from '../services/email/sendQuota.js';
 import {
   peekCommitted,
@@ -843,12 +845,14 @@ workspaceInvitationsRouter.post('/:id/archive', requireOrigin, rejectTokenInUrl,
  *
  * The whole removal is ONE service_role RPC, `wi_delete_invitation`, in one
  * transaction and the canonical lock order: authorisation, the accepted-
- * invitation guard, the consent and idempotency-ledger cleanup, the delete
- * itself (the invitation-scoped child tables cascade) and the audit row. The
- * router never touches the ledger or the consent evidence directly.
+ * invitation guard, the idempotency-ledger cleanup, the delete itself (the
+ * invitation-scoped child tables cascade, a consent record stays without its
+ * invitation) and the audit row. The router never touches the ledger or the
+ * consent evidence directly.
  *
- * An ACCEPTED invitation is never deleted — the membership it produced
- * references it, and deleting it would rewrite the workspace's staff history.
+ * An ACCEPTED invitation is not deleted while its member is there — the
+ * membership it produced references it, and deleting it would rewrite the
+ * workspace's staff history.
  */
 const DELETE_ERRORS: Record<string, { status: number; code: string }> = {
   INVITATION_NOT_FOUND: { status: 404, code: 'INVITATION_NOT_FOUND' },
@@ -889,9 +893,11 @@ const tokenBody = z.object({
 });
 
 /** The workspace a preview projection belongs to, when there is one. */
-/** A new member joined: the widget's team stack and availability follow. */
+/** A new member joined: routing's member lists, the widget's team stack and availability follow. */
 function publishMemberSetChange(workspaceId: string | null): void {
-  if (workspaceId) publishCacheInvalidation([`widget:${workspaceId}`]);
+  if (!workspaceId) return;
+  invalidateDepartmentCache(workspaceId);
+  publishCacheInvalidation([`widget:${workspaceId}`]);
 }
 
 function workspaceIdOf(preview: unknown): string | null {
@@ -1097,6 +1103,9 @@ workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, 
       code_digest: otpDigest(String(field(probe, 'invitation_id')), parsed.data.code, verifyKeyVersion),
       proof_hash: sha256Hex(proof),
       proof_expires_at: new Date(Date.now() + PROOF_TTL_MS).toISOString(),
+      // A refused code is read from the answer, so its attempt stays counted
+      // (migration 318).
+      refusal_as_answer: true,
     },
   });
 
@@ -1122,7 +1131,7 @@ workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, 
 });
 
 const acceptNewSchema = tokenBody.extend({
-  password: z.string().min(10).max(200),
+  password: z.string().min(10).max(200).refine((v) => stripInvisible(v).length >= 10),
   consent: z.literal(true),
   termsVersionId: z.string().uuid(),
   privacyVersionId: z.string().uuid(),
@@ -1130,20 +1139,37 @@ const acceptNewSchema = tokenBody.extend({
   requestId: z.string().trim().uuid(),
 });
 
-async function issueSessionFor(config: ServerConfig, req: Request, res: Response, userId: string): Promise<boolean> {
+/**
+ * The session an accepted invitation opens. Signing in decides who may have
+ * one (POST /api/auth/login) and this path keeps its rule: never a disabled
+ * account, and, when a request that was already accepted is sent again
+ * (`passwordToCheck`), only while its password is still the account's.
+ */
+async function issueSessionFor(
+  config: ServerConfig,
+  req: Request,
+  res: Response,
+  userId: string,
+  passwordToCheck: string | null,
+): Promise<'created' | 'disabled' | 'login_required'> {
   try {
-    const sb = getServiceClient(config);
-    const { data: profile } = await sb.from('profiles').select('email').eq('id', userId).maybeSingle();
+    const identity = await findIdentityById(config, userId);
+    if (!identity) return 'login_required';
+    if (identity.status !== 'active') return 'disabled';
+    if (passwordToCheck !== null
+      && !(identity.passwordHash && await verifyPassword(identity.passwordHash, passwordToCheck))) {
+      return 'login_required';
+    }
     const session = await createSession(config, {
       userId,
-      email: String(profile?.email || ''),
+      email: identity.email,
       ipAddress: getClientIp(req),
       userAgent: String(req.headers['user-agent'] || '').slice(0, 300),
     });
     setSessionCookie(res, session.token, session.expiresAt);
-    return true;
+    return 'created';
   } catch {
-    return false;
+    return 'login_required';
   }
 }
 
@@ -1225,13 +1251,15 @@ workspaceInvitationsRouter.post('/accept-new', requireOrigin, rejectTokenInUrl, 
 
   // Replay of a committed acceptance: the membership/consent already exist, so
   // recover the logical result and mint a FRESH session for the same user
-  // instead of failing with INVITATION_NOT_FOUND.
+  // instead of failing with INVITATION_NOT_FOUND, if that user may still sign
+  // in with this password.
   const safe: RpcRecord = outcome.safeResult;
   const result = (outcome.replayed ? safe : outcome.result) as RpcRecord | null;
   const recoveredUserId = String(field(result, 'user_id') || field(safe, 'user_id') || userId);
 
-  const created = await issueSessionFor(config, req, res, recoveredUserId);
-  if (!created) {
+  const session = await issueSessionFor(config, req, res, recoveredUserId, outcome.replayed ? body.password : null);
+  if (session === 'disabled') return res.status(403).json({ error: 'ACCOUNT_DISABLED' });
+  if (session !== 'created') {
     return res.status(200).json({ ...result, replayed: outcome.replayed, session: 'SESSION_CREATE_FAILED_LOGIN_REQUIRED' });
   }
 
@@ -1249,6 +1277,37 @@ const acceptExistingSchema = z.object({
   requestId: z.string().trim().uuid(),
 });
 
+/**
+ * Whether this account must verify its e-mail address before it joins through
+ * this login context. The link handed over by hand says nothing about who
+ * holds the mailbox: a new account answers with the mailed code (/accept-new),
+ * an existing one with its verified address. The link mailed to the address is
+ * its own proof. Another account's invitation is the RPC's to refuse
+ * (WRONG_ACCOUNT): verifying would not help there. Throws when a read fails.
+ */
+async function needsVerifiedEmail(
+  config: ServerConfig,
+  handleHash: string,
+  session: { userId: string; email: string },
+): Promise<boolean> {
+  const sb = getServiceClient(config);
+  const { data: context, error } = await sb
+    .from('workspace_invitation_contexts')
+    .select('purpose, invitation_id')
+    .eq('handle_hash', handleHash)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (field(context, 'purpose') !== 'manual_handoff') return false;
+  const { data: invitation, error: invitationError } = await sb
+    .from('workspace_invitations')
+    .select('invited_email_normalized')
+    .eq('id', String(field(context, 'invitation_id')))
+    .maybeSingle();
+  if (invitationError) throw new Error(invitationError.message);
+  if (field(invitation, 'invited_email_normalized') !== session.email.toLowerCase()) return false;
+  return !(await isEmailVerified(config, session.userId));
+}
+
 workspaceInvitationsRouter.post('/accept-existing', requireOrigin, rejectTokenInUrl, acceptLimiter, async (req, res) => {
   const parsed = acceptExistingSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -1259,12 +1318,26 @@ workspaceInvitationsRouter.post('/accept-existing', requireOrigin, rejectTokenIn
   const body = parsed.data;
   const config = cfg(req);
 
-  const session = await validateSessionToken(config, readSessionToken(req).token);
+  // A failed read is not "sign in first": the same request can be sent again.
+  let session: Awaited<ReturnType<typeof validateSessionToken>>;
+  try {
+    session = await validateSessionToken(config, readSessionToken(req).token);
+  } catch {
+    return res.status(503).json({ error: 'INTERNAL_ERROR' });
+  }
   if (!session) return res.status(401).json({ error: 'SESSION_REQUIRED' });
 
   const handle = req.cookies?.[CONTEXT_COOKIE_NAME];
   if (!handle) return res.status(404).json(PUBLIC_ERROR);
   const handleHash = sha256Hex(String(handle));
+
+  try {
+    if (await needsVerifiedEmail(config, handleHash, session)) {
+      return res.status(403).json({ error: 'email_verification_required' });
+    }
+  } catch {
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
 
   // Read-only projection: resolves the workspace so the persisted consent
   // locale inherits the configured site default. It never consumes the context.

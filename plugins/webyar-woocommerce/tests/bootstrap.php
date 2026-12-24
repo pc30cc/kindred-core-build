@@ -1,15 +1,9 @@
 <?php
 /**
- * Minimal PHPUnit bootstrap for the pure-logic unit tests only
- * (Auth/RequestSigner, Auth/CredentialStore). These stubs are NOT a
- * WordPress test environment — they exist only so this narrow, dependency-
- * free logic can be verified without a full WP/WooCommerce install.
- *
- * ProductReader/OrderReader/Rest controllers depend on real WC_Product/
- * WC_Order/WP_REST_Request classes and are NOT covered here — they need
- * the actual WooCommerce PHPUnit test framework (wp-env + woocommerce/
- * tests), which is outside what this sandbox can provision. See the
- * engineering report's Known Limitations.
+ * Minimal PHPUnit bootstrap for the unit tests. These stubs are NOT a
+ * WordPress test environment: they exist so the plugin's own logic can be
+ * verified without a full WP/WooCommerce install. What the readers and the
+ * REST controllers use of WooCommerce is stubbed in tests/support/.
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -83,10 +77,23 @@ if ( ! function_exists( 'esc_url_raw' ) ) {
 	}
 }
 if ( ! function_exists( 'add_filter' ) ) {
-	function add_filter( $hook, $callback, $priority = 10, $args = 1 ) { return true; }
+	// Kept in `$GLOBALS['__webyar_test_filters']` by hook; a test that adds
+	// some empties it again.
+	function add_filter( $hook, $callback, $priority = 10, $args = 1 ) {
+		$GLOBALS['__webyar_test_filters'][ $hook ][] = array( $callback, $args );
+		return true;
+	}
+	function remove_filter( $hook, $callback, $priority = 10 ) {
+		$GLOBALS['__webyar_test_filters'][ $hook ] = array_values( array_filter(
+			$GLOBALS['__webyar_test_filters'][ $hook ] ?? array(),
+			static function ( $f ) use ( $callback ) { return $f[0] !== $callback; }
+		) );
+		return true;
+	}
 }
 if ( ! function_exists( 'add_action' ) ) {
-	function add_action( $hook, $callback, $priority = 10, $args = 1 ) { return true; }
+	function add_action( $hook, $callback, $priority = 10, $args = 1 ) { return add_filter( $hook, $callback, $priority, $args ); }
+	function do_action( $hook, ...$args ) { apply_filters( $hook, ...( $args ?: array( '' ) ) ); }
 }
 
 if ( ! defined( 'WEBYAR_WC_VERSION' ) ) {
@@ -201,7 +208,12 @@ if ( ! function_exists( 'delete_site_transient' ) ) {
 	}
 }
 if ( ! function_exists( 'apply_filters' ) ) {
-	function apply_filters( string $hook, $value ) { return $value; }
+	function apply_filters( string $hook, $value, ...$rest ) {
+		foreach ( $GLOBALS['__webyar_test_filters'][ $hook ] ?? array() as $filter ) {
+			$value = call_user_func_array( $filter[0], array_slice( array_merge( array( $value ), $rest ), 0, $filter[1] ) );
+		}
+		return $value;
+	}
 }
 
 // Style registration, recorded rather than performed — what the plugins

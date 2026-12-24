@@ -15,6 +15,7 @@ import { requireModule } from '../middleware/featureGating.js';
 import { resolveBotAnalyticsLimits } from '../services/botAnalytics/limits.js';
 import { createImport, listImports, deleteImport, BotImportError } from '../services/botAnalytics/importService.js';
 import { getOverview, getCategories, getCrawledPages, getAiBots, type DateRange } from '../services/botAnalytics/reportService.js';
+import { analyticsTimeZone, defaultRange } from '../services/webAnalytics/days.js';
 import { isValidYmdDate } from '../lib/dateInput.js';
 
 export const botAnalyticsRouter = Router();
@@ -24,7 +25,7 @@ function configOf(req: Request): ServerConfig {
 }
 
 /** Defaults to the last 28 days (ending "yesterday"), matching Web Analytics' convention. */
-function parseRange(req: Request): DateRange | null {
+async function parseRange(req: Request): Promise<DateRange | null> {
   const q = req.query as Record<string, string | undefined>;
   if (q.startDate && q.endDate) {
     // Real calendar dates only: the report service calls toISOString() on
@@ -32,11 +33,7 @@ function parseRange(req: Request): DateRange | null {
     if (!isValidYmdDate(q.startDate) || !isValidYmdDate(q.endDate)) return null;
     return { startDate: q.startDate, endDate: q.endDate };
   }
-  const end = new Date();
-  end.setUTCDate(end.getUTCDate() - 1);
-  const start = new Date(end);
-  start.setUTCDate(start.getUTCDate() - 27);
-  return { startDate: start.toISOString().slice(0, 10), endDate: end.toISOString().slice(0, 10) };
+  return defaultRange(await analyticsTimeZone(configOf(req)));
 }
 
 botAnalyticsRouter.get('/:workspaceId/limits', async (req, res) => {
@@ -51,7 +48,7 @@ botAnalyticsRouter.get('/:workspaceId/overview', requireModule('bot_analytics'),
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const range = parseRange(req);
+  const range = await parseRange(req);
   if (!range) return res.status(400).json({ error: 'invalid_date_range' });
   const stats = await getOverview(configOf(req), workspaceId, range);
   res.json(stats);
@@ -61,7 +58,7 @@ botAnalyticsRouter.get('/:workspaceId/categories', requireModule('bot_analytics'
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const range = parseRange(req);
+  const range = await parseRange(req);
   if (!range) return res.status(400).json({ error: 'invalid_date_range' });
   const result = await getCategories(configOf(req), workspaceId, range);
   res.json(result);
@@ -71,7 +68,7 @@ botAnalyticsRouter.get('/:workspaceId/crawled-pages', requireModule('bot_analyti
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const range = parseRange(req);
+  const range = await parseRange(req);
   if (!range) return res.status(400).json({ error: 'invalid_date_range' });
   const result = await getCrawledPages(configOf(req), workspaceId, range);
   res.json(result);
@@ -81,7 +78,7 @@ botAnalyticsRouter.get('/:workspaceId/ai-bots', requireModule('bot_analytics'), 
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const range = parseRange(req);
+  const range = await parseRange(req);
   if (!range) return res.status(400).json({ error: 'invalid_date_range' });
   const result = await getAiBots(configOf(req), workspaceId, range);
   res.json(result);

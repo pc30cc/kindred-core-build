@@ -110,12 +110,16 @@ enum MobileAppLock {
 extension TeamCallRing {
     /// Whether this colleague ring may ring here, given what the phone
     /// knows at the moment the VoIP push arrives. Anything else is reported
-    /// to CallKit and ended at once (`CallManager.reportIncoming`): a ring
-    /// that ran out, one that arrives while another call holds the phone,
-    /// one with nobody signed in here — and one for a workspace whose plan
-    /// has the mobile app off (docs/operations/MOBILE_APP_PLAN.md). A call
-    /// already on is never asked this: a lock never cuts one.
-    func mayRing(now: Date, holdsAudio: Bool, signedIn: Bool, workspaceLocked: Bool) -> Bool {
-        !isExpired(now: now) && !holdsAudio && signedIn && !workspaceLocked
+    /// to CallKit and ended at once (`CallManager.reportIncoming`): one
+    /// that arrives while another call holds the phone, one with nobody
+    /// signed in here — and one for a workspace whose plan has the mobile app
+    /// off (docs/operations/MOBILE_APP_PLAN.md). A call already on is never
+    /// asked this: a lock never cuts one.
+    ///
+    /// Not whether it ran out: Apple delivers no ring after its 45 seconds
+    /// (`apns-expiration`), this phone's clock may be wrong, and the server
+    /// is asked at once (`TeamCallTiming.deadline`).
+    func mayRing(holdsAudio: Bool, signedIn: Bool, workspaceLocked: Bool) -> Bool {
+        !holdsAudio && signedIn && !workspaceLocked
     }
 }

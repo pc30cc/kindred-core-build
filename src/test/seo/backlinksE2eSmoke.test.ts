@@ -56,7 +56,7 @@ vi.mock('../../../server/services/seo/backlinks/index.js', () => ({
           firstSeen: '2025-01-01T00:00:00.000Z', lastSeen: '2026-01-01T00:00:00.000Z',
         },
       ],
-      totalCount: 2, referringDomains: 2, dofollowCount: 1, nofollowCount: 1, newCount: 1, lostCount: 0,
+      totalCount: 2, referringDomains: 2, dofollowCount: 1, nofollowCount: 1, newCount: 1,
     },
   })),
 }));

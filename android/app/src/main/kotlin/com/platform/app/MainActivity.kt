@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import android.content.Intent
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +41,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.platform.app.feature.auth.AppLockOverlay
 import com.platform.app.feature.auth.MaintenanceOverlay
@@ -66,6 +68,7 @@ import com.platform.app.feature.chat.ChatScreen
 import com.platform.app.feature.chat.ChatState
 import com.platform.app.feature.inbox.InboxState
 import com.platform.app.i18n.Language
+import com.platform.app.i18n.Str
 import com.platform.app.ui.AppState
 import com.platform.app.feature.contacts.ContactsViewModel
 import com.platform.app.feature.inbox.InboxViewModel
@@ -284,22 +287,20 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Asks for a reset link, as the iOS app does: a request that never reached
- * the server is reported (it says nothing about the address), and anything
- * else reads as sent. The endpoint answers the same for an address with an
- * account and one without, and saying otherwise here would turn this screen
- * into a way to test which addresses are registered.
+ * Asks for a reset link, as the iOS app does: sent is the server's success
+ * alone. The endpoint answers that the same for an address with an account
+ * and one without, before it looks the address up, so a failure — offline,
+ * too many requests, a server that is restarting — says nothing about the
+ * address, only that no link was asked for, and it is reported.
  */
-private suspend fun requestReset(api: ServerApi, email: String, language: Language): Result<Unit> =
+internal suspend fun requestReset(api: ServerApi, email: String, language: Language): Result<Unit> =
     try {
         api.requestPasswordReset(email.trim().lowercase(), language.code)
         Result.success(Unit)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
-    } catch (e: ApiError.Transport) {
+    } catch (e: Throwable) {
         Result.failure(e)
-    } catch (_: Throwable) {
-        Result.success(Unit)
     }
 
 /** Chooses the login screen or the app, and holds while it does not yet know. */
@@ -424,7 +425,7 @@ class SessionStores : ViewModel() {
 }
 
 @Composable
-private fun SignedInScreen(appState: AppState, api: ServerApi, language: Language) {
+internal fun SignedInScreen(appState: AppState, api: ServerApi, language: Language) {
     val graph = LocalAppGraph.current
     val sync = remember(graph) { graph?.syncGraph() }
     // Held here rather than inside a route: the inbox and the chat are two
@@ -454,6 +455,17 @@ private fun SignedInScreen(appState: AppState, api: ServerApi, language: Languag
         viewModel(factory = factory { PromotionCenter(api, PromoCounters(context)) })
 
     AskForNotificationsOnce(appState)
+
+    // A sign-out the server did not confirm leaves the operator signed in —
+    // and says so, rather than leaving a confirmed Sign out to look like a
+    // dead button. From here, not from the shell: it can be asked for on any
+    // tab or on the lock card, and under that card the shell stands still.
+    val signOutFailed by appState.signOutFailed.collectAsStateWithLifecycle()
+    LaunchedEffect(signOutFailed) {
+        if (!signOutFailed) return@LaunchedEffect
+        Toast.makeText(context.applicationContext, Str.signOutFailed(language), Toast.LENGTH_LONG).show()
+        appState.signOutFailureShown()
+    }
 
     // The plan with the mobile app off (docs/operations/MOBILE_APP_PLAN.md):
     // the app stays where it is, faded — blurred on Android 12 and later,

@@ -105,9 +105,17 @@ function cookieOptions(maxAgeMs?: number) {
   };
 }
 
-/** Sets the session cookie. Never call with a raw token you didn't just mint via createSession. */
+/**
+ * Sets the session cookie of someone signed in as themselves. Never call with
+ * a raw token you didn't just mint via createSession.
+ *
+ * A Super Admin session parked beside an earlier session of this browser
+ * ("Login as user", below) goes with that session: whoever signs in now is
+ * nobody's impersonation and cannot be sent "back" to it.
+ */
 export function setSessionCookie(res: CookieResponse, token: string, expiresAt: Date): void {
   res.cookie(SESSION_COOKIE_NAME, token, cookieOptions(expiresAt.getTime() - Date.now()));
+  clearImpersonatorCookie(res);
 }
 
 /** Clears the session cookie client-side (logout). Does NOT revoke the session row — call revokeSession first. */
@@ -124,8 +132,14 @@ export function clearSessionCookie(res: CookieResponse): void {
  */
 export const IMPERSONATOR_COOKIE_NAME = 'gs_impersonator';
 
-export function setImpersonatorCookie(res: CookieResponse, token: string, expiresAt: Date): void {
-  res.cookie(IMPERSONATOR_COOKIE_NAME, token, cookieOptions(expiresAt.getTime() - Date.now()));
+/** The two cookies of "Login as user", together: the user's session and, parked, the admin's own. */
+export function setImpersonationCookies(
+  res: CookieResponse,
+  user: { token: string; expiresAt: Date },
+  admin: { token: string; expiresAt: Date },
+): void {
+  res.cookie(SESSION_COOKIE_NAME, user.token, cookieOptions(user.expiresAt.getTime() - Date.now()));
+  res.cookie(IMPERSONATOR_COOKIE_NAME, admin.token, cookieOptions(admin.expiresAt.getTime() - Date.now()));
 }
 
 export function clearImpersonatorCookie(res: CookieResponse): void {
@@ -165,7 +179,6 @@ export type RevokeReason =
   | 'password_reset'
   | 'password_changed'
   | 'account_disabled'
-  | 'account_deleted'
   | 'admin_action';
 
 function hashToken(token: string): string {
@@ -320,10 +333,11 @@ export interface ValidatedSession {
 /**
  * Pure read: looks up the session by token hash, returns null for
  * anything other than "exists, not revoked, not expired". Never throws for
- * a missing/invalid token — callers treat null as "not authenticated". A
- * read that fails is null too, unless `throwOnReadError` asks for an error
- * (a caller that must fail closed, e.g. the onboarding route's check for a
- * Super Admin signed in as someone).
+ * a missing/invalid token — callers treat null as "not authenticated".
+ *
+ * A read that FAILS throws: it says nothing about the session, and every
+ * app drops its stored session on a 401. Callers answer it with a 5xx
+ * (requireUser: 503) and leave the cookies alone.
  *
  * Mobile sessions are additionally bounded by `absolute_expires_at`: even
  * a session whose sliding idle window is still open dies at its absolute
@@ -333,7 +347,6 @@ export interface ValidatedSession {
 export async function validateSessionToken(
   config: ServerConfig,
   token: string | null | undefined,
-  opts: { throwOnReadError?: boolean } = {},
 ): Promise<ValidatedSession | null> {
   if (!token || typeof token !== 'string') return null;
   const sb = getServiceClient(config);
@@ -362,11 +375,11 @@ export async function validateSessionToken(
     res = await read(BASE);
   }
 
-  if (res.error && opts.throwOnReadError) {
+  if (res.error) {
     throw new Error(`auth_sessions read failed: ${(res.error as { message?: string }).message ?? 'unknown error'}`);
   }
   const data = res.data as unknown as Record<string, unknown> | null;
-  if (res.error || !data) return null;
+  if (!data) return null;
 
   const now = Date.now();
   if (new Date(data.expires_at as string).getTime() < now) return null;
@@ -508,10 +521,9 @@ export async function resolveRequestSession(
  * genuine database failure on the write itself MUST surface: this is a
  * security-critical mutation (callers like POST /api/auth/logout decide
  * whether the browser may be told "you're safely logged out" based on
- * this succeeding), so — unlike validateSessionToken's deliberate "errors
- * mean not-authenticated" contract — an `{ error }` here is never silently
- * swallowed. PostgREST/Supabase database failures are returned as
- * `{ error }`, not thrown, so this must be checked explicitly.
+ * this succeeding), so an `{ error }` here is never silently swallowed.
+ * PostgREST/Supabase database failures are returned as `{ error }`, not
+ * thrown, so this must be checked explicitly.
  */
 export async function revokeSession(config: ServerConfig, sessionId: string, reason: RevokeReason): Promise<void> {
   const sb = getServiceClient(config);

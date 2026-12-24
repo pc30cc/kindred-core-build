@@ -37,6 +37,7 @@ import { safeCrawlFetch, type SafeCrawlFetchOptions } from '../../server/service
 import { intFromEnv } from '../../server/services/jobs/idleBackoff.js';
 import { normalizeHostname } from '../../shared/net/hostGuard.js';
 import { elements, lastMatch, removeElements, startTags, stripTags } from '../../shared/markupScan.js';
+import { cutText } from '../../shared/cutText.js';
 
 const TIMEOUT_MS = parseInt(process.env.CRAWLER_TIMEOUT_MS || '15000', 10);
 const MAX_BYTES = parseInt(process.env.CRAWLER_MAX_BYTES || '2000000', 10); // 2 MB
@@ -95,7 +96,7 @@ function hash(s: string): string {
 
 export function stripHtml(html: string): { text: string; title: string; links: string[] } {
   const [titleElement] = elements(html, 'title');
-  const title = (titleElement?.inner || '').trim().slice(0, 200);
+  const title = cutText((titleElement?.inner || '').trim(), 200);
   const links: string[] = [];
   for (const attrs of startTags(html, 'a')) {
     const href = lastMatch(attrs, /href\s*=\s*["']([^"']+)["']/gi);
@@ -396,11 +397,11 @@ If the source is thin, still produce a useful article from what is there — nev
   return {
     ok: true,
     draft: {
-      title: String(v.title).slice(0, 200),
+      title: cutText(String(v.title), 200),
       slug: String(v.slug || '').slice(0, 80),
-      excerpt: String(v.excerpt || '').slice(0, 300),
+      excerpt: cutText(String(v.excerpt || ''), 300),
       content_md: normalizeArticleHtml(rawContent),
-      confidence: Number(v.confidence) || 0.7,
+      confidence: draftConfidence(v.confidence),
       model: res.model,
       provider: res.provider,
       locale: detectedLocale || undefined,
@@ -440,6 +441,12 @@ async function findEarlierDraft(
   } catch (e) {
     return { draft: null, error: (e as Error)?.message || 'read_failed' };
   }
+}
+
+/** The model's confidence as a share of one (the column is numeric(4,3)); some models answer in percent. */
+function draftConfidence(value: unknown): number {
+  const n = Number(value) || 0.7;
+  return Math.min(1, Math.max(0, n > 1 ? n / 100 : n));
 }
 
 /** A claimed ai_kb_jobs row, plus admin-override columns some deployments carry. */
@@ -775,7 +782,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     // migration 047, so it refused every draft after the wallet had paid
     // for it, and the customer got nothing.
 
-    const { data: ins } = await sb.from('ai_kb_generated_articles').insert({
+    const { data: ins, error: insertError } = await sb.from('ai_kb_generated_articles').insert({
       workspace_id: job.workspace_id,
       job_id: job.id,
       title: draft.title,
@@ -788,6 +795,20 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
       model: draft.model,
       credits_used: adminOverride ? 0 : 1,
     }).select('id').single();
+
+    if (insertError) {
+      // Not an article of this job: the client reports a refused write, it does not throw.
+      generationFailed += 1;
+      lastGenerationReason = 'draft_not_saved';
+      lastGenerationCode = 'generation_failed';
+      lastGenerationError = 'The draft could not be saved';
+      workerLog('draft not saved', { jobId: job.id, pageUrl: page.url, code: insertError.code, error: insertError.message });
+      await jobQueue.recordEvent(job.id, job.workspace_id, 'error', lastGenerationError, { url: page.url, code: insertError.code });
+      // Values this draft carries (class 22, 23) say nothing about the next
+      // one. Anything else would refuse the next draft too, after it was paid for.
+      if (/^2[23]/.test(insertError.code || '')) continue;
+      break;
+    }
 
     articlesGenerated += 1;
     creditsUsed += adminOverride ? 0 : 1;

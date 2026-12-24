@@ -33,12 +33,14 @@ import { userAvatarKey, workspaceBrandingKey } from '../services/storage/keys.js
 import { resolveVisitorGeo } from '../services/geo/index.js';
 import { hashIp, getClientIp } from '../utils/clientIp.js';
 import { issueVerificationEmail } from '../services/auth-email.js';
+import { takeAuthLinkQuota } from '../services/auth/linkQuota.js';
 import { requireUser as requireSessionUser, authorizeWorkspaceAccessFor } from '../lib/workspaceAuth.js';
 import { storageUploadAllowed } from '../services/billing/planStops.js';
 import { findIdentityById } from '../services/auth/identity.js';
 import { hashPassword, verifyPassword, InvalidPasswordError } from '../services/auth/password.js';
 import { forgetLoginFailures } from '../middleware/security.js';
 import { SESSION_COOKIE_NAME, validateSessionToken, revokeSession, revokeAllSessions, listActiveSessions } from '../services/auth/sessions.js';
+import { runInBackground } from '../services/jobs/background.js';
 import { endTeamCallsOfMember } from '../services/calls/teamCallLifecycle.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { disableOtherDevices } from '../services/push/devices.js';
@@ -319,16 +321,21 @@ async function cleanupPreviousAvatar(
     return;
   }
 
-  const prevUrl = prevProfile?.avatar_url;
-  if (!prevUrl) return;
-  const marker = `/avatars/${userId}/`;
-  const idx = prevUrl.indexOf(marker);
-  if (idx < 0) return;
-  const oldKey = prevUrl.slice(idx + 1); // strip leading slash
-  if (!oldKey) return;
+  const legacy = await legacyAvatarFile(config, userId, prevProfile?.avatar_url);
+  if (legacy) await deleteFile(config, legacy.workspaceId, legacy.key, { allowLegacyKey: true }).catch(() => undefined);
+}
+
+/** The object of an avatar only its old `avatars/<userId>/...` URL names, and the workspace it was written through. */
+async function legacyAvatarFile(
+  config: ServerConfig,
+  userId: string,
+  avatarUrl: string | null | undefined,
+): Promise<{ workspaceId: string; key: string } | null> {
+  if (!avatarUrl) return null;
+  const idx = avatarUrl.indexOf(`/avatars/${userId}/`);
+  if (idx < 0) return null;
   const workspaceId = await getUserPrimaryWorkspaceId(config, userId);
-  if (!workspaceId) return;
-  await deleteFile(config, workspaceId, oldKey, { allowLegacyKey: true }).catch(() => undefined);
+  return workspaceId ? { workspaceId, key: avatarUrl.slice(idx + 1) } : null; // without the leading slash
 }
 
 accountRouter.post('/avatar', async (req, res) => {
@@ -519,14 +526,14 @@ accountRouter.post('/change-password', async (req, res) => {
 //   - 200 { sent: true }            → the email provider accepted it (with
 //                                      `queued: true`: it is being retried)
 //   - 200 { already_verified: true }→ nothing to do
-//   - 429 { retry_after_seconds }   → server-side cooldown, still pending
+//   - 429 { retry_after_seconds }   → one a minute, five an hour, counted
+//                                      with the public form's and the
+//                                      sign-up's (services/auth/linkQuota.ts)
 //   - 502 { error: 'email_send_failed' } → provider rejected / not configured
 //
 // Delivery goes through the same self-hosted registry as signup
 // (services/auth-email.ts → services/email → the active email provider),
 // so no Supabase built-in mail is involved.
-const RESEND_MIN_INTERVAL_MS = 60_000;
-
 accountRouter.post('/resend-verification', async (req, res) => {
   try {
     const config = (req as AuthedRequest).serverConfig;
@@ -543,24 +550,9 @@ accountRouter.post('/resend-verification', async (req, res) => {
       return res.json({ success: true, already_verified: true });
     }
 
-    const sb = getServiceClient(config);
-
-    // Server-side cooldown so the button cannot be spammed from any client.
-    const { data: lastToken } = await sb
-      .from('auth_verify_tokens')
-      .select('created_at')
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (lastToken?.created_at) {
-      const elapsed = Date.now() - new Date(lastToken.created_at).getTime();
-      if (elapsed >= 0 && elapsed < RESEND_MIN_INTERVAL_MS) {
-        return res.status(429).json({
-          error: 'too_many_requests',
-          retry_after_seconds: Math.ceil((RESEND_MIN_INTERVAL_MS - elapsed) / 1000),
-        });
-      }
+    const quota = await takeAuthLinkQuota(config, 'verify', user.id);
+    if (quota.allowed === false) {
+      return res.status(429).json({ error: 'too_many_requests', retry_after_seconds: quota.retryAfterSeconds });
     }
 
     const rawLocale = typeof req.body?.locale === 'string' ? req.body.locale : 'en';
@@ -774,10 +766,11 @@ accountRouter.delete('/security/sessions/:id', async (req, res) => {
 
     if (all) {
       const revoked = await revokeAllSessions(config, user.id, 'logout', currentSessionId ?? undefined);
-      // The native apps name their own device (`keep_device`, the id they
-      // register for push with): every other phone of this account stops
-      // receiving notifications as well as being signed out. Best effort —
-      // the sign-out itself has already happened.
+      // The phones signed out stop receiving notifications too: the database
+      // turns off the devices whose session ended (migration 317). The iPhone
+      // app also names its own device (`keep_device`, the id it registers for
+      // push with), which covers a registration from before that link. Best
+      // effort — the sign-out itself has already happened.
       const keepDevice = typeof req.query.keep_device === 'string' ? req.query.keep_device.trim().slice(0, 200) : '';
       const pushDevicesDisabled = keepDevice
         ? await disableOtherDevices(config, user.id, keepDevice).catch(() => 0)
@@ -880,7 +873,10 @@ accountRouter.get('/security/login-history', async (req, res) => {
 const workspaceIconSchema = z.object({
   workspaceId: z.string().uuid(),
   data: z.string().min(10),
-  contentType: z.string().regex(/^image\/(png|jpe?g|webp|gif|svg\+xml)$/i),
+  // No SVG: the logo is shown in the widget, e-mails and the native apps, and
+  // the CDN names the type by the key's extension. The panel draws an SVG to a
+  // PNG before it uploads (src/lib/brandRaster.ts, prepareWorkspaceLogo).
+  contentType: z.string().regex(/^image\/(png|jpe?g|webp|gif)$/i),
   fileName: z.string().max(160).optional(),
 });
 
@@ -1069,13 +1065,22 @@ accountRouter.get('/provider-defaults', async (req, res) => {
  * phone should be able to do behind a password field. The response names the
  * workspaces so the operator knows exactly what to hand over first.
  *
- * WHAT ACTUALLY GOES. One DELETE of the profile row. Everything personal
- * cascades from it — credentials, workspace memberships, notification
- * preferences, availability, push devices, roles, phone verifications — which
- * is why this is one statement rather than a list that would drift from the
- * schema. What does NOT go is the work: `conversations.assigned_to` and the
- * AI guidance tables are ON DELETE SET NULL, so a customer's thread survives
- * the operator who happened to answer it, unattributed.
+ * WHAT ACTUALLY GOES. Everything personal, in ONE transaction:
+ * `delete_own_account` (migration 316) deletes the account's own rows —
+ * credentials, sessions, push devices, workspace memberships with their
+ * details and consents, preferences, roles, phone verifications — then the
+ * profile, by the same list a Super Admin's deletion uses. A deletion that
+ * fails changes nothing: the person keeps their account, their sessions and
+ * their notifications, and can try again. What does NOT go is the work: a
+ * reference to them (`conversations.assigned_to`, `canned_responses.created_by`,
+ * …) is cleared, so a customer's thread and the team's saved replies survive
+ * the operator who happened to write them, unattributed, and the audit log
+ * keeps its rows as they were written (migration 316b).
+ *
+ * THEIR FILES (users/<id>/ in storage: the photo, the exports of their data)
+ * go through a job that transaction leaves the deletion worker (migration
+ * 317c, services/userDeletion/worker.ts), so a storage that is down for a
+ * while only delays them.
  */
 accountRouter.delete('/', async (req: Request, res: Response) => {
   try {
@@ -1094,22 +1099,22 @@ accountRouter.delete('/', async (req: Request, res: Response) => {
       .select('password_hash')
       .eq('user_id', user.id)
       .maybeSingle();
-    if (credErr) return res.status(500).json({ error: credErr.message });
+    if (credErr) throw new Error(`user_credentials read failed: ${credErr.message}`);
     if (!cred?.password_hash || !(await verifyPassword(cred.password_hash, parsed.data.password))) {
       return res.status(400).json({ error: 'Password is incorrect' });
     }
 
-    const { data: owned, error: ownedErr } = await sb
-      .from('workspaces')
-      .select('id, name')
-      .eq('owner_id', user.id);
-    if (ownedErr) return res.status(500).json({ error: ownedErr.message });
-
-    if ((owned ?? []).length) {
-      return res.status(409).json({
-        error: 'owns_workspaces',
-        workspaces: (owned as Array<{ id: string; name: string }>).map((w) => w.name),
-      });
+    const ownedWorkspaces = async (): Promise<string[]> => {
+      const { data: owned, error: ownedErr } = await sb
+        .from('workspaces')
+        .select('id, name')
+        .eq('owner_id', user.id);
+      if (ownedErr) throw new Error(`workspaces read failed: ${ownedErr.message}`);
+      return ((owned ?? []) as Array<{ id: string; name: string }>).map((w) => w.name);
+    };
+    const workspaces = await ownedWorkspaces();
+    if (workspaces.length) {
+      return res.status(409).json({ error: 'owns_workspaces', workspaces });
     }
 
     // Their colleague calls end now, while the account the calls name still
@@ -1124,24 +1129,36 @@ accountRouter.delete('/', async (req: Request, res: Response) => {
       console.warn('[account] delete: ending team calls failed', errorMessage(err, 'unknown'));
     }
 
-    // Sessions first. If the delete then fails, the operator is signed out of
-    // an account that still exists — recoverable. The other order can leave a
-    // deleted account with live session rows pointing at nothing.
-    await revokeAllSessions(config, user.id, 'account_deleted');
+    // A photo from before the key column is outside users/<id>/, and only
+    // these rows say where it is.
+    const { data: photo } = await sb.from('profiles').select('avatar_url').eq('id', user.id).maybeSingle();
+    const legacyPhoto = await legacyAvatarFile(config, user.id, photo?.avatar_url);
 
-    // `mobile_push_devices.user_id` carries no foreign key to `profiles`, so
-    // nothing cascades it. Left behind, the rows are an address list for an
-    // account that no longer exists — harmless, because recipients are
-    // resolved through `workspace_members` which DOES cascade, and still
-    // somebody's device tokens sitting in a table after they asked to be
-    // removed.
-    await sb.from('mobile_push_devices').delete().eq('user_id', user.id);
+    const { data, error: deleteErr } = await sb.rpc('delete_own_account', { _user_id: user.id });
+    if (deleteErr) throw new Error(`delete_own_account failed: ${deleteErr.message}`);
+    const result = data as { ok?: boolean; error?: string } | null;
+    if (!result?.ok) {
+      if (result?.error === 'owns_workspaces') {
+        // One became theirs since the check above.
+        return res.status(409).json({ error: 'owns_workspaces', workspaces: await ownedWorkspaces() });
+      }
+      if (result?.error === 'last_platform_admin') {
+        return res.status(409).json({ error: 'last_platform_admin' });
+      }
+      // Already gone (a second tap): deleted is what was asked for.
+      if (result?.error !== 'user_not_found') throw new Error(`delete_own_account refused: ${result?.error ?? 'unknown'}`);
+    }
 
-    const { error: deleteErr } = await sb.from('profiles').delete().eq('id', user.id);
-    if (deleteErr) return res.status(500).json({ error: deleteErr.message });
-
+    // Their name leaves every widget's team stack now, on every process, and
+    // no open connection of theirs outlives the account.
+    publishCacheInvalidation([`user:${user.id}`]);
+    void disconnectMember(config, user.id);
+    if (legacyPhoto) {
+      runInBackground('account-delete', () => deleteFile(config, legacyPhoto.workspaceId, legacyPhoto.key, { allowLegacyKey: true }));
+    }
     return res.json({ deleted: true });
   } catch (err) {
-    return res.status(500).json({ error: errorMessage(err, 'Failed to delete account') });
+    console.error('[account] delete failed:', errorMessage(err, 'unknown'));
+    return res.status(500).json({ error: 'Failed to delete account' });
   }
 });

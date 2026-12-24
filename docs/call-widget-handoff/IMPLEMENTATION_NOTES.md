@@ -434,7 +434,7 @@ below are ones the shipped clients already handle):
   `cc_routing_state`; for a call without a department it is on the newest queue entry the rotation picked for
   (`metadata.round_robin_pick`). The turn goes on after the last one picked even when they went away since.
 - A call routed to one operator (round robin, least busy, `/assign`) and not answered yet only rings for them: any
-  operator may answer it (`call_assigned_on_accept`, not a takeover), and past the offer time
+  operator may answer it (recorded as `call_assigned_on_accept`), and past the offer time
   (`queue_offer_timeout_seconds`, 25 s by default) the queue ticker makes it everyone's and rings every other available
   phone (`routing.ts passOnUnansweredPicks`; the event is `call_routed` with `reason: pick_unanswered`). An answered call
   is its operator's: only an elevated role takes it over.
@@ -458,9 +458,14 @@ below are ones the shipped clients already handle):
 - Recording (`services/callCenter/recording.ts`) follows every switch above it: the platform's and the workspace's
   call center switch, the plan (`voice_video` and `call_recording`), and the Voice & Video recording switches (Super
   Admin's and the workspace's). Starting and stopping one follow the call's ownership, as joining its room does.
+- A call has one recording at a time (`services/calls/recordingStart.ts`): a start claims it, and one that finds it
+  `pending` or `recording` answers 200 with `idempotent: true` and starts nothing (`recording_id_masked` is null until
+  the id is known); `finalizing` is `409 recording_finalizing`. A stop that failed (`502 recording_stop_failed`) leaves
+  the state as it was, so it can be asked again.
 - Who answers calls is `services/callCenter/operators.ts`: an operator role, not suspended, seat not paused by the plan.
   Routing, the phones' ring, assign, transfer (`404 agent_not_found`), the desk's list and `bootstrap.presence` follow
-  it; suspending a member also sets their call center status to `offline`.
+  it; suspending a member also sets their call center status to `offline`. A call can be handed by name to any of them,
+  whatever department it is in; only a request naming both an operator and a department asks for one who takes its calls.
 - Two members hidden from each other (`services/teamVisibility.ts`) are left out of each other's desk lists, and
   neither can hand the other a call by name (`404 agent_not_found`). `agent_status_changed` names nobody.
 

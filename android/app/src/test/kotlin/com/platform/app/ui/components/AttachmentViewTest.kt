@@ -151,6 +151,21 @@ class AttachmentViewTest {
         compose.onNodeWithText(Str.attachmentFailed(Language.FA)).assertIsDisplayed()
     }
 
+    /** A photo that could not be fetched is asked for again with a tap, like every other file. */
+    @Test
+    fun `a photo whose fetch failed is fetched again on a tap`() {
+        var calls = 0
+        val photo = attachment(fileName = "receipt.png", mimeType = "image/png")
+        show(photo) { calls++; null }
+        fun failures() = compose.onAllNodesWithText(Str.attachmentFailed(Language.FA)).fetchSemanticsNodes()
+        compose.waitUntil(5_000) { failures().isNotEmpty() }
+        assertEquals(1, calls)
+
+        compose.onNodeWithTag(A11y.attachmentFile(photo.id)).performClick()
+
+        compose.waitUntil(5_000) { failures().isNotEmpty() && calls == 2 }
+    }
+
     @Test
     fun `a photo is decoded for its bubble, not at camera size`() {
         // 4000px on the long edge, drawn in a box at most 260dp tall.

@@ -34,6 +34,12 @@ const CONTACT = '33333333-3333-4333-8333-333333333333';
 const OTHER_CONTACT = '44444444-4444-4444-8444-444444444444';
 const OPERATOR = '55555555-5555-4555-8555-555555555555';
 
+/** A call_queue_entries row, as the queue service returns it. */
+const QUEUE_ROW = vi.hoisted(() => ({
+  workspace_id: 'ws', visitor_session_id: 'session', requested_by: 'visitor', priority: 0, missed_offer_count: 1,
+  channel: 'audio', offered_to_user_id: 'operator-account-id', offered_at: '2026-10-24T08:00:05.000Z', metadata: { page_url: null },
+  created_at: '2026-10-24T08:00:00.000Z', expires_at: '2026-10-24T08:05:00.000Z',
+}));
 const state = vi.hoisted(() => ({
   db: null as unknown as FakeServiceDb,
   visitor: 'visitor-me' as string | null,
@@ -62,6 +68,8 @@ const state = vi.hoisted(() => ({
   queue: [] as Array<Record<string, unknown>>,
   cancelled: [] as string[],
   queueEntry: null as Record<string, unknown> | null,
+  /** The entry left the queue before the cancel reached it. */
+  queueGone: false,
 }));
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeServiceClient(state.db) }));
@@ -211,9 +219,10 @@ vi.mock('../../../server/services/storage/urlResolver.js', async (orig) => ({
 }));
 vi.mock('../../../server/services/calls/queue.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/calls/queue.js')>()),
-  enqueueCall: async (_c: unknown, input: Record<string, unknown>) => { state.queue.push(input); return { id: 'entry-1', ...input }; },
+  // As the service answers: the whole row, an entry already offered to somebody included.
+  enqueueCall: async (_c: unknown, input: Record<string, unknown>) => { state.queue.push(input); return { ...QUEUE_ROW, id: 'entry-1', state: 'offered', channel: input.channel }; },
   getEntry: async () => state.queueEntry,
-  cancelEntry: async (_c: unknown, id: string) => { state.cancelled.push(id); return { id, state: 'cancelled' }; },
+  cancelEntry: async (_c: unknown, id: string) => { state.cancelled.push(id); return state.queueGone ? null : { ...QUEUE_ROW, id, state: 'cancelled' }; },
 }));
 vi.mock('../../../server/services/calls/entitlementComposer.js', () => ({ loadEffectiveCallEntitlements: async () => ({}) }));
 vi.mock('../../../server/services/calls/queueEntitlementGate.js', () => ({ evaluateVisitorQueueEnqueueGate: () => ({ allowed: true }) }));
@@ -366,6 +375,7 @@ beforeEach(() => {
   state.queue = [];
   state.cancelled = [];
   state.queueEntry = null;
+  state.queueGone = false;
 });
 
 describe('widgetapi-3 — resolve_visitor is gone', () => {
@@ -513,6 +523,22 @@ describe('a file with no text', () => {
     expect((await send({ message: 'سلام', client_message_id: `cm-${randomUUID()}` })).status).toBe(200);
     expect(state.routed[1]).toMatchObject({ fileOnly: false });
     expect(state.aiRuns).toHaveLength(1);
+  });
+});
+
+describe('the widget’s call queue answers what the visitor asked for', () => {
+  it('the entry’s id, state, channel and times: never who it was offered to, nor the row’s other columns', async () => {
+    const times = { created_at: QUEUE_ROW.created_at, expires_at: QUEUE_ROW.expires_at };
+    const made = await call('POST', '/api/widget/call-queue/enqueue', { channel: 'audio' });
+    expect(made).toEqual({ status: 200, body: { entry: { id: 'entry-1', state: 'offered', channel: 'audio', ...times } } });
+
+    state.queueEntry = { id: 'entry-1', workspace_id: WS, visitor_session_id: SESSION };
+    const cancelled = await call('POST', '/api/widget/call-queue/entry-1/cancel', {});
+    expect(cancelled).toEqual({ status: 200, body: { entry: { id: 'entry-1', state: 'cancelled', channel: 'audio', ...times } } });
+
+    // Already out of the queue: nothing was cancelled.
+    state.queueGone = true;
+    expect(await call('POST', '/api/widget/call-queue/entry-1/cancel', {})).toEqual({ status: 200, body: { entry: null } });
   });
 });
 

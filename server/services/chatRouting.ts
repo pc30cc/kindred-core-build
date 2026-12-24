@@ -69,6 +69,7 @@ import { onSupportConversationChanged } from './platformSupport/changes.js';
 import { resolveLockState } from './billing/locks/state.js';
 import { isMemberLocked } from './billing/locks/predicates.js';
 import { deferRoutingForPrechat, PRECHAT_ROUTING_GRACE_MS, shouldDeferRoutingForPrechat } from './chatRoutingPrechat.js';
+import { chatHolder } from './ai-agent/conversationHold.js';
 import { canUseInbox, isRoutableChatRole } from '../../shared/chatRoles.js';
 import { readWithColumnFallback } from '../lib/missingColumn.js';
 
@@ -1351,8 +1352,8 @@ export async function aiWillAnswer(
   platformAiOff?: boolean,
 ): Promise<boolean> {
   if (platformAiOff === true) return false;
-  const state = typeof metadata.ai_state === 'string' ? metadata.ai_state : null;
-  if (state === 'needs_human' || state === 'human_assigned' || state === 'human_active') return false;
+  // The engine's own rule (conversationHold.ts): what it leaves alone is routing's.
+  if (chatHolder({ assignedTo: null, metadata, personHasWritten: false })) return false;
   try {
     if (platformAiOff === undefined) {
       const { isAutoAnswerAllowedForWorkspace } = await import('./ai-agent/platformGuards.js');

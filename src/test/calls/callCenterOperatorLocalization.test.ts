@@ -107,7 +107,8 @@ const CONSOLE_ERRORS = [
   'livekit_client_load_failed', 'livekit_client_invalid',
   'provider_client_not_configured', 'provider_client_not_supported',
   'provider_client_not_ready', 'microphone_permission_denied',
-  'camera_permission_denied', 'room_connect_failed', 'room_disconnected',
+  'microphone_unavailable', 'camera_permission_denied', 'camera_unavailable',
+  'room_connect_failed', 'room_disconnected',
   'token_expired', 'livekit_url_missing', 'reconnect_failed',
   'backend_end_failed',
 ];

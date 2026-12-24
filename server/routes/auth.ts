@@ -23,8 +23,9 @@ import {
 } from '../middleware/security.js';
 import { z } from 'zod';
 import { issueVerificationEmail } from '../services/auth-email.js';
+import { takeAuthLinkQuota } from '../services/auth/linkQuota.js';
 import { findIdentityByEmail, findIdentityById } from '../services/auth/identity.js';
-import { hashPassword, verifyPassword, needsRehash, InvalidPasswordError } from '../services/auth/password.js';
+import { hashPassword, matchTypedPassword, needsRehash, InvalidPasswordError } from '../services/auth/password.js';
 import { redeemImpersonationToken } from '../services/auth/impersonation.js';
 import {
   createSession,
@@ -36,10 +37,10 @@ import {
   revokeAllSessions,
   SESSION_COOKIE_NAME,
   IMPERSONATOR_COOKIE_NAME,
-  setImpersonatorCookie,
+  setImpersonationCookies,
   clearImpersonatorCookie,
 } from '../services/auth/sessions.js';
-import { isGlobalAdmin } from '../middleware/adminBypass.js';
+import { isGlobalAdmin, isGlobalAdminOrThrow } from '../middleware/adminBypass.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { allowsMobileTokenIssuance, mutationOrigins } from '../services/platformOrigins.js';
 import { checkNewWebsite } from '../services/ownerWebsite.js';
@@ -87,7 +88,6 @@ export const authSecurityRouter = Router();
 const loginSchema = z.object({
   email: z.string().email().max(255),
   password: z.string().min(1).max(255),
-  captchaToken: z.string().optional(),
   // Native (Capacitor) clients ask for a Bearer-transport session instead of
   // a cookie. Everything else about this endpoint — brute force,
   // Argon2id verification, rehash, disabled-account checks, auditing — is
@@ -102,7 +102,6 @@ const signupSchema = z.object({
   fullName: z.string().trim().max(120).optional(),
   website: z.string().trim().max(255).optional().default(''),
   locale: z.string().trim().min(2).max(10).optional(),
-  captchaToken: z.string().optional(),
   metadata: z.record(z.any()).optional(),
 });
 
@@ -126,8 +125,12 @@ authSecurityRouter.post('/check-brute-force', authRateLimiter, async (req, res) 
 
 /**
  * POST /api/auth/login
- * Real first-party login: brute-force locks, Argon2id password
- * verification against `user_credentials`, then an application session.
+ * Real first-party login: brute force, Argon2id password verification
+ * against `user_credentials`, then an application session.
+ *
+ * No captcha step: no web or native client can show one, so asking for one
+ * after a few failures would only lock people out. The locks of
+ * checkBruteForce are the protection (middleware/security.ts).
  */
 authSecurityRouter.post('/login', authRateLimiter, async (req, res) => {
   try {
@@ -194,8 +197,8 @@ authSecurityRouter.post('/login', authRateLimiter, async (req, res) => {
       return res.status(403).json({ error: 'Password setup required', passwordSetupRequired: true });
     }
 
-    const validPassword = await verifyPassword(identity.passwordHash, password);
-    if (!validPassword) return genericInvalid();
+    const matchedPassword = await matchTypedPassword(identity.passwordHash, password);
+    if (matchedPassword === null) return genericInvalid();
     if (identity.status === 'disabled') return disabledAnswer();
 
     // POLICY DECISION — email verification is NOT required to log in.
@@ -226,10 +229,11 @@ authSecurityRouter.post('/login', authRateLimiter, async (req, res) => {
     recordLoginAttempt(req, normalizedEmail, true);
     await insertLoginAttempt(config, sb, req, normalizedEmail, true);
 
-    // Silent rehash-on-login when stored params are weaker than current policy.
+    // Silent rehash-on-login when stored params are weaker than current policy:
+    // of the form that matched, so the password itself stays what it was.
     if (needsRehash(identity.passwordHash)) {
       try {
-        const upgradedHash = await hashPassword(password);
+        const upgradedHash = await hashPassword(matchedPassword);
         await sb.from('user_credentials').update({ password_hash: upgradedHash }).eq('user_id', identity.id);
       } catch (rehashErr) {
         console.error('[auth] Rehash-on-login failed (non-fatal):', rehashErr);
@@ -429,6 +433,8 @@ authSecurityRouter.post('/signup', authRateLimiter, async (req, res) => {
     //                   Generic Verification Core). No link is ever sent
     //                   in this mode.
     if (policy.method === 'link') {
+      // The first of this account's links; the "resend" buttons count on from it.
+      await takeAuthLinkQuota(config, 'verify', newUserId);
       const verificationResult = await issueVerificationEmail(config, {
         userId: newUserId,
         email: normalizedEmail,
@@ -470,17 +476,23 @@ authSecurityRouter.get('/session', async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
     const { token, transport } = readSessionToken(req);
+    // `user: null` means "nobody is signed in", and the apps drop their
+    // session on it: a failed read throws and is answered 503 below.
     const session = await validateSessionToken(config, token);
-    if (!session) return res.json({ user: null });
-
-    const identity = await findIdentityById(config, session.userId);
-    if (!identity) return res.json({ user: null });
+    const identity = session ? await findIdentityById(config, session.userId) : null;
+    if (!session || !identity) {
+      // Signed out: the admin session parked beside the one that ended
+      // ("Login as user") does not stay behind the login page.
+      if (transport === 'cookie' && req.cookies?.[IMPERSONATOR_COOKIE_NAME]) clearImpersonatorCookie(res);
+      return res.json({ user: null });
+    }
 
     // "Login as user": tell the panel who is really behind this session so
     // it can show the banner with "back to Super Admin".
     let impersonator: { id: string; email: string } | null = null;
     if (transport === 'cookie') {
-      const admin = await resolveImpersonator(config, req, session.userId);
+      // Only the banner: a failed lookup never costs the session's own answer.
+      const admin = await resolveImpersonator(config, req, session.userId).catch(() => null);
       if (admin) impersonator = { id: admin.session.userId, email: admin.session.email };
     }
 
@@ -495,7 +507,7 @@ authSecurityRouter.get('/session', async (req, res) => {
     });
   } catch (err) {
     console.error('[auth] Session check error:', err);
-    return res.status(500).json({ error: 'Internal error' });
+    return res.status(503).json({ error: 'Service temporarily unavailable', retryable: true });
   }
 });
 
@@ -559,6 +571,7 @@ authSecurityRouter.post('/logout-all', sessionActionRateLimiter, async (req, res
     const session = await validateSessionToken(config, token);
     if (!session) {
       clearSessionCookie(res);
+      clearImpersonatorCookie(res);
       return res.status(401).json({ error: 'Not authenticated' });
     }
     const revokedCount = await revokeAllSessions(config, session.userId, 'logout_all');
@@ -579,7 +592,8 @@ const IMPERSONATION_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
  * The Super Admin behind the current impersonation, from the
  * `gs_impersonator` cookie: their session must still be valid, belong to
  * someone other than the signed-in (impersonated) user, and that someone
- * must still be a platform admin. Anything else → null.
+ * must still be a platform admin. Anything else → null; a lookup that fails
+ * throws, so nothing is closed on the strength of it.
  */
 async function resolveImpersonator(
   config: ServerConfig,
@@ -590,7 +604,7 @@ async function resolveImpersonator(
   if (typeof raw !== 'string' || !raw) return null;
   const session = await validateSessionToken(config, raw);
   if (!session || session.userId === currentUserId) return null;
-  if (!(await isGlobalAdmin(config, session.userId))) return null;
+  if (!(await isGlobalAdminOrThrow(config, session.userId))) return null;
   return { token: raw, session };
 }
 
@@ -679,8 +693,7 @@ authSecurityRouter.post('/impersonate', sessionActionRateLimiter, async (req, re
       userAgent: (req.headers['user-agent'] as string | undefined) || null,
       ttlMs: IMPERSONATION_SESSION_TTL_MS,
     });
-    setImpersonatorCookie(res, adminToken, adminSession.expiresAt);
-    setSessionCookie(res, session.token, session.expiresAt);
+    setImpersonationCookies(res, session, { token: adminToken, expiresAt: adminSession.expiresAt });
     await logSecurityEvent(req, 'admin_impersonation', 'warn', {
       userId: identity.id,
       adminUserId: adminSession.userId,
@@ -723,10 +736,10 @@ authSecurityRouter.post('/impersonate/stop', sessionActionRateLimiter, async (re
     if (current && (!admin || current.userId !== admin.session.userId)) {
       await revokeSession(config, current.sessionId, 'logout');
     }
-    clearImpersonatorCookie(res);
 
     if (!admin) {
       clearSessionCookie(res);
+      clearImpersonatorCookie(res);
       return res.json({ success: true, restored: false, redirect: '/auth/login' });
     }
     setSessionCookie(res, admin.token, admin.session.expiresAt);
@@ -744,7 +757,8 @@ authSecurityRouter.post('/impersonate/stop', sessionActionRateLimiter, async (re
 
 /**
  * POST /api/auth/verify-captcha
- * Standalone captcha verification for signup and other actions
+ * Checks one captcha answer against the configured provider. No page calls it
+ * today (see POST /login).
  */
 authSecurityRouter.post('/verify-captcha', authRateLimiter, async (req, res) => {
   try {

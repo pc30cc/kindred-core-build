@@ -214,6 +214,12 @@ actor AttachmentDiskCache {
         knownBytes = nil
     }
 
+    /// A workspace the account is no longer in: its files leave the phone.
+    func removeWorkspace(_ scope: LocalStore.Scope) {
+        try? FileManager.default.removeItem(at: folder(for: scope))
+        knownBytes = nil
+    }
+
     // MARK: - Helpers
 
     /// The file's date is its last use: what a trim sorts by. Written at

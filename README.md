@@ -71,7 +71,7 @@ to avoid breaking deploy scripts and image caches. See `NAMING.md`.
 ## Backend stack
 
 - Node + Express 4 (`server/index.ts`)
-- TypeScript (compiled by `tsc -p tsconfig.server.json`, output to `dist/server/`)
+- TypeScript, run directly by `tsx` (no compiled output); `tsc` only checks types
 - Helmet, CORS, cookie-parser, express-rate-limit
 - PostgreSQL over `DATABASE_URL` (`pg` pool). Queries are built with the
   supabase-js API and run by an in-process PostgREST-compatible engine
@@ -140,8 +140,8 @@ selected via `WORKER_KIND`:
 | `WORKER_KIND`            | Source                      | Purpose                                                                                                  |
 | ------------------------ | --------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `intelligence` (default) | `worker/intelligence/`      | AI knowledge-base builder (`public.ai_kb_jobs`)                                                          |
-| `source-sync`            | `worker/source-sync/`       | Data Hub source sync (`public.ai_source_sync_jobs`)                                                      |
-| `file-ingest`            | `worker/source-sync/`       | Alias of `source-sync` (production isolation)                                                            |
+| `source-sync`            | `worker/source-sync/`       | Data Hub website syncs and uploaded AI files (`public.ai_source_sync_jobs`)                              |
+| `file-ingest`            | `worker/source-sync/`       | The uploaded AI files of the same queue only (a dedicated container beside `source-sync`)                |
 | `regression-runner`      | `worker/regression-runner/` | AI agent regression batches/schedules                                                                    |
 | `seo-crawler`            | `worker/seo-crawler/`       | SEO / Website Audit crawler (`public.background_jobs`, `job_type='seo_crawl'`) — see `docs/SEO_AUDIT.md` |
 | `all`                    | all of the above            | Dev / small deploys only                                                                                 |
@@ -281,7 +281,8 @@ Centrifugo and LiveKit are deployed as separate services — see
 - `npm run typecheck:all` — frontend + server typecheck.
 - `npm run lint` — ESLint.
 - `npm test` — Vitest.
-- Server build: `cd server && npm run build && npm start`.
+- Server: `cd server && npm install && npm start` (`tsx index.ts`; there is no
+  compile step, and `npm run build` there only checks types).
 
 ---
 

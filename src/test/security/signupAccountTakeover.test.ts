@@ -250,6 +250,7 @@ vi.mock('../../../server/routes/admin.js', () => ({
 
 const { authSecurityRouter } = await import('../../../server/routes/auth.js');
 const { authEmailRouter } = await import('../../../server/routes/auth-email.js');
+const { backgroundTasksSettled } = await import('../../../server/services/jobs/background.js');
 
 const app = express();
 app.use((req, _res, next) => {
@@ -483,5 +484,42 @@ describe('E — concurrent signups for the same not-yet-existing email', () => {
     expect(statuses).toEqual([200, 409]);
     expect(db.profiles.filter((p) => p.email === email)).toHaveLength(1);
     expect(db.user_credentials.filter((c) => db.profiles.find((p) => p.id === c.user_id)?.email === email)).toHaveLength(1);
+  });
+});
+
+describe('sign-in with a password typed on another keyboard', () => {
+  it('accepts it, and an upgraded hash still belongs to the stored password', async () => {
+    const userId = crypto.randomUUID();
+    const { hash } = await import('@node-rs/argon2');
+    const { needsRehash, verifyPassword } = await import('../../../server/services/auth/password.js');
+    db.profiles.push({ id: userId, email: VICTIM_EMAIL, full_name: null, created_at: new Date().toISOString() });
+    db.user_credentials.push({
+      user_id: userId,
+      // Kept as its Latin keys, with weaker parameters than today's.
+      password_hash: await hash('ifre12345', { algorithm: 2, memoryCost: 8192, timeCost: 1, parallelism: 1 }),
+      password_algo: 'argon2id',
+      email_verified_at: new Date().toISOString(),
+      status: 'active',
+    });
+
+    const res = await call('POST', '/api/auth/login', { body: { email: VICTIM_EMAIL, password: 'şifre12345' } });
+    expect(res.status).toBe(200);
+
+    const stored = db.user_credentials.find((c) => c.user_id === userId)?.password_hash as string;
+    expect(needsRehash(stored)).toBe(false);
+    await expect(verifyPassword(stored, 'ifre12345')).resolves.toBe(true);
+  });
+});
+
+describe("G — the sign-up's own mail is the first of the account's links", () => {
+  it('a resend within the minute mails nothing more', async () => {
+    const email = 'fresh@example.com';
+    const signup = await call('POST', '/api/auth/signup', { body: { email, password: 'FreshPassword1', website: 'fresh.example' } });
+    expect(signup.status).toBe(200);
+    expect(issueVerificationEmailMock).toHaveBeenCalledTimes(1);
+
+    expect((await call('POST', '/api/auth-email/resend-verification', { body: { email } })).status).toBe(200);
+    await backgroundTasksSettled();
+    expect(issueVerificationEmailMock).toHaveBeenCalledTimes(1);
   });
 });

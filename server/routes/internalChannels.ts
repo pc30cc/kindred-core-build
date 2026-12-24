@@ -72,6 +72,7 @@ import {
 import { ownMetaWebhook, warnSkippedMetaAccount } from '../services/channels/metaAccount.js';
 import { botProvider } from '../../shared/channels/botProviders.js';
 import { handleTelegramCallbackQuery } from '../services/channels/telegram/runtime.js';
+import { getPlatformAllowedLocales } from '../services/platformRegion.js';
 import { publishOperatorEvent } from '../services/realtime/publish.js';
 import { downloadFile, uploadFile } from '../services/storage/index.js';
 import { emailAttachmentKey } from '../services/storage/keys.js';
@@ -79,6 +80,7 @@ import { notifyEmailMessage } from '../services/push/index.js';
 import { scheduleYahooMailboxChanged } from '../services/email/yahooChangeNotifier.js';
 import { isComposeAttachmentKey, isOwnLegacyEmailAttachmentKey } from '../services/email/inbox.js';
 import { checkStorageUpload, isProviderStopped } from '../services/billing/planStops.js';
+import { cutText } from '../../shared/cutText.js';
 
 export const internalChannelsRouter = Router();
 
@@ -311,6 +313,7 @@ internalChannelsRouter.post('/process-inbound', async (req: Request, res) => {
       workspaceId: parsed.data.workspace_id,
       integrationId: parsed.data.integration_id,
       provider: parsed.data.provider,
+      locale: (await getPlatformAllowedLocales(config).catch(() => []))[0],
     });
     if (!normalized) return res.json({ status: 'ignored' });
 
@@ -335,6 +338,9 @@ const rescheduleXPollSchema = z.object({
   integration_id: z.string().uuid(),
   workspace_id: z.string().uuid(),
   self_user_id: z.string().min(1).max(64),
+  // Where the loop is: when the account was connected, and the newest message read.
+  since: z.string().max(64).nullable().optional(),
+  last_event_id: z.string().max(64).nullable().optional(),
   delay_ms: z.number().int().min(1_000).max(600_000).optional(),
 });
 
@@ -351,7 +357,11 @@ internalChannelsRouter.post('/x/reschedule-poll', async (req: Request, res) => {
       jobType: 'x_poll_dm_events',
       workspaceId: parsed.data.workspace_id,
       integrationId: parsed.data.integration_id,
-      payload: { self_user_id: parsed.data.self_user_id },
+      payload: {
+        self_user_id: parsed.data.self_user_id,
+        since: parsed.data.since ?? null,
+        last_event_id: parsed.data.last_event_id ?? null,
+      },
       availableAt: new Date(Date.now() + (parsed.data.delay_ms ?? 60_000)),
     });
     await correctRoundedAccountId(config, parsed.data.integration_id, parsed.data.self_user_id);
@@ -520,7 +530,7 @@ function notifyNewEmail(
     messageId,
     from: data.message.from_address ?? null,
     subject: data.subject ?? null,
-    snippet: data.message.snippet ?? data.message.text_body?.slice(0, 300) ?? null,
+    snippet: data.message.snippet ?? (data.message.text_body ? cutText(data.message.text_body, 300) : null),
     provider,
   });
 }
@@ -927,6 +937,7 @@ const yahooUpsertSchema = z.object({
     in_reply_to: z.string().nullable().optional(),
     references: z.array(z.string()).optional(),
     from_address: z.string().min(1),
+    reply_to_addresses: z.array(z.string()).optional(),
     to_addresses: z.array(z.string()).optional(),
     cc_addresses: z.array(z.string()).optional(),
     bcc_addresses: z.array(z.string()).optional(),
@@ -960,18 +971,39 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
 
     const mailTime = storedMailTime(data.message.sent_at);
 
-    const { data: threadByRoot } = await sb
+    const threadByRoot = async () => (await sb
       .from('email_threads')
       .select('id, last_message_at')
       .eq('integration_id', data.integration_id)
       .eq('external_thread_id', externalThreadId)
-      .maybeSingle();
-    const existingThread = threadByRoot ?? (data.reply_only ? await threadCitedBy(sb, data) : null);
+      .maybeSingle()).data;
+    let existingThread = await threadByRoot() ?? (data.reply_only ? await threadCitedBy(sb, data) : null);
     if (data.reply_only && !existingThread) {
       return res.json({ thread_id: null, message_id: null, is_new_message: false, accepted: false, reason: 'not_a_reply' });
     }
 
     let threadId: string;
+    if (!existingThread) {
+      const { data: newThread, error: threadError } = await sb
+        .from('email_threads')
+        .insert({
+          workspace_id: data.workspace_id,
+          integration_id: data.integration_id,
+          provider: 'yahoo',
+          external_thread_id: externalThreadId,
+          subject: data.subject ?? null,
+          participants: data.participants ?? [],
+          last_message_at: mailTime,
+          is_read: false,
+        })
+        .select('id')
+        .single();
+      // Another message of this thread was stored at the same moment: this one
+      // goes on with that thread.
+      if (threadError?.code === '23505') existingThread = await threadByRoot();
+      if (!existingThread && !newThread) throw new Error(threadError?.message || 'thread insert failed');
+      if (newThread) threadId = newThread.id;
+    }
     if (existingThread) {
       threadId = existingThread.id;
       // A message this thread already holds is a re-delivery: answer exactly
@@ -999,26 +1031,10 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
           is_read: false,
         })
         .eq('id', threadId);
-    } else {
-      const { data: newThread, error: threadError } = await sb
-        .from('email_threads')
-        .insert({
-          workspace_id: data.workspace_id,
-          integration_id: data.integration_id,
-          provider: 'yahoo',
-          external_thread_id: externalThreadId,
-          subject: data.subject ?? null,
-          participants: data.participants ?? [],
-          last_message_at: mailTime,
-          is_read: false,
-        })
-        .select('id')
-        .single();
-      if (threadError || !newThread) throw new Error(threadError?.message || 'thread insert failed');
-      threadId = newThread.id;
     }
 
-    const { data: inserted, error: insertError } = await sb
+    const replyTo = (data.message.reply_to_addresses ?? []).map((email) => ({ email }));
+    const insertMessage = (extra: { reply_to_addresses?: Array<{ email: string }> }) => sb
       .from('email_messages')
       .insert({
         thread_id: threadId,
@@ -1028,6 +1044,7 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
         message_references: data.message.references ?? [],
         direction: 'inbound',
         from_address: data.message.from_address,
+        ...extra,
         to_addresses: (data.message.to_addresses ?? []).map((email) => ({ email })),
         cc_addresses: (data.message.cc_addresses ?? []).map((email) => ({ email })),
         bcc_addresses: (data.message.bcc_addresses ?? []).map((email) => ({ email })),
@@ -1040,6 +1057,11 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
       })
       .select('id')
       .single();
+    let { data: inserted, error: insertError } = await insertMessage(replyTo.length ? { reply_to_addresses: replyTo } : {});
+    // A database without migration 383 keeps the mail, without its Reply-To.
+    if (insertError && insertError.code !== '23505' && /reply_to_addresses/.test(insertError.message ?? '')) {
+      ({ data: inserted, error: insertError } = await insertMessage({}));
+    }
 
     if (insertError) {
       if (insertError.code === '23505') {

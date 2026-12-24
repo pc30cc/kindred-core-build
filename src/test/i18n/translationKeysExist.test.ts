@@ -57,4 +57,12 @@ describe('translation keys', () => {
     }
     expect(missing).toEqual([]);
   });
+
+  it('a placeholder is {{name}}: a third brace would stay on the screen around the value', () => {
+    const texts = (obj: Record<string, unknown>, prefix = ''): string[] =>
+      Object.entries(obj).flatMap(([k, v]) =>
+        v && typeof v === 'object' ? texts(v as Record<string, unknown>, `${prefix}${k}.`)
+          : typeof v === 'string' && /\{\{\{|\}\}\}/.test(v) ? [`${prefix}${k}`] : []);
+    expect({ en: texts(en), fa: texts(fa), tr: texts(tr) }).toEqual({ en: [], fa: [], tr: [] });
+  });
 });

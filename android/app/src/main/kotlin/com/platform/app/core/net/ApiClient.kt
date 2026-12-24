@@ -1393,11 +1393,16 @@ class ApiClient(
         build(HttpMethod.Patch, "/api/notifications/prefs", body = update)
             .decode<NotificationPrefsResponse>().prefs
 
+    // The phone's zone: what the server shows, and stores with the schedule,
+    // for an operator who never picked one (outside the Iranian edition).
+    private fun availabilityZone(): List<Pair<String, String>> =
+        listOf("tz" to java.util.TimeZone.getDefault().id)
+
     override suspend fun availability(): AvailabilityResponse =
-        build(HttpMethod.Get, "/api/availability").decode()
+        build(HttpMethod.Get, "/api/availability", availabilityZone()).decode()
 
     override suspend fun updateAvailability(update: AvailabilityUpdate): AvailabilityResponse =
-        build(HttpMethod.Patch, "/api/availability", body = update).decode()
+        build(HttpMethod.Patch, "/api/availability", availabilityZone(), body = update).decode()
 
     override suspend fun promotions(workspaceId: String, locale: String): Promotions =
         build(
@@ -1444,9 +1449,9 @@ class ApiClient(
             ),
         ).decode<CallInvitationResponse>().invitation
 
-    override suspend fun cancelInvitation(id: String) {
-        build(HttpMethod.Post, "/api/call-invitations/${id.urlPath()}/cancel").orThrow()
-    }
+    override suspend fun cancelInvitation(id: String): CallInvitation =
+        build(HttpMethod.Post, "/api/call-invitations/${id.urlPath()}/cancel")
+            .decode<CallInvitationResponse>().invitation
 
     override suspend fun invitation(id: String): CallInvitation =
         build(HttpMethod.Get, "/api/call-invitations/${id.urlPath()}")
@@ -1477,11 +1482,21 @@ class ApiClient(
         centerCall(workspaceId, callSessionId, "end")
     }
 
+    /**
+     * `takeover: false`: the call must be free, or this operator's already.
+     * Without it an owner's, an admin's or a team lead's request takes over,
+     * or ends, a call a colleague is on.
+     */
+    @Serializable
+    // No default: defaults are not encoded (see LoginBody).
+    internal data class CenterCallBody(val takeover: Boolean)
+
     private suspend fun centerCall(workspaceId: String, callSessionId: String, action: String) {
         build(
             HttpMethod.Post,
             "/api/call-center/calls/${callSessionId.urlPath()}/$action",
             query = listOf("workspaceId" to workspaceId),
+            body = CenterCallBody(takeover = false),
         ).orThrow()
     }
 

@@ -67,6 +67,22 @@ object Format {
     fun number(value: Long, language: Language): String =
         integerFormat(language).format(value)
 
+    /**
+     * An amount the platform keeps in Rial, as people read it: in Toman for
+     * the Iranian edition, as plain IRR for RESPOK — the web panel's
+     * `formatAmountForEdition` (src/lib/money.ts). Money is grouped; a count
+     * is not. The Toman amount is set apart, so the number and its word keep
+     * their own order inside a value laid out left to right.
+     */
+    fun rial(amount: Long, language: Language, asToman: Boolean = !AppBrand.isRespok): String {
+        val grouped = NumberFormat.getIntegerInstance(calendarLocale(language))
+        return if (asToman) {
+            "\u2068${grouped.format(Math.round(amount / 10.0))} ${Str.toman(language)}\u2069"
+        } else {
+            "${grouped.format(amount)} IRR"
+        }
+    }
+
     /** One decimal place, in the locale's digits and with its decimal mark. */
     private fun decimal(value: Double, language: Language): String =
         decimalFormat(language).format(value)

@@ -477,16 +477,18 @@ export async function resolveEmailScope(
 /**
  * Resolve email template by slug, within ONE edition, trying each locale in
  * order (see resolveEmailScope). Templates are always global
- * (workspace_id IS NULL). Never falls back to the other edition.
+ * (workspace_id IS NULL). Never falls back to the other edition. A read that
+ * failed is `unreadable`, not a missing row: the answer is not known, so no
+ * other language stands in for it.
  */
 async function resolveTemplate(
   supabase: SupabaseClient,
   edition: Edition,
   slug: string,
   locales: string[],
-): Promise<{ subject: string; html_body: string; text_body: string | null; locale: string } | null> {
+): Promise<{ subject: string; html_body: string; text_body: string | null; locale: string } | 'unreadable' | null> {
   for (const locale of locales) {
-    const { data: template } = await supabase
+    const { data: template, error } = await supabase
       .from('email_templates')
       .select('subject, html_body, text_body')
       .is('workspace_id', null)
@@ -495,6 +497,10 @@ async function resolveTemplate(
       .eq('locale', locale)
       .eq('is_active', true)
       .maybeSingle();
+    if (error) {
+      console.warn(`[email] template ${slug} (${edition}, ${locale}) could not be read: ${error.message}`);
+      return 'unreadable';
+    }
     if (template) return { ...(template as { subject: string; html_body: string; text_body: string | null }), locale };
   }
   return null;
@@ -690,6 +696,7 @@ interface PreparedMessage {
 type Prepared =
   | { status: 'ok'; message: PreparedMessage }
   | { status: 'missing' }
+  | { status: 'unreadable' }
   | { status: 'edition_unavailable' };
 
 /** The core's own values, under the caller's: {brand}, {year} and {support_email}. */
@@ -709,7 +716,9 @@ function coreData(edition: Edition, locale: string, basics: BrandBasics): Record
  *
  * With no edition, nothing is sent (a transient failure, retried): which
  * brand's text and which brand's layout cannot be told, and a guess could
- * put one brand's logo on the other's mail.
+ * put one brand's logo on the other's mail. A template that could not be
+ * read is a transient failure too, unless the caller brought its own text: a
+ * code its person waits for goes out with that.
  */
 async function prepareMessage(
   config: ServerConfig,
@@ -728,10 +737,11 @@ async function prepareMessage(
 ): Promise<Prepared> {
   const scope = await resolveEmailScope(config, input.locale);
   if (!scope) return { status: 'edition_unavailable' };
-  const tpl = input.template
+  const row = input.template
     ? { ...input.template, locale: baseLocale(input.template.locale) }
     : input.templateSlug ? await resolveTemplate(supabase, scope.edition, input.templateSlug, scope.locales) : null;
-  if (!tpl && !input.subject && !input.html) return { status: 'missing' };
+  const tpl = row === 'unreadable' ? null : row;
+  if (!tpl && !input.subject && !input.html) return { status: row === 'unreadable' ? 'unreadable' : 'missing' };
   // The caller's own text is in the language it asked for, when that is one
   // the platform writes; the row is in its own.
   const asked = baseLocale(input.locale);
@@ -942,7 +952,8 @@ interface Delivery {
  *      held it back) is not mailed.
  *   3. The platform's provider (no provider: `stub`, as callers expect).
  *   4. The running edition's template, filled in (or the caller's own text
- *      when the row is missing); no edition, no mail (prepareMessage).
+ *      when the row is missing or cannot be read); no edition, no mail
+ *      (prepareMessage).
  *   5. The provider must be able to send: an adapter for its name, its
  *      required fields, a valid from_email (the same reading as readiness).
  *   6. The layout around it, with the brand as it is now (composeMessage):
@@ -1013,6 +1024,13 @@ async function deliver(
     // rather than guess.
     return {
       result: emailFailure(providerName, 'edition_unavailable', 'the platform edition could not be read; try again'),
+      subject,
+      providerName,
+    };
+  }
+  if (prepared.status === 'unreadable') {
+    return {
+      result: emailFailure(providerName, 'provider_error', 'the email template could not be read; try again', { permanent: false }),
       subject,
       providerName,
     };

@@ -23,8 +23,9 @@ export const SENSITIVE_URL_PARAM_TAIL = /(^|[_-])(token|secret|password|passwd|p
 
 /** Whether a query parameter `name` is never kept (case-insensitive). */
 export function isSensitiveUrlParam(name: string): boolean {
-  const k = String(name).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
-  return SENSITIVE_URL_PARAMS.includes(String(name).toLowerCase()) || SENSITIVE_URL_PARAMS.includes(k) || SENSITIVE_URL_PARAM_TAIL.test(k);
+  // `resetToken` ends in a word as `reset_token` does.
+  return SENSITIVE_URL_PARAMS.includes(name.toLowerCase())
+    || SENSITIVE_URL_PARAM_TAIL.test(name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase());
 }
 
 /** `url` without its sensitive query parameters and its fragment (changed in place, and returned). */

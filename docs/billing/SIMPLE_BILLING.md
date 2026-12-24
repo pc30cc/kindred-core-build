@@ -623,8 +623,11 @@ at the next read, without writing anything to the locked rows.
     deleting stays allowed and unlocks the next article at once.
   - Contacts: listed blurred and redacted (only id and creation date leave
     the server), 403 `contact_locked` (with the plan's `limit`) on open,
-    its chats list and edit; delete stays allowed. A new visitor is never
+    its chats list, its place, device and IP (`/visitor-intel/network`; a
+    batch leaves it out) and edit; delete stays allowed. A new visitor is never
     blocked. In an unlocked chat a locked contact is redacted too (D4).
+    The iPhone and Android apps read the row's `locked` and draw a locked row
+    that opens nothing; the iPhone's text never mentions upgrading.
   - Chats: listed without subject or preview (`locked_by_retention`), 403
     `conversation_locked` (with `retention_days`) on messages, reply,
     change, claim and take-over.

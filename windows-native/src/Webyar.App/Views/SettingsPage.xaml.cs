@@ -168,11 +168,12 @@ public sealed partial class SettingsPage : Page
     {
         _supportRead?.Cancel();
         var cts = _supportRead = new CancellationTokenSource();
+        var user = Host.User?.Id;
         try
         {
             var status = await Host.Api.SupportStatusAsync(cts.Token);
-            if (cts.IsCancellationRequested) return;
-            SupportPage.KnownStatus = status;
+            if (cts.IsCancellationRequested || Host.User?.Id != user) return;
+            SupportPage.RememberStatus(user, status);
             ShowSupport(status);
         }
         catch (Exception e) when (e is ApiException or OperationCanceledException)
@@ -266,8 +267,7 @@ public sealed partial class SettingsPage : Page
 
     private void OnRestart(object sender, RoutedEventArgs e)
     {
-        App.Current.PrepareForUpdate();
-        Host.Updates.ApplyAndRestart();
+        App.Current.RestartToUpdate();
     }
 
     private async void OnSignOut(object sender, RoutedEventArgs e)

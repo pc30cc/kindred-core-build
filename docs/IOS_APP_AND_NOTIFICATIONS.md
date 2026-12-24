@@ -149,7 +149,9 @@ action back. `REPLY` is a **foreground** action: a
 background send would need a notification service extension, and a button that
 silently fails is worse than one that opens the thread. The typed text arrives
 as `inputValue` and is sent with an idempotency key, so a replayed action event
-sends exactly once.
+sends exactly once. A reply that does not go opens the thread with its words
+back in the composer and an alert saying why; sent from there unchanged, it
+carries the same key.
 
 ## Building
 

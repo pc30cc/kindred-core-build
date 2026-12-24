@@ -899,6 +899,19 @@ over unchanged. A full disk stops Postgres too.
     `profiles` and `feature_flags`, the function before, the dry run and the
     run's log: `/root/webyar-migrate-309/` (RESPOK's dry run:
     `/root/respok-migrate-309/`). RESPOK by its migrator on push.
+    Then `310_visitor_reply_email.sql` (the visitor's reply email:
+    `widget_settings.visitor_reply_email`, on; the server-only tables
+    `visitor_reply_notices` and `visitor_email_optouts` with their two
+    functions; the template `visitor_reply_notice`, fa/en/tr for both
+    editions, added only where no row exists), applied by hand before its
+    merge, 2026-12-24 11:55:06 UTC (WebYar's ledger 318 → 319 files), after a
+    dry run inside `BEGIN … ROLLBACK` on both databases at 11:54 (RLS on,
+    `service_role` only; 6 template rows, 282 → 288; a second run a no-op;
+    nothing left after the rollback). The file applied is sha256
+    `3098b363…`. A schema and a data dump of `widget_settings` and
+    `email_templates`, the dry run and the run's log:
+    `/root/webyar-migrate-310/` (RESPOK's dry run:
+    `/root/respok-migrate-310/`). RESPOK by its migrator on push.
   - Since 269, deleted payments and ledger rows are copied to the append-only
     `billing_revenue_archive` and `billing_ledger_archive` (revenue reports
     include them). Never drop, empty or untrigger them; a CI rule forbids it.

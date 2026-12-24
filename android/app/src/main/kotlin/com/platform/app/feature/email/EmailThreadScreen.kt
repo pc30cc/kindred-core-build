@@ -3,12 +3,14 @@ package com.platform.app.feature.email
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
+import android.os.Build
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -279,7 +281,8 @@ private class ReaderClient(
         return WebResourceResponse(part.first, null, ByteArrayInputStream(part.second))
     }
 
-    /** A crashed renderer takes the page with it, not the app. */
+    /** A crashed renderer takes the page with it, not the app. Android calls it from 8.0 (API 26) on. */
+    @RequiresApi(Build.VERSION_CODES.O)
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
         onGone(detail.didCrash())
         return true

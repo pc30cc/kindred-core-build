@@ -624,7 +624,7 @@ fun ChatRoute(
         ) { sheet = null }
 
         ChatSheet.TRANSFER -> TransferSheet(
-            language, members, (appState.session.value as? Session.SignedIn)?.user?.id,
+            language, members, (session as? Session.SignedIn)?.user?.id,
             conversation?.assignedTo, chatModel::assign,
         ) { sheet = null }
 

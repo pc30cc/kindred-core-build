@@ -28,16 +28,18 @@ function fakeClient() {
   return {
     from(table: string) {
       const filters: Array<(r: Row) => boolean> = [];
+      let page: [number, number] = [0, Infinity];
       const missing = state.missing307 && (table === 'ai_platform_providers' || table === 'ai_model_health');
       const run = () => missing
         ? { data: null, error: { code: '42P01', message: `relation "public.${table}" does not exist` } }
-        : { data: structuredClone((state.tables[table] ?? []).filter((r) => filters.every((f) => f(r)))), error: null };
+        : { data: structuredClone((state.tables[table] ?? []).filter((r) => filters.every((f) => f(r))).slice(...page)), error: null };
       const b: Record<string, unknown> = {
         select: () => b,
         eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return b; },
         is: (c: string, v: unknown) => { filters.push((r) => (r[c] ?? null) === v); return b; },
         order: () => b,
         limit: () => b,
+        range: (from: number, to: number) => { page = [from, to + 1]; return b; },
         maybeSingle: async () => { const o = run(); return { data: o.data?.[0] ?? null, error: o.error }; },
         single: async () => { const o = run(); return { data: o.data?.[0] ?? null, error: o.error }; },
         then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(run()).then(res, rej),

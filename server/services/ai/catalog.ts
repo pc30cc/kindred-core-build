@@ -28,6 +28,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { onInvalidate, publishCacheInvalidation } from '../../lib/cacheBus.js';
+import { readRows } from '../../lib/pagedRows.js';
 import { redactSecrets } from '../../lib/redactSecrets.js';
 import { insertAuditLogRows } from '../auditLog.js';
 import { getBillingMode } from '../ai-billing/mode.js';
@@ -119,7 +120,7 @@ export interface CatalogSnapshot {
 
 export const modelKey = (provider: string, model: string): string => `${provider}\u0000${model}`;
 
-const MODEL_COLUMNS = 'provider, model_key, display_name, is_active, lifecycle, selectable, workspace_selectable, capabilities, source, provider_seen_at';
+const MODEL_COLUMNS = 'id, provider, model_key, display_name, is_active, lifecycle, selectable, workspace_selectable, capabilities, source, provider_seen_at';
 const HEALTH_COLUMNS = 'provider, model_key, state, failure_class, cooldown_until, consecutive_failures, last_error, last_failure_at, last_success_at, updated_at';
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -134,13 +135,15 @@ export function isPriced(price: OpenPrice | undefined | null, kind: 'chat' | 'em
 
 // ─── Reads ───────────────────────────────────────────────────────────────
 
+/** Every model of the catalog, by provider and id; page by page (an aggregator lists hundreds, and one read stops at 1000 rows). */
 export async function readCatalogModels(config: ServerConfig): Promise<CatalogModelRow[]> {
-  const { data, error } = await getServiceClient(config).from('ai_models').select(MODEL_COLUMNS).order('provider').order('model_key');
+  const { data, error } = await readRows<Record<string, unknown>>((from, to) =>
+    getServiceClient(config).from('ai_models').select(MODEL_COLUMNS).order('provider').order('model_key').range(from, to));
   if (error) {
     if (isAiCatalogSchemaMissing(error)) throw new AiMigrationRequiredError();
     throw new Error(`ai_models_read_failed: ${error.message}`);
   }
-  return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
+  return data.map((r) => ({
     provider: String(r.provider),
     model_key: String(r.model_key),
     display_name: (r.display_name as string | null) ?? null,

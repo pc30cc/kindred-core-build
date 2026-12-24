@@ -67,6 +67,7 @@ function fakeClient() {
       let err: unknown = null;
       const matched = () => rows().filter((r) => filters.every((f) => f(r)));
       const run = () => {
+      let window: [number, number] = [0, Infinity];
         if (err) return { data: null, error: err };
         if (mode === 'update') {
           const hit = matched();
@@ -78,7 +79,7 @@ function fakeClient() {
           state.tables[table] = rows().filter((r) => !hit.includes(r));
           return { data: structuredClone(hit), error: null };
         }
-        return { data: structuredClone(matched()), error: null };
+        return { data: structuredClone(matched().slice(window[0], window[1] + 1)), error: null };
       };
       const b: Record<string, unknown> = {
         select: (c?: string) => { cols = c ?? cols; err = err ?? missingError(table, c); return b; },
@@ -95,6 +96,7 @@ function fakeClient() {
           const out = run();
           return { data: Array.isArray(out.data) ? out.data[0] ?? null : out.data, error: out.error };
         },
+        range: (from: number, to: number) => { window = [from, to]; return b; },
         update: (p: Row) => { mode = 'update'; patch = p; err = missingError(table, Object.keys(p).join(',')); return b; },
         delete: () => { mode = 'delete'; return b; },
         insert: (payload: Row | Row[]) => {

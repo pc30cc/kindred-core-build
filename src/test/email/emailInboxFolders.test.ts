@@ -338,6 +338,36 @@ describe('a thread that is only in Spam or Trash', () => {
   });
 });
 
+// ── Whom a thread is with ────────────────────────────────────────────────
+
+describe('whom a thread is with', () => {
+  const saved = [...rawThread.messages];
+  beforeEach(() => connect('gmail'));
+  afterEach(() => { rawThread.messages.splice(0, rawThread.messages.length, ...saved); });
+
+  it('a message says where it asks to be answered, and nothing when it names nowhere', async () => {
+    rawThread.messages.splice(0, rawThread.messages.length,
+      message('18c3f4a5b6c7d801', ['INBOX'], { From: 'Form <forms@site.example>', 'Reply-To': '"Lee, Sara" <sara@example.com>, ali@example.com', To: 'me@gmail.com', Subject: 'Contact' }, 1),
+      message('18c3f4a5b6c7d802', ['SENT'], { From: 'me@gmail.com', To: 'sara@example.com', Subject: 'Re: Contact' }, 2));
+    const res = await request(app()).get(`/api/email-inbox/${WS}/threads/${THREAD}`);
+    expect(res.status).toBe(200);
+    expect(res.body.messages.map((m: { fromAddress: string; replyToAddresses: unknown }) => [m.fromAddress, m.replyToAddresses])).toEqual([
+      ['Form <forms@site.example>', [{ email: '"Lee, Sara" <sara@example.com>' }, { email: 'ali@example.com' }]],
+      ['me@gmail.com', []],
+    ]);
+  });
+
+  it('a thread nobody answered names whom our last mail was to, in every folder', async () => {
+    rawThread.messages.splice(0, rawThread.messages.length,
+      message('18c3f4a5b6c7d801', ['SENT', 'STARRED'], { From: 'me@gmail.com', To: 'first@example.com', Subject: 'Offer' }, 1),
+      message('18c3f4a5b6c7d802', ['SENT'], { From: 'me@gmail.com', To: 'ali@example.com', Subject: 'Offer' }, 2));
+    const starred = await request(app()).get(`/api/email-inbox/${WS}/threads?folder=starred`);
+    expect(starred.body.threads[0].participants).toEqual([{ email: 'ali@example.com' }]);
+    const opened = await request(app()).get(`/api/email-inbox/${WS}/threads/${THREAD}`);
+    expect(opened.body.thread.participants).toEqual([{ email: 'ali@example.com' }]);
+  });
+});
+
 // ── GET folders ──────────────────────────────────────────────────────────
 
 describe('GET folders', () => {

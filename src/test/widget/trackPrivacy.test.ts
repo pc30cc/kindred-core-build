@@ -156,6 +156,15 @@ describe('POST /track: what a page is', () => {
     });
   });
 
+  it('a new session has no referrer when it is another page of the site itself', async () => {
+    for (const referrer of ['https://shop.example/cart?step=1', 'https://www.shop.example/']) {
+      await track({ referrer });
+      expect(written('visitor_sessions')).toMatchObject({ current_page: '/shop/checkout', referrer: null });
+    }
+    await track({ referrer: 'https://notshop.example/' });
+    expect(written('visitor_sessions')).toMatchObject({ referrer: 'https://notshop.example/' });
+  });
+
   it('a database before migration 281: the settings read again without the new columns, the defaults apply', async () => {
     db.noPrivacyColumns = true;
     const res = await track({});
@@ -302,6 +311,7 @@ describe('the helpers', () => {
   it('trackedReferrer never keeps a query string', () => {
     expect(trackedReferrer('https://mail.test/inbox?u=sara@example.com')).toBe('https://mail.test/inbox');
     expect(trackedReferrer(undefined)).toBeNull();
+    expect(trackedReferrer('https://mail.test/inbox', 'null')).toBe('https://mail.test/inbox');
   });
 
   it('trackingAllowed: consent decides; without an answer, the workspace and GPC', () => {

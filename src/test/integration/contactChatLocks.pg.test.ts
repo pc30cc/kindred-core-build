@@ -151,6 +151,7 @@ suite('contacts, chats and widget over the plan (phase 4)', () => {
     locks = await import('../../../server/services/contactChatLocks.js');
     const { contactsRouter } = await import('../../../server/routes/contacts.js');
     const { conversationsRouter } = await import('../../../server/routes/conversations.js');
+    const { visitorsAdminRouter } = await import('../../../server/routes/visitors.js');
     const { widgetRouter } = await import('../../../server/routes/widget.js');
     app = express();
     app.use(express.json());
@@ -158,6 +159,7 @@ suite('contacts, chats and widget over the plan (phase 4)', () => {
     app.use('/api/contacts', contactsRouter);
     app.use('/api/conversations', conversationsRouter);
     app.use('/api/widget', widgetRouter);
+    app.use('/api/visitor-intel', visitorsAdminRouter);
   }, 600_000);
 
   afterAll(async () => {
@@ -235,6 +237,29 @@ suite('contacts, chats and widget over the plan (phase 4)', () => {
       expect(off?.contact).toMatchObject({ id: ct.c3, name: 'Cleo', email: 'cleo@example.com' });
       expect(off?.contact).not.toHaveProperty('locked');
       expect(off?.contact).not.toHaveProperty('is_spam');
+    } finally {
+      await switchTo(true);
+    }
+  });
+
+  it("a locked contact's place, device and address are not read by its id either", async () => {
+    await q(`INSERT INTO public.visitor_sessions (workspace_id, visitor_id, contact_id, ip_hash, geo_country_code, geo_city)
+             SELECT $1, 'net-' || c, c, 'hash-' || c, 'NL', 'Amsterdam' FROM unnest($2::uuid[]) c`, [ws, [ct.c1, ct.c3]]);
+    const single = (id: string) => request(app).get('/api/visitor-intel/network').query({ workspace_id: ws, contact_id: id });
+    const batch = async (ids: string[] = [ct.c1, ct.c3]) => Object.keys((await request(app).post('/api/visitor-intel/network/batch')
+      .send({ workspace_id: ws, contact_ids: ids })).body.by_contact);
+    // However the id is written.
+    expect((await single(ct.c3.toUpperCase())).status).toBe(403);
+    expect((await single(ct.c3.replace(/-/g, ''))).status).toBe(403);
+    expect(await batch([ct.c3.toUpperCase()])).toEqual([]);
+    const refused = await single(ct.c3);
+    expect([refused.status, refused.body]).toEqual([403, expect.objectContaining({ error: 'contact_locked', limit: 2 })]);
+    expect((await single(ct.c1)).body.profile.geo.city).toBe('Amsterdam');
+    expect(await batch()).toEqual([ct.c1]);
+    await switchTo(false);
+    try {
+      expect((await single(ct.c3)).body.profile.geo.city).toBe('Amsterdam');
+      expect((await batch()).sort()).toEqual([ct.c1, ct.c3].sort());
     } finally {
       await switchTo(true);
     }

@@ -11,7 +11,7 @@
  */
 import { useMemo, useState } from 'react';
 import {
-  Search, Globe2, Link2, TrendingUp, ArrowUpRight, RefreshCw, ExternalLink, Sparkles, Unlink,
+  Search, Globe2, Link2, TrendingUp, ArrowUpRight, RefreshCw, ExternalLink, Sparkles,
 } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as ReTooltip } from 'recharts';
 import { useArtCharts } from '@/themes/art/charts/useArtCharts';
@@ -37,6 +37,7 @@ import {
 } from '@/hooks/useSeo';
 import { SeoApiError, type SeoExplorerBacklinkScan } from '@/lib/seo-api';
 import { GradientStatCard } from './SeoPage';
+import { BacklinksCoverageNote, SearchMarketNote } from './SeoDataNotes';
 import { findSection, findLeaf } from './seoNavTree';
 import { prettyUrl } from '@/lib/prettyUrl';
 
@@ -48,6 +49,15 @@ function explorerErrorMessage(err: unknown, t: (k: TranslationKey) => string): s
     if (translated !== key) return translated;
   }
   return t('seo.explorer.errors.generic');
+}
+
+/** Why a lookup failed: the vendor's own reason, or the general text for a failure on our side. */
+function failedLookupMessage(
+  scan: { error_message: string | null; error_category: string | null },
+  t: (k: TranslationKey) => string,
+): string {
+  const reason = scan.error_category === 'internal_error' ? null : scan.error_message;
+  return reason || t('seo.explorer.errors.generic');
 }
 
 function formatCompact(v: number): string {
@@ -219,6 +229,8 @@ function ExplorerOverview({ workspaceId, domain }: { workspaceId: string; domain
         <GradientStatCard icon={Search} iconGradient="from-emerald-500 to-teal-500" blobColor="bg-emerald-500/15" value={keywordScan?.status === 'completed' ? formatCompact(keywordScan.total_keywords ?? 0) : '—'} label={t('seo.explorer.stat.organicKeywords')} />
         <GradientStatCard icon={TrendingUp} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={keywordScan?.status === 'completed' ? formatCompact(keywordScan.total_traffic_estimate ?? 0) : '—'} label={t('seo.explorer.stat.trafficEstimate')} />
       </div>
+      {backlinkScan?.status === 'completed' && <BacklinksCoverageNote scan={backlinkScan} />}
+      {keywordScan?.status === 'completed' && <SearchMarketNote />}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
@@ -245,10 +257,9 @@ function ExplorerOverview({ workspaceId, domain }: { workspaceId: string; domain
               <div className="space-y-1.5 text-sm">
                 <Row label={t('seo.explorer.stat.dofollow')} value={formatCompact(backlinkScan.dofollow_count ?? 0)} />
                 <Row label={t('seo.explorer.stat.new')} value={formatCompact(backlinkScan.new_backlinks ?? 0)} />
-                <Row label={t('seo.explorer.stat.lost')} value={formatCompact(backlinkScan.lost_backlinks ?? 0)} />
               </div>
             ) : (
-              <p className="text-sm text-destructive">{backlinkScan.error_message || t('seo.explorer.errors.generic')}</p>
+              <p className="text-sm text-destructive">{failedLookupMessage(backlinkScan, t)}</p>
             )}
           </CardContent>
         </Card>
@@ -279,7 +290,7 @@ function ExplorerOverview({ workspaceId, domain }: { workspaceId: string; domain
                 <Row label={t('seo.explorer.stat.trafficEstimate')} value={formatCompact(keywordScan.total_traffic_estimate ?? 0)} />
               </div>
             ) : (
-              <p className="text-sm text-destructive">{keywordScan.error_message || t('seo.explorer.errors.generic')}</p>
+              <p className="text-sm text-destructive">{failedLookupMessage(keywordScan, t)}</p>
             )}
           </CardContent>
         </Card>
@@ -400,7 +411,7 @@ function ExplorerBacklinksView({ workspaceId, domain }: { workspaceId: string; d
       ) : scan.status !== 'completed' && scan.status !== 'failed' && scan.status !== 'cancelled' ? (
         <ExplorerScanProgress progressStage={scan.progress_stage} />
       ) : scan.status !== 'completed' ? (
-        <p className="text-sm text-destructive">{scan.error_message || t('seo.explorer.errors.generic')}</p>
+        <p className="text-sm text-destructive">{failedLookupMessage(scan, t)}</p>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -409,6 +420,7 @@ function ExplorerBacklinksView({ workspaceId, domain }: { workspaceId: string; d
             <GradientStatCard icon={TrendingUp} iconGradient="from-emerald-500 to-teal-500" blobColor="bg-emerald-500/15" value={formatCompact(scan.dofollow_count ?? 0)} label={t('seo.explorer.stat.dofollow')} />
             <GradientStatCard icon={Sparkles} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={formatCompact(scan.new_backlinks ?? 0)} label={t('seo.explorer.stat.new')} />
           </div>
+          <BacklinksCoverageNote scan={scan} />
 
           <div className="grid gap-4 lg:grid-cols-[220px_1fr]">
             <LinkTypeDonut dofollow={scan.dofollow_count ?? 0} nofollow={scan.nofollow_count ?? 0} />
@@ -424,15 +436,6 @@ function ExplorerBacklinksView({ workspaceId, domain }: { workspaceId: string; d
                   <div>
                     <p className="text-lg font-bold tabular-nums leading-tight">{formatCompact(scan.new_backlinks ?? 0)}</p>
                     <p className="text-xs text-muted-foreground">{t('seo.explorer.stat.new')}</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
-                    <Unlink className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <p className="text-lg font-bold tabular-nums leading-tight">{formatCompact(scan.lost_backlinks ?? 0)}</p>
-                    <p className="text-xs text-muted-foreground">{t('seo.explorer.stat.lost')}</p>
                   </div>
                 </div>
               </CardContent>
@@ -517,8 +520,13 @@ function ExplorerBacklinkRollupShell({
       ) : scan.status !== 'completed' && scan.status !== 'failed' && scan.status !== 'cancelled' ? (
         <ExplorerScanProgress progressStage={scan.progress_stage} />
       ) : scan.status !== 'completed' ? (
-        <p className="text-sm text-destructive">{scan.error_message || t('seo.explorer.errors.generic')}</p>
-      ) : children(scan)}
+        <p className="text-sm text-destructive">{failedLookupMessage(scan, t)}</p>
+      ) : (
+        <>
+          <BacklinksCoverageNote scan={scan} />
+          {children(scan)}
+        </>
+      )}
     </div>
   );
 }
@@ -651,13 +659,14 @@ function ExplorerKeywordsView({ workspaceId, domain }: { workspaceId: string; do
       ) : scan.status !== 'completed' && scan.status !== 'failed' && scan.status !== 'cancelled' ? (
         <ExplorerScanProgress progressStage={scan.progress_stage} />
       ) : scan.status !== 'completed' ? (
-        <p className="text-sm text-destructive">{scan.error_message || t('seo.explorer.errors.generic')}</p>
+        <p className="text-sm text-destructive">{failedLookupMessage(scan, t)}</p>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <GradientStatCard icon={Search} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={formatCompact(scan.total_keywords ?? 0)} label={t('seo.explorer.stat.organicKeywords')} />
             <GradientStatCard icon={TrendingUp} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={formatCompact(scan.total_traffic_estimate ?? 0)} label={t('seo.explorer.stat.trafficEstimate')} />
           </div>
+          <SearchMarketNote />
           <Card>
             <CardContent className="pt-6">
               {resultsQuery.isLoading ? (
@@ -734,12 +743,13 @@ function ExplorerCompetingDomainsView({ workspaceId, domain }: { workspaceId: st
       ) : scan.status !== 'completed' && scan.status !== 'failed' && scan.status !== 'cancelled' ? (
         <ExplorerScanProgress progressStage={scan.progress_stage} />
       ) : scan.status !== 'completed' ? (
-        <p className="text-sm text-destructive">{scan.error_message || t('seo.explorer.errors.generic')}</p>
+        <p className="text-sm text-destructive">{failedLookupMessage(scan, t)}</p>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <GradientStatCard icon={Globe2} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={formatCompact(scan.total_domains ?? 0)} label={t('seo.explorer.stat.competingDomains')} />
           </div>
+          <SearchMarketNote />
           <Card>
             <CardContent className="pt-6">
               {resultsQuery.isLoading ? (

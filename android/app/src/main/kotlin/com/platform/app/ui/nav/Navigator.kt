@@ -10,6 +10,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
+import com.platform.app.feature.call.ActiveCallStage
 import com.platform.app.ui.AppTab
 
 /**
@@ -29,6 +30,11 @@ class Navigator internal constructor(
     private val stacks: Map<AppTab, NavBackStack<NavKey>>,
     private val currentTab: () -> AppTab,
     private val selectTab: (AppTab) -> Unit,
+    /**
+     * Where the call of a call's screen stands, as its session says it;
+     * null while it has not said yet (the screen has only just opened).
+     */
+    private val callStage: (Screen) -> ActiveCallStage? = { null },
 ) {
     val tab: AppTab get() = currentTab()
 
@@ -44,17 +50,31 @@ class Navigator internal constructor(
      * is not drawn ([displayed]), not on top ([top]) and not popped by Back:
      * the rest of the app is used as if it were not there, with the call in
      * a bubble over it, until the bubble (or the picture-in-picture window)
-     * brings it back with [raise]. One at a time: a second call is not placed
-     * while one is on ([holdsCall]).
+     * brings it back with [raise]. A ring answered during a call makes two:
+     * the newest taken off is the one in the bubble ([minimised]), and the
+     * other has it once that one is brought back or over.
      */
-    var minimised: Screen? by mutableStateOf(null)
-        private set
+    private var aside: List<Screen> by mutableStateOf(emptyList())
+
+    /** The call in the bubble, if any. */
+    val minimised: Screen? get() = aside.lastOrNull()
+
+    /** Whether [key] is a call taken off the display, and so not drawn. */
+    fun isMinimised(key: NavKey?): Boolean = key in aside
 
     /** The screen on top of the stack in front. */
-    val top: Screen? get() = current.lastOrNull { it != minimised } as? Screen
+    val top: Screen? get() = current.lastOrNull { !isMinimised(it) } as? Screen
+
+    /**
+     * Whether the inbox itself is what the operator is looking at, with
+     * nothing opened from it and no call on: the only moment a full-screen
+     * promotion may stand over the app. Beside an open conversation, on a
+     * tablet, the inbox is drawn too, but the conversation is in front.
+     */
+    val inboxInFront: Boolean get() = top == InboxKey && !holdsCall
 
     /** [tab]'s stack as it is drawn: everything but a minimised call. */
-    fun displayed(tab: AppTab): List<NavKey> = stack(tab).filter { it != minimised }
+    fun displayed(tab: AppTab): List<NavKey> = stack(tab).filterNot(::isMinimised)
 
     /**
      * Takes [screen], a call, off the display and leaves its call on. The
@@ -63,7 +83,7 @@ class Navigator internal constructor(
      */
     fun minimise(screen: Screen) {
         if (!screen.isCall() || screen !in stack(screen.tab)) return
-        minimised = screen
+        aside = aside - screen + screen
     }
 
     /**
@@ -79,17 +99,10 @@ class Navigator internal constructor(
         val stack = stack(screen.tab)
         if (screen !in stack) return false
         Snapshot.withMutableSnapshot {
-            if (screen == minimised) minimised = null
+            aside = aside - screen
             stack.remove(screen)
         }
         return true
-    }
-
-    /** A minimised call that ended: off its stack, which ends its session too. */
-    fun dropMinimised() {
-        val screen = minimised ?: return
-        minimised = null
-        stack(screen.tab).remove(screen)
     }
 
     /**
@@ -107,21 +120,40 @@ class Navigator internal constructor(
      * second one: opening another conversation from the list beside an open
      * chat, on a tablet, swaps the chat rather than burying it, so Back goes
      * to the list and not through every conversation looked at.
+     *
+     * A call's screen is never replaced, which would end the call: another
+     * ring opens over it, and leaving that ring returns to the call. Only one
+     * that is over gives way. A call already on the stack is brought up
+     * rather than opened twice; an Answer for a ring not yet answered takes
+     * that ring's place, and answers.
      */
     fun open(screen: Screen) {
         if (screen.isCall()) callsThisProcess += screen
         if (screen.tab != tab) selectTab(screen.tab)
         val stack = stack(screen.tab)
-        // What is drawn on top: a minimised call is never replaced by a
-        // screen of its own kind, which would end it.
-        val at = stack.indexOfLast { it != minimised }
-        val last = stack.getOrNull(at)
+        val opened = stack.firstOrNull { screen.isSameCall(it) } as? Screen
+        if (opened != null) {
+            val stage = callStage(opened)
+            val answers = (screen as? IncomingCallKey)?.answer == true && stage?.minimisable != true
+            if (screen == opened || !(answers || stage == ActiveCallStage.OVER)) return raise(opened)
+            Snapshot.withMutableSnapshot {
+                stack.remove(opened)
+                stack.add(screen)
+            }
+            return
+        }
+        // What is drawn on top: a minimised call is not.
+        val at = stack.indexOfLast { !isMinimised(it) }
+        val last = stack.getOrNull(at) as? Screen
         when {
             last == screen -> Unit
-            last != null && last::class == screen::class && !screen.isRoot() -> stack[at] = screen
+            last != null && last::class == screen::class && !screen.isRoot() && !last.holdsItsCall() -> stack[at] = screen
             else -> stack.add(screen)
         }
     }
+
+    /** A call's screen whose call is not over: taken off its stack, it would end that call. */
+    private fun Screen.holdsItsCall(): Boolean = isCall() && callStage(this) != ActiveCallStage.OVER
 
     /**
      * Brings [screen], already on its tab's stack, to the front: the same
@@ -134,7 +166,7 @@ class Navigator internal constructor(
         val stack = stack(screen.tab)
         val at = stack.indexOf(screen)
         if (at < 0) return
-        if (screen == minimised) minimised = null
+        aside = aside - screen
         if (screen.tab != tab) selectTab(screen.tab)
         if (at == stack.lastIndex) return
         Snapshot.withMutableSnapshot {
@@ -156,13 +188,25 @@ class Navigator internal constructor(
         }
     }
 
+    /**
+     * [tab] back at its root. Going there is not hanging up: a call placed or
+     * answered is taken off the display into its bubble, and a ring keeps its
+     * screen, on top, until it is answered or declined. Only a call that is
+     * over goes with the rest.
+     */
     fun popToRoot(tab: AppTab) {
         val stack = stack(tab)
-        // A minimised call stays: going back to the root is not hanging up.
         Snapshot.withMutableSnapshot {
             for (i in stack.lastIndex downTo 1) {
-                if (stack[i] != minimised) stack.removeAt(i)
+                val screen = stack[i] as? Screen
+                if (screen == null || !screen.holdsItsCall()) {
+                    aside = aside.filterNot { it == screen }
+                    stack.removeAt(i)
+                }
             }
+            stack.filterIsInstance<Screen>()
+                .filter { !isMinimised(it) && callStage(it)?.minimisable == true }
+                .forEach(::minimise)
         }
     }
 
@@ -174,7 +218,7 @@ class Navigator internal constructor(
     fun back(): Boolean {
         val stack = current
         // The last screen drawn, never a minimised call under it.
-        val last = stack.indexOfLast { it != minimised }
+        val last = stack.indexOfLast { !isMinimised(it) }
         return when {
             last > 0 -> {
                 stack.removeAt(last)
@@ -197,8 +241,16 @@ private val callsThisProcess = mutableSetOf<Screen>()
 
 internal fun Screen.isCall(): Boolean = this is CallKey || this is IncomingCallKey || this is TeamCallKey
 
+/** Whether [other] is the screen of the same call: that very one, or a ring's before or after its Answer. */
+private fun Screen.isSameCall(other: NavKey): Boolean =
+    isCall() && (this == other || (this is IncomingCallKey && other is IncomingCallKey && callId == other.callId))
+
 @Composable
-fun rememberNavigator(currentTab: () -> AppTab, selectTab: (AppTab) -> Unit): Navigator {
+fun rememberNavigator(
+    currentTab: () -> AppTab,
+    selectTab: (AppTab) -> Unit,
+    callStage: (Screen) -> ActiveCallStage?,
+): Navigator {
     val inbox = rememberNavBackStack(InboxKey)
     // A call does not survive its process: the room, the microphone and the
     // ring are gone with it. Brought back by the saved stack after the system
@@ -224,6 +276,7 @@ fun rememberNavigator(currentTab: () -> AppTab, selectTab: (AppTab) -> Unit): Na
             ),
             currentTab = currentTab,
             selectTab = selectTab,
+            callStage = callStage,
         )
     }
 }

@@ -14,6 +14,7 @@ import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { toast } from '@/hooks/use-toast';
+import { lastSyncFailure } from './syncErrorText';
 import { Globe, Plus, RefreshCw, Trash2, Loader2, AlertCircle, Info, ChevronDown, ChevronRight } from 'lucide-react';
 
 type TFn = ReturnType<typeof useTranslation>['t'];
@@ -239,8 +240,8 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
                       <span>{t('aiAgent.webPages.maxPagesLabel', { n: s.max_pages })}</span>
                       <span>{s.last_synced_at ? t('aiAgent.webPages.lastSynced', { date: new Date(s.last_synced_at).toLocaleString() }) : t('aiAgent.webPages.neverSynced')}</span>
                     </div>
-                    {s.last_error && (
-                      <p className="text-xs text-destructive mt-1">⚠ {s.last_error}</p>
+                    {lastSyncFailure(t, s) && (
+                      <p className="text-xs text-destructive mt-1 break-words">⚠ {lastSyncFailure(t, s)}</p>
                     )}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">

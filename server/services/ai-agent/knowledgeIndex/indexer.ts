@@ -1,8 +1,11 @@
 /**
  * Knowledge indexer — upserts chunks for a single source.
  *
- * Idempotent. Skips re-embedding when content_hash hasn't changed. Marks any
- * orphaned chunks (chunk_index >= newCount) as deleted.
+ * Idempotent. A chunk is embedded when its text changed or when it has no
+ * vector yet, and written when anything of it changed. The vector stored
+ * beside a text is always that text's: a changed text that could not be
+ * embedded has none until a later pass makes it. Marks any orphaned chunks
+ * (chunk_index >= newCount) as deleted.
  */
 import { randomUUID } from 'node:crypto';
 import type { ServerConfig } from '../../../config.js';
@@ -10,7 +13,7 @@ import { getServiceClient } from '../../../supabase.js';
 import { storableText, type Chunk } from './chunker.js';
 import { chunkHash } from './hash.js';
 import { readRowsByKey, keyPage } from '../../../lib/pagedRows.js';
-import { resolveEmbeddingProvider, isUsableEmbeddingProvider, type EmbeddingProvider } from '../embeddings/index.js';
+import { EMBED_BATCH_SIZE, resolveEmbeddingProvider, isUsableEmbeddingProvider, type EmbeddingProvider } from '../embeddings/index.js';
 
 
 /** A chunk of the source as stored. */
@@ -20,6 +23,9 @@ interface ExistingChunkRow {
   content_hash: string | null;
   embedding: unknown;
   status: string;
+  title: string | null;
+  locale: string | null;
+  source_url: string | null;
 }
 export type SourceType = 'kb_article' | 'qna' | 'learned_qna' | 'web_page' | 'file' | 'business_profile';
 
@@ -54,6 +60,8 @@ export interface IndexSourceResult {
   chunksDeleted: number;
   embeddingsGenerated: number;
   embeddingFailures: number;
+  /** Chunks without a vector that `remainingEmbedBudget` left for a later pass. */
+  embeddingsPending: number;
 }
 
 /**
@@ -109,6 +117,7 @@ export async function indexSource(
     chunksDeleted: 0,
     embeddingsGenerated: 0,
     embeddingFailures: 0,
+    embeddingsPending: 0,
   };
 
   // If chunks empty → mark all existing as deleted (source removed/unpublished).
@@ -136,7 +145,7 @@ export async function indexSource(
   // (and billed) on every sync and never retired as an orphan.
   const { data: existing, error: existingError } = await readRowsByKey<ExistingChunkRow>('id', (after, size) => keyPage(sb
     .from('ai_knowledge_chunks')
-    .select('id, chunk_index, content_hash, embedding, status')
+    .select('id, chunk_index, content_hash, embedding, status, title, locale, source_url')
     .eq('workspace_id', input.workspaceId)
     .eq('source_type', input.sourceType)
     .eq('source_id', input.sourceId), 'id', after, size));
@@ -149,9 +158,9 @@ export async function indexSource(
   const existingByIndex = new Map<number, ExistingChunkRow>();
   for (const row of existing || []) existingByIndex.set(row.chunk_index, row);
 
-  // Decide which chunks need (re)embedding.
-  const toEmbed: { i: number; content: string; hash: string }[] = [];
-  const upserts: Array<Record<string, unknown>> = [];
+  // Decide what changed of each chunk, and which ones need a vector.
+  const toEmbed: { i: number; content: string }[] = [];
+  const planned: Array<{ row: Record<string, unknown>; textChanged: boolean; rowChanged: boolean }> = [];
   for (const c of input.chunks) {
     const hash = chunkHash({
       source_type: input.sourceType,
@@ -159,14 +168,7 @@ export async function indexSource(
       chunk_index: c.index,
       content: c.content,
     });
-    const prev = existingByIndex.get(c.index);
-    const needsRow = !prev || prev.content_hash !== hash || prev.status !== 'active';
-    const needsEmbed = !prev || prev.content_hash !== hash || !prev.embedding;
-    if (!needsRow) {
-      result.chunksSkipped += 1;
-      continue;
-    }
-    upserts.push({
+    const row = {
       workspace_id: input.workspaceId,
       source_type: input.sourceType,
       source_id: input.sourceId,
@@ -178,8 +180,15 @@ export async function indexSource(
       content_hash: hash,
       status: 'active',
       metadata: input.metadata ?? {},
-    });
-    if (needsEmbed) toEmbed.push({ i: c.index, content: c.content, hash });
+    };
+    const prev = existingByIndex.get(c.index);
+    const textChanged = !prev || prev.content_hash !== hash;
+    // The answer names the title, links the address and weighs the language,
+    // so a change of these alone is written too (the vector stays).
+    const rowChanged = textChanged || prev.status !== 'active'
+      || prev.title !== row.title || prev.locale !== row.locale || prev.source_url !== row.source_url;
+    planned.push({ row, textChanged, rowChanged });
+    if (textChanged || !prev.embedding) toEmbed.push({ i: c.index, content: c.content });
   }
 
   // Embed in batch. Phase 6-S5-R7 — STRICT validation: a provider may return
@@ -191,20 +200,24 @@ export async function indexSource(
   if (toEmbed.length && embedder && isUsableEmbeddingProvider(embedder)) {
     const budget = opts?.remainingEmbedBudget ?? toEmbed.length;
     const slice = toEmbed.slice(0, Math.max(0, budget));
+    result.embeddingsPending = toEmbed.length - slice.length;
     if (slice.length) {
       const ownCtx = opts?.runCtx
         ? null
         : await ensureIndexingRun(config, input.workspaceId, input.sourceType, input.sourceId, embedder);
       const embedCtx = opts?.runCtx ?? ownCtx;
       try {
-        const out = await embedder.embedTexts(slice.map((t) => t.content), { runCtx: embedCtx });
         const expected = embedder.dimensions;
-        slice.forEach((t, idx) => {
-          const v = Array.isArray(out) ? out[idx] : undefined;
-          if (isValidEmbedding(v, expected)) vectors.set(t.i, v as number[]);
-        });
-        result.embeddingsGenerated = vectors.size;
-        result.embeddingFailures += slice.length - vectors.size;
+        // Batch by batch, so that what one batch gave (and was billed) is
+        // kept when a later one fails.
+        for (let at = 0; at < slice.length; at += EMBED_BATCH_SIZE) {
+          const batch = slice.slice(at, at + EMBED_BATCH_SIZE);
+          const out = await embedder.embedTexts(batch.map((t) => t.content), { runCtx: embedCtx });
+          batch.forEach((t, idx) => {
+            const v = Array.isArray(out) ? out[idx] : undefined;
+            if (isValidEmbedding(v, expected)) vectors.set(t.i, v as number[]);
+          });
+        }
         if (vectors.size < slice.length) {
           console.warn(
             '[knowledgeIndex.indexer] rejected invalid embeddings',
@@ -213,8 +226,9 @@ export async function indexSource(
         }
       } catch (err) {
         console.warn('[knowledgeIndex.indexer] embedding batch failed:', (err as Error | null)?.message);
-        result.embeddingFailures += slice.length;
       } finally {
+        result.embeddingsGenerated = vectors.size;
+        result.embeddingFailures = slice.length - vectors.size;
         // Settle only the Run we opened ourselves; a caller-owned Run is
         // settled at its own business-operation boundary.
         if (ownCtx) {
@@ -230,18 +244,31 @@ export async function indexSource(
     }
   }
 
-  // Apply embedding/provider info to each upsert row.
-  for (const row of upserts) {
+  // Two writes: an upsert sets every column that any of its rows names, so
+  // the rows that set their vector never go with those that keep theirs.
+  const settingVector: Array<Record<string, unknown>> = [];
+  const keepingVector: Array<Record<string, unknown>> = [];
+  for (const { row, textChanged, rowChanged } of planned) {
     const v = vectors.get(row.chunk_index as number);
     if (v) {
-      row.embedding = vectorToSql(v);
-      row.embedding_provider = embedder?.name ?? null;
-      row.embedding_model = embedder?.model ?? null;
+      settingVector.push({
+        ...row,
+        embedding: vectorToSql(v),
+        embedding_provider: embedder?.name ?? null,
+        embedding_model: embedder?.model ?? null,
+      });
+    } else if (textChanged) {
+      settingVector.push({ ...row, embedding: null, embedding_provider: null, embedding_model: null });
+    } else if (rowChanged) {
+      keepingVector.push(row);
+    } else {
+      result.chunksSkipped += 1;
     }
   }
 
   // Upsert (workspace_id, source_type, source_id, chunk_index) is unique.
-  if (upserts.length) {
+  for (const upserts of [settingVector, keepingVector]) {
+    if (!upserts.length) continue;
     const { data: inserted, error } = await sb
       .from('ai_knowledge_chunks')
       .upsert(upserts, { onConflict: 'workspace_id,source_type,source_id,chunk_index' })
@@ -252,13 +279,12 @@ export async function indexSource(
       result.errorCode = 'chunk_write_failed';
       result.retryable = true;
       return result;
-    } else {
-      // We can't perfectly distinguish create vs update from upsert; use
-      // existing-set membership as proxy.
-      for (const row of inserted || []) {
-        if (existingByIndex.has(row.chunk_index)) result.chunksUpdated += 1;
-        else result.chunksCreated += 1;
-      }
+    }
+    // We can't perfectly distinguish create vs update from upsert; use
+    // existing-set membership as proxy.
+    for (const row of inserted || []) {
+      if (existingByIndex.has(row.chunk_index)) result.chunksUpdated += 1;
+      else result.chunksCreated += 1;
     }
   }
 

@@ -413,6 +413,14 @@ suite('postgres-only acceptance: the main paths with nothing of Supabase', () =>
     expect(captured.emails.some((e) => e.to === email && e.templateSlug === 'invite_member')).toBe(true);
     const delivered = await chain.db.query(`SELECT count(*)::int AS n FROM public.workspace_invitation_deliveries d JOIN public.workspace_invitations i ON i.id = d.invitation_id WHERE i.workspace_id = $1`, [state.workspaceId]);
     expect(delivered.rows[0].n).toBeGreaterThan(0);
+
+    // The department stays while that invitation is open and goes after it.
+    const path = `/api/workspace-departments/${state.workspaceId}/${(department.json.department as { id: string }).id}`;
+    expect(await call('DELETE', path)).toMatchObject({ status: 409, json: { error: 'department_in_pending_invitation' } });
+    const invitationId = (invited.json.invitation as { id: string }).id;
+    const revoked = await call('POST', `/api/workspace-invitations/${invitationId}/revoke`, { requestId: randomUUID(), reason: 'test' });
+    expect(revoked.status).toBe(200);
+    expect(await call('DELETE', path)).toMatchObject({ status: 200, json: { ok: true } });
   });
 
   it('no request left this machine — nothing to Supabase or anywhere else', () => {

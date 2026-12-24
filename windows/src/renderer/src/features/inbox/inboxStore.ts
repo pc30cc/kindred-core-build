@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { api, ApiError, type InboxFilter } from '@/api/client'
 import type { Conversation, ConversationStatus, InboxCounts, VisitorProfile } from '@/api/types'
 import { attachmentPreview, channelKeyOf, parseDate, preview, systemText } from '@/lib/format'
+import { forgetWithAccount } from '@/lib/accountData'
 import type { Language } from '@/i18n'
 
 export interface FieldFilter {
@@ -39,6 +40,7 @@ interface InboxStore {
 }
 
 let loadToken = 0
+let channelsToken = 0
 
 export const useInbox = create<InboxStore>((set, get) => ({
   workspaceId: null,
@@ -91,13 +93,15 @@ export const useInbox = create<InboxStore>((set, get) => ({
   },
 
   async loadChannels(workspaceId) {
+    const token = ++channelsToken
     try {
       const channels = await api.channelInboxes(workspaceId)
+      if (token !== channelsToken) return
       set({ channels })
       const current = get().channel
       if (current && !channels.includes(current)) set({ channel: null })
     } catch {
-      set({ channels: [] })
+      if (token === channelsToken) set({ channels: [] })
     }
   },
 
@@ -111,7 +115,7 @@ export const useInbox = create<InboxStore>((set, get) => ({
     // Optimistic: the row leaves the queue at once, and comes back if the server says no.
     const previous = get().state
     if (previous.kind === 'loaded') {
-      const leaves = !(get().filter === 'resolved' && status === 'resolved')
+      const leaves = get().filter === 'needsHuman' ? status === 'closed' : !(get().filter === 'resolved' && status === 'resolved')
       set({
         state: {
           kind: 'loaded',
@@ -142,9 +146,22 @@ export const useInbox = create<InboxStore>((set, get) => ({
   },
 
   reset() {
-    set({ workspaceId: null, state: { kind: 'loading' }, counts: null, visitors: {}, channel: null, channels: [], filter: 'open', search: '' })
+    set({
+      workspaceId: null,
+      state: { kind: 'loading' },
+      counts: null,
+      visitors: {},
+      refreshedAt: null,
+      channel: null,
+      channels: [],
+      filter: 'open',
+      search: '',
+      fields: { name: '', email: '', subject: '' },
+      quick: 'all',
+    })
   },
 }))
+forgetWithAccount(() => useInbox.getState().reset())
 
 async function loadVisitors(conversations: Conversation[], workspaceId: string) {
   if (!conversations.length) return

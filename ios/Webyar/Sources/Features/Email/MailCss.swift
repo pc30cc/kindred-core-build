@@ -41,11 +41,12 @@ enum MailCss {
     private static let body = try! NSRegularExpression(pattern: "^body(?=$|[\\s>+~.#\\[:])", options: .caseInsensitive)
     private static let fontFamily = try! NSRegularExpression(pattern: "font-family\\s*:([^;]*)", options: .caseInsensitive)
     private static let fixedWidth = try! NSRegularExpression(
-        pattern: "(^|[;\\s])(min-width|width)\\s*:\\s*(\\d+(?:\\.\\d+)?)px(\\s*!\\s*important)?", options: .caseInsensitive
+        pattern: "(^|[;\\s])(min-width|width)\\s*:\\s*(\\d+(?:\\.\\d+)?)px(\\s*!\\s*important)?(?=\\s*(?:;|$))", options: .caseInsensitive
     )
     private static let readerFaces = Set(EmailReader.faces.split(separator: ",").map { faceName(String($0)) })
 
-    /// A rule's declarations with a desktop column's width let go of.
+    /// A rule's declarations with a desktop column's width let go of. Only
+    /// whole declarations go: nothing left behind may join what stood after.
     private static func fluid(_ declarations: String) -> String {
         fixedWidth.replace(in: declarations) { d in
             if d[2].lowercased() == "min-width" { return d[1] }
@@ -56,7 +57,11 @@ enum MailCss {
 
     /// `css` with every rule applying inside `.scope` only.
     static func scope(_ css: String, scope: String) -> String {
-        let text = Units(cdoCdc.replace(in: withoutComments(css)) { _ in " " }.utf16)
+        // Put as the web view will read it before anything is decided: `</`
+        // never stands in a style element, and a NUL is no character.
+        let read = css.replacingOccurrences(of: "</", with: "<\\/", options: .literal)
+            .replacingOccurrences(of: "\0", with: "\u{FFFD}", options: .literal)
+        let text = Units(cdoCdc.replace(in: withoutComments(read)) { _ in " " }.utf16)
         var out = ""
         rules(text, 0, text.count, ".\(scope)", &out, depth: 0)
         return out
@@ -148,6 +153,7 @@ enum MailCss {
     }
 
     private static func one(_ selector: String, scope: String) -> String? {
+        if endsInEscape(selector) { return nil }
         var rest = selector
         if starts(root, rest) {
             rest = afterCompound(rest).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -217,6 +223,9 @@ enum MailCss {
     /// A blank as CSS counts them: a no-break space is part of a name.
     private static func isBlank(_ c: UInt16) -> Bool { c == 0x20 || c == 0x09 || isNewline(c) }
     private static func isNewline(_ c: UInt16) -> Bool { c == 0x0A || c == 0x0D || c == 0x0C }
+    private static func isHex(_ c: UInt16) -> Bool {
+        (0x30...0x39).contains(c) || (0x61...0x66).contains(c) || (0x41...0x46).contains(c)
+    }
     private static func isOpener(_ c: UInt16) -> Bool { c == round || c == square || c == curly }
     private static func isCloser(_ c: UInt16) -> Bool { c == 0x29 || c == 0x5D || c == 0x7D }
 
@@ -300,6 +309,15 @@ enum MailCss {
 
         private func isEscape(_ i: Int) -> Bool { css[i] == backslash && i + 1 < to && !isNewline(css[i + 1]) }
 
+        /// Just past the escape at `i`; one written in hex takes a blank after it along.
+        private func escape(_ i: Int) -> Int {
+            var end = i + 1
+            while end < to, end <= i + 6, MailCss.isHex(css[end]) { end += 1 }
+            if end == i + 1 { return i + 2 }
+            if end + 1 < to, css[end] == 0x0D, css[end + 1] == 0x0A { return end + 2 }
+            return end < to && isBlank(css[end]) ? end + 1 : end
+        }
+
         /// The end of the run of name characters at `start`.
         private mutating func name(_ start: Int) -> Int {
             var i = start
@@ -313,7 +331,7 @@ enum MailCss {
                     i += 1
                 } else if isEscape(i) {
                     plain = false
-                    i += 2
+                    i = escape(i)
                 } else {
                     break
                 }

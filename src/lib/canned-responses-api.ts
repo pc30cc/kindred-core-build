@@ -18,7 +18,8 @@ export type CannedLocale = 'en' | 'fa' | 'tr';
 export interface CannedResponse {
   id: string;
   workspace_id: string;
-  created_by: string;
+  /** Null once the author's account is deleted: the reply stays. */
+  created_by: string | null;
   locale: CannedLocale;
   shortcut: string;
   title: string;

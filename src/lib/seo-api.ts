@@ -606,6 +606,18 @@ export function startGscOAuth(workspaceId: string) {
   return api<{ url: string }>(`/api/seo/${workspaceId}/gsc/oauth/start`, { method: 'POST' });
 }
 
+/**
+ * Finishes a connect after Google's consent: the server's callback hands the
+ * code and state to the page, and the connect completes with the signed-in
+ * member's session, for the member who started it only.
+ */
+export function completeGscOAuth(workspaceId: string, state: string, code: string) {
+  return api<{ ok: boolean }>(`/api/seo/${workspaceId}/gsc/oauth/complete`, {
+    method: 'POST',
+    body: JSON.stringify({ state, code }),
+  });
+}
+
 export function disconnectGsc(workspaceId: string) {
   return api<{ ok: boolean }>(`/api/seo/${workspaceId}/gsc/disconnect`, { method: 'POST' });
 }

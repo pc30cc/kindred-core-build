@@ -170,7 +170,7 @@ class VoiceNotePlayerTest {
         after(500)
 
         val recorder = VoiceRecorder(context)
-        assertNull(recorder.start())
+        assertNull(recorder.start {})
         assertFalse("still playing under the recording", note.isPlaying)
 
         note.toggle()

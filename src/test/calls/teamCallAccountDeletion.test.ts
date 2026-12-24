@@ -10,7 +10,7 @@
  * decline, an answered call completed — with its effects (realtime, the rung
  * phones stopped). Other members' calls and calls already over are left
  * alone. In the route, it runs only once the password and owner checks have
- * passed, and before the sessions are revoked.
+ * passed, and before the account is deleted.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -133,16 +133,16 @@ describe('deleting an account ends its colleague calls', () => {
     expect(outcome('rung')).toBe('completed');
   });
 
-  it('runs in DELETE /api/account after the password and owner checks, before the sessions go', () => {
+  it('runs in DELETE /api/account after the password and owner checks, before the account goes', () => {
     const route = readFileSync(join(process.cwd(), 'server/routes/account.ts'), 'utf8');
     const handler = route.slice(route.indexOf("accountRouter.delete('/'"));
     const password = handler.indexOf("'Password is incorrect'");
     const owner = handler.indexOf("'owns_workspaces'");
     const end = handler.indexOf('endTeamCallsOfMember(config, user.id)');
-    const revoke = handler.indexOf("revokeAllSessions(config, user.id, 'account_deleted')");
+    const deletion = handler.indexOf("rpc('delete_own_account'");
     expect(password).toBeGreaterThan(-1);
     expect(owner).toBeGreaterThan(password);
     expect(end).toBeGreaterThan(owner);
-    expect(revoke).toBeGreaterThan(end);
+    expect(deletion).toBeGreaterThan(end);
   });
 });

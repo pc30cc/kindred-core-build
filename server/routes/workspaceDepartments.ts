@@ -159,19 +159,69 @@ workspaceDepartmentsRouter.patch('/:workspaceId/:id', async (req, res) => {
   }
 });
 
+/**
+ * Lets go of a department that finished invitations still name. Each
+ * invitation keeps a link to its departments under a restricting foreign key,
+ * so a department that was ever named in one could not be deleted. Accepted,
+ * revoked and expired are final states: their links have done their work. An
+ * open invitation keeps its department (`pending`), because it would be
+ * accepted without one.
+ */
+async function releaseFromFinishedInvitations(
+  sb: ReturnType<typeof getServiceClient>,
+  workspaceId: string,
+  departmentId: string,
+): Promise<'released' | 'pending' | 'failed'> {
+  const { data: links, error: linksError } = await sb
+    .from('workspace_invitation_departments')
+    .select('invitation_id')
+    .eq('workspace_id', workspaceId)
+    .eq('department_id', departmentId);
+  if (linksError) return 'failed';
+  const ids = ((links ?? []) as Array<{ invitation_id: string }>).map((l) => l.invitation_id);
+  if (ids.length === 0) return 'released';
+  const { data: open, error: openError } = await sb
+    .from('workspace_invitations')
+    .select('id')
+    .eq('workspace_id', workspaceId)
+    .eq('status', 'pending')
+    .in('id', ids)
+    .limit(1);
+  if (openError) return 'failed';
+  if ((open ?? []).length > 0) return 'pending';
+  // Only the links read above: an invitation made since then keeps its own,
+  // and the foreign key still refuses the delete.
+  const { error } = await sb
+    .from('workspace_invitation_departments')
+    .delete()
+    .eq('workspace_id', workspaceId)
+    .eq('department_id', departmentId)
+    .in('invitation_id', ids);
+  return error ? 'failed' : 'released';
+}
+
 // DELETE /api/workspace-departments/:workspaceId/:id
+// 409 department_in_pending_invitation while an open invitation names it.
 workspaceDepartmentsRouter.delete('/:workspaceId/:id', async (req, res) => {
   const { workspaceId, id } = req.params;
   const auth = await requireWorkspaceAdmin(req, res, workspaceId);
   if (!auth) return;
   const config: ServerConfig = serverConfigOf(req);
   const sb = getServiceClient(config);
+  const released = await releaseFromFinishedInvitations(sb, workspaceId, id);
+  if (released === 'pending') return res.status(409).json({ error: 'department_in_pending_invitation' });
+  if (released === 'failed') return res.status(500).json({ error: 'department_delete_failed' });
   const { error } = await sb
     .from('workspace_departments')
     .delete()
     .eq('id', id)
     .eq('workspace_id', workspaceId);
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) {
+    // 23503: an invitation was made for it in the meantime.
+    if (String(error.code) === '23503') return res.status(409).json({ error: 'department_in_pending_invitation' });
+    console.error('[workspace-departments] delete failed:', error.message);
+    return res.status(500).json({ error: 'department_delete_failed' });
+  }
   invalidateDepartmentCache(workspaceId);
   publishCacheInvalidation([`widget:${workspaceId}`]);
   res.json({ ok: true });
@@ -335,7 +385,11 @@ workspaceDepartmentsRouter.put('/:workspaceId/:id/members', async (req, res) => 
       const { error: insErr } = await sb
         .from('workspace_department_members')
         .insert(rows);
-      if (insErr) return res.status(500).json({ error: insErr.message });
+      if (insErr) {
+        // The delete above stands: routing must not keep the old members.
+        invalidateDepartmentCache(workspaceId);
+        return res.status(500).json({ error: insErr.message });
+      }
     }
     invalidateDepartmentCache(workspaceId);
     res.json({ ok: true, count: body.user_ids.length });

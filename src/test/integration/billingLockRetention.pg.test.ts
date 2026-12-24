@@ -147,8 +147,8 @@ suite('billing locks: locked-data export and retention deletion against the real
     contactOld = String((await one(`INSERT INTO public.contacts (workspace_id, name, email, created_at)
       VALUES ($1, 'Kept Person', 'kept@acme.test', now() - interval '100 days') RETURNING id`, [ws])).id);
     avatarKey = `workspace/${ws}/avatars/contacts/${randomUUID()}.png`;
-    contactNew = String((await one(`INSERT INTO public.contacts (workspace_id, name, email, phone, avatar_storage_key, created_at)
-      VALUES ($1, 'Locked Person', 'locked@acme.test', '=1+2', $2, now() - interval '90 days') RETURNING id`, [ws, avatarKey])).id);
+    contactNew = String((await one(`INSERT INTO public.contacts (workspace_id, name, email, phone, avatar_storage_key, metadata, created_at)
+      VALUES ($1, 'Locked Person', 'locked@acme.test', '=1+2', $2, '{"city":"Shiraz","first_ip":"203.0.113.77"}', now() - interval '90 days') RETURNING id`, [ws, avatarKey])).id);
     put(avatarKey, 'png');
     // Spam is never counted, never locked, never deleted (D1).
     await q(`INSERT INTO public.contacts (workspace_id, name, email, is_spam, created_at) VALUES ($1, 'Spam', 'spam@x.test', true, now())`, [ws]);
@@ -255,6 +255,8 @@ suite('billing locks: locked-data export and retention deletion against the real
     }
     expect(text).toContain('locked@acme.test');
     expect(text).toContain("'=1+2"); // a formula is defused in the CSV
+    expect(text).toContain('Shiraz');
+    expect(text).not.toContain('203.0.113.77'); // an address is no part of the contact's data
     expect(text).toContain('Locked article');
     expect(text).toContain('old answer');
     expect(text).not.toContain('kept@acme.test');

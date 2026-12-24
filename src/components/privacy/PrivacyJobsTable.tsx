@@ -12,6 +12,7 @@ import { useCancelPrivacyJob, downloadExport } from '@/hooks/usePrivacyJobs';
 import { toast } from '@/hooks/use-toast';
 import type { PrivacyJob } from '@/lib/privacy-api';
 import { useTranslation } from '@/i18n';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 
 function maskEmail(email?: string | null): string {
   if (!email) return '—';
@@ -32,10 +33,12 @@ function fmt(dt?: string | null): string {
 export interface PrivacyJobsTableProps {
   jobs: PrivacyJob[];
   isLoading?: boolean;
+  /** The list could not be read: said instead of "no requests". */
+  isError?: boolean;
   showActor?: boolean;
 }
 
-export function PrivacyJobsTable({ jobs, isLoading, showActor = false }: PrivacyJobsTableProps) {
+export function PrivacyJobsTable({ jobs, isLoading, isError, showActor = false }: PrivacyJobsTableProps) {
   const { t } = useTranslation();
   const cancel = useCancelPrivacyJob();
 
@@ -43,6 +46,13 @@ export function PrivacyJobsTable({ jobs, isLoading, showActor = false }: Privacy
     return (
       <div className="flex items-center justify-center py-10">
         <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+  if (isError && !jobs.length) {
+    return (
+      <div role="alert" className="text-center py-10 text-sm text-destructive">
+        {t('privacy.requests.loadFailed')}
       </div>
     );
   }
@@ -60,6 +70,16 @@ export function PrivacyJobsTable({ jobs, isLoading, showActor = false }: Privacy
       toast({ title: t('privacy.download.failed'), description: e?.message, variant: 'destructive' });
     }
   };
+
+  const handleCancel = (id: string) => cancel.mutate(id, {
+    onError: (e) => toast({
+      title: t('privacy.requests.cancelFailed'),
+      description: (e as { status?: number }).status === 409
+        ? t('privacy.requests.cancelTooLate')
+        : settingsErrorMessage(e, t),
+      variant: 'destructive',
+    }),
+  });
 
   return (
     <Table>
@@ -115,7 +135,7 @@ export function PrivacyJobsTable({ jobs, isLoading, showActor = false }: Privacy
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => cancel.mutate(j.id)}
+                    onClick={() => handleCancel(j.id)}
                     disabled={cancel.isPending}
                     className="gap-1.5"
                   >

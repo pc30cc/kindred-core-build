@@ -43,12 +43,23 @@ export interface IdempotentCall {
   fingerprintInput: Record<string, unknown>;
 }
 
-export interface IdempotentOutcome<T = any> {
+export interface IdempotentOutcome<T = unknown> {
   replayed: boolean;
   resultCode: string;
   safeResult: Record<string, unknown>;
   result: T | null;
   error?: { message: string };
+}
+
+/** What wi_execute_idempotent and wi_peek_idempotent answer. */
+interface RpcEnvelope {
+  replayed?: boolean;
+  committed?: boolean;
+  result_code?: string;
+  safe_result?: Record<string, unknown>;
+  result?: unknown;
+  /** A refusal whose effect was committed (a counted wrong code, migration 318). */
+  refused?: string;
 }
 
 /**
@@ -156,7 +167,7 @@ export function deriveScopedSecret(scope: string, requestId: string, actorOrToke
     .digest('base64url');
 }
 
-export async function runIdempotent<T = any>(config: ServerConfig, call: IdempotentCall): Promise<IdempotentOutcome<T>> {
+export async function runIdempotent<T = unknown>(config: ServerConfig, call: IdempotentCall): Promise<IdempotentOutcome<T>> {
   const sb = getServiceClient(config);
   const key = deriveIdempotencyKey(call);
   const fingerprint = deriveFingerprint(call.operation, call.fingerprintInput);
@@ -176,11 +187,16 @@ export async function runIdempotent<T = any>(config: ServerConfig, call: Idempot
     return { replayed: false, resultCode: 'ERROR', safeResult: {}, result: null, error: { message: String(error.message || '') } };
   }
 
-  const envelope = (data || {}) as any;
+  const envelope = (data || {}) as RpcEnvelope;
+  // A wrong one-time code: refused, but its attempt was counted and committed
+  // (migration 318), so it comes as an answer. Callers see the same error.
+  if (envelope.refused) {
+    return { replayed: false, resultCode: 'ERROR', safeResult: {}, result: null, error: { message: String(envelope.refused) } };
+  }
   return {
     replayed: envelope.replayed === true,
     resultCode: String(envelope.result_code || 'COMMITTED'),
-    safeResult: (envelope.safe_result || {}) as Record<string, unknown>,
+    safeResult: envelope.safe_result || {},
     result: (envelope.result ?? null) as T | null,
   };
 }
@@ -207,7 +223,7 @@ export function deriveDeterministicUuid(scope: string, requestId: string, salt: 
  * needed for. The fingerprint binding is identical to `runIdempotent`, so a
  * mismatched payload still fails closed with IDEMPOTENCY_KEY_REUSED.
  */
-export async function peekCommitted<T = any>(
+export async function peekCommitted<T = unknown>(
   config: ServerConfig,
   call: Pick<IdempotentCall, 'operation' | 'scopeKind' | 'requestId' | 'actorId' | 'workspaceId' | 'invitationId' | 'fingerprintInput'>,
 ): Promise<{ committed: boolean; outcome?: IdempotentOutcome<T>; conflict?: boolean }> {
@@ -223,14 +239,14 @@ export async function peekCommitted<T = any>(
     return { committed: false, conflict: /IDEMPOTENCY_KEY_REUSED/.test(String(error.message || '')) };
   }
 
-  const envelope = (data || {}) as any;
+  const envelope = (data || {}) as RpcEnvelope;
   if (envelope.committed !== true) return { committed: false };
   return {
     committed: true,
     outcome: {
       replayed: true,
       resultCode: String(envelope.result_code || 'COMMITTED'),
-      safeResult: (envelope.safe_result || {}) as Record<string, unknown>,
+      safeResult: envelope.safe_result || {},
       result: null,
     },
   };

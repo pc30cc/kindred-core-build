@@ -1046,6 +1046,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
             in_reply_to: msg.inReplyTo,
             references: msg.references,
             from_address: msg.fromAddress || 'unknown@unknown',
+            reply_to_addresses: msg.replyToAddresses,
             to_addresses: msg.toAddresses,
             cc_addresses: msg.ccAddresses,
             bcc_addresses: msg.bccAddresses,

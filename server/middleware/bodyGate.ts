@@ -63,7 +63,7 @@ export function jsonBodyGate(): RequestHandler {
       const config = (req as Request & { serverConfig?: ServerConfig }).serverConfig as ServerConfig;
       let session: Awaited<ReturnType<typeof validateSessionToken>>;
       try {
-        session = await validateSessionToken(config, token, { throwOnReadError: true });
+        session = await validateSessionToken(config, token);
       } catch (err) {
         console.error('[body-gate] session check failed:', err instanceof Error ? err.message : err);
         res.status(503).json({ error: 'Service temporarily unavailable' });

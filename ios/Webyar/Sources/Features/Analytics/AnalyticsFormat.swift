@@ -37,7 +37,7 @@ enum AnalyticsFormat {
         return "\(count(minutes, language)) \(Str.analyticsMinutesShort(language)) \(s)"
     }
 
-    /// A trend day, `YYYY-MM-DD` in UTC, as a date.
+    /// A trend day, `YYYY-MM-DD`, as a date (that day's midnight in UTC, whatever the phone's zone).
     ///
     /// Read by hand rather than with a `DateFormatter`: the trend redraws
     /// every day of the range, and three numbers need no formatter.
@@ -66,7 +66,7 @@ enum AnalyticsFormat {
     /// "12 Mehr" / "4 Oct": a trend day on the chart's axis. Persian reads it
     /// in the Persian calendar, like every other date in the app — in WebYar;
     /// RESPOK's Persian dates are Gregorian (`AppBrand.jalaliDates`). In UTC,
-    /// because that is the day the server counted it in.
+    /// because that is how `day` read it.
     static func dayLabel(_ date: Date, _ language: Language, long: Bool = false) -> String {
         let formatter = DateFormatter()
         formatter.locale = language.locale

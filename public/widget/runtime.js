@@ -5644,8 +5644,9 @@
       if (!msg || msg.status !== 'failed') return;
       if (!canSendNow()) {
         // It goes in its turn with the others that wait (flushQueued), as
-        // soon as polling is up; the visitor's own retry starts its count over.
-        updateMessageByLocalId(localId, { autoTries: 0 }, onChange);
+        // soon as polling is up, whatever it failed for before; the visitor's
+        // own retry starts its count over.
+        updateMessageByLocalId(localId, { failReason: 'offline', failText: t('msgFailOffline'), autoTries: 0 }, onChange);
         if (transport.pollNow) transport.pollNow();
         return;
       }
@@ -10556,11 +10557,19 @@
         });
     }
 
-    /** When the server stored the newest line the visitor was sent and has on screen (0: none). */
+    /**
+     * When the server stored the newest line the visitor was sent and has on
+     * screen. With none that has a time (a greeting drawn from its preview is
+     * stored just before the first message), their own newest one (0: none).
+     */
     function shownUpTo() {
-      return (chatStore.get().messages || []).reduce(function (last, m) {
-        return m.sender !== 'visitor' && m.serverAt > last ? m.serverAt : last;
-      }, 0);
+      var last = 0;
+      var own = 0;
+      (chatStore.get().messages || []).forEach(function (m) {
+        if (m.sender !== 'visitor') { if (m.serverAt > last) last = m.serverAt; }
+        else if (m.serverAt > own) own = m.serverAt;
+      });
+      return last || own;
     }
 
     // Durable read marker so the unread badge reflects reality across
@@ -11125,8 +11134,6 @@
       }
     }
 
-    // Same contract as renderConversationList() above: pure render of
-    // current store state, never itself a loadConversations() call site.
     /**
      * The team away with "show only the offline message", nobody (the AI
      * neither) to answer: a new conversation cannot start, so nothing offers
@@ -11141,11 +11148,15 @@
           || (config.availability && config.availability.quota_full === true)) return '';
       return offlineMessageOf(config) || t('offlineNotice');
     }
-    /** The same, for a visitor with no conversation to go on with. */
+    /** The same, for a visitor with no conversation to go on with (a list that did not come does not say so). */
     function noChatToOffer() {
-      return (oneChat() ? currentConversation() : ((conversationsStore.get() || {}).items || []).length) ? '' : offlineNotice();
+      var list = conversationsStore.get() || {};
+      if (list.error && !list.loaded) return '';
+      return (oneChat() ? currentConversation() : (list.items || []).length) ? '' : offlineNotice();
     }
 
+    // Same contract as renderConversationList() above: pure render of
+    // current store state, never itself a loadConversations() call site.
     function renderHome() {
       // A renderer feature may hold a repaint back (a field mid-composition).
       if (!body || ext('hold')) return;

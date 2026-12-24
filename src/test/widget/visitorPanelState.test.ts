@@ -174,6 +174,17 @@ describe('V-07: what the visitor read where it landed is read for the server too
     expect(sent[sent.length - 1].body).toMatchObject({ shown_at: '2026-01-01T10:00:00.123Z' });
   });
 
+  it('with none of the team\'s on screen, the marker is the visitor\'s own newest line: an answer that has not come is not read', async () => {
+    const at = iso(60_000);
+    const h = boot({ realtime: true, hint: { tab: 'chat', conversationId: 'c1' }, conversations: [{ id: 'c1', status: 'open', unreadCount: 1 }], history: { c1: [{ id: 'v-1', role: 'visitor', sender_type: 'contact', text: 'سلام', time: at }] } });
+    await flush(40);
+    h.runtime.__test.openConversation('c1');
+    await flush(40);
+    const sent = h.posts.filter((p) => p.url.includes('/conversations/c1/read'));
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent[sent.length - 1].body).toMatchObject({ shown_at: at });
+  });
+
   it('replies that came while the panel was closed are read when it opens again', async () => {
     // The visitor has written in it (a thread without a visitor line opens by itself on a reply).
     const history = { c1: [{ id: 'v-1', role: 'visitor', sender_type: 'visitor', text: 'سلام', time: iso(60_000) }] };

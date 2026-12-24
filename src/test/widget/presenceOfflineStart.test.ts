@@ -254,6 +254,15 @@ describe('default, the team away at load', () => {
     expect(ai.q('[data-home-action="chat"]')).not.toBeNull();
   });
 
+  it('show_offline_message, the list of conversations did not come: the way in stays, there may be one to go on with', async () => {
+    const h = boot({ renderer: 't2', config: { availability: NOTICE }, api: (u) => (u.includes('/api/widget/conversations') ? { status: 503 } : undefined) });
+    await flush(30);
+    h.runtime.setTab('home');
+    await flush(10);
+    expect(h.q('[data-home-action="conversations-retry"]')).not.toBeNull();
+    expect(h.q('[data-home-action="chat"]')).not.toBeNull();
+  });
+
   // The label lives in the chat frame, which Core builds detached and
   // mounts later: it was looked up in the panel, found nothing and stayed
   // empty (issue #340: "the presence label stays empty").

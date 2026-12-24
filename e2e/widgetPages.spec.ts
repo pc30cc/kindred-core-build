@@ -3,8 +3,9 @@
  * runtime.js, renderers and stylesheets, every other request answered in
  * memory: the department page (the shop's name, a way back, its list inside
  * the panel), the home and the chat while the team only shows its offline
- * message (the message, no button), a site with a Content-Security-Policy, and a system line of two lines (its icon
- * keeps its size). The three templates, right to left and left to right, 390 px.
+ * message (the message, no button), a site with a Content-Security-Policy, and
+ * a system line of two lines (its icon keeps its size). The three templates,
+ * right to left and left to right, 390 px.
  *
  * SHOTS_DIR=<folder> also writes a picture of each case there.
  */

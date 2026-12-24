@@ -217,6 +217,23 @@ describe('a realtime server that cannot be reached', () => {
     expect(s.count('/api/widget/poll')).toBeGreaterThan(0);
   });
 
+  it('"Try again" while the connection is away takes a message the server had refused along too', async () => {
+    let down = false;
+    const s = start({ down: () => down });
+    await wait(500);
+    down = true;
+    s.send('hello');
+    await wait(30_000);
+    down = false;
+    FakeSocket.up = false;
+    FakeSocket.all[FakeSocket.all.length - 1].drop();
+    await wait(500);
+    const before = s.sent().length;
+    s.h.panel.querySelector<HTMLElement>('[data-msg-retry]')!.click();
+    await wait(2_000);
+    expect(s.sent()).toHaveLength(before + 1);
+  });
+
   it('"Try again" under the strict policy: the message goes on waiting', async () => {
     const strict = start({ policy: 'strict' });
     await wait(500);

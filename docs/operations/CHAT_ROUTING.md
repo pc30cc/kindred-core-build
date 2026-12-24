@@ -60,6 +60,13 @@ assigns automatically.
   busy conversation used to blank the others). `needs_reply` is the newest
   turn's (`needsReply.ts`: a customer who writes again after an answer is
   owed), `waiting_since` the first customer turn after the last answer.
+  The last message is never a queue line (`routing_in_queue`,
+  `routing_no_agent_available`; only when there is nothing else), and not a
+  line about who has the chat (joined, transferred, unassigned) while the
+  visitor wrote last; closed, call and rating lines are, as they come. The
+  window and the function keep the same rule (migration 438b). A channel
+  message that is only a file names its kind from `metadata.attachments`,
+  also before the file is stored.
 - The list answers a page at a time, newest activity first (`updated_at`,
   ties by `id`): 1000 conversations (fewer when `DATABASE_MAX_ROWS` is
   lower), or `?limit=1…1000`, with `older: { before, before_id }` while the

@@ -1415,6 +1415,7 @@ const fa: TranslationKeys = {
     'timeline.method.email': 'ایمیل تأییدشده',
     'timeline.method.phone': 'تلفن تأییدشده',
     'timeline.method.visitor_id': 'بازدیدکننده بازگشتی',
+    'timeline.method.new_visitor': 'بازدیدکننده جدید',
     'timeline.method.prechat': 'فرم پیش از گفتگو',
     'timeline.method.token': 'ورود از طریق سایت',
     'timeline.method.manual_claim': 'برداشته‌شده توسط اپراتور',

@@ -51,6 +51,7 @@ const EVENTS: TimelineEvent[] = [
   ...['telegram', 'bale', 'whatsapp', 'instagram', 'x', 'platform_support'].map((source) => event('created', { source })),
   event('conversation_started', { source: 'visitor_outreach' }),
   ...['email', 'phone', 'visitor_id', 'prechat', 'token'].map((method) => event('identified', { method })),
+  event('identified', { method: 'visitor_id', is_new_contact: true }),
   event('assigned', { method: 'manual_claim' }),
   // Chat routing's and the Inbox's ways of giving a conversation and taking
   // it away (server/services/chatRouting.ts, conversationAssignment.ts).
@@ -193,5 +194,13 @@ describe('Activity timeline translations', () => {
     const t = translator(en as unknown as Record<string, unknown>);
     expect(describeEvent(event('call_cancelled', { reason: 'some_new_reason' }), t).secondary).toBe('Some new reason');
     expect(describeEvent(event('brand_new_event'), t).primary).toBe('Brand new event');
+  });
+});
+
+describe('a visitor known by their visitor id alone', () => {
+  it('is a returning visitor only when they had a conversation before', () => {
+    const read = (is_new_contact: boolean) => describeEvent(event('identified', { method: 'visitor_id', is_new_contact }), translator(fa as never) as never).secondary;
+    expect(read(true)).toBe('بازدیدکننده جدید');
+    expect(read(false)).toBe('بازدیدکننده بازگشتی');
   });
 });

@@ -1419,6 +1419,7 @@ const tr: TranslationKeys = {
     'timeline.method.email': 'Doğrulanmış e-posta',
     'timeline.method.phone': 'Doğrulanmış telefon',
     'timeline.method.visitor_id': 'Geri dönen ziyaretçi',
+    'timeline.method.new_visitor': 'Yeni ziyaretçi',
     'timeline.method.prechat': 'Sohbet öncesi form',
     'timeline.method.token': 'Web sitesi oturumu',
     'timeline.method.manual_claim': 'Operatör tarafından üstlenildi',

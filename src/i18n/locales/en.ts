@@ -1434,6 +1434,7 @@ const en = {
     'timeline.method.email': 'Verified email',
     'timeline.method.phone': 'Verified phone',
     'timeline.method.visitor_id': 'Returning visitor',
+    'timeline.method.new_visitor': 'New visitor',
     'timeline.method.prechat': 'Pre-chat form',
     'timeline.method.token': 'Website login',
     'timeline.method.manual_claim': 'Claimed by operator',

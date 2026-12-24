@@ -36,7 +36,7 @@ public static class Unsent
     /// <summary>Words for the AI to tell a visitor that failed after the conversation was left, by conversation id.</summary>
     public static readonly Drafts Dictated = new();
 
-    /// <summary>Mails that were not sent after their composer, or the mailbox, was left.</summary>
+    /// <summary>Mails written and not sent when their composer, or the mailbox, was left, or refused after that.</summary>
     public static readonly UnsentMail<MailDraft> Mails = new();
 
     /// <summary>What such a mail's notification said, by workspace, for the mailbox to say when it is opened next.</summary>

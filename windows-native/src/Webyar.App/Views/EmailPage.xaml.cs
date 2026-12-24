@@ -56,6 +56,8 @@ public sealed partial class EmailPage : Page
     private ComposeMode _mode = ComposeMode.Reply;
     private string? _forwardPrefill;
     private readonly MailComposer _composer = new();
+    /// <summary>The draft being sent, by <see cref="MailComposer.Current"/>.</summary>
+    private int? _onItsWay;
     private int _longPages;
     private string? _longPageUri;
     private Windows.Storage.Streams.InMemoryRandomAccessStream? _longPage;
@@ -97,8 +99,7 @@ public sealed partial class EmailPage : Page
     {
         base.OnNavigatedFrom(e);
         if (_onScreen == this) _onScreen = null;
-        // A mail still on its way has no boxes to come back to here.
-        _composer.Turn();
+        LeaveComposer();
         Palette.ThemeChanged -= OnThemeChanged;
         _noticeTimer?.Stop();
     }
@@ -320,10 +321,8 @@ public sealed partial class EmailPage : Page
     {
         if (Host.Workspace is not { } ws) return;
         var s = Host.Strings;
-        _composer.Turn();
+        LeaveComposer();
         ExitNewMode();
-        _forwardPrefill = null;
-        BodyBox.Text = string.Empty;
         SetStatus(null);
         _openRow = row;
         _open = null;
@@ -657,7 +656,7 @@ public sealed partial class EmailPage : Page
             UpdateHeader();
             // Something else was opened meanwhile: it stays.
             if (!ReferenceEquals(_openRow, row)) return;
-            _composer.Turn();
+            LeaveComposer();
             _openRow = null;
             _open = null;
             _latest = null;
@@ -731,7 +730,7 @@ public sealed partial class EmailPage : Page
     private void BeginNewMail()
     {
         if (Host.Workspace is null) return;
-        _composer.Turn();
+        LeaveComposer();
         _openRow = null;
         _open = null;
         _latest = null;
@@ -739,10 +738,24 @@ public sealed partial class EmailPage : Page
         List.SelectedItem = null;
         _suppressSelect = false;
         EnterNewMode();
-        _forwardPrefill = null;
-        BodyBox.Text = string.Empty;
         StartCompose(ComposeMode.New, focus: true);
         RestoreUnsent(null);
+    }
+
+    /// <summary>
+    /// The boxes go to something else, or the page is left: what is written in
+    /// them waits for its thread. A mail on its way is settled by its send.
+    /// </summary>
+    private void LeaveComposer()
+    {
+        var written = MailText.Normalize(BodyBox.Text);
+        var threadId = _mode == ComposeMode.New ? null : _openRow?.Id;
+        if (written.Trim().Length > 0 && written != _forwardPrefill && _onItsWay != _composer.Current
+            && (threadId is not null || _mode == ComposeMode.New) && Host.Workspace is { } ws)
+            Unsent.Mails.Keep(ws.Id, threadId, new MailDraft(_mode, ToBox.Text, SubjectBox.Text, written, _forwardPrefill));
+        _composer.Turn();
+        _forwardPrefill = null;
+        BodyBox.Text = string.Empty;
     }
 
     /// <summary>New mail: the composer takes the whole reading pane.</summary>
@@ -940,6 +953,7 @@ public sealed partial class EmailPage : Page
         // The same mail tried again keeps its id: the customer gets it once.
         string?[] mail = [me, ws.Id, threadId, string.Join(',', recipients), subject, body];
         _sending = true;
+        _onItsWay = ticket;
         UpdateSendEnabled();
         SetStatus(s["sending"]);
         try
@@ -957,6 +971,7 @@ public sealed partial class EmailPage : Page
         finally
         {
             _sending = false;
+            _onItsWay = null;
             UpdateSendEnabled();
         }
 

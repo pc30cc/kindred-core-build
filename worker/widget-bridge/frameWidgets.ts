@@ -24,9 +24,9 @@ export function watchPageSockets(page: Page): void {
   }));
 }
 
-/** The first line that names the message; emoji are rewritten by some widgets. */
 const sameText = (a: unknown, b: string) => typeof a === 'string' && a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
-const longestLine = (body: string) => body.split('\n').map(line => line.trim()).reduce((best, line) => line.length > best.length ? line : best, '');
+/** Its longest run of text without a line break or an emoji, which Tawk.to rewrites as :names:. */
+const longestRun = (body: string) => body.split(/\n|\p{Extended_Pictographic}/u).map(line => line.trim()).reduce((best, line) => line.length > best.length ? line : best, '');
 
 function carries(value: unknown, body: string): boolean {
   if (typeof value === 'string') return sameText(value, body);
@@ -50,8 +50,7 @@ export function postedMessage(provider: FrameWidgetProvider, url: string, postDa
 export function echoedMessage(provider: FrameWidgetProvider, payload: string, body: string): boolean {
   const mine = provider === 'tawk-to' ? payload.includes('"visitorMessage"') && payload.includes('"ut":"v"')
     : provider === 'smartsupp' ? payload.includes('"chat.message_received"') && payload.includes('"subType":"contact"') : false;
-  // One whole line as JSON writes it: Tawk.to turns emoji into :names:.
-  return mine && payload.includes(JSON.stringify(longestLine(body)).slice(1, -1));
+  return mine && payload.includes(JSON.stringify(longestRun(body)).slice(1, -1));
 }
 
 /** A form field's value. Muchat's phone field sits after a +98 country button. */

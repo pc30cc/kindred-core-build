@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { echoedMessage, frameFieldValue, postedMessage } from '../../../worker/widget-bridge/frameWidgets';
 
-const body = 'سلام 🌱\nاز وب‌یار پیام می‌دهم "تست".\n\nhttps://webyar.ai';
+const body = 'سلام 🌱\nاز وب‌یار پیام می‌دهم "تست" و این بلندترین خط پیام است 🙏\n\nhttps://webyar.ai';
 const identity = { name: 'Test', email: 'a@example.com', phone: '09120000000' };
 
 // Requests and socket frames as live widgets sent them (2026-12-24).
@@ -20,7 +20,7 @@ describe('a message counts as sent only on the widget server’s word', () => {
     expect(postedMessage('muchat', 'https://api.mu.chat/v2/widget/abc/read', JSON.stringify({ content: body }), body)).toBe(false);
   });
   it('Tawk.to and Smartsupp: the echo of the visitor’s message on the socket', () => {
-    const tawk = `4${JSON.stringify({ c: 'visitorMessage', p: [{ ut: 'v', t: 'c', m: body.replace('🌱', ':seedling:') }] })}`;
+    const tawk = `4${JSON.stringify({ c: 'visitorMessage', p: [{ ut: 'v', t: 'c', m: body.replace('🌱', ':seedling:').replace('🙏', ':pray:') }] })}`;
     expect(echoedMessage('tawk-to', tawk, body)).toBe(true);
     expect(echoedMessage('tawk-to', tawk.replace('"ut":"v"', '"ut":"a"'), body)).toBe(false);
     const smart = `42${JSON.stringify(['chat.message_received', { message: { subType: 'contact', content: { type: 'text', text: body } } }])}`;

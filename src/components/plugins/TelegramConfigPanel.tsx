@@ -113,6 +113,9 @@ const EMPTY_LOCALES: Record<'en' | 'fa' | 'tr', Record<MessageKey, string>> = {
   tr: emptyMessages(),
 };
 
+/** A refused request, or how a waiting one failed. */
+type BotError = { code?: string | null; message?: string | null };
+
 export function TelegramConfigPanel({
   workspaceId,
   section,
@@ -337,7 +340,7 @@ export function TelegramConfigPanel({
     toast({ title: t('plugins.telegram.connectSuccess', { provider: providerLabel }) });
     refresh();
   };
-  const onConnectFailed = (err: any) =>
+  const onConnectFailed = (err: BotError) =>
     toast({
       variant: 'destructive',
       title: t(connectErrorKey(err?.code) as never, { provider: providerLabel }),
@@ -375,7 +378,7 @@ export function TelegramConfigPanel({
   });
 
   /** Worker-offline is the one failure an operator can act on directly. */
-  const failureDescription = (err: any) =>
+  const failureDescription = (err: BotError) =>
     err?.code === 'channels_worker_offline'
       ? t('plugins.telegram.workerOffline')
       : err?.message;
@@ -392,7 +395,7 @@ export function TelegramConfigPanel({
     setDiagnostics(null);
     refresh();
   };
-  const onReconnectFailed = (err: any) =>
+  const onReconnectFailed = (err: BotError) =>
     toast({ variant: 'destructive', title: t('plugins.telegram.reconnectFailed'), description: failureDescription(err) });
   const reconnect = useMutation({
     mutationFn: () => pluginsApi.telegramReconnect(workspaceId, provider),
@@ -445,7 +448,7 @@ export function TelegramConfigPanel({
     toast({ title: t('plugins.telegram.brandingApplied') });
     refresh();
   };
-  const onProfileFailed = (err: any) =>
+  const onProfileFailed = (err: BotError) =>
     toast({ variant: 'destructive', title: t('plugins.telegram.brandingFailed'), description: err?.message });
   // The command menu goes with it on the server, from the saved settings.
   const applyProfile = useMutation({

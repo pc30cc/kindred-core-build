@@ -27,6 +27,7 @@ const RIGHTS_CODES = new Set([
   'seat_locked',
   'Insufficient workspace permissions',
   'inbox_not_allowed',
+  'owner_or_admin_required',
 ]);
 
 /** The reads that answer a doubt never raise one, nor do the sign-in routes. */

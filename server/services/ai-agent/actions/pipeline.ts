@@ -5,13 +5,14 @@
  *
  * The visitor-facing text is never delivered claiming an action succeeded
  * before it actually did: execution happens here, inside the generation
- * stage, strictly before the delivery stage inserts any message, and any
- * unverified completion claim is stripped when nothing executed.
+ * stage, strictly before the delivery stage inserts any message, and what the
+ * reply says was done though it was not is taken out (claims.ts).
  */
 import { parseActionPlan } from './planner.js';
 import { evaluateActionPlan, type ActionDecision, type GateContext } from './policyGate.js';
 import type { ActionRunner } from './runner.js';
 import type { IdempotencyStore } from './idempotency.js';
+import { stripUnverifiedClaims } from './claims.js';
 
 export interface ActionExecutionRecord {
   name: string;
@@ -33,36 +34,6 @@ export interface ActionPipelineResult {
   metadata: Record<string, unknown>;
 }
 
-const CLAIM_PATTERNS = [
-  /\bi(?:['’]ve| have) (?:marked|tagged|escalated|flagged|created|assigned|added)/i,
-  /(?:marked|escalated) (?:this|it) as (?:urgent|high)/i,
-  /connecting you (?:now|to)/i,
-  // What the assistant says it did itself («ارجاع دادم»), not a fact it repeats («سفارش شما ثبت شد»).
-  /(?:علامت|برچسب|ثبت|ارجاع|منتقل|وصل)(?:تان|تون)? (?:زدم|کردم|دادم|می[\s\u200c]?(?:زنم|کنم|دهم|دم))/,
-  // …or that this conversation was passed on («گفتگو به پشتیبانی ارجاع شد»).
-  /(?:گفتگو|گفت[\s\u200c]?و[\s\u200c]?گو|چت|مکالمه)[^.!?؟\n]{0,40}(?:ارجاع|منتقل|وصل)(?: داده)? شد/,
-];
-/** «اگر بخواهید شما را وصل می‌کنم»: an offer, which stays true when nothing was done. */
-const OFFER = /(?:^|[\s،,])(?:اگر|اگه|در صورت|if)(?=\s)/i;
-
-const sentencesOf = (text: string) => text.split(/(?<=[.!?؟])(?=\s)|(?<=\n)/);
-
-export function containsCompletionClaim(text: string): boolean {
-  return sentencesOf(String(text || '')).some((s) => !OFFER.test(s) && CLAIM_PATTERNS.some((re) => re.test(s)));
-}
-
-export function stripUnverifiedClaims(text: string, fallback: string): string {
-  // Line by line, so a list keeps its lines; only the claiming sentence goes.
-  const lines = String(text || '').split('\n').map((line) => {
-    if (!containsCompletionClaim(line)) return line;
-    const kept = sentencesOf(line).filter((s) => !containsCompletionClaim(s)).join('').trim();
-    // «1.» or «- » alone is what was left of a list line.
-    return /\p{L}/u.test(kept) ? kept : null;
-  });
-  const out = lines.filter((line) => line !== null).join('\n').trim();
-  return out || fallback;
-}
-
 export interface ActionPipelineInput {
   rawText: string;
   gate: GateContext;
@@ -70,6 +41,8 @@ export interface ActionPipelineInput {
   idempotency: IdempotencyStore;
   /** Safe text used when the whole reply was an unverified claim. Never the raw reply. */
   fallbackText: string;
+  /** The chat waits for the team already: "a colleague is on the way" is true. */
+  handoffWaits?: boolean;
 }
 
 export async function runActionPipeline(input: ActionPipelineInput): Promise<ActionPipelineResult> {
@@ -117,13 +90,14 @@ export async function runActionPipeline(input: ActionPipelineInput): Promise<Act
     }
   }
 
-  let text = plan.text;
   // Only a reply that wanted something done can wrongly report it as done; one
-  // that proposed nothing tells what it knows and is left as it is.
+  // that proposed nothing tells what it knows. A person on the way is promised
+  // by none of them unless the chat was handed over.
   const wantedSideEffect = !!plan.parseError || decisions.some((d) => !d.readOnly);
-  if (wantedSideEffect && !anySideEffectExecuted && containsCompletionClaim(text)) {
-    text = stripUnverifiedClaims(text, input.fallbackText);
-  }
+  const text = stripUnverifiedClaims(plan.text, input.fallbackText, {
+    actionNotDone: wantedSideEffect && !anySideEffectExecuted,
+    handedOver: handoffExecuted || !!input.handoffWaits,
+  });
 
   const metadata = {
     planning_attempted: plan.blockPresent,

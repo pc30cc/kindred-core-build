@@ -23,6 +23,8 @@ import { decideStrategy, type StrategyDecision } from './answerStrategy.js';
 import { classifyClarifyingReply, resolveClarificationPolicy } from './clarification.js';
 import { saysNoInformation } from './policy.js';
 import { buildSystemPrompt, buildUserPrompt } from './prompt.js';
+import { firstTurnSignals } from './previewTurn.js';
+import { loadPromptInputs } from './promptInputs.js';
 import { resolveAIConfig, executeAICompletion } from '../ai/index.js';
 import type { RetrievedSource } from './retrieval.js';
 
@@ -245,12 +247,16 @@ export async function runDryRunTest(
     url_boost: s.url_boost,
   } as any));
 
+  const { promptOptions, topicMatched } = await loadPromptInputs(config, {
+    workspaceId: input.workspaceId, settings, message: input.message, locale,
+  });
   const strategy = decideStrategy({
     settings,
     question: input.message,
     sources: enginePromptSources,
     clarificationAttemptCount: 0,
     hybridUsed: hybrid.hybridUsed,
+    ...firstTurnSignals(input.message, topicMatched),
   });
 
   const action = strategyToAction(strategy.decisionType, strategy.handoffRequired);
@@ -266,10 +272,7 @@ export async function runDryRunTest(
     grounding_mode: strategy.groundingMode,
   };
 
-  const systemPrompt = buildSystemPrompt(settings, locale, {
-    responseLanguage: locale,
-    inputLanguage: locale,
-  });
+  const systemPrompt = buildSystemPrompt(settings, locale, promptOptions);
   // The whole strategy, as a visitor's turn passes it (engine/generationStage.ts).
   const userPrompt = buildUserPrompt(input.message, enginePromptSources, strategy, {
     conflictDetected: strategy.conflictDetected,

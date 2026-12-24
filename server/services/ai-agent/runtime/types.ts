@@ -19,7 +19,8 @@ export interface RuntimeEvaluationContext {
   runtimeConfig: AiAgentRuntimeConfig | null;
   conversationState: ConversationState | null;
   currentPageUrl?: string | null;
-  prechat?: Record<string, unknown> | null;
+  /** The visitor's contact, for the conditions on it. Null: not read, or not readable. */
+  prechat?: { email?: string | null } | null;
   answerStrategy?: { action?: string; confidence?: number; reason?: string | null } | null;
   /**
    * Precise reason behind the widget's online/offline availability state

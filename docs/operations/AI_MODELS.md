@@ -32,7 +32,8 @@ caller (engine turn, Say-now, operator assist, playground, KB worker, …)
 
 - **Core decides, the AI Runtime executes.** The runtime stays stateless and
   makes one attempt per call (plus its own same-model retries on 408/429/5xx
-  inside its 28 s budget). It never chooses a model.
+  inside its 28 s budget, or the background call's wait, below). It never
+  chooses a model.
 - **One loop per logical request.** A replay of the same `requestId` returns the
   first loop's outcome; nothing is called or logged twice.
 - **One `ai_usage_logs` row per logical call**: on success with the provider
@@ -103,9 +104,14 @@ its deadlines replace both rows', its attempt cap applies to interactive calls,
 and background calls keep at least their own cap (4).
 
 - Each attempt gets a Core-side timeout of `min(45 s, deadline − elapsed)`
-  (`runtimeComplete(…, {timeoutMs})`); nothing changes on the wire. A Core
-  abort leaves the runtime's provider call to finish on its own (the provider
-  may bill the platform; the customer is not charged).
+  (`runtimeComplete(…, {timeoutMs})`). An interactive attempt says nothing of
+  it on the wire: the runtime keeps its realtime limits (12 s a provider
+  request, 28 s in all), so a hung model leaves time for the next one. A
+  background attempt sends it (`timeoutMs` beside `request`): one provider
+  request may take all of it (a whole article takes longer than 12 s), and the
+  runtime stops when Core does. An older runtime ignores the field. An
+  interactive Core abort leaves the runtime's provider call to finish on its
+  own (the provider may bill the platform; the customer is not charged).
 - No new attempt starts with less than 3 s left.
 - Overrides (bounded env ints): `AI_FAILOVER_INTERACTIVE_MAX_ATTEMPTS`,
   `AI_FAILOVER_INTERACTIVE_DEADLINE_MS`, `AI_FAILOVER_BACKGROUND_MAX_ATTEMPTS`,

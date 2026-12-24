@@ -203,8 +203,9 @@ function runtimeErrorDetail(err: unknown): string | undefined {
  *
  * Per attempt: health-ordered entry, ENFORCED price check (an unpriced model
  * is skipped before any provider call), budget top-up before a fallback,
- * a Core-side timeout of min(45 s, deadline − elapsed), then the verdict of
- * the shared classifier decides whether the next entry may answer.
+ * a Core-side timeout of min(45 s, deadline − elapsed), which a background
+ * call's one provider request may use whole, then the verdict of the shared
+ * classifier decides whether the next entry may answer.
  * Failed attempts are FAILED billing steps without usage events (free); the
  * attempt that answers is priced with its own provider and model.
  */
@@ -330,6 +331,7 @@ async function runOneCompletion(
         // prefers `request.model` over `config.model`.
         response = await runtimeComplete(serverConfig, entry, { ...request, model: entry.model }, {
           timeoutMs: Math.max(MIN_ATTEMPT_MS, deadline - Date.now()),
+          longRequest: policy.kind === 'background',
         });
         answered = entry;
         if (entry.endpointScope !== 'workspace') recordAiSuccess(entry.provider, entry.model, Date.now(), healthOptsFor(entry));

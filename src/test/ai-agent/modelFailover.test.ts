@@ -69,6 +69,10 @@ const WS = 'ws-1';
 type Answer = 'ok' | { status: number; body: Record<string, unknown> } | 'unreachable' | 'hang';
 let script: Record<string, Answer>;
 let hits: Array<{ provider: string; model: string; apiKey: string }>;
+/** The whole body of each runtime call. */
+let sent: any[];
+/** Extra fields of an answer. */
+let extra: Record<string, unknown>;
 
 const fail = (providerStatus: number, errorClass: string, message = `error ${providerStatus}`) => ({
   status: 424,
@@ -78,6 +82,7 @@ const fail = (providerStatus: number, errorClass: string, message = `error ${pro
 function installRuntime() {
   vi.stubGlobal('fetch', vi.fn((_url: any, init: any) => {
     const body = JSON.parse(String(init.body));
+    sent.push(body);
     // Like the executor: the request's model wins over the config's.
     const { provider, apiKey } = body.config;
     const model = body.request?.model || body.config.model;
@@ -94,7 +99,7 @@ function installRuntime() {
         new Response(
           JSON.stringify({
             ok: true,
-            response: { text: `answer from ${model}`, model, provider: 'openai', promptTokens: 10, completionTokens: 5, totalTokens: 15, latencyMs: 3 },
+            response: { text: `answer from ${model}`, model, provider: 'openai', promptTokens: 10, completionTokens: 5, totalTokens: 15, latencyMs: 3, ...extra },
           }),
           { status: 200 },
         ),
@@ -128,11 +133,14 @@ beforeEach(() => {
   fakeSb = makeFakeSupabase();
   script = {};
   hits = [];
+  sent = [];
+  extra = {};
   billing.failed.length = 0;
   billing.usage.length = 0;
   billing.unpriced.clear();
   billing.budget.mockReset();
   billing.budget.mockResolvedValue(undefined);
+  policy.kind = 'interactive';
   policy.maxAttempts = 3;
   policy.deadlineMs = 40_000;
   resetAiHealth();
@@ -311,6 +319,22 @@ describe('failover rules', () => {
     expect(err).toBeInstanceOf(AiFailoverError);
     expect(err.attempts.map((a: any) => a.class)).toEqual(['timeout']);
     expect(hits.map((h) => h.model)).toEqual(['slow']);
+  });
+
+  it('a background call lets the runtime use its whole attempt for one request; an interactive one leaves time for the next model', async () => {
+    const cfg = routed([{ provider: 'openai', model: 'a' }]);
+    await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi' });
+    expect(sent[0]).not.toHaveProperty('timeoutMs');
+
+    policy.kind = 'background';
+    policy.deadlineMs = 90_000;
+    await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi' });
+    expect(sent[1].timeoutMs).toBe(45_000);
+
+    policy.deadlineMs = 20_000;
+    await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi' });
+    expect(sent[2].timeoutMs).toBeGreaterThan(19_000);
+    expect(sent[2].timeoutMs).toBeLessThanOrEqual(20_000);
   });
 
   it('an explicit request.model (playground override) is a single attempt on that model', async () => {

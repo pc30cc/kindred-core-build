@@ -187,7 +187,7 @@ export async function approvePairingRequest(
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('commerce_pairing_requests')
-    .select('state, redirect_uri, expires_at, consumed_at, authorized_at')
+    .select('id, redirect_uri, expires_at, consumed_at, authorized_at')
     .eq('state', input.state)
     .maybeSingle();
   if (error) throw new Error(`pairing lookup failed: ${error.message}`);
@@ -216,7 +216,7 @@ export async function approvePairingRequest(
     userId: input.userId,
     action: 'commerce.pairing.approved',
     entityType: 'commerce_pairing',
-    entityId: input.state,
+    entityId: data.id,
   });
 
   const redirect = new URL(data.redirect_uri);

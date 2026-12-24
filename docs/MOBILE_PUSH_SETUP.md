@@ -20,7 +20,8 @@ colleague's thread on a tap.
 
 What else reaches an operator's phone, each under the same per-operator
 settings and in the operator's language (their `preferred_locale` when the
-platform offers that language, else the platform's default language, else its
+platform offers that language, else `signup_locale`, the one they signed up
+in, on the same terms, else the platform's default language, else its
 first: `server/services/operatorLocale.ts`, the rule the operator e-mails and
 the operator APIs' system messages follow too):
 

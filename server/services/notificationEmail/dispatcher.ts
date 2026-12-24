@@ -50,7 +50,7 @@ import { NOTIFICATION_EMAILS, isNotificationEmailType, type NotificationEmailDef
 import { escapeHtml, notificationFooter, unsubscribeBaseUrl, unsubscribeUrl } from './unsubscribe.js';
 import { resolveLockState } from '../billing/locks/state.js';
 import { isMemberLocked } from '../billing/locks/predicates.js';
-import { operatorLocaleFrom, operatorMailLocale, type OperatorLocale } from '../operatorLocale.js';
+import { operatorLocaleFrom, operatorMailLocale, personLocale, type OperatorLocale } from '../operatorLocale.js';
 import { resolveWorkspaceAppUrl } from '../auth-email.js';
 import { isAccountBlocked } from '../auth/blockedAccounts.js';
 import { canUseInbox } from '../../../shared/chatRoles.js';
@@ -569,13 +569,13 @@ interface Recipient {
 async function resolveRecipient(config: ServerConfig, userId: string): Promise<Recipient | null> {
   const { data, error } = await sb(config)
     .from('profiles')
-    .select('email, full_name, preferred_locale')
+    .select('email, full_name, preferred_locale, signup_locale')
     .eq('id', userId)
     .maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) return null;
-  const row = data as { email: string | null; full_name: string | null; preferred_locale: string | null };
-  return { email: row.email, name: row.full_name, locale: row.preferred_locale };
+  const row = data as { email: string | null; full_name: string | null; preferred_locale: string | null; signup_locale: string | null };
+  return { email: row.email, name: row.full_name, locale: await personLocale(config, row) };
 }
 
 /**

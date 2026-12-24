@@ -62,6 +62,7 @@ import { issueImpersonationToken } from '../services/auth/impersonation.js';
 import { disconnectMember } from '../services/realtime/memberConnections.js';
 import { takeMemberOutOfCalls } from '../services/calls/memberCalls.js';
 import { recordAudit } from '../services/auditLog.js';
+import { operatorLocaleOf } from '../services/operatorLocale.js';
 import { maskEmail } from '../services/visitorTranscript.js';
 
 export const adminRouter = Router();
@@ -269,7 +270,7 @@ adminRouter.post('/send-reset-link', async (req, res) => {
 
     const { data: profile, error: profileError } = await sb
       .from('profiles')
-      .select('id, email, full_name, preferred_locale')
+      .select('id, email, full_name, preferred_locale, signup_locale')
       .eq('email', normalizedEmail)
       .maybeSingle();
 
@@ -284,7 +285,7 @@ adminRouter.post('/send-reset-link', async (req, res) => {
       userId: profile.id,
       email: profile.email || normalizedEmail,
       fullName: profile.full_name ?? null,
-      locale: profile.preferred_locale || 'en',
+      locale: await operatorLocaleOf(config, profile),
     });
 
     if (!result.success) {

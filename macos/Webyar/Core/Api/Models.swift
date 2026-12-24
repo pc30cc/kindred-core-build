@@ -774,6 +774,25 @@ struct CallAgentPresence: Codable, Hashable, Sendable {
     var email: String?
 }
 
+/// `POST /api/call-center/calls/:id/transfer`: whom the call went to, and the identity they join its
+/// room under. Neither while a department has nobody picked yet.
+struct CallTransferTarget: Decodable, Hashable, Sendable {
+    /// Operators join the room under an identity that begins so; visitors under anything else.
+    static let operatorPrefix = "operator:"
+
+    var assignedAgentId: String?
+    var assignedParticipantIdentity: String?
+
+    /// Whether this operator in the room is the colleague the call went to. They join as an opaque
+    /// `operator:<reference>`, which the answer names; a server from before that names only the user,
+    /// and their identity was `operator:<user id>`. With nobody picked yet, any other operator is.
+    func isColleague(_ identity: String) -> Bool {
+        let byUser = assignedAgentId.map { identity == Self.operatorPrefix + $0 }
+        guard let named = assignedParticipantIdentity, !named.isEmpty else { return byUser ?? true }
+        return identity == named || byUser == true
+    }
+}
+
 /// `GET /api/call-center/departments`: a department a call can be handed to.
 struct CallDepartment: Codable, Hashable, Sendable, Identifiable {
     var id: String

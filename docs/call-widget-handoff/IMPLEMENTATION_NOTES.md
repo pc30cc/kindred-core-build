@@ -329,9 +329,8 @@ named by their profile name or, from the macOS and Windows apps, by their e-mail
   before the deploy; a database error there now answers non-2xx, so LiveKit retries the event.
 - `POST /api/call-center/calls/:id/transfer` also answers `assigned_participant_identity` (null while a department has
   nobody picked yet), for the desktop apps to wait for that identity before stepping out after a transfer. The apps'
-  side is not in this release (the owner holds app releases for now): it is kept as
-  `docs/call-widget-handoff/desktop-transfer-handover.patch` (macOS and Windows, with a fallback to
-  `operator:<user id>` against an older server), for the next desktop release.
+  side followed in a later desktop release (macOS `CallTransferTarget`, Windows `Handover.Joined`, with a fallback to
+  `operator:<user id>` against an older server).
 - Pinned by `src/test/calls/operatorParticipantIdentity.test.ts` and
   `src/test/callWidget/operatorIdentityPrivacy.test.ts` (no user id, e-mail or `@` in any claim of the operator's or
   the visitor's tokens; the token's subject is `operator:` + the status's `assigned_agent_id`).
@@ -386,13 +385,12 @@ Both last seconds and fix themselves on a reload:
   of those operators is neither set nor cleared until the next deploy. Rare, and only while deploying: a console that
   takes a fresh token in the middle of a call is two participants for LiveKit (old and new identity), and a late
   `participant_left` of the old one can release the operator's in-call lock while they are still in the call.
-- The desktop apps (macOS and Windows, both brands) are not changed in this release: a merge that touches `macos/` or
-  `windows-native/` publishes all four apps automatically, and the owner holds app releases for now. Their transfer
-  step-out is kept as `docs/call-widget-handoff/desktop-transfer-handover.patch` (written in round 6b, not yet compiled:
-  apply it with `git apply` in the next desktop release, whose `desktop-native.yml` and `macos.yml` builds must pass).
-  Until then an installed app no longer steps out on its own after a transfer to a named colleague (on macOS also after
-  a department transfer where the server picked someone): the operator presses Leave, which shows after every
-  transfer. The call itself is not affected; iOS, Android and the web dashboard need no release.
+- The desktop apps (macOS and Windows, both brands) were not changed in this release: a merge that touches `macos/` or
+  `windows-native/` publishes all four apps automatically, and the owner held app releases then. Their transfer
+  step-out came with a later desktop release (December 2026). An app installed from before it does not step out on its
+  own after a transfer to a named colleague (on macOS also after a department transfer where the server picked someone):
+  the operator presses Leave, which shows after every transfer. The call itself is not affected; iOS, Android and the
+  web dashboard needed no release.
 - Read-only counts the owner sees before the merge (both databases, `SELECT` only): rows with a non-empty
   `business_hours`; rows whose `widget_position` is `bottom-left` / `left` (E1 moves them from the right to the left);
   rows whose `widget_theme` has a `primary` or `accent` (they keep their colours, D24).

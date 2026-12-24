@@ -37,6 +37,18 @@ export function keepDeskCallMedia(callId: string, media: DeskCallMedia): void {
   write(tab, MEDIA_KEY, { callId, ...media });
 }
 
+// ── Waiting calls put away on this desk ─────────────────────────────────────
+
+const PUT_AWAY_KEY = 'desk-calls-put-away';
+/** Calls the operator declined for themselves only: they still ring for the others. */
+export function callsPutAway(): string[] {
+  const kept = read(tab, PUT_AWAY_KEY);
+  return Array.isArray(kept) ? kept.filter((id): id is string => typeof id === 'string') : [];
+}
+export function keepCallsPutAway(ids: string[]): void {
+  write(tab, PUT_AWAY_KEY, ids.length ? ids.slice(-100) : null);
+}
+
 // ── The call this browser is in ─────────────────────────────────────────────
 
 /** Written when a call is opened here and taken away when it is over: what is left after a reload is the call to offer. */

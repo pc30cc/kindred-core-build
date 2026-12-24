@@ -538,6 +538,10 @@ export interface CallCenterCapabilities {
   workspace_enabled: boolean;
   workspace_call_center_visible: boolean;
   platform_callback_enabled: boolean;
+  /** This member may answer calls and be available for them (absent from an older backend). */
+  viewer_may_operate?: boolean;
+  /** Their Decline ends a waiting call for the whole team; without it a call is only put away on their own desk. */
+  viewer_may_decline_for_all?: boolean;
   settings_exists: boolean;
   effective: CallCenterEffectiveCaps;
   recording?: RecordingCapability;

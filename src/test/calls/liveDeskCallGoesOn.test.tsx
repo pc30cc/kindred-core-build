@@ -46,6 +46,7 @@ vi.mock('@/hooks/useCallCenter', () => ({
   useCallCenterCall: (_ws: string, id: string | null) => ({ data: id && h.calls[id] ? { call: h.calls[id], events: [], rating: null } : undefined }),
   useCallCenterQueue: () => ({ data: { queue: h.queue, handed_over: [] }, isLoading: false }),
   useCallCenterOverview: () => ({ data: undefined }),
+  useCallCenterCapabilities: () => ({ data: undefined }),
   useCallCenterSettings: () => ({ data: undefined }),
 }));
 vi.mock('@/hooks/useVisitorNetwork', () => ({ useVisitorNetworkBatchBySession: () => ({ data: undefined, isPending: false }) }));

@@ -37,6 +37,7 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { useTranslation } from '@/i18n';
 import { PlanLockedOverlay } from '@/components/plan/PlanLockedOverlay';
 import { usePlanAccess } from '@/hooks/useEntitlements';
+import { callActionErrorMessage } from '@/features/calls/callLabels';
 import { LiveDot, StatusChip, type Tone } from '@/features/calls/callCenterUi';
 
 type TabDef = {
@@ -109,7 +110,7 @@ function CallCenterShell() {
     mutationFn: (s: string) => callCenterApi.updateAgentStatus(workspace!.id, s),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['call-center', 'agent-status'] }),
     onError: (e: Error) => toast({
-      title: t('callCenter.layout.presence.failed'), description: e.message, variant: 'destructive',
+      title: t('callCenter.layout.presence.failed'), description: callActionErrorMessage(t, e), variant: 'destructive',
     }),
   });
 
@@ -208,8 +209,9 @@ function CallCenterShell() {
           <div className="ms-auto flex items-center gap-1.5">
             {/* Presence is a menu rather than a toggle: an operator should be
                 able to read their current state without inferring it from a
-                button that names the state they are NOT in. */}
-            <DropdownMenu>
+                button that names the state they are NOT in. A role that
+                answers no calls has none. */}
+            {caps?.viewer_may_operate !== false && <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   size="sm"
@@ -235,7 +237,7 @@ function CallCenterShell() {
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
-            </DropdownMenu>
+            </DropdownMenu>}
 
             <Button asChild size="sm" variant="ghost">
               <Link to={`${base}/install`} data-hero-tool="install">{t('callCenter.layout.install')}</Link>

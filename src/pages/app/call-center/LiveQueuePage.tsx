@@ -24,7 +24,7 @@ import { useVisitorNetworkBatchBySession } from '@/hooks/useVisitorNetwork';
 import { useGeoEnrichmentRealtime } from '@/hooks/useGeoEnrichmentRealtime';
 import {
   useCallCenterQueue, useCallCenterCall, useCallCenterOverview,
-  useCallCenterSettings, useCallCenterCalls,
+  useCallCenterSettings, useCallCenterCalls, useCallCenterCapabilities,
 } from '@/hooks/useCallCenter';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -43,6 +43,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Link, useParams } from 'react-router-dom';
+import { callsPutAway, keepCallsPutAway } from '@/features/calls/deskCallMemory';
 import { DeskCallConsole } from '@/features/calls/DeskCallConsole';
 import { DeskCallSlot, useDeskCall } from '@/features/calls/DeskCallContext';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -50,8 +51,9 @@ import { useTranslation } from '@/i18n';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { contactDisplayName } from '@/lib/contact-display';
 import { formatTime, formatTimeOrDay } from '@/lib/date';
+import { toLatinDigits } from '@/lib/persian-digits';
 import {
-  callEventLabel, callStateLabel, endReasonLabel,
+  callActionErrorMessage, callEventLabel, callStateLabel, endReasonLabel,
   recordingReasonLabel, recordingStateLabel,
 } from '@/features/calls/callLabels';
 import { TransferCallDialog } from '@/features/calls/TransferCallDialog';
@@ -87,7 +89,7 @@ function RecordingBadge({
   let label: string;
   let tone: Tone = 'neutral';
   if (!effective) {
-    label = recordingReasonLabel(t, capability?.reason);
+    label = t('callCenter.rec.offBecause', { reason: recordingReasonLabel(t, capability?.reason) });
   } else if (state === 'consent_pending') {
     label = recordingStateLabel(t, 'consent_pending'); tone = 'warning';
   } else if (state === 'recording') {
@@ -254,6 +256,11 @@ export default function LiveQueuePage() {
   // The call this operator is on goes on above the page (DeskCallContext):
   // the desk only shows it, whatever is selected, opened or left here.
   const { user } = useAuth();
+  // What this member's role may do with a call (the server's own rules); an
+  // older backend says nothing, and refuses what it must.
+  const { data: caps } = useCallCenterCapabilities(workspace?.id);
+  const mayOperate = caps?.viewer_may_operate !== false;
+  const mayDeclineForAll = caps?.viewer_may_decline_for_all !== false;
   const { call: deskCall, wrapUp, start: startCall, closeWrapUp, leaveWrapUp } = useDeskCall();
   const accepted = deskCall?.workspaceId === workspace?.id ? deskCall : null;
   const wrapUpCallId = wrapUp && wrapUp.workspaceId === workspace?.id ? wrapUp.callId : null;
@@ -273,7 +280,17 @@ export default function LiveQueuePage() {
    * handed to them first, then the line. A row with `accepted_at` is a call
    * in progress: it is answered (the operator joins its room), never declined.
    */
-  const rawQueue = useMemo(() => [...(data?.handed_over || []), ...(data?.queue || [])], [data]);
+  const wholeQueue = useMemo(() => [...(data?.handed_over || []), ...(data?.queue || [])], [data]);
+  // Waiting calls this operator declined, where a Decline is theirs alone
+  // (`mayDeclineForAll`): off this desk, still ringing for the others. A call
+  // handed over later is news of its own.
+  const [putAway, setPutAway] = useState(callsPutAway);
+  const rawQueue = useMemo(
+    () => wholeQueue.filter((q) => !!q.accepted_at || !putAway.includes(q.call_session_id)),
+    [wholeQueue, putAway],
+  );
+  const awayCount = wholeQueue.length - rawQueue.length;
+  const putCallsAway = (ids: string[]) => { keepCallsPutAway(ids); setPutAway(ids); };
 
   // Operator-side new-call notification sound. Plays a short chime whenever
   // a fresh entry appears in the queue, a call handed over included
@@ -445,7 +462,7 @@ export default function LiveQueuePage() {
     } catch (e: unknown) {
       toast({
         title: t('callCenter.desk.acceptFailed'),
-        description: e instanceof Error ? e.message : String(e),
+        description: callActionErrorMessage(t, e),
         variant: 'destructive',
       });
     } finally { answeringRef.current = false; setBusy(null); }
@@ -453,6 +470,11 @@ export default function LiveQueuePage() {
 
   async function reject(callId: string) {
     if (!workspace) return;
+    if (!mayDeclineForAll) {
+      putCallsAway([...putAway, callId]);
+      toast({ title: t('callCenter.desk.putAway'), description: t('callCenter.desk.putAwayHint') });
+      return;
+    }
     setBusy(callId);
     try {
       await callCenterApi.rejectCall(workspace.id, callId);
@@ -460,7 +482,7 @@ export default function LiveQueuePage() {
     } catch (e: unknown) {
       toast({
         title: t('callCenter.desk.rejectFailed'),
-        description: e instanceof Error ? e.message : String(e),
+        description: callActionErrorMessage(t, e),
         variant: 'destructive',
       });
     } finally { setBusy(null); }
@@ -474,7 +496,7 @@ export default function LiveQueuePage() {
     } catch (e: unknown) {
       toast({
         title: t('callCenter.desk.endFailed'),
-        description: e instanceof Error ? e.message : String(e),
+        description: callActionErrorMessage(t, e),
         variant: 'destructive',
       });
     }
@@ -488,7 +510,7 @@ export default function LiveQueuePage() {
   /** The selected call is in progress and was handed over: this operator may take it. */
   const handedOverToMe = isActive && accepted?.callId !== detail.call.id
     && rawQueue.some((q) => q.call_session_id === detail.call.id && !!q.accepted_at);
-  const canAnswer = !!detail && (detail.call.state === 'pending' || handedOverToMe);
+  const canAnswer = !!detail && mayOperate && (detail.call.state === 'pending' || handedOverToMe);
 
   const visitorLabel = detail
     ? detail.call.visitor_name
@@ -505,7 +527,11 @@ export default function LiveQueuePage() {
           Identity of the room on the left, the numbers that decide what an
           operator does next on the right. Everything else on this page is
           about ONE call; this strip is about the whole floor. */}
-      <Panel flush className="relative overflow-hidden border-border/60">
+      <Panel
+        flush
+        // On a phone the calls come first: the numbers follow them.
+        className={cn('relative overflow-hidden border-border/60', (rawQueue.length > 0 || callToReturnTo || accepted) && 'max-md:order-last')}
+      >
         <div className="pointer-events-none absolute -top-16 -end-10 h-40 w-40 rounded-full bg-primary/15 blur-3xl" />
         <div className="relative flex flex-wrap items-center gap-x-4 gap-y-2 p-3">
           <div className="flex items-center gap-2.5">
@@ -641,12 +667,21 @@ export default function LiveQueuePage() {
                     || t('callCenter.common.anonymousVisitor')}
                 </div>
                 <p className="text-[11px] text-muted-foreground">{t('callCenter.desk.callStillOnHint')}</p>
-                <Button size="sm" className="h-7 w-full text-xs" onClick={() => accept(callToReturnTo.id)} disabled={cannotAnswer}>
+                <Button size="sm" className="h-7 w-full text-xs max-md:h-11" onClick={() => accept(callToReturnTo.id)} disabled={cannotAnswer}>
                   {busy === callToReturnTo.id
                     ? <Loader2 className="h-3 w-3 animate-spin" />
                     : <><PhoneCall className="me-1 h-3 w-3" />{t('callCenter.desk.returnToCall')}</>}
                 </Button>
               </div>
+            )}
+            {awayCount > 0 && (
+              <button
+                type="button"
+                onClick={() => putCallsAway([])}
+                className="w-full rounded-lg border border-dashed border-border px-3 py-1.5 text-center text-[11px] text-muted-foreground hover:text-foreground max-md:min-h-11"
+              >
+                {t('callCenter.desk.showPutAway', { n: awayCount })}
+              </button>
             )}
             {isLoading && <PanelSkeleton rows={3} />}
 
@@ -783,10 +818,10 @@ export default function LiveQueuePage() {
 
                     <ToneBar className="mt-2.5" tone={tone} value={slaPct} />
 
-                    <div className="mt-2.5 flex gap-1.5">
+                    {mayOperate && <div className="mt-2.5 flex gap-1.5">
                       {!q.accepted_at && (
                         <Button
-                          variant="outline" size="sm" className="h-7 flex-1 text-xs"
+                          variant="outline" size="sm" className="h-7 flex-1 text-xs max-md:h-11"
                           onClick={(e) => { e.stopPropagation(); reject(q.call_session_id); }}
                           disabled={busy === q.call_session_id || isAccepted}
                         >
@@ -794,7 +829,7 @@ export default function LiveQueuePage() {
                         </Button>
                       )}
                       <Button
-                        size="sm" className="h-7 flex-1 text-xs"
+                        size="sm" className="h-7 flex-1 text-xs max-md:h-11"
                         onClick={(e) => { e.stopPropagation(); accept(q.call_session_id); }}
                         disabled={cannotAnswer}
                         title={deskCall && !isAccepted ? t('callCenter.desk.finishCallFirst') : undefined}
@@ -805,7 +840,7 @@ export default function LiveQueuePage() {
                             ? t('callCenter.queue.onCall')
                             : (<><PhoneCall className="me-1 h-3 w-3" />{t('callCenter.desk.answer')}</>)}
                       </Button>
-                    </div>
+                    </div>}
                   </div>
                 </div>
               );
@@ -855,11 +890,12 @@ export default function LiveQueuePage() {
                       {detail.call.call_type === 'video' ? <Video className="h-3 w-3" /> : <Phone className="h-3 w-3" />}
                     </span>
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xl font-semibold leading-tight">{visitorLabel}</div>
+                  {/* The buttons go below when they would leave the caller's name no room. */}
+                  <div className="min-w-[min(100%,14rem)] flex-1">
+                    <div className="line-clamp-2 break-words text-xl font-semibold leading-tight">{visitorLabel}</div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                       {detail.call.visitor_email && (
-                        <span className="inline-flex items-center gap-1"><Mail className="h-3 w-3" />{detail.call.visitor_email}</span>
+                        <span className="inline-flex min-w-0 max-w-full items-center gap-1"><Mail className="h-3 w-3 shrink-0" /><span className="truncate" title={detail.call.visitor_email}>{detail.call.visitor_email}</span></span>
                       )}
                       {detail.call.visitor_phone && (
                         <span className="inline-flex items-center gap-1"><Smartphone className="h-3 w-3" />{detail.call.visitor_phone}</span>
@@ -893,15 +929,15 @@ export default function LiveQueuePage() {
                       )}
                     </div>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="ms-auto flex flex-wrap gap-2">
                     {canAnswer && (
                       <>
                         {!handedOverToMe && (
-                          <Button variant="outline" onClick={() => reject(detail.call.id)}>
+                          <Button variant="outline" className="max-md:h-11" onClick={() => reject(detail.call.id)}>
                             {t('callCenter.desk.decline')}
                           </Button>
                         )}
-                        <Button onClick={() => accept(detail.call.id)} disabled={cannotAnswer}>
+                        <Button className="max-md:h-11" onClick={() => accept(detail.call.id)} disabled={cannotAnswer}>
                           {busy === detail.call.id
                             ? <Loader2 className="me-1.5 h-4 w-4 animate-spin" />
                             : <PhoneCall className="me-1.5 h-4 w-4" />}
@@ -909,7 +945,7 @@ export default function LiveQueuePage() {
                         </Button>
                       </>
                     )}
-                    {isActive && !handedOverToMe && !(accepted && accepted.callId === detail.call.id) && (
+                    {mayOperate && isActive && !handedOverToMe && !(accepted && accepted.callId === detail.call.id) && (
                       <>
                         <TransferCallDialog
                           workspaceId={workspace?.id}
@@ -950,7 +986,7 @@ export default function LiveQueuePage() {
                     hint={t('callCenter.queue.mediaIdleHint')}
                     action={
                       canAnswer ? (
-                        <Button size="sm" onClick={() => accept(detail.call.id)} disabled={cannotAnswer}>
+                        <Button size="sm" className="max-md:h-11" onClick={() => accept(detail.call.id)} disabled={cannotAnswer}>
                           <PhoneCall className="me-1.5 h-3.5 w-3.5" /> {t('callCenter.queue.acceptNow')}
                         </Button>
                       ) : undefined
@@ -996,7 +1032,7 @@ export default function LiveQueuePage() {
                         <div className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">{t('callCenter.queue.phone')}</div>
                         <div className="group flex items-center gap-1.5 text-sm">
                           <Smartphone className="h-3.5 w-3.5 text-muted-foreground" />
-                          <a href={`tel:${detail.call.visitor_phone}`} className="hover:underline">{detail.call.visitor_phone}</a>
+                          <a href={`tel:${toLatinDigits(detail.call.visitor_phone)}`} className="hover:underline">{detail.call.visitor_phone}</a>
                           <CopyButton text={detail.call.visitor_phone} />
                         </div>
                       </div>

@@ -74,6 +74,7 @@ import { readSessionToken } from '../lib/sessionTransport.js';
 import { cancelRing } from '../services/push/callRing.js';
 import type { CallProviderId, ParticipantTokenResult } from '../services/calls/providers/types.js';
 import {
+  ELEVATED_CALL_ROLES,
   OPERATOR_ROLES,
   canOperateCall,
   getWorkspaceRole,
@@ -357,6 +358,9 @@ callCenterRouter.get('/capabilities', async (req, res) => {
   // they can still reach the settings and turn it back on.
   const viewerRole = await getWorkspaceRole(ctx.config, wid, ctx.userId);
   const viewerManages = ['owner', 'admin'].includes(String(viewerRole));
+  // The rules of the call actions themselves (requireCallOperator, callOwnership.ts):
+  // a page offers no button this member may not press.
+  const viewerOperates = OPERATOR_ROLES.has(String(viewerRole)) || await isGlobalAdmin(ctx.config, ctx.userId);
   const effective = row
     ? computeEffectiveCallCenterCaps(platform, row as WorkspaceCallCenterSettings)
     : {
@@ -375,6 +379,8 @@ callCenterRouter.get('/capabilities', async (req, res) => {
     workspace_enabled: wsEnabled,
     workspace_call_center_visible:
       effective.workspace_call_center_visible && (wsEnabled || viewerManages),
+    viewer_may_operate: viewerOperates,
+    viewer_may_decline_for_all: ELEVATED_CALL_ROLES.has(String(viewerRole)),
     platform_callback_enabled: platform.callback_requests_enabled,
     settings_exists: !!row,
     effective,

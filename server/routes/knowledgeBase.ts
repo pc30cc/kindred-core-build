@@ -476,7 +476,8 @@ knowledgeBaseRouter.patch('/articles/:articleId', async (req: Request, res: Resp
         .eq('id', articleId)
         .eq('workspace_id', g.workspaceId)
         .maybeSingle();
-      if (readError || !current) return res.status(500).json({ error: 'update_failed' });
+      if (readError) return res.status(500).json({ error: 'update_failed' });
+      if (!current) return res.status(404).json({ error: 'not_found' });
       title = (current as { title: string }).title;
     }
     result = await withFreeSlug(title, update);

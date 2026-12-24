@@ -119,6 +119,7 @@ suite('KB articles: slug and version', () => {
     // Without the title in the edit: the article's own.
     expect((await patch(id, { slug: ' ' })).body.article.slug).toBe('پیگیری-مرسوله');
     expect((await patch(id, { title: 'دیگر' })).body.article.slug).toBe('پیگیری-مرسوله');
+    expect((await patch('00000000-0000-4000-8000-0000000000ff', { slug: '' })).status).toBe(404);
     // An address already given out is not moved by an edit.
     await q(`UPDATE public.knowledge_base_articles SET slug = '-' WHERE id = $1`, [id]);
     expect((await patch(id, { slug: '-', title: 'دیگر' })).body.article.slug).toBe('-');

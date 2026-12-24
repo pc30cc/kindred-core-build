@@ -36,7 +36,13 @@ export default function HelpCategoryPage() {
       if (!found) return;
       const articles = await fetchKbCategoryArticles(valid, slug);
       if (alive) setArts(articles);
-    })().catch(() => { if (alive) setFailed(true); });
+    })().catch(() => {
+      if (!alive) return;
+      // Nothing of the category shown before stays under this one's address.
+      setCat((shown) => (shown?.slug === slug ? shown : undefined));
+      setArts([]);
+      setFailed(true);
+    });
     return () => { alive = false; };
   }, [valid, slug, attempt]);
 

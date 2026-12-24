@@ -711,12 +711,13 @@ publicKbRouter.get('/help/sitemap.xml', async (req: Request, res: Response) => {
   for (const l of SUPPORTED_LOCALES) {
     urls.push(`<url><loc>${escapeHtml(`${base}/help/${l}`)}</loc></url>`);
   }
+  // A sitemap's addresses are written encoded, as a browser asks for them.
   for (const c of (cats || []) as KbCategoryRow[]) {
-    const loc = `${base}/help/${c.locale}/c/${c.slug}`;
+    const loc = `${base}/help/${c.locale}/c/${encodeURIComponent(String(c.slug))}`;
     urls.push(`<url><loc>${escapeHtml(loc)}</loc></url>`);
   }
   for (const a of arts.slice(0, SITEMAP_MAX_URLS - urls.length)) {
-    const loc = `${base}/help/${a.locale}/a/${a.slug}`;
+    const loc = `${base}/help/${a.locale}/a/${encodeURIComponent(String(a.slug))}`;
     const lastmod = a.updated_at ? `<lastmod>${escapeHtml(String(a.updated_at))}</lastmod>` : '';
     urls.push(`<url><loc>${escapeHtml(loc)}</loc>${lastmod}</url>`);
   }

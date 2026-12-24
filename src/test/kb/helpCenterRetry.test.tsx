@@ -112,6 +112,26 @@ describe('a read that worked', () => {
   });
 });
 
+describe('another category whose read fails', () => {
+  it('shows nothing of the one before it', async () => {
+    __resetKbApiForTests();
+    let go!: ReturnType<typeof useNavigate>;
+    function Go() { go = useNavigate(); return null; }
+    render(
+      <MemoryRouter initialEntries={['/help/en/c/shop']}>
+        <Go />
+        <Routes><Route path="/help/:locale/c/:slug" element={<HelpCategoryPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Returns')).toBeTruthy();
+    down = { categories: 503 };
+    act(() => go('/help/en/c/delivery'));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByText('Shop')).toBeNull();
+    expect(screen.queryByText('Returns')).toBeNull();
+  });
+});
+
 describe('a search made before the last one answered', () => {
   it('waits for its own answer: the one given up says neither "no results" nor a failure', async () => {
     const answer: Record<string, (r: Response) => void> = {};

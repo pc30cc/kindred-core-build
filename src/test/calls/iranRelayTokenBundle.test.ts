@@ -25,6 +25,9 @@ const h = vi.hoisted(() => ({
   rows: new Map<string, unknown>(),
   reads: 0,
   ownRelay: true,
+  /** The local MaxMind database: address -> ISO country, and the lookups made. */
+  geoip: new Map<string, string>(),
+  lookups: [] as string[],
 }));
 
 /** `app_runtime_config` as the resolver reads it: select('value').eq('key', k).maybeSingle(). */
@@ -55,12 +58,20 @@ vi.mock('../../../server/services/calls/livekitConfig.js', () => ({
   providesOwnRelay: () => h.ownRelay,
 }));
 vi.mock('../../../server/services/calls/metrics.js', () => ({ emitCallMetric: () => {} }));
+vi.mock('../../../server/services/geo/maxmindLocal.js', () => ({
+  lookupMaxmindLocal: async (_dbPath: string, ip: string) => {
+    h.lookups.push(ip);
+    const cc = h.geoip.get(ip);
+    return cc ? { country: null, country_code: cc, region: null, city: null, latitude: null, longitude: null, timezone: null } : null;
+  },
+}));
 
 const { mintTurnCreds } = await import('../../../server/services/calls/turnAuth.js');
 const { invalidateRtcCache } = await import('../../../server/services/calls/rtcResolver.js');
 const { buildTokenNetworkBundle, issueParticipantToken } = await import('../../../server/services/calls/participantToken.js');
 const { encryptPluginSecret } = await import('../../../server/lib/pluginCrypto.js');
 const { resetTrustedProxyCache } = await import('../../../server/utils/clientIp.js');
+const { invalidateMapGeoSettingsCache } = await import('../../../server/services/geo/settings.js');
 
 const MASTER = 'b'.repeat(64);
 const SECRET = 'webyar-test-secret-48-characters-long-0123456789';
@@ -104,6 +115,20 @@ function viaCloudflare(country: string | null): Request {
   return { socket: { remoteAddress: '10.0.1.5' }, headers } as unknown as Request;
 }
 
+/**
+ * A caller who reaches the origin without Cloudflare (its proxy turned off
+ * for the API host): Traefik is the socket peer and the caller's own address
+ * is the last hop in X-Forwarded-For, with no cf-* header.
+ */
+function direct(ip: string, headers: Record<string, string> = {}): Request {
+  return { socket: { remoteAddress: '10.0.1.5' }, headers: { 'x-forwarded-for': ip, ...headers } } as unknown as Request;
+}
+
+/** Super Admin -> Map & Geo with the local MaxMind database on. */
+const MAP_GEO = { maxmind_local: { enabled: true, db_path: '/data/geo/GeoLite2-City.mmdb', auto_reload: true } };
+const IRAN_IP = '2.180.10.20';
+const TURKEY_IP = '88.230.10.20';
+
 /** The same header, sent straight to the origin by someone who is not Cloudflare. */
 function spoofed(country: string): Request {
   return { socket: { remoteAddress: '198.51.100.99' }, headers: { 'cf-ipcountry': country } } as unknown as Request;
@@ -117,7 +142,12 @@ beforeEach(() => {
   h.rows.clear();
   h.reads = 0;
   h.ownRelay = true;
+  h.geoip.clear();
+  h.geoip.set(IRAN_IP, 'IR');
+  h.geoip.set(TURKEY_IP, 'TR');
+  h.lookups.length = 0;
   invalidateRtcCache();
+  invalidateMapGeoSettingsCache();
   resetTrustedProxyCache();
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
@@ -174,6 +204,62 @@ describe('the relay goes only to the countries it is for', () => {
     expect(turn.credential).toBeNull();
     expect(turn.static_secret_present).toBe(false);
     expect(network.turn).toEqual(turn);
+  });
+
+  describe('without Cloudflare in front, the country of the caller\'s own address', () => {
+    it('a caller in Iran reaching the origin directly gets the relay', async () => {
+      h.rows.set('call_rtc_endpoints', relayRow());
+      h.rows.set('map_geo_settings', MAP_GEO);
+      const { turn } = await buildTokenNetworkBundle(config, CALL_ID, 600, direct(IRAN_IP));
+      expect(turn.urls).toEqual([RELAY]);
+      expect(turn.credential).toBe(hmac(SECRET, turn.username as string));
+      expect(h.lookups).toEqual([IRAN_IP]);
+    });
+
+    it('a caller elsewhere reaching the origin directly does not', async () => {
+      h.rows.set('call_rtc_endpoints', relayRow());
+      h.rows.set('map_geo_settings', MAP_GEO);
+      expect((await buildTokenNetworkBundle(config, CALL_ID, 600, direct(TURKEY_IP))).turn.urls).toEqual([]);
+      expect((await buildTokenNetworkBundle(config, CALL_ID, 600, direct('93.184.216.34'))).turn.urls).toEqual([]);
+    });
+
+    it('looks up the socket\'s own peer, never a cf-* header the caller sent', async () => {
+      h.rows.set('call_rtc_endpoints', relayRow());
+      h.rows.set('map_geo_settings', MAP_GEO);
+      const req = direct(TURKEY_IP, { 'cf-ipcountry': 'IR', 'cf-connecting-ip': IRAN_IP });
+      expect((await buildTokenNetworkBundle(config, CALL_ID, 600, req)).turn.urls).toEqual([]);
+      expect(h.lookups).toEqual([TURKEY_IP]);
+    });
+
+    it('Cloudflare\'s country wins when it is there, with no lookup', async () => {
+      h.rows.set('call_rtc_endpoints', relayRow());
+      h.rows.set('map_geo_settings', MAP_GEO);
+      const req = viaCloudflare('TR');
+      (req.headers as Record<string, string>)['cf-connecting-ip'] = IRAN_IP;
+      expect((await buildTokenNetworkBundle(config, CALL_ID, 600, req)).turn.urls).toEqual([]);
+      expect(h.lookups).toEqual([]);
+    });
+
+    it('a Cloudflare request without a country falls back to its connecting address', async () => {
+      h.rows.set('call_rtc_endpoints', relayRow());
+      h.rows.set('map_geo_settings', MAP_GEO);
+      const req = viaCloudflare('XX');
+      (req.headers as Record<string, string>)['cf-connecting-ip'] = IRAN_IP;
+      expect((await buildTokenNetworkBundle(config, CALL_ID, 600, req)).turn.urls).toEqual([RELAY]);
+    });
+
+    it('with the local database off, a direct caller stays unknown and gets no relay', async () => {
+      h.rows.set('call_rtc_endpoints', relayRow());
+      h.rows.set('map_geo_settings', { maxmind_local: { enabled: false, db_path: '/data/geo/GeoLite2-City.mmdb' } });
+      expect((await buildTokenNetworkBundle(config, CALL_ID, 600, direct(IRAN_IP))).turn.urls).toEqual([]);
+      expect(h.lookups).toEqual([]);
+    });
+
+    it('an address the database does not know gets no relay', async () => {
+      h.rows.set('call_rtc_endpoints', relayRow());
+      h.rows.set('map_geo_settings', MAP_GEO);
+      expect((await buildTokenNetworkBundle(config, CALL_ID, 600, direct('203.0.114.9'))).turn.urls).toEqual([]);
+    });
   });
 
   it('a route that passes no request withholds a relay limited to some countries', async () => {

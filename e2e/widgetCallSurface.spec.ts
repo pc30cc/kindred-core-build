@@ -339,7 +339,7 @@ test.describe('minimizing lets the visitor chat through the call', () => {
     });
     expect(mini.isMini).toBe(true);
     expect(mini.timerVisible).toBe(true);
-    expect(mini.timer).toMatch(/^\d{2}:\d{2}$/);
+    expect(mini.timer).toMatch(/^[۰-۹]{2}:[۰-۹]{2}$/);
     expect(mini.hangup).toBe(true);
   });
 
@@ -367,10 +367,10 @@ test.describe('the call clock', () => {
       await openCall(page, { phase: 'connected', channel, connectedAt: Date.now() - 5_000, micEnabled: true });
       const clock = () => page.evaluate(() => (document.querySelector('[data-call-host] [data-call-timer]') as HTMLElement | null)?.textContent ?? null);
       const first = await clock();
-      expect(first).toMatch(/^00:0[5-6]$/);
+      expect(first).toMatch(/^۰۰:۰[۵-۶]$/);
       await page.waitForTimeout(2_300);
       const later = await clock();
-      expect(later).toMatch(/^00:0[7-9]$/);
+      expect(later).toMatch(/^۰۰:۰[۷-۹]$/);
       expect(later).not.toBe(first);
     });
   }

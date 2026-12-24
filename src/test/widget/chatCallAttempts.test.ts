@@ -6,7 +6,9 @@
  *  - a hang-up ends the attempt wherever it is: nothing it was still waiting
  *    for (the SDK, the browser's prompt, the handshake) opens a microphone or
  *    a room afterwards, and what is already open is closed;
- *  - an attempt that is over changes nothing of the next one.
+ *  - an attempt that is over changes nothing of the next one;
+ *  - what it says of the other side: there, gone, muted, camera off;
+ *  - it goes on while the browser asks about leaving the page.
  *
  * The SHIPPED file runs, with a fake LiveKit behind the SDK's script tag.
  */
@@ -28,6 +30,7 @@ interface FakeRoom {
   tracks: FakeTrack[];
   mic: boolean[];
   published: string[];
+  remoteParticipants: Map<string, { trackPublications: Map<string, Obj> }>;
   emit(event: string, ...args: unknown[]): void;
 }
 interface Engine {
@@ -61,10 +64,12 @@ function boot(ctl: Ctl = {}) {
     mic: boolean[] = [];
     published: string[] = [];
     handlers: Record<string, Fn[]> = {};
-    remoteParticipants = new Map();
+    remoteParticipants: FakeRoom['remoteParticipants'] = new Map();
     localParticipant: Obj;
-    constructor() {
+    constructor(options: Obj = {}) {
       rooms.push(this);
+      // LiveKit's own default: out of the room as soon as the browser asks.
+      if (options.disconnectOnPageLeave !== false) dom.window.addEventListener('beforeunload', () => this.disconnect());
       const lp = {
         trackPublications: new Map(), isMicrophoneEnabled: false, isCameraEnabled: false,
         createTracks: async (o: Obj) => {
@@ -113,6 +118,7 @@ function boot(ctl: Ctl = {}) {
   return {
     engine, rooms, seen, tags,
     isActive: () => win.__gs_call.isActive(),
+    page: (event: string) => { dom.window.dispatchEvent(new (dom.window.Event)(event)); },
     /** The SDK's file arrives (with or without its global), or fails. */
     sdkIn: () => { win.LivekitClient = sdk; tags().forEach((s) => s.dispatchEvent(new (dom.window.Event)('load'))); },
     sdkEmpty: () => { tags().forEach((s) => s.dispatchEvent(new (dom.window.Event)('load'))); },
@@ -276,5 +282,74 @@ describe('a hang-up ends the attempt', () => {
     h.rooms[0].emit('Reconnecting');
     expect(h.engine.getState()).toMatchObject({ state: 'connected', micEnabled: true });
     expect(h.seen).toEqual(before);
+  });
+});
+
+describe('the page a call lives in', () => {
+  it('the call goes on while the browser asks, and is left once the page goes', async () => {
+    const h = boot();
+    const joined = outcome(h.engine.connect(JOIN));
+    h.sdkIn();
+    expect(await joined).toBe('resolved');
+    h.page('beforeunload');
+    expect(h.rooms[0].closed).toBe(false);
+    expect(h.isActive()).toBe(true);
+    h.page('pagehide');
+    expect(h.rooms[0].closed).toBe(true);
+    expect(h.seen[h.seen.length - 1]).toBe('disconnected');
+  });
+});
+
+describe('the other side of the call', () => {
+  const pub = (kind: string, isMuted = false) => ({ kind, isMuted, track: { mediaStreamTrack: { id: kind, readyState: 'live' } } });
+  const connected = async () => {
+    const h = boot();
+    const said: Obj[] = [];
+    h.engine.on('remote', (r) => said.push(r as Obj));
+    const joined = outcome(h.engine.connect(JOIN));
+    h.sdkIn();
+    expect(await joined).toBe('resolved');
+    const room = h.rooms[0];
+    const last = () => {
+      const { peer, muted, cameraOff, audio, video } = said[said.length - 1];
+      return { peer, muted, cameraOff, sound: !!audio, picture: !!video };
+    };
+    return { h, room, last };
+  };
+
+  it('is not there yet, comes, mutes and goes', async () => {
+    const { h, room, last } = await connected();
+    expect(last()).toEqual({ peer: 'none', muted: false, cameraOff: false, sound: false, picture: false });
+
+    const [mic, cam] = [pub('audio'), pub('video')];
+    room.remoteParticipants.set('op', { trackPublications: new Map([['a', mic], ['v', cam]]) });
+    room.emit('TrackSubscribed', cam.track, cam, {});
+    expect(last()).toEqual({ peer: 'in', muted: false, cameraOff: false, sound: true, picture: true });
+    mic.isMuted = true;
+    room.emit('TrackMuted', mic, {});
+    expect(last()).toMatchObject({ muted: true, picture: true });
+    // A camera that is off leaves a black track behind: no picture.
+    cam.isMuted = true;
+    room.emit('TrackMuted', cam, {});
+    expect(last()).toEqual({ peer: 'in', muted: true, cameraOff: true, sound: true, picture: false });
+    mic.isMuted = cam.isMuted = false;
+    room.emit('TrackUnmuted', cam, {});
+    expect(last()).toEqual({ peer: 'in', muted: false, cameraOff: false, sound: true, picture: true });
+
+    room.remoteParticipants.clear();
+    room.emit('ParticipantDisconnected', {});
+    expect(last()).toEqual({ peer: 'left', muted: false, cameraOff: false, sound: false, picture: false });
+
+    // The next call starts with nobody.
+    await h.engine.disconnect();
+    expect(await outcome(h.engine.connect(JOIN))).toBe('resolved');
+    expect(last()).toMatchObject({ peer: 'none' });
+  });
+
+  it('was muted before the visitor came', async () => {
+    const { room, last } = await connected();
+    room.remoteParticipants.set('op', { trackPublications: new Map([['a', pub('audio', true)]]) });
+    room.emit('ParticipantConnected', {});
+    expect(last()).toMatchObject({ peer: 'in', muted: true, cameraOff: true });
   });
 });

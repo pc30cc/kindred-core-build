@@ -1300,6 +1300,7 @@ const tr: TranslationKeys = {
     sendAndResolveShort: 'Çöz',
     sendAndResolveHint: 'Gönderir ve sohbeti çözüldü olarak işaretler.',
     sendActionBlocked: 'Durum değiştirilmedi',
+    sendActionCustomerReplied: 'Ziyaretçi bu arada yeni bir mesaj yazdı.',
     resolved: 'Çözüldü',
     closed: 'Kapalı',
     closedBox: 'Kapatılanlar',

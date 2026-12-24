@@ -69,7 +69,7 @@ export function useComposerDraft({ allowedMimes, ...of }: DraftOf<'inbox' | 'tea
     if (!allowedMimes.has(file.type)) {
       toast({
         title: t('inbox.attachInvalidType') || 'File type not allowed',
-        description: file.type || 'unknown',
+        description: file.type || undefined,
         variant: 'destructive',
       });
       return;

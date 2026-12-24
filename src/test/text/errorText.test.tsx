@@ -45,6 +45,7 @@ const SENTENCES = [
   'Current password is incorrect', 'This e-mail is already in use.', 'Password must be at least 8 characters',
   'The file is larger than 10 MB (file_too_large)', 'At most 500 rows: 512 were given', 'Too many attempts. Try again in 5 minutes.',
   'این شماره قبلاً ثبت شده است.', 'فقط PNG یا JPG', 'Bu alan adı zaten kayıtlı.', 'Failed', 'Not saved', 'photo_1.png', 'example.com', 'This file type does not exist here',
+  'Google Search Console request timed out.',
 ];
 
 beforeEach(() => { sonner.error.mockClear(); window.history.replaceState(null, '', '/acme/inbox'); });

@@ -1300,6 +1300,7 @@ const fa: TranslationKeys = {
     sendAndResolveShort: 'ارسال و حل',
     sendAndResolveHint: 'پیام ارسال می‌شود و گفتگو «حل‌شده» علامت می‌خورد.',
     sendActionBlocked: 'وضعیت گفتگو تغییر نکرد',
+    sendActionCustomerReplied: 'بازدیدکننده در همین فاصله پیام تازه‌ای فرستاد.',
     resolved: 'حل‌شده',
     closed: 'بسته',
     closedBox: 'بسته‌شده',

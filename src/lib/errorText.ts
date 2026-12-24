@@ -45,7 +45,7 @@ const NOT_WORDS = [
   /\bis not valid JSON\b|^JSON(?:\.parse| parse error)\b/i,
   /^the string did not match the expected pattern/i,
   /^cannot (?:read|set) propert|\bis not a function\b|\bis not defined$|^(?:undefined|null) is not an object/i,
-  /\babort(?:ed)?\b.*\b(?:request|operation|reason|user)\b|\b(?:request|operation|signal)\b.*\b(?:aborted|timed out)\b/i,
+  /\babort(?:ed)?\b.*\b(?:request|operation|reason|user)\b|^(?:the )?(?:request|operation|signal)\b.*\b(?:aborted|timed out)\b/i,
   // The database and the wire behind the server.
   /\bviolates (?:unique|foreign key|check|not-null|exclusion|row-level)\b|\bduplicate key value\b|\bnull value in column\b/i,
   /\b(?:relation|column|function|schema|type)\s+\S+.*\sdoes not exist\b|\bschema cache\b/i,

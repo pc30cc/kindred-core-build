@@ -11,7 +11,10 @@
  * aggregated in-process. That is the right tradeoff at this app's traffic
  * scale (a workspace's own site, not ad-tech volume) — a real OLAP rollup
  * pipeline is not warranted for a first version, and this never fabricates
- * data: a truncated result is flagged, never silently padded.
+ * data: a truncated result is flagged, never silently padded. What a range
+ * holds past the bound is left out at its beginning: the report is then of
+ * the latest part of the range, the same part for its visits, page views and
+ * events, so its rates stay true.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
@@ -35,6 +38,21 @@ const ROW_CAP = 20_000;
 export async function readCapped<T>(read: PagedRowsRead<T>, cap: number = ROW_CAP): Promise<{ rows: T[]; truncated: boolean; error: { message?: string } | null }> {
   const { data, error } = await readRows(read, cap + 1);
   return { rows: data.slice(0, cap), truncated: data.length > cap, error };
+}
+
+/** The latest rows of a range, up to ROW_CAP, in time order. `read` asks for the newest first. */
+export async function readLatest<T>(read: PagedRowsRead<T>): ReturnType<typeof readCapped<T>> {
+  const out = await readCapped(read);
+  return { ...out, rows: out.rows.reverse() };
+}
+
+/**
+ * Reads of one range that were each cut at a time of their own (readLatest),
+ * from the time on that all of them cover.
+ */
+export function sincePartReadByAll(...parts: Array<{ truncated: boolean; firstAt: string | undefined }>): (at: string) => boolean {
+  const since = Math.max(-Infinity, ...parts.filter((p) => p.truncated && p.firstAt).map((p) => new Date(p.firstAt!).getTime()));
+  return since === -Infinity ? () => true : (at) => new Date(at).getTime() >= since;
 }
 
 export type { DateRange };
@@ -70,8 +88,8 @@ interface PageViewRow {
 export interface LoadedRangeData {
   sessions: SessionRow[];
   pageViews: PageViewRow[];
-  truncatedSessions: boolean;
-  truncatedPageViews: boolean;
+  /** The range has more than one report reads: these are of its latest part. */
+  truncated: boolean;
 }
 
 async function loadRangeData(config: ServerConfig, workspaceId: string, range: DateRange): Promise<LoadedRangeData> {
@@ -79,31 +97,34 @@ async function loadRangeData(config: ServerConfig, workspaceId: string, range: D
   const { startIso, endIso } = rangeBounds(range, await analyticsTimeZone(config));
 
   const [sessionsRes, pageViewsRes] = await Promise.all([
-    readCapped<SessionRow>((from, to) => sb.from('visitor_sessions')
+    readLatest<SessionRow>((from, to) => sb.from('visitor_sessions')
       .select('id, visitor_id, referrer, utm_source, utm_medium, utm_campaign, browser, os, device, language, country, city, geo_country_code, geo_country_name, geo_city, started_at, last_seen_at')
       .eq('workspace_id', workspaceId)
       .gte('started_at', startIso)
       .lte('started_at', endIso)
-      .order('started_at', { ascending: true })
-      .order('id', { ascending: true })
+      .order('started_at', { ascending: false })
+      .order('id', { ascending: false })
       .range(from, to)),
-    readCapped<PageViewRow>((from, to) => sb.from('visitor_page_views')
-      .select('visitor_session_id, url, title, viewed_at')
+    readLatest<PageViewRow>((from, to) => sb.from('visitor_page_views')
+      .select('id, visitor_session_id, url, title, viewed_at')
       .eq('workspace_id', workspaceId)
       .gte('viewed_at', startIso)
       .lte('viewed_at', endIso)
-      .order('viewed_at', { ascending: true })
-      .order('id', { ascending: true })
+      .order('viewed_at', { ascending: false })
+      .order('id', { ascending: false })
       .range(from, to)),
   ]);
   if (sessionsRes.error) throw new Error(`web_analytics_sessions_query_failed: ${sessionsRes.error.message}`);
   if (pageViewsRes.error) throw new Error(`web_analytics_page_views_query_failed: ${pageViewsRes.error.message}`);
 
+  const covered = sincePartReadByAll(
+    { truncated: sessionsRes.truncated, firstAt: sessionsRes.rows[0]?.started_at },
+    { truncated: pageViewsRes.truncated, firstAt: pageViewsRes.rows[0]?.viewed_at },
+  );
   return {
-    sessions: sessionsRes.rows,
-    pageViews: pageViewsRes.rows,
-    truncatedSessions: sessionsRes.truncated,
-    truncatedPageViews: pageViewsRes.truncated,
+    sessions: sessionsRes.rows.filter((s) => covered(s.started_at)),
+    pageViews: pageViewsRes.rows.filter((pv) => covered(pv.viewed_at)),
+    truncated: sessionsRes.truncated || pageViewsRes.truncated,
   };
 }
 
@@ -202,7 +223,7 @@ export interface OverviewStats {
 }
 
 export async function getOverview(config: ServerConfig, workspaceId: string, range: DateRange): Promise<OverviewStats> {
-  const { sessions, pageViews, truncatedSessions, truncatedPageViews } = await loadSourcedRangeData(config, workspaceId, range);
+  const { sessions, pageViews, truncated } = await loadSourcedRangeData(config, workspaceId, range);
   const pvBySession = pageviewCountBySession(pageViews);
 
   const timeZone = await analyticsTimeZone(config);
@@ -221,7 +242,7 @@ export async function getOverview(config: ServerConfig, workspaceId: string, ran
     byDate.set(day, bucket);
   }
   const trend = trendDays(byDate, range, {
-    timeZone, truncated: truncatedSessions || truncatedPageViews, zero: () => ({ sessions: 0, pageviews: 0 }),
+    timeZone, truncated, zero: () => ({ sessions: 0, pageviews: 0 }),
   });
 
   const channelRows = buildBreakdown(sessions, pvBySession, (s) => classifyChannel({ referrer: s.referrer, utmSource: s.utm_source, utmMedium: s.utm_medium }));
@@ -256,19 +277,19 @@ export async function getOverview(config: ServerConfig, workspaceId: string, ran
     trend,
     topChannels: channelRows.slice(0, 5),
     topPages,
-    truncated: truncatedSessions || truncatedPageViews,
+    truncated,
   };
 }
 
-/** Cheap count-only query — total sessions started within `range`, used to compute event conversion rates. */
-export async function getSessionCount(config: ServerConfig, workspaceId: string, range: DateRange): Promise<number> {
+/** Cheap count-only query — total sessions started within `range` (from `since` on, when only that part of it was read), used to compute event conversion rates. */
+export async function getSessionCount(config: ServerConfig, workspaceId: string, range: DateRange, since?: string): Promise<number> {
   const sb = getServiceClient(config);
   const { startIso, endIso } = rangeBounds(range, await analyticsTimeZone(config));
   const { count, error } = await sb
     .from('visitor_sessions')
     .select('id', { count: 'exact', head: true })
     .eq('workspace_id', workspaceId)
-    .gte('started_at', startIso)
+    .gte('started_at', since ?? startIso)
     .lte('started_at', endIso);
   if (error) throw new Error(`web_analytics_session_count_failed: ${error.message}`);
   return count || 0;
@@ -337,7 +358,7 @@ const CHANNEL_LABELS: Record<Channel, string> = {
 export async function getTrafficSources(
   config: ServerConfig, workspaceId: string, range: DateRange, dimension: TrafficSourceDimension,
 ): Promise<{ rows: BreakdownRow[]; truncated: boolean }> {
-  const { sessions, pageViews, truncatedSessions, truncatedPageViews } = await loadSourcedRangeData(config, workspaceId, range);
+  const { sessions, pageViews, truncated } = await loadSourcedRangeData(config, workspaceId, range);
   const pvBySession = pageviewCountBySession(pageViews);
 
   let rows: BreakdownRow[];
@@ -352,7 +373,7 @@ export async function getTrafficSources(
   } else {
     rows = buildBreakdown(sessions, pvBySession, (s) => s.utm_campaign);
   }
-  return { rows, truncated: truncatedSessions || truncatedPageViews };
+  return { rows, truncated };
 }
 
 // ─── Geography ──────────────────────────────────────────────────────────
@@ -362,7 +383,7 @@ export type GeographyDimension = 'continent' | 'country' | 'city' | 'language';
 export async function getGeography(
   config: ServerConfig, workspaceId: string, range: DateRange, dimension: GeographyDimension,
 ): Promise<{ rows: BreakdownRow[]; truncated: boolean }> {
-  const { sessions, pageViews, truncatedSessions, truncatedPageViews } = await loadRangeData(config, workspaceId, range);
+  const { sessions, pageViews, truncated } = await loadRangeData(config, workspaceId, range);
   const pvBySession = pageviewCountBySession(pageViews);
 
   let rows: BreakdownRow[];
@@ -380,7 +401,7 @@ export async function getGeography(
     // A language is one row whatever region the browser adds (en-US, en-GB).
     rows = buildBreakdown(sessions, pvBySession, (s) => (s.language || '').trim().toLowerCase().split(/[-_]/)[0] || null);
   }
-  return { rows, truncated: truncatedSessions || truncatedPageViews };
+  return { rows, truncated };
 }
 
 // ─── Browsers & systems ─────────────────────────────────────────────────
@@ -390,11 +411,11 @@ export type BrowsersSystemsDimension = 'browser' | 'os' | 'device';
 export async function getBrowsersSystems(
   config: ServerConfig, workspaceId: string, range: DateRange, dimension: BrowsersSystemsDimension,
 ): Promise<{ rows: BreakdownRow[]; truncated: boolean }> {
-  const { sessions, pageViews, truncatedSessions, truncatedPageViews } = await loadRangeData(config, workspaceId, range);
+  const { sessions, pageViews, truncated } = await loadRangeData(config, workspaceId, range);
   const pvBySession = pageviewCountBySession(pageViews);
   const keyOf = dimension === 'browser' ? (s: SessionRow) => s.browser : dimension === 'os' ? (s: SessionRow) => s.os : (s: SessionRow) => s.device;
   const rows = buildBreakdown(sessions, pvBySession, keyOf);
-  return { rows, truncated: truncatedSessions || truncatedPageViews };
+  return { rows, truncated };
 }
 
 // ─── Pages ──────────────────────────────────────────────────────────────
@@ -409,7 +430,7 @@ export interface PageRow {
 export async function getPages(
   config: ServerConfig, workspaceId: string, range: DateRange, kind: PagesKind,
 ): Promise<{ rows: PageRow[]; truncated: boolean }> {
-  const { pageViews, truncatedPageViews } = await loadRangeData(config, workspaceId, range);
+  const { pageViews, truncated: truncatedRange } = await loadRangeData(config, workspaceId, range);
 
   if (kind === 'top') {
     const counts = new Map<string, number>();
@@ -418,7 +439,7 @@ export async function getPages(
       counts.set(path, (counts.get(path) || 0) + 1);
     }
     const rows = Array.from(counts.entries()).map(([path, views]) => ({ path, views })).sort((a, b) => b.views - a.views);
-    return { rows, truncated: truncatedPageViews };
+    return { rows, truncated: truncatedRange };
   }
 
   // Entry/exit: group page views by session, take the first/last chronologically.
@@ -439,13 +460,13 @@ export async function getPages(
       counts.set(path, (counts.get(path) || 0) + 1);
     }
     const rows = Array.from(counts.entries()).map(([path, views]) => ({ path, views })).sort((a, b) => b.views - a.views);
-    return { rows, truncated: truncatedPageViews };
+    return { rows, truncated: truncatedRange };
   }
 
   // "new": pages whose FIRST EVER view (across all time, not just the
   // range) falls inside the selected range — a real "first seen" signal,
   // computed against the workspace's full page-view history.
-  if (pageViews.length === 0) return { rows: [], truncated: truncatedPageViews };
+  if (pageViews.length === 0) return { rows: [], truncated: truncatedRange };
   const sb = getServiceClient(config);
   const { startIso } = rangeBounds(range, await analyticsTimeZone(config));
 
@@ -467,7 +488,7 @@ export async function getPages(
     counts.set(path, (counts.get(path) || 0) + 1);
   }
   const rows = Array.from(counts.entries()).map(([path, views]) => ({ path, views })).sort((a, b) => b.views - a.views);
-  return { rows, truncated: truncatedPageViews || truncatedEarlier };
+  return { rows, truncated: truncatedRange || truncatedEarlier };
 }
 
 // ─── Cloned pages ───────────────────────────────────────────────────────
@@ -480,7 +501,7 @@ export interface ClonedPageGroup {
 
 /** Groups of raw tracked URLs that normalize to the same path — traffic split across URL variants (trailing slash, casing, duplicate query forms). */
 export async function getClonedPages(config: ServerConfig, workspaceId: string, range: DateRange): Promise<{ rows: ClonedPageGroup[]; truncated: boolean }> {
-  const { pageViews, truncatedPageViews } = await loadRangeData(config, workspaceId, range);
+  const { pageViews, truncated: truncatedRange } = await loadRangeData(config, workspaceId, range);
 
   const groups = new Map<string, Map<string, number>>();
   for (const pv of pageViews) {
@@ -498,7 +519,7 @@ export async function getClonedPages(config: ServerConfig, workspaceId: string, 
     rows.push({ normalizedPath, totalViews: variantRows.reduce((sum, v) => sum + v.views, 0), variants: variantRows });
   }
   rows.sort((a, b) => b.totalViews - a.totalViews);
-  return { rows, truncated: truncatedPageViews };
+  return { rows, truncated: truncatedRange };
 }
 
 // ─── Site structure ─────────────────────────────────────────────────────
@@ -520,7 +541,7 @@ const MAX_TREE_DEPTH = 12;
 const MAX_TREE_NODES = 5_000;
 
 export async function getSiteStructure(config: ServerConfig, workspaceId: string, range: DateRange): Promise<{ root: SiteStructureNode; truncated: boolean }> {
-  const { pageViews, truncatedPageViews } = await loadRangeData(config, workspaceId, range);
+  const { pageViews, truncated: truncatedRange } = await loadRangeData(config, workspaceId, range);
 
   const viewsByPath = new Map<string, number>();
   for (const pv of pageViews) {
@@ -530,7 +551,7 @@ export async function getSiteStructure(config: ServerConfig, workspaceId: string
 
   const root: SiteStructureNode = { segment: '/', path: '/', views: pageViews.length, children: [] };
   const nodeByPath = new Map<string, SiteStructureNode>();
-  let truncated = truncatedPageViews;
+  let truncated = truncatedRange;
 
   // The most viewed pages first: they are the ones listed when not all are.
   for (const [pagePath, views] of [...viewsByPath].sort((a, b) => b[1] - a[1])) {
@@ -579,7 +600,7 @@ export interface Possible404Row {
  * of a second link-checker. Returns an explicit `available: false` when no
  * crawl exists yet, rather than fabricating a result.
  */
-export async function getPossible404s(config: ServerConfig, workspaceId: string, range: DateRange): Promise<{ available: boolean; rows: Possible404Row[] }> {
+export async function getPossible404s(config: ServerConfig, workspaceId: string, range: DateRange): Promise<{ available: boolean; rows: Possible404Row[]; truncated: boolean }> {
   const sb = getServiceClient(config);
   const { data: latestCrawl } = await sb
     .from('seo_crawls')
@@ -589,7 +610,7 @@ export async function getPossible404s(config: ServerConfig, workspaceId: string,
     .order('finished_at', { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (!latestCrawl) return { available: false, rows: [] };
+  if (!latestCrawl) return { available: false, rows: [], truncated: false };
 
   const crawlPages = await getCrawlPages(config, (latestCrawl as { id: string }).id);
   const statusByPath = new Map<string, number>();
@@ -599,9 +620,9 @@ export async function getPossible404s(config: ServerConfig, workspaceId: string,
     try { statusByPath.set(normalizePath(new URL(entry.url).pathname + new URL(entry.url).search), status); }
     catch { /* skip unparseable crawl URL */ }
   }
-  if (statusByPath.size === 0) return { available: true, rows: [] };
+  if (statusByPath.size === 0) return { available: true, rows: [], truncated: false };
 
-  const { pageViews } = await loadRangeData(config, workspaceId, range);
+  const { pageViews, truncated } = await loadRangeData(config, workspaceId, range);
   const counts = new Map<string, number>();
   for (const pv of pageViews) {
     const path = normalizePath(pv.url);
@@ -610,5 +631,5 @@ export async function getPossible404s(config: ServerConfig, workspaceId: string,
   const rows = Array.from(counts.entries())
     .map(([path, views]) => ({ path, views, httpStatus: statusByPath.get(path)! }))
     .sort((a, b) => b.views - a.views);
-  return { available: true, rows };
+  return { available: true, rows, truncated };
 }

@@ -8,7 +8,7 @@ type Translate = (key: TranslationKey, params?: Record<string, string | number>)
 export function rebuildResultToast(t: Translate, r: KnowledgeIndexRebuildResult): {
   title: string; description?: string; variant?: 'destructive';
 } {
-  if (r.terminalState === 'failed') {
+  if (r.terminalState === 'failed' || r.errorCode === 'embedding_failed') {
     return {
       title: t('aiAgent.train.rebuildFailed'),
       description: r.errorCode === 'embedding_failed' ? syncErrorText(t, 'ai_billing_denied') : undefined,

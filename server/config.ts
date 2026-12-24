@@ -4,6 +4,7 @@
 import { assertDistinctSigningKey } from '../shared/channels/webhookSecret.js';
 import { DIRECT_DATABASE_BASE_URL, dataDriver, databaseMode } from './db/index.js';
 import { MIN_PLATFORM_SIGNING_SECRET_LENGTH, platformSigningSecret } from './lib/platformSecret.js';
+import { selfHostBillingUnlimited } from './lib/selfHostMode.js';
 
 
 export interface ServerConfig {
@@ -42,11 +43,12 @@ export interface ServerConfig {
   /**
    * Explicit, server-only deployment-policy switch: true ONLY when this
    * server was deliberately started without plan limits
-   * (SELF_HOST_BILLING_MODE=unlimited). Read once from process.env at server
-   * startup — never from a request, header, or client-supplied value, so it
-   * cannot be toggled per-request or from the browser. Defaults to `false`
-   * (fail-closed). When true, every entitlement, module and channel check
-   * answers "allowed, unlimited" without consulting the database
+   * (SELF_HOST_BILLING_MODE=unlimited, server/lib/selfHostMode.ts, which the
+   * plan checks read themselves). Read from process.env, never from a
+   * request, header, or client-supplied value, so it cannot be toggled
+   * per-request or from the browser. Defaults to `false` (fail-closed). When
+   * true, every entitlement, module and channel check answers "allowed,
+   * unlimited" without consulting the database
    * (server/middleware/featureGating.ts). It does not depend on which
    * functions the database has: the migration chain installs the billing
    * gate everywhere, so the hosted service — which never sets this flag —
@@ -392,7 +394,7 @@ export function loadConfig(): ServerConfig {
     rateLimitWindowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '60000', 10),
     rateLimitMax: parseInt(process.env.RATE_LIMIT_MAX || '100', 10),
     initialAdminEmail: process.env.INITIAL_ADMIN_EMAIL?.trim().toLowerCase() || undefined,
-    selfHostBillingUnlimited: process.env.SELF_HOST_BILLING_MODE === 'unlimited',
+    selfHostBillingUnlimited: selfHostBillingUnlimited(),
     observabilityReportingTickersEnabled: envFlagEnabled('OBSERVABILITY_REPORTING_TICKERS'),
     realtimeFailoverTickerEnabled: envFlagEnabled('REALTIME_FAILOVER_TICKER'),
     productAnalyticsLoggingEnabled: envFlagEnabled('PRODUCT_ANALYTICS_LOGGING'),

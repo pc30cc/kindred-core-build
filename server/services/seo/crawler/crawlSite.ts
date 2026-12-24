@@ -206,6 +206,7 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
       progress: Math.min(90, Math.round((pagesCrawled / Math.max(1, limits.seo_max_pages_per_crawl)) * 90)),
       progressStage: `crawling:${pagesCrawled}/${limits.seo_max_pages_per_crawl}`,
       status: 'processing',
+      run: { table: 'seo_crawls', id: args.crawlId, figures: { pages_crawled: pagesCrawled, pages_discovered: seen.size } },
     });
     if (hb.cancelRequested) { cancelled = true; break; }
     // Another worker holds the job now (this one's lease lapsed): stop

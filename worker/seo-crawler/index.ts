@@ -121,7 +121,7 @@ export async function processCrawl(config: ReturnType<typeof loadConfig>, jobId:
 
   /** Another worker that took the job over writes these results; this run stops. */
   const reachStage = async (progress: number, progressStage: string) => {
-    const beat = await heartbeatJob(config, { jobId, workerId, lockTtlSeconds: LOCK_TTL_SECONDS, progress, progressStage, status: 'processing' });
+    const beat = await heartbeatJob(config, { jobId, workerId, lockTtlSeconds: LOCK_TTL_SECONDS, progress, progressStage, status: 'processing', run: { table: 'seo_crawls', id: crawl.id } });
     if (beat.leaseLost) throw new Error('lease_lost');
   };
 

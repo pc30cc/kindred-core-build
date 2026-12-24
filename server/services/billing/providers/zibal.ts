@@ -1,5 +1,5 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, PaymentVerification, WebhookEvent } from '../types.js';
-import { asRecord, errorText, missingSettings, probeCallbackUrl, providerFetch, readProviderJson, settingText } from './providerHttp.js';
+import { asRecord, checkoutTitle, errorText, missingSettings, probeCallbackUrl, providerFetch, readProviderJson, settingText } from './providerHttp.js';
 
 // Zibal IPG (gateway.zibal.ir, API v1). Amounts are Rial.
 //
@@ -123,7 +123,7 @@ export function zibalHandler(name: string, sandbox: boolean): BillingProviderHan
         merchant: merchantOf(config),
         amount,
         callbackUrl: req.callbackUrl,
-        description: `Plan ${req.planId}`,
+        description: checkoutTitle(req),
         orderId: req.intentId || `${req.workspaceId}_${req.planId}_${Date.now()}`,
         ...(req.metadata?.phone ? { mobile: req.metadata.phone } : {}),
       });

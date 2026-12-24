@@ -11,6 +11,7 @@ const req: CheckoutRequest = {
   interval: 'monthly',
   currency: 'IRR',
   callbackUrl: 'https://app.example.com/callback',
+  description: 'Brand: Plan renewal',
   customerEmail: 'mock-buyer@example.com',
   metadata: { amount: '250000', phone: '09120000000' },
 };
@@ -84,8 +85,9 @@ describe('zarinpal createCheckoutSession', () => {
       merchant_id: 'mock-merchant-id-0001',
       amount: 250000,
       callback_url: 'https://app.example.com/callback',
-      description: 'Plan pro for workspace ws-1',
-      metadata: { email: 'mock-buyer@example.com', workspace_id: 'ws-1', plan_id: 'pro' },
+      // What the payer reads: the checkout's own words, none of our ids.
+      description: 'Brand: Plan renewal',
+      metadata: { email: 'mock-buyer@example.com' },
       currency: 'IRR',
     });
   });

@@ -233,6 +233,13 @@ it('two presses of Create while the check runs make one plan', async () => {
   expect(m.create).toHaveBeenCalledTimes(1);
 });
 
+it('says the slug belongs to another plan, and keeps the form open', async () => {
+  m.update.mockRejectedValue(Object.assign(new Error('slug_taken'), { status: 409, body: { error: 'slug_taken' } }));
+  save(await openEditor());
+  await waitFor(() => expect(m.toastError).toHaveBeenCalledWith(p.validation.slugTaken));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+});
+
 describe('the overrides console', () => {
   const pick = (id: string) => fireEvent.change(screen.getByTestId('select'), { target: { value: id } });
   const clear = () => screen.queryByTitle(p.console.clearTitle);

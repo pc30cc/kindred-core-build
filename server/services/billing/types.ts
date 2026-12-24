@@ -30,7 +30,7 @@ export interface CheckoutRequest {
   intentId?: string;
   /** Billing Engine invoice the intent pays, echoed in provider metadata for support. */
   invoiceId?: string;
-  /** What the customer is buying, as shown on the provider's checkout page. */
+  /** What the customer is buying, as shown on the provider's checkout page (checkoutTitle in providers/providerHttp.ts). */
   description?: string;
   metadata?: Record<string, string>;
   /**
@@ -83,6 +83,13 @@ export interface PaymentVerification {
    * credit it instead of the payment's amount.
    */
   receivedFinal?: boolean;
+  /**
+   * With `pending`: the gateway has seen no payment for this checkout yet
+   * (Apirone's `created` invoice), so nothing is being confirmed. `paymentUrl`
+   * is where it can still be paid.
+   */
+  notPaidYet?: boolean;
+  paymentUrl?: string;
 }
 
 /**

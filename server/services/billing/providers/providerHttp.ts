@@ -32,6 +32,16 @@ export function isSettingOn(value: unknown): boolean {
   return ['true', '1', 'on', 'yes'].includes(value.trim().toLowerCase());
 }
 
+/**
+ * What the payer reads on the gateway's page (its description, or the one
+ * line of its basket): the checkout's own description, in people's words.
+ * Our ids are never part of it: a payment is found by the gateway's
+ * reference and by `intentId`, never by this text.
+ */
+export function checkoutTitle(req: { description?: string }): string {
+  return (req.description || 'Payment').slice(0, 100);
+}
+
 /** A stored text setting, trimmed; '' when missing or not a string / number. */
 export function settingText(value: unknown): string {
   if (typeof value === 'string') return value.trim();

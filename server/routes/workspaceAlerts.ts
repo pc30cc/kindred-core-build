@@ -6,8 +6,8 @@
  * Deliberately NOT a notification feed: conversation / team-chat activity is
  * already surfaced by the Inbox tabs. This endpoint only reports *operational*
  * conditions the operator must act on: their own verification and — for the
- * workspace's owner and admins — plan, quota, billing and a chat widget
- * template the platform switched off.
+ * workspace's owner and admins — plan, quota, billing, AI credit and a chat
+ * widget template the platform switched off.
  *
  * No new tables, no realtime, no background jobs — everything is derived from
  * data the app already stores, in a handful of parallel reads.
@@ -20,6 +20,7 @@ import { getWorkspacePlanInfo } from '../middleware/featureGating.js';
 import { findIdentityById } from '../services/auth/identity.js';
 import { getPhoneVerificationState } from '../services/phoneVerification/index.js';
 import { renewalDueNotice } from '../services/billing/account/renewalNotice.js';
+import { aiCreditLevel } from '../services/billing/account/aiCreditLevel.js';
 import { BYTES_PER_MB, STORAGE_LIMIT_KEY } from '../../shared/planLimits.js';
 import { getChatTemplateCatalog } from '../services/widget/configSnapshot.js';
 import { isChosenTemplateUnavailable } from '../services/widget/templateCatalog.js';
@@ -54,7 +55,7 @@ const USAGE_MAP: Array<{
   { limitKey: 'max_visitors', column: 'visitors_count' },
   // No AI row: the monthly AI credit is money in the AI wallet (the billing
   // page's AI card), not the legacy `ai_credits_used` counter, which no
-  // metered AI path writes any more.
+  // metered AI path writes any more: aiCreditLevel() below.
   { limitKey: 'max_call_minutes_per_month', column: 'call_minutes_used' },
   { limitKey: STORAGE_LIMIT_KEY, column: 'storage_bytes', scale: (b) => b / BYTES_PER_MB },
 ];
@@ -221,10 +222,23 @@ async function deriveAlerts(req: object, workspaceId: string, userId: string, ma
     });
   }
 
+  // ── 4. AI credit ─────────────────────────────────────────
+  // The AI wallet, not a quota: used up, the assistant answers nobody and
+  // every chat goes to the team (aiCreditLevel.ts).
+  const credit = manages ? await aiCreditLevel(config, workspaceId).catch(() => null) : null;
+  if (credit) {
+    alerts.push({
+      id: 'ai_credit',
+      kind: credit === 'empty' ? 'ai_credit_empty' : 'ai_credit_low',
+      severity: credit === 'empty' ? 'critical' : 'warning',
+      action: '/billing',
+    });
+  }
+
   // The billing page is the owner's and admins': nobody else is sent there.
   if (!manages) alerts = alerts.filter((a) => a.action !== '/billing');
 
-  // ── 4. The widget's template, switched off by the platform ──
+  // ── 5. The widget's template, switched off by the platform ──
   // The owner chose it; while the Super Admin keeps it disabled their
   // visitors see the catalog's default. The choice is kept and comes back
   // when it is enabled again, which also clears this alert.

@@ -15,6 +15,7 @@ const req = {
   interval: 'monthly' as const,
   currency: 'TRY',
   callbackUrl: 'https://app.example.com/cb',
+  description: 'Brand: Plan renewal',
   customerEmail: 'a@b.com',
   customerName: 'Ali',
   metadata: { amount: '15000' },
@@ -53,7 +54,7 @@ describe('sipay createCheckoutSession', () => {
       bill_email: 'a@b.com',
       bill_fname: 'Ali',
       bill_lname: 'User',
-      items: JSON.stringify([{ name: 'Plan pro', price: '150.00', quantity: 1 }]),
+      items: JSON.stringify([{ name: 'Brand: Plan renewal', price: '150.00', quantity: 1 }]),
     });
   });
 

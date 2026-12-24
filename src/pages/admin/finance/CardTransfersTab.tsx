@@ -329,7 +329,8 @@ function RejectDialog({ item, onClose, onDone }: { item: AdminCardTransfer | nul
   );
 }
 
-function Queue() {
+/** `onPending` hears how many wait at every read, for the count on the page's tab. */
+function Queue({ onPending }: { onPending?: (count: number) => void }) {
   const { t, locale } = useTranslation();
   const [filter, setFilter] = useState<Filter>('pending');
   const [items, setItems] = useState<AdminCardTransfer[] | null>(null);
@@ -349,11 +350,12 @@ function Queue() {
       if (mine !== latest.current) return;
       setItems(r.items);
       setPending(r.pending);
+      onPending?.(r.pending);
       setFailed(false);
     } catch {
       if (mine === latest.current) setFailed(true);
     }
-  }, [filter]);
+  }, [filter, onPending]);
 
   const reload = useCallback(() => {
     setItems(null);
@@ -459,7 +461,7 @@ function Queue() {
   );
 }
 
-export default function CardTransfersTab() {
+export default function CardTransfersTab({ onPending }: { onPending?: (count: number) => void }) {
   const { t } = useTranslation();
   const { isIran } = useEdition();
   if (!isIran) {
@@ -468,7 +470,7 @@ export default function CardTransfersTab() {
   return (
     <div className="space-y-6">
       <SettingsCard />
-      <Queue />
+      <Queue onPending={onPending} />
     </div>
   );
 }

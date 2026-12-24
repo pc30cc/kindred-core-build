@@ -17,6 +17,7 @@ import tr from '@/i18n/locales/tr';
 import { toast } from '@/lib/toast';
 import { useToast, toast as pageToast } from '@/hooks/use-toast';
 import { isMachineText, readableError } from '@/lib/errorText';
+import { SettingsRequestError, settingsErrorMessage } from '@/lib/settingsErrors';
 
 const MESSAGES = { en, fa, tr };
 const speak = (locale: Locale) => {
@@ -70,6 +71,30 @@ describe('an error on screen', () => {
       toast.error(text);
       expect(shown().title).toBe(network);
     }
+  });
+
+  it.each(['en', 'fa', 'tr'] as const)('says what the plan has no room for, and where it is upgraded (%s)', (locale) => {
+    speak(locale);
+    const { limit, limits, feature } = MESSAGES[locale].planRefusal;
+    const answers: Array<[string, string]> = [
+      ['Limit reached: max_contacts', limits.max_contacts],
+      ['Limit reached: storage_mb', limits.storage_mb],
+      ['Limit reached: some_other_limit', limit],
+      ['Feature not available on your current plan', feature],
+      ["Module 'email' is not enabled", feature],
+      ["Channel 'whatsapp' is not available on your plan", feature],
+    ];
+    for (const [text, says] of answers) {
+      expect(readableError(new Error(text), 'Upload failed')).toBe(says);
+      toast.error('Not saved', { description: text });
+      expect(shown()).toEqual({ title: 'Not saved', description: says });
+      toast.error(text);
+      expect(shown().title).toBe(says);
+      // The menu's own name for the page the plan is upgraded on.
+      expect(says).toContain(MESSAGES[locale].nav.billing);
+    }
+    // The settings pages say the same, never that the person has no permission.
+    expect(settingsErrorMessage(new SettingsRequestError('Limit reached: storage_mb', 403), ((k: string) => k) as never)).toBe(limits.storage_mb);
   });
 
   it('leaves the sentences written for people as they are, and the known phrases translated', () => {

@@ -69,7 +69,11 @@ must be https: it is the invoice's `callback-url`.
 3. The customer's return (`POST …/payments/:id/verify`) does the same
    lookup. It never ends an Apirone payment for its age: Apirone does
    (`expired` with nothing arrived fails it), so a payment made at the end
-   of the hour is not reported failed and then credited.
+   of the hour is not reported failed and then credited. An invoice nothing
+   was sent on yet (`created`) answers `pending` with the reason
+   `not_paid_yet` and Apirone's `invoice-url`: the billing page says that no
+   payment has been seen and offers the invoice again; any other pending
+   answer reads "being confirmed by the network".
 4. What arrived is mapped to cents (received × amount ÷ invoice amount,
    rounded down: a full payment is exactly the amount) and credited; a
    different amount first becomes the payment's amount

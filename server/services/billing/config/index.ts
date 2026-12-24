@@ -150,6 +150,14 @@ export async function listPayableGateways(
   );
 }
 
+/** One gateway's row as it is stored, or null before its first save. */
+export async function getStoredGateway(config: ServerConfig, providerName: string): Promise<Gateway | null> {
+  return ok(
+    await db(config).from('billing_gateways').select('*').eq('provider_name', providerName).maybeSingle(),
+    'gateways_read_failed',
+  ) as Gateway | null;
+}
+
 /**
  * Finance -> Gateways owns only OPERATIONAL state (enabled/disabled, test
  * marker, currencies, display, order) — never credentials. `config` is

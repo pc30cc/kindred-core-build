@@ -138,8 +138,9 @@ Fixed packs bought with one click from the balance.
 
 ## Background work
 
-One job: due periods every 5 minutes; reminders, AI credit, trials,
-retention deletion and pruning of stale payment attempts hourly. Replaces
+One job: due periods, saved cards and open checkouts every 5 minutes;
+reminders, AI credit, trials, retention deletion and pruning of stale payment
+attempts hourly. Replaces
 billing v2's 5-minute ticker (see "The hourly job" below).
 
 ## Phases
@@ -329,10 +330,14 @@ price, balance or period moved meanwhile the server answers 409
   active yet) does not count; every attempt, refused ones included, stops at
   200 an hour (a loop would get the merchant blocked for too many requests).
   Platform admins are not limited. A gateway's refusal answers 424
-  `CHECKOUT_PROVIDER_ERROR` with the gateway's reason, never 502: Cloudflare
-  replaces an origin's 502 or 504 with its own page, and the customer then
-  read "something went wrong" instead of the reason (the same holds for
-  `CARD_PROVIDER_ERROR` and the card-to-card receipt errors).
+  `CHECKOUT_PROVIDER_ERROR`, never 502: Cloudflare replaces an origin's 502
+  or 504 with its own page (the same holds for `CARD_PROVIDER_ERROR` and the
+  card-to-card receipt errors). The gateway's own words are in the log, on
+  the payment (`failure_reason`, `checkout_failed: …`: Super Admin → Finance)
+  and in the answer to a platform admin; a customer reads a plain sentence.
+  What the payer reads on the gateway's page is the brand's name and the
+  purpose in the workspace's language (`checkoutDescription.ts`), never an id;
+  a card setup names the plan, since Paddle names every renewal after it.
 - **AI credit**: each month of a period (and of a trial) gets the plan's
   monthly allowance once (`billing_account_grant_month`, cycle id
   `cycle:account:<month start>`, expiring at that month's end). The amount
@@ -357,8 +362,19 @@ price, balance or period moved meanwhile the server answers 409
 
 Due periods every 5 minutes (`simple_billing_due` lease), so a workspace
 moves to Free within minutes of its due moment. Beside it, every 5 minutes,
-the saved cards' step (`simple_billing_card` lease, 3b below). The rest once an hour
-(first two minutes after start), under the `simple_billing` ticker lease:
+the saved cards' step (`simple_billing_card` lease, 3b below) and the open
+checkouts (`simple_billing_recheck` lease, `recheck.ts`): a pending checkout
+of ZarinPal, Zibal, NextPay or IDPay that has a stored reference is asked
+about again, so a payment the gateway took while it did not answer the
+customer's return is booked without them. From 15 minutes to 1 hour after
+the checkout on every pass, then about once an hour until 24 hours; at most
+50 a pass, one after the other, and a gateway that does not answer is left
+alone for the rest of that pass. Only a confirmation has an effect, the same
+as on the return (`verifyAccountPayment`); "not paid" or silence changes
+nothing. A confirmation that is recorded but not booked yet is booked too,
+whatever its gateway. Never asked: SEP, PayPing, the card gateways, Apirone.
+The rest once an hour (first two minutes after start), under the
+`simple_billing` ticker lease:
 due periods again, the
 month's AI credit, renewal reminders (7, 3, 1 days before; not sent when
 auto-renew will pay or the next period is paid), trial reminders (3 and 1
@@ -369,7 +385,7 @@ only while the edition's billing locks are on, at most 200 workspaces an
 hour, a quarter of them kept for workspaces without an open clock). A
 reminder is recorded in `billing_accounts.notices_sent` before it is sent
 and taken back if the mail fails, so it goes out once. `SIMPLE_BILLING_JOB=off`
-stops both on that process (renewals, the move to Free, AI credit and
+stops all of it on that process (renewals, the move to Free, AI credit and
 reminders then wait for another process; only a workspace whose billing
 page is opened has its own ended period processed): for a second replica
 of a test install, never production.
@@ -394,7 +410,9 @@ error code, as the billing page reads it), `billing_card_removed`, and for
 phase 4 `billing_locked_data_deletion` (locked data is deleted on
 `{deletion_date}`, sent 30 and 7 days before with `{days_left}`; also
 `{plan_name}`, `{locked_summary}` such as "12 articles, 340 contacts", and
-`{export_url}`; migration 265, both editions). A card
+`{export_url}`; migration 265, both editions), and for card to card in the
+Iranian edition `billing_transfer_rejected` (`{amount}`, `{reference}`,
+`{reason}`; migration 440), which goes to the person who sent the transfer. A card
 Paddle names no type for is "Card •••• 4242" in English and only "•••• 4242"
 in Persian and Turkish, whose templates already say "card".
 The server fills the variables in the edition's way (Toman, Persian digits
@@ -799,6 +817,13 @@ spent first.
 - **The old Rial top-up** (`/api/ai-billing/.../topup/config|preview|checkout`)
   and its verify callback were removed in phase 7A (404); 267 credited what
   an old intent had paid. Super Admin's manual AI credit stays.
+- **When it runs out.** While AI billing is `ENFORCED` and the assistant is on
+  (and the plan and the platform allow it), the owner and the admins get an
+  alert in the bell: critical when nothing is left, a warning when less than a
+  tenth of the last monthly credit or pack is left
+  (`server/services/billing/account/aiCreditLevel.ts`, the billing page's own
+  wallet, kept 30 s). The AI section says that the assistant is not answering,
+  and Activity names the reason of such a run. No e-mail is sent for it.
 - **Not in this phase.** The plan's monthly AI credit per currency
   (`billing_plans.ai_allowance.USD`) is still read as IRR; phase 6's plan
   screens take it up.
@@ -822,6 +847,18 @@ instead (below).
   `/admin/billing` redirects to `finance?tab=accounts`. Plans, prices and
   Billing settings stay in Plans (`/admin/plans`), whose tabs follow
   `?tab=`; `?tab=assign&workspace=<id>` preselects the workspace to assign.
+  The assign form shows the running plan and the new end, takes a length and
+  an end date, and asks first when the running period is cut or was paid for.
+- **Change trail.** The last tab lists who changed which money setting, with
+  the old and new value of the changed fields (`recordAdminChange`,
+  `server/services/auditLog.ts`): plans (`admin.plan.*`, assign and revoke
+  included), gateways and their credentials (`admin.gateway.updated`,
+  `admin.gateway_credentials.updated`; a credential only says `changed`), the
+  billing settings, card to card and the locks switch, the plan a new
+  workspace starts on (`admin.signup_plan.updated`) and the AI billing's mode,
+  rate, multiplier and model prices (`admin.ai_billing.*`; a price published
+  on Providers → AI: `admin.ai_model.price_published`). A row that cannot be
+  written never fails the change.
 - **API** (`/api/admin/simple-billing`, `server/routes/adminSimpleBilling.ts`,
   every input checked with zod; client `src/lib/adminSimpleBillingApi.ts`,
   types in `shared/simpleBillingAdmin.ts`): `GET accounts`,
@@ -1387,6 +1424,16 @@ from the balance as usual.
   a gateway payment. Approving again replays. Reject needs a reason, shown to
   the workspace. Both write an audit row (`billing.card_transfer_approved` /
   `billing.card_transfer_rejected`).
+- **Who is told** (migration 440). The Card to card tab of Finance carries the
+  number of requests awaiting review. Every platform admin gets the mail
+  `card_transfer_waiting` when a request arrives, at most once an hour
+  (`billing_settings.card_transfer_told_at`, taken with one conditional
+  UPDATE; `account/cardTransferMail.ts`): a request that comes inside the
+  hour is told after it by the billing job, and an hour with nothing new
+  sends none. The person who sent a request that is rejected gets
+  `billing_transfer_rejected` with the reason (the workspace's billing
+  recipient when that account has no address). Both templates are in
+  Branding → Email templates; only the Iranian edition sends them.
 
 ### Pricing-page tabs and the badge (migration 305)
 

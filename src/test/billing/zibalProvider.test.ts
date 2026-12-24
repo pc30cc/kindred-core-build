@@ -47,7 +47,8 @@ describe('zibal createCheckoutSession', () => {
     expect(payload.merchant).toBe('zibal-merchant-secret');
     expect(payload.amount).toBe(150000);
     expect(payload.callbackUrl).toBe('https://app.example.com/callback');
-    expect(payload.description).toBe('Plan pro');
+    // Without words of its own the payer reads "Payment", never our ids.
+    expect(payload.description).toBe('Payment');
     expect(payload.mobile).toBe('09120000000');
     expect(payload.orderId).toMatch(/^ws-1_pro_\d+$/);
     expect('multiplexingInfos' in payload).toBe(false);

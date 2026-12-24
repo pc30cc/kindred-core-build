@@ -136,6 +136,17 @@ export function normalizePhoneForEdition(
   return normalizePhoneToE164(input, country);
 }
 
+/**
+ * A person's own number, typed without naming its country (Settings →
+ * Account), by the rules their verification uses: International takes the
+ * whole number (`+` or `00` first); everywhere else one without a country
+ * code is Iranian, and a whole one is read in its own country.
+ */
+export function normalizeOwnPhone(input: unknown, edition: Edition | null): InternationalNormalizeResult {
+  const typed = typeof input === 'string' ? toAsciiDigits(input).trim().replace(/[\s\-().]/g, '').replace(/^00/, '+') : '';
+  return normalizePhoneForEdition(input, edition, edition === 'international' ? undefined : countryOfE164(typed) ?? 'IR');
+}
+
 /** `+989121234567` → `+98912*****67`. Used everywhere a phone is displayed. */
 export function maskE164(phone: string | null | undefined): string | null {
   if (!phone) return null;

@@ -17,10 +17,13 @@ const toast = vi.hoisted(() => vi.fn());
 vi.mock('@/hooks/use-toast', () => ({ toast }));
 const languages = vi.hoisted(() => ({ switcher: false }));
 vi.mock('@/hooks/usePlatformRegion', () => ({ usePanelLanguages: () => ({ locales: ['en', 'fa', 'tr'], switcher: languages.switcher }) }));
+const edition = vi.hoisted(() => ({ value: 'international' as 'international' | 'iran' }));
+vi.mock('@/hooks/useEdition', () => ({ useEdition: () => ({ edition: edition.value }) }));
 vi.mock('@/features/phone-verification/AccountPhoneField', () => ({
   AccountPhoneField: ({ fallback }: { fallback: React.ReactNode }) => <>{fallback}</>,
 }));
 
+const { normalizeOwnPhone } = await import('../../../server/services/phoneVerification/phone.js');
 const { default: ProfilePage } = await import('@/pages/app/settings/ProfilePage');
 
 let stored: { full_name: string; phone: string; avatar_url?: string };
@@ -36,8 +39,13 @@ beforeEach(() => {
       const body = JSON.parse(String(init.body)) as Record<string, string>;
       saves.push(body);
       if (body.first_name !== undefined) stored.full_name = [body.first_name.trim(), body.last_name.trim()].filter(Boolean).join(' ');
-      if (body.phone !== undefined) stored.phone = body.phone ?? '';
-      return new Response(JSON.stringify({ success: true, profile: null }));
+      if (body.phone !== undefined) {
+        // The server's own check, and the stored form.
+        const number = normalizeOwnPhone(body.phone, edition.value);
+        if (body.phone && number.ok !== true) return new Response(JSON.stringify({ error: 'phone_invalid', code: 'phone_invalid' }), { status: 400 });
+        stored.phone = number.ok === true ? number.e164 : '';
+      }
+      return new Response(JSON.stringify({ success: true, profile: { phone: stored.phone || null } }));
     }
     return new Response(JSON.stringify({
       id: 'u1', email: 'a@example.com', email_confirmed_at: 'x', phone: stored.phone || null, created_at: 'x',
@@ -99,9 +107,31 @@ describe('name', () => {
     await settle();
     expect(field('firstName').value).toBe('Ali');
     expect(field('phone').value).toBe('+90 530');
+    type('phone', '+90 530 123 45 67');
     fireEvent.blur(field('phone'));
     await settle();
-    expect(stored.phone).toBe('+90 530');
+    expect(stored.phone).toBe('+905301234567');
+  });
+
+  it('a phone number is shown as it was stored; one that is refused stays, said under the field', async () => {
+    edition.value = 'international';
+    await mount();
+    type('phone', '0049 170 1234567');
+    fireEvent.blur(field('phone'));
+    await waitFor(() => expect(field('phone').value).toBe('+491701234567'));
+
+    type('phone', '0170 1234567');
+    fireEvent.blur(field('phone'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(en.workspaceInfo.phoneInvalidIntl);
+    expect(field('phone').value).toBe('0170 1234567');
+    expect(stored.phone).toBe('+491701234567');
+    expect(toast).not.toHaveBeenCalled();
+
+    type('phone', '');
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.blur(field('phone'));
+    await settle();
+    expect([stored.phone, field('phone').value]).toEqual(['', '']);
   });
 });
 

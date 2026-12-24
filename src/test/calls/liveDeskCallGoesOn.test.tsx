@@ -15,7 +15,7 @@ import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 
 type Dict = Record<string, unknown>;
-interface ConsoleProps { callId: string; token: string; onEnd: () => Promise<void>; onEndedConfirmed: () => void; onAttention: () => void; onReconnect: () => Promise<unknown>; externalEndedReason: string | null }
+interface ConsoleProps { callId: string; token: string; onEnd: () => Promise<void>; onEndedConfirmed: (goesOn?: boolean) => void; onAttention: () => void; onReconnect: () => Promise<unknown>; externalEndedReason: string | null }
 const h = vi.hoisted(() => ({
   queue: [] as Record<string, unknown>[],
   calls: {} as Record<string, Record<string, unknown>>,
@@ -262,6 +262,23 @@ describe('while a call is on', () => {
     expect(asks()).toBe(true);
     act(() => (h.console as ConsoleProps).onEndedConfirmed());
     expect(asks()).toBe(false);
+  });
+});
+
+describe('the call opened in another tab of this operator', () => {
+  it('closes here without asking for its notes, and the desk leads back to it', async () => {
+    await onCallA();
+    act(() => (h.console as ConsoleProps).onEndedConfirmed(true));
+    expect(h.log).toEqual(['in a', 'out a']);
+    expect(screen.queryByText(en.callCenter.desk.wrapUp)).toBeNull();
+    expect(screen.getByRole('button', { name: en.callCenter.desk.returnToCall })).toBeTruthy();
+  });
+
+  it('a note not saved is still asked about', async () => {
+    await onCallA();
+    act(() => setNoteDraft('a', 'Call back on Monday'));
+    act(() => (h.console as ConsoleProps).onEndedConfirmed(true));
+    expect(screen.getByText(en.callCenter.desk.wrapUp)).toBeTruthy();
   });
 });
 

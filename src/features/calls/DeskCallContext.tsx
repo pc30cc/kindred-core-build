@@ -41,7 +41,8 @@ export interface DeskCallConsoleProps {
   call: DeskCall;
   /** A fresh token for the same call (the console's Reconnect). */
   onToken: (token: string, connect: OperatorConnectInfo) => void;
-  onOver: () => void;
+  /** The console is done; `goesOn`: the operator has the call open somewhere else. */
+  onOver: (goesOn: boolean) => void;
   /** The console asks something of the operator (join again, end again). */
   onAttention: () => void;
 }
@@ -131,11 +132,11 @@ export function DeskCallProvider({ children }: { children: ReactNode }) {
   const onToken = useCallback<DeskCallConsoleProps['onToken']>((token, connect) => {
     setActive((cur) => cur && { ...cur, call: { ...cur.call, token, connect } });
   }, []);
-  const onOver = useCallback(() => {
+  const onOver = useCallback((goesOn: boolean) => {
     setActive(null);
-    // Its notes are asked for at the desk, not on another page; a note left
-    // unsaved waits there.
-    if (callId && callWorkspaceId && (placeRef.current || noteDraftOf(callId).trim())) {
+    // Its notes are asked for at the desk, not on another page, and once it
+    // is over; a note left unsaved waits there.
+    if (callId && callWorkspaceId && ((placeRef.current && !goesOn) || noteDraftOf(callId).trim())) {
       setWrapUp({ workspaceId: callWorkspaceId, callId });
     }
   }, [callId, callWorkspaceId]);

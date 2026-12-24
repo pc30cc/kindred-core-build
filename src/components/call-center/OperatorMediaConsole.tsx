@@ -3,12 +3,13 @@
  *
  * Hardened (CC-2D):
  *   - Explicit lifecycle: waiting_for_visitor / visitor_connected /
- *     visitor_away / visitor_disconnected / reconnecting /
+ *     visitor_away / visitor_disconnected / elsewhere / reconnecting /
  *     reconnect_failed / ended_by_operator / ended_by_visitor /
  *     backend_end_failed / token_expired.
  *   - A visitor who drops out of the room (a page reload, another network)
  *     is waited for (VISITOR_RETURN_MS); a colleague's coming and going
- *     never moves the call.
+ *     never moves the call. One who never comes is said to be missing
+ *     (VISITOR_JOIN_MS); ending the call then is the operator's to do.
  *   - Robust remote participant + track handling (existing participants,
  *     unsubscribe cleanup, no duplicate elements).
  *   - Compact device picker (mic / camera + refresh).
@@ -86,10 +87,14 @@ export interface OperatorMediaConsoleProps {
   onReconnect?: () => Promise<{ token: string; connect: OperatorConnectInfo } | null>;
   /** External signal: backend reports the call has ended/cancelled/failed. */
   externalEndedReason?: 'ended_by_visitor' | 'ended_by_operator' | 'cancelled' | 'failed' | null;
-  /** Called when the console has finished showing the post-end UX and is safe to unmount. */
-  onEndedConfirmed?: () => void;
+  /**
+   * Called when the console has finished showing the post-end UX and is safe
+   * to unmount. `goesOn`: only this console is over, the operator has the
+   * call open in another tab or on their phone.
+   */
+  onEndedConfirmed?: (goesOn: boolean) => void;
   onError?: (error: string) => void;
-  /** Something here waits for the operator: an offer to join or end again, or why the call could not be joined. */
+  /** Something here waits for the operator: an offer to join or end again, why the call could not be joined, a visitor who does not come. */
   onAttention?: () => void;
   /**
    * Extra controls rendered inside the console's own control bar, between the
@@ -112,6 +117,8 @@ type Phase =
   /** The visitor dropped out while the room is up: they may be on their way back. */
   | 'visitor_away'
   | 'visitor_disconnected'
+  /** This operator opened the call in another tab, or on their phone: it goes on there. */
+  | 'elsewhere'
   | 'reconnecting'
   | 'reconnect_failed'
   | 'ending'
@@ -126,6 +133,14 @@ type Phase =
  * rejoins by itself after a page reload or a network change.
  */
 const VISITOR_RETURN_MS = 30_000;
+/**
+ * How long the console waits for a visitor who has not come into the call
+ * before it says so, as the panel's chat calls and the phone apps wait. It
+ * never ends the call: the server keeps one with somebody in its room.
+ */
+const VISITOR_JOIN_MS = 45_000;
+/** LiveKit's DisconnectReason for a room this identity joined again from somewhere else. */
+const DUPLICATE_IDENTITY = 2;
 /** How long "Try again" / "Reconnect" stays on screen before the console closes. */
 const RECONNECT_OFFER_MS = 30_000;
 
@@ -236,7 +251,15 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
     onError?.(code);
   }, [onError]);
 
-  const needsOperator = phase === 'error' || phase === 'reconnect_failed' || phase === 'token_expired' || phase === 'backend_end_failed';
+  /** The visitor has not come into the call, and it is time to say so. */
+  const [visitorLate, setVisitorLate] = useState(false);
+  useEffect(() => {
+    if (phase !== 'waiting_for_visitor') return;
+    const timer = setTimeout(() => setVisitorLate(true), VISITOR_JOIN_MS);
+    return () => { clearTimeout(timer); setVisitorLate(false); };
+  }, [phase]);
+
+  const needsOperator = visitorLate || phase === 'error' || phase === 'reconnect_failed' || phase === 'token_expired' || phase === 'backend_end_failed';
   useEffect(() => { if (needsOperator) onAttention?.(); }, [needsOperator, onAttention]);
 
   // The call's time runs from when the visitor is in it, over reconnects.
@@ -495,10 +518,11 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           // lost for good. The visitor may still be on the line, so the
           // operator is offered to join again.
           const lost = reason === undefined;
+          const next: Phase = lost ? 'reconnect_failed' : reason === DUPLICATE_IDENTITY ? 'elsewhere' : 'visitor_disconnected';
           const over = (cur: Phase) =>
             cur === 'ending' || cur === 'ended_by_operator' || cur === 'ended_by_visitor' || cur === 'backend_end_failed' || cur === 'error';
           if (lost) setErrorCode((cur) => cur ?? 'reconnect_failed');
-          setPhase((cur) => (over(cur) ? cur : lost ? 'reconnect_failed' : 'visitor_disconnected'));
+          setPhase((cur) => (over(cur) ? cur : next));
         }
         stopMicAnalyser();
       });
@@ -743,6 +767,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       phase === 'reconnect_failed' ||
       phase === 'token_expired' ||
       phase === 'visitor_disconnected' ||
+      phase === 'elsewhere' ||
       phase === 'error';
     // Joining again: the console stays until that is answered.
     if (!terminal || reconnecting) return;
@@ -752,11 +777,11 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       phase === 'backend_end_failed' ? 6000
       : phase === 'reconnect_failed' || phase === 'token_expired' ? RECONNECT_OFFER_MS
       : phase === 'visitor_disconnected' ? 2500
-      : phase === 'error' ? 4000
+      : phase === 'error' || phase === 'elsewhere' ? 4000
       : 1600;
     const t = setTimeout(() => {
       firedEndedRef.current = true;
-      try { onEndedConfirmedRef.current?.(); } catch { /* noop */ }
+      try { onEndedConfirmedRef.current?.(phase === 'elsewhere'); } catch { /* noop */ }
     }, delay);
     return () => clearTimeout(t);
   }, [phase, reconnecting]);
@@ -767,7 +792,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   const showEndedOverlay =
     phase === 'ended_by_operator' || phase === 'ended_by_visitor' ||
     phase === 'backend_end_failed' || phase === 'token_expired' ||
-    phase === 'reconnect_failed' || phase === 'visitor_disconnected';
+    phase === 'reconnect_failed' || phase === 'visitor_disconnected' || phase === 'elsewhere';
 
   const phaseLabel: string = t(`callCenter.console.phase.${phase}` as never);
   const qualityLabel: string = t(`callCenter.console.quality.${quality}` as never);
@@ -931,7 +956,9 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
               <AlertTriangle className={cn('h-5 w-5 mx-auto',
                 phase === 'backend_end_failed' || phase === 'reconnect_failed' || phase === 'token_expired' ? 'text-warning' : 'text-call-stage-foreground/80')} />
               <div className="text-sm font-medium">{phaseLabel}</div>
-              {errorCode && <div className="text-xs text-call-stage-foreground/80">{humanError(errorCode)}</div>}
+              {phase === 'elsewhere'
+                ? <div className="text-xs text-call-stage-foreground/80">{t('callCenter.console.elsewhere')}</div>
+                : errorCode && <div className="text-xs text-call-stage-foreground/80">{humanError(errorCode)}</div>}
               <div className="flex flex-wrap justify-center gap-2">
                 {phase === 'backend_end_failed' && (
                   <Button size="sm" variant="secondary" onClick={retryBackendEnd} disabled={endRetrying}>
@@ -993,6 +1020,13 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
             </p>
           ))}
         </div>
+      )}
+
+      {visitorLate && (
+        <p role="status" className="flex items-start gap-1.5 bg-call-stage/60 px-4 pt-2 text-xs text-warning">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          {t('callCenter.console.visitorLate')}
+        </p>
       )}
 
       {/* Controls — ONE toolbar for the whole call: media, recording,

@@ -214,7 +214,8 @@ private struct TrendCard: View {
         let value: Int
         var id: Date { date }
         /// Where the day is drawn: a moment of it, never a calendar unit, which the chart would
-        /// count in the Mac's own time zone while the server's days are UTC.
+        /// count in the Mac's own time zone. The server's day is a date's name, read and written in
+        /// UTC here whatever zone the server counted it in (`AnalyticsRange`).
         var middle: Date { AnalyticsFormat.middle(of: date) }
     }
 

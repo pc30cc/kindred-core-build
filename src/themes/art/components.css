@@ -1096,23 +1096,11 @@
   padding-inline-end: 2.75rem;
 }
 
-/* Footer buttons: an even gap in either direction (the default's space-x
-   margins sit on the wrong side in RTL). Auto margins a page set stay. */
-:root[data-panel-family="art"] :where([data-slot="dialog-footer"]).sm\:space-x-2,
-:root[data-panel-family="art"] :where([data-slot="sheet-footer"]).sm\:space-x-2 {
-  gap: 0.5rem;
-}
-
+/* Footer buttons: a wider gap on a wide screen. */
 @media (min-width: 640px) {
-  :root[data-panel-family="art"] :where([data-slot="dialog-footer"]).sm\:space-x-2,
-  :root[data-panel-family="art"] :where([data-slot="sheet-footer"]).sm\:space-x-2 {
+  :root[data-panel-family="art"] :where([data-slot="dialog-footer"]).flex-col-reverse,
+  :root[data-panel-family="art"] :where([data-slot="sheet-footer"]).flex-col-reverse {
     gap: 0.625rem;
-  }
-
-  :root[data-panel-family="art"] :where([data-slot="dialog-footer"]).sm\:space-x-2 > :not([class*="-auto"]),
-  :root[data-panel-family="art"] :where([data-slot="sheet-footer"]).sm\:space-x-2 > :not([class*="-auto"]) {
-    margin-left: 0;
-    margin-right: 0;
   }
 }
 

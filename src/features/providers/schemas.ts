@@ -68,6 +68,12 @@ export interface ProviderTypeSchema {
   description: string;
   vendors: ProviderVendor[];
   allowWorkspaceOverride: boolean;
+  /**
+   * Nothing on the server reads this type's platform setting
+   * (`default_<type>_provider`): its vendors are listed and what is saved
+   * stays, but none can be activated and the page says so.
+   */
+  notInUse?: boolean;
 }
 
 // =============================================
@@ -1994,6 +2000,15 @@ export const PROVIDER_SCHEMAS: Record<string, ProviderTypeSchema> = {
     vendors: mapTilesVendors, allowWorkspaceOverride: true,
   },
 };
+
+const TYPES_NOT_IN_USE = [
+  'database', 'search', 'notification', 'cache', 'feature_flag', 'widget', 'captcha', 'geo_enrichment', 'map_tiles',
+];
+for (const type of TYPES_NOT_IN_USE) {
+  const schema = PROVIDER_SCHEMAS[type];
+  schema.notInUse = true;
+  schema.vendors = schema.vendors.map((vendor) => ({ ...vendor, comingSoon: true }));
+}
 
 export function getSchemaForType(type: string): ProviderTypeSchema | undefined {
   return PROVIDER_SCHEMAS[type];

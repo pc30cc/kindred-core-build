@@ -39,6 +39,7 @@ interface Chain {
   select(): Chain;
   eq(): Chain;
   in(): Chain;
+  or(): Promise<{ data: unknown[]; error: null }>;
   maybeSingle(): Promise<{ data: Record<string, unknown>; error: null }>;
   single(): Promise<{ data: Record<string, unknown>; error: null }>;
   insert(row: unknown): Chain;
@@ -87,6 +88,8 @@ const sbMock = {
       _row: {
         id: "call-1",
         workspace_id: "11111111-1111-1111-1111-111111111111",
+        // The member's own row, read from workspace_members.
+        role: "agent",
         provider: "livekit",
         provider_room_id: "room-1",
         call_type: "audio",
@@ -98,6 +101,8 @@ const sbMock = {
       select() { return chain; },
       eq() { return chain; },
       in() { return chain; },
+      // role_permissions: this workspace set nothing.
+      or: async () => ({ data: [], error: null }),
       maybeSingle: async () => ({ data: chain._row, error: null }),
       single: async () => ({ data: { ...chain._row, id: "call-new" }, error: null }),
       insert(row: unknown) { insertedRows.push(row); return chain; },

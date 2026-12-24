@@ -337,8 +337,6 @@ accountRouter.post('/avatar', async (req, res) => {
 
     const sb = getServiceClient(config);
 
-    await cleanupPreviousAvatar(config, user.id, existingProfile);
-
     // KEY ONLY. `avatar_url` is explicitly cleared rather than left alone:
     // a URL written under a previous primary must not survive next to the
     // key that replaces it, or a reader falling back to it would keep
@@ -366,6 +364,8 @@ accountRouter.post('/avatar', async (req, res) => {
       return res.status(500).json({ error: 'Avatar uploaded but profile row was not updated' });
     }
     publishCacheInvalidation([`user:${user.id}`]);
+    // The previous photo goes only once nothing names it any more.
+    await cleanupPreviousAvatar(config, user.id, existingProfile);
 
     return res.json({
       success: true,
@@ -386,19 +386,21 @@ accountRouter.delete('/avatar', async (req, res) => {
     const user = (req as AuthedRequest).authUser;
     const sb = getServiceClient(config);
 
-    const { data: prevProfile } = await sb
+    const { data: prevProfile, error: readError } = await sb
       .from('profiles')
       .select('avatar_url, avatar_storage_key')
       .eq('id', user.id)
       .maybeSingle();
+    if (readError) throw readError;
 
-    await cleanupPreviousAvatar(config, user.id, prevProfile as Pick<ProfileRow, 'avatar_url' | 'avatar_storage_key'> | null);
-
-    await sb
+    const { error: saveError } = await sb
       .from('profiles')
       .update({ avatar_url: null, avatar_storage_key: null, updated_at: new Date().toISOString() })
       .eq('id', user.id);
+    if (saveError) throw saveError;
     publishCacheInvalidation([`user:${user.id}`]);
+    // The file goes only once the profile no longer names it.
+    await cleanupPreviousAvatar(config, user.id, prevProfile as Pick<ProfileRow, 'avatar_url' | 'avatar_storage_key'> | null);
 
     return res.json({ success: true });
   } catch (err: unknown) {
@@ -834,6 +836,25 @@ accountRouter.get('/security/login-history', async (req, res) => {
 // icon uploaded before this migration is still found and deleted when
 // replaced/removed; new uploads never produce that shape again.
 
+/**
+ * Best-effort delete of an icon's stored file. logo_storage_key (184) is
+ * authoritative when present; only a row from before that column existed
+ * falls back to parsing logo_url for the legacy branding/<id>/... marker.
+ */
+async function deleteIconFile(
+  config: ServerConfig,
+  workspaceId: string,
+  branding: { logo_url?: string | null; logo_storage_key?: string | null } | null,
+): Promise<void> {
+  if (branding?.logo_storage_key) {
+    await deleteForOwner(config, { kind: 'workspace', workspaceId }, branding.logo_storage_key).catch(() => undefined);
+    return;
+  }
+  const url = branding?.logo_url;
+  const at = url ? url.indexOf(`/branding/${workspaceId}/`) : -1;
+  if (url && at >= 0) await deleteFile(config, workspaceId, url.slice(at + 1), { allowLegacyKey: true }).catch(() => undefined);
+}
+
 const workspaceIconSchema = z.object({
   workspaceId: z.string().uuid(),
   data: z.string().min(10),
@@ -890,33 +911,11 @@ accountRouter.post('/workspace-icon', async (req, res) => {
 
     const sb = getServiceClient(config);
 
-    // Best-effort cleanup of the previous icon. logo_storage_key (184) is
-    // authoritative when present; only a row from before that column
-    // existed falls back to parsing logo_url for the legacy
-    // branding/<id>/... marker.
     const { data: prevBranding } = await sb
       .from('workspace_branding')
       .select('logo_url, logo_storage_key')
       .eq('workspace_id', workspaceId)
       .maybeSingle();
-    const prevKey = prevBranding?.logo_storage_key;
-    if (prevKey && typeof prevKey === 'string') {
-      if (prevKey !== fileKey) {
-        await deleteForOwner(config, { kind: 'workspace', workspaceId }, prevKey).catch(() => undefined);
-      }
-    } else {
-      const prev = prevBranding?.logo_url;
-      if (prev && typeof prev === 'string') {
-        const legacyMarker = `/branding/${workspaceId}/`;
-        const legacyIdx = prev.indexOf(legacyMarker);
-        if (legacyIdx >= 0) {
-          const oldKey = prev.slice(legacyIdx + 1);
-          if (oldKey) {
-            await deleteFile(config, workspaceId, oldKey, { allowLegacyKey: true }).catch(() => undefined);
-          }
-        }
-      }
-    }
 
     const { error: saveError } = await sb
       .from('workspace_branding')
@@ -930,6 +929,8 @@ accountRouter.post('/workspace-icon', async (req, res) => {
       return res.status(500).json({ error: 'Icon uploaded but workspace update failed' });
     }
     publishCacheInvalidation([`widget:${workspaceId}`]);
+    // The previous icon goes only once nothing names it any more.
+    if (prevBranding?.logo_storage_key !== fileKey) await deleteIconFile(config, workspaceId, prevBranding);
 
     return res.json({
       success: true,
@@ -951,31 +952,21 @@ accountRouter.delete('/workspace-icon', async (req, res) => {
     if (!(await authorizeWorkspaceAccessFor(req, res, user.id, workspaceId, { manage: true }))) return;
 
     const sb = getServiceClient(config);
-    const { data: prevBranding } = await sb
+    const { data: prevBranding, error: readError } = await sb
       .from('workspace_branding')
       .select('logo_url, logo_storage_key')
       .eq('workspace_id', workspaceId)
       .maybeSingle();
-    const prevKey = prevBranding?.logo_storage_key;
-    if (prevKey && typeof prevKey === 'string') {
-      await deleteForOwner(config, { kind: 'workspace', workspaceId }, prevKey).catch(() => undefined);
-    } else {
-      const prev = prevBranding?.logo_url;
-      if (prev && typeof prev === 'string') {
-        const legacyMarker = `/branding/${workspaceId}/`;
-        const legacyIdx = prev.indexOf(legacyMarker);
-        if (legacyIdx >= 0) {
-          const oldKey = prev.slice(legacyIdx + 1);
-          if (oldKey) await deleteFile(config, workspaceId, oldKey, { allowLegacyKey: true }).catch(() => undefined);
-        }
-      }
-    }
+    if (readError) throw readError;
 
-    await sb
+    const { error: saveError } = await sb
       .from('workspace_branding')
       .update({ logo_url: null, logo_storage_key: null, updated_at: new Date().toISOString() })
       .eq('workspace_id', workspaceId);
+    if (saveError) throw saveError;
     publishCacheInvalidation([`widget:${workspaceId}`]);
+    // The file goes only once the workspace no longer names it.
+    await deleteIconFile(config, workspaceId, prevBranding);
 
     return res.json({ success: true });
   } catch (err: unknown) {

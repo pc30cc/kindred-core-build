@@ -78,6 +78,8 @@ adminSecurityRouter.post('/blocked-ips', async (req, res) => {
     reason: parsed.data.reason,
     blocked_by: (req as { adminUser?: { id?: string } }).adminUser?.id ?? null,
   });
+  // One row per address: it is blocked already.
+  if (error?.code === '23505') return res.status(409).json({ error: 'ip_already_blocked' });
   if (error) return res.status(500).json({ error: error.message });
   // Every API process answers from a snapshot of the list
   // (ipBlockMiddleware): make them all reload it now.

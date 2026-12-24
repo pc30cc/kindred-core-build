@@ -11292,6 +11292,8 @@ const fa: TranslationKeys = {
       empty: 'هیچ رویداد جایگزینی ثبت نشده است',
     },
     panel: {
+      settingsLoadFailed: 'تنظیمات ذخیره‌شده خوانده نشد؛ تا خوانده نشود چیزی قابل ویرایش نیست.',
+      retry: 'تلاش دوباره',
       tabs: {
         overview: 'نمای کلی',
         vendors: 'سرویس‌ها و کلیدها',

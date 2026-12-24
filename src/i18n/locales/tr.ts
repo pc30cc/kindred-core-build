@@ -11294,6 +11294,8 @@ const tr: TranslationKeys = {
       empty: 'Kayıtlı yedek olayı yok',
     },
     panel: {
+      settingsLoadFailed: 'Kayıtlı ayarlar yüklenemedi; yüklenene kadar düzenleme yapılamaz.',
+      retry: 'Tekrar dene',
       tabs: {
         overview: 'Genel bakış',
         vendors: 'Sağlayıcılar ve anahtarlar',

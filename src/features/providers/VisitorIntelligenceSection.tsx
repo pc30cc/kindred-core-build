@@ -17,6 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { MapPin, Map as MapIcon, ShieldCheck, Cloud, Server, Power, AlertTriangle, CheckCircle2, ArrowRightLeft } from 'lucide-react';
 import { getGlobalDefaultProvider } from '@/providers';
 import { getVendorSchema } from './schemas';
+import { SettingsUnread } from './SettingsUnread';
 
 type Deployment = 'selfhosted' | 'external' | 'builtin' | 'disabled' | 'unknown';
 
@@ -134,14 +135,27 @@ function ComboCard({
 }
 
 export function VisitorIntelligenceSection() {
-  const { data: geoCfg } = useQuery({
+  const geo = useQuery({
     queryKey: ['global-provider', 'geo_enrichment'],
     queryFn: () => getGlobalDefaultProvider('geo_enrichment'),
   });
-  const { data: mapCfg } = useQuery({
+  const map = useQuery({
     queryKey: ['global-provider', 'map_tiles'],
     queryFn: () => getGlobalDefaultProvider('map_tiles'),
   });
+
+  const geoCfg = geo.data;
+  const mapCfg = map.data;
+  if (geoCfg === undefined || mapCfg === undefined) {
+    const unread = [geo, map].filter((q) => q.data === undefined);
+    return (
+      <SettingsUnread
+        failed={unread.some((q) => q.isError)}
+        retrying={unread.some((q) => q.isFetching)}
+        onRetry={() => unread.forEach((q) => void q.refetch())}
+      />
+    );
+  }
 
   // Geo: when nothing is set, system uses centroid fallback automatically.
   const geoVendorName = geoCfg?.provider_name ?? 'centroid';

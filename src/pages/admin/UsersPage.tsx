@@ -462,6 +462,18 @@ export default function AdminUsersPage() {
   );
 }
 
+/**
+ * The edit form's phone, as read. `opened_phone` is the number it started
+ * from, null while that is not known: the field is not editable until it is.
+ */
+function phoneFields(read: { phone: string | null; country: string | null } | undefined, fallbackCountry: string) {
+  return {
+    phone: read?.phone || '',
+    phone_country: countryFromE164(read?.phone) || read?.country || fallbackCountry,
+    opened_phone: read ? read.phone || '' : null,
+  };
+}
+
 /* ─── User Detail View ─── */
 function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void }) {
   const { t, dir } = useTranslation();
@@ -500,16 +512,14 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
   // The phone country: Iran in the Iranian edition whatever the dashboard's
   // language, never Iran outside it (src/lib/phone-countries.ts).
   const { edition } = useEdition();
+  const phoneCountry = defaultPhoneCountry(uiLocale, edition);
   const [editForm, setEditForm] = useState({
     full_name: '',
     email: '',
     company_name: '',
     website_domain: '',
     preferred_locale: '',
-    phone: '',
-    phone_country: defaultPhoneCountry(uiLocale, edition),
-    /** The number the form opened with; null while it was not known, and then it is not editable. */
-    opened_phone: null as string | null,
+    ...phoneFields(undefined, phoneCountry),
   });
   // The deletion is waited for minutes: only a page still open is left at its end.
   const mountedRef = useRef(true);
@@ -534,13 +544,15 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       company_name: pr?.company_name || '',
       website_domain: pr?.website_domain || '',
       preferred_locale: pr?.preferred_locale || '',
-      phone: phoneState?.phone || '',
-      phone_country:
-        countryFromE164(phoneState?.phone) || phoneState?.country || defaultPhoneCountry(uiLocale, edition),
-      opened_phone: phoneState ? phoneState.phone || '' : null,
+      ...phoneFields(phoneState, phoneCountry),
     });
     setEditDialog(true);
   };
+  // A number read while the form is open fills its field: nobody could type there before.
+  useEffect(() => {
+    if (!editDialog || !phoneState) return;
+    setEditForm(f => (f.opened_phone === null ? { ...f, ...phoneFields(phoneState, phoneCountry) } : f));
+  }, [editDialog, phoneState, phoneCountry]);
 
   // Get auth status (banned, etc.)
   const { data: authStatus, refetch: refetchStatus } = useQuery({

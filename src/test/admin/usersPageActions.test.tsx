@@ -3,7 +3,7 @@
  *   - the row's keyboard shortcut is the row's own: Enter on its copy button
  *     copies;
  *   - saving a user writes the phone only when the admin changed it from what
- *     the form opened with, and a number not read yet is not editable;
+ *     the form opened with, and the field waits for the number to be read;
  *   - a deletion that ends after the admin left the page leaves them where
  *     they are;
  *   - the plan card: a plan that could not be read is no "no subscription",
@@ -106,13 +106,15 @@ describe('the phone in the edit form', () => {
     return screen.findByRole('dialog');
   };
 
-  it('opened before the number was read: not editable, and saving leaves it alone', async () => {
+  it('opened before the number was read: not editable until it is, and saving leaves it alone', async () => {
     let answer = (_: unknown) => {};
     phone = new Promise((r) => { answer = r; });
     open(`/admin/users?user=${ID}`);
     const dialog = await edit();
     expect(phoneField(dialog)).toBeDisabled();
     await act(async () => { answer({ phone: '+905551112233', country: 'TR', verified: true }); });
+    await waitFor(() => expect(phoneField(dialog)).toBeEnabled());
+    expect(phoneField(dialog).value).toBe('+905551112233');
     fireEvent.click(within(dialog).getByRole('button', { name: u.saveChanges }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith(u.userUpdated));
     expect(calls).toEqual([`PATCH /admin/users/${ID}/profile`]);

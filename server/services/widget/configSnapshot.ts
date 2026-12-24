@@ -713,7 +713,7 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
           return {
             enabled: policy.available,
             mode: policy.mode as string,
-            ...(policy.available && !policy.stopAfterConversation ? { duringConversation: true } : {}),
+            ...(policy.available && !policy.stopAfterConversation ? { duringConversation: true as const } : {}),
           };
         },
         () => ({ enabled: false, mode: 'off' }),

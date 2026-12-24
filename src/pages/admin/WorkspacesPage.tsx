@@ -417,7 +417,10 @@ function WorkspaceRow({ w, onOpen, onDelete }: { w: AdminWorkspaceRow; onOpen: (
             imageClassName="h-full w-full object-cover"
           />
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold">{w.name}</p>
+            <div className="flex min-w-0 items-center gap-2">
+              <p className="truncate text-sm font-semibold">{w.name}</p>
+              {w.status === 'deleting' && <StatusPill tone="danger" icon={Loader2}>{t('admin.workspacesPage.ui.deleting')}</StatusPill>}
+            </div>
             <code className="text-[11px] text-muted-foreground" dir="ltr" data-latin-digits="">{w.slug}</code>
           </div>
         </div>

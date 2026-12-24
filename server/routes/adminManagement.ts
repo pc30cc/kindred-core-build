@@ -42,7 +42,7 @@ import { invalidateSignupPolicyCache } from '../services/auth/signupPolicy.js';
 import { invalidateSignupPlanCache } from '../services/billing/signupPlan.js';
 import { isParseableDate } from '../lib/dateInput.js';
 import { readCountedPage } from '../lib/pageParams.js';
-import { ilikeExact } from '../utils/ilike.js';
+import { ilikeExact, likeLiteral } from '../utils/ilike.js';
 import {
   attachUserDetailFaces, attachUserListFaces, attachWorkspaceDetailFaces, attachWorkspaceListFaces,
 } from '../services/admin/userFaces.js';
@@ -113,7 +113,7 @@ adminManagementRouter.get('/users', async (req, res) => {
     _actor_user_id: actorId,
     _limit: parsed.data.limit,
     _offset: parsed.data.offset,
-    _search: parsed.data.search,
+    _search: likeLiteral(parsed.data.search),
     _sort: parsed.data.sort,
     _phone_status: parsed.data.phoneStatus,
   });
@@ -132,7 +132,7 @@ adminManagementRouter.get('/users/count', async (req, res) => {
   const sb = getServiceClient(config);
   const { data, error } = await sb.rpc('admin_count_profiles', {
     _actor_user_id: actorId,
-    _search: search,
+    _search: likeLiteral(search),
     _phone_status: phoneStatus,
   });
   if (error) return res.status(500).json({ error: error.message });
@@ -365,7 +365,7 @@ adminManagementRouter.get('/workspaces', async (req, res) => {
     _actor_user_id: actorId,
     _limit: parsed.data.limit,
     _offset: parsed.data.offset,
-    _search: parsed.data.search,
+    _search: likeLiteral(parsed.data.search),
     _sort: parsed.data.sort,
     _phone_status: parsed.data.phoneStatus,
   });
@@ -384,7 +384,7 @@ adminManagementRouter.get('/workspaces/count', async (req, res) => {
   const sb = getServiceClient(config);
   const { data, error } = await sb.rpc('admin_count_workspaces', {
     _actor_user_id: actorId,
-    _search: search,
+    _search: likeLiteral(search),
     _phone_status: phoneStatus,
   });
   if (error) return res.status(500).json({ error: error.message });
@@ -566,7 +566,7 @@ adminManagementRouter.get('/audit-logs', async (req, res) => {
     query = query.lt('created_at', end.toISOString());
   }
   if (q.search) {
-    const s = q.search.replace(/[%,]/g, ' ');
+    const s = likeLiteral(q.search.replace(/[,()]/g, ' '));
     query = query.or(`action.ilike.%${s}%,entity_type.ilike.%${s}%,ip_address.ilike.%${s}%`);
   }
 

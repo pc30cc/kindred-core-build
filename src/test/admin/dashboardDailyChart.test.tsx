@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
+import fa from '@/i18n/locales/fa';
 
 const zone = vi.hoisted(() => { const before = process.env.TZ; process.env.TZ = 'Asia/Tehran'; return { before }; });
 const chart = vi.hoisted(() => ({ data: [] as Array<{ label: string; conversations: number }> }));
@@ -59,5 +60,15 @@ describe('the daily chart', () => {
     );
     fireEvent.click(await screen.findByRole('radio', { name: en.admin.dashboard.ranges['7d'] }));
     await waitFor(() => expect(chart.data.map((d) => [d.label, d.conversations])).toEqual([['Dec 21', 100], ['Dec 22', 30], ['Dec 23', 1]]));
+  });
+
+  it('names the days of the Persian calendar in Persian', async () => {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <I18nProvider initialLocale="fa" initialTranslations={fa as never}><MemoryRouter><AdminDashboardPage /></MemoryRouter></I18nProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click((await screen.findAllByRole('radio', { name: fa.admin.dashboard.ranges['7d'] })).at(-1)!);
+    await waitFor(() => expect(chart.data.map((d) => d.label)).toEqual(['۳۰ آذر', '۱ دی', '۲ دی']));
   });
 });

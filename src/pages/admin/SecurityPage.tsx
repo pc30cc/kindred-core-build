@@ -47,7 +47,10 @@ export default function AdminSecurityPage() {
   };
 
   const handleBlockIP = () => {
-    if (!blockIPInput.trim() || !blockReason.trim()) return;
+    if (!blockIPInput.trim() || !blockReason.trim()) {
+      toast.error(t('admin.security.blocklist.bothNeeded'));
+      return;
+    }
     blockIP.mutate({ ip: blockIPInput.trim(), reason: blockReason.trim() }, {
       onSuccess: () => {
         setBlockIPInput('');

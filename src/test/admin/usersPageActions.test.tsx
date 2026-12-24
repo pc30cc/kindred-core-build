@@ -107,6 +107,17 @@ it('Enter on the copy button is the button\'s, Enter on the row opens the user',
   await waitFor(() => expect(where()).toBe(`/admin/users?user=${ID}`));
 });
 
+it('the edit form of someone with no language chosen says so', async () => {
+  const chosen = PROFILE.preferred_locale;
+  (PROFILE as { preferred_locale: string | null }).preferred_locale = null;
+  try {
+    open(`/admin/users?user=${ID}`);
+    await screen.findAllByText(PROFILE.full_name);
+    fireEvent.click((await screen.findAllByRole('button', { name: u.editUser }))[0]);
+    expect((await screen.findByRole('combobox', { name: u.preferredLocale })).textContent).toBe(u.localeNotSet);
+  } finally { PROFILE.preferred_locale = chosen; }
+});
+
 describe('the phone in the edit form', () => {
   const phoneField = (dialog: HTMLElement) =>
     within(dialog).getByText(u.phoneNumber).parentElement!.querySelector('input')!;

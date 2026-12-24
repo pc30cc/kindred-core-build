@@ -1279,8 +1279,8 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
             {canSwitchLanguage && (
             <div className="space-y-1.5 sm:col-span-2">
               <label className="text-xs font-medium text-muted-foreground">{t('admin.users.preferredLocale')}</label>
-              <Select value={editForm.preferred_locale || allowedLocales[0] || 'en'} onValueChange={v => setEditForm(f => ({ ...f, preferred_locale: v }))}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+              <Select value={editForm.preferred_locale} onValueChange={v => setEditForm(f => ({ ...f, preferred_locale: v }))}>
+                <SelectTrigger aria-label={t('admin.users.preferredLocale')}><SelectValue placeholder={t('admin.users.localeNotSet')} /></SelectTrigger>
                 <SelectContent>
                   {allowedLocales.map((loc) => (
                     <SelectItem key={loc} value={loc}>{localeName(loc)}</SelectItem>

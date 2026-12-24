@@ -53,7 +53,7 @@ describe('the canonical backfill', () => {
     tables.seo_crawl_url_membership.push(...['own', 'own-both', 'own-failed', 'running'].map((id) => ({ crawl_id: id, url_id: 'u', state: 'new' })));
     const before = structuredClone(tables.seo_crawl_summaries);
 
-    expect(await runCanonicalBackfill(config, 25)).toEqual({ crawlsProcessed: 0, crawlsRemaining: 0, results: [] });
+    expect(await runCanonicalBackfill(config, 25)).toEqual({ crawlsProcessed: 0, crawlsRemaining: 0, observationsCreated: 0, results: [] });
     expect(tables.seo_crawl_summaries).toEqual(before);
     expect(tables.seo_backfill_state).toEqual([]);
   });
@@ -66,6 +66,8 @@ describe('the canonical backfill', () => {
     const first = await runCanonicalBackfill(config, 2);
     expect(first.results.map((r) => [r.crawlId, r.status, r.pagesProcessed])).toEqual([['z-old', 'completed', 1], ['a-newer', 'completed', 1]]);
     expect(first.crawlsRemaining).toBe(1);
+    expect(first.observationsCreated).toBe(first.results.reduce((sum, r) => sum + r.observationsCreated, 0));
+    expect(first.observationsCreated).toBe(2);
     expect(tables.seo_crawl_summaries.find((s) => s.crawl_id === 'z-old')).toMatchObject({ urls_discovered: 5, urls_crawled: 4, urls_failed: 1 });
     expect(await runCanonicalBackfill(config, 2)).toMatchObject({ crawlsProcessed: 1, crawlsRemaining: 0 });
     expect(await runCanonicalBackfill(config, 2)).toMatchObject({ crawlsProcessed: 0, crawlsRemaining: 0 });

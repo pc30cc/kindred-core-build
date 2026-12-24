@@ -152,16 +152,18 @@ export default function AdminAuditLogsPage() {
         )}
       >
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
-          <div className="relative sm:col-span-2">
-            <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <div className="flex gap-2 sm:col-span-2" role="search">
             <Input
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && applySearch()}
               onBlur={applySearch}
               placeholder={t('admin.audit.searchPlaceholder')}
-              className="ps-9"
+              className="min-w-0 flex-1"
             />
+            <Button variant="outline" size="icon" className="h-10 w-10 shrink-0" onClick={applySearch} aria-label={t('admin.audit.searchGo')} title={t('admin.audit.searchGo')}>
+              <Search className="h-4 w-4" />
+            </Button>
           </div>
 
           <Select value={action || ALL} onValueChange={(v) => { setAction(v === ALL ? '' : v); setPage(0); }}>

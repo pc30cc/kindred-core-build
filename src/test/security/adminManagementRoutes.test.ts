@@ -16,6 +16,8 @@ import crypto from 'node:crypto';
 
 type Row = Record<string, unknown>;
 const db: Record<string, Row[]> = {};
+/** The search text the list and count functions were asked with. */
+const listed: unknown[] = [];
 
 interface ThenableResult<T> {
   then: (resolve: (v: { data: T; error: { message: string } | null }) => void) => void;
@@ -164,8 +166,10 @@ vi.mock('../../../server/supabase.js', () => ({
         // actor id, not something client-controlled or absent.
         const isAdmin = (db.user_roles || []).some((r) => r.user_id === args._actor_user_id && r.role === 'admin');
         if (!isAdmin) return { data: null, error: { message: 'Not authorized' } };
+        listed.push(args._search);
         return { data: [], error: null };
       }
+      if (name === 'admin_count_profiles' || name === 'admin_count_workspaces') { listed.push(args._search); return { data: 0, error: null }; }
       if (name === 'admin_delete_workspace') {
         const isAdmin = (db.user_roles || []).some((r) => r.user_id === args._actor_user_id && r.role === 'admin');
         if (!isAdmin) return { data: null, error: { message: 'Not authorized' } };
@@ -409,6 +413,14 @@ describe('platform admin management routes — authorization', () => {
     const res = await call('POST', `/api/admin/management/users/${ORDINARY_USER}/roles`, 'ordinary-token', { role: 'admin' });
     expect(res.status).toBe(403);
     expect((db.user_roles || []).some((r) => r.user_id === ORDINARY_USER)).toBe(false);
+  });
+
+  it('what is typed in a search stands for itself, wildcards included', async () => {
+    listed.length = 0;
+    for (const path of ['users', 'users/count', 'workspaces', 'workspaces/count']) {
+      expect((await call('GET', `/api/admin/management/${path}?search=${encodeURIComponent('50%_a\\b')}`, 'admin-token')).status, path).toBe(200);
+    }
+    expect(listed).toEqual(Array(4).fill('50\\%\\_a\\\\b'));
   });
 
   it('a real platform admin can list users and workspaces', async () => {

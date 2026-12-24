@@ -46,6 +46,7 @@ interface QueryBuilder extends PromiseLike<SelectResult> {
   select(cols?: string): QueryBuilder;
   eq(col: string, val: unknown): QueryBuilder;
   lt(col: string, val: unknown): QueryBuilder;
+  in(col: string, vals: unknown[]): QueryBuilder;
   order(col: string, opts?: { ascending?: boolean }): QueryBuilder;
   limit(n: number): QueryBuilder;
   maybeSingle(): Promise<{ data: Record<string, unknown> | null; error: PgErrorLike | null }>;
@@ -112,6 +113,7 @@ function makePgServiceClient(pg: PgTestClient) {
       select(cols?: string) { state.cols = cols || '*'; return builder; },
       eq(col: string, val: unknown) { state.wheres.push(`${col} = $${addParam(val)}`); return builder; },
       lt(col: string, val: unknown) { state.wheres.push(`${col} < $${addParam(val)}`); return builder; },
+      in(col: string, vals: unknown[]) { state.wheres.push(`${col} = ANY($${addParam(vals)})`); return builder; },
       order(col: string, opts?: { ascending?: boolean }) { state.order = col; state.asc = opts?.ascending !== false; return builder; },
       limit(n: number) { state.lim = n; return builder; },
       maybeSingle: async () => {
@@ -512,6 +514,9 @@ suite('Generic Verification Core — Super Admin settings (real PostgreSQL + rea
     expect(res.status).toBe(200);
     expect(res.json.rows.length).toBeGreaterThanOrEqual(1);
     expect(res.json.rows.every((r) => r.purpose === 'signup_email')).toBe(true);
+    // Who changed it, by name and address.
+    const who = await db.query(`SELECT full_name, email FROM public.profiles WHERE id = $1`, [res.json.rows[0].actorProfileId]);
+    expect(res.json.rows[0]).toMatchObject({ actorName: who.rows[0].full_name || null, actorEmail: who.rows[0].email });
   });
 
   // ── Template preview: no send, no challenge ──────────────────────────

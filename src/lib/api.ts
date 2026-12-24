@@ -1366,7 +1366,7 @@ export function getSeoStorageMetrics() {
 }
 
 export function runSeoStorageBackfill(maxCrawls = 25) {
-  return retentionJson<{ result: { crawlsProcessed: number; urlsCreated: number; membershipsCreated: number } }>(
+  return retentionJson<{ result: { crawlsProcessed: number; crawlsRemaining: number; observationsCreated: number } }>(
     '/seo-storage/backfill',
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ maxCrawls }) },
   );

@@ -73,6 +73,8 @@ export interface AdminWorkspaceRow {
   logo_url?: string | null;
   owner_full_name?: string | null;
   owner_avatar_url?: string | null;
+  /** 'deleting' from the moment its deletion was asked for. */
+  status?: string | null;
 }
 
 export function useAdminProfiles(

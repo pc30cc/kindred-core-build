@@ -16,6 +16,8 @@
  *   - End call calls backend first (with timeout), then disconnects;
  *     surfaces backend failure with Retry.
  *   - Token expiry → manual Reconnect (single safe retry via accept).
+ *   - Joining again keeps the operator's choice: a microphone or a camera
+ *     they switched off stays off until they turn it on.
  *
  * STRICT:
  *   - Never renders or logs the operator token.
@@ -201,6 +203,10 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   const [showDevices, setShowDevices] = useState(false);
   const [showDebug, setShowDebug] = useState(false);
 
+  // What the operator last chose for each device, over every room of the call.
+  // One that did not open is still wanted, and tried again.
+  const wantMicRef = useRef(true);
+  const wantCamRef = useRef(true);
   const roomRef = useRef<Room | null>(null);
   const lkRef = useRef<LiveKitModule | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -407,8 +413,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       // Open the devices while the room connects: one prompt, and the
       // handshake no longer waits for it. Untaken tracks are stopped below.
       const precaptured = precaptureLocalMedia(room, {
-        audio: selectedMic ? { deviceId: selectedMic } : true,
-        video: wantVideo ? (selectedCam ? { deviceId: selectedCam } : true) : false,
+        audio: wantMicRef.current && (selectedMic ? { deviceId: selectedMic } : true),
+        video: wantVideo && wantCamRef.current && (selectedCam ? { deviceId: selectedCam } : true),
       });
       const RoomEvent = LK.RoomEvent;
 
@@ -546,6 +552,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       // Mic and camera publish together. A device the early capture could not
       // open falls back to the original call, which fails the way it always did.
       const micStep = async (): Promise<boolean> => {
+        if (!wantMicRef.current) { setMicOn(false); return true; }
         try {
           const pub = await publishPrecaptured(room, precaptured, 'audio', LK.Track.Source.Microphone);
           if (!pub && !left()) await room.localParticipant.setMicrophoneEnabled(true, selectedMic ? { deviceId: selectedMic } : undefined);
@@ -561,6 +568,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
         return true;
       };
       const camStep = async (): Promise<void> => {
+        if (!wantCamRef.current) { setCamOn(false); return; }
         try {
           const pub = await publishPrecaptured(room, precaptured, 'video', LK.Track.Source.Camera);
           if (!pub && !left()) await room.localParticipant.setCameraEnabled(true, selectedCam ? { deviceId: selectedCam } : undefined);
@@ -606,21 +614,23 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   const toggleMic = useCallback(async () => {
     const room = roomRef.current; if (!room) return;
     const next = !micOn;
+    wantMicRef.current = next;
     try {
-      await room.localParticipant.setMicrophoneEnabled(next);
+      await room.localParticipant.setMicrophoneEnabled(next, next && selectedMic ? { deviceId: selectedMic } : undefined);
       setMicOn(next);
       setMicNotice(null);
       if (next && !micAnalyserRef.current) meterMic(room);
     } catch (e: unknown) {
       if (next) setMicNotice(thrown(e).name === 'NotAllowedError' ? 'microphone_permission_denied' : 'microphone_unavailable');
     }
-  }, [micOn, meterMic]);
+  }, [micOn, meterMic, selectedMic]);
 
   const toggleCam = useCallback(async () => {
     const room = roomRef.current; if (!room) return;
     const next = !camOn;
+    wantCamRef.current = next;
     try {
-      await room.localParticipant.setCameraEnabled(next);
+      await room.localParticipant.setCameraEnabled(next, next && selectedCam ? { deviceId: selectedCam } : undefined);
       setCamOn(next);
       setCamNotice(null);
       if (next) {
@@ -634,7 +644,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       // The call goes on without the camera, as it does when it starts so.
       if (next) setCamNotice(cameraNotice(e));
     }
-  }, [camOn]);
+  }, [camOn, selectedCam]);
 
   const switchMic = useCallback(async (deviceId: string) => {
     setSelectedMic(deviceId);

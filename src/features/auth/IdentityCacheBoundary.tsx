@@ -12,6 +12,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './AuthContext';
 import { clearEffectiveEntitlementsCache } from '@/hooks/useEntitlements';
 import { clearComposerDrafts } from '@/lib/composerDrafts';
+import { invalidateClientRealtimeCache } from '@/realtime/resolveClientRealtimeProvider';
 
 export function IdentityCacheBoundary({ children }: { children: React.ReactNode }) {
   const { user, isLoading } = useAuth();
@@ -34,6 +35,9 @@ export function IdentityCacheBoundary({ children }: { children: React.ReactNode 
       clearEffectiveEntitlementsCache();
       // So do the messages this person wrote and did not send.
       clearComposerDrafts();
+      // And the realtime token, minted for them: the server refuses it every
+      // channel of the next person.
+      invalidateClientRealtimeCache();
     }
   }, [identity, isLoading, queryClient]);
 

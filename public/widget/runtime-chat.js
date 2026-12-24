@@ -392,6 +392,8 @@
               // { name, avatar, online } of the operator the thread is
               // assigned to, or null (an older backend sends none).
               assignedOperator: data.assigned_operator || null,
+              // Whether the team has the chat (an older backend does not say).
+              withTeam: data.with_team,
             });
           }
         })
@@ -489,8 +491,9 @@
             var now = typeof getConversationId === 'function' ? getConversationId() : null;
             var late = (now || null) !== (cid || null) && data.conversation_id !== now;
             if (!late && data.conversation_id && onConversation) {
-              // With its status: a fresh thread adopts only a live one.
-              onConversation(data.conversation_id, data.status || null);
+              // With its status: a fresh thread adopts only a live one; and
+              // whether the team has it.
+              onConversation(data.conversation_id, data.status || null, data.with_team);
             }
             if (!late && onMessages && data.messages && data.messages.length > 0) {
               onMessages(data.messages);

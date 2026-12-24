@@ -69,6 +69,7 @@ import { getWidgetAssetName, getManifestDiagnostics } from '../services/widget/m
 import { attachmentPreviewKind, type AttachmentPreviewKind } from '../services/attachmentPreviewKind.js';
 import {
   DEFAULT_WIDGET_SETTINGS,
+  aiAgentWhileTeamIs,
   bootstrapAvailability,
   getQuotaFull,
   getWidgetPlatformSnapshot,
@@ -92,7 +93,7 @@ import {
 import { verifyVisitorPresenceLease } from '../services/visitors/presenceLease.js';
 
 
-import { resolveTrustedNudgeSessionKey } from '../services/widget/aiNudge/session.js';
+import { resolveNudgeVisitKey } from '../services/widget/aiNudge/session.js';
 import { transitionNudgeStatus } from '../services/widget/aiNudge/lifecycle.js';
 import { AI_JOURNEY_MAX_PAGES, type AiJourneyContext, type SmartEvalContext } from '../../src/lib/widget/smartEngine.js';
 import {
@@ -125,6 +126,7 @@ type WidgetScopedRequest = Request & {
   visitorId?: string;
 };
 import { maybeRunAiAssistantAfterVisitorMessage } from '../services/ai-agent/engine.js';
+import { chatIsWithTeam } from '../services/ai-agent/conversationHold.js';
 import { logRun as logAiRun } from '../services/ai-agent/logs.js';
 import { clearAiManagementForPlatformOff, markNeedsHuman, type PlatformOffReason } from '../services/ai-agent/handoffState.js';
 import { resolveVisitorIdentity, readVisitorCookie } from '../services/widget/visitorIdentity.js';
@@ -655,7 +657,10 @@ widgetRouter.get('/availability', widgetRateLimit('poll'), async (req: Request, 
     ]);
     const locale = typeof req.query.locale === 'string' && req.query.locale ? req.query.locale.slice(0, 10) : 'en';
     const availability = await bootstrapAvailability(config, workspaceId, snap, locale, new Date(), quotaFull);
-    return res.json({ availability });
+    // Additive: whether the AI answers with the team as it is now, only for a
+    // workspace where that depends on it ("when operators are offline").
+    const aiAgent = await aiAgentWhileTeamIs(config, snap, () => availability.state);
+    return res.json({ availability, ...(aiAgent ? { ai_agent: aiAgent } : {}) });
   } catch (err) {
     if (err instanceof WidgetConfigBusyError) {
       res.set('Retry-After', '1');
@@ -790,21 +795,18 @@ widgetRouter.post('/nudge/evaluate', widgetRateLimit('nudge'), async (req: Reque
   const parsed = nudgeEvaluateSchema.safeParse(req.body || {});
   if (!parsed.success) return res.json({ decision: 'suppress' }); // fail closed, never surface schema errors to the page
 
-  // Trusted session lineage — derived from the verified widget token's
-  // nonce (enforceWidgetToken, mounted above), never from client-supplied
-  // session_id/visitor_id. This is the ONLY identity that may gate AI
-  // evaluation quota, cooldown, dedup, or AI billing identity for this
-  // feature — see server/services/widget/aiNudge/session.ts.
-  const trustedSessionKey = resolveTrustedNudgeSessionKey(req);
-  if (!trustedSessionKey) return res.json({ decision: 'suppress' }); // fail closed — no verified token context
-
   try {
     const d = parsed.data;
     // Visitor identity: the signed HttpOnly cookie is authoritative, same
-    // precedence as every other widget route. A client-supplied visitor_id
-    // is stored ONLY as a display/analytics column — never used for
-    // enforcement (frequency, dedup, billing all key on trustedSessionKey).
+    // precedence as every other widget route; a client-supplied visitor_id
+    // is never used.
     const visitorId = readVisitorCookie(req as Request, workspaceId)?.v || null;
+    // The visitor's visit, as the server knows it, never client-supplied
+    // session_id/visitor_id. This is the ONLY identity that may gate AI
+    // evaluation quota, cooldown, dedup, or AI billing identity for this
+    // feature — see server/services/widget/aiNudge/session.ts.
+    const trustedSessionKey = await resolveNudgeVisitKey(config, req, workspaceId, visitorId);
+    if (!trustedSessionKey) return res.json({ decision: 'suppress' }); // fail closed — no verified context
     const journey: AiJourneyContext = {
       current: { path: sanitizeNudgePath(d.current.path), title: d.current.title || undefined, ts: Date.now() },
       recentPages: d.recent_pages.map((p) => ({ path: sanitizeNudgePath(p.path), title: p.title || undefined, ts: p.ts })),
@@ -973,6 +975,8 @@ widgetRouter.get('/poll', widgetRateLimit('poll'), async (req: Request, res: Res
       operator_typing: false,
       conversation_id: activeConversationId,
       active_call: activeCall,
+      // The team has the chat: no "thinking" row waits for the AI.
+      with_team: chatIsWithTeam(conv),
     });
   } catch (err) {
     console.error('[widget-poll] Error:', err.message);
@@ -1039,7 +1043,9 @@ widgetRouter.get('/history', widgetRateLimit('poll'), async (req: Request, res: 
   const withReplies = await enrichMessagesWithReplyTo(config, conversationId, enriched);
   const messages = await enrichMessagesWithSender(config, supabase, withReplies, workspaceId);
 
-  return res.json(withOperator ? { messages, assigned_operator: await assignedOperatorP } : { messages });
+  // The team has the chat (see /poll).
+  const with_team = !!ownership.conversation && chatIsWithTeam(ownership.conversation);
+  return res.json(withOperator ? { messages, with_team, assigned_operator: await assignedOperatorP } : { messages, with_team });
 });
 
 /** `{ name, avatar, online }` of an assigned operator, or null (cosmetic: never fails). */

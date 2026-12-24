@@ -482,7 +482,7 @@ export default function MobileConversationPage() {
                 <div className={cn('flex', isOutbound ? 'justify-start' : 'justify-end')}>
                   <div
                     className={cn(
-                      'max-w-[82%] px-3.5 py-2 shadow-[0_1px_2px_hsl(220_40%_20%/0.08)]',
+                      'min-w-0 max-w-[82%] px-3.5 py-2 shadow-[0_1px_2px_hsl(220_40%_20%/0.08)]',
                       isOutbound
                         ? 'rounded-[20px] rounded-es-[6px] bg-primary/15 text-foreground'
                         : 'rounded-[20px] rounded-ee-[6px] bg-card text-foreground',
@@ -501,7 +501,7 @@ export default function MobileConversationPage() {
                       </div>
                     )}
                     {m.body && (
-                      <p data-latin-digits="" className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">
+                      <p dir="auto" data-latin-digits="" className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">
                         {m.body}
                       </p>
                     )}

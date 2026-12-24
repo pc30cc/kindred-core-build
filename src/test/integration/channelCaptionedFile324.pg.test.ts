@@ -147,6 +147,22 @@ suite('a captioned file on a messaging channel (migration 324)', () => {
     }
   });
 
+  it('a repeated request does not call a file undelivered that is on its way, or that the channel took', async () => {
+    const cid = await channelConversation('telegram');
+    const body = { conversation_id: cid, body: 'Here is your invoice', attachment_id: await uploaded(cid), client_message_id: `cm-${randomUUID()}` };
+    expect((await send(body)).body.delivery).toEqual({ accepted: true, result: 'enqueued' });
+    const outcome = () => q(`SELECT metadata->>'channel_delivery' AS outcome FROM public.conversation_messages WHERE conversation_id = $1 AND sender_type = 'agent'`, [cid]);
+    state.apiBase = '';
+    expect((await send(body)).body.delivery).toEqual({ accepted: true, result: 'already_enqueued' });
+    expect(await outcome()).toEqual([{ outcome: null }]);
+
+    // Its job is long gone, and the channel had taken it.
+    await q(`UPDATE public.conversation_messages SET metadata = metadata || '{"channel_delivery":"sent"}' WHERE conversation_id = $1 AND sender_type = 'agent'`, [cid]);
+    await q(`DELETE FROM public.channel_jobs WHERE workspace_id = $1`, [ws]);
+    await send(body);
+    expect(await outcome()).toEqual([{ outcome: 'sent' }]);
+  });
+
   it('an id that is no file of this chat: the text leaves', async () => {
     const cid = await channelConversation('telegram');
     const res = await send({ conversation_id: cid, body: 'Hello', attachment_id: randomUUID() });
@@ -158,12 +174,45 @@ suite('a captioned file on a messaging channel (migration 324)', () => {
   it('a file that cannot leave: its text does, and "send and resolve" keeps the chat open', async () => {
     state.apiBase = '';
     const cid = await channelConversation('telegram');
-    const res = await send({ conversation_id: cid, body: 'Hello', attachment_id: await uploaded(cid), post_send_action: 'resolve' });
+    const body = { conversation_id: cid, body: 'Hello', attachment_id: await uploaded(cid), client_message_id: `cm-${randomUUID()}`, post_send_action: 'resolve' };
+    const res = await send(body);
     expect(res.status).toBe(200);
     expect(res.body.delivery).toEqual({ accepted: false, result: 'base_url_unresolved' });
     expect(await jobs()).toEqual([expect.objectContaining({ job_type: 'telegram_outbound_message', text: 'Hello' })]);
     expect(res.body.post_send).toMatchObject({ changed: false, blocked: 'delivery_failed' });
     expect(await q(`SELECT status::text FROM public.conversations WHERE id = $1`, [cid])).toEqual([{ status: 'open' }]);
+    // The thread says so on the message itself.
+    expect(res.body.message.metadata).toMatchObject({ channel_delivery: 'failed', channel_delivery_error: 'telegram_file' });
+    expect(await q(`SELECT metadata->>'channel_delivery_error' AS code FROM public.conversation_messages WHERE conversation_id = $1 AND sender_type = 'agent'`, [cid]))
+      .toEqual([{ code: 'telegram_file' }]);
+    // Asked again, the answer is the same.
+    expect((await send(body)).body.delivery).toEqual({ accepted: false, result: 'already_enqueued' });
+    expect(await q(`SELECT status::text FROM public.conversations WHERE id = $1`, [cid])).toEqual([{ status: 'open' }]);
+  });
+
+  it('the thread says when its channel takes no replies, and only then', async () => {
+    const cid = await channelConversation('telegram');
+    const thread = async (query = '') => (await request(app).get(`/api/conversations/${cid}/messages${query}`)
+      .set({ Authorization: `Bearer ${token}` })).body as Row;
+    const status = (value: string) => q(`UPDATE public.channel_integrations SET status = $2 WHERE id = $1`, [integrations.telegram, value]);
+    await send({ conversation_id: cid, body: 'Hello' });
+    expect(await thread()).not.toHaveProperty('channel_disconnected');
+    try {
+      await status('disconnected');
+      expect((await thread()).channel_disconnected).toBe(true);
+      expect(await thread(`?before=${encodeURIComponent(new Date().toISOString())}&before_id=${randomUUID()}`)).not.toHaveProperty('channel_disconnected');
+      // One that reported an error still tries to send.
+      await status('error');
+      expect(await thread()).not.toHaveProperty('channel_disconnected');
+    } finally {
+      await status('connected');
+    }
+    // An integration that is gone.
+    await q(`UPDATE public.conversations SET metadata = metadata || jsonb_build_object('channel_integration_id', $2::text) WHERE id = $1`, [cid, randomUUID()]);
+    expect((await thread()).channel_disconnected).toBe(true);
+    // The website's own chat has none.
+    await q(`UPDATE public.conversations SET metadata = '{}' WHERE id = $1`, [cid]);
+    expect(await thread()).not.toHaveProperty('channel_disconnected');
   });
 
   it('only the backend may run the function, and a second run of 324 changes nothing', async () => {

@@ -624,6 +624,7 @@ struct MessageRow: View {
                     }
                 }
 
+                if let undelivered { undeliveredLine(undelivered) }
                 if showsAvatar { metaLine }
             }
             // Which side a bubble sits on is not a reading-order question, so
@@ -765,6 +766,21 @@ struct MessageRow: View {
         // than under the picture.
         .padding(isOutgoing ? .trailing : .leading, avatarGutter)
         .environment(\.layoutDirection, language.layoutDirection)
+    }
+
+    /// Why the customer's channel did not take this reply, when it did not.
+    private var undelivered: String? {
+        isOutgoing ? ChannelDelivery.failureText(message.metadata, language: language) : nil
+    }
+
+    private func undeliveredLine(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.circle.fill")
+            .font(.app(.caption2, .medium))
+            .foregroundStyle(Theme.Palette.danger)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, Theme.Space.xs)
+            .padding(isOutgoing ? .trailing : .leading, avatarGutter)
+            .environment(\.layoutDirection, language.layoutDirection)
     }
 
     /// The width the avatar column takes, including the gap after it.

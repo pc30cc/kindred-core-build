@@ -11,6 +11,10 @@
  * (migration 303) reads every row from its own conversation. Without 303 the
  * window's partial summaries, as before. All give the same shapes.
  *
+ * The preview is the last message, but a line about routing never hides the
+ * visitor's words: see QUEUE_LINES and ASSIGNMENT_LINES (303's function does
+ * the same since migration 438b).
+ *
  * needs_reply / waiting_since follow services/needsReply.ts
  * (computeNeedsReply, computeWaitingSince); 303 does it with
  * conversation_message_turn(), its SQL twin (migration 286).
@@ -18,6 +22,7 @@
 
 import type { ServiceClient } from '../supabase.js';
 import { readRows } from '../lib/pagedRows.js';
+import { attachmentPreviewKind, type AttachmentPreviewKind } from './attachmentPreviewKind.js';
 import { isChannelMenuEvent } from './inboxUnread.js';
 import { isActionableCustomerTurn, isQualifiedCustomerFacingAnswer, type NeedsReplyMessage } from './needsReply.js';
 import { operatorSystemText, withoutPlaceholderNames } from './operatorSystemText.js';
@@ -32,7 +37,7 @@ export interface ListPreview {
   sender_id?: string | null;
   sender_name?: string | null;
   attachment_id?: string | null;
-  attachment_kind?: 'image' | 'audio' | 'video' | 'file' | null;
+  attachment_kind?: AttachmentPreviewKind | null;
   system_kind?: string | null;
   system_meta?: Record<string, unknown> | null;
 }
@@ -59,7 +64,41 @@ export interface ListSummaries {
   waitingSinceByConv: Record<string, string | null>;
 }
 
+/**
+ * What the visitor was told while waiting ("you are in the queue", "nobody is
+ * available"). Never the preview, unless the conversation has nothing else.
+ */
+const QUEUE_LINES: readonly string[] = ['routing_in_queue', 'routing_no_agent_available'];
+/**
+ * Who has the conversation. The preview as any line, but while the last
+ * thing anybody wrote is the visitor's, that is what the team has to see.
+ * Closed, call and rating lines are always the preview.
+ */
+const ASSIGNMENT_LINES: readonly string[] = ['routing_agent_joined', 'conversation_transferred', 'conversation_unassigned'];
+
 type Locale = Parameters<typeof operatorSystemText>[1];
+
+/** What a channel calls a file (Telegram, Bale, WhatsApp…), as the preview's four kinds. */
+const CHANNEL_KINDS: Record<string, AttachmentPreviewKind> = {
+  photo: 'image', image: 'image', sticker: 'image',
+  voice: 'audio', audio: 'audio',
+  video: 'video', video_note: 'video', animation: 'video',
+};
+
+/**
+ * The message's file: `metadata.attachment_id` (the widget and the panel) or
+ * the first of a channel message's `metadata.attachments`, which names its
+ * kind also while the file is on its way or could not be fetched.
+ */
+function fileOf(meta: Record<string, unknown>): { id: string | null; kind: AttachmentPreviewKind | null } {
+  if (meta.attachment_id) return { id: String(meta.attachment_id), kind: null };
+  const first = (Array.isArray(meta.attachments) ? meta.attachments[0] : null) as Record<string, unknown> | null;
+  if (!first || typeof first !== 'object') return { id: null, kind: null };
+  return {
+    id: first.attachmentId ? String(first.attachmentId) : null,
+    kind: CHANNEL_KINDS[String(first.kind ?? '')] ?? attachmentPreviewKind(first.mimeType as string | null | undefined),
+  };
+}
 
 /**
  * The list preview of a message. A system notice's body is written in the
@@ -72,6 +111,7 @@ function previewOf(
   readerLocale: Locale,
 ): ListPreview {
   const isSystem = m.sender_type === 'system';
+  const file = fileOf(meta);
   return {
     body: (isSystem ? operatorSystemText(meta, readerLocale) : null) ?? m.body ?? '',
     created_at: m.created_at,
@@ -80,8 +120,10 @@ function previewOf(
     sender_name: null,
     // A file-only message has an empty body: the list preview must
     // describe the media instead of claiming "no messages yet".
-    attachment_id: meta?.attachment_id ? String(meta.attachment_id) : null,
-    attachment_kind: null,
+    attachment_id: file.id,
+    // The stored file's own type decides (routes/conversations.ts); this is
+    // what the message says of it.
+    attachment_kind: file.kind,
     // Every system notice is stored in English and frozen at insert
     // time, so the preview has to rebuild the sentence from metadata
     // (see shared/systemMessageText.ts). Shipping the whole object
@@ -209,6 +251,9 @@ function summariesFromWindow(msgs: WindowRow[], readerLocale: Locale, source: Li
     source, lastByConv: {}, byConv: {}, unreadByConv: {}, handledBy: {}, needsReplyByConv: {}, waitingSinceByConv: {},
   };
   const agents: Record<string, Set<string>> = {};
+  // Each conversation's newest message of all, without the queue lines, and
+  // without the assignment lines too; and who wrote last (no system line).
+  const newest: Record<string, { any: WindowRow; line?: WindowRow; plain?: WindowRow; wrote?: string }> = {};
   // Rows arrive newest-first: the first conversational turn decides the
   // obligation (computeNeedsReply); while it is owed, the customer turns
   // before it, back to the team's last answer, are the wait
@@ -224,7 +269,13 @@ function summariesFromWindow(msgs: WindowRow[], readerLocale: Locale, source: Li
     const meta = (m.metadata || {}) as Record<string, unknown>;
     if (isChannelMenuEvent(meta)) continue;
 
-    if (!out.lastByConv[cid]) out.lastByConv[cid] = previewOf(m, meta, readerLocale);
+    const of = (newest[cid] ||= { any: m });
+    const kind = m.sender_type === 'system' ? String(meta.kind ?? '') : '';
+    if (!QUEUE_LINES.includes(kind)) {
+      of.line ||= m;
+      if (!ASSIGNMENT_LINES.includes(kind)) of.plain ||= m;
+    }
+    if (m.sender_type !== 'system') of.wrote ||= m.sender_type;
     if (m.sender_type === 'agent' && m.sender_id) (agents[cid] ||= new Set<string>()).add(String(m.sender_id));
 
     if (isQualifiedCustomerFacingAnswer(m)) {
@@ -245,6 +296,10 @@ function summariesFromWindow(msgs: WindowRow[], readerLocale: Locale, source: Li
     if (m.sender_type !== 'contact') continue;
     if (!out.byConv[cid]) out.byConv[cid] = { body: m.body ?? '', created_at: m.created_at, seen_at: m.seen_at ?? null };
     if (!m.seen_at) out.unreadByConv[cid] = (out.unreadByConv[cid] ?? 0) + 1;
+  }
+  for (const [cid, of] of Object.entries(newest)) {
+    const last = (of.wrote === 'contact' ? of.plain : of.line) ?? of.any;
+    out.lastByConv[cid] = previewOf(last, (last.metadata || {}) as Record<string, unknown>, readerLocale);
   }
   // Sorted, as 303 sorts them: the same answer whichever way it was read.
   for (const [cid, set] of Object.entries(agents)) out.handledBy[cid] = Array.from(set).sort();

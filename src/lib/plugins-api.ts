@@ -145,6 +145,21 @@ export interface TelegramStatus {
   } | null;
 }
 
+/** What a check found (telegramDiagnosticsView); `reason` alone when there is nothing to check. */
+export interface ChannelDiagnosticsReport {
+  connected: boolean;
+  reason?: string;
+  probeStatus?: string;
+  probeError?: string | null;
+  webhookUrl?: string | null;
+  expectedWebhookUrl?: string | null;
+  webhookMatches?: boolean;
+  pendingUpdateCount?: number;
+  lastErrorMessage?: string | null;
+  lastErrorAt?: string | null;
+  integrationStatus?: string;
+}
+
 export interface TelegramProfilePatch {
   name?: string;
   short_description?: string;
@@ -311,7 +326,7 @@ export const pluginsApi = {
     ),
 
   telegramDiagnostics: (workspaceId: string, provider = 'telegram') =>
-    jsonFetch<Record<string, unknown>>(`/api/plugins/bot/${provider}/diagnostics`, {
+    jsonFetch<ChannelDiagnosticsReport>(`/api/plugins/bot/${provider}/diagnostics`, {
       method: 'POST',
       body: JSON.stringify({ workspace_id: workspaceId }),
     }),

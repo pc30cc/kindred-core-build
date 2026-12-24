@@ -31,6 +31,7 @@ import { Avatar, AvatarImage } from '@/components/ui/avatar';
 import { OperatorAvatarFallback } from '@/components/ui/operator-avatar-fallback';
 import { cn } from '@/lib/utils';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { PreviewWords } from '@/components/inbox/PreviewWords';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
 import { useTeamPresence, presenceMap } from '@/hooks/useTeamPresence';
@@ -64,7 +65,7 @@ function clock(sec: number): string {
 }
 
 export default function TeamChatPanel() {
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
   const { user } = useAuth();
   const workspace = useCurrentWorkspace();
   const [search, setSearch] = useState('');
@@ -302,15 +303,16 @@ export default function TeamChatPanel() {
                           viewerIsCaller={user?.id ? lastCall.caller_id === user.id : !!c.last_message?.outgoing}
                         />
                       ) : (
-                        <span className="text-[11.5px] text-muted-foreground truncate">
-                          {c.last_message
+                        <span className="min-w-0 text-[11.5px] text-muted-foreground truncate">
+                          {c.last_message?.body
+                            ? <PreviewWords prefix={c.last_message.outgoing ? `${t('inbox.you') || 'You'}:` : ''}>{c.last_message.body}</PreviewWords>
+                            : c.last_message
                             ? (c.last_message.outgoing ? `${t('inbox.you') || 'You'}: ` : '')
-                              + (c.last_message.body
-                                || (c.last_message.attachment_kind === 'image' ? (t('inbox.previewImage') || 'Photo')
+                              + (c.last_message.attachment_kind === 'image' ? (t('inbox.previewImage') || 'Photo')
                                   : c.last_message.attachment_kind === 'audio' ? (t('inbox.previewAudio') || 'Voice message')
                                   : c.last_message.attachment_kind === 'video' ? (t('inbox.previewVideo') || 'Video')
                                   : c.last_message.attachment_kind ? (t('inbox.previewFile') || 'File')
-                                  : ''))
+                                  : '')
                             : c.role}
                         </span>
                       )}
@@ -455,7 +457,7 @@ export default function TeamChatPanel() {
                         ) : (
                           <div className={cn('flex', mine ? 'justify-end' : 'justify-start', grouped ? 'mt-0.5' : 'mt-3')}>
                             <div data-inbox="bubble" data-from={mine ? 'agent' : 'contact'} className={cn(
-                              'max-w-[75%] rounded-2xl px-3.5 py-2 text-[13px] leading-relaxed shadow-sm',
+                              'min-w-0 max-w-[75%] rounded-2xl px-3.5 py-2 text-[13px] leading-relaxed shadow-sm',
                               mine
                                 ? 'bg-primary text-primary-foreground rounded-ee-md'
                                 : 'bg-card border border-border text-foreground rounded-es-md',
@@ -497,7 +499,7 @@ export default function TeamChatPanel() {
                     <div className="flex-1 min-w-0">
                       <div className="text-[12px] font-medium text-foreground truncate">{att.fileName}</div>
                       <div className="text-[10px] text-muted-foreground flex items-center gap-1.5">
-                        <span>{humanSize(att.sizeBytes)}</span>
+                        <span>{humanSize(att.sizeBytes, locale)}</span>
                         <span className="opacity-40">•</span>
                         <span className={cn(
                           att.status === 'error' ? 'text-destructive'

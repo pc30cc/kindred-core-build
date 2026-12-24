@@ -110,7 +110,10 @@ export function getCompanyFromMetadata(c: Contact): string | null {
  * it or this one has a confirmed one: the server keeps it in the metadata
  * (server/services/widget/claimedIdentity.ts). Null when there is none.
  */
-export function getUnconfirmedIdentifier(c: Contact, field: 'email' | 'phone'): string | null {
+export function getUnconfirmedIdentifier(
+  c: { email?: string | null; phone?: string | null; metadata?: unknown },
+  field: 'email' | 'phone',
+): string | null {
   const meta = (c.metadata ?? {}) as Record<string, unknown>;
   const norm = (v: string) => (field === 'email' ? v.trim().toLowerCase() : v.replace(/[^0-9+]/g, ''));
   const own = norm(c[field] ?? '');

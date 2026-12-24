@@ -136,7 +136,10 @@ for a `team_call` row.
 Other answers: `401` without a session, `403 forbidden` for the wrong side
 (the caller calling accept), `404 not_found`, `503
 entitlement_status_unavailable` when the plan (`team_calls`, voice, video)
-or the Voice & Video switches cannot be read. The `403
+or the Voice & Video switches cannot be read. A placement whose room cannot
+be made ends the call as `failed` and answers `503 provider_unreachable` when
+the call server did not answer ("try again" in the panel), `503
+provider_not_ready` when it is not set up. The `403
 upgrade_required` adds `capability` and `reason` (`plan` | `runtime`); the
 `422` adds `reason`, `max`, `used`. The apps show each of these as a failed
 call.
@@ -425,7 +428,9 @@ uncounted time.
   hang-up needs the session. A ring here is left to the member's other tabs
   and phones.
 - Ending follows the apps' rule: the caller hangs up (`/hangup`); the callee
-  declines while it rings and hangs up once its answer went through.
+  declines while it rings and hangs up once its answer went through. A member
+  the server takes out of the room (suspended or removed during the call) sees
+  the call over at once, from the room itself (`onRemoved`).
 - Missed: one toast across the member's open tabs (the push is the phones'):
   the tabs claim the call over a BroadcastChannel (`team-call-missed:<user>`,
   keyed by call id, each claim saying whether its tab is visible;

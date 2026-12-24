@@ -101,6 +101,7 @@ const WS = '22222222-2222-4222-8222-222222222222';
 const A = '00000000-0000-4000-8000-00000000000a';
 const B = '00000000-0000-4000-8000-00000000000b';
 const LEAD = '00000000-0000-4000-8000-00000000000c';
+const VIEWER = '00000000-0000-4000-8000-00000000000d';
 const PLATFORM_ADMIN = '00000000-0000-4000-8000-0000000000ff';
 const CONFIG = { supabaseUrl: 'https://x.supabase.co', supabaseAnonKey: 'a', supabaseServiceRoleKey: 'SERVICE_KEY' };
 
@@ -170,6 +171,21 @@ beforeEach(() => {
   invalidatePlatformCallCenterCache();
   invalidateLiveKitConfigCache();
   clearEntitlementCache();
+});
+
+describe('the capabilities say what this member may do with a call', () => {
+  it.each([
+    ['a viewer', VIEWER, false, false], ['an operator', A, true, false], ['a team lead', LEAD, true, true], ['a platform admin', PLATFORM_ADMIN, true, false],
+  ])('%s', async (_who, user, operate, declineForAll) => {
+    db.workspace_members.push({ workspace_id: WS, user_id: VIEWER, role: 'viewer' });
+    const caps = await as(user).get<Dict>(`/api/call-center/capabilities?workspaceId=${WS}`);
+    expect(caps.status).toBe(200);
+    expect(caps.body).toMatchObject({ viewer_may_operate: operate, viewer_may_decline_for_all: declineForAll });
+    // As the actions themselves answer: a waiting call nobody has.
+    const id = waitingCall();
+    const declined = await post(user, id, 'reject');
+    expect([declined.status, callRow(id).state === 'pending']).toEqual(declineForAll ? [200, false] : [403, true]);
+  });
 });
 
 describe('recording follows every switch above it', () => {

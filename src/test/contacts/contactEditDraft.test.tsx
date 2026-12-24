@@ -7,7 +7,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { Contact } from '@/types/models';
 
-vi.mock('@/i18n', () => ({ useI18n: () => ({ t: (k: string) => k, dir: 'ltr' }) }));
+vi.mock('@/i18n', () => {
+  const i18n = () => ({ t: (k: string) => k, dir: 'ltr' });
+  return { useI18n: i18n, useTranslation: i18n };
+});
 
 import { ContactEditDialog } from '@/features/contacts/ContactEditDialog';
 

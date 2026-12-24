@@ -29,7 +29,7 @@ vi.mock('@playwright/test', () => ({ chromium: { launch: async () => {
       return {
         on: () => {}, close: async () => { end(new Error('Target page, context or browser has been closed')); pages.delete(end); },
         storageState: async () => ({ cookies: [], origins: [] }),
-        newPage: async () => ({ setDefaultTimeout: () => {}, isClosed: () => false, waitForLoadState: async () => {},
+        newPage: async () => ({ on: () => {}, setDefaultTimeout: () => {}, isClosed: () => false, waitForLoadState: async () => {},
           goto: (url: string) => Promise.race([world.open(url), closed]) }),
       };
     },

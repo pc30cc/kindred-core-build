@@ -52,6 +52,7 @@ vi.mock('@/hooks/useCallCenter', () => ({
     isLoading: false,
   }),
   useCallCenterOverview: () => ({ data: undefined }),
+  useCallCenterCapabilities: () => ({ data: undefined }),
   useCallCenterSettings: () => ({ data: undefined }),
   useCallCenterCallbacks: () => ({ data: { callbacks: state.callbacks }, isFetching: false, refetch: vi.fn(), dataUpdatedAt: 0 }),
 }));

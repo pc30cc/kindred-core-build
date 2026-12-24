@@ -152,9 +152,9 @@ function OverviewTab() {
           hint={
             <>
               {t('admin.voiceVideo.overview.fallback')}:{' '}
-              <bdi>
-                {cp.fallback_policy} → {cp.secondary_provider}
-              </bdi>
+              {cp.fallback_policy === 'strict'
+                ? t('admin.voiceVideo.control.strict')
+                : <>{t('admin.voiceVideo.control.lenient')} · <bdi>{cp.secondary_provider}</bdi></>}
             </>
           }
         />

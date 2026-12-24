@@ -69,7 +69,8 @@ function IncomingCard({ session, ctx }: { session: TeamCallSession; ctx: TeamCal
       aria-describedby="team-call-ring-kind"
       data-team-call="ringing"
       data-call-surface=""
-      className="fixed inset-x-0 top-4 z-[200] mx-auto w-[min(92vw,380px)] rounded-2xl border border-border bg-card p-4 text-card-foreground shadow-elevated ring-1 ring-foreground/10 animate-in fade-in slide-in-from-top-2"
+      // Over the toasts too (sonner's 999999999): on a phone both are at the top.
+      className="fixed inset-x-0 top-4 z-[1000000000] mx-auto w-[min(92vw,380px)] rounded-2xl border border-border bg-card p-4 text-card-foreground shadow-elevated ring-1 ring-foreground/10 animate-in fade-in slide-in-from-top-2"
     >
       <div className="flex items-center gap-3">
         <div className="relative shrink-0">
@@ -211,7 +212,7 @@ function CallWindow({ session, ctx }: { session: TeamCallSession; ctx: TeamCallC
   // A video call whose camera cannot open (none here, in use, refused) goes
   // on as a voice call: a connect that failed would leave the room and so
   // end the call for both.
-  const live = useLiveKitCall({ publishMic: true, publishCamera: session.withCamera, cameraOptional: true });
+  const live = useLiveKitCall({ publishMic: true, publishCamera: session.withCamera, cameraOptional: true, onRemoved: ctx.removedFromRoom });
   const [expanded, setExpanded] = useState(video);
   const [outputId, setOutputId] = useState('');
   const phaseRef = useRef(session.phase);
@@ -285,7 +286,7 @@ function CallWindow({ session, ctx }: { session: TeamCallSession; ctx: TeamCallC
     }
   })();
   const over = session.phase === 'ended';
-  const remoteVideo = live.remote.some((r) => !!r.videoTrack);
+  const theyAreIn = live.remote.length > 0;
   const showVideoStage = video && expanded && !over;
 
   return (
@@ -330,8 +331,8 @@ function CallWindow({ session, ctx }: { session: TeamCallSession; ctx: TeamCallC
           stage, which also plays the colleague's voice. */}
       {!over && (showVideoStage ? (
         <div className="relative aspect-video w-full bg-call-stage">
-          {remoteVideo ? (
-            <VideoCallStage remote={live.remote} size="large" />
+          {theyAreIn ? (
+            <VideoCallStage remote={live.remote} size="large" face={<PeerAvatar session={session} className="h-20 w-20" />} />
           ) : (
             <div className="absolute inset-0">
               <AudioCallStage remote={live.remote} face={<PeerAvatar session={session} className="relative h-20 w-20" />} />

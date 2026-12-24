@@ -386,6 +386,19 @@ describe('GET /api/admin/calls/control-plane', () => {
   });
 });
 
+describe('PUT /api/admin/calls/control-plane, /livekit and /agora', () => {
+  it.each([
+    ['control-plane', { max_participants: 500 }, /^max_participants: /],
+    ['livekit', { rtc_url: 'nope' }, /^rtc_url: /],
+    ['agora', { webhook_url: 'nope' }, /^webhook_url: /],
+  ])('%s: a refusal names the field and what is wrong, as a sentence', async (path, body, says) => {
+    const res = await request(app(withKey)).put(`/api/admin/calls/${path}`).send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(says);
+    expect(res.body.error).not.toMatch(/[[{]/);
+  });
+});
+
 describe('PUT /api/admin/calls/rtc-endpoints', () => {
   const put = (body: unknown, config: unknown = withKey) =>
     request(app(config)).put('/api/admin/calls/rtc-endpoints').send(body as object);

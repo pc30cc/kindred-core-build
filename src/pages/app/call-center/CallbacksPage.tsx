@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { callCenterApi, callbackMatchesSearch, callbackReference, type CallbackRequest } from '@/lib/call-center-api';
 import { useQueryClient } from '@tanstack/react-query';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
@@ -22,7 +22,12 @@ import { copyText } from '@/lib/clipboard';
 import { formatRelative } from '@/lib/date';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation } from '@/i18n';
-import { callbackStatusLabel } from '@/features/calls/callLabels';
+import { callActionErrorMessage, callbackStatusLabel } from '@/features/calls/callLabels';
+import { toLatinDigits } from '@/lib/persian-digits';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { MetricTile, StatusChip, type Tone } from '@/features/calls/callCenterUi';
 import { useVisitorNetworkBatchBySession, type VisitorNetworkProfile } from '@/hooks/useVisitorNetwork';
 import { useGeoEnrichmentRealtime } from '@/hooks/useGeoEnrichmentRealtime';
@@ -93,13 +98,15 @@ function CallbackRow({
   c,
   onAction,
   onComplete,
+  onCancel,
   highlight,
   rowRef,
   profile,
 }: {
   c: CallbackRequest;
-  onAction: (id: string, fn: 'assignCallback' | 'cancelCallback') => void;
+  onAction: (id: string, fn: 'assignCallback') => void;
   onComplete: (c: CallbackRequest) => void;
+  onCancel: (c: CallbackRequest) => void;
   highlight?: boolean;
   rowRef?: (el: HTMLDivElement | null) => void;
   /** Pre-fetched by the page in ONE batched request — never fetched per row. */
@@ -124,8 +131,8 @@ function CallbackRow({
   const isOpen = c.status === 'requested' || c.status === 'in_progress' || c.status === 'scheduled';
   const resolutionNote: string | undefined = meta.resolution_note;
 
-  async function copy(value: string, copied: string) {
-    if (await copyText(value)) toast({ title: copied, description: value });
+  async function copy(value: string, copied: string, shown: ReactNode = value) {
+    if (await copyText(value)) toast({ title: copied, description: shown });
     else toast({ title: t('common.copyFailed'), variant: 'destructive' });
   }
 
@@ -153,8 +160,12 @@ function CallbackRow({
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-semibold truncate">{name}</span>
               <StatusPill status={c.status} />
-              <Badge variant="outline" className="text-[10px] font-mono cursor-pointer hover:bg-muted" onClick={() => copy(ref, t('callCenter.callbacks.referenceCopied'))}>
-                #{ref} <Copy className="h-2.5 w-2.5 ms-1" />
+              <Badge
+                variant="outline"
+                className="text-[10px] font-mono cursor-pointer hover:bg-muted"
+                onClick={() => copy(ref, t('callCenter.callbacks.referenceCopied'), <bdi data-latin-digits>{ref}</bdi>)}
+              >
+                <bdi data-latin-digits>#{ref}</bdi> <Copy className="h-2.5 w-2.5 ms-1" />
               </Badge>
             </div>
             {subject !== '—' && (
@@ -171,7 +182,7 @@ function CallbackRow({
               {c.contact_phone && (
                 <div className="inline-flex items-center gap-1.5 bg-muted/60 hover:bg-muted rounded-md px-2.5 py-1.5 border">
                   <PhoneCall className="h-3.5 w-3.5 text-primary shrink-0" />
-                  <a href={`tel:${c.contact_phone}`} dir="ltr" className="text-sm font-semibold tracking-wide text-foreground tabular-nums hover:text-primary">
+                  <a href={`tel:${toLatinDigits(c.contact_phone)}`} dir="ltr" className="text-sm font-semibold tracking-wide text-foreground tabular-nums hover:text-primary">
                     {c.contact_phone}
                   </a>
                   <button
@@ -231,7 +242,7 @@ function CallbackRow({
         <div className="flex flex-wrap gap-2 mt-3 justify-end">
           {c.contact_phone && isOpen && (
             <Button size="sm" variant="outline" asChild>
-              <a href={`tel:${c.contact_phone}`}><PhoneCall className="h-3.5 w-3.5 me-1" />{t('callCenter.callbacks.dial')}</a>
+              <a href={`tel:${toLatinDigits(c.contact_phone)}`}><PhoneCall className="h-3.5 w-3.5 me-1" />{t('callCenter.callbacks.dial')}</a>
             </Button>
           )}
           {c.contact_email && isOpen && (
@@ -250,7 +261,7 @@ function CallbackRow({
             </Button>
           )}
           {isOpen && (
-            <Button size="sm" variant="ghost" onClick={() => onAction(c.id, 'cancelCallback')}>
+            <Button size="sm" variant="ghost" onClick={() => onCancel(c)}>
               <XCircle className="h-3.5 w-3.5 me-1" />{t('callCenter.callbacks.cancel')}
             </Button>
           )}
@@ -279,6 +290,7 @@ export default function CallbacksPage() {
   const [searchParams] = useSearchParams();
   const focusId = searchParams.get('focus');
   const [completeTarget, setCompleteTarget] = useState<CallbackRequest | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<CallbackRequest | null>(null);
   const [completeNote, setCompleteNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -290,7 +302,7 @@ export default function CallbacksPage() {
       title: t('callCenter.callbacks.actionFailed'),
       description: handled
         ? t('callCenter.callbacks.alreadyHandled')
-        : (e instanceof Error && e.message) || t('callCenter.callbacks.tryAgain'),
+        : callActionErrorMessage(t, e),
       variant: 'destructive',
     });
     qc.invalidateQueries({ queryKey: ['call-center', 'callbacks'] });
@@ -461,6 +473,7 @@ export default function CallbacksPage() {
                   key={c.id}
                   c={c}
                   onAction={act}
+                  onCancel={setCancelTarget}
                   onComplete={(cb) => { setCompleteTarget(cb); setCompleteNote(''); }}
                   highlight={focusId === c.id}
                   rowRef={(el) => { rowRefs.current[c.id] = el; }}
@@ -520,6 +533,26 @@ export default function CallbacksPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* It stands beside Complete and cannot be taken back: asked about first. */}
+      <AlertDialog open={!!cancelTarget} onOpenChange={(open) => { if (!open) setCancelTarget(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('callCenter.callbacks.cancelTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {cancelTarget && t('callCenter.callbacks.cancelDesc', {
+                name: callbackMeta(cancelTarget).name || cancelTarget.contact_phone || cancelTarget.contact_email || t('callCenter.callbacks.thisVisitor'),
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('callCenter.callbacks.cancelKeep')}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { if (cancelTarget) void act(cancelTarget.id, 'cancelCallback'); }}>
+              {t('callCenter.callbacks.cancelConfirm')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

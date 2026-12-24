@@ -223,3 +223,10 @@ export class CallProviderNotReadyError extends Error {
     this.name = 'CallProviderNotReadyError';
   }
 }
+
+/**
+ * The provider is configured, but its server did not answer. A kind of
+ * "not ready" (same `name`), so whoever does not tell the two apart goes on
+ * as before.
+ */
+export class CallProviderUnreachableError extends CallProviderNotReadyError {}

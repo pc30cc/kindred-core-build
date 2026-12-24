@@ -15,18 +15,22 @@
  *   3. enqueue the durable `<provider>_outbound_media` job the Channels
  *      Worker already knows how to execute.
  *
- * The signed URL is scoped to a single attachment id and expires quickly.
+ * The signed URL is scoped to a single attachment id and expires: in hours
+ * where the provider fetches it, in a week where the message carries the link.
  */
 
 import crypto from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { botJobType, enqueueChannelJob } from './jobs.js';
-import { isBotProvider } from '../../../shared/channels/botProviders.js';
+import { findBotProvider, isBotProvider } from '../../../shared/channels/botProviders.js';
 import { resolveSelfApiBaseUrl } from '../calls/rtcResolver.js';
 import { platformSigningSecret } from '../../lib/platformSecret.js';
 
 const URL_TTL_SECONDS = 60 * 60 * 6; // 6h — plenty for retries, short enough to be safe.
+// Where the link itself is what the customer gets, they open it when they read
+// the message, which may be days later.
+const WRITTEN_LINK_TTL_SECONDS = 60 * 60 * 24 * 7;
 
 function secret(): Buffer {
   const base = platformSigningSecret() || process.env.WIDGET_SIGNING_SECRET || '';
@@ -94,6 +98,16 @@ export async function enqueueOutboundMediaIfChannelConversation(
   const chatId = metadata.channel_chat_id as string | undefined;
   if (!integrationId || !chatId) return 'not_a_channel_conversation';
 
+  // First: a repeated request must not call a file that is on its way unable to leave.
+  const { data: existing } = await sb
+    .from('channel_jobs')
+    .select('id')
+    .in('job_type', [botJobType(provider, 'outbound_message'), botJobType(provider, 'outbound_media')])
+    .filter('payload->>message_id', 'eq', input.messageId)
+    .limit(1)
+    .maybeSingle();
+  if (existing) return 'already_enqueued';
+
   const { data: att } = await sb
     .from('conversation_attachments')
     .select('id, workspace_id, mime_type, file_name, status')
@@ -107,21 +121,13 @@ export async function enqueueOutboundMediaIfChannelConversation(
   const apiBase = await resolveSelfApiBaseUrl(config, input.req);
   if (!apiBase || !/^https?:\/\//i.test(apiBase)) return 'base_url_unresolved';
 
-  const exp = Math.floor(Date.now() / 1000) + URL_TTL_SECONDS;
+  const exp = Math.floor(Date.now() / 1000)
+    + (findBotProvider(provider)?.writesFileLinks ? WRITTEN_LINK_TTL_SECONDS : URL_TTL_SECONDS);
   const sig = signAttachmentAccess(att.id as string, exp);
   // Relative path is stored too: the worker can rebuild the URL against its
   // own internal base if the absolute host becomes unreachable later.
   const path = `/api/conversation-attachments/${att.id}/public?exp=${exp}&sig=${sig}`;
   const url = `${apiBase.replace(/\/+$/, '')}${path}`;
-
-  const { data: existing } = await sb
-    .from('channel_jobs')
-    .select('id')
-    .in('job_type', [botJobType(provider, 'outbound_message'), botJobType(provider, 'outbound_media')])
-    .filter('payload->>message_id', 'eq', input.messageId)
-    .limit(1)
-    .maybeSingle();
-  if (existing) return 'already_enqueued';
 
   try {
     await enqueueChannelJob(sb, {

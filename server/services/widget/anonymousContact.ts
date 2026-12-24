@@ -95,8 +95,6 @@ export interface EnsureVisitorContactInput {
   name?: string | null;
   email?: string | null;
   phone?: string | null;
-  /** Called when a contact was made for the visitor (not when one of theirs was found). */
-  onCreated?: () => void;
 }
 
 function errorMessage(err: unknown): string {
@@ -176,7 +174,6 @@ export async function ensureVisitorContact(
     }
     const createdId = (created as { id?: string } | null)?.id ?? null;
     if (createdId) {
-      input.onCreated?.();
       await linkContactToSessions(sb, workspaceId, createdId, visitorId, input.sessionId || null);
     }
     return createdId;

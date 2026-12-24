@@ -1,4 +1,5 @@
 import { explicitAiResponder } from './aiReply.js';
+import { FrameWidgetAdapter, detectFrameWidget } from './frameWidgets.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Page, Locator } from '@playwright/test';
 import type { BridgeIdentity, BridgeSelectors } from '../../shared/widgetBridge.js';
@@ -210,7 +211,7 @@ export function raychatFieldValue(hint: string, identity: BridgeIdentity, type =
  * (retopi.com, 2026-12-23): then press the button itself. A click that timed
  * out was never made, so nothing is pressed twice.
  */
-const pressCovered = (button: Locator) => button.click({ timeout: 1500 })
+export const pressCovered = (button: Locator) => button.click({ timeout: 1500 })
   .catch(() => button.dispatchEvent('click', undefined, { timeout: 1500 }));
 
 export class RaychatAdapter implements BridgeAdapter {
@@ -351,7 +352,7 @@ async function typeLikeVisitor(field: Locator, value: string) {
  * option is that prompt). Owner, 2026-12-18: pick one and send. A list still
  * on its prompt gets its first real option; a list already set is left.
  */
-async function pickDepartments(form: Locator) {
+export async function pickDepartments(form: Locator) {
   const lists = form.locator('select');
   const count = await lists.count();
   for (let i = 0; i < count; i++) {
@@ -673,9 +674,9 @@ export const goftinoLoaderFallback = () => {
 export const WIDGET_TRACE_CHECK = 16;
 /** Any sign of a chat widget this worker knows, or of a tag manager that may add one. */
 export const pageHasWidgetTrace = () => {
-  const g = globalThis as unknown as { document: { documentElement: { outerHTML: string } }; Goftino?: unknown; Raychat?: unknown; $crisp?: unknown; google_tag_manager?: unknown };
-  if (g.Goftino || g.Raychat || g.$crisp || g.google_tag_manager) return true;
-  return /goftino|raychat|crisp\.chat|googletagmanager\.com\/gtm\.js|data-home-action|widget\/loader/i.test(g.document.documentElement.outerHTML);
+  const g = globalThis as unknown as { document: { documentElement: { outerHTML: string } }; Goftino?: unknown; Raychat?: unknown; $crisp?: unknown; Tawk_API?: unknown; smartsupp?: unknown; google_tag_manager?: unknown };
+  if (g.Goftino || g.Raychat || g.$crisp || g.Tawk_API || g.smartsupp || g.google_tag_manager) return true;
+  return /goftino|raychat|crisp\.chat|gapify|chatwoot|mu\.chat|muchat|tawk\.to|smartsupp|googletagmanager\.com\/gtm\.js|data-home-action|widget\/loader/i.test(g.document.documentElement.outerHTML);
 };
 
 export async function makeAdapter(page: Page, provider: BridgeProvider, selectors: BridgeSelectors, allowed: readonly BridgeAllowedProvider[] = bridgeProviders): Promise<BridgeAdapter> {
@@ -731,6 +732,11 @@ export async function makeAdapter(page: Page, provider: BridgeProvider, selector
     }
     if ((provider === 'auto' || provider === 'crisp') && await page.evaluate(() => Boolean((globalThis as unknown as { $crisp?: unknown }).$crisp))) {
       if (allowed.includes('crisp')) return identified(new CrispAdapter(page), 'crisp');
+      blocked = true;
+    }
+    const framed = await page.evaluate(detectFrameWidget).catch(() => null);
+    if (framed && (provider === 'auto' || provider === framed)) {
+      if (allowed.includes(framed)) return identified(new FrameWidgetAdapter(page, framed), framed);
       blocked = true;
     }
     if (provider === 'auto' || provider === 'webyar') {

@@ -15,10 +15,12 @@ import { toast } from '@/hooks/use-toast';
 
 const API_BASE = RESOLVED_API_BASE || '';
 
-export function humanSize(n: number): string {
-  if (n < 1024) return n + ' B';
-  if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
-  return (n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0) + ' MB';
+/** A file's size, its unit in the page's language as storage amounts have it (src/lib/storageUnits.ts). */
+export function humanSize(n: number, locale: string): string {
+  const [byte, kilo, mega] = locale.startsWith('fa') ? ['بایت', 'کیلوبایت', 'مگابایت'] : ['B', 'KB', 'MB'];
+  if (n < 1024) return `${n} ${byte}`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} ${kilo}`;
+  return `${(n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} ${mega}`;
 }
 
 /** Operator-side stream proxy — session auth + workspace membership. */
@@ -376,6 +378,7 @@ export function MessageAttachmentView({
   t: (key: string) => string;
   isAgent?: boolean;
 }) {
+  const { locale } = useTranslation();
   const mime = att.mime_type || '';
   const isImage = att.kind === 'image' || /^image\//.test(mime);
   const isAudio = att.kind === 'audio' || /^audio\//.test(mime);
@@ -402,7 +405,7 @@ export function MessageAttachmentView({
       </div>
       <div className="flex-1 min-w-0">
         <div className="text-[12px] font-medium text-foreground truncate">{att.file_name}</div>
-        <div className="text-[10px] text-muted-foreground">{humanSize(att.size_bytes)}</div>
+        <div className="text-[10px] text-muted-foreground">{humanSize(att.size_bytes, locale)}</div>
       </div>
       <Download className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
     </button>

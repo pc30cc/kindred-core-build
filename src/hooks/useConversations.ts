@@ -48,6 +48,8 @@ export type InboxListRow = Conversation & {
   contacts: {
     name: string | null;
     email: string | null;
+    /** With the server that sends it (searched, not shown). */
+    phone?: string | null;
     avatar_url: string | null;
     visitor_code: string | null;
     metadata: Record<string, unknown> | null;
@@ -362,6 +364,8 @@ type ThreadMessage = ConversationMessageWithAttachment & { id: string; created_a
 
 /** Where the page before the thread's loaded run starts (null: the thread's start). */
 export const threadOlderKey = (conversationId: string | undefined) => ['messages-older', conversationId] as const;
+/** Whether the conversation's channel is disconnected, as the thread's last read said. */
+const threadChannelOffKey = (conversationId: string | undefined) => ['messages-channel-off', conversationId] as const;
 
 const sameCursor = (a: ThreadCursor | null | undefined, b: ThreadCursor | null | undefined) =>
   (a?.before ?? null) === (b?.before ?? null) && (a?.before_id ?? null) === (b?.before_id ?? null);
@@ -403,6 +407,7 @@ export function useConversationMessages(conversationId: string | undefined) {
         { rows: page.messages as ThreadMessage[], older: page.older },
       );
       qc.setQueryData(threadOlderKey(conversationId), merged.older);
+      qc.setQueryData(threadChannelOffKey(conversationId), page.channel_disconnected === true);
       return merged.rows as ConversationMessageWithAttachment[];
     },
     select: (rows) => dedupeById(rows as ThreadMessage[]),
@@ -412,6 +417,12 @@ export function useConversationMessages(conversationId: string | undefined) {
   const { data: older } = useQuery<ThreadCursor | null>({
     queryKey: threadOlderKey(conversationId),
     queryFn: () => qc.getQueryData<ThreadCursor | null>(threadOlderKey(conversationId)) ?? null,
+    enabled: false,
+    staleTime: Infinity,
+  });
+  const { data: channelOff } = useQuery<boolean>({
+    queryKey: threadChannelOffKey(conversationId),
+    queryFn: () => qc.getQueryData<boolean>(threadChannelOffKey(conversationId)) ?? false,
     enabled: false,
     staleTime: Infinity,
   });
@@ -458,7 +469,7 @@ export function useConversationMessages(conversationId: string | undefined) {
       setLoadingFor((now) => (now === cid ? null : now));
     }
   }, [qc, conversationId]);
-  return { ...query, hasOlder: !!older, loadingOlder: !!conversationId && loadingFor === conversationId, loadOlder };
+  return { ...query, channelOff: !!channelOff, hasOlder: !!older, loadingOlder: !!conversationId && loadingFor === conversationId, loadOlder };
 }
 
 /**
@@ -749,6 +760,8 @@ export function useUpdateConversation() {
 export function useMarkConversationSeen() {
   const qc = useQueryClient();
   return useMutation({
+    // Nobody waits for this one: read without a network, told once it is back.
+    networkMode: 'online',
     // Server route (POST /:id/seen) reimplements the previous
     // mark_conversation_seen RPC's logic directly — that RPC checked
     // is_workspace_member(workspace_id, auth.uid()) internally, which

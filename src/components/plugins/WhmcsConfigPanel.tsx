@@ -233,7 +233,7 @@ export function WhmcsConfigPanel({ workspaceId }: { workspaceId: string }) {
   const errorText = errorCode
     ? KNOWN_ERRORS.includes(errorCode as typeof KNOWN_ERRORS[number])
       ? t(`plugins.whmcs.errors.${errorCode}` as never)
-      : t('plugins.whmcs.errors.other', { code: errorCode })
+      : t('plugins.whmcs.errors.other')
     : null;
   // "Last observed", never a guess: the time of the check just run, else the
   // latest time the server recorded a success or an error.

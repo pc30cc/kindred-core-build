@@ -66,6 +66,8 @@ import {
 import {
   assignCallToAgent, transferCall, RoutingException,
 } from '../services/callCenter/routing.js';
+import { refuseHandOver } from '../services/callCenter/handOvers.js';
+import { usedUpCallMinutes } from '../services/callCenter/monthMinutes.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { callActionRefusal } from '../services/calls/permissions.js';
 import type { CallActionKey } from '../../shared/callPermissions.js';
@@ -74,6 +76,7 @@ import { readSessionToken } from '../lib/sessionTransport.js';
 import { cancelRing } from '../services/push/callRing.js';
 import type { CallProviderId, ParticipantTokenResult } from '../services/calls/providers/types.js';
 import {
+  ELEVATED_CALL_ROLES,
   OPERATOR_ROLES,
   canOperateCall,
   getWorkspaceRole,
@@ -357,6 +360,9 @@ callCenterRouter.get('/capabilities', async (req, res) => {
   // they can still reach the settings and turn it back on.
   const viewerRole = await getWorkspaceRole(ctx.config, wid, ctx.userId);
   const viewerManages = ['owner', 'admin'].includes(String(viewerRole));
+  // The rules of the call actions themselves (requireCallOperator, callOwnership.ts):
+  // a page offers no button this member may not press.
+  const viewerOperates = OPERATOR_ROLES.has(String(viewerRole)) || await isGlobalAdmin(ctx.config, ctx.userId);
   const effective = row
     ? computeEffectiveCallCenterCaps(platform, row as WorkspaceCallCenterSettings)
     : {
@@ -375,6 +381,8 @@ callCenterRouter.get('/capabilities', async (req, res) => {
     workspace_enabled: wsEnabled,
     workspace_call_center_visible:
       effective.workspace_call_center_visible && (wsEnabled || viewerManages),
+    viewer_may_operate: viewerOperates,
+    viewer_may_decline_for_all: ELEVATED_CALL_ROLES.has(String(viewerRole)),
     platform_callback_enabled: platform.callback_requests_enabled,
     settings_exists: !!row,
     effective,
@@ -704,7 +712,7 @@ callCenterRouter.get('/overview', async (req, res) => {
   const sb = getServiceClient(ctx.config);
   const wsRow = await getOrCreateWorkspaceSettings(ctx.config, wid);
   const startOfDay = callCenterDayStart(wsRow.business_hours, await getPlatformEditionOrNull(ctx.config));
-  const [todayCalls, waitingQ, activeCalls, missedToday, callbacks, providerInfo, served] = await Promise.all([
+  const [todayCalls, waitingQ, activeCalls, missedToday, callbacks, providerInfo, served, minutesUsedUp] = await Promise.all([
     sb.from('call_sessions').select('id', { count: 'exact', head: true })
       .eq('workspace_id', wid).in('entry_source', CALL_CENTER_ENTRY_SOURCES).gte('created_at', startOfDay.toISOString()),
     sb.from('call_queue_entries').select('id', { count: 'exact', head: true })
@@ -719,6 +727,7 @@ callCenterRouter.get('/overview', async (req, res) => {
       .eq('workspace_id', wid).in('status', ['requested', 'scheduled']),
     resolveEffectiveCallProvider(ctx.config, wid).then(p => ({ provider: p.id, ready: true })).catch(e => ({ provider: 'none', ready: false, error: String(e?.message || e) })),
     servedToday(sb, wid, startOfDay),
+    usedUpCallMinutes(ctx.config, wid),
   ]);
   const platform = await getPlatformCallCenterSettings(ctx.config);
   const recording = await computeRecordingCapability(ctx.config, wid, platform, wsRow);
@@ -729,6 +738,8 @@ callCenterRouter.get('/overview', async (req, res) => {
     missed_today: missedToday.count || 0,
     callbacks_pending: callbacks.count || 0,
     ...served,
+    // The month's ceiling when it is reached (no new call is taken), else null.
+    minutes_used_up: minutesUsedUp,
     provider: providerInfo,
     recording,
   });
@@ -802,7 +813,8 @@ callCenterRouter.get('/calls/:id', async (req, res) => {
   // The call's story for operators: not the server's own bookkeeping (LiveKit's room and
   // participant events, stored as lk.*, whom the router picked, the assignment every accept also records).
   const timeline = (events || []).filter((e) => !isInternalCallEvent((e as { event_type?: string | null }).event_type));
-  res.json({ call, events: timeline, rating: rating || null });
+  // `server_time`: the console counts the call's time from `connected_at` on the operator's own clock.
+  res.json({ call, events: timeline, rating: rating || null, server_time: new Date().toISOString() });
 });
 
 /** Events the server records for itself and operators never need to read. */
@@ -1069,10 +1081,10 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
       if (!claimed) {
         return res.status(409).json({ error: 'call_already_accepted' });
       }
-    } else if (unanswered) {
+    } else {
       // It rings for this operator, who is answering: their time to answer
       // starts again, so the call is not passed on to everyone meanwhile
-      // (routing.ts passOnUnansweredPicks).
+      // (routing.ts passOnUnansweredPicks, handOvers.ts).
       await sb.from('call_queue_entries')
         .update({ last_routing_at: new Date().toISOString() })
         .eq('call_session_id', req.params.id).eq('workspace_id', wid);
@@ -1296,8 +1308,13 @@ callCenterRouter.post('/calls/:id/reject', async (req, res) => {
     }
     // Decline is for a call nobody has answered. One in progress goes on
     // (a queue page or a ringing banner may show it a moment longer): it is
-    // ended with /end, which counts its minutes and closes its room.
+    // ended with /end, which counts its minutes and closes its room. The one a
+    // colleague hands to them is refused: it is the others' from then on.
     if (!isUnansweredCall(existing)) {
+      if (existing.assigned_agent_id === ctx.userId
+        && await refuseHandOver(ctx.config, { workspaceId: wid, callSessionId: req.params.id, userId: ctx.userId })) {
+        return res.json({ ok: true });
+      }
       return res.status(409).json({ error: 'call_already_accepted' });
     }
     const removed = await removeCallFromQueue(ctx.config, wid, req.params.id, ctx.userId, {

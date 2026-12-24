@@ -24,6 +24,7 @@ import {
   type RecordingHandle,
   type RoomState,
   CallProviderNotReadyError,
+  CallProviderUnreachableError,
 } from './types.js';
 import { getRtcBaseUrl, getTurnConfig } from '../rtcResolver.js';
 import { normalizeRtcBaseUrl } from '../rtcResolver.js';
@@ -287,7 +288,9 @@ export const livekitProvider: CallProvider = {
       if (err instanceof LiveKitTwirpError && err.code === 'already_exists') {
         // Idempotent - room already exists, that's fine.
       } else if (err instanceof LiveKitTwirpError) {
-        throw new CallProviderNotReadyError(
+        // No answer (status 0) or a 5xx: the server, not its set-up.
+        const NotReady = err.httpStatus === 0 || err.httpStatus >= 500 ? CallProviderUnreachableError : CallProviderNotReadyError;
+        throw new NotReady(
           'livekit',
           'LiveKit createRoom failed: ' + err.code + ' / ' + err.message,
         );

@@ -164,6 +164,20 @@ export function isClaimOnly(
   return typeof marker === 'string' && marker !== '';
 }
 
+/**
+ * An address or number this contact gave that is not in its own column
+ * (another contact holds it, or the column has another one), or null: what
+ * the panel shows as "not confirmed" (getUnconfirmedIdentifier,
+ * src/features/contacts/utils.ts).
+ */
+export function unconfirmedIdentifier(row: OwnContactIdentifiers | null | undefined, column: IdentifierColumn): string | null {
+  const meta = row?.metadata || {};
+  for (const value of [meta[unverifiedKey(column)], meta[otherKey(column)]]) {
+    if (typeof value === 'string' && compared(column, value) && !sameIdentifier(column, value, row?.[column])) return value.trim();
+  }
+  return null;
+}
+
 const fingerprint = (column: IdentifierColumn, value: unknown): string | null => {
   const text = compared(column, value);
   return text ? createHash('sha256').update(text).digest('hex') : null;

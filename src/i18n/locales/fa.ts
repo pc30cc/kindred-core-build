@@ -7142,8 +7142,6 @@ const fa: TranslationKeys = {
             meta_description: { label: 'توضیحات متا', hint: 'توضیحات پیش‌فرض سئو' },
             social_share_title: { label: 'عنوان اشتراک‌گذاری اجتماعی', hint: 'عنوان Open Graph برای کارت‌های شبکه اجتماعی' },
             social_share_description: { label: 'توضیحات اشتراک‌گذاری اجتماعی' },
-            browser_title_format: { label: 'قالب عنوان مرورگر', hint: 'برای نمونه: {{page}} | {{platform}}' },
-            public_site_title: { label: 'عنوان سایت عمومی' },
             legal_company_display_name: { label: 'نام حقوقی شرکت', hint: 'در داده‌های ساختاریافته و پابرگ استفاده می‌شود' },
             footer_company_text: { label: 'متن شرکت در پابرگ', hint: 'متن حق نشر و اطلاعات حقوقی پابرگ' },
           },

@@ -92,6 +92,24 @@ describe('the rule and the files', () => {
   });
 });
 
+describe('the link preview\'s texts', () => {
+  const preview = async (row: Record<string, unknown>) => {
+    document.head.innerHTML = '<meta name="description" content=""><meta property="og:title" content=""><meta property="og:description" content="">';
+    state.data = { ...config('multi'), localized: [{ locale: 'fa', platform_name: 'Desk', meta_title: 'Desk panel', meta_description: 'What it is', ...row }] };
+    const view = render(<QueryClientProvider client={new QueryClient()}><PlatformBrandingGate><span>app</span></PlatformBrandingGate></QueryClientProvider>);
+    const og = (name: string) => document.head.querySelector(`meta[property="og:${name}"]`)?.getAttribute('content');
+    await waitFor(() => expect(og('title')).not.toBe(''));
+    const shown = [og('title'), og('description')];
+    view.unmount();
+    return shown;
+  };
+
+  it('are the social ones when they are written, else the page\'s own', async () => {
+    expect(await preview({ social_share_title: 'Talk to us', social_share_description: 'On every page' })).toEqual(['Talk to us', 'On every page']);
+    expect(await preview({ social_share_title: null, social_share_description: '' })).toEqual(['Desk panel', 'What it is']);
+  });
+});
+
 describe('PlatformBrandingGate (head tags)', () => {
   function mount() {
     document.head.innerHTML = '<link rel="icon" href="/favicon.png" type="image/png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="theme-color" content="#3B82F6">';

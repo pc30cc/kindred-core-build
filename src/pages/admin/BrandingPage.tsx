@@ -370,8 +370,6 @@ const LOCALIZED_FIELDS: { key: keyof PlatformBrandingLocalized; hasDescription?:
   { key: 'meta_description', hasDescription: true },
   { key: 'social_share_title', hasDescription: true },
   { key: 'social_share_description' },
-  { key: 'browser_title_format', hasDescription: true },
-  { key: 'public_site_title' },
   { key: 'legal_company_display_name', hasDescription: true },
   { key: 'footer_company_text', hasDescription: true },
 ];
@@ -379,7 +377,9 @@ const LOCALIZED_FIELDS: { key: keyof PlatformBrandingLocalized; hasDescription?:
 // base title" and "Support label" (widget_display_name, knowledge_base_title,
 // support_label). Nothing drew them: the chat widget's header shows the
 // workspace's own name (Widget → Appearance), the knowledge base its own
-// title. The save no longer accepts them (server/routes/adminManagement.ts).
+// title. Nor "Browser title format" and "Public site title"
+// (browser_title_format, public_site_title): the tab shows the meta title.
+// The save no longer accepts them (server/routes/adminManagement.ts).
 // Nor the platform's "Maintenance mode" with its message and a payment
 // gateway per language (maintenance_mode, maintenance_message,
 // locale_billing_providers): nothing holds traffic, and a payment's gateways

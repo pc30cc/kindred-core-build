@@ -7159,8 +7159,6 @@ const en = {
             meta_description: { label: 'Meta description', hint: 'Default SEO description' },
             social_share_title: { label: 'Social share title', hint: 'Open Graph title for social cards' },
             social_share_description: { label: 'Social share description' },
-            browser_title_format: { label: 'Browser title format', hint: 'For example: {{page}} | {{platform}}' },
-            public_site_title: { label: 'Public site title' },
             legal_company_display_name: { label: 'Legal company name', hint: 'Used in structured data and the footer' },
             footer_company_text: { label: 'Footer company text', hint: 'Copyright and legal footer text' },
           },

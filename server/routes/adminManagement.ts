@@ -1230,13 +1230,12 @@ const platformBrandingLocalizedSchema = z
     meta_description: z.string().max(2000).nullable().optional(),
     social_share_title: z.string().max(500).nullable().optional(),
     social_share_description: z.string().max(2000).nullable().optional(),
-    browser_title_format: z.string().max(255).nullable().optional(),
-    public_site_title: z.string().max(255).nullable().optional(),
     legal_company_display_name: z.string().max(255).nullable().optional(),
     footer_company_text: z.string().max(1000).nullable().optional(),
-    // widget_display_name, knowledge_base_title and support_label are left
-    // out (stripped from a save): nothing ever drew them, so the Branding
-    // page no longer offers them. Their columns stay.
+    // widget_display_name, knowledge_base_title, support_label,
+    // browser_title_format and public_site_title are left out (stripped from
+    // a save): nothing ever drew them, so the Branding page no longer offers
+    // them. Their columns stay.
   })
   .strip();
 

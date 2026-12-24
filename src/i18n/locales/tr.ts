@@ -7145,8 +7145,6 @@ const tr: TranslationKeys = {
             meta_description: { label: 'Meta açıklaması', hint: 'Varsayılan SEO açıklaması' },
             social_share_title: { label: 'Sosyal paylaşım başlığı', hint: 'Sosyal kartlar için Open Graph başlığı' },
             social_share_description: { label: 'Sosyal paylaşım açıklaması' },
-            browser_title_format: { label: 'Tarayıcı başlığı biçimi', hint: 'Örneğin: {{page}} | {{platform}}' },
-            public_site_title: { label: 'Genel site başlığı' },
             legal_company_display_name: { label: 'Yasal şirket adı', hint: 'Yapılandırılmış verilerde ve alt bilgide kullanılır' },
             footer_company_text: { label: 'Alt bilgi şirket metni', hint: 'Telif hakkı ve yasal alt bilgi metni' },
           },

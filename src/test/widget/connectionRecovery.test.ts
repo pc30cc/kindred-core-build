@@ -251,6 +251,17 @@ describe('a realtime server that cannot be reached', () => {
     expect(s.sent()).toEqual(['first', 'first', 'second']);
   });
 
+  it('the first message continues a conversation the visitor has elsewhere: what waits behind it goes there too', async () => {
+    FakeSocket.up = false;
+    const s = start({ message: () => ({ body: { conversation_id: CID, message_id: `srv-${s.sent().length}`, continued: true } }) }, []);
+    await wait(300);
+    s.send('one');
+    s.send('two');
+    await wait(4_000);
+    expect(s.sent()).toEqual(['one', 'two']);
+    expect(s.h.body.textContent).not.toContain('هنوز ارسال نشده');
+  });
+
   it('nothing gets through: it waits again, said in words, is tried less and less often, never given up, and goes once something does', async () => {
     let refuse: 'network' | 503 | null = 'network';
     const s = start({ message: () => (refuse === 'network' ? Promise.reject(new TypeError('Failed to fetch')) : refuse ? { status: 503 } : null) });

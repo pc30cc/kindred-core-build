@@ -2089,7 +2089,9 @@
       }
     }
     function pollBeside() {
-      if (answerDue && !pollingHandle && MAKING[fsm.get()] && fallbackPolicy === 'lenient') startPolling();
+      function due() { return answerDue && !pollingHandle && MAKING[fsm.get()] && fallbackPolicy === 'lenient'; }
+      // The driver may be live by the time the chat module is in.
+      if (due()) ensureChatModule(function () { if (due()) startPolling(); });
     }
     /** What became of a request that carried the visitor's message: `ok`, or it did not get through. */
     function sent(ok) {
@@ -5533,6 +5535,7 @@
         mine = []; // in the thread from now on, should its history be asked for again
         chatStore.set({ historyLoading: false });
         if (onChange) onChange();
+        flushQueued(onChange); // what waits behind this message
       });
     }
 

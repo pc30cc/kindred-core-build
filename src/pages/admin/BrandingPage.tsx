@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import EmailTemplatesTab from '@/components/admin/EmailTemplatesTab';
+import { SettingsUnread } from '@/features/providers/SettingsUnread';
 import { BrandAssetUploads } from '@/components/admin/BrandAssetUploads';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -53,6 +54,13 @@ interface PlatformSettingsRow {
   [key: string]: unknown;
 }
 
+/**
+ * A first read that failed: what is stored is not known, so its form is not
+ * drawn (a save would put the form's own defaults in its place). `null` is an
+ * answer, no row yet, and a failed re-read keeps what is on screen.
+ */
+const isUnread = (stored: unknown, failed: boolean) => failed && stored === undefined;
+
 // ── Reusable field row ──
 function FieldRow({
   label, desc, value, onChange, type = 'text', placeholder,
@@ -80,7 +88,7 @@ function FieldRow({
 // ── Visual Identity Section ──
 function VisualIdentitySection() {
   const { t } = useTranslation();
-  const { data: branding, isLoading } = usePlatformBranding();
+  const { data: branding, isLoading, isError, refetch } = usePlatformBranding();
   const update = useUpdatePlatformBranding();
   const [form, setForm] = useState<Partial<PlatformBranding>>({});
   const [dirty, setDirty] = useState(false);
@@ -122,6 +130,7 @@ function VisualIdentitySection() {
   };
 
   if (isLoading) return <LoadingCard />;
+  if (isUnread(branding, isError)) return <SettingsUnread failed onRetry={() => void refetch()} />;
 
   return (
     <AdminPanel
@@ -203,13 +212,14 @@ function VisualIdentitySection() {
 function UiDefaultsSection() {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const { data: branding, isLoading } = usePlatformBranding();
+  const { data: branding, isLoading, isError, refetch } = usePlatformBranding();
   const update = useUpdatePlatformBranding();
   const [form, setForm] = useState<Record<string, string>>({});
   const [dirty, setDirty] = useState(false);
 
+  // A refetch never overwrites edits not saved yet.
   useEffect(() => {
-    if (!branding) return;
+    if (!branding || dirty) return;
     const row = branding as unknown as Record<string, string | null>;
     setForm({
       default_ui_font_size: row.default_ui_font_size || 'md',
@@ -217,8 +227,7 @@ function UiDefaultsSection() {
       default_ui_chroma: row.default_ui_chroma || 'color',
       default_ui_skin: row.default_ui_skin || 'cloud',
     });
-    setDirty(false);
-  }, [branding]);
+  }, [branding, dirty]);
 
   const set = (key: string, val: string) => { setForm((p) => ({ ...p, [key]: val })); setDirty(true); };
 
@@ -234,6 +243,7 @@ function UiDefaultsSection() {
   };
 
   if (isLoading) return <LoadingCard />;
+  if (isUnread(branding, isError)) return <SettingsUnread failed onRetry={() => void refetch()} />;
 
   const fontSizes: UiFontSize[] = ['xs', 'sm', 'md', 'lg', 'xl'];
 
@@ -410,8 +420,8 @@ const REGION_META: Record<RegionMode, { flag: string; languages: string }> = {
 function SettingsSection() {
   const { t } = useTranslation();
   const { locale: uiLocale, setLocale } = useI18n();
-  const { data: rows, isLoading: brandingLoading } = usePlatformBrandingLocalized();
-  const { data: settings, isLoading: settingsLoading } = useQuery({
+  const { data: rows, isLoading: brandingLoading, isError: brandingFailed, refetch: refetchBranding } = usePlatformBrandingLocalized();
+  const { data: settings, isLoading: settingsLoading, isError: settingsFailed, refetch: refetchSettings } = useQuery({
     queryKey: ['platform_settings'],
     queryFn: async () => {
       const body = await adminFetch<{ settings: PlatformSettingsRow }>('/api/admin/management/platform-settings');
@@ -442,10 +452,13 @@ function SettingsSection() {
   // Verification & OTP (SignupDeliveryCard) — never written from here, so
   // saving general settings can't overwrite it with a stale value.
   const [settingsDirty, setSettingsDirty] = useState(false);
-
+  // What is being edited, for the reads below: they fill the form only where
+  // nothing waits to be saved.
+  const editing = useRef({ settings: settingsDirty, forms, locales: dirtyLocales });
+  editing.current = { settings: settingsDirty, forms, locales: dirtyLocales };
 
   useEffect(() => {
-    if (settings) {
+    if (settings && !editing.current.settings) {
       // None stored reads as the panel does: Iran Persian, Multi all three.
       const storedActive: string[] = Array.isArray(settings.active_locales) && settings.active_locales.length
         ? (settings.active_locales as string[])
@@ -468,8 +481,6 @@ function SettingsSection() {
       setMaintenanceMode(settings.maintenance_mode ?? false);
       setMaintenanceMessage(settings.maintenance_message ?? '');
       setLocaleBillingProviders(settings.locale_billing_providers ?? {});
-      setSettingsDirty(false);
-
     }
   }, [settings]);
 
@@ -477,8 +488,11 @@ function SettingsSection() {
     if (rows) {
       const map: Record<string, Partial<PlatformBrandingLocalized>> = {};
       rows.forEach((r) => (map[r.locale] = r));
-      setForms(map);
-      setDirtyLocales(new Set());
+      // Saving one language re-reads them all: the others keep their edits.
+      setForms((p) => {
+        for (const locale of editing.current.locales) if (p[locale]) map[locale] = p[locale];
+        return map;
+      });
     }
   }, [rows]);
 
@@ -492,7 +506,13 @@ function SettingsSection() {
     if (!row) return;
     const { id, created_at, updated_at, ...rest } = row;
     upsert.mutate({ ...rest, locale }, {
-      onSuccess: () => { toast({ title: t('admin.brandingPage.settings.localized.saved', { locale: locale.toUpperCase() }) }); setDirtyLocales((p) => { const n = new Set(p); n.delete(locale); return n; }); },
+      onSuccess: (saved) => {
+        toast({ title: t('admin.brandingPage.settings.localized.saved', { locale: locale.toUpperCase() }) });
+        // Text typed while it was being saved still waits for its own save.
+        if (editing.current.forms[locale] !== row) return;
+        if (saved) setForms((p) => ({ ...p, [locale]: saved }));
+        setDirtyLocales((p) => { const n = new Set(p); n.delete(locale); return n; });
+      },
       onError: (e) => toast({ title: t('admin.brandingPage.common.error'), description: e.message, variant: 'destructive' }),
     });
   };
@@ -603,6 +623,7 @@ function SettingsSection() {
   };
 
   if (brandingLoading || settingsLoading) return <LoadingCard />;
+  if (isUnread(settings, settingsFailed)) return <SettingsUnread failed onRetry={() => void refetchSettings()} />;
 
   const current = forms[activeLocale] ?? {};
   // Turkey and Global pin one language. Iran keeps WebYar's brand, Toman and
@@ -899,7 +920,7 @@ function SettingsSection() {
 
         {/* ── Localized Text ── */}
         <TabsContent value="localized" className="mt-4">
-          <AdminPanel
+          {isUnread(rows, brandingFailed) ? <SettingsUnread failed onRetry={() => void refetchBranding()} /> : <AdminPanel
             icon={Globe}
             tone="violet"
             title={t('admin.brandingPage.settings.localized.title')}
@@ -937,7 +958,7 @@ function SettingsSection() {
                 ))}
               </Tabs>
             </div>
-          </AdminPanel>
+          </AdminPanel>}
         </TabsContent>
       </Tabs>
     </div>
@@ -960,12 +981,13 @@ const DOMAIN_FIELDS: { key: keyof PlatformDomains; placeholder: string }[] = [
 
 function DomainUrlsSection() {
   const { t } = useTranslation();
-  const { data: domains, isLoading } = usePlatformDomains();
+  const { data: domains, isLoading, isError, refetch } = usePlatformDomains();
   const update = useUpdatePlatformDomains();
   const [form, setForm] = useState<Partial<PlatformDomains>>({});
   const [dirty, setDirty] = useState(false);
 
-  useEffect(() => { if (domains) { setForm(domains); setDirty(false); } }, [domains]);
+  // A refetch never overwrites edits not saved yet.
+  useEffect(() => { if (domains && !dirty) setForm(domains); }, [domains, dirty]);
 
   const set = (key: keyof PlatformDomains, val: string) => { setForm((p) => ({ ...p, [key]: val })); setDirty(true); };
 
@@ -978,6 +1000,7 @@ function DomainUrlsSection() {
   };
 
   if (isLoading) return <LoadingCard />;
+  if (isUnread(domains, isError)) return <SettingsUnread failed onRetry={() => void refetch()} />;
 
   return (
     <AdminPanel

@@ -18,6 +18,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { UserPlus } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import { adminFetch } from '@/hooks/useAdmin';
+import { SettingsUnread } from '@/features/providers/SettingsUnread';
 import { useTranslation, type TranslationKey } from '@/i18n';
 
 interface PlatformSettingsRow {
@@ -32,7 +33,7 @@ export default function SignupAccessCard() {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const { data: settings, isLoading } = useQuery({
+  const { data: settings, isLoading, isError, refetch } = useQuery({
     queryKey: ['platform_settings'],
     queryFn: async () => {
       const body = await adminFetch<{ settings: PlatformSettingsRow | null }>('/api/admin/management/platform-settings');
@@ -40,11 +41,12 @@ export default function SignupAccessCard() {
     },
   });
 
+  // The cards of this page share one read: another card's save never
+  // overwrites a choice made here and not saved yet.
   useEffect(() => {
-    if (!settings) return;
+    if (!settings || dirty) return;
     setEnabled(settings.signup_enabled !== false);
-    setDirty(false);
-  }, [settings]);
+  }, [settings, dirty]);
 
   const save = async () => {
     setSaving(true);
@@ -90,6 +92,8 @@ export default function SignupAccessCard() {
     >
         {isLoading ? (
           <Skeleton className="h-10 w-full max-w-sm" />
+        ) : isError && settings === undefined ? (
+          <SettingsUnread failed onRetry={() => void refetch()} />
         ) : (
           <div className="flex items-start justify-between gap-4 rounded-lg border bg-muted/20 p-3 sm:p-4">
             <div className="grid gap-1">

@@ -9,7 +9,7 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -18,12 +18,8 @@ const net = vi.hoisted(() => ({
   listed: [] as Array<Record<string, unknown>>,
   /** What a read by id finds, in any queue. */
   byId: {} as Record<string, Record<string, unknown>>,
-  byIdFails: false,
-  /** Holds list answers back until released. */
-  gate: null as Promise<void> | null,
 }));
-const said = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/toast', () => ({ toast: said }));
+vi.mock('@/lib/toast', () => ({ toast: () => undefined }));
 
 vi.mock('@/lib/conversations-api', async (orig) => {
   const actual = await orig<typeof import('@/lib/conversations-api')>();
@@ -31,9 +27,8 @@ vi.mock('@/lib/conversations-api', async (orig) => {
     ...actual,
     conversationsApi: {
       ...actual.conversationsApi,
-      list: async () => { const rows = net.listed.slice(); if (net.gate) await net.gate; return { conversations: rows }; },
+      list: async () => ({ conversations: net.listed.slice() }),
       getConversation: async (_ws: string, id: string) => {
-        if (net.byIdFails) throw new Error('Internal error');
         if (!net.byId[id]) throw new Error('conversation_not_found');
         return { conversation: { ...net.byId[id] } };
       },
@@ -142,21 +137,10 @@ async function enter(isWide: boolean, to = '/shop/inbox') {
   await link('inbox');
 }
 
-const readAgain = async () => {
-  await act(async () => { await qc.invalidateQueries({ queryKey: ['conversations', 'ws-1'] }); });
-  await settle();
-};
-const event = (actor: string | null, changes: Record<string, unknown>) => act(async () => {
-  window.dispatchEvent(new CustomEvent('inbox:conversation-event', {
-    detail: { workspaceId: 'ws-1', payload: { kind: 'conversation_updated', conversation_id: 'A', actor_id: actor, changes } },
-  }));
-});
-
 beforeEach(() => {
   const rows = [row('A'), row('B')];
-  Object.assign(net, { listed: rows, byId: { A: rows[0], B: rows[1] }, byIdFails: false, gate: null });
+  Object.assign(net, { listed: rows, byId: { A: rows[0], B: rows[1] } });
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  said.mockClear();
 });
 afterEach(() => cleanup());
 
@@ -221,6 +205,17 @@ describe('the small layout', () => {
   it('the details drawer starts closed', async () => {
     await enter(false);
     await open('A');
+    expect(container.querySelector('[data-inbox="info-hero"]')).toBeNull();
+  });
+
+  it('Back closes the details drawer with its conversation', async () => {
+    await enter(false);
+    await open('A');
+    fireEvent.click(container.querySelector('[data-inbox="chat-header-mobile"] button[aria-expanded]') as HTMLElement);
+    await settle();
+    expect(container.querySelector('[data-inbox="info-hero"]')).toBeTruthy();
+    await back();
+    await open('B');
     expect(container.querySelector('[data-inbox="info-hero"]')).toBeNull();
   });
 });

@@ -421,7 +421,7 @@ export default function InboxPage() {
     phone: !isDesktop,
     threadId: selectedId && !showMobileList && extraChip !== 'colleagues' ? selectedId : null,
     onOpen: useCallback((id: string) => { setSelectedId(id); setLinkedId(id); setShowMobileList(false); }, []),
-    onClose: useCallback(() => { setSelectedId(null); setShowMobileList(true); }, []),
+    onClose: useCallback(() => { setSelectedId(null); setShowMobileList(true); setShowSidebar(false); }, []),
   });
   entryState.current = keepState;
 
@@ -790,7 +790,7 @@ export default function InboxPage() {
   // One that left the very list it was open in was moved by somebody: the
   // operator is told, unless it was their own doing (useLeftConversation).
   const listView = JSON.stringify([workspace?.id, queue, filter, extraChip, scope]);
-  const heldIn = useRef<{ id: string; view: string } | null>(null);
+  const heldIn = useRef<{ id: string; view: string; by: string | null } | null>(null);
   const draftKept = !!message.trim() || att.status !== 'idle';
   useEffect(() => {
     if (linkedId && linkedId !== selectedId) setLinkedId(null);
@@ -798,17 +798,20 @@ export default function InboxPage() {
     if (!conversations) return; // still loading
     // Another tab's rows shown while this one loads say nothing about it.
     if (isStaleConvos) return;
-    const inList = conversations.some(c => c.id === selectedId);
+    const listed = conversations.find(c => c.id === selectedId);
     // In a list read since the link: from here on it is a row like any other.
-    if (inList && linkedId && !isFetchingConvos) setLinkedId(null);
-    if (inList) {
-      heldIn.current = { id: selectedId, view: listView };
+    if (listed && linkedId && !isFetchingConvos) setLinkedId(null);
+    if (listed) {
+      // `by` is who had it when it was opened: its row may already show the next one.
+      if (heldIn.current?.id !== selectedId || heldIn.current.view !== listView) {
+        heldIn.current = { id: selectedId, view: listView, by: listed.assigned_to ?? null };
+      }
       return;
     }
     if (linkHeld && (isLinkPending || linkedRows?.length)) return;
     if (activeCallConversationId === selectedId) return;
     if (linkHeld && linkedRows) linkNotFound();
-    else if (heldIn.current?.id === selectedId && heldIn.current.view === listView) void conversationLeft(selectedId, draftKept);
+    else if (heldIn.current?.id === selectedId && heldIn.current.view === listView) void conversationLeft(selectedId, heldIn.current.by, draftKept);
     heldIn.current = null;
     setSelectedId(null);
     setShowMobileList(true);

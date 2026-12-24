@@ -69,7 +69,8 @@ function IncomingCard({ session, ctx }: { session: TeamCallSession; ctx: TeamCal
       aria-describedby="team-call-ring-kind"
       data-team-call="ringing"
       data-call-surface=""
-      className="fixed inset-x-0 top-4 z-[200] mx-auto w-[min(92vw,380px)] rounded-2xl border border-border bg-card p-4 text-card-foreground shadow-elevated ring-1 ring-foreground/10 animate-in fade-in slide-in-from-top-2"
+      // Over the toasts too (sonner's 999999999): on a phone both are at the top.
+      className="fixed inset-x-0 top-4 z-[1000000000] mx-auto w-[min(92vw,380px)] rounded-2xl border border-border bg-card p-4 text-card-foreground shadow-elevated ring-1 ring-foreground/10 animate-in fade-in slide-in-from-top-2"
     >
       <div className="flex items-center gap-3">
         <div className="relative shrink-0">

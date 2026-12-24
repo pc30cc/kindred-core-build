@@ -14,6 +14,8 @@ import type { ConversationEventDetail } from '@/features/notifications/operatorA
 
 /** How long a change explains that the conversation left (the list is read again at once). */
 const RECENT_MS = 60_000;
+/** How long what the system does after the viewer's own move belongs to it (a hand-back that routing gives on). */
+const FOLLOWS_MS = 10_000;
 
 /** The events that can take a conversation out of a list. */
 function moves(payload: NonNullable<ConversationEventDetail['payload']>): boolean {
@@ -45,11 +47,13 @@ export function useLeftConversation({ workspaceId, viewerId, nameOf }: {
     const onEvent = (evt: Event) => {
       const payload = (evt as CustomEvent<ConversationEventDetail>).detail?.payload;
       if (!payload?.conversation_id || !moves(payload)) return;
+      const before = movedBy.current.get(payload.conversation_id);
+      if (!payload.actor_id && before?.by && before.by === viewerId && Date.now() - before.at < FOLLOWS_MS) return;
       movedBy.current.set(payload.conversation_id, { by: payload.actor_id ?? null, at: Date.now() });
     };
     window.addEventListener('inbox:conversation-event', onEvent);
     return () => window.removeEventListener('inbox:conversation-event', onEvent);
-  }, []);
+  }, [viewerId]);
 
   /** The viewer moves this conversation now: that it leaves the list is their own doing. */
   const movedByMe = useCallback((id: string) => {
@@ -60,8 +64,8 @@ export function useLeftConversation({ workspaceId, viewerId, nameOf }: {
     toast(t('inbox.linkNotFound'), { id: 'inbox-not-found', description: t('inbox.linkNotFoundDesc') });
   }, [t]);
 
-  /** The open conversation is no longer in the list it was in. */
-  const left = useCallback(async (id: string, draftKept: boolean) => {
+  /** The open conversation is no longer in the list it was in; `heldBy` had it there. */
+  const left = useCallback(async (id: string, heldBy: string | null, draftKept: boolean) => {
     const last = movedBy.current.get(id);
     movedBy.current.delete(id);
     const by = last && Date.now() - last.at < RECENT_MS ? last.by : null;
@@ -82,7 +86,7 @@ export function useLeftConversation({ workspaceId, viewerId, nameOf }: {
       title = row.status === 'closed' ? t('inbox.leftClosed')
         : by ? t('inbox.leftResolvedBy', { name: nameOf(by) }) : t('inbox.leftResolved');
       box = { status: row.status };
-    } else if (row?.assigned_to && row.assigned_to !== viewerId) {
+    } else if (row?.assigned_to && row.assigned_to !== viewerId && row.assigned_to !== heldBy) {
       title = t('inbox.leftAssigned', { name: nameOf(row.assigned_to) });
     }
     toast(title, {

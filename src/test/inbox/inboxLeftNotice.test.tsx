@@ -9,7 +9,7 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -19,8 +19,6 @@ const net = vi.hoisted(() => ({
   /** What a read by id finds, in any queue. */
   byId: {} as Record<string, Record<string, unknown>>,
   byIdFails: false,
-  /** Holds list answers back until released. */
-  gate: null as Promise<void> | null,
 }));
 const said = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/toast', () => ({ toast: said }));
@@ -31,7 +29,7 @@ vi.mock('@/lib/conversations-api', async (orig) => {
     ...actual,
     conversationsApi: {
       ...actual.conversationsApi,
-      list: async () => { const rows = net.listed.slice(); if (net.gate) await net.gate; return { conversations: rows }; },
+      list: async () => ({ conversations: net.listed.slice() }),
       getConversation: async (_ws: string, id: string) => {
         if (net.byIdFails) throw new Error('Internal error');
         if (!net.byId[id]) throw new Error('conversation_not_found');
@@ -113,12 +111,6 @@ const open = async (id: string) => {
   fireEvent.click(container.querySelector(`[data-conv-id="${id}"]`) as HTMLElement);
   await settle();
 };
-const back = async () => { await act(async () => { window.history.back(); }); await settle(); };
-const closeOnPage = async () => {
-  fireEvent.click(container.querySelector('[data-inbox="chat-header-mobile"] button') as HTMLElement);
-  await settle();
-};
-const at = () => (container.querySelector('[data-testid="home"]') ? 'home' : openThread() ? 'thread' : 'list');
 const link = async (name: string) => { fireEvent.click(container.querySelector(`[data-go="${name}"]`) as HTMLElement); await settle(); };
 
 /** The page over the browser's own history, entered from another page. */
@@ -131,7 +123,6 @@ async function enter(isWide: boolean, to = '/shop/inbox') {
       <BrowserRouter>
         <div id="topbar-page-slot" />
         <Link data-go="inbox" to={to}>in</Link>
-        <Link data-go="B" to="/shop/inbox?c=B">B</Link>
         <Routes>
           <Route path="/:slug/inbox" element={<InboxPage />} />
           <Route path="*" element={<p data-testid="home">home</p>} />
@@ -154,7 +145,7 @@ const event = (actor: string | null, changes: Record<string, unknown>) => act(as
 
 beforeEach(() => {
   const rows = [row('A'), row('B')];
-  Object.assign(net, { listed: rows, byId: { A: rows[0], B: rows[1] }, byIdFails: false, gate: null });
+  Object.assign(net, { listed: rows, byId: { A: rows[0], B: rows[1] }, byIdFails: false });
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   said.mockClear();
 });
@@ -196,6 +187,9 @@ describe('a conversation somebody else moved', () => {
     await open('A');
     fireEvent.change(container.querySelector('textarea')!, { target: { value: 'half a sentence' } });
     await event(null, { assigned_to: { from: 'me', to: 'sara' } });
+    // The row is patched in place before the list is read again.
+    net.listed = [row('A', { assigned_to: 'sara' }), row('B')];
+    await readAgain();
     await gone({ assigned_to: 'sara' });
     expect(notice()![0]).toBe('inbox.leftAssigned:Sara');
     expect(notice()![1].description).toBe('inbox.leftDraft');
@@ -203,6 +197,15 @@ describe('a conversation somebody else moved', () => {
     await settle();
     expect(openThread()).toContain('Visitor A');
     expect(container.querySelector('textarea')!.value).toBe('half a sentence');
+  });
+
+  it('one a colleague had all along: not said to be given to them', async () => {
+    net.listed = [row('A', { assigned_to: 'sara' }), row('B')];
+    await enter(true);
+    await open('A');
+    await event('sara', { status: { from: 'open', to: 'pending' } });
+    await gone({ assigned_to: 'sara', status: 'pending' });
+    expect(notice()![0]).toBe('inbox.leftMoved');
   });
 
   it('is told without a reason when it cannot be read', async () => {
@@ -220,6 +223,16 @@ describe('nothing is said', () => {
     await open('A');
     await event('me', { status: { from: 'open', to: 'resolved' } });
     await gone({ status: 'resolved' });
+    expect(openThread()).toBeNull();
+    expect(said).not.toHaveBeenCalled();
+  });
+
+  it('when routing gives on what the operator handed back', async () => {
+    await enter(true);
+    await open('A');
+    await event('me', { assigned_to: { from: 'me', to: null } });
+    await event(null, { assigned_to: { from: null, to: 'sara' } });
+    await gone({ assigned_to: 'sara' });
     expect(openThread()).toBeNull();
     expect(said).not.toHaveBeenCalled();
   });

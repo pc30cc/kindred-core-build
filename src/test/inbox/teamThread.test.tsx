@@ -5,8 +5,8 @@
  *
  * @vitest-environment jsdom
  */
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 vi.mock('@/i18n', () => ({ useTranslation: () => ({ t: (k: string) => k, dir: 'ltr', locale: 'en' }) }));
@@ -108,4 +108,48 @@ it('a list or a thread that could not be read says so, never that it is empty', 
   down = false;
   fireEvent.click(screen.getByText('common.retry'));
   await waitFor(() => expect(shown()).toHaveLength(PAGE));
+});
+
+describe('a phone, which shows the list or the thread', () => {
+  /** One pane: the window is narrower than a list beside a thread. */
+  const openFrom = (peerId: string, answerList: () => Promise<Response>) => {
+    cleanup();
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.includes('/colleagues')
+      ? answerList()
+      : new Response(JSON.stringify(answer(url))))));
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    ({ container } = render(<QueryClientProvider client={qc}><TeamChatPanel openPeerId={peerId} /></QueryClientProvider>));
+  };
+  const hidden = (pane: 'list' | 'thread') => container.querySelector(`[data-inbox="${pane}"]`)!.classList.contains('hidden');
+  const list = async () => new Response(JSON.stringify(answer('/colleagues')));
+
+  it('waits for the list on the thread, then opens it', async () => {
+    let arrive = () => {};
+    const ready = new Promise<void>((r) => { arrive = r; });
+    openFrom('ana', async () => { await ready; return list(); });
+    expect([hidden('list'), hidden('thread')]).toEqual([true, false]);
+    expect(within(container.querySelector('[data-inbox="thread"]') as HTMLElement).getByRole('status')).toBeTruthy();
+    arrive();
+    await waitFor(() => expect(shown()).toHaveLength(PAGE));
+    expect([hidden('list'), hidden('thread')]).toEqual([true, false]);
+  });
+
+  it('shows the list with its retry when it could not be read, and the thread once it is', async () => {
+    let down = true;
+    openFrom('ana', async () => (down ? new Response('{}', { status: 500 }) : list()));
+    await screen.findByText('inbox.colleaguesLoadFailed');
+    expect([hidden('list'), hidden('thread')]).toEqual([false, true]);
+    down = false;
+    fireEvent.click(screen.getByText('common.retry'));
+    await waitFor(() => expect(shown()).toHaveLength(PAGE));
+    expect([hidden('list'), hidden('thread')]).toEqual([true, false]);
+  });
+
+  it('shows the list for a colleague it does not name, and says nothing about them', async () => {
+    openFrom('someone-else', list);
+    await screen.findByText('Ana');
+    expect([hidden('list'), hidden('thread')]).toEqual([false, true]);
+    expect(container.textContent).not.toContain('someone-else');
+  });
 });

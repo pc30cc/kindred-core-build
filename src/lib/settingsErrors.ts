@@ -41,6 +41,7 @@ const BY_CODE: Record<string, TranslationKey> = {
   department_in_pending_invitation: 'teamDept.toastDeptInvited',
   duplicate_shortcut: 'canned.duplicateShortcut',
   contact_exists: 'contacts.alreadyExists',
+  contact_locked: 'contacts.locked.error',
   // Privacy requests (server/routes/privacy.ts).
   // Nowhere to put an export: trying again changes nothing, support helps.
   export_unavailable: 'privacy.toast.exportUnavailable',

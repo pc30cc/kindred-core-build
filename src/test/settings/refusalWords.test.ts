@@ -47,6 +47,11 @@ describe('a refused save', () => {
       .toContain(`«${fa.account.firstName}»`);
   });
 
+  it('says that the plan locks the contact, not that the person may not', async () => {
+    const e = await refused(403, { error: 'contact_locked', locked: true, limit: 1 }, () => contactsApi.update('c', { name: 'x' }));
+    expect(contactSaveError(e, say(fa))).toBe(fa.contacts.locked.error);
+  });
+
   it('gives the page’s sentence, else the general one, for a refusal nobody named', async () => {
     const e = await refused(500, { error: 'Something odd happened here' }, canned);
     expect(settingsErrorMessage(e, say(fa), fa.canned.createFailed)).toBe(fa.canned.createFailed);

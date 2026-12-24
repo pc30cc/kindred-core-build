@@ -44,6 +44,7 @@ import {
 } from 'lucide-react';
 import { ShieldAlert, ShieldCheck, LogIn, Clock, Globe2, KeyRound } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 
 function deviceLabel(device: string, t: (k: any) => any): string {
   if (device === 'Mobile') return t('security.deviceMobile' as any) as string;
@@ -207,7 +208,7 @@ export default function SettingsSecurityPage() {
       toast({ title: t('security.revokeSuccess' as any) });
     },
     onError: (err: any) => {
-      toast({ title: t('security.revokeError' as any), description: err?.message, variant: 'destructive' });
+      toast({ title: t('security.revokeError' as any), description: settingsErrorMessage(err, t), variant: 'destructive' });
     },
   });
 
@@ -218,7 +219,7 @@ export default function SettingsSecurityPage() {
       toast({ title: t('security.revokeSuccess' as any) });
     },
     onError: (err: any) => {
-      toast({ title: t('security.revokeError' as any), description: err?.message, variant: 'destructive' });
+      toast({ title: t('security.revokeError' as any), description: settingsErrorMessage(err, t), variant: 'destructive' });
     },
   });
 

@@ -1150,7 +1150,7 @@ function CallbackHoursSection({ s, setS, loaded, edition }: {
                 hours={hours}
                 onChange={(next) => setS({ ...s, business_hours: storedHours(next) })}
                 disabled={!slotsOn}
-                firstDay={edition === 'international' ? 'mon' : 'sat'}
+                workWeekFrom={edition === 'international' ? 'mon' : 'sat'}
                 limits={CALLBACK_HOURS_LIMITS}
               />
             )}

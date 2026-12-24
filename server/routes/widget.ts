@@ -2297,6 +2297,8 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
     // (verifyConversationOwnership reads it from the request).
     if (convId) {
       const ownership = await verifyConversationOwnership(config, convId, workspaceId, null, null, req);
+      // A read that failed starts no second thread: the widget sends the message again.
+      if (ownership.failed) return res.status(500).json({ error: 'Message send failed', code: 'MESSAGE_PERSIST_FAILED' });
       if (!ownership.valid) {
         convId = null; // Will create new conversation
         namedUnusable = true;
@@ -4983,6 +4985,7 @@ widgetRouter.post('/ai-agent/intro', widgetRateLimit('message'), async (req: Req
     let conversationId = parsed.data.conversation_id || null;
     if (conversationId) {
       const owned = await verifyConversationOwnership(config, conversationId, workspaceId, null, null, req);
+      if (owned.failed) return res.json({ sent: false, reason: 'intro_failed' });
       if (!owned.valid || !isLiveConversationStatus(owned.conversation?.status)) conversationId = null;
     }
     // The session the body names only when it is the signed visitor's own

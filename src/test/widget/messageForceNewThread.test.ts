@@ -34,6 +34,7 @@ const store = vi.hoisted(() => ({
   messages: [] as Message[],
   contactId: '',
   contactCalls: [] as Array<Record<string, unknown>>,
+  ownershipReadFails: false,
 }));
 
 type Result = { data: unknown; error: { message: string } | null };
@@ -127,6 +128,7 @@ vi.mock('../../../server/services/widget/security.js', () => ({
   widgetRateLimit: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   resolveWorkspaceId: (_req: unknown, _res: unknown, bodyWsId: string) => bodyWsId || WS_ID,
   verifyConversationOwnership: async (_config: unknown, conversationId: string, workspaceId: string) => {
+    if (store.ownershipReadFails) return { valid: false, conversation: null, failed: true };
     const conv = store.conversations.find((c) => c.id === conversationId && c.workspace_id === workspaceId);
     return conv ? { valid: true, conversation: conv } : { valid: false, conversation: null };
   },
@@ -202,6 +204,7 @@ beforeEach(() => {
   store.messages = [];
   store.contactId = crypto.randomUUID();
   store.contactCalls = [];
+  store.ownershipReadFails = false;
 });
 
 // These requests carry no signed visitor (no dvsid cookie or credential
@@ -227,6 +230,20 @@ describe('V-04: "+ New conversation" for a returning visitor (no signed visitor)
     const first = await send({ message: 'one', client_message_id: 'cmid-a-1' });
     const second = await send({ message: 'two', client_message_id: 'cmid-a-2' });
     expect(second.body.conversation_id).toBe(first.body.conversation_id);
+    expect(store.conversations).toHaveLength(1);
+  });
+
+  it('a named conversation that could not be read: a server error and no second thread; sent again it lands in the same one', async () => {
+    const first = await send({ message: 'one', client_message_id: 'cmid-r-1' });
+    const next = { message: 'two', client_message_id: 'cmid-r-2', conversation_id: first.body.conversation_id };
+    store.ownershipReadFails = true;
+    expect((await send(next)).status).toBe(500);
+    expect(store.conversations).toHaveLength(1);
+    expect(store.messages).toHaveLength(1);
+    store.ownershipReadFails = false;
+    const again = await send(next);
+    expect(again.status).toBe(200);
+    expect(again.body.conversation_id).toBe(first.body.conversation_id);
     expect(store.conversations).toHaveLength(1);
   });
 });

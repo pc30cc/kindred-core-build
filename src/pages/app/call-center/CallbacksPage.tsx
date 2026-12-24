@@ -18,6 +18,7 @@ import {
   CheckCircle2, XCircle, UserPlus, Flame, CalendarClock, RefreshCw, Copy, MessageSquare,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { copyText } from '@/lib/clipboard';
 import { formatRelative } from '@/lib/date';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation } from '@/i18n';
@@ -123,16 +124,9 @@ function CallbackRow({
   const isOpen = c.status === 'requested' || c.status === 'in_progress' || c.status === 'scheduled';
   const resolutionNote: string | undefined = meta.resolution_note;
 
-  function copyRef() {
-    navigator.clipboard.writeText(ref);
-    toast({ title: t('callCenter.callbacks.referenceCopied'), description: ref });
-  }
-  function copyText(value: string, label: 'phone' | 'email') {
-    navigator.clipboard.writeText(value);
-    toast({
-      title: label === 'phone' ? t('callCenter.callbacks.phoneCopied') : t('callCenter.callbacks.emailCopied'),
-      description: value,
-    });
+  async function copy(value: string, copied: string) {
+    if (await copyText(value)) toast({ title: copied, description: value });
+    else toast({ title: t('common.copyFailed'), variant: 'destructive' });
   }
 
   return (
@@ -159,7 +153,7 @@ function CallbackRow({
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-semibold truncate">{name}</span>
               <StatusPill status={c.status} />
-              <Badge variant="outline" className="text-[10px] font-mono cursor-pointer hover:bg-muted" onClick={copyRef}>
+              <Badge variant="outline" className="text-[10px] font-mono cursor-pointer hover:bg-muted" onClick={() => copy(ref, t('callCenter.callbacks.referenceCopied'))}>
                 #{ref} <Copy className="h-2.5 w-2.5 ms-1" />
               </Badge>
             </div>
@@ -182,7 +176,7 @@ function CallbackRow({
                   </a>
                   <button
                     type="button"
-                    onClick={() => copyText(c.contact_phone!, 'phone')}
+                    onClick={() => copy(c.contact_phone!, t('callCenter.callbacks.phoneCopied'))}
                     className="text-muted-foreground hover:text-foreground transition"
                     title={t('callCenter.callbacks.copyPhone')}
                   >
@@ -198,7 +192,7 @@ function CallbackRow({
                   </a>
                   <button
                     type="button"
-                    onClick={() => copyText(c.contact_email!, 'email')}
+                    onClick={() => copy(c.contact_email!, t('callCenter.callbacks.emailCopied'))}
                     className="text-muted-foreground hover:text-foreground transition"
                     title={t('callCenter.callbacks.copyEmail')}
                   >

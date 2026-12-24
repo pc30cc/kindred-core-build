@@ -44,7 +44,7 @@ import {
 import { useAnalyticsRange, type RangePreset } from '@/hooks/useAnalyticsRange';
 import { BrandRadarApiError } from '@/lib/brandRadar-api';
 import { limitLabel } from '@/lib/planLimitLabel';
-import { limitReached } from '../../../../shared/planLimits';
+import { UNLIMITED, limitReached } from '../../../../shared/planLimits';
 import { GradientStatCard } from './SeoPage';
 import { useReportFormat } from './reportFormat';
 
@@ -62,7 +62,7 @@ function brandRadarErrorMessage(err: unknown, t: Translate): string {
     const key = `seo.brandRadar.errors.${err.code}`;
     const translated = t(key as TranslationKey);
     if (translated !== key) return translated;
-    if (err.upgradeRequired) return t('seo.brandRadar.errors.limit_reached');
+    if (err.upgradeRequired || err.code === 'too_many_competitors') return t('seo.brandRadar.errors.limit_reached');
   }
   return t('seo.brandRadar.errors.generic');
 }
@@ -498,13 +498,16 @@ function CompetitorsView({ workspaceId, range }: { workspaceId: string; range: {
 function SettingsView({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
   const { data: settingsData } = useBrandRadarSettings(workspaceId);
-  const { data: limitsData } = useBrandRadarLimits(workspaceId);
+  const limitsQuery = useBrandRadarLimits(workspaceId);
+  const limitsData = limitsQuery.data;
   const { data: sitesData } = useSeoSites(workspaceId);
   const saveSettings = useSaveBrandRadarSettings(workspaceId);
 
   const settings = settingsData?.settings;
   const sites = sitesData?.sites || [];
-  const maxCompetitors = limitsData?.limits.brand_radar_max_competitors ?? 0;
+  // A limit that was not read holds nothing back here: the server refuses what is over it.
+  const maxCompetitors = limitsData?.limits.brand_radar_max_competitors ?? UNLIMITED;
+  const maxLabel = (key: string) => (limitsData ? limitLabel(limitsData, key, t('seo.limits.unlimited')) : '—');
 
   const [brandName, setBrandName] = useState(settings?.brandName || '');
   const [competitorInput, setCompetitorInput] = useState('');
@@ -531,6 +534,12 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
+      {limitsQuery.isError && !limitsData && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 px-4 py-3">
+          <p className="text-sm text-destructive">{t('seo.brandRadar.settings.limitsUnread')}</p>
+          <Button size="sm" variant="outline" onClick={() => { void limitsQuery.refetch(); }}>{t('common.retry')}</Button>
+        </div>
+      )}
       <Card>
         <CardHeader>
           <CardTitle className="text-base">{t('seo.brandRadar.settings.brandTitle')}</CardTitle>
@@ -543,7 +552,7 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium text-muted-foreground">{t('seo.brandRadar.settings.competitorsLabel', { current: competitorNames.length, max: limitLabel(limitsData, 'brand_radar_max_competitors', t('seo.limits.unlimited')) })}</label>
+            <label className="text-xs font-medium text-muted-foreground">{t('seo.brandRadar.settings.competitorsLabel', { current: competitorNames.length, max: maxLabel('brand_radar_max_competitors') })}</label>
             <div className="flex flex-wrap gap-1.5">
               {competitorNames.map((c) => (
                 <Badge key={c} variant="outline" className="gap-1 pe-1">
@@ -584,7 +593,7 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
         </CardContent>
       </Card>
 
-      <TopicsSettingsCard workspaceId={workspaceId} maxTopics={limitsData?.limits.brand_radar_max_topics ?? 0} maxTopicsLabel={limitLabel(limitsData, 'brand_radar_max_topics', t('seo.limits.unlimited'))} />
+      <TopicsSettingsCard workspaceId={workspaceId} maxTopics={limitsData?.limits.brand_radar_max_topics ?? UNLIMITED} maxTopicsLabel={maxLabel('brand_radar_max_topics')} />
     </div>
   );
 }

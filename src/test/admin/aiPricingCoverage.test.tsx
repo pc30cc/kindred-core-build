@@ -76,3 +76,16 @@ describe('the price form', () => {
     expect(await publish('gpt-6-luna', '0.10', '0.50')).toEqual([['INPUT_TOKENS', '0.10'], ['OUTPUT_TOKENS', '0.50']]);
   });
 });
+
+it('a first read that failed is no default configuration: it says so and is read again', async () => {
+  coverage = { status: 200, body: { runtimePaths: [], missingRates: [] } };
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async () => ({ ok: false, status: 500, json: async () => ({ error: 'down' }) }) as Response);
+  render(<I18nProvider initialLocale="en" initialTranslations={en}><AiBillingPage /></I18nProvider>);
+  expect(await screen.findByRole('alert')).toHaveTextContent(en.common.loadFailed);
+  expect(screen.queryByRole('switch')).toBeNull();
+  expect(screen.queryByText(en.adminPages.aiBilling.modeMeter)).toBeNull();
+  vi.mocked(fetch).mockImplementation(answer);
+  fireEvent.click(screen.getByRole('button', { name: en.common.retry }));
+  expect(await screen.findByRole('switch')).toBeInTheDocument();
+});

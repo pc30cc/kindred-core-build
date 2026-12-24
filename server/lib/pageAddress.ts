@@ -17,3 +17,16 @@ export function pageAddressContains(address: string | null | undefined, part: st
       { page: { url } } as SmartEvalContext,
     );
 }
+
+/**
+ * An address as a person reads it, for a text people or a model read: what
+ * readableAddress() of smartEngine.ts makes of it. A run that cannot be
+ * decoded (a cut address) stays as it is, and so do separators, control
+ * characters and every kind of line break: an address never brings a line of
+ * its own into the text.
+ */
+export function readablePageAddress(address: string): string {
+  return address.replace(/(?:%[2-9a-f][0-9a-f])+/gi, (run) => {
+    try { return decodeURI(run).replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, encodeURIComponent); } catch { return run; }
+  });
+}

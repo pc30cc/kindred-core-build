@@ -271,6 +271,31 @@ final class EmailReaderTests: XCTestCase {
         XCTAssertLessThan(page.range(of: "Answer")!.lowerBound, page.range(of: "First &lt;b&gt;")!.lowerBound)
     }
 
+    func testThePreviewKeepsWhatAPlainTextHasInAngleBrackets() {
+        let quoted = "Sara <sara@x.com> wrote: 1 < 2 &amp; 3"
+        let decoded = EmailReader.escape("Sara <sara@x.com> wrote: 1 < 2 & 3")
+        func page(snippet: String?, text: String?, html: String? = nil) -> String {
+            let older = EmailMessageView(
+                id: "1", externalMessageId: nil, direction: "inbound", fromAddress: "a@b.co",
+                toAddresses: nil, ccAddresses: nil, textBody: text, htmlBody: html,
+                snippet: snippet, isRead: true, deliveryStatus: nil, deliveryError: nil, sentAt: nil, attachments: nil
+            )
+            let latest = message("2", from: "a@b.co", text: "Latest", read: true)
+            return EmailReader.document(subject: "x", messages: [older, latest], mailbox: nil, language: .en)
+        }
+        func preview(_ page: String) -> String {
+            page.components(separatedBy: "<span class=\"w-sn\">")[1].components(separatedBy: "</span>")[0]
+        }
+        // A snippet of an older server still has its entities; a mail's own text never does.
+        XCTAssertEqual(preview(page(snippet: quoted, text: nil)), decoded)
+        XCTAssertEqual(preview(page(snippet: nil, text: quoted)), EmailReader.escape(quoted))
+        // The mail itself, when all there is of it is the snippet.
+        XCTAssertTrue(page(snippet: quoted, text: nil).contains("<pre class=\"w-t\">" + decoded))
+        XCTAssertTrue(EmailReader.document(subject: "x", messages: [], mailbox: nil, language: .en, snippet: quoted).contains(decoded))
+        // An HTML mail without either still shows its words alone.
+        XCTAssertEqual(preview(page(snippet: nil, text: nil, html: "<p>Hello <b>you</b></p>")), "Hello you")
+    }
+
     func testAnUnreadEarlierMailIsOpenedAndAFileIsAChip() {
         let unread = message("1", from: "a@b.co", text: "Unread one", read: false, files: [
             EmailAttachmentView(id: "f1", filename: "invoice.pdf", contentType: "application/pdf", sizeBytes: 2048, contentId: nil, url: nil),

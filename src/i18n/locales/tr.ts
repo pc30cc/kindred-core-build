@@ -2069,7 +2069,6 @@ const tr: TranslationKeys = {
     warmGeoCta: 'Geo önbelleğini ısıt',
     warmGeoRunning: 'Isıtılıyor…',
     warmGeoCooldown: 'Tekrar denemeden önce lütfen biraz bekleyin.',
-    warmGeoNoop: 'Yapılacak bir şey yok — sağlayıcı durumu: {{state}}.',
     warmGeoDone: 'Tamam · {{enriched}} zengin, {{cached}} önbellek, {{centroid}} merkez, {{skipped}} atlandı',
   },
   knowledgeBase: {
@@ -13599,6 +13598,7 @@ const tr: TranslationKeys = {
         brandNameLabel: 'Marka adınız',
         brandNamePlaceholder: 'örn. Acme Chat',
         competitorsLabel: 'Takip edilen rakipler ({{current}}/{{max}})',
+        limitsUnread: 'Planınızın sınırları okunamadı.',
         competitorPlaceholder: 'Bir rakip adı ekleyin…',
         siteLabel: 'Site (Web Görünürlüğü için)',
         sitePlaceholder: 'Kayıtlı bir site seçin',

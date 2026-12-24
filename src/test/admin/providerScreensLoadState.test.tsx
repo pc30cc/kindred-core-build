@@ -3,19 +3,19 @@
  * that no longer exists, and where the visitor map's tiles come from.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, cleanup, configure } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, cleanup, configure } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 import { CALL_PERMISSION_KEYS, CALL_PERMISSION_ROLES } from '../../../shared/callPermissions';
 
 const api = vi.hoisted(() => ({
-  settings: vi.fn(), roles: vi.fn(), list: vi.fn(), remove: vi.fn(), provider: vi.fn(),
+  settings: vi.fn(), saveSettings: vi.fn(), roles: vi.fn(), saveRole: vi.fn(), list: vi.fn(), remove: vi.fn(), provider: vi.fn(),
 }));
 vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn(), useToast: () => ({ toast: vi.fn() }) }));
 vi.mock('@/lib/workspace-calls-api', () => ({
-  fetchWorkspaceCallSettings: api.settings, updateWorkspaceCallSettings: vi.fn(),
-  fetchWorkspaceRolePermissions: api.roles, setWorkspaceRolePermission: vi.fn(),
+  fetchWorkspaceCallSettings: api.settings, updateWorkspaceCallSettings: api.saveSettings,
+  fetchWorkspaceRolePermissions: api.roles, setWorkspaceRolePermission: api.saveRole,
 }));
 vi.mock('@/features/providers/emailProviderApi', () => ({
   fetchEmailSuppressions: api.list, removeEmailSuppression: api.remove,
@@ -65,6 +65,59 @@ describe('the call permissions', () => {
     expect(screen.getAllByText(permissions.never)).toHaveLength(2);
     expect(screen.getAllByRole('button')).toHaveLength(3 + 7);
     for (const role of CALL_PERMISSION_ROLES) expect(en.admin.voiceVideo.permissions.roles[role], role).toBeTruthy();
+  });
+});
+
+describe('a save that ends after another workspace was opened', () => {
+  const ui = (node: React.ReactElement) => (
+    <I18nProvider initialLocale="en" initialTranslations={en}>{node}</I18nProvider>
+  );
+  const late = () => {
+    let refuse = (_: Error) => {};
+    let accept = (_: unknown) => {};
+    const answer = new Promise((ok, no) => { accept = ok; refuse = no; });
+    return { answer, refuse: () => refuse(new Error('down')), accept: (v: unknown) => accept(v) };
+  };
+
+  it('role permissions: a refused one is not put back in the other workspace', async () => {
+    const all = (value: boolean | null) => Object.fromEntries(CALL_PERMISSION_ROLES.map((role) => [role, Object.fromEntries(CALL_PERMISSION_KEYS.map((key) => [key, value]))]));
+    api.roles.mockImplementation(async (ws: string) => ({ platform: all(true), workspace: all(ws === 'ws-1' ? null : false), roles: CALL_PERMISSION_ROLES, permissions: ['can_join_queue_calls'] }));
+    const save = late();
+    api.saveRole.mockReturnValue(save.answer);
+    const view = render(ui(<WorkspaceRolePermissionsCard workspaceId="ws-1" />));
+    const cells = () => screen.getAllByRole('button').map((b) => b.textContent);
+    await screen.findAllByRole('button');
+    const inherited = cells()[0];
+    fireEvent.click(screen.getAllByRole('button')[0]);
+    view.rerender(ui(<WorkspaceRolePermissionsCard workspaceId="ws-2" />));
+    await waitFor(() => { expect(screen.getAllByRole('button').length).toBeGreaterThan(0); expect(cells()).not.toContain(inherited); });
+    const before = cells();
+    await act(async () => { save.refuse(); });
+    expect(cells()).toEqual(before);
+  });
+
+  it('call settings: neither a refused nor a saved one is written into the other workspace', async () => {
+    const answer = (value: boolean) => ({
+      overrides: { voice_calls_enabled: value }, effective: {},
+      global_gates: { enabled: true, voice_calls_enabled_global: true },
+    });
+    api.settings.mockImplementation(async (ws: string) => answer(ws === 'ws-1'));
+    for (const end of ['refuse', 'accept'] as const) {
+      const save = late();
+      api.saveSettings.mockReturnValue(save.answer);
+      const view = render(ui(<WorkspaceCallSettingsCard workspaceId="ws-1" />));
+      const states = () => screen.getAllByRole('switch').map((s) => s.getAttribute('aria-checked'));
+      const on = (await screen.findAllByRole('switch')).find((s) => s.getAttribute('aria-checked') === 'true')!;
+      fireEvent.click(on);
+      expect(api.saveSettings).toHaveBeenCalled();
+      view.rerender(ui(<WorkspaceCallSettingsCard workspaceId="ws-2" />));
+      await waitFor(() => expect(api.settings).toHaveBeenLastCalledWith('ws-2'));
+      await screen.findAllByRole('switch');
+      const before = states();
+      await act(async () => { save[end](answer(true)); });
+      expect(states()).toEqual(before);
+      cleanup();
+    }
   });
 });
 

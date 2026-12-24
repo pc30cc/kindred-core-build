@@ -40,7 +40,7 @@ import { SkeletonStats, SkeletonTable } from '@/components/common/Skeletons';
 import { ReadPending } from '@/components/common/ReadPending';
 import { PlanLockedOverlay } from '@/components/plan/PlanLockedOverlay';
 import { toast } from '@/lib/toast';
-import { limitReached } from '../../../../shared/planLimits';
+import { UNLIMITED, limitReached } from '../../../../shared/planLimits';
 import {
   useWebAnalyticsOverview, useWebAnalyticsLiveVisitors, useWebAnalyticsTrafficSources, useWebAnalyticsGeography,
   useWebAnalyticsBrowsersSystems, useWebAnalyticsPages, useWebAnalyticsClonedPages,
@@ -899,7 +899,8 @@ function FunnelsView({ workspaceId, range }: { workspaceId: string; range: { sta
   const funnels = funnelsQuery.data?.funnels || [];
   // The pick counts while it is in the list: not once deleted, nor in another workspace.
   const activeFunnelId = funnels.some((f) => f.id === selectedFunnelId) ? selectedFunnelId : funnels[0]?.id;
-  const maxFunnels = limitsData?.limits.web_analytics_max_funnels ?? 0;
+  // A limit that was not read holds nothing back here: the server refuses what is over it.
+  const maxFunnels = limitsData?.limits.web_analytics_max_funnels ?? UNLIMITED;
 
   if (!funnelsQuery.data) return <ReportPending query={funnelsQuery} skeleton={<SkeletonTable rows={4} columns={2} />} />;
 

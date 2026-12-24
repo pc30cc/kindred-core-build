@@ -152,9 +152,8 @@ export function fetchVisitorPageHistory(
 // Bounded server-side (admin role + cooldown + lookback/limit caps).
 // ────────────────────────────────────────────────────────────────────
 export interface WarmGeoResult {
-  status: 'ok' | 'noop';
+  status: 'ok';
   provider: string | null;
-  reason?: 'provider_disabled' | 'provider_unconfigured';
   lookback_days?: number;
   processed: number;
   enriched: number;

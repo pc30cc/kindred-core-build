@@ -55,6 +55,7 @@ export function WorkspaceRolePermissionsCard({ workspaceId }: { workspaceId: str
     const id = ++loadId.current;
     const isCurrent = () => loadId.current === id;
     setData(null);
+    setPending(null);
     setLoadError(null);
     setLoading(true);
     try {
@@ -72,6 +73,8 @@ export function WorkspaceRolePermissionsCard({ workspaceId }: { workspaceId: str
 
   async function cycle(role: RoleSlug, perm: CallPermissionKey) {
     if (!data) return;
+    // What comes back belongs to what the card shows now, not to a workspace opened since.
+    const shown = loadId.current;
     const current = readTri(data.workspace[role][perm]);
     const next = nextTri(current);
     const cellKey = `${role}::${perm}`;
@@ -88,13 +91,13 @@ export function WorkspaceRolePermissionsCard({ workspaceId }: { workspaceId: str
         granted: triToGranted(next),
       });
     } catch (e) {
-      setData(d => d && ({
+      if (loadId.current === shown) setData(d => d && ({
         ...d,
         workspace: { ...d.workspace, [role]: { ...d.workspace[role], [perm]: prev } },
       }));
       toast({ title: t('settings.providersPage.saveFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' });
     } finally {
-      setPending(null);
+      if (loadId.current === shown) setPending(null);
     }
   }
 

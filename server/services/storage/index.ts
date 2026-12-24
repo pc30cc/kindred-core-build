@@ -82,6 +82,7 @@ export interface UploadRequest extends ProviderUploadRequest {
    * The files of a mail only, received or being written: a mail carries files
    * of every type, so a type outside ALLOWED_TYPES is kept too, stored as
    * `application/octet-stream` (its own type is the mail row's to remember).
+   * So is a mail's SVG, which may hold scripts.
    */
   anyFileType?: boolean;
 }
@@ -1429,7 +1430,7 @@ export async function uploadForOwner(
   request: OwnerUploadRequest,
 ): Promise<StorageResult> {
   // What the primary and every replica are told the file is.
-  const req: OwnerUploadRequest = request.anyFileType && !ALLOWED_TYPES.has(request.contentType)
+  const req: OwnerUploadRequest = request.anyFileType && (!ALLOWED_TYPES.has(request.contentType) || request.contentType === 'image/svg+xml')
     ? { ...request, contentType: UNTYPED_FILE }
     : request;
   const scopeError = enforceOwnerScope(req.owner, req.fileKey, req.allowLegacyKey);

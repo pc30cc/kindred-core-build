@@ -42,6 +42,7 @@ import {
   Disc, Timer,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { copyText } from '@/lib/clipboard';
 import { Link, useParams } from 'react-router-dom';
 import { DeskCallConsole } from '@/features/calls/DeskCallConsole';
 import { DeskCallSlot, useDeskCall } from '@/features/calls/DeskCallContext';
@@ -157,12 +158,14 @@ function CopyButton({ text }: { text: string }) {
   return (
     <button
       type="button"
-      onClick={(e) => {
+      onClick={async (e) => {
         e.stopPropagation();
-        navigator.clipboard?.writeText(text).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1200);
-        });
+        if (!(await copyText(text))) {
+          toast({ title: t('common.copyFailed'), variant: 'destructive' });
+          return;
+        }
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1200);
       }}
       className="opacity-60 transition-opacity hover:opacity-100"
       title={copied ? t('callCenter.desk.copied') : t('callCenter.desk.copy')}

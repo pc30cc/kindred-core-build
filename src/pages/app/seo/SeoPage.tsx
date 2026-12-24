@@ -23,6 +23,7 @@ import {
 } from '@/hooks/useSeo';
 import { SeoApiError, TERMINAL_SEO_STATUSES, type SeoCrawl, type SeoIssue } from '@/lib/seo-api';
 import { toast } from '@/lib/toast';
+import { copyText } from '@/lib/clipboard';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -683,11 +684,9 @@ function AffectedUrlsPanel({
                 <Button
                   variant="ghost" size="icon" className="h-7 w-7 shrink-0"
                   title={t('seo.issues.copyUrl')}
-                  onClick={() => {
-                    navigator.clipboard.writeText(u.url).then(
-                      () => toast.success(t('seo.issues.urlCopied')),
-                      () => toast.error(t('common.error')),
-                    );
+                  onClick={async () => {
+                    if (await copyText(u.url)) toast.success(t('seo.issues.urlCopied'));
+                    else toast.error(t('common.copyFailed'));
                   }}
                 >
                   <Copy className="h-3.5 w-3.5" />

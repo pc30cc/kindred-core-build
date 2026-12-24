@@ -107,6 +107,13 @@ describe('regression worker', () => {
     expect(src).toMatch(/failClaimedBatch\(sb, id, `worker_shutdown/);
   });
 
+  it('every poll ends the batches of a worker that is gone, also while its own slots are full', () => {
+    const src = readFileSync('worker/regression-runner/index.ts', 'utf8');
+    const tick = src.slice(src.indexOf('async function tick('));
+    expect(tick.indexOf('await failAbandonedBatches(sb)')).toBeGreaterThan(-1);
+    expect(tick.indexOf('await failAbandonedBatches(sb)')).toBeLessThan(tick.indexOf('inFlight.full'));
+  });
+
   it('the SEO worker caps its concurrent jobs and takes the slot before claiming', () => {
     const src = readFileSync('worker/seo-crawler/index.ts', 'utf8');
     const tick = src.slice(src.indexOf('async function tick('));

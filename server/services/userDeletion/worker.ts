@@ -54,6 +54,7 @@ import { IdleBackoff } from '../jobs/idleBackoff.js';
 import { reviveFailedWorkspaceDeletion } from '../workspaceDeletion/revive.js';
 import { resolveOwnerCdn, purgeOwnerFromCdn, logOwnerCdnPurge } from '../cdn/ownerPurge.js';
 import { supabaseServicesClient } from '../../db/index.js';
+import { takeMemberOutOfCalls } from '../calls/memberCalls.js';
 import { announceAccountDeleted } from './ownAccount.js';
 
 const POLL_INTERVAL_MS = 5_000;
@@ -341,6 +342,9 @@ async function purgeUser(config: ServerConfig, job: UserDeletionJobRow): Promise
   // their rows in the transaction that wrote this job. Only their files were
   // left to it.
   const ownDeletion = job.requested_by === job.user_id;
+  // The live calls name the account while it exists (ownAccount.ts does the
+  // same). Best effort, never throws.
+  if (!ownDeletion) await takeMemberOutOfCalls(config, job.user_id, null);
   const { data, error } = ownDeletion
     ? { data: null, error: null }
     : await sb.rpc('admin_delete_user', {

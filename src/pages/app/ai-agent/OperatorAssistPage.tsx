@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Loader2, Sparkles, TrendingUp, ThumbsUp, ThumbsDown, MessageSquare, ArrowUpRight } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { useTranslation } from '@/i18n';
+import { readableError } from '@/lib/errorText';
 import { AiPageHeader } from '@/components/ai-agent/AiPageHeader';
 
 export default function OperatorAssistPage() {
@@ -59,7 +60,7 @@ export default function OperatorAssistPage() {
       } as any);
       toast.success(tr('saved', 'Operator Assist saved'));
     } catch (e: any) {
-      toast.error(e?.message || tr('saveFailed', 'Save failed'));
+      toast.error(readableError(e, tr('saveFailed', 'Save failed')));
     }
   };
 

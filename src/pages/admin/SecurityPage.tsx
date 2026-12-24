@@ -18,7 +18,7 @@ import {
   useUnblockIP,
   useResolveSecurityEvent,
 } from '@/hooks/useSecurity';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
 
 const severityTone: Record<string, 'info' | 'warning' | 'danger'> = {

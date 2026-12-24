@@ -13,6 +13,8 @@ import { MemoryRouter } from 'react-router-dom';
 const h = vi.hoisted(() => ({
   sendInvite: vi.fn(),
   toast: vi.fn(),
+  /** What the call surface holds, over an idle one. */
+  surface: {} as Record<string, unknown>,
 }));
 
 vi.mock('@/hooks/use-toast', () => ({ toast: h.toast, useToast: () => ({ toast: h.toast, toasts: [] }) }));
@@ -31,7 +33,7 @@ vi.mock('@/components/inbox/InviteWaitDialog', () => ({
 }));
 vi.mock('@/features/calls/OperatorCallContext', () => ({
   useOperatorCall: () => ({
-    surface: { phase: 'idle', conversationId: null, channel: 'audio', invitation: null, terminalStatus: null, errorMessage: null },
+    surface: { phase: 'idle', conversationId: null, channel: 'audio', invitation: null, terminalStatus: null, errorMessage: null, ...h.surface },
     creating: null,
     loading: false,
     live: null,
@@ -109,5 +111,20 @@ describe('SidebarCallCard: the invite answer', () => {
     await invite();
     await waitFor(() => expect(h.toast).toHaveBeenCalledTimes(1));
     expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Audio invite sent' }));
+  });
+});
+
+describe('SidebarCallCard: a call that could not be joined', () => {
+  afterEach(() => { cleanup(); h.surface = {}; });
+
+  it.each([
+    ['a code', 'internal_error', false],
+    ['the browser\'s words for a lost connection', 'Failed to fetch', false],
+    ['a sentence', 'The room is full.', true],
+  ])('%s', (_what, errorMessage, printed) => {
+    h.surface = { phase: 'terminal', conversationId: 'conv-1', terminalStatus: 'failed', errorMessage };
+    renderCard();
+    expect(document.body.textContent).toContain('Could not connect.');
+    expect(document.body.textContent!.includes(errorMessage)).toBe(printed);
   });
 });

@@ -37,7 +37,7 @@ export interface SeoCrawl {
   robots_summary: { exists: boolean; fetchStatus: number | null; allowDirectiveCount: number; disallowDirectiveCount: number; sitemaps: string[] } | null;
   sitemap_summary: { sitemapCount: number; validSitemapCount: number; invalidSitemapCount: number; totalSitemapUrls: number; crawledButMissingFromSitemap: number; sitemapUrlsNotCrawled: number } | null;
   /** The limit that left a part of the site out of the audit: null when none did, and absent before migration 399b. */
-  truncated_by?: 'max_pages' | 'max_depth' | 'max_duration' | 'max_total_bytes' | null;
+  truncated_by?: 'max_pages' | 'max_depth' | 'max_duration' | 'max_total_bytes' | 'max_sitemaps' | null;
   error_message: string | null;
   error_category: string | null;
   created_at: string;

@@ -21,6 +21,7 @@ import { loadGlobalAdvancedRouting, ownerFallbackAllowedGlobal } from '../servic
 import { loadInactivityCloseSettings } from '../services/widget/platformSettings.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { answerWriteFailure } from '../middleware/failureAnswers.js';
 import { hiddenMembersFor } from '../services/teamVisibility.js';
 import { canUseInbox } from '../../shared/chatRoles.js';
 
@@ -109,7 +110,7 @@ workspaceDepartmentsRouter.post('/:workspaceId', async (req, res) => {
     publishCacheInvalidation([`widget:${workspaceId}`]);
     res.status(201).json({ department: data });
   } catch (err: unknown) {
-    res.status(400).json({ error: (err instanceof Error && err.message) || 'invalid_request' });
+    answerWriteFailure(res, err, 'department_create_failed');
   }
 });
 
@@ -154,7 +155,7 @@ workspaceDepartmentsRouter.patch('/:workspaceId/:id', async (req, res) => {
     publishCacheInvalidation([`widget:${workspaceId}`]);
     res.json({ department: data });
   } catch (err: unknown) {
-    res.status(400).json({ error: (err instanceof Error && err.message) || 'invalid_request' });
+    answerWriteFailure(res, err, 'department_update_failed');
   }
 });
 
@@ -393,7 +394,7 @@ workspaceDepartmentsRouter.put('/:workspaceId/:id/members', async (req, res) => 
     invalidateDepartmentCache(workspaceId);
     res.json({ ok: true, count: body.user_ids.length });
   } catch (err: unknown) {
-    res.status(400).json({ error: (err instanceof Error && err.message) || 'invalid_request' });
+    answerWriteFailure(res, err, 'department_members_update_failed');
   }
 });
 

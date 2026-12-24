@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 
 import { useI18n, useTranslation } from '@/i18n';
+import { readableError } from '@/lib/errorText';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useWorkspaceRole, isWorkspaceAdmin } from '@/hooks/useWorkspaceRole';
 import {
@@ -176,7 +177,7 @@ export default function OperatorActivityPage() {
 
       {isError && (
         <Card className="border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
-          {(error as Error)?.message || t('operatorActivity.loadError')}
+          {readableError(error, t('operatorActivity.loadError'))}
         </Card>
       )}
 

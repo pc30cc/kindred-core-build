@@ -12,6 +12,9 @@ import { KnowledgeTables, type Row } from './helpers/knowledgeTables';
 
 const WS = '11111111-1111-4111-8111-111111111111';
 let db: KnowledgeTables;
+let embedder: { embedTexts: () => Promise<number[][]>; [key: string]: unknown } | null = null;
+/** The status the candidate had when the worker was asked for the missing vectors. */
+let asked: unknown[] = [];
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => db.client() }));
 vi.mock('../../../server/routes/ai-agent/shared.js', async (importOriginal) => ({
@@ -24,7 +27,14 @@ vi.mock('../../../server/services/ai-agent/knowledgeIndex/sync.js', async (impor
 }));
 vi.mock('../../../server/services/ai-agent/embeddings/index.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/ai-agent/embeddings/index.js')>()),
-  resolveEmbeddingProvider: async () => null,
+  resolveEmbeddingProvider: async () => embedder,
+}));
+vi.mock('../../../server/services/ai-billing/runContext.js', () => ({ beginAiRunGuarded: async () => null }));
+vi.mock('../../../server/services/ai-agent/knowledgeIndex/kbEvents.js', () => ({
+  enqueueKnowledgeBaseCatchup: async (_config: unknown, workspaceId: string) => {
+    asked.push([workspaceId, db.table('ai_agent_learning_candidates')[0].status]);
+    return { ok: true, enqueued: 1 };
+  },
 }));
 vi.mock('../../../server/services/billing/kbArticleQuota.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/billing/kbArticleQuota.js')>()),
@@ -61,7 +71,7 @@ const REVIEWS: Record<string, () => PromiseLike<request.Response>> = {
   reject: () => request(app).post('/learning-candidates/cand/reject').send({}),
 };
 
-beforeEach(() => seed('pending'));
+beforeEach(() => { seed('pending'); embedder = null; asked = []; });
 
 describe('a learned answer', () => {
   it('approved, then approved again with another text: the assistant knows the last one only', async () => {
@@ -70,6 +80,18 @@ describe('a learned answer', () => {
     expect((await approve('Only in Europe')).status).toBe(200);
     expect(learned()).toHaveLength(1);
     expect(learned()[0]).toContain('Only in Europe');
+  });
+
+  it('approved or edited while the embedding provider is down is known by its words, and the worker is asked for its vector', async () => {
+    embedder = { name: 'fake', model: 'fake-2', dimensions: 2, scope: 'platform', embedTexts: async () => { throw new Error('provider_unavailable'); } };
+    expect((await approve()).status).toBe(200);
+    expect(asked).toEqual([[WS, 'approved']]);
+    expect((await edit('Only in Europe')).status).toBe(200);
+    expect(asked).toHaveLength(2);
+    expect(learned()[0]).toContain('Only in Europe');
+    embedder.embedTexts = async () => [[0, 1]];
+    expect((await edit('Everywhere again')).status).toBe(200);
+    expect(asked).toHaveLength(2);
   });
 
   it.each(Object.entries(REVIEWS))('%s: a state that was not stored is not reported as done', async (_name, review) => {

@@ -16,6 +16,8 @@ import { normalizeTelegramUpdate } from '../../../server/services/channels/teleg
 import { whatsappToBotUpdates } from '../../../server/services/channels/whatsapp/toBotUpdate.js';
 
 type Row = Record<string, unknown>;
+type Updated = { data: Row[] | null; error: { message: string } | null };
+type UpdateAnswer = Promise<Updated> & { select: () => Promise<Updated> };
 interface MockQueryBuilder {
   select: () => MockQueryBuilder;
   eq: () => MockQueryBuilder;
@@ -23,7 +25,7 @@ interface MockQueryBuilder {
   limit: () => MockQueryBuilder;
   maybeSingle: () => Promise<{ data: null; error: null }>;
   insert: (payload: Row) => { select: () => { single: () => Promise<{ data: Row | null; error: null }> } };
-  update: (patch: Row) => { eq: () => Promise<{ data: null; error: null }> };
+  update: (patch: Row) => { eq: () => UpdateAnswer };
 }
 
 const state: {
@@ -31,7 +33,11 @@ const state: {
   operations: Row[];
   gateAllow: boolean;
   uploadOk: boolean;
-} = { attachmentRows: [], operations: [], gateAllow: true, uploadOk: true };
+  /** Updates that fail before one goes through. */
+  failUpdates: number;
+  /** Files deleted from storage. */
+  deleted: string[];
+} = { attachmentRows: [], operations: [], gateAllow: true, uploadOk: true, failUpdates: 0, deleted: [] };
 
 const sbMock = {
   from: (table: string) => {
@@ -54,12 +60,13 @@ const sbMock = {
         }),
       }),
       update: (patch: Row) => ({
-        eq: async () => {
-          if (table === 'conversation_attachments') {
-            const row = state.attachmentRows[state.attachmentRows.length - 1];
-            if (row) Object.assign(row, patch);
-          }
-          return { data: null, error: null };
+        eq: () => {
+          const row = table === 'conversation_attachments' ? state.attachmentRows.at(-1) : undefined;
+          const failed = state.failUpdates > 0;
+          if (failed) state.failUpdates -= 1;
+          else if (row) Object.assign(row, patch);
+          const answer: Updated = failed ? { data: null, error: { message: 'db down' } } : { data: row ? [row] : [], error: null };
+          return Object.assign(Promise.resolve(answer), { select: async () => answer });
         },
       }),
     };
@@ -85,6 +92,7 @@ const { uploadFileMock } = vi.hoisted(() => ({
 }));
 vi.mock('../../../server/services/storage/index.js', () => ({
   uploadFile: uploadFileMock,
+  deleteFile: async (_config: unknown, _workspaceId: string, key: string) => { state.deleted.push(key); return { success: true }; },
   resolveStorageConfig: async () => ({ provider: 'local', localPath: '/tmp/storage' }),
   getFileUrlWithConfig: (_c: unknown, key: string) => `https://cdn.example.com/${key}`,
 }));
@@ -126,6 +134,8 @@ beforeEach(() => {
   state.operations = [];
   state.gateAllow = true;
   state.uploadOk = true;
+  state.failUpdates = 0;
+  state.deleted = [];
   uploadFileMock.mockClear();
   uploadFileMock.mockImplementation(async (_config, req) =>
     state.uploadOk
@@ -185,6 +195,16 @@ describe('persistInboundAttachment (Core owns validation + storage)', () => {
     // shape with conversationAttachments.ts/widgetAttachments.ts (see that
     // file's own doc comment: "Identical convention").
     expect(row.storage_path).toContain('workspace/11111111-1111-1111-1111-111111111111/attachments/chat/');
+  });
+
+  it('a file whose row could not be written is not one that was stored', async () => {
+    state.failUpdates = 2;
+    const outcome = await persistInboundAttachment(CONFIG, {
+      workspaceId: '11111111-1111-1111-1111-111111111111',
+      conversationId: 'conv-1', messageId: 'msg-1', fileId: 'f1', kind: 'photo', mimeType: 'image/jpeg', bytes: bytes(8),
+    });
+    expect(outcome).toMatchObject({ status: 'failed', error: 'attachment_row_update_failed' });
+    expect(state.deleted).toEqual([state.attachmentRows[0].storage_path]);
   });
 
   it('rejects a disallowed mime type without touching storage', async () => {

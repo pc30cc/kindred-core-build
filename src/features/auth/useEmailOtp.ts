@@ -46,7 +46,7 @@ export function useEmailOtp({ active, onVerified }: { active: boolean; onVerifie
     if (err instanceof TypeError) return t('workspaceRedirect.connectionFailed');
     const reason = err instanceof EmailOtpError ? err.code : '';
     if (reason === 'invalid_code') return t('auth.otpInvalidCode');
-    if (reason === 'too_many_requests') return t('auth.otpTooManyRequests');
+    if (reason === 'too_many_requests' || (err instanceof EmailOtpError && err.status === 429)) return t('auth.otpTooManyRequests');
     if (reason === 'otp_unavailable') return t('auth.otpUnavailable');
     if (reason === 'locked') return t('auth.otpLocked');
     if (SPENT.has(reason)) return t('auth.otpExpired');
@@ -119,8 +119,10 @@ export function useEmailOtp({ active, onVerified }: { active: boolean; onVerifie
       onVerified();
     } catch (err) {
       setError(describe(err));
-      // Without an answer nothing is known about the code: it stays, with its id.
-      if (err instanceof EmailOtpError && err.status < 500) {
+      // The code goes only when it was judged: a 400 names it wrong or spent, a
+      // 409 says it was replaced. After any other refusal (asked too often,
+      // signed out) and without an answer it stays, with its id.
+      if (err instanceof EmailOtpError && (err.status === 400 || err.status === 409)) {
         attemptRef.current = null;
         setCodeState('');
         if (account && SPENT.has(err.code)) keepOtpChallenge(account, null);

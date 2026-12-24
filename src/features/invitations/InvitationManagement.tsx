@@ -27,7 +27,9 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { toast } from '@/lib/toast';
 import { API_BASE } from '@/lib/apiBase';
 import { useRequestIdBook } from '@/features/invitations/requestIds';
-import { invitationErrorKey } from '@/features/invitations/errors';
+import { deliveryErrorKey, deliveryStatusKey, failedDeliveries } from '@/features/invitations/delivery';
+import { invitationEnd } from '@/features/invitations/expiry';
+import { invitationErrorCode, invitationErrorKey } from '@/features/invitations/errors';
 import { listDepartments } from '@/lib/workspace-departments-api';
 
 import { Card } from '@/components/ui/card';
@@ -141,6 +143,12 @@ export async function copyWithVerification(text: string): Promise<boolean> {
   }
 }
 
+const invitationDetailKey = (invitationId: string) => ['ws-invitation-detail', invitationId];
+const readInvitationDetail = (invitationId: string) =>
+  api<{ invitation: InvitationRow; deliveries: DeliveryRow[]; departmentIds: string[] }>(
+    `/api/workspace-invitations/${invitationId}`,
+  );
+
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 /* ──────────────────────────── main component ───────────────────────────── */
@@ -194,7 +202,11 @@ export function InvitationManagement({
   // successfully-created customer-facing invitation look lost on Staff Access.
   const scoped = invitations;
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: ['ws-invitations', workspaceId] });
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ['ws-invitations', workspaceId] });
+    // The open row's deliveries change with a resend or an edit too.
+    qc.invalidateQueries({ queryKey: ['ws-invitation-detail'] });
+  };
   const fail = (e: unknown) => toast.error(t(invitationErrorKey(e)));
 
   const resend = useMutation({
@@ -216,6 +228,11 @@ export function InvitationManagement({
       const out = await api<{ manualLink: string }>(`/api/workspace-invitations/${inv.id}/rotate-link`, {
         method: 'POST',
         body: JSON.stringify({ requestId: requestIds.get(key) }),
+      }).catch((e: unknown) => {
+        // Rotated, but its answer was lost: the link is shown only once, so
+        // the next press is a new rotation, not a retry of this one.
+        if (invitationErrorCode(e) === 'OPERATION_COMMITTED_LINK_NOT_REPLAYABLE') requestIds.reset(key);
+        throw e;
       });
       requestIds.reset(key);
       return out.manualLink;
@@ -347,8 +364,8 @@ export function InvitationManagement({
                 </div>
 
                 <div className="hidden text-xs text-muted-foreground md:block">
-                  {inv.expires_at
-                    ? `${t('invitations.expiresAt')}: ${new Date(inv.expires_at).toLocaleDateString(locale)}`
+                  {invitationEnd(inv.expires_at)
+                    ? `${t('invitations.expiresAt')}: ${invitationEnd(inv.expires_at)!.toLocaleDateString(locale)}`
                     : t('invitations.noExpiry')}
                 </div>
 
@@ -519,10 +536,8 @@ function StatusBadge({ status, archived }: { status: string; archived: boolean }
 function InvitationDetail({ invitationId, invitation }: { invitationId: string; invitation: InvitationRow }) {
   const { t, locale } = useTranslation();
   const { data, isLoading } = useQuery({
-    queryKey: ['ws-invitation-detail', invitationId],
-    queryFn: () => api<{ invitation: InvitationRow; deliveries: DeliveryRow[]; departmentIds: string[] }>(
-      `/api/workspace-invitations/${invitationId}`,
-    ),
+    queryKey: invitationDetailKey(invitationId),
+    queryFn: () => readInvitationDetail(invitationId),
   });
 
   if (isLoading) {
@@ -537,7 +552,7 @@ function InvitationDetail({ invitationId, invitation }: { invitationId: string; 
   const latest = (channel: string) => deliveries.find((d) => d.channel === channel);
   const email = latest('email');
   const sms = latest('sms');
-  const failures = deliveries.filter((d) => d.status === 'failed');
+  const failures = failedDeliveries(deliveries);
 
   return (
     <div className="mt-3 grid gap-3 rounded-md border border-border/60 bg-muted/20 p-3 text-xs sm:grid-cols-2"
@@ -564,19 +579,17 @@ function InvitationDetail({ invitationId, invitation }: { invitationId: string; 
       />
       <DetailRow
         label={t('invitations.fieldExpiry')}
-        value={invitation.expires_at
-          ? new Date(invitation.expires_at).toLocaleString(locale)
-          : t('invitations.noExpiry')}
+        value={invitationEnd(invitation.expires_at)?.toLocaleString(locale) ?? t('invitations.noExpiry')}
       />
       <DetailRow
         label={t('invitations.fieldEmailStatus')}
         icon={<Mail className="h-3 w-3" />}
-        value={t(`invitations.delivery.${email?.status || 'none'}` as TranslationKey)}
+        value={t(deliveryStatusKey(email?.status))}
       />
       <DetailRow
         label={t('invitations.fieldSmsStatus')}
         icon={<MessageSquare className="h-3 w-3" />}
-        value={t(`invitations.delivery.${sms?.status || 'none'}` as TranslationKey)}
+        value={t(deliveryStatusKey(sms?.status))}
       />
       {invitation.job_title ? (
         <DetailRow label={t('invitations.fieldJobTitle')} value={invitation.job_title} />
@@ -594,7 +607,7 @@ function InvitationDetail({ invitationId, invitation }: { invitationId: string; 
             {failures.map((f) => (
               <li key={f.id}>
                 {t(`invitations.channel.${f.channel}` as TranslationKey)} ·{' '}
-                {t(`invitations.deliveryError.${f.error_code || 'UNKNOWN'}` as TranslationKey)}
+                {t(deliveryErrorKey(f.channel, f.error_code))}
                 {f.attempt_number ? ` · ${t('invitations.attempt', { n: String(f.attempt_number) })}` : ''}
               </li>
             ))}
@@ -669,10 +682,14 @@ function RevokeDialog({ invitation, pending, onCancel, onConfirm }: {
 
 /* ─────────────────────────── create / edit form ────────────────────────── */
 
+/** The expiry choice that leaves an invitation's end as it is. */
+const KEEP_EXPIRY = 'keep';
+
 export function InvitationFormDialog({
-  workspaceId, mode, invitation, grantsAdmin = true, onClose, onCreated, onEdited,
+  workspaceId, mode: pageMode, invitation, grantsAdmin = true, onClose, onCreated, onEdited,
 }: {
   workspaceId: string;
+  /** The page's kind of member: what a new invitation is for. */
   mode: InvitationMode;
   /** Only the owner invites admins; the server refuses it to an admin. */
   grantsAdmin?: boolean;
@@ -684,6 +701,10 @@ export function InvitationFormDialog({
   const { t, locale } = useTranslation();
   const requestIds = useRequestIdBook();
   const isEdit = !!invitation;
+  // Both pages list every invitation: an edit keeps the kind it was made for.
+  const mode: InvitationMode = invitation
+    ? (invitation.member_type === 'staff' ? 'staff' : 'customer_facing')
+    : pageMode;
 
   const roles = mode === 'staff'
     ? STAFF_INVITE_ROLES.filter((r) => grantsAdmin || r !== 'admin' || invitation?.role === r)
@@ -699,8 +720,9 @@ export function InvitationFormDialog({
   // containers are still in circulation. The explicit "no expiry" choice is
   // supported by the current server contract, but must never be submitted
   // accidentally merely by opening the form against an older container.
-  const [expiresInDays, setExpiresInDays] = useState('7');
-  const [departmentIds, setDepartmentIds] = useState<string[]>([]);
+  // An edit starts from the invitation's own end, sent only when changed.
+  const [expiresInDays, setExpiresInDays] = useState(isEdit ? KEEP_EXPIRY : '7');
+  const [pickedDepartments, setPickedDepartments] = useState<string[] | null>(null);
   const [touched, setTouched] = useState(false);
 
   const { data: departments = [] } = useQuery({
@@ -708,6 +730,18 @@ export function InvitationFormDialog({
     queryFn: () => listDepartments(workspaceId),
     enabled: mode === 'customer_facing',
   });
+
+  // An edit starts from the invitation's departments, so it waits for them:
+  // what is saved replaces all of them. Read each time the form opens, never
+  // the copy an open row keeps.
+  const detail = useQuery({
+    queryKey: [...invitationDetailKey(invitation?.id ?? ''), 'edit'],
+    queryFn: () => readInvitationDetail(invitation!.id),
+    gcTime: 0,
+    enabled: isEdit && mode === 'customer_facing',
+  });
+  const departmentIds = pickedDepartments ?? detail.data?.departmentIds ?? [];
+  const departmentsUnread = isEdit && mode === 'customer_facing' && !detail.data;
 
   const errors = {
     firstName: firstName.trim() ? '' : 'invitations.validationFirstName',
@@ -735,7 +769,7 @@ export function InvitationFormDialog({
       // rejecting the former numeric 0 while the new server preserves it as a
       // non-expiring invitation.
       if (expiresInDays === '0') payload.neverExpires = true;
-      else payload.expiresInDays = Number(expiresInDays);
+      else if (expiresInDays !== KEEP_EXPIRY) payload.expiresInDays = Number(expiresInDays);
       // Omit empty optional values rather than serializing them as null. This
       // is accepted by both the original and current invitation API schemas.
       if (jobTitle.trim()) payload.jobTitle = jobTitle.trim();
@@ -770,6 +804,9 @@ export function InvitationFormDialog({
       toast.error(t(invitationErrorKey(e)), {
         description: fields?.length ? fields.join(', ') : undefined,
       });
+      // Created, but its answer was lost: the invitation is in the list, where
+      // its link is rotated.
+      if (invitationErrorCode(e) === 'OPERATION_COMMITTED_LINK_NOT_REPLAYABLE') { onEdited(); onClose(); }
     },
 
   });
@@ -858,15 +895,28 @@ export function InvitationFormDialog({
               <Label className="text-xs">{t('invitations.fieldDepartments')}</Label>
               <div className="max-h-36 space-y-1 overflow-y-auto rounded-md border border-border/60 p-2"
                    data-testid="invitation-departments">
-                {departments.length === 0 ? (
+                {departmentsUnread ? (
+                  detail.isError ? (
+                    <div className="flex items-center justify-between gap-2 p-2 text-xs text-destructive" role="alert">
+                      <span>{t(invitationErrorKey(detail.error))}</span>
+                      <Button type="button" variant="outline" size="sm" onClick={() => { void detail.refetch(); }}>
+                        {t('common.retry')}
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="p-2 text-center" role="status" aria-label={t('common.loading')}>
+                      <Loader2 className="mx-auto h-4 w-4 animate-spin text-muted-foreground" />
+                    </div>
+                  )
+                ) : departments.length === 0 ? (
                   <p className="p-2 text-xs text-muted-foreground">{t('invitations.noDepartmentsHint')}</p>
                 ) : departments.map((d) => (
                   <label key={d.id} className="flex items-center gap-2 rounded p-1.5 text-xs hover:bg-muted/40">
                     <Checkbox
                       checked={departmentIds.includes(d.id)}
                       aria-label={d.name}
-                      onCheckedChange={(checked) => setDepartmentIds((cur) =>
-                        checked ? [...cur, d.id] : cur.filter((id) => id !== d.id))}
+                      onCheckedChange={(checked) => setPickedDepartments(
+                        checked ? [...departmentIds, d.id] : departmentIds.filter((id) => id !== d.id))}
                     />
                     <span>{d.name}</span>
                   </label>
@@ -904,6 +954,13 @@ export function InvitationFormDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
+                {invitation && (
+                  <SelectItem value={KEEP_EXPIRY}>
+                    {t('invitations.expiryKeep', {
+                      current: invitationEnd(invitation.expires_at)?.toLocaleDateString(locale) ?? t('invitations.noExpiry'),
+                    })}
+                  </SelectItem>
+                )}
                 <SelectItem value="0">{t('invitations.expiryUnlimited')}</SelectItem>
                 {['1', '3', '7', '14', '30'].map((d) => (
                   <SelectItem key={d} value={d}>{t('invitations.expiryDays', { days: d })}</SelectItem>
@@ -917,7 +974,7 @@ export function InvitationFormDialog({
           <Button variant="ghost" onClick={onClose}>{t('invitations.cancel')}</Button>
           <Button
             data-testid="invitation-submit"
-            disabled={submit.isPending}
+            disabled={submit.isPending || departmentsUnread}
             onClick={() => {
               setTouched(true);
               if (hasErrors) return;

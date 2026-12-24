@@ -5,7 +5,8 @@
  * nothing, and an operator whose own connection is lost is offered to join
  * again. A room the server closed still ends the console at once.
  * A microphone or a camera that does not open is shown as off, with the
- * reason, and the call goes on.
+ * reason, and the call goes on. One the operator switched off stays off when
+ * they join again.
  *
  * @vitest-environment jsdom
  */
@@ -25,6 +26,9 @@ const lk = vi.hoisted(() => ({
   /** The browser still asks about the devices; none: it answered already. */
   opening: null as Promise<unknown[]> | null,
   published: [] as unknown[],
+  /** What each room was asked to open early, and what was turned on or off in it. */
+  captured: [] as Array<{ audio: unknown; video: unknown }>,
+  turned: [] as Array<[kind: 'mic' | 'cam', on: boolean, options?: unknown]>,
 }));
 
 vi.mock('@/lib/livekit-loader', () => ({
@@ -36,10 +40,10 @@ vi.mock('@/lib/livekit-loader', () => ({
         identity: 'operator:0000000000000000',
         audioTrackPublications: new Map(),
         videoTrackPublications: new Map(),
-        createTracks: () => lk.opening ?? Promise.resolve([]),
+        createTracks: (want: { audio: unknown; video: unknown }) => { lk.captured.push(want); return lk.opening ?? Promise.resolve([]); },
         publishTrack: async (track: unknown) => { lk.published.push(track); return {}; },
-        setMicrophoneEnabled: async (on: boolean) => { if (on && lk.refused.mic) throw new DOMException('refused', lk.refused.mic); },
-        setCameraEnabled: async (on: boolean) => { if (on && lk.refused.cam) throw new DOMException('refused', lk.refused.cam); },
+        setMicrophoneEnabled: async (on: boolean, options?: unknown) => { lk.turned.push(['mic', on, options]); if (on && lk.refused.mic) throw new DOMException('refused', lk.refused.mic); },
+        setCameraEnabled: async (on: boolean, options?: unknown) => { lk.turned.push(['cam', on, options]); if (on && lk.refused.cam) throw new DOMException('refused', lk.refused.cam); },
       };
       remoteParticipants = new Map(lk.already.map((identity) => [identity, { identity, trackPublications: new Map() }]));
       constructor() { lk.rooms.push(this); }
@@ -66,7 +70,7 @@ const asks = vi.fn();
 const onReconnect = vi.fn(async () => ({ token: 'token-2', connect }));
 
 beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { cleanup(); vi.useRealTimers(); lk.rooms = []; lk.already = []; lk.refused = {}; lk.opening = null; lk.published = []; callType = 'audio'; closed.mockClear(); asks.mockClear(); onReconnect.mockClear(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); lk.rooms = []; lk.already = []; lk.refused = {}; lk.opening = null; lk.published = []; lk.captured = []; lk.turned = []; callType = 'audio'; closed.mockClear(); asks.mockClear(); onReconnect.mockClear(); });
 
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const room = () => lk.rooms[lk.rooms.length - 1] as FakeRoom;
@@ -230,6 +234,56 @@ describe('operator console: a device that does not open', () => {
     expect(microphone.stop).toHaveBeenCalledTimes(1);
     expect(lk.published).toEqual([]);
     expect(phaseShown(PHASE.ended_by_operator)).toBe(true);
+  });
+});
+
+describe('operator console: joining again after a lost connection', () => {
+  const C = en.callCenter.console;
+  const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+  const joinAgain = async () => {
+    await act(async () => { room().emit('Disconnected', undefined); });
+    lk.captured = [];
+    lk.turned = [];
+    await press(C.tryAgain);
+    await wait(0);
+    expect(lk.rooms.length).toBe(2);
+    expect(phaseShown(PHASE.visitor_connected)).toBe(true);
+  };
+
+  it('a camera the operator switched off stays off, and the microphone is on', async () => {
+    callType = 'video';
+    await call(VISITOR);
+    await press(C.cameraOn);
+    await joinAgain();
+    expect(lk.captured).toEqual([{ audio: true, video: false }]);
+    expect(lk.turned.map(([kind]) => kind)).toEqual(['mic']);
+    expect(screen.getByRole('button', { name: C.cameraOff })).toBeTruthy();
+    expect(screen.getByRole('button', { name: C.mute })).toBeTruthy();
+    await press(C.cameraOff);
+    expect(screen.getByRole('button', { name: C.cameraOn })).toBeTruthy();
+  });
+
+  it('a microphone the operator muted stays muted until they turn it on', async () => {
+    await call(VISITOR);
+    await press(C.mute);
+    await joinAgain();
+    expect(lk.captured).toEqual([]);
+    expect(lk.turned).toEqual([]);
+    expect(screen.queryByRole('button', { name: C.mute })).toBeNull();
+    await press(C.unmute);
+    expect(lk.turned.map(([kind, on]) => [kind, on])).toEqual([['mic', true]]);
+    expect(screen.getByRole('button', { name: C.mute })).toBeTruthy();
+  });
+
+  it('a device that was off because it did not open is tried again', async () => {
+    callType = 'video';
+    lk.refused = { mic: 'NotReadableError', cam: 'NotReadableError' };
+    await call(VISITOR);
+    lk.refused = {};
+    await joinAgain();
+    expect(lk.captured).toEqual([{ audio: true, video: true }]);
+    expect(screen.getByRole('button', { name: C.mute })).toBeTruthy();
+    expect(screen.getByRole('button', { name: C.cameraOn })).toBeTruthy();
   });
 });
 

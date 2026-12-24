@@ -383,11 +383,16 @@ describe('pre-auth and per-IP caps: environment, 429 body, CORS', () => {
 });
 
 describe('a process ceiling counts only what the per-IP limiter admitted', () => {
-  // The mounts of server/index.ts, by the names they carry there, over the
-  // real limiters: the order under test is the shipped one.
-  const src = fs.readFileSync(path.resolve(__dirname, '../../../server/index.ts'), 'utf8');
-  const mounts = src.split('\n').filter((line) => /^app\.use\(.*GlobalCeiling/.test(line));
-  const chain = (line: string): string[] => line.match(/\b\w+(?:RateLimiter|GlobalCeiling)\b/g) ?? [];
+  // Every place that mounts a ceiling, server/index.ts and the routes alike, by
+  // the names it carries there, over the real limiters: the order under test is
+  // the shipped one.
+  const server = path.resolve(__dirname, '../../../server');
+  const files = ['index.ts', ...(fs.readdirSync(path.join(server, 'routes'), { recursive: true }) as string[])
+    .filter((file) => file.endsWith('.ts')).map((file) => `routes/${file.split(path.sep).join('/')}`)];
+  const mounts = files.flatMap((file) => fs.readFileSync(path.join(server, file), 'utf8').split('\n')
+    .filter((line) => /^\w+\.(?:use|all|get|post|put|patch|delete)\(.*GlobalCeiling/.test(line))
+    .map((line) => ({ file, line })));
+  const chain = (line: string): string[] => line.match(/\bwidgetRateLimit\b|\b\w+(?:RateLimiter|GlobalCeiling)\b/g) ?? [];
 
   afterEach(() => {
     delete process.env.WIDGET_BOOTSTRAP_PER_IP_PER_MIN;
@@ -396,25 +401,30 @@ describe('a process ceiling counts only what the per-IP limiter admitted', () =>
     delete process.env.CALL_WIDGET_BOOTSTRAP_GLOBAL_PER_MIN;
   });
 
-  it('every ceiling of server/index.ts runs after its own per-IP limiter', () => {
-    const order = Object.fromEntries(mounts.map((line) => {
+  it('every ceiling runs right after its own per-address limiter, wherever it is mounted', () => {
+    // The limiter that goes with a ceiling; kb-suggest's is widgetRateLimit('kb_suggest').
+    const limiterOf = (ceiling: string) =>
+      (ceiling === 'kbSuggestGlobalCeiling' ? 'widgetRateLimit' : ceiling.replace('GlobalCeiling', 'RateLimiter'));
+    const order = mounts.map(({ file, line }) => {
       const names = chain(line);
       const ceiling = names.find((n) => n.endsWith('GlobalCeiling'))!;
-      return [ceiling, names.indexOf(ceiling) - names.indexOf(ceiling.replace('GlobalCeiling', 'RateLimiter'))];
-    }));
-    expect(order).toEqual({
-      widgetBootstrapGlobalCeiling: 1,
-      publicKbGlobalCeiling: 1,
-      visitorPreAuthGlobalCeiling: 1,
-      callWidgetBootstrapGlobalCeiling: 1,
+      return `${file} ${ceiling} ${names.indexOf(ceiling) - names.indexOf(limiterOf(ceiling))}`;
     });
+    expect(order.sort()).toEqual([
+      'index.ts callWidgetBootstrapGlobalCeiling 1',
+      'index.ts publicKbGlobalCeiling 1',
+      'index.ts visitorPreAuthGlobalCeiling 1',
+      'index.ts widgetBootstrapGlobalCeiling 1',
+      'routes/kb.ts publicKbGlobalCeiling 1',
+      'routes/widget.ts kbSuggestGlobalCeiling 1',
+    ]);
   });
 
   it.each([
     ['chat widget', 'widgetBootstrapGlobalCeiling', 'WIDGET_BOOTSTRAP'],
     ['call widget', 'callWidgetBootstrapGlobalCeiling', 'CALL_WIDGET_BOOTSTRAP'],
   ])('%s: requests refused for one address leave the other visitors served', async (_name, ceiling, env) => {
-    const names = chain(mounts.find((line) => line.includes(ceiling))!);
+    const names = chain(mounts.find(({ line }) => line.includes(ceiling))!.line);
     const limited = express();
     limited.set('trust proxy', 'loopback, linklocal, uniquelocal');
     limited.use('/', ...names.map((n) => (sec as unknown as Record<string, express.RequestHandler>)[n]), (_req, res) => { res.json({ ok: true }); });

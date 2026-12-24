@@ -26,6 +26,7 @@ import { toAsciiDigits } from '@/lib/asciiDigits';
 import { toast } from '@/lib/toast';
 import { useAuth } from '@/features/auth/AuthContext';
 import { invitationErrorKey } from '@/features/invitations/errors';
+import { invitationEnd } from '@/features/invitations/expiry';
 import { VerifyEmailStep } from '@/features/invitations/VerifyEmailStep';
 import { formatDateTime } from '@/lib/date';
 import { useRequestIdBook } from '@/features/invitations/requestIds';
@@ -523,7 +524,7 @@ export default function InvitePage() {
         {preview?.department_names?.length ? (
           <div>{t('invite.departments')}: {preview.department_names.join(t('invite.listSeparator'))}</div>
         ) : null}
-        {preview?.expires_at ? (
+        {preview?.expires_at && invitationEnd(preview.expires_at) ? (
           <div className="flex items-center gap-1">
             <Clock className="h-3.5 w-3.5" />
             {t('invite.expiresAt')}: {formatDateTime(preview.expires_at, undefined, locale)}

@@ -16,6 +16,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '@/i18n';
+import { readableError } from '@/lib/errorText';
 import { usePanelLanguages } from '@/hooks/usePlatformRegion';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -541,12 +542,14 @@ function ChangePasswordDialog({
       toast({ title: t('account.passwordChanged') });
       close();
     },
-    onError: (err: Error) => {
+    onError: (err: Error & { code?: string }) => {
       const msg = err?.message || '';
-      if (msg.toLowerCase().includes('current password')) {
+      if (err?.code === 'password_too_short') {
+        setError(t('account.passwordMinError'));
+      } else if (msg.toLowerCase().includes('current password')) {
         setError(t('account.passwordCurrentWrong'));
       } else {
-        setError(msg || t('account.saveError'));
+        setError(readableError(err, t('account.saveError')));
       }
     },
   });

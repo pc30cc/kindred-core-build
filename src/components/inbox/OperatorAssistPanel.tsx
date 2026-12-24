@@ -23,6 +23,7 @@ import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { useAiAgentCapabilities } from '@/hooks/useAiAgentCapabilities';
 import { useTranslation } from '@/i18n';
+import { readableError } from '@/lib/errorText';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { contentLocaleFor } from '@/lib/region';
 
@@ -298,7 +299,7 @@ export function OperatorAssistPanel({
               ? t('inbox.aiAssist.errNoVisitor')
               : error === 'rate_limited'
               ? t('inbox.aiAssist.errRateLimited')
-              : t('inbox.aiAssist.errGeneric', { msg: error })}
+              : t('inbox.aiAssist.errGeneric', { msg: readableError(error) })}
           </div>
         )}
 

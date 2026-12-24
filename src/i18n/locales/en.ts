@@ -2402,8 +2402,7 @@ const en = {
         orderTitle: 'Which storage is used',
         order1: 'This workspace\'s own storage, if set below',
         order2: 'The platform\'s storage',
-        order3: 'The attachments\' storage, only if the platform allows it',
-        order4: 'Otherwise the export fails; the file is never put anywhere else',
+        order3: 'Otherwise the export fails; the file is never put anywhere else',
         provider: 'Provider',
         minio: 'MinIO (self-hosted)',
         bucket: 'Bucket',
@@ -11570,6 +11569,12 @@ const en = {
       savedSecret: 'Saved — leave blank to keep it, or enter a new value to replace it.',
       secretsNote: 'Secrets are stored server-side and are never sent back to the browser.',
       missingRequired: '{{count}} required field(s) still empty',
+    },
+    // The storage of privacy exports: Super Admin's card and the workspace's own.
+    privacyExport: {
+      savedKey: 'Saved — leave blank to keep it',
+      loadFailed: 'The saved storage could not be loaded. Try again before you change it.',
+      nothingSaved: 'No storage is saved yet. Until you save one, the exports of a workspace without a storage of its own fail.',
     },
     storage: {
       title: 'Storage pool',

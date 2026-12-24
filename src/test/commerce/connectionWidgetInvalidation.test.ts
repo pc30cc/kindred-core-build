@@ -12,8 +12,21 @@ import type { ServerConfig } from '../../../server/config.js';
 
 const fake = createCountingSupabase();
 const published: string[][] = [];
+const ended: string[] = [];
+/** A database that refuses to update `commerce_connections`. */
+let refusing = false;
 
-vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fake.client }));
+vi.mock('../../../server/supabase.js', () => ({
+  getServiceClient: () => ({
+    ...fake.client,
+    from: (table: string) => {
+      const builder = fake.client.from(table);
+      if (!refusing || table !== 'commerce_connections') return builder;
+      const refused = { eq: () => refused, then: (done: (r: unknown) => unknown) => done({ data: null, error: { message: 'canceling statement due to lock timeout' } }) };
+      return Object.assign(builder, { update: () => refused });
+    },
+  }),
+}));
 vi.mock('../../../server/lib/cacheBus.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/lib/cacheBus.js')>()),
   publishCacheInvalidation: (scopes: string[]) => { published.push([...scopes]); },
@@ -21,15 +34,15 @@ vi.mock('../../../server/lib/cacheBus.js', async (orig) => ({
 vi.mock('../../../shared/net/hostGuard.js', () => ({ checkOutboundUrl: async () => ({ ok: true }) }));
 vi.mock('../../../server/services/plugins/state.js', () => ({
   installPlugin: async () => ({ id: 'inst-1' }),
-  setInstallationStatus: async () => {},
+  setInstallationStatus: async (_c: unknown, _id: string, status: string) => { ended.push(`installation ${status}`); },
 }));
 vi.mock('../../../server/services/commerce/credentials.js', () => ({
   storeInstallationSecret: async () => {},
   readInstallationSecret: async () => null,
-  revokeInstallationSecrets: async () => {},
+  revokeInstallationSecrets: async () => { ended.push('secrets'); },
   rotateInstallationSecret: async () => 'x',
 }));
-vi.mock('../../../server/services/commerce/audit.js', () => ({ writeCommerceAudit: async () => {} }));
+vi.mock('../../../server/services/commerce/audit.js', () => ({ writeCommerceAudit: async () => { ended.push('audit'); } }));
 
 const { registerPairingRequest, approvePairingRequest, exchangePairingCode, runCapabilityHandshake } = await import('../../../server/services/commerce/pairing.js');
 const { disconnectConnection, updateConnectionPermissions } = await import('../../../server/services/commerce/lifecycle.js');
@@ -50,6 +63,8 @@ function connection(extra: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   published.length = 0;
+  ended.length = 0;
+  refusing = false;
   fake.db.commerce_pairing_requests = [];
   fake.db.commerce_connections = [connection()];
   fake.db.commerce_sync_jobs = [];
@@ -60,6 +75,18 @@ describe('lifecycle', () => {
     await disconnectConnection(CONFIG, WS, 'conn-1', 'user-1');
     expect(fake.db.commerce_connections[0]).toMatchObject({ health: 'disconnected' });
     expect(published).toContainEqual([`widget:${WS}`]);
+  });
+
+  it('a disconnect the database refused is told as one, and nothing of the store has ended', async () => {
+    refusing = true;
+    await expect(disconnectConnection(CONFIG, WS, 'conn-1', 'user-1')).rejects.toThrow('lock timeout');
+    expect(ended).toEqual([]);
+    expect(published).toEqual([]);
+    // Asked again, it ends.
+    refusing = false;
+    await disconnectConnection(CONFIG, WS, 'conn-1', 'user-1');
+    expect(ended).toEqual(['secrets', 'installation uninstalled', 'audit']);
+    expect(fake.db.commerce_connections[0].revoked_at).toBeTruthy();
   });
 
   it('a permission change publishes widget:<ws>', async () => {

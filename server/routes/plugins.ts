@@ -865,6 +865,13 @@ type InboundEventLogRow = {
   workspace_id: string | null;
 };
 
+/**
+ * The name a plugin's jobs, events and integrations carry: Yahoo Mail's
+ * plugin is `yahoomail`, its provider `yahoo` (planStops.ts planTargetOf
+ * reads it the other way round).
+ */
+const providerOfPlugin = (pluginId: string): string => (pluginId === 'yahoomail' ? 'yahoo' : pluginId);
+
 /** Shapes a job row into a provider-neutral, credential-free log entry. */
 function jobLogEntry(row: ChannelJobLogRow) {
   return {
@@ -917,14 +924,14 @@ pluginsRouter.get('/logs', async (req, res) => {
         .from('channel_jobs')
         .select('id,provider,job_type,status,attempt_count,last_error,created_at,updated_at,workspace_id')
         .eq('workspace_id', workspaceId)
-        .eq('provider', pluginId)
+        .eq('provider', providerOfPlugin(pluginId))
         .order('updated_at', { ascending: false })
         .limit(60),
       sb
         .from('channel_inbound_events')
         .select('id,provider,status,last_error,created_at,processed_at,workspace_id')
         .eq('workspace_id', workspaceId)
-        .eq('provider', pluginId)
+        .eq('provider', providerOfPlugin(pluginId))
         .order('created_at', { ascending: false })
         .limit(60),
     ]);
@@ -1139,8 +1146,8 @@ adminPluginsRouter.post('/channels/jobs/retry', async (req, res) => {
 });
 
 /**
- * Emergency stop: force-disconnects one integration (removes the provider
- * webhook and the credential). Kept admin-only and explicitly audited.
+ * Emergency stop: force-disconnects one integration, a bot or a mailbox
+ * (removes the provider webhook and the credential). Kept admin-only and explicitly audited.
  */
 adminPluginsRouter.post('/channels/integrations/:integrationId/disconnect', async (req, res) => {
   const integrationId = String(req.params.integrationId || '');
@@ -1148,10 +1155,12 @@ adminPluginsRouter.post('/channels/integrations/:integrationId/disconnect', asyn
     const config = serverConfigOf(req);
     const integration = await getIntegrationById(config, integrationId);
     if (!integration) return res.status(404).json({ error: 'Unknown integration' });
-    if (!isBotProvider(integration.provider)) return res.status(400).json({ error: 'Unsupported provider' });
 
     const adminId = (req as PlatformAdminRequest).platformAdminId;
-    await requestTelegramDisconnect(config, integration.installation_id, adminId ?? null);
+    if (integration.provider === 'gmail') await disconnectGmail(config, integration.workspace_id);
+    else if (integration.provider === 'yahoo') await disconnectYahoo(config, integration.workspace_id);
+    else if (isBotProvider(integration.provider)) await requestTelegramDisconnect(config, integration.installation_id, adminId ?? null);
+    else return res.status(400).json({ error: 'Unsupported provider' });
     console.warn(
       `[plugins] platform admin ${adminId} force-disconnected integration ${integrationId}`,
     );
@@ -1176,13 +1185,13 @@ adminPluginsRouter.get('/:pluginId/logs', async (req, res) => {
       sb
         .from('channel_jobs')
         .select('id,provider,job_type,status,attempt_count,last_error,created_at,updated_at,workspace_id')
-        .eq('provider', pluginId)
+        .eq('provider', providerOfPlugin(pluginId))
         .order('updated_at', { ascending: false })
         .limit(100),
       sb
         .from('channel_inbound_events')
         .select('id,provider,status,last_error,created_at,processed_at,workspace_id')
-        .eq('provider', pluginId)
+        .eq('provider', providerOfPlugin(pluginId))
         .order('created_at', { ascending: false })
         .limit(100),
     ]);

@@ -2392,8 +2392,7 @@ const tr: TranslationKeys = {
         orderTitle: 'Hangi depolama kullanılır',
         order1: 'Aşağıda ayarlandıysa bu çalışma alanının kendi depolaması',
         order2: 'Platformun depolaması',
-        order3: 'Platform izin veriyorsa eklerin depolaması',
-        order4: 'Aksi halde dışa aktarma başarısız olur; dosya asla başka bir yere konmaz',
+        order3: 'Aksi halde dışa aktarma başarısız olur; dosya asla başka bir yere konmaz',
         provider: 'Sağlayıcı',
         minio: 'MinIO (kendi sunucunuzda)',
         bucket: 'Bucket',
@@ -11553,6 +11552,12 @@ const tr: TranslationKeys = {
       savedSecret: 'Kayıtlı — korumak için boş bırakın ya da değiştirmek için yeni bir değer girin.',
       secretsNote: 'Gizli anahtarlar yalnızca sunucuda saklanır ve tarayıcıya asla geri gönderilmez.',
       missingRequired: '{{count}} zorunlu alan hâlâ boş',
+    },
+    // The storage of privacy exports: Super Admin's card and the workspace's own.
+    privacyExport: {
+      savedKey: 'Kayıtlı — korumak için boş bırakın',
+      loadFailed: 'Kayıtlı depolama ayarı yüklenemedi. Değiştirmeden önce tekrar deneyin.',
+      nothingSaved: 'Henüz bir depolama kaydedilmedi. Siz kaydedene kadar, kendi depolaması olmayan çalışma alanlarının dışa aktarımları başarısız olur.',
     },
     storage: {
       title: 'Depolama havuzu',

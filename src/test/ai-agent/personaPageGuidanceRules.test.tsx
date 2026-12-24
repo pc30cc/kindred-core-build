@@ -101,6 +101,31 @@ describe('default rules follow the dashboard language', () => {
   });
 });
 
+describe('the starter rules are offered only to a workspace known to have none', () => {
+  const RULE = { id: 'r-1', title: 'Offer a person', rule_type: 'tone', instruction: 'x', priority: 100, enabled: true };
+
+  it('a first read that fails offers to read again, not to add them', async () => {
+    api.listGuidance.mockRejectedValueOnce(new Error('bad gateway'));
+    const messages = renderIn('en');
+    expect(await screen.findByText(messages.aiAgent.guidance.loadFailed)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: messages.aiAgent.guidance.addDefaults })).toBeNull();
+    api.listGuidance.mockResolvedValueOnce({ items: [RULE] });
+    fireEvent.click(screen.getByRole('button', { name: messages.common.retry }));
+    expect(await screen.findByText(RULE.title)).toBeInTheDocument();
+  });
+
+  it('when adding them stops half way, the list shows the ones added and they are not offered again', async () => {
+    const messages = renderIn('en');
+    const add = await screen.findByRole('button', { name: messages.aiAgent.guidance.addDefaults });
+    api.createGuidance.mockResolvedValueOnce({ item: {} }).mockRejectedValueOnce(new Error('bad gateway'));
+    api.listGuidance.mockResolvedValueOnce({ items: [RULE] });
+    fireEvent.click(add);
+    expect(await screen.findByText(RULE.title)).toBeInTheDocument();
+    expect(api.createGuidance).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: messages.aiAgent.guidance.addDefaults })).toBeNull();
+  });
+});
+
 describe('rules save on their own', () => {
   it('adding the default rules sends no settings write and leaves the page clean; the list reloads', async () => {
     const messages = renderIn('en');

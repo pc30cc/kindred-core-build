@@ -7,7 +7,7 @@
  * same booking as a gateway payment, with a numbered receipt and its mail —
  * or reject with a reason the workspace sees.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ExternalLink, Loader2, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -22,7 +22,7 @@ import { useTranslation } from '@/i18n';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { adminSimpleBillingApi, type AdminCardTransfer } from '@/lib/adminSimpleBillingApi';
-import { Ltr, billingDate, money } from '@/pages/app/billing/shared';
+import { ErrorState, Ltr, billingDate, money } from '@/pages/app/billing/shared';
 import BankCard from '@/pages/app/billing/account/BankCard';
 import {
   EMPTY_CARD_TRANSFER,
@@ -33,6 +33,7 @@ import {
   type CardTransferStatus,
 } from '../../../../shared/cardTransfer';
 import { TOPUP_LIMITS } from '../../../../shared/simpleBilling';
+import { sbLabel } from './financeUi';
 
 type Filter = CardTransferStatus | 'all';
 const FILTERS: Filter[] = ['pending', 'approved', 'rejected', 'canceled', 'all'];
@@ -60,14 +61,20 @@ function SettingsCard() {
   const errorText = useErrorText();
   const [form, setForm] = useState<CardTransferSettings>(EMPTY_CARD_TRANSFER);
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
+  // The whole account is stored on every save: the form opens only on what was read.
+  const read = useCallback(() => {
+    setFailed(false);
     adminSimpleBillingApi.getCardTransferSettings()
-      .then((r) => setForm(r.settings))
-      .catch(() => undefined)
-      .finally(() => setLoaded(true));
+      .then((r) => {
+        setForm(r.settings);
+        setLoaded(true);
+      })
+      .catch(() => setFailed(true));
   }, []);
+  useEffect(read, [read]);
 
   const card = normalizeCardNumber(form.card_number);
   const iban = normalizeIban(form.iban);
@@ -89,6 +96,10 @@ function SettingsCard() {
       setSaving(false);
     }
   };
+
+  if (failed) {
+    return <ErrorState message={sbLabel(t, 'common.loadFailed')} onRetry={read} retryLabel={sbLabel(t, 'common.retry')} />;
+  }
 
   return (
     <Card>
@@ -157,20 +168,28 @@ function SettingsCard() {
 function ReceiptDialog({ item, onClose }: { item: AdminCardTransfer | null; onClose: () => void }) {
   const { t } = useTranslation();
   const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  // The picture shown is the open request's own: an answer that comes after
+  // the dialog moved on is dropped.
   useEffect(() => {
+    setUrl(null);
+    setFailed(false);
     if (!item) return;
+    let current = true;
     let objectUrl: string | null = null;
     adminSimpleBillingApi.cardTransferReceipt(item.id)
       .then((blob) => {
+        if (!current) return;
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);
       })
-      .catch(() => setUrl(null));
+      .catch(() => { if (current) setFailed(true); });
     return () => {
+      current = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
-      setUrl(null);
     };
-  }, [item]);
+  }, [item, attempt]);
   return (
     <Dialog open={Boolean(item)} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-2xl">
@@ -178,7 +197,9 @@ function ReceiptDialog({ item, onClose }: { item: AdminCardTransfer | null; onCl
           <DialogTitle>{t(`${K}.receiptTitle` as never)}</DialogTitle>
         </DialogHeader>
         <div className="flex min-h-[320px] items-center justify-center overflow-hidden rounded-lg bg-muted">
-          {!url ? (
+          {failed ? (
+            <ErrorState message={sbLabel(t, 'common.loadFailed')} onRetry={() => setAttempt((n) => n + 1)} retryLabel={sbLabel(t, 'common.retry')} />
+          ) : !url ? (
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-hidden />
           ) : item?.receipt_mime === 'application/pdf' ? (
             <iframe title="receipt" src={url} className="h-[70vh] w-full" />
@@ -317,20 +338,29 @@ function Queue() {
   const [approving, setApproving] = useState<AdminCardTransfer | null>(null);
   const [rejecting, setRejecting] = useState<AdminCardTransfer | null>(null);
 
+  const [failed, setFailed] = useState(false);
+  // Only the latest read counts: an earlier filter's answer may come after it.
+  const latest = useRef(0);
+
   const load = useCallback(async () => {
+    const mine = ++latest.current;
     try {
       const r = await adminSimpleBillingApi.listCardTransfers(filter);
+      if (mine !== latest.current) return;
       setItems(r.items);
       setPending(r.pending);
+      setFailed(false);
     } catch {
-      setItems([]);
+      if (mine === latest.current) setFailed(true);
     }
   }, [filter]);
 
-  useEffect(() => {
+  const reload = useCallback(() => {
     setItems(null);
+    setFailed(false);
     void load();
   }, [load]);
+  useEffect(reload, [reload]);
 
   const done = () => {
     setApproving(null);
@@ -358,7 +388,9 @@ function Queue() {
         </div>
       </CardHeader>
       <CardContent>
-        {items === null ? (
+        {failed ? (
+          <ErrorState message={sbLabel(t, 'common.loadFailed')} onRetry={reload} retryLabel={sbLabel(t, 'common.retry')} />
+        ) : items === null ? (
           <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-hidden /></div>
         ) : rows.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">{t(`${K}.empty` as never)}</p>

@@ -17,6 +17,8 @@ import { ReadPending } from '@/components/common/ReadPending';
 import { toast } from '@/hooks/use-toast';
 import { formatDateTime } from '@/lib/date';
 import { adminPluginsApi, type ChannelIntegrationRow } from '@/lib/plugins-api';
+import { accountHandle, pluginName } from '@/lib/pluginName';
+import { channelStateKey } from './channelWords';
 import { Activity, AlertTriangle, PlugZap, RotateCcw, ServerCog } from 'lucide-react';
 
 const STATUS_VARIANT: Record<string, 'default' | 'secondary' | 'destructive' | 'outline'> = {
@@ -189,9 +191,9 @@ export function ChannelsRuntimePanel() {
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant={STATUS_VARIANT[row.status] ?? 'secondary'}>{row.status}</Badge>
-                    <span className="font-medium" dir="ltr">
-                      {row.username ? `@${row.username}` : row.display_name || row.provider}
+                    <Badge variant={STATUS_VARIANT[row.status] ?? 'secondary'}>{t(channelStateKey(row.status))}</Badge>
+                    <span className="font-medium" dir="auto" data-latin-digits="">
+                      {row.username ? accountHandle(row.provider, row.username) : row.display_name || pluginName(t, row.provider)}
                     </span>
                   </div>
                   <p className="text-xs text-muted-foreground" dir="ltr">

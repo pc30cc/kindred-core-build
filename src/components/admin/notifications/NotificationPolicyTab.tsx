@@ -12,6 +12,7 @@ import {
   FieldGrid, SelectField, SwitchField, TextField,
 } from '@/components/admin/settings/SettingsFields';
 import { NotificationPanel, NotificationNote } from './NotificationPanel';
+import { isValidTimeZone } from '@/lib/timeZones';
 import type { PushPlatformSettings, PushScope } from '@/hooks/useAdminNotifications';
 
 export function NotificationPolicyTab({
@@ -22,6 +23,8 @@ export function NotificationPolicyTab({
   set: (patch: Partial<PushPlatformSettings>) => void;
 }) {
   const { t } = useTranslation();
+  const zone = draft.default_quiet_hours_timezone?.trim();
+  const unknownZone = !!zone && !isValidTimeZone(zone);
 
   return (
     <div className="space-y-4">
@@ -90,7 +93,8 @@ export function NotificationPolicyTab({
           />
           <TextField
             label={t('admin.notifications.policy.quietTimezone')}
-            hint={t('admin.notifications.policy.quietTimezoneHint')}
+            hint={t(unknownZone ? 'admin.notifications.policy.quietTimezoneUnknown' : 'admin.notifications.policy.quietTimezoneHint')}
+            invalid={unknownZone}
             value={draft.default_quiet_hours_timezone ?? ''}
             dir="ltr"
             onChange={(value) => set({ default_quiet_hours_timezone: value || null })}

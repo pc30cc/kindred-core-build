@@ -158,7 +158,11 @@ spell:
 | `source-sync`       | `AI_SOURCE_WORKER_MAX_IDLE_POLL_MS`  | `30000` |
 | `seo-crawler`       | `SEO_WORKER_MAX_IDLE_POLL_MS`        | `30000` |
 | `commerce-sync`     | `COMMERCE_WORKER_MAX_IDLE_POLL_MS`   | `30000` |
+| channels            | `CHANNELS_MAX_IDLE_POLL_MS`          | `4000`  |
 | `regression-runner` | `REGRESSION_WORKER_MAX_IDLE_POLL_MS` | `60000` |
+
+The Channels Worker's is short on purpose: a customer's message, the team's
+reply and the connecting of a bot all wait on that queue.
 
 Interval and lease variables are read as plain integers and clamped to a
 sane range: a value such as `5s` or a typo no longer turns into a

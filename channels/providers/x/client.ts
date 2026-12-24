@@ -129,7 +129,7 @@ export function buildOAuth1Header(
 }
 
 /** The error fields of an X API v2 response body, as far as they are read here. */
-type XApiErrorBody = { errors?: unknown; title?: unknown; data?: unknown } | null;
+type XApiErrorBody = { errors?: unknown; title?: unknown; detail?: unknown; data?: unknown } | null;
 
 /** `data` of an X API v2 response, as far as it is read here. */
 type XDataResult<D> = { data?: D } | null;
@@ -198,7 +198,7 @@ async function apiV2<T = unknown>(
       | { message?: unknown }
       | null
       | undefined;
-    const description = redactXToken(String(firstError?.message ?? parsed?.title ?? raw ?? 'unknown error')).slice(0, 500);
+    const description = redactXToken(String(firstError?.message ?? parsed?.detail ?? parsed?.title ?? raw ?? 'unknown error')).slice(0, 500);
     const retryable = response.status === 429 || response.status >= 500;
     throw new TelegramApiError(`X ${path} failed [${response.status}]: ${description}`, response.status, null, null, retryable);
   }

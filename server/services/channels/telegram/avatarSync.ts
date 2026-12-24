@@ -16,6 +16,7 @@ import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { findBotProvider } from '../../../../shared/channels/botProviders.js';
 import { redactToken } from '../../../../shared/channels/redact.js';
+import { isBareChannelName } from '../contactName.js';
 import { requestProviderOperation } from '../operations.js';
 import { MAX_AVATAR_BYTES } from './mediaIngest.js';
 
@@ -36,8 +37,14 @@ export type TelegramAvatarSyncInput = {
  * recorded either way (persistContactAvatar, markAvatarChecked), so a contact
  * without one does not cost a lookup on every message.
  */
-function shouldSync(contact: { metadata?: Record<string, unknown> | null }): boolean {
-  const syncedAt = contact.metadata?.avatar_synced_at;
+function shouldSync(contact: { name?: string | null; metadata?: Record<string, unknown> | null }, userId: string): boolean {
+  if (isDue(contact.metadata?.avatar_synced_at)) return true;
+  // The same lookup answers with the person's name on a channel whose
+  // messages carry only a number: asked for until it was looked up once.
+  return !!contact.name && isBareChannelName(contact.name, userId) && isDue(contact.metadata?.channel_name_checked_at);
+}
+
+function isDue(syncedAt: unknown): boolean {
   if (typeof syncedAt !== 'string') return true;
   const ts = Date.parse(syncedAt);
   return !Number.isFinite(ts) || Date.now() - ts > REFRESH_AFTER_MS;
@@ -56,14 +63,14 @@ export async function syncTelegramContactAvatar(
     const sb = getServiceClient(config);
     const { data: contact } = await sb
       .from('contacts')
-      .select('id, metadata')
+      .select('id, name, metadata')
       .eq('id', input.contactId)
       // Same ownership scoping as the write side (mediaIngest.persistContactAvatar):
       // the decision to queue a fetch for this contact is made only for the
       // workspace that owns it.
       .eq('workspace_id', input.workspaceId)
       .maybeSingle();
-    if (!contact || !shouldSync(contact)) return;
+    if (!contact || !shouldSync(contact, input.telegramUserId)) return;
 
     await requestProviderOperation(config, {
       provider,

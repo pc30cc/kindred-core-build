@@ -386,17 +386,36 @@ export async function setMyCommands(): Promise<void> {
   /* not applicable */
 }
 
+/**
+ * Who wrote: a message carries only their number. The picture is a URL, used
+ * directly as its own file reference.
+ */
+export async function getUserProfile(
+  credential: BotCredential,
+  userId: string | number,
+): Promise<{ photoFileId: string | null; name: string | null; username: string | null }> {
+  try {
+    const cred = parseInstagramCredential(credential);
+    const profile = await graph<{ profile_pic?: unknown; name?: unknown; username?: unknown } | null>(
+      cred,
+      'GET',
+      `${userId}?fields=name,username,profile_pic`,
+    );
+    const url = profile?.profile_pic ? String(profile.profile_pic) : null;
+    return {
+      photoFileId: url && /^https:\/\//i.test(url) ? url : null,
+      name: profile?.name ? String(profile.name) : null,
+      username: profile?.username ? String(profile.username) : null,
+    };
+  } catch {
+    return { photoFileId: null, name: null, username: null };
+  }
+}
+
 /** Contact avatar: the IG user profile picture URL, used directly. */
 export async function getUserProfilePhotoFileId(
   credential: BotCredential,
   userId: string | number,
 ): Promise<string | null> {
-  try {
-    const cred = parseInstagramCredential(credential);
-    const profile = await graph<{ profile_pic?: unknown } | null>(cred, 'GET', `${userId}?fields=profile_pic`);
-    const url = profile?.profile_pic ? String(profile.profile_pic) : null;
-    return url && /^https:\/\//i.test(url) ? url : null;
-  } catch {
-    return null;
-  }
+  return (await getUserProfile(credential, userId)).photoFileId;
 }

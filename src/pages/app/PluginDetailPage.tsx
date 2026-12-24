@@ -19,6 +19,7 @@ import { ReadPending } from '@/components/common/ReadPending';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from '@/hooks/use-toast';
 import { pluginsApi } from '@/lib/plugins-api';
+import { pluginName } from '@/lib/pluginName';
 import { TelegramConfigPanel } from '@/components/plugins/TelegramConfigPanel';
 import { WooCommerceConfigPanel } from '@/components/plugins/WooCommerceConfigPanel';
 import { WhmcsConfigPanel } from '@/components/plugins/WhmcsConfigPanel';
@@ -72,9 +73,8 @@ export default function PluginDetailPage() {
       toast({ variant: 'destructive', title: t('plugins.error.generic'), description: err?.message }),
   });
 
-  const nameKey = `plugins.${pluginId}.name`;
   const descKey = `plugins.${pluginId}.description`;
-  const name = t(nameKey as never) === nameKey ? pluginId : t(nameKey as never);
+  const name = pluginName(t, pluginId);
   const description = t(descKey as never) === descKey ? '' : t(descKey as never);
 
   if (!data) {

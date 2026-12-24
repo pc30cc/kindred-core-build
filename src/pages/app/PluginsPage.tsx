@@ -18,6 +18,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ReadPending } from '@/components/common/ReadPending';
 import { toast } from '@/hooks/use-toast';
 import { pluginsApi, type PluginCatalogItem } from '@/lib/plugins-api';
+import { pluginName } from '@/lib/pluginName';
 import { PluginLogo } from '@/components/plugins/PluginLogo';
 import { Link, useParams } from 'react-router-dom';
 import { cn } from '@/lib/utils';
@@ -58,14 +59,7 @@ export default function PluginsPage() {
       toast({ variant: 'destructive', title: t('plugins.error.generic'), description: err?.message }),
   });
 
-  // Only shipped plugins have localized copy; everything else falls back to
-  // its registry id so a newly added "coming soon" entry never renders a raw
-  // translation key.
-  function localizedName(item: Pick<PluginCatalogItem, 'id'>) {
-    const key = `plugins.${item.id}.name`;
-    const label = t(key as never);
-    return label === key ? item.id : label;
-  }
+  const localizedName = (item: Pick<PluginCatalogItem, 'id'>) => pluginName(t, item.id);
 
   function localizedDescription(item: PluginCatalogItem) {
     const key = `plugins.${item.id}.description`;

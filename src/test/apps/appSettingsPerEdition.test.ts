@@ -537,6 +537,16 @@ describe('push policy (Super Admin → Notifications)', () => {
     expect((await save(['new_message', 'no_such_event'])).status).toBe(400);
   });
 
+  it('the zone of the quiet hours is one that exists, or none', async () => {
+    const save = (zone: string | null) => request(app()).put('/api/admin/notifications/settings').send({ default_quiet_hours_timezone: zone });
+    expect((await save('Europe/Istanbul')).body.settings.default_quiet_hours_timezone).toBe('Europe/Istanbul');
+    const refused = await save('Mars/Olympus');
+    expect(refused.status).toBe(400);
+    expect(refused.body.issues).toEqual(['default_quiet_hours_timezone']);
+    expect(rowOf('push_platform_settings', 'iran')).toMatchObject({ default_quiet_hours_timezone: 'Europe/Istanbul' });
+    expect((await save(null)).status).toBe(200);
+  });
+
   it('dispatch uses the running edition’s policy, across a switch', async () => {
     state.tables.push_platform_settings.push({ id: 'p-intl', edition: 'international', created_at: '2026-10-09T00:00:00Z', sound_name: 'respok.caf' });
     expect((await push.loadPushPlatformSettings(CONFIG)).sound_name).toBe('webyar.caf');

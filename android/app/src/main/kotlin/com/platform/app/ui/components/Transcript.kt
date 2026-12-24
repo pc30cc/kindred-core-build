@@ -93,8 +93,9 @@ fun MessageBubble(
      */
     bare: Boolean = false,
     /**
-     * Where an unsent message stands — "Sending…", "Not sent" — shown under
-     * the bubble in place of the time, which it does not have yet.
+     * Where a message that has not arrived stands ("Sending…", "Not sent", why
+     * the customer's channel did not take it), shown under the bubble in place
+     * of the time.
      */
     status: String? = null,
     /** Marks [status] as a problem, in the error colour. */

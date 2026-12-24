@@ -82,6 +82,14 @@ export type BotApi = {
   setMyDescription(credential: BotCredential, value: string): Promise<void>;
   setMyCommands(credential: BotCredential, commands: Array<{ command: string; description: string }>): Promise<void>;
   getUserProfilePhotoFileId(credential: BotCredential, userId: string | number): Promise<string | null>;
+  /**
+   * The photo and the name in one call, on a channel whose messages do not
+   * name their sender. Used instead of the photo lookup where it exists.
+   */
+  getUserProfile?(
+    credential: BotCredential,
+    userId: string | number,
+  ): Promise<{ photoFileId: string | null; name: string | null; username: string | null }>;
 };
 
 const TELEGRAM_API: BotApi = {
@@ -144,6 +152,7 @@ const INSTAGRAM_API: BotApi = {
   setMyDescription: async () => instagram.setMyDescription(),
   setMyCommands: async () => instagram.setMyCommands(),
   getUserProfilePhotoFileId: instagram.getUserProfilePhotoFileId,
+  getUserProfile: instagram.getUserProfile,
 };
 
 const X_API: BotApi = {

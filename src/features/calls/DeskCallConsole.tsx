@@ -12,32 +12,16 @@ import { toast } from '@/hooks/use-toast';
 import { useAuth } from '@/features/auth/AuthContext';
 import OperatorMediaConsole, { type OperatorConnectInfo } from '@/components/call-center/OperatorMediaConsole';
 import { useCallCenterCall, useCallCenterSettings } from '@/hooks/useCallCenter';
-import { callCenterApi, type CallEvent } from '@/lib/call-center-api';
+import { callCenterApi } from '@/lib/call-center-api';
 import { beforeSignOut } from '@/features/auth/beforeSignOut';
 import {
   RecordingStatusStrip, RecordingToolbarButton, useOperatorRecording,
 } from '@/features/calls/OperatorRecordingControls';
 import { TransferCallDialog } from '@/features/calls/TransferCallDialog';
+import { handOverOf } from '@/features/calls/handOver';
 import type { DeskCallConsoleProps } from '@/features/calls/DeskCallContext';
 
 type EndedReason = 'ended_by_visitor' | 'ended_by_operator' | 'cancelled' | 'failed' | 'handed_over';
-
-/**
- * Where a call this operator answered is after it was handed over (by them, or
- * by a lead): `waiting` for a colleague, or `taken` by the one who answered
- * it. Null while it is theirs, and when somebody took it over from them
- * without a hand-over: only the hand-over asks the operator to leave.
- */
-function handOverOf(
-  call: { assigned_agent_id?: string | null } | undefined, events: CallEvent[] | undefined, me: string | undefined,
-): 'waiting' | 'taken' | null {
-  if (!call || !events || !me || call.assigned_agent_id === me) return null;
-  const last = (is: (e: CallEvent) => boolean) => events.reduce((at, e, i) => (is(e) ? i : at), -1);
-  const accepted = (by: string) => last((e) => e.event_type === 'call_accepted' && e.actor_id === by);
-  const handed = last((e) => e.event_type === 'call_transferred' || e.event_type === 'call_assigned');
-  if (handed < 0 || handed < accepted(me)) return null;
-  return call.assigned_agent_id && accepted(call.assigned_agent_id) > handed ? 'taken' : 'waiting';
-}
 
 /** What a call the server has over reads as here; null while it is on. */
 function endedReasonOf(call: { state: string; end_reason?: string | null } | undefined): EndedReason | null {

@@ -47,6 +47,7 @@ export type ContactCall = {
   state: string;
   entry_source: string | null;
   duration_seconds: number | null;
+  /** Until it was answered or, unanswered, was over; null while it still waits. */
   wait_seconds: number | null;
   created_at: string;
   ended_at: string | null;

@@ -420,9 +420,11 @@ uncounted time.
   that left before the stamp and answers after a newer one never takes it
   back; the realtime event's own `rang_at` is used at once, also when it
   arrives while the tab is still placing the call (its id not known yet: the
-  placement's answer takes it). A tab's call screen stays above the panel as the
-  member moves around in it; closing the tab ends the call through the
-  webhook. Leaving the panel inside the tab (a sign-out, the Super Admin's
+  placement's answer takes it). A colleague's ring heard while this tab places
+  a call rings here once that placement is refused (two members calling each
+  other at the same moment). A tab's call screen stays above the panel as the
+  member moves around in it; the browser asks before a page with a call placed
+  or on is left, and leaving it ends the call through the webhook. Leaving the panel inside the tab (a sign-out, the Super Admin's
   pages) hangs the call up, one still being placed or answered as soon as the
   server says it is; a sign-out waits for that (2 s at most), because the
   hang-up needs the session. A ring here is left to the member's other tabs

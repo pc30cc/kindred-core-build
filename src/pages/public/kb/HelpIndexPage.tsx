@@ -5,6 +5,7 @@ import { fetchKbCategories, type KbCategory } from '@/lib/kb-api';
 import { SUPPORTED_LOCALES, type Locale, isRtl } from '@/i18n/config';
 import { KbSearchBox } from './KbSearchBox';
 import { HelpBrandHead } from './HelpBrandHead';
+import { HelpUnavailable } from './HelpUnavailable';
 import { HelpDefaultRedirect } from '@/components/help/HelpDefaultRedirect';
 
 const TITLES: Record<Locale, string> = {
@@ -24,13 +25,19 @@ export default function HelpIndexPage() {
   const norm = (locale || '').toLowerCase();
   const valid = (SUPPORTED_LOCALES as readonly string[]).includes(norm) ? (norm as Locale) : null;
   const [cats, setCats] = useState<KbCategory[] | null>(null);
+  // The read failed; `attempt` asks again.
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!valid) return;
     let alive = true;
-    fetchKbCategories(valid).then((c) => { if (alive) setCats(c); });
+    setFailed(false);
+    fetchKbCategories(valid)
+      .then((c) => { if (alive) setCats(c); })
+      .catch(() => { if (alive) { setCats(null); setFailed(true); } });
     return () => { alive = false; };
-  }, [valid]);
+  }, [valid, attempt]);
 
   useEffect(() => {
     if (!valid) return;
@@ -62,6 +69,7 @@ export default function HelpIndexPage() {
         {TITLES[valid]}
       </h1>
       <KbSearchBox locale={valid} />
+      {failed ? <HelpUnavailable locale={valid} onRetry={() => setAttempt((n) => n + 1)} /> : null}
       {cats === null ? null : cats.length === 0 ? (
         <p className="text-muted-foreground mt-8">{NO_CONTENT[valid]}</p>
       ) : (

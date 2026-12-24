@@ -2053,12 +2053,14 @@ const tr: TranslationKeys = {
     noArticles: 'Henüz makale yok',
     noArticlesHint: 'Başlamak için ilk makalenizi oluşturun',
     allArticles: 'Tüm Makaleler',
+    deleteConfirm: '"{{title}}" makalesi kalıcı olarak silinsin mi?',
+    deleteFailed: 'Makale silinemedi.',
+    deleteDenied: 'Bilgi Bankası’nı değiştirme izniniz yok.',
     usedByAi: 'AI bilgi kaynağı olarak kullan',
     usedByAiHint: 'AI asistanın bu makaleyi getirip yanıtlarında kullanmasına izin ver.',
     aiDisabled: 'AI kapalı',
     stats: {
       articles: 'Makaleler',
-      views: 'Görüntülenme',
       helpful: 'Faydalı',
     },
     status: {
@@ -2178,6 +2180,8 @@ const tr: TranslationKeys = {
       charCount: '{{count}} karakter',
       slugLabel: 'Kısa ad (Slug)',
       slugHint: 'URL’de kullanılır. Boş bırakılırsa otomatik oluşturulur.',
+      slugTaken: 'Bu kısa adı başka bir makale kullanıyor. Başka bir tane yazın veya otomatik oluşturulması için boş bırakın.',
+      articleChanged: 'Bu makale siz açtıktan sonra başka bir yerde kaydedildi. Metninizi kopyalayın, sonra makaleyi yeniden açın.',
       localeLabel: 'Dil',
       authorLabel: 'Yazar',
       authorNone: 'Yazar gösterilmesin',
@@ -9806,6 +9810,7 @@ const tr: TranslationKeys = {
         stuckQueued: 'İşçi bu işi henüz almadı. intelligence-worker servis günlüklerini kontrol edin.',
         events: 'İş olayları ({{count}})',
         checkProvider: 'AI sağlayıcısını kontrol et',
+        providerRetryHint: 'Lütfen daha sonra tekrar deneyin veya sorun devam ederse destek ile iletişime geçin.',
         stepFailed: 'Adım başarısız oldu.',
         loadFailed: 'AI Oluşturucu işleri yüklenemedi',
         status: {
@@ -11710,6 +11715,7 @@ const tr: TranslationKeys = {
       editRule: 'Akıllı eylemi düzenle',
       noRules: 'Henüz akıllı eylem yok. İlkini oluşturun; widget sohbetleri sizin yerinize başlatsın.',
       statusLabel: { draft: 'Taslak', active: 'Aktif', paused: 'Duraklatıldı' },
+      unpublishedChanges: 'Yayınlanmamış değişiklikler',
       steps: { trigger: 'Tetikleyici', audience: 'Hedef kitle', message: 'Mesaj', schedule: 'Zamanlama ve sıklık', review: 'Gözden geçir' },
       fields: {
         name: 'Dahili ad',
@@ -11840,6 +11846,7 @@ const tr: TranslationKeys = {
           elapsedOf: '{{required}} sn içinde {{elapsed}} sn',
           scrollOf: '%{{required}} içinde %{{current}}',
           shownOf: '{{cap}} içinde {{shown}} gösterim',
+          hoursOf: '{{cap}} saat içinde {{elapsed}} saat',
         },
         timeline: {
           idle: 'Sayfa yüklendi',
@@ -11908,6 +11915,7 @@ const tr: TranslationKeys = {
       saved: 'Akıllı eylem kaydedildi.',
       published: 'Akıllı eylem yayında.',
       deleted: 'Akıllı eylem silindi.',
+      actionFailed: 'Bu işlem yapılamadı. Lütfen tekrar deneyin.',
       validationFailed: 'Yayına almadan önce bazı alanların düzeltilmesi gerekiyor.',
       ai: {
         title: 'Proaktif yapay zeka asistanı',

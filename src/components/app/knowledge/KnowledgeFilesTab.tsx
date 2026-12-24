@@ -72,9 +72,10 @@ export default function KnowledgeFilesTab() {
     return codes.map((code) => tr(`warning.${code}`, code)).join(' ');
   }
 
-  async function refresh() {
+  /** `quiet`: a look in the background, which leaves the list up and says nothing when it fails. */
+  async function refresh({ quiet = false } = {}) {
     if (!wsId) return;
-    setLoading(true);
+    if (!quiet) setLoading(true);
     try {
       const [r, l] = await Promise.all([
         aiAgentApi.listAiFiles(wsId),
@@ -83,8 +84,8 @@ export default function KnowledgeFilesTab() {
       setItems(r.items || []);
       setLimits(l);
     } catch (e: any) {
-      toast({ title: tr('loadFailed', 'Failed to load'), description: e?.message, variant: 'destructive' });
-    } finally { setLoading(false); }
+      if (!quiet) toast({ title: tr('loadFailed', 'Failed to load'), description: e?.message, variant: 'destructive' });
+    } finally { if (!quiet) setLoading(false); }
   }
   useEffect(() => { refresh(); /* eslint-disable-next-line */ }, [wsId]);
 
@@ -95,7 +96,7 @@ export default function KnowledgeFilesTab() {
       return s.status === 'syncing' || m.job_status === 'queued' || m.job_status === 'running';
     });
     if (!hasPending) return;
-    const timer = setInterval(() => { refresh(); }, 4000);
+    const timer = setInterval(() => { refresh({ quiet: true }); }, 4000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items]);

@@ -4,6 +4,8 @@ import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { useKBArticles, useDeleteKBArticle, useKBLockedText, isKBArticleLocked } from '@/hooks/useKnowledgeBase';
+import { KnowledgeBaseApiError } from '@/lib/knowledge-base-api';
+import { toast } from '@/hooks/use-toast';
 import { lazyPage } from '@/lib/perf/lazyPage';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -91,11 +93,26 @@ export default function KnowledgeBasePage() {
   const deleteArticle = useDeleteKBArticle(workspace?.id);
   const lockedText = useKBLockedText();
 
+  // Gone for good, from the help center, the widget and the AI: asked first.
+  const handleDelete = (article: { id: string; title: string }) => {
+    if (!window.confirm(t('knowledgeBase.deleteConfirm', { title: article.title }))) return;
+    deleteArticle.mutate(article.id, {
+      onError: (e) => toast({
+        variant: 'destructive',
+        title: t('knowledgeBase.deleteFailed'),
+        description: e instanceof KnowledgeBaseApiError && e.code === 'knowledge_base_permission_denied'
+          ? t('knowledgeBase.deleteDenied')
+          : undefined,
+      }),
+    });
+  };
+
   const filtered = articles?.filter((a) =>
     !searchQuery || a.title.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const totalViews = 0; // Placeholder — data model can be extended
+  // Visitors' votes from the widget and the help center, on the articles listed.
+  const helpfulVotes = articles?.reduce((sum, a) => sum + (a.feedback?.helpful ?? 0), 0) ?? 0;
   const publishedCount = articles?.filter((a) => a.status === 'published').length ?? 0;
 
   const statusBadge: Record<string, string> = {
@@ -175,20 +192,15 @@ export default function KnowledgeBasePage() {
 
         <TabsContent value="articles" className="space-y-6 mt-0">
           {/* Stats */}
-          <div data-kb-stats className="grid grid-cols-4 gap-2.5">
+          <div data-kb-stats className="grid grid-cols-3 gap-2.5">
             <div className="stat-card flex flex-col items-center text-center px-2 py-3">
               <BookOpen className="w-4 h-4 text-primary mb-1" />
               <div className="text-lg font-bold text-foreground">{articles?.length ?? 0}</div>
               <div className="text-[11px] text-muted-foreground">{t('knowledgeBase.stats.articles')}</div>
             </div>
             <div className="stat-card flex flex-col items-center text-center px-2 py-3">
-              <Eye className="w-4 h-4 text-info mb-1" />
-              <div className="text-lg font-bold text-foreground">{totalViews}</div>
-              <div className="text-[11px] text-muted-foreground">{t('knowledgeBase.stats.views')}</div>
-            </div>
-            <div className="stat-card flex flex-col items-center text-center px-2 py-3">
               <ThumbsUp className="w-4 h-4 text-success mb-1" />
-              <div className="text-lg font-bold text-foreground">0</div>
+              <div className="text-lg font-bold text-foreground">{helpfulVotes}</div>
               <div className="text-[11px] text-muted-foreground">{t('knowledgeBase.stats.helpful')}</div>
             </div>
             <div className="stat-card flex flex-col items-center text-center px-2 py-3">
@@ -286,7 +298,7 @@ export default function KnowledgeBasePage() {
                       >
                         {locked ? <Eye className="h-3.5 w-3.5" /> : <Edit className="h-3.5 w-3.5" />}
                       </Button>
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => deleteArticle.mutate(article.id)} title={t('common.delete')}>
+                      <Button variant="ghost" size="icon" className="h-8 w-8" data-kb-delete onClick={() => handleDelete(article)} title={t('common.delete')}>
                         <Trash2 className="h-3.5 w-3.5 text-destructive" />
                       </Button>
                     </div>

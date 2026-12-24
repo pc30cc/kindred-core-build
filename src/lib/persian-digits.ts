@@ -51,6 +51,9 @@ function shouldSkip(node: Node | null): boolean {
   return false;
 }
 
+/** What each converted text said before, for the way back. */
+const latinOf = new WeakMap<Text, { shown: string; latin: string }>();
+
 function convertTree(root: Node): void {
   if (root.nodeType === Node.TEXT_NODE) {
     convertTextNode(root as Text);
@@ -71,7 +74,20 @@ function convertTextNode(node: Text): void {
   if (!text || !/[0-9]/.test(text)) return;
   if (shouldSkip(node)) return;
   const next = toPersianDigits(text);
-  if (next !== text) node.nodeValue = next;
+  if (next === text) return;
+  latinOf.set(node, { shown: next, latin: text });
+  node.nodeValue = next;
+}
+
+/** React does not rewrite a text that says the same in the next language, so what was converted is put back. */
+function restoreTree(root: Node): void {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let current = walker.nextNode() as Text | null;
+  while (current) {
+    const was = latinOf.get(current);
+    if (was && current.nodeValue === was.shown) current.nodeValue = was.latin;
+    current = walker.nextNode() as Text | null;
+  }
 }
 
 let observer: MutationObserver | null = null;
@@ -96,6 +112,8 @@ export function installPersianDigits(): void {
 }
 
 export function uninstallPersianDigits(): void {
-  observer?.disconnect();
+  if (!observer) return;
+  observer.disconnect();
   observer = null;
+  restoreTree(document.body);
 }

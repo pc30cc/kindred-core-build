@@ -12,6 +12,7 @@ import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from '@/hooks/use-toast';
+import { changedFields } from '@/lib/changedFields';
 import { AlertCircle, ShieldCheck, Server, Building2, Search, Activity, Loader2, CheckCircle2, XCircle, AlertTriangle, ShieldAlert, PhoneCall, Music, Languages, Upload, Disc3, Power, ToggleRight, Gauge, PhoneForwarded, Sparkles } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { RecordingRetentionPanel } from '@/components/admin/calls/RecordingRetentionPanel';
@@ -32,13 +33,6 @@ function DiagRow({ label, value, mono, ok }: { label: string; value: string; mon
 }
 
 type Settings = Partial<CallCenterPlatformSettings>;
-
-/** The fields of `draft` that differ from the settings it started from. */
-function unsaved(draft: Settings, base: Settings): Settings {
-  return Object.fromEntries(
-    Object.entries(draft).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(base[k as keyof Settings])),
-  );
-}
 
 /** What an audio upload stores by itself. */
 function uploadedFields(kind: 'music' | 'announcement' | 'queue', saved: Settings, draft: Settings, position?: number): Settings {
@@ -143,9 +137,9 @@ export default function AdminCallCenterPage() {
     if (data?.settings) {
       const before = base.current;
       base.current = data.settings;
-      setDraft((d) => ({ ...data.settings, ...unsaved(d, before) }));
+      setDraft((d) => ({ ...data.settings, ...changedFields(d, before) }));
       // The message's fields follow the same rule, a JSON text not finished yet included.
-      if (jsonError || 'disabled_message' in unsaved(draft, before)) return;
+      if (jsonError || 'disabled_message' in changedFields(draft, before)) return;
       const dm = (data.settings.disabled_message || {}) as Record<string, string>;
       setJsonText(JSON.stringify(dm, null, 2));
       setMessages({
@@ -173,7 +167,7 @@ export default function AdminCallCenterPage() {
     if (jsonError) { toast({ title: t('callCenter.adminPage.toasts.invalidJson'), variant: 'destructive' }); return; }
     try {
       // What was changed here only: another admin may have changed the rest since.
-      const changes = unsaved(draft, base.current);
+      const changes = changedFields(draft, base.current);
       if (Object.keys(changes).length) await update.mutateAsync(changes);
       base.current = { ...base.current, ...changes };
       toast({ title: t('callCenter.adminPage.toasts.saved'), description: t('callCenter.adminPage.toasts.cacheInvalidated') + '.' });

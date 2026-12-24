@@ -21,6 +21,7 @@ import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AdminPageHeader, AdminTabsList, AdminTabsTrigger, StatTile, StatusPill } from '@/components/admin/AdminUi';
 import { toast } from '@/hooks/use-toast';
+import { changedFields } from '@/lib/changedFields';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
   useDesktopAppSettings,
@@ -53,20 +54,20 @@ export default function DesktopAppPage() {
     if (data?.settings) setDraft(data.settings);
   }, [data?.settings]);
 
-  const dirty = useMemo(() => {
-    if (!draft || !data?.settings) return false;
-    return JSON.stringify(draft) !== JSON.stringify(data.settings);
-  }, [draft, data?.settings]);
+  // All a save sends: what another admin saved meanwhile stays.
+  const changes = useMemo(
+    () => (draft && data?.settings ? changedFields(draft, data.settings) : {}),
+    [draft, data?.settings],
+  );
+  const dirty = Object.keys(changes).length > 0;
 
   const set = (patch: Partial<DesktopAppSettings>) =>
     setDraft((previous) => (previous ? { ...previous, ...patch } : previous));
 
   const onSave = async () => {
-    if (!draft) return;
-    // `updated_at` is owned by the database — sending it back would fight it.
-    const { updated_at, ...payload } = draft;
+    if (!dirty) return;
     try {
-      await save.mutateAsync(payload);
+      await save.mutateAsync(changes);
       toast({ title: t('admin.desktopApp.common.saved') });
     } catch (e) {
       toast({

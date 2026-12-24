@@ -110,7 +110,7 @@ vi.mock('../../../server/services/ai-agent/crawler/safeCrawlFetch.js', async (im
 }));
 vi.mock('../../../server/services/ai-agent/crawler/robots.js', () => ({
   getRobotsRules: async () => ({ allow: [], disallow: [] }),
-  isPathAllowedByRobots: () => true,
+  isPathAllowedByRobots: (path: string) => !path.startsWith('/?s='),
 }));
 let billingDenied = false;
 vi.mock('../../../server/services/ai-agent/knowledgeIndex/indexer.js', () => ({
@@ -216,6 +216,14 @@ describe('ai-4: a failed re-sync keeps the website’s knowledge', () => {
     expect(shouldSkipPrune({ pages_fetched: 0 }, { billingDenied: false, incomplete: null })).toBe('nothing_fetched');
     expect(shouldSkipPrune({ pages_fetched: 3 }, { billingDenied: true, incomplete: null })).toBe('billing_denied');
     expect(shouldSkipPrune({ pages_fetched: 3 }, { billingDenied: false, incomplete: 'crawl_attempt_limit' })).toBe('incomplete');
+  });
+});
+
+describe('robots.txt', () => {
+  it('a rule may name the query: an address it closes is not read', async () => {
+    SITE[ROOT] = { status: 200, html: html([PAGE_A, `${ROOT}?s=shoes`, `${ROOT}?lang=fa`]) };
+    expect((await crawl()).pages_skipped).toBe(1);
+    expect(fetched).toEqual([ROOT, PAGE_A, `${ROOT}?lang=fa`]);
   });
 });
 

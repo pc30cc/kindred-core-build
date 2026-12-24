@@ -208,7 +208,8 @@
     --call-stage-muted: 225 12% 18%;
   }
 
-  /* Admin panel scope — dark theme for admin only */
+  /* Always dark: the first-run setup page. Super Admin itself follows the
+     person's light or dark mode. */
   .admin-scope {
     --background: var(--admin-background);
     --foreground: var(--admin-foreground);
@@ -582,15 +583,21 @@ html[lang="en"] * {
     radial-gradient(circle at 88% 8%, hsl(265 85% 60% / 0.06), transparent 26%);
 }
 .admin-main > div > div {
-  animation: admin-page-enter 240ms ease-out both;
+  /* `backwards`: once the page is in, no transform stays on it, so a
+     `fixed` notice inside it holds to the window, not to the page. */
+  animation: admin-page-enter 240ms ease-out backwards;
 }
 .admin-main h1 {
   letter-spacing: -0.025em;
   text-wrap: balance;
 }
-.admin-main [class*="border"][class*="rounded-lg"],
-.admin-main [class*="border"][class*="rounded-xl"] {
-  border-color: hsl(var(--border) / 0.72);
+/* The tone of a border nobody coloured: in the base layer and without weight
+   of its own (`:where`), so a selected, warning or hovered border keeps its
+   colour utility. */
+@layer base {
+  :where(.admin-main [class*="border"][class*="rounded-lg"], .admin-main [class*="border"][class*="rounded-xl"]) {
+    border-color: hsl(var(--border) / 0.72);
+  }
 }
 .admin-main [class*="rounded-lg"][class*="bg-card"],
 .admin-main [class*="rounded-xl"][class*="bg-card"] {
@@ -810,6 +817,58 @@ html[data-ui-accent="slate"] {
   --gradient-primary: linear-gradient(135deg, hsl(215 25% 35%), hsl(215 28% 26%));
 }
 
+/* The accents in dark mode: the pale surfaces above are for dark text, so
+   hovered and selected rows get a deep tone of the accent, and the accents
+   too deep to read on a dark panel (violet, slate) a lighter one. :where()
+   keeps the weight of the block it amends, so the monochrome mode and the
+   panel themes go on winning as they do over the light ones. */
+html[data-ui-accent="emerald"]:where(.dark) {
+  --accent: 160 35% 16%;
+  --accent-foreground: 160 65% 78%;
+  --sidebar-accent: 160 35% 16%;
+  --sidebar-accent-foreground: 160 65% 78%;
+}
+
+html[data-ui-accent="violet"]:where(.dark) {
+  --primary: 258 90% 72%;
+  --ring: 258 90% 72%;
+  --gold: 258 90% 72%;
+  --sidebar-primary: 258 90% 72%;
+  --sidebar-ring: 258 90% 72%;
+  --gradient-primary: linear-gradient(135deg, hsl(258 90% 72%), hsl(268 84% 66%));
+  --accent: 258 35% 16%;
+  --accent-foreground: 258 65% 78%;
+  --sidebar-accent: 258 35% 16%;
+  --sidebar-accent-foreground: 258 65% 78%;
+}
+
+html[data-ui-accent="amber"]:where(.dark) {
+  --accent: 38 35% 16%;
+  --accent-foreground: 38 65% 78%;
+  --sidebar-accent: 38 35% 16%;
+  --sidebar-accent-foreground: 38 65% 78%;
+}
+
+html[data-ui-accent="rose"]:where(.dark) {
+  --accent: 347 35% 16%;
+  --accent-foreground: 347 65% 78%;
+  --sidebar-accent: 347 35% 16%;
+  --sidebar-accent-foreground: 347 65% 78%;
+}
+
+html[data-ui-accent="slate"]:where(.dark) {
+  --primary: 215 25% 70%;
+  --ring: 215 25% 70%;
+  --gold: 215 25% 70%;
+  --sidebar-primary: 215 25% 70%;
+  --sidebar-ring: 215 25% 70%;
+  --gradient-primary: linear-gradient(135deg, hsl(215 25% 70%), hsl(215 22% 58%));
+  --accent: 215 35% 16%;
+  --accent-foreground: 215 65% 78%;
+  --sidebar-accent: 215 35% 16%;
+  --sidebar-accent-foreground: 215 65% 78%;
+}
+
 /* Panel skins — background / surface personality. */
 html[data-ui-skin="linen"] {
   --background: 36 30% 96%;
@@ -906,12 +965,16 @@ html[data-ui-chroma="mono"] {
 html[data-ui-chroma="mono"].dark {
   --primary: 220 8% 78%;
   --primary-foreground: 220 14% 12%;
+  --ring: 220 8% 78%;
+  --gold: 220 8% 78%;
   --accent: 220 10% 20%;
   --accent-foreground: 220 8% 86%;
   --sidebar-primary: 220 8% 78%;
   --sidebar-primary-foreground: 220 14% 12%;
   --sidebar-accent: 220 10% 20%;
   --sidebar-accent-foreground: 220 8% 86%;
+  --sidebar-ring: 220 8% 78%;
+  --gradient-primary: linear-gradient(135deg, hsl(220 8% 78%), hsl(220 8% 66%));
 }
 
 /* ── iOS native shell safe areas (notch, Dynamic Island, home indicator) ──
@@ -1100,7 +1163,9 @@ html.native-app [data-selectable='true'] {
 @keyframes wy-ping-soft { 0% { transform: scale(1); opacity: .6; } 100% { transform: scale(2.4); opacity: 0; } }
 @keyframes wy-beam { to { --beam-angle: 360deg; } }
 @keyframes wy-shimmer { 0%,60% { transform: translateX(120%); } 100% { transform: translateX(-120%); } }
-@keyframes wy-marquee { from { transform: translateX(0); } to { transform: translateX(50%); } }
+/* The track holds its items twice and starts at the strip's left edge (dir="ltr"):
+   half its width to the left, the second copy stands where the first began. */
+@keyframes wy-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 .animate-marquee { animation: wy-marquee 40s linear infinite; }
 
 @media (prefers-reduced-motion: reduce) {

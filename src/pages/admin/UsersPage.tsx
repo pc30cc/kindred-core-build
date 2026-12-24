@@ -16,6 +16,7 @@ import type { ElementType, ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent } from '@/components/ui/card';
+import { canonicalPassword } from '@/lib/latinKeyboard';
 import { AdminPhoneVerificationCard } from '@/features/phone-verification/AdminPhoneVerificationCard';
 import { PhoneStatusCell } from '@/features/phone-verification/PhoneStatusCell';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -1290,7 +1291,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
             dir="ltr"
             placeholder={t('admin.users.newPasswordPlaceholder')}
             value={newPassword}
-            onChange={e => setNewPassword(e.target.value)}
+            onChange={e => setNewPassword(canonicalPassword(e.target.value))}
             onKeyDown={e => { if (e.key === 'Enter' && newPassword.length >= 8) handleChangePassword(); }}
             autoFocus
             autoComplete="new-password"

@@ -251,7 +251,7 @@ function noteSuccess(ctx: WhmcsTurnContext): void {
   void writeHealth(ctx, {
     last_seen_at: iso,
     last_success_at: iso,
-    ...(healthChanged ? { health: 'connected' } : {}),
+    ...(healthChanged ? { health: 'connected', last_error_code: null, last_error_at: null } : {}),
   });
 }
 

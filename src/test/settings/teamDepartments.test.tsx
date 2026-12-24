@@ -1,7 +1,9 @@
 /**
  * Team & departments: a member's line shows the departments the server has
  * after every change to them (an assignment from either dialog, a deletion),
- * and so does every other list of departments on the page.
+ * and so does every other list of departments on the page. A dialog's save
+ * replaces the whole set, so it waits until the set is read. A refusal is said
+ * in words, never as the server's code or body.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -34,14 +36,24 @@ const { default: TeamDepartmentsPage } = await import('@/pages/app/settings/Team
 
 let inSales: boolean;
 let sales: boolean;
+/** Answers in place of the usual one, by method and the end of the path. */
+let instead: Map<string, () => Promise<Response> | Response>;
+const saves = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PUT').map(([, init]) => JSON.parse(String(init?.body)));
+const refusal = (status: number, body: unknown) => () =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 beforeEach(() => {
   inSales = false;
   sales = true;
+  instead = new Map();
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
     const method = init?.method ?? 'GET';
+    for (const [what, reply] of instead) {
+      const [m, path] = what.split(' ');
+      if (m === method && url.split('?')[0].endsWith(path)) return reply();
+    }
     if (url.includes('/user/u-sara/departments')) {
       if (method === 'PUT') { inSales = JSON.parse(String(init?.body)).department_ids.length > 0; return answer({ ok: true }); }
       return answer({ department_ids: inSales ? ['d-1'] : [] });
@@ -97,5 +109,67 @@ describe("a member's departments on the team list", () => {
     vi.stubGlobal('confirm', () => true);
     fireEvent.click(screen.getByText('teamDept.editBtn').nextElementSibling!);
     await waitFor(() => expect(pill()).toHaveTextContent('teamDept.generalPool'));
+  });
+});
+
+describe('a dialog whose list could not be read', () => {
+  for (const [name, path, open] of [
+    ["a department's members", '/d-1/members', () => fireEvent.click(screen.getByText('teamDept.membersBtn'))],
+    ["a member's departments", '/user/u-sara/departments', () => fireEvent.click(pill())],
+  ] as const) {
+    it(`${name}: nothing can be chosen or saved until it is, and it can be asked again`, async () => {
+      await mount();
+      inSales = true;
+      let fail: ((r: Response) => void) | undefined;
+      instead.set(`GET ${path}`, () => new Promise<Response>((resolve) => { fail = resolve; }));
+      open();
+      await screen.findByText('teamDept.save');
+      expect(screen.queryByRole('checkbox')).toBeNull();
+      expect(screen.getByText('teamDept.save')).toBeDisabled();
+
+      await waitFor(() => expect(fail).toBeTruthy());
+      instead.clear();
+      fail!(refusal(503, { error: 'unavailable' })());
+      fireEvent.click(await screen.findByText('common.retry'));
+      expect(await screen.findByRole('checkbox')).toBeChecked();
+      fireEvent.click(screen.getByText('teamDept.save'));
+      await waitFor(() => expect(saves()).toHaveLength(1));
+      expect(Object.values(saves()[0])[0]).toHaveLength(1);
+    });
+  }
+});
+
+describe('a refusal, in words', () => {
+  it('someone chosen is no longer a member: said so, and the choice starts again', async () => {
+    instead.set('PUT /d-1/members', refusal(400, { error: 'not_workspace_members', invalid: ['u-sara'] }));
+    await mount();
+    fireEvent.click(screen.getByText('teamDept.membersBtn'));
+    fireEvent.click(await screen.findByRole('checkbox'));
+    fireEvent.click(screen.getByText('teamDept.save'));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('settings.errors.memberGone'));
+    await waitFor(() => expect(screen.getByRole('checkbox')).not.toBeChecked());
+  });
+
+  it('a validation error or a database text is a plain sentence, and a name has the length the server takes', async () => {
+    instead.set('POST /workspace-departments/ws-1', refusal(400, { error: '[{"code":"too_big","maximum":64}]' }));
+    await mount();
+    fireEvent.click(screen.getAllByText('teamDept.newDepartment')[0]);
+    const name = await screen.findByPlaceholderText('teamDept.namePlaceholder');
+    expect(name).toHaveAttribute('maxlength', '64');
+    fireEvent.change(name, { target: { value: 'Support' } });
+    fireEvent.click(screen.getByText('teamDept.save'));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('settings.errors.generic'));
+  });
+
+  it('a deleted department and a refused member action too', async () => {
+    instead.set('PATCH /ws-1/d-1', refusal(404, { error: 'department_not_found' }));
+    instead.set('PATCH /m-1/suspension', refusal(403, { error: 'cannot_modify_owner' }));
+    await mount();
+    fireEvent.click(screen.getByRole('switch'));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('settings.errors.departmentGone'));
+    const menu = screen.getAllByRole('button').find((b) => b.getAttribute('aria-haspopup') === 'menu')!;
+    fireEvent.keyDown(menu, { key: 'Enter' });
+    fireEvent.click(await screen.findByText('memberBan.banAction'));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('settings.errors.forbidden'));
   });
 });

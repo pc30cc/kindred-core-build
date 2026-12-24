@@ -2410,6 +2410,8 @@ const fa: TranslationKeys = {
       domainTaken: 'این دامنه قبلاً ثبت شده است.',
       domainInvalid: 'فقط دامنه را وارد کنید، مثلاً example.com.',
       notFound: 'این دامنه دیگر وجود ندارد.',
+      memberGone: 'این فرد دیگر عضو فضای کاری نیست.',
+      departmentGone: 'این دپارتمان دیگر وجود ندارد.',
     },
     providersPage: {
       title: 'تنظیمات ارائه‌دهندگان',

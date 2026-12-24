@@ -2424,6 +2424,8 @@ const en = {
       domainTaken: 'This domain is already registered.',
       domainInvalid: 'Enter only the domain, for example example.com.',
       notFound: 'This domain no longer exists.',
+      memberGone: 'This person is no longer a member of the workspace.',
+      departmentGone: 'This department no longer exists.',
     },
     providersPage: {
       title: 'Provider Settings',

@@ -27,6 +27,7 @@ import { Link } from 'react-router-dom';
 import { useRequestIdBook } from '@/features/invitations/requestIds';
 import { InvitationManagement } from '@/features/invitations/InvitationManagement';
 import { toast } from '@/lib/toast';
+import { SettingsRequestError, settingsErrorMessage } from '@/lib/settingsErrors';
 import {
   Building2, Plus, Trash2, Users, MessageSquare, Phone, Video,
   Loader2, UserPlus, Crown,
@@ -76,8 +77,8 @@ async function teamApi<T>(path: string, options?: RequestInit): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...options?.headers },
   });
   if (!res.ok) {
-    const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(body.error || `API error: ${res.status}`);
+    const body = await res.json().catch(() => null);
+    throw new SettingsRequestError(body?.error || `HTTP ${res.status}`, res.status);
   }
   return res.json();
 }
@@ -127,7 +128,7 @@ const isCustomerFacingRole = isRoutableChatRole;
  */
 function invalidateDepartments(qc: QueryClient, wsId: string | undefined) {
   for (const key of [
-    'workspace-departments', 'ws-departments-list', 'ws-members',
+    'workspace-departments', 'ws-departments-list', 'ws-members', 'workspace-members',
     'department-members', 'ws-department-member-assignments',
   ]) {
     qc.invalidateQueries({ queryKey: [key, wsId] });
@@ -160,13 +161,13 @@ export default function TeamDepartmentsPage() {
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
       updateDepartment(wsId!, id, { enabled }),
     onSuccess: invalidateDepts,
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(settingsErrorMessage(e, t)),
   });
 
   const removeDept = useMutation({
     mutationFn: (id: string) => deleteDepartment(wsId!, id),
     onSuccess: () => { toast.success(t('teamDept.toastDeptDeleted')); invalidateDepts(); },
-    onError: (e: Error) => toast.error(t(e.message.includes('department_in_pending_invitation')
+    onError: (e: Error) => toast.error(t(e.message === 'department_in_pending_invitation'
       ? 'teamDept.toastDeptInvited'
       : 'teamDept.toastDeptDeleteFailed')),
   });
@@ -251,7 +252,7 @@ export default function TeamDepartmentsPage() {
           qc.invalidateQueries({ queryKey: ['call-center'] });
           toast.success(t(enabled ? 'teamDept.ccMasterOn' : 'teamDept.ccMasterOff'));
         },
-        onError: (e: Error) => toast.error(e.message),
+        onError: (e: Error) => toast.error(settingsErrorMessage(e, t)),
       },
     );
   };
@@ -271,7 +272,7 @@ export default function TeamDepartmentsPage() {
       toast.success(t(v.suspended ? 'memberBan.toastBanned' : 'memberBan.toastUnbanned'));
       qc.invalidateQueries({ queryKey: ['ws-members', wsId] });
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(settingsErrorMessage(e, t)),
   });
 
   const removeMember = useMutation({
@@ -286,9 +287,10 @@ export default function TeamDepartmentsPage() {
     onSettled: (_d, _e, memberId) => requestIds.reset(`offboard:${wsId}:${memberId}`),
     onSuccess: () => {
       toast.success(t('teamDept.toastMemberRemoved'));
-      qc.invalidateQueries({ queryKey: ['ws-members', wsId] });
+      // The department dialogs' people too.
+      invalidateDepts();
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(settingsErrorMessage(e, t)),
   });
 
   if (!workspace) {
@@ -633,6 +635,30 @@ function ToggleRow({
   );
 }
 
+/**
+ * What a dialog saves replaces the whole set, so it starts from the set as it
+ * is now: read each time it opens, never a copy kept from the last time.
+ */
+const READ_ON_OPEN = { gcTime: 0 } as const;
+
+/** In place of a dialog's list until it is read: nothing can be chosen or saved before. */
+function ListReading({ failed, onRetry }: { failed: boolean; onRetry: () => void }) {
+  const { t } = useTranslation();
+  if (!failed) {
+    return (
+      <div className="py-8 text-center" role="status" aria-label={t('common.loading')}>
+        <Loader2 className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3 py-8 text-center" role="alert">
+      <p className="text-sm text-muted-foreground">{t('settings.errors.generic')}</p>
+      <Button variant="outline" size="sm" onClick={onRetry}>{t('common.retry')}</Button>
+    </div>
+  );
+}
+
 type DeptPlanCaps = {
   loaded: boolean;
   chat: boolean;
@@ -688,7 +714,7 @@ function DepartmentDialog({
       toast.success(mode === 'create' ? t('teamDept.toastDeptCreated') : t('teamDept.toastDeptUpdated'));
       onSaved(); onClose();
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(settingsErrorMessage(e, t)),
   });
 
   return (
@@ -702,6 +728,7 @@ function DepartmentDialog({
             <Label className="text-xs">{t('teamDept.fieldName')}</Label>
             <Input
               value={form.name}
+              maxLength={64}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               placeholder={t('teamDept.namePlaceholder')}
             />
@@ -814,7 +841,8 @@ function DeptMembersDialog({
   onSaved: () => void;
 }) {
   const { t } = useTranslation();
-  const { data: allWsMembers = [] } = useWorkspaceMembers(workspaceId);
+  const wsMembers = useWorkspaceMembers(workspaceId);
+  const allWsMembers = useMemo(() => wsMembers.data ?? [], [wsMembers.data]);
   // Departments are customer-facing routing buckets, so the picker only
   // surfaces customer-facing members. Internal staff (billing, SEO,
   // analytics, developer, marketing, viewer, admin) live on Staff Access
@@ -823,17 +851,23 @@ function DeptMembersDialog({
     () => allWsMembers.filter((m) => isCustomerFacingRole(m.role)),
     [allWsMembers],
   );
-  const { data: assigned = [] } = useQuery({
+  const assigned = useQuery({
     queryKey: ['department-members', workspaceId, department.id],
     queryFn: () => listDepartmentMembers(workspaceId, department.id),
+    ...READ_ON_OPEN,
   });
+  const ready = !!assigned.data && !!wsMembers.data;
   const [selected, setSelected] = useState<Set<string> | null>(null);
-  const sel = useMemo(() => selected ?? new Set(assigned), [selected, assigned]);
+  const sel = useMemo(() => selected ?? new Set(assigned.data), [selected, assigned.data]);
 
   const save = useMutation({
     mutationFn: () => setDepartmentMembers(workspaceId, department.id, Array.from(sel)),
     onSuccess: () => { toast.success(t('teamDept.toastMembersUpdated')); onSaved(); onClose(); },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => {
+      toast.error(settingsErrorMessage(e, t));
+      // Someone chosen left meanwhile: start again from the list as it is.
+      if (e.message === 'not_workspace_members') { setSelected(null); onSaved(); }
+    },
   });
 
   const toggle = (uid: string) => {
@@ -852,7 +886,12 @@ function DeptMembersDialog({
           {t('teamDept.dlgDeptMembersHint')}
         </p>
         <div className="space-y-1 max-h-[50vh] overflow-y-auto py-2">
-          {members.length === 0 ? (
+          {!ready ? (
+            <ListReading
+              failed={assigned.isError || wsMembers.isError}
+              onRetry={() => { void assigned.refetch(); if (wsMembers.isError) void wsMembers.refetch(); }}
+            />
+          ) : members.length === 0 ? (
             <div className="text-center py-8">
               <Users className="h-8 w-8 mx-auto text-muted-foreground/50 mb-2" />
               <p className="text-sm font-medium text-foreground">{t('teamDept.noMembers')}</p>
@@ -876,7 +915,7 @@ function DeptMembersDialog({
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>{t('teamDept.cancel')}</Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending}>
+          <Button onClick={() => save.mutate()} disabled={save.isPending || !ready}>
             {save.isPending && <Loader2 className="h-4 w-4 me-2 animate-spin" />} {t('teamDept.save')}
           </Button>
         </DialogFooter>
@@ -895,11 +934,12 @@ function MemberDepartmentsDialog({
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { data: departments = [] } = useQuery({
+  const departmentList = useQuery({
     queryKey: ['ws-departments-list', workspaceId],
     queryFn: () => listDepartments(workspaceId),
   });
-  const { data: assignedIds = [] as string[] } = useQuery<string[]>({
+  const departments = departmentList.data ?? [];
+  const assigned = useQuery<string[]>({
     queryKey: ['ws-department-member-assignments', workspaceId, memberUserId],
     queryFn: async () => {
       const { department_ids } = await teamApi<{ department_ids: string[] }>(
@@ -907,12 +947,14 @@ function MemberDepartmentsDialog({
       );
       return department_ids ?? [];
     },
+    ...READ_ON_OPEN,
   });
+  const ready = !!assigned.data && !!departmentList.data;
 
   const [draft, setDraft] = useState<Set<string> | null>(null);
   const sel = useMemo<Set<string>>(
-    () => draft ?? new Set<string>(assignedIds),
-    [draft, assignedIds],
+    () => draft ?? new Set<string>(assigned.data),
+    [draft, assigned.data],
   );
 
   const save = useMutation({
@@ -927,7 +969,11 @@ function MemberDepartmentsDialog({
       invalidateDepartments(queryClient, workspaceId);
       onClose();
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => {
+      toast.error(settingsErrorMessage(e, t));
+      // One chosen was deleted meanwhile: start again from the list as it is.
+      if (e.message === 'department_not_in_workspace') { setDraft(null); invalidateDepartments(queryClient, workspaceId); }
+    },
   });
 
   const toggle = (id: string) => {
@@ -943,7 +989,12 @@ function MemberDepartmentsDialog({
           <DialogTitle>{t('teamDept.dlgAssignDepts', { name: memberName })}</DialogTitle>
         </DialogHeader>
         <div className="space-y-1 max-h-[50vh] overflow-y-auto py-2">
-          {departments.length === 0 ? (
+          {!ready ? (
+            <ListReading
+              failed={assigned.isError || departmentList.isError}
+              onRetry={() => { void assigned.refetch(); if (departmentList.isError) void departmentList.refetch(); }}
+            />
+          ) : departments.length === 0 ? (
             <div className="text-center py-8">
               <Building2 className="h-8 w-8 mx-auto text-muted-foreground/50 mb-2" />
               <p className="text-sm font-medium text-foreground">{t('teamDept.noDepartments')}</p>
@@ -971,7 +1022,7 @@ function MemberDepartmentsDialog({
         </p>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>{t('teamDept.cancel')}</Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending}>
+          <Button onClick={() => save.mutate()} disabled={save.isPending || !ready}>
             {save.isPending && <Loader2 className="h-4 w-4 me-2 animate-spin" />} {t('teamDept.save')}
           </Button>
         </DialogFooter>

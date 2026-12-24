@@ -2414,6 +2414,8 @@ const tr: TranslationKeys = {
       domainTaken: 'Bu alan adı zaten kayıtlı.',
       domainInvalid: 'Yalnızca alan adını girin, örneğin example.com.',
       notFound: 'Bu alan adı artık yok.',
+      memberGone: 'Bu kişi artık çalışma alanının üyesi değil.',
+      departmentGone: 'Bu departman artık yok.',
     },
     providersPage: {
       title: 'Sağlayıcı Ayarları',

@@ -1,6 +1,7 @@
 /**
  * The consent page's side of pairing: what it is told of a request and of
- * each workspace, how a refusal is answered, and how often it may ask.
+ * each workspace, how a refusal is answered, and how often it may ask. And
+ * the shop's last step: what follows once it has its key.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import express from 'express';
@@ -12,6 +13,10 @@ const asked: Array<{ ws: string; manage?: boolean }> = [];
 let mayManage = true;
 let target: unknown;
 let refuse: string | null = null;
+/** What the exchange gives the shop; null: its code is wrong. */
+let exchanged: Record<string, unknown> | null = null;
+/** What happened after the exchange, in order. */
+const after: string[] = [];
 
 vi.mock('../../../server/lib/workspaceAuth.js', () => ({
   authorizeWorkspaceAccess: async (_req: unknown, res: express.Response, ws: string, opts?: { manage?: boolean }) => {
@@ -21,7 +26,9 @@ vi.mock('../../../server/lib/workspaceAuth.js', () => ({
     return null;
   },
 }));
-vi.mock('../../../server/services/commerce/sync.js', () => ({ enqueueSyncJob: async () => null }));
+vi.mock('../../../server/services/commerce/sync.js', () => ({
+  enqueueSyncJob: async (_c: unknown, _ws: string, connectionId: string, kind: string) => { after.push(`${kind}:${connectionId}`); return null; },
+}));
 vi.mock('../../../server/services/commerce/pairing.js', () => {
   class PairingError extends Error { constructor(readonly code: string) { super(code); } }
   class PairingUnavailableError extends PairingError {}
@@ -38,8 +45,11 @@ vi.mock('../../../server/services/commerce/pairing.js', () => {
       if (refuse) throw new PairingUnavailableError(refuse);
       return { redirectUrl: 'https://shop.example.com/cb?code=x', replaces: null };
     },
-    exchangePairingCode: async () => { throw new PairingError('invalid_code'); },
-    runCapabilityHandshake: async () => null,
+    exchangePairingCode: async () => {
+      if (!exchanged) throw new PairingError('invalid_code');
+      return exchanged;
+    },
+    firstStoreCheck: async (_c: unknown, connectionId: string) => { after.push(`check:${connectionId}`); },
   };
 });
 
@@ -50,13 +60,19 @@ const registration = { state: STATE, codeChallenge: 'c'.repeat(43), redirectUri:
 
 beforeEach(async () => {
   asked.length = 0;
+  after.length = 0;
   mayManage = true;
   refuse = null;
+  exchanged = null;
   target = { blocked: null, replaces: { name: 'Old shop', url: 'https://old.example.com' }, reconnects: false };
   // A fresh router, and so fresh budgets, for every test.
   vi.resetModules();
   const { commercePairingRouter } = await import('../../../server/routes/commerce/pairing.js');
   app = express();
+  app.use((_req, res, next) => {
+    res.once('finish', () => after.push('answered'));
+    next();
+  });
   app.use(express.json());
   app.use('/api/commerce/pairing', commercePairingRouter);
 });
@@ -83,6 +99,24 @@ describe('what the page is told', () => {
     await approve().expect(403, { error: 'plan_locked' });
     refuse = 'expired';
     expect((await approve().expect(400)).body.error).toBe('expired');
+  });
+});
+
+describe('the shop gets its key', () => {
+  const exchange = () => request(app).post(url('exchange')).send({ state: STATE, code: 'c'.repeat(24), codeVerifier: 'v'.repeat(48) });
+
+  it.each([
+    ['with a catalogue is copied then', true, ['answered', 'check:conn-1', 'initial_sync:conn-1']],
+    ['asked directly has nothing to copy', false, ['answered', 'check:conn-1']],
+  ])('and only then is asked for anything: a store %s', async (_store, usesCatalogIndex, order) => {
+    exchanged = { installationId: 'inst-1', installationSecret: 'the-key', workspaceId: WS, connectionId: 'conn-1', usesCatalogIndex };
+    expect((await exchange().expect(200)).body).toMatchObject({ installationId: 'inst-1', installationSecret: 'the-key' });
+    await vi.waitFor(() => expect(after).toEqual(order));
+  });
+
+  it('a wrong code gets none, and nobody is asked', async () => {
+    expect((await exchange().expect(400)).body.error).toBe('invalid_code');
+    expect(after).toEqual(['answered']);
   });
 });
 

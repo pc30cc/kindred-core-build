@@ -12,7 +12,8 @@
  *   - a media reply whose second file failed resumes at that file;
  *   - a provider operation that no longer exists fails, it is not requeued;
  *   - a deployment problem hands the rest of the claimed batch back at once;
- *   - a plugin switched off meanwhile: nothing is sent, and the message says so.
+ *   - a plugin switched off or removed meanwhile: nothing is sent, and the
+ *     message says which of the two it was.
  */
 import type { AddressInfo } from 'node:net';
 import express from 'express';
@@ -98,6 +99,8 @@ type JobRow = Record<string, any>;
 
 /** What the worker's last look at the plugin's switch answers. */
 const plugin = { answer: { data: { status: 'installed' }, error: null } as { data: { status: string } | null; error: { message: string } | null } };
+/** The account the job is for, and whether its credential is still kept. */
+const account = { integration: { installation_id: 'inst', status: 'connected' } as { installation_id: string; status: string } | null, credential: true };
 
 /** channel_jobs as the worker sees it: claims, fenced updates, and the credential reads. */
 function fakeDb() {
@@ -106,9 +109,9 @@ function fakeDb() {
   const builder = (table: string) => {
     const state: { op: string; values?: any; filters: Array<[string, unknown]>; returning: boolean } = { op: 'select', filters: [], returning: false };
     const run = async (single: boolean) => {
-      if (table === 'channel_integrations') return { data: { installation_id: 'inst', status: 'connected' }, error: null };
+      if (table === 'channel_integrations') return { data: account.integration, error: null };
       if (table === 'workspace_plugin_installations') return plugin.answer;
-      if (table === 'plugin_secrets') return { data: { algorithm: 'aes', nonce: 'n', ciphertext: 'c', auth_tag: 't' }, error: null };
+      if (table === 'plugin_secrets') return { data: account.credential ? { algorithm: 'aes', nonce: 'n', ciphertext: 'c', auth_tag: 't' } : null, error: null };
       if (table !== 'channel_jobs' || state.op !== 'update') return { data: single ? null : [], error: null };
       const matched = [...jobs.values()].filter((row) => state.filters.every(([col, value]) => row[col] === value));
       for (const row of matched) Object.assign(row, structuredClone(state.values));
@@ -195,6 +198,7 @@ describe('chat replies reach the customer once', () => {
     provider.mediaFailures = [];
     provider.nextId = 100;
     plugin.answer = { data: { status: 'installed' }, error: null };
+    Object.assign(account, { integration: { installation_id: 'inst', status: 'connected' }, credential: true });
     __channelsWorkerTesting.configure({ sb: db.client, coreBaseUrl: server.url, coreSecret: SECRET });
   });
 
@@ -299,6 +303,20 @@ describe('chat replies reach the customer once', () => {
     plugin.answer = { data: { status: 'installed' }, error: null };
     await __channelsWorkerTesting.processBatch();
     expect([provider.texts, provider.media]).toEqual([[], []]);
+  });
+
+  it.each([
+    ['was disconnected', { integration: { installation_id: 'inst', status: 'disconnected' } }],
+    ['is gone', { integration: null }],
+    ['has no credential any more', { credential: false }],
+  ])('an account that %s since: the reply says it is not connected, and is not tried again', async (_case, gone) => {
+    Object.assign(account, gone);
+    db.add(textJob('job-14'));
+    await __channelsWorkerTesting.processBatch();
+    await __channelsWorkerTesting.processBatch();
+    expect(provider.texts).toEqual([]);
+    expect(reports()).toEqual([expect.objectContaining({ message_id: MESSAGE_ID, outcome: 'failed', error_code: 'not_connected' })]);
+    expect(db.jobs.get('job-14')).toMatchObject({ status: 'failed' });
   });
 
   it('a switch that cannot be read stops nothing', async () => {

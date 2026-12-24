@@ -564,17 +564,42 @@ interface CheckedConnection {
   protocol_version: string | null;
 }
 
+/** How long after our answer to the exchange the store is asked, and then again while it refuses. */
+const FIRST_CHECK_DELAYS_MS = [500, 3_000, 10_000] as const;
+
+/**
+ * The first look at a store that has just been connected. The store gets its
+ * key with our answer to the exchange and keeps it a moment after that; asked
+ * too early it does not know us yet. Such a refusal is not written down but
+ * asked about again: nobody checks a directly queried store later on, and it
+ * would stay "needs attention" from the first minute. Until the last try the
+ * connection reads `reconnecting`.
+ */
+export async function firstStoreCheck(
+  config: ServerConfig,
+  connectionId: string,
+  delaysMs: readonly number[] = FIRST_CHECK_DELAYS_MS,
+): Promise<void> {
+  for (const [index, delay] of delaysMs.entries()) {
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    const check = await runCapabilityHandshake(config, connectionId, { keepFailure: index === delaysMs.length - 1 });
+    if (!check || (check.health !== 'authentication_error' && check.health !== 'offline')) return;
+  }
+}
+
 /**
  * Runs the capability handshake and writes what it found to the connection.
- * Called once right after exchange, by "Check connection" on either side, and
- * periodically by the sync worker's heartbeat reconciliation. Never throws —
- * a failed handshake just leaves the connection in a non-connected health
- * state for the next attempt. Null: there is no such live connection.
+ * Called right after the exchange (`firstStoreCheck`), by "Check connection"
+ * on either side, and periodically by the sync worker's heartbeat
+ * reconciliation. Never throws: a failed handshake just leaves the connection
+ * in a non-connected health state for the next attempt, unless `keepFailure`
+ * is false: then the row stays as it was. Null: there is no such live
+ * connection.
  */
 export async function runCapabilityHandshake(
   config: ServerConfig,
   connectionId: string,
-  opts: { workspaceId?: string } = {},
+  opts: { workspaceId?: string; keepFailure?: boolean } = {},
 ): Promise<StoreCheck | null> {
   const sb = getServiceClient(config);
   let query = sb
@@ -590,9 +615,10 @@ export async function runCapabilityHandshake(
   const descriptor = getProviderDescriptor(String(connection.provider_type ?? 'woocommerce'));
   if (!descriptor) return null;
 
+  const keepFailure = opts.keepFailure !== false;
   const check = descriptor.providerType === 'opencart'
-    ? await checkOpenCartStore(config, connection)
-    : await checkStore(config, descriptor, connection);
+    ? await checkOpenCartStore(config, connection, keepFailure)
+    : await checkStore(config, descriptor, connection, keepFailure);
   // A store whose health this handshake changed may gain or lose the
   // widget's track-order row (configSnapshot.ts getStoreOrders): drop that
   // answer now. An unchanged health (every periodic heartbeat) publishes
@@ -601,7 +627,12 @@ export async function runCapabilityHandshake(
   return check;
 }
 
-async function checkStore(config: ServerConfig, descriptor: ProviderDescriptor, connection: CheckedConnection): Promise<StoreCheck> {
+async function checkStore(
+  config: ServerConfig,
+  descriptor: ProviderDescriptor,
+  connection: CheckedConnection,
+  keepFailure: boolean,
+): Promise<StoreCheck> {
   const sb = getServiceClient(config);
   try {
     const secret = await readInstallationSecret(config, connection.installation_id);
@@ -666,7 +697,7 @@ async function checkStore(config: ServerConfig, descriptor: ProviderDescriptor, 
     return check;
   } catch (err) {
     const check = failedCheck(err);
-    await sb.from('commerce_connections').update(checkFields(check, new Date().toISOString())).eq('id', connection.id);
+    if (keepFailure) await sb.from('commerce_connections').update(checkFields(check, new Date().toISOString())).eq('id', connection.id);
     return check;
   }
 }
@@ -678,7 +709,7 @@ async function checkStore(config: ServerConfig, descriptor: ProviderDescriptor, 
  * reports a different base URL or store id than the one paired is marked
  * `stale_origin` and must be reconnected.
  */
-async function checkOpenCartStore(config: ServerConfig, connection: CheckedConnection): Promise<StoreCheck> {
+async function checkOpenCartStore(config: ServerConfig, connection: CheckedConnection, keepFailure: boolean): Promise<StoreCheck> {
   const sb = getServiceClient(config);
   const now = new Date().toISOString();
   try {
@@ -733,7 +764,7 @@ async function checkOpenCartStore(config: ServerConfig, connection: CheckedConne
     return check;
   } catch (err) {
     const check = failedCheck(err);
-    await sb.from('commerce_connections').update({ ...checkFields(check, now), last_health_check_at: now }).eq('id', connection.id);
+    if (keepFailure) await sb.from('commerce_connections').update({ ...checkFields(check, now), last_health_check_at: now }).eq('id', connection.id);
     return check;
   }
 }

@@ -50,7 +50,7 @@ export async function freshXCredential(slot: SecretSlot, refused?: string): Prom
   const refusedToken = refused ? parseXCredential(refused).accessToken : null;
   for (;;) {
     const secret = await readSecretVersion(slot);
-    if (!secret) throw Object.assign(new Error('credential missing'), { permanent: true });
+    if (!secret) throw Object.assign(new Error('credential missing'), { permanent: true, notSentBecause: 'not_connected' });
     const credential = parseXCredential(secret.value);
     if (credential.kind === 'oauth1') return secret.value;
 

@@ -22,7 +22,7 @@ vi.mock('../../../server/services/commerce/credentials.js', () => ({
 }));
 vi.mock('../../../server/services/commerce/httpClient.js', () => ({ commerceHttpRequest: async () => answer() }));
 
-const { runCapabilityHandshake } = await import('../../../server/services/commerce/pairing.js');
+const { firstStoreCheck, runCapabilityHandshake } = await import('../../../server/services/commerce/pairing.js');
 const CONFIG = {} as Parameters<typeof runCapabilityHandshake>[0];
 
 type Provider = 'woocommerce' | 'whmcs' | 'opencart';
@@ -90,6 +90,44 @@ describe.each(PROVIDERS)('checking a %s store', (provider) => {
     answer = () => { throw new Error('the shop was contacted'); };
     expect(await runCapabilityHandshake(CONFIG, 'conn-1', { workspaceId: 'ws-2' })).toBeNull();
     expect(row().health).toBe('offline');
+  });
+});
+
+describe.each(PROVIDERS)('a %s store that has just been connected', (provider) => {
+  /** The shop's answers in turn; the last one stays. */
+  const answers = (...statuses: number[]) => {
+    const seen: unknown[] = [];
+    answer = () => {
+      seen.push(row().health);
+      const status = statuses[Math.min(seen.length, statuses.length) - 1];
+      return { status, json: status === 200 ? HEALTHY[provider]() : { ok: false, error: 'bad_signature' } };
+    };
+    return seen;
+  };
+  const first = () => firstStoreCheck(CONFIG, 'conn-1', [0, 0, 0]);
+
+  beforeEach(() => {
+    connected(provider);
+    Object.assign(row(), { health: 'reconnecting', last_error_code: null, last_error_at: null });
+  });
+
+  it('may not have kept its key yet: it is asked again before anything is called wrong', async () => {
+    const seen = answers(401, 401, 200);
+    await first();
+    expect(seen).toEqual(['reconnecting', 'reconnecting', 'reconnecting']);
+    expect(row()).toMatchObject({ health: 'connected', last_error_code: null });
+  });
+
+  it('is left alone once it has answered', async () => {
+    const seen = answers(200);
+    await first();
+    expect(seen).toHaveLength(1);
+  });
+
+  it('that goes on refusing needs attention', async () => {
+    answers(401);
+    await first();
+    expect(row()).toMatchObject({ health: 'authentication_error', last_error_code: 'commerce_permission_denied' });
   });
 });
 

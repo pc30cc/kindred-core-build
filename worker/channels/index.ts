@@ -511,6 +511,9 @@ async function isSwitchedOff(installationId: string): Promise<boolean> {
   return !error && data?.status === 'disabled';
 }
 
+/** There is no account to send from any more: said as it is, not as an attempt that failed. */
+const NOT_CONNECTED = { permanent: true, notSentBecause: 'not_connected' } as const;
+
 /**
  * Resolves a provider credential for an integration. Read-only, server-side.
  * `send` is for what goes out to a customer: refused while the plugin is
@@ -530,9 +533,9 @@ async function resolveIntegrationToken(
     .eq('id', integrationId)
     .maybeSingle<{ installation_id: string; status: string | null }>();
   if (error) throw new Error(`integration lookup failed: ${error.message}`);
-  if (!integration) throw Object.assign(new Error('integration not found'), { permanent: true });
+  if (!integration) throw Object.assign(new Error('integration not found'), NOT_CONNECTED);
   if (purpose !== 'disconnect' && integration.status === 'disconnected') {
-    throw Object.assign(new Error('integration disconnected'), { permanent: true });
+    throw Object.assign(new Error('integration disconnected'), NOT_CONNECTED);
   }
   if (purpose === 'disconnect' && integration.status === 'connected') {
     throw Object.assign(new Error('integration connected again'), { permanent: true });
@@ -552,7 +555,7 @@ async function resolveIntegrationToken(
     .eq('secret_key', secretKey)
     .maybeSingle<Pick<SecretEnvelope, 'algorithm' | 'nonce' | 'ciphertext' | 'auth_tag'>>();
   if (secretError) throw new Error(`credential lookup failed: ${secretError.message}`);
-  if (!secret) throw Object.assign(new Error('credential missing'), { permanent: true });
+  if (!secret) throw Object.assign(new Error('credential missing'), NOT_CONNECTED);
 
   return decryptPluginSecret(secret, masterKey);
 }

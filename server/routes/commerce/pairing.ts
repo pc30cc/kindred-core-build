@@ -22,7 +22,7 @@ import {
   PairingError,
   PairingUnavailableError,
   registerPairingRequest,
-  runCapabilityHandshake,
+  firstStoreCheck,
 } from '../../services/commerce/pairing.js';
 import { enqueueSyncJob } from '../../services/commerce/sync.js';
 
@@ -169,18 +169,21 @@ commercePairingRouter.post('/exchange', perMinute(SUBMITS_PER_MINUTE), async (re
   try {
     const { state, code, codeVerifier } = parsed.data;
     const result = await exchangePairingCode(config, { state, code, codeVerifier });
-    // Fire-and-forget: the handshake determines capabilities/versions and
-    // moves health to 'connected', then the bounded initial sync begins.
-    // Neither blocks the plugin's activation request on a network round trip
-    // (spec §64 — pairing → handshake → initial sync → catalog_ready).
+    // Once the store has this answer, and with it its key: the handshake
+    // determines capabilities/versions and moves health to 'connected', then
+    // the bounded initial sync begins. Neither blocks the plugin's activation
+    // request on a network round trip (spec §64 — pairing → handshake →
+    // initial sync → catalog_ready).
     //
     // A live-queried provider (WHMCS, OpenCart) has no catalogue index, so nothing is
     // queued for it: no initial sync, no periodic reconciliation, no worker.
-    void runCapabilityHandshake(config, result.connectionId)
-      .then(() => (result.usesCatalogIndex
-        ? enqueueSyncJob(config, result.workspaceId, result.connectionId, 'initial_sync')
-        : null))
-      .catch(() => {});
+    res.once('close', () => {
+      void firstStoreCheck(config, result.connectionId)
+        .then(() => (result.usesCatalogIndex
+          ? enqueueSyncJob(config, result.workspaceId, result.connectionId, 'initial_sync')
+          : null))
+        .catch(() => {});
+    });
     res.json({
       installationId: result.installationId,
       installationSecret: result.installationSecret, // returned exactly once

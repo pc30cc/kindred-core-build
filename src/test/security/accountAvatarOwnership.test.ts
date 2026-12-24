@@ -203,7 +203,8 @@ beforeEach(() => {
   void sessionA;
 });
 
-const PNG_B64 = Buffer.from('fake-png-bytes').toString('base64');
+const PNG_B64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString('base64');
+const JPEG_B64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]).toString('base64');
 
 describe('POST /api/account/avatar', () => {
   it('uploads via the user-owned storage primitive, with a canonical users/<userId>/avatar/... key, no workspace routing', async () => {
@@ -272,6 +273,53 @@ describe('POST /api/account/avatar', () => {
     expect(key).toBe(legacyKey);
     expect(opts).toEqual({ allowLegacyKey: true });
     expect(deleteForOwnerMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('a picture is stored as what its bytes are', () => {
+  const sent = () => uploadForOwnerMock.mock.calls[0][1] as unknown as { fileKey: string; contentType: string };
+
+  it('the account photo: a JPEG named .png is stored as a JPEG', async () => {
+    const res = await call('POST', '/api/account/avatar', 'token-a', { data: JPEG_B64, contentType: 'image/png', fileName: 'me.png' });
+    expect(res.status).toBe(200);
+    expect(sent().contentType).toBe('image/jpeg');
+    expect(sent().fileKey).toMatch(/\.jpg$/);
+  });
+
+  it('the account photo: a file that is no picture is refused, and the photo there stays', async () => {
+    profileRow().avatar_storage_key = `users/${USER_A}/avatar/y.png`;
+    const res = await call('POST', '/api/account/avatar', 'token-a', { data: Buffer.from('a text of some length').toString('base64'), contentType: 'image/png' });
+    expect(res.status).toBe(415);
+    expect(res.json).toEqual({ error: 'unsupported_image_type' });
+    expect(uploadForOwnerMock).not.toHaveBeenCalled();
+    expect(deleteForOwnerMock).not.toHaveBeenCalled();
+    expect(profileRow().avatar_storage_key).toBe(`users/${USER_A}/avatar/y.png`);
+  });
+
+  describe('the workspace icon', () => {
+    const WS = crypto.randomUUID();
+    beforeEach(() => {
+      db.workspace_members = [{ user_id: USER_A, workspace_id: WS, role: 'owner', created_at: '2025-01-01' }];
+      db.workspace_branding = [{ workspace_id: WS, logo_url: null, logo_storage_key: null }];
+    });
+
+    it('a JPEG named .png is stored as a JPEG', async () => {
+      const res = await call('POST', '/api/account/workspace-icon', 'token-a', { workspaceId: WS, data: JPEG_B64, contentType: 'image/png', fileName: 'logo.png' });
+      expect(res.status).toBe(200);
+      expect(sent().contentType).toBe('image/jpeg');
+      expect(sent().fileKey).toMatch(new RegExp(`^workspace/${WS}/branding/.*\\.jpg$`));
+      expect(db.workspace_branding[0].logo_storage_key).toBe(sent().fileKey);
+    });
+
+    it('a file that is no picture is refused, and the logo there stays', async () => {
+      db.workspace_branding[0].logo_storage_key = `workspace/${WS}/branding/old.png`;
+      const res = await call('POST', '/api/account/workspace-icon', 'token-a', { workspaceId: WS, data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64'), contentType: 'image/png' });
+      expect(res.status).toBe(415);
+      expect(res.json).toEqual({ error: 'unsupported_image_type' });
+      expect(uploadForOwnerMock).not.toHaveBeenCalled();
+      expect(deleteForOwnerMock).not.toHaveBeenCalled();
+      expect(db.workspace_branding[0].logo_storage_key).toBe(`workspace/${WS}/branding/old.png`);
+    });
   });
 });
 

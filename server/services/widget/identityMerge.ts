@@ -421,8 +421,9 @@ export async function attachVisitorToContact(
  * Move a visitor from `fromContactId` (their placeholder) to `toContactId`
  * (the contact a PROVEN identity resolved to): their own sessions, and the
  * conversations started from those sessions that still point at the
- * placeholder (`move`: not when that contact is another customer's). Scoped
- * to this visitor's sessions so no other visitor's data moves.
+ * placeholder (`move`: not when that contact is another customer's), each
+ * with its last activity (updated_at) as it was. Scoped to this visitor's
+ * sessions so no other visitor's data moves.
  */
 async function repointVisitorToContact(
   supabase: SupabaseClient,
@@ -450,7 +451,7 @@ async function repointVisitorToContact(
   if (sessionIds.length === 0 || !move.conversations) return;
   const { error: convErr } = await supabase
     .from('conversations')
-    .update({ contact_id: toContactId, updated_at: new Date().toISOString() })
+    .update({ contact_id: toContactId })
     .eq('workspace_id', workspaceId)
     .eq('contact_id', fromContactId)
     .in('visitor_session_id', sessionIds);

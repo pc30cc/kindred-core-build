@@ -22,7 +22,7 @@ import {
 import type { WorkspaceCallCenterSettings, PlatformCallCenterSettings } from '../services/callCenter/settings.js';
 import { isGlobalAdmin } from '../middleware/adminBypass.js';
 import { resolveEffectiveCallProvider } from '../services/calls/providerResolver.js';
-import { publishQueueEvent, publishCallEvent } from '../services/callCenter/realtime.js';
+import { publishQueueEvent } from '../services/callCenter/realtime.js';
 import { areHiddenFromEachOther, hiddenMembersFor } from '../services/teamVisibility.js';
 import { buildClientConnectInfo } from '../services/callCenter/connectInfo.js';
 import { buildTokenNetworkBundle } from '../services/calls/participantToken.js';
@@ -46,6 +46,7 @@ import {
 } from '../services/callCenter/recordingControl.js';
 import { mintPlaybackToken } from '../services/calls/recordingPlaybackToken.js';
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
+import { CALL_PLAN_UNREADABLE_BODY } from '../services/calls/planAnswers.js';
 import { checkModuleAccess } from '../middleware/featureGating.js';
 import { uploadFile, deleteFile, resolveStorageConfig, resolveGlobalStorageConfig, uploadWithConfig, deleteWithConfig, getFileUrlWithConfig } from '../services/storage/index.js';
 import { callCenterAvatarKey, platformCallCenterRingbackKey } from '../services/storage/keys.js';
@@ -855,7 +856,6 @@ async function transitionCall(
     call_session_id: callId, event_type: eventType, actor_type: 'operator', actor_id: actorId, payload: patch,
   });
   await publishQueueEvent(config, wid, eventType, { call_id: callId });
-  await publishCallEvent(config, wid, callId, eventType, { call_id: callId });
 
   // Stop the phones that are ringing for this call. Which phones depends on
   // what just happened, and getting that wrong is the difference between a
@@ -966,10 +966,11 @@ async function autoStartRecordingOnAccept(
 async function operatorRelay(
   config: ServerConfig,
   callId: string,
+  operatorId: string,
   req: Request,
 ): Promise<{ turn?: { urls: string[]; username: string | null; credential: string | null }; ice_policy?: string }> {
   try {
-    const { network, turn, countryLimited } = await buildTokenNetworkBundle(config, callId, 60 * 60, req);
+    const { network, turn, countryLimited } = await buildTokenNetworkBundle(config, callId, 60 * 60, req, operatorId);
     if (!countryLimited || turn.urls.length === 0) return {};
     return {
       turn: { urls: turn.urls, username: turn.username, credential: turn.credential },
@@ -1161,7 +1162,7 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
     }
     const identity = tok.identity ?? memberParticipantIdentity(ctx.config, req.params.id, 'operator', ctx.userId);
     const connect = await buildClientConnectInfo(ctx.config, providerId, providerRoomId, identity);
-    const relay = await operatorRelay(ctx.config, req.params.id, req);
+    const relay = await operatorRelay(ctx.config, req.params.id, ctx.userId, req);
     res.json({
       ok: true,
       provider: providerId,
@@ -1402,6 +1403,7 @@ callCenterRouter.post('/calls/:id/recording/start', async (req, res) => {
   // (voice_video ∧ call_recording ∧ runtime.recording_enabled).
   const eff = await loadEffectiveCallEntitlements(ctx.config, wid);
   if (!eff.recording_enabled) {
+    if (eff.unreadable) return res.status(503).json(CALL_PLAN_UNREADABLE_BODY);
     // The plan has recording but a Voice & Video switch is off: nothing to
     // upgrade, recording is off here.
     if (eff.plan.voice_video && eff.plan.call_recording) {
@@ -1426,7 +1428,7 @@ callCenterRouter.post('/calls/:id/recording/start', async (req, res) => {
     res.json(r);
   } catch (e) {
     if (e instanceof RecordingControlException) {
-      return res.status(e.httpStatus).json({ error: e.code });
+      return res.status(e.httpStatus).json({ error: e.code, ...(e.httpStatus === 503 ? { retryable: true } : {}) });
     }
     res.status(500).json({ error: 'recording_start_failed', message: e instanceof Error ? e.message : String(e) });
   }

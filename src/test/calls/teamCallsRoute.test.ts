@@ -340,6 +340,17 @@ describe('POST /api/team-calls — placing a call', () => {
     expect(res.body.error).toBe('entitlement_status_unavailable');
   });
 
+  it('so are an unreadable voice or video feature, and unreadable switches', async () => {
+    h.eff = { ...fullEff(), voice_enabled: false, unreadable: true, plan: { ...fullEff().plan, voice: false } } as typeof h.eff;
+    const plan = await place({ channel: 'audio' });
+    expect(plan.status).toBe(503);
+    expect(plan.body).toEqual({ error: 'entitlement_status_unavailable', retryable: true });
+
+    h.eff = { ...fullEff(), video_enabled: false, unreadable: true } as typeof h.eff;
+    expect((await place({ channel: 'video' })).status).toBe(503);
+    expect(h.db.tables.call_sessions).toHaveLength(0);
+  });
+
   it('needs the call composer to allow the channel: the plan, or the runtime switches', async () => {
     h.eff = { ...fullEff(), voice_enabled: false, plan: { ...fullEff().plan, voice: false } };
     const plan = await place({ channel: 'audio' });
@@ -690,6 +701,28 @@ describe('decline, cancel and hang-up', () => {
     expect((await request(app).post(`/api/team-calls/${first}/hangup`).set(as(CALLER))).body.call.outcome).toBe('cancelled');
     const second = (await place()).body.call.id;
     expect((await request(app).post(`/api/team-calls/${second}/hangup`).set(as(CALLEE))).body.call.outcome).toBe('declined');
+  });
+
+  it('the caller’s hang-up that meets the answer on its way ends the answered call; the callee’s decline leaves it', async () => {
+    const { hangUpTeamCall, loadTeamCall } = await import('../../../server/services/calls/teamCallLifecycle.js');
+    // Each hang-up works from what it read while the call still rang.
+    const crossed = async (by: string) => {
+      const { id } = (await place()).body.call;
+      const ringing = (await loadTeamCall(config as never, id))!;
+      await request(app).post(`/api/team-calls/${id}/accept`).set(as(CALLEE)).send({ device_id: 'android-install-1' });
+      const move = await hangUpTeamCall(config as never, structuredClone(ringing), by);
+      await move.effects;
+      return { id, move };
+    };
+    const declined = await crossed(CALLEE);
+    expect(declined.move).toMatchObject({ moved: false, row: { state: 'connecting' } });
+    expect(callRow(declined.id)).toMatchObject({ state: 'connecting', ended_at: null });
+    await request(app).post(`/api/team-calls/${declined.id}/hangup`).set(as(CALLEE));
+
+    const left = await crossed(CALLER);
+    expect(left.move).toMatchObject({ moved: true, row: { state: 'ended' } });
+    expect(callRow(left.id)).toMatchObject({ state: 'ended', ended_by_user_id: CALLER, end_reason: 'operator_ended' });
+    expect(h.roomsClosed).toContain(`room-${left.id}`);
   });
 
   it('an iPhone is never sent a VoIP push but the ring', async () => {

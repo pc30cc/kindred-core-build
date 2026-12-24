@@ -49,6 +49,11 @@ interface CachedProvider {
 
 const cache = new Map<string, CachedProvider>();
 const renegotiateListeners = new Map<string, Set<() => void>>();
+/**
+ * The transport the server named when this tab last asked, per workspace.
+ * None while it is being asked, and for a workspace with a transport of its own.
+ */
+const negotiated = new Map<string, RealtimeVendor>();
 
 /**
  * Drop the cached provider for a workspace so the next resolve call
@@ -68,6 +73,18 @@ export function invalidateClientRealtimeCache(workspaceId?: string): void {
 export function renegotiateClientRealtime(workspaceId: string): void {
   invalidateClientRealtimeCache(workspaceId);
   for (const listener of [...(renegotiateListeners.get(workspaceId) ?? [])]) listener();
+}
+
+/**
+ * The transport the server names now (useEffectivePolicy hears it every 30 s).
+ * Not the one this tab has: a transport saved in Super Admin changes no epoch,
+ * and what is subscribed moves to it, from polling and to polling alike.
+ */
+export function noteServerVendor(workspaceId: string, vendor: RealtimeVendor): void {
+  const held = negotiated.get(workspaceId);
+  if (!held || held === vendor) return;
+  negotiated.delete(workspaceId);
+  renegotiateClientRealtime(workspaceId);
 }
 
 /** Hear renegotiateClientRealtime() for a workspace. Returns the way out. */
@@ -145,6 +162,7 @@ export function resolveClientRealtimeProvider(workspaceId: string): Promise<Clie
   const entry = {} as CachedProvider;
   entry.promise = (async (): Promise<ClientRealtimeProvider> => {
     rtDebug('resolve', 'start', { workspaceId });
+    negotiated.delete(workspaceId);
 
     // 1. Workspace override (only if the vendor has a day-one adapter).
     const override = await fetchWorkspaceOverride(workspaceId);
@@ -169,6 +187,7 @@ export function resolveClientRealtimeProvider(workspaceId: string): Promise<Clie
       hasToken: !!negotiation.token,
     });
     if (negotiation.token) entry.expiresAt = negotiation.expires_at;
+    negotiated.set(workspaceId, negotiation.vendor);
 
     if (override === 'centrifugo' && negotiation.ws_url && negotiation.token) {
       rtDebug('resolve', 'final vendor', { vendor: 'centrifugo', source: 'workspace_override' });
@@ -194,4 +213,5 @@ export function resolveClientRealtimeProvider(workspaceId: string): Promise<Clie
 /** Test/debug only — clears the per-workspace memo. Not used in app code. */
 export function __resetClientRealtimeCache(): void {
   cache.clear();
+  negotiated.clear();
 }

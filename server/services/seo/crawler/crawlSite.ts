@@ -379,7 +379,7 @@ async function processPage(
 
   const parsed = parseHtml(res.html, res.finalUrl || url);
   const isHttps = new URL(res.finalUrl || url).protocol === 'https:';
-  const hasMixedContent = isHttps && /\s(?:src|href)\s*=\s*["']http:\/\//i.test(res.html);
+  const hasMixedContent = isHttps && /\s(?:src|href)\s*=\s*["']?http:\/\//i.test(res.html);
   const robotsValues = `${(parsed.metaRobots || '').toLowerCase()}, ${xRobotsTag}`;
   const isNoindex = robotsSay(robotsValues, 'noindex');
   const isNofollow = robotsSay(robotsValues, 'nofollow');

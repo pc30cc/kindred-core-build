@@ -168,7 +168,7 @@ export default function SettingsProfilePage() {
       toast({ title: t('account.avatarUpdated') });
     },
     onError: (err: Error) => {
-      toast({ title: t('account.uploadFailed'), description: err?.message, variant: 'destructive' });
+      toast({ title: t('account.uploadFailed'), description: settingsErrorMessage(err, t), variant: 'destructive' });
     },
   });
 

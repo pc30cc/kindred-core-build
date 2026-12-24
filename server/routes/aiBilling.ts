@@ -15,7 +15,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
-import { readRowsByKey, keyPage } from '../lib/pagedRows.js';
+import { readRows, readRowsByKey, keyPage } from '../lib/pagedRows.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
 import * as D from '../services/ai-billing/decimal.js';
 import * as ledger from '../services/ai-billing/ledger.js';
@@ -277,7 +277,7 @@ aiBillingRouter.get('/admin/pricing/coverage', async (req, res) => {
     ),
     activeFilter(sb.from('ai_exchange_rates').select('id, from_currency, to_currency, rate, version, effective_from, effective_to')),
     activeFilter(sb.from('ai_sell_policies').select('id, scope, workspace_id, multiplier, overage_policy, version, effective_from, effective_to')),
-    sb.from('ai_models').select('*'),
+    readRows<AiModelRow>((a, b) => sb.from('ai_models').select('*').order('provider').order('model_key').range(a, b)),
     sb.from('app_runtime_config').select('value').eq('key', AI_MODEL_ROUTING_KEY).maybeSingle(),
     // Every model that ran, whatever the number of usage rows, named as it is
     // priced (runContext: actualModel, else requestedModel).
@@ -308,7 +308,7 @@ aiBillingRouter.get('/admin/pricing/coverage', async (req, res) => {
   // A catalog row the Super Admin has not enabled (an imported suggestion, a
   // synced id) is not a path any call can take: since 307 only `selectable`
   // rows count. Before 307 every row counts, as before.
-  for (const m of (models.data || []) as AiModelRow[]) {
+  for (const m of models.data) {
     if (m.selectable === false) continue;
     add(m.provider ?? m.provider_name, m.model ?? m.model_key ?? m.name, 'catalog');
   }

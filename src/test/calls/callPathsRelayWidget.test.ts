@@ -307,6 +307,6 @@ describe('one relay rule for every visitor path', () => {
   ])('%s: no mintTurnCreds, no shared_secret read of its own, the builder given the request', (_name, src) => {
     expect(src).not.toContain('mintTurnCreds');
     expect(src).not.toContain('shared_secret');
-    expect(src).toMatch(/buildTokenNetworkBundle\([^)]*,\s*req\)/);
+    expect(src).toMatch(/buildTokenNetworkBundle\([^)]*,\s*req[,)]/);
   });
 });

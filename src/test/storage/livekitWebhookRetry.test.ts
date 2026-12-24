@@ -44,6 +44,16 @@ vi.mock('../../../server/services/calls/livekitConfig.js', () => ({
   loadLiveKitConfig: async () => ({ api_secret: SECRET, webhook_secret: null }),
 }));
 
+// What a new recording row is stamped with (these events carry no earlier
+// egress_started, so the row is made here); tested elsewhere.
+vi.mock('../../../server/services/recordings/recordingRetention.js', () => ({
+  resolveEffectiveRecordingRetentionDays: async () => ({ days: 30, source: 'fallback' }),
+  retentionStamp: () => ({ retention_policy: '30d', retention_expires_at: null }),
+}));
+vi.mock('../../../server/services/storage/index.js', () => ({
+  resolveStorageConfig: async () => ({ provider: 'local' }),
+}));
+
 type Row = Record<string, unknown>;
 const db: Record<string, Row[]> = {};
 
@@ -171,8 +181,8 @@ function signedEgressEndedEvent(opts: { eventId: string; status?: string }): { r
   const body = {
     event: 'egress_ended',
     id: opts.eventId,
-    room: { name: 'room-1' },
-    egressInfo: { egressId: 'egress-1', status: opts.status ?? 'EGRESS_COMPLETE' },
+    // Egress events carry no `room`: the room is egressInfo.roomName.
+    egressInfo: { egressId: 'egress-1', roomName: 'room-1', status: opts.status ?? 'EGRESS_COMPLETE' },
   };
   const raw = JSON.stringify(body);
   const sha256 = createHash('sha256').update(Buffer.from(raw)).digest('base64');
@@ -209,6 +219,7 @@ describe('LiveKit webhook — retry semantics (fourth corrective pass, P0)', () 
     const row = db.livekit_webhook_events[0];
     expect(row.processed_at).toBeTruthy();
     expect(row.process_error).toBeNull();
+    expect(row.room_name).toBe('room-1');
   });
 
   it('a replay of an ALREADY-successfully-processed event is deduped — 200, dedup:true, applyEvent is not invoked again (call_sessions is not re-touched)', async () => {

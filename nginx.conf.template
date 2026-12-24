@@ -20,15 +20,17 @@ server {
     # this, nginx tries to resolve the upstream once at config-load time
     # and exits with: `host not found in upstream`.
     #
-    # 127.0.0.11 = embedded Docker DNS (works in Coolify/Compose/Swarm).
-    # We also fall back to public resolvers so external hostnames
-    # (e.g. api.yourdomain.com pointing at a separate service) resolve
-    # even if the embedded DNS doesn't know them.
+    # 127.0.0.11 = embedded Docker DNS (works in Coolify/Compose/Swarm). It
+    # knows the other containers and forwards every external hostname (e.g.
+    # api.yourdomain.com pointing at a separate service) to the host's own
+    # resolvers. It is the only one listed: nginx asks a list in turn, not in
+    # order, and a public resolver answers a container's name (`backend`) with
+    # "no such host", which nginx takes as final (a 502 now and then).
     #
     # `valid=` controls how long answers are cached; `ipv6=off` avoids
     # AAAA lookups when the host has no IPv6 (faster + fewer warnings).
     # ─────────────────────────────────────────────────────────────────
-    resolver 127.0.0.11 1.1.1.1 8.8.8.8 valid=30s ipv6=off;
+    resolver 127.0.0.11 valid=30s ipv6=off;
     resolver_timeout 5s;
 
     # Gzip compression. Build files under /assets/ are served from the
@@ -72,6 +74,10 @@ server {
         proxy_ssl_server_name on;
         proxy_read_timeout 300s;
         proxy_connect_timeout 60s;
+        # The backend's own largest body (LARGE_JSON_BODY_LIMIT in
+        # server/middleware/bodyParsers.ts), which it checks per route.
+        # Without a value here nginx refuses everything above 1 MB.
+        client_max_body_size 50m;
         # The backend (helmet) sends its own HSTS header; this host's is the
         # server-level one below, so a response carries one, not two.
         proxy_hide_header Strict-Transport-Security;

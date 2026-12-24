@@ -15,7 +15,6 @@
  * member into the opaque `<type>:<ref>` identity (operatorIdentity.ts), so no
  * user id reaches the room either way.
  */
-import { randomBytes } from 'node:crypto';
 import type { Request } from 'express';
 import type { ServerConfig } from '../../config.js';
 import { getClientCountry } from '../../utils/clientIp.js';
@@ -25,13 +24,13 @@ import {
   type CallRtcConfig,
   type CallTurnConfig,
 } from './rtcResolver.js';
-import { mintTurnCreds } from './turnAuth.js';
+import { mintTurnCreds, turnHolderName } from './turnAuth.js';
 import { resolveCallProvider } from './providerResolver.js';
 import { loadLiveKitConfig, providesOwnRelay } from './livekitConfig.js';
 import { emitCallMetric } from './metrics.js';
 import { CALL_ERROR_CODES, callErrorBody, callErrorFromUnknown } from './errorCodes.js';
 import type { CallProviderId } from './providers/types.js';
-import type { ParticipantType } from './operatorIdentity.js';
+import { isMemberParticipantType, type ParticipantType } from './operatorIdentity.js';
 
 /** The stored relay names the countries it is for: a list, without `*`. */
 function limitedToCountries(countries: readonly string[] | undefined): boolean {
@@ -115,14 +114,19 @@ export interface TokenNetworkBundle {
  * caller got: a client reading either sees the same thing.
  *
  * `req` is the caller's request, for the country; without it a relay limited
- * to some countries is withheld. `callSessionId` and `ttlSeconds` no longer
- * shape the credentials (see below); they stay for the routes that pass them.
+ * to some countries is withheld. `memberId` is the member the credentials are
+ * for; without it they are for the visitor's side of this call. Each of them
+ * has one share of the relay's ports (turnHolderName), whatever number of
+ * tokens they ask for: a member across all their calls, a visitor per call.
+ * `ttlSeconds` no longer shapes the credentials (see below); it stays for the
+ * routes that pass it.
  */
 export async function buildTokenNetworkBundle(
   config: ServerConfig,
   callSessionId: string,
   ttlSeconds: number,
   req?: Request | null,
+  memberId?: string | null,
 ): Promise<TokenNetworkBundle> {
   const network = await getCallNetworkBundle(config);
   let turn: CallTurnConfig = { ...network.turn };
@@ -137,7 +141,7 @@ export async function buildTokenNetworkBundle(
         // credentials for the whole call and reuse them on every reconnect.
         const minted = mintTurnCreds({
           sharedSecret,
-          identity: 'r' + randomBytes(8).toString('hex'),
+          identity: turnHolderName(sharedSecret, memberId ? `member:${memberId}` : `visitor:${callSessionId}`),
           ttlSeconds: turn.credential_ttl_seconds,
         });
         turn.username = minted.username;
@@ -257,6 +261,7 @@ export async function issueParticipantToken(
     session.id,
     request.ttlSeconds ?? 600,
     request.req,
+    isMemberParticipantType(request.participantType) ? request.participantId : null,
   );
   // A relay can come from either side. LiveKit's built-in TURN mints its
   // own per-participant credentials and delivers them over signalling, so

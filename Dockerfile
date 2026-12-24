@@ -1,17 +1,17 @@
-# This file is a thin alias for Dockerfile.frontend so that Coolify
-# deployments which default to "Dockerfile" still get the correct
-# templated nginx setup (envsubst + custom entrypoint). The canonical
-# definition lives in Dockerfile.frontend — keep them in sync.
+# The frontend image under the name Coolify asks for by default. The
+# definition, with its reasons, is Dockerfile.frontend: these are the same
+# instructions (src/test/ci/frontendDockerfiles.test.ts holds them together).
 
 # ── Frontend Build ──────────────────────────────────────────
-# Pin Node — see Dockerfile.frontend for the rationale.
 FROM node:24.22-alpine AS build
 WORKDIR /app
 
-# zip — used by scripts/build-woocommerce-plugin-zip.mjs (part of `npm run
-# build`) to package plugins/webyar-woocommerce/ into the downloadable
-# public/downloads/webyar-woocommerce.zip served by nginx.
-RUN apk add --no-cache zip
+RUN for i in 1 2 3; do \
+      apk add --no-cache zip && exit 0; \
+      echo "apk add zip failed (attempt $i), retrying"; sleep 5; \
+    done; \
+    sed -i 's#https\?://dl-cdn.alpinelinux.org#https://mirror.leaseweb.com#' /etc/apk/repositories && \
+    apk add --no-cache zip
 
 COPY package.json bun.lockb* package-lock.json* ./
 RUN npm install --ignore-scripts
@@ -19,17 +19,16 @@ RUN npm install --ignore-scripts
 COPY . .
 
 ARG VITE_API_BASE_URL
+ARG VITE_BRAND
 
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+ENV VITE_BRAND=$VITE_BRAND
 
 RUN npm run build
 
 RUN test -f /app/dist/widget/widget-manifest.json || (echo "❌ widget-manifest.json missing from build output" && ls -la /app/dist/widget/ && exit 1)
 RUN echo "✅ widget assets:" && ls -la /app/dist/widget/
-RUN test -f /app/dist/downloads/webyar-woocommerce.zip || (echo "❌ webyar-woocommerce.zip missing from build output" && exit 1)
-RUN test -f /app/dist/downloads/webyar-whmcs.zip || (echo "❌ webyar-whmcs.zip missing from build output" && exit 1)
-RUN test -f /app/dist/downloads/Webyar-Android.apk || (echo "❌ Webyar-Android.apk missing from build output" && exit 1)
-RUN test -f /app/dist/downloads/opencart/4.1/webyar.ocmod.zip && test -f /app/dist/downloads/opencart/3.0/webyar-oc3.ocmod.zip && test -f /app/dist/downloads/opencart/manifest.json || (echo "❌ OpenCart packages missing from build output" && exit 1)
+RUN node scripts/build/assertDist.mjs /app/dist
 
 # ── Serve with nginx ───────────────────────────────────────
 FROM nginx:alpine
@@ -37,12 +36,15 @@ FROM nginx:alpine
 RUN apk add --no-cache gettext
 
 COPY --from=build /app/dist /usr/share/nginx/html
+
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
+
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 RUN test -f /usr/share/nginx/html/widget/widget-manifest.json || (echo "❌ widget-manifest.json missing in nginx image" && exit 1)
 
 EXPOSE 80
+
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD []

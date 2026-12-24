@@ -109,6 +109,69 @@ describe('useVoiceRecorder', () => {
     expect(file).toBeNull();
   });
 
+  describe('while the browser asks for the microphone', () => {
+    type Stream = { getTracks: () => Array<{ stop: ReturnType<typeof vi.fn> }> };
+    /** Every question the browser put, answered by the test. */
+    let asked: Array<{ allow: () => { stop: ReturnType<typeof vi.fn> }; deny: () => void }>;
+    beforeEach(() => {
+      asked = [];
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: {
+          getUserMedia: () => new Promise<Stream>((resolve, reject) => {
+            asked.push({
+              allow: () => { const tr = { stop: vi.fn() }; resolve({ getTracks: () => [tr] }); return tr; },
+              deny: () => reject(new Error('Permission denied')),
+            });
+          }),
+        },
+      });
+    });
+
+    it.each(['cancel', 'unmount'] as const)('a note given up (%s) does not start when the answer comes', async (how) => {
+      const hook = renderHook(() => useVoiceRecorder(5));
+      act(() => { void hook.result.current.start(); });
+      if (how === 'cancel') act(() => { hook.result.current.cancel(); });
+      else hook.unmount();
+      let mic!: { stop: ReturnType<typeof vi.fn> };
+      await act(async () => { mic = asked[0].allow(); });
+      expect(mic.stop).toHaveBeenCalled();
+      expect(FakeRecorder.instances).toHaveLength(0);
+      expect(hook.result.current.recording).toBe(false);
+    });
+
+    it('a second press asks once and records once', async () => {
+      const { result } = renderHook(() => useVoiceRecorder(5));
+      act(() => { void result.current.start(); void result.current.start(); });
+      expect(asked).toHaveLength(1);
+      await act(async () => { asked[0].allow(); });
+      expect(FakeRecorder.instances).toHaveLength(1);
+      expect(result.current.recording).toBe(true);
+    });
+
+    it('a new note begun after one given up is not disturbed by the first answer', async () => {
+      const { result } = renderHook(() => useVoiceRecorder(5));
+      act(() => { void result.current.start(); });
+      act(() => { result.current.cancel(); });
+      act(() => { void result.current.start(); });
+      await act(async () => { asked[0].deny(); });
+      expect(result.current.error).toBeNull();
+      let mic!: { stop: ReturnType<typeof vi.fn> };
+      await act(async () => { mic = asked[1].allow(); });
+      expect(result.current.recording).toBe(true);
+      expect(mic.stop).not.toHaveBeenCalled();
+    });
+
+    it('a refusal is said, and the next press asks again', async () => {
+      const { result } = renderHook(() => useVoiceRecorder(5));
+      act(() => { void result.current.start(); });
+      await act(async () => { asked[0].deny(); });
+      expect(result.current.error).toBe('Permission denied');
+      act(() => { void result.current.start(); });
+      expect(asked).toHaveLength(2);
+    });
+  });
+
   it('unmounting while recording frees the mic', async () => {
     const { unmount } = await startRecording();
     unmount();

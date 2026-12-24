@@ -134,12 +134,14 @@ async function activateAnyCriticalDegraded(config: ServerConfig): Promise<number
     if (ageSec < def.cooldown_seconds) return 0;
   }
 
-  // Find any open critical alert.
+  // Find any open critical alert that is about the system. A burst of refused
+  // requests is worth an alert, but the system refusing them is working.
   const { data: alerts } = await sb
     .from('alert_events')
     .select('id, rule_slug, severity, metric_value, threshold_value, window_seconds')
     .eq('state', 'open')
     .eq('severity', 'critical')
+    .neq('rule_slug', 'channel_ownership_reject_burst')
     .order('fired_at', { ascending: false })
     .limit(1);
   const alert = (alerts || [])[0];

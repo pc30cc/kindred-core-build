@@ -117,9 +117,18 @@ describe('visitorMessageMetadata / visitorMessagePayload', () => {
     expect(meta.agent_id).toBe(SARA);
   });
 
+  it('an AI answer carries nothing of how it was made; what the widget draws stays', () => {
+    const shown = { source: 'ai_agent', handoff: false, agent_name: 'Nora', kind: 'order_status', order: { id: 1 } };
+    const internal = {
+      run_id: 'r1', provider: 'p', model: 'm', confidence: 0.9, kb_article_ids: ['a'], qna_ids: [], mode: 'auto_reply',
+      decision_type: 'answer', answer_strategy: { decision_type: 'answer' }, limit_handoff: true, limit_reason: 'no_credit',
+    };
+    expect(visitorMessageMetadata({ ...internal, ...shown })).toEqual(shown);
+  });
+
   it('an AI reply stored with its model: the visitor is not told which one answered', () => {
     const meta = { source: 'ai_agent', run_id: 'r-1', confidence: 0.8, provider: 'vendor-x', model: 'model-x', agent_name: 'Nova' };
-    expect(visitorMessageMetadata(meta)).toEqual({ source: 'ai_agent', run_id: 'r-1', confidence: 0.8, agent_name: 'Nova' });
+    expect(visitorMessageMetadata(meta)).toEqual({ source: 'ai_agent', agent_name: 'Nova' });
   });
 
   it('the payload: sender_id out, metadata cleaned, the rest as it is', () => {

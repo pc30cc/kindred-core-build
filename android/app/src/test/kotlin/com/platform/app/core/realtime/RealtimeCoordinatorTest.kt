@@ -48,6 +48,7 @@ class RealtimeCoordinatorTest {
             sync = sync,
             appScope = backgroundScope,
             diag = Diag.Silent,
+            activity = OperatorActivity(api, backgroundScope, Diag.Silent),
         )
         return realtime to sync
     }
@@ -153,5 +154,20 @@ class RealtimeCoordinatorTest {
         runCurrent()
 
         assertTrue(server.latest.closed)
+    }
+
+    /** Presence does not depend on the socket: a server on polling hears the beats too. */
+    @Test
+    fun `the operator is at work exactly while the app is in front, socket or not`() = runTest {
+        api.connectAnswer = RealtimeConnect(vendor = "polling_builtin")
+        val (realtime, _) = coordinator()
+        realtime.setWorkspace("ws-1")
+        runCurrent()
+        assertTrue(api.activity.isEmpty())
+        realtime.setForeground(true)
+        runCurrent()
+        realtime.setForeground(false)
+        runCurrent()
+        assertEquals(listOf("ws-1 touched", "ws-1 left"), api.activity)
     }
 }

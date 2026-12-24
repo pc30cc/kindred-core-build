@@ -8,13 +8,15 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  attributesOf,
+  decodeEntities,
   elements,
-  lastMatch,
   removeComments,
   removeElements,
   replaceMarkdownLinks,
   replaceStartTags,
   replaceTags,
+  splitPage,
   startTags,
   stripAngles,
   stripTags,
@@ -89,8 +91,6 @@ describe('the same answer as the pattern it replaces', () => {
       ] as const) {
         expect([...elements(html, name)].map((e) => [e.attrs, e.inner])).toEqual(matches(html, pattern));
       }
-      expect([...elements(html, 'script', (attrs) => attrs.includes('ld+json'))].map((e) => e.inner))
-        .toEqual(matches(html, /<script\b[^>]*ld\+json[^>]*>([\s\S]*?)<\/script>/gi).flat());
     }
   });
 
@@ -133,10 +133,41 @@ describe('where a tag ends', () => {
     expect(stripTags('<a href="/x>one</a> two', '')).toBe('one two');
     expect(stripTags(`<a t='>'<a t='>'`, '')).toBe(`''`);
   });
+});
 
-  it('the last of an attribute written twice', () => {
-    expect(lastMatch(' xml:lang="en" lang="fa"', /\blang="([^"]*)"/g)?.[1]).toBe('fa');
-    expect(lastMatch('', /\blang="([^"]*)"/g)).toBeNull();
+describe('a page as a browser splits it', () => {
+  it('its markup without comments, scripts, styles and templates, and its scripts', () => {
+    expect(splitPage('a<!-- <b> -->b<style>i{}</style >c<template><i></template>d<Script type="x > y">1</SCRIPT\n>e')).toEqual({
+      markup: 'ab c d e', scripts: [{ attrs: ' type="x > y"', inner: '1' }],
+    });
+  });
+
+  it('what opens first holds the other', () => {
+    expect(splitPage('<script>"<!--"</script><b><!-- <script> --><i>')).toEqual({ markup: ' <b><i>', scripts: [{ attrs: '', inner: '"<!--"' }] });
+    expect(splitPage('<!--><b><!---><i>').markup).toBe('<b><i>');
+  });
+
+  it('an element of the page\'s own, and a template a browser shows, are its markup', () => {
+    for (const html of ['<style-guide><a></style-guide><style-guide/>', '<template-list><i></template-list>', '<x-app><template shadowrootmode=open><h1>a</h1></template></x-app>']) {
+      expect(splitPage(`${html}<script>1</script><style>i{}</style><template><u></template>`).markup.trim()).toBe(html);
+    }
+  });
+
+  it('what is never closed stays', () => {
+    for (const html of ['<b><!-- <i>', '<script>x', '<style', '<!-- a --']) expect(splitPage(html)).toEqual({ markup: html, scripts: [] });
+  });
+});
+
+describe('the attributes of a tag', () => {
+  it('quoted or not, by their whole name, the first of two', () => {
+    expect(Object.fromEntries(attributesOf(` xml:lang="en" LANG=fa data-href='/a' href = /b/?c=d&amp;e title="x = y" hidden alt="" href="/z"id=1 /`))).toEqual({
+      'xml:lang': 'en', lang: 'fa', 'data-href': '/a', href: '/b/?c=d&e', title: 'x = y', hidden: '', alt: '', id: '1',
+    });
+  });
+
+  it('entities: names and numbers, once; what is none stays', () => {
+    expect(decodeEntities('&lt;b&gt; &amp;amp; &#8211; &#x1f389; &raquo;')).toBe('<b> &amp; – \u{1F389} »');
+    for (const text of ['&none;', '&constructor;', '&#0;', '&#xD83C;', '&#99999999;', 'a&copy=1', '&#;', '&']) expect(decodeEntities(text)).toBe(text);
   });
 });
 
@@ -148,7 +179,9 @@ describe('the time grows with the length only', () => {
     startTags: (t) => [...startTags(t, 'a')].length,
     replaceStartTags: (t) => replaceStartTags(t, 'a', ' '),
     elements: (t) => [...elements(t, 'a')].length,
-    'elements, some of them': (t) => [...elements(t, 'a', (attrs) => attrs.includes('href'))].length,
+    splitPage: (t) => splitPage(t),
+    attributesOf: (t) => attributesOf(t),
+    decodeEntities: (t) => decodeEntities(t),
     removeElements: (t) => removeElements(t, ['a', 'script'], ' '),
     'removeElements, spaced': (t) => removeElements(t, ['a', 'script'], ' ', { spaced: true }),
     removeComments,

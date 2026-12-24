@@ -9,6 +9,7 @@
  *   project's allowed range (matches the blue-leaning palette).
  */
 import { cn } from '@/lib/utils';
+import { nameInitials } from '@/lib/nameInitials';
 import { OsIcon } from '@/components/visitors/OsIcon';
 import { ImageWithSkeleton } from '@/components/common/ImageWithSkeleton';
 import { personTone } from './personTone';
@@ -70,16 +71,6 @@ function gradientFor(seed: string): string {
   return `linear-gradient(135deg, ${a}, ${b})`;
 }
 
-function initialsOf(name?: string | null, email?: string | null): string {
-  const src = (name || email || '').trim();
-  if (!src) return '?';
-  const parts = src.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-  // Single token: use first character (and second character if available).
-  if (parts[0].length >= 2) return (parts[0][0] + parts[0][1]).toUpperCase();
-  return parts[0][0].toUpperCase();
-}
-
 export type AvatarPresence = 'online' | 'idle' | 'offline' | 'none';
 
 export interface ContactAvatarProps {
@@ -126,7 +117,7 @@ export function ContactAvatar({
 }: ContactAvatarProps) {
   const sz = SIZE_PX[size];
   const seed = (name || email || '').toLowerCase();
-  const initials = initialsOf(name, email);
+  const initials = nameInitials(name || email || '') || '?';
   const osKind = avatarUrl ? null : osKindOf(os, device);
   const bg = avatarUrl ? undefined : osKind ? OS_GRADIENT[osKind] : gradientFor(seed);
   const glyphPx = Math.round(sz.px * 0.5);

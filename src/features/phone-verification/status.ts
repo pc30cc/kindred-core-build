@@ -1,3 +1,4 @@
+import { readableError } from '@/lib/errorText';
 /**
  * Single source of truth for the three real phone states used by the
  * super-admin surfaces. A user without a number is *not* "unverified".
@@ -34,7 +35,7 @@ export const PHONE_STATUS_LABEL_KEY: Record<PhoneStatus, string> = {
  */
 export const WHOLE_NUMBER = 'ZZ';
 
-/** The server's refusal of a typed number, in words; any other failure as it came. */
+/** The server's refusal of a typed number, in words; any other failure as a sentence. */
 export function phoneSaveError(
   err: unknown,
   t: (key: 'phoneVerification.errors.phone_invalid' | 'phoneVerification.errors.phone_country_not_supported') => string,
@@ -42,5 +43,5 @@ export function phoneSaveError(
   const message = err instanceof Error ? err.message : '';
   return message === 'phone_invalid' || message === 'phone_country_not_supported'
     ? t(`phoneVerification.errors.${message}`)
-    : message;
+    : readableError(err);
 }

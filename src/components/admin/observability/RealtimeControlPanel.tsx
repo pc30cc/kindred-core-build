@@ -20,6 +20,7 @@ import { ArrowDown, ArrowUp, History, ListOrdered, Lock, Radio, RotateCcw, Save,
 import { realtimeControlApi, type RealtimeControlBundle, type RealtimeControlSettings, type RealtimeProviderId } from '@/lib/realtime-control-api';
 import FailoverStatePanel from './FailoverStatePanel';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { refusalText } from '@/lib/refusedFields';
 
 const PROVIDER_LABEL: Record<RealtimeProviderId, string> = {
   centrifugo: 'Centrifugo',
@@ -167,7 +168,15 @@ export default function RealtimeControlPanel() {
     onError: (err: Error) =>
       toast({
         title: t('admin.observability.realtimeControl.saveFailed' as TranslationKey),
-        description: err.message,
+        description: refusalText(err, t, t('settings.errors.generic'), {
+          realtime_reconnect_backoff_multiplier_on_overload: t('admin.observability.realtimeControl.degradation.backoff' as TranslationKey),
+          realtime_degraded_mode_ttl_seconds: t('admin.observability.realtimeControl.degradation.ttl' as TranslationKey),
+          realtime_failover_cooldown_seconds: t('admin.observability.realtimeControl.thresholds.cooldown' as TranslationKey),
+          realtime_failback_stable_window_seconds: t('admin.observability.realtimeControl.thresholds.stableWindow' as TranslationKey),
+          realtime_failover_error_threshold: t('admin.observability.realtimeControl.thresholds.errorRate' as TranslationKey),
+          realtime_failover_latency_threshold_ms: t('admin.observability.realtimeControl.thresholds.latency' as TranslationKey),
+          realtime_failover_health_window_seconds: t('admin.observability.realtimeControl.thresholds.healthWindow' as TranslationKey),
+        }),
         variant: 'destructive',
       }),
   });

@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { RecordingRetentionPanel } from '@/components/admin/calls/RecordingRetentionPanel';
 import { useTranslation } from '@/i18n';
 import { Link } from 'react-router-dom';
+import { refusalText } from '@/lib/refusedFields';
 
 function DiagRow({ label, value, mono, ok }: { label: string; value: string; mono?: boolean; ok?: boolean }) {
   return (
@@ -178,8 +179,8 @@ export default function AdminCallCenterPage() {
       base.current = { ...base.current, ...changes };
       toast({ title: t('callCenter.adminPage.toasts.saved'), description: t('callCenter.adminPage.toasts.cacheInvalidated') + '.' });
     } catch (err) {
-      const e = err as Error;
-      toast({ title: t('callCenter.adminPage.toasts.saveFailed'), description: e.message, variant: 'destructive' });
+      const labels = Object.fromEntries([...LIMITS, ...CALLBACK_NUMBERS, ...QUEUE_NUMBERS].map(([field, label]) => [field, label]));
+      toast({ title: t('callCenter.adminPage.toasts.saveFailed'), description: refusalText(err, t, t('settings.errors.generic'), labels), variant: 'destructive' });
     }
   }
   async function invalidate() {

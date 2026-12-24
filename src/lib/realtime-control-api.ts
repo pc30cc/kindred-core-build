@@ -109,7 +109,7 @@ export const realtimeControlApi = {
       body: JSON.stringify(patch),
     });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || 'Save failed');
+    if (!res.ok) throw Object.assign(new Error(json.error || 'Save failed'), { status: res.status, body: json });
     return json;
   },
   async audit(): Promise<RealtimeControlAuditEntry[]> {

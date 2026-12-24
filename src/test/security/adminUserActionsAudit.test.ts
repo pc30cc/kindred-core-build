@@ -69,7 +69,7 @@ const app = express();
 app.use((req, _res, next) => { Object.assign(req, { serverConfig: { corsOrigins: [] } }); next(); });
 app.use(express.json());
 app.use('/api/admin', adminRouter);
-const as = (method: 'post' | 'patch', path: string, body: object, who = ADMIN) =>
+const as = (method: 'post' | 'patch' | 'put', path: string, body: object, who = ADMIN) =>
   request(app)[method](`/api/admin${path}`).set('Authorization', `Bearer ${who}`).send(body);
 const profile = (body: object) => as('patch', `/users/${USER}/profile`, body);
 
@@ -115,6 +115,15 @@ describe('what a Super Admin did to an account', () => {
   it('a row that could not be written does not undo the action', async () => {
     state.auditError = { message: 'full' };
     expect((await as('post', '/block-user', { userId: USER, blocked: true })).body).toEqual({ success: true, blocked: true });
+  });
+});
+
+describe('a value the account cannot have', () => {
+  it('a number too short to be one, a name too long: a code, and the field', async () => {
+    const phone = await as('put', `/users/${USER}/phone`, { phone: '12', country: 'TR' });
+    expect([phone.status, phone.body]).toEqual([400, { error: 'phone_invalid' }]);
+    const name = await profile({ full_name: 'x'.repeat(5000) });
+    expect([name.status, name.body.fields]).toEqual([400, [expect.objectContaining({ field: 'full_name', code: 'too_long' })]]);
   });
 });
 

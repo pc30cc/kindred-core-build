@@ -14,7 +14,7 @@ function problemOf(issue: z.ZodIssue): Omit<FieldProblem, 'field'> {
   if (issue.code === 'custom' && CODES.has(issue.message)) return { code: issue.message as FieldProblemCode };
   if (issue.code === 'invalid_type' && (issue.received === 'undefined' || issue.received === 'null')) return { code: 'required' };
   if (issue.code === 'invalid_string' && issue.validation === 'email') return { code: 'email' };
-  if (issue.code === 'invalid_string' && issue.validation === 'url') return { code: 'web_address' };
+  if (issue.code === 'invalid_string' && issue.validation === 'url') return { code: 'address' };
   if (issue.code === 'too_small') {
     if (issue.type === 'string' && Number(issue.minimum) <= 1) return { code: 'required' };
     return { code: issue.type === 'number' ? 'too_small' : 'too_short', limit: Number(issue.minimum) };

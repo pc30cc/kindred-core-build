@@ -6,7 +6,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { changedFieldProblems, platformFieldProblem, tileAddressProblem } from '../../../shared/platformFields';
-import { refusedFieldsText } from '@/lib/refusedFields';
+import { refusalText, refusedFieldsText } from '@/lib/refusedFields';
 import { resolveWidgetUrls } from '@/lib/widgetEmbed';
 import { normalizeBaseUrl } from '../../../server/services/widget/public';
 import en from '@/i18n/locales/en';
@@ -76,6 +76,13 @@ describe('the words', () => {
     const refusal = { body: { error: 'Invalid settings', fields: [{ field: 'display.height_px', code: 'too_small', limit: 240 }, { field: 'x', code: 'new_code' }] } };
     expect(refusedFieldsText(refusal, t, { height_px: 'Map height' })).toBe('Map height: The smallest value accepted is 240.\nThis value is not accepted.');
     expect(refusedFieldsText(new Error('HTTP 500'), t)).toBeNull();
+  });
+
+  it('a code or the checker\'s JSON is never printed, a sentence is', () => {
+    expect(refusalText(new Error('too_many_test_requests'), t, 'F')).toBe(en.adminPages.refusedFields.tooManyTests);
+    expect(refusalText(new Error('invalid_sms_config'), t, 'F')).toBe('F');
+    expect(refusalText(new Error('[{ "validation": "email" }]'), t, 'F')).toBe('F');
+    expect(refusalText(new Error('The key was refused.'), t, 'F')).toBe('The key was refused.');
   });
 
   it('the widget addresses say it at the field, and nothing is saved', () => {

@@ -4,6 +4,7 @@
  * names the field as its page does and says what is asked of it.
  */
 import type { TranslationKey } from '@/i18n';
+import { readableError } from './errorText';
 import { FIELD_PROBLEM_CODES, type FieldProblem, type FieldProblemCode } from '../../shared/platformFields';
 
 type Translate = (key: TranslationKey, params?: Record<string, string | number>) => string;
@@ -40,4 +41,16 @@ export function refusedFieldsText(refusal: unknown, t: Translate, labels: Readon
     const problem = fieldProblemText(t, one);
     return label ? t(`${KEY}.named` as TranslationKey, { field: label, problem }) : problem;
   }).join('\n');
+}
+
+/**
+ * What to print for a refused or failed request of a platform form: the
+ * refused fields by name, else what the server said when that is a sentence,
+ * else `fallback`; never a code.
+ */
+export function refusalText(refusal: unknown, t: Translate, fallback: string, labels?: Readonly<Record<string, string>>): string {
+  const fields = refusedFieldsText(refusal, t, labels);
+  if (fields) return fields;
+  if ((refusal as { message?: unknown } | null | undefined)?.message === 'too_many_test_requests') return t(`${KEY}.tooManyTests` as TranslationKey);
+  return readableError(refusal, fallback);
 }

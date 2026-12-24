@@ -74,6 +74,7 @@ import {
   MessageSquare, Trash2, Pencil, X, ChevronRight, ChevronLeft, MoreHorizontal,
   ShieldCheck, UserX, ImageOff, Fingerprint, Plus, SearchX, AlertTriangle, ArrowUpDown, PhoneOff,
 } from 'lucide-react';
+import { refusedFieldsText } from '@/lib/refusedFields';
 
 type AppRole = 'admin' | 'moderator' | 'user';
 
@@ -694,7 +695,12 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       toast.error(
         err.code === 'email_in_use' ? t('admin.users.emailInUse')
           : err.code === 'invalid_email' ? t('auth.emailInvalid')
-            : settingsErrorMessage(err, t),
+            : refusedFieldsText(err, t, {
+              full_name: t('admin.users.fullNameLabel'),
+              company_name: t('admin.users.company'),
+              website_domain: t('admin.users.website'),
+              preferred_locale: t('admin.users.preferredLocale'),
+            }) ?? settingsErrorMessage(err, t),
       );
     } finally {
       setEditLoading(false);

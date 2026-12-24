@@ -15,7 +15,7 @@ import { NumberInput } from '@/components/admin/settings/NumberInput';
 import { MapTilesPreview } from '@/components/admin/MapTilesPreview';
 import { unknownTilePlaceholders } from '../../../shared/mapTiles';
 import { tileAddressProblem } from '../../../shared/platformFields';
-import { fieldProblemText } from '@/lib/refusedFields';
+import { fieldProblemText, refusalText } from '@/lib/refusedFields';
 
 /**
  * Tile provider presets — all free / no-key sources, picked for visual
@@ -248,7 +248,21 @@ export default function MapGeoPage() {
       toast.success(t('admin.mapGeo.saved'));
       mapGeoApi.health().then(setHealth).catch(() => {});
     } catch (e: unknown) {
-      toast.error(errorMessage(e) || t('admin.mapGeo.saveError'));
+      toast.error(refusalText(e, t, t('admin.mapGeo.saveError'), {
+        raw_ip_retention_days: t('admin.mapGeo.geo.rawIpRetentionDays'),
+        cache_ttl_seconds: t('admin.mapGeo.geo.cacheTtlSeconds'),
+        interval_hours: t('admin.mapGeo.updates.intervalHours'),
+        url_template: t('admin.mapGeo.tiles.urlTemplate'),
+        min_zoom: t('admin.mapGeo.tiles.minZoom'),
+        max_zoom: t('admin.mapGeo.tiles.maxZoom'),
+        height_px: t('admin.mapGeo.display.height'),
+        default_center_lat: t('admin.mapGeo.display.defaultLat'),
+        default_center_lng: t('admin.mapGeo.display.defaultLng'),
+        default_zoom: t('admin.mapGeo.display.defaultZoom'),
+        live_refresh_ms: t('admin.mapGeo.presence.liveRefresh'),
+        heartbeat_interval_ms: t('admin.mapGeo.presence.heartbeat'),
+        stale_after_ms: t('admin.mapGeo.presence.staleAfter'),
+      }));
     } finally {
       setSaving(false);
     }

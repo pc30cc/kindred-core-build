@@ -24,7 +24,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw Object.assign(new Error(body.error || `API error: ${res.status}`), { status: res.status, code: body.code });
+    throw Object.assign(new Error(body.error || `API error: ${res.status}`), { status: res.status, code: body.code, body });
   }
   return res.json();
 }

@@ -14,6 +14,7 @@ export const adminRefusedFieldsEn = {
     too_big: 'The largest value accepted is {{limit}}.',
     email: 'This is not an email address.',
     phone: 'This is not a phone number.',
+    address: 'Write a full address, its beginning included, like https:// or wss://.',
     https_address: 'Write a full address that starts with https://.',
     web_address: 'Write a full address that starts with https:// or http://.',
     domain: 'Write a domain on its own, like example.com.',
@@ -21,7 +22,9 @@ export const adminRefusedFieldsEn = {
     tile_address: 'Write an https:// address that has {z}, {x} and {y}.',
     tile_placeholder: 'The address has a placeholder the map cannot fill.',
     zoom_order: 'The smallest zoom cannot be above the largest one.',
+    threshold_order: 'The critical limit cannot be below the warning one.',
   },
+  tooManyTests: 'Too many tests in a short time. Wait a minute and try again.',
 };
 
 export const adminRefusedFieldsFa: typeof adminRefusedFieldsEn = {
@@ -35,6 +38,7 @@ export const adminRefusedFieldsFa: typeof adminRefusedFieldsEn = {
     too_big: 'بیشترین مقدار پذیرفته {{limit}} است.',
     email: 'این نشانی ایمیل نیست.',
     phone: 'این شمارهٔ تلفن نیست.',
+    address: 'نشانی کامل را همراه با آغاز آن بنویسید، مانند \u2066https://\u2069 یا \u2066wss://\u2069.',
     https_address: 'نشانی کامل را بنویسید؛ با \u2066https://\u2069 شروع می‌شود.',
     web_address: 'نشانی کامل را بنویسید؛ با \u2066https://\u2069 یا \u2066http://\u2069 شروع می‌شود.',
     domain: 'فقط خود دامنه را بنویسید، مانند \u2066example.com\u2069.',
@@ -42,7 +46,9 @@ export const adminRefusedFieldsFa: typeof adminRefusedFieldsEn = {
     tile_address: 'نشانی‌ای با \u2066https://\u2069 بنویسید که {z}، {x} و {y} داشته باشد.',
     tile_placeholder: 'این نشانی جای‌نگهداری دارد که نقشه نمی‌تواند پر کند.',
     zoom_order: 'کمترین بزرگ‌نمایی نمی‌تواند از بیشترین آن بیشتر باشد.',
+    threshold_order: 'حد بحرانی نمی‌تواند از حد هشدار کمتر باشد.',
   },
+  tooManyTests: 'در زمانی کوتاه آزمایش‌های زیادی انجام شد. یک دقیقه صبر کنید و دوباره امتحان کنید.',
 };
 
 export const adminRefusedFieldsTr: typeof adminRefusedFieldsEn = {
@@ -56,6 +62,7 @@ export const adminRefusedFieldsTr: typeof adminRefusedFieldsEn = {
     too_big: 'Kabul edilen en büyük değer {{limit}}.',
     email: 'Bu bir e-posta adresi değil.',
     phone: 'Bu bir telefon numarası değil.',
+    address: 'Başlangıcıyla birlikte tam bir adres yazın, örneğin https:// veya wss://.',
     https_address: 'https:// ile başlayan tam bir adres yazın.',
     web_address: 'https:// veya http:// ile başlayan tam bir adres yazın.',
     domain: 'Yalnızca alan adını yazın, örneğin example.com.',
@@ -63,5 +70,7 @@ export const adminRefusedFieldsTr: typeof adminRefusedFieldsEn = {
     tile_address: '{z}, {x} ve {y} içeren bir https:// adresi yazın.',
     tile_placeholder: 'Adreste haritanın dolduramadığı bir yer tutucu var.',
     zoom_order: 'En küçük yakınlaştırma en büyüğünden yüksek olamaz.',
+    threshold_order: 'Kritik sınır, uyarı sınırının altında olamaz.',
   },
+  tooManyTests: 'Kısa sürede çok fazla test yapıldı. Bir dakika bekleyip yeniden deneyin.',
 };

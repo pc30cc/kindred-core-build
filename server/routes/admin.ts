@@ -63,6 +63,7 @@ import { disconnectMember } from '../services/realtime/memberConnections.js';
 import { takeMemberOutOfCalls } from '../services/calls/memberCalls.js';
 import { recordAudit } from '../services/auditLog.js';
 import { maskEmail } from '../services/visitorTranscript.js';
+import { refusedFieldsOf } from '../lib/refusedFields.js';
 
 export const adminRouter = Router();
 
@@ -542,7 +543,7 @@ adminRouter.patch('/users/:userId/profile', async (req, res) => {
     const parsed = adminProfilePatchSchema.safeParse(req.body ?? {});
     if (parsed.success === false) {
       const email = parsed.error.issues.some((issue) => issue.path[0] === 'email');
-      return res.status(400).json(email ? { error: 'invalid_email', code: 'invalid_email' } : { error: 'Failed to update user' });
+      return res.status(400).json(email ? { error: 'invalid_email', code: 'invalid_email' } : { error: 'Failed to update user', fields: refusedFieldsOf(parsed.error) });
     }
     const body = parsed.data;
     const config: ServerConfig = ctx(req).serverConfig;
@@ -632,9 +633,12 @@ adminRouter.post('/users/:userId/email-verification', async (req, res) => {
 adminRouter.put('/users/:userId/phone', async (req, res) => {
   try {
     const userId = z.string().uuid().parse(req.params.userId);
-    const { phone, country } = z
+    const typed = z
       .object({ phone: z.string().trim().min(4).max(32), country: z.string().trim().min(2).max(2).default('IR') })
-      .parse(req.body ?? {});
+      .safeParse(req.body ?? {});
+    // As a number no country has: the panel has the words for it.
+    if (!typed.success) return res.status(400).json({ error: 'phone_invalid' });
+    const { phone, country } = typed.data;
     const config: ServerConfig = ctx(req).serverConfig;
     const sb = getServiceClient(config);
 

@@ -48,7 +48,7 @@ const GROUPS: { key: string; types: ProviderTypeKey[] }[] = [
  * Provider types that ship a purpose-built panel instead of the generic
  * vendor workspace (server-only credentials, non-switchable runtimes).
  */
-const CUSTOM_PANELS: Partial<Record<ProviderTypeKey, React.ComponentType>> = {
+const CUSTOM_PANELS: Partial<Record<ProviderTypeKey, React.ComponentType<{ onChanged?: () => void }>>> = {
   auth: AdminAuthStatusCard,
   realtime: AdminRealtimeCard,
   sms: AdminSmsProviderPanel,
@@ -483,7 +483,8 @@ export default function AdminProvidersPage() {
               return (
                 <div className="space-y-4">
                   <ProviderPanelHeader type={activeType} />
-                  <CustomPanel />
+                  {/* A panel that saves outside a mutation says so itself. */}
+                  <CustomPanel onChanged={() => void qc.invalidateQueries({ queryKey: PROVIDER_STATES_KEY })} />
                   <ProviderExtras type={activeType} />
                 </div>
               );

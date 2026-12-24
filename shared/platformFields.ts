@@ -13,8 +13,8 @@ import { unknownTilePlaceholders } from './mapTiles.js';
 /** Why a field was refused. The words are the panel's (`adminPages.refusedFields.problems`). */
 export const FIELD_PROBLEM_CODES = [
   'invalid', 'required', 'too_short', 'too_long', 'too_small', 'too_big',
-  'email', 'phone', 'https_address', 'web_address', 'domain', 'color',
-  'tile_address', 'tile_placeholder', 'zoom_order',
+  'email', 'phone', 'address', 'https_address', 'web_address', 'domain', 'color',
+  'tile_address', 'tile_placeholder', 'zoom_order', 'threshold_order',
 ] as const;
 export type FieldProblemCode = (typeof FIELD_PROBLEM_CODES)[number];
 

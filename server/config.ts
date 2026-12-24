@@ -44,10 +44,11 @@ export interface ServerConfig {
    * Explicit, server-only deployment-policy switch: true ONLY when this
    * server was deliberately started without plan limits
    * (SELF_HOST_BILLING_MODE=unlimited, server/lib/selfHostMode.ts, which the
-   * plan checks read themselves). Read from process.env — never from a request, header, or client-supplied value, so it
-   * cannot be toggled per-request or from the browser. Defaults to `false`
-   * (fail-closed). When true, every entitlement, module and channel check
-   * answers "allowed, unlimited" without consulting the database
+   * plan checks read themselves). Read from process.env, never from a
+   * request, header, or client-supplied value, so it cannot be toggled
+   * per-request or from the browser. Defaults to `false` (fail-closed). When
+   * true, every entitlement, module and channel check answers "allowed,
+   * unlimited" without consulting the database
    * (server/middleware/featureGating.ts). It does not depend on which
    * functions the database has: the migration chain installs the billing
    * gate everywhere, so the hosted service — which never sets this flag —

@@ -184,12 +184,13 @@ export async function checkEntitlementFromDB(
 
   // SELF_HOST_BILLING_MODE=unlimited is an explicit, server-only deployment
   // decision (read from the process's environment, never from a request):
-  // this install runs without plan limits. It no longer depends on check_workspace_entitlement being absent
-  // — the migration chain installs the billing gate everywhere (251), so a
-  // database moved from the hosted service enforces plans exactly as it did
-  // there, and an unlimited install stays unlimited. Without the flag (the
-  // default, and every hosted deployment) any RPC failure below fails
-  // closed, a missing function included.
+  // this install runs without plan limits. It no longer depends on
+  // check_workspace_entitlement being absent: the migration chain installs
+  // the billing gate everywhere (251), so a database moved from the hosted
+  // service enforces plans exactly as it did there, and an unlimited install
+  // stays unlimited. Without the flag (the default, and every hosted
+  // deployment) any RPC failure below fails closed, a missing function
+  // included.
   if (unlimited) {
     const result: EntitlementResult = {
       allowed: true,

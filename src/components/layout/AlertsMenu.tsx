@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { Button } from '@/components/ui/button';
-import { Sheet, SheetClose, SheetContent, SheetTrigger } from '@/components/ui/sheet';
+import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
@@ -132,10 +132,10 @@ export function AlertsMenu() {
               <Bell className="h-5 w-5" />
             </span>
             <div className="min-w-0 flex-1">
-              <h2 className="text-base font-semibold leading-tight">{t('alerts.title')}</h2>
-              <p className="mt-0.5 text-xs text-muted-foreground">
+              <SheetTitle className="text-base font-semibold leading-tight">{t('alerts.title')}</SheetTitle>
+              <SheetDescription className="mt-0.5 text-xs">
                 {total > 0 ? t('alerts.subtitle', { count: String(total) }) : t('alerts.empty.title')}
-              </p>
+              </SheetDescription>
             </div>
             <SheetClose asChild>
               <Button

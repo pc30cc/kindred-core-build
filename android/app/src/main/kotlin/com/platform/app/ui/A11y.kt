@@ -60,6 +60,7 @@ object A11y {
     const val CHAT_OPEN_VISITOR = "chat.openVisitor"
     const val COMPOSER_STOP_RECORDING = "composer.stopRecording"
     const val COMPOSER_RECORDED = "composer.recorded"
+    const val COMPOSER_UNSENT = "composer.unsent"
     const val COMPOSER_SEND = "composer.send"
     const val CHAT_TRANSCRIPT = "chat.transcript"
     /** The spinner over the transcript while an earlier page is read. */

@@ -250,6 +250,7 @@ fun TeamCallRoute(
             toggleMute = session::toggleMute,
             hangUp = session::hangUp,
             endAndTellServer = session::endAndTellServer,
+            incoming = key.incoming,
         )
     }
 

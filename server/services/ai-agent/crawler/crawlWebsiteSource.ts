@@ -32,6 +32,11 @@ export interface CrawlOptions {
   maxDepth: number;            // already capped by plan resolver
   workerId: string;
   jobId: string | null;
+  /**
+   * Asked before each page: why the crawl must stop (its source was paused or
+   * deleted, its job is no longer this worker's), or null to go on.
+   */
+  stopReason?: () => Promise<string | null>;
 }
 
 export interface CrawlSummary {
@@ -45,6 +50,10 @@ export interface CrawlSummary {
   warnings: string[];
   truncated: boolean;
   errors: string[];
+  /** Pages could not be indexed because the workspace's AI credit refused it. */
+  billing_denied: boolean;
+  /** What `stopReason` said, when it stopped the crawl. */
+  stopped: string | null;
 }
 
 const DEFAULT_TIMEOUT_MS = parseInt(process.env.AI_KB_CRAWL_TIMEOUT_MS || '10000', 10);
@@ -89,7 +98,7 @@ export async function crawlWebsiteSource(
   const summary: CrawlSummary = {
     pages_seen: 0, pages_fetched: 0, pages_skipped: 0, pages_failed: 0,
     chunks_created: 0, embeddings_generated: 0, embedded_chunks: 0,
-    warnings: [], truncated: false, errors: [],
+    warnings: [], truncated: false, errors: [], billing_denied: false, stopped: null,
   };
 
   const filter: PathFilter = { include: opts.include, exclude: opts.exclude };
@@ -117,7 +126,6 @@ export async function crawlWebsiteSource(
   // Why the crawl did not see the whole site, when that was not the plan's
   // page cap: then what it did not see is unknown, not gone.
   let incomplete: string | null = null;
-  let billingDenied = false;
   // The pages of the plan's cap: those that loaded, kept in the index or not.
   let pagesRead = 0;
   // How many of them had their text, and those left with a short one.
@@ -142,6 +150,8 @@ export async function crawlWebsiteSource(
   while (queue.length && pagesRead < opts.maxPages) {
     if (summary.pages_seen >= attemptCap) { incomplete = 'crawl_attempt_limit'; break; }
     if (Date.now() >= deadline) { incomplete = 'crawl_time_limit'; break; }
+    summary.stopped = (await opts.stopReason?.()) ?? null;
+    if (summary.stopped) { incomplete = summary.stopped; break; }
     const { url, depth } = queue.shift()!;
     summary.pages_seen += 1;
 
@@ -214,7 +224,7 @@ export async function crawlWebsiteSource(
         // instead of burning through the queue on repeat failures. Distinct
         // from a page fetch/parse error: the page itself was fine, indexing
         // it is what's blocked.
-        billingDenied = true;
+        summary.billing_denied = true;
         summary.errors.push(`ai_billing_denied: ${err instanceof Error ? err.message : String(err)}`);
         await recordPage(url, {
           status: 'failed',
@@ -226,7 +236,7 @@ export async function crawlWebsiteSource(
       summary.warnings.push(`low_text_content: ${url}`);
       if (ex.text) shortPages.push(page);
     }
-    if (billingDenied) {
+    if (summary.billing_denied) {
       summary.pages_fetched += 1;
       break;
     }
@@ -268,8 +278,8 @@ export async function crawlWebsiteSource(
   // it said before. Only for a page that has knowledge, and only when at least
   // half of the site's pages had their text: one that has next to none
   // everywhere is drawn by scripts or behind a bot check, and keeps what is
-  // known of it.
-  if (!billingDenied && pagesWithText * 2 >= pagesRead) {
+  // known of it. Nothing more is written for a source stopped meanwhile.
+  if (!summary.billing_denied && !summary.stopped && pagesWithText * 2 >= pagesRead) {
     for (const page of shortPages) {
       if (!(await hasKnowledge(sb, opts, page.sourceId))) continue;
       try {
@@ -286,7 +296,7 @@ export async function crawlWebsiteSource(
         summary.errors.push(`${failure}: ${page.url}`);
         await recordPage(page.url, { status: 'failed', warning: failure });
       } catch (err: unknown) {
-        billingDenied = true; // as above: the next page would be refused too
+        summary.billing_denied = true; // as above: the next page would be refused too
         summary.errors.push(`ai_billing_denied: ${err instanceof Error ? err.message : String(err)}`);
         await recordPage(page.url, { status: 'failed', warning: 'ai_billing_denied' });
         break;
@@ -304,7 +314,7 @@ export async function crawlWebsiteSource(
   // page cap: never after a run that fetched nothing (the site down, a bot
   // challenge), a billing denial, or a stop on the bounds above, which would
   // drop knowledge the run simply did not reach (audit ai-4).
-  const pruneSkipped = shouldSkipPrune(summary, { billingDenied, incomplete });
+  const pruneSkipped = shouldSkipPrune(summary, { billingDenied: summary.billing_denied, incomplete });
   if (pruneSkipped) {
     summary.warnings.push(`prune_skipped_${pruneSkipped}`);
   } else {

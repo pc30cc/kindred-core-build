@@ -3,7 +3,7 @@
  *
  * History: routing used to read `conversations.metadata`, mutate the object
  * in memory and write the whole document back. A Telegram offline screen that
- * claimed the conversation (`telegram_offline_notice_claim`) between the read
+ * claimed the conversation (`telegram_offline_notice_at`) between the read
  * and the write was silently erased, which let the offline notice be sent
  * twice. The fix was NOT a re-read of the "latest metadata" inside
  * chatRouting.ts — the whole-document write was removed entirely: routing now
@@ -50,7 +50,7 @@ vi.mock('../../../server/supabase.js', () => ({
             systemMessages.push(row);
             // A concurrent Telegram offline-screen claim lands here, i.e.
             // strictly AFTER routing already read the conversation row.
-            stored = { ...stored, telegram_offline_notice_claim: 'claim-1' };
+            stored = { ...stored, telegram_offline_notice_at: '2026-01-01T00:05:00Z' };
           }
           return api;
         },
@@ -117,7 +117,7 @@ describe('chat routing metadata contract', () => {
     await routeConversationToOperator(config, { workspaceId: 'ws1', conversationId: 'c1' });
     // Claim was written by the offline-screen path between routing's read and
     // its write. A whole-document write-back would have dropped it.
-    expect(stored.telegram_offline_notice_claim).toBe('claim-1');
+    expect(stored.telegram_offline_notice_at).toBe('2026-01-01T00:05:00Z');
   });
 
   it('preserves AI ownership keys owned by other subsystems', async () => {

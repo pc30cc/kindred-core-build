@@ -3,6 +3,8 @@ import {
   setSessionCookie,
   clearSessionCookie,
   verifyOriginForMutation,
+  setImpersonationCookies,
+  IMPERSONATOR_COOKIE_NAME,
   SESSION_COOKIE_NAME,
 } from '../../../server/services/auth/sessions';
 
@@ -46,6 +48,21 @@ describe('sessions.ts — cookie configuration', () => {
     setSessionCookie(res, 'raw-token-value', new Date(Date.now() + 60_000));
     const options = res.cookie.mock.calls[0][2];
     expect(options.secure).toBe(false);
+  });
+
+  it('a normal sign-in (login, invitation) drops the Super Admin session parked by "Login as user"', () => {
+    const res = mockRes();
+    setSessionCookie(res, 'raw-token-value', new Date(Date.now() + 60_000));
+    expect(res.clearCookie.mock.calls.map((c) => c[0])).toEqual([IMPERSONATOR_COOKIE_NAME]);
+  });
+
+  it('"Login as user" sets both cookies, with the same protection', () => {
+    const res = mockRes();
+    const expiresAt = new Date(Date.now() + 60_000);
+    setImpersonationCookies(res, { token: 'user', expiresAt }, { token: 'admin', expiresAt });
+    expect(res.cookie.mock.calls.map((c) => [c[0], c[1]])).toEqual([[SESSION_COOKIE_NAME, 'user'], [IMPERSONATOR_COOKIE_NAME, 'admin']]);
+    for (const [, , options] of res.cookie.mock.calls) expect(options).toMatchObject({ httpOnly: true, sameSite: 'lax', path: '/' });
+    expect(res.clearCookie).not.toHaveBeenCalled();
   });
 
   it('clearSessionCookie clears the cookie under the same name used to set it', () => {

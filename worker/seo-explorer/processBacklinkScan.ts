@@ -10,9 +10,8 @@ import { heartbeatJob, completeJob, acknowledgeJobCancel } from '../../server/se
 import { getServiceClient } from '../../server/supabase.js';
 import { fetchBacklinksForTarget } from '../../server/services/seo/backlinks/index.js';
 import { isBacklinksError } from '../../server/services/seo/backlinks/types.js';
+import { completeRun, replaceRunRows, RunResultsNotSavedError } from '../../server/services/seo/runResults.js';
 import type { SeoExplorerBacklinkScanRow } from '../../server/services/seo/siteExplorerService.js';
-
-const INSERT_CHUNK = 500;
 
 function log(event: string, data: Record<string, unknown> = {}) {
   try { console.log(`[seo-explorer-backlinks] ${event}`, JSON.stringify(data)); }
@@ -25,6 +24,7 @@ export function classifyExplorerBacklinkScanError(err: unknown): { category: str
     const retryable = err.code === 'backlinks_timeout' || err.code === 'backlinks_network_error' || err.code === 'backlinks_rate_limited';
     return { category: err.code, message, retryable };
   }
+  if (err instanceof RunResultsNotSavedError) return { category: 'internal_error', message, retryable: err.retryable };
   return { category: 'internal_error', message, retryable: true };
 }
 
@@ -46,9 +46,15 @@ export async function processExplorerBacklinkScan(
     return;
   }
 
-  const { result } = await fetchBacklinksForTarget(config, scan.target_url, scan.max_backlinks);
+  // The bare domain: an absolute URL asks the vendor about that one page.
+  const { result } = await fetchBacklinksForTarget(config, scan.target_domain, scan.max_backlinks);
 
-  await heartbeatJob(config, { jobId, workerId, lockTtlSeconds, progress: 80, progressStage: 'saving', status: 'processing' });
+  const saving = await heartbeatJob(config, { jobId, workerId, lockTtlSeconds, progress: 80, progressStage: 'saving', status: 'processing' });
+  if (saving.leaseLost) {
+    // Another worker runs this job now, and what it stores is the result.
+    log('scan taken over', { scanId: scan.id, jobId });
+    return;
+  }
 
   const rows = result.items.map((item) => ({
     scan_id: scan.id,
@@ -66,22 +72,17 @@ export async function processExplorerBacklinkScan(
     first_seen: item.firstSeen,
     last_seen: item.lastSeen,
   }));
-  for (let i = 0; i < rows.length; i += INSERT_CHUNK) {
-    await sb.from('seo_explorer_backlinks').insert(rows.slice(i, i + INSERT_CHUNK));
-  }
+  await replaceRunRows(sb, {
+    table: 'seo_explorer_backlinks', runColumn: 'scan_id', runId: scan.id, rows, uniqueBy: ['source_url', 'target_url'],
+  });
 
-  await sb.from('seo_explorer_backlink_scans').update({
-    status: 'completed',
-    progress: 100,
-    progress_stage: 'completed',
+  await completeRun(sb, 'seo_explorer_backlink_scans', scan.id, {
     total_backlinks: result.totalCount,
     referring_domains: result.referringDomains,
     dofollow_count: result.dofollowCount,
     nofollow_count: result.nofollowCount,
     new_backlinks: result.newCount,
-    lost_backlinks: result.lostCount,
-    finished_at: new Date().toISOString(),
-  }).eq('id', scan.id);
+  });
 
   await completeJob(config, { jobId, workerId });
   log('scan completed', { scanId: scan.id, jobId, totalBacklinks: result.totalCount, referringDomains: result.referringDomains });

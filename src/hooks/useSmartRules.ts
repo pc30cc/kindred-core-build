@@ -94,12 +94,12 @@ export function useSaveSmartRule(workspaceId: string | undefined) {
   return useMutation({
     mutationFn: async (draft: SmartRuleDraft) => {
       if (!workspaceId) throw new Error('workspace_required');
-      const payload = stripDraft(draft);
-      const wantsPublish = payload.status === 'active';
-      // Draft writes never set the rule live directly — `active` is only
-      // reachable through the server-side publish endpoint below, which
-      // re-validates and owns published_version.
-      if (wantsPublish) payload.status = draft.id ? 'paused' : 'draft';
+      // Saving writes what the rule says, never whether visitors get it: a
+      // live rule goes on with its published version. Only the server's
+      // publish (it re-validates and owns published_version) and unpublish
+      // change that. A new rule starts as a draft.
+      const { status, ...payload } = stripDraft(draft);
+      const wantsPublish = status === 'active';
 
       const json = draft.id
         ? await callApi(rulesUrl(workspaceId, `/${encodeURIComponent(draft.id)}`), {
@@ -110,13 +110,14 @@ export function useSaveSmartRule(workspaceId: string | undefined) {
         : await callApi(rulesUrl(workspaceId), {
             method: 'POST',
             headers: JSON_HEADERS,
-            body: JSON.stringify(payload),
+            body: JSON.stringify({ ...payload, status: 'draft' }),
           });
       let saved = json.rule as SmartRuleRow;
       if (wantsPublish) saved = await publishSmartRule(workspaceId, saved.id);
       return saved;
     },
-    onSuccess: () => {
+    // After a failure too: what was written may be in, unpublished.
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ['widget-smart-rules', workspaceId] });
     },
   });

@@ -25,7 +25,7 @@ import { useState } from 'react';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import {
-  getDisplayName,
+  contactSaveError, getDisplayName,
   getCompanyFromMetadata, getLocalizedLocation, getUnconfirmedIdentifier,
 } from '@/features/contacts/utils';
 import { ContactPrivacyActions } from '@/components/privacy/ContactPrivacyActions';
@@ -93,7 +93,7 @@ export default function ContactDetailPage() {
   const rtl = dir === 'rtl';
   const { id, slug: wsSlug } = useParams();
   const navigate = useNavigate();
-  const { data: contact, isLoading, error: contactError } = useContact(id);
+  const { data: contact, isLoading, error: contactError, refetch } = useContact(id);
   // A contact over the plan's limit (phase 4) answers 403 contact_locked:
   // once it has, nothing else about it is read. Until then the side reads
   // start with the contact, in parallel, as they always did.
@@ -124,6 +124,8 @@ export default function ContactDetailPage() {
   const handleSave = async (values: ContactEditValues) => {
     if (!contact) return;
     try {
+      // Of all this, the server takes the company only: the widget or a store
+      // may have written to the rest since this page read it.
       const meta = { ...((contact.metadata ?? {}) as Record<string, unknown>) };
       if (values.company.trim()) meta.company = values.company.trim();
       else { delete meta.company; delete meta.org; delete meta.organization; }
@@ -142,7 +144,7 @@ export default function ContactDetailPage() {
       toast({ title: t('contacts.toastUpdated') });
       setEditing(false);
     } catch (e) {
-      toast({ title: t('contacts.toastError'), description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+      toast({ title: t('contacts.toastError'), description: contactSaveError(e, t), variant: 'destructive' });
     }
   };
 
@@ -226,9 +228,11 @@ export default function ContactDetailPage() {
   }
 
   if (!contact) {
+    // Only the server's own "not found" says the contact is gone.
     return (
       <div data-page-empty="contact" className="flex flex-col items-center justify-center py-24 gap-3" dir={dir}>
-        <p className="text-muted-foreground">{t('contacts.notFound')}</p>
+        <p className="text-muted-foreground">{t(contactError ? 'contacts.loadFailed' : 'contacts.notFound')}</p>
+        {contactError && <Button onClick={() => void refetch()}>{t('common.retry')}</Button>}
         <Link to={`/${wsSlug}/contacts`}>
           <Button variant="outline">{t('contacts.backToContacts')}</Button>
         </Link>

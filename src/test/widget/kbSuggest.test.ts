@@ -26,6 +26,7 @@ import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { expectQuickUpTo, full } from '../text/fixtures';
 import { createFakeDb, allowAllRpc, widgetScenarioTables, WS, SHOP_ORIGIN, type FakeDb } from './widgetConfigFakeDb';
 
 process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'test-service-role-key-kb-suggest';
@@ -227,21 +228,29 @@ describe('reading minutes: the same formula as the widget', () => {
   // file, run on the same fixtures as the server's kbReadingMinutes.
   const ext = readFileSync(resolve(__dirname, '../../../public/widget/runtime-ext.js'), 'utf8')
     + readFileSync(resolve(__dirname, '../../../public/widget/runtime-late.js'), 'utf8');
-  const wordsExpr = /String\(article\.content \|\| ''\)\.replace\(\/<\[\^>\]\*>\/g, ' '\)\.split\(\/\\s\+\/\)\.filter\(Boolean\)\.length/;
+  const wordsCode = ext.match(/var html = String\(article\.content[\s\S]*?\.filter\(Boolean\)\.length;/)?.[0] ?? '';
   const minutesExpr = /Math\.max\(1, Math\.round\(words \/ 200\)\)/;
   it('the widget still computes it this way', () => {
-    expect(ext).toMatch(wordsExpr);
+    expect(wordsCode).toContain("replace(/<[^>]*>/g, ' ')");
+    expect(wordsCode).toContain('split(/\\s+/)');
     expect(ext).toMatch(minutesExpr);
   });
-  const widgetMinutes = new Function('article', `var words = ${wordsExpr.source.replace(/\\(.)/g, '$1')}; return ${minutesExpr.source.replace(/\\(.)/g, '$1')};`) as (a: { content: unknown }) => number;
+  const widgetMinutes = new Function('article', `${wordsCode} return ${minutesExpr.source.replace(/\\(.)/g, '$1')};`) as (a: { content: unknown }) => number;
   const FIXTURES: unknown[] = [
     '', null, undefined, 'one', 'کلمه '.repeat(99), 'کلمه '.repeat(100), 'کلمه '.repeat(299), 'کلمه '.repeat(300), 'کلمه '.repeat(301),
     `<p>${'word '.repeat(450)}</p><img src="x">`, '<h1>a</h1><p>b</p>'.repeat(250), 'a b\tc\nd', 'x'.repeat(5000),
     `${'متن‌ها '.repeat(1000)}`, 42,
+    // A "<" that opens nothing, before and after the last ">".
+    `${'5 < 6 '.repeat(120)}`, `${'<b '.repeat(300)}`, `a<b>c</b> <d ${'e '.repeat(700)}`, `${'a > b < c '.repeat(150)}`, '<>'.repeat(3), '<',
   ];
   it.each(FIXTURES.map((f, i) => [i, f]))('fixture %i', (_i, content) => {
     expect(suggest.kbReadingMinutes(content)).toBe(widgetMinutes({ content }));
   });
+  it('a long article whose tags do not close is counted in a moment', async () => {
+    for (const piece of ['<', '<a href="', '<b> <']) {
+      await expectQuickUpTo(500_000, (size) => full(piece, size), (content) => widgetMinutes({ content }), piece);
+    }
+  }, 60_000);
 });
 
 describe('GET /api/widget/kb-suggest', () => {

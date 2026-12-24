@@ -109,6 +109,9 @@ final class EmailInboxModel {
     @ObservationIgnored private let api: any EmailAPI
     @ObservationIgnored private var workspaceID: String?
     @ObservationIgnored private var tracked: String?
+    /// The workspace whose mailboxes were listed and were none; the thread
+    /// list answers that with an empty page.
+    @ObservationIgnored private var withoutMailbox: String?
     @ObservationIgnored private var loaded: [EmailThreadSummary] = []
     @ObservationIgnored private var nextBefore: String?
     @ObservationIgnored private var cursor: String?
@@ -151,7 +154,7 @@ final class EmailInboxModel {
             self.workspaceID = workspaceID
             query = ""
             // The last workspace's setup state and cached mail are not this one's.
-            notConnected = false
+            notConnected = withoutMailbox == workspaceID
             bodies = [:]
             bodyOrder = []
         }
@@ -179,6 +182,9 @@ final class EmailInboxModel {
     func selectFilter(_ filter: EmailListFilter) async {
         guard self.filter != filter else { return }
         self.filter = filter
+        // The rows of the last view are not this one's, nor is their next page.
+        loaded = []
+        nextBefore = nil
         await load()
     }
 
@@ -223,8 +229,17 @@ final class EmailInboxModel {
             guard mine == mailboxGeneration, tracked == workspace else { return }
             mailboxes = list
             unread = list.reduce(0) { $0 + ($1.unread ?? 0) }
+            withoutMailbox = list.isEmpty ? workspace : nil
             if workspaceID == workspace {
-                if provider == nil, let first = list.first {
+                if list.isEmpty {
+                    showNotConnected()
+                } else if notConnected, provider == nil || list.contains(where: { $0.provider == provider }) {
+                    // Connected since the set-up step was shown: its mail takes its place.
+                    provider = provider ?? list.first?.provider
+                    async let threads: Void = load(showSkeleton: false)
+                    async let menu: Void = refreshFolders()
+                    _ = await (threads, menu)
+                } else if provider == nil, let first = list.first {
                     // Nil was the server's default, which is the first of
                     // these; its menu is read again under its own name.
                     provider = first.provider
@@ -307,22 +322,15 @@ final class EmailInboxModel {
             loaded = page.threads + tail
             if tail.isEmpty { nextBefore = page.nextBefore }
             if (filter == .all && box == EmailMailFolder.inbox) || cursor == nil { cursor = page.historyId ?? cursor }
-            notConnected = false
+            notConnected = withoutMailbox == workspace && page.threads.isEmpty
             publish()
         } catch {
             guard mine == generation else { return }
             if isUnauthorized(error) {
                 await onUnauthorized?()
             } else if isNotConnected(error) {
-                // The mailbox has never been connected, or no longer is. Not
-                // a failure — a setup step; nothing read from it stays here.
-                notConnected = true
-                loaded = []
-                nextBefore = nil
-                cursor = nil
-                bodies = [:]
-                bodyOrder = []
-                publish()
+                // The mailbox has never been connected, or no longer is.
+                showNotConnected()
             } else if showSkeleton || loaded.isEmpty {
                 state = .failed(emailErrorText(error, language: language))
             }
@@ -330,6 +338,22 @@ final class EmailInboxModel {
         guard mine == generation else { return }
         refreshing = false
         syncing = false
+    }
+
+    /// No mailbox is connected. Not a failure but a setup step, and nothing
+    /// read from one that was stays here: an answer still on its way is not
+    /// waited for.
+    private func showNotConnected() {
+        generation += 1
+        refreshing = false
+        syncing = false
+        notConnected = true
+        loaded = []
+        nextBefore = nil
+        cursor = nil
+        bodies = [:]
+        bodyOrder = []
+        publish()
     }
 
     // MARK: Rows
@@ -956,7 +980,13 @@ final class EmailComposeModel {
         let fallback = (thread.participants ?? [])
             .map { EmailAddressing.address($0.email) }
             .filter { !$0.isEmpty && !isMailbox($0) }
-        let replyTo = sender.map { [$0] } ?? Array(fallback.prefix(1))
+        // In a thread only ever sent to, whoever the last mail went to: the
+        // server names only the sender of such a thread, which is the mailbox.
+        var named = Set<String>()
+        let sentTo = lastInbound != nil ? [] : (last?.toAddresses ?? [])
+            .map { EmailAddressing.address($0.email) }
+            .filter { !$0.isEmpty && !isMailbox($0) && named.insert($0.lowercased()).inserted }
+        let replyTo = sender.map { [$0] } ?? (sentTo.isEmpty ? Array(fallback.prefix(1)) : sentTo)
         let reSubject = starts(re, subject) ? subject : "Re: \(subject)".trimmingCharacters(in: .whitespaces)
 
         switch mode {

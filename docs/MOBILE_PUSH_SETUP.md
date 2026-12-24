@@ -134,6 +134,13 @@ Push does **not** work in the iOS Simulator; use a real device.
 | POST   | `/api/push/devices/heartbeat`   | liveness for stale-device cleanup     |
 | GET    | `/api/push/badge`               | server-authoritative unread badge     |
 
+A device is notified for as long as the session it registered with lives
+(`mobile_push_devices.session_id`, migration 317): when that session is
+revoked, whichever way (signed out from elsewhere, a password change or reset,
+an account blocked in Super Admin), or its expired row is cleaned up, a trigger
+on `auth_sessions` turns the device off (`disabled_reason = 'session_ended'`).
+Signing in again registers it again.
+
 ## Where an operator changes this
 
 Everything below that is POLICY rather than a credential is editable in
@@ -174,3 +181,13 @@ the APNs key are read from the server environment only.
   (`ios/Webyar/Sources/Core/Push/PushController.swift`).
 - `UNREGISTERED` / invalid-token responses disable the device row instead of
   retrying, keeping the token table clean.
+  Only an answer about the token does that (`UNREGISTERED`, or an
+  `INVALID_ARGUMENT` naming `message.token`): a message that is too large or a
+  wrong project is a failed send, and its reason is kept in
+  `push_dispatch_log.error`.
+- Super Admin → Notifications → Policy sets the most notifications one person
+  gets in a minute (sends that failed do not count). Past it a repeat is logged
+  as `suppressed` (`throttled`) and not sent: one more of the same kind about
+  the same conversation. Never held back: a call's ring (not counted), a
+  colleague's missed call, a callback request, and the first notification of its
+  kind about a conversation in that minute.

@@ -23,6 +23,8 @@ import com.platform.app.core.sync.OlderState
 import com.platform.app.core.sync.SendOutcome
 import com.platform.app.core.sync.SyncGraph
 import com.platform.app.core.sync.ThreadSync
+import com.platform.app.core.sync.UnsentFile
+import com.platform.app.core.sync.UnsentStore
 import com.platform.app.core.sync.isOffline
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
@@ -67,6 +69,8 @@ class ChatViewModel(
      * the app next came to the front.
      */
     private val outlive: CoroutineScope? = null,
+    /** Where a file that did not go is kept: the app's, so that it outlives this model too. */
+    private val unsent: UnsentStore = UnsentStore(),
     /** Last, so a caller can write `ChatViewModel(api, sync) { language }`. */
     private val language: () -> Language,
 ) : ViewModel() {
@@ -85,6 +89,10 @@ class ChatViewModel(
 
     private val _sending = MutableStateFlow(false)
     val sending: StateFlow<Boolean> = _sending.asStateFlow()
+
+    /** A file of this thread that did not reach the server: [retryFile] or [discardFile]. */
+    private val _unsentFile = MutableStateFlow<UnsentFile?>(null)
+    val unsentFile: StateFlow<UnsentFile?> = _unsentFile.asStateFlow()
 
     private val _shortcuts = MutableStateFlow<ShortcutsState>(ShortcutsState.Loading)
     val shortcuts: StateFlow<ShortcutsState> = _shortcuts.asStateFlow()
@@ -111,6 +119,16 @@ class ChatViewModel(
     /** An earlier page is being read. */
     private val _loadingEarlier = MutableStateFlow(false)
     val loadingEarlier: StateFlow<Boolean> = _loadingEarlier.asStateFlow()
+
+    /**
+     * The last earlier page could not be read. The screen asks for no other
+     * while this holds: the top is still in view, and asking on its own
+     * would send request after request at a server that is failing. Cleared
+     * when the operator scrolls away from the top or back to it ([topMoved])
+     * and when the thread is next read.
+     */
+    private val _earlierFailed = MutableStateFlow(false)
+    val earlierFailed: StateFlow<Boolean> = _earlierFailed.asStateFlow()
 
     /** The last thing worth telling the operator, shown once and dismissed. */
     private val _notice = MutableStateFlow<String?>(null)
@@ -156,10 +174,12 @@ class ChatViewModel(
         _conversation.value = known
         setDraft("")
         _notes.value = emptyList()
+        _unsentFile.value = null
         usedShortcuts.clear()
         seenUpTo = null
         _canLoadEarlier.value = false
         _loadingEarlier.value = false
+        _earlierFailed.value = false
         sync.coordinator.ensureFocus(scope)
         if (visible) sync.coordinator.openThread(conversationId)
 
@@ -194,6 +214,10 @@ class ChatViewModel(
                     // where the run starts: a newest page, a restart.
                     updateCanLoadEarlier(scope, conversationId)
                 }
+            },
+            viewModelScope.launch {
+                val thread = UnsentStore.chat(scope, conversationId)
+                unsent.files.collect { _unsentFile.value = it[thread]?.firstOrNull() }
             },
             viewModelScope.launch { refresh("open") },
         )
@@ -288,6 +312,7 @@ class ChatViewModel(
             .onSuccess { outcome ->
                 everRead = true
                 failure = null
+                _earlierFailed.value = false
                 gone = outcome == ThreadSync.Gone
             }
             .onFailure { error ->
@@ -307,13 +332,15 @@ class ChatViewModel(
     /**
      * Reads the page before the messages held and puts it in front; the
      * screen calls it when the top of the transcript comes into view. One at
-     * a time; a failure is a notice and the operator can scroll up again.
+     * a time; a failure is a notice and the operator can scroll up again
+     * ([earlierFailed]).
      */
     fun loadEarlier() {
         val scope = scope ?: return
         val id = conversationId ?: return
         if (_loadingEarlier.value || !_canLoadEarlier.value) return
         _loadingEarlier.value = true
+        _earlierFailed.value = false
         viewModelScope.launch {
             val result = runCatchingUnlessCancelled { sync.messages.loadOlder(scope, id) }
             if (this@ChatViewModel.scope != scope || conversationId != id) return@launch
@@ -324,10 +351,23 @@ class ChatViewModel(
                         publish()
                     }
                 }
-                .onFailure { _notice.value = it.displayText(language()) }
+                .onFailure {
+                    // Before loadingEarlier falls: the two are read together.
+                    _earlierFailed.value = true
+                    _notice.value = it.displayText(language())
+                }
             updateCanLoadEarlier(scope, id)
             _loadingEarlier.value = false
         }
+    }
+
+    /**
+     * The top of the transcript came into view or went out of it, which only
+     * the operator's own scrolling does: a page that failed may be asked for
+     * again.
+     */
+    fun topMoved() {
+        _earlierFailed.value = false
     }
 
     private fun publish() {
@@ -454,45 +494,75 @@ class ChatViewModel(
      * after a restart. Once it has, the message goes through the outbox like
      * any other — and its bytes go straight into the attachment cache, so the
      * operator's own photo is never downloaded back.
+     *
+     * A file that does not get that far is kept ([unsentFile]) rather than
+     * dropped: a voice note exists nowhere else once recorded.
      */
-    fun sendAttachment(bytes: ByteArray, fileName: String, mimeType: String) {
+    fun sendAttachment(bytes: ByteArray, fileName: String, mimeType: String) =
+        sendFile(UnsentFile(bytes, fileName, mimeType))
+
+    /** The file that did not go, again — with what is in the box now for its caption, as if just picked. */
+    fun retryFile() = takeUnsentFile(::sendFile)
+
+    fun discardFile() = takeUnsentFile {}
+
+    private fun takeUnsentFile(then: (UnsentFile) -> Unit) {
         val scope = scope ?: return
         val id = conversationId ?: return
+        val file = _unsentFile.value ?: return
+        // Once: a second tap finds it gone.
+        if (unsent.take(UnsentStore.chat(scope, id), file)) then(file)
+    }
+
+    private fun sendFile(file: UnsentFile) {
+        val scope = scope ?: return
+        val id = conversationId ?: return
+        val session = unsent.session
+        val thread = UnsentStore.chat(scope, id)
         // The caption is what was in the box when the file was picked, not
         // whatever has been typed by the time the upload finishes.
         val typed = _draft.value
         val caption = typed.trim()
         // Before the upload, not after it: the file would go up only for its
         // message to be refused.
-        if (!mayGo(caption)) return
+        if (!mayGo(caption)) {
+            unsent.keep(session, thread, file)
+            return
+        }
         _sending.value = true
         work.launch {
-            val attachmentId = runCatchingUnlessCancelled {
+            val notSent: (Throwable) -> Unit = { error ->
+                unsent.keep(session, thread, file)
+                _notice.value = error.displayText(language())
+                _sending.value = false
+            }
+            val attachmentId = file.attachmentId ?: runCatchingUnlessCancelled {
                 api.uploadAttachment(
                     conversationId = id,
                     workspaceId = scope.workspaceId,
-                    fileName = fileName,
-                    mimeType = mimeType,
-                    bytes = bytes,
+                    fileName = file.fileName,
+                    mimeType = file.mimeType,
+                    bytes = file.bytes,
                 )
             }.getOrElse {
-                _notice.value = Str.attachmentFailed(language())
-                _sending.value = false
+                notSent(it)
                 return@launch
             }
-            AttachmentCache.put(AttachmentCache.key(scope, attachmentId), bytes)
+            file.attachmentId = attachmentId
+            // Signed out while it went up: there is no thread left to put it in.
+            if (unsent.session != session) return@launch
+            AttachmentCache.put(AttachmentCache.key(scope, attachmentId), file.bytes)
             val attachment = MessageAttachment(
                 id = attachmentId,
-                fileName = fileName,
-                mimeType = mimeType,
-                sizeBytes = bytes.size,
-                kind = AttachmentRules.kindOf(mimeType),
+                fileName = file.fileName,
+                mimeType = file.mimeType,
+                sizeBytes = file.bytes.size,
+                kind = AttachmentRules.kindOf(file.mimeType),
             )
             val localId = runCatchingUnlessCancelled {
                 sync.messages.enqueue(scope, id, caption, sync.sender(), attachment)
             }.getOrElse {
-                _notice.value = Str.attachmentFailed(language())
-                _sending.value = false
+                notSent(it)
                 return@launch
             }
             _draft.compareAndSet(typed, "")

@@ -51,6 +51,7 @@ import com.platform.app.core.model.Message
 import com.platform.app.core.model.MessageAttachment
 import com.platform.app.core.model.SayNowVoice
 import com.platform.app.core.model.SenderType
+import com.platform.app.core.sync.UnsentFile
 import com.platform.app.i18n.Format
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
@@ -151,6 +152,10 @@ fun ChatScreen(
     recorded: RecordedVoice? = null,
     onSendRecorded: () -> Unit = {},
     onDiscardRecorded: () -> Unit = {},
+    /** A file that did not reach the server, waiting in the composer to be sent again or thrown away. */
+    unsentFile: UnsentFile? = null,
+    onRetryFile: () -> Unit = {},
+    onDiscardFile: () -> Unit = {},
     header: (@Composable () -> Unit)? = null,
     /**
      * Fetches an attachment's bytes.
@@ -177,6 +182,10 @@ fun ChatScreen(
     loadingEarlier: Boolean = false,
     /** Reads the page before; called when the top of the transcript comes into view. */
     onLoadEarlier: () -> Unit = {},
+    /** The last page before could not be read: none is asked for until the operator scrolls to the top again. */
+    earlierFailed: Boolean = false,
+    /** The top of the transcript came into view, or went out of it. */
+    onTopMoved: () -> Unit = {},
     /**
      * What is known about the visitor's device and where they are — the same
      * facts the inbox row draws its face from, so the face in the bar and
@@ -247,6 +256,8 @@ fun ChatScreen(
                         canLoadEarlier = canLoadEarlier,
                         loadingEarlier = loadingEarlier,
                         onLoadEarlier = onLoadEarlier,
+                        earlierFailed = earlierFailed,
+                        onTopMoved = onTopMoved,
                         visitorFace = { size ->
                             VisitorFace(
                                 conversation,
@@ -288,6 +299,9 @@ fun ChatScreen(
             recorded = recorded,
             onSendRecorded = onSendRecorded,
             onDiscardRecorded = onDiscardRecorded,
+            unsentFile = unsentFile,
+            onRetryFile = onRetryFile,
+            onDiscardFile = onDiscardFile,
             modifier = Modifier.navigationBarsPadding(),
         )
     }
@@ -357,6 +371,8 @@ private fun Transcript(
     canLoadEarlier: Boolean,
     loadingEarlier: Boolean,
     onLoadEarlier: () -> Unit,
+    earlierFailed: Boolean,
+    onTopMoved: () -> Unit,
     visitorFace: @Composable (Dp) -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -382,8 +398,11 @@ private fun Transcript(
             laidOut && listState.firstVisibleItemIndex <= 1 && (listState.lastScrolledBackward || fits)
         }
     }
-    LaunchedEffect(atTop, canLoadEarlier, loadingEarlier, rows.size) {
-        if (atTop && canLoadEarlier && !loadingEarlier) onLoadEarlier()
+    // Once per arrival at the top when a page fails: the failure ends the
+    // asking, and scrolling to the top again is what allows it again.
+    LaunchedEffect(atTop) { onTopMoved() }
+    LaunchedEffect(atTop, canLoadEarlier, loadingEarlier, earlierFailed, rows.size) {
+        if (atTop && canLoadEarlier && !loadingEarlier && !earlierFailed) onLoadEarlier()
     }
 
     Box(Modifier.fillMaxSize()) {

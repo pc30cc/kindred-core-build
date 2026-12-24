@@ -17,7 +17,7 @@ import {
   WifiOff,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { api } from '@/api/client'
+import { api, ApiError } from '@/api/client'
 import type { Conversation, ConversationStatus, Message } from '@/api/types'
 import { useApp, currentUser, planValue } from '@/store/app'
 import { useT } from '@/hooks/useT'
@@ -26,7 +26,8 @@ import { contactName, dayHeader, errorText, parseDate, systemText, timeOfDay } f
 import { AIAvatar, Avatar } from '@/components/Avatar'
 import { Button, EmptyState, ErrorState, IconButton, Menu, Spinner } from '@/components/ui'
 import { cx } from '@/lib/cx'
-import { aiStateOf } from '@/features/inbox/inboxStore'
+import { sendInOrder } from '@/lib/outgoing'
+import { aiStateOf, useInbox } from '@/features/inbox/inboxStore'
 import { useConversationActions, useTranscript } from './useConversation'
 import { AttachmentView } from './Attachments'
 import { Composer, type PendingFile } from './Composer'
@@ -46,7 +47,9 @@ export function ChatPane({ conversation }: { conversation: Conversation }) {
   const transcript = useTranscript(conversation)
   const actions = useConversationActions(conversation)
   const name = contactName(conversation.contacts, language)
-  const aiManaged = aiStateOf(conversation) === 'ai_managed' && !actions.tookOver
+  /** The server said the AI holds this chat no more; the row on screen may still be the one from before. */
+  const [aiLeft, setAiLeft] = useState(false)
+  const aiManaged = aiStateOf(conversation) === 'ai_managed' && !actions.tookOver && !aiLeft
   const channels = callChannels(plan)
   const visitor = transcript.visitor
   const [dragging, setDragging] = useState(false)
@@ -62,31 +65,28 @@ export function ChatPane({ conversation }: { conversation: Conversation }) {
   }
 
   const onSend = useCallback(
-    async (text: string, files: PendingFile[]) => {
-      if (files.length === 0) return transcript.send(text)
-      // One message per file; the caption rides with the first.
-      for (let i = 0; i < files.length; i++) {
-        const ok = await transcript.send(i === 0 ? text : '', { name: files[i].name, mime: files[i].mime, data: files[i].data })
-        if (!ok) return false
-      }
-      return true
-    },
+    (text: string, files: PendingFile[], key: string) => sendInOrder(text, files, key, (body, file, messageKey) => transcript.send(body, file, messageKey)),
     [transcript],
   )
 
   const onSayNow = useCallback(
-    async (text: string, voice: 'specialist' | 'assistant') => {
+    async (text: string, voice: 'specialist' | 'assistant', key: string) => {
       try {
-        await api.aiSayNow(conversation.id, text, voice)
+        await api.aiSayNow(conversation.id, text, voice, key)
         toast.success(t('sayNowSent'))
         void transcript.reload(true)
         return true
-      } catch {
-        toast.error(t('sayNowFailed'))
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409 && e.serverMessage === 'not_ai_managed') {
+          // Handed over, taken or closed meanwhile: the normal composer, with the text still in it.
+          setAiLeft(true)
+          void useInbox.getState().load(conversation.workspace_id, { quiet: true })
+          toast.error(t('sayNowNotAI'))
+        } else toast.error(t('sayNowFailed'))
         return false
       }
     },
-    [conversation.id, t, transcript],
+    [conversation.id, conversation.workspace_id, t, transcript],
   )
 
   // The chat is what the notification poller should stay quiet about.

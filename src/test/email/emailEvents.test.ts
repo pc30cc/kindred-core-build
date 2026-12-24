@@ -292,7 +292,7 @@ describe('helpers', () => {
   it('suppresses an address only for what is about the address', () => {
     const bounce = (status?: string) => ({ address: 'a@b.co', kind: 'hard_bounce' as const, status, detail: '' });
     for (const status of ['5.1.1', '5.1.10', '5.2.1', '5.2.2', '5.4.4', undefined]) expect(isSuppressible(bounce(status)), status).toBe(true);
-    for (const status of ['5.7.1', '5.7.26', '5.7.9', '5.0.0', '5.3.0', '5.4.1', '5.5.0', '5.6.0']) expect(isSuppressible(bounce(status)), status).toBe(false);
+    for (const status of ['5.1.7', '5.1.8', '5.2.3', '5.7.1', '5.7.26', '5.7.9', '5.0.0', '5.3.0', '5.4.1', '5.5.0', '5.6.0']) expect(isSuppressible(bounce(status)), status).toBe(false);
     expect(isSuppressible({ address: 'a@b.co', kind: 'complaint', detail: '' })).toBe(true);
   });
 

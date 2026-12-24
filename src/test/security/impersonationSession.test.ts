@@ -5,7 +5,9 @@
  *    `gs_impersonator` and makes `gs_session` an 8-hour session of the user;
  *  - GET /api/auth/session then reports the impersonator (the panel's banner);
  *  - POST /api/auth/impersonate/stop ends the user's session and puts the
- *    admin's session back.
+ *    admin's session back;
+ *  - the parked session belongs to that impersonation alone: a sign-in, a
+ *    sign-out or the end of the user's session drops it from the browser.
  * Sessions, identities, tokens and the admin check are in-memory fakes; the
  * routes and the cookie handling are the real ones.
  */
@@ -23,9 +25,10 @@ type FakeSession = {
   ttlMs?: number;
 };
 const sessions = new Map<string, FakeSession>();
-const identities = new Map<string, { id: string; email: string; status: string; fullName: string | null }>();
+const identities = new Map<string, { id: string; email: string; status: string; fullName: string | null; passwordHash?: string }>();
 const tokens = new Map<string, { targetUserId: string; createdBy: string; used: boolean }>();
 const admins = new Set<string>();
+let adminLookupDown = false;
 let nextId = 1;
 
 function addSession(token: string, userId: string, email: string) {
@@ -70,7 +73,15 @@ vi.mock('../../../server/services/auth/sessions.js', async (importOriginal) => {
 
 vi.mock('../../../server/services/auth/identity.js', () => ({
   findIdentityById: vi.fn(async (_c: unknown, id: string) => identities.get(id) ?? null),
-  findIdentityByEmail: vi.fn(async () => null),
+  findIdentityByEmail: vi.fn(async (_c: unknown, email: string) =>
+    [...identities.values()].find((i) => i.email === email && i.passwordHash) ?? null),
+}));
+
+vi.mock('../../../server/services/auth/password.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/services/auth/password.js')>()),
+  verifyPassword: vi.fn(async (hash: string, password: string) => hash === `hash of ${password}`),
+  matchTypedPassword: vi.fn(async (hash: string, password: string) => (hash === `hash of ${password}` ? password : null)),
+  needsRehash: () => false,
 }));
 
 vi.mock('../../../server/services/auth/impersonation.js', () => ({
@@ -83,7 +94,11 @@ vi.mock('../../../server/services/auth/impersonation.js', () => ({
 }));
 
 vi.mock('../../../server/middleware/adminBypass.js', () => ({
-  isGlobalAdmin: vi.fn(async (_c: unknown, userId: string) => admins.has(userId)),
+  isGlobalAdmin: vi.fn(async (_c: unknown, userId: string) => !adminLookupDown && admins.has(userId)),
+  isGlobalAdminOrThrow: vi.fn(async (_c: unknown, userId: string) => {
+    if (adminLookupDown) throw new Error('has_role failed: down');
+    return admins.has(userId);
+  }),
 }));
 
 vi.mock('../../../server/middleware/security.js', () => ({
@@ -100,7 +115,13 @@ vi.mock('../../../server/services/auth-email.js', () => ({
 }));
 
 vi.mock('../../../server/supabase.js', () => ({
-  getServiceClient: () => ({}),
+  // The login's own bookkeeping (attempts, last_login_at): written, never read.
+  getServiceClient: () => ({
+    from: () => ({
+      insert: async () => ({ error: null }),
+      update: () => ({ eq: async () => ({ error: null }) }),
+    }),
+  }),
 }));
 
 const { authSecurityRouter } = await import('../../../server/routes/auth.js');
@@ -170,6 +191,7 @@ beforeEach(() => {
   tokens.clear();
   admins.clear();
   admins.add(ADMIN);
+  adminLookupDown = false;
   identities.set(ADMIN, { id: ADMIN, email: 'admin@example.com', status: 'active', fullName: 'Admin' });
   identities.set(USER, { id: USER, email: 'user@example.com', status: 'active', fullName: 'User One' });
   identities.set(OTHER, { id: OTHER, email: 'other@example.com', status: 'active', fullName: null });
@@ -260,6 +282,23 @@ describe('login as user', () => {
     expect(sessions.get(userToken)?.revoked).toBe(true);
   });
 
+  it('an admin check that cannot be made closes nothing: going back can be tried again', async () => {
+    const jar: Jar = { gs_session: 'admin-token' };
+    tokens.set('t7', { targetUserId: USER, createdBy: ADMIN, used: false });
+    await call('POST', '/api/auth/impersonate', jar, { token: 't7' });
+    const userToken = jar.gs_session;
+
+    adminLookupDown = true;
+    expect((await call('GET', '/api/auth/session', jar)).json.user.id).toBe(USER);
+    expect((await call('POST', '/api/auth/impersonate/stop', jar, {})).status).toBe(500);
+    expect(jar).toMatchObject({ gs_session: userToken, gs_impersonator: 'admin-token' });
+    expect(sessions.get(userToken)?.revoked).toBe(false);
+
+    adminLookupDown = false;
+    expect((await call('POST', '/api/auth/impersonate/stop', jar, {})).json).toMatchObject({ restored: true });
+    expect(jar.gs_session).toBe('admin-token');
+  });
+
   it('stop without an impersonation leaves a normal session alone', async () => {
     const jar: Jar = { gs_session: 'admin-token' };
     expect((await call('POST', '/api/auth/impersonate/stop', jar, {})).status).toBe(400);
@@ -273,5 +312,50 @@ describe('login as user', () => {
     await call('POST', '/api/auth/logout', jar, {});
     expect(jar.gs_session).toBeUndefined();
     expect(jar.gs_impersonator).toBeUndefined();
+  });
+
+  describe('the parked admin session never outlives the impersonation in the browser', () => {
+    async function impersonate(): Promise<Jar> {
+      const jar: Jar = { gs_session: 'admin-token' };
+      tokens.set('p', { targetUserId: USER, createdBy: ADMIN, used: false });
+      await call('POST', '/api/auth/impersonate', jar, { token: 'p' });
+      expect(jar.gs_impersonator).toBe('admin-token');
+      return jar;
+    }
+
+    it('someone else signs in there: they are nobody\'s impersonation, and there is no way back to the admin', async () => {
+      identities.get(OTHER)!.passwordHash = 'hash of pass-word-1';
+      const jar = await impersonate();
+
+      const login = await call('POST', '/api/auth/login', jar, { email: 'other@example.com', password: 'pass-word-1' });
+      expect(login.status).toBe(200);
+      expect(jar.gs_impersonator).toBeUndefined();
+      const theirs = jar.gs_session;
+      expect(sessions.get(theirs)?.userId).toBe(OTHER);
+
+      const session = await call('GET', '/api/auth/session', jar);
+      expect(session.json.user.id).toBe(OTHER);
+      expect(session.json.impersonator).toBeUndefined();
+      expect((await call('POST', '/api/auth/impersonate/stop', jar, {})).status).toBe(400);
+      expect(jar.gs_session).toBe(theirs);
+    });
+
+    it('the user\'s session ended: the browser that shows the login page holds no admin session', async () => {
+      const jar = await impersonate();
+      sessions.get(jar.gs_session)!.revoked = true;
+
+      expect((await call('GET', '/api/auth/session', jar)).json).toEqual({ user: null });
+      expect(jar.gs_impersonator).toBeUndefined();
+      expect((await call('POST', '/api/auth/impersonate/stop', jar, {})).status).toBe(400);
+    });
+
+    it('signing out everywhere with a session that already ended drops it too', async () => {
+      const jar = await impersonate();
+      sessions.get(jar.gs_session)!.revoked = true;
+
+      expect((await call('POST', '/api/auth/logout-all', jar, {})).status).toBe(401);
+      expect(jar.gs_session).toBeUndefined();
+      expect(jar.gs_impersonator).toBeUndefined();
+    });
   });
 });

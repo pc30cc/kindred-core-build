@@ -32,6 +32,7 @@ import type {
   Workspace,
   WorkspaceMember,
 } from './types'
+import { accountGeneration } from '@/lib/accountData'
 
 /** Every way a request can fail, in the terms the UI reacts to — the same four the iOS app has. */
 export class ApiError extends Error {
@@ -57,7 +58,11 @@ export function setUnauthorizedHandler(handler: () => void): void {
 }
 
 async function call<T>(req: ApiRequest, { signOutOn401 = true } = {}): Promise<T> {
+  const account = accountGeneration()
   const result = (await window.webyar.api.request<T>(req)) as ApiResult<T>
+  // The answer to someone who has signed out since: it must not reach the next person's lists,
+  // drafts or session, and the screen that asked is gone, so nobody is told.
+  if (account !== accountGeneration()) return new Promise<never>(() => undefined)
   if (result.ok) return result.data
   if (result.kind === 'unauthorized' && signOutOn401) onUnauthorized?.()
   throw new ApiError(result.kind, result.status, result.message, result.body)
@@ -73,12 +78,13 @@ const FILE_TIMEOUT_MS = 10 * 60_000
 
 export type InboxFilter = 'open' | 'needsHuman' | 'pending' | 'ai' | 'resolved' | 'spam'
 
-function queueOf(filter: InboxFilter): { queue: string; status?: string; needsHuman?: string } {
+function queueOf(filter: InboxFilter): { queue: string; status?: string; needs_human?: string } {
   switch (filter) {
     case 'open':
       return { queue: 'main', status: 'open' }
     case 'needsHuman':
-      return { queue: 'main', status: 'open', needsHuman: 'true' }
+      // Every status but closed, as the count beside it.
+      return { queue: 'main', status: 'open,pending,resolved', needs_human: 'true' }
     case 'pending':
       return { queue: 'main', status: 'pending' }
     case 'resolved':
@@ -160,8 +166,9 @@ export const api = {
       } else throw e
     }
   },
-  aiSayNow: (conversationId: string, body: string, voice: 'specialist' | 'assistant') =>
-    send('POST', `/api/ai-agent/conversations/${conversationId}/ai-say-now`, { body, attribution: voice }),
+  /** The model writes the message before the server answers, hence the wait; `key` makes a repeat safe. */
+  aiSayNow: (conversationId: string, body: string, voice: 'specialist' | 'assistant', key: string) =>
+    send('POST', `/api/ai-agent/conversations/${conversationId}/ai-say-now`, { body, attribution: voice, client_message_id: key }, undefined, 90_000),
   workspaceMembers: async (workspaceId: string) =>
     (await get<{ members: WorkspaceMember[] }>('/api/workspace-members', { workspaceId })).members,
   notes: async (conversationId: string, workspaceId: string) =>
@@ -204,7 +211,9 @@ export const api = {
   // Calls on a conversation
   inviteToCall: async (conversationId: string, workspaceId: string, channel: CallChannel) =>
     (await post<{ invitation: CallInvitation }>('/api/call-invitations', { workspace_id: workspaceId, conversation_id: conversationId, channel })).invitation,
-  cancelInvitation: (id: string) => send('POST', `/api/call-invitations/${id}/cancel`),
+  /** The invitation as it really is: `joined` when the visitor accepted before the withdrawal reached the server. */
+  cancelInvitation: async (id: string) =>
+    (await call<{ invitation?: CallInvitation | null } | null>({ method: 'POST', path: `/api/call-invitations/${id}/cancel`, timeoutMs: 8000 }))?.invitation ?? null,
   invitation: async (id: string) => (await get<{ invitation: CallInvitation }>(`/api/call-invitations/${id}`)).invitation,
   callToken: (callSessionId: string, displayName?: string | null) =>
     // `display_name` is optional but not nullable server-side: sending `null`
@@ -271,12 +280,16 @@ export const api = {
 
   // Account
   account: () => get<Account>('/api/account/me'),
-  async updateProfile(fullName: string | null, preferredLocale: string | null): Promise<Account> {
-    await send('PATCH', '/api/account/me', { full_name: fullName, preferred_locale: preferredLocale })
+  async updateProfile(fullName: string | null): Promise<Account> {
+    // Only what changed: a null here clears a field, so the saved language is never named.
+    await send('PATCH', '/api/account/me', { full_name: fullName })
     return api.account()
   },
-  uploadAvatar: async (data: Uint8Array, contentType: string, fileName: string | null) =>
-    (await post<{ profile?: AccountProfile | null }>('/api/account/avatar', { data: toBase64(data), contentType, fileName }, FILE_TIMEOUT_MS)).profile ?? null,
+  /** The profile with its new photo, read again because the upload answers without it; null when that read failed. */
+  async uploadAvatar(data: Uint8Array, contentType: string, fileName: string | null): Promise<AccountProfile | null> {
+    await send('POST', '/api/account/avatar', { data: toBase64(data), contentType, fileName }, undefined, FILE_TIMEOUT_MS)
+    return api.account().then((a) => a.profile ?? null, () => null)
+  },
   deleteAvatar: () => send('DELETE', '/api/account/avatar'),
   sessions: () => get<{ sessions: AccountSession[]; current_session_id?: string | null }>('/api/account/security/sessions'),
   revokeSession: (id: string) => send('DELETE', `/api/account/security/sessions/${id}`),

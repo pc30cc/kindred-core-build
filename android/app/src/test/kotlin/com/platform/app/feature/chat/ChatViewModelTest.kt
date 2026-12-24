@@ -3,8 +3,13 @@ package com.platform.app.feature.chat
 import com.platform.app.core.model.CannedResponse
 import com.platform.app.core.model.CannedText
 import com.platform.app.core.model.InboxFilter
+import com.platform.app.core.net.ApiError
 import com.platform.app.core.net.SampleApi
 import com.platform.app.core.net.ServerApi
+import com.platform.app.core.sync.UnsentStore
+import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import com.platform.app.i18n.Language
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -212,6 +217,93 @@ class ChatViewModelTest {
                 CannedResponse(id = "cr-$query", shortcut = query, title = query, body = query, locale = locale),
             )
         }
+    }
+
+    // MARK: - Files that did not go
+
+    /** The scripted server, refusing every upload when told. */
+    private class UploadApi : com.platform.app.testing.ScriptedApi() {
+        var failing = true
+        val uploads = mutableListOf<ByteArray>()
+
+        override suspend fun uploadAttachment(
+            conversationId: String?,
+            workspaceId: String,
+            fileName: String,
+            mimeType: String,
+            bytes: ByteArray,
+        ): String {
+            uploads += bytes
+            delay(200)
+            if (failing) throw ApiError.Transport()
+            return "att-1"
+        }
+    }
+
+    private val note = ByteArray(16) { it.toByte() }
+
+    @Test
+    fun `a voice note whose upload failed is kept whole, and Retry sends it`() = runTest(dispatcher) {
+        val api = UploadApi()
+        api.seed("c-1", 3)
+        val chat = ChatViewModel(api) { Language.EN }
+        chat.open("c-1", "ws-1")
+        testScheduler.advanceUntilIdle()
+
+        chat.sendAttachment(note, "voice-note.m4a", "audio/mp4")
+        testScheduler.advanceUntilIdle()
+        assertTrue(chat.unsentFile.value?.bytes.contentEquals(note))
+        assertEquals(false, chat.sending.value)
+        assertTrue(chat.notice.value != null)
+
+        api.failing = false
+        chat.retryFile()
+        testScheduler.advanceUntilIdle()
+        assertEquals(null, chat.unsentFile.value)
+        assertEquals(2, api.uploads.size)
+        assertEquals("att-1", (chat.chat.value as ChatState.Loaded).messages.last().attachments?.single()?.id)
+    }
+
+    @Test
+    fun `a file refused for the length of its caption is kept too, and can be thrown away`() = runTest(dispatcher) {
+        val api = UploadApi()
+        api.seed("c-1", 3)
+        val chat = ChatViewModel(api) { Language.EN }
+        chat.open("c-1", "ws-1")
+        testScheduler.advanceUntilIdle()
+
+        chat.setDraft("a".repeat(MAX_BODY_CHARS + 1))
+        chat.sendAttachment(note, "voice-note.m4a", "audio/mp4")
+        testScheduler.advanceUntilIdle()
+        assertEquals(0, api.uploads.size)
+        assertTrue(chat.unsentFile.value != null)
+
+        chat.discardFile()
+        testScheduler.advanceUntilIdle()
+        assertEquals(null, chat.unsentFile.value)
+    }
+
+    @Test
+    fun `an upload that fails after the chat was left is offered at its next opening`() = runTest(dispatcher) {
+        val api = UploadApi()
+        api.seed("c-1", 3)
+        api.seed("c-2", 3)
+        val appScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val unsent = UnsentStore()
+        fun visit(id: String) = ChatViewModel(api, outlive = appScope, unsent = unsent) { Language.EN }.also {
+            it.open(id, "ws-1")
+            testScheduler.advanceUntilIdle()
+        }
+
+        val chat = visit("c-1")
+        val owner = ViewModelStore().apply { put("chat", chat) }
+        chat.sendAttachment(note, "voice-note.m4a", "audio/mp4")
+        testScheduler.advanceTimeBy(50)
+        owner.clear()
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(null, visit("c-2").unsentFile.value)
+        assertTrue(visit("c-1").unsentFile.value?.bytes.contentEquals(note))
     }
 
     // MARK: - Pages (docs/operations/THREAD_PAGING_APPS.md)

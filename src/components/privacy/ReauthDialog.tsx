@@ -2,7 +2,7 @@
  * Re-auth prompt for high-impact privacy actions.
  * Calls /api/privacy/reauth and returns the issued token to the parent.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from '@/components/ui/dialog';
@@ -25,6 +25,8 @@ export function ReauthDialog({ open, onOpenChange, onConfirmed, description }: P
   const { t } = useTranslation();
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  // However it was closed (Cancel included), it opens empty the next time.
+  useEffect(() => { if (!open) setPassword(''); }, [open]);
 
   const submit = async () => {
     if (!password) return;
@@ -32,7 +34,6 @@ export function ReauthDialog({ open, onOpenChange, onConfirmed, description }: P
     try {
       const { token } = await reauthWithPassword(password);
       onConfirmed(token);
-      setPassword('');
       onOpenChange(false);
     } catch (e: any) {
       toast({

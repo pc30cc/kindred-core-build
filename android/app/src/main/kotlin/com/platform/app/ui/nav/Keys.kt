@@ -96,6 +96,8 @@ sealed interface Screen : NavKey {
     val mode: String? = null,
     /** The mailbox it is written from; null for the workspace's default one. */
     val mailbox: String? = null,
+    /** The folder the thread was opened from: Spam and Trash show messages the inbox does not. */
+    val folder: String? = null,
 ) : Screen {
     override val tab get() = AppTab.INBOX
 }

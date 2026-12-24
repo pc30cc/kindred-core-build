@@ -1,12 +1,14 @@
 import { useEffect } from 'react'
-import { api } from '@/api/client'
+import { api, ApiError } from '@/api/client'
 import type { InboxRealtimeEvent } from '@/api/types'
 import { realtimeAllowed, setRealtimeConnected } from './pollBudget'
 
 /**
  * Fired on `window` for every message or operator event in the workspace, so
  * anything that polls (the inbox list, the open thread, the notifier) can
- * refresh at once instead of waiting for its next tick.
+ * refresh at once instead of waiting for its next tick. Also fired, without a
+ * detail, when the subscription begins and when it is lost: what was published
+ * meanwhile never arrives, and each poller takes up the cadence that now holds.
  */
 export const INBOX_EVENT = 'webyar:inbox'
 
@@ -29,6 +31,8 @@ export function useInboxRealtime(workspaceId: string | null): void {
     let ws: WebSocket | null = null
     let timer: ReturnType<typeof setTimeout> | undefined
     let attempt = 0
+    /** Subscribed, and its loss not said yet: a renewal that fails loses the socket before it as well. */
+    let live = false
     const seen = new Set<string>()
 
     const later = (ms: number, intent: 'refresh' | 'reconnect') => {
@@ -63,8 +67,10 @@ export function useInboxRealtime(workspaceId: string | null): void {
         channel = sub.channel
         subToken = sub.token
         expiresAt = Math.min(conn.expires_at ?? Infinity, sub.expires_at ?? Infinity)
-      } catch {
-        retry()
+      } catch (e) {
+        // A role without an Inbox is refused the channel (403): polling carries on, and the role may change.
+        if (e instanceof ApiError && e.status === 403) later(POLICY_RETRY_MS, 'reconnect')
+        else retry()
         return
       }
       if (cancelled) return
@@ -101,7 +107,9 @@ export function useInboxRealtime(workspaceId: string | null): void {
           }
           if (frame.id === 2 && frame.subscribe) {
             attempt = 0
+            live = true
             setRealtimeConnected(true)
+            window.dispatchEvent(new CustomEvent(INBOX_EVENT))
             console.warn('[realtime] subscribed', channel)
             // setTimeout fires at once past ~24.8 days, so a long-lived token is renewed daily instead.
             if (Number.isFinite(expiresAt)) later(Math.min(86_400_000, Math.max(10_000, expiresAt - Date.now() - REFRESH_LEAD_MS)), 'refresh')
@@ -127,6 +135,8 @@ export function useInboxRealtime(workspaceId: string | null): void {
         if (ws !== socket || cancelled) return
         ws = null
         setRealtimeConnected(false)
+        if (live) window.dispatchEvent(new CustomEvent(INBOX_EVENT))
+        live = false
         console.warn('[realtime] closed')
         retry()
       }

@@ -316,7 +316,8 @@ const sendSchema = z.object({
   to: boundedArray(z.string().email(), 100, 1),
   cc: boundedArray(z.string().email(), 100).optional(),
   bcc: boundedArray(z.string().email(), 100).optional(),
-  subject: z.string().min(1).max(500),
+  // May be empty: a mail without a subject is a legal one, new or answered.
+  subject: z.string().max(500),
   text_body: z.string().min(1).max(200_000),
   html_body: z.string().max(500_000).nullable().optional(),
   attachments: boundedArray(z.object({

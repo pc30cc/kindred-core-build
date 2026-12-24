@@ -322,8 +322,18 @@ export function nationalDigits(input: string): string {
     .replace(/\D/g, '');
 }
 
-/** The E.164 number for a country and what was typed after it (`TR`, `0530 123 45 83` → `+905301234583`). */
+/** Whether what was typed starts as a whole international number (`+…` or `00…`), not a national one. */
+export function startsInternational(input: string): boolean {
+  return input.trim().startsWith('+') || nationalDigits(input).startsWith('00');
+}
+
+/**
+ * The E.164 number for a country and what was typed after it (`TR`,
+ * `0530 123 45 83` → `+905301234583`). Empty while an international prefix is
+ * being typed: a calling code never goes after another one.
+ */
 export function toE164(country: DialCountry, nationalInput: string): string {
+  if (startsInternational(nationalInput)) return '';
   const all = nationalDigits(nationalInput);
   const digits = country.trunkZero ? all.replace(/^0+/, '') : all;
   return digits ? `+${country.dial}${digits}` : '';
@@ -337,6 +347,7 @@ export function nationalLength(country: DialCountry, nationalInput: string): num
 
 /** Whether the national part has a possible length for the country. */
 export function isPossibleNational(country: DialCountry, nationalInput: string): boolean {
+  if (startsInternational(nationalInput)) return false;
   const length = nationalLength(country, nationalInput);
   return length >= country.minLength && length <= country.maxLength && country.dial.length + length <= 15;
 }

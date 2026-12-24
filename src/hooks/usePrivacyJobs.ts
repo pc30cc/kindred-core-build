@@ -35,7 +35,8 @@ export function useCancelPrivacyJob() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => cancelJob(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['privacy-jobs'] }),
+    // On a refusal too: the job has moved on, and the list shows to what.
+    onSettled: () => qc.invalidateQueries({ queryKey: ['privacy-jobs'] }),
   });
 }
 

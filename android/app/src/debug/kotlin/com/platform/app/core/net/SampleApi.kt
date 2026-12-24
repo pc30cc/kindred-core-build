@@ -1786,7 +1786,6 @@ class SampleApi : ServerApi {
                     body = null,
                     createdAt = ago(2800),
                     senderType = "contact",
-                    senderName = "علی رضایی",
                     attachmentKind = "image",
                 ),
                 unreadCount = 0,

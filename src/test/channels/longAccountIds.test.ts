@@ -45,7 +45,8 @@ vi.mock('../../../worker/channels/botApi.js', () => ({
 }));
 vi.mock('../../../channels/providers/x/client.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  pollDmEvents: async () => provider.dms,
+  // The client answers oldest first.
+  pollDmEvents: async () => ({ newest: [...provider.dms].reverse(), older: [], cutShort: false }),
 }));
 
 const setup = await import('../../../server/services/channels/telegram/setup.js');
@@ -90,7 +91,8 @@ describe('a provider account id longer than a JavaScript number holds', () => {
     const integration = integrationOf('x');
     expect(await connect(integration, xCredential('user-token'))).toMatchObject({ status: 'succeeded' });
     expect(db.integration(integration.id)!.external_account_id).toBe(X_ID);
-    expect(db.jobs.find((job) => job.job_type === 'x_poll_dm_events')!.payload).toEqual({ self_user_id: X_ID });
+    expect(db.jobs.find((job) => job.job_type === 'x_poll_dm_events')!.payload)
+      .toEqual({ self_user_id: X_ID, since: expect.any(String), last_event_id: null });
 
     provider.dms = [dm('2', X_ID, 'our own reply'), dm('1', '42', 'a customer question')];
     await __channelsWorkerTesting.processBatch();
@@ -131,7 +133,7 @@ describe('a provider account id longer than a JavaScript number holds', () => {
     await __channelsWorkerTesting.processBatch();
     expect(inbound.processed.map((message) => message.text)).toEqual(['a customer question']);
     expect(db.jobs.filter((job) => job.job_type === 'x_poll_dm_events' && job.status === 'pending').map((job) => job.payload))
-      .toEqual([{ self_user_id: X_ID }]);
+      .toEqual([{ self_user_id: X_ID, since: null, last_event_id: '2' }]);
     expect(db.integration(integration.id)!.external_account_id).toBe(X_ID);
   });
 
@@ -141,7 +143,7 @@ describe('a provider account id longer than a JavaScript number holds', () => {
     await storePluginSecret(config, 'inst-1', botProvider('x').secretKeys.live, 'not a credential envelope');
     await __channelsWorkerTesting.processBatch();
     expect(db.jobs.filter((job) => job.job_type === 'x_poll_dm_events' && job.status === 'pending').map((job) => job.payload))
-      .toEqual([{ self_user_id: X_ID }]);
+      .toEqual([{ self_user_id: X_ID, since: expect.any(String), last_event_id: null }]);
   });
 
   it('a connect that reports no account id is refused', async () => {

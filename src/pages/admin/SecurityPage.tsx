@@ -116,12 +116,11 @@ export default function AdminSecurityPage() {
         actions={<StatusPill tone="success" icon={Activity}>{t('admin.security.liveMonitoring')}</StatusPill>}
       />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatTile icon={XCircle} tone="danger" label={t('admin.security.stats.failedLogins')} value={stats?.failed_logins_24h ?? '—'} loading={statsLoading} />
         <StatTile icon={Clock} tone="warning" label={t('admin.security.stats.rateLimited')} value={stats?.rate_limited_24h ?? '—'} loading={statsLoading} />
-        <StatTile icon={Shield} tone="violet" label={t('admin.security.stats.captchaFailed')} value={stats?.captcha_failed_24h ?? '—'} loading={statsLoading} />
         <StatTile icon={Ban} tone="sky" label={t('admin.security.stats.blockedIps')} value={stats?.blocked_ips ?? '—'} loading={statsLoading} />
-        <StatTile icon={AlertTriangle} tone="info" className="col-span-2 md:col-span-1" label={t('admin.security.stats.unresolved')} value={stats?.unresolved_events ?? '—'} loading={statsLoading} />
+        <StatTile icon={AlertTriangle} tone="info" label={t('admin.security.stats.unresolved')} value={stats?.unresolved_events ?? '—'} loading={statsLoading} />
       </div>
 
       {stats && (stats.brute_force_24h > 0 || stats.abuse_detected_24h > 0 || stats.critical_events_24h > 0) && (

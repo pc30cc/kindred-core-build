@@ -9,6 +9,7 @@ import { toast } from '@/hooks/use-toast';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { lastSyncFailure } from '@/pages/app/ai-agent/syncErrorText';
 import { FileText, Loader2, RefreshCw, Pause, Play, Trash2, Upload, AlertTriangle, Eye, ScrollText, Search } from 'lucide-react';
 
 const ACCEPT = '.txt,.md,.markdown,.csv,.pdf,text/plain,text/markdown,text/csv,application/pdf';
@@ -71,9 +72,10 @@ export default function KnowledgeFilesTab() {
     return codes.map((code) => tr(`warning.${code}`, code)).join(' ');
   }
 
-  async function refresh() {
+  /** `quiet`: a look in the background, which leaves the list up and says nothing when it fails. */
+  async function refresh({ quiet = false } = {}) {
     if (!wsId) return;
-    setLoading(true);
+    if (!quiet) setLoading(true);
     try {
       const [r, l] = await Promise.all([
         aiAgentApi.listAiFiles(wsId),
@@ -82,8 +84,8 @@ export default function KnowledgeFilesTab() {
       setItems(r.items || []);
       setLimits(l);
     } catch (e: any) {
-      toast({ title: tr('loadFailed', 'Failed to load'), description: e?.message, variant: 'destructive' });
-    } finally { setLoading(false); }
+      if (!quiet) toast({ title: tr('loadFailed', 'Failed to load'), description: e?.message, variant: 'destructive' });
+    } finally { if (!quiet) setLoading(false); }
   }
   useEffect(() => { refresh(); /* eslint-disable-next-line */ }, [wsId]);
 
@@ -94,7 +96,7 @@ export default function KnowledgeFilesTab() {
       return s.status === 'syncing' || m.job_status === 'queued' || m.job_status === 'running';
     });
     if (!hasPending) return;
-    const timer = setInterval(() => { refresh(); }, 4000);
+    const timer = setInterval(() => { refresh({ quiet: true }); }, 4000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items]);
@@ -292,6 +294,8 @@ export default function KnowledgeFilesTab() {
             const m = (s.metadata || {}) as any;
             const statusVariant: any = s.status === 'active' ? 'default' : s.status === 'failed' ? 'destructive' : 'secondary';
             const jobStatus = m.job_status as string | undefined;
+            const pending = jobStatus === 'queued' || jobStatus === 'running';
+            const failure = pending ? null : lastSyncFailure(t, { status: s.status, last_error: s.last_error || m.parse_error });
             return (
               <Card key={s.id}>
                 <CardContent className="p-4 flex items-center gap-3">
@@ -311,9 +315,9 @@ export default function KnowledgeFilesTab() {
                       {fmtBytes(m.size_bytes)} · {tr('chunks', '{{count}} chunks', { count: String((s as any).chunks_created ?? 0) })} · {tr('embedded', '{{count}} embedded', { count: String((s as any).embedded_chunks ?? 0) })}
                       {s.last_synced_at ? ` · ${tr('indexedAt', 'indexed {{date}}', { date: new Date(s.last_synced_at).toLocaleString() })}` : ''}
                     </p>
-                    {(s.last_error || m.parse_error) && (
+                    {failure && (
                       <p className="text-[11px] text-destructive mt-1 flex items-center gap-1">
-                        <AlertTriangle className="h-3 w-3" /> {errorLabel(s.last_error || m.parse_error)}
+                        <AlertTriangle className="h-3 w-3" /> {failure}
                       </p>
                     )}
                     {Array.isArray(m.warnings) && m.warnings.length > 0 && (

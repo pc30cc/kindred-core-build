@@ -31,6 +31,7 @@ import com.platform.app.core.model.get
 import com.platform.app.core.model.string
 import com.platform.app.i18n.Format
 import com.platform.app.i18n.Language
+import com.platform.app.i18n.Str
 import com.platform.app.i18n.StrAndroid
 import com.platform.app.ui.A11y
 import com.platform.app.ui.components.Glyph
@@ -257,6 +258,18 @@ internal fun RequesterCardView(card: RequesterCard, language: Language, modifier
     }
 }
 
+/**
+ * Used / limit, both with the reader's own unit word. The row is laid out left
+ * to right, so each amount is isolated: without the marks a Persian unit goes
+ * to the far side of the other number.
+ */
+internal fun storageText(ws: RequesterCard.Workspace, language: Language): String {
+    val used = "\u2068${Format.fileSize(ws.storageBytes, language)}\u2069"
+    val limit = ws.storageLimitMb ?: return used
+    return if (limit < 0) "$used / ∞"
+    else "$used / \u2068${Format.number(limit, language)} ${Str.unitMegabytes(language)}\u2069"
+}
+
 @Composable
 private fun WorkspaceBlock(ws: RequesterCard.Workspace, language: Language) {
     Surface(
@@ -319,8 +332,6 @@ private fun WorkspaceBlock(ws: RequesterCard.Workspace, language: Language) {
             renewal?.let {
                 Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            val storage = Format.fileSize(ws.storageBytes, language) +
-                (ws.storageLimitMb?.let { if (it < 0) " / ∞" else " / ${Format.number(it, language)} MB" } ?: "")
             listOfNotNull(
                 StrAndroid.requesterOperators(language) to metered(ws.operators, language),
                 StrAndroid.requesterConversations(language) to metered(ws.conversations, language),
@@ -328,7 +339,7 @@ private fun WorkspaceBlock(ws: RequesterCard.Workspace, language: Language) {
                 StrAndroid.requesterContacts(language) to metered(ws.contacts, language),
                 ws.aiMonthlyCreditIrr?.let { StrAndroid.requesterAiMonthlyCredit(language) to Format.rial(it, language) },
                 StrAndroid.requesterMessages(language) to Format.number(ws.messages, language),
-                StrAndroid.requesterStorage(language) to storage,
+                StrAndroid.requesterStorage(language) to storageText(ws, language),
             ).forEach { (label, value) ->
                 Row(Modifier.fillMaxWidth()) {
                     Text(

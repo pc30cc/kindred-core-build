@@ -13,9 +13,12 @@ import com.platform.app.core.net.ApiError
 import com.platform.app.core.net.SampleApi
 import com.platform.app.core.net.ServerApi
 import com.platform.app.i18n.Language
+import com.platform.app.core.sync.EmailSignal
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -103,6 +106,65 @@ class EmailComposeTest {
         assertTrue(EmailComposeViewModel.isAddress("sara.k+support@mail.example.com"))
         assertFalse(EmailComposeViewModel.isAddress("sara@"))
         assertFalse(EmailComposeViewModel.isAddress("not an address"))
+    }
+
+    @Test
+    fun `an answer is written to the last mail, not to the draft under it`() {
+        val draft = EmailMessageView(
+            id = "m-2",
+            direction = "outbound",
+            fromAddress = mailbox,
+            toAddresses = listOf(EmailAddress("other@example.com")),
+            textBody = "Half a sentence",
+            deliveryStatus = "draft",
+        )
+        val all = EmailComposeViewModel.prefill(EmailReplyMode.REPLY_ALL, thread, messages + draft, mailbox, Language.EN)
+        assertEquals(listOf("cfo@example.com"), all.cc)
+        val forward = EmailComposeViewModel.prefill(EmailReplyMode.FORWARD, thread, messages + draft, mailbox, Language.EN)
+        assertTrue(forward.body.contains("Please find the invoice attached."))
+        assertFalse(forward.body.contains("Half a sentence"))
+    }
+
+    /** Nobody has written in yet: the server names only the sender, which is the mailbox itself. */
+    @Test
+    fun `a thread nobody has answered is followed up with whoever it went to`() {
+        val sentOnly = listOf(
+            EmailMessageView(
+                id = "m-1",
+                direction = "outbound",
+                fromAddress = "Shop <$mailbox>",
+                toAddresses = listOf(EmailAddress("Deniz <deniz@example.com>"), EmailAddress("ali@example.com"), EmailAddress(mailbox)),
+                ccAddresses = listOf(EmailAddress("cfo@example.com")),
+                textBody = "Our offer.",
+            ),
+        )
+        val ours = thread.copy(participants = listOf(EmailAddress(mailbox)))
+        val reply = EmailComposeViewModel.prefill(EmailReplyMode.REPLY, ours, sentOnly, mailbox, Language.EN)
+        assertEquals(listOf("deniz@example.com", "ali@example.com"), reply.to)
+        assertTrue(reply.cc.isEmpty())
+        val all = EmailComposeViewModel.prefill(EmailReplyMode.REPLY_ALL, ours, sentOnly, mailbox, Language.EN)
+        assertEquals(listOf("deniz@example.com", "ali@example.com"), all.to)
+        assertEquals(listOf("cfo@example.com"), all.cc)
+        // Once somebody wrote in, the answer is theirs, whatever we sent after.
+        assertTrue(EmailComposeViewModel.sentTo(messages + sentOnly, mailbox).isEmpty())
+    }
+
+    /** Spam and Trash show messages the inbox does not: the mail answered is read where it was opened. */
+    @Test
+    fun `an answer from Spam reads the thread in Spam`() = runTest(dispatcher) {
+        val asked = mutableListOf<Pair<String?, String?>>()
+        val real = SampleApi()
+        val api = object : ServerApi by real {
+            override suspend fun emailThread(workspaceId: String, threadId: String, mailbox: String?, mailFolder: String?) =
+                real.emailThread(workspaceId, threadId).also { asked += mailbox to mailFolder }
+        }
+        val model = EmailComposeViewModel(api) { Language.EN }
+        model.start("ws-1", "t-1", EmailReplyMode.REPLY, mailbox, "gmail", "spam")
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(listOf<Pair<String?, String?>>("gmail" to "spam"), asked)
+        assertTrue(model.form.value.ready)
+        assertTrue(model.form.value.to.isNotEmpty())
     }
 
     // MARK: - Sending
@@ -360,6 +422,55 @@ class EmailComposeTest {
         email.selectFolder(EmailFolder.STARRED)
         testScheduler.advanceUntilIdle()
         assertEquals(EmailFolder.STARRED to null, api.asked.last())
+    }
+
+    /** A mailbox whose Unread filter answers when the test says so. */
+    private class SlowFilterApi(private val real: SampleApi = SampleApi()) : ServerApi by real {
+        val filtered = mutableListOf<CompletableDeferred<EmailThreadsResponse>>()
+        private fun row(id: String, at: Long, read: Boolean) =
+            EmailThreadSummary(id, lastMessageAt = java.time.Instant.ofEpochSecond(at), isRead = read)
+        val unread = EmailThreadsResponse(listOf(row("new", 300, read = false)))
+        override suspend fun emailThreadsPage(
+            workspaceId: String,
+            folder: EmailFolder,
+            search: String?,
+            before: String?,
+            mailbox: String?,
+            mailFolder: String?,
+        ): EmailThreadsResponse =
+            if (folder == EmailFolder.INBOX) {
+                EmailThreadsResponse(listOf(row("new", 300, read = false), row("old", 200, read = true)), nextBefore = "all-2")
+            } else {
+                CompletableDeferred<EmailThreadsResponse>().also { filtered += it }.await()
+            }
+    }
+
+    /** Switches to Unread, and has a change signal ask again before the first answer is here. */
+    private fun TestScope.filterThenSignal(answer: (CompletableDeferred<EmailThreadsResponse>, SlowFilterApi) -> Unit): EmailInboxViewModel {
+        val api = SlowFilterApi()
+        val email = EmailInboxViewModel(api) { Language.EN }
+        email.bind("ws-1")
+        testScheduler.advanceUntilIdle()
+        email.selectFolder(EmailFolder.UNREAD)
+        email.onSignal(EmailSignal("ws-1", null, null))
+        testScheduler.advanceUntilIdle()
+        assertEquals(2, api.filtered.size)
+        answer(api.filtered.last(), api)
+        testScheduler.advanceUntilIdle()
+        return email
+    }
+
+    @Test
+    fun `a filter lists only its own rows, also when a change is read meanwhile`() = runTest(dispatcher) {
+        val email = filterThenSignal { page, api -> page.complete(api.unread) }
+        assertEquals(listOf("new"), (email.state.value as EmailInboxState.Loaded).threads.map { it.id })
+        assertFalse(email.hasMore)
+    }
+
+    @Test
+    fun `a filter that could not be read says so, also when a change is read meanwhile`() = runTest(dispatcher) {
+        val email = filterThenSignal { page, _ -> page.completeExceptionally(ApiError.Server(500, null)) }
+        assertTrue(email.state.value is EmailInboxState.Failed)
     }
 
     @Test

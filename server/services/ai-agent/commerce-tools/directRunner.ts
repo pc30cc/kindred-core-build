@@ -28,6 +28,7 @@ import { getOpenCartPolicy } from '../../commerce/opencartPolicy.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
+import { patchConversationMetadata } from '../../conversationMetadata.js';
 import { resolveConversationVisitor } from '../../commerce/conversationVisitor.js';
 import type { ReadOnlyToolResult } from '../actions/readOnly.js';
 import {
@@ -52,8 +53,8 @@ import { flushCommerceToolAudit, type CommerceToolAuditRow } from '../../commerc
 import { buildSearchTerms } from '../../commerce/productIndex.js';
 import { publicCache, liveSingleFlight, PUBLIC_TTL_MS } from '../../commerce/liveGuard.js';
 import { recordLiveRead } from '../../commerce/metrics.js';
-import { STORE_INFO_KEYWORDS, type CommerceIntent, type FollowUp } from './intent.js';
-import { MAX_COMMERCE_CALLS_PER_TURN, COMMERCE_TOOL_DEADLINE_MS } from './limits.js';
+import { STORE_INFO_KEYWORDS, priceLimitsForStore, type CommerceIntent, type FollowUp, type PriceLimits } from './intent.js';
+import { MAX_COMMERCE_CALLS_PER_TURN, COMMERCE_TOOL_DEADLINE_MS, OUTSIDE_PRICE_NOTE } from './limits.js';
 import { orderCardFromDirect, type OrderStatusCard } from './orderCard.js';
 
 /** Hard cap on the evidence bytes one turn adds to the prompt. */
@@ -89,6 +90,13 @@ export interface DirectStageResult {
   orderCard?: OrderStatusCard | null;
 }
 
+/** What one search asks the store; the prices in the currency the store shows. */
+interface SearchQuery {
+  terms: string[];
+  minPrice?: string;
+  maxPrice?: string;
+}
+
 interface CommerceRefs {
   v: 1;
   connection_id: string;
@@ -96,7 +104,7 @@ interface CommerceRefs {
   subject: string;
   last: 'products' | 'orders' | null;
   products: string[];
-  search: { terms: string[]; max_price?: string | null; category?: string | null; page: number; has_more: boolean } | null;
+  search: { terms: string[]; min_price?: string | null; max_price?: string | null; category?: string | null; page: number; has_more: boolean } | null;
   orders: string[];
   orders_page: number;
   orders_has_more: boolean;
@@ -124,6 +132,7 @@ function readRefs(metadata: unknown, connectionId: string, subject: string): Com
     search: Array.isArray(search.terms)
       ? {
         terms: search.terms.map(String).slice(0, 6),
+        min_price: typeof search.min_price === 'string' ? search.min_price : null,
         max_price: typeof search.max_price === 'string' ? search.max_price : null,
         page: Number(search.page) || 1,
         has_more: search.has_more === true,
@@ -270,10 +279,7 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
     return value;
   };
 
-  const searchFilters = (text: string, maxPrice?: string | null): { terms: string[]; maxPrice?: string } => ({
-    terms: buildSearchTerms(text).slice(0, 6),
-    ...(maxPrice ? { maxPrice } : {}),
-  });
+  const searchFilters = (text: string): SearchQuery => ({ terms: buildSearchTerms(text).slice(0, 6) });
 
   const addProducts = (tool: string, list: DirectProductSummary[], page: number, startIndex = 0) => {
     list.forEach((p, i) => {
@@ -290,7 +296,7 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
     if (p.url) allowedUrls.add(p.url);
   };
 
-  const addSearchMeta = (r: DirectSearchResult) => {
+  const addSearchMeta = (r: DirectSearchResult, outsidePrice: boolean) => {
     results.push({ name: 'commerce.search_meta', data: {
       source: 'live_store',
       page: r.page,
@@ -299,6 +305,7 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
       semantic_search: false,
       ...(r.unsupportedFilters.length ? { unsupported_filters: r.unsupportedFilters.join(';') } : {}),
       ...contextData(r.context),
+      ...(outsidePrice ? OUTSIDE_PRICE_NOTE : {}),
     } });
   };
 
@@ -317,15 +324,19 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
     return true;
   };
 
+  const rememberOrders = (list: DirectOrderSummary[], page: number, hasMore: boolean) => {
+    refs.orders = list.map((o) => o.externalId).slice(0, MAX_REF_IDS);
+    refs.orders_page = page;
+    refs.orders_has_more = hasMore;
+    refs.last = 'orders';
+  };
+
   const addOrders = (list: DirectOrderSummary[], page: number, hasMore: boolean) => {
     orderListRead = true;
     list.forEach((o, i) => results.push({ name: 'commerce.customer_orders', data: { n: i + 1, ...orderSummaryData(o) } }));
     if (!list.length) results.push({ name: 'commerce.customer_orders', data: { error_code: 'order_not_found', note: 'no_orders_in_this_store' } });
     results.push({ name: 'commerce.orders_meta', data: { source: 'live_store', page, has_more: hasMore } });
-    refs.orders = list.map((o) => o.externalId).slice(0, MAX_REF_IDS);
-    refs.orders_page = page;
-    refs.orders_has_more = hasMore;
-    refs.last = 'orders';
+    rememberOrders(list, page, hasMore);
   };
 
   const addOrderDetail = (o: DirectOrderDetail) => {
@@ -377,18 +388,56 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
     for (const rv of r.reviews) results.push({ name: 'commerce.review', data: { product: r.productName, author: rv.author, rating: rv.rating, date: rv.date, text: rv.text } });
   };
 
-  const search = async (filters: ReturnType<typeof searchFilters>, page: number, fresh = false) => {
+  const readSearch = (query: SearchQuery, page: number, fresh: boolean) => {
+    const q = { ...query, page, pageSize: DIRECT_PAGE_SIZE };
+    return publicRead('commerce.search_products', 'products.read', 'products', q, PUBLIC_TTL_MS.search, fresh, (c, ctx, onMeta) => c.searchDirect(ctx, q, { customer, language, onMeta }));
+  };
+
+  const search = async (query: SearchQuery, page: number, fresh = false, limits: { text?: string } & PriceLimits = {}) => {
     if (perms.products !== true) {
       results.push({ name: 'commerce.search_products', data: { error_code: 'commerce_permission_denied' } });
       return null;
     }
-    const q = { ...filters, page, pageSize: DIRECT_PAGE_SIZE };
-    const r = await publicRead('commerce.search_products', 'products.read', 'products', q, PUBLIC_TTL_MS.search, fresh, (c, ctx, onMeta) => c.searchDirect(ctx, q, { customer, language, onMeta }));
+    // Prices are compared in the currency the store shows. It is known from
+    // its last answer; before the first one the amounts go as they were said.
+    // When the answer shows they were not the right ones, the search is made
+    // once more. No limit where prices are not told.
+    const currencyKey = `${connection.id}|shown-currency|${customerKey}`;
+    const asked = (currency: string | undefined): SearchQuery => {
+      if (perms.prices === false) return { terms: query.terms };
+      const fit: PriceLimits = currency === undefined ? limits : priceLimitsForStore(limits, currency);
+      return {
+        ...query,
+        ...(fit.minPrice ? { minPrice: fit.minPrice.amountMinor } : {}),
+        ...(fit.maxPrice ? { maxPrice: fit.maxPrice.amountMinor } : {}),
+      };
+    };
+    const known = publicCache.get(currencyKey) as string | undefined;
+    let used = asked(known);
+    let r = await readSearch(used, page, fresh);
     if (!r) return null;
+    const shown = r.context?.currency || known || '';
+    if (shown && shown !== known) publicCache.set(currencyKey, shown, PUBLIC_TTL_MS.categories, 8);
+    const right = asked(shown);
+    if (stable(right) !== stable(used)) {
+      used = right;
+      r = await readSearch(used, page, fresh);
+      if (!r) return null;
+    }
+    // Nothing in that price range: the same products without it, said to be outside it.
+    let outside = false;
+    if (!r.products.length && page === 1 && (used.minPrice || used.maxPrice) && meta.storeCalls < MAX_COMMERCE_CALLS_PER_TURN) {
+      const any = await readSearch({ terms: used.terms }, page, fresh);
+      if (any?.products.length) {
+        r = any;
+        used = { terms: used.terms };
+        outside = true;
+      }
+    }
     addProducts('commerce.search_products', r.products, r.page, (r.page - 1) * DIRECT_PAGE_SIZE);
-    if (!r.products.length) results.push({ name: 'commerce.search_products', data: { error_code: 'product_not_found', searched_terms: (filters.terms ?? []).join(' ') } });
-    addSearchMeta(r);
-    refs.search = { terms: filters.terms ?? [], max_price: 'maxPrice' in filters ? filters.maxPrice ?? null : null, page: r.page, has_more: r.hasMore };
+    if (!r.products.length) results.push({ name: 'commerce.search_products', data: { error_code: 'product_not_found', searched_terms: used.terms.join(' ') } });
+    addSearchMeta(r, outside);
+    refs.search = { terms: used.terms, min_price: used.minPrice ?? null, max_price: used.maxPrice ?? null, page: r.page, has_more: r.hasMore };
     return r;
   };
 
@@ -404,7 +453,8 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
     const refOrder = refs.last === 'orders' ? pick(refs.orders, followUp.ordinal) : undefined;
 
     if (followUp.more && refs.last === 'products' && refs.search && refs.search.has_more && intent.kind !== 'search_products') {
-      await search({ terms: refs.search.terms, ...(refs.search.max_price ? { maxPrice: refs.search.max_price } : {}) }, refs.search.page + 1);
+      const { terms, min_price: minPrice, max_price: maxPrice, page } = refs.search;
+      await search({ terms, ...(minPrice ? { minPrice } : {}), ...(maxPrice ? { maxPrice } : {}) }, page + 1);
     } else if (followUp.more && refs.last === 'orders' && refs.orders_has_more) {
       if (privateGuard('orders')) {
         const page = refs.orders_page + 1;
@@ -432,7 +482,7 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
           break;
         }
         case 'search_products': {
-          const r = await search(searchFilters(intent.filters.text ?? input.question, intent.filters.maxPrice?.amountMinor ?? null), 1, followUp.wantsFresh);
+          const r = await search(searchFilters(intent.filters.text ?? input.question), 1, followUp.wantsFresh, intent.filters);
           // An option question («سایز ۴۳ مشکی») about ONE clear match: read its
           // real options instead of assuming variations exist.
           const wantsOptions = followUp.aboutOptions || Object.keys(intent.filters.attributes ?? {}).length > 0;
@@ -456,9 +506,15 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
         }
         case 'order_status': {
           if (!privateGuard('orders')) break;
-          if (followUp.lastOrder && refs.orders[0]) { await orderDetailWithTracking(refs.orders[0]); break; }
           const r = await live('commerce.list_orders', 'orders.read', 'orders', (c, ctx, onMeta) => c.listOrders(ctx, customer as CustomerRef, 1, { language, onMeta }));
           if (!r) break;
+          // Which order is the last one is the store's to say, every time. After
+          // a list the shopper has already seen, that one order is the answer.
+          if (followUp.lastOrder && refs.orders.length && r.items[0]) {
+            rememberOrders(r.items, r.page, r.hasMore);
+            await orderDetailWithTracking(r.items[0].externalId);
+            break;
+          }
           addOrders(r.items, r.page, r.hasMore);
           if ((followUp.lastOrder || followUp.wantsTracking) && r.items[0]) {
             if (followUp.wantsTracking) await tracking(r.items[0].externalId);
@@ -494,7 +550,8 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
     // Refs change → one metadata write; unchanged → none.
     refs.urls = [...allowedUrls].slice(-MAX_REF_URLS);
     if (input.conversationId && stable(refs) !== refsBefore) {
-      await persistRefs(config, input.workspaceId, input.conversationId, refs).catch(() => {});
+      // This key only: other writers own the rest of the metadata.
+      await patchConversationMetadata(config, input.conversationId, { [REFS_KEY]: refs }, input.workspaceId);
     }
     await flushCommerceToolAudit(config, audit);
   }
@@ -506,16 +563,6 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
   // order's detail after it) is a list, and gets the text alone.
   const orderCard = cardOrders.length === 1 && !orderListRead ? orderCardFromDirect(cardOrders[0].detail, cardOrders[0].tracking) : null;
   return { toolResults: bounded.results, toolsUsed, historyCutoffAt, allowedUrls: [...allowedUrls], meta, ...(orderCard ? { orderCard } : {}) };
-}
-
-async function persistRefs(config: ServerConfig, workspaceId: string, conversationId: string, refs: CommerceRefs): Promise<void> {
-  // Re-read so a concurrent metadata writer (working memory, handoff state)
-  // is never clobbered: only this key is replaced.
-  const sb = getServiceClient(config);
-  const { data } = await sb.from('conversations').select('metadata').eq('id', conversationId).eq('workspace_id', workspaceId).maybeSingle();
-  if (!data) return;
-  const current = loose(loose(data).metadata);
-  await sb.from('conversations').update({ metadata: { ...current, [REFS_KEY]: refs } }).eq('id', conversationId).eq('workspace_id', workspaceId);
 }
 
 function remedyFor(code: CommerceErrorCode): Record<string, string> {

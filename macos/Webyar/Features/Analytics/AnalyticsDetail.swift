@@ -202,7 +202,7 @@ private struct KPITile: View {
 /// Visits or page views, day by day, with the day under the pointer called out.
 private struct TrendCard: View {
     let overview: WebAnalyticsOverview?
-    /// The range's first and last day (UTC, YYYY-MM-DD), as the report was asked for.
+    /// The range's first and last day (YYYY-MM-DD), as the report was asked for.
     let bounds: (start: String, end: String)
     let loading: Bool
     @Environment(AppModel.self) private var app
@@ -223,7 +223,7 @@ private struct TrendCard: View {
         for d in overview?.trend ?? [] {
             if let day = AnalyticsFormat.day(d.date) { byDay[day] = (showViews ? d.pageviews : d.sessions) ?? 0 }
         }
-        // The server lists only days with visits: every day of the range is drawn, a quiet one at zero.
+        // A report may leave days out (one cut at its row limit): every day of the range is drawn, those at zero.
         guard let first = AnalyticsFormat.day(bounds.start), let last = AnalyticsFormat.day(bounds.end), first <= last else {
             return byDay.map { Point(date: $0.key, value: $0.value) }.sorted { $0.date < $1.date }
         }

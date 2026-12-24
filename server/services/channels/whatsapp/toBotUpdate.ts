@@ -11,6 +11,9 @@
  * the same behaviour Telegram/Bale already have.
  */
 
+import { readButtonTap } from '../buttonTap.js';
+import { UNSUPPORTED_CONTENT } from '../sharedContent.js';
+
 type BotUpdate = Record<string, any>;
 
 const MEDIA_KINDS = ['image', 'document', 'audio', 'voice', 'video', 'sticker'] as const;
@@ -20,6 +23,49 @@ function shortMessageId(wamid: string): number {
   let hash = 0;
   for (let i = 0; i < wamid.length; i++) hash = (hash * 31 + wamid.charCodeAt(i)) % 2_147_483_647;
   return hash || 1;
+}
+
+/** Message types the customer sent and WhatsApp, or this mapper, has no content for. */
+const UNSHOWN_TYPES = new Set(['unsupported', 'unknown', 'interactive']);
+
+/** The parts of a Cloud API message read below, besides its text and media. */
+type WhatsAppShared = {
+  type?: string;
+  location?: { latitude?: unknown; longitude?: unknown; name?: string; address?: string };
+  contacts?: Array<{ name?: { formatted_name?: string }; phones?: Array<{ phone?: string }> }>;
+  order?: {
+    text?: string;
+    product_items?: Array<{ product_retailer_id?: string; quantity?: number; item_price?: number; currency?: string }>;
+  };
+};
+
+const listOf = <T>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
+
+/** The text of an order placed from a catalogue: the note, then its lines. */
+function orderText(order: WhatsAppShared['order']): string | null {
+  const lines = listOf(order?.product_items).map((item) => {
+    const price = item.item_price != null ? ` (${[item.item_price, item.currency].filter(Boolean).join(' ')})` : '';
+    return `🛒 ${item.quantity ?? 1} × ${item.product_retailer_id ?? ''}${price}`;
+  });
+  return [order?.text, ...lines].filter(Boolean).join('\n') || null;
+}
+
+/** A place, contact cards or a message without content, under Telegram's names (sharedContent.ts). */
+function sharedContent(message: WhatsAppShared): Record<string, unknown> {
+  if (message.location) {
+    const { latitude, longitude, name, address } = message.location;
+    return { location: { latitude: Number(latitude), longitude: Number(longitude) }, venue: { title: name, address } };
+  }
+  const cards = listOf(message.contacts);
+  if (cards.length) {
+    return {
+      contact: cards.map((card) => ({
+        first_name: card.name?.formatted_name,
+        phone_number: listOf(card.phones).map((entry) => entry.phone).filter(Boolean).join(', '),
+      })),
+    };
+  }
+  return UNSHOWN_TYPES.has(message.type ?? '') ? { [UNSUPPORTED_CONTENT]: true } : {};
 }
 
 /**
@@ -58,21 +104,21 @@ export function whatsappToBotUpdates(payload: Record<string, any>): BotUpdate[] 
         const date = Number(message?.timestamp ?? 0) || Math.floor(Date.now() / 1000);
         const messageId = wamid ? shortMessageId(wamid) : Math.floor(Date.now() / 1000);
 
-        // ── Interactive replies are MENU TAPS, not chat messages. They map to
-        // Telegram callback queries so the existing menu router handles them.
-        const interactive = message?.interactive;
-        const buttonReplyId =
-          interactive?.button_reply?.id ??
-          interactive?.list_reply?.id ??
-          (message?.type === 'button' ? message?.button?.payload : null);
+        // ── Buttons and list rows. A tap on one of the bot's screens is menu
+        // navigation: a Telegram callback query, for the existing menu router.
+        // Any other is a message that reads what the button does.
+        const reply = message?.interactive?.button_reply ?? message?.interactive?.list_reply ?? null;
+        const tap = message?.type === 'button'
+          ? readButtonTap(message?.button?.payload, message?.button?.text)
+          : readButtonTap(reply?.id, reply?.title);
 
-        if (buttonReplyId) {
+        if (tap?.callback) {
           updates.push({
             update_id: `${wamid || messageId}`,
             callback_query: {
               id: wamid || String(messageId),
               from,
-              data: String(buttonReplyId),
+              data: tap.callback,
               message: { message_id: messageId, chat, date },
             },
           });
@@ -98,14 +144,16 @@ export function whatsappToBotUpdates(payload: Record<string, any>): BotUpdate[] 
         }
 
         const text =
+          tap?.text ??
           message?.text?.body ??
-          message?.button?.text ??
           message?.image?.caption ??
           message?.document?.caption ??
           message?.video?.caption ??
+          orderText(message?.order) ??
           null;
 
-        if (!text && Object.keys(attachments).length === 0) continue;
+        const shared = text || Object.keys(attachments).length ? {} : sharedContent(message);
+        if (!text && Object.keys(attachments).length + Object.keys(shared).length === 0) continue;
 
         updates.push({
           update_id: `${wamid || messageId}`,
@@ -116,6 +164,7 @@ export function whatsappToBotUpdates(payload: Record<string, any>): BotUpdate[] 
             date,
             ...(text ? { text: String(text) } : {}),
             ...attachments,
+            ...shared,
           },
         });
       }

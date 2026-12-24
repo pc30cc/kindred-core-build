@@ -159,7 +159,7 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
     disconnectThere: 'Mağazanızın bundan haberi olmaz: OpenCart’ta da modülümüzü açıp bu mağaza için “Bağlantıyı kes” düğmesine basın. O zamana kadar orada bağlı görünür ve sohbet mağazada kalır.',
     connect: {
       title: 'Başka bir mağaza bağlayın',
-      body: 'OpenCart’ınızdaki her mağaza, oradaki modülümüzden ayrı ayrı bağlanır. Başka bir OpenCart için önce eklentiyi oraya kurun.',
+      body: 'OpenCart’ınızdaki her mağaza, oradaki modülümüzden ayrı ayrı bağlanır. Başka bir OpenCart için önce modülü oraya kurun.',
     },
     platform: {
       title: 'Tüm çalışma alanlarında OpenCart özellikleri',
@@ -178,7 +178,7 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
       orders: 'Siparişler',
       ordersHint: 'Mağazanıza giriş yapmış müşteri kendi siparişini sorabilir. Kimse başkasının siparişini göremez.',
       tracking: 'Kargo takibi',
-      trackingHint: 'Mağazanızda kayıtlıysa müşterinin siparişinin kargo firması ve takip kodu. Yalnızca siparişler açıkken çalışır.',
+      trackingHint: 'Mağazanızdaki başka bir eklenti kaydediyorsa müşterinin siparişinin kargo firması ve takip kodu. Yalnızca siparişler açıkken çalışır.',
     },
   },
 };

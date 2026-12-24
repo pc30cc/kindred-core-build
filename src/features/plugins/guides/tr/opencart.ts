@@ -140,7 +140,7 @@ const guide: PluginGuide = {
       body: 'Sitenizi mobil veri kullanan bir telefonda açın; açılmalı ve bakım modunda olmamalı. Modülde **Asistan etkin** seçeneği açık olmalı. Site Cloudflare’in veya bir güvenlik duvarının arkasındaysa isteklerimize orada izin verin. Yurt dışından erişim de kapalı olmamalı. Son olarak bu sayfada **Bağlantıyı kontrol et** düğmesine basın.',
     },
     {
-      title: 'Mağazanın adresinin değiştiği yazıyor',
+      title: 'Sitenizin adresinin değiştiği yazıyor',
       body: 'Site başka bir adrese taşınmış veya bu, mağazanın bir kopyası. Modülde o mağazanın yanındaki **Yeniden bağlan** düğmesine basın.',
     },
     {

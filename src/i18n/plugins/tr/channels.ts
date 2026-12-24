@@ -170,7 +170,7 @@ export const pluginsChannelsTr: typeof pluginsChannelsEn = {
       guides: 'Yardım makaleleri',
       guidesHint: 'Bilgi Bankanızda yayınlanan makaleler; müşteri sohbetin içinde düz metin olarak okur. Görseller ve bağlantı adresleri gösterilmez, çok uzun makaleler kısaltılır.',
       guidesManage: 'Makaleleri düzenle',
-      newAlways: '“Yeni sohbet” seçeneği menüden çıkarılamaz; yalnızca kimse çevrimiçi değilken gönderilen mesajda bulunmaz. Karşılama mesajını ve menüyü yeniden gösterir; Gelen Kutunuzdaki sohbet devam eder.',
+      newAlways: '“Yeni sohbet” her zaman menüdedir; yalnızca kimse çevrimiçi değilken gönderilen mesajın altında bulunmaz. Karşılama mesajını ve menüyü yeniden gösterir; Gelen Kutunuzdaki sohbet devam eder.',
       words: 'Menünün metinleri',
       main: 'İlk sayfa',
       names: 'Seçeneklerin adları',

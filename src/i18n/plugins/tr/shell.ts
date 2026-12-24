@@ -206,7 +206,7 @@ export const pluginsShellTr: typeof pluginsShellEn = {
     hint: 'Alınan ve gönderilenler, mesaj metinleri olmadan.',
     hintSent: 'Panelden gönderilen e-postalar, metinleri olmadan. Gelen e-postalar E-posta Kutusu’ndadır.',
     refresh: 'Yenile',
-    empty: 'Henüz bir şey alınmadı ve gönderilmedi.',
+    empty: 'Henüz alınan veya gönderilen bir şey yok.',
     emptySent: 'Panelden henüz e-posta gönderilmedi.',
     loadFailed: 'Etkinlik yüklenemedi.',
     attempts: '{{count}} deneme',

@@ -157,7 +157,7 @@ export const pluginsStoresEn = {
     disconnectThere: 'Your store is not told about this: open our module in OpenCart and press “Disconnect” for this store too. Until then it still shows as connected there, and the chat stays on the store.',
     connect: {
       title: 'Connect another store',
-      body: 'Each store of your OpenCart is connected on its own, from our module there. For another OpenCart, install the plugin on it first.',
+      body: 'Each store of your OpenCart is connected on its own, from our module there. For another OpenCart, install the module on it first.',
     },
     platform: {
       title: 'OpenCart features across all workspaces',
@@ -176,7 +176,7 @@ export const pluginsStoresEn = {
       orders: 'Orders',
       ordersHint: 'A customer signed in to your store can ask about their own order. Nobody sees another person’s order.',
       tracking: 'Shipment tracking',
-      trackingHint: 'The shipping company and tracking code of the customer’s order, if your store has them. Works only while orders are allowed.',
+      trackingHint: 'The shipping company and tracking code of the customer’s order, if another extension of your store records them. Works only while orders are allowed.',
     },
   },
 };

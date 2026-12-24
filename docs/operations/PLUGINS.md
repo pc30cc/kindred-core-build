@@ -15,6 +15,10 @@ This file is how the section works and how to run it. Change it with the code.
 | Gmail, Yahoo Mail | Google's or Yahoo's consent page | Core | channel `gmail`, `yahoomail`, and module `email_inbox` |
 | WooCommerce, WHMCS, OpenCart | from the shop's own admin, with our package installed there | Core (`docs/commerce/`) | module `commerce` |
 
+**Yahoo Mail is set aside** (owner, 2026-12-24): there is no access to connect it
+with. Its code stays; it is hidden and off in Super Admin on both brands, and the
+plan cards do not name it. Do not work on it or offer it until the owner says so.
+
 ## One word per plugin
 
 `GET /api/plugins/catalog?workspace_id=` (owners and admins) answers one state

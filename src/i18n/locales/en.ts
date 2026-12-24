@@ -7780,6 +7780,7 @@ const en = {
       saveChanges: 'Save changes',
       userUpdated: 'User updated.',
       userUpdateFailed: 'Could not update user.',
+      phoneNotSaved: 'The other changes were saved, but not the phone number: {{reason}}',
       markEmailVerified: 'Mark email verified',
       markEmailUnverified: 'Mark email unverified',
       emailVerificationUpdated: 'Email verification updated.',

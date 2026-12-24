@@ -113,6 +113,12 @@ vi.mock('../../../server/services/email/index.js', async (importOriginal) => {
     sendPlatformEmail: (...args: unknown[]) => platformEmailSendMock(...args),
   };
 });
+// The numbers below are Iranian ones, and the chain installed here has no
+// platform_settings to say which edition reads them.
+vi.mock('../../../server/services/platformRegion.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/services/platformRegion.js')>()),
+  getPlatformEdition: async () => 'iran',
+}));
 vi.mock('../../../server/services/sms/index.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../server/services/sms/index.js')>();
   // SMS OTPs go out through the vendor's VERIFICATION template, so the core

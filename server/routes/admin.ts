@@ -49,7 +49,8 @@ import { adminNotificationsRouter } from './adminNotifications.js';
 import { adminNotificationEmailRouter } from './adminNotificationEmail.js';
 import { adminWidgetCatalogRouter } from './adminWidgetCatalog.js';
 import { adminAiModelsRouter } from './adminAiModels.js';
-import { normalizePhoneToE164 } from '../services/phoneVerification/phone.js';
+import { normalizePhoneForEdition } from '../services/phoneVerification/phone.js';
+import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { storeWebsite, websiteEdit } from '../services/ownerWebsite.js';
 import { findIdentityById } from '../services/auth/identity.js';
@@ -571,7 +572,7 @@ adminRouter.put('/users/:userId/phone', async (req, res) => {
     const config: ServerConfig = ctx(req).serverConfig;
     const sb = getServiceClient(config);
 
-    const normalized = normalizePhoneToE164(phone, country.toUpperCase());
+    const normalized = normalizePhoneForEdition(phone, await getPlatformEditionOrNull(config), country.toUpperCase());
     if (normalized.ok !== true) return res.status(400).json({ error: normalized.reason });
 
     const now = new Date().toISOString();

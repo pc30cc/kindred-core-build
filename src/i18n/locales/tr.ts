@@ -7764,6 +7764,7 @@ const tr: TranslationKeys = {
       saveChanges: 'Değişiklikleri kaydet',
       userUpdated: 'Kullanıcı güncellendi.',
       userUpdateFailed: 'Kullanıcı güncellenemedi.',
+      phoneNotSaved: 'Diğer değişiklikler kaydedildi, ancak telefon numarası kaydedilmedi: {{reason}}',
       markEmailVerified: 'E-postayı doğrulanmış işaretle',
       markEmailUnverified: 'E-posta doğrulamasını kaldır',
       emailVerificationUpdated: 'E-posta doğrulama durumu güncellendi.',

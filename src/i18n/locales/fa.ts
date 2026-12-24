@@ -7762,6 +7762,7 @@ const fa: TranslationKeys = {
       saveChanges: 'ذخیره تغییرات',
       userUpdated: 'اطلاعات کاربر به‌روزرسانی شد.',
       userUpdateFailed: 'به‌روزرسانی کاربر انجام نشد.',
+      phoneNotSaved: 'بقیه تغییرات ذخیره شد، اما شماره تلفن نه: {{reason}}',
       markEmailVerified: 'تأیید ایمیل توسط مدیر',
       markEmailUnverified: 'لغو تأیید ایمیل',
       emailVerificationUpdated: 'وضعیت تأیید ایمیل به‌روزرسانی شد.',

@@ -9,6 +9,7 @@ import { z } from 'zod';
 import type { ServerConfig } from '../../config.js';
 import { CommerceError } from '../../../shared/commerce/types.js';
 import { startGuestOrderVerification, confirmGuestOrderVerification } from '../../services/commerce/guestVerification.js';
+import { VerificationInvalidDestinationError, VerificationRateLimitedError } from '../../services/verification/service.js';
 import { getClientIp } from '../../utils/clientIp.js';
 import { withoutWidgetShimKeys } from './widgetBody.js';
 
@@ -46,6 +47,8 @@ commerceGuestVerificationRouter.post('/start', strictLimiter, async (req, res) =
     res.json({ handle: result.handle, expiresAt: result.expiresAt, resendAvailableAt: result.resendAvailableAt });
   } catch (err) {
     if (err instanceof CommerceError) return res.status(400).json({ error: err.code });
+    if (err instanceof VerificationInvalidDestinationError) return res.status(400).json({ error: 'invalid_destination' });
+    if (err instanceof VerificationRateLimitedError) return res.status(429).json({ error: 'rate_limited' });
     console.error('[commerce.guest-verification] start failed:', err);
     res.status(500).json({ error: 'internal_error' });
   }

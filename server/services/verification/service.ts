@@ -51,6 +51,7 @@ import { sendEmail, sendPlatformEmail, type SendResult } from '../email/index.js
 import { localNumbers } from '../email/layout.js';
 import { sendSmsVerification } from '../sms/index.js';
 import { toProviderFormat } from '../phoneVerification/phone.js';
+import { getPlatformEdition } from '../platformRegion.js';
 import {
   assertChannelAllowed,
   assertPolicyBindings,
@@ -89,6 +90,14 @@ import {
   DerivationKeyUnavailableError,
   InvalidProofTokenFormatError,
 } from './crypto.js';
+
+/** The address or number, as typed, is not one a code can be sent to. */
+export class VerificationInvalidDestinationError extends Error {
+  constructor(readonly reason: string) {
+    super(`invalid_destination:${reason}`);
+    this.name = 'VerificationInvalidDestinationError';
+  }
+}
 
 export class VerificationRateLimitedError extends Error {
   constructor() {
@@ -304,9 +313,11 @@ async function prepareRequestArgs(
   input: RequestChallengeInput,
   policy: PurposePolicy,
 ): Promise<PreparedDelivery> {
-  const normalized = normalizeDestination(input.channel, input.destination);
+  const normalized = input.channel === 'sms'
+    ? normalizeDestination('sms', input.destination, await getPlatformEdition(config))
+    : normalizeDestination(input.channel, input.destination);
   if (!normalized.ok || !normalized.normalized) {
-    throw new Error(`invalid_destination:${'reason' in normalized ? normalized.reason : 'unknown'}`);
+    throw new VerificationInvalidDestinationError(normalized.reason ?? 'unknown');
   }
 
   const locale = await resolveEffectiveLocale(config, input.locale, input.workspaceId);

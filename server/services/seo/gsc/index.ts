@@ -31,6 +31,7 @@ import { resolveGscLimits } from '../gscLimits.js';
 import { getGoogleOAuthConfig } from './oauthConfig.js';
 import { buildGoogleAuthUrl, createGoogleAdapter, type GoogleAdapter, type GoogleSiteEntry } from './providers/google.js';
 import {
+  GscAccessTokenRefusedError,
   GscError,
   type GscConnectionInfo,
   type GscErrorCode,
@@ -326,6 +327,24 @@ async function resolveActiveConnection(config: ServerConfig, workspaceId: string
   return { row, accessToken };
 }
 
+/**
+ * One read of Google's data with the workspace's access token. A token Google
+ * no longer takes (the access was withdrawn before it ran out) is dropped and
+ * asked for anew, once: a withdrawn grant then says so by its own code, and a
+ * second refusal stands.
+ */
+async function withAccessToken<T>(config: ServerConfig, workspaceId: string, read: (accessToken: string) => Promise<T>): Promise<T> {
+  const { accessToken } = await resolveActiveConnection(config, workspaceId);
+  try {
+    return await read(accessToken);
+  } catch (err) {
+    if (!(err instanceof GscAccessTokenRefusedError)) throw err;
+    // Another call may have fetched the next one already.
+    if (accessTokenCache.get(workspaceId)?.accessToken === accessToken) accessTokenCache.delete(workspaceId);
+  }
+  return read((await resolveActiveConnection(config, workspaceId)).accessToken);
+}
+
 // ─── Properties ─────────────────────────────────────────────────────────
 
 function toPropertyInfo(row: Record<string, unknown>): GscPropertyInfo {
@@ -352,8 +371,8 @@ export async function listProperties(config: ServerConfig, workspaceId: string):
 
 /** The sites the connected account can read, for the "pick a property" step: one it never verified has no data to show. */
 export async function discoverAvailableSites(config: ServerConfig, workspaceId: string): Promise<GoogleSiteEntry[]> {
-  const { accessToken } = await resolveActiveConnection(config, workspaceId);
-  return (await adapter().listSites(accessToken)).filter((site) => site.permissionLevel !== 'siteUnverifiedUser');
+  const sites = await withAccessToken(config, workspaceId, (accessToken) => adapter().listSites(accessToken));
+  return sites.filter((site) => site.permissionLevel !== 'siteUnverifiedUser');
 }
 
 export class GscLimitError extends GscError {
@@ -496,14 +515,13 @@ export async function querySearchAnalytics(
     }
   }
 
-  const { accessToken } = await resolveActiveConnection(config, workspaceId);
-  const result = await adapter().querySearchAnalytics(accessToken, property.site_url, {
+  const result = await withAccessToken(config, workspaceId, (accessToken) => adapter().querySearchAnalytics(accessToken, property.site_url, {
     startDate: query.startDate,
     endDate: query.endDate,
     dimensions: query.dimensions,
     rowLimit: Math.min(Math.max(query.rowLimit ?? 500, 1), 5000),
     startRow: query.startRow ?? 0,
-  });
+  }));
 
   const fetchedAt = new Date().toISOString();
   const { error: cacheError } = await sb.from('seo_gsc_query_cache').upsert(

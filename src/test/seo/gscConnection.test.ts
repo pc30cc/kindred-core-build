@@ -5,6 +5,7 @@
  * endpoint answers a withdrawn grant with 400 invalid_grant, which is
  * `revoked`; a timeout, a rate limit or a 5xx fails that one call and leaves
  * the connection as it is. A stored result is kept only while it can be served.
+ * An access token Google takes no longer is asked for anew, once.
  * Only a site the account can read is offered; one it may not read says so,
  * and a linked property can give its place to another.
  */
@@ -111,6 +112,37 @@ describe('a failed refresh of the access token', () => {
     expect(await gsc.getConnectionInfo(config, ws)).toMatchObject({ connected: true, status: 'active', lastError: null });
     await gsc.discoverAvailableSites(config, ws);
     expect(stored()).toEqual({ status: 'active', last_error: null });
+  });
+});
+
+describe('an access token Google takes no longer, before it ran out', () => {
+  const refused = () => json(401, { error: { code: 401, message: 'Invalid Credentials' } });
+  const QUERY = { startDate: '2026-01-01', endDate: '2026-01-28', dimensions: ['query' as const] };
+
+  it('is asked for anew once, and the report is read', async () => {
+    let asked = 0;
+    token = () => json(200, { access_token: `access-${++asked}`, expires_in: 3600 });
+    await gsc.querySearchAnalytics(config, ws, PROPERTY, QUERY);
+    let reads = 0;
+    search = () => (reads++ === 0 ? refused() : json(200, { rows: [] }));
+    expect(await gsc.querySearchAnalytics(config, ws, PROPERTY, QUERY, { forceRefresh: true })).toMatchObject({ rows: [], cached: false });
+    expect([asked, reads]).toEqual([2, 2]);
+  });
+
+  it('says the access was withdrawn when Google gives no other', async () => {
+    await gsc.querySearchAnalytics(config, ws, PROPERTY, QUERY);
+    search = refused;
+    token = () => json(400, { error: 'invalid_grant' });
+    expect(await codeOf(gsc.querySearchAnalytics(config, ws, PROPERTY, QUERY, { forceRefresh: true }))).toBe('gsc_token_revoked');
+    expect(await gsc.getConnectionInfo(config, ws)).toMatchObject({ connected: false, status: 'revoked' });
+    expect(tables.seo_gsc_properties).toHaveLength(1);
+  });
+
+  it('a second refusal stands: no third try', async () => {
+    let reads = 0;
+    search = () => { reads++; return refused(); };
+    expect(await codeOf(gsc.querySearchAnalytics(config, ws, PROPERTY, QUERY))).toBe('gsc_auth_failed');
+    expect(reads).toBe(2);
   });
 });
 

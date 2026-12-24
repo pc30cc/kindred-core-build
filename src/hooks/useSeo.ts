@@ -4,11 +4,11 @@
  * mirroring usePrivacyJobs.ts's polling pattern, and stops automatically once
  * the crawl reaches a terminal state.
  */
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   listSeoSites, getSeoLimits, getLatestCrawl, listCrawlHistory, startCrawl,
   cancelCrawl, listCrawlPages, listCrawlIssues, listIssueAffectedUrls, listCrawlLinks,
-  listCrawlSitemaps, compareCrawl, TERMINAL_SEO_STATUSES, type SeoCrawl,
+  listCrawlSitemaps, compareCrawl, SeoApiError, TERMINAL_SEO_STATUSES, type SeoCrawl,
   getBacklinksLimits, getLatestBacklinkScan, listBacklinkScanHistory, startBacklinkScan,
   getBacklinkScan, cancelBacklinkScan, listBacklinks, type SeoBacklinkScan,
   getKeywordsLimits, getLatestKeywordRun, listKeywordRunHistory, startKeywordRun,
@@ -411,6 +411,27 @@ export function usePerformanceResults(workspaceId?: string, auditId?: string) {
 
 // ─── SEO GSC Insights ─────────────────────────────────────────────────────
 
+/** Google (or our record) no longer takes the connection the page was drawn with. */
+const CONNECTION_REFUSED = new Set(['gsc_token_revoked', 'gsc_auth_failed', 'gsc_not_connected']);
+
+/**
+ * Has the page read the connection again after a refusal of the connection
+ * itself, so that it offers to connect anew. The linked properties stay.
+ */
+function rereadGscConnection(qc: QueryClient, workspaceId: string | undefined, err: unknown) {
+  if (err instanceof SeoApiError && CONNECTION_REFUSED.has(err.code)) {
+    void qc.invalidateQueries({ queryKey: ['seo-gsc-connection', workspaceId] });
+  }
+}
+
+function useGscRead(workspaceId: string | undefined) {
+  const qc = useQueryClient();
+  return <T,>(read: () => Promise<T>) => () => read().catch((err: unknown): never => {
+    rereadGscConnection(qc, workspaceId, err);
+    throw err;
+  });
+}
+
 export function useGscLimits(workspaceId?: string) {
   return useQuery({
     queryKey: ['seo-gsc-limits', workspaceId],
@@ -465,9 +486,10 @@ export function useGscProperties(workspaceId?: string) {
 }
 
 export function useGscAvailableSites(workspaceId?: string, enabled = true) {
+  const gscRead = useGscRead(workspaceId);
   return useQuery({
     queryKey: ['seo-gsc-available-sites', workspaceId],
-    queryFn: () => listGscAvailableSites(workspaceId!),
+    queryFn: gscRead(() => listGscAvailableSites(workspaceId!)),
     enabled: !!workspaceId && enabled,
   });
 }
@@ -479,6 +501,7 @@ export function useLinkGscProperty(workspaceId: string) {
       linkGscProperty(workspaceId, siteUrl, websiteId, replacePropertyId),
     // Awaited: whoever linked it can show it at once.
     onSuccess: () => qc.invalidateQueries({ queryKey: ['seo-gsc-properties', workspaceId] }),
+    onError: (err) => rereadGscConnection(qc, workspaceId, err),
   });
 }
 
@@ -637,9 +660,10 @@ export function useGscSearchAnalytics(
   propertyId: string | undefined,
   params: { startDate: string; endDate: string; dimensions: SeoGscDimension[]; rowLimit?: number },
 ) {
+  const gscRead = useGscRead(workspaceId);
   return useQuery({
     queryKey: ['seo-gsc-search-analytics', workspaceId, propertyId, params.startDate, params.endDate, params.dimensions.join(','), params.rowLimit],
-    queryFn: () => queryGscSearchAnalytics(workspaceId!, propertyId!, params),
+    queryFn: gscRead(() => queryGscSearchAnalytics(workspaceId!, propertyId!, params)),
     enabled: !!workspaceId && !!propertyId,
   });
 }

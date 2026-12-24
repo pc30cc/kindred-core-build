@@ -3,6 +3,7 @@ import {
   knowledgeBaseApi,
   type KnowledgeBaseArticleInput,
   type KnowledgeBaseArticleWithCategory,
+  type KnowledgeBasePermissions,
 } from '@/lib/knowledge-base-api';
 import type { KnowledgeBaseCategory } from '@/types/models';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -16,6 +17,24 @@ import { useTranslation, type TranslationKey } from '@/i18n';
  * asynchronously from a neutral database event, so an AI outage or a
  * missing AI plan can never block article CRUD.
  */
+
+/**
+ * What the member may do here, as the server decides it. Not read yet, or not
+ * readable: everything is offered, and the server still answers each write.
+ */
+export function useKBPermissions(workspaceId: string | undefined): KnowledgeBasePermissions {
+  const { data } = useQuery({
+    queryKey: ['kb-permissions', workspaceId],
+    queryFn: () => knowledgeBaseApi.permissions(workspaceId!),
+    enabled: !!workspaceId,
+    staleTime: 60_000,
+  });
+  return {
+    manage: data?.manage !== false,
+    publish: data?.publish !== false,
+    sources: data?.sources !== false,
+  };
+}
 
 export function useKBCategories(workspaceId: string | undefined, locale?: string) {
   return useQuery({

@@ -39,6 +39,8 @@ import { useVisitorNetwork } from '@/hooks/useVisitorNetwork';
 import { Globe, Lock } from 'lucide-react';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
 import { usePlanAccess } from '@/hooks/useEntitlements';
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
+import { isReadOnlyRole } from '../../../shared/readOnlyRole';
 import { systemMessageText, type SystemMessageMeta } from '@/lib/systemMessageText';
 import { CONVERSATION_STATUS_BADGE, conversationStatusLabel, normalizeConversationStatus } from '@/lib/conversationStatus';
 import { isPlaceholderSubject } from '../../../shared/conversationSubject';
@@ -115,6 +117,9 @@ export default function ContactDetailPage() {
   // contact_notes), offered only when the plan says yes — the server refuses
   // them otherwise.
   const plan = usePlanAccess(workspace?.id);
+  // A read-only member (viewer) sees the contact without the buttons.
+  const { data: role } = useWorkspaceRole(workspace?.id);
+  const readOnly = isReadOnlyRole(role);
   const canEdit = plan.feature('contact_edit');
   const canTags = plan.feature('contact_tags');
   const canNotes = plan.feature('contact_notes');
@@ -190,7 +195,7 @@ export default function ContactDetailPage() {
             <Button variant="outline">{t('contacts.locked.back')}</Button>
           </Link>
           {/* Deleting stays open: it frees a slot under the plan's limit. */}
-          <AlertDialog>
+          {!readOnly && <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button variant="ghost" className="text-destructive gap-1.5">
                 <Trash2 className="w-4 h-4" />{t('contacts.delete')}
@@ -221,7 +226,7 @@ export default function ContactDetailPage() {
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
-          </AlertDialog>
+          </AlertDialog>}
         </div>
       </div>
     );
@@ -293,7 +298,7 @@ export default function ContactDetailPage() {
             <span className="inline-flex items-center gap-1"><Clock className="w-3.5 h-3.5" />{formatRelative(contact.updated_at)}</span>
           )}
         </div>
-        <>
+        {!readOnly && <>
           {canEdit ? (
             <Button size="sm" variant="outline" onClick={() => setEditing(true)} className="gap-1.5">
               <Edit3 className="w-3.5 h-3.5" />{t('contacts.edit')}
@@ -330,7 +335,7 @@ export default function ContactDetailPage() {
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
-        </>
+        </>}
 
       </div>
 

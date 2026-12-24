@@ -22,6 +22,14 @@
  *        and routing does not pick them (it waits for someone instead);
  *      - the beacon needs the session (401), a workspace of theirs (403) and
  *        a valid body (400); it is 204 otherwise, whatever happened.
+ *   S  437, the lease follows the session it was stamped under:
+ *      - somebody who signs out is gone at once, whichever client beat and
+ *        with no beacon, and routing gives them nothing;
+ *      - signed in on another device, they stay;
+ *      - any other end of the session (a password change, a deleted row) too;
+ *      - a session a Super Admin opened as them never makes them online,
+ *        active or a candidate for a chat;
+ *      - a second run of the file changes nothing.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -74,6 +82,8 @@ suite('282b — a tab that goes away ends only its part of the lease (real Postg
   const one = async (sql: string, params: unknown[] = []): Promise<Row> => (await q(sql, params))[0];
   const hasSources = async () => (await q(`SELECT 1 FROM information_schema.columns
                                             WHERE table_schema = 'public' AND table_name = 'operator_presence_live' AND column_name = 'sources'`)).length === 1;
+  /** The sources of a lease without the session each beat under (437). */
+  const sourcesOf = (l: Row) => Object.keys(l.sources as Row).map((k) => k.split('.')[0]).sort();
   const lease = async (ws: string, user: string) =>
     (await q(`SELECT last_seen_at, sources FROM public.operator_presence_live WHERE workspace_id = $1 AND user_id = $2`, [ws, user]))[0];
 
@@ -211,6 +221,7 @@ suite('282b — a tab that goes away ends only its part of the lease (real Postg
     let activity: typeof import('../../../server/services/widget/operatorActivity.js');
     let source: typeof import('../../../server/services/widget/operatorPresenceSource.js');
     let app: express.Express;
+    let createSession: typeof import('../../../server/services/auth/sessions.js')['createSession'];
     const tokens: Record<string, string> = {};
     const cookie = (user: string) => `gs_session=${tokens[user]}`;
     const heartbeat = (user: string, sourceId?: string) =>
@@ -245,12 +256,14 @@ suite('282b — a tab that goes away ends only its part of the lease (real Postg
       activity = await import('../../../server/services/widget/operatorActivity.js');
       source = await import('../../../server/services/widget/operatorPresenceSource.js');
       const { operatorActivityRouter } = await import('../../../server/routes/operatorActivity.js');
-      const { createSession } = await import('../../../server/services/auth/sessions.js');
+      const { authSecurityRouter } = await import('../../../server/routes/auth.js');
+      ({ createSession } = await import('../../../server/services/auth/sessions.js'));
       app = express();
       app.use(express.json());
       app.use(cookieParser());
       app.use((req, _res, next) => { Object.assign(req, { serverConfig: config }); next(); });
       app.use('/api/operator-activity', operatorActivityRouter);
+      app.use('/api/auth', authSecurityRouter);
       for (const id of [owner, ali, bahar]) tokens[id] = (await createSession(config as never, { userId: id, email: `p-${id.slice(0, 8)}@test.local` })).token;
     }, 120_000);
 
@@ -265,11 +278,11 @@ suite('282b — a tab that goes away ends only its part of the lease (real Postg
     it('two tabs, one closed: still connected and still given chats; the last one closed: gone at once, and routing waits', async () => {
       expect((await heartbeat(ali, 'tab-ali-one1')).status).toBe(200);
       expect((await heartbeat(ali, 'tab-ali-two2')).status).toBe(200);
-      expect(Object.keys((await lease(ws, ali)).sources as Row).sort()).toEqual(['tab-ali-one1', 'tab-ali-two2']);
+      expect(sourcesOf(await lease(ws, ali))).toEqual(['tab-ali-one1', 'tab-ali-two2']);
       expect(await connected(ali)).toBe(true);
 
       expect((await beacon(ali, JSON.stringify({ workspace_id: ws, source_id: 'tab-ali-one1' }))).status).toBe(204);
-      expect(Object.keys((await lease(ws, ali)).sources as Row)).toEqual(['tab-ali-two2']);
+      expect(sourcesOf(await lease(ws, ali))).toEqual(['tab-ali-two2']);
       expect(await connected(ali)).toBe(true);
       const first = await conversation();
       expect(await routing.routeConversationToOperator(config as never, { workspaceId: ws, conversationId: first }))
@@ -287,7 +300,7 @@ suite('282b — a tab that goes away ends only its part of the lease (real Postg
     it('the desktop app (beats without an id) keeps them here after their last tab is gone', async () => {
       await heartbeat(bahar);
       await heartbeat(bahar, 'tab-bahar-001');
-      expect(Object.keys((await lease(ws, bahar)).sources as Row).sort()).toEqual(['_', 'tab-bahar-001']);
+      expect(sourcesOf(await lease(ws, bahar))).toEqual(['_', 'tab-bahar-001']);
       expect((await beacon(bahar, JSON.stringify({ workspace_id: ws, source_id: 'tab-bahar-001' }))).status).toBe(204);
       expect(await connected(bahar)).toBe(true);
       const cid = await conversation();
@@ -315,8 +328,66 @@ suite('282b — a tab that goes away ends only its part of the lease (real Postg
       }
       // Bahar's beacon with Ali's tab id ends nothing of Ali's.
       expect((await beacon(bahar, body)).status).toBe(204);
-      expect(Object.keys((await lease(ws, ali)).sources as Row)).toEqual(['tab-ali-keep']);
+      expect(sourcesOf(await lease(ws, ali))).toEqual(['tab-ali-keep']);
       expect(await connected(ali)).toBe(true);
+    });
+
+    describe('S the lease follows its session (437)', () => {
+      const signIn = (user: string, impersonatorSessionId?: string) =>
+        createSession(config as never, { userId: user, email: `p-${user.slice(0, 8)}@test.local`, impersonatorSessionId });
+      const as = (path: string, token: string, body: object = {}) =>
+        request(app).post(path).set({ Cookie: `gs_session=${token}`, Origin: ORIGIN }).send(body);
+      const beat = (token: string, sourceId?: string) =>
+        as('/api/operator-activity/heartbeat', token, { workspace_id: ws, interacted: true, ...(sourceId ? { source_id: sourceId } : {}) });
+      const chatGoesTo = async (user: string | null) =>
+        expect(await routing.routeConversationToOperator(config as never, { workspaceId: ws, conversationId: await conversation() }))
+          .toEqual(user ? { outcome: 'assigned_auto', assignedTo: user } : { outcome: 'no_eligible_agent', assignedTo: null });
+
+      it('signing out ends what that session stamped, with or without a source id, and a chat waits', async () => {
+        const s = await signIn(ali);
+        await beat(s.token, 'tab-ali-out1');
+        await beat(s.token);
+        await chatGoesTo(ali);
+        expect((await as('/api/auth/logout', s.token)).status).toBe(200);
+        expect(await lease(ws, ali)).toBeUndefined();
+        expect(await connected(ali)).toBe(false);
+        await chatGoesTo(null);
+      });
+
+      it('another device of theirs, still signed in, keeps them online; nobody else is touched', async () => {
+        const [phone, laptop] = [await signIn(ali), await signIn(ali)];
+        await beat(phone.token, 'app-ali-0001');
+        await beat(laptop.token, 'tab-ali-0001');
+        await heartbeat(bahar, 'tab-bahar-009');
+        await as('/api/auth/logout', laptop.token);
+        expect(sourcesOf(await lease(ws, ali))).toEqual(['app-ali-0001']);
+        expect([await connected(ali), await connected(bahar)]).toEqual([true, true]);
+      });
+
+      it('however the session ends', async () => {
+        const [changed, cleaned] = [await signIn(ali), await signIn(ali)];
+        await q(`INSERT INTO public.user_credentials (user_id, password_hash) VALUES ($1, 'old') ON CONFLICT DO NOTHING`, [ali]);
+        await beat(changed.token, 'tab-ali-pass');
+        await q(`SELECT public.change_password_and_revoke_sessions($1, 'new', $2)`, [ali, cleaned.sessionId]);
+        expect(await lease(ws, ali)).toBeUndefined();
+        await beat(cleaned.token, 'tab-ali-row1');
+        await q(`DELETE FROM public.auth_sessions WHERE id = $1`, [cleaned.sessionId]);
+        expect(await lease(ws, ali)).toBeUndefined();
+      });
+
+      it('a session a Super Admin opened as them makes them neither online nor active', async () => {
+        const opened = await signIn(ali, (await signIn(owner)).sessionId);
+        expect((await beat(opened.token, 'tab-admin-01')).body).toMatchObject({ ok: true });
+        expect(await lease(ws, ali)).toBeUndefined();
+        expect((await activity.getOperatorLastActivity(config as never, ws, [ali])).has(ali)).toBe(false);
+        await chatGoesTo(null);
+      });
+
+      it('runs again', async () => {
+        await applyMigrationSql(db, readFileSync(resolve(DIR, '437_presence_follows_sessions.sql'), 'utf8'));
+        expect(await q(`SELECT tgname FROM pg_trigger WHERE tgname LIKE 'trg_presence_follows_%' ORDER BY 1`)).toHaveLength(2);
+        expect(await one(`SELECT has_function_privilege('authenticated', 'public.presence_follows_sessions()', 'EXECUTE') AS a`)).toEqual({ a: false });
+      });
     });
   });
 });

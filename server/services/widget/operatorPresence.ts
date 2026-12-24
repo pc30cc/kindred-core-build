@@ -123,6 +123,15 @@ export function presenceSourceOf(value: unknown): string | null {
   return typeof value === 'string' && PRESENCE_SOURCE_RE.test(value) ? value : null;
 }
 
+/**
+ * A source as the lease keeps it: with the session it beat under, so that a
+ * session that ends takes its sources with it (migration 437 reads the part
+ * after the dot).
+ */
+export function leaseSourceOf(source: string, sessionId: string | null): string {
+  return sessionId ? `${source}.${sessionId}` : source;
+}
+
 /** "Function does not exist" (a database before migration 282b): PostgREST PGRST202 / Postgres 42883. */
 function isMissingFunction(error: { code?: unknown; message?: unknown } | null | undefined): boolean {
   const code = String(error?.code ?? '');

@@ -171,7 +171,7 @@ commerceConnectionsRouter.post('/:workspaceId/commerce/connections/:connectionId
 const MANUAL_CHECK_MIN_INTERVAL_MS = 60_000;
 
 commerceConnectionsRouter.post('/:workspaceId/commerce/connections/:connectionId/test', testLimiter, async (req, res) => {
-  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { write: true });
   if (!auth) return;
   const config = serverConfigOf(req);
   // A direct store is never polled; its manual check is also bounded across

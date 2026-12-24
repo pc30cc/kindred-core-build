@@ -61,6 +61,8 @@ import { hashPassword, InvalidPasswordError } from '../services/auth/password.js
 import { issueImpersonationToken } from '../services/auth/impersonation.js';
 import { disconnectMember } from '../services/realtime/memberConnections.js';
 import { takeMemberOutOfCalls } from '../services/calls/memberCalls.js';
+import { recordAudit } from '../services/auditLog.js';
+import { maskEmail } from '../services/visitorTranscript.js';
 
 export const adminRouter = Router();
 
@@ -77,9 +79,33 @@ function ctx(req: Request): AdminRequestContext {
   return req as Request & AdminRequestContext;
 }
 
-/** Message of an unknown throwable, for a JSON error body. */
+/** Message of an unknown throwable, for a JSON error body: a body that is not valid is no sentence (zod's is JSON). */
 function errorMessage(err: unknown, fallback: string): string {
+  if (err instanceof z.ZodError) return fallback;
   return err instanceof Error && err.message ? err.message : fallback;
+}
+
+/**
+ * What a Super Admin did to somebody's account, for the audit log: who, whom
+ * and what. Never a password, a token or a whole e-mail address (the row
+ * outlives the account). The action has already happened, so a row that could
+ * not be written is logged and changes nothing.
+ */
+async function auditOnUser(
+  req: Request,
+  action: 'login_as' | 'blocked' | 'unblocked' | 'password_set' | 'email_changed',
+  userId: string,
+  change: { old_value?: Record<string, unknown>; new_value?: Record<string, unknown> } = {},
+): Promise<void> {
+  const { serverConfig: config, adminUser } = ctx(req);
+  await recordAudit(config, getServiceClient(config), {
+    workspace_id: null,
+    user_id: adminUser?.id ?? null,
+    action: `admin.user.${action}`,
+    entity_type: 'user',
+    entity_id: userId,
+    ...change,
+  });
 }
 
 /**
@@ -310,6 +336,7 @@ adminRouter.post('/change-password', async (req, res) => {
     // failed look-up only leaves the lock to end by itself.
     const person = await findIdentityById(config, userId).catch(() => null);
     forgetLoginFailures(person?.email);
+    await auditOnUser(req, 'password_set', userId);
 
     res.json({ success: true });
   } catch (err: unknown) {
@@ -348,6 +375,7 @@ adminRouter.post('/block-user', async (req, res) => {
       void disconnectMember(config, userId);
       void takeMemberOutOfCalls(config, userId, null);
     }
+    await auditOnUser(req, blocked ? 'blocked' : 'unblocked', userId);
 
     res.json({ success: true, blocked });
   } catch (err: unknown) {
@@ -423,6 +451,7 @@ adminRouter.post('/impersonate', async (req, res) => {
     const adminUserId = ctx(req).adminUser?.id as string;
     const rawToken = await issueImpersonationToken(config, userId, adminUserId);
     const url = `${redirectBase}/impersonate?token=${encodeURIComponent(rawToken)}`;
+    await auditOnUser(req, 'login_as', userId);
 
     res.json({ url });
   } catch (err: unknown) {
@@ -501,7 +530,12 @@ const adminProfilePatchSchema = z.object({
 adminRouter.patch('/users/:userId/profile', async (req, res) => {
   try {
     const userId = z.string().uuid().parse(req.params.userId);
-    const body = adminProfilePatchSchema.parse(req.body ?? {});
+    const parsed = adminProfilePatchSchema.safeParse(req.body ?? {});
+    if (parsed.success === false) {
+      const email = parsed.error.issues.some((issue) => issue.path[0] === 'email');
+      return res.status(400).json(email ? { error: 'invalid_email', code: 'invalid_email' } : { error: 'Failed to update user' });
+    }
+    const body = parsed.data;
     const config: ServerConfig = ctx(req).serverConfig;
     const sb = getServiceClient(config);
 
@@ -540,13 +574,19 @@ adminRouter.patch('/users/:userId/profile', async (req, res) => {
         // already belongs to another profile (profiles_email_normalized_
         // unique_idx, 032/036) — a clean 409, not a raw DB error leak.
         if ((error as { code?: string }).code === '23505') {
-          return res.status(409).json({ error: 'An account with this email already exists' });
+          return res.status(409).json({ error: 'An account with this email already exists', code: 'email_in_use' });
         }
         return res.status(500).json({ error: error.message });
       }
       const result = Array.isArray(data) ? data[0] : data;
       // A changed address revoked their sessions.
-      if (result?.changed) void disconnectMember(config, userId);
+      if (result?.changed) {
+        void disconnectMember(config, userId);
+        await auditOnUser(req, 'email_changed', userId, {
+          old_value: { email: maskEmail(String(result.old_email ?? '')) },
+          new_value: { email: maskEmail(String(result.new_email ?? '')) },
+        });
+      }
       return res.json({ success: true, email_changed: !!result?.changed });
     }
 

@@ -19,14 +19,20 @@ const RIGHTS_CHANGED = { code: 4100, reason: 'rights changed' };
 /** The nodes of one cluster share a broker, so one that answers reaches all; the rest are its stand-ins. */
 const MAX_ENDPOINTS = 3;
 
-/** Closes every realtime connection of a member. True when Centrifugo took it. Never throws. */
+/**
+ * Closes every realtime connection of a member, those of a Super Admin who
+ * looks at their panel ("Login as user", routes/realtime.ts) included. True
+ * when Centrifugo took it. Never throws.
+ */
 export async function disconnectMember(config: ServerConfig, userId: string): Promise<boolean> {
   if (!userId) return false;
+  const names = [`op_${userId}`, `view_${userId}`];
   try {
     for (const endpoint of (await resolveCentrifugoApiEndpoints(config, { earlierSockets: true })).slice(0, MAX_ENDPOINTS)) {
-      const result = await endpoint.driver.disconnect(`op_${userId}`, RIGHTS_CHANGED);
-      if (result.ok) return true;
-      console.warn('[realtime] closing a member\'s connections failed:', endpoint.id, result.error);
+      const results = await Promise.all(names.map((name) => endpoint.driver.disconnect(name, RIGHTS_CHANGED)));
+      const refused = results.find((result) => !result.ok);
+      if (!refused) return true;
+      console.warn('[realtime] closing a member\'s connections failed:', endpoint.id, refused.error);
     }
   } catch (err) {
     console.warn('[realtime] closing a member\'s connections failed:', err instanceof Error ? err.message : err);

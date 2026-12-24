@@ -47,6 +47,7 @@ import { checkNewWebsite } from '../services/ownerWebsite.js';
 import { getSignupVerificationPolicy } from '../services/auth/signupPolicy.js';
 import { getClientIp } from '../utils/clientIp.js';
 import { serverConfigOf } from '../lib/workspaceAuth.js';
+import { disconnectMember } from '../services/realtime/memberConnections.js';
 
 /** Shape of the `captcha_provider` row in app_runtime_config. */
 interface CaptchaSettings {
@@ -549,7 +550,11 @@ authSecurityRouter.post('/logout', sessionActionRateLimiter, async (req, res) =>
     await logSecurityEvent(req, 'session_revoked', 'info', { userId: session.userId, reason: 'logout' });
     clearSessionCookie(res);
     clearImpersonatorCookie(res);
-    return res.json({ success: true });
+    res.json({ success: true });
+    // Another tab of this session would hold the person's realtime presence
+    // until its token ran out. Their other devices connect again at once.
+    void disconnectMember(config, session.userId);
+    return;
   } catch (err) {
     console.error('[auth] Logout error:', err);
     return res.status(500).json({ error: 'Internal error' });

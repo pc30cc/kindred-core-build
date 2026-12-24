@@ -21,7 +21,8 @@ import {
  * Same `ai_agent_qna` data every consumer reads: the AI assistant's
  * retrieval, the Telegram plugin's FAQ menu, and (going forward) any other
  * channel. This is the ONE place operators author it — there is no
- * per-channel copy of this content anywhere else.
+ * per-channel copy of this content anywhere else. Writing is the owner's and
+ * the admins' (`readOnly`: everyone else reads the list).
  */
 type QnaItem = {
   id: string;
@@ -41,7 +42,7 @@ const MAX_PAGE = 500;
 
 const LOCALE_LABELS: Record<string, string> = { en: 'English', fa: 'فارسی', tr: 'Türkçe' };
 
-export default function KnowledgeQnaTab() {
+export default function KnowledgeQnaTab({ readOnly = false }: { readOnly?: boolean }) {
   const { t, dir } = useTranslation();
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id;
@@ -245,14 +246,14 @@ export default function KnowledgeQnaTab() {
           </Select>
         )}
         <div className="flex-1" />
-        <Button
+        {!readOnly && <Button
           size="sm"
           className="gap-2"
           onClick={() => { setShowAdd((v) => !v); setQ(''); setA(''); setLocale(activeLocales[0] || 'en'); }}
         >
           <Plus className="w-4 h-4" />
           {tr('add', 'Add')}
-        </Button>
+        </Button>}
       </div>
 
       {/* Add form */}
@@ -307,7 +308,7 @@ export default function KnowledgeQnaTab() {
             <p className="text-sm font-medium text-foreground mb-1">
               {counts.all ? tr('noMatches', 'No Q&A matches your search.') : tr('empty', 'No Q&A pairs yet.')}
             </p>
-            {!counts.all && (
+            {!counts.all && !readOnly && (
               <p className="text-xs text-muted-foreground">{tr('emptyHint', 'Add the questions visitors ask most — the AI and every connected channel will use them.')}</p>
             )}
           </div>
@@ -354,7 +355,7 @@ export default function KnowledgeQnaTab() {
                       </div>
                       <p className="text-xs text-muted-foreground whitespace-pre-wrap mt-1">{qi.answer}</p>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
+                    {!readOnly && <div className="flex items-center gap-1 shrink-0">
                       <Switch
                         checked={qi.enabled !== false}
                         disabled={togglingId === qi.id}
@@ -374,7 +375,7 @@ export default function KnowledgeQnaTab() {
                       >
                         {deletingId === qi.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5 text-destructive" />}
                       </Button>
-                    </div>
+                    </div>}
                   </div>
                 )}
               </div>

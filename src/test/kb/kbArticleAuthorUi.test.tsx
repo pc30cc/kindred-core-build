@@ -45,6 +45,7 @@ vi.mock('@/hooks/useWorkspaceMembers', () => ({ useWorkspaceMembers: () => ({ da
 vi.mock('@/hooks/useKnowledgeBase', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useKnowledgeBase')>()),
   useKBArticle: (_ws: string, id?: string) => ({ data: h.articles.find((a) => a.id === id), isLoading: false }),
+  useKBPermissions: () => ({ manage: true, publish: true, sources: true }),
   useCreateKBArticle: () => ({ mutateAsync: h.createMutate, isPending: false }),
   useUpdateKBArticle: () => ({ mutateAsync: h.updateMutate, isPending: false }),
 }));

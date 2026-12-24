@@ -30,10 +30,10 @@ import { resolveBrandAssets } from '../platformBrandAssets.js';
 import type { Edition } from '../../../shared/edition.js';
 import { IRAN_BRAND, brandContactFromDomains } from '../../../shared/brand.js';
 import { parseEmailAddress } from '../../../shared/emailProviders.js';
+import { decodeEntities } from '../../../shared/markupScan.js';
 import {
   baseLocale,
   contentProblems,
-  decodeEntities,
   documentBody,
   isWholeDocument,
   lastBodyClose,

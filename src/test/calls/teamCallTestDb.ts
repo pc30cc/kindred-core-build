@@ -5,7 +5,7 @@
  * rows a test can inspect afterwards.
  *
  * Filters (`eq`, `neq`, `in`, `is`, `not … is null`, `gt`, `gte`, `lt`,
- * `lte`, and `or` of `eq`s and `and(…)`s as the team chat reads) read JSON
+ * `lte`, and `or` of `eq`s, `lt`s and `and(…)`s as the team chat reads) read JSON
  * paths too (`metadata->team_call->>callee_user_id`), as PostgREST does; an
  * update returns the rows it changed, so a compare-and-set that matched
  * nothing resolves to no row; and the unique keys the code relies on refuse
@@ -108,16 +108,20 @@ function valueAt(row: Row, column: string): unknown {
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-/** One condition of an `or` list: `column.eq.value`, or `and(…)` of them. */
+/** One condition of an `or` list: `column.eq.value`, `column.lt.value`, or `and(…)` of them. */
 function orCondition(part: string): (r: Row) => boolean {
   const and = /^and\((.*)\)$/.exec(part);
   if (and) {
     const all = splitTop(and[1]).map(orCondition);
     return (r) => all.every((f) => f(r));
   }
-  const eq = /^([^.]+)\.eq\.(.*)$/.exec(part);
-  if (!eq) throw new Error(`fake db: or() condition not supported: ${part}`);
-  return (r) => String(valueAt(r, eq[1]) ?? '') === eq[2];
+  const op = /^([^.]+)\.(eq|lt)\.(?:"(.*)"|(.*))$/.exec(part);
+  if (!op) throw new Error(`fake db: or() condition not supported: ${part}`);
+  const value = op[3] ?? op[4];
+  return (r) => {
+    const held = String(valueAt(r, op[1]) ?? '');
+    return op[2] === 'eq' ? held === value : held < value;
+  };
 }
 
 export function createFakeDb(): FakeDb {
@@ -129,7 +133,7 @@ export function createFakeDb(): FakeDb {
     const filters: Array<(r: Row) => boolean> = [];
     let op: 'select' | 'insert' | 'update' | 'delete' | 'upsert' = 'select';
     let values: Row | Row[] | null = null;
-    let order: { column: string; ascending: boolean } | null = null;
+    const orders: Array<{ column: string; ascending: boolean }> = [];
     let limit: number | null = null;
     let head = false;
     let ignoreDuplicates = false;
@@ -160,9 +164,14 @@ export function createFakeDb(): FakeDb {
         return { data: clone(matched), error: null };
       }
       let out = [...matched];
-      if (order) {
-        const { column, ascending } = order;
-        out.sort((a, b) => (String(a[column]) < String(b[column]) ? -1 : 1) * (ascending ? 1 : -1));
+      if (orders.length > 0) {
+        out.sort((a, b) => {
+          for (const { column, ascending } of orders) {
+            const [x, y] = [String(a[column]), String(b[column])];
+            if (x !== y) return (x < y ? -1 : 1) * (ascending ? 1 : -1);
+          }
+          return 0;
+        });
       }
       if (limit !== null) out = out.slice(0, limit);
       return head ? { data: null, error: null, count: out.length } : { data: clone(out), error: null, count: out.length };
@@ -193,7 +202,7 @@ export function createFakeDb(): FakeDb {
         filters.push((r) => any.some((f) => f(r)));
         return builder;
       },
-      order(column: string, opts?: { ascending?: boolean }) { order = { column, ascending: opts?.ascending !== false }; return builder; },
+      order(column: string, opts?: { ascending?: boolean }) { orders.push({ column, ascending: opts?.ascending !== false }); return builder; },
       limit(n: number) { limit = n; return builder; },
       maybeSingle: async () => {
         const r = run();

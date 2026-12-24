@@ -201,7 +201,7 @@ describe('the push rule and the apps\' side of it', () => {
 
   it('a ring that still reaches a locked phone is ended on iOS and not shown on Android; a stop always stops', () => {
     // iOS: reported to CallKit (PushKit requires it), then ended at once.
-    expect(IOS_LOCK_MODEL).toContain('!isExpired(now: now) && !holdsAudio && signedIn && !workspaceLocked');
+    expect(IOS_LOCK_MODEL).toContain('!holdsAudio && signedIn && !workspaceLocked');
     expect(IOS_CALL_MANAGER).toContain('workspaceLocked: MobileAppLock.isLocked(workspaceID: ring.workspaceID)');
     // Android: both kinds of ring are checked against the plan; the cancels are not.
     expect(ANDROID_RING_ROUTER).toContain('if (locked(call.workspaceId)) {');

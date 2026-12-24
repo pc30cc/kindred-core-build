@@ -28,7 +28,7 @@ import { issuePresenceTicket, readPresenceTicket } from '../services/callCenter/
 import { callWidgetOriginAllowed } from '../services/callCenter/callWidgetDomains.js';
 import { takeAnonymousCallBootstrap } from '../services/widget/security.js';
 import { resolveEffectiveCallProvider, resolveCallProvider } from '../services/calls/providerResolver.js';
-import { clearInCall } from '../services/calls/availability.js';
+import { clearInCallOf } from '../services/calls/availability.js';
 import { LIVE_CALL_STATES, isLiveCallState, isTerminalCallState, syncAgentActiveCallCount } from '../services/calls/callStateGuards.js';
 import { cancelEntry } from '../services/calls/queue.js';
 import { clientAddressKey, takeCallRequest, giveBackCallRequest, mayRingForVisitor } from '../services/calls/callRequestLimiter.js';
@@ -45,7 +45,7 @@ import {
   planMinutesDenialBody,
 } from '../services/calls/monthlyMinutesLimit.js';
 import { resolveUsage } from '../services/billing/usageResolvers.js';
-import { publishQueueEvent, publishCallEvent } from '../services/callCenter/realtime.js';
+import { publishQueueEvent } from '../services/callCenter/realtime.js';
 import { buildClientConnectInfo } from '../services/callCenter/connectInfo.js';
 import { buildTokenNetworkBundle } from '../services/calls/participantToken.js';
 import { computeRecordingCapability } from '../services/callCenter/recording.js';
@@ -1312,7 +1312,8 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
     const r = await resolveEffectiveCallProvider(config, ws.workspace_id);
     providerId = r.id;
   } catch (e) {
-    return res.status(503).json({ error: 'provider_not_configured', message: String(e?.message || e) });
+    console.error('[call-widget/calls/request] provider_not_configured:', e);
+    return res.status(503).json({ error: 'provider_not_configured' });
   }
   // Concurrency / queue limit
   const sb = getServiceClient(config);
@@ -1335,7 +1336,9 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
   // Both ceilings may deny; first denial wins. Distinct denial shape
   // (error = 'plan_limit_reached' | 'plan_forbidden') so callers can
   // distinguish the two knobs.
+  // A plan or a count that could not be read is an outage to try again (503).
   const planConc = await checkPlanConcurrencyCeiling(config, ws.workspace_id);
+  if (planConc.reason === 'usage_unavailable') return res.status(503).json({ error: planConc.reason, capability: 'max_concurrent_calls', retryable: true });
   if (!planConc.allowed) {
     return res.status(planConc.reason === 'plan_limit_reached' ? 429 : 403).json(planConcurrencyDenialBody(planConc, { visitor: true }));
   }
@@ -1348,6 +1351,7 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
   // capability = 'max_call_minutes_per_month') so widget callers can
   // tell which ceiling fired.
   const planMins = await checkPlanMonthlyMinutesCeiling(config, ws.workspace_id);
+  if (planMins.reason === 'usage_unavailable') return res.status(503).json({ error: planMins.reason, capability: 'max_call_minutes_per_month', retryable: true });
   if (!planMins.allowed) {
     return res.status(planMins.reason === 'plan_limit_reached' ? 429 : 403).json(planMinutesDenialBody(planMins, { visitor: true }));
   }
@@ -1438,7 +1442,7 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
       department_id: chosenDepartmentId,
       call_type: dbCallType,
     });
-    return res.status(500).json({ error: 'call_create_failed', message: callErr?.message || 'insert_returned_no_row' });
+    return res.status(500).json({ error: 'call_create_failed' });
   }
 
   const place = await joinCallQueue(config, {
@@ -1586,11 +1590,9 @@ callWidgetRouter.post('/calls/:id/cancel', async (req, res) => {
     } catch { /* best-effort: the room's own empty timeout closes it */ }
   }
   // The operator who held it is free again (their busy lock and their count).
+  void clearInCallOf(config, session.workspace_id, req.params.id);
   const heldBy = (prev.assigned_agent_id as string | null) || null;
-  if (heldBy) {
-    void clearInCall(config, session.workspace_id, heldBy).catch(() => {});
-    void syncAgentActiveCallCount(config, session.workspace_id, heldBy);
-  }
+  if (heldBy) void syncAgentActiveCallCount(config, session.workspace_id, heldBy);
   await sb.from('call_events').insert({
     call_session_id: req.params.id, event_type: wasConnected ? 'call_ended' : 'call_cancelled', actor_type: 'visitor',
     payload: { reason: wasConnected ? 'visitor_hangup' : 'visitor_cancelled', duration_seconds: wasConnected ? duration : null },
@@ -1603,7 +1605,6 @@ callWidgetRouter.post('/calls/:id/cancel', async (req, res) => {
     callSessionId: req.params.id,
     reason: wasConnected ? 'ended' : 'cancelled',
   });
-  await publishCallEvent(config, session.workspace_id, req.params.id, wasConnected ? 'call_ended' : 'call_cancelled', { duration_seconds: wasConnected ? duration : null });
   clearActiveCallCookie(res, req);
   res.json({ ok: true });
 });
@@ -2018,7 +2019,10 @@ callWidgetRouter.post('/callbacks/request', async (req, res) => {
       ip_hash: ipHash,
     },
   }).select('*').maybeSingle();
-  if (error) return res.status(500).json({ error: 'callback_create_failed', message: error.message });
+  if (error) {
+    console.error('[call-widget/callbacks/request] callback_create_failed:', error.message);
+    return res.status(500).json({ error: 'callback_create_failed' });
+  }
   await publishQueueEvent(config, ws.workspace_id, 'callback_requested', { callback_id: data!.id });
   void notifyCallbackRequest(config, {
     workspaceId: ws.workspace_id,

@@ -45,7 +45,8 @@ together with the code.
   screen says that nothing is sent to it): the call is placed all the same,
   their open web panel rings, and with none open the caller stays on
   "Calling…".
-- Either side hangs up → `ended` for both. A participant whose app dies is
+- Either side hangs up → `ended` for both, also when the caller's hang-up
+  (`/hangup`) meets the callee's answer on its way. A participant whose app dies is
   ended by the LiveKit webhook when it leaves the room, or by the ticker's
   room check when that webhook is lost.
 
@@ -134,7 +135,8 @@ for a `team_call` row.
 
 Other answers: `401` without a session, `403 forbidden` for the wrong side
 (the caller calling accept), `404 not_found`, `503
-entitlement_status_unavailable` when the plan cannot be read. The `403
+entitlement_status_unavailable` when the plan (`team_calls`, voice, video)
+or the Voice & Video switches cannot be read. The `403
 upgrade_required` adds `capability` and `reason` (`plan` | `runtime`); the
 `422` adds `reason`, `max`, `used`. The apps show each of these as a failed
 call.
@@ -603,8 +605,10 @@ list no relay. Server, firewall, probe and changes:
   LiveKit as the ICE servers, which replaces LiveKit's own (its TURN among
   them), and leave LiveKit's alone for an empty list: so a caller abroad
   keeps LiveKit's TURN, and the apps need no change.
-- The credential: username `<expiry>:r<16 random hex>` (nothing about the
-  call or the member), password the base64 HMAC-SHA1 of it under the relay's
+- The credential: username `<expiry>:r<16 hex>` (a keyed hash of the member
+  and the UTC day, the same on all their tokens, so the relay's quota per
+  username is the member's; it names neither the call nor the member),
+  password the base64 HMAC-SHA1 of it under the relay's
   shared secret (`server/services/calls/turnAuth.ts`). It is valid for the
   page's credential lifetime, 6 hours by default (10 minutes to 24 hours),
   not for the LiveKit token's 10 minutes: the apps keep a call's ICE servers

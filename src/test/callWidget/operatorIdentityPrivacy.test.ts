@@ -42,6 +42,11 @@ vi.mock('@supabase/supabase-js', () => ({ createClient: () => client }));
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => client }));
 vi.mock('../../../server/services/geo/index.js', () => ({ enrichVisitorSessionGeo: async () => {} }));
 vi.mock('../../../server/services/callCenter/realtime.js', () => ({ publishQueueEvent: async () => {}, publishCallEvent: async () => {} }));
+const chat = vi.hoisted(() => ({ published: [] as Array<{ type: string; payload: Record<string, unknown> }> }));
+vi.mock('../../../server/services/realtime/publish.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/services/realtime/publish.js')>()),
+  publishConversationEvent: async (_c: unknown, _w: string, _id: string, event: (typeof chat.published)[number]) => { chat.published.push(event); },
+}));
 vi.mock('../../../server/services/push/callRing.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/push/callRing.js')>()),
   ringOperators: async () => {},
@@ -206,6 +211,23 @@ describe('the operator\'s token: what the visitor\'s room shows of them', () => 
     expect(cc.sub).not.toBe(ca.sub);
     expect(cc.name).toBe('');
     expectNoMember(JSON.stringify(cc));
+  });
+
+  it('the ring of a call offered from the chat names the operator by their own name; an e-mail address typed as the name is none', async () => {
+    const ring = async (user: string) => {
+      const { id } = queuedCall();
+      Object.assign(db.call_sessions.find((s) => s.id === id)!, { context_type: 'conversation', context_id: DEPT, provider_room_id: `room-${id}`, assigned_agent_id: user });
+      chat.published = [];
+      const r = await as(user, 'calls').post<Dict>(`/api/calls/${id}/invite`, { participant_type: 'visitor' });
+      expect(r.status).toBe(200);
+      await vi.waitFor(() => expect(chat.published).toHaveLength(1));
+      return chat.published[0].payload;
+    };
+    expect(await ring(A)).toMatchObject({ kind: 'call:incoming', operator_name: 'Sara Ahmadi' });
+    db.profiles.find((p) => p.id === B)!.full_name = EMAILS[1];
+    const payload = await ring(B);
+    expect(payload).toMatchObject({ kind: 'call:incoming', operator_name: null });
+    expect(JSON.stringify(payload)).not.toContain('@');
   });
 
   it('a plain agent gets no token for a call another operator holds (calls-3)', async () => {

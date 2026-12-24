@@ -73,6 +73,13 @@ describe('call status: the operator\'s privacy', () => {
     expect((await status(CALL_A)).body.operator_name).toBeNull();
   });
 
+  it('an e-mail address typed as the profile\'s name is no name', async () => {
+    db.profiles[0].full_name = ' first.operator@shop.example ';
+    const { body, text } = await status(CALL_A);
+    expect(body.operator_name).toBeNull();
+    expect(text).not.toContain('first.operator');
+  });
+
   it('replaces the operator\'s user id with an opaque reference, stable per call and operator', async () => {
     const first = await status(CALL_A);
     const ref = first.body.call.assigned_agent_id as string;

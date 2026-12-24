@@ -1089,7 +1089,10 @@ async function handleJob(job: ChannelJob): Promise<void> {
                 content_type: att.contentType,
                 ...(att.contentId ? { content_id: att.contentId } : {}),
               });
-              await coreUpload(`/internal/channels/yahoo/attachment-ingest?${qs.toString()}`, att.content, att.contentType);
+              // The bytes travel as bytes, the file's own type in the query: Core
+              // would parse a body labelled JSON, and a header cannot carry
+              // every type a mail names.
+              await coreUpload(`/internal/channels/yahoo/attachment-ingest?${qs.toString()}`, att.content, 'application/octet-stream');
             } catch (attErr) {
               console.error('[channels-worker] yahoo attachment ingest failed:', (attErr as Error)?.message || attErr);
             }

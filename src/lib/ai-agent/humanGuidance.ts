@@ -113,10 +113,11 @@ export const humanGuidanceApi = {
   /**
    * Operator dictation → the AI rewrites it and sends it to the visitor NOW.
    * Not stored as guidance, and no pending visitor message is required.
+   * A repeated `client_message_id` is the same message.
    */
   aiSayNow(
     conversationId: string,
-    body: { body: string; attribution?: SayNowAttribution; locale?: string },
+    body: { body: string; attribution?: SayNowAttribution; locale?: string; client_message_id?: string },
   ): Promise<SayNowResponse> {
     return jsonFetch<SayNowResponse>(`/api/ai-agent/conversations/${conversationId}/ai-say-now`, {
       method: 'POST',

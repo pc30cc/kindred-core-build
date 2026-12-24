@@ -142,20 +142,10 @@ export async function setDepartmentMembers(
   });
 }
 
+/** The platform's policy, read only (the Super Admin sets it). */
 export async function getFallbackPolicy(workspaceId: string): Promise<FallbackPolicy> {
   const { policy } = await jsonFetch(
     `/api/workspace-departments/${workspaceId}/fallback`,
-  );
-  return policy;
-}
-
-export async function updateFallbackPolicy(
-  workspaceId: string,
-  patch: Partial<FallbackPolicy>,
-): Promise<FallbackPolicy> {
-  const { policy } = await jsonFetch(
-    `/api/workspace-departments/${workspaceId}/fallback`,
-    { method: 'PUT', body: JSON.stringify(patch) },
   );
   return policy;
 }

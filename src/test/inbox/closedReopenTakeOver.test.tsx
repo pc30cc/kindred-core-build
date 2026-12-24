@@ -122,11 +122,11 @@ vi.mock('@/hooks/useConversations', () => ({
   useConversationMessages: () => ({ data: [] }),
   useSendMessage: () => ({
     isPending: false,
-    mutate: (vars: (typeof db.sent)[number], on: { onSuccess?: (r: unknown) => void; onError?: (e: unknown) => void }) => {
+    mutateAsync: async (vars: (typeof db.sent)[number]) => {
       db.sent.push(vars);
       const answer = db.sends.shift();
-      if (answer instanceof Error) on.onError?.(answer);
-      else on.onSuccess?.(answer ?? { ok: true });
+      if (answer instanceof Error) throw answer;
+      return answer ?? { ok: true };
     },
   }),
   // PATCH status: a move out of closed takes over only when someone has it.
@@ -163,6 +163,7 @@ vi.mock('@/lib/conversations-api', async (orig) => {
 });
 
 const { default: InboxPage } = await import('@/pages/app/InboxPage');
+const { clearComposerDrafts } = await import('@/lib/composerDrafts');
 
 function row(id: string, over: Partial<Row>): Row {
   return {
@@ -202,6 +203,7 @@ async function selectAndReopen(container: HTMLElement, id: string) {
 
 afterEach(() => {
   cleanup();
+  clearComposerDrafts();
   db.rows = [];
   db.calls = [];
   db.takeOverFails = false;

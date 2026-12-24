@@ -132,7 +132,7 @@ export const STORAGE_CATEGORY_POLICY: Record<StorageCategory, StorageCategoryPol
   },
   email_attachment: {
     countsTowardQuota: true, retention: 'workspace_lifecycle', visibility: 'private', ownerKind: 'workspace', wired: true,
-    notes: 'server/services/email/inbox.ts + server/routes/internalChannels.ts (gmail/yahoo ingest) -> uploadFile(). DB-scoped by email_attachments_path_scope_check.',
+    notes: 'server/services/email/inbox.ts + server/routes/internalChannels.ts (gmail/yahoo ingest) -> uploadFile() with anyFileType: the only category that keeps a file of any type (outside the storage\'s own list it is stored as application/octet-stream, its type stays on the row). DB-scoped by email_attachments_path_scope_check.',
   },
   ai_agent_file: {
     countsTowardQuota: true, retention: 'workspace_lifecycle', visibility: 'private', ownerKind: 'workspace', wired: true,
@@ -144,7 +144,7 @@ export const STORAGE_CATEGORY_POLICY: Record<StorageCategory, StorageCategoryPol
   },
   operator_upload: {
     countsTowardQuota: true, retention: 'workspace_lifecycle', visibility: 'private', ownerKind: 'workspace', wired: true,
-    notes: 'server/routes/storage.ts generic POST /api/storage/upload -> uploadFile(). Gated by requireLimit(storage_mb). fileKey is caller-supplied but strictly validated (workspaceKeyError()) to require the workspace/<authorizedWorkspaceId>/ prefix before any write — a deliberate generic passthrough, not a dedicated key-builder category.',
+    notes: 'server/routes/storage.ts POST /api/storage/upload -> uploadFile(): a channel\'s bot avatar (TelegramConfigPanel). Owner or admin, PNG/JPEG/WebP bytes only. Gated by requireLimit(storage_mb). fileKey is caller-supplied but strictly validated (workspaceKeyError()) to require the workspace/<authorizedWorkspaceId>/ prefix before any write, and its ending comes from the bytes; not a dedicated key-builder category.',
   },
   call_center_avatar: {
     countsTowardQuota: true, retention: 'workspace_lifecycle', visibility: 'public', ownerKind: 'workspace', wired: true,

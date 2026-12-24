@@ -10381,6 +10381,7 @@ const en = {
         routing_rule: 'Routing rule',
         trigger_handoff: 'Message trigger',
         workflow_handoff: 'Workflow',
+        model_handoff: 'The AI passed the chat to the team',
         human_only_action: 'Requires a human action',
         owner_policy: 'Workspace policy',
         insufficient_verified_info_requires_human: 'Not enough verified information',

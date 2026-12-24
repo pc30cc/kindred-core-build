@@ -88,6 +88,7 @@ export default function AnalyticsPage() {
     routing_handoff: t('aiAgent.codes.handoffReason.routing_rule'),
     trigger_handoff: t('aiAgent.codes.handoffReason.trigger_handoff'),
     workflow_handoff: t('aiAgent.codes.handoffReason.workflow_handoff'),
+    model_handoff: t('aiAgent.codes.handoffReason.model_handoff'),
     human_only_action: t('aiAgent.codes.handoffReason.human_only_action'),
     owner_policy: t('aiAgent.codes.handoffReason.owner_policy'),
     insufficient_verified_info_requires_human: t('aiAgent.codes.handoffReason.insufficient_verified_info_requires_human'),

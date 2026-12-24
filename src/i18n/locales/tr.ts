@@ -10364,6 +10364,7 @@ const tr: TranslationKeys = {
         routing_rule: 'Yönlendirme kuralı',
         trigger_handoff: 'Mesaj tetikleyicisi',
         workflow_handoff: 'İş akışı',
+        model_handoff: 'Yapay zekâ sohbeti ekibe devretti',
         human_only_action: 'İnsan eylemi gerektiriyor',
         owner_policy: 'Çalışma alanı politikası',
         insufficient_verified_info_requires_human: 'Yeterli doğrulanmış bilgi yok',

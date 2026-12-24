@@ -10362,6 +10362,7 @@ const fa: TranslationKeys = {
         routing_rule: 'قانون مسیریابی',
         trigger_handoff: 'پیام خودکار',
         workflow_handoff: 'گردش کار',
+        model_handoff: 'هوش مصنوعی گفتگو را به تیم سپرد',
         human_only_action: 'نیازمند اقدام انسانی',
         owner_policy: 'سیاست فضای کاری',
         insufficient_verified_info_requires_human: 'اطلاعات تأییدشده کافی نیست',

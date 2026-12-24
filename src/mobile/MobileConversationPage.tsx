@@ -10,7 +10,7 @@
  * The mic sits at the START of the field (before the placeholder) and the send
  * button at its END — so in RTL the send button lands in the left corner.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ChevronLeft,
@@ -41,12 +41,13 @@ import {
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
 import {
-  useConversations,
   useConversationMessages,
   useSendMessage,
   useUpdateConversation,
   useMarkConversationSeen,
 } from '@/hooks/useConversations';
+import { useLinkedConversation } from '@/hooks/useLinkedConversation';
+import { toastSendFailed, useComposerDraft } from '@/hooks/useComposerDraft';
 import { useInboxRealtime } from '@/hooks/useInboxRealtime';
 import { useKeepScrollOnPrepend } from '@/hooks/useKeepScrollOnPrepend';
 import { useKeepThreadSeen } from '@/features/notifications/keepThreadSeen';
@@ -58,7 +59,7 @@ import { systemMessageText, type SystemMessageMeta } from '@/lib/systemMessageTe
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
-import { conversationsApi, isAttachmentUnavailable } from '@/lib/conversations-api';
+import { isAttachmentUnavailable } from '@/lib/conversations-api';
 import { toast } from '@/lib/toast';
 import { MobileEmojiPicker } from './MobileEmojiPicker';
 import { SupportRequesterCard } from '@/components/inbox/SupportRequesterCard';
@@ -114,14 +115,12 @@ interface TimelineConversation {
   visitor_last_read_at?: string | null;
 }
 
-interface PendingAttachment {
-  name: string;
-  id: string | null;
-  uploading: boolean;
-  /** Local object URL for image previews (revoked on clear). */
-  previewUrl: string | null;
-  isImage: boolean;
-}
+/** What the server takes from an operator (conversationAttachments.ts); recorded voice notes are audio files. */
+const ALLOWED_MIMES = new Set([
+  'image/png', 'image/jpeg', 'image/webp', 'image/gif',
+  'application/pdf', 'text/plain',
+  'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav',
+]);
 
 export default function MobileConversationPage() {
   const { t, locale, dir } = useTranslation();
@@ -129,14 +128,10 @@ export default function MobileConversationPage() {
   const { slug, conversationId } = useParams<{ slug: string; conversationId: string }>();
   const workspace = useCurrentWorkspace();
 
-  const { data: conversations } = useConversations(workspace?.id, undefined, 'main');
-  const conversation = useMemo(
-    () =>
-      ((conversations ?? []) as unknown as TimelineConversation[]).find(
-        (c) => c.id === conversationId,
-      ),
-    [conversations, conversationId],
-  );
+  // By its id, not out of a list: the AI's conversations and a colleague's are
+  // in no list this phone holds.
+  const { data: opened } = useLinkedConversation(workspace?.id, conversationId ?? null);
+  const conversation = (opened as unknown as TimelineConversation[] | undefined)?.[0];
 
   const { data: messages, isLoading, hasOlder, loadingOlder, loadOlder } = useConversationMessages(conversationId);
   const sendMessage = useSendMessage(conversationId, workspace?.id);
@@ -157,19 +152,37 @@ export default function MobileConversationPage() {
   // steering it, not talking to the visitor: the desktop inbox swaps the whole
   // composer for its guidance composer, and sending a file or a voice note
   // into a conversation the AI is answering would put content in front of the
-  // visitor the AI knows nothing about.
-  const aiManaged =
-    (conversation?.metadata?.ai_state || conversation?.ai_state) === 'ai_managed';
-  const canAttach = !aiManaged;
-  const canRecordVoice = !aiManaged;
-  const canUseEmoji = !aiManaged;
+  // visitor the AI knows nothing about. Nor before it is known who answers.
+  const operatorAnswers =
+    !!conversation && (conversation.metadata?.ai_state || conversation.ai_state) !== 'ai_managed';
+  const canAttach = operatorAnswers;
+  const canRecordVoice = operatorAnswers;
+  const canUseEmoji = operatorAnswers;
 
   // contactDisplayName and MessageAttachmentView are keyed by plain strings;
   // the app's `t` is keyed by TranslationKey. This adapter bridges the two
   // without erasing either type.
   const displayT: ContactDisplayT = (key, vars) => t(key as TranslationKey, vars);
 
-  const [draft, setDraft] = useState('');
+  // The reply and its one file (a pick or a voice note): the desktop inbox's
+  // own composer, so both stay with this conversation, also when the operator
+  // leaves it while a file uploads or a send is on its way. The preview (with
+  // its own send button) lives at the bottom of the thread.
+  const composer = useComposerDraft({
+    box: 'inbox', workspaceId: workspace?.id, threadId: conversationId ?? null, allowedMimes: ALLOWED_MIMES,
+  });
+  const { text: draft, setText: setDraft, attachment, upload: uploadFile, retryUpload, removeAttachment } = composer;
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const previewFile = attachment.mimeType.startsWith('image/') ? attachment.file : null;
+  useEffect(() => {
+    if (!previewFile) return;
+    const url = URL.createObjectURL(previewFile);
+    setPreviewUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+      setPreviewUrl(null);
+    };
+  }, [previewFile]);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -180,44 +193,6 @@ export default function MobileConversationPage() {
   const textRef = useRef<HTMLTextAreaElement>(null);
   const recorder = useVoiceRecorder();
 
-
-  /**
-   * A single pending attachment (file pick OR voice note). It is uploaded
-   * through the SAME authenticated operator attachment endpoints the web
-   * inbox uses — no mobile-only upload path. The preview (with its own send
-   * button) lives at the bottom of the thread, inside the chat area.
-   */
-  const [pending, setPending] = useState<PendingAttachment | null>(null);
-
-  const clearPending = () => {
-    setPending((p) => {
-      if (p?.previewUrl) URL.revokeObjectURL(p.previewUrl);
-      return null;
-    });
-  };
-
-  const uploadFile = async (file: File) => {
-    if (!workspace?.id) return;
-    const isImage = file.type.startsWith('image/');
-    const previewUrl = isImage ? URL.createObjectURL(file) : null;
-    setPending({ name: file.name, id: null, uploading: true, previewUrl, isImage });
-    try {
-      const init = await conversationsApi.initAttachment({
-        workspace_id: workspace.id,
-        conversation_id: conversationId ?? null,
-        file,
-      });
-      await conversationsApi.uploadAttachment({
-        workspace_id: workspace.id,
-        attachment_id: init.attachment_id,
-        file,
-      });
-      setPending((p) => (p ? { ...p, id: init.attachment_id, uploading: false } : p));
-    } catch (err) {
-      clearPending();
-      toast.error(err instanceof Error ? err.message : 'Upload failed');
-    }
-  };
 
   // Voice notes: surface permission/support failures instead of a dead button.
   const toggleRecording = async () => {
@@ -272,7 +247,7 @@ export default function MobileConversationPage() {
     // A second pass after layout settles (fonts, bubbles, safe areas).
     const id = window.setTimeout(() => scrollToEnd(), 60);
     return () => window.clearTimeout(id);
-  }, [newestId, pending, emojiOpen, conversationId]);
+  }, [newestId, attachment.status, previewUrl, emojiOpen, conversationId]);
   const keepScroll = useKeepScrollOnPrepend(scrollerRef, messages);
 
   /**
@@ -301,22 +276,23 @@ export default function MobileConversationPage() {
     ? contactDisplayName(conversation.contacts, conversation.id, displayT, conversation.visitor_country_name, locale)
     : '';
 
-  const handleSend = () => {
-    const body = draft.trim();
-    const attachmentId = pending?.id ?? null;
-    if ((!body && !attachmentId) || sendMessage.isPending || pending?.uploading) return;
-    setDraft('');
-    clearPending();
-    sendMessage.mutate({ body, attachmentId }, {
-      onSuccess: (sent) => {
-        if (sent.attachment_unavailable) toast.error(t('inbox.attachNotSent'));
-      },
-      onError: (err) => {
-        // What was typed stays in the composer.
-        setDraft((now) => now || body);
-        if (isAttachmentUnavailable(err)) toast.error(t('inbox.attachNotSent'));
-      },
-    });
+  const handleSend = async () => {
+    if (!conversationId || !workspace?.id || sendMessage.isPending || !composer.canSend) return;
+    const target = { workspaceId: workspace.id, conversationId };
+    const taken = composer.take();
+    if (!taken) return;
+    try {
+      // `mutateAsync`: heard also when the operator has left the screen.
+      const sent = await sendMessage.mutateAsync({
+        ...target, body: taken.text.trim(), attachmentId: taken.attachmentId, clientMessageId: taken.clientMessageId,
+      });
+      if (sent.attachment_unavailable) toast.error(t('inbox.attachNotSent'));
+    } catch (err) {
+      // Back in the composer, the file ready to go again, or to be uploaded
+      // again when the server can no longer send it.
+      const lostFile = taken.restore(isAttachmentUnavailable(err) ? t('inbox.attachNotSent') : undefined);
+      toastSendFailed(t, err, { lostFile });
+    }
   };
 
   const insertEmoji = (emoji: string) => {
@@ -329,7 +305,7 @@ export default function MobileConversationPage() {
   const BackIcon = dir === 'rtl' ? ChevronRight : ChevronLeft;
   const isResolved = conversation?.status === 'resolved' || conversation?.status === 'closed';
   const isOnline = conversation?.visitor_status === 'online' || !!conversation?.contacts?.is_online;
-  const canSend = !!(draft.trim() || pending?.id) && !pending?.uploading;
+  const { canSend } = composer;
 
   const list = (messages ?? []) as unknown as TimelineMessage[];
 
@@ -539,23 +515,23 @@ export default function MobileConversationPage() {
 
         {/* Pending attachment: previewed as an outgoing bubble, uploading in
             place, with its own send button. */}
-        {pending && (
+        {attachment.status !== 'idle' && (
           <div className="flex justify-start pt-1">
             <div className="relative max-w-[70%] overflow-hidden rounded-[20px] rounded-es-[6px] bg-primary/15 p-1.5 shadow-[0_1px_2px_hsl(220_40%_20%/0.08)]">
-              {pending.isImage && pending.previewUrl ? (
+              {previewUrl ? (
                 <img
-                  src={pending.previewUrl}
-                  alt={pending.name}
+                  src={previewUrl}
+                  alt={attachment.fileName}
                   className="max-h-56 w-full rounded-[15px] object-cover"
                 />
               ) : (
                 <div className="flex items-center gap-2 px-2 py-2 text-[13px]">
                   <FileText className="h-5 w-5 shrink-0 text-primary" />
-                  <span className="min-w-0 flex-1 truncate">{pending.name}</span>
+                  <span className="min-w-0 flex-1 truncate">{attachment.fileName}</span>
                 </div>
               )}
 
-              {pending.uploading && (
+              {attachment.status === 'uploading' && (
                 <div className="absolute inset-0 flex items-center justify-center bg-background/55 backdrop-blur-[2px]">
                   <Loader2 className="h-7 w-7 animate-spin text-primary" />
                 </div>
@@ -564,19 +540,29 @@ export default function MobileConversationPage() {
               <div className="mt-1.5 flex items-center justify-between gap-2 px-1">
                 <button
                   type="button"
-                  onClick={clearPending}
+                  onClick={removeAttachment}
                   className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground active:scale-90"
                   aria-label="Remove attachment"
                 >
                   <X className="h-4 w-4" />
                 </button>
+                {attachment.status === 'error' && (
+                  <button
+                    type="button"
+                    onClick={retryUpload}
+                    className="flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold text-primary active:scale-95"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    {t('inbox.attachRetry')}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleSend}
-                  disabled={!pending.id || sendMessage.isPending}
+                  disabled={!canSend || sendMessage.isPending}
                   className={cn(
                     'flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold transition-all active:scale-95',
-                    pending.id
+                    canSend
                       ? 'bg-primary text-primary-foreground'
                       : 'bg-muted text-muted-foreground',
                   )}

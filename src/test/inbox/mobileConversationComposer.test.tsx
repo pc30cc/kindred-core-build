@@ -1,0 +1,159 @@
+/**
+ * The mobile shell's conversation screen (src/mobile/MobileConversationPage.tsx)
+ * reads its conversation by id, whichever list it was opened from: the
+ * visitor is named, and files, voice notes and emoji are offered only once it
+ * is known that the operator answers there, not the AI. A reply that is not
+ * sent is back in its own conversation with its file, and says so.
+ *
+ * @vitest-environment jsdom
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+type Send = { conversation_id: string; body: string; attachment_id: string | null; client_message_id: string };
+const net = vi.hoisted(() => ({
+  conversation: null as Record<string, unknown> | null,
+  sends: [] as Array<{ args: unknown; ok: () => void; fail: (code: string) => void }>,
+}));
+const toastSpy = vi.hoisted(() => vi.fn());
+
+vi.mock('@/lib/conversations-api', async (orig) => {
+  const actual = await orig<typeof import('@/lib/conversations-api')>();
+  return {
+    ...actual,
+    conversationsApi: {
+      ...actual.conversationsApi,
+      // The Main list never holds an AI-managed conversation.
+      list: async () => ({
+        conversations: net.conversation && net.conversation.ai_state !== 'ai_managed' ? [net.conversation] : [],
+      }),
+      getConversation: async () => {
+        if (!net.conversation) throw new Error('bad gateway');
+        return { conversation: net.conversation };
+      },
+      initAttachment: async () => ({ attachment_id: 'att-1' }),
+      uploadAttachment: async () => ({ ok: true }),
+      deleteAttachment: async () => undefined,
+      sendMessage: (args: unknown) => new Promise((resolve, reject) => {
+        net.sends.push({
+          args,
+          ok: () => resolve({ ok: true }),
+          fail: (code) => reject(Object.assign(new Error(code), { code })),
+        });
+      }),
+    },
+  };
+});
+vi.mock('@/i18n', () => ({ useTranslation: () => ({ t: (k: string) => k, dir: 'rtl', locale: 'fa' }) }));
+vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
+vi.mock('@/hooks/useWorkspace', () => ({ useCurrentWorkspace: () => ({ id: 'ws-1', slug: 'shop', name: 'Shop' }) }));
+vi.mock('@/hooks/useInboxRealtime', () => ({ useInboxRealtime: () => undefined }));
+vi.mock('@/hooks/use-toast', () => ({ toast: toastSpy, useToast: () => ({ toast: toastSpy, toasts: [] }) }));
+vi.mock('@/hooks/useVisitorNetwork', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  addVisitorNetwork: async () => undefined,
+}));
+vi.mock('@/hooks/useConversations', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  useConversationMessages: () => ({ data: [], isLoading: false }),
+  useMarkConversationSeen: () => ({ mutate: () => undefined }),
+}));
+
+const { default: MobileConversationPage } = await import('@/mobile/MobileConversationPage');
+const { clearComposerDrafts } = await import('@/lib/composerDrafts');
+
+function open() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/shop/inbox/c-1']}>
+        <Routes><Route path="/:slug/inbox/:conversationId" element={<MobileConversationPage />} /></Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+const conversation = (ai_state: string | null) => ({
+  id: 'c-1', status: 'open', ai_state, metadata: {}, contacts: { id: 'p-1', name: 'Mina', email: null },
+});
+const box = () => document.querySelector('textarea') as HTMLTextAreaElement;
+const type = (text: string) => fireEvent.change(box(), { target: { value: text } });
+const send = async () => {
+  await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'inbox.send' }).at(-1)!); });
+};
+const sent = (n: number) => net.sends[n].args as Send;
+
+beforeEach(() => {
+  net.conversation = conversation(null);
+  net.sends.length = 0;
+  toastSpy.mockReset();
+  clearComposerDrafts();
+  Element.prototype.scrollTo = (() => undefined) as never;
+  URL.createObjectURL = () => 'blob:preview';
+  URL.revokeObjectURL = () => undefined;
+});
+afterEach(cleanup);
+
+describe('who answers', () => {
+  it('names the visitor of a conversation the AI answers, and offers no file, voice note or emoji there', async () => {
+    net.conversation = conversation('ai_managed');
+    open();
+    expect(await screen.findByText('Mina')).toBeTruthy();
+    expect(screen.queryByLabelText('Attach file')).toBeNull();
+    expect(screen.queryByLabelText('Record voice message')).toBeNull();
+    expect(screen.getByLabelText('Emoji').className).toContain('hidden');
+  });
+
+  it('offers them where the operator answers', async () => {
+    open();
+    expect(await screen.findByLabelText('Attach file')).toBeTruthy();
+    expect(screen.getByLabelText('Record voice message')).toBeTruthy();
+    expect(screen.getByLabelText('Emoji').className).not.toContain('hidden');
+  });
+
+  it('offers none while it is not known', async () => {
+    net.conversation = null;
+    open();
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.queryByLabelText('Attach file')).toBeNull();
+    expect(screen.queryByLabelText('Record voice message')).toBeNull();
+  });
+});
+
+describe('a reply that is not sent', () => {
+  it('is back with its file, says so, and goes again as the same message', async () => {
+    open();
+    await screen.findByLabelText('Attach file');
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await act(async () => { fireEvent.change(input, { target: { files: [new File(['x'], 'plan.png', { type: 'image/png' })] } }); });
+    await screen.findByAltText('plan.png');
+    type('the plan you asked for');
+    await send();
+    expect(sent(0)).toMatchObject({ body: 'the plan you asked for', attachment_id: 'att-1' });
+    expect(box().value).toBe('');
+
+    await act(async () => { net.sends[0].fail('bad gateway'); });
+    await waitFor(() => expect(box().value).toBe('the plan you asked for'));
+    expect(screen.getByAltText('plan.png')).toBeTruthy();
+    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'inbox.sendFailed', variant: 'destructive' }));
+
+    await send();
+    expect(sent(1)).toEqual(sent(0));
+    await act(async () => { net.sends[1].ok(); });
+    expect(box().value).toBe('');
+    expect(screen.queryByAltText('plan.png')).toBeNull();
+  });
+
+  it('is told and kept for its conversation also when the operator has left the screen', async () => {
+    const view = open();
+    await screen.findByLabelText('Attach file');
+    type('one moment');
+    await send();
+    view.unmount();
+    await act(async () => { net.sends[0].fail('bad gateway'); });
+    expect(toastSpy).toHaveBeenCalledTimes(1);
+    open();
+    expect(box().value).toBe('one moment');
+  });
+});

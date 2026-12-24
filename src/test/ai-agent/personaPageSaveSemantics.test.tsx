@@ -17,6 +17,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { DEFAULT_AI_FALLBACK_MESSAGE } from '../../../shared/systemMessages';
 import {
   baseSettings, enText, resetStore, store, type Patch,
 } from './helpers/personaPage';
@@ -133,6 +134,16 @@ describe('a save sends only what the owner changed', () => {
     expect(screen.getByText(enText('aiAgent.persona.save.unsaved'))).toBeInTheDocument();
 
     expect(await save()).toEqual({ fallback_message: 'New fallback text' });
+  });
+
+  it("the untouched hand-over line shows the built-in one in the workspace's language, and is not sent", async () => {
+    resetStore(baseSettings({ allowed_locales: ['fa'], fallback_message: DEFAULT_AI_FALLBACK_MESSAGE }));
+    store.workspace = { id: 'ws-1', slug: 'acme', default_locale: 'fa' };
+    await renderPage();
+    openGroup('knowledge');
+    expect(byId('persona-fallback-message')).toHaveValue('');
+    expect(byId('persona-fallback-message')).toHaveAttribute('placeholder', 'برای پاسخ دقیق‌تر، شما را به یک کارشناس وصل می‌کنم.');
+    expect(saveButton()).toBeDisabled();
   });
 
   it('changing only the name sends only agent_name', async () => {

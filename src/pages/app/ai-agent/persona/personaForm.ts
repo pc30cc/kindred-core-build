@@ -21,6 +21,7 @@
  *   - a per-language message map: the latest server map with only the
  *     edited languages changed, so another language is never dropped.
  */
+import { DEFAULT_AI_FALLBACK_MESSAGE } from '../../../../../shared/systemMessages';
 import type { AgentMode, AgentSettings, AnswerGuidance, EscalationStyle } from '@/lib/ai-agent-api';
 
 /** '' is a tone of the owner's own words, saved before the presets. */
@@ -249,7 +250,9 @@ export function serverValues(s: AgentSettings, ctx: PersonaContext): PersonaValu
     answer_guidance: s.answer_guidance || 'conservative',
     fallback_behavior: s.fallback_behavior === 'silent' ? 'silent' : 'handoff',
     handoff_when_no_kb_match: !!s.handoff_when_no_kb_match,
-    fallback_message: s.fallback_message || '',
+    // The stored default is what visitors get in their own language: an empty
+    // field, whose placeholder shows it (defaults.ts).
+    fallback_message: s.fallback_message === DEFAULT_AI_FALLBACK_MESSAGE ? '' : s.fallback_message || '',
     escalation_style: s.escalation_style || 'balanced',
     handoff_on_low_confidence: !!s.handoff_on_low_confidence,
     handoff_keywords: s.handoff_keywords || [],

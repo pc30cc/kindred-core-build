@@ -20,6 +20,8 @@ import { resolveClarificationPolicy } from './clarification.js';
 import { detectLimitErrorReason } from './limitHandoff.js';
 import { logRun } from './logs.js';
 import { articleIdsOf, namedSources } from './runSources.js';
+import { ownerFallbackMessage } from './engine/helpers.js';
+import { pickTemplate } from './runtime/templates.js';
 
 export interface PlaygroundInput {
   workspaceId: string;
@@ -79,6 +81,11 @@ export async function runPlayground(
     topicMatched,
   });
 
+  // The hand-over line as a visitor of this language gets it (answerStage.ts):
+  // the owner's own where they read its language, else the built-in one.
+  const fallbackMessage = ownerFallbackMessage(settings.fallback_message, input.locale)
+    || pickTemplate('no_answer_handoff', input.locale);
+
   const retrievedSummary = previewSourceRows(sources);
   const kbArticleIds = articleIdsOf(sources);
   const retrieval = { selected_sources: namedSources(sources) };
@@ -108,7 +115,7 @@ export async function runPlayground(
       model: aiConfig?.model || null,
       creditsUsed: 0,
       runId,
-      fallbackMessage: settings.fallback_message,
+      fallbackMessage,
       debug: { decision, locale: input.locale },
     };
   }
@@ -135,7 +142,7 @@ export async function runPlayground(
       model: null,
       creditsUsed: 0,
       runId,
-      fallbackMessage: settings.fallback_message,
+      fallbackMessage,
       debug: { reason: 'no_ai_provider_configured' },
     };
   }
@@ -186,7 +193,7 @@ export async function runPlayground(
         model: result.model,
         creditsUsed: 0,
         runId,
-        fallbackMessage: settings.fallback_message,
+        fallbackMessage,
         debug: { decision, postValidate: valid },
       };
     }
@@ -216,7 +223,7 @@ export async function runPlayground(
       model: result.model,
       creditsUsed: 0,
       runId,
-      fallbackMessage: settings.fallback_message,
+      fallbackMessage,
       debug: { decision, latencyMs: result.latencyMs },
     };
   } catch (err: unknown) {
@@ -244,7 +251,7 @@ export async function runPlayground(
       model: aiConfig.model,
       creditsUsed: 0,
       runId,
-      fallbackMessage: settings.fallback_message,
+      fallbackMessage,
       debug: { error: message },
     };
   }

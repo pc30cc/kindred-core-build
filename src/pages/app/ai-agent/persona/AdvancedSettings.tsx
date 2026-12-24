@@ -16,7 +16,7 @@ import {
   type LocalizedMap,
 } from './personaForm';
 import type { PersonaForm } from './usePersonaForm';
-import { defaultHandoffMessage, defaultHandoffPrechatMessage, defaultIntro, localeDir } from './defaults';
+import { defaultFallbackMessage, defaultHandoffMessage, defaultHandoffPrechatMessage, defaultIntro, localeDir } from './defaults';
 import { languageName } from './text';
 import { ChoiceList, CountField, Field, InstantNote, SwitchRow } from './ui';
 
@@ -320,6 +320,7 @@ export function AdvancedSettings({
                   dir="auto"
                   maxLength={MAX_LENGTH.fallback_message}
                   value={values.fallback_message}
+                  placeholder={defaultFallbackMessage(primary)}
                   onChange={(e) => form.set('fallback_message', e.target.value)}
                 />
               </Field>

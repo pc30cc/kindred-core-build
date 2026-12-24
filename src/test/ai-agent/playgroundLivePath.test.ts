@@ -6,6 +6,7 @@
  * only where the workspace's own settings make it one.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_AI_FALLBACK_MESSAGE } from '../../../shared/systemMessages';
 
 const state = vi.hoisted(() => ({
   settings: {} as Record<string, unknown>,
@@ -149,6 +150,16 @@ describe('the full reply', () => {
     expect(result).toMatchObject({ action: 'handoff', answer: null, fallbackMessage: 'A colleague will reply.' });
     expect(state.completions).toHaveLength(0);
     expect(state.runs[0]).toMatchObject({ runType: 'playground', status: 'handoff', skipReason: 'human_request' });
+  });
+
+  it('the hand-over line is the one a visitor of the chosen language gets', async () => {
+    const line = async (fallback_message: string, locale: string) => {
+      state.settings = { ...state.settings, fallback_message };
+      return (await play('I want to talk to a human', { locale })).fallbackMessage;
+    };
+    expect(await line(DEFAULT_AI_FALLBACK_MESSAGE, 'fa')).toBe('برای پاسخ دقیق‌تر، شما را به یک کارشناس وصل می‌کنم.');
+    expect(await line(DEFAULT_AI_FALLBACK_MESSAGE, 'en')).toBe(DEFAULT_AI_FALLBACK_MESSAGE);
+    expect(await line('همکارم پاسخ می‌دهد.', 'fa')).toBe('همکارم پاسخ می‌دهد.');
   });
 
   it("the owner's own rule for a business question nobody wrote an answer to applies here too", async () => {

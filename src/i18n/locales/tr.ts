@@ -7308,6 +7308,7 @@ const tr: TranslationKeys = {
         noPolicy: 'Bu tablo için saklama politikası tanımlı değil.',
         previewEmpty: 'Silmeye uygun ay yok.',
         previewFailed: 'Deneme çalışması yapılamadı.',
+        previewDisabled: 'Bu politika kapalı, bu yüzden ayları denetlenmedi. Görmek için açın.',
         previewTitle: 'Uygun olacak aylar (yalnızca deneme)',
         previewNote: 'Hiçbir şey silinmez. Otomatik temizlik kapalı.',
         summary: '{{key}} alanına göre · {{count}} bölüm · {{rows}} satır · {{size}}',
@@ -7377,6 +7378,8 @@ const tr: TranslationKeys = {
       dryRunDone: 'Deneme çalıştırması bitti — {{matched}} satır etkilenecekti. Hiçbir şey silinmedi.',
       runDone: 'Çalışma bitti — {{deleted}} satır silindi.',
       runFailed: 'Saklama çalıştırması başarısız oldu',
+      runPartial: 'Çalışma yarıda kaldı — {{deleted}} satır silindi, kalanlar duruyor.',
+      runSkipped: 'Hiçbir şey çalıştırılmadı: politika kapalı veya korumalı.',
       noRuns: 'Henüz kayıtlı çalışma yok',
       seo: {
         title: 'SEO depolama verimliliği',

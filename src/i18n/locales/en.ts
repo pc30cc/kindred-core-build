@@ -7324,6 +7324,7 @@ const en = {
         noPolicy: 'No retention policy is defined for this table.',
         previewEmpty: 'No month is eligible for removal.',
         previewFailed: 'Could not run the dry run.',
+        previewDisabled: 'This policy is off, so its months were not checked. Turn it on to see them.',
         previewTitle: 'Months that would be eligible (dry run only)',
         previewNote: 'Nothing is deleted. Automatic cleanup is disabled.',
         summary: 'Split by {{key}} · {{count}} partitions · {{rows}} rows · {{size}}',
@@ -7393,6 +7394,8 @@ const en = {
       dryRunDone: 'Dry run finished — {{matched}} rows would be affected. Nothing was deleted.',
       runDone: 'Run finished — {{deleted}} rows deleted.',
       runFailed: 'Retention run failed',
+      runPartial: 'The run stopped early — {{deleted}} rows deleted, the rest is left.',
+      runSkipped: 'Nothing was run: the policy is off or protected.',
       noRuns: 'No runs recorded yet',
       seo: {
         title: 'SEO storage efficiency',

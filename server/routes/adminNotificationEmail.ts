@@ -30,8 +30,8 @@ import {
   normalizeNotificationEmailSettings,
   SETTINGS_COLUMNS,
 } from '../services/notificationEmail/settings.js';
-import { OVERRIDE_PROVIDER_KEY } from '../services/notificationEmail/dispatcher.js';
-import { ANNOUNCEMENTS_PER_HOUR } from '../services/notificationEmail/producers.js';
+import { OVERRIDE_PROVIDER_KEY, sendAnnouncementTest } from '../services/notificationEmail/dispatcher.js';
+import { ANNOUNCEMENTS_PER_HOUR, countAnnouncementRecipients } from '../services/notificationEmail/producers.js';
 import { NOTIFICATION_EMAILS, NOTIFICATION_EMAIL_TYPES } from '../services/notificationEmail/types.js';
 import { readEmailProviderConfig } from '../services/email/providerConfigStore.js';
 import { emailProviderReadiness } from '../services/email/providers/index.js';
@@ -180,6 +180,38 @@ const announceLimiter = rateLimit({
 const announceSchema = z.object({
   title: z.string().trim().min(1).max(160),
   body: z.string().trim().min(1).max(8000),
+});
+
+// GET /api/admin/notification-email/announce/recipients: how many people one sent now is for
+adminNotificationEmailRouter.get('/announce/recipients', async (req, res) => {
+  const count = await countAnnouncementRecipients(serverConfigOf(req)).catch(() => null);
+  if (count === null) return res.status(500).json({ error: 'recipients_unavailable' });
+  return res.json({ count });
+});
+
+const announceTestLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'test_limit_reached' },
+});
+
+// POST /api/admin/notification-email/announce/test: the same mail, to the Super Admin writing it only
+adminNotificationEmailRouter.post('/announce/test', announceTestLimiter, async (req, res) => {
+  const parsed = announceSchema.safeParse(req.body ?? {});
+  const userId = actorId(req);
+  if (!parsed.success || !userId) return res.status(400).json({ error: 'Invalid input' });
+  try {
+    const { title, body } = parsed.data as { title: string; body: string };
+    const sent = await sendAnnouncementTest(serverConfigOf(req), userId, { title, body });
+    if (!sent) return res.status(400).json({ error: 'no_address' });
+    if (!sent.result.success) return res.status(422).json({ error: sent.result.errorCode ?? 'provider_error' });
+    return res.json({ sent_to: sent.to });
+  } catch (err: unknown) {
+    console.error('[notification-email] announcement test not sent', { message: err instanceof Error ? err.message : String(err) });
+    return res.status(500).json({ error: 'test_failed' });
+  }
 });
 
 // POST /api/admin/notification-email/announce

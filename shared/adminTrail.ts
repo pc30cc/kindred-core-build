@@ -215,6 +215,7 @@ export const NOT_A_CHANGE: ReadonlySet<string> = new Set([
   'POST /api/admin/database/migrate/test',
   'POST /api/admin/database/migrate/compare',
   'POST /api/admin/database/backups/test',
+  'POST /api/admin/notification-email/announce/test',
   'POST /api/admin/notifications/test',
   'POST /api/admin/notifications/test-ring',
   'POST /api/admin/widget/test-url',

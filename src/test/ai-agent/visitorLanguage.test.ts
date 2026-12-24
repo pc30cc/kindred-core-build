@@ -276,3 +276,22 @@ describe('the language of the answer', () => {
     expect(answer('سلام', { allowedLocales: ['en', 'fa', 'ar'] })).toBe('ar');
   });
 });
+
+describe('a very long text without a space', () => {
+  // Read again from each of its letters it would take many seconds, and the
+  // server answers nobody meanwhile.
+  it.each(['я', 'ي', '中', 'a-', 'a.', 'a@', "n't", '\u200c'])('of "%s" is read in one pass', (unit) => {
+    const text = unit.repeat(60_000).slice(0, 60_000);
+    const started = performance.now();
+    read(text);
+    expect(performance.now() - started).toBeLessThan(3_000);
+  });
+
+  it('links and addresses still say nothing about the language around them', () => {
+    expect(read('https://example.com/where-is-my-order')).toBe('unknown');
+    expect(read('someone@where-is-my-order.example')).toBe('unknown');
+    expect(read('siparişim my-shop.com')).toBe('tr');
+    expect(read('siparişmy-shop.com')).toBe('tr');
+    expect(read("I'm (you're) can't")).toBe('en');
+  });
+});

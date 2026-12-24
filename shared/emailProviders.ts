@@ -205,7 +205,7 @@ export function pemCertificates(value: unknown): string[] | null {
 
 /** Characters a local part may hold without quoting (RFC 5322 atext, dot-separated). */
 const LOCAL_PART = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/;
-const DOMAIN_LABEL = /^(?!-)[\p{L}\p{N}-]{1,63}(?<!-)$/u;
+const DOMAIN_LABEL = /^(?!-)[\p{L}\p{N}-]{0,62}[\p{L}\p{N}]$/u;
 
 /**
  * Exactly one plain address (local@domain, at most 254 characters), or null.

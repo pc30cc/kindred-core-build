@@ -104,12 +104,19 @@ const OTHER_WEAK = words('la le les el los las paket der die das den dem des du 
 /** Letters no other of these languages writes. */
 const TURKISH_LETTER = /[ğĞşŞıİ]/;
 
+/*
+ * The patterns below run on what a visitor writes, in the server and in the
+ * operator's browser, so two rules hold for them:
+ * - a long text without a space is not read again from each of its letters
+ *   (every part begins at a border or has a longest length);
+ * - no lookbehind: Safari before 16.4 does not load a page that holds one.
+ */
 /** Links and addresses say nothing about the language around them. */
-const LINKS = /\b(?:https?:\/\/|www\.)\S+|\S+@\S+|\b[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|ir|tr|io|app|ai|shop|store|co|de|fr|es)\b\S*/giu;
+const LINKS = /\b(?:https?:\/\/|www\.)\S+|(?:^|\s)\S{1,64}@\S+|(^|[^\w-])[\w-]{1,63}(?:\.[\w-]{1,63}){0,5}\.(?:com|net|org|ir|tr|io|app|ai|shop|store|co|de|fr|es)\b\S*/giu;
 /** "don't", "it's", "I'm", "you're", "we'll": only English contracts this way. */
-const ENGLISH_CONTRACTION = /(?<![\p{L}\p{M}])(?:[a-z]+n['’]t|(?:i|you|we|they|he|she|it|that|what|where|there)['’](?:m|s|re|ve|ll|d))(?![\p{L}\p{M}])/giu;
+const ENGLISH_CONTRACTION = /(^|[^\p{L}\p{M}])(?:[a-z]+n['’]t|(?:i|you|we|they|he|she|it|that|what|where|there)['’](?:m|s|re|ve|ll|d))(?![\p{L}\p{M}])/giu;
 /** "var mı", "olur mu" typed without Turkish letters, "iyi günler". */
-const TURKISH_PHRASE = /(?<![\p{L}\p{M}])(?:var m[iı]|yok mu|ne kadar|ne zaman|kim var|iyi (?:gun|gün|aksam|akşam|gece|calis|çalış)\p{L}*)(?![\p{L}\p{M}])/giu;
+const TURKISH_PHRASE = /(?:^|[^\p{L}\p{M}])(?:var m[iı]|yok mu|ne kadar|ne zaman|kim var|iyi (?:gun|gün|aksam|akşam|gece|calis|çalış)\p{L}*)(?![\p{L}\p{M}])/giu;
 
 const FOLDED: Record<string, string> = { ı: 'i', ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l' };
 
@@ -130,9 +137,9 @@ export interface LatinReading {
 }
 
 export function readLatinLanguage(text: string | null | undefined): LatinReading {
-  let rest = String(text ?? '').normalize('NFC').replace(LINKS, ' ');
+  let rest = String(text ?? '').normalize('NFC').replace(LINKS, (_, before: string | undefined) => `${before ?? ''} `);
   let english = 0;
-  rest = rest.replace(ENGLISH_CONTRACTION, () => { english += 1; return ' '; });
+  rest = rest.replace(ENGLISH_CONTRACTION, (_, before: string) => { english += 1; return `${before} `; });
   let turkish = (rest.match(TURKISH_PHRASE) || []).length;
   let other = 0;
   let weakTurkish = 0;

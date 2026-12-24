@@ -3479,6 +3479,8 @@ const en = {
       INVITATION_DUPLICATE: 'An active invitation already exists for this person.',
       INVITATION_NOT_PENDING: 'This invitation is no longer pending.',
       INVITATION_ALREADY_ACCEPTED: 'This person has already joined. The invitation can be deleted once they are no longer a member.',
+      ALREADY_MEMBER: 'This person is already a member of this workspace.',
+      MEMBER_SUSPENDED: 'This person is already a member, but is banned. Lift the ban in the team list instead.',
       INVITATION_NOT_FOUND: 'This invitation could not be found.',
       ACCOUNT_EXISTS_LOGIN_REQUIRED: 'An account already exists for this email. Sign in to continue.',
       ACCOUNT_DISABLED: 'This account is disabled. Contact your administrator.',

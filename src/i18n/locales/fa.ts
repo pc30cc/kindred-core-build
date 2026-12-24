@@ -3465,6 +3465,8 @@ const fa: TranslationKeys = {
       INVITATION_DUPLICATE: 'برای این فرد یک دعوت‌نامه فعال وجود دارد.',
       INVITATION_NOT_PENDING: 'این دعوت‌نامه دیگر در وضعیت انتظار نیست.',
       INVITATION_ALREADY_ACCEPTED: 'این فرد عضو شده است. دعوت‌نامه را وقتی می‌توان حذف کرد که دیگر عضو نباشد.',
+      ALREADY_MEMBER: 'این فرد همین حالا عضو این ورک‌اسپیس است.',
+      MEMBER_SUSPENDED: 'این فرد عضو این ورک‌اسپیس است اما مسدود شده. به‌جای دعوت، مسدودی او را در فهرست تیم بردارید.',
       INVITATION_NOT_FOUND: 'این دعوت‌نامه پیدا نشد.',
       ACCOUNT_EXISTS_LOGIN_REQUIRED: 'برای این ایمیل حساب وجود دارد. برای ادامه وارد شوید.',
       ACCOUNT_DISABLED: 'این حساب غیرفعال است. با مدیر تماس بگیرید.',

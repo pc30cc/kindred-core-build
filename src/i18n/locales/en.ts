@@ -2469,6 +2469,7 @@ const en = {
       fileType: 'This file type is not accepted.',
       fileEmpty: 'The file is empty.',
       domainTaken: 'This domain is already registered.',
+      domainListed: 'This domain is already on your list.',
       domainInvalid: 'Enter only the domain, for example example.com.',
       notFound: 'This domain no longer exists.',
       memberGone: 'This person is no longer a member of the workspace.',

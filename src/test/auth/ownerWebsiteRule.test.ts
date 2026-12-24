@@ -527,6 +527,17 @@ describe('the registered website\'s row is never removed and keeps the primary f
     expect(state.db.workspace_domains.some((d) => d.domain === 'second-site.example' && !d.verified && !d.is_primary)).toBe(true);
   });
 
+  it('POST …/domains: a domain already on the workspace\'s list is refused, however it is typed; another workspace\'s list is its own', async () => {
+    const add = (ws: string, domain: string) => request(app).post(`/api/workspaces/${ws}/domains`).send({ domain });
+    const before = state.db.workspace_domains.length;
+    for (const domain of ['bare.example', 'https://www.Bare.example/']) {
+      const res = await add(BARE_WS, domain);
+      expect([res.status, res.body.code]).toEqual([409, 'DOMAIN_LISTED']);
+    }
+    expect(state.db.workspace_domains).toHaveLength(before);
+    expect((await add(WS, 'bare.example')).status).toBe(200);
+  });
+
   it('a public suffix is refused as a domain too, in Settings → Domains and for Super Admin', async () => {
     const added = await request(app).post(`/api/workspaces/${WS}/domains`).send({ domain: 'vercel.app' });
     expect([added.status, added.body.code]).toEqual([400, 'MALFORMED']);

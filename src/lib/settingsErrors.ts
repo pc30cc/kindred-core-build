@@ -20,6 +20,7 @@ const BY_CODE: Record<string, TranslationKey> = {
   plan_upgrade_required: 'settings.errors.plan',
   seat_locked: 'settings.errors.plan',
   domain_taken: 'settings.errors.domainTaken',
+  domain_listed: 'settings.errors.domainListed',
   // A platform host (api.<brand>, app.<brand>, …) is the platform's own.
   platform_domain: 'settings.errors.domainTaken',
   // The website and the primary domain are fixed once registered (owner, 2026-10-28).

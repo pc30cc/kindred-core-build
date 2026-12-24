@@ -687,6 +687,12 @@ workspacesRouter.post(`/${WORKSPACE_ID_PARAM}/domains`, async (req: WorkspaceIdR
     return res.status(409).json({ error: 'This domain belongs to the platform.', code: 'PLATFORM_DOMAIN' });
   }
   const sb = getServiceClient(config);
+  // Once per workspace, however it was typed: the input above has the form of
+  // the generated column (no scheme, no `www.`). Another workspace may add it too.
+  const { data: listed, error: listedError } = await sb.from('workspace_domains')
+    .select('id').eq('workspace_id', workspaceId).eq('normalized_domain', domainInput.domain).limit(1).maybeSingle();
+  if (listedError) return res.status(500).json({ error: listedError.message });
+  if (listed) return res.status(409).json({ error: 'This domain is already on your list.', code: 'DOMAIN_LISTED' });
   const { error } = await sb.from('workspace_domains').insert({
     workspace_id: workspaceId,
     domain: domainInput.domain,

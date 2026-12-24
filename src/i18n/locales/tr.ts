@@ -2459,6 +2459,7 @@ const tr: TranslationKeys = {
       fileType: 'Bu dosya türü kabul edilmiyor.',
       fileEmpty: 'Dosya boş.',
       domainTaken: 'Bu alan adı zaten kayıtlı.',
+      domainListed: 'Bu alan adı zaten listenizde.',
       domainInvalid: 'Yalnızca alan adını girin, örneğin example.com.',
       notFound: 'Bu alan adı artık yok.',
       memberGone: 'Bu kişi artık çalışma alanının üyesi değil.',

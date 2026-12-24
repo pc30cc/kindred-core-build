@@ -2455,6 +2455,7 @@ const fa: TranslationKeys = {
       fileType: 'این نوع فایل پذیرفته نمی‌شود.',
       fileEmpty: 'فایل خالی است.',
       domainTaken: 'این دامنه قبلاً ثبت شده است.',
+      domainListed: 'این دامنه از قبل در فهرست شما هست.',
       domainInvalid: 'فقط دامنه را وارد کنید، مثلاً example.com.',
       notFound: 'این دامنه دیگر وجود ندارد.',
       memberGone: 'این فرد دیگر عضو فضای کاری نیست.',

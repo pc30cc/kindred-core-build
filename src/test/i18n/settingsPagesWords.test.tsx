@@ -67,6 +67,10 @@ describe('Settings → Domains', () => {
       variant: 'destructive',
     }));
   });
+
+  it('a domain already on the list has a sentence of its own', () => {
+    expect(settingsErrorMessage(new SettingsRequestError('DOMAIN_LISTED', 409), (key) => key)).toBe('settings.errors.domainListed');
+  });
 });
 
 describe('settingsErrorMessage', () => {

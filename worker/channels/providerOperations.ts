@@ -470,7 +470,7 @@ async function runProfileSync(ctx: OperationContext, operation: ProviderOperatio
 
 /** A file of the customer's message, and what became of it. */
 type RequestedFile = { file_id?: string; kind?: string; file_name?: string | null; mime_type?: string | null };
-type FileOutcome = { fileId: string; kind: string; status: string; error?: string };
+type FileOutcome = { fileId: string; kind: string; status: string; error?: string; limitMb?: number };
 
 async function runMediaFetch(
   ctx: OperationContext,
@@ -524,7 +524,13 @@ async function runMediaFetch(
         unsettled ??= err;
         continue;
       }
-      outcomes.push({ fileId, kind, status: 'failed', error: fail(err).message.slice(0, 200) });
+      const tooLarge = err instanceof PermanentOperationError
+        ? err.code === 'file_too_large'
+        : err instanceof TelegramApiError && err.httpStatus === 413;
+      outcomes.push({
+        fileId, kind, status: 'failed',
+        ...(tooLarge ? { error: 'file_too_large', limitMb: Math.floor(maxBytes / (1024 * 1024)) } : { error: fail(err).message.slice(0, 200) }),
+      });
     }
     await progress?.save(outcomes);
   }

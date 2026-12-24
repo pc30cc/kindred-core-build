@@ -32,6 +32,8 @@ import { fileNameOfPath, inboundMediaType } from '../mediaType.js';
 import { requireLimit } from '../../../middleware/featureGating.js';
 import { usageFnForLimit } from '../../billing/usageResolvers.js';
 import { isRefusedForItsValues } from '../../../lib/refusedValues.js';
+import { publishOperatorEvent } from '../../realtime/publish.js';
+import { CHANNEL_FILES_SETTLED } from '../../../../shared/channels/missingFile.js';
 
 export type TelegramInboundAttachment = {
   fileId: string;
@@ -49,6 +51,8 @@ export type TelegramMediaOutcome = {
   fileName?: string;
   mimeType?: string;
   sizeBytes?: number;
+  /** With a file that is too large: the largest one taken, in MB. */
+  limitMb?: number;
   /** Redacted — safe to persist in message metadata / logs. */
   error?: string;
 };
@@ -124,6 +128,9 @@ export async function requestTelegramMediaFetch(
     fileId: att.fileId,
     kind: att.kind,
     status: 'pending' as const,
+    // Kept for the file that does not come: the team is told which one it was.
+    ...(att.fileName ? { fileName: att.fileName } : {}),
+    ...(att.mimeType ? { mimeType: att.mimeType } : {}),
   }));
   if (!input.attachments.length) return { outcomes, operation: null };
 
@@ -151,12 +158,7 @@ export async function requestTelegramMediaFetch(
   } catch (err) {
     const reason = redactToken(err instanceof Error ? err.message : String(err)).slice(0, 300);
     return {
-      outcomes: input.attachments.map((att) => ({
-        fileId: att.fileId,
-        kind: att.kind,
-        status: 'failed' as const,
-        error: reason,
-      })),
+      outcomes: outcomes.map((outcome) => ({ ...outcome, status: 'failed' as const, error: reason })),
       operation: null,
     };
   }
@@ -176,7 +178,9 @@ type InboundFile = {
 };
 
 /** The file, or what it was sent with, is refused: it would be every time. */
-class FileRefusedError extends Error {}
+class FileRefusedError extends Error {
+  constructor(message: string, readonly limitMb?: number) { super(message); }
+}
 
 /** The row id of a file: one per message and provider file, so a file sent here again meets its own row. */
 function inboundAttachmentId({ workspaceId, messageId, fileId }: InboundFile): string {
@@ -225,7 +229,7 @@ async function storeInboundFile(config: ServerConfig, input: InboundFile, attach
   /** The row, once it names the file of this run. */
   let ours: StoredAttachment | null = null;
   try {
-    if (input.bytes.byteLength > HARD_MAX_BYTES) throw new FileRefusedError('file_too_large');
+    if (input.bytes.byteLength > HARD_MAX_BYTES) throw new FileRefusedError('file_too_large', HARD_MAX_BYTES / (1024 * 1024));
 
     const mimeType = inboundMediaType({ ...input, declared: input.mimeType });
     if (!ALLOWED_MIMES.has(mimeType)) throw new FileRefusedError(`mime_type_not_allowed:${mimeType}`);
@@ -241,7 +245,7 @@ async function storeInboundFile(config: ServerConfig, input: InboundFile, attach
 
     const storageConfig = await resolveStorageConfig(config, input.workspaceId);
     const maxMB = storageConfig?.maxFileSizeMB;
-    if (maxMB && input.bytes.byteLength > maxMB * 1024 * 1024) throw new FileRefusedError('file_too_large');
+    if (maxMB && input.bytes.byteLength > maxMB * 1024 * 1024) throw new FileRefusedError('file_too_large', maxMB);
 
     const fileName = attachmentDisplayName(input.fileName || fileNameOfPath(input.filePath) || input.kind, mimeType);
     const storagePath = buildStoragePath(input.workspaceId, fileName, mimeType);
@@ -276,7 +280,7 @@ async function storeInboundFile(config: ServerConfig, input: InboundFile, attach
     const quota = await checkStorageQuota(config, input.workspaceId);
     if (!quota.allowed) {
       const reason = quota.reason || 'storage_mb_limit_reached';
-      throw quota.status === 403 ? new FileRefusedError(reason) : new Error(reason);
+      throw quota.status === 403 ? new FileRefusedError(/storage_mb/.test(reason) ? reason : `storage_mb: ${reason}`) : new Error(reason);
     }
 
     if (!ours) {
@@ -317,7 +321,10 @@ async function storeInboundFile(config: ServerConfig, input: InboundFile, attach
     }
     if (err instanceof FileRefusedError) {
       console.warn('[telegram-media] attachment rejected:', reason);
-      return { fileId: input.fileId, kind: input.kind, status: 'failed', error: reason };
+      return {
+        fileId: input.fileId, kind: input.kind, status: 'failed', error: reason,
+        ...(err.limitMb ? { limitMb: err.limitMb } : {}),
+      };
     }
     throw new Error(reason);
   }
@@ -325,18 +332,21 @@ async function storeInboundFile(config: ServerConfig, input: InboundFile, attach
 
 /**
  * Merges the worker's outcomes into the message metadata, replacing the
- * `pending` placeholders written when the fetch was queued. Throws when they
- * could not be written: the worker reports them again.
+ * `pending` placeholders written when the fetch was queued (the name and type
+ * the messenger gave stay with a file that did not come). Throws when they
+ * could not be written: the worker reports them again. The team's open lists
+ * and thread are told, which show the file or why it is not there.
  */
 export async function recordMediaOutcomes(
   config: ServerConfig,
   messageId: string,
   outcomes: TelegramMediaOutcome[],
+  workspaceId: string,
 ): Promise<void> {
   const sb = getServiceClient(config);
   const { data, error: readError } = await sb
     .from('conversation_messages')
-    .select('id, metadata')
+    .select('id, conversation_id, metadata')
     .eq('id', messageId)
     .maybeSingle();
   if (readError) throw new Error(`media outcomes not recorded: ${readError.message}`);
@@ -347,11 +357,26 @@ export async function recordMediaOutcomes(
     ? (metadata.attachments as TelegramMediaOutcome[])
     : [];
   const byFileId = new Map(previous.map((item) => [item.fileId, item]));
-  for (const outcome of outcomes) byFileId.set(outcome.fileId, outcome);
+  for (const outcome of outcomes) {
+    const { fileName, mimeType } = byFileId.get(outcome.fileId) ?? {};
+    byFileId.set(outcome.fileId, { ...(fileName ? { fileName } : {}), ...(mimeType ? { mimeType } : {}), ...outcome });
+  }
   metadata.attachments = Array.from(byFileId.values());
 
   const { error } = await sb.from('conversation_messages').update({ metadata }).eq('id', messageId);
   if (error) throw new Error(`media outcomes not recorded: ${error.message}`);
+
+  const conversationId = (data as { conversation_id?: string | null }).conversation_id;
+  if (!conversationId) return;
+  void publishOperatorEvent(config, {
+    kind: 'conversation_updated',
+    conversation_id: conversationId,
+    workspace_id: workspaceId,
+    actor_id: null,
+    changes: {},
+    reason: CHANNEL_FILES_SETTLED,
+    message_id: messageId,
+  });
 }
 
 /**

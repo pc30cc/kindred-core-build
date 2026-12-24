@@ -127,7 +127,7 @@ import { queueTranscript } from '../services/notificationEmail/producers.js';
 import { operatorLocale } from '../services/operatorLocale.js';
 import { attachmentPreviewKind } from '../services/attachmentPreviewKind.js';
 import { readListSummaries } from '../services/conversationListSummaries.js';
-import { operatorSystemText, withOperatorSystemBody, withoutPlaceholderNames } from '../services/operatorSystemText.js';
+import { missingFileFields, operatorSystemText, withOperatorSystemBody, withoutPlaceholderNames } from '../services/operatorSystemText.js';
 import { coalesce } from '../lib/inflight.js';
 import { beforeRow, parseThreadBefore } from '../lib/threadCursor.js';
 import { onSupportConversationChanged, onTeamReply } from '../services/platformSupport/service.js';
@@ -2660,6 +2660,9 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
       // apart from the English stand-in names ('a colleague'), nulled.
       return {
         ...withOperatorSystemBody(m, readerLocale),
+        // The customer's files that did not come: never among `attachments`,
+        // which the apps would try to download.
+        ...missingFileFields(m, readerLocale),
         // `attachment` kept for backwards compatibility with older clients.
         ...(list.length ? { attachment: list[0], attachments: list } : {}),
         sender_name: prof?.name ?? null,

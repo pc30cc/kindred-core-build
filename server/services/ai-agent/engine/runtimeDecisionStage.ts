@@ -123,21 +123,19 @@ export async function runRuntimeDecisionStage(
     decisionTimeline.push('human_request_topic_not_escalated');
   }
 
-  // Routing rule with action=handoff overrides the legacy decision.
-  if (mayHandOff && routingResult?.hardHandoff && decision.action !== 'skip') {
+  // A routing rule, a trigger or a workflow that hands off overrides the
+  // decision, and the run names it (the order of `final_handoff_source`
+  // below). A request for a person stays the reason where there was one: the
+  // handoff policy counts it.
+  const automationHandoff =
+    triggerForcesHandoff ? 'trigger_handoff'
+    : workflowHandoffExecuted ? 'workflow_handoff'
+    : routingResult?.hardHandoff ? 'routing_handoff'
+    : null;
+  if (mayHandOff && automationHandoff && decision.action !== 'skip') {
+    if (decision.action !== 'handoff') decision.reason = automationHandoff;
     decision.action = 'handoff';
-    decision.reason = decision.reason || 'routing_handoff';
-    decisionTimeline.push('routing_handoff_executed');
-  }
-  // Trigger forced handoff also overrides legacy decision.
-  if (mayHandOff && triggerForcesHandoff && decision.action !== 'skip') {
-    decision.action = 'handoff';
-    decision.reason = decision.reason || 'trigger_handoff';
-  }
-  // Pass D — workflow handoff / stopAi can also override legacy decision.
-  if (mayHandOff && workflowHandoffExecuted && decision.action !== 'skip') {
-    decision.action = 'handoff';
-    decision.reason = decision.reason || 'workflow_handoff';
+    if (routingResult?.hardHandoff) decisionTimeline.push('routing_handoff_executed');
   }
   // Pass D — workflow stopAi without handoff: short-circuit before retrieval.
   if (workflowStopAi && !workflowHandoffExecuted && decision.action !== 'skip' && decision.action !== 'handoff') {

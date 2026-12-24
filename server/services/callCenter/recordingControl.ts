@@ -207,7 +207,7 @@ async function logEvent(
     await sb.from('call_events').insert({
       call_session_id: callId,
       event_type: eventType,
-      actor_type: actorId ? 'operator' : 'system',
+      actor_type: actorId ? 'operator' : 'internal',
       actor_id: actorId,
       payload,
     });

@@ -267,6 +267,8 @@ async function markFileSourceFailedIfStillSyncing(
 
 export interface ResolvedFileLimits {
   maxFiles: number;
+  /** The plan does not limit the number of files. */
+  maxFilesUnlimited: boolean;
   maxFileSizeMB: number;
   effectiveMaxFileSizeMB: number;
   storageProvider: string | null;
@@ -279,7 +281,7 @@ export interface ResolvedFileLimits {
 export async function resolveFileLimits(
   config: ServerConfig, workspaceId: string,
 ): Promise<ResolvedFileLimits> {
-  const { limits } = await resolveAiAgentDataLimits(config, workspaceId);
+  const { limits, unlimited } = await resolveAiAgentDataLimits(config, workspaceId);
   const storage = await resolveStorageConfig(config, workspaceId);
   const providerCap = storage?.maxFileSizeMB || HARD_FILE_CAP_MB;
   const maxFileSizeMB = underPlanLimit(Math.min(providerCap, HARD_FILE_CAP_MB), limits.ai_kb_file_size_mb);
@@ -287,6 +289,7 @@ export async function resolveFileLimits(
   const readiness = checkStorageReadiness(storage);
   return {
     maxFiles: limits.ai_kb_file_count,
+    maxFilesUnlimited: unlimited.includes('ai_kb_file_count'),
     maxFileSizeMB,
     effectiveMaxFileSizeMB,
     storageProvider: storage?.provider || null,

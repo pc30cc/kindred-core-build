@@ -1,6 +1,6 @@
 import { Fragment, useEffect } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
-import { applySeoHead } from '@/lib/seoHead';
+import { applySeoHead, clearSeoHead } from '@/lib/seoHead';
 import { LegalLayout } from './LegalLayout';
 import { LEGAL_CONTACT_EMAIL, LEGAL_DOCUMENTS, type LegalDocumentId } from './legalDocuments';
 import { useBrandTokens } from '@/lib/brand';
@@ -41,6 +41,7 @@ export default function LegalPage({ doc }: { doc: LegalDocumentId }) {
   const email = supportEmail || LEGAL_CONTACT_EMAIL;
   const pageTitle = fill(content.pageTitle);
 
+  useEffect(() => clearSeoHead, []);
   useEffect(() => {
     const url = `${window.location.origin}/${doc}`;
     applySeoHead({

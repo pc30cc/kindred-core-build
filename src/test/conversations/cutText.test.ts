@@ -14,6 +14,8 @@ import { sendMessage as sendWhatsApp } from '../../../channels/providers/whatsap
 import type { ServerConfig } from '../../../server/config';
 import { runtimeComplete } from '../../../server/services/ai/runtimeClient';
 import { chunkBusinessProfile, chunkText } from '../../../server/services/ai-agent/knowledgeIndex/chunker';
+import { androidRingData } from '../../../server/services/push/callRing';
+import { teamCallAndroidRingData, teamCallVoipPayload } from '../../../server/services/push/teamCallRing';
 import { subjectFromBody } from '../../../server/services/platformSupport/text';
 import { cutPoint, cutText } from '../../../shared/cutText';
 import { wholeJson } from '../../../shared/wholeJson';
@@ -123,5 +125,18 @@ describe('a document sent out', () => {
     await sendInstagram(JSON.stringify({ ig_account_id: '1', access_token: 't' }), { chatId: '2', text: 'سلام', replyMarkup });
     expect(JSON.parse(sent[0]).interactive.action.buttons[0].reply.title).toBe('d'.repeat(19));
     expect(JSON.parse(sent[1]).message.quick_replies[0].title).toBe('d'.repeat(19));
+  });
+});
+
+describe('the names a ringing phone shows', () => {
+  it('are cut between characters', () => {
+    const name = `${'n'.repeat(119)}😀`;
+    const call = {
+      callId: 'c1', workspaceId: 'w1', workspaceName: name, channel: 'audio', callerName: name, callerUserId: 'u1',
+      callerAvatarUrl: null, expiresAt: 1,
+    } as unknown as Parameters<typeof teamCallVoipPayload>[0];
+    const visitor = { callSessionId: 'c1', workspaceId: 'w1', workspaceName: name, channel: 'audio', caller: name, callerId: 'v1', expiresAt: 1 };
+    const rung = [teamCallVoipPayload(call), teamCallAndroidRingData(call), androidRingData(visitor as Parameters<typeof androidRingData>[0])];
+    expect(rung.map((data) => HALF.test(Object.values(data).join('|')))).toEqual([false, false, false]);
   });
 });

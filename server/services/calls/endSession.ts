@@ -207,7 +207,8 @@ export async function endCallSession(
     await sb.from('call_events').insert({
       call_session_id: finalRow.id,
       event_type: 'ended',
-      actor_type: input.endedBy === 'operator' ? 'operator' : input.endedBy,
+      // The column knows no 'system' (enum call_participant_type).
+      actor_type: input.endedBy === 'system' ? 'internal' : input.endedBy,
       actor_id: input.endedByUserId ?? null,
       payload: { reason: input.reason, duration_seconds: finalRow.duration_seconds },
     });

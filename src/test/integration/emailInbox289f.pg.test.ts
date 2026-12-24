@@ -19,12 +19,16 @@
  *     is told apart (422) from a database that cannot answer just now (500);
  *   - a stored mail keeps where it asks to be answered (383), and a database
  *     without that column still stores and shows the mail;
- *   - /mail/outbound-attachment serves only a file of that very message.
+ *   - /mail/outbound-attachment serves only a file of that very message;
+ *   - a received mail is cleaned before it is stored, one that can never be
+ *     stored answers 422 and leaves no empty thread, its files are kept once
+ *     each, and what is missing is said in the thread (414).
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
@@ -257,6 +261,19 @@ suite('289f — Email Inbox replies queued once, with their files checked (real 
     });
     expect(answer.json).toMatchObject({ thread_id: ours.thread_id, is_new_message: true });
     expect(await q(`SELECT 1 FROM public.email_messages WHERE external_message_id = '<spam-1@spam.test>'`)).toHaveLength(0);
+
+    // Whether it answers one of ours could not be read: the poll asks again, it does not pass the reply.
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await q('ALTER TABLE public.email_threads RENAME TO email_threads_away');
+    try {
+      expect((await post('/yahoo/upsert-thread-message', {
+        integration_id: integration, workspace_id: ws, subject: 'Re: Spam reply', reply_only: true,
+        message: message('<answer-2@example.test>', { in_reply_to: ours.external_message_id }),
+      })).status).toBe(500);
+    } finally {
+      await q('ALTER TABLE public.email_threads_away RENAME TO email_threads');
+      logged.mockRestore();
+    }
   });
 
   it('two messages of one new thread at the same moment are both kept, in that thread', async () => {
@@ -304,7 +321,7 @@ suite('289f — Email Inbox replies queued once, with their files checked (real 
 
     const first = await receive(root, {});
     expect(first).toMatchObject({ status: 200, json: { is_new_message: true } });
-    expect((await receive(root, {})).json).toEqual({ ...first.json, is_new_message: false });
+    expect((await receive(root, {})).json).toEqual({ ...first.json, is_new_message: false, stored_attachments: [] });
     // An answer that cites the long id, by either header, is in the same thread.
     expect((await receive(own, { in_reply_to: root, references: [root] })).json).toMatchObject({ thread_id: first.json!.thread_id, is_new_message: true });
     expect((await receive('<short@example.test>', { in_reply_to: own }, { reply_only: true })).json).toMatchObject({ thread_id: first.json!.thread_id });
@@ -362,6 +379,132 @@ suite('289f — Email Inbox replies queued once, with their files checked (real 
       await applyMigrationSql(chain.db, sql);
     }
     expect(await receive('<form-3@site.test>')).toMatchObject({ replyToAddresses: [{ email: 'sara@example.test' }] });
+  });
+
+  const receive = (id: string, message: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
+    post('/yahoo/upsert-thread-message', {
+      integration_id: integration, workspace_id: ws, subject: 'Received', ...extra,
+      message: { external_message_id: id, from_address: 'customer@example.test', text_body: 'hi', sent_at: new Date().toISOString(), ...message },
+    });
+
+  it('stores a mail whose text, date or ids are out of the ordinary, and finds its thread again by such an id', async () => {
+    const longId = `<${'long'.repeat(3000)}@mailer.test>`;
+    const odd = await receive(longId, {
+      text_body: 'a\u0000b', sent_at: '+012000-12-31T00:00:00.000Z', references: [],
+    }, { subject: 'odd\u0000subject' });
+    expect(odd).toMatchObject({ status: 200, json: { is_new_message: true } });
+    const [row] = await q(`SELECT external_message_id, sent_at <= now() AS sane FROM public.email_messages WHERE id = $1`, [odd.json!.message_id]);
+    expect((row.external_message_id as string).length).toBeLessThan(500);
+    expect(row.sane).toBe(true);
+
+    expect((await receive(longId)).json).toMatchObject({ message_id: odd.json!.message_id, is_new_message: false });
+    const answer = await receive('<answer-long@example.test>', { in_reply_to: longId, references: [longId, ...Array.from({ length: 500 }, (_, i) => `<${i}@x.test>`)] });
+    expect(answer.json).toMatchObject({ thread_id: odd.json!.thread_id, is_new_message: true });
+    const [{ cited }] = await q(`SELECT cardinality(message_references) AS cited FROM public.email_messages WHERE id = $1`, [answer.json!.message_id]);
+    expect(cited).toBe(100);
+  });
+
+  it('answers 422 for a mail the database can never take, and leaves no trace of it', async () => {
+    const thread = (await receive('<before@example.test>')).json!.thread_id as string;
+    await q(`UPDATE public.email_threads SET is_read = true WHERE id = $1`, [thread]);
+    await q(`CREATE FUNCTION public.test_refuse_mail() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'refused' USING ERRCODE = TG_ARGV[0]; END $f$`);
+    const refuseWith = (code: string) => q(`CREATE TRIGGER test_refuse BEFORE INSERT ON public.email_messages FOR EACH ROW WHEN (NEW.text_body = 'refuse me') EXECUTE FUNCTION public.test_refuse_mail('${code}')`);
+    try {
+      await refuseWith('22021');
+      const threads = await q(`SELECT id FROM public.email_threads WHERE workspace_id = $1`, [ws]);
+      expect(await receive('<never@example.test>', { text_body: 'refuse me' })).toMatchObject({ status: 422 });
+      expect(await receive('<never-2@example.test>', { text_body: 'refuse me', in_reply_to: '<before@example.test>' })).toMatchObject({ status: 422 });
+      expect(await q(`SELECT id FROM public.email_threads WHERE workspace_id = $1`, [ws])).toHaveLength(threads.length);
+      expect((await q(`SELECT is_read FROM public.email_threads WHERE id = $1`, [thread]))[0].is_read).toBe(true);
+      // The same refusal for a reason that passes is another matter.
+      await q(`DROP TRIGGER test_refuse ON public.email_messages`);
+      await refuseWith('53300');
+      expect(await receive('<never@example.test>', { text_body: 'refuse me' })).toMatchObject({ status: 500 });
+    } finally {
+      await q(`DROP FUNCTION public.test_refuse_mail() CASCADE`);
+    }
+
+    // The row that stands for it, in the reader's language.
+    const note = await receive('<never@example.test>', { text_body: null }, { content_missing: true });
+    const { messages } = await inbox.getThread(config, ws, String(note.json!.thread_id), 'yahoo');
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({ fromAddress: 'customer@example.test', deliveryStatus: 'sent', deliveryError: null });
+    expect(messages[0].textBody).toMatch(/could not be saved here|ذخیره نشد|kaydedilemedi/);
+  });
+
+  it('keeps each file of a mail once, and says in the thread which one is missing (414)', async () => {
+    const { thread_id: thread, message_id: message } = (await receive('<files@example.test>')).json as { thread_id: string; message_id: string };
+    const upload = async (query: Record<string, string>, body = 'bytes') => {
+      const res = await fetch(`${core.url}/internal/channels/yahoo/attachment-ingest?${new URLSearchParams({ message_id: message, content_type: 'application/pdf', ...query })}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Core-Internal-Secret': SECRET }, body,
+      });
+      return { status: res.status, json: await res.json() as Record<string, unknown> };
+    };
+    const files = async () => (await inbox.getThread(config, ws, thread, 'yahoo')).messages[0].attachments
+      .map((a) => [a.filename, a.contentId, !!a.missing, a.sizeBytes]).sort();
+    const dir = mkdtempSync(join(tmpdir(), 'mail-files-'));
+    await q(`INSERT INTO public.provider_configs (workspace_id, provider_type, provider_name, is_active, config) VALUES ($1, 'storage', 'local', true, $2)`,
+      [ws, JSON.stringify({ local_path: dir, public_url: 'http://files.test' })]);
+    try {
+      expect(await upload({ filename: 'فاکتور.pdf' })).toEqual({ status: 200, json: { ok: true } });
+      expect(await upload({ filename: 'فاکتور.pdf' })).toEqual({ status: 200, json: { ok: true, already_stored: true } });
+      expect(await upload({ filename: 'فاکتور.pdf', content_id: 'cid-1' })).toEqual({ status: 200, json: { ok: true } });
+      expect(await upload({ filename: 'scan.pdf', failed: '1', size_bytes: '900' }, '')).toEqual({ status: 200, json: { ok: true } });
+      expect(await upload({ filename: 'scan.pdf', failed: '1', size_bytes: '900' }, '')).toEqual({ status: 200, json: { ok: true } });
+      const shown = await files();
+      expect(shown.filter(([, , missing]) => !missing)).toEqual([['فاکتور.pdf', null, false, 5], ['فاکتور.pdf', 'cid-1', false, 5]]);
+      expect(shown.filter(([, , missing]) => missing)).toEqual([[expect.stringMatching(/^scan\.pdf \(.+\)$/), null, true, 900]]);
+      const missing = (await inbox.getThread(config, ws, thread, 'yahoo')).messages[0].attachments.find((a) => a.missing)!;
+      expect(missing.url).toBeNull();
+      expect(await inbox.getAttachmentFile(config, ws, missing.id, 'yahoo')).toBeNull();
+
+      // Known to the poller as what it is, and filled by a later upload.
+      expect((await receive('<files@example.test>')).json!.stored_attachments).toEqual(expect.arrayContaining([
+        { filename: 'فاکتور.pdf', content_id: null }, { filename: 'فاکتور.pdf', content_id: 'cid-1' },
+      ]));
+      expect((await receive('<files@example.test>')).json!.stored_attachments).toHaveLength(2);
+      expect(await upload({ filename: 'scan.pdf' })).toEqual({ status: 200, json: { ok: true } });
+      expect((await files()).filter(([name]) => name === 'scan.pdf')).toEqual([['scan.pdf', null, false, 5]]);
+
+      // Past the plan's storage the mail stays and its file is noted. A usage
+      // that cannot be read is no answer: the poller tries again.
+      const { clearLockStateCache } = await import('../../../server/services/billing/locks/state.js');
+      await q(`INSERT INTO public.billing_settings (edition, locks_enabled) VALUES ('international', true)
+               ON CONFLICT (edition) DO UPDATE SET locks_enabled = true`);
+      await q(`INSERT INTO public.workspace_usage_counters (workspace_id, period, storage_bytes)
+               VALUES ($1, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM'), $2)
+               ON CONFLICT (workspace_id, period) DO UPDATE SET storage_bytes = EXCLUDED.storage_bytes`, [ws, 1024 ** 5]);
+      clearLockStateCache();
+      try {
+        await q(`ALTER TABLE public.workspace_usage_counters RENAME TO workspace_usage_counters_away`);
+        expect((await upload({ filename: 'late.pdf' })).status).toBe(502);
+        await q(`ALTER TABLE public.workspace_usage_counters_away RENAME TO workspace_usage_counters`);
+        expect(await upload({ filename: 'late.pdf' })).toEqual({ status: 200, json: { ok: false, skipped: 'storage_limit', status: 403 } });
+        expect((await files()).filter(([, , missing]) => missing)).toEqual([[expect.stringMatching(/^late\.pdf \(.+\)$/), null, true, 5]]);
+      } finally {
+        await q(`ALTER TABLE IF EXISTS public.workspace_usage_counters_away RENAME TO workspace_usage_counters`);
+        await q(`UPDATE public.billing_settings SET locks_enabled = false WHERE edition = 'international'`);
+        await q(`DELETE FROM public.workspace_usage_counters WHERE workspace_id = $1`, [ws]);
+        clearLockStateCache();
+      }
+    } finally {
+      await q(`DELETE FROM public.provider_configs WHERE workspace_id = $1`, [ws]);
+      rmSync(dir, { recursive: true, force: true });
+    }
+    const sql = readFileSync(resolve(process.cwd(), 'database/migrations/414_email_attachments_missing_file.sql'), 'utf8');
+    await applyMigrationSql(chain.db, sql);
+    await expect(q(`INSERT INTO public.email_attachments (message_id, workspace_id, filename, storage_key) VALUES ($1, $2, 'x', 'elsewhere/x')`, [message, ws])).rejects.toThrow(/path_scope_check/);
+  });
+
+  it('carries the mails that hold a checkpoint back from poll to poll', async () => {
+    const held = [{ uid: 9, uid_validity: 200, tries: 3 }];
+    await q(`DELETE FROM public.channel_jobs WHERE job_type = 'yahoo_poll_inbox' AND integration_id = $1`, [integration]);
+    expect((await post('/yahoo/reschedule-poll', {
+      integration_id: integration, workspace_id: ws, email_address: 'support@acme.test', since_uid: 8, uid_validity: 200, held, spam_held: [],
+    })).status).toBe(200);
+    const [job] = await q(`SELECT payload FROM public.channel_jobs WHERE job_type = 'yahoo_poll_inbox' AND integration_id = $1 AND status = 'pending'`, [integration]);
+    expect(job.payload).toMatchObject({ since_uid: 8, held });
+    await q(`DELETE FROM public.channel_jobs WHERE job_type = 'yahoo_poll_inbox' AND integration_id = $1`, [integration]);
   });
 
   it('the spam folder has a watermark of its own on the poll loop', async () => {

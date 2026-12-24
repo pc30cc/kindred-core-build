@@ -287,6 +287,32 @@ describe('storage in MB and one monthly AI credit on save', () => {
   });
 });
 
+describe('the monthly AI credit is an amount, never unlimited', () => {
+  const clear = /amount.*cannot be unlimited/;
+  it('a plan with -1 is refused, on create and on update', async () => {
+    const body = { limits: { max_agents: -1, included_ai_allowance_irr: -1 } };
+    for (const answer of [
+      await call('PUT', `/api/plans/admin/${PLAN_ID}`, body),
+      await call('POST', '/api/plans/admin', { name: 'New', slug: 'new', ...body }),
+    ]) {
+      expect(answer.status).toBe(400);
+      expect(JSON.stringify(answer.json)).toMatch(clear);
+    }
+    expect(h.inserts).toEqual([]);
+    expect(h.updates).toEqual([]);
+    // Every other limit may be.
+    expect((await call('PUT', `/api/plans/admin/${PLAN_ID}`, { limits: { max_agents: -1, included_ai_allowance_irr: 0 } })).status).toBe(200);
+  });
+
+  it('so is an override of a workspace', async () => {
+    const answer = await call('POST', '/api/plans/admin/overrides/limit', {
+      workspaceId: '11111111-1111-4111-8111-111111111111', limitKey: 'included_ai_allowance_irr', limitValue: -1,
+    });
+    expect(answer.status).toBe(400);
+    expect(answer.json.error).toMatch(clear);
+  });
+});
+
 describe('the public plan list', () => {
   it('names storage in MB only (no storage_gb) and one monthly AI credit', async () => {
     h.list = [

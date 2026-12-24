@@ -20,11 +20,12 @@ export const WEB_ANALYTICS_PLAN_KEYS = [
 
 export interface ResolvedWebAnalyticsLimits {
   limits: WebAnalyticsLimits;
+  unlimited: string[];
   planSlug: string | null;
   planName: string | null;
 }
 
 export async function resolveWebAnalyticsLimits(config: ServerConfig, workspaceId: string): Promise<ResolvedWebAnalyticsLimits> {
   const info = await readServicePlanInfo(config, workspaceId);
-  return { ...servicePlanIdentity(info), limits: registryLimits(info, WEB_ANALYTICS_PLAN_KEYS) };
+  return { ...servicePlanIdentity(info), ...registryLimits(info, WEB_ANALYTICS_PLAN_KEYS) };
 }

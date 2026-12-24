@@ -79,6 +79,8 @@ suite('what the routes answer to a request they cannot carry out', () => {
     app.use(cookieParser());
     app.use((req, _res, next) => { Object.assign(req, { serverConfig: config }); next(); });
     app.use('/api/admin/management', (await import('../../../server/routes/adminManagement.js')).adminManagementRouter);
+    app.use('/api/admin/calls', (await import('../../../server/routes/adminCalls.js')).adminCallsRouter);
+    app.use('/api/ai-billing', (await import('../../../server/routes/aiBilling.js')).aiBillingRouter);
     app.use('/api/ai-agent', (await import('../../../server/routes/aiAgent.js')).aiAgentRouter);
     app.use('/api/availability', (await import('../../../server/routes/availability.js')).availabilityRouter);
     app.use('/api/billing', (await import('../../../server/routes/billingAccount.js')).billingAccountRouter);
@@ -437,6 +439,43 @@ suite('what the routes answer to a request they cannot carry out', () => {
       expectAnswer(runs, 200);
       expect(runs.body).toEqual({ runs: [], total: 3, page: 9, pageSize: 2, totalPages: 2 });
     });
+    it('so is one of the Super Admin\'s lists, the regression batches, the AI credit history and the SEO lists', async () => {
+      await q(`INSERT INTO public.audit_logs (action, entity_type) SELECT 'past.last.row', 'test' FROM generate_series(1, 3)`);
+      const audit = await send('get', '/api/admin/management/audit-logs?action=past.last.row&limit=2&offset=8', undefined, superAdmin);
+      expectAnswer(audit, 200);
+      expect(audit.body).toMatchObject({ logs: [], total: 3 });
+      expect((await send('get', '/api/admin/management/audit-logs?action=past.last.row&limit=2&offset=2', undefined, superAdmin)).body.logs).toHaveLength(1);
+      const recordings = await send('get', '/api/admin/calls/recordings?offset=50&status=on_hold', undefined, superAdmin);
+      expectAnswer(recordings, 200);
+      expect(recordings.body).toMatchObject({ items: [], total: 0, offset: 50 });
+      const history = await send('get', `/api/ai-billing/workspaces/${ws}/history?offset=20`);
+      expectAnswer(history, 200);
+      expect(history.body).toMatchObject({ entries: [], total: 0 });
+
+      const past = { limit: 2, offset: 40 };
+      const keywords = await import('../../../server/services/seo/keywordResearchService.js');
+      const site = randomUUID();
+      const crawl = await import('../../../server/services/seo/crawlService.js');
+      const backlinks = await import('../../../server/services/seo/backlinkService.js');
+      const ranks = await import('../../../server/services/seo/rankTrackingService.js');
+      const explorer = await import('../../../server/services/seo/siteExplorerService.js');
+      const { listRegressionBatches } = await import('../../../server/services/ai-agent/regressionRunner.js');
+      const { listEmailSuppressions } = await import('../../../server/services/email/suppressions.js');
+      const empty = await Promise.all([
+        crawl.listCrawlsForSite(config, ws, site, past),
+        backlinks.listBacklinkScansForSite(config, ws, site, past),
+        backlinks.listBacklinks(config, ws, site, past),
+        keywords.listKeywordResearchRunsForSite(config, ws, site, past),
+        keywords.listKeywordResults(config, ws, site, past),
+        ranks.listTrackedKeywordsForSite(config, ws, site, past),
+        explorer.listExplorerBacklinks(config, ws, site, past),
+        explorer.listExplorerKeywords(config, ws, site, past),
+        explorer.listExplorerCompetitors(config, ws, site, past),
+        listRegressionBatches(config, ws, past),
+        listEmailSuppressions(config, past),
+      ]);
+      for (const list of empty) expect(list.total).toBe(0);
+    }, 60_000); // The services load on their first import.
     it('AI runs without a page: the limit alone', async () => {
       for (const limit of ['abc', '-5', '0', '1e30']) {
         expectAnswer(await send('get', `/api/ai-agent/runs?workspaceId=${ws}&limit=${limit}`, undefined, superAdmin), 200);

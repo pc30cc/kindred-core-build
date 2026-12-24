@@ -311,6 +311,8 @@ struct EmailComposeSheet: View {
     @State private var picking = false
     @State private var sending = false
     @State private var error: String?
+    /// Its mail has gone out, and the window stays with what was written since.
+    @State private var sent = false
     /// Which compose window this is, for a mail that ends after it was closed.
     @State private var window = UUID()
 
@@ -357,6 +359,9 @@ struct EmailComposeSheet: View {
             }
             if let error {
                 Banner(severity: .error, message: error, onClose: { self.error = nil }).padding(.horizontal, 16).padding(.bottom, 8)
+            }
+            if sent {
+                Banner(severity: .success, message: s["emailSent"], onClose: { sent = false }).padding(.horizontal, 16).padding(.bottom, 8)
             }
             Divider()
             HStack(spacing: 10) {
@@ -440,6 +445,7 @@ struct EmailComposeSheet: View {
         guard canSend else { return }
         sending = true
         error = nil
+        sent = false
         let draft = NewMailDraft(to: to, cc: cc, bcc: bcc, subject: subject, text: text, files: files)
         let window = self.window
         Task {
@@ -447,7 +453,15 @@ struct EmailComposeSheet: View {
             // Closed meanwhile: the one open now, if any, is another mail's.
             guard model.composeWindow == window else { return }
             sending = false
-            if let failure { error = failure } else { dismiss() }
+            if let failure {
+                error = failure
+            } else if let left = NewMailDraft(to: to, cc: cc, bcc: bcc, subject: subject, text: text, files: files).added(since: draft) {
+                text = left.text
+                files = left.files
+                sent = true
+            } else {
+                dismiss()
+            }
         }
     }
 }

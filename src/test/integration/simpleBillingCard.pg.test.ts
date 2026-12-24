@@ -216,11 +216,17 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
   /**
    * Mails are sent after the money is committed: give them a moment, then
    * send what the billing mails queued (the email outbox, migration 289b).
+   * `expected` names the mails a workspace must get by then: on a busy
+   * machine the moment is as long as they take, up to 10 s.
    */
-  const mailsSettle = async () => {
-    await new Promise((r) => setTimeout(r, 150));
+  const mailsSettle = async (ws?: string, expected: Record<string, number> = {}) => {
     const { drainEmailOutbox } = await import('../../../server/services/email/outbox.js');
-    await drainEmailOutbox(config);
+    const deadline = Date.now() + 10_000;
+    const arrived = () => Object.entries(expected).every(([slug, n]) => mailsOf(ws as string, slug).length >= n);
+    do {
+      await new Promise((r) => setTimeout(r, 150));
+      await drainEmailOutbox(config);
+    } while (!arrived() && Date.now() < deadline);
   };
 
   /** Calls made to Paddle from `mark` on. */
@@ -679,7 +685,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
       last_failure: null, frozen_until: null, expires_before_next_charge: false,
     });
     expect(t((v.card as Row).next_charge_at)).toBe(t(paddle.next_billed_at));
-    await mailsSettle();
+    await mailsSettle(ws, { billing_plan_activated: 1, billing_payment_receipt: 1 });
     expect(mailsOf(ws, 'billing_plan_activated')).toHaveLength(1);
     expect(mailsOf(ws, 'billing_payment_receipt')).toHaveLength(1);
     // A second card cannot be saved while this one is live.
@@ -741,7 +747,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
     expect(paid).toMatchObject({ source: 'card_renewal', purpose: 'renewal', status: 'succeeded', card_id: cardId, review: null });
     expect(paid.purpose_result).toMatchObject({ action: 'prepaid', card: true, amount_minor: 2900 });
     expect(await accountOf(ws)).toMatchObject({ next_period_prepaid_minor: '2900', balance_minor: '0' });
-    await mailsSettle();
+    await mailsSettle(ws, { billing_card_renewed: 1, billing_payment_receipt: 1 });
     // Our renewal mail is the card's own, naming the card (billing_renewed is the balance's).
     expect(mailsOf(ws, 'billing_card_renewed').map((m) => m.data.card)).toEqual(['Visa •••• 4242']);
     expect(mailsOf(ws, 'billing_renewed')).toEqual([]);
@@ -769,7 +775,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
     expect(t(sub.current_period_end)).toBe(t(periodEndOf(new Date(end - moved).toISOString(), 'monthly')));
     expect((await accountOf(ws)).next_period_prepaid_minor).toBeNull();
     await settle();
-    await mailsSettle();
+    await mailsSettle(ws, { billing_card_renewed: 1 });
     expect(mailsOf(ws, 'billing_card_renewed')).toHaveLength(1);
     expect(mailsOf(ws, 'billing_renewed')).toEqual([]);
     expect(callsSince(mark).filter((c) => c.method === 'POST')).toEqual([]);
@@ -791,7 +797,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
     expect(await cardRow(cardId)).toMatchObject({ status: 'past_due', last_failure: { code: 'expired_card', txn: renewal.id } });
     expect(await one(`SELECT source, status, failure_reason FROM public.billing_account_payments WHERE provider_ref = $1`, [renewal.id]))
       .toEqual({ source: 'card_renewal', status: 'pending', failure_reason: 'expired_card' });
-    await mailsSettle();
+    await mailsSettle(ws, { billing_card_payment_failed: 1 });
     const failed = mailsOf(ws, 'billing_card_payment_failed');
     expect(failed).toHaveLength(1);
     expect(failed[0].data).toMatchObject({ card: 'Visa •••• 4242', failure_reason: 'the card has expired', amount: '$29.00', plan_name: 'Pro' });
@@ -815,7 +821,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
     await settle();
     expect(await one(`SELECT status, failure_reason FROM public.billing_account_payments WHERE provider_ref = $1`, [renewal.id]))
       .toEqual({ status: 'canceled', failure_reason: 'paddle_canceled' });
-    await mailsSettle();
+    await mailsSettle(ws, { billing_expired: 1, billing_card_payment_failed: 1 });
     expect(mailsOf(ws, 'billing_expired')).toHaveLength(1);
     expect(mailsOf(ws, 'billing_card_removed')).toEqual([]);
     expect(mailsOf(ws, 'billing_card_payment_failed')).toHaveLength(1);
@@ -847,7 +853,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
     expect(update.status).toBe(404);
     expect(await one(`SELECT status FROM public.billing_account_payments WHERE provider_ref = $1`, [pastDue.id])).toEqual({ status: 'canceled' });
     expect(await balanceOf(ws)).toBe(0);
-    await mailsSettle();
+    await mailsSettle(ws, { billing_card_removed: 1 });
     expect(mailsOf(ws, 'billing_card_removed').map((m) => m.data.reason)).toEqual(['automatic renewal was turned off']);
 
     // The plan runs to its end, then Free; nothing is charged later.
@@ -884,7 +890,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
     expect(paid).toMatchObject({ source: 'card_renewal', status: 'succeeded' });
     expect(paid.purpose_result).toMatchObject({ action: 'prepaid', card: true });
     expect((await accountOf(ws)).next_period_prepaid_minor).toBe('2900');
-    await mailsSettle();
+    await mailsSettle(ws, { billing_card_renewed: 1, billing_card_payment_failed: 1 });
     expect(mailsOf(ws, 'billing_card_renewed').map((m) => m.data.card)).toEqual(['Mastercard •••• 5555']);
     expect(mailsOf(ws, 'billing_card_payment_failed').map((m) => m.data.failure_reason)).toEqual(['insufficient funds']);
 
@@ -921,7 +927,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
     expect(paid).toMatchObject({ source: 'card_renewal', status: 'succeeded' });
     expect(paid.purpose_result).toMatchObject({ action: 'renewed', card: true });
     await settle();
-    await mailsSettle();
+    await mailsSettle(ws, { billing_card_renewed: 1 });
     expect(mailsOf(ws, 'billing_card_renewed').map((m) => m.data.card)).toEqual(['Visa •••• 4242']);
     expect(mailsOf(ws, 'billing_expired')).toEqual([]);
     expect(Math.abs(nextBilled(subId) - (await expectedChargeAt(ws)))).toBeLessThan(1000);
@@ -999,7 +1005,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
     expect((await q(`SELECT kind, amount_minor FROM public.billing_account_ledger WHERE workspace_id = $1 ORDER BY created_at`, [ws])).map((r) => [r.kind, Number(r.amount_minor)]))
       .toEqual([['topup', 2900], ['plan', -2900], ['topup', 7000], ['upgrade', -7000]]);
     expect((await view(ws)).card).toMatchObject({ next_charge_minor: 9900, next_charge_plan: { plan_id: st.biz }, next_charge_interval: 'monthly' });
-    await mailsSettle();
+    await mailsSettle(ws, { billing_plan_activated: 2 });
     expect(mailsOf(ws, 'billing_plan_activated')).toHaveLength(2);
     await invariants('S7');
   });
@@ -1145,7 +1151,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
     expect(fake.transactionsOf(subId).filter((x) => x.origin !== 'api')).toEqual([]);
     await settle();
     expect(await cardRow(cardId)).toMatchObject({ status: 'canceled', cancel_reason: 'period_end' });
-    await mailsSettle();
+    await mailsSettle(ws, { billing_card_removed: 1 });
     expect(mailsOf(ws, 'billing_card_removed').map((m) => m.data.reason)).toEqual(['automatic renewal was turned off']);
     // The plan runs to its end, then ends; the balance is not touched.
     expect((await view(ws)).plan).toMatchObject({ status: 'active' });
@@ -1168,7 +1174,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
     expect(await cardRow(cardId)).toMatchObject({ status: 'canceled', cancel_reason: 'removed', cancel_intent: 'now' });
     expect(await accountOf(ws)).toMatchObject({ auto_renew: false, card_provider: null, card_subscription_id: null, card_customer_id: customer });
     expect(paddleSub(subId).status).toBe('canceled');
-    await mailsSettle();
+    await mailsSettle(ws, { billing_card_removed: 1 });
     expect(mailsOf(ws, 'billing_card_removed').map((m) => m.data.reason)).toEqual(['you removed the card']);
     const v = await view(ws);
     expect(v).toMatchObject({ card: null, auto_renew: false, plan: { status: 'active' } });
@@ -1260,7 +1266,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
     const strayPayment = await one(`SELECT * FROM public.billing_account_payments WHERE provider_ref = $1`, [stray.id]);
     expect(strayPayment).toMatchObject({ source: 'card_charge', purpose: 'topup', status: 'succeeded', review: 'unexpected_charge:subscription_charge' });
     expect(await balanceOf(ws)).toBe(1500);
-    await mailsSettle();
+    await mailsSettle(ws, { billing_payment_receipt: 2 });
     expect(mailsOf(ws, 'billing_payment_receipt')).toHaveLength(2);
     // The Super Admin refunds it in Paddle: taken back once; the prepaid next period stays.
     fake.adjust(stray.id, 'refund');
@@ -1392,7 +1398,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
     expect(await one(`SELECT source, purpose, status, review, amount_minor FROM public.billing_account_payments WHERE provider_ref = $1`, [renewal.id]))
       .toEqual({ source: 'card_renewal', purpose: 'topup', status: 'succeeded', review: 'amount_mismatch', amount_minor: '2500' });
     expect(await accountOf(ws)).toMatchObject({ balance_minor: '2500', next_period_prepaid_minor: null });
-    await mailsSettle();
+    await mailsSettle(ws, { billing_payment_receipt: 2 });
     expect(mailsOf(ws, 'billing_payment_receipt')).toHaveLength(2);
     // Paddle's period is paid at Paddle: its date is not moved earlier to charge it once more.
     const n = nextBilled(subId);
@@ -1510,7 +1516,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
     expect(await cardRow(cardId)).toMatchObject({ status: 'active', cancel_intent: 'period_end' });
     expect((await accountOf(ws)).auto_renew).toBe(false);
     expect(paddleSub(subId).scheduled_change).toMatchObject({ action: 'cancel' });
-    await mailsSettle();
+    await mailsSettle(ws, { billing_card_removed: 1 });
     const portal = "the automatic payment was cancelled in Paddle's customer portal";
     expect(mailsOf(ws, 'billing_card_removed').map((m) => m.data.reason)).toEqual([portal]);
     const v = await view(ws);
@@ -1526,7 +1532,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
     await travel(ws, t(paddleSub(subId).scheduled_change!.effective_at) - Date.now() + MINUTE);
     await settle();
     expect(await cardRow(cardId)).toMatchObject({ status: 'canceled' });
-    await mailsSettle();
+    await mailsSettle(ws, { billing_card_removed: 1 });
     expect(mailsOf(ws, 'billing_card_removed')).toHaveLength(1);
     await toPeriodEnd(ws, MINUTE);
     expect((await dueJob()).errors).toEqual([]);
@@ -1540,7 +1546,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
     await settle();
     expect(await cardRow(quick.cardId)).toMatchObject({ status: 'canceled', cancel_reason: 'canceled_at_paddle' });
     expect((await accountOf(now)).auto_renew).toBe(false);
-    await mailsSettle();
+    await mailsSettle(now, { billing_card_removed: 1 });
     expect(mailsOf(now, 'billing_card_removed').map((m) => m.data.reason)).toEqual([portal]);
     await invariants('S19');
   });
@@ -1599,7 +1605,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
       expect(await accountOf(ws), `seed ${seed}`).toMatchObject({ auto_renew: true, card_subscription_id: subId, balance_minor: '0' });
       expect(Math.abs(nextBilled(subId) - (await expectedChargeAt(ws))), `seed ${seed}`).toBeLessThan(1000);
       expect(paddleSub(subId).custom_data, `seed ${seed}`).toEqual({ workspace_id: ws, card_id: card.id });
-      await mailsSettle();
+      await mailsSettle(ws, { billing_plan_activated: 1 });
       expect(mailsOf(ws, 'billing_plan_activated'), `seed ${seed}`).toHaveLength(1);
     }
     await invariants('setup in any order');
@@ -1622,7 +1628,7 @@ suite('saved card, end to end with a stateful Paddle (real routes, postgres-only
       expect(paid.status, `seed ${seed}`).toBe('succeeded');
       expect(paid.purpose_result, `seed ${seed}`).toMatchObject({ action: 'prepaid' });
       expect((await accountOf(ws)).next_period_prepaid_minor, `seed ${seed}`).toBe('2900');
-      await mailsSettle();
+      await mailsSettle(ws, { billing_card_renewed: 1 });
       expect(mailsOf(ws, 'billing_card_payment_failed').length, `seed ${seed}`).toBeLessThanOrEqual(1);
       expect(mailsOf(ws, 'billing_card_renewed'), `seed ${seed}`).toHaveLength(1);
     }

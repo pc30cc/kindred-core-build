@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { boundedArray } from '../../lib/boundedZod.js';
 import { isBridgeProviderSite } from '../../../shared/widgetBridgeTargets.js';
 import { normalizeBridgeUrls } from '../../../shared/widgetBridge.js';
 import { acceptedBridgeProviders, storedBridgeProviders, toStoredProvider, toStoredProviderList } from './providerIds.js';
@@ -19,7 +20,7 @@ export const bridgeSettingsSchema = z.object({
   enabled: z.boolean(),
   roundSize: z.number().int().min(1).max(50).default(1),
   intervalSeconds: z.number().int().min(0).max(3600).default(30),
-  allowedProviders: z.array(z.enum(acceptedBridgeProviders)).max(acceptedBridgeProviders.length)
+  allowedProviders: boundedArray(z.enum(acceptedBridgeProviders), acceptedBridgeProviders.length)
     .transform(ids => toStoredProviderList(ids)).default([...storedBridgeProviders]),
   identity: z.object({
     name: z.string().trim().min(1).max(200),
@@ -50,17 +51,17 @@ export const bridgeBatchSchema = z.object({
   clientBatchId: z.string().uuid(),
   provider: allowedProvider.optional(),
   body: z.string().trim().min(1).max(2000),
-  urls: z.array(z.string().trim().max(2048).refine(value => {
+  urls: boundedArray(z.string().trim().max(2048).refine(value => {
     if (!isSafeOutboundUrl(value)) return false;
     return !new URL(value).port || new URL(value).port === '443';
-  })).min(1).max(500),
+  }), 500, 1),
   // Automatic: the whole list is one round, so no approval is asked between
   // sites; an uncertain send or a run of failures still pauses it.
   auto: z.boolean().optional(),
 }).strict();
 
 export const bridgeSiteListSchema = z.object({
-  urls: z.array(z.string().trim().min(1).max(2048)).max(500),
+  urls: boundedArray(z.string().trim().min(1).max(2048), 500),
   includeShared: z.boolean().default(false),
 }).strict().transform((value, ctx) => {
   try {

@@ -195,6 +195,57 @@ describe('Windows (Electron): a mail that is sent', () => {
     expect(box().value).toBe('');
   });
 
+  it('leaves what was written after it, which goes as a mail of its own', async () => {
+    const app = await openThread();
+    let slow = later();
+    send = () => slow.promise;
+    write('Write a reply', 'See you Monday');
+    await press('Send');
+    await app.show('contacts');
+    await app.show('email');
+    write('Write a reply', 'See you Monday\n\nAnd the invoice');
+    await slow.give(answer({ success: true }));
+    expect(box().value).toBe('And the invoice');
+
+    // Changed or replaced meanwhile: which of the words went is the operator's to tell.
+    for (const [went, now] of [['See you Monday', 'See you Mondays'], ['Hello', 'Thank you']]) {
+      slow = later();
+      write('Write a reply', went);
+      fireEvent.keyDown(box(), { key: 'Enter', ctrlKey: true });
+      await pass();
+      write('Write a reply', now);
+      await slow.give(answer({ success: true }));
+      expect(box().value).toBe(now);
+    }
+    const mails = sent();
+    expect(mails.map((b) => b.text_body)).toEqual(['See you Monday', 'See you Monday', 'Hello']);
+    expect(new Set(mails.map((b) => b.client_request_id)).size).toBe(3);
+  });
+
+  it('leaves the next new mail, and its window, as they were written meanwhile', async () => {
+    await openApp('email');
+    const fields = () => ['To', 'Subject', 'Write a reply'].map((p) => (screen.queryByPlaceholderText(p) as HTMLInputElement | null)?.value);
+    const compose = async (change: () => void) => {
+      const slow = later();
+      send = () => slow.promise;
+      write('To', 'visitor@example.com');
+      write('Subject', 'Order 12');
+      write('Write a reply', 'Hello');
+      await press('Send');
+      change();
+      await slow.give(answer({ success: true }));
+    };
+    await press('New email');
+    await compose(() => write('Write a reply', 'Hello, one more thing'));
+    expect(fields()).toEqual(['visitor@example.com', 'Order 12', ', one more thing']);
+    await compose(() => write('To', 'other@example.com'));
+    expect(fields()).toEqual(['other@example.com', 'Order 12', 'Hello']);
+    await compose(() => undefined);
+    expect(fields()).toEqual([undefined, undefined, undefined]);
+    await press('New email');
+    expect(fields()).toEqual(['', '', '']);
+  });
+
   it('says why it was refused', async () => {
     await openThread();
     send = () => refusal(429, 'Too many mails.');

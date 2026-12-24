@@ -3,6 +3,8 @@
  * (one issue, no element parsed), which zod 3's own `.max()` does not do
  * (GHSA-mrhx-c7xc-m3w5).
  */
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { boundedArray, boundedRecord } from './boundedZod.js';
@@ -51,5 +53,19 @@ describe('boundedRecord', () => {
     expect(res.error?.issues).toHaveLength(1);
     expect(flags.safeParse([true]).success).toBe(false);
     expect(flags.safeParse(null).success).toBe(false);
+  });
+});
+
+describe('request bodies', () => {
+  it('no route reads a list whose size is not checked first', () => {
+    const root = resolve(process.cwd(), 'server');
+    // The Channels Worker's own calls, behind the internal secret, carry a mail's lists as they came.
+    const exempt = ['routes/internalChannels.ts'];
+    const files = (readdirSync(join(root, 'routes'), { recursive: true }) as string[])
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
+      .map((f) => `routes/${f}`)
+      .concat('services/callCenter/presentation.ts', 'services/widgetBridge/validation.ts');
+    const raw = files.filter((f) => !exempt.includes(f) && /\bz\s*\.array\(/.test(readFileSync(join(root, f), 'utf8')));
+    expect(raw).toEqual([]);
   });
 });

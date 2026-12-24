@@ -40,6 +40,8 @@ import { intFromEnv } from '../../server/services/jobs/idleBackoff.js';
 import { normalizeHostname } from '../../shared/net/hostGuard.js';
 import { attributesOf, elements, removeElements, splitPage, startTags, stripTags } from '../../shared/markupScan.js';
 import { cutText } from '../../shared/cutText.js';
+import { limitOrCeiling } from '../../shared/planLimits.js';
+import { UNLIMITED_IS } from '../../server/services/billing/servicePlanLimits.js';
 
 const TIMEOUT_MS = parseInt(process.env.CRAWLER_TIMEOUT_MS || '15000', 10);
 const MAX_BYTES = parseInt(process.env.CRAWLER_MAX_BYTES || '2000000', 10); // 2 MB
@@ -54,9 +56,6 @@ const MAX_REDIRECTS = 5;
  */
 const CRAWL_TRIES_PER_PAGE = 5;
 const CRAWL_MIN_TRIES = 25;
-/** What a scan reads at most when the plan sets no limit (-1): the most a website source may ask for. */
-const CRAWL_MAX_PAGES = 5000;
-const CRAWL_MAX_DEPTH = 5;
 const CRAWL_BUDGET_MS = intFromEnv(process.env.CRAWLER_JOB_BUDGET_MS, 15 * 60_000, 60_000, 2 * 60 * 60_000);
 /** Links to files: the crawler reads pages, so they are not asked for. */
 const FILE_PATH = /\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|xml|json|zip|rar|7z|gz|tar|exe|msi|dmg|apk|jpe?g|png|gif|webp|avif|svg|ico|bmp|mp4|webm|mov|avi|mp3|wav|ogg)$/i;
@@ -516,9 +515,9 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
   // BFS crawl
   const crawlQueue: Array<{ url: string; depth: number }> = [{ url: seedUrl, depth: 0 }];
   const fetched: Array<{ url: string; title: string; text: string }> = [];
-  // An unlimited plan (-1) reads up to the scan's own ceilings.
-  const maxPages = snap.maxPages < 0 ? CRAWL_MAX_PAGES : Math.max(1, snap.maxPages || 3);
-  const maxDepth = snap.maxDepth < 0 ? CRAWL_MAX_DEPTH : Math.max(0, snap.maxDepth || 1);
+  // A job queued before the limits were resolved to numbers may still say -1 (unlimited).
+  const maxPages = Math.max(1, limitOrCeiling(snap.maxPages ?? 3, UNLIMITED_IS.ai_kb_max_pages));
+  const maxDepth = limitOrCeiling(snap.maxDepth ?? 1, UNLIMITED_IS.ai_kb_max_depth);
   /** Every page queued so far (pageKey), each once: never more than maxTries, so the scan ends. */
   const known = new Set<string>([pageKey(seedUrl)]);
   const maxTries = Math.max(CRAWL_MIN_TRIES, maxPages * CRAWL_TRIES_PER_PAGE);
@@ -604,8 +603,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
 
   // ── Crawl-only test job: maxArticles explicitly 0 → no generation. ──
   // Preserve explicit zero (Math.max(1, 0||3) was wrong).
-  // An unlimited plan (-1) drafts every page that was read.
-  const maxArticles = typeof snap.maxArticles !== 'number' ? 3 : snap.maxArticles < 0 ? Infinity : snap.maxArticles;
+  const maxArticles = limitOrCeiling(typeof snap.maxArticles === 'number' ? snap.maxArticles : 3, UNLIMITED_IS.ai_kb_max_articles);
 
   if (maxArticles === 0) {
     await jobQueue.updateJob(job.id, {

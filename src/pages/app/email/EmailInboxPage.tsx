@@ -553,6 +553,10 @@ function bodyHtml(m: EmailMessageView, t: (k: string) => string): string {
   if (m.attachments.length) {
     parts.push('<div class="files">');
     for (const a of m.attachments) {
+      if (a.missing) {
+        parts.push(`<span class="file" dir="auto">📎 ${escapeHtml(a.filename)}</span>`);
+        continue;
+      }
       parts.push(`<a class="file" dir="auto" href="${escapeHtml(attachmentHref(a))}">📎 ${escapeHtml(a.filename || t('emailInbox.attach'))}</a>`);
     }
     parts.push('</div>');

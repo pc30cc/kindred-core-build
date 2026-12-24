@@ -21,6 +21,7 @@ import { normalizeExplorerDomain } from './siteResolver.js';
 import { readRows } from '../../lib/pagedRows.js';
 import { resolveExplorerLimits, type SeoExplorerLimits } from './explorerLimits.js';
 import { startSeoRun, type SeoRunKind } from './startRun.js';
+import { readCountedPage } from '../../lib/pageParams.js';
 
 export type ExplorerScanLimitReason = 'invalid_domain' | 'workspace_concurrency_limit' | 'frequency_limit' | 'module_not_available';
 
@@ -163,7 +164,7 @@ export async function listExplorerBacklinks(config: ServerConfig, workspaceId: s
   if (filters.dofollowOnly) query = query.eq('is_dofollow', true);
   if (typeof filters.isNew === 'boolean') query = query.eq('is_new', filters.isNew);
   if (filters.search) query = query.ilike('source_domain', `%${filters.search}%`);
-  const { data, count, error } = await query.order('domain_rank', { ascending: false, nullsFirst: false }).range(offset, offset + limit - 1);
+  const { data, count, error } = await readCountedPage(query.order('domain_rank', { ascending: false, nullsFirst: false }), offset, limit);
   if (error) throw new Error(`list_explorer_backlinks_failed: ${error.message}`);
   return { backlinks: data || [], total: count || 0 };
 }
@@ -316,7 +317,7 @@ export async function listExplorerKeywords(config: ServerConfig, workspaceId: st
   const offset = Math.max(filters.offset ?? 0, 0);
   let query = sb.from('seo_explorer_keywords').select('*', { count: 'exact' }).eq('workspace_id', workspaceId).eq('scan_id', scanId);
   if (filters.search) query = query.ilike('keyword', `%${filters.search}%`);
-  const { data, count, error } = await query.order('search_volume', { ascending: false, nullsFirst: false }).range(offset, offset + limit - 1);
+  const { data, count, error } = await readCountedPage(query.order('search_volume', { ascending: false, nullsFirst: false }), offset, limit);
   if (error) throw new Error(`list_explorer_keywords_failed: ${error.message}`);
   return { results: data || [], total: count || 0 };
 }
@@ -411,13 +412,12 @@ export async function listExplorerCompetitors(config: ServerConfig, workspaceId:
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(filters.limit ?? 100, 1), 500);
   const offset = Math.max(filters.offset ?? 0, 0);
-  const { data, count, error } = await sb
+  const { data, count, error } = await readCountedPage(sb
     .from('seo_explorer_competitors')
     .select('*', { count: 'exact' })
     .eq('workspace_id', workspaceId)
     .eq('scan_id', scanId)
-    .order('intersections', { ascending: false, nullsFirst: false })
-    .range(offset, offset + limit - 1);
+    .order('intersections', { ascending: false, nullsFirst: false }), offset, limit);
   if (error) throw new Error(`list_explorer_competitors_failed: ${error.message}`);
   return { results: data || [], total: count || 0 };
 }

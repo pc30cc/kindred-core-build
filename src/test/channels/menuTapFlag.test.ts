@@ -37,7 +37,10 @@ vi.mock('../../../server/services/plugins/state.js', async (orig) => ({
   },
 }));
 vi.mock('../../../server/services/plugins/secrets.js', () => ({ hasPluginSecret: async () => true }));
-vi.mock('../../../server/services/channels/integrations.js', () => ({ getIntegrationForInstallation: async () => ({ id: 'int-1', workspace_id: 'ws-1' }) }));
+vi.mock('../../../server/services/channels/integrations.js', () => ({
+  getIntegrationForInstallation: async () => ({ id: 'int-1', workspace_id: 'ws-1' }),
+  updateIntegration: async () => undefined,
+}));
 vi.mock('../../../server/services/channels/providerActions.js', () => ({
   enqueueProviderActions: async () => { state.whileSending.push(structuredClone(stored())); return state.queues; },
 }));

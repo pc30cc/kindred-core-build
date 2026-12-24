@@ -265,10 +265,6 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
       });
     }
 
-    if (updates.length) {
-      await updateIntegration(config, integration.id, { last_inbound_at: new Date().toISOString() });
-    }
-
     // The customer's messages are safe by now. A receipt the database did not
     // take is not: answered with an error, Meta sends the body again. What was
     // saved is left as it is then (a known message, a repeated receipt).

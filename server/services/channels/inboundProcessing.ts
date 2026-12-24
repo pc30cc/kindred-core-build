@@ -27,6 +27,7 @@ import { insertContactWithVisitorCode } from '../widget/visitorCode.js';
 import { anonCodeFrom } from '../widget/anonymousContact.js';
 import { refreshedChannelName } from './contactName.js';
 import { justClosedForInactivity, reopenAfterIdleCloseRace } from '../idleCloseRace.js';
+import { updateIntegration } from './integrations.js';
 import { isBotProvider } from '../../../shared/channels/botProviders.js';
 import { INACTIVITY_CLOSE_CHANNEL_RACE_GRACE_SECONDS } from '../../../shared/inactivityClose.js';
 
@@ -507,6 +508,11 @@ export async function processInboundMessage(
       .update({ message_id: insertedMsg.id })
       .eq('integration_id', input.integrationId)
       .eq('external_event_id', input.providerEventId);
+
+    // "Last message received" on the channel's page: here, where the message
+    // of every channel is stored, however it came (a webhook, or X's poll).
+    await updateIntegration(config, input.integrationId, { last_inbound_at: new Date().toISOString() })
+      .catch((err: Error) => console.warn('[channels] last message time not written:', err.message));
 
     // NOTE: the conversation `updated_at` bump happens after the provider
     // flow resolves, so pure menu navigation never re-floats the thread in

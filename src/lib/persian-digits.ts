@@ -66,12 +66,33 @@ function convertTree(root: Node): void {
   }
 }
 
+/**
+ * What a converted node held before, and what it shows since: React does not
+ * write a text again that is the same to it, so a page that leaves Persian
+ * would keep the digits converted here.
+ */
+let converted = new WeakMap<Text, { from: string; to: string }>();
+
 function convertTextNode(node: Text): void {
   const text = node.nodeValue;
   if (!text || !/[0-9]/.test(text)) return;
   if (shouldSkip(node)) return;
   const next = toPersianDigits(text);
-  if (next !== text) node.nodeValue = next;
+  if (next === text) return;
+  converted.set(node, { from: text, to: next });
+  node.nodeValue = next;
+}
+
+/** Gives every node still showing what was written here its own text back. */
+function restoreTree(root: Node): void {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let current = walker.nextNode() as Text | null;
+  while (current) {
+    const was = converted.get(current);
+    if (was && current.nodeValue === was.to) current.nodeValue = was.from;
+    current = walker.nextNode() as Text | null;
+  }
+  converted = new WeakMap();
 }
 
 let observer: MutationObserver | null = null;
@@ -96,6 +117,8 @@ export function installPersianDigits(): void {
 }
 
 export function uninstallPersianDigits(): void {
-  observer?.disconnect();
+  if (!observer) return;
+  observer.disconnect();
   observer = null;
+  restoreTree(document.body);
 }

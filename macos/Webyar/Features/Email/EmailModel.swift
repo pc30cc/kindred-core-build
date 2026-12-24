@@ -424,11 +424,12 @@ final class EmailModel {
                       subject: String, body: String, attachments: [StagedEmailAttachment]) async throws {
         let people = [to, cc, bcc].map { $0.map(\.email) }
         // A staged file's key may be the file itself, so only its hash is held.
+        let files = attachments.map { "\($0.filename) \($0.storageKey.hashValue)" }
         var mail = [workspaceId, threadId ?? "", subject, body]
         mail += people.map { $0.joined(separator: ",") }
-        mail += attachments.map { "\($0.filename) \($0.storageKey.hashValue)" }
+        mail += files
         try await app.api.sendEmail(workspaceId: workspaceId, threadId: threadId, to: people[0], cc: people[1], bcc: people[2],
-                                    subject: subject, body: body, attachments: attachments, clientRequestId: sendIds.id(for: mail))
+                                    subject: subject, body: body, attachments: attachments, clientRequestId: sendIds.id(for: mail, files: files))
         sendIds.sent(mail)
     }
 

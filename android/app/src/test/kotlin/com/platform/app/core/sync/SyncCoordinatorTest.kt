@@ -264,6 +264,29 @@ class SyncCoordinatorTest {
     }
 
     @Test
+    fun `with no workspace left nothing more is read for the last one`() = runTest {
+        val sync = coordinator()
+        sync.setForeground(true)
+        sync.focusInbox(scope, InboxFilter.OPEN)
+        sync.openThread("c-1")
+        sync.onRealtimeEvent("ws-1", event("conversation_updated", "c-1"))
+
+        sync.leaveInbox()
+        val lists = api.listReads.size
+        sync.onRealtimeEvent("ws-1", event("conversation_updated", "c-1"))
+        // Past every poll, and back from the background.
+        advanceTimeBy(700_000)
+        sync.setForeground(false)
+        sync.setForeground(true)
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertTrue(api.idReads.isEmpty())
+        assertEquals(lists, api.listReads.size)
+        assertTrue(sync.openThreadIds().isEmpty())
+    }
+
+    @Test
     fun `a push for a thread this phone holds brings its delta`() = runTest {
         val sync = coordinator()
         api.seed("c-1", 2)

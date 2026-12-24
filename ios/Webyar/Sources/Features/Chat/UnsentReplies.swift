@@ -14,6 +14,15 @@ extension View {
     ) -> some View {
         modifier(UnsentReplies(target: target, language: language, failure: failure, take: take))
     }
+
+    /// Says that a reply typed on a banner did not go when its thread, which
+    /// says it otherwise, could not be opened. `open` tries the thread again.
+    func saysUnopenedReply(
+        language: Language,
+        open: @escaping @MainActor (PushTarget) async -> Void
+    ) -> some View {
+        modifier(UnopenedReply(language: language, open: open))
+    }
 }
 
 private struct UnsentReplies: ViewModifier {
@@ -40,14 +49,39 @@ private struct UnsentReplies: ViewModifier {
             ) { _ in
                 Button(Str.ok(language), role: .cancel) { failure = nil }
             } message: { error in
-                Text(words(for: error))
+                Text(error.replyText(language))
             }
     }
+}
 
+private struct UnopenedReply: ViewModifier {
+    let language: Language
+    let open: @MainActor (PushTarget) async -> Void
+
+    @State private var push = PushController.shared
+
+    func body(content: Content) -> some View {
+        content
+            .alert(
+                Str.sayNowFailed(language),
+                isPresented: Binding(get: { push.unopenedReply != nil }, set: { if !$0 { push.dismissUnopenedReply() } }),
+                presenting: push.unopenedReply
+            ) { reply in
+                Button(Str.pushOpen(language)) { Task { await open(reply.target) } }
+                Button(Str.ok(language), role: .cancel) {}
+            } message: { reply in
+                // With what was typed: there is no thread on screen to tell
+                // which message this is.
+                Text(reply.body + "\n\n" + reply.error.replyText(language))
+            }
+    }
+}
+
+private extension APIError {
     /// By its status, never in the server's words: a plan's limit is written
     /// there for the web panel, where it can be changed.
-    private func words(for error: APIError) -> String {
-        guard case .server(let status, _) = error else { return error.text(language) }
+    func replyText(_ language: Language) -> String {
+        guard case .server(let status, _) = self else { return text(language) }
         return APIError.server(status: status, message: nil).text(language)
     }
 }

@@ -30,7 +30,7 @@ function evalCtx(overrides: Record<string, any> = {}): any {
     workspaceId: 'ws-1',
     conversationId: 'conv-1',
     visitorMessageId: 'vmsg-1',
-    visitorText: 'hello',
+    visitorText: 'Do you ship to Canada?',
     inputLanguage: 'en',
     responseLanguage: 'en',
     topTopic: null,

@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { aiAgentApi, type RegressionSchedule, type RegressionBatch, type TestRun } from '@/lib/ai-agent-api';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useWorkspaceRole, isWorkspaceAdmin } from '@/hooks/useWorkspaceRole';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatDateTime } from '@/lib/date';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -134,7 +135,7 @@ export default function RegressionRunsPage() {
       status: filters.status !== 'all' ? (filters.status as BatchStatus) : null,
       triggerType: filters.triggerType !== 'all' ? (filters.triggerType as BatchTrigger) : null,
       scheduleId: filters.scheduleId !== 'all' ? filters.scheduleId : null,
-      dateFrom: filters.dateFrom ? new Date(filters.dateFrom).toISOString() : null,
+      dateFrom: filters.dateFrom ? new Date(filters.dateFrom + 'T00:00:00').toISOString() : null,
       dateTo: filters.dateTo ? new Date(filters.dateTo + 'T23:59:59').toISOString() : null,
       onlyFailed: filters.onlyFailed,
     }),
@@ -154,6 +155,7 @@ export default function RegressionRunsPage() {
   const ensureMut = useMutation({
     mutationFn: () => aiAgentApi.getOrCreateRegressionSchedule(wsId!),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['ai-agent', 'regression-schedules', wsId] }),
+    onError: (e: unknown) => toast({ title: t('aiAgent.adv.regression.toast.saveFailed'), description: errorText(e), variant: 'destructive' }),
   });
 
   const updateMut = useMutation({
@@ -194,7 +196,11 @@ export default function RegressionRunsPage() {
       <Card>
         <CardHeader><CardTitle>{t('aiAgent.adv.regression.schedule.title')}</CardTitle></CardHeader>
         <CardContent>
-          {!schedule ? (
+          {schedulesQ.isLoading ? (
+            <div className="text-sm text-muted-foreground">{t('aiAgent.adv.regression.loading')}</div>
+          ) : schedulesQ.isError && !schedulesQ.data ? (
+            <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => schedulesQ.refetch()} />
+          ) : !schedule ? (
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">{t('aiAgent.adv.regression.schedule.none')}</p>
               <Button
@@ -219,36 +225,39 @@ export default function RegressionRunsPage() {
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-        <SummaryCard
-          label={t('aiAgent.adv.regression.summary.enabledSchedules')}
-          value={t('aiAgent.adv.regression.summary.ofTotal', { count: overview?.enabled_schedules ?? 0, total: overview?.total_schedules ?? 0 })}
-        />
-        <SummaryCard
-          label={t('aiAgent.adv.regression.summary.nextRun')}
-          value={formatDateTime(overview?.next_due_schedule?.next_run_at || schedule?.next_run_at)}
-          sub={nextDueTimezone ? isolate(nextDueTimezone) : undefined}
-        />
-        <SummaryCard
-          label={t('aiAgent.adv.regression.summary.passRate24h')}
-          value={pct(overview?.last_24h_pass_rate ?? null)}
-          sub={t('aiAgent.adv.regression.summary.batches', { count: overview?.last_24h_batches ?? 0 })}
-        />
-        <SummaryCard
-          label={t('aiAgent.adv.regression.summary.failedBatches7d')}
-          value={String(overview?.failed_batches_count ?? 0)}
-          sub={t('aiAgent.adv.regression.summary.erroredRuns', { count: overview?.errored_runs_count ?? 0 })}
-          tone={overview && overview.failed_batches_count > 0 ? 'red' : 'green'}
-        />
-        <SummaryCard
-          label={t('aiAgent.adv.regression.summary.lastBatch')}
-          value={overview?.last_batch ? words.status(overview.last_batch.status) : '—'}
-          sub={overview?.last_batch
-            ? t('aiAgent.adv.regression.summary.lastBatchPassed', { passed: overview.last_batch.passed, total: overview.last_batch.total_cases })
-            : undefined}
-          tone={overview?.last_batch ? statusTone(overview.last_batch.status) : undefined}
-        />
-      </div>
+      {/* Not zeros while the figures cannot be read; they are asked for again every 30 s. */}
+      {!(overviewQ.isError && !overview) && (
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <SummaryCard
+            label={t('aiAgent.adv.regression.summary.enabledSchedules')}
+            value={t('aiAgent.adv.regression.summary.ofTotal', { count: overview?.enabled_schedules ?? 0, total: overview?.total_schedules ?? 0 })}
+          />
+          <SummaryCard
+            label={t('aiAgent.adv.regression.summary.nextRun')}
+            value={formatDateTime(overview?.next_due_schedule?.next_run_at || schedule?.next_run_at)}
+            sub={nextDueTimezone ? isolate(nextDueTimezone) : undefined}
+          />
+          <SummaryCard
+            label={t('aiAgent.adv.regression.summary.passRate24h')}
+            value={pct(overview?.last_24h_pass_rate ?? null)}
+            sub={t('aiAgent.adv.regression.summary.batches', { count: overview?.last_24h_batches ?? 0 })}
+          />
+          <SummaryCard
+            label={t('aiAgent.adv.regression.summary.failedBatches7d')}
+            value={String(overview?.failed_batches_count ?? 0)}
+            sub={t('aiAgent.adv.regression.summary.erroredRuns', { count: overview?.errored_runs_count ?? 0 })}
+            tone={overview && overview.failed_batches_count > 0 ? 'red' : 'green'}
+          />
+          <SummaryCard
+            label={t('aiAgent.adv.regression.summary.lastBatch')}
+            value={overview?.last_batch ? words.status(overview.last_batch.status) : '—'}
+            sub={overview?.last_batch
+              ? t('aiAgent.adv.regression.summary.lastBatchPassed', { passed: overview.last_batch.passed, total: overview.last_batch.total_cases })
+              : undefined}
+            tone={overview?.last_batch ? statusTone(overview.last_batch.status) : undefined}
+          />
+        </div>
+      )}
 
       {overview && overview.top_failure_reasons.length > 0 && (
         <Card>
@@ -332,6 +341,8 @@ export default function RegressionRunsPage() {
           </div>
           {batchesQ.isLoading ? (
             <div className="text-sm text-muted-foreground">{t('aiAgent.adv.regression.loading')}</div>
+          ) : batchesQ.isError && !batchesQ.data ? (
+            <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => batchesQ.refetch()} />
           ) : !batches.length ? (
             <div className="text-sm text-muted-foreground">{t('aiAgent.adv.regression.history.empty')}</div>
           ) : (
@@ -621,7 +632,9 @@ function BatchDetailDialog({
     <Dialog open={!!batchId} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">
         <DialogHeader><DialogTitle>{t('aiAgent.adv.regression.batch.title')}</DialogTitle></DialogHeader>
-        {q.isLoading || !q.data ? (
+        {q.isError && !q.data ? (
+          <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => q.refetch()} />
+        ) : q.isLoading || !q.data ? (
           <div className="text-sm text-muted-foreground">{t('aiAgent.adv.regression.loading')}</div>
         ) : (() => {
           const batch = q.data.batch;

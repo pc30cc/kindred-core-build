@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Activity, BarChart3, ChevronLeft, ChevronRight, Loader2, RefreshCw, Search, X } from 'lucide-react';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { formatDateTime } from '@/lib/date';
@@ -189,6 +190,8 @@ export default function ActivityPage() {
         <CardContent className="p-4">
           {runs.isLoading ? (
             <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+          ) : runs.isError && !runs.data ? (
+            <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => runs.refetch()} />
           ) : items.length === 0 ? (
             <p className="text-sm text-muted-foreground py-12 text-center italic">
               {search || filter !== 'all' ? tr('noResults', 'No activity matched your search.') : tr('empty', 'No activity yet.')}

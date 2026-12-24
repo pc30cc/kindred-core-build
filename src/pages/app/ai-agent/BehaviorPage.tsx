@@ -8,6 +8,7 @@ import { toast } from '@/lib/toast';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { Loader2, Sparkles } from 'lucide-react';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { AiPageHeader } from '@/components/ai-agent/AiPageHeader';
 import { displayMode, primaryLocale, type PersonaContext } from './persona/personaForm';
 import { usePersonaForm } from './persona/usePersonaForm';
@@ -34,9 +35,10 @@ const FALLBACK_LOCALES = ['fa', 'en', 'tr'];
  */
 export default function BehaviorPage() {
   const { workspace } = useActiveWorkspace();
-  const { data, isLoading, refetch } = useAiAgentSettings(workspace?.id);
-  const { dir } = useTranslation();
+  const { data, isLoading, isError, refetch } = useAiAgentSettings(workspace?.id);
+  const { t, dir } = useTranslation();
 
+  if (isError && !data?.settings) return <LoadFailed title={t('aiAgent.loadFailed')} onRetry={refetch} />;
   if (!workspace || isLoading || !data?.settings) {
     return <div className="flex justify-center py-20" dir={dir}><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
   }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
 import { aiAgentApi, type DataSource, type SourceSyncLog } from '@/lib/ai-agent-api';
 import { limitLabel } from '@/lib/planLimitLabel';
@@ -33,6 +33,20 @@ function errorText(e: unknown): string | undefined {
   return e instanceof Error ? e.message : undefined;
 }
 
+type LatestJob = { status: string; last_error: string | null } | null;
+
+/** How often a running sync is read again until it ends. */
+const SYNC_POLL_MS = 5000;
+
+async function readLatestJob(sourceId: string): Promise<LatestJob> {
+  const { items } = await aiAgentApi.getDataSourceJobs(sourceId);
+  return items?.[0] ? { status: items[0].status, last_error: items[0].last_error } : null;
+}
+
+function isSyncing(source: DataSource, job: LatestJob | undefined): boolean {
+  return source.status === 'syncing' || job?.status === 'queued' || job?.status === 'running';
+}
+
 /**
  * The workspace site's pages the assistant crawls (website sources under the
  * registered domain). `embedded`: inside the Knowledge Base's web tab, whose
@@ -47,11 +61,15 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [logs, setLogs] = useState<Record<string, SourceSyncLog[]>>({});
+  const [logsFailed, setLogsFailed] = useState<Record<string, boolean>>({});
   const [limits, setLimits] = useState<DataSourceLimits | null>(null);
-  const [latestJobs, setLatestJobs] = useState<Record<string, { status: string; last_error: string | null } | null>>({});
+  const [latestJobs, setLatestJobs] = useState<Record<string, LatestJob>>({});
+  // The newest full read: an answer that started before it and comes late is dropped.
+  const newestRead = useRef(0);
 
   async function refresh() {
     if (!wsId) return;
+    const read = ++newestRead.current;
     setLoading(true);
     try {
       const [srcs, dom, lim] = await Promise.all([
@@ -59,37 +77,73 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
         aiAgentApi.getWorkspaceDomains(wsId),
         aiAgentApi.getDataSourceLimits(wsId).catch(() => null),
       ]);
+      if (read !== newestRead.current) return;
       setItems(srcs.items || []);
       setDomains(dom.domains || []);
       setLimits(lim);
       // Fetch latest job per source (for retry affordance).
       const sources = srcs.items || [];
       const jobs = await Promise.all(sources.map(async (s) => {
-        try {
-          const r = await aiAgentApi.getDataSourceJobs(s.id);
-          return [s.id, r.items?.[0] ? { status: r.items[0].status, last_error: r.items[0].last_error } : null] as const;
-        } catch { return [s.id, null] as const; }
+        try { return [s.id, await readLatestJob(s.id)] as const; }
+        catch { return [s.id, null] as const; }
       }));
-      setLatestJobs(Object.fromEntries(jobs));
+      if (read === newestRead.current) setLatestJobs(Object.fromEntries(jobs));
     } catch (e: unknown) {
-      toast({ title: t('aiAgent.webPages.loadFailed'), description: errorText(e), variant: 'destructive' });
-    } finally { setLoading(false); }
+      if (read === newestRead.current) toast({ title: t('aiAgent.webPages.loadFailed'), description: errorText(e), variant: 'destructive' });
+    } finally { if (read === newestRead.current) setLoading(false); }
   }
   useEffect(() => {
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refresh reads wsId
   }, [wsId]);
 
-  async function expand(id: string) {
-    if (expanded === id) { setExpanded(null); return; }
-    setExpanded(id);
-    if (!logs[id]) {
-      try {
-        const r = await aiAgentApi.getDataSourceLogs(id);
-        setLogs((l) => ({ ...l, [id]: r.items || [] }));
-      } catch { /* swallow */ }
+  async function readLogs(id: string) {
+    try {
+      const r = await aiAgentApi.getDataSourceLogs(id);
+      setLogs((l) => ({ ...l, [id]: r.items || [] }));
+      setLogsFailed((f) => ({ ...f, [id]: false }));
+    } catch {
+      setLogsFailed((f) => ({ ...f, [id]: true }));
     }
   }
+
+  function expand(id: string) {
+    if (expanded === id) { setExpanded(null); return; }
+    setExpanded(id);
+    void readLogs(id);
+  }
+
+  /** The state of the syncs under way, read quietly. A read that fails is made again at the next turn. */
+  async function followSyncs() {
+    if (!wsId) return;
+    const read = newestRead.current;
+    const running = items.filter((s) => isSyncing(s, latestJobs[s.id]));
+    try {
+      // The jobs first: a source read after its job ended carries the outcome.
+      const jobs = await Promise.all(running.map(async (s) => [s.id, await readLatestJob(s.id).catch(() => latestJobs[s.id] ?? null)] as const));
+      const srcs = await aiAgentApi.listDataSources(wsId, 'website');
+      if (read !== newestRead.current) return;
+      setLatestJobs((all) => ({ ...all, ...Object.fromEntries(jobs) }));
+      setItems(srcs.items || []);
+      if (expanded && running.some((s) => s.id === expanded)) await readLogs(expanded);
+    } catch { /* the next turn */ }
+  }
+  const follow = useRef(followSyncs);
+  follow.current = followSyncs;
+  const syncing = !loading && items.some((s) => isSyncing(s, latestJobs[s.id]));
+  useEffect(() => {
+    if (!syncing) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let left = false;
+    const next = () => {
+      timer = setTimeout(async () => {
+        await follow.current();
+        if (!left) next();
+      }, SYNC_POLL_MS);
+    };
+    next();
+    return () => { left = true; clearTimeout(timer); };
+  }, [syncing]);
 
   /** A crawl the server did not start: over the plan's month, or with the server's own reason. */
   function crawlNotStarted(e: unknown, title: string) {
@@ -105,6 +159,7 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
       const r = await aiAgentApi.syncDataSource(s.id);
       toast({ title: r.bypass ? t('aiAgent.webPages.syncQueuedBypass') : t('aiAgent.webPages.syncQueued') });
       refresh();
+      if (expanded === s.id) void readLogs(s.id);
     } catch (e: unknown) {
       crawlNotStarted(e, t('aiAgent.webPages.syncFailed'));
     }
@@ -114,6 +169,7 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
       const r = await aiAgentApi.retryFailedSourceJob(s.id);
       toast({ title: r.reused ? t('aiAgent.webPages.existingJobQueued') : t('aiAgent.webPages.retryQueued') });
       refresh();
+      if (expanded === s.id) void readLogs(s.id);
     } catch (e: unknown) {
       // The latest job no longer failed (someone synced meanwhile): show it as it is now.
       if ((errorText(e) ?? '').includes('no_failed_job')) refresh();
@@ -263,11 +319,18 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
                 {expanded === s.id && (
                   <div className="mt-4 ms-7 border-t pt-3">
                     <p className="text-xs font-medium text-muted-foreground mb-2">{t('aiAgent.webPages.recentSyncLogs')}</p>
-                    {(logs[s.id] || []).length === 0 ? (
+                    {logsFailed[s.id] ? (
+                      <div role="alert" className="flex items-center gap-2 text-xs text-destructive">
+                        {t('aiAgent.webPages.logsFailed')}
+                        <Button variant="outline" size="sm" className="h-6 text-xs" onClick={() => readLogs(s.id)}>{t('common.retry')}</Button>
+                      </div>
+                    ) : !logs[s.id] ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                    ) : logs[s.id].length === 0 ? (
                       <p className="text-xs text-muted-foreground">{t('aiAgent.webPages.noLogsYet')}</p>
                     ) : (
                       <div className="space-y-1.5">
-                        {(logs[s.id] || []).map((l) => (
+                        {logs[s.id].map((l) => (
                           <div key={l.id} className="text-xs flex gap-3 items-start">
                             <Badge variant="outline" className="text-[10px]">{l.status}</Badge>
                             <span className="text-muted-foreground tabular-nums">

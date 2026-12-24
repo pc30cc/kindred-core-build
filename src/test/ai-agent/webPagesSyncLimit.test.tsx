@@ -1,10 +1,11 @@
 /**
  * The website sources page tells a used-up month of sync jobs the same way for
  * a sync and for the retry of a failed one, and a retry that is no longer
- * needed only brings the list up to date.
+ * needed only brings the list up to date. A sync under way is followed to its
+ * end, and its logs are the current ones whenever they are opened.
  */
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 vi.mock('@/hooks/useWorkspace', () => ({ useCurrentWorkspace: () => ({ id: 'ws-1', slug: 'acme' }) }));
 vi.mock('@/i18n', async (importOriginal) => ({
@@ -18,6 +19,7 @@ const { toast, api } = vi.hoisted(() => ({
     getWorkspaceDomains: vi.fn(),
     getDataSourceLimits: vi.fn(),
     getDataSourceJobs: vi.fn(),
+    getDataSourceLogs: vi.fn(),
     syncDataSource: vi.fn(),
     retryFailedSourceJob: vi.fn(),
     updateDataSource: vi.fn(),
@@ -89,5 +91,49 @@ describe('website sources: the refresh interval', () => {
     await pick('aiAgent.webPages.dialog.refreshDaily');
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'aiAgent.webPages.refreshChangeFailed' })));
     expect(await picker()).toHaveTextContent('aiAgent.webPages.dialog.refreshManual');
+  });
+});
+
+describe('website sources: a sync under way', () => {
+  const source = (status: string) => ({
+    id: 'src-1', name: 'Main site', base_url: 'https://example.com', status, crawl_depth: 2, max_pages: 50,
+    refresh_interval: 'manual', last_synced_at: null, last_error: null,
+  });
+  const log = (message: string) => ({ id: message, status: 'x', message, created_at: '2026-12-01T00:00:00Z', pages_found: 0, chunks_created: 0, errors: 0 });
+  const expander = () => screen.getByText('Main site').closest('.p-4')!.querySelector('button')!;
+  afterEach(() => vi.useRealTimers());
+
+  it('is read again until it ends, with its logs, and then no more', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    api.listDataSources.mockResolvedValue({ items: [source('syncing')] });
+    api.getDataSourceJobs.mockResolvedValue({ items: [{ status: 'running', last_error: null }] });
+    api.getDataSourceLogs.mockResolvedValue({ items: [log('Worker started')] });
+    render(<WebPagesPage embedded />);
+    expect(await screen.findByText('aiAgent.webPages.status.syncing')).toBeInTheDocument();
+    fireEvent.click(expander());
+    expect(await screen.findByText('Worker started')).toBeInTheDocument();
+
+    api.listDataSources.mockResolvedValue({ items: [source('active')] });
+    api.getDataSourceJobs.mockResolvedValue({ items: [{ status: 'completed', last_error: null }] });
+    api.getDataSourceLogs.mockResolvedValue({ items: [log('Crawl finished')] });
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+    expect(await screen.findByText('aiAgent.webPages.status.active')).toBeInTheDocument();
+    expect(await screen.findByText('Crawl finished')).toBeInTheDocument();
+    const reads = api.listDataSources.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(api.listDataSources).toHaveBeenCalledTimes(reads);
+  });
+
+  it('logs that could not be read are told so, and are read again when opened again', async () => {
+    api.getDataSourceLogs.mockRejectedValue(new Error('request_failed_500'));
+    render(<WebPagesPage embedded />);
+    await screen.findByText('Main site');
+    fireEvent.click(expander());
+    expect(await screen.findByText('aiAgent.webPages.logsFailed')).toBeInTheDocument();
+    expect(screen.queryByText('aiAgent.webPages.noLogsYet')).toBeNull();
+    fireEvent.click(expander());
+    api.getDataSourceLogs.mockResolvedValue({ items: [log('Crawl finished')] });
+    fireEvent.click(expander());
+    expect(await screen.findByText('Crawl finished')).toBeInTheDocument();
   });
 });

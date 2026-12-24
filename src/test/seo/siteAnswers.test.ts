@@ -35,7 +35,7 @@ let fakeSb: ReturnType<typeof makeFakeSupabase>;
 let network: Record<string, Answer>;
 let limits: Record<string, number>;
 /** The database calls that fail, while the worker runs. */
-let refuse: (table: string, call: string) => boolean;
+let refuse: (table: string, call: string, payload?: Row | Row[]) => boolean;
 const asked: string[] = [];
 
 /** Hosts the network knows have a public address, others have no DNS record. */
@@ -116,7 +116,7 @@ beforeEach(() => {
     background_jobs: [], seo_crawls: [], seo_sitemaps: [], seo_crawl_summaries: [],
   };
   refuse = () => false;
-  fakeSb = makeFakeSupabase(tables, (table, call) => refuse(table, call));
+  fakeSb = makeFakeSupabase(tables, (table, call, payload) => refuse(table, call, payload));
   network = {};
   limits = { seo_crawl_delay_ms: 0 };
   asked.length = 0;
@@ -351,14 +351,18 @@ describe('a crawl during which a database call fails', () => {
     Object.assign(tables, structuredClone(before));
     let calls = 0;
     let refused = '';
-    const { id, crawl, links, pages } = await audit((table, call) => {
+    let attemptsDue = 2;
+    const { id, crawl, links, pages } = await audit((table, call, payload) => {
       if (!table.startsWith('seo_') || ++calls !== fails) return false;
       refused = `${call} ${table}`;
+      // The progress shown while it runs is part of no report: the run goes on.
+      const progress = ['progress', 'progress_stage', 'pages_crawled', 'pages_discovered'];
+      if (table === 'seo_crawls' && call === 'update' && Object.keys(payload!).every((key) => progress.includes(key))) attemptsDue = 1;
       return true;
     });
     const summary = tables.seo_crawl_summaries.find((s) => s.crawl_id === id)!;
     return {
-      calls, refused, attempts: tables.background_jobs.at(-1)!.attempts,
+      calls, refused, attemptsDue, attempts: tables.background_jobs.at(-1)!.attempts,
       told: {
         crawl: [crawl.status, crawl.score, crawl.pages_crawled, crawl.error_message],
         links: links.map((l) => [l.source_page.url, l.target_url, l.is_broken]).sort(),
@@ -384,7 +388,7 @@ describe('a crawl during which a database call fails', () => {
     const differ: string[] = [];
     for (let n = 1; n <= calls; n++) {
       const again = await next(n);
-      if (again.attempts !== 2 || JSON.stringify(again.told) !== JSON.stringify(told)) differ.push(`${n}: ${again.refused}`);
+      if (again.attempts !== again.attemptsDue || JSON.stringify(again.told) !== JSON.stringify(told)) differ.push(`${n}: ${again.refused}`);
     }
     expect(differ).toEqual([]);
   });

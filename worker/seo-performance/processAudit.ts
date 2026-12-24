@@ -52,6 +52,7 @@ export async function processPerformanceAudit(
   lockTtlSeconds: number,
 ): Promise<void> {
   const sb = getServiceClient(config);
+  const shown = { table: 'seo_performance_audits', id: audit.id };
   await sb.from('seo_performance_audits').update({ status: 'running', started_at: new Date().toISOString(), progress_stage: 'auditing' }).eq('id', audit.id);
 
   const { data: pendingRows, error: pendingError } = await sb
@@ -71,6 +72,7 @@ export async function processPerformanceAudit(
       progress: pending.length > 0 ? Math.round((i / pending.length) * 90) : 50,
       progressStage: 'auditing',
       status: 'processing',
+      run: shown,
     });
     if (hb.cancelRequested) {
       await sb.from('seo_performance_audits').update({ status: 'cancelled', finished_at: new Date().toISOString(), progress_stage: 'cancelled' }).eq('id', audit.id);
@@ -123,7 +125,7 @@ export async function processPerformanceAudit(
     }
   }
 
-  const saving = await heartbeatJob(config, { jobId, workerId, lockTtlSeconds, progress: 95, progressStage: 'saving', status: 'processing' });
+  const saving = await heartbeatJob(config, { jobId, workerId, lockTtlSeconds, progress: 95, progressStage: 'saving', status: 'processing', run: shown });
   if (saving.leaseLost) {
     log('audit taken over', { auditId: audit.id, jobId });
     return;

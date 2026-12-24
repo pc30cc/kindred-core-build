@@ -32,6 +32,7 @@ import {
 import {
   suggestFromAssistFeedback as e9_suggestFromAssistFeedback,
   suggestFromFailedTestRun as e9_suggestFromFailedTestRun,
+  countSuggestedCases as e9_countSuggestedCases,
   listSuggestedCases as e9_listSuggestedCases,
   acceptSuggestedCase as e9_acceptSuggestedCase,
   rejectSuggestedCase as e9_rejectSuggestedCase,
@@ -901,8 +902,11 @@ internalQaRouter.get('/suggested-test-cases', async (req: Request, res: Response
   if (!valid.has(status)) return res.status(400).json({ error: 'invalid_status' });
   const sb = getServiceClient(config);
   try {
-    const items = await e9_listSuggestedCases(sb, workspaceId, { status: status as NonNullable<Parameters<typeof e9_listSuggestedCases>[2]>['status'] });
-    return res.json({ items });
+    const [items, counts] = await Promise.all([
+      e9_listSuggestedCases(sb, workspaceId, { status: status as NonNullable<Parameters<typeof e9_listSuggestedCases>[2]>['status'] }),
+      e9_countSuggestedCases(sb, workspaceId),
+    ]);
+    return res.json({ items, counts });
   } catch (err) {
     return res.status(500).json({ error: 'list_failed', details: errorMessage(err) });
   }

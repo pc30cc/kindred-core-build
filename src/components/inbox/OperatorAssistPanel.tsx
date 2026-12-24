@@ -194,12 +194,17 @@ export function OperatorAssistPanel({
 
   const noKnowledge =
     !!result && (
-      (result.selected_sources?.length ?? 0) === 0 ||
+      (!result.sources_hidden && (result.selected_sources?.length ?? 0) === 0) ||
       result.safety_notes?.includes('no_eligible_knowledge_sources')
     );
 
-  // Platform-wide AI Agent kill switch — hide entirely when Super Admin disables AI Agent.
-  if (capabilities && !capabilities.ai_agent_enabled) return null;
+  // Hidden when the Super Admin turned the AI Agent (or the operator assist)
+  // off, or the workspace turned its Operator Assist off.
+  if (capabilities && (
+    !capabilities.ai_agent_enabled
+    || capabilities.operator_assist_enabled === false
+    || capabilities.operator_assist_on === false
+  )) return null;
 
   if (!open && !result) {
     return (
@@ -291,6 +296,8 @@ export function OperatorAssistPanel({
           <div className="rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-[12px] text-destructive">
             {error === 'feature_not_available'
               ? t('inbox.aiAssist.errFeature')
+              : error === 'operator_assist_off'
+              ? t('inbox.aiAssist.errOff')
               : error === 'operator_permission_required'
               ? t('inbox.aiAssist.errPermission')
               : error === 'ai_provider_not_configured'

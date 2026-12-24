@@ -11,6 +11,7 @@ import { Card } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from '@/hooks/use-toast';
 import { Check, X, FileText, Loader2, RefreshCw, GraduationCap, Save } from 'lucide-react';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { formatDateTime } from '@/lib/date';
 import { httpPageUrl } from '../../../../shared/callCenter/visitorPageUrl';
 
@@ -48,35 +49,48 @@ export default function LearningCandidatesPage({ embedded = false }: { embedded?
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id;
   const [tab, setTab] = useState<Tab>('pending');
-  const [items, setItems] = useState<LearningCandidate[]>([]);
+  // The rows with the list they belong to: one tab never shows another's.
+  const [loaded, setLoaded] = useState<{ list: string; items: LearningCandidate[] } | null>(null);
+  const [failedList, setFailedList] = useState<string | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [version, setVersion] = useState(0);
   const [generating, setGenerating] = useState(false);
+  /** Reads the list that is open now, whenever it is called. */
+  const refresh = () => setVersion((v) => v + 1);
 
-  async function refresh() {
-    if (!wsId) return;
-    setLoading(true);
-    try {
-      const status = tab === 'converted' ? 'converted_to_qna' : tab;
-      const [c, s] = await Promise.all([
-        aiAgentApi.listLearningCandidates(wsId, status as ListStatus),
-        aiAgentApi.getLearningCandidateStats(wsId),
-      ]);
-      let list = c.items || [];
-      if (tab === 'converted') {
-        const kb = await aiAgentApi.listLearningCandidates(wsId, 'converted_to_kb');
-        list = [...list, ...(kb.items || [])];
-      }
-      setItems(list);
-      setStats(s);
-    } catch (e: unknown) {
-      toast({ title: tr('loadFailed'), description: errorText(e), variant: 'destructive' });
-    } finally { setLoading(false); }
-  }
+  const listKey = `${wsId}:${tab}`;
+  const items = loaded?.list === listKey ? loaded.items : [];
+  const failed = failedList === listKey;
+  const loading = loaded?.list !== listKey && !failed;
+
   useEffect(() => {
-    refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- refresh reads wsId and tab
-  }, [wsId, tab]);
+    if (!wsId) return;
+    let current = true;
+    setFailedList(null);
+    (async () => {
+      try {
+        const status = tab === 'converted' ? 'converted_to_qna' : tab;
+        const [c, s] = await Promise.all([
+          aiAgentApi.listLearningCandidates(wsId, status as ListStatus),
+          aiAgentApi.getLearningCandidateStats(wsId),
+        ]);
+        let list = c.items || [];
+        if (tab === 'converted') {
+          const kb = await aiAgentApi.listLearningCandidates(wsId, 'converted_to_kb');
+          list = [...list, ...(kb.items || [])];
+        }
+        if (!current) return;
+        setLoaded({ list: `${wsId}:${tab}`, items: list });
+        setStats(s);
+      } catch (e: unknown) {
+        if (!current) return;
+        setFailedList(`${wsId}:${tab}`);
+        toast({ title: tr('loadFailed'), description: errorText(e), variant: 'destructive' });
+      }
+    })();
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `tr` only words the toast
+  }, [wsId, tab, version]);
 
   async function generate() {
     if (!wsId) return;
@@ -132,7 +146,8 @@ export default function LearningCandidatesPage({ embedded = false }: { embedded?
         </TabsList>
         <TabsContent value={tab} className="space-y-3">
           {loading && <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> {tr('loading')}</div>}
-          {!loading && items.length === 0 && (
+          {failed && items.length === 0 && <LoadFailed title={tr('loadFailed')} onRetry={refresh} />}
+          {!loading && !failed && items.length === 0 && (
             <Card className="p-6 text-sm text-muted-foreground">{tr(emptyKey)}</Card>
           )}
           {items.map((c) => (
@@ -188,8 +203,8 @@ function CandidateRow({ candidate, onChanged, readOnly, tr, enumLabel }: {
   async function convertQna() {
     setBusy('qna');
     try {
-      await aiAgentApi.convertLearningCandidateToQna(candidate.id, { question, answer, locale });
-      toast({ title: tr('convertedQna') });
+      const r = await aiAgentApi.convertLearningCandidateToQna(candidate.id, { question, answer, locale });
+      toast({ title: tr(r.answer_replaced ? 'convertedQnaExisting' : 'convertedQna') });
       onChanged();
     } catch (e: unknown) { toast({ title: tr('convertFailed'), description: errorText(e), variant: 'destructive' }); }
     finally { setBusy(null); }

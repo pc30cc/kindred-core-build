@@ -216,8 +216,8 @@ function projectJoins(row: Row, selectCols: string | undefined): Row {
 /** The rows one read returns at most, as the data layer has it (`DATABASE_MAX_ROWS`). */
 const MAX_ROWS = 1000;
 
-/** `failing` names the calls the database refuses: they change nothing and return an error. */
-export function makeFakeSupabase(tables: FakeTables, failing: (table: string, call: 'read' | 'insert' | 'update' | 'upsert' | 'delete') => boolean = () => false) {
+/** `failing` names the calls the database refuses, by table, kind and what they write: they change nothing and return an error. */
+export function makeFakeSupabase(tables: FakeTables, failing: (table: string, call: 'read' | 'insert' | 'update' | 'upsert' | 'delete', payload?: Row | Row[]) => boolean = () => false) {
   function from(name: string) {
     if (!tables[name]) tables[name] = [];
     const filters: Filter[] = [];
@@ -241,7 +241,7 @@ export function makeFakeSupabase(tables: FakeTables, failing: (table: string, ca
     }
 
     async function execute(mode: 'maybeSingle' | 'single' | 'bare') {
-      if (failing(name, pendingOp?.type ?? 'read')) return { data: null, error: { message: 'terminating connection' }, count: null };
+      if (failing(name, pendingOp?.type ?? 'read', pendingOp?.payload)) return { data: null, error: { message: 'terminating connection' }, count: null };
       if (pendingOp) {
         if (pendingOp.type === 'insert') {
           const rows = Array.isArray(pendingOp.payload) ? pendingOp.payload : [pendingOp.payload];

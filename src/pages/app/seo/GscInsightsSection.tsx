@@ -43,6 +43,7 @@ import { ArtTrend } from '@/themes/art/charts/ArtTrend';
 import { ArtBarList } from '@/themes/art/charts/ArtBarList';
 import type { ArtChartKit } from '@/themes/art/charts/kit';
 import { prettyUrl } from '@/lib/prettyUrl';
+import { unread } from './unread';
 import { limitReached } from '../../../../shared/planLimits';
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip,
@@ -151,9 +152,11 @@ function useGscOAuthReturn(workspaceId: string): boolean {
 
 function GscInsightsInner({ workspaceId, subsectionKey }: { workspaceId: string; subsectionKey: string }) {
   const finishingConnect = useGscOAuthReturn(workspaceId);
-  const { data: connectionData, isLoading: connectionLoading } = useGscConnection(workspaceId);
-  const { data: propertiesData, isLoading: propertiesLoading } = useGscProperties(workspaceId);
-  const properties = propertiesData?.properties || [];
+  const { t } = useTranslation();
+  const connectionRead = useGscConnection(workspaceId);
+  const connectionData = connectionRead.data;
+  const propertiesRead = useGscProperties(workspaceId);
+  const properties = propertiesRead.data?.properties || [];
   const [propertyId, setPropertyId] = useState<string | undefined>(undefined);
 
   useEffect(() => {
@@ -162,7 +165,9 @@ function GscInsightsInner({ workspaceId, subsectionKey }: { workspaceId: string;
     setPropertyId(primary?.id);
   }, [properties, propertyId]);
 
-  if (finishingConnect || connectionLoading || propertiesLoading) return <SkeletonStats count={4} />;
+  if (finishingConnect) return <SkeletonStats count={4} />;
+  const notRead = unread([connectionRead, propertiesRead], t('seo.errors.loadFailed'), <SkeletonStats count={4} />);
+  if (notRead) return notRead;
 
   const connection = connectionData?.connection;
 
@@ -295,7 +300,7 @@ function GscPropertyPicker({ workspaceId, connectionEmail }: { workspaceId: stri
           </div>
         )}
         <div className="mt-4 border-t border-border/60 pt-4">
-          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => disconnect.mutate()} disabled={disconnect.isPending}>
+          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => disconnect.mutate(undefined, { onError: (err) => toast.error(gscErrorMessage(err, t)) })} disabled={disconnect.isPending}>
             <Unlink className="me-1.5 h-3.5 w-3.5" />{t('seo.gsc.disconnect')}
           </Button>
         </div>
@@ -342,7 +347,15 @@ function GscPropertyBar({
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {!limitReached(properties.length, maxProps) && linkable.length > 0 && (
-          <Select onValueChange={(v) => linkProperty.mutate({ siteUrl: v })}>
+          // Holds no choice of its own: a site that was not linked is not shown as picked.
+          <Select
+            value=""
+            disabled={linkProperty.isPending}
+            onValueChange={(siteUrl) => linkProperty.mutate({ siteUrl }, {
+              onSuccess: () => toast.success(t('seo.gsc.property.linked')),
+              onError: (err) => toast.error(gscErrorMessage(err, t)),
+            })}
+          >
             <SelectTrigger className="h-8 w-[170px] text-xs">
               <Plus className="me-1 h-3 w-3" />
               <SelectValue placeholder={t('seo.gsc.property.addAnother')} />
@@ -365,7 +378,7 @@ function GscPropertyBar({
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>{t('seo.gsc.disconnectConfirm.cancel')}</AlertDialogCancel>
-              <AlertDialogAction onClick={() => disconnect.mutate()}>{t('seo.gsc.disconnect')}</AlertDialogAction>
+              <AlertDialogAction onClick={() => disconnect.mutate(undefined, { onError: (err) => toast.error(gscErrorMessage(err, t)) })}>{t('seo.gsc.disconnect')}</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>

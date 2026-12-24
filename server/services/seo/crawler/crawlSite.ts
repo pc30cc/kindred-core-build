@@ -212,6 +212,7 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
       progress,
       progressStage: `crawling:${pagesCrawled}/${total}`,
       status: 'processing',
+      run: { table: 'seo_crawls', id: args.crawlId, figures: { pages_crawled: pagesCrawled, pages_discovered: seen.size } },
     });
     if (hb.cancelRequested) { cancelled = true; break; }
     // Another worker holds the job now (this one's lease lapsed): stop

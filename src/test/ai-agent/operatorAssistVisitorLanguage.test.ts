@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   platform: null as Record<string, unknown> | null,
   workspaceLocales: [] as string[],
   instructions: {} as Record<string, unknown>,
+  switches: {} as Record<string, unknown>,
   workspaceRow: null as Record<string, unknown> | null,
   visitorText: 'سلام، سفارشم کجاست؟',
   prompts: [] as string[],
@@ -73,7 +74,7 @@ vi.mock('../../../server/middleware/featureGating.js', () => ({
   checkEntitlementFromDB: async () => ({ allowed: true, plan: 'pro' }),
 }));
 vi.mock('../../../server/services/ai-agent/settings.js', () => ({
-  getOrCreateSettings: async () => makeSettings({ allowed_locales: h.workspaceLocales, instructions: h.instructions }),
+  getOrCreateSettings: async () => makeSettings({ allowed_locales: h.workspaceLocales, instructions: h.instructions, ...h.switches }),
 }));
 vi.mock('../../../server/services/ai-agent/retrievalHybrid.js', () => ({
   retrieveHybridSources: async () => makeHybridResult({ sources: (h.sources as never) ?? [makeHybridSource()] }),
@@ -133,6 +134,7 @@ beforeEach(() => {
   h.userPrompts.length = 0;
   h.workspaceLocales = [];
   h.instructions = {};
+  h.switches = {};
   h.workspaceRow = null;
   h.visitorText = 'سلام، سفارشم کجاست؟';
   platform(WEBYAR_EN_PANEL);
@@ -248,5 +250,31 @@ describe('the draft answers the newest message', () => {
     platform({ region_mode: 'multi', active_locales: ['en', 'tr', 'fa'], default_locale: 'en', site_mode: 'multi_language' });
     h.visitorText = 'سلام من سوال دارم درباره سفارش شما';
     expect(await draftLanguage('')).toBe('fa');
+  });
+});
+
+describe('the workspace\'s Operator Assist switches', () => {
+  const suggest = () => request(app)
+    .post('/api/ai-agent/operator/suggest-reply')
+    .send({ workspaceId: WORKSPACE_ID, conversationId: CONVERSATION_ID, locale: 'fa' });
+
+  it('off: no draft is written and no model is called', async () => {
+    h.switches = { allow_suggestions_after_takeover: false };
+    h.prompts.length = 0;
+    const res = await suggest();
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: 'operator_assist_off' });
+    expect(h.prompts).toHaveLength(0);
+  });
+
+  it('"show source" decides whether the draft names its sources', async () => {
+    const shown = await suggest();
+    expect(shown.body.selected_sources).toHaveLength(1);
+    expect(shown.body.sources_hidden).toBe(false);
+    h.switches = { show_sources_to_operator: false };
+    const res = await suggest();
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ suggestion: 'draft', selected_sources: [], sources_hidden: true, retrieval_debug: null });
+    expect(res.body.prompt_preview).toBeUndefined();
   });
 });

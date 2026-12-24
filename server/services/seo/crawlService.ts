@@ -13,6 +13,7 @@ import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
 import { getCrawlPages, getCrawlLinks } from './canonicalRepository.js';
 import { resolveSeoLimits } from './limits.js';
 import { startSeoRun } from './startRun.js';
+import { SEO_RULES } from './rules/checks.js';
 import { readCountedPage } from '../../lib/pageParams.js';
 
 export const SEO_CRAWLER_USER_AGENT = process.env.SEO_CRAWLER_USER_AGENT || 'KindredSeoBot/1.0 (+self-hosted)';
@@ -241,7 +242,7 @@ export async function listCrawlIssues(config: ServerConfig, workspaceId: string,
     return keyPage(query, 'id', after, size);
   });
   issues.sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || b.affected_count - a.affected_count);
-  return { issues: issues.slice(offset, offset + limit), total: issues.length };
+  return { issues: issues.slice(offset, offset + limit), total: issues.length, checks_total: SEO_RULES.length };
 }
 
 export async function getIssueAffectedUrls(config: ServerConfig, workspaceId: string, crawlId: string, issueId: string, opts: { limit?: number; offset?: number } = {}) {
@@ -253,7 +254,10 @@ export async function getIssueAffectedUrls(config: ServerConfig, workspaceId: st
   const { data, count, error } = await readCountedPage(sb
     .from('seo_issue_pages')
     .select('url, page_id', { count: 'exact' })
-    .eq('issue_id', issueId), offset, limit);
+    .eq('issue_id', issueId)
+    // One order for every page of the list: none repeats a row or skips one.
+    .order('url')
+    .order('id'), offset, limit);
   if (error) throw new Error(`list_issue_pages_failed: ${error.message}`);
   return { urls: data || [], total: count || 0 };
 }

@@ -68,7 +68,15 @@ assistantRouter.get('/capabilities', async (req: Request, res: Response) => {
       workspaceId,
       userId || null,
     );
-    return res.json({ capabilities });
+    // The workspace's own Operator Assist switch, for the Inbox's draft button.
+    // Unread, the button stays: suggest-reply keeps the rule itself.
+    const settings = await getOrCreateSettings(config, workspaceId).catch(() => null);
+    return res.json({
+      capabilities: {
+        ...capabilities,
+        operator_assist_on: settings?.allow_suggestions_after_takeover !== false,
+      },
+    });
   } catch (e) {
     return res.status(500).json({ error: e?.message || 'capabilities_read_failed' });
   }

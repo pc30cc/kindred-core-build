@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from '@/hooks/use-toast';
 import { Bell, Plus, Pencil, Trash2, Loader2, Beaker } from 'lucide-react';
+import { apiErrorCode } from './apiErrorCode';
 
 // Follow-up 9G.1 — `live` truthfully reflects the current runtime engine,
 // not the DB CHECK constraint / API zod enum / UI, which accept ALL 8
@@ -71,7 +72,10 @@ export default function MessageTriggersPage() {
     try {
       await aiAgentApi.updateMessageTrigger(rule.id, { enabled: !rule.enabled });
       setItems((it) => it.map((x) => x.id === rule.id ? { ...x, enabled: !rule.enabled } : x));
-    } catch (e) { toast({ title: t('aiAgent.triggers.toast.updateFailed'), description: messageOf(e), variant: 'destructive' }); }
+    } catch (e) {
+      const description = apiErrorCode(e) === 'message_required' ? t('aiAgent.triggers.toast.messageRequired') : messageOf(e);
+      toast({ title: t('aiAgent.triggers.toast.updateFailed'), description, variant: 'destructive' });
+    }
   }
   async function remove(rule: MessageTriggerRecord) {
     if (!confirm(t('aiAgent.triggers.deleteConfirm', { name: rule.name }))) return;
@@ -202,6 +206,7 @@ function TriggerDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
 
   async function save() {
     if (!form.name.trim()) { toast({ title: t('aiAgent.triggers.toast.nameRequired'), variant: 'destructive' }); return; }
+    if (form.action_type === 'send_message' && !form.message.trim()) { toast({ title: t('aiAgent.triggers.toast.messageRequired'), variant: 'destructive' }); return; }
     setSaving(true);
     try {
       // action_json round-trip: send_message always reflects the live

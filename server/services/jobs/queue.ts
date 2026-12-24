@@ -121,10 +121,19 @@ export async function claimNextJob(
   return (claimed as BackgroundJob) || null;
 }
 
-/** Extends the lock and reports progress. Also the point where a worker learns cancellation was requested. */
+/**
+ * Extends the lock and reports progress. Also the point where a worker learns
+ * cancellation was requested. `run` is the job's own row (a crawl, a scan):
+ * the pages read that one, so the progress is written there too, with its
+ * figures, by the worker that holds the job. A run is not stopped for a
+ * progress that could not be written.
+ */
 export async function heartbeatJob(
   config: ServerConfig,
-  args: { jobId: string; workerId: string; lockTtlSeconds: number; progress?: number; progressStage?: string; status?: 'running' | 'processing' },
+  args: {
+    jobId: string; workerId: string; lockTtlSeconds: number; progress?: number; progressStage?: string; status?: 'running' | 'processing';
+    run?: { table: string; id: string; figures?: Record<string, number> };
+  },
 ): Promise<{ ok: boolean; cancelRequested: boolean; leaseLost?: boolean }> {
   const sb = getServiceClient(config);
   const update: Record<string, unknown> = {
@@ -147,7 +156,14 @@ export async function heartbeatJob(
   // lapsed and another worker claimed it, or it ended or was queued again).
   // A database error is not that — the next heartbeat tries again.
   if (!data) return { ok: false, cancelRequested: false, leaseLost: !error };
-  return { ok: true, cancelRequested: !!(data as { cancel_requested: boolean }).cancel_requested };
+  const cancelRequested = !!(data as { cancel_requested: boolean }).cancel_requested;
+  if (args.run && !cancelRequested) {
+    const shown: Record<string, unknown> = { ...args.run.figures };
+    if ('progress' in update) shown.progress = update.progress;
+    if ('progress_stage' in update) shown.progress_stage = update.progress_stage;
+    await sb.from(args.run.table).update(shown).eq('id', args.run.id).in('status', ['running', 'processing']);
+  }
+  return { ok: true, cancelRequested };
 }
 
 /**

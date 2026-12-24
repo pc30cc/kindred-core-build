@@ -6703,7 +6703,7 @@ const tr: TranslationKeys = {
         guardrails: 'Koruma sınırları',
         guardrailsHint: 'Operatörleri kontrolsüz bir döngüden koruyan limit. Bildirim kaydı temizliği Tanılama bölümündedir.',
         throttle: 'Operatör başına dakikada en fazla bildirim',
-        throttleHint: 'Bir tavan, hedef değil. Yoğun bir gelen kutusu bile nadiren yaklaşır.',
+        throttleHint: 'Bir tavan, hedef değil. Aramalar ve her konuşmanın ilk bildirimi her zaman gönderilir.',
         logRetention: 'Teslim günlüğü saklama süresi (gün)',
         logRetentionHint: 'Daha eski gönderim satırları temizlenir. Bunlar tanılama verisidir, saklamanız gereken bir kayıt değil.',
       },

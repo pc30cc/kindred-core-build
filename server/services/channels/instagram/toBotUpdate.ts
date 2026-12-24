@@ -7,6 +7,10 @@
  * lock, AI ownership, contact enrichment) stays provider-neutral.
  */
 
+import { readButtonTap } from '../buttonTap.js';
+import { UNSUPPORTED_CONTENT } from '../sharedContent.js';
+import { updatesPerFile, type SharedFile } from '../updatesPerFile.js';
+
 type BotUpdate = Record<string, any>;
 
 /** Stable numeric-ish message id for an opaque Instagram message id. */
@@ -49,6 +53,8 @@ export function instagramToBotUpdates(payload: Record<string, any>): BotUpdate[]
       const senderId = String(event?.sender?.id ?? '');
       if (!senderId) continue;
       if (event?.message?.is_echo || event?.read || event?.delivery || event?.reaction) continue;
+      // Taken back by the customer: there is nothing to answer.
+      if (event?.message?.is_deleted) continue;
 
       const mid = String(event?.message?.mid ?? event?.postback?.mid ?? '');
       const messageId = mid ? shortMessageId(mid) : Math.floor(Date.now() / 1000);
@@ -64,52 +70,44 @@ export function instagramToBotUpdates(payload: Record<string, any>): BotUpdate[]
       };
       const chat = { id: senderId, type: 'private' };
 
-      // ── Quick reply taps and postbacks are MENU actions, so they map to
-      // Telegram callback queries and reach the existing menu router.
-      const payloadData =
-        event?.message?.quick_reply?.payload ?? event?.postback?.payload ?? null;
-      if (payloadData) {
+      // ── Quick replies and postbacks. A tap on one of the bot's screens is
+      // menu navigation: a Telegram callback query, for the existing menu
+      // router. Any other is a message that reads what the button does.
+      const quickReply = event?.message?.quick_reply;
+      const tap = event?.postback
+        ? readButtonTap(event.postback.payload, event.postback.title)
+        : quickReply ? readButtonTap(quickReply.payload, event.message.text) : null;
+      if (tap?.callback) {
         updates.push({
           update_id: `${mid || messageId}`,
           callback_query: {
             id: mid || String(messageId),
             from,
-            data: String(payloadData),
+            data: tap.callback,
             message: { message_id: messageId, chat, date },
           },
         });
         continue;
       }
 
-      const attachments: Record<string, any> = {};
+      const files: SharedFile[] = [];
       const list: any[] = Array.isArray(event?.message?.attachments) ? event.message.attachments : [];
       for (const attachment of list) {
-        const target = ATTACHMENT_KINDS[String(attachment?.type ?? '').toLowerCase()];
+        const kind = ATTACHMENT_KINDS[String(attachment?.type ?? '').toLowerCase()];
         const url = attachment?.payload?.url ? String(attachment.payload.url) : null;
-        if (!target || !url) continue;
         // Instagram media arrives as an absolute CDN url; the url itself is
         // the file reference (see `channels/providers/instagram/client.ts`).
-        if (target === 'photo') {
-          attachments.photo = [{ file_id: url, file_size: null }];
-        } else {
-          attachments[target] = { file_id: url, mime_type: null, file_name: null, file_size: null };
-        }
+        if (kind && url) files.push({ kind, url });
       }
 
-      const text = event?.message?.text ? String(event.message.text) : null;
-      if (!text && Object.keys(attachments).length === 0) continue;
-
-      updates.push({
-        update_id: `${mid || messageId}`,
-        message: {
-          message_id: messageId,
-          from,
-          chat,
-          date,
-          ...(text ? { text } : {}),
-          ...attachments,
-        },
-      });
+      const heart = list.some((attachment) => attachment?.type === 'like_heart') ? '❤️' : null;
+      const text = tap?.text ?? (event?.message?.text ? String(event.message.text) : heart);
+      const message = { message_id: messageId, from, chat, date };
+      if (!text && !files.length && (list.length || event?.message?.is_unsupported)) {
+        updates.push({ update_id: `${mid || messageId}`, message: { ...message, [UNSUPPORTED_CONTENT]: true } });
+        continue;
+      }
+      updates.push(...updatesPerFile({ updateId: `${mid || messageId}`, message, text, files }));
     }
   }
 

@@ -13409,6 +13409,7 @@ const en = {
         gsc_token_revoked: 'Access to this Google account was revoked. Please reconnect.',
         gsc_insufficient_scope:
           'This Google account did not grant Search Console permission. Reconnect and tick the Search Console checkbox on the Google consent screen.',
+        gsc_property_forbidden: 'This Google account cannot read this property\'s data. Verify it in Search Console, or choose another property.',
         gsc_rate_limited: 'Google Search Console rate limit exceeded. Please try again shortly.',
         gsc_limit_reached: 'Maximum number of connected Search Console properties reached for your plan.',
         gsc_timeout: 'Google Search Console request timed out.',
@@ -13431,9 +13432,15 @@ const en = {
         empty: 'No Search Console properties were found for this Google account. Verify a property in Search Console first.',
         link: 'Use this property',
       },
+      permission: {
+        owner: 'Owner',
+        full: 'Full access',
+        restricted: 'Restricted access',
+      },
       property: {
         primary: 'primary',
         addAnother: 'Add property',
+        change: 'Change property',
         linked: 'Property linked.',
       },
       disconnect: 'Disconnect',

@@ -13388,6 +13388,7 @@ const fa: TranslationKeys = {
         gsc_token_revoked: 'دسترسی به این حساب گوگل لغو شده است. لطفاً دوباره متصل شوید.',
         gsc_insufficient_scope:
           'این حساب گوگل اجازهٔ Search Console را نداده است. دوباره متصل شوید و در صفحهٔ رضایت گوگل تیک دسترسی Search Console را بزنید.',
+        gsc_property_forbidden: 'این حساب گوگل اجازهٔ دیدن داده‌های این ملک را ندارد. آن را در Search Console تأیید کنید یا ملک دیگری انتخاب کنید.',
         gsc_rate_limited: 'محدودیت نرخ درخواست Google Search Console رد شد. کمی بعد دوباره تلاش کنید.',
         gsc_limit_reached: 'حداکثر تعداد ملک‌های متصل Search Console برای پلن شما پر شده است.',
         gsc_timeout: 'درخواست Google Search Console با تایم‌اوت مواجه شد.',
@@ -13410,9 +13411,15 @@ const fa: TranslationKeys = {
         empty: 'هیچ ملک Search Console برای این حساب گوگل یافت نشد. ابتدا یک ملک را در Search Console تأیید کنید.',
         link: 'استفاده از این ملک',
       },
+      permission: {
+        owner: 'مالک',
+        full: 'دسترسی کامل',
+        restricted: 'دسترسی محدود',
+      },
       property: {
         primary: 'اصلی',
         addAnother: 'افزودن ملک',
+        change: 'تغییر ملک',
         linked: 'ملک متصل شد.',
       },
       disconnect: 'قطع اتصال',

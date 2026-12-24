@@ -489,10 +489,10 @@ export function useGscAvailableSites(workspaceId?: string, enabled = true) {
 export function useLinkGscProperty(workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ siteUrl, websiteId }: { siteUrl: string; websiteId?: string }) => linkGscProperty(workspaceId, siteUrl, websiteId),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['seo-gsc-properties', workspaceId] });
-    },
+    mutationFn: ({ siteUrl, websiteId, replacePropertyId }: { siteUrl: string; websiteId?: string; replacePropertyId?: string }) =>
+      linkGscProperty(workspaceId, siteUrl, websiteId, replacePropertyId),
+    // Awaited: whoever linked it can show it at once.
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['seo-gsc-properties', workspaceId] }),
   });
 }
 

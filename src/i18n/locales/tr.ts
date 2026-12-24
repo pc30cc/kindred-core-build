@@ -13390,6 +13390,7 @@ const tr: TranslationKeys = {
         gsc_token_revoked: 'Bu Google hesabına erişim iptal edildi. Lütfen yeniden bağlanın.',
         gsc_insufficient_scope:
           'Bu Google hesabı Search Console iznini vermedi. Yeniden bağlanın ve Google onay ekranında Search Console kutusunu işaretleyin.',
+        gsc_property_forbidden: 'Bu Google hesabı bu mülkün verilerini göremiyor. Mülkü Search Console\'da doğrulayın veya başka bir mülk seçin.',
         gsc_rate_limited: 'Google Search Console hız sınırı aşıldı. Lütfen kısa süre sonra tekrar deneyin.',
         gsc_limit_reached: 'Planınız için bağlanabilecek maksimum Search Console mülk sayısına ulaşıldı.',
         gsc_timeout: 'Google Search Console isteği zaman aşımına uğradı.',
@@ -13412,9 +13413,15 @@ const tr: TranslationKeys = {
         empty: 'Bu Google hesabı için Search Console mülkü bulunamadı. Önce Search Console\'da bir mülkü doğrulayın.',
         link: 'Bu Mülkü Kullan',
       },
+      permission: {
+        owner: 'Sahip',
+        full: 'Tam erişim',
+        restricted: 'Kısıtlı erişim',
+      },
       property: {
         primary: 'birincil',
         addAnother: 'Mülk ekle',
+        change: 'Mülkü değiştir',
         linked: 'Mülk bağlandı.',
       },
       disconnect: 'Bağlantıyı Kes',

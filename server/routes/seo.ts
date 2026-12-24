@@ -38,6 +38,7 @@ import {
   listProperties as listGscProperties,
   discoverAvailableSites,
   linkProperty as linkGscProperty,
+  replaceProperty as replaceGscProperty,
   unlinkProperty as unlinkGscProperty,
   setPrimaryProperty as setPrimaryGscProperty,
   querySearchAnalytics,
@@ -744,6 +745,7 @@ function gscErrorStatus(code: string): number {
     case 'gsc_rate_limited':
       return 429;
     case 'gsc_limit_reached':
+    case 'gsc_property_forbidden':
       return 403;
     case 'gsc_timeout':
     case 'gsc_network_error':
@@ -753,16 +755,18 @@ function gscErrorStatus(code: string): number {
   }
 }
 
+/** The code and its own words; what the vendor answered stays in the log. */
 function sendGscError(res: Response, err: unknown) {
   if (isGscError(err)) {
+    if (err.detail) console.error(`[gsc] ${err.code}: ${err.detail}`);
     return res.status(gscErrorStatus(err.code)).json({
       error: err.code,
       message: err.message,
-      detail: err.detail,
       upgrade_required: err.code === 'gsc_limit_reached',
     });
   }
-  res.status(500).json({ error: 'gsc_unexpected_error', detail: (err as Error)?.message });
+  console.error(`[gsc] unexpected: ${(err as Error)?.message || 'no message'}`);
+  res.status(500).json({ error: 'gsc_unexpected_error' });
 }
 
 
@@ -894,8 +898,13 @@ seoRouter.post('/:workspaceId/gsc/properties', requireModule('seo_gsc_insights')
   const siteUrl = typeof req.body?.siteUrl === 'string' ? req.body.siteUrl.trim() : '';
   const websiteId = isUuid(req.body?.websiteId) ? req.body.websiteId : null;
   if (!siteUrl) return res.status(400).json({ error: 'invalid_site_url' });
+  // With the id of a linked property, the site takes its place instead of being added.
+  const replaces = req.body?.replacePropertyId;
+  if (replaces !== undefined && !isUuid(replaces)) return res.status(400).json({ error: 'invalid_property_id' });
   try {
-    const property = await linkGscProperty(configOf(req), workspaceId, siteUrl, websiteId);
+    const property = replaces
+      ? await replaceGscProperty(configOf(req), workspaceId, replaces, siteUrl, websiteId)
+      : await linkGscProperty(configOf(req), workspaceId, siteUrl, websiteId);
     res.status(201).json({ property });
   } catch (err) {
     sendGscError(res, err);

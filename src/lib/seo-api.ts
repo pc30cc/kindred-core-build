@@ -649,10 +649,11 @@ export function listGscAvailableSites(workspaceId: string) {
   return api<{ sites: SeoGscAvailableSite[] }>(`/api/seo/${workspaceId}/gsc/available-sites`);
 }
 
-export function linkGscProperty(workspaceId: string, siteUrl: string, websiteId?: string) {
+/** With `replacePropertyId`, the site takes that linked property's place, also on a full plan. */
+export function linkGscProperty(workspaceId: string, siteUrl: string, websiteId?: string, replacePropertyId?: string) {
   return api<{ property: SeoGscProperty }>(`/api/seo/${workspaceId}/gsc/properties`, {
     method: 'POST',
-    body: JSON.stringify({ siteUrl, websiteId }),
+    body: JSON.stringify({ siteUrl, websiteId, replacePropertyId }),
   });
 }
 

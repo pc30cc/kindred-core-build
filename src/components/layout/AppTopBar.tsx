@@ -146,7 +146,7 @@ export function AppTopBar() {
                 size="icon"
                 className="hidden h-10 w-10 rounded-2xl [&_svg]:size-7 text-muted-foreground hover:bg-transparent hover:text-foreground md:inline-flex"
               >
-                <Link to={wsPath('/settings')} aria-label="settings">
+                <Link to={wsPath('/settings')} aria-label={t('nav.workspaceSettings')}>
                    <Settings2 />
                 </Link>
               </Button>
@@ -164,7 +164,7 @@ export function AppTopBar() {
                 size="icon"
                 className="hidden h-10 w-10 rounded-2xl [&_svg]:size-7 text-muted-foreground hover:bg-transparent hover:text-foreground md:inline-flex"
               >
-                <Link to={wsPath('/knowledge-base')} aria-label="help">
+                <Link to={wsPath('/knowledge-base')} aria-label={t('nav.getHelp')}>
                    <LifeBuoy />
                 </Link>
               </Button>

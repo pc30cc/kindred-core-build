@@ -172,3 +172,20 @@ describe('the item of the open page', () => {
     expect(navItemActive(at('/team-shop'), '')).toBe(true);
   });
 });
+
+describe('the collapsed rail', () => {
+  it('names every link and button', () => {
+    nav.role = 'admin';
+    sidebar({ collapsed: true });
+    const controls = [...document.querySelectorAll<HTMLElement>('a, button')];
+    expect(controls.length).toBeGreaterThan(8);
+    expect(controls.filter((el) => !el.textContent?.trim() && !el.getAttribute('aria-label')).map((el) => el.outerHTML)).toEqual([]);
+  });
+
+  it('keeps its toggle outside the box that clips the menu', () => {
+    sidebar();
+    const toggle = document.querySelector('[data-shell="sidebar-toggle"]')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle.closest('.overflow-hidden')).toBeNull();
+  });
+});

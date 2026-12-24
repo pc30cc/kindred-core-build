@@ -158,12 +158,12 @@ export function WorkspacePrivacyStorageCard({ workspaceId }: { workspaceId: stri
         ) : (
           <>
             <div className="space-y-2">
-              <Label className="text-xs">{t('settings.providersPage.storage.provider')}</Label>
+              <Label className="text-xs" htmlFor="privacy-storage-provider">{t('settings.providersPage.storage.provider')}</Label>
               <Select
                 value={provider}
                 onValueChange={(v) => { setProvider(v as PrivacyStorageProvider); setConfig({}); }}
               >
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger id="privacy-storage-provider"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="s3">Amazon S3</SelectItem>
                   <SelectItem value="cloudflare_r2">Cloudflare R2</SelectItem>

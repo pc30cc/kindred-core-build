@@ -187,11 +187,11 @@ export default function AdminAuditLogsPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span className="text-muted-foreground">{t('admin.audit.resultCount', { count: total })}</span>
             <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
+              <Button variant="outline" size="sm" disabled={page === 0} aria-label={t('admin.simpleBilling.common.prev')} onClick={() => setPage((p) => Math.max(0, p - 1))}>
                 <ChevronRight className="hidden h-4 w-4 rtl:block" /><ChevronLeft className="h-4 w-4 rtl:hidden" />
               </Button>
               <span className="whitespace-nowrap text-muted-foreground">{pageLabel}</span>
-              <Button variant="outline" size="sm" disabled={page + 1 >= pageCount} onClick={() => setPage((p) => p + 1)}>
+              <Button variant="outline" size="sm" disabled={page + 1 >= pageCount} aria-label={t('common.next')} onClick={() => setPage((p) => p + 1)}>
                 <ChevronLeft className="hidden h-4 w-4 rtl:block" /><ChevronRight className="h-4 w-4 rtl:hidden" />
               </Button>
             </div>

@@ -6,7 +6,7 @@
  * meaningful. The shapes are deliberately small: a label, an optional hint,
  * and the control — the same rhythm as the rest of Super Admin.
  */
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -87,10 +87,12 @@ export function TextField({
   maxLength?: number;
   onBlur?: () => void;
 }) {
+  const id = useId();
   return (
     <div className="grid gap-1.5">
-      <Label>{label}</Label>
+      <Label htmlFor={id}>{label}</Label>
       <Input
+        id={id}
         type={type}
         value={value}
         dir={dir}
@@ -131,10 +133,11 @@ export function TextAreaField({
   dir?: 'ltr' | 'rtl';
   invalid?: boolean;
 }) {
+  const id = useId();
   return (
     <div className="grid gap-1.5">
       <div className="flex items-center justify-between">
-        <Label>{label}</Label>
+        <Label htmlFor={id}>{label}</Label>
         {counter !== undefined && (
           <span
             className={cn(
@@ -147,6 +150,7 @@ export function TextAreaField({
         )}
       </div>
       <Textarea
+        id={id}
         rows={rows}
         value={value}
         dir={dir}
@@ -179,7 +183,7 @@ export function SwitchField({
         <p className="text-sm font-medium">{label}</p>
         {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
       </div>
-      <Switch checked={checked} disabled={disabled} onCheckedChange={onChange} />
+      <Switch aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onChange} />
     </div>
   );
 }
@@ -199,11 +203,12 @@ export function SelectField({
   options: { value: string; label: string }[];
   disabled?: boolean;
 }) {
+  const id = useId();
   return (
     <div className="grid gap-1.5">
-      <Label>{label}</Label>
+      <Label htmlFor={id}>{label}</Label>
       <Select value={value} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger>
+        <SelectTrigger id={id}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -260,6 +265,7 @@ export function ListField({
           <div key={index} className="flex items-center gap-2">
             <Input
               dir="ltr"
+              aria-label={label}
               value={entry}
               placeholder={placeholder}
               onChange={(e) => {

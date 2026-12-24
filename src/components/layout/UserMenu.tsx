@@ -112,6 +112,9 @@ export function UserMenu() {
       <button
         onClick={() => setOpen(!open)}
         data-tour="account"
+        // On a phone only the photo shows.
+        aria-label={[t('nav.userProfile'), userName, hasChatStatus && status !== 'unknown' ? statusLabel : ''].filter(Boolean).join(', ')}
+        aria-expanded={open}
         className="flex items-center gap-2.5 rounded-2xl px-1 py-1 transition-colors"
       >
         <div className="relative">

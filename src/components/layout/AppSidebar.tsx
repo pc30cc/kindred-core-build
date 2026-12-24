@@ -288,6 +288,9 @@ export function AppSidebar({
 
   return (
     <>
+    {/* The aside clips its content while its width moves; the rail's toggle,
+        half outside its edge, stands beside it and over the page. */}
+    <div className={variant === 'rail' ? 'relative z-20 shrink-0' : 'contents'}>
     <aside
       data-shell="sidebar"
       data-collapsed={collapsed}
@@ -303,19 +306,6 @@ export function AppSidebar({
         <div className="animate-aurora absolute -top-24 -start-16 h-56 w-56 rounded-full bg-brand-teal/15 blur-3xl" />
         <div className="animate-aurora absolute bottom-10 -end-20 h-56 w-56 rounded-full bg-brand-violet/15 blur-3xl" style={{ animationDelay: '-8s' }} />
       </div>
-      {/* Collapse toggle — centered on the sidebar divider line. Rail only:
-          the drawer variant has no collapsed state to toggle into. */}
-      {variant === 'rail' && (
-        <button
-          onClick={toggleCollapsed}
-          data-shell="sidebar-toggle"
-          aria-label="toggle sidebar"
-          className="absolute top-1/2 end-0 z-30 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-sidebar-border bg-sidebar text-sidebar-muted-foreground shadow-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground ltr:translate-x-1/2 rtl:-translate-x-1/2"
-        >
-          {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-        </button>
-      )}
-
       {/* Plan status notice — trial countdown / free-plan upgrade prompt. */}
       {!collapsed && <PlanStatusBanner workspaceId={workspace?.id} />}
 
@@ -325,6 +315,8 @@ export function AppSidebar({
           onClick={() =>
             collapsed ? toggleCollapsed() : setWsMenuOpen(!wsMenuOpen)
           }
+          aria-label={collapsed ? `${companyName}: ${t('artShell.expandSidebar')}` : undefined}
+          aria-expanded={collapsed ? undefined : wsMenuOpen}
           className={cn(
             'flex items-center gap-2.5 w-full rounded-lg px-2 py-2 transition-colors',
             'hover:bg-sidebar-accent/50',
@@ -466,6 +458,7 @@ export function AppSidebar({
           data-nav-item
           data-active={isActive('')}
           title={collapsed ? undefined : t('nav.dashboard')}
+          aria-label={collapsed ? t('nav.dashboard') : undefined}
           className={cn(
             'flex items-center rounded-xl px-3 py-2 text-sm font-semibold transition-all',
             isActive('')
@@ -493,7 +486,7 @@ export function AppSidebar({
           data-tour="nav-inbox"
           data-active={isActive('/inbox')}
           title={collapsed ? undefined : t('nav.inbox')}
-          aria-label={unreadChats > 0 ? inboxLabel : undefined}
+          aria-label={collapsed || unreadChats > 0 ? inboxLabel : undefined}
           className={cn(
             'group flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-all',
             isActive('/inbox')
@@ -649,6 +642,7 @@ export function AppSidebar({
           data-tour="nav-teamChat"
           data-active={isActive('/team-chat')}
           title={collapsed ? undefined : t('nav.teamChat')}
+          aria-label={collapsed ? t('nav.teamChat') : undefined}
           className={cn(
             'group flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-all',
             isActive('/team-chat')
@@ -689,6 +683,7 @@ export function AppSidebar({
             data-tour={`nav-${item.key}`}
             data-active={isActive(item.path)}
             title={collapsed ? undefined : t(`nav.${item.key}` as TranslationKey)}
+            aria-label={collapsed ? t(`nav.${item.key}` as TranslationKey) : undefined}
             className={cn(
               'group flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-all',
               isActive(item.path)
@@ -720,6 +715,7 @@ export function AppSidebar({
             data-tour={`nav-${item.key}`}
             data-active={active}
             title={collapsed ? undefined : t(`nav.${item.key}` as TranslationKey)}
+            aria-label={collapsed ? t(`nav.${item.key}` as TranslationKey) : undefined}
             onClick={item.key === 'search' ? (e) => {
               e.preventDefault();
               document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }));
@@ -745,6 +741,7 @@ export function AppSidebar({
             to="/admin"
             data-nav-item
             title={collapsed ? undefined : 'Super Admin'}
+            aria-label={collapsed ? 'Super Admin' : undefined}
             className={cn(
               'group flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium text-sidebar-primary hover:bg-sidebar-accent transition-all',
               collapsed && 'justify-center px-0'
@@ -758,6 +755,20 @@ export function AppSidebar({
       </div>
 
     </aside>
+    {/* Collapse toggle — centered on the sidebar divider line. Rail only:
+        the drawer variant has no collapsed state to toggle into. */}
+    {variant === 'rail' && (
+      <button
+        onClick={toggleCollapsed}
+        data-shell="sidebar-toggle"
+        aria-label={collapsed ? t('artShell.expandSidebar') : t('artShell.collapseSidebar')}
+        aria-expanded={!collapsed}
+        className="absolute top-1/2 end-0 z-30 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-sidebar-border bg-sidebar text-sidebar-muted-foreground shadow-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground ltr:translate-x-1/2 rtl:-translate-x-1/2"
+      >
+        {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+      </button>
+    )}
+    </div>
     <CreateWorkspaceDialog open={createWsOpen} onOpenChange={setCreateWsOpen} upgradeHref={wsPath('/billing')} />
     </>
   );

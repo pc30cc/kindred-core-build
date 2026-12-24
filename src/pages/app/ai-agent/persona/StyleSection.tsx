@@ -25,7 +25,10 @@ export function StyleSection({ form, workspaceId }: { form: PersonaForm; workspa
       title={t('aiAgent.persona.style.title')}
       desc={t('aiAgent.persona.style.desc')}
     >
-      <Field label={t('aiAgent.persona.style.tone')}>
+      <Field
+        label={t('aiAgent.persona.style.tone')}
+        hint={values.tone ? undefined : t('aiAgent.persona.style.toneSavedText', { text: form.settings.instructions?.tone?.trim() ?? '' })}
+      >
         <ChoiceList<Tone>
           id="persona-tone"
           label={t('aiAgent.persona.style.tone')}

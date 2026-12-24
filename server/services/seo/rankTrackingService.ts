@@ -165,7 +165,8 @@ export async function listTrackedKeywordsForSite(
     .select('*', { count: 'exact' })
     .eq('workspace_id', workspaceId)
     .eq('website_id', siteId)
-    .order('created_at', { ascending: false }), offset, limit);
+    .order('created_at', { ascending: false })
+    .order('id'), offset, limit);
   if (error) throw new Error(`list_tracked_keywords_failed: ${error.message}`);
   return { keywords: (data || []) as SeoTrackedKeywordRow[], total: count || 0 };
 }

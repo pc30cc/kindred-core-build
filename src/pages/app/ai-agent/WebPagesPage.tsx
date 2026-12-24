@@ -64,7 +64,7 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
   const [logsFailed, setLogsFailed] = useState<Record<string, boolean>>({});
   const [limits, setLimits] = useState<DataSourceLimits | null>(null);
   const [latestJobs, setLatestJobs] = useState<Record<string, LatestJob>>({});
-  // The list is drawn from the newest read only: an older answer that comes late is dropped.
+  // The newest full read: an answer that started before it and comes late is dropped.
   const newestRead = useRef(0);
 
   async function refresh() {
@@ -116,7 +116,7 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
   /** The state of the syncs under way, read quietly. A read that fails is made again at the next turn. */
   async function followSyncs() {
     if (!wsId) return;
-    const read = ++newestRead.current;
+    const read = newestRead.current;
     const running = items.filter((s) => isSyncing(s, latestJobs[s.id]));
     try {
       // The jobs first: a source read after its job ended carries the outcome.

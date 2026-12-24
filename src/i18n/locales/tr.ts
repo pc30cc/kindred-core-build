@@ -11822,6 +11822,8 @@ const tr: TranslationKeys = {
       gatewayTestNotRun: 'Test yapılamadı. Biraz sonra yeniden deneyin.',
       gatewayNotInEdition: 'Bu ağ geçidi bu sürümde sunulmuyor.',
       gatewayUnknown: 'Sunucu bu ağ geçidini tanımıyor, bu yüzden test edilemiyor.',
+      gatewaySwitchNote: 'Ağ geçidi, Finans ve Denetim → Sağlayıcılar sekmesinde açıldığında ödeme alır. Burada kaydetmek yalnızca ayarlarını saklar.',
+      openGateways: 'Sağlayıcılar sekmesini aç',
       billingServing: 'Finans ve Denetim → Sağlayıcılar sekmesinde açık olan her ağ geçidi müşterilere sunulur. Bu sayfa onların ayarlarını saklar.',
       servingConfigured: 'Bu sağlayıcı türüne ait tüm istekleri şu anda {{provider}} karşılıyor.',
       servingFallback: 'Açık bir varsayılan yok — {{provider}} otomatik yedek zinciri üzerinden hizmet veriyor.',

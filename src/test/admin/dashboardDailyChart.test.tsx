@@ -22,9 +22,12 @@ vi.mock('@/hooks/useAdmin', () => {
   const none = () => ({ data: undefined, isLoading: false, isFetching: false, isError: false, dataUpdatedAt: 0, refetch: async () => {} });
   return {
     useAdminAuditLogs: none, useAdminFeatureFlags: none, useAdminProfileCount: none, useAdminProfiles: none,
-    useAdminProviderConfigs: none, useAdminWorkspaceCount: none, useAdminWorkspaces: none,
+    useAdminWorkspaceCount: none, useAdminWorkspaces: none,
   };
 });
+vi.mock('@/features/providers/useProviderStates', () => ({
+  useProviderStates: () => ({ query: { isLoading: false, isFetching: false, isError: false, dataUpdatedAt: 0, refetch: async () => {} }, stateOf: () => null, configured: null, total: 0 }),
+}));
 vi.mock('@/lib/admin-alerts-api', () => ({ fetchActiveAlerts: async () => ({ active: [] }) }));
 vi.mock('@/lib/admin-perf-api', () => ({ fetchPerfSummary: async () => ({ rows: [] }) }));
 const row = (bucket_hour: string, new_conversations: number) => ({ bucket_hour, new_conversations, resolved_conversations: 0 });

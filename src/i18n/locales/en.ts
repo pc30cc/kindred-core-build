@@ -11840,6 +11840,8 @@ const en = {
       gatewayTestNotRun: 'The test could not be run. Try again in a moment.',
       gatewayNotInEdition: 'This gateway is not offered in this edition.',
       gatewayUnknown: 'The server does not know this gateway, so it cannot be tested.',
+      gatewaySwitchNote: 'The gateway takes payments once it is switched on in Finance & Auditing → Gateways. Saving here only keeps its settings.',
+      openGateways: 'Open Gateways',
       billingServing: 'Customers are offered every gateway that is switched on in Finance & Auditing → Gateways. This page keeps their settings.',
       servingConfigured: '{{provider}} is handling every request for this provider type right now.',
       servingFallback: 'No explicit default is set — {{provider}} is serving traffic through the automatic fallback chain.',

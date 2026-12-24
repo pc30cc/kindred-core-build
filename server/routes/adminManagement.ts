@@ -23,7 +23,8 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
-import { isAiRoutingProtectedKey } from '../../shared/ai/modelRouting.js';
+import { AI_MODEL_ROUTING_KEY, isAiRoutingProtectedKey, readStoredRouting } from '../../shared/ai/modelRouting.js';
+import { getSmsProviderInfo } from '../services/sms/index.js';
 import { insertAuditLogRows, markChangeRecorded, recordAdminChange, recordAudit } from '../services/auditLog.js';
 import { getServiceClient } from '../supabase.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
@@ -69,6 +70,9 @@ import {
   type EmailProviderKey,
 } from '../services/email/providerConfigStore.js';
 
+
+/** The types whose saved platform vendor is `default_<type>_provider` and is read by the server. */
+const SAVED_PROVIDER_TYPES = ['ai', 'billing', 'cdn', 'email', 'realtime', 'storage'] as const;
 
 export const adminManagementRouter = Router();
 
@@ -615,6 +619,35 @@ adminManagementRouter.get('/provider-configs', async (req, res) => {
     return { ...row, config: value, secretKeysSet };
   });
   return res.json({ configs });
+});
+
+// ── What serves each provider type ───────────────────────────────────────
+// The saved platform choice of every type, by name only: the Providers page
+// and the dashboard say the same thing, and it is what the server uses. SMS
+// has a table of its own, and AI answers with the head of its routing chain.
+adminManagementRouter.get('/provider-states', async (req, res) => {
+  if (!(await requirePlatformAdmin(req, res))) return;
+  const config = serverConfigOf(req);
+  try {
+    const [{ data, error }, sms] = await Promise.all([
+      getServiceClient(config).from('app_runtime_config').select('key, value')
+        .in('key', [...SAVED_PROVIDER_TYPES.map((type) => `default_${type}_provider`), AI_MODEL_ROUTING_KEY]),
+      getSmsProviderInfo(config),
+    ]);
+    if (error) throw new Error(error.message);
+    const rows = new Map(((data ?? []) as Array<{ key: string; value: unknown }>).map((row) => [row.key, row.value]));
+    const saved: Record<string, string> = {};
+    for (const type of SAVED_PROVIDER_TYPES) {
+      const name = (rows.get(`default_${type}_provider`) as Record<string, unknown> | null | undefined)?.provider_name;
+      if (typeof name === 'string' && name) saved[type] = name;
+    }
+    const head = readStoredRouting(rows.get(AI_MODEL_ROUTING_KEY) ?? null)?.chain[0];
+    if (head) saved.ai = head.provider;
+    if (sms.configured && sms.enabled) saved.sms = sms.providerName;
+    return res.json({ saved });
+  } catch (err) {
+    return res.status(500).json({ error: err instanceof Error ? err.message : 'provider_states_unavailable' });
+  }
 });
 
 // ── Runtime config (platform-wide, read-only from this surface) ────────

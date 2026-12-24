@@ -19,6 +19,7 @@ import {
 import { PROVIDER_SCHEMAS, getSchemaForEdition } from '@/features/providers/schemas';
 import { useEdition } from '@/hooks/useEdition';
 import { useRevealInScrollArea } from '@/hooks/useRevealInScrollArea';
+import { PROVIDER_STATES_KEY, useProviderStates, type ProviderTypeState } from '@/features/providers/useProviderStates';
 import { ProviderIcon } from '@/features/providers/ProviderIcon';
 import { AdminProviderWorkspace, ProviderPanelHeader } from '@/features/providers/AdminProviderWorkspace';
 import { AdminSmsProviderPanel } from '@/features/providers/AdminSmsProviderCard';
@@ -29,6 +30,7 @@ import { AdminRealtimeCard } from '@/features/providers/AdminRealtimeCard';
 import { AdminAuthStatusCard } from '@/features/providers/AdminAuthStatusCard';
 import { PrivacyExportStorageCard } from '@/features/providers/PrivacyExportStorageCard';
 import { VisitorIntelligenceSection } from '@/features/providers/VisitorIntelligenceSection';
+import { useIsMutating, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useI18n } from '@/i18n';
 
@@ -70,11 +72,9 @@ function ProviderExtras({ type }: { type: ProviderTypeKey }) {
   return null;
 }
 
-/** How far a provider type is set up: its own vendor, the built-in fallback, or nothing. */
-type TypeState = 'configured' | 'fallback' | 'none';
-const STATE_TONE: Record<TypeState, Tone> = { configured: 'success', fallback: 'warning', none: 'neutral' };
-const STATE_DOT: Record<TypeState, string> = { configured: 'bg-emerald-500', fallback: 'bg-amber-400', none: 'bg-border' };
-const STATE_TILE: Record<TypeState, string> = {
+const STATE_TONE: Record<ProviderTypeState, Tone> = { configured: 'success', fallback: 'warning', none: 'neutral' };
+const STATE_DOT: Record<ProviderTypeState, string> = { configured: 'bg-emerald-500', fallback: 'bg-amber-400', none: 'bg-border' };
+const STATE_TILE: Record<ProviderTypeState, string> = {
   configured: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
   fallback: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
   none: 'bg-muted text-muted-foreground',
@@ -93,7 +93,7 @@ function NavButton({
   label: string;
   badge?: string;
   /** Configuration state of a provider type, shown as a status dot. */
-  dot?: TypeState;
+  dot?: ProviderTypeState;
   /** The dot's tooltip: the state in words. */
   dotTitle?: string;
   rtl: boolean;
@@ -128,6 +128,7 @@ export default function AdminProvidersPage() {
   const { t, dir } = useI18n();
   const rtl = dir === 'rtl';
   const summary = useProviderSummary();
+  const providerStates = useProviderStates();
   // Vendor counts and search follow the edition (no Iranian vendor in International).
   const { edition } = useEdition();
   const [searchQuery, setSearchQuery] = useState('');
@@ -157,9 +158,8 @@ export default function AdminProvidersPage() {
     return val === key ? (PROVIDER_SCHEMAS[type]?.description ?? '') : val;
   }, [t]);
 
-  const configured = Object.entries(summary).filter(([, s]) => s.active !== null).length;
-  const withEffective = Object.entries(summary).filter(([, s]) => s.effective !== null).length;
-  const totalRegistered = Object.values(summary).reduce((sum, s) => sum + s.registered.length, 0);
+  const withEffective = PROVIDER_TYPE_KEYS.filter((type) => providerStates.stateOf(type)?.serving).length;
+  const totalRegistered = Object.values(summary).reduce((sum, s) => sum + s.registered.filter((name) => name !== 'stub').length, 0);
   const totalVendors = PROVIDER_TYPE_KEYS.reduce((sum, type) => sum + (getSchemaForEdition(type, edition)?.vendors.length ?? 0), 0);
 
   const matches = useCallback((type: ProviderTypeKey) => {
@@ -203,10 +203,8 @@ export default function AdminProvidersPage() {
     for (const h of Object.values(typeHealth)) healthCounts[h]++;
   }
 
-  const stateOf = useCallback((type: ProviderTypeKey): TypeState => (
-    summary[type]?.active ? 'configured' : summary[type]?.effective ? 'fallback' : 'none'
-  ), [summary]);
-  const stateLabel = (state: TypeState) => t(`adminProviders.status.${state}` as never);
+  const stateOf = (type: ProviderTypeKey) => providerStates.stateOf(type)?.state;
+  const stateLabel = (state: ProviderTypeState | undefined) => (state ? t(`adminProviders.status.${state}` as never) : undefined);
 
   /** The worst health of a type's vendors after "Check all health", as a pill. */
   const healthPill = (type: ProviderTypeKey) => {
@@ -218,6 +216,13 @@ export default function AdminProvidersPage() {
     if (count('healthy') > 0) return <StatusPill tone="success" icon={CheckCircle}>{count('healthy')} {t('adminProviders.health.healthy')}</StatusPill>;
     return null;
   };
+
+  // A save in a panel, or leaving one, may have changed what serves a type.
+  const qc = useQueryClient();
+  const saving = useIsMutating();
+  useEffect(() => {
+    if (!saving) void qc.invalidateQueries({ queryKey: PROVIDER_STATES_KEY });
+  }, [saving, panel, qc]);
 
   // Opening another panel from far down the page (an overview card, the
   // phone's picker) brings its top into sight.
@@ -261,8 +266,8 @@ export default function AdminProvidersPage() {
       />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile icon={Activity} tone="info" label={t('adminProviders.stats.configured')} value={`${configured}/${PROVIDER_TYPE_KEYS.length}`} />
-        <StatTile icon={CheckCircle} tone="success" label={t('adminProviders.stats.active')} value={String(withEffective)} />
+        <StatTile icon={Activity} tone="info" label={t('adminProviders.stats.configured')} value={`${providerStates.configured ?? '–'}/${providerStates.total}`} />
+        <StatTile icon={CheckCircle} tone="success" label={t('adminProviders.stats.active')} value={providerStates.query.data ? String(withEffective) : '–'} />
         <StatTile icon={BarChart3} tone="violet" label={t('adminProviders.stats.registered')} value={String(totalRegistered)} />
         <StatTile icon={Boxes} tone="sky" label={t('adminProviders.stats.vendors')} value={String(totalVendors)} />
       </div>
@@ -390,7 +395,7 @@ export default function AdminProvidersPage() {
                       <span className="flex items-center gap-2">
                         <ProviderIcon iconName={PROVIDER_SCHEMAS[type]?.icon ?? 'Shield'} className="h-4 w-4 shrink-0" />
                         {typeLabel(type)}
-                        <span title={stateLabel(stateOf(type))} className={cn('h-1.5 w-1.5 shrink-0 rounded-full', STATE_DOT[stateOf(type)])} />
+                        <span title={stateLabel(stateOf(type))} className={cn('h-1.5 w-1.5 shrink-0 rounded-full', STATE_DOT[stateOf(type) ?? 'none'])} />
                       </span>
                     </SelectItem>
                   ))}
@@ -432,7 +437,7 @@ export default function AdminProvidersPage() {
                   </h3>
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                     {group.types.map((type) => {
-                      const effective = summary[type]?.effective ?? null;
+                      const effective = providerStates.stateOf(type)?.serving ?? null;
                       const state = stateOf(type);
                       return (
                         <button
@@ -442,13 +447,13 @@ export default function AdminProvidersPage() {
                           className="group flex min-w-0 flex-col rounded-xl border bg-card p-4 text-start shadow-sm transition-all hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <div className="flex w-full items-center gap-3">
-                            <div className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-xl', STATE_TILE[state])}>
+                            <div className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-xl', STATE_TILE[state ?? 'none'])}>
                               <ProviderIcon iconName={PROVIDER_SCHEMAS[type]?.icon ?? 'Shield'} className="h-5 w-5" />
                             </div>
                             <div className="min-w-0 flex-1">
                               <p className="truncate text-sm font-semibold text-foreground">{typeLabel(type)}</p>
                               <p className="truncate text-xs text-muted-foreground">
-                                {effective ? <span dir="ltr">{effective}</span> : t('adminProviders.status.none')}
+                                {effective ? <span dir="ltr">{effective}</span> : state ? t('adminProviders.status.none') : '…'}
                               </p>
                             </div>
                             <ChevronRight className={cn('h-4 w-4 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-primary', rtl && 'rotate-180')} />
@@ -457,7 +462,7 @@ export default function AdminProvidersPage() {
                             {typeDesc(type)}
                           </p>
                           <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                            <StatusPill tone={STATE_TONE[state]}>{stateLabel(state)}</StatusPill>
+                            {state && <StatusPill tone={STATE_TONE[state]}>{stateLabel(state)}</StatusPill>}
                             <Badge variant="secondary" className="h-6 rounded-full text-[11px] font-normal">
                               {getSchemaForEdition(type, edition)?.vendors.length ?? 0} {t('adminProviders.status.vendorsShort')}
                             </Badge>

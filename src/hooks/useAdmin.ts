@@ -372,16 +372,6 @@ export function useAdminAuditLogs(filters: AdminAuditLogFilters = {}) {
 }
 
 
-export function useAdminProviderConfigs() {
-  return useQuery({
-    queryKey: ['admin-provider-configs'],
-    queryFn: async () => {
-      const { configs } = await adminFetch<{ configs: Array<{ is_active?: boolean | null; [column: string]: unknown }> }>('/api/admin/management/provider-configs');
-      return configs;
-    },
-  });
-}
-
 export function useAdminRuntimeConfig() {
   return useQuery({
     queryKey: ['admin-runtime-config'],

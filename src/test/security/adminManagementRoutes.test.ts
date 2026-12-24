@@ -567,3 +567,20 @@ describe('workspace deletion — async, storage-aware enqueue', () => {
     expect(res.json.job).toBeNull();
   });
 });
+
+describe('what serves each provider type', () => {
+  it('answers the saved vendor of every type by name only, SMS and the AI chain included', async () => {
+    db.user_roles = [{ user_id: ADMIN_USER, role: 'admin' }];
+    db.app_runtime_config = [
+      { key: 'default_storage_provider', value: { provider_name: 'bunny_storage', config: { api_key: 'the-key' } } },
+      { key: 'default_ai_provider', value: { provider_name: 'openai', config: {} } },
+      { key: 'ai_model_routing', value: { chain: [{ provider: 'anthropic', model: 'm' }, { provider: 'openai', model: 'n' }] } },
+      { key: 'default_captcha_provider', value: { provider_name: 'turnstile' } },
+    ];
+    db.platform_sms_provider_config = [{ singleton: true, provider_name: 'telnyx', is_active: true, config: { apiKey: 'sms-key' }, updated_at: null }];
+    const res = await call('GET', '/api/admin/management/provider-states', 'admin-token');
+    expect(res.status).toBe(200);
+    expect(res.json).toEqual({ saved: { storage: 'bunny_storage', ai: 'anthropic', sms: 'telnyx' } });
+    expect((await call('GET', '/api/admin/management/provider-states', 'ordinary-token')).status).toBe(403);
+  });
+});

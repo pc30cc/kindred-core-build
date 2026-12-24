@@ -138,7 +138,8 @@ describe('the call center switch in the masthead', () => {
 describe('the operator\'s own status in the masthead', () => {
   it('says so when the server refuses the change', async () => {
     mount();
-    fireEvent.keyDown(screen.getByRole('button', { name: fa.callCenter.layout.presence.setAvailable }), { key: 'Enter' });
+    // The button names a status once the server has said which.
+    fireEvent.keyDown(await screen.findByRole('button', { name: fa.callCenter.layout.presence.setAvailable }), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: fa.callCenter.layout.presence.available }));
     await waitFor(() => expect(state.toasts).toEqual([fa.callCenter.layout.presence.failed]));
   });

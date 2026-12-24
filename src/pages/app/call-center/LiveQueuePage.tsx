@@ -30,6 +30,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Separator } from '@/components/ui/separator';
+import { ReadPending } from '@/components/common/ReadPending';
+import { pollState } from '@/lib/queryRetry';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { callCenterApi, waitingSince } from '@/lib/call-center-api';
 import { useQueryClient } from '@tanstack/react-query';
@@ -199,7 +201,8 @@ function VisitorCallHistory({
 }) {
   const { t } = useTranslation();
   // The server looks through every call, not the newest page of the log.
-  const { data, isLoading } = useCallCenterCalls(workspaceId, { sameVisitorAs: currentCallId, limit: 50 });
+  const earlier = useCallCenterCalls(workspaceId, { sameVisitorAs: currentCallId, limit: 50 });
+  const { data } = earlier;
 
   const history = useMemo(() => {
     const all = data?.calls || [];
@@ -214,8 +217,13 @@ function VisitorCallHistory({
       .slice(0, 8);
   }, [data, currentCallId, sessionId, email, phone]);
 
-  if (isLoading) {
-    return <p className="text-xs text-muted-foreground">{t('callCenter.history.loading')}</p>;
+  if (!data) {
+    return (
+      <ReadPending
+        query={earlier}
+        skeleton={<p className="text-xs text-muted-foreground">{t('callCenter.history.loading')}</p>}
+      />
+    );
   }
   if (history.length === 0) {
     return <p className="text-xs text-muted-foreground">{t('callCenter.history.empty')}</p>;
@@ -249,7 +257,11 @@ export default function LiveQueuePage() {
   const { workspace } = useActiveWorkspace();
   const { slug } = useParams();
   const base = `/${slug}/call-center`;
-  const { data, isLoading } = useCallCenterQueue(workspace?.id);
+  const line = useCallCenterQueue(workspace?.id);
+  const { data } = line;
+  // Calls are answered by the second here: rows that could not be read again
+  // stay on the screen, and the page says that it is not live.
+  const lineRead = pollState(line);
   const { data: overview } = useCallCenterOverview(workspace?.id);
   const { data: settingsBundle } = useCallCenterSettings(workspace?.id);
   const qc = useQueryClient();
@@ -275,7 +287,8 @@ export default function LiveQueuePage() {
   /** The call the desk is about: the one that is on, then its wrap-up, else the selected row. */
   const pinnedCallId = accepted?.callId ?? wrapUpCallId;
   const shownCallId = pinnedCallId ?? selectedCallId;
-  const { data: detail } = useCallCenterCall(workspace?.id, shownCallId);
+  const shownCall = useCallCenterCall(workspace?.id, shownCallId);
+  const { data: detail } = shownCall;
   const [, force] = useState(0);
   useEffect(() => { const timer = setInterval(() => force((n) => n + 1), 1000); return () => clearInterval(timer); }, []);
 
@@ -563,9 +576,11 @@ export default function LiveQueuePage() {
             <div className="leading-tight">
               <div className="text-sm font-semibold">{t('callCenter.queue.liveDesk')}</div>
               <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <LiveDot tone="success" pulse />
+                <LiveDot tone={lineRead.isError ? 'warning' : data ? 'success' : 'neutral'} pulse={!!data && !lineRead.isError} />
                 <RadioTower className="h-3 w-3" />
-                {t('callCenter.queue.livePolling')}
+                {lineRead.isError
+                  ? <span role="status" className="text-warning">{t('callCenter.queue.notLive')}</span>
+                  : t('callCenter.queue.livePolling')}
               </div>
             </div>
           </div>
@@ -573,12 +588,12 @@ export default function LiveQueuePage() {
           <div className="ms-auto flex flex-wrap gap-1.5">
             <DeskStat
               label={t('callCenter.queue.chips.waiting')} icon={Inbox}
-              value={overview?.waiting_calls ?? rawQueue.length}
+              value={overview?.waiting_calls ?? (data ? rawQueue.length : '—')}
               tone={(overview?.waiting_calls ?? 0) > 0 ? 'warning' : 'neutral'}
             />
             <DeskStat
               label={t('callCenter.queue.chips.active')} icon={Activity}
-              value={overview?.active_calls ?? 0}
+              value={overview ? overview.active_calls ?? 0 : '—'}
               tone={(overview?.active_calls ?? 0) > 0 ? 'success' : 'neutral'}
             />
             <DeskStat
@@ -589,22 +604,22 @@ export default function LiveQueuePage() {
             />
             <DeskStat
               label={t('callCenter.queue.chips.slaBreached')} icon={AlertTriangle}
-              value={queueStats.breached}
+              value={data ? queueStats.breached : '—'}
               tone={queueStats.breached > 0 ? 'danger' : 'neutral'}
             />
             <DeskStat
               label={t('callCenter.queue.chips.missedToday')} icon={PhoneOff}
-              value={overview?.missed_today ?? 0}
+              value={overview ? overview.missed_today ?? 0 : '—'}
               tone={(overview?.missed_today ?? 0) > 0 ? 'danger' : 'neutral'}
             />
             <DeskStat
               label={t('callCenter.queue.chips.today')} icon={PhoneCall}
-              value={overview?.today_calls ?? 0} tone="primary"
+              value={overview ? overview.today_calls ?? 0 : '—'} tone="primary"
             />
             <DeskStat
               label={t('callCenter.queue.chips.callsService')} icon={RadioTower}
-              value={overview?.provider?.ready ? t('callCenter.queue.chips.ready') : t('callCenter.queue.chips.down')}
-              tone={overview?.provider?.ready ? 'success' : 'danger'}
+              value={!overview ? '—' : overview.provider?.ready ? t('callCenter.queue.chips.ready') : t('callCenter.queue.chips.down')}
+              tone={!overview ? 'neutral' : overview.provider?.ready ? 'success' : 'danger'}
             />
           </div>
         </div>
@@ -673,7 +688,7 @@ export default function LiveQueuePage() {
                   >
                     {OptIcon ? <OptIcon className="h-3 w-3" /> : null}
                     {opt.label}
-                    <span className="tabular-nums opacity-60">{opt.count}</span>
+                    <span className="tabular-nums opacity-60">{data ? opt.count : '—'}</span>
                   </button>
                 );
               })}
@@ -705,9 +720,9 @@ export default function LiveQueuePage() {
                 {t('callCenter.desk.showPutAway', { n: awayCount })}
               </button>
             )}
-            {isLoading && <PanelSkeleton rows={3} />}
+            {!data && <ReadPending query={lineRead} skeleton={<PanelSkeleton rows={3} />} />}
 
-            {!isLoading && queue.length === 0 && rawQueue.length === 0 && (
+            {data && rawQueue.length === 0 && (
               <EmptyState
                 icon={Headphones}
                 title={t('callCenter.queue.noCallsWaiting')}
@@ -724,7 +739,7 @@ export default function LiveQueuePage() {
                 ) : undefined}
               />
             )}
-            {!isLoading && queue.length === 0 && rawQueue.length > 0 && (
+            {queue.length === 0 && rawQueue.length > 0 && (
               <p className="p-6 text-center text-xs text-muted-foreground">
                 {t('callCenter.queue.noMatches')}
               </p>
@@ -872,7 +887,11 @@ export default function LiveQueuePage() {
 
         {/* ── The call ───────────────────────────────────────────────── */}
         <div className={cn('min-h-0 min-w-0 space-y-3 lg:overflow-y-auto', pinnedCallId && 'max-lg:order-first')}>
-          {!detail ? !accepted && (
+          {!detail ? !accepted && (shownCallId ? (
+            <Panel flush>
+              <ReadPending query={pollState(shownCall)} skeleton={<PanelSkeleton rows={3} className="p-4" />} />
+            </Panel>
+          ) : (
             <Panel flush className="border-dashed">
               <EmptyState
                 className="py-20"
@@ -881,7 +900,7 @@ export default function LiveQueuePage() {
                 hint={t('callCenter.queue.noCallSelectedHint')}
               />
             </Panel>
-          ) : (
+          )) : (
             <>
               <Panel
                 flush
@@ -945,7 +964,7 @@ export default function LiveQueuePage() {
                       >
                         {callStateLabel(t, detail.call.state)}
                       </StatusChip>
-                      <RecordingBadge capability={overview?.recording} meta={recordingMeta} />
+                      {overview && <RecordingBadge capability={overview.recording} meta={recordingMeta} />}
                       {detail.call.end_reason && (
                         <StatusChip tone="neutral">{endReasonLabel(t, detail.call.end_reason)}</StatusChip>
                       )}

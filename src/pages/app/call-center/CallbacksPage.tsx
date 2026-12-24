@@ -18,6 +18,8 @@ import {
   CheckCircle2, XCircle, UserPlus, Flame, CalendarClock, RefreshCw, Copy, MessageSquare,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { pollState } from '@/lib/queryRetry';
+import { ReadPending } from '@/components/common/ReadPending';
 import { copyText } from '@/lib/clipboard';
 import { formatRelative } from '@/lib/date';
 import { toast } from '@/hooks/use-toast';
@@ -28,7 +30,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { MetricTile, StatusChip, type Tone } from '@/features/calls/callCenterUi';
+import { MetricTile, PanelSkeleton, StatusChip, type Tone } from '@/features/calls/callCenterUi';
 import { useVisitorNetworkBatchBySession, type VisitorNetworkProfile } from '@/hooks/useVisitorNetwork';
 import { useGeoEnrichmentRealtime } from '@/hooks/useGeoEnrichmentRealtime';
 import { VisitorNetworkInline } from '@/features/visitors/VisitorNetworkCard';
@@ -286,7 +288,8 @@ export default function CallbacksPage() {
     { key: 'cancelled', label: t('callCenter.callbacks.tabs.cancelled') },
   ];
   const { workspace } = useActiveWorkspace();
-  const { data, isFetching, refetch, dataUpdatedAt } = useCallCenterCallbacks(workspace?.id);
+  const list = useCallCenterCallbacks(workspace?.id);
+  const { data, isFetching, refetch, dataUpdatedAt } = list;
   const { data: caps } = useCallCenterCapabilities(workspace?.id);
   const qc = useQueryClient();
   const [tab, setTab] = useState<string>('requested');
@@ -375,6 +378,9 @@ export default function CallbacksPage() {
     [items, tab, q],
   );
 
+  /** A count nobody could read is a dash: 0 is an answer. */
+  const shown = (n: number | undefined) => (data ? n ?? 0 : '—');
+
   // When a focus id is set (from Overview deep link), switch to "All" tab
   // and scroll to the target row.
   useEffect(() => {
@@ -415,24 +421,24 @@ export default function CallbacksPage() {
       {/* KPI strip */}
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
         <MetricTile
-          label={t('callCenter.callbacks.kpi.pending')} value={counts.requested || 0}
+          label={t('callCenter.callbacks.kpi.pending')} value={shown(counts.requested)}
           icon={PhoneCall} size="sm" tone={(counts.requested || 0) > 0 ? 'warning' : 'neutral'}
         />
         <MetricTile
-          label={t('callCenter.callbacks.kpi.inProgress')} value={counts.in_progress || 0}
+          label={t('callCenter.callbacks.kpi.inProgress')} value={shown(counts.in_progress)}
           icon={User2} size="sm" tone={(counts.in_progress || 0) > 0 ? 'info' : 'neutral'}
         />
         <MetricTile
-          label={t('callCenter.callbacks.kpi.scheduled')} value={counts.scheduled || 0}
+          label={t('callCenter.callbacks.kpi.scheduled')} value={shown(counts.scheduled)}
           icon={CalendarClock} size="sm" tone={(counts.scheduled || 0) > 0 ? 'primary' : 'neutral'}
         />
         <MetricTile
-          label={t('callCenter.callbacks.kpi.urgentOpen')} value={urgent}
+          label={t('callCenter.callbacks.kpi.urgentOpen')} value={shown(urgent)}
           icon={Flame} size="sm" tone={urgent > 0 ? 'danger' : 'neutral'}
         />
-        <MetricTile label={t('callCenter.callbacks.kpi.today')} value={today} icon={Clock} size="sm" />
+        <MetricTile label={t('callCenter.callbacks.kpi.today')} value={shown(today)} icon={Clock} size="sm" />
         <MetricTile
-          label={t('callCenter.callbacks.kpi.completed')} value={counts.completed || 0}
+          label={t('callCenter.callbacks.kpi.completed')} value={shown(counts.completed)}
           icon={CheckCircle2} size="sm" tone={(counts.completed || 0) > 0 ? 'success' : 'neutral'}
         />
       </div>
@@ -466,7 +472,9 @@ export default function CallbacksPage() {
 
         {TAB_DEFS.map((tab2) => (
           <TabsContent key={tab2.key} value={tab2.key} className="space-y-2.5 mt-0">
-            {filtered.length === 0 ? (
+            {!data ? (
+              <Card><ReadPending query={pollState(list)} skeleton={<PanelSkeleton rows={3} className="p-4" />} /></Card>
+            ) : filtered.length === 0 ? (
               <Card className="p-12 text-center space-y-2 border-dashed">
                 <PhoneCall className="h-8 w-8 mx-auto text-muted-foreground/60" />
                 <p className="text-sm text-muted-foreground">{t('callCenter.callbacks.noTabResults', { tab: (TAB_DEFS.find(x => x.key === tab)?.label || '').toLowerCase() })}</p>

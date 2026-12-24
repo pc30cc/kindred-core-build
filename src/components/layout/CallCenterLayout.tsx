@@ -21,6 +21,8 @@ import {
   Inbox, Activity, ChevronDown,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { httpStatusOf } from '@/lib/queryRetry';
+import { ReadPending } from '@/components/common/ReadPending';
 import { toast } from '@/hooks/use-toast';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
@@ -142,7 +144,8 @@ function CallCenterShell() {
 
   const isAvailable = myStatus === 'available';
   const presenceTone: Tone = isAvailable ? 'success' : myStatus === 'away' ? 'warning' : 'neutral';
-  const presenceLabel = isAvailable
+  // Nobody is told they are unavailable by a status that was not read.
+  const presenceLabel = !agentStatus ? '—' : isAvailable
     ? t('callCenter.layout.presence.available')
     : myStatus === 'away'
       ? t('callCenter.layout.presence.away')
@@ -150,6 +153,8 @@ function CallCenterShell() {
 
   const waiting = overview?.waiting_calls ?? 0;
   const active = overview?.active_calls ?? 0;
+  /** A number that was not read is a dash: 0 is an answer. */
+  const live = (n: number) => (overview ? n : '—');
 
   return (
     <div data-section-layout="call-center" className="flex h-full flex-col bg-background">
@@ -183,11 +188,11 @@ function CallCenterShell() {
           {/* Live counters — visible from every tab, not just the dashboard. */}
           <div className="flex flex-wrap items-center gap-1.5">
             <StatusChip tone={waiting > 0 ? 'warning' : 'neutral'} icon={Inbox}>
-              <span className="tabular-nums font-semibold">{waiting}</span>
+              <span className="tabular-nums font-semibold">{live(waiting)}</span>
               <span className="opacity-70">{t('callCenter.queue.chips.waiting')}</span>
             </StatusChip>
             <StatusChip tone={active > 0 ? 'success' : 'neutral'} icon={Activity} pulse={active > 0}>
-              <span className="tabular-nums font-semibold">{active}</span>
+              <span className="tabular-nums font-semibold">{live(active)}</span>
               <span className="opacity-70">{t('callCenter.queue.chips.active')}</span>
             </StatusChip>
             <StatusChip tone={readiness.tone} icon={readiness.icon} className="hidden sm:inline-flex">
@@ -223,6 +228,7 @@ function CallCenterShell() {
                   size="sm"
                   variant="outline"
                   className="gap-2"
+                  aria-label={agentStatus ? undefined : t('callCenter.overview.agentPresence')}
                   disabled={setStatus.isPending || !caps?.workspace_call_center_visible}
                 >
                   <LiveDot tone={presenceTone} pulse={isAvailable} />
@@ -321,13 +327,16 @@ export function CallCenterLayout() {
 function CallCenterVisibility({ children }: { children: React.ReactNode }) {
   const { workspace } = useActiveWorkspace();
   const { t, dir } = useTranslation();
-  const { data: caps, isError } = useCallCenterCapabilities(workspace?.id);
-  if (!caps && !isError) {
+  const capabilities = useCallCenterCapabilities(workspace?.id);
+  const { data: caps } = capabilities;
+  // A failed read says neither "off in this workspace" nor shows the pages; a
+  // refusal is an answer.
+  if (!caps && httpStatusOf(capabilities.error) !== 403) {
     return (
-      <div className="p-8 space-y-4" dir={dir}>
+      <ReadPending query={capabilities} skeleton={<div className="p-8 space-y-4" dir={dir}>
         <Skeleton className="h-9 w-64" />
         <Skeleton className="h-40 w-full rounded-xl" />
-      </div>
+      </div>} />
     );
   }
   if (caps?.workspace_call_center_visible === true) return <>{children}</>;

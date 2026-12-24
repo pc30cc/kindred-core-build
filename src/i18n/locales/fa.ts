@@ -4388,6 +4388,7 @@ const fa: TranslationKeys = {
     queue: {
       liveDesk: 'میز زنده',
       livePolling: 'زنده · بازخوانی هر ۵ ثانیه',
+      notLive: 'زنده نیست · در حال تلاش دوباره',
       chips: {
         waiting: 'در انتظار',
         active: 'فعال',

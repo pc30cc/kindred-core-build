@@ -4406,6 +4406,7 @@ const en = {
     queue: {
       liveDesk: 'Live Desk',
       livePolling: 'Live · polling 5s',
+      notLive: 'Not live · trying again',
       chips: {
         waiting: 'Waiting',
         active: 'Active',

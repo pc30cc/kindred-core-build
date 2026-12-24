@@ -94,8 +94,8 @@ export function EntitlementAccessGate({
   const wsPath = useWorkspacePath();
   const tr = useEntitlementTr();
   // "Back" leads to the Inbox, or to the dashboard for staff who have none.
-  const { data: role, isSuccess: roleKnown } = useWorkspaceRole(workspace?.id);
-  const backPath = inboxAllowed(roleKnown ? role ?? null : undefined) ? '/inbox' : '';
+  const { data: role } = useWorkspaceRole(workspace?.id);
+  const backPath = inboxAllowed(role) ? '/inbox' : '';
 
   // Loading (or no workspace resolved yet) — never mount children.
   if (loading || !workspace?.id) {

@@ -68,8 +68,9 @@ export function AiAgentLayout() {
     );
   }
 
-  // Fail-closed on capability lookup error.
-  if (isError) {
+  // Fail closed when the switches were never read. A refresh that fails keeps
+  // the last ones read, so an open page (and what is typed on it) stays.
+  if (isError && !capabilities) {
     return <Navigate to={wsPath('/inbox')} replace />;
   }
 

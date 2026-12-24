@@ -28,12 +28,12 @@ export function RequireInboxAccess({ children, showBack = true, teamChatPage = t
   teamChatPage?: boolean;
 }) {
   const workspace = useCurrentWorkspace();
-  const { data: role, isPending, isSuccess } = useWorkspaceRole(workspace?.id);
+  const { data: role, isPending } = useWorkspaceRole(workspace?.id);
   const location = useLocation();
   const wsPath = useWorkspacePath();
 
   if (!workspace?.id || isPending) return <div className="h-full w-full" />;
-  if (!inboxAllowed(isSuccess ? role ?? null : undefined)) {
+  if (!inboxAllowed(role)) {
     if (teamChatPage && new URLSearchParams(location.search).get('filter') === 'colleagues') {
       return <Navigate to={wsPath('/team-chat')} replace />;
     }

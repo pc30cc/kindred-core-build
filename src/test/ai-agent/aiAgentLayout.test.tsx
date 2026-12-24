@@ -14,7 +14,9 @@ import { render, screen, cleanup } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 const state = vi.hoisted(() => ({
-  caps: {} as Record<string, unknown>,
+  caps: {} as Record<string, unknown> | undefined,
+  /** The last read of the switches failed (react-query keeps `data` then). */
+  capsFailed: false,
   settings: null as null | { enabled: boolean; mode: string },
   isAdmin: false,
   /** The plan's ai_advanced_tools (owner, 2026-11-03); null: the snapshot is still loading. */
@@ -27,7 +29,7 @@ vi.mock('@/hooks/useWorkspace', () => ({
   useActiveWorkspace: () => ({ workspace: { id: 'ws-1' } }),
 }));
 vi.mock('@/hooks/useAiAgentCapabilities', () => ({
-  useAiAgentCapabilities: () => ({ data: state.caps, isLoading: false, isError: false }),
+  useAiAgentCapabilities: () => ({ data: state.caps, isLoading: false, isError: state.capsFailed }),
 }));
 vi.mock('@/hooks/useAiAgent', () => ({
   useAiAgentSettings: () => ({ data: state.settings ? { settings: state.settings } : undefined }),
@@ -95,6 +97,7 @@ beforeEach(() => {
     customer_nav: { ...ALL_ON },
     max_customer_visible_nav_items: 6,
   };
+  state.capsFailed = false;
   state.settings = { enabled: true, mode: 'auto_reply_until_human_joins' };
   state.isAdmin = false;
   state.planAdvanced = false;
@@ -227,6 +230,20 @@ describe('AiAgentLayout', () => {
     renderAt('/shop/ai-agent/overview');
     expect(sectionIds()).not.toContain('behavior');
     expect(document.querySelector('[data-ai-agent-state]')?.getAttribute('href')).toBe('/shop/ai-agent/behavior');
+  });
+
+  it('keeps the open page when a refresh of the platform switches fails', () => {
+    state.capsFailed = true;
+    renderAt('/shop/ai-agent/behavior');
+    expect(screen.getByTestId('page')).toBeTruthy();
+    expect(screen.queryByTestId('inbox')).toBeNull();
+  });
+
+  it('sends the member to the inbox when the platform switches were never read', () => {
+    state.caps = undefined;
+    state.capsFailed = true;
+    renderAt('/shop/ai-agent/behavior');
+    expect(screen.getByTestId('inbox')).toBeTruthy();
   });
 
   it('still sends the member to the inbox when the platform switch is off', () => {

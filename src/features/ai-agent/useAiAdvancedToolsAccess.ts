@@ -8,7 +8,8 @@
  *
  * `loading` while the admin check, the plan snapshot or the role is still
  * being read: nothing advanced is offered or opened then (no flash of a
- * section that then disappears). An unreadable plan or role is a no.
+ * section that then disappears). An unreadable plan or role is a no;
+ * a refresh that fails keeps the last one read.
  */
 import { useIsGlobalAdmin } from '@/hooks/useAdmin';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
@@ -36,7 +37,7 @@ export function useAiAdvancedToolsAccess(): AiAdvancedToolsAccess {
   return aiAdvancedToolsAllowed({
     isPlatformAdmin: false,
     planValue: plan.status === 'ready' && plan.feature(AI_ADVANCED_TOOLS_KEY),
-    role: role.isError ? null : role.data ?? null,
+    role: role.data ?? null,
   })
     ? 'allowed'
     : 'denied';

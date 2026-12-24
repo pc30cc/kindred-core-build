@@ -46,6 +46,7 @@ import {
 } from './sourcePolicy.js';
 import { diversifySources } from './sourceDiversity.js';
 import { lockedKbIdsOf, resolveKbLock } from '../knowledge-base/locks.js';
+import { helpArticleAddress, helpArticlePath, helpCenterOrigin } from '../knowledge-base/publicAddress.js';
 import { articlePassage, keywordScore, passageScore, type PassageQuery } from './passages.js';
 import {
   CHUNK_COLUMNS, matchingArticles, matchingChunks, matchingQna, nearestChunks, type ChunkRow,
@@ -490,7 +491,7 @@ export async function retrieveHybridSources(
         content: (a.content as string) || '',
         excerpt: (a.excerpt as string) || null,
         locale: (a.locale as string) || null,
-        source_url: a.slug ? `/help/${a.slug}` : null,
+        source_url: helpArticlePath(a),
         slug: (a.slug as string) || null,
         metadata: {},
         keywordScore: Math.min(1, score),
@@ -568,6 +569,9 @@ export async function retrieveHybridSources(
 
   result.hybridUsed = result.keywordUsed && result.vectorUsed;
 
+  /** The page of each article that may answer, as it is now (an indexed one keeps the slug it was indexed with). */
+  const articlePages = new Map<string, { slug?: string | null; locale?: string | null }>();
+
   // ── 2.5) Defense-in-depth eligibility filter (E5 / Pass 3) ───────────
   // Even if a chunk is status='active', re-verify the parent row is still
   // eligible. Protects against drift between ai_knowledge_chunks and
@@ -635,13 +639,16 @@ export async function retrieveHybridSources(
     if (idsByKind['kb_article']?.size) {
       const { data } = await sb
         .from('knowledge_base_articles')
-        .select('id, workspace_id, status, used_by_ai, created_at')
+        .select('id, workspace_id, status, used_by_ai, created_at, slug, locale')
         .in('id', Array.from(idsByKind['kb_article']));
       const own = (data || []).filter((r) => r.workspace_id === input.workspaceId);
       lockedKb = lockedKbIdsOf(kbLock, own as Array<{ id: string; created_at: string | null }>);
       for (const r of data || []) {
         if (r.workspace_id !== input.workspaceId) { crossWorkspaceKb.add(r.id as string); continue; }
-        if (isKbArticleSourceAllowed(r, input.workspaceId, lockedKb)) eligibleKb.add(r.id as string);
+        if (isKbArticleSourceAllowed(r, input.workspaceId, lockedKb)) {
+          eligibleKb.add(r.id as string);
+          articlePages.set(r.id as string, r);
+        }
       }
     }
     if (idsByKind['learned_qna']?.size) {
@@ -779,6 +786,10 @@ export async function retrieveHybridSources(
   );
   const diversityDebug = diversified.debug;
 
+  // An article is linked by the address its page has now, or not at all.
+  const helpOrigin = diversified.selected.some((m) => m.source_type === 'kb_article')
+    ? await helpCenterOrigin(config, input.workspaceId)
+    : null;
   const top = diversified.selected.map((m) => {
     if (m.article) m.content = articlePassage(m.article, passageQuery, m.matchedChunk) || m.content;
     const isFile = m.source_type === 'file';
@@ -792,7 +803,9 @@ export async function retrieveHybridSources(
       excerpt: m.excerpt,
       locale: m.locale,
       // Files MUST NEVER expose any URL (storage_path/storage_url/signed_url).
-      source_url: isFile ? null : (m.source_url || null),
+      source_url: isFile ? null
+        : m.source_type === 'kb_article' ? helpArticleAddress(helpOrigin, articlePages.get(m.source_id) ?? m)
+        : (m.source_url || null),
       slug: m.slug,
       score: Number(m.finalScore.toFixed(4)),
       keyword_score: Number(m.keywordScore.toFixed(4)),

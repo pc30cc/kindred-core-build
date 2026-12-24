@@ -48,6 +48,7 @@ export interface DryRunSelectedSource {
   source_type: string;
   kind: string;
   title: string;
+  slug: string | null;
   source_url: string | null;
   locale: string | null;
   final_score: number;
@@ -223,6 +224,7 @@ export async function runDryRunTest(
     source_type: s.source_type,
     kind: s.kind,
     title: s.title,
+    slug: s.slug ?? null,
     source_url: s.source_type === 'file' ? null : (s.source_url ?? null),
     locale: s.locale ?? null,
     final_score: s.final_score,
@@ -483,7 +485,9 @@ export function evaluateExpectations(
 
   if (exp.expected_source_url) {
     const has = result.selected_sources.some((s) =>
-      s.source_type !== 'file' && s.source_url === exp.expected_source_url,
+      s.source_type !== 'file' && (s.source_url === exp.expected_source_url
+        // Cases saved while an article was named '/help/<slug>'.
+        || (s.source_type === 'kb_article' && !!s.slug && exp.expected_source_url === `/help/${s.slug}`)),
     );
     if (!has) reasons.push(`missing_expected_source_url`);
   }

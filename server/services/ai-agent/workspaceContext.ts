@@ -5,7 +5,8 @@
  * of indexed source URLs for retrieval scoring. Never invents URLs — every
  * link returned is either:
  *   - an indexed `ai_knowledge_chunks.source_url` for this workspace, or
- *   - a published `knowledge_base_articles.slug` under /help/<slug>.
+ *   - the public address of a published help article, where the workspace's
+ *     help center has one (knowledge-base/publicAddress.ts).
  * An article the plan has locked (over max_kb_articles, simple billing
  * phase 4) is not a link the AI may offer: its page answers 404.
  *
@@ -17,6 +18,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { isKbArticleLocked, resolveKbLock } from '../knowledge-base/locks.js';
+import { helpArticleAddress, helpCenterOrigin } from '../knowledge-base/publicAddress.js';
 
 export interface WorkspaceContext {
   workspaceId: string;
@@ -72,46 +74,37 @@ export async function loadWorkspaceContext(
   } catch { /* best-effort */ }
 
   const urls = new Set<string>();
-  const kbLock = await resolveKbLock(config, workspaceId);
-  const lockedHelpUrls = new Set<string>();
-  const openHelpUrls = new Set<string>();
   try {
     const { data: chunks } = await sb
       .from('ai_knowledge_chunks')
-      .select('source_url')
+      .select('source_type, source_url')
       .eq('workspace_id', workspaceId)
       .eq('status', 'active')
       .not('source_url', 'is', null)
       .limit(500);
-    for (const r of (chunks || []) as Array<{ source_url: string | null }>) {
-      if (r.source_url) urls.add(r.source_url);
+    for (const r of (chunks || []) as Array<{ source_type?: string | null; source_url: string | null }>) {
+      // An article's chunk can still be 'active' after its page is gone: its
+      // address is made below, from the article itself.
+      if (r.source_url && r.source_type !== 'kb_article') urls.add(r.source_url);
     }
   } catch { /* best-effort */ }
 
-  try {
-    const { data: arts } = await sb
-      .from('knowledge_base_articles')
-      .select('id, slug, created_at')
-      .eq('workspace_id', workspaceId)
-      .eq('status', 'published')
-      .not('slug', 'is', null)
-      .limit(200);
-    for (const r of (arts || []) as Array<{ id: string; slug: string | null; created_at: string | null }>) {
-      if (!r.slug) continue;
-      if (isKbArticleLocked(kbLock, r)) {
-        lockedHelpUrls.add(`/help/${r.slug}`);
-      } else {
-        openHelpUrls.add(`/help/${r.slug}`);
-        urls.add(`/help/${r.slug}`);
+  const helpOrigin = await helpCenterOrigin(config, workspaceId);
+  if (helpOrigin) {
+    try {
+      const kbLock = await resolveKbLock(config, workspaceId);
+      const { data: arts } = await sb
+        .from('knowledge_base_articles')
+        .select('id, slug, locale, created_at')
+        .eq('workspace_id', workspaceId)
+        .eq('status', 'published')
+        .not('slug', 'is', null)
+        .limit(200);
+      for (const r of (arts || []) as Array<{ id: string; slug: string | null; locale: string | null; created_at: string | null }>) {
+        const address = isKbArticleLocked(kbLock, r) ? null : helpArticleAddress(helpOrigin, r);
+        if (address) urls.add(address);
       }
-    }
-  } catch { /* best-effort */ }
-
-  // A locked article's chunks can still be 'active' until the index catches
-  // up: its /help URL must not be offered either. A slug an unlocked article
-  // (another locale) shares still resolves, so that URL stays.
-  for (const url of lockedHelpUrls) {
-    if (!openHelpUrls.has(url)) urls.delete(url);
+    } catch { /* best-effort */ }
   }
 
   const urlList = Array.from(urls);

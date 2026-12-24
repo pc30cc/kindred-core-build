@@ -74,9 +74,26 @@ describe('the provider types nothing reads', () => {
     expect(screen.queryByText(p.vendorActiveNote)).toBeNull();
     expect(screen.queryByRole('button', { name: p.saveActivate })).toBeNull();
     expect(screen.queryByRole('button', { name: p.saveChanges })).toBeNull();
+    // The saved vendor is off, not active: beside its name and in the list.
+    expect(screen.queryByText(p.vendorActive)).toBeNull();
+    expect(screen.getByText(en.adminProviders.storage.offShort)).toBeTruthy();
     fireEvent.mouseDown(screen.getByRole('tab', { name: p.tabs.overview }), { button: 0 });
     expect(await screen.findByRole('button', { name: p.removeDefault })).toBeTruthy();
     expect(screen.getByText(p.notInUse)).toBeTruthy();
     expect(document.body.textContent).not.toContain('is handling every request');
+  });
+
+  it('with nothing saved, ask for no vendor that would become the default', async () => {
+    saved.value = null;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <I18nProvider initialLocale="en" initialTranslations={en}><AdminProviderWorkspace type="captcha" /></I18nProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(p.notInUse)).toBeTruthy();
+    fireEvent.mouseDown(screen.getByRole('tab', { name: p.tabs.overview }), { button: 0 });
+    expect(await screen.findByText(p.notInUse)).toBeTruthy();
+    expect(screen.queryByText(p.notConfiguredDesc)).toBeNull();
+    expect(screen.queryByRole('button', { name: p.chooseVendor })).toBeNull();
   });
 });

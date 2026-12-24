@@ -301,16 +301,19 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
   }, [type, t]);
 
   // The rail states this panel can show: one vendor is the platform default,
-  // every other one is either catalogued-but-idle or has no runtime yet.
+  // every other one is either catalogued-but-idle or has no runtime yet. In a
+  // type nothing reads, a saved vendor is stored and off.
+  const notInUse = !!schema?.notInUse;
   const vendorStateOf = useCallback((vendor: ProviderVendor): VendorState => {
-    if (vendor.name === configuredVendor) return 'primary';
-    if (vendor.name === effectiveName) return 'active';
+    if (vendor.name === configuredVendor) return notInUse ? 'saved' : 'primary';
+    if (vendor.name === effectiveName && !notInUse) return 'active';
     return vendor.comingSoon ? 'soon' : 'idle';
-  }, [configuredVendor, effectiveName]);
+  }, [configuredVendor, effectiveName, notInUse]);
 
   const vendorBadgeLabel = useCallback((state: VendorState): string | null => {
     if (state === 'primary') return t('adminProviders.panel.vendorActive');
     if (state === 'active') return t('adminProviders.panel.effective');
+    if (state === 'saved') return t('adminProviders.storage.offShort');
     if (state === 'soon') return t('adminProviders.panel.comingSoon');
     return null;
   }, [t]);
@@ -400,14 +403,14 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
               icon={Zap}
               tone="text-primary"
               label={t('adminProviders.panel.runtimeProvider')}
-              value={(schema.notInUse ? null : effectiveName) ?? t('adminProviders.status.none')}
+              value={(notInUse ? null : effectiveName) ?? t('adminProviders.status.none')}
               trailing={effectiveHealth ? <ProviderHealthDot health={effectiveHealth.health} /> : undefined}
             />
             <StatCell
               icon={ShieldCheck}
-              tone={configuredVendor ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}
+              tone={configuredVendor && !notInUse ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}
               label={t('adminProviders.panel.globalDefault')}
-              value={configuredVendorSchema?.label ?? configuredVendor ?? t('adminProviders.panel.usingFallback')}
+              value={configuredVendorSchema?.label ?? configuredVendor ?? t(notInUse ? 'adminProviders.status.none' : 'adminProviders.panel.usingFallback')}
             />
             <StatCell
               icon={Server}
@@ -562,7 +565,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                 )}
               </CardContent>
             </Card>
-          ) : (
+          ) : !notInUse && (
             <Card className="border-dashed border-border">
               <CardContent className="p-8 flex flex-col items-center text-center gap-3">
                 <div className="p-3 rounded-xl bg-muted">
@@ -589,7 +592,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
             <CardContent className="p-4 flex flex-wrap items-center gap-3">
               <Zap className="h-4 w-4 text-primary shrink-0" />
               <p className="text-xs text-muted-foreground leading-relaxed flex-1 min-w-[16rem]">
-                {schema.notInUse
+                {notInUse
                   ? t('adminProviders.panel.notInUse')
                   : effectiveName
                   ? configuredVendor
@@ -639,7 +642,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                           {activeVendorSchema.name}
                         </Badge>
                         <VendorBadges vendor={activeVendorSchema} />
-                        {activeVendorSchema.name === configuredVendor && (
+                        {activeVendorSchema.name === configuredVendor && !notInUse && (
                           <Badge className="h-5 text-[10px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30">
                             {t('adminProviders.panel.vendorActive')}
                           </Badge>
@@ -666,7 +669,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                       </div>
                     </div>
 
-                    {!schema.notInUse && (
+                    {!notInUse && (
                       <div
                         className={cn(
                           'flex items-start gap-2 rounded-lg border p-2.5',
@@ -690,7 +693,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                       <div className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 p-3">
                         <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-400 mt-0.5 shrink-0" />
                         <p className="text-xs text-muted-foreground leading-relaxed">
-                          {t(schema.notInUse ? 'adminProviders.panel.notInUse' : 'adminProviders.panel.comingSoonDesc')}
+                          {t(notInUse ? 'adminProviders.panel.notInUse' : 'adminProviders.panel.comingSoonDesc')}
                         </p>
                       </div>
                     ) : isBilling && !gateway.data ? (

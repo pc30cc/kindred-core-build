@@ -27,8 +27,11 @@ all migrations exit `0`, followed by the invitation PostgreSQL suites (green).
 ## 4. Hosted runtime parity
 
 - Migration 094 applied successfully to the connected hosted project.
-- Hosted RPC signature and schema fingerprints: `scripts/ci/internal-rpc-signatures.sql`,
-  `scripts/ci/schema-parity-fingerprint.sql` (run in CI against the replayed chain).
+- RPC signatures: `scripts/ci/internal-rpc-signatures.sql` (run in CI against the
+  replayed self-host chain).
+- CI does not compare the self-host schema with the hosted one. To compare two
+  databases, function bodies included, run `scripts/db/schema-diff.sh` between
+  them.
 - Structural verification: `scripts/ci/verify-hosted-chain.sql`, `scripts/ci/verify-selfhost-chain.sql`.
 
 ## 5. D.2 blocker (explicit)
@@ -41,8 +44,8 @@ cannot be declared production-ready.
 ## 6. Schema parity result
 
 Self-host and hosted chains carry the same invitation object set for
-migrations 076–094 (parity registration green, fingerprint scripts wired in
-CI). Hosted-only objects outside the invitation scope (AI-KB) are intentionally
+migrations 076–094 (parity registration green; it compares the registered
+migration files, not two databases). Hosted-only objects outside the invitation scope (AI-KB) are intentionally
 excluded, as documented in the CI comments.
 
 ## 7. Test totals
@@ -158,7 +161,7 @@ object-by-object (requires hosted advisor API access, not available here).
 | `CI / validate` | typechecks, lint gates, unit tests, build |
 | `CI / integration`, `ai-billing-db`, `hosted-supabase-chain`, `selfhost-chain` | pre-existing database gates |
 | `Workspace Invitations v5.1 / guards` | typechecks, translation completeness (fa/tr/en), hardcoded-string guard, locale-default and RTL/LTR guard, service-role and secret-logging guards, advisor-baseline integrity, RPC/mirror parity, production build |
-| `Workspace Invitations v5.1 / database` | clean replay on empty PostgreSQL, all invitation suites sequentially with `REQUIRE_WI_DB=1` (never skipped), RPC/schema parity, privileged-RPC ACL gate, advisor fingerprint diff |
+| `Workspace Invitations v5.1 / database` | clean replay on empty PostgreSQL, all invitation suites sequentially with `REQUIRE_WI_DB=1` (never skipped), RPC signatures, privileged-RPC ACL gate, advisor fingerprint diff |
 | `Workspace Invitations v5.1 / e2e` | real Chromium E2E across fa, tr, en |
 
 Advisor gate contract: fail on any **new** fingerprint; removals allowed; the

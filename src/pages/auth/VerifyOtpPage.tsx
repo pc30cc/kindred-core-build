@@ -1,5 +1,5 @@
 /**
- * Six-digit email verification code screen.
+ * Email verification code screen.
  *
  * Used when the platform's signup verification METHOD is `otp`: no link is
  * ever mailed in that mode, so this page is the only redemption surface.
@@ -20,7 +20,7 @@ import { ShieldCheck, Loader2, RefreshCw, Home } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { startEmailOtp, resendEmailOtp, verifyEmailOtp, EmailOtpError, type EmailOtpChallenge } from '@/lib/emailOtp';
 
-const CODE_LENGTH = 6;
+const DEFAULT_CODE_LENGTH = 6;
 
 function secondsUntil(iso: string | undefined): number {
   if (!iso) return 0;
@@ -33,6 +33,7 @@ export default function VerifyOtpPage() {
   const { user } = useAuth();
 
   const [challenge, setChallenge] = useState<EmailOtpChallenge | null>(null);
+  const codeLength = challenge?.codeLength ?? DEFAULT_CODE_LENGTH;
   const [code, setCode] = useState('');
   const [starting, setStarting] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -92,7 +93,7 @@ export default function VerifyOtpPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!challenge || code.length !== CODE_LENGTH || submitting) return;
+    if (!challenge || code.length !== codeLength || submitting) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -137,19 +138,19 @@ export default function VerifyOtpPage() {
             <form onSubmit={handleSubmit} className="space-y-4">
               <Input
                 value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, CODE_LENGTH))}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, codeLength))}
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 autoFocus
                 dir="ltr"
-                placeholder="------"
+                placeholder={'-'.repeat(codeLength)}
                 className="h-14 text-center text-2xl font-bold tracking-[0.5em]"
               />
               {error && <p className="text-sm text-destructive">{error}</p>}
               <Button
                 type="submit"
                 className="btn-shimmer w-full h-12 text-base font-semibold"
-                disabled={submitting || code.length !== CODE_LENGTH || !challenge}
+                disabled={submitting || code.length !== codeLength || !challenge}
               >
                 {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : t('auth.otpVerifyButton')}
               </Button>

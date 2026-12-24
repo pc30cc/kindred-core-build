@@ -13,8 +13,14 @@ function issue(partial: RawIssue): RawIssue[] {
   return partial.affectedUrls.length ? [partial] : [];
 }
 
+/** An address that only leads to another one of the site: the page is that one's, with all there is to say of it. */
+function isRedirect(p: SeoPageForRules): boolean {
+  return !p.fetchError && p.httpStatus !== null && p.httpStatus >= 300 && p.httpStatus < 400;
+}
+
+/** Pages that may rank: read, and not closed to search. What gave no page (a PDF, a redirect) has no title to miss. */
 function indexableCandidates(pages: SeoPageForRules[]): SeoPageForRules[] {
-  return pages.filter((p) => p.httpStatus !== null && p.httpStatus < 400 && p.isIndexable);
+  return pages.filter((p) => !p.fetchError && !isRedirect(p) && p.httpStatus !== null && p.httpStatus < 400 && p.isIndexable);
 }
 
 const serverErrors: Rule = ({ pages }) => {
@@ -268,7 +274,8 @@ const robotsBlocked: Rule = ({ pages }) => {
 };
 
 const notHttps: Rule = ({ pages }) => {
-  const affected = pages.filter((p) => !p.isHttps);
+  // Served: an address that was not opened, or never answered, was served over nothing.
+  const affected = pages.filter((p) => p.httpStatus !== null && !p.isHttps);
   return issue({
     issueType: 'not_https', category: 'security', severity: 'high',
     title: 'Pages served over HTTP',
@@ -344,9 +351,24 @@ const missingTwitterCard: Rule = ({ pages }) => {
   });
 };
 
-const orphanPages: Rule = ({ pages }) => {
-  const affected = pages.filter(
-    (p) => p.discoveredVia !== 'start' && p.incomingInternalLinksCount === 0 && p.isIndexable && p.httpStatus !== null && p.httpStatus < 400,
+/**
+ * "No link points here" is only known once every page the site shows was
+ * visited: after a crawl that stopped at a limit, the link may be on a page
+ * that was not reached.
+ */
+function everyKnownPageVisited({ pages, links, sitemapUrls, sitemapUrlsNotCrawledCount }: RuleContext): boolean {
+  // `sitemapUrls` is a sample on a very large site. The count is of the whole
+  // sitemap; addresses that were visited but gave no page are part of it.
+  if (sitemapUrlsNotCrawledCount > pages.filter((p) => p.fetchError || isRedirect(p)).length) return false;
+  const visited = new Set(pages.map((p) => p.normalizedUrl));
+  return sitemapUrls.every((url) => visited.has(url))
+    && links.every((l) => l.isExternal || !l.targetNormalizedUrl || visited.has(l.targetNormalizedUrl));
+}
+
+const orphanPages: Rule = (ctx) => {
+  if (!everyKnownPageVisited(ctx)) return [];
+  const affected = indexableCandidates(ctx.pages).filter(
+    (p) => p.discoveredVia !== 'start' && p.depth !== 0 && p.incomingInternalLinksCount === 0,
   );
   return issue({
     issueType: 'orphan_pages', category: 'links', severity: 'medium',

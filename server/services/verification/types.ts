@@ -174,6 +174,41 @@ function clampPolicy(p: PurposePolicy): PurposePolicy {
   };
 }
 
+/** The columns of `verification_purpose_settings` a policy takes its numbers from. */
+export interface StoredPurposeSettings {
+  admin_enabled: boolean;
+  otp_length: number;
+  otp_ttl_seconds: number;
+  max_verification_attempts: number;
+  resend_cooldown_seconds: number;
+  max_sends_per_window: number;
+  rate_window_seconds: number;
+  proof_ttl_seconds: number;
+  global_rate_limit_enabled: boolean;
+  global_rate_limit_max_per_window: number | null;
+  global_rate_limit_window_seconds: number | null;
+}
+
+/**
+ * A purpose's policy with the numbers the Super Admin saved for it. The
+ * database only stores values at least as strict as the shipped ones, and
+ * the platform maximums hold whatever it says.
+ */
+export function withStoredSettings(policy: PurposePolicy, row: StoredPurposeSettings): PurposePolicy {
+  const { global_rate_limit_max_per_window: max, global_rate_limit_window_seconds: window } = row;
+  return clampPolicy({
+    ...policy,
+    otpLength: row.otp_length,
+    otpTtlSeconds: row.otp_ttl_seconds,
+    maxVerificationAttempts: row.max_verification_attempts,
+    resendCooldownSeconds: row.resend_cooldown_seconds,
+    maxSendsPerWindow: row.max_sends_per_window,
+    rateWindowSeconds: row.rate_window_seconds,
+    proofTtlSeconds: row.proof_ttl_seconds,
+    globalRateLimit: row.global_rate_limit_enabled && max && window ? { maxPerWindow: max, windowSeconds: window } : policy.globalRateLimit,
+  });
+}
+
 /**
  * Most policies below ship `enabled: false`. A flag is not flipped in
  * isolation — enabling a purpose for real use requires: (1) flipping this
@@ -649,6 +684,8 @@ export interface RequestChallengeResult {
   generation: number;
   expiresAt: string;
   resendAvailableAt: string;
+  /** How many digits the code has (the Super Admin may ask for more than the shipped 6). */
+  codeLength: number;
   /**
    * What actually happened when Express called the provider, in THIS
    * request/resend call — never populated by a background process, because

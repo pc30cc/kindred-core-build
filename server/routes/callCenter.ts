@@ -106,7 +106,7 @@ import {
   callbackHoursSchema,
 } from '../services/callCenter/presentation.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
-import { callCenterDayStart } from '../services/callCenter/callDay.js';
+import { callCenterDayStart, servedToday } from '../services/callCenter/callDay.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { MAX_OFFSET, wholeNumberIn } from '../lib/pageParams.js';
 import { normalizeCallLauncherStyle, normalizeCallWidgetPosition } from '../../shared/callLauncherStyles.js';
@@ -682,7 +682,7 @@ callCenterRouter.get('/overview', async (req, res) => {
   const sb = getServiceClient(ctx.config);
   const wsRow = await getOrCreateWorkspaceSettings(ctx.config, wid);
   const startOfDay = callCenterDayStart(wsRow.business_hours, await getPlatformEditionOrNull(ctx.config));
-  const [todayCalls, waitingQ, activeCalls, missedToday, callbacks, providerInfo] = await Promise.all([
+  const [todayCalls, waitingQ, activeCalls, missedToday, callbacks, providerInfo, served] = await Promise.all([
     sb.from('call_sessions').select('id', { count: 'exact', head: true })
       .eq('workspace_id', wid).in('entry_source', CALL_CENTER_ENTRY_SOURCES).gte('created_at', startOfDay.toISOString()),
     sb.from('call_queue_entries').select('id', { count: 'exact', head: true })
@@ -696,6 +696,7 @@ callCenterRouter.get('/overview', async (req, res) => {
     sb.from('callback_requests').select('id', { count: 'exact', head: true })
       .eq('workspace_id', wid).in('status', ['requested', 'scheduled']),
     resolveEffectiveCallProvider(ctx.config, wid).then(p => ({ provider: p.id, ready: true })).catch(e => ({ provider: 'none', ready: false, error: String(e?.message || e) })),
+    servedToday(sb, wid, startOfDay),
   ]);
   const platform = await getPlatformCallCenterSettings(ctx.config);
   const recording = await computeRecordingCapability(ctx.config, wid, platform, wsRow);
@@ -705,6 +706,7 @@ callCenterRouter.get('/overview', async (req, res) => {
     active_calls: activeCalls.count || 0,
     missed_today: missedToday.count || 0,
     callbacks_pending: callbacks.count || 0,
+    ...served,
     provider: providerInfo,
     recording,
   });

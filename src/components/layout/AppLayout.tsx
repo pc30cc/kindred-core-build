@@ -23,6 +23,7 @@ import DegradedModeBanner from '@/components/realtime/DegradedModeBanner';
 import { LockedDataBanner } from '@/components/layout/LockedDataBanner';
 import { SeatLockGate } from '@/components/members/SeatLocked';
 import { OperatorCallProvider } from '@/features/calls/OperatorCallContext';
+import { DeskCallProvider } from '@/features/calls/DeskCallContext';
 import { FloatingOperatorCallWindow } from '@/features/calls/FloatingOperatorCallWindow';
 import { OnboardingHost } from '@/features/onboarding/OnboardingHost';
 import { TeamCallProvider } from '@/features/teamCalls/TeamCallContext';
@@ -286,7 +287,12 @@ function PhoneVerificationBar() {
   );
 }
 
+/** The Live Desk's call goes on whatever the shell shows: another page, another workspace, its skeleton. */
 export function AppLayout() {
+  return <DeskCallProvider><AppShell /></DeskCallProvider>;
+}
+
+function AppShell() {
   const { t, dir } = useI18n();
   const { user } = useAuth();
   const { workspace, notFound, isLoading } = useActiveWorkspace();

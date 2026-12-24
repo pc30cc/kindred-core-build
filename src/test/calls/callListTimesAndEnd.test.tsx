@@ -8,7 +8,7 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
@@ -27,7 +27,7 @@ const h = vi.hoisted(() => ({
   settings: undefined as unknown,
 }));
 vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace: { id: 'ws-1' }, notFound: false }) }));
-vi.mock('@/hooks/useWorkspaceRole', () => ({ useWorkspaceRole: () => ({ data: 'agent' }) }));
+vi.mock('@/hooks/useWorkspaceRole', async (original) => ({ ...(await original<object>()), useWorkspaceRole: () => ({ data: 'agent' }) }));
 vi.mock('@/hooks/useCallCenter', () => ({
   useCallCenterCalls: () => ({ data: { calls: h.calls } }),
   useCallCenterCallLog: () => ({ data: {}, calls: h.live ? [h.live] : [], hasNextPage: false }),
@@ -39,7 +39,7 @@ vi.mock('@/hooks/useCallCenter', () => ({
   useCallCenterOverview: () => ({ data: h.overview }),
   useCallCenterSettings: () => ({ data: h.settings }),
   useCallCenterCallbacks: () => ({ data: undefined }),
-  useCallCenterAgentPresence: () => ({ data: undefined }),
+  useCallCenterAgentPresence: () => ({ data: { presence: [{ user_id: 'bob', full_name: 'Bob Green', email: null, status: 'busy', active_call_count: 1 }] } }),
   useCallCenterCapabilities: () => ({ data: undefined }),
   useUpdateCallCenterSettings: () => ({ isPending: false }),
 }));
@@ -173,8 +173,26 @@ describe('ending a live call from the call log', () => {
     h.end.mockRejectedValue(Object.assign(new Error('Another operator has this call'), { code: 'call_assigned_to_another_operator' }));
     await press();
     expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({
-      title: en.callCenter.desk.endFailed, description: 'Another operator has this call', variant: 'destructive',
+      title: en.callCenter.desk.endFailed, description: en.callCenter.callErrors.call_assigned_to_another_operator, variant: 'destructive',
     }));
+  });
+
+  it('a colleague is in it: asks first, by their name', async () => {
+    h.end.mockResolvedValue({ ok: true });
+    h.live = { ...row('c0', 'active', TODAY), assigned_agent_id: 'bob' };
+    mount(<CallsPage />);
+    fireEvent.click(screen.getByText('Sara Ahmadi'));
+    const press = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: en.callCenter.calls.endCall }));
+      const question = await screen.findByRole('alertdialog');
+      expect(question.textContent).toContain('Bob Green');
+      return question;
+    };
+    fireEvent.click(within(await press()).getByRole('button', { name: en.callCenter.common.cancel }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(h.end).not.toHaveBeenCalled();
+    fireEvent.click(within(await press()).getByRole('button', { name: en.callCenter.calls.endCall }));
+    await waitFor(() => expect(h.end).toHaveBeenCalledWith('ws-1', 'c0'));
   });
 
   it('over already: the list is read again, with no error', async () => {

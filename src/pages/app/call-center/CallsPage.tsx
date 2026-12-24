@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
-import { useCallCenterCallLog, useCallCenterCall } from '@/hooks/useCallCenter';
+import { useCallCenterCallLog, useCallCenterCall, useCallCenterCapabilities } from '@/hooks/useCallCenter';
 import { Card } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -10,14 +14,16 @@ import { callCenterApi } from '@/lib/call-center-api';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Phone, Video, Search, Copy, Star, Play, Download, Mic, Link as LinkIcon } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
+import { useAuth } from '@/features/auth/AuthContext';
 import { cn } from '@/lib/utils';
 import { copyText } from '@/lib/clipboard';
 import { RecordingTimeline } from '@/components/recordings/RecordingTimeline';
 import { useTranslation } from '@/i18n';
 import { readableError } from '@/lib/errorText';
 import {
-  callEventLabel, callStateLabel, endReasonLabel, isVideoRecording, recordingStateLabel, recordingTypeLabel,
+  callActionErrorMessage, callEventLabel, callStateLabel, endReasonLabel, isVideoRecording, recordingStateLabel, recordingTypeLabel,
 } from '@/features/calls/callLabels';
+import { useColleagueName } from '@/features/calls/handOver';
 import {
   EmptyState, LoadMoreRow, MetricTile, Panel, PanelSkeleton, SectionHeading, StatusChip, type Tone,
 } from '@/features/calls/callCenterUi';
@@ -66,6 +72,7 @@ function RecordingPlaybackRow({
   rec,
   selected,
   onToggleSelected,
+  canDownload,
 }: {
   workspaceId: string;
   callId: string;
@@ -80,6 +87,7 @@ function RecordingPlaybackRow({
   };
   selected: boolean;
   onToggleSelected: (next: boolean) => void;
+  canDownload: boolean;
 }) {
   const { t } = useTranslation();
   const [url, setUrl] = useState<string | null>(null);
@@ -145,13 +153,13 @@ function RecordingPlaybackRow({
   return (
     <div className="rounded border bg-background/50 p-2 space-y-2">
       <div className="flex items-center gap-2 text-xs">
-        <Checkbox
+        {canDownload && <Checkbox
           checked={selected}
           disabled={!rec.has_storage}
           onCheckedChange={(v) => onToggleSelected(v === true)}
           aria-label={t('callCenter.calls.selectRecordingAria')}
           className="h-3.5 w-3.5"
-        />
+        />}
         <span className="font-mono text-muted-foreground">{rec.id.slice(0, 8)}…</span>
         <span className="text-muted-foreground">{recordingTypeLabel(t, isVideo ? rec.recording_type : 'audio_only')}</span>
         <span className="text-muted-foreground">·</span>
@@ -168,12 +176,14 @@ function RecordingPlaybackRow({
               <Button size="sm" variant="outline" className="h-7 text-xs" onClick={load} disabled={loading}>
                 <Play className="h-3 w-3 me-1" /> {loading ? t('callCenter.calls.preparing') : t('callCenter.calls.loadPlayback')}
               </Button>
-              <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={download} disabled={downloading}>
-                <Download className="h-3 w-3 me-1" /> {downloading ? t('callCenter.calls.preparing') : t('callCenter.calls.download')}
-              </Button>
-              <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={copyShareLink}>
-                <LinkIcon className="h-3 w-3 me-1" /> {t('callCenter.calls.copyShareLink')}
-              </Button>
+              {canDownload && <>
+                <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={download} disabled={downloading}>
+                  <Download className="h-3 w-3 me-1" /> {downloading ? t('callCenter.calls.preparing') : t('callCenter.calls.download')}
+                </Button>
+                <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={copyShareLink}>
+                  <LinkIcon className="h-3 w-3 me-1" /> {t('callCenter.calls.copyShareLink')}
+                </Button>
+              </>}
             </div>
           ) : (
             <>
@@ -184,14 +194,14 @@ function RecordingPlaybackRow({
                 durationHint={rec.duration_seconds}
                 mediaClassName={isVideo ? 'w-full max-h-64 rounded bg-black' : 'w-full'}
               />
-              <div className="flex items-center gap-2">
+              {canDownload && <div className="flex items-center gap-2">
                 <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={download} disabled={downloading}>
                   <Download className="h-3 w-3 me-1" /> {downloading ? t('callCenter.calls.preparing') : t('callCenter.calls.download')}
                 </Button>
                 <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={copyShareLink}>
                   <LinkIcon className="h-3 w-3 me-1" /> {t('callCenter.calls.copyShareLink')}
                 </Button>
-              </div>
+              </div>}
             </>
           )}
         </>
@@ -200,7 +210,13 @@ function RecordingPlaybackRow({
   );
 }
 
-function RecordingsPanel({ workspaceId, callId, callType }: { workspaceId: string; callId: string; callType: string | null }) {
+function RecordingsPanel({ workspaceId, callId, callType, canDownload }: {
+  workspaceId: string;
+  callId: string;
+  callType: string | null;
+  /** Taking a recording away is the operator roles' (the server refuses the others): they play it here. */
+  canDownload: boolean;
+}) {
   const { t } = useTranslation();
   const [state, setState] = useState<{
     loading: boolean;
@@ -332,7 +348,7 @@ function RecordingsPanel({ workspaceId, callId, callType }: { workspaceId: strin
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
+      {canDownload && <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] text-muted-foreground">
           {selectedIds.length > 0
             ? t('callCenter.calls.selectedShort', { count: String(selectedIds.length) })
@@ -361,7 +377,7 @@ function RecordingsPanel({ workspaceId, callId, callType }: { workspaceId: strin
             {zipBusy ? t('callCenter.calls.packaging') : t('callCenter.calls.downloadZip')}
           </Button>
         </div>
-      </div>
+      </div>}
       {recs.map((rec) => (
         <RecordingPlaybackRow
           key={rec.id}
@@ -371,6 +387,7 @@ function RecordingsPanel({ workspaceId, callId, callType }: { workspaceId: strin
           rec={rec}
           selected={selected.has(rec.id)}
           onToggleSelected={(next) => toggle(rec.id, next)}
+          canDownload={canDownload}
         />
       ))}
       <p className="text-[10px] text-muted-foreground">
@@ -388,9 +405,42 @@ function stateTone(s: string): Tone {
   return 'neutral';
 }
 
+/** Ending a call a colleague is in cuts them off too: asked first, by their name. */
+function EndColleaguesCallDialog({ workspaceId, agentId, onCancel, onEnd }: {
+  workspaceId: string | undefined;
+  agentId: string;
+  onCancel: () => void;
+  onEnd: () => void;
+}) {
+  const { t } = useTranslation();
+  const name = useColleagueName(workspaceId, agentId);
+  return (
+    <AlertDialog open onOpenChange={(open) => { if (!open) onCancel(); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle className="break-words">{t('callCenter.calls.endColleagueTitle', { name })}</AlertDialogTitle>
+          <AlertDialogDescription>{t('callCenter.calls.endColleagueBody')}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t('callCenter.common.cancel')}</AlertDialogCancel>
+          <AlertDialogAction className={buttonVariants({ variant: 'destructive' })} onClick={onEnd}>
+            {t('callCenter.calls.endCall')}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 export default function CallsPage() {
   const { t, locale } = useTranslation();
   const { workspace } = useActiveWorkspace();
+  const { user } = useAuth();
+  // The server's rules (callOwnership.ts): only the operator roles act on a
+  // call or take a recording away, and a colleague's call only the elevated ones end.
+  const { data: caps } = useCallCenterCapabilities(workspace?.id);
+  const mayOperate = caps?.viewer_may_operate !== false;
+  const mayEndForAll = caps?.viewer_may_decline_for_all !== false;
   const [status, setStatus] = useState('all');
   const [type, setType] = useState('all');
   const [search, setSearch] = useState('');
@@ -416,6 +466,8 @@ export default function CallsPage() {
   const { data: detail } = useCallCenterCall(workspace?.id, selected);
 
   const [ending, setEnding] = useState(false);
+  /** A colleague's call a lead asked to end: the question names the colleague first. */
+  const [askEnd, setAskEnd] = useState<{ callId: string; agentId: string } | null>(null);
   async function endCall(id: string) {
     if (!workspace) return;
     setEnding(true);
@@ -426,7 +478,7 @@ export default function CallsPage() {
       if ((e as { code?: string } | null)?.code !== 'call_not_active') {
         toast({
           title: t('callCenter.desk.endFailed'),
-          description: e instanceof Error ? e.message : String(e),
+          description: callActionErrorMessage(t, e),
           variant: 'destructive',
         });
       }
@@ -617,7 +669,7 @@ export default function CallsPage() {
         </p>
       )}
 
-      <div className="flex items-center justify-between gap-2 px-1">
+      {mayOperate && <div className="flex items-center justify-between gap-2 px-1">
         <span className="text-xs text-muted-foreground">
           {exportable.length > 0
             ? t('callCenter.calls.selectedCount', { count: String(exportable.length) })
@@ -634,13 +686,13 @@ export default function CallsPage() {
           <Download className="h-3 w-3 me-1" />
           {wsZipBusy ? t('callCenter.calls.packaging') : `${t('callCenter.calls.exportSelectedZip')}${exportable.length ? ` (${exportable.length})` : ''}`}
         </Button>
-      </div>
+      </div>}
 
       <Panel flush className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border/60 bg-muted/30 text-[10px] uppercase tracking-wider text-muted-foreground">
-              <th className="text-start py-2.5 px-3 w-8"></th>
+              {mayOperate && <th className="text-start py-2.5 px-3 w-8"></th>}
               <th className="text-start py-2.5 px-3">{t('callCenter.calls.headers.visitor')}</th>
               <th className="text-start py-2.5 px-3">{t('callCenter.calls.headers.type')}</th>
               <th className="text-start py-2.5 px-3">{t('callCenter.calls.headers.state')}</th>
@@ -674,14 +726,14 @@ export default function CallsPage() {
                 onClick={() => setSelected(c.id)}
                 className="cursor-pointer border-b border-border/50 transition-colors last:border-0 hover:bg-muted/40"
               >
-                <td className="py-2 px-3" onClick={(e) => e.stopPropagation()}>
+                {mayOperate && <td className="py-2 px-3" onClick={(e) => e.stopPropagation()}>
                   <Checkbox
                     checked={pickedCalls.has(c.id)}
                     onCheckedChange={(v) => toggleCallPick(c.id, v === true)}
                     aria-label={t('callCenter.calls.selectCallAria')}
                     className="h-3.5 w-3.5"
                   />
-                </td>
+                </td>}
                 <td className="py-2 px-3">
                   {identityLoading(c.visitor_session_id) ? (
                     <IdentityRowSkeleton lines={2} avatarClassName="h-7 w-7" />
@@ -696,7 +748,7 @@ export default function CallsPage() {
                       size="xs"
                     />
                     <div className="min-w-0">
-                      <div className="font-medium truncate">{display}</div>
+                      <div dir="auto" className="font-medium truncate">{display}</div>
                       <VisitorNetworkInline
                         profile={net}
                         t={t}
@@ -728,7 +780,7 @@ export default function CallsPage() {
                     <span className="text-xs text-muted-foreground">—</span>
                   )}
                 </td>
-                <td className="py-2 px-3 text-xs text-muted-foreground truncate max-w-[200px]">{c.page_title || c.page_url || '—'}</td>
+                <td dir="auto" className="py-2 px-3 text-xs text-muted-foreground truncate max-w-[200px]">{c.page_title || c.page_url || '—'}</td>
                 <td className="py-2 px-3 text-xs text-muted-foreground">{new Date(c.created_at).toLocaleString()}</td>
               </tr>
               );
@@ -758,6 +810,15 @@ export default function CallsPage() {
         label={t('callCenter.common.loadMore')}
       />
 
+      {askEnd && (
+        <EndColleaguesCallDialog
+          workspaceId={workspace?.id}
+          agentId={askEnd.agentId}
+          onCancel={() => setAskEnd(null)}
+          onEnd={() => { setAskEnd(null); void endCall(askEnd.callId); }}
+        />
+      )}
+
       <Sheet open={!!selected} onOpenChange={(o) => !o && setSelected(null)}>
         <SheetContent className="w-[480px] sm:max-w-[480px] overflow-y-auto">
           <SheetHeader><SheetTitle>{t('callCenter.calls.callDetail')}</SheetTitle></SheetHeader>
@@ -784,7 +845,7 @@ export default function CallsPage() {
                   <div className="text-xs text-muted-foreground">{t('callCenter.calls.headers.page')}</div>
                   {/* The title is the visitor's to write: plain text. The link
                       reads where it really goes (visitorPageUrl.ts). */}
-                  {detail.call.page_title && <div className="truncate">{detail.call.page_title}</div>}
+                  {detail.call.page_title && <div dir="auto" className="truncate">{detail.call.page_title}</div>}
                   <a href={detailPage.href} target="_blank" rel="noreferrer" dir="ltr" title={detailPage.href} className="underline truncate block">{pageLinkLabel(detailPage)}</a>
                 </div>
               )}
@@ -818,7 +879,7 @@ export default function CallsPage() {
                       <p className="text-[11px] text-muted-foreground">{t('callCenter.calls.noRecordingMeta')}</p>
                     )}
                     {workspace?.id ? (
-                      <RecordingsPanel workspaceId={workspace.id} callId={detail.call.id} callType={detail.call.call_type} />
+                      <RecordingsPanel workspaceId={workspace.id} callId={detail.call.id} callType={detail.call.call_type} canDownload={mayOperate} />
                     ) : (
                       <p className="text-[11px] text-muted-foreground">{t('callCenter.calls.workspaceUnavailable')}</p>
                     )}
@@ -861,8 +922,13 @@ export default function CallsPage() {
                 }}>
                   <Copy className="h-3.5 w-3.5 me-1" /> {t('callCenter.calls.copyId')}
                 </Button>
-                {['active', 'ringing', 'connecting'].includes(detail.call.state) && (
-                  <Button variant="destructive" size="sm" onClick={() => void endCall(detail.call.id)} disabled={ending}>{t('callCenter.calls.endCall')}</Button>
+                {mayOperate && ['active', 'ringing', 'connecting'].includes(detail.call.state)
+                  && (mayEndForAll || !detail.call.assigned_agent_id || detail.call.assigned_agent_id === user?.id) && (
+                  <Button variant="destructive" size="sm" disabled={ending} onClick={() => {
+                    const agentId = detail.call.assigned_agent_id;
+                    if (agentId && agentId !== user?.id) setAskEnd({ callId: detail.call.id, agentId });
+                    else void endCall(detail.call.id);
+                  }}>{t('callCenter.calls.endCall')}</Button>
                 )}
               </div>
               <div>

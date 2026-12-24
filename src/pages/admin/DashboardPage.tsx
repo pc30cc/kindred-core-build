@@ -17,7 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useAdminAuditLogs, useAdminFeatureFlags, useAdminProfileCount, useAdminProfiles, useAdminProviderConfigs, useAdminWorkspaceCount, useAdminWorkspaces } from '@/hooks/useAdmin';
+import { useAdminAuditLogs, useAdminFeatureFlags, useAdminProfileCount, useAdminProfiles, useAdminWorkspaceCount, useAdminWorkspaces } from '@/hooks/useAdmin';
 import { fetchActiveAlerts } from '@/lib/admin-alerts-api';
 import { fetchPerfSummary } from '@/lib/admin-perf-api';
 import { fetchBusinessMetrics, fetchSla, fetchWorkspaceHealth, type Range as ReliabilityRange } from '@/lib/admin-reliability-api';
@@ -32,6 +32,7 @@ import { cn } from '@/lib/utils';
 import { OperatorAvatar } from '@/components/ui/operator-avatar';
 import { WorkspaceMark } from '@/components/ui/workspace-mark';
 import { WorkspaceBadge } from '@/components/admin/AdminUi';
+import { useProviderStates } from '@/features/providers/useProviderStates';
 import { AiHealthBanner } from '@/features/aiModels/AiHealthBanner';
 
 type DashboardRange = '24h' | '7d' | '30d';
@@ -71,7 +72,8 @@ export default function AdminDashboardPage() {
   const usersQ = useAdminProfiles(5, 0, '', 'newest');
   const workspacesQ = useAdminWorkspaces(5, 0, '', 'newest');
   const flagsQ = useAdminFeatureFlags();
-  const providersQ = useAdminProviderConfigs();
+  const providerStates = useProviderStates();
+  const providersQ = providerStates.query;
   const auditQ = useAdminAuditLogs({ limit: 8 });
   const businessQ = useQuery({ queryKey: ['admin-dashboard', 'business', range], queryFn: () => fetchBusinessMetrics(range as ReliabilityRange), refetchInterval: 60_000 });
   const slaQ = useQuery({ queryKey: ['admin-dashboard', 'sla', range], queryFn: () => fetchSla(range as ReliabilityRange), refetchInterval: 60_000 });
@@ -92,8 +94,6 @@ export default function AdminDashboardPage() {
   const warningAlerts = activeAlerts.filter((alert) => alert.severity === 'warn').length;
   const atRiskCount = workspaceHealth?.counts.at_risk ?? 0;
   const warningWorkspaceCount = workspaceHealth?.counts.warning ?? 0;
-  const providers = providersQ.data ?? [];
-  const activeProviders = providers.filter((provider: { is_active?: boolean | null }) => provider.is_active !== false).length;
   const flags = flagsQ.data ?? [];
   const enabledFlags = flags.filter((flag: { enabled?: unknown; value?: unknown }) => flag.enabled === true || flag.value === true).length;
   const resolutionRate = business?.new_conversations ? Math.min(100, (business.resolved_conversations / business.new_conversations) * 100) : 0;
@@ -306,7 +306,7 @@ export default function AdminDashboardPage() {
 
         <Panel icon={Settings2} tone="violet" className="lg:col-span-2 xl:col-span-1" title={t('admin.dashboard.setup.title' as TranslationKey)} description={t('admin.dashboard.setup.description' as TranslationKey)}>
           <div className="grid grid-cols-2 gap-2">
-            <SetupTile to="/admin/providers" icon={Plug} label={t('admin.dashboard.stats.activeProviders' as TranslationKey)} value={providersQ.isLoading ? '…' : `${number.format(activeProviders)} / ${number.format(providers.length)}`} />
+            <SetupTile to="/admin/providers" icon={Plug} label={t('admin.dashboard.stats.activeProviders' as TranslationKey)} value={providersQ.isLoading ? '…' : `${fmt(providerStates.configured)} / ${number.format(providerStates.total)}`} />
             <SetupTile to="/admin/feature-flags" icon={Flag} label={t('admin.dashboard.stats.enabledFlags' as TranslationKey)} value={flagsQ.isLoading ? '…' : `${number.format(enabledFlags)} / ${number.format(flags.length)}`} />
           </div>
           <p className="mb-2 mt-4 text-xs font-medium text-muted-foreground">{t('admin.dashboard.quick.title' as TranslationKey)}</p>

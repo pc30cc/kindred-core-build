@@ -107,6 +107,14 @@ afterEach(() => {
 });
 
 describe('operator console: another device during the call', () => {
+  it('the row of buttons stays at the bottom edge of what is in sight', async () => {
+    await call(visitor(pub('audio'), pub('video')));
+    const row = screen.getByRole('button', { name: /End call/ }).closest('[data-console="controls"]')!;
+    expect(row.className).toContain('sticky bottom-0');
+    // A box that hides its overflow would hold the row instead of the page.
+    for (let box = row.parentElement; box; box = box.parentElement) expect(box.className).not.toMatch(/overflow-(hidden|auto|scroll)/);
+  });
+
   it('the microphone, the camera and the speaker are switched in the room', async () => {
     await call(visitor(pub('audio'), pub('video')));
     await press(C.devices);

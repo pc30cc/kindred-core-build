@@ -431,7 +431,7 @@ export default function OverviewPage() {
                   }}
                   labelStyle={{ color: 'hsl(var(--muted-foreground))' }}
                 />
-                <Area type="monotone" dataKey="value" stroke="url(#convStroke)" strokeWidth={2.5} fill="url(#convGrad)" />
+                <Area type="monotone" dataKey="value" name={tr('dashboard.usageConversations')} stroke="url(#convStroke)" strokeWidth={2.5} fill="url(#convGrad)" />
               </AreaChart>
             </ResponsiveContainer>
             )}
@@ -582,8 +582,8 @@ export default function OverviewPage() {
                         size="sm"
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-foreground">{name}</p>
-                        <p className="truncate text-xs text-muted-foreground">
+                        <p dir="auto" className="truncate text-sm font-medium text-foreground">{name}</p>
+                        <p dir="auto" className="truncate text-xs text-muted-foreground">
                           {preview}
                         </p>
                       </div>

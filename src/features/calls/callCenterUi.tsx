@@ -205,7 +205,7 @@ export function StatusChip({
       )}
     >
       {dot && <LiveDot tone={tone} pulse={pulse} />}
-      {Icon && <Icon className={cn('h-3 w-3', pulse && 'animate-pulse')} />}
+      {Icon && <Icon className={cn('h-3 w-3 shrink-0', pulse && 'animate-pulse')} />}
       {children}
     </span>
   );

@@ -49,7 +49,7 @@ beforeEach(() => {
     if (path.endsWith('/deletion-retry')) { job = { id: 'j', status: 'storage_cleanup', error_message: null }; return json({ retried: true }); }
     if (path.endsWith('/deletion-status')) return json({ job });
     if (path === '/workspaces/count') return json({ count: 1 });
-    if (path === '/workspaces') return json({ workspaces: [{ id: ID, name: 'Acme', slug: 'acme', owner_id: 'o', owner_email: 'o@test.local', created_at: '2026-12-01T00:00:00Z' }] });
+    if (path === '/workspaces') return json({ workspaces: [{ id: ID, name: 'Acme', slug: 'acme', owner_id: 'o', owner_email: 'o@test.local', status, created_at: '2026-12-01T00:00:00Z' }] });
     if (path === `/workspaces/${ID}`) {
       return json({ workspace: { id: ID, name: 'Acme', slug: 'acme', owner_id: null, status, created_at: '2026-12-01T00:00:00Z' }, members: [], branding: null, widget_settings: null });
     }
@@ -109,5 +109,11 @@ describe('a workspace deletion in Super Admin', () => {
     await askToDelete();
     expect(await screen.findByRole('button', { name: ui.retryDeletion })).toBeInTheDocument();
     expect(toast.error).toHaveBeenCalledWith(ui.deletionFailed);
+  });
+
+  it('the list marks a workspace that is being deleted', async () => {
+    status = 'deleting';
+    open('/');
+    expect(await screen.findByText(ui.deleting)).toBeInTheDocument();
   });
 });

@@ -7,6 +7,8 @@
  *     simple billing's SQL only: billing_account_write_subscription, then
  *     billing_account_admin_replaced, then billing_account_grant_month, and
  *     refuses any status but 'active';
+ *   - assign and revoke refuse (409) when another subscription is stored than
+ *     the one the admin was asked about (`seen`, shared/planAssignment.ts);
  *   - a gateway webhook naming a billing v2 intent is acknowledged (200) and
  *     logged REVIEW, never applied;
  *   - the dashboard's AI credit comes from the account AI section;
@@ -32,6 +34,9 @@ const h = vi.hoisted(() => ({
   tables: [] as string[],
   plans: [] as Array<Record<string, unknown>>,
   rpcError: null as null | { message: string },
+  /** The stored subscription; undefined: the workspace runs PLAN. */
+  subscription: undefined as undefined | null | Record<string, unknown>,
+  subscriptionError: null as null | { message: string },
   entitlementChanged: vi.fn(async (..._a: unknown[]) => ({ ok: true })),
   stripeVerify: vi.fn(),
   readAccountPayment: vi.fn(async (..._a: unknown[]) => null as unknown),
@@ -53,7 +58,10 @@ function fakeClient() {
       };
       b.maybeSingle = async () => {
         if (table === 'billing_plans') return { data: h.plans.find((p) => p.id === filters.id) ?? null, error: null };
-        if (table === 'workspace_subscriptions') return { data: { workspace_id: filters.workspace_id, plan_id: PLAN, status: 'active' }, error: null };
+        if (table === 'workspace_subscriptions') {
+          if (h.subscriptionError) return { data: null, error: h.subscriptionError };
+          return { data: h.subscription === undefined ? { workspace_id: filters.workspace_id, plan_id: PLAN, status: 'active' } : h.subscription, error: null };
+        }
         return { data: null, error: null };
       };
       b.single = async () => ({ data: null, error: null });
@@ -116,7 +124,7 @@ const { billingRouter, billingWebhookRouter } = await import('../../../../server
 const { adminBillingRouter } = await import('../../../../server/routes/adminBilling.js');
 const { aiBillingRouter } = await import('../../../../server/routes/aiBilling.js');
 const { plansRouter } = await import('../../../../server/routes/plans.js');
-const { adminAssignmentEnd } = await import('../../../../shared/planAssignment.js');
+const { adminAssignmentEnd, subscriptionMark } = await import('../../../../shared/planAssignment.js');
 const { useAiWalletSummary } = await import('@/hooks/useAiWalletSummary');
 
 const app = express();
@@ -171,6 +179,8 @@ beforeEach(() => {
   h.tables.length = 0;
   h.plans = [{ id: PLAN, name: 'Pro' }];
   h.rpcError = null;
+  h.subscription = undefined;
+  h.subscriptionError = null;
   h.entitlementChanged.mockClear();
   h.stripeVerify.mockReset();
   h.readAccountPayment.mockReset().mockResolvedValue(null);
@@ -270,6 +280,45 @@ describe('Super Admin → assign plan goes through simple billing', () => {
     expect((await call('POST', '/api/plans/admin/assign', { workspaceId: WS, planId: PLAN })).status).toBe(500);
     expect(sql()).toEqual(['billing_account_write_subscription']);
     expect(h.entitlementChanged).not.toHaveBeenCalled();
+  });
+});
+
+describe('Super Admin → assign and revoke replace only the subscription the admin was asked about', () => {
+  const stored = { plan_id: PLAN, status: 'active', current_period_start: '2026-12-01T08:00:00.123+00:00', current_period_end: '2027-01-01T08:00:00.123+00:00', trial_end: null };
+  const writes = () => h.rpcs.map((r) => r.name).filter((n) => n !== 'has_role');
+  const assign = (seen?: string | null) => call('POST', '/api/plans/admin/assign', { workspaceId: WS, planId: PLAN, seen });
+  const revoke = (seen?: string) => call('POST', '/api/plans/admin/revoke', { workspaceId: WS, seen });
+
+  it('409 SUBSCRIPTION_CHANGED, and nothing written, when another one is stored', async () => {
+    h.subscription = stored;
+    for (const seen of ['none', subscriptionMark({ ...stored, current_period_end: '2027-02-01T08:00:00Z' }), subscriptionMark({ ...stored, plan_id: 'other' })]) {
+      expect(await assign(seen)).toMatchObject({ status: 409, json: { error: 'SUBSCRIPTION_CHANGED' } });
+      expect(await revoke(seen)).toMatchObject({ status: 409, json: { error: 'SUBSCRIPTION_CHANGED' } });
+    }
+    h.subscription = null;
+    expect((await assign(subscriptionMark(stored))).status).toBe(409);
+    expect(writes()).toEqual([]);
+    expect(h.entitlementChanged).not.toHaveBeenCalled();
+  });
+
+  it('goes through when it is the same one, however its times are written, or when none runs', async () => {
+    h.subscription = stored;
+    expect((await assign(subscriptionMark({ ...stored, current_period_end: '2027-01-01T08:00:00.123Z' }))).status).toBe(200);
+    expect((await revoke(subscriptionMark(stored))).status).toBe(200);
+    h.subscription = null;
+    expect((await assign('none')).status).toBe(200);
+  });
+
+  it('a request that names none works as before; one whose subscription cannot be read is not acted on', async () => {
+    h.subscription = stored;
+    expect((await assign()).status).toBe(200);
+    expect((await assign(null)).status).toBe(200);
+    expect((await revoke()).status).toBe(200);
+    h.rpcs = [];
+    h.subscriptionError = { message: 'down' };
+    expect((await assign('none')).status).toBe(500);
+    expect((await revoke('none')).status).toBe(500);
+    expect(writes()).toEqual([]);
   });
 });
 

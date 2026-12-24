@@ -9,7 +9,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 
-const auth = vi.hoisted(() => ({ user: null as { id: string } | null, isLoading: false }));
+const auth = vi.hoisted(() => ({ user: null as { id: string } | null, isLoading: false, sessionEnded: false }));
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ ...auth, signIn: vi.fn() }) }));
 vi.mock('@/hooks/useAdmin', () => ({ useIsGlobalAdmin: () => ({ data: auth.user ? true : undefined, isLoading: false }) }));
 vi.mock('@/hooks/usePublicBranding', () => ({ usePlatformBrandingForLocale: () => null }));
@@ -24,7 +24,7 @@ const { RequireAuth } = await import('@/features/auth/RequireAuth');
 const { RequireAdmin } = await import('@/features/admin/RequireAdmin');
 const { default: LoginPage } = await import('@/pages/auth/LoginPage');
 
-afterEach(() => { cleanup(); auth.user = null; });
+afterEach(() => { cleanup(); auth.user = null; auth.sessionEnded = false; });
 
 function Where() {
   const { pathname, search, hash } = useLocation();
@@ -67,6 +67,40 @@ describe('a link opened while signed out', () => {
       expect(where()).toBe('/auth/login');
       view.unmount();
     }
+  });
+
+  describe('a session that ended by itself', () => {
+    const end = async (page: string) => {
+      auth.user = { id: 'u1' };
+      const view = render(app(page));
+      auth.user = null;
+      auth.sessionEnded = true;
+      await act(async () => { view.rerender(app(page)); });
+      return async (next: string) => {
+        auth.user = { id: next };
+        auth.sessionEnded = false;
+        await act(async () => { view.rerender(app(page)); });
+      };
+    };
+
+    it.each(['/acme/inbox?c=c1', '/admin/plans', '/app'])('is told on the sign-in page, and its page opens again for the same person: %s', async (page) => {
+      const signIn = await end(page);
+      expect(where()).toMatch(/^\/auth\/login/);
+      expect(screen.getByText(en.settings.errors.session)).toBeTruthy();
+      await signIn('u1');
+      expect(where()).toBe(page);
+    });
+
+    it('somebody else starts at their own panel', async () => {
+      const signIn = await end('/acme/inbox?c=c1');
+      await signIn('u2');
+      expect(where()).toBe('/app');
+    });
+  });
+
+  it('a link opened while signed out says nothing of an ended session', () => {
+    render(app('/acme/inbox'));
+    expect(screen.queryByText(en.settings.errors.session)).toBeNull();
   });
 
   it('the panel itself adds nothing to the address', () => {

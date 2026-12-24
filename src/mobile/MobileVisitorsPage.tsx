@@ -87,7 +87,7 @@ export default function MobileVisitorsPage() {
                 <span className={cn('h-2.5 w-2.5 rounded-full', DOT[v.status] || DOT.unknown)} />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[15px] font-semibold text-foreground">
+                <p dir="auto" className="truncate text-[15px] font-semibold text-foreground">
                   {v.contact?.name || v.contact?.email || t('visitors.unknownVisitor')}
                 </p>
                 <p className="truncate text-[13px] text-muted-foreground" dir="ltr">

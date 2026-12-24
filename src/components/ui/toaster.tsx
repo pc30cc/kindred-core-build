@@ -1,8 +1,10 @@
 import { useToast } from "@/hooks/use-toast";
+import { useToastRoom } from "@/components/ui/toast-room";
 import { Toast, ToastClose, ToastDescription, ToastProvider, ToastTitle, ToastViewport } from "@/components/ui/toast";
 
 export function Toaster() {
   const { toasts } = useToast();
+  const viewport = useToastRoom();
 
   return (
     <ToastProvider>
@@ -18,7 +20,7 @@ export function Toaster() {
           </Toast>
         );
       })}
-      <ToastViewport />
+      <ToastViewport ref={viewport} />
     </ToastProvider>
   );
 }

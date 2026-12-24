@@ -105,6 +105,9 @@ describe('the desk by role', { timeout: 30_000 }, () => {
     expect(answers()).toHaveLength(0);
     expect(declines()).toHaveLength(0);
     expect(screen.queryByRole('button', { name: en.callCenter.queue.acceptNow, hidden: true })).toBeNull();
+    // Nor are they asked to accept: a colleague can.
+    expect(screen.queryByText(en.callCenter.queue.mediaIdleHint)).toBeNull();
+    expect(screen.getByText(en.callCenter.queue.colleagueAnswers)).toBeTruthy();
   });
 
   it('an operator\'s Decline: off this desk only, said so, and it can be shown again', async () => {
@@ -189,7 +192,10 @@ describe('what the desk says of a call', { timeout: 30_000 }, () => {
     state.queue = [entry('c1', 'Sara Ahmadi', 'pending')];
     mount();
     await screen.findAllByText('Sara Ahmadi');
-    expect(screen.getByText(`Call recording: ${en.callCenter.rec.reason.platform_disabled}`)).toBeTruthy();
+    const chip = screen.getByText(`Call recording: ${en.callCenter.rec.reason.platform_disabled}`);
+    // A whole sentence goes on in a second line instead of out of the card.
+    expect(chip.className).toContain('whitespace-normal');
+    expect(chip.className).not.toContain('whitespace-nowrap');
     expect(document.querySelector('a[href^="tel:"]')?.getAttribute('href')).toBe('tel:09123456789');
   });
 });

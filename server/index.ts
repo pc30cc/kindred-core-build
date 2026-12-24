@@ -103,6 +103,7 @@ import { contactsRouter } from './routes/contacts.js';
 import { teamChatRouter } from './routes/teamChat.js';
 import { teamCallsRouter } from './routes/teamCalls.js';
 import { platformSupportRouter } from './routes/platformSupport.js';
+import { withChangeInProgress } from './services/auditLog.js';
 import { sourceSyncRunsInProcess, startInProcessSourceWorker } from './services/ai-agent/sourceWorker.js';
 import { startCallQueueTicker } from './services/calls/queueTicker.js';
 import { startStaleConnectingSweep } from './services/calls/staleConnectingSweep.js';
@@ -442,6 +443,10 @@ app.use((req, res, next) => {
     return parseJsonBody(req, res, next);
   });
 });
+
+// A Super Admin's change leaves one row in the change trail, the handler's own
+// or the general one (services/adminTrail.ts).
+app.use((req, _res, next) => withChangeInProgress(req, next));
 
 // ─── Routes with per-endpoint rate limiting ──────────────────────
 

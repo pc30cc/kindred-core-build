@@ -38,3 +38,13 @@ export function isolateBidi(text: string | null | undefined): string {
   if (!text) return '';
   return `${FSI}${text}${PDI}`;
 }
+
+/**
+ * A date (1405-10-03) or an amount with a Latin unit (0 MB), read from left
+ * to right inside a Persian line, where its parts would change places. Its
+ * digits stay the panel's: only what isolateBidi() marks keeps Latin ones
+ * (persian-digits.ts).
+ */
+export function isolateLtr(text: string | null | undefined): string {
+  return text ? `\u2066${text}\u2069` : '';
+}

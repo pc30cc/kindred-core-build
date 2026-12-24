@@ -42,7 +42,7 @@ vi.mock('../../../server/supabase.js', () => ({
         },
         then: (ok: (r: unknown) => unknown) => Promise.resolve({ data: [], error: null }).then(ok),
       };
-      for (const m of ['select', 'eq', 'is', 'in', 'order', 'limit', 'update', 'neq', 'not']) q[m] = () => q;
+      for (const m of ['select', 'eq', 'is', 'in', 'order', 'limit', 'update', 'upsert', 'neq', 'not']) q[m] = () => q;
       return q;
     },
   }),
@@ -69,7 +69,7 @@ const app = express();
 app.use((req, _res, next) => { Object.assign(req, { serverConfig: { corsOrigins: [] } }); next(); });
 app.use(express.json());
 app.use('/api/admin', adminRouter);
-const as = (method: 'post' | 'patch', path: string, body: object, who = ADMIN) =>
+const as = (method: 'post' | 'patch' | 'put', path: string, body: object, who = ADMIN) =>
   request(app)[method](`/api/admin${path}`).set('Authorization', `Bearer ${who}`).send(body);
 const profile = (body: object) => as('patch', `/users/${USER}/profile`, body);
 
@@ -86,10 +86,11 @@ describe('what a Super Admin did to an account', () => {
     ['blocked', () => as('post', '/block-user', { userId: USER, blocked: true }), {}],
     ['unblocked', () => as('post', '/block-user', { userId: USER, blocked: false }), {}],
     ['password_set', () => as('post', '/change-password', { userId: USER, newPassword: PASSWORD }), {}],
+    ['email_verified', () => as('post', `/users/${USER}/email-verification`, { verified: true }), {}],
     ['email_changed', () => profile({ email: 'other@example.com' }), { old_value: { email: 'p•••@example.com' }, new_value: { email: 'o•••@example.com' } }],
   ])('%s: one row, who and whom, and no secret', async (action, run, change) => {
     expect((await run()).status).toBe(200);
-    expect(state.audit).toEqual([{ workspace_id: null, user_id: ADMIN, action: `admin.user.${action}`, entity_type: 'user', entity_id: USER, ...change }]);
+    expect(state.audit).toEqual([{ workspace_id: null, user_id: ADMIN, action: `admin.user.${action}`, entity_type: 'user', entity_id: USER, ip_address: expect.any(String), ...change }]);
     expect(JSON.stringify(state.audit)).not.toMatch(/a-new-password-1|the-hash|one-time-token|person@|other@/);
   });
 
@@ -102,9 +103,27 @@ describe('what a Super Admin did to an account', () => {
     expect(state.audit).toEqual([]);
   });
 
+  it('nobody blocks their own account, nor the last admin', async () => {
+    const own = await as('post', '/block-user', { userId: ADMIN, blocked: true });
+    expect([own.status, own.body.code]).toEqual([409, 'cannot_block_self']);
+    state.rpcError = { message: 'last_platform_admin' };
+    const last = await as('post', '/block-user', { userId: USER, blocked: true });
+    expect([last.status, last.body.code]).toEqual([409, 'last_platform_admin']);
+    expect(state.audit).toEqual([]);
+  });
+
   it('a row that could not be written does not undo the action', async () => {
     state.auditError = { message: 'full' };
     expect((await as('post', '/block-user', { userId: USER, blocked: true })).body).toEqual({ success: true, blocked: true });
+  });
+});
+
+describe('a value the account cannot have', () => {
+  it('a number too short to be one, a name too long: a code, and the field', async () => {
+    const phone = await as('put', `/users/${USER}/phone`, { phone: '12', country: 'TR' });
+    expect([phone.status, phone.body]).toEqual([400, { error: 'phone_invalid' }]);
+    const name = await profile({ full_name: 'x'.repeat(5000) });
+    expect([name.status, name.body.fields]).toEqual([400, [expect.objectContaining({ field: 'full_name', code: 'too_long' })]]);
   });
 });
 

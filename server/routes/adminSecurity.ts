@@ -72,6 +72,9 @@ adminSecurityRouter.post('/blocked-ips', async (req, res) => {
   // One address, not a range: a range would be listed and block nobody.
   const ip = normalizeIp(parsed.data.ip);
   if (!ip) return res.status(400).json({ error: 'invalid_ip' });
+  // The address this request comes from (as ipBlockMiddleware reads it):
+  // blocking it would shut out the admin who asks.
+  if (ip === normalizeIp(req.ip || req.socket.remoteAddress)) return res.status(409).json({ error: 'cannot_block_own_ip' });
   const sb = getServiceClient(serverConfigOf(req));
   const { error } = await sb.from('ip_blocklist').insert({
     ip_address: ip,

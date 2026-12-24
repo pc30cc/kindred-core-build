@@ -316,6 +316,23 @@ describe('GET /:workspaceId/contacts/:contactId/calls — tenant isolation', () 
     expect((res.json.calls as Row[]).map((c) => c.id)).toEqual(['call1']);
   });
 
+  it('the wait is worked out from the call\'s own times: until the answer, else until its end, none while it waits', async () => {
+    const made = '2026-01-02T10:00:00.000Z';
+    const at = (seconds: number) => new Date(Date.parse(made) + seconds * 1000).toISOString();
+    const row = (id: string, times: Row) => ({ id, workspace_id: WS_A, context_type: 'conversation', context_id: 'c1', assigned_agent_id: null, created_at: made, wait_seconds: 0, ...times });
+    db.call_sessions = [
+      row('answered', { state: 'ended', started_at: at(95), connected_at: at(97), ended_at: at(200) }),
+      row('connected', { state: 'active', connected_at: at(12) }),
+      // Its room was opened anew during the call.
+      row('reopened', { state: 'active', started_at: at(600), connected_at: at(20) }),
+      row('missed', { state: 'missed', ended_at: at(45) }),
+      row('waiting', { state: 'ringing' }),
+    ];
+    const res = await call('GET', `/api/workspace-integrations/${WS_A}/contacts/contact-1/calls`, 'owner-a-token');
+    expect(Object.fromEntries((res.json.calls as Row[]).map((c) => [c.id, c.wait_seconds])))
+      .toEqual({ answered: 95, connected: 12, reopened: 20, missed: 45, waiting: null });
+  });
+
   it('a contact belonging to a DIFFERENT workspace 404s, even under a valid workspaceId the caller owns', async () => {
     const res = await call('GET', `/api/workspace-integrations/${WS_A}/contacts/contact-x/calls`, 'owner-a-token');
     expect(res.status).toBe(404);

@@ -143,20 +143,21 @@ export function UserMenu() {
           <p className="max-w-[150px] truncate text-sm font-bold text-foreground">
             {(t('nav.userProfile') as string) || 'User profile'}
           </p>
-          <p className="max-w-[150px] truncate text-[11px] text-muted-foreground">{userName}</p>
+          <p dir="auto" className="max-w-[150px] truncate text-[11px] text-muted-foreground">{userName}</p>
         </div>
         <ChevronDown strokeWidth={3} className={cn('h-6 w-6 text-foreground transition-transform', open && 'rotate-180')} />
       </button>
 
       {open && (
-        <div className="absolute end-0 top-full z-50 mt-2 max-h-[75vh] w-[300px] overflow-y-auto rounded-xl border border-border bg-popover py-1 shadow-2xl animate-fade-in">
+        <div className="absolute end-0 top-full z-50 mt-2 flex max-h-[75vh] w-[300px] flex-col overflow-hidden rounded-xl border border-border bg-popover shadow-2xl animate-fade-in lg:max-h-[calc(100dvh-6rem)]">
+          <div data-account-menu-list className="min-h-0 flex-1 overflow-y-auto py-1">
           <div className="flex items-center gap-3 border-b border-border px-4 py-3">
             <Avatar className="h-10 w-10 shrink-0">
               {userAvatarUrl ? <AvatarImage src={userAvatarUrl} alt={userName} /> : null}
               <OperatorAvatarFallback />
             </Avatar>
             <div className="min-w-0">
-              <p className="truncate text-sm font-bold text-foreground">{userName}</p>
+              <p dir="auto" className="truncate text-sm font-bold text-foreground">{userName}</p>
               <p className="truncate text-xs text-muted-foreground" dir="ltr">{userEmail}</p>
             </div>
           </div>
@@ -243,16 +244,19 @@ export function UserMenu() {
               <span>{t('onboarding.menu')}</span>
             </button>
           )}
+          </div>
 
-          <div className="my-1 border-t border-border" />
-
-          <button
-            onClick={() => { setOpen(false); signOut(); }}
-            className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-destructive transition-colors hover:bg-destructive/10"
-          >
-            <LogOut className="h-5 w-5" />
-            <span>{t('auth.logout')}</span>
-          </button>
+          {/* Under the part that scrolls: always in sight, however long the list. */}
+          <div className="shrink-0 border-t border-border py-1">
+            <button
+              type="button"
+              onClick={() => { setOpen(false); signOut(); }}
+              className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-destructive transition-colors hover:bg-destructive/10"
+            >
+              <LogOut className="h-5 w-5" />
+              <span>{t('auth.logout')}</span>
+            </button>
+          </div>
         </div>
       )}
     </div>

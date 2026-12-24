@@ -16,6 +16,8 @@ import { resolveCurrentUserId, sendUnresolvedUser } from './shared.js';
 import { getServiceClient } from '../../supabase.js';
 import { readRows } from '../../lib/pagedRows.js';
 import { publishCacheInvalidation } from '../../lib/cacheBus.js';
+import { recordAdminChange } from '../../services/auditLog.js';
+import { watchAdminRequest } from '../../services/adminTrail.js';
 import { getMonitoringCollector } from '../../services/observability/collector/index.js';
 import { aiWalletRate } from '../../services/billing/account/aiPacks.js';
 import { canAccessAiAgentPlatformPagesServer } from '../../services/ai-agent/customerSafe.js';
@@ -126,6 +128,13 @@ platformRouter.patch('/platform/settings', async (req: Request, res: Response) =
       parsed.data,
       userId,
     );
+    // Saved, so this is a platform admin (the service asks): the change trail,
+    // as for the routes behind requirePlatformAdmin.
+    watchAdminRequest(req, res, userId);
+    await recordAdminChange(config, getServiceClient(config), {
+      actorId: userId, ip: req.ip, action: 'admin.ai_agent.updated', entityType: 'platform_ai_agent_settings',
+      before: { ...previous, metadata: undefined }, after: { ...settings, metadata: undefined },
+    });
     // Every widget's AI snapshot depends on these switches, on every node.
     publishCacheInvalidation(['all']);
     // Only a genuine OFF → ON transition re-arms deferred indexing for every

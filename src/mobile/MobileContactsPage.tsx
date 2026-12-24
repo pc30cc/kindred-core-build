@@ -72,7 +72,7 @@ export default function MobileContactsPage() {
               >
                 <ContactAvatar name={c.name} email={c.email} avatarUrl={c.avatar_url} size="md" />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[16px] font-semibold text-foreground">
+                  <p dir="auto" className="truncate text-[16px] font-semibold text-foreground">
                     {getDisplayName(c, displayT, undefined, locale)}
                   </p>
                   <p className="truncate text-[13px] text-muted-foreground" dir="ltr">

@@ -264,7 +264,25 @@ suite('289c — the operator notification emails (real PostgreSQL, real email co
       provider.sent.length = 0;
       await q(`DELETE FROM public.notification_email_jobs`);
 
-      const res = await request(a).post('/api/admin/notification-email/announce').send({ title: 'New inbox', body: 'Line one\n<script>x</script>' });
+      // Tried first: the same mail to its author alone, nothing queued or written down.
+      const typed = { title: 'New inbox', body: 'Line one\n<script>x</script>' };
+      const [author] = await q(`SELECT email FROM public.profiles WHERE id = $1`, [admin]);
+      expect((await request(a).post('/api/admin/notification-email/announce/test').send(typed)).body).toEqual({ sent_to: author.email });
+      expect(provider.sent.map((mail) => mail.to)).toEqual([author.email]);
+      expect(provider.sent[0].html).toContain('Line one<br>&lt;script&gt;x&lt;/script&gt;');
+      for (const table of ['notification_email_announcements', 'notification_email_jobs']) {
+        expect(await q(`SELECT count(*)::int AS n FROM public.${table}`)).toEqual([{ n: 0 }]);
+      }
+      provider.sent.length = 0;
+      // The number asked about is the number it is queued for below.
+      const recipients = async () => (await request(a).get('/api/admin/notification-email/announce/recipients')).body;
+      expect(await recipients()).toEqual({ count: 3 });
+      await q(`INSERT INTO public.user_email_notification_prefs (user_id, product_updates) VALUES ($1, false)
+               ON CONFLICT (user_id) DO UPDATE SET product_updates = false`, [agent]);
+      expect(await recipients()).toEqual({ count: 2 });
+      await q(`UPDATE public.user_email_notification_prefs SET product_updates = true WHERE user_id = $1`, [agent]);
+
+      const res = await request(a).post('/api/admin/notification-email/announce').send(typed);
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ queued: true, announcement: { status: 'sending', recipients_queued: 0 } });
       // Its author is the Super Admin who sent it.

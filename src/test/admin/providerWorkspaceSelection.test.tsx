@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
@@ -36,7 +37,7 @@ function renderWorkspace(qc: QueryClient) {
   render(
     <QueryClientProvider client={qc}>
       <I18nProvider initialLocale="en" initialTranslations={en}>
-        <AdminProviderWorkspace type="ai" />
+        <MemoryRouter><AdminProviderWorkspace type="ai" /></MemoryRouter>
       </I18nProvider>
     </QueryClientProvider>,
   );

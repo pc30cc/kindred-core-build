@@ -53,6 +53,11 @@ function IncomingCard({ session, ctx }: { session: TeamCallSession; ctx: TeamCal
   const name = peerDisplayName(session.peer, t('teamCall.colleague'));
   const video = session.channel === 'video';
   const title = t(video ? 'teamCall.incomingVideo' : 'teamCall.incomingVoice');
+  // Three buttons take their words' width and go on in a second row; two share one.
+  const button = cn(
+    'inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-full px-4 text-sm font-semibold transition-colors',
+    video ? 'flex-auto' : 'flex-1',
+  );
   // On screen: this tab rang. The caller hears "Ringing…" from the first
   // phone or tab of this member that says so (`rang`, once per call).
   const ringId = session.call?.id ?? null;
@@ -78,7 +83,7 @@ function IncomingCard({ session, ctx }: { session: TeamCallSession; ctx: TeamCal
           <PeerAvatar session={session} className="relative h-14 w-14" />
         </div>
         <div className="min-w-0 flex-1">
-          <p id="team-call-ring-name" className="truncate text-[15px] font-semibold">{name}</p>
+          <p id="team-call-ring-name" dir="auto" className="truncate text-[15px] font-semibold">{name}</p>
           <p id="team-call-ring-kind" className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
             {video ? <Video className="h-3.5 w-3.5" aria-hidden="true" /> : <Phone className="h-3.5 w-3.5" aria-hidden="true" />}
             {title}
@@ -89,7 +94,7 @@ function IncomingCard({ session, ctx }: { session: TeamCallSession; ctx: TeamCal
         <button
           type="button"
           onClick={() => { void ctx.decline(); }}
-          className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-full bg-destructive px-4 text-sm font-semibold text-destructive-foreground transition-colors hover:bg-destructive/90"
+          className={cn(button, 'bg-destructive text-destructive-foreground hover:bg-destructive/90')}
         >
           <PhoneOff className="h-4 w-4" aria-hidden="true" />
           {t('teamCall.decline')}
@@ -98,7 +103,7 @@ function IncomingCard({ session, ctx }: { session: TeamCallSession; ctx: TeamCal
           <button
             type="button"
             onClick={() => { void ctx.answer(false); }}
-            className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-full border border-border bg-secondary px-4 text-sm font-semibold text-foreground transition-colors hover:bg-secondary/80"
+            className={cn(button, 'border border-border bg-secondary text-foreground hover:bg-secondary/80')}
           >
             <Phone className="h-4 w-4" aria-hidden="true" />
             {t('teamCall.answerWithoutVideo')}
@@ -110,7 +115,7 @@ function IncomingCard({ session, ctx }: { session: TeamCallSession; ctx: TeamCal
         <button
           type="button"
           onClick={() => { void ctx.answer(true); }}
-          className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-600/90"
+          className={cn(button, 'bg-emerald-600 text-white hover:bg-emerald-600/90')}
         >
           {video ? <Video className="h-4 w-4" aria-hidden="true" /> : <Phone className="h-4 w-4" aria-hidden="true" />}
           {video ? t('teamCall.answerVideo') : t('teamCall.answer')}
@@ -306,7 +311,7 @@ function CallWindow({ session, ctx }: { session: TeamCallSession; ctx: TeamCallC
       <div className="flex items-center gap-3 px-3 py-2.5">
         <PeerAvatar session={session} className="h-10 w-10" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[13.5px] font-semibold">{name}</p>
+          <p dir="auto" className="truncate text-[13.5px] font-semibold">{name}</p>
           <p className="flex items-center gap-1.5 truncate text-[12px] text-muted-foreground" aria-live="polite">
             {(session.phase === 'answering' || session.phase === 'connecting' || session.phase === 'placing') && (
               <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />

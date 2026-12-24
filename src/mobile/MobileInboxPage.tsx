@@ -202,6 +202,7 @@ export default function MobileInboxPage() {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline gap-2">
                       <span
+                        dir="auto"
                         className={cn(
                           'truncate text-[16px] text-foreground',
                           unread > 0 ? 'font-bold' : 'font-semibold',

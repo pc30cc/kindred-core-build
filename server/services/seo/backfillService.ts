@@ -46,6 +46,8 @@ export interface BackfillCrawlResult {
 export interface BackfillRunResult {
   crawlsProcessed: number;
   crawlsRemaining: number;
+  /** Pages recorded in the crawls of this pass. */
+  observationsCreated: number;
   results: BackfillCrawlResult[];
 }
 
@@ -309,7 +311,7 @@ export async function runCanonicalBackfill(config: ServerConfig, maxCrawls = 5):
   const results: BackfillCrawlResult[] = [];
   for (const crawl of pending.slice(0, Math.min(Math.max(maxCrawls, 1), 25))) results.push(await backfillCrawl(config, crawl));
   const converted = results.filter((r) => r.status === 'completed').length;
-  return { crawlsProcessed: results.length, crawlsRemaining: pending.length - converted, results };
+  return { crawlsProcessed: results.length, crawlsRemaining: pending.length - converted, observationsCreated: results.reduce((sum, r) => sum + r.observationsCreated, 0), results };
 }
 
 /** Read-only parity/validation report used before trusting canonical reads. */

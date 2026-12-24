@@ -40,7 +40,7 @@ interface Engine {
   getState(): { state: string; micEnabled: boolean } & Obj;
   on(e: string, fn: Fn): void;
 }
-interface Win { LivekitClient?: unknown; eval(src: string): void; document: Document; __gs_call_sdk_url: string; __gs_call: { engine: Engine; isActive(): boolean } }
+interface Win { LivekitClient?: unknown; setTimeout: unknown; clearTimeout: unknown; eval(src: string): void; document: Document; __gs_call_sdk_url: string; __gs_call: { engine: Engine; isActive(): boolean } }
 
 /** A step a test finishes by hand: the browser's prompt, the handshake. */
 function gate() {
@@ -116,7 +116,7 @@ function boot(ctl: Ctl = {}) {
   engine.on('error', (e) => seen.push('error:' + (e as { code: string }).code));
   const tags = () => Array.from(win.document.querySelectorAll<HTMLScriptElement>('script[data-gs-livekit-sdk]'));
   return {
-    engine, rooms, seen, tags,
+    win, engine, rooms, seen, tags,
     isActive: () => win.__gs_call.isActive(),
     page: (event: string) => { dom.window.dispatchEvent(new (dom.window.Event)(event)); },
     /** The SDK's file arrives (with or without its global), or fails. */
@@ -351,5 +351,35 @@ describe('the other side of the call', () => {
     room.remoteParticipants.set('op', { trackPublications: new Map([['a', pub('audio', true)]]) });
     room.emit('ParticipantConnected', {});
     expect(last()).toMatchObject({ peer: 'in', muted: true, cameraOff: true });
+  });
+
+  it('without a microphone in the 6 s it has to open, reads as muted until one comes', async () => {
+    const { h, room, last } = await connected();
+    // The engine's own timers, run by hand.
+    let due: { fn: () => void; ms: number } | null = null;
+    h.win.setTimeout = (fn: () => void, ms: number) => { due = { fn, ms }; return 1; };
+    h.win.clearTimeout = () => { due = null; };
+    const pubs = new Map<string, Obj>();
+    room.remoteParticipants.set('op', { trackPublications: pubs });
+    room.emit('ParticipantConnected', {});
+    expect(last()).toMatchObject({ peer: 'in', muted: false });
+    expect(due!.ms).toBe(6000);
+    due!.fn();
+    expect(last()).toMatchObject({ peer: 'in', muted: true });
+
+    const mic = pub('audio');
+    pubs.set('a', mic);
+    room.emit('TrackSubscribed', mic.track, mic, {});
+    expect(last()).toMatchObject({ muted: false, sound: true });
+    expect(due).toBeNull();
+
+    // Gone before the time is up: nobody is there to be muted.
+    pubs.clear();
+    room.emit('TrackUnsubscribed', mic.track, mic, {});
+    expect(due).not.toBeNull();
+    room.remoteParticipants.clear();
+    room.emit('ParticipantDisconnected', {});
+    expect(due).toBeNull();
+    expect(last()).toMatchObject({ peer: 'left', muted: false });
   });
 });

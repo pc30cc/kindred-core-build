@@ -577,7 +577,7 @@ export default function ContactsPage() {
                               size="sm"
                             />
                             <span className="min-w-0 md:max-w-[155px] 2xl:max-w-[260px]">
-                              <span className="block truncate font-medium text-foreground">{name}</span>
+                              <span dir="auto" className="block truncate font-medium text-foreground ltr:text-left rtl:text-right">{name}</span>
                               {phone && c.email && (
                                 <span data-phone-email dir="ltr" className="block truncate text-xs text-muted-foreground rtl:text-right" data-latin-digits="">{c.email}</span>
                               )}

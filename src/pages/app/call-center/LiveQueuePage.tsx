@@ -44,10 +44,12 @@ import {
 import { cn } from '@/lib/utils';
 import { copyText } from '@/lib/clipboard';
 import { Link, useParams } from 'react-router-dom';
-import { callsPutAway, keepCallsPutAway } from '@/features/calls/deskCallMemory';
+import { callsPutAway, handOverOffer, keepCallsPutAway } from '@/features/calls/deskCallMemory';
 import { DeskCallConsole } from '@/features/calls/DeskCallConsole';
+import { CallGoesOnWith, handOverOf } from '@/features/calls/handOver';
 import { DeskCallSlot, useDeskCall } from '@/features/calls/DeskCallContext';
 import { useAuth } from '@/features/auth/AuthContext';
+import { isWorkspaceAdmin, useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 import { useTranslation } from '@/i18n';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { contactDisplayName } from '@/lib/contact-display';
@@ -106,7 +108,8 @@ function RecordingBadge({
   }
 
   return (
-    <StatusChip tone={tone} icon={Disc} pulse={state === 'recording'}>
+    // The reason may be a whole sentence: it goes on in a second line.
+    <StatusChip tone={tone} icon={Disc} pulse={state === 'recording'} className="max-w-full whitespace-normal rounded-2xl text-start">
       {label}
     </StatusChip>
   );
@@ -263,6 +266,7 @@ export default function LiveQueuePage() {
   // older backend says nothing, and refuses what it must.
   const { data: caps } = useCallCenterCapabilities(workspace?.id);
   const mayOperate = caps?.viewer_may_operate !== false;
+  const { data: role } = useWorkspaceRole(workspace?.id);
   const mayDeclineForAll = caps?.viewer_may_decline_for_all !== false;
   const { call: deskCall, wrapUp, start: startCall, closeWrapUp, leaveWrapUp } = useDeskCall();
   const accepted = deskCall?.workspaceId === workspace?.id ? deskCall : null;
@@ -286,11 +290,13 @@ export default function LiveQueuePage() {
    */
   const wholeQueue = useMemo(() => [...(data?.handed_over || []), ...(data?.queue || [])], [data]);
   // Waiting calls this operator declined, where a Decline is theirs alone
-  // (`mayDeclineForAll`): off this desk, still ringing for the others. A call
-  // handed over later is news of its own.
+  // (`mayDeclineForAll`), and hand-overs they refused: off this desk, still
+  // ringing for the others. A call handed over later is news of its own.
   const [putAway, setPutAway] = useState(callsPutAway);
   const rawQueue = useMemo(
-    () => wholeQueue.filter((q) => !!q.accepted_at || !putAway.includes(q.call_session_id)),
+    () => wholeQueue.filter((q) => !putAway.includes(
+      q.accepted_at ? handOverOffer(q.call_session_id, q.last_routing_at) : q.call_session_id,
+    )),
     [wholeQueue, putAway],
   );
   const awayCount = wholeQueue.length - rawQueue.length;
@@ -485,8 +491,11 @@ export default function LiveQueuePage() {
       return;
     }
     setBusy(callId);
+    const refused = data?.handed_over?.find((q) => q.call_session_id === callId);
     try {
-      await callCenterApi.rejectCall(workspace.id, callId);
+      const { offered_since: since } = await callCenterApi.rejectCall(workspace.id, callId);
+      // The offer they refused, and the one the others have from now on.
+      if (refused) putCallsAway([...putAway, ...[refused.last_routing_at, since].filter(Boolean).map((at) => handOverOffer(callId, at))]);
       qc.invalidateQueries({ queryKey: ['call-center'] });
     } catch (e: unknown) {
       toast({
@@ -519,6 +528,10 @@ export default function LiveQueuePage() {
   /** The selected call is in progress and was handed over: this operator may take it. */
   const handedOverToMe = isActive && accepted?.callId !== detail.call.id
     && rawQueue.some((q) => q.call_session_id === detail.call.id && !!q.accepted_at);
+  // It goes on without this operator: they handed it over, or a colleague has
+  // it. Nothing here moves or ends it (a lead may end it from the call log).
+  const goesOnElsewhere = isActive && ((!!detail.call.assigned_agent_id && detail.call.assigned_agent_id !== user?.id)
+    || !!handOverOf(detail.call, detail.events, user?.id));
   const canAnswer = !!detail && mayOperate && (detail.call.state === 'pending' || handedOverToMe);
 
   const visitorLabel = detail
@@ -539,7 +552,7 @@ export default function LiveQueuePage() {
       <Panel
         flush
         // On a phone the calls come first: the numbers follow them.
-        className={cn('relative overflow-hidden border-border/60', (rawQueue.length > 0 || callToReturnTo || accepted) && 'max-md:order-last')}
+        className={cn('relative overflow-hidden border-border/60', (rawQueue.length > 0 || callToReturnTo || pinnedCallId) && 'max-md:order-last')}
       >
         <div className="pointer-events-none absolute -top-16 -end-10 h-40 w-40 rounded-full bg-primary/15 blur-3xl" />
         <div className="relative flex flex-wrap items-center gap-x-4 gap-y-2 p-3">
@@ -671,7 +684,7 @@ export default function LiveQueuePage() {
             {callToReturnTo && (
               <div role="status" data-return-to-call className="space-y-2 rounded-xl border border-warning/40 bg-warning/10 p-3">
                 <div className="text-xs font-semibold">{t('callCenter.desk.callStillOn')}</div>
-                <div className="truncate text-sm font-medium">
+                <div dir="auto" className="truncate text-sm font-medium">
                   {callToReturnTo.visitor_name || callToReturnTo.visitor_email || callToReturnTo.visitor_phone
                     || t('callCenter.common.anonymousVisitor')}
                 </div>
@@ -699,7 +712,7 @@ export default function LiveQueuePage() {
                 icon={Headphones}
                 title={t('callCenter.queue.noCallsWaiting')}
                 hint={t('callCenter.queue.noCallsHint')}
-                action={
+                action={isWorkspaceAdmin(role) ? (
                   <>
                     <Button asChild size="sm" variant="outline">
                       <Link to={`${base}/install`}>{t('callCenter.queue.installWidget')}</Link>
@@ -708,7 +721,7 @@ export default function LiveQueuePage() {
                       <Link to={`${base}/settings`}>{t('callCenter.queue.openSettings')}</Link>
                     </Button>
                   </>
-                }
+                ) : undefined}
               />
             )}
             {!isLoading && queue.length === 0 && rawQueue.length > 0 && (
@@ -777,7 +790,7 @@ export default function LiveQueuePage() {
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <div className="truncate text-sm font-medium">{name}</div>
+                          <div dir="auto" className="truncate text-sm font-medium">{name}</div>
                           <span className="ms-auto rounded bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
                             #{idx + 1}
                           </span>
@@ -807,12 +820,12 @@ export default function LiveQueuePage() {
                           )}
                         </div>
                         {c?.subject && (
-                          <div className="mt-1 truncate text-[11px] text-muted-foreground">{c.subject}</div>
+                          <div dir="auto" className="mt-1 truncate text-[11px] text-muted-foreground">{c.subject}</div>
                         )}
                         {c?.page_title && (
                           <div className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-muted-foreground">
                             <Globe className="h-2.5 w-2.5 shrink-0" />
-                            <span className="truncate">{c.page_title}</span>
+                            <span dir="auto" className="truncate">{c.page_title}</span>
                           </div>
                         )}
                         <div className="mt-0.5 truncate">
@@ -858,7 +871,7 @@ export default function LiveQueuePage() {
         </Panel>
 
         {/* ── The call ───────────────────────────────────────────────── */}
-        <div className={cn('min-h-0 space-y-3 overflow-y-auto', accepted && 'max-lg:order-first')}>
+        <div className={cn('min-h-0 min-w-0 space-y-3 lg:overflow-y-auto', pinnedCallId && 'max-lg:order-first')}>
           {!detail ? !accepted && (
             <Panel flush className="border-dashed">
               <EmptyState
@@ -904,7 +917,7 @@ export default function LiveQueuePage() {
                     <div className="line-clamp-2 break-words text-xl font-semibold leading-tight">{visitorLabel}</div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                       {detail.call.visitor_email && (
-                        <span className="inline-flex min-w-0 max-w-full items-center gap-1"><Mail className="h-3 w-3 shrink-0" /><span className="truncate" title={detail.call.visitor_email}>{detail.call.visitor_email}</span></span>
+                        <span className="inline-flex min-w-0 max-w-full items-center gap-1"><Mail className="h-3 w-3 shrink-0" /><span dir="ltr" className="truncate" title={detail.call.visitor_email}>{detail.call.visitor_email}</span></span>
                       )}
                       {detail.call.visitor_phone && (
                         <span className="inline-flex items-center gap-1"><Smartphone className="h-3 w-3" />{detail.call.visitor_phone}</span>
@@ -954,7 +967,7 @@ export default function LiveQueuePage() {
                         </Button>
                       </>
                     )}
-                    {mayOperate && isActive && !handedOverToMe && !(accepted && accepted.callId === detail.call.id) && (
+                    {mayOperate && !goesOnElsewhere && isActive && !handedOverToMe && !(accepted && accepted.callId === detail.call.id) && (
                       <>
                         <TransferCallDialog
                           workspaceId={workspace?.id}
@@ -977,7 +990,10 @@ export default function LiveQueuePage() {
                   <SectionHeading
                     icon={FileText}
                     title={t('callCenter.desk.wrapUp')}
-                    hint={t('callCenter.desk.wrapUpHint')}
+                    hint={goesOnElsewhere
+                      ? <CallGoesOnWith workspaceId={workspace?.id} call={detail.call} events={detail.events} me={user?.id} />
+                      // Still theirs, open on another device: nothing is over.
+                      : isActive ? undefined : t('callCenter.desk.wrapUpHint')}
                     action={
                       <Button size="sm" variant="ghost" onClick={closeWrapUp}>
                         {t('callCenter.desk.closeWrapUp')}
@@ -988,7 +1004,9 @@ export default function LiveQueuePage() {
                 </Panel>
               ) : (
                 <Panel className="border-dashed bg-muted/20">
-                  <SectionHeading
+                  {!mayOperate ? (
+                    <SectionHeading icon={Headphones} tone="neutral" title={t('callCenter.queue.colleagueAnswers')} />
+                  ) : <SectionHeading
                     icon={AlertTriangle}
                     tone="warning"
                     title={t('callCenter.queue.mediaIdle')}
@@ -1000,7 +1018,7 @@ export default function LiveQueuePage() {
                         </Button>
                       ) : undefined
                     }
-                  />
+                  />}
                 </Panel>
               )}
             </>
@@ -1031,7 +1049,7 @@ export default function LiveQueuePage() {
                         <div className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">{t('callCenter.queue.email')}</div>
                         <div className="group flex items-center gap-1.5 text-sm">
                           <Mail className="h-3.5 w-3.5 text-muted-foreground" />
-                          <a href={`mailto:${detail.call.visitor_email}`} className="truncate hover:underline">{detail.call.visitor_email}</a>
+                          <a href={`mailto:${detail.call.visitor_email}`} dir="ltr" className="truncate hover:underline">{detail.call.visitor_email}</a>
                           <CopyButton text={detail.call.visitor_email} />
                         </div>
                       </div>
@@ -1068,7 +1086,7 @@ export default function LiveQueuePage() {
                         {/* The title is the visitor's to write: plain text. The
                             link reads where it really goes (visitorPageUrl.ts). */}
                         {selectedPage && detail.call.page_title && (
-                          <div className="truncate text-sm">{detail.call.page_title}</div>
+                          <div dir="auto" className="truncate text-sm">{detail.call.page_title}</div>
                         )}
                         {selectedPage && (
                           <div className="flex items-center gap-1.5 text-sm">
@@ -1133,7 +1151,7 @@ export default function LiveQueuePage() {
                 </TabsContent>
 
                 <TabsContent value="notes" className="m-0">
-                  <CallNotesPanel workspaceId={workspace?.id} callId={detail.call.id} />
+                  <CallNotesPanel workspaceId={workspace?.id} callId={detail.call.id} readOnly={!mayOperate} />
                 </TabsContent>
               </div>
             </Tabs>

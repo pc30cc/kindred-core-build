@@ -38,7 +38,8 @@ function Row({ icon, label, children }: { icon: React.ReactNode; label: string; 
     <div className="flex items-center gap-2.5 px-3 py-2.5">
       <span className="text-primary shrink-0">{icon}</span>
       <span className="text-[11.5px] text-muted-foreground shrink-0">{label}</span>
-      <span className="text-[12.5px] font-medium text-foreground truncate ms-auto">{children}</span>
+      {/* A long value goes on in a second line: a sentence is never cut. */}
+      <span className="text-[12.5px] font-medium text-foreground ms-auto min-w-0 text-end [overflow-wrap:anywhere]">{children}</span>
     </div>
   );
 }
@@ -89,7 +90,7 @@ export function VisitorNetworkCard({
       <Row icon={<Network className="w-4 h-4" />} label={t('visitors.ipAddress') || 'IP'}>
         {ip.locked ? (
           <span className="inline-flex items-center gap-1 text-muted-foreground">
-            <Lock className="w-3 h-3" />
+            <Lock className="w-3 h-3 shrink-0" />
             {t('visitors.ipPlanLocked') || 'Not available on your plan'}
           </span>
         ) : (
@@ -107,7 +108,7 @@ export function VisitorNetworkCard({
               loading="lazy"
               width={18}
               height={12}
-              className="h-3 w-[18px] rounded-[2px] object-cover ring-1 ring-black/10"
+              className="h-3 w-[18px] shrink-0 rounded-[2px] object-cover ring-1 ring-black/10"
             />
           ) : geo.country_code ? `${flagEmoji(geo.country_code)} ` : null}
           {localizedCountry || '—'}

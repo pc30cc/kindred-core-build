@@ -186,6 +186,13 @@
   }
 
   /**
+   * The way the widget's own sentences read. One with a name in it (an
+   * invitation, a join) says so itself: read by its first letter, a Latin
+   * name at the front would turn a Persian sentence around.
+   */
+  function widgetDir(ctx) { return /^fa/i.test(ctx.locale || '') ? 'rtl' : 'ltr'; }
+
+  /**
    * mm:ss (hh:mm:ss from an hour) in the locale's digits, as the row's own
    * time label reads (Persian digits in fa). Without Intl: plain digits.
    */
@@ -3329,7 +3336,8 @@
       setTimeout(function () { if (toastEl && !toastEl.classList.contains('visible')) toastEl.style.display = 'none'; }, 220);
       if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
     }
-    function showToast(senderName, preview) {
+    /** `own`: the preview is a sentence of the widget's own (a call invitation, a file), not what someone wrote. */
+    function showToast(senderName, preview, own) {
       // Never show toast while panel is open (user is already looking at chat).
       if (shellStore.get().isOpen) return;
       ensureToastEl();
@@ -3339,8 +3347,10 @@
       if (msg.length > 90) msg = msg.slice(0, 87) + '…';
       toastEl.innerHTML =
         '<div class="gs-toast-title" dir="auto">' + Util.escapeHtml(name) + '</div>' +
-        '<div class="gs-toast-body" dir="auto">' + Util.escapeHtml(msg) + '</div>';
-      toastEl.dir = /^fa/i.test(ctx.locale || '') ? 'rtl' : 'ltr';
+        // Someone's own words read by their first letter; the widget's
+        // sentence reads as the widget, whatever letter a name in it begins with.
+        '<div class="gs-toast-body"' + (own ? '' : ' dir="auto"') + '>' + Util.escapeHtml(msg) + '</div>';
+      toastEl.dir = widgetDir(ctx);
       toastEl.style.display = 'block';
       // Above an open nudge, never on it (its offset counts up from the corner).
       var nudge = toastEl.parentNode.querySelector('.smart-nudge:not([hidden]):not(.leaving)');
@@ -4197,6 +4207,7 @@
             id: m.reply_to.id,
             text: m.reply_to.kind ? systemRowText(t, ctx.locale, m.reply_to.kind, m.reply_to.meta) : m.reply_to.text,
             senderType: m.reply_to.sender_type,
+            dir: m.reply_to.kind ? widgetDir(ctx) : 'auto',
           } : null,
         };
         // In the server's order, whatever order rows come in: what a history
@@ -4257,8 +4268,51 @@
       return Presentation.routingOutcomeRowHtml(msg);
     }
 
+    // `expires_at` is the server's time, and a renderer counts on the device's
+    // clock: it is handed the same moment on that one.
+    function onDeviceClock(at) {
+      var bus = window.__gs_token;
+      var ahead = bus && bus.now ? bus.now() - Date.now() : 0;
+      var ms = new Date(at).getTime() - ahead;
+      return ahead && isFinite(ms) ? new Date(ms).toISOString() : at;
+    }
+
     function renderCallInvitationCard(msg) {
       return Presentation.callInvitationCardHtml(msg);
+    }
+
+    // An open invitation counts down while its card is on screen: one timer
+    // for every template, writing only the time (nothing is drawn again, and
+    // the line is no live region, so a screen reader is not told each second).
+    // At zero the card says what an expired invitation says.
+    var inviteTimer = null;
+    function countInvitations(body) {
+      if (inviteTimer || !body.querySelector('[data-ci-card].ci-status-pending')) return;
+      inviteTimer = setInterval(function () {
+        var cards = body.isConnected ? body.querySelectorAll('[data-ci-card].ci-status-pending') : [];
+        if (!cards.length) { clearInterval(inviteTimer); inviteTimer = null; return; }
+        if (!(callBridge.chatInView && callBridge.chatInView())) return;
+        var metas = {};
+        chatStore.get().messages.forEach(function (m) {
+          if (m.metadata && m.metadata.kind === 'call_invitation') metas[m.metadata.invitation_id] = m.metadata;
+        });
+        var over = [];
+        Array.prototype.forEach.call(cards, function (card) {
+          var id = card.getAttribute('data-ci-card');
+          var at = metas[id] && metas[id].expires_at;
+          // One being joined or declined right now is the answer's to change.
+          if (!at || card.querySelector('[aria-busy]')) return;
+          at = onDeviceClock(at);
+          if (new Date(at).getTime() <= Date.now()) { over.push(id); return; }
+          var line = card.querySelector('.ci-meta');
+          var left = fmtInvitationRemaining(at);
+          if (line && line.lastChild && line.lastChild.textContent !== left) line.lastChild.textContent = left;
+        });
+        over.forEach(function (id) { patchInvitationStatusLocally(id, 'expired'); });
+        if (!over.length) return;
+        if (callBridge.stopRingtone) callBridge.stopRingtone();
+        renderBody();
+      }, 1000);
     }
 
     function callInvitationContext() {
@@ -4904,7 +4958,12 @@
     function buildMessagesHtml(s, extraRowHtml) {
       var visitorHasReplied = s.messages.some(function (m) { return m.sender === 'visitor'; });
       if (!visitorHasReplied) loadQnaSuggestions();
-      return Presentation.messagesHtml(s, extraRowHtml, {
+      // (An open invitation's end, on the clock its template counts by.)
+      return Presentation.messagesHtml(Object.assign({}, s, { messages: s.messages.map(function (m) {
+        var meta = m.metadata;
+        if (!meta || meta.kind !== 'call_invitation' || (meta.status || 'pending') !== 'pending') return m;
+        return Object.assign({}, m, { metadata: Object.assign({}, meta, { expires_at: onDeviceClock(meta.expires_at) }) });
+      }) }), extraRowHtml, {
         typewriter: typewriter,
         qna: {
           questions: qnaState.questions,
@@ -4936,6 +4995,7 @@
       for (var ci = 0; ci < ciButtons.length; ci++) {
         ciButtons[ci].addEventListener('click', handleCallInvitationClick);
       }
+      countInvitations(body);
       // Inline media (image thumbnails, audio players) needs an authenticated
       // fetch — the proxy route requires a header a plain src= can't send.
       var mediaEls = body.querySelectorAll('[data-att-media-src]');
@@ -8264,6 +8324,7 @@
         threadMissed: function (rows) { countIncoming(rows); },
         // A plain thread on screen (not a pre-chat, a form or another view):
         // the rating's answers repaint it, and nothing else.
+        chatInView: function () { return readInView(); },
         threadShown: function () {
           var st = deriveChatTabState().name;
           var sh = shellStore.get();
@@ -8542,7 +8603,7 @@
       pendingQuote = q && q.text ? q : null;
       if (!replyPreviewEl) return;
       if (!pendingQuote) { replyPreviewEl.hidden = true; return; }
-      if (replyPreviewTextEl) replyPreviewTextEl.textContent = pendingQuote.text;
+      if (replyPreviewTextEl) { replyPreviewTextEl.dir = 'auto'; replyPreviewTextEl.textContent = pendingQuote.text; }
       if (replyPreviewAuthorEl) replyPreviewAuthorEl.textContent = pendingQuote.author || '';
       replyPreviewEl.hidden = false;
       try { if (msgInput) msgInput.focus(); } catch (_) {}
@@ -8832,6 +8893,7 @@
 
       renderAttachmentThumb(s);
       if (attName) {
+        attName.dir = 'auto';
         attName.textContent = s.fileName || '';
         attName.title = s.fileName || '';
       }
@@ -10500,12 +10562,15 @@
 
     function mapConversationVm(c) {
       var preview = c.preview || '';
+      // Which way the line reads: by its first letter where someone wrote it,
+      // as the widget where the sentence is the widget's own.
+      var own = !preview;
       // A system row ("Your message is in the support queue.") comes as its
       // kind (server/routes/widget.ts): the sentence is the visitor's
       // language, never the stored English `preview`.
       if (c.systemKind) {
         var systemText = systemRowText(t, ctx.locale, c.systemKind, c.systemMeta);
-        if (systemText) preview = systemText;
+        if (systemText) { preview = systemText; own = true; }
       }
       if (!preview && c.attachmentKind) {
         preview = attachmentPreviewText(c.attachmentKind, !!c.outbound);
@@ -10514,6 +10579,7 @@
         id: c.id,
         status: c.status,
         preview: preview,
+        previewDir: own ? widgetDir(ctx) : 'auto',
         unreadCount: badgeOf(c),
         timeLabel: relativeTimeLabel(c.lastMessageAt || c.updatedAt),
       };
@@ -10680,7 +10746,8 @@
 
     // Durable read marker so the unread badge reflects reality across
     // reloads and devices. Fire-and-forget; failure just leaves the badge.
-    function markConversationRead(conversationId) {
+    // `leaving`: the page goes, and the request has to outlive it.
+    function markConversationRead(conversationId, leaving) {
       if (!conversationId) return;
       // Its lines are not in yet: owed until they are (threadWaited below).
       if (threadWaits() && String(chatStore.get().conversationId) === String(conversationId)) {
@@ -10694,6 +10761,7 @@
         ctx.fetchWith(ctx.apiBase + '/api/widget/conversations/' +
           encodeURIComponent(conversationId) + '/read', {
           method: 'POST',
+          keepalive: !!leaving,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(shownAt
             ? { workspace_id: ctx.workspaceId, shown_at: new Date(shownAt).toISOString() }
@@ -10747,6 +10815,19 @@
         var active = chatStore.get().conversationId;
         if (active && readOwed[active] && readInView()) markConversationRead(active);
       }, Math.max(delay || 0, readLastAt + 4000 - Date.now()));
+    }
+    // The visitor leaves (the next page, another tab) while a marker waits:
+    // it goes at once, or the next page counts a reply they read as unread.
+    // `seen`: the thread was in view up to this moment.
+    function markSeenNow(seen) {
+      if (!readTimer) return;
+      clearTimeout(readTimer);
+      readTimer = null;
+      var active = chatStore.get().conversationId;
+      if (seen && active && readOwed[active] && !threadWaits() && shownUpTo()) markConversationRead(active, true);
+    }
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('pagehide', function () { markSeenNow(readInView()); });
     }
 
     // Explicit "+ / start new conversation": detach the current thread and
@@ -11946,7 +12027,7 @@
         // with no caption has no text either, and still toasts.
         if (canToast && (lastText || !lastIsSystem)) {
           var lastFile = lastIncoming.attachment;
-          notify.showToast(lastSenderName || (ctx.config.brandName || ''), lastText || (lastFile ? attachmentPreviewText(lastFile.kind) : ''));
+          notify.showToast(lastSenderName || (ctx.config.brandName || ''), lastText || (lastFile ? attachmentPreviewText(lastFile.kind) : ''), lastIsSystem || !lastText);
         }
         notify.playBeep();
         // ─── Operator-initiated outreach: auto-open the panel ───
@@ -12349,7 +12430,8 @@
       try { seen = sessionStorage.getItem(__previewedKey) || ''; } catch (_) { seen = ''; }
       if (seen === mark) return;
       try { sessionStorage.setItem(__previewedKey, mark); } catch (_) { /* private mode: it may show again */ }
-      notify.showToast(newest.operatorName || null, mapConversationVm(newest).preview);
+      var row = mapConversationVm(newest);
+      notify.showToast(newest.operatorName || null, row.preview, row.previewDir !== 'auto');
     }
 
     // ─── Helper: clear unread for the currently-active conversation ───
@@ -12413,8 +12495,9 @@
     var unreadWhileHiddenCid = null;
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', function () {
-        if (document.hidden) return;
         var sh = shellStore.get();
+        // Gone to the background, maybe for good (a phone ends the page there).
+        if (document.hidden) { markSeenNow(sh.isOpen && sh.activeTab === 'chat'); return; }
         if (sh.isOpen) refreshListSoon(sh.activeTab);
         if (!sh.isOpen || sh.activeTab !== 'chat') return;
         chatUI.retryThread();

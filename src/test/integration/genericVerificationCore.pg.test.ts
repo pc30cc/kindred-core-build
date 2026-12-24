@@ -80,6 +80,8 @@ function pgErrorOf(e: unknown): PgErrorLike {
 interface QueryBuilder {
   select(cols?: string): QueryBuilder;
   eq(col: string, val: unknown): QueryBuilder;
+  order(col: string, opts?: { ascending?: boolean }): QueryBuilder;
+  limit(n: number): QueryBuilder;
   maybeSingle(): Promise<{ data: Record<string, unknown> | null; error: PgErrorLike | null }>;
 }
 
@@ -128,15 +130,17 @@ vi.mock('../../../server/services/sms/index.js', async (importOriginal) => {
 
 function makePgServiceClient(pg: PgTestClient) {
   function from(table: string) {
-    const state: { cols: string; wheres: string[]; params: unknown[] } = { cols: '*', wheres: [], params: [] };
+    const state: { cols: string; wheres: string[]; params: unknown[]; tail: string } = { cols: '*', wheres: [], params: [], tail: '' };
     function addParam(v: unknown): number { state.params.push(v); return state.params.length; }
     const builder: QueryBuilder = {
       select(cols?: string) { state.cols = cols || '*'; return builder; },
       eq(col: string, val: unknown) { state.wheres.push(`${col} = $${addParam(val)}`); return builder; },
+      order(col, opts) { state.tail += ` ORDER BY ${col}${opts?.ascending === false ? ' DESC' : ''}`; return builder; },
+      limit(n) { state.tail += ` LIMIT ${n}`; return builder; },
       maybeSingle: async () => {
         const where = state.wheres.length ? ` WHERE ${state.wheres.join(' AND ')}` : '';
         try {
-          const r = await pg.query(`SELECT ${state.cols} FROM public.${table}${where}`, state.params);
+          const r = await pg.query(`SELECT ${state.cols} FROM public.${table}${where}${state.tail}`, state.params);
           return { data: r.rows[0] ?? null, error: null };
         } catch (e) {
           return { data: null, error: pgErrorOf(e) };
@@ -214,6 +218,8 @@ const {
   __setPurposePolicyOverrideForTests,
   __clearAllPurposePolicyOverridesForTests,
 } = await import('../../../server/services/verification/types');
+
+const { startEmailVerificationOtp, EmailOtpRateLimitedError } = await import('../../../server/services/auth/emailOtp');
 
 const config = {
   supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k', corsOrigins: ['*'], port: 0,
@@ -2315,6 +2321,72 @@ suite('Generic Verification Core v1 — real PostgreSQL acceptance', () => {
     requester: { ipAddress: `203.0.113.${n}`, authenticatedUserId: `00000000-0000-4000-8000-0000000005${n}` },
   });
   const save = (patch: string) => db.query(`UPDATE public.verification_purpose_settings SET ${patch}, revision = revision + 1 WHERE purpose = 'signup_email'`);
+
+  // ── The sign-up code asked for again before its time (emailOtp.ts) ──
+  const asked = (n: number, over: { userId?: string; email?: string } = {}) => startEmailVerificationOtp(config, {
+    userId: signup(n).subjectRef, email: signup(n).destination, ipAddress: `198.51.100.${n}`, idempotencyKey: newIdempotencyKey(), ...over,
+  });
+  const lastCode = () => extractCode(String(platformEmailSendMock.mock.calls.at(-1)?.[1]?.text ?? ''));
+  const rows = async (n: number) => (await db.query(
+    `SELECT handle, status, send_count, attempt_count FROM public.verification_challenges WHERE subject_ref = $1 ORDER BY created_at`, [signup(n).subjectRef],
+  )).rows;
+
+  it('OTP1: a second device within the waiting time gets the code already mailed, and enters it', async () => {
+    platformEmailSendMock.mockResolvedValue({ success: true, provider: 'resend', id: 'otp1' });
+    const first = await asked(30);
+    const code = lastCode();
+    const before = await rows(30);
+    const sent = platformEmailSendMock.mock.calls.length;
+    const second = await asked(30);
+    expect(second.handle).toBe(first.handle);
+    expect(second).toMatchObject({ codeLength: first.codeLength, delivered: true, alreadySent: true });
+    expect(Math.abs(Date.parse(second.resendAvailableAt) - Date.parse(first.resendAvailableAt))).toBeLessThan(1000);
+    expect(Math.abs(Date.parse(second.expiresAt) - Date.parse(first.expiresAt))).toBeLessThan(1000);
+    // Nothing mailed, no row and no counter moved.
+    expect(platformEmailSendMock.mock.calls.length).toBe(sent);
+    expect(await rows(30)).toEqual(before);
+    const { purpose, channel, subjectRef, requester } = signup(30);
+    expect(await svc.verifyVerificationChallenge(config, { handle: second.handle, code, purpose, channel, subjectRef, requester, requestId: newRequestId() })).toMatchObject({ ok: true });
+    // Used: the wait goes on, and it is not handed out again.
+    await expect(asked(30)).rejects.toThrow(EmailOtpRateLimitedError);
+  });
+
+  it('OTP2: only one\'s own, and never one that cannot be entered any more', async () => {
+    platformEmailSendMock.mockResolvedValue({ success: true, provider: 'resend', id: 'otp2' });
+    const first = await asked(31);
+    // Another account that asks for the same address is refused, as before.
+    await expect(asked(31, { userId: signup(32).subjectRef })).rejects.toThrow(EmailOtpRateLimitedError);
+    for (const [patch, back] of [
+      [`status = 'revoked'`, `status = 'provider_accepted'`], [`status = 'locked'`, `status = 'provider_accepted'`],
+      [`status = 'delivery_failed'`, `status = 'provider_accepted'`],
+      [`attempt_count = max_attempts`, `attempt_count = 0`], [`expires_at = now() - interval '1 second'`, `expires_at = now() + interval '5 minutes'`],
+    ]) {
+      await db.query(`UPDATE public.verification_challenges SET ${patch} WHERE handle = $1`, [first.handle]);
+      await expect(asked(31), patch).rejects.toThrow(EmailOtpRateLimitedError);
+      await db.query(`UPDATE public.verification_challenges SET ${back} WHERE handle = $1`, [first.handle]);
+    }
+    expect((await asked(31)).handle).toBe(first.handle);
+    // After the wait: a new code, and the old one is replaced.
+    await db.query(`UPDATE public.verification_challenges SET created_at = created_at - interval '2 minutes' WHERE handle = $1`, [first.handle]);
+    const next = await asked(31);
+    expect(next.handle).not.toBe(first.handle);
+    expect((await asked(31)).handle).toBe(next.handle);
+  });
+
+  it('OTP3: a mail that did not leave is said again as not sent; one still leaving is on its way', async () => {
+    platformEmailSendMock.mockResolvedValueOnce({ success: false, provider: 'smtp', errorCode: 'timeout', permanent: false, error: 'timeout' });
+    const first = await asked(33);
+    expect(first.delivered).toBe(false);
+    expect(await asked(33)).toMatchObject({ handle: first.handle, delivered: false });
+    let leave!: (r: object) => void;
+    platformEmailSendMock.mockImplementationOnce(() => new Promise((resolve) => { leave = resolve; }));
+    const slow = asked(34);
+    await vi.waitFor(() => expect(leave).toBeTypeOf('function'));
+    const other = await asked(34);
+    expect(other.delivered).toBe(true);
+    leave({ success: true, provider: 'resend', id: 'otp3' });
+    expect((await slow).handle).toBe(other.handle);
+  });
 
   it('SET1: a purpose switched off sends and resends nothing, and a code sent before can still be entered', async () => {
     platformEmailSendMock.mockResolvedValue({ success: true, provider: 'resend', id: 'set1' });

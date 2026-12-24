@@ -47,6 +47,8 @@ export interface EmailOtpChallenge {
   codeLength?: number;
   delivered: boolean;
   alreadyVerified?: boolean;
+  /** The code was mailed by an earlier request (another device); this one mailed nothing. */
+  alreadySent?: boolean;
 }
 
 export class EmailOtpError extends Error {
@@ -63,8 +65,9 @@ export class EmailOtpError extends Error {
 /**
  * The code an account is waiting for, kept in this browser until it expires.
  * A reload, or the tab a phone dropped while its owner read the e-mail, then
- * goes on with the code that was sent: the server answers a second request
- * within the cooldown with a refusal, and a later one makes that code invalid.
+ * goes on with the code that was sent; a later request makes that code invalid.
+ * A browser that kept nothing asks: within the cooldown the server answers the
+ * code already sent.
  * The handle opens nothing without the account's own session.
  */
 const CHALLENGE_KEY = 'email-otp-challenge';

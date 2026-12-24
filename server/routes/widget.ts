@@ -276,6 +276,17 @@ widgetRouter.use('/call-invitations', widgetCallInvitationsRouter);
 //         loader sends them CORS-simple (no preflight; loader.js tokenPost).
 const BOOTSTRAP_PROTOCOL = 3;
 
+/**
+ * The page names a workspace that does not exist (deleted, or never one). It
+ * has no allow-list to check, so the asking page may read this one answer: it
+ * holds no data, token or cookie, and without it the loader takes the answer
+ * for a network error and leaves a grey launcher on the site for good.
+ */
+function sendNoSuchWorkspace(req: Request, res: Response) {
+  if (req.headers.origin) applyWidgetCorsHeaders(res, req.headers.origin);
+  return res.status(404).json({ disabled: true, error: 'Workspace not found', protocol: BOOTSTRAP_PROTOCOL });
+}
+
 async function handleBootstrap(req: Request, res: Response) {
   try {
     const config = serverConfigOf(req);
@@ -289,9 +300,7 @@ async function handleBootstrap(req: Request, res: Response) {
     // every cache, token and bucket below sees one key per workspace. A value
     // that is no uuid at all names no workspace.
     const explicitWorkspaceId = workspace_id ? canonicalWorkspaceId(workspace_id) : null;
-    if (workspace_id && !explicitWorkspaceId) {
-      return res.status(404).json({ disabled: true, error: 'Workspace not found', protocol: BOOTSTRAP_PROTOCOL });
-    }
+    if (workspace_id && !explicitWorkspaceId) return sendNoSuchWorkspace(req, res);
 
     // Resolve workspace: explicit ID or by origin
     const resolvedWorkspaceId = explicitWorkspaceId || (requestOrigin ? await resolveWorkspaceIdFromOrigin(config, requestOrigin) : null);
@@ -305,6 +314,10 @@ async function handleBootstrap(req: Request, res: Response) {
     const workspace = snap.workspace;
 
     if (!workspace) {
+      // It could not be read: that says nothing of the workspace. The loader
+      // asks again, and never takes a site's button away for it.
+      if (snap.degraded) return res.status(503).json({ error: 'Bootstrap failed', protocol: BOOTSTRAP_PROTOCOL });
+      if (explicitWorkspaceId) return sendNoSuchWorkspace(req, res);
       return res.status(404).json({ disabled: true, error: 'Workspace not found', protocol: BOOTSTRAP_PROTOCOL });
     }
 

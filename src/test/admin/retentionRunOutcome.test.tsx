@@ -28,6 +28,8 @@ vi.mock('@/lib/api', () => ({
   runRetentionPolicy: async () => ({ outcome: { rowsMatched: 0, rowsDeleted: 0, error: null, ...api.outcome } }),
   getPartitionDiagnostics: async () => ({ tables: [{ parent_table: 'login_attempts', health: 'ok', issues: [], largest_bytes: 0, total_bytes: 0 }], partitions: [] }),
   previewPartitionRetention: api.preview,
+  getSeoStorageMetrics: async () => ({ metrics: {}, parity: {} }),
+  runSeoStorageBackfill: async () => ({ result: { crawlsProcessed: 2, crawlsRemaining: 0, observationsCreated: 7 } }),
 }));
 
 const RetentionPage = (await import('@/pages/admin/RetentionPage')).default;
@@ -79,4 +81,11 @@ describe('the partitions preview', () => {
     expect(toast.success).not.toHaveBeenCalled();
     expect(api.preview).not.toHaveBeenCalled();
   });
+});
+
+it('a move of older crawls says how many pages it recorded', async () => {
+  render(<RetentionPage />);
+  fireEvent.mouseDown(await screen.findByRole('tab', { name: 'admin.retention.tabs.seoStorage' }), { button: 0 });
+  fireEvent.click(await screen.findByRole('button', { name: 'admin.retention.seo.backfill' }));
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith('admin.retention.seo.backfillDone {"crawls":2,"pages":7}'));
 });

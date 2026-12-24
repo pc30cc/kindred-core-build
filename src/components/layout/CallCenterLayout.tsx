@@ -24,6 +24,7 @@ import { cn } from '@/lib/utils';
 import { toast } from '@/hooks/use-toast';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
+import { isWorkspaceAdmin, useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 import { useCallCenterCapabilities, useCallCenterOverview } from '@/hooks/useCallCenter';
 import { Switch } from '@/components/ui/switch';
 import { useCallCenterMasterSwitch } from '@/features/calls/useCallCenterMasterSwitch';
@@ -47,6 +48,8 @@ type TabDef = {
   end?: boolean;
   requiresCallback?: boolean;
   requiresRecording?: boolean;
+  /** Owner and admins only, as the server's rule for changing the settings. */
+  adminOnly?: boolean;
   /** Plan feature the tab needs (the route refuses without it too). */
   planFeature?: string;
 };
@@ -57,8 +60,8 @@ const ALL_TABS: TabDef[] = [
   { to: 'calls', icon: Phone, i18nKey: 'calls' },
   { to: 'callbacks', icon: PhoneCall, i18nKey: 'callbacks', requiresCallback: true, planFeature: 'call_callbacks' },
   { to: 'recordings', icon: Mic, i18nKey: 'recordings', requiresRecording: true, planFeature: 'call_recording' },
-  { to: 'install', icon: Code2, i18nKey: 'install' },
-  { to: 'settings', icon: SettingsIcon, i18nKey: 'settings' },
+  { to: 'install', icon: Code2, i18nKey: 'install', adminOnly: true },
+  { to: 'settings', icon: SettingsIcon, i18nKey: 'settings', adminOnly: true },
 ];
 
 /** Presence states an operator can set for themselves from the masthead. */
@@ -89,10 +92,13 @@ function CallCenterShell() {
   const recordingOn =
     !!caps?.recording?.enabled_by_platform && !!caps?.recording?.enabled_by_plan;
   const plan = usePlanAccess(workspace?.id);
+  const { data: role } = useWorkspaceRole(workspace?.id);
+  const managesCallCenter = isWorkspaceAdmin(role);
   const tabs = ALL_TABS.filter(
     (tab) =>
       (!tab.requiresCallback || callbackOn) &&
       (!tab.requiresRecording || recordingOn) &&
+      (!tab.adminOnly || managesCallCenter) &&
       (!tab.planFeature || plan.feature(tab.planFeature)),
   );
 
@@ -239,14 +245,16 @@ function CallCenterShell() {
               </DropdownMenuContent>
             </DropdownMenu>}
 
-            <Button asChild size="sm" variant="ghost">
-              <Link to={`${base}/install`} data-hero-tool="install">{t('callCenter.layout.install')}</Link>
-            </Button>
-            <Button asChild size="icon" variant="ghost" className="h-8 w-8" data-hero-tool="settings">
-              <Link to={`${base}/settings`} aria-label={t('callCenter.layout.tabs.settings')}>
-                <SettingsIcon className="h-4 w-4" />
-              </Link>
-            </Button>
+            {managesCallCenter && <>
+              <Button asChild size="sm" variant="ghost">
+                <Link to={`${base}/install`} data-hero-tool="install">{t('callCenter.layout.install')}</Link>
+              </Button>
+              <Button asChild size="icon" variant="ghost" className="h-8 w-8" data-hero-tool="settings">
+                <Link to={`${base}/settings`} aria-label={t('callCenter.layout.tabs.settings')}>
+                  <SettingsIcon className="h-4 w-4" />
+                </Link>
+              </Button>
+            </>}
           </div>
         </div>
 

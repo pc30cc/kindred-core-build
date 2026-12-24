@@ -22,6 +22,7 @@ import { runSloEvaluation } from '../services/observability/sloEvaluator.js';
 import { runEnforcementCycle } from '../services/observability/enforcementEngine.js';
 import { overrideActiveAction } from '../services/observability/autoActions.js';
 import { workspaceOfScope } from '../services/observability/autoActionsCache.js';
+import { refusedFieldsOf } from '../lib/refusedFields.js';
 
 export const adminEnforcementRouter = Router();
 
@@ -56,7 +57,7 @@ adminEnforcementRouter.patch('/rules/:id', async (req, res) => {
     if (!id) return res.status(400).json({ error: 'Missing id' });
     const parsed = RulePatch.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: parsed.error.flatten() });
+      return res.status(400).json({ error: 'Invalid input', fields: refusedFieldsOf(parsed.error) });
     }
     const config: ServerConfig = serverConfigOf(req);
     const sb = getServiceClient(config);
@@ -179,7 +180,7 @@ adminEnforcementRouter.post('/flags', async (req, res) => {
   try {
     const parsed = FlagsPatch.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: parsed.error.flatten() });
+      return res.status(400).json({ error: 'Invalid input', fields: refusedFieldsOf(parsed.error) });
     }
     const config: ServerConfig = serverConfigOf(req);
     const sb = getServiceClient(config);

@@ -31,7 +31,7 @@ import {
   listAdminPayments,
   revenueReport,
 } from '../services/billing/account/adminReports.js';
-import { insertAuditLogRows, readForRecord, recordAdminChange } from '../services/auditLog.js';
+import { insertAuditLogRows, readForRecord, recordAdminChange, markChangeRecorded } from '../services/auditLog.js';
 import { attachAccountDetailLogo, attachAccountListLogos } from '../services/admin/userFaces.js';
 import {
   ACCOUNT_CURRENCIES,
@@ -447,6 +447,8 @@ adminSimpleBillingRouter.post('/accounts/:workspaceId/adjust', async (req, res) 
       } catch (auditError) {
         console.error('[admin-simple-billing] audit write failed', auditError instanceof Error ? auditError.message : auditError);
       }
+    } else {
+      markChangeRecorded(); // by the first booking
     }
     const account = await adminAccountDetail(cfg, workspaceId);
     res.json({ replayed: outcome.replayed, ledger_id: outcome.ledger_id, balance_minor: outcome.balance_minor, account });

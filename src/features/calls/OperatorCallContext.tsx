@@ -310,6 +310,8 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
   // state, before the server's /end response arrives with the canonical
   // duration_seconds.
   const connectedAtRef = useRef<number>(0);
+  /** The call this tab came back to: it was connected before. */
+  const returnedToRef = useRef<{ id: string; connectedAt: number | null } | null>(null);
   // True once we've already shown the immediate "Visitor ended" terminal
   // state for the current session, so the call:ended event that arrives
   // 100–1500ms later updates the existing surface (with duration) instead
@@ -646,8 +648,9 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     if (inCallSessionId && surface.phase === 'connected' && liveState === 'connected') keepDeskCallMedia(inCallSessionId, { mic: micEnabled, cam: cameraEnabled });
   }, [inCallSessionId, surface.phase, liveState, micEnabled, cameraEnabled]);
   const putAway = useCallback(() => setLeft(null), []);
-  const goBack = useCallback((invitation: CallInvitation) => {
+  const goBack = useCallback((invitation: CallInvitation, connectedAt: number | null) => {
     setLeft(null);
+    returnedToRef.current = { id: invitation.id, connectedAt };
     setLatestMap((prev) => ({ ...prev, [invitation.conversation_id]: invitation }));
     setSurface((prev) => (prev.phase !== 'idle' ? prev : {
       phase: 'connecting',
@@ -821,6 +824,8 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
           title: t('inbox.callInvite.sendFailed'),
           description: code === 'call_permission_denied'
             ? t('inbox.callInvite.notAllowed')
+            : code === 'conversation_ended' ? t('inbox.timeline.reason.conversation_ended')
+            : code === 'conversation_locked' ? t('billing.locks.errors.conversation_locked')
             : code === 'channel_has_no_calls' ? t('inbox.callInvite.channelHasNoCalls') : err?.message || String(e),
           variant: 'destructive',
         });
@@ -1243,7 +1248,9 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
   // ends it: nobody else would tell the operator that they speak to no one.
   const waitingForVisitor = surface.phase === 'connected' && !visitorSeen;
   useEffect(() => {
-    if (surface.phase === 'connected' && visitorSeen && !connectedAtRef.current) connectedAtRef.current = Date.now();
+    if (surface.phase !== 'connected' || !visitorSeen || connectedAtRef.current) return;
+    const before = returnedToRef.current?.id === surfaceRef.current.invitation?.id ? returnedToRef.current?.connectedAt : null;
+    connectedAtRef.current = before ?? Date.now();
   }, [surface.phase, visitorSeen]);
   const disconnectLiveRef = useRef(disconnectLive);
   disconnectLiveRef.current = disconnectLive;

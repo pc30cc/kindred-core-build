@@ -23,6 +23,7 @@ import {
 } from '@/lib/api';
 import { ConfirmRemoveDialog } from './ConfirmRemoveDialog';
 import { SettingsUnread } from './SettingsUnread';
+import { refusalText } from '@/lib/refusedFields';
 
 export function AdminBacklinksProviderCard() {
   const { toast } = useToast();
@@ -88,7 +89,7 @@ export function AdminBacklinksProviderCard() {
     } catch (err) {
       toast({
         title: t('adminPages.plugins.seo.backlinks.saveFailed'),
-        description: err instanceof Error ? err.message : t('adminPages.plugins.seo.unknownError'),
+        description: refusalText(err, t, t('adminPages.plugins.seo.unknownError')),
         variant: 'destructive',
       });
     } finally {
@@ -105,7 +106,7 @@ export function AdminBacklinksProviderCard() {
       setTestResult({
         success: false,
         provider: info?.providerName ?? 'unknown',
-        error: err instanceof Error ? err.message : t('adminPages.plugins.seo.testFailed'),
+        error: refusalText(err, t, t('adminPages.plugins.seo.testFailed')),
       });
     } finally {
       setTesting(false);
@@ -121,7 +122,7 @@ export function AdminBacklinksProviderCard() {
     } catch (err) {
       toast({
         title: t('adminPages.plugins.seo.backlinks.removeFailed'),
-        description: err instanceof Error ? err.message : t('adminPages.plugins.seo.unknownError'),
+        description: refusalText(err, t, t('adminPages.plugins.seo.unknownError')),
         variant: 'destructive',
       });
     } finally {

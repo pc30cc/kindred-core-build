@@ -273,7 +273,11 @@ suite('call-centre routing on PostgreSQL', { timeout: 60_000 }, () => {
     it('the colleague can refuse it, which is the same at once; nobody else can', async () => {
       const id = await handedToBob(1);
       expect((await as(ann).post<Row>(`/api/call-center/calls/${id}/reject?workspaceId=${ws}`, {})).status).toBe(403);
-      expect((await as(bob).post<Row>(`/api/call-center/calls/${id}/reject?workspaceId=${ws}`, {})).body).toEqual({ ok: true });
+      const refusal = (await as(bob).post<Row>(`/api/call-center/calls/${id}/reject?workspaceId=${ws}`, {})).body;
+      expect(refusal).toEqual({ ok: true, offered_since: expect.any(String) });
+      // The moment the others' offer carries: the refuser's desk knows it by that.
+      const line = (await as(bob).get<{ queue: Row[] }>(`/api/call-center/queue?workspaceId=${ws}`)).body.queue;
+      expect(line.map((e) => [e.call_session_id, Date.parse(String(e.last_routing_at))])).toEqual([[id, Date.parse(String(refusal.offered_since))]]);
       expect(await holder(id)).toEqual({ state: 'active', assigned_agent_id: null, transfer_from_agent_id: ann });
       expect(await desk(can)).toEqual({ queue: [id], handed: [] });
       // One they are on is not refused.

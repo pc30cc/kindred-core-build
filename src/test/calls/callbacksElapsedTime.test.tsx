@@ -17,6 +17,7 @@ import { setAppDateLocale } from '@/lib/date';
 const read = vi.hoisted(() => ({ callbacks: [] as unknown[], at: 0 }));
 vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace: { id: 'ws-1' }, notFound: false }) }));
 vi.mock('@/hooks/useCallCenter', () => ({
+  useCallCenterCapabilities: () => ({ data: undefined }),
   useCallCenterCallbacks: () => ({ data: { callbacks: read.callbacks }, isFetching: false, refetch: vi.fn(), dataUpdatedAt: read.at }),
 }));
 vi.mock('@/hooks/useVisitorNetwork', () => ({ useVisitorNetworkBatchBySession: () => ({ data: undefined }) }));

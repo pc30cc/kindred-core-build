@@ -98,6 +98,8 @@ export interface AuditRow {
   previousSettings: Record<string, unknown>;
   newSettings: Record<string, unknown>;
   actorProfileId: string | null;
+  actorName?: string | null;
+  actorEmail?: string | null;
   requestId: string;
   locale: string | null;
   createdAt: string;

@@ -19,6 +19,7 @@ import {
   type AlertRule,
 } from '@/lib/admin-alerts-api';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { refusalText } from '@/lib/refusedFields';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
@@ -46,9 +47,17 @@ function RuleRow({ rule }: { rule: AlertRule }) {
     onError: (err: Error) => {
       toast({
         title: t('admin.observability.alerts.updateFailed' as TranslationKey),
-        description: err.message,
+        description: refusalText(err, t, t('settings.errors.generic'), {
+          warn_threshold: t('admin.observability.alerts.warnThreshold' as TranslationKey),
+          critical_threshold: t('admin.observability.alerts.criticalThreshold' as TranslationKey),
+          window_seconds: t('admin.observability.alerts.windowSeconds' as TranslationKey),
+        }),
         variant: 'destructive',
       });
+      // What was not saved does not stay in the fields.
+      setWarn(String(rule.warn_threshold));
+      setCritical(String(rule.critical_threshold));
+      setWindowSec(String(rule.window_seconds));
     },
   });
 
@@ -167,7 +176,10 @@ function WebhookConfigCard() {
     onError: (err: Error) =>
       toast({
         title: t('admin.observability.alerts.saveFailed' as TranslationKey),
-        description: err.message,
+        description: refusalText(err, t, t('settings.errors.generic'), {
+          webhook_url: t('admin.observability.alerts.webhookUrl' as TranslationKey),
+          webhook_secret: t('admin.observability.alerts.signingSecret' as TranslationKey),
+        }),
         variant: 'destructive',
       }),
   });

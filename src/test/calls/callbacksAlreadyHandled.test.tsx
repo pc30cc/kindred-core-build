@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({ toast: null as unknown as ReturnType<typeof vi.fn>
 vi.mock('@/hooks/use-toast', () => ({ toast: (...a: unknown[]) => h.toast(...a) }));
 vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace: { id: 'ws-1' }, notFound: false }) }));
 vi.mock('@/hooks/useCallCenter', () => ({
+  useCallCenterCapabilities: () => ({ data: undefined }),
   useCallCenterCallbacks: () => ({
     data: { callbacks: [{
       id: '3fa85f64-5717-4562-b3fc-000000000001', workspace_id: 'ws-1', status: 'requested', channel: 'audio',

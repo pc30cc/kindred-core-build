@@ -43,6 +43,15 @@ describe('names for a screen reader', () => {
     expect(button).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it('the sign-out stays in sight under the part of the account menu that scrolls', () => {
+    show(<UserMenu />);
+    fireEvent.click(screen.getByRole('button'));
+    const list = document.querySelector('[data-account-menu-list]') as HTMLElement;
+    expect(list.className).toMatch(/overflow-y-auto/);
+    expect(list.contains(screen.getByText('nav.manageAccount'))).toBe(true);
+    expect(list.contains(screen.getByText('auth.logout'))).toBe(false);
+  });
+
   it('the way back from settings, in the classic look too', () => {
     show(<SettingsLayout />);
     expect(document.querySelector('[data-section-nav-back]')).toHaveAccessibleName('common.back');

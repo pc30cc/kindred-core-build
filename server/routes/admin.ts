@@ -64,6 +64,7 @@ import { takeMemberOutOfCalls } from '../services/calls/memberCalls.js';
 import { recordAudit } from '../services/auditLog.js';
 import { operatorLocaleOf } from '../services/operatorLocale.js';
 import { maskEmail } from '../services/visitorTranscript.js';
+import { refusedFieldsOf } from '../lib/refusedFields.js';
 
 export const adminRouter = Router();
 
@@ -94,7 +95,7 @@ function errorMessage(err: unknown, fallback: string): string {
  */
 async function auditOnUser(
   req: Request,
-  action: 'login_as' | 'blocked' | 'unblocked' | 'password_set' | 'email_changed',
+  action: 'login_as' | 'blocked' | 'unblocked' | 'password_set' | 'email_changed' | 'email_verified' | 'email_unverified',
   userId: string,
   change: { old_value?: Record<string, unknown>; new_value?: Record<string, unknown> } = {},
 ): Promise<void> {
@@ -105,6 +106,7 @@ async function auditOnUser(
     action: `admin.user.${action}`,
     entity_type: 'user',
     entity_id: userId,
+    ip_address: req.ip?.slice(0, 64) || null,
     ...change,
   });
 }
@@ -354,6 +356,10 @@ const blockSchema = z.object({
 adminRouter.post('/block-user', async (req, res) => {
   try {
     const { userId, blocked } = blockSchema.parse(req.body);
+    // Nobody blocks their own account: it would sign them out for good.
+    if (blocked && userId === ctx(req).adminUser?.id) {
+      return res.status(409).json({ error: 'cannot_block_self', code: 'cannot_block_self' });
+    }
     const config: ServerConfig = ctx(req).serverConfig;
     const sb = getServiceClient(config);
 
@@ -365,6 +371,10 @@ adminRouter.post('/block-user', async (req, res) => {
       _user_id: userId,
       _blocked: blocked,
     });
+    // The last admin who can sign in is never blocked (443b).
+    if (error?.message?.includes('last_platform_admin')) {
+      return res.status(409).json({ error: 'last_platform_admin', code: 'last_platform_admin' });
+    }
     if (error) {
       return res.status(500).json({ error: error.message });
     }
@@ -534,7 +544,7 @@ adminRouter.patch('/users/:userId/profile', async (req, res) => {
     const parsed = adminProfilePatchSchema.safeParse(req.body ?? {});
     if (parsed.success === false) {
       const email = parsed.error.issues.some((issue) => issue.path[0] === 'email');
-      return res.status(400).json(email ? { error: 'invalid_email', code: 'invalid_email' } : { error: 'Failed to update user' });
+      return res.status(400).json(email ? { error: 'invalid_email', code: 'invalid_email' } : { error: 'Failed to update user', fields: refusedFieldsOf(parsed.error) });
     }
     const body = parsed.data;
     const config: ServerConfig = ctx(req).serverConfig;
@@ -610,6 +620,7 @@ adminRouter.post('/users/:userId/email-verification', async (req, res) => {
       { onConflict: 'user_id' },
     );
     if (error) return res.status(400).json({ error: error.message });
+    await auditOnUser(req, verified ? 'email_verified' : 'email_unverified', userId);
 
     res.json({ success: true, verified });
   } catch (err: unknown) {
@@ -623,9 +634,12 @@ adminRouter.post('/users/:userId/email-verification', async (req, res) => {
 adminRouter.put('/users/:userId/phone', async (req, res) => {
   try {
     const userId = z.string().uuid().parse(req.params.userId);
-    const { phone, country } = z
+    const typed = z
       .object({ phone: z.string().trim().min(4).max(32), country: z.string().trim().min(2).max(2).default('IR') })
-      .parse(req.body ?? {});
+      .safeParse(req.body ?? {});
+    // As a number no country has: the panel has the words for it.
+    if (!typed.success) return res.status(400).json({ error: 'phone_invalid' });
+    const { phone, country } = typed.data;
     const config: ServerConfig = ctx(req).serverConfig;
     const sb = getServiceClient(config);
 

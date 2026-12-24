@@ -22,7 +22,7 @@ export function ReturnToCallCard({ name, busy = false, onReturn, onClose }: {
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold">{t('callCenter.desk.callStillOn')}</div>
-          <div className="truncate text-sm">{name || t('callCenter.common.anonymousVisitor')}</div>
+          <div dir="auto" className="truncate text-sm">{name || t('callCenter.common.anonymousVisitor')}</div>
         </div>
         <Button size="icon" variant="ghost" className="-me-1 -mt-1 h-8 w-8 shrink-0" onClick={onClose} aria-label={t('inbox.callSurface.close' as never)}>
           <X className="h-4 w-4" />

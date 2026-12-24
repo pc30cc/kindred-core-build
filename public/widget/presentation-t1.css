@@ -280,6 +280,7 @@ button.cd:hover {
 .tm-s { flex: none; font-size: 11.5px; font-weight: 500; color: var(--ink-3); }
 .l2 { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.55; color: var(--ink-2); }
 .l2 em { flex: 1; min-width: 0; overflow: hidden; font-style: normal; white-space: nowrap; text-overflow: ellipsis; }
+.l2 i { font-style: normal; margin-inline-end: -8px; white-space: pre; }
 .l2.u { font-weight: 600; color: var(--ink); }
 .l3 { display: block; font-size: 12px; font-weight: 500; color: var(--ink-3); }
 .nb {
@@ -747,6 +748,8 @@ button.cd:hover {
 /* ─── Composer: one box, emoji and attach at the start, one round action ─ */
 .cmp { flex: none; padding: 8px 12px 0; background: #fff; }
 .input-bar { display: flex; }
+/* No credit line under it (a plan that hides it): its own room to the edge. */
+.cmp:not(:has(.wy-footer)) { padding-bottom: 10px; }
 .cbox {
   flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 11px 6px 5px; border-radius: 20px;
   background: #fff; box-shadow: 0 0 0 1px var(--line-2), 0 6px 16px -12px rgba(15, 18, 23, .25); transition: box-shadow .2s;

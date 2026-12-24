@@ -23,7 +23,7 @@ import { assertOwnerScopedKey, assertSafeObjectKey, assertSafeStorageKey, isFold
 import { providerRequest, readBytes, readErrorText, readText } from './providerRequest.js';
 import { withOwnerWriteLease } from './writerLease.js';
 import {
-  readStoragePool, replicaEntries, persistReplicaSync, markReplicaDirty, markReplicationUncertain,
+  readStoragePool, readinessAtStake, replicaEntries, persistReplicaSync, markReplicaDirty, markReplicationUncertain,
 } from './pool.js';
 
 export type { StorageOwner };
@@ -1877,14 +1877,23 @@ export async function listWithConfig(
 async function resolveReplicaConfigs(
   serverConfig: ServerConfig,
   primaryProvider: string,
-): Promise<{ configs: StorageConfig[]; mirrorDeletes: boolean; unresolved?: string }> {
+): Promise<{ configs: StorageConfig[]; mirrorDeletes: boolean; unresolved?: string; behind?: string[]; onPrimary?: boolean }> {
   try {
     const pool = await readStoragePool(serverConfig);
-    if (!pool.replication.enabled) return { configs: [], mirrorDeletes: false };
-    const configs = replicaEntries(pool)
-      .filter((entry) => entry.name !== primaryProvider)
-      .map((entry) => mapDBConfigToStorage(entry.name, entry.config));
-    return { configs, mirrorDeletes: pool.replication.mirrorDeletes };
+    const targets = pool.replication.enabled
+      ? replicaEntries(pool).filter((entry) => entry.name !== primaryProvider)
+      : [];
+    // A vendor that gets no copy (switched off, or no mirroring at all) but
+    // was proven, or is being walked: a file of the primary leaves it behind.
+    const onPrimary = primaryProvider === pool.primary;
+    const behind = !onPrimary ? [] : Object.keys(pool.providers)
+      .filter((name) => name !== primaryProvider && !targets.some((target) => target.name === name) && readinessAtStake(pool, name));
+    return {
+      configs: targets.map((entry) => mapDBConfigToStorage(entry.name, entry.config)),
+      mirrorDeletes: pool.replication.enabled && pool.replication.mirrorDeletes,
+      behind,
+      onPrimary,
+    };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     console.error('[storage] replica resolution failed', message);
@@ -1920,11 +1929,12 @@ async function replicateUpload(
   req: ProviderUploadRequest,
   primaryProvider: string,
 ): Promise<MirrorOutcome[]> {
-  const { configs, unresolved } = await resolveReplicaConfigs(serverConfig, primaryProvider);
+  const { configs, unresolved, behind = [] } = await resolveReplicaConfigs(serverConfig, primaryProvider);
   if (unresolved) {
     await markReplicationUncertain(serverConfig, `replication_unresolved: ${unresolved}`);
     return [];
   }
+  for (const provider of behind) await markReplicaDirty(serverConfig, provider, 'not_mirrored');
   if (configs.length === 0) return [];
 
   const outcomes = await Promise.all(
@@ -1951,6 +1961,53 @@ async function replicateUpload(
   }
 
   return outcomes;
+}
+
+/**
+ * A file of the platform itself (a brand logo, a ringback sound): written to
+ * the storage the caller resolved and copied to the mirrors like any other
+ * upload. One that is too large to send twice (a database backup) says
+ * `mirror: 'mark'`: the mirrors do not get it, and are marked as behind until
+ * a full sync brings it.
+ */
+export async function uploadPlatformFile(
+  serverConfig: ServerConfig,
+  storageConfig: StorageConfig,
+  req: ProviderUploadRequest & { mirror?: 'copy' | 'mark' },
+): Promise<StorageResult> {
+  const { mirror = 'copy', ...file } = req;
+  const result = await uploadWithConfig(storageConfig, file);
+  if (!result.success) return result;
+  if (mirror === 'mark') {
+    await markMirrorsBehind(serverConfig, storageConfig.provider);
+    return result;
+  }
+  const mirrors = await replicateUpload(serverConfig, file, storageConfig.provider);
+  return mirrors.length > 0 ? { ...result, mirrors } : result;
+}
+
+/** The primary holds a file no mirror was sent. On another vendor of the pool it takes nothing from a mirror. */
+async function markMirrorsBehind(serverConfig: ServerConfig, provider: string): Promise<void> {
+  const { configs, unresolved, behind = [], onPrimary } = await resolveReplicaConfigs(serverConfig, provider);
+  if (unresolved) {
+    await markReplicationUncertain(serverConfig, `replication_unresolved: ${unresolved}`);
+    return;
+  }
+  if (!onPrimary) return;
+  for (const name of [...configs.map((config) => config.provider), ...behind]) {
+    await markReplicaDirty(serverConfig, name, 'not_mirrored');
+  }
+}
+
+/** Deletes a file uploadPlatformFile wrote, from the mirrors too when the operator mirrors deletes. */
+export async function deletePlatformFile(
+  serverConfig: ServerConfig,
+  storageConfig: StorageConfig,
+  fileKey: string,
+): Promise<StorageResult> {
+  const result = await deleteWithConfig(storageConfig, fileKey);
+  if (result.success) await replicateDelete(serverConfig, fileKey, storageConfig.provider);
+  return result;
 }
 
 /**
@@ -2258,6 +2315,12 @@ export async function syncStorageReplica(
             ? 'A mirrored write failed while this sync was running, so the walk cannot prove the vendor is complete. Run it again.'
             : `Could not record sync progress: ${persisted.error}`,
     };
+  }
+
+  // The target misses a file the primary holds: whatever an earlier walk
+  // proved is no longer so.
+  if (batch.failed > 0) {
+    await markReplicaDirty(serverConfig, opts.target, `sync_failed: ${errors[0] ?? 'unknown'}`.slice(0, 500));
   }
 
   return {

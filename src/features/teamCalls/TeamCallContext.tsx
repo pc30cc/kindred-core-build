@@ -717,8 +717,8 @@ export function TeamCallProvider({
   const leaveRef = useRef<() => Promise<void>>(async () => undefined);
   leaveRef.current = async () => {
     const s = sessionRef.current;
-    if (!s || s.phase === 'incoming' || s.phase === 'ended') return;
-    await hangUp();
+    if (s && s.phase !== 'incoming' && s.phase !== 'ended') await hangUp();
+    // Also one the member hung up while it was being placed.
     await inFlightRef.current;
   };
   useEffect(() => {

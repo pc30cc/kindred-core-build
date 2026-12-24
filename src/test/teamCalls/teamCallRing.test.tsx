@@ -865,6 +865,27 @@ describe('leaving the panel while a call is on', () => {
     expect(hangups()).toHaveLength(1);
     expect(screen.getByTestId('place')).toHaveTextContent('none');
   });
+
+  it('a sign-out also waits for a call hung up while it was being placed', async () => {
+    placedCall();
+    const HangUp = () => {
+      const ctx = useTeamCall();
+      return <button type="button" data-testid="hang-up" onClick={() => { void ctx?.hangUp(); }} />;
+    };
+    mount('en', <HangUp />);
+    // The server takes a moment to place it.
+    const answerNow = globalThis.fetch;
+    vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+      await new Promise((r) => setTimeout(r, 30));
+      return answerNow(...args);
+    });
+    fireEvent.click(screen.getByTestId('place'));
+    fireEvent.click(screen.getByTestId('hang-up'));
+    expect(screen.getByTestId('place')).toHaveTextContent('none');
+    let toldBeforeSignOut = 0;
+    await act(async () => { await runBeforeSignOut(); toldBeforeSignOut = hangups().length; });
+    expect(toldBeforeSignOut).toBe(1);
+  });
 });
 
 describe('the error words', () => {

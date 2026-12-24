@@ -856,8 +856,9 @@ instead (below).
   `admin.gateway_credentials.updated`; a credential only says `changed`), the
   billing settings, card to card and the locks switch, the plan a new
   workspace starts on (`admin.signup_plan.updated`) and the AI billing's mode,
-  rate and multiplier (`admin.ai_billing.*`). A row that cannot be written
-  never fails the change.
+  rate, multiplier and model prices (`admin.ai_billing.*`; a price published
+  on Providers → AI: `admin.ai_model.price_published`). A row that cannot be
+  written never fails the change.
 - **API** (`/api/admin/simple-billing`, `server/routes/adminSimpleBilling.ts`,
   every input checked with zod; client `src/lib/adminSimpleBillingApi.ts`,
   types in `shared/simpleBillingAdmin.ts`): `GET accounts`,

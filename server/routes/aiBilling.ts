@@ -29,6 +29,7 @@ import { getBillingDegradation } from '../services/ai-billing/degrade.js';
 import { getAiBillingRecoveryStatus } from '../services/ai-billing/recoveryTicker.js';
 import { editionErrorResponse, getPlatformEdition } from '../services/billing/edition.js';
 import { isCurrencyAllowedInEdition } from '../../shared/edition.js';
+import { openPriceOf } from '../services/ai/catalog.js';
 import { modelKindOf } from '../../shared/ai/modelCatalog.js';
 import { AI_MODEL_ROUTING_KEY, readStoredRouting } from '../../shared/ai/modelRouting.js';
 import { planAiAllowance } from '../../shared/planLimits.js';
@@ -59,7 +60,7 @@ function adminIdOf(req: object): string | undefined {
   return (req as AdminRequestContext).adminId;
 }
 
-/** A change of the AI billing (its mode, the rate, the multiplier), for the change trail on Finance. */
+/** A change of the AI billing (its mode, the rate, the multiplier, a model's price), for the change trail on Finance. */
 function recordAiBillingChange(
   req: Request,
   action: string,
@@ -424,6 +425,12 @@ aiBillingRouter.post('/admin/pricing/rate-cards', async (req, res) => {
     return res.status(400).json({ error: 'invalid_input', fields: { components: ['a price is missing for this kind of model'] } });
   }
   const sb = getServiceClient(cfg(req));
+  // USD per 1M tokens, as Providers -> AI records the same change.
+  const priceForRecord = () => readForRecord(async () => {
+    const price = await openPriceOf(cfg(req), parsed.data.provider, parsed.data.modelKey);
+    return price && { input: price.input, output: price.output, cached_input: price.cachedInput, embedding: price.embedding };
+  });
+  const before = await priceForRecord();
   const { data, error } = await sb.rpc('ai_publish_rate_card', {
     p_provider: parsed.data.provider,
     p_model_key: parsed.data.modelKey,
@@ -434,6 +441,11 @@ aiBillingRouter.post('/admin/pricing/rate-cards', async (req, res) => {
   });
   if (error) return res.status(500).json({ error: error.message });
   resetRateCache();
+  await recordAiBillingChange(req, 'price_published', {
+    before,
+    after: await priceForRecord(),
+    about: { provider: parsed.data.provider, model: parsed.data.modelKey },
+  });
   res.json({ id: data });
 });
 

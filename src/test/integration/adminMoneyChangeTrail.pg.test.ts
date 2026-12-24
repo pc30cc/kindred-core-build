@@ -3,8 +3,8 @@
  * The change trail on the Finance page names every money setting a Super
  * Admin moves: a plan created, edited, deactivated, given to a workspace or
  * taken back, a gateway's switches and credentials, the billing settings, the
- * plan a new workspace starts on, and the AI billing's mode, rate and
- * multiplier. A row holds the old and the new value of the changed fields
+ * plan a new workspace starts on, and the AI billing's mode, rate,
+ * multiplier and model prices. A row holds the old and the new value of the changed fields
  * only and never a credential, a save that changed nothing leaves none, and
  * a row that cannot be written never fails the change.
  *
@@ -165,16 +165,27 @@ suite('the change trail of the money settings', () => {
     expect((await trail()).map((r) => [r.action, r.new_value])).toEqual([['admin.signup_plan.updated', { signup_default_plan_mode: next }]]);
   });
 
-  it('the AI billing: the rate, the multiplier and the mode', async () => {
+  it('the AI billing: the rate, the multiplier, a model\'s price and the mode', async () => {
     await send('post', '/api/ai-billing/admin/pricing/exchange-rates', { from: 'USD', to: 'TRY', rate: '40' });
     await send('post', '/api/ai-billing/admin/pricing/exchange-rates', { from: 'USD', to: 'TRY', rate: '42.5' });
     await send('post', '/api/ai-billing/admin/pricing/sell-policies', { multiplier: '2' });
     await send('post', '/api/ai-billing/admin/pricing/sell-policies', { multiplier: '3' });
+    const card = (output: string) => ({ provider: 'openai', modelKey: 'trail-model', currency: 'USD', components: [
+      { component_type: 'INPUT_TOKENS', unit_amount: '0.10' }, { component_type: 'OUTPUT_TOKENS', unit_amount: output },
+    ] });
+    await send('post', '/api/ai-billing/admin/pricing/rate-cards', card('0.50'));
+    await send('post', '/api/ai-billing/admin/pricing/rate-cards', card('0.75'));
     await send('post', '/api/ai-billing/admin/mode', { mode: 'ENFORCED' });
     await send('post', '/api/ai-billing/admin/mode', { mode: 'METER_ONLY' });
     const rows = (await trail()).map((r) => [r.action, r.old_value, r.new_value]);
     expect(rows).toContainEqual(['admin.ai_billing.exchange_rate_changed', { rate: 40 }, { from: 'USD', to: 'TRY', rate: 42.5 }]);
     expect(rows).toContainEqual(['admin.ai_billing.multiplier_changed', { multiplier: 2 }, { multiplier: 3 }]);
+    const prices = rows.filter(([action]) => action === 'admin.ai_billing.price_published')
+      .map(([, was, is]) => [was, is].map((v) => v && Object.fromEntries(Object.entries(v as Row).map(([k, x]) => [k, Number.isNaN(Number(x)) ? x : Number(x)]))));
+    expect(prices).toEqual([
+      [null, { provider: 'openai', model: 'trail-model', input: 0.1, output: 0.5 }],
+      [{ output: 0.5 }, { provider: 'openai', model: 'trail-model', output: 0.75 }],
+    ]);
     expect(rows).toContainEqual(['admin.ai_billing.mode_changed', { mode: 'ENFORCED' }, { mode: 'METER_ONLY' }]);
   });
 

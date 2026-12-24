@@ -190,6 +190,22 @@ describe.each([['the page', page], ['the dialog', dialog]])('%s', (_name, ui) =>
     await enter('123456');
     expect(asked('verify')[0].body.handle).toBe('h2');
   });
+
+  it('enters the code another device asked for, counts down to the next and says nothing was sent', async () => {
+    answer = (path) => (path === 'resend' ? { status: 409, body: { error: 'not_found' } } : path === 'verify'
+      ? { status: 400, body: { reason: 'invalid_code' } }
+      : challenge('other', { alreadySent: true, resendAvailableAt: new Date(Date.now() + 40_000).toISOString() }));
+    localStorage.setItem('email-otp-challenge', JSON.stringify({ account: 'u1:owner@example.test', challenge: challenge('mine').body }));
+    await show(ui());
+    fireEvent.click(screen.getByRole('button', { name: en.auth.otpResend }));
+    await settle();
+    const wait = new RegExp(en.auth.otpResendIn.replace('{seconds}', '\\d+'));
+    expect(await screen.findByRole('button', { name: wait })).toHaveProperty('disabled', true);
+    expect(said()).toBeNull();
+    expect(toastMock.success).not.toHaveBeenCalled();
+    await enter('123456');
+    expect(asked('verify')[0].body.handle).toBe('other');
+  });
 });
 
 it('a code asked for on the page can be entered in the dialog', async () => {

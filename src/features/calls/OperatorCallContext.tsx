@@ -763,7 +763,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
       if (code !== 'plan_limit_reached') {
         toast({
           title: t('inbox.callInvite.sendFailed'),
-          description: err?.message || String(e),
+          description: code === 'call_permission_denied' ? t('inbox.callInvite.notAllowed') : err?.message || String(e),
           variant: 'destructive',
         });
       }

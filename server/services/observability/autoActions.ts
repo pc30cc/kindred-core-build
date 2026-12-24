@@ -57,9 +57,9 @@ export async function runAutoActionCycle(
       result.activated = Number(d.activated || 0);
       result.ran_at = String(d.ran_at || result.ran_at);
     }
-  } catch (err: any) {
+  } catch (err) {
     emitLog(config, 'warn', 'auto_action_evaluator_threw', {
-      error: err?.message || 'unknown',
+      error: (err as Error)?.message || 'unknown',
     });
   }
 
@@ -67,9 +67,9 @@ export async function runAutoActionCycle(
   try {
     const extra = await activateAnyCriticalDegraded(config);
     result.activated += extra;
-  } catch (err: any) {
+  } catch (err) {
     emitLog(config, 'warn', 'auto_action_degraded_threw', {
-      error: err?.message || 'unknown',
+      error: (err as Error)?.message || 'unknown',
     });
   }
 

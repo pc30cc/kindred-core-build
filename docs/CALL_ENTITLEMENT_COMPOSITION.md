@@ -110,6 +110,29 @@ the moment a brand-new action is requested.
 | `callAvailability.ts`, `callCenter` settings/presence/departments | DO NOT GATE | Visibility/configuration surfaces — denial would block the very screens needed to manage a downgrade. |
 | `adminCalls.ts`, `callCenter` `/admin/*` | DO NOT GATE | Platform-admin only; already role-protected. |
 
+### The role, before the plan
+
+The gates above say what the workspace may do; which of its people may do it
+is asked first, and only then the plan:
+
+1. an active member (not suspended, seat not paused), or a platform admin;
+2. a role that works with calls: a chat's call and its invitations are the
+   Inbox's (`authorizeInboxAccess`), a call-centre call and the callbacks the
+   call-centre operators' (`OPERATOR_ROLES`);
+3. the role's own permission for the action (`role_permissions`: the
+   workspace's row, else the platform's, else the role's default in
+   `shared/callPermissions.ts`): start a voice or a video call
+   (`/api/calls/create`, `/api/call-invitations`), record (start and stop on
+   both routers), transfer (`/transfer`, and `/assign` to a colleague; taking
+   a call oneself is not a transfer). `{ error: "call_permission_denied",
+   permission }` (403), or `call_permissions_unavailable` (503) when it could
+   not be read.
+
+The owner and admins always may. Without a row an agent, a support agent and
+a team lead start, record and transfer calls, a sales agent starts and records
+them, a viewer does neither. The other four keys only decide who the visitor
+queue may offer a call to.
+
 ### Why the deferred routes stay deferred
 
 Every deferred row above either (a) operates on an already-created

@@ -13,6 +13,12 @@ import {
   type CallProviderId,
 } from '../services/calls/controlPlane.js';
 import { ALL_CALL_PERMISSIONS, invalidatePermissionCache } from '../services/calls/permissions.js';
+import {
+  CALL_PERMISSION_ROLES,
+  defaultCallPermission,
+  fixedCallPermission,
+  type CallPermissionKey,
+} from '../../shared/callPermissions.js';
 import { getServiceClient } from '../supabase.js';
 import {
   getCallNetworkBundle,
@@ -447,10 +453,11 @@ adminCallsRouter.post('/livekit/test', async (req, res) => {
 
 // ────────────────────────────────────────────────────────────────────────
 // Phase 8C — Platform-default role permissions (workspace_id IS NULL).
-// Reads return the full default matrix (4 roles × 8 perms). Writes upsert
-// a single (role_slug, permission_key) row.
+// Reads return the full default matrix (every role × permission of
+// shared/callPermissions.ts). Writes upsert a single (role_slug,
+// permission_key) row; a fixed cell takes none.
 // ────────────────────────────────────────────────────────────────────────
-const ROLES = ['owner', 'admin', 'agent', 'viewer'] as const;
+const ROLES = CALL_PERMISSION_ROLES;
 
 adminCallsRouter.get('/role-permissions', async (req, res) => {
   const config: ServerConfig = (req as unknown as AdminRequest).serverConfig;
@@ -464,11 +471,12 @@ adminCallsRouter.get('/role-permissions', async (req, res) => {
   const matrix: Record<string, Record<string, boolean>> = {};
   for (const r of ROLES) {
     matrix[r] = {};
-    for (const p of ALL_CALL_PERMISSIONS) matrix[r][p] = false;
+    for (const p of ALL_CALL_PERMISSIONS) matrix[r][p] = fixedCallPermission(r, p) ?? defaultCallPermission(r, p);
   }
   for (const row of data ?? []) {
-    if (matrix[row.role_slug] && (ALL_CALL_PERMISSIONS as string[]).includes(row.permission_key)) {
-      matrix[row.role_slug][row.permission_key] = !!row.granted;
+    const permission = row.permission_key as CallPermissionKey;
+    if (matrix[row.role_slug] && ALL_CALL_PERMISSIONS.includes(permission) && fixedCallPermission(row.role_slug, permission) === null) {
+      matrix[row.role_slug][permission] = !!row.granted;
     }
   }
   res.json({ matrix, roles: ROLES, permissions: ALL_CALL_PERMISSIONS });
@@ -483,6 +491,9 @@ const rolePermPatchSchema = z.object({
 adminCallsRouter.put('/role-permissions', async (req, res) => {
   try {
     const body = rolePermPatchSchema.parse(req.body);
+    if (fixedCallPermission(body.role_slug, body.permission_key as CallPermissionKey) !== null) {
+      return res.status(400).json({ error: 'permission_fixed' });
+    }
     const config: ServerConfig = (req as unknown as AdminRequest).serverConfig;
     const sb = getServiceClient(config);
     // Upsert by (workspace_id IS NULL, role_slug, permission_key). Because

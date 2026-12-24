@@ -1,4 +1,5 @@
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
+import type { CallPermissionKey, CallPermissionRole } from '../../shared/callPermissions';
 /**
  * Phase 8A — Admin client for the Voice/Video control plane.
  * All endpoints require global admin (server-enforced).
@@ -242,17 +243,9 @@ export async function updateAgoraConfig(
 // ────────────────────────────────────────────────────────────────────────
 // Phase 8C — Platform-default role permissions for call channels.
 // ────────────────────────────────────────────────────────────────────────
-export type CallPermissionKey =
-  | 'can_start_audio_call'
-  | 'can_start_video_call'
-  | 'can_receive_audio_call'
-  | 'can_receive_video_call'
-  | 'can_record_calls'
-  | 'can_transfer_calls'
-  | 'can_join_queue_calls'
-  | 'can_manage_call_queue';
+export type { CallPermissionKey };
 
-export type RoleSlug = 'owner' | 'admin' | 'agent' | 'viewer';
+export type RoleSlug = CallPermissionRole;
 
 export interface RolePermissionMatrixResponse {
   matrix: Record<RoleSlug, Record<CallPermissionKey, boolean>>;

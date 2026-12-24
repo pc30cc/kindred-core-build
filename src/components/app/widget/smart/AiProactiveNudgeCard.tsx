@@ -4,7 +4,7 @@
  * the existing static rules above; does not replace or fork them.
  */
 import { useEffect, useId, useState } from 'react';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
@@ -106,10 +106,10 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold">{t(`widgetPage.smart.ai.mode.${m}.label` as any)}</span>
+                    <span className="text-xs font-semibold">{t(`widgetPage.smart.ai.mode.${m}.label` as TranslationKey)}</span>
                     {settings.mode === m && <Badge className="h-4 px-1.5 text-[9px]">{t('widgetPage.smart.ai.selected')}</Badge>}
                   </div>
-                  <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{t(`widgetPage.smart.ai.mode.${m}.hint` as any)}</p>
+                  <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{t(`widgetPage.smart.ai.mode.${m}.hint` as TranslationKey)}</p>
                 </button>
               ))}
             </div>
@@ -196,7 +196,7 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
                 </div>
                 {effective && (
                   <p className="text-[10px] text-muted-foreground">
-                    {t('widgetPage.smart.ai.effectiveHint')}: {t(`widgetPage.smart.ai.mode.${effective.mode}.label` as any)}
+                    {t('widgetPage.smart.ai.effectiveHint')}: {t(`widgetPage.smart.ai.mode.${effective.mode}.label` as TranslationKey)}
                     {' · '}{t('widgetPage.smart.ai.maxPerSession')} = {effective.maxPerSession}
                     {' · '}{t('widgetPage.smart.ai.cooldownSeconds')} = {effective.cooldownSeconds}s
                   </p>
@@ -261,7 +261,7 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                     <StatTile label={t('widgetPage.smart.stats.shown')} value={stats.counters.shown} />
                     <StatTile label={t('widgetPage.smart.ai.stats.ctaClicked')} value={stats.counters.cta_clicked} />
-                    <StatTile label={t('widgetPage.smart.stats.dismissed' as any)} value={stats.counters.dismissed} />
+                    <StatTile label={t('widgetPage.smart.stats.dismissed')} value={stats.counters.dismissed} />
                     <StatTile label={t('widgetPage.smart.stats.conversations')} value={stats.counters.conversation_started} />
                     <StatTile label={t('widgetPage.smart.ai.stats.cost')} value={chargeText(stats.aiUsage, locale)} />
                   </div>

@@ -7,26 +7,35 @@
  *
  * Usage: bun run server/scripts/regressionTimezoneTests.ts
  */
+import type { ServiceClient } from '../supabase.js';
 import { computeNextRunAt, __resetTimezoneCachesForTests } from '../services/ai-agent/regressionRunner.js';
+
+type StubAnswer = { data: { timezone: string | null } | null; error: { code: string; message: string } | null };
+interface StubQuery {
+  select(): StubQuery;
+  eq(): StubQuery;
+  limit(): StubQuery;
+  maybeSingle(): Promise<StubAnswer>;
+}
 
 function makeStubSb(opts: { platformTz?: string | null; workspaceTz?: string | null } = {}) {
   const { platformTz = null, workspaceTz = null } = opts;
-  const handlers: Record<string, () => any> = {
+  const handlers: Record<string, () => StubAnswer> = {
     platform_settings: () => ({ data: { timezone: platformTz }, error: null }),
     workspaces: () => (workspaceTz === undefined
       ? { data: null, error: { code: '42703', message: 'column "timezone" does not exist' } }
       : { data: { timezone: workspaceTz }, error: null }),
   };
-  const make = (table: string): any => ({
+  const make = (table: string): StubQuery => ({
     select: () => make(table),
     eq: () => make(table),
     limit: () => make(table),
     maybeSingle: async () => handlers[table]?.() ?? { data: null, error: null },
   });
-  return { from: (table: string) => make(table) } as any;
+  return { from: (table: string) => make(table) } as unknown as ServiceClient;
 }
 
-function assert(cond: any, msg: string) {
+function assert(cond: boolean, msg: string) {
   if (!cond) { console.error('FAIL:', msg); process.exit(1); }
   console.log('ok  ', msg);
 }

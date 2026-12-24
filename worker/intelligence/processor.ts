@@ -28,7 +28,7 @@ import { executeAICompletion, resolveAIConfig } from '../../server/services/ai/i
 import { logGateBypass } from '../../server/middleware/adminBypass.js';
 import { isAllowanceExhausted } from '../../server/services/ai-billing/errors.js';
 import { DbJobQueueProvider } from '../../server/services/ai-kb/queue.js';
-import type { AiKbJobRow } from '../../server/services/ai-kb/types.js';
+import type { AiKbJobRow, PlanSnapshot } from '../../server/services/ai-kb/types.js';
 import { envFlagEnabled, type ServerConfig } from '../../server/config.js';
 import { selfHostBillingUnlimited } from '../../server/lib/selfHostMode.js';
 import { aiKbFailure, type AiKbPublicErrorCode } from '../../server/services/ai-kb/dto.js';
@@ -493,7 +493,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     pluginSecretsMasterKey: process.env.PLUGIN_SECRETS_MASTER_KEY || undefined,
   };
   const jobQueue = new DbJobQueueProvider(sb);
-  const snap = job.plan_snapshot || {};
+  const snap: Partial<PlanSnapshot> = job.plan_snapshot || {};
   const root = String(job.source_domain).toLowerCase();
   const seedUrl = `https://${root}/`;
 

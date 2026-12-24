@@ -11,7 +11,9 @@ const state: {
   attachmentRow: any;
   updates: Array<{ table: string; patch: any }>;
   gateAllow: boolean;
-} = { attachmentRow: null, updates: [], gateAllow: true };
+  /** The database does not take the row's "uploaded". */
+  keepFails: boolean;
+} = { attachmentRow: null, updates: [], gateAllow: true, keepFails: false };
 
 const sbMock = {
   from: (table: string) => {
@@ -26,7 +28,7 @@ const sbMock = {
       update: (patch: any) => ({
         eq: async () => {
           state.updates.push({ table, patch });
-          return { data: null, error: null };
+          return { data: null, error: state.keepFails && patch.status === "uploaded" ? { message: "write failed" } : null };
         },
       }),
     };
@@ -117,6 +119,7 @@ describe("widgetAttachments POST /:id/upload — entitlement cleanup", () => {
     };
     state.updates = [];
     state.gateAllow = true;
+    state.keepFails = false;
     uploadFileMock.mockReset();
     uploadFileMock.mockImplementation(async () => ({ success: true }));
   });
@@ -146,5 +149,13 @@ describe("widgetAttachments POST /:id/upload — entitlement cleanup", () => {
     expect(state.updates.some((u) => u.patch.status === "failed")).toBe(false);
     expect(state.updates.some((u) => u.patch.status === "uploaded")).toBe(true);
     expect(get().jsonBody?.status).toBe("uploaded");
+  });
+
+  it("a file whose row was not saved as uploaded is not answered as uploaded", async () => {
+    state.keepFails = true;
+    const { req, res, get } = makeReqRes({ data: Buffer.from("hello world!").toString("base64") });
+    await getHandler("post", "/:id/upload")(req, res, () => {});
+    expect(get()).toEqual({ statusCode: 500, jsonBody: { error: "Upload failed" } });
+    expect(state.updates.at(-1)?.patch.status).toBe("failed");
   });
 });

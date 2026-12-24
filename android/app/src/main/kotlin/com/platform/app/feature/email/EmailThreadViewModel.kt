@@ -5,12 +5,14 @@ import androidx.lifecycle.viewModelScope
 import com.platform.app.core.model.EmailMessageView
 import com.platform.app.core.model.EmailThreadResponse
 import com.platform.app.core.model.EmailThreadSummary
+import com.platform.app.core.typedSince
 import com.platform.app.core.net.ServerApi
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.displayText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface EmailThreadState {
@@ -185,7 +187,8 @@ class EmailThreadViewModel(
      * failure on it, and inventing the row would hide that.
      */
     fun send(mailbox: String?) {
-        val body = _draft.value.trim()
+        val typed = _draft.value
+        val body = typed.trim()
         val workspace = workspaceId ?: return
         val current = _thread.value ?: return
         if (body.isEmpty() || _sending.value) return
@@ -217,7 +220,9 @@ class EmailThreadViewModel(
                 )
             }
                 .onSuccess {
-                    _draft.value = ""
+                    // Only what went: words typed while it was on its way
+                    // are the next reply.
+                    _draft.update { typedSince(typed, it) }
                     load()
                 }
                 .onFailure { _sendFailed.value = true }

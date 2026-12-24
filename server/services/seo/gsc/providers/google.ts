@@ -48,6 +48,10 @@ export interface GoogleSiteEntry {
   permissionLevel: string | null;
 }
 
+/** Google's two error envelopes: the token endpoint's flat one, and every resource API's. */
+type GoogleErrorBody = { error?: unknown; error_description?: unknown };
+type GoogleApiErrorBody = { error?: { message?: string; status?: string } };
+
 async function requestJson(
   url: string,
   init: RequestInit,
@@ -62,7 +66,7 @@ async function requestJson(
     // withdrawn grant (`invalid_grant`) is a 400 there.
     const refusedByTokenEndpoint = url === GOOGLE_TOKEN_URL && res.status === 400;
     if (res.status === 401 || res.status === 403 || refusedByTokenEndpoint) {
-      let body: any = null;
+      let body: GoogleErrorBody | null = null;
       try { body = await res.json(); } catch { /* ignore */ }
       // Two different Google error envelopes share this branch:
       //   - OAuth token endpoint (oauth2.googleapis.com/token): flat
@@ -80,8 +84,8 @@ async function requestJson(
       //     actually-bad token.
       const flatReason = typeof body?.error === 'string' ? body.error : '';
       const flatDescription = typeof body?.error_description === 'string' ? body.error_description : '';
-      const structuredMessage = typeof body?.error?.message === 'string' ? body.error.message : null;
-      const structuredStatus = typeof body?.error?.status === 'string' ? body.error.status : null;
+      const structuredMessage = typeof (body as GoogleApiErrorBody)?.error?.message === 'string' ? (body as GoogleApiErrorBody).error.message : null;
+      const structuredStatus = typeof (body as GoogleApiErrorBody)?.error?.status === 'string' ? (body as GoogleApiErrorBody).error.status : null;
       const reasonText =
         structuredMessage || structuredStatus ||
         [flatReason, flatDescription].filter(Boolean).join(': ') ||

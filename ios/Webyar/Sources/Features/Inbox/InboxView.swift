@@ -125,7 +125,11 @@ struct InboxView: View {
             // inbox is the tab on screen, then kept current by the operator's
             // own team channel, with a slow poll underneath.
             .task(id: "\(workspaceID ?? "-")|\(appState.colleaguesVisible)|\(isSelectedTab)") {
-                guard appState.colleaguesVisible, isSelectedTab else { return }
+                guard appState.colleaguesVisible, isSelectedTab else {
+                    // Left the last workspace: its colleagues go as well.
+                    if workspaceID == nil { await colleagues.load(workspaceID: nil, appState: appState) }
+                    return
+                }
                 await colleagues.load(workspaceID: workspaceID, appState: appState)
                 await colleagues.listen(workspaceID: workspaceID)
             }
@@ -136,7 +140,7 @@ struct InboxView: View {
             .task(id: "\(workspaceID ?? "-")|\(appState.emailInboxVisible)") {
                 email.language = language
                 email.onUnauthorized = { [appState] in await appState.handleUnauthorized() }
-                guard appState.emailInboxVisible else { return }
+                guard appState.emailInboxVisible || workspaceID == nil else { return }
                 await email.track(workspaceID)
             }
             .task(id: "\(workspaceID ?? "-")|\(appState.emailInboxVisible)|\(scenePhase == .active)") {

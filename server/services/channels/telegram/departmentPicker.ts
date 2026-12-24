@@ -76,7 +76,7 @@ async function readConversationMeta(
     .select('metadata')
     .eq('id', conversationId)
     .maybeSingle();
-  return ((data as any)?.metadata as Record<string, unknown>) || {};
+  return (data?.metadata as Record<string, unknown>) || {};
 }
 
 async function patchConversationMeta(
@@ -248,5 +248,5 @@ export async function findTelegramConversationId(
     .order('updated_at', { ascending: false })
     .limit(1)
     .maybeSingle();
-  return ((data as any)?.id as string) ?? null;
+  return (data?.id as string) ?? null;
 }

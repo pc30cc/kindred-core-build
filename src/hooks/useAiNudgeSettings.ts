@@ -50,10 +50,10 @@ function url(workspaceId: string, suffix = ''): string {
   return `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/ai-nudge-settings${suffix}`;
 }
 
-async function callApi(u: string, init?: RequestInit): Promise<any> {
+async function callApi(u: string, init?: RequestInit): Promise<unknown> {
   const res = await fetch(u, { credentials: 'include', ...init });
   const raw = await res.text();
-  let json: any = null;
+  let json: { error?: string } | null = null;
   try {
     json = raw ? JSON.parse(raw) : null;
   } catch {

@@ -12289,6 +12289,8 @@ const tr: TranslationKeys = {
       scriptDescription: 'Açık API ve varlık adresleriyle tek bir script etiketi tercih ediyorsanız bu sürümü kullanın.',
       loadFailed: 'Yerleştirme kodu yüklenemedi. Bağlantınızı kontrol edip yeniden deneyin.',
       missingUrls: 'Bazı widget dağıtım adresleri henüz yapılandırılmadı. Platform yöneticisinden Süper Yönetici → Widget ayarları → URL’ler bölümünü doldurmasını isteyin.',
+      cspTitle: 'Sitenizde Content-Security-Policy varsa',
+      cspDescription: 'Yalnızca Content-Security-Policy başlığı gönderen siteler için: widget\'ın doğru görünmesi için bu değerleri politikanızdaki aynı yönergelere ekleyin. Bu sitelere script etiketi sürümü daha uygundur.',
     },
     preview: {
       title: 'Canlı önizleme',

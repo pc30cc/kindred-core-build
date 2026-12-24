@@ -293,6 +293,16 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
   Until 2026-10 the faces were `data:` URIs, so `font-src 'self' data:` was
   enough; such a page now shows both widgets in the system font (they still
   work) and logs one CSP error per face. Say so to a customer who reports it.
+- The whole list such a site needs for the chat widget is on the panel's
+  Widget → Install page, with the brand's own addresses (`widgetCspLines`,
+  `src/lib/widgetEmbed.ts`): the asset host in `script-src`, `style-src` and
+  `font-src`, `'unsafe-inline'` in `style-src` (the launcher's rules are inline
+  styles), `https: data: blob:` pictures, `https: blob:` sound, and in
+  `connect-src` the asset host, the API and the realtime sockets
+  (`https://app.webyar.ai https://api.webyar.ai wss://*.webyar.ai`,
+  `https://app.respok.app https://api.respok.app wss://*.respok.app`). A
+  widget file that needs another kind of source changes that list with it
+  (`e2e/widgetPages.spec.ts` runs the widget under it).
 - Prefer the shared faces (IRANSans for Persian, InterWY for Latin; Figtree
   for the International skins only): a new family is downloaded by every
   visitor of that template.
@@ -452,6 +462,18 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
     next page when its scroller nears the end, and the place in the list
     stays across the repaint; a category (`kbCategories`) shows the server's
     count and its own articles (`kbStore.catArticles`), read when opened.
+- Three pages of Core every template follows:
+  - the preview of a reply beside the closed launcher (`.gs-toast`) is one
+    card for all, drawn by `runtime.css`; no template styles it;
+  - away with "show only the offline message" and nobody (the AI neither) to
+    answer a new conversation, `homeHtml` gets `chatEnabled: false` and
+    `notice` (the message, also as `welcomeMessage`): draw the message where
+    the start button was, no button, and no line that promises an answer
+    (the headers read `config.availability.offline_mode`); help's
+    chat button follows `hideChatCta`;
+  - `pageHtml(inner)` (optional) wraps a page Core draws itself (the
+    department picker): the workspace's name, the way back home, `inner` in
+    the view's scroller, the footer.
 - One conversation per visitor (owner, 2026-10-23/24; Core's rules in
   `docs/chat-widget-handoff/IMPLEMENTATION_NOTES.md`). The mode is the
   renderer's capability, never a feature flag: Core runs it for a renderer

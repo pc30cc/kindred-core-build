@@ -12308,6 +12308,8 @@ const en = {
       scriptDescription: 'Use this version if you prefer a single script tag with explicit API and asset bases.',
       loadFailed: 'Could not load the install code. Check your connection and try again.',
       missingUrls: 'Some widget deployment URLs are not configured yet. Ask the platform admin to fill them in under Super Admin → Widget settings → URLs.',
+      cspTitle: 'If your site has a Content-Security-Policy',
+      cspDescription: 'Only for sites that send a Content-Security-Policy header: add these values to the same directives of your policy, so the widget shows as it should. The script tag version suits these sites best.',
     },
     preview: {
       title: 'Live preview',

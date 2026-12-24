@@ -8556,6 +8556,7 @@ const tr: TranslationKeys = {
     toast: {
       exportQueued: 'Dışa aktarma sıraya alındı',
       exportQueuedDesc: 'Dışa aktarmanız kısa sürede hazır olacak. İlerlemeyi talepler listesinde görebilirsiniz.',
+      exportUnavailable: 'Dışa aktarma şu anda kullanılamıyor. Lütfen destek ekibine yazın.',
       deleteQueued: 'Silme sıraya alındı',
       deleteQueuedDesc: 'Silme işi sıraya alındı ve arka planda çalışacak.',
       failed: 'Gizlilik işlemi başarısız oldu',

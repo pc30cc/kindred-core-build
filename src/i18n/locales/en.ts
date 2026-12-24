@@ -8573,6 +8573,7 @@ const en = {
     toast: {
       exportQueued: 'Export queued',
       exportQueuedDesc: 'Your export will be ready shortly. You can monitor progress in the requests list.',
+      exportUnavailable: 'Downloads are not available right now. Please write to support.',
       deleteQueued: 'Deletion queued',
       deleteQueuedDesc: 'The deletion job has been queued and will run in the background.',
       failed: 'Privacy action failed',

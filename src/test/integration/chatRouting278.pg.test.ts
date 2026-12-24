@@ -603,6 +603,70 @@ suite('chat routing on a real database (278)', () => {
       .toEqual({ outcome: 'manual_queue', assignedTo: null });
     expect(await assignee(queued)).toBeNull();
   });
+
+  it('E6b chats waiting in the Manual queue are given out at the first pass after the mode leaves Manual: oldest first, each maximum kept, nothing new told', async () => {
+    const mode = (m: string) => q(`UPDATE public.widget_settings SET assignment_mode = $2 WHERE workspace_id = $1`, [ws, m]);
+    const meta = async (cid: string) => (await one(`SELECT metadata FROM public.conversations WHERE id = $1`, [cid])).metadata as Row;
+    await mode('manual');
+    try {
+      state.presence.set(a, 'active');
+      await q(`UPDATE public.workspace_members SET max_concurrent_chats = 1 WHERE workspace_id = $1 AND user_id = $2`, [ws, a]);
+      const [older, newer] = [await conversation(ws), await conversation(ws)];
+      for (const cid of [newer, older]) {
+        expect((await routing.routeConversationToOperator(config as never, { workspaceId: ws, conversationId: cid })).outcome).toBe('manual_queue');
+      }
+      await q(`UPDATE public.conversations SET metadata = metadata || jsonb_build_object('queued_at', '2026-01-01T00:00:00.000Z') WHERE id = $1`, [older]);
+      // One the AI took back stays the AI's.
+      const aiHeld = await conversation(ws, { meta: { routing_outcome: 'manual_queue', queued_at: '2026-01-01T00:00:00.000Z', ai_state: 'ai_managed' } });
+      // Still Manual: a pass changes nothing.
+      expect(await ticker.runChatRoutingOnce(config as never)).toMatchObject({ waiting: 0, assigned: 0 });
+      expect((await meta(newer)).routing_outcome).toBe('manual_queue');
+
+      await mode('round_robin');
+      const activity = (await one(`SELECT updated_at FROM public.conversations WHERE id = $1`, [newer])).updated_at;
+      expect(await ticker.runChatRoutingOnce(config as never)).toMatchObject({ waiting: 2, assigned: 1 });
+      expect(await assignee(older)).toBe(a);
+      expect(await assignee(newer)).toBeNull();
+      expect((await assignedEvents(older))[0]).toMatchObject({ method: 'round_robin', to: a });
+      for (const cid of [older, newer]) expect((await systemRows(cid)).map((m) => m.kind)).toEqual(['routing_in_queue']);
+      // The other one waits as any chat does (its last activity as it was).
+      expect((await meta(newer)).routing_outcome).toBe('all_agents_busy');
+      expect((await one(`SELECT updated_at FROM public.conversations WHERE id = $1`, [newer])).updated_at).toEqual(activity);
+      expect(await one(`SELECT waiting_since IS NOT NULL AS waiting, wait_reason FROM public.chat_routing_state WHERE conversation_id = $1`, [newer]))
+        .toEqual({ waiting: true, wait_reason: 'all_busy' });
+      expect((await meta(aiHeld)).routing_outcome).toBe('manual_queue');
+      // Someone with room arrives: the next due retry gives it out.
+      state.presence.set(b, 'active');
+      await q(`UPDATE public.chat_routing_state SET waiting_retry_at = now() - interval '1 second' WHERE conversation_id = $1`, [newer]);
+      await ticker.runChatRoutingOnce(config as never);
+      expect(await assignee(newer)).toBe(b);
+    } finally {
+      await mode('auto');
+    }
+  });
+
+  it('E6c a plan without automatic assignment keeps its queue Manual whatever is stored; a plan that gets it gives the queue out', async () => {
+    const planless = { ...config, selfHostBillingUnlimited: false };
+    state.presence.set(a, 'active');
+    const queued = await conversation(wsPlan);
+    expect((await routing.routeConversationToOperator(planless as never, { workspaceId: wsPlan, conversationId: queued })).outcome).toBe('manual_queue');
+    await ticker.runChatRoutingOnce(planless as never);
+    expect(await assignee(queued)).toBeNull();
+    expect((await one(`SELECT metadata FROM public.conversations WHERE id = $1`, [queued])).metadata).toMatchObject({ routing_outcome: 'manual_queue' });
+    await ticker.runChatRoutingOnce(config as never);
+    expect(await assignee(queued)).toBe(a);
+  });
+
+  it('E6d 438: EXECUTE is service_role\'s only, and a second run changes nothing', async () => {
+    for (const f of ['public.chat_routing_manual_waits(integer)', 'public.chat_routing_release_manual_queue(uuid)']) {
+      expect(await one(`SELECT has_function_privilege('service_role', $1, 'EXECUTE') AS svc, has_function_privilege('anon', $1, 'EXECUTE') AS anon,
+                               has_function_privilege('authenticated', $1, 'EXECUTE') AS auth`, [f])).toEqual({ svc: true, anon: false, auth: false });
+    }
+    const { readFileSync } = await import('node:fs');
+    const { applyMigrationSql } = await import('./pgMigrationChain');
+    await applyMigrationSql(chain.db, readFileSync('database/migrations/438_chat_routing_manual_queue_released.sql', 'utf8'));
+  });
+
   it('E0 the widget\'s /message: a new conversation with the AI off is routed at its first message', async () => {
     const { __resetWidgetRateLimitsForTests } = await import('../../../server/services/widget/security.js');
     __resetWidgetRateLimitsForTests();

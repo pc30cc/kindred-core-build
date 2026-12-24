@@ -14,6 +14,11 @@
  *            within the workspace's first-response timeout: it goes to the
  *            next operator (never back to them).
  *
+ * Before that, the chats a workspace's Manual queue holds become waits like
+ * any other once the workspace assigns automatically (migration 438): the
+ * switch from Manual, or a plan that now includes it, gives them out at the
+ * next pass, oldest first.
+ *
  * The lease is a duplication guard, as for every ticker here: every step is
  * idempotent on its own (the assignment is chat_route_claim's compare-and-set,
  * the due rows are handed out under SKIP LOCKED and pushed back before they
@@ -24,8 +29,10 @@ import { acquireTickerLease, releaseTickerLease } from './observability/tickerLe
 import { getServiceClient } from '../supabase.js';
 import {
   createRoutingCache,
+  loadRoutingSettings,
   reassignAfterFirstResponseTimeout,
   routeConversationToOperator,
+  type RoutingCache,
 } from './chatRouting.js';
 
 const LEASE_NAME = 'chat_routing';
@@ -68,6 +75,32 @@ export interface ChatRoutingPass {
   assigned: number;
 }
 
+/**
+ * The chats waiting in the Manual queue of a workspace that assigns
+ * automatically now join the ticker's waits. The mode in force decides, not
+ * the stored one (a plan without automatic assignment is Manual); one that
+ * could not be read for certain changes nothing this pass. Before migration
+ * 438 the function is missing and nothing happens.
+ */
+async function releaseManualQueues(config: ServerConfig, cache: RoutingCache): Promise<void> {
+  const sb = getServiceClient(config);
+  const { data, error } = await sb.rpc('chat_routing_manual_waits', { p_limit: BATCH });
+  if (error) {
+    if (error.code !== '42883' && error.code !== 'PGRST202') console.warn('[chat-routing] manual queues unreadable:', error.message);
+    return;
+  }
+  for (const workspaceId of (Array.isArray(data) ? data : data ? [data] : []) as string[]) {
+    try {
+      const settings = await loadRoutingSettings(config, workspaceId, cache);
+      if (settings.mode === 'manual' || settings.planUnreadable) continue;
+      const released = await sb.rpc('chat_routing_release_manual_queue', { p_workspace_id: workspaceId });
+      if (released.error) console.warn('[chat-routing] manual queue not released:', released.error.message);
+    } catch (err) {
+      console.warn('[chat-routing] manual queue left for the next pass:', err instanceof Error ? err.message : err);
+    }
+  }
+}
+
 /** One pass. Exported for its tests; the timer calls it. Never throws. */
 export async function runChatRoutingOnce(config: ServerConfig): Promise<ChatRoutingPass> {
   const pass: ChatRoutingPass = { prechat: 0, waiting: 0, timeout: 0, assigned: 0 };
@@ -80,6 +113,8 @@ export async function runChatRoutingOnce(config: ServerConfig): Promise<ChatRout
   if (!leased) return pass;
 
   try {
+    const cache = createRoutingCache();
+    await releaseManualQueues(config, cache);
     const { data, error } = await getServiceClient(config).rpc('chat_routing_due', { p_limit: BATCH });
     if (error) {
       // Before migration 278 (42883) this is simply not there yet.
@@ -88,7 +123,6 @@ export async function runChatRoutingOnce(config: ServerConfig): Promise<ChatRout
     }
     const rows = (Array.isArray(data) ? data : data ? [data] : []) as DueRow[];
     if (!rows.length) return pass;
-    const cache = createRoutingCache();
     // A workspace where nobody of the whole team was online for one waiting
     // chat has nobody for the next ones either this pass. A chat that only its
     // department may take says nothing about the others.

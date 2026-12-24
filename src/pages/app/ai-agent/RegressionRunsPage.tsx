@@ -286,7 +286,7 @@ export default function RegressionRunsPage() {
       <Card>
         <CardHeader><CardTitle>{t('aiAgent.adv.regression.history.title')}</CardTitle></CardHeader>
         <CardContent>
-          <div className="grid grid-cols-2 md:grid-cols-6 gap-2 mb-3">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 mb-3">
             <div>
               <Label className="text-xs" htmlFor="regression-filter-status">{t('aiAgent.adv.regression.history.filters.status')}</Label>
               <Select value={filters.status} onValueChange={(v) => setFilters((f) => ({ ...f, status: v }))}>
@@ -327,7 +327,7 @@ export default function RegressionRunsPage() {
               <Input id="regression-filter-to" type="date" className="h-8" value={filters.dateTo}
                 onChange={(e) => setFilters((f) => ({ ...f, dateTo: e.target.value }))} />
             </div>
-            <div className="flex items-end gap-2">
+            <div className="col-span-full flex flex-wrap items-center gap-x-4 gap-y-1">
               <div className="flex items-center gap-2">
                 <Switch id="regression-filter-only-failed" checked={filters.onlyFailed}
                   onCheckedChange={(v) => setFilters((f) => ({ ...f, onlyFailed: v }))} />
@@ -535,7 +535,7 @@ function ScheduleEditor({
             onCheckedChange={(v) => set('call_llm', v)} />
         </div>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={!canEdit || saving} onClick={() => onSave(draft)}>
           {saving ? t('aiAgent.adv.regression.schedule.saving') : t('aiAgent.adv.regression.schedule.save')}
         </Button>

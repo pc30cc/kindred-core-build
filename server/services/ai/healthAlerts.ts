@@ -34,6 +34,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { platformAdmins } from '../platformAdmins.js';
 import { isAiCatalogSchemaMissing } from './providerStore.js';
 import { aiAlertValues, composeAiAlertMail, type AiAlertKind, type AiAlertInput } from './healthAlertWords.js';
 
@@ -98,18 +99,6 @@ function alertValues(input: AiAlertInput, locale: string) {
 /** Every language's values: the email core takes the set of the language it sends in. */
 function alertLocalized(input: AiAlertInput) {
   return { fa: alertValues(input, 'fa'), en: alertValues(input, 'en'), tr: alertValues(input, 'tr') };
-}
-
-/** The platform admins and their addresses. */
-async function platformAdmins(config: ServerConfig): Promise<Array<{ id: string; email: string }>> {
-  const sb = getServiceClient(config);
-  const { data: roles, error } = await sb.from('user_roles').select('user_id').eq('role', 'admin');
-  if (error || !roles?.length) return [];
-  const ids = [...new Set((roles as Array<{ user_id: string }>).map((r) => r.user_id).filter(Boolean))];
-  const { data: profiles } = await sb.from('profiles').select('id, email').in('id', ids);
-  return ((profiles ?? []) as Array<{ id: string; email: string | null }>)
-    .filter((p) => typeof p.email === 'string' && p.email.includes('@'))
-    .map((p) => ({ id: p.id, email: p.email as string }));
 }
 
 /**

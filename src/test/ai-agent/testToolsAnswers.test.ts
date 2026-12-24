@@ -47,11 +47,13 @@ vi.mock('../../../server/services/ai/workspaceModelChoice.js', async (importOrig
 }));
 
 const { internalQaRouter } = await import('../../../server/routes/ai-agent/internalQa.js');
+const { automationRouter } = await import('../../../server/routes/ai-agent/automation.js');
 
 const app = express();
 app.use(express.json());
 app.use((req, _res, next) => { (req as { serverConfig?: unknown }).serverConfig = {}; next(); });
 app.use('/ai', internalQaRouter);
+app.use('/ai', automationRouter);
 
 /** What the harness returns for a question it could answer. */
 const REPLIED = {
@@ -109,6 +111,34 @@ describe('the recommended "no answer" case', () => {
     expect((await seed()).body.inserted).toBe(0);
     expect(unknown(WS)).toEqual([BUSINESS, GENERAL]);
     expect(unknown(OTHER)).toEqual([GENERAL]);
+  });
+});
+
+describe('what is added in one click is in the workspace\'s language', () => {
+  const seed = () => request(app).post('/ai/test-cases/seed-recommended').send({ workspaceId: WS });
+  const speaks = (locale: string) => { h.db.tables.workspaces = [{ id: WS, default_locale: locale }]; };
+  const asked = () => h.db.tables.ai_agent_test_cases.map((c) => c.input_message);
+
+  it.each([
+    ['fa', 'نام کامل اولین مشتری شما چه بود؟', 'فروش'],
+    ['tr', 'İlk müşterinizin tam adı neydi?', 'Satış'],
+    ['en', 'What was the full name of your very first customer?', 'Sales'],
+  ])('%s', async (locale, question, sales) => {
+    speaks(locale);
+    await seed();
+    expect(asked()).toEqual([question]);
+    await request(app).post('/ai/topics/seed-defaults').send({ workspaceId: WS });
+    const topics = h.db.tables.ai_agent_topics;
+    expect(topics.find((t) => t.slug === 'sales')?.name).toBe(sales);
+    if (locale === 'fa') for (const t of topics) expect(`${t.name} ${t.description}`, String(t.slug)).not.toMatch(/[A-Za-z]/);
+  });
+
+  it('a case made before in another language stays, and is not made twice', async () => {
+    speaks('en');
+    await seed();
+    speaks('fa');
+    expect((await seed()).body.inserted).toBe(0);
+    expect(asked()).toEqual(['What was the full name of your very first customer?']);
   });
 });
 

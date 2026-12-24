@@ -12,6 +12,8 @@
  *   provider URLs, full plan_snapshot, raw retry payloads, debug context.
  */
 
+import { helpArticlePath } from '../knowledge-base/publicAddress.js';
+
 // ─── Canonical public error codes ──────────────────────────────
 export const AI_KB_PUBLIC_ERROR_CODES = [
   'credits_exhausted',
@@ -262,8 +264,7 @@ export interface AiKbLinkedArticle {
 export function toPublicHelpPath(article: AiKbLinkedArticle | null | undefined): string | null {
   if (!article) return null;
   if (article.status !== 'published') return null;
-  if (!article.slug || !article.locale) return null;
-  return `/help/${article.locale}/a/${article.slug}`;
+  return helpArticlePath(article);
 }
 
 export function toPublicAiKbGenerated(

@@ -6,6 +6,7 @@ import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ArtWorkspaceSwitcher } from './ArtWorkspaceSwitcher';
 import { ArtLanguageMenu, ArtThemeToggle } from './ArtPreferences';
+import { TeamNewsMark } from '@/components/layout/TeamNewsMark';
 import type { ArtNav, ArtNavItem } from './useArtNav';
 import { artCount } from './styles';
 import { openCommandPalette } from './commandPalette';
@@ -27,6 +28,7 @@ function Row({ item, onNavigate }: { item: ArtNavItem; onNavigate: () => void })
     >
       <Icon className={cn('h-[18px] w-[18px] shrink-0', !item.active && 'text-muted-foreground')} strokeWidth={2} />
       <span className="min-w-0 flex-1 truncate">{item.label}</span>
+      {item.teamNews && <TeamNewsMark label={item.teamNews} />}
       {count > 0 && <span className={cn(artCount, 'bg-primary text-primary-foreground')}>{count > 99 ? '99+' : count}</span>}
     </Link>
   );

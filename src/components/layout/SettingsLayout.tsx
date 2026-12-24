@@ -5,73 +5,11 @@ import { useWorkspaceRole, isWorkspaceAdmin } from '@/hooks/useWorkspaceRole';
 import { useWorkspaceSections } from '@/hooks/useWorkspaceSections';
 import { cn } from '@/lib/utils';
 import { useState, useMemo } from 'react';
-import { AI_ACCENT, type AiAccent } from '@/components/ai-agent/AiPageHeader';
+import { AI_ACCENT } from '@/components/ai-agent/AiPageHeader';
 import { usePanelTheme } from '@/themes/usePanelTheme';
 import { isArtFamilyTheme } from '../../../shared/panelThemes';
-import {
-  User, CreditCard, Settings, MessageSquare, Inbox,
-  BarChart3, ChevronDown, ChevronLeft, ChevronRight,
-  Globe, Palette, Languages, Plug, Shield, Users,
-  MessageCircleReply, ShieldCheck, Monitor, UserCog,
-} from 'lucide-react';
-
-const ADMIN_ONLY_GROUPS = new Set(['workspace', 'people', 'chatbox', 'integrations', 'email', 'billing']);
-
-interface SettingsGroup {
-  key: string;
-  icon: React.ElementType;
-  accent: AiAccent;
-  items: { key: string; labelKey: string; subPath: string }[];
-}
-
-const settingsGroupsDef: SettingsGroup[] = [
-  {
-    key: 'account', icon: User, accent: 'indigo',
-    items: [
-      { key: 'profile', labelKey: 'profile', subPath: '/settings/profile' },
-      { key: 'notifications', labelKey: 'notifications', subPath: '/settings/notifications' },
-      { key: 'availability', labelKey: 'availability', subPath: '/settings/availability' },
-      { key: 'security', labelKey: 'security', subPath: '/settings/security' },
-      { key: 'privacy', labelKey: 'privacy', subPath: '/settings/privacy' },
-      { key: 'interface', labelKey: 'interface', subPath: '/settings/interface' },
-    ],
-  },
-  {
-    key: 'billing', icon: CreditCard, accent: 'emerald',
-    items: [{ key: 'billing', labelKey: 'billing', subPath: '/billing' }],
-  },
-  {
-    key: 'workspace', icon: Settings, accent: 'violet',
-    items: [
-      { key: 'general', labelKey: 'general', subPath: '/settings/general' },
-      { key: 'integrations', labelKey: 'integrations', subPath: '/settings/integrations' },
-      { key: 'domains', labelKey: 'domains', subPath: '/settings/domains' },
-      { key: 'privacyRequests', labelKey: 'privacyRequests', subPath: '/settings/privacy-requests' },
-    ],
-  },
-  {
-    key: 'people', icon: Users, accent: 'sky',
-    items: [
-      { key: 'teamDepartments', labelKey: 'teamDepartments', subPath: '/settings/team-departments' },
-      { key: 'staffAccess', labelKey: 'staffAccess', subPath: '/settings/staff-access' },
-      { key: 'operatorActivity', labelKey: 'operatorActivity', subPath: '/settings/operator-activity' },
-    ],
-  },
-  {
-    key: 'chatbox', icon: MessageSquare, accent: 'cyan',
-    items: [{ key: 'widget', labelKey: 'widget', subPath: '/widget' }],
-  },
-  {
-    key: 'inbox', icon: Inbox, accent: 'amber',
-    items: [
-      { key: 'canned-responses', labelKey: 'cannedResponses', subPath: '/settings/canned-responses' },
-    ],
-  },
-  {
-    key: 'integrations', icon: Plug, accent: 'rose',
-    items: [{ key: 'providers', labelKey: 'providers', subPath: '/settings/providers' }],
-  },
-];
+import { Settings, ChevronDown, ChevronLeft } from 'lucide-react';
+import { settingsMenu } from './settingsMenu';
 
 export function SettingsLayout() {
   const { t } = useTranslation();
@@ -91,15 +29,8 @@ export function SettingsLayout() {
 
   // Build resolved paths
   const settingsGroups = useMemo(() =>
-    settingsGroupsDef
-      .filter(g => canSeeAdminSettings || !ADMIN_ONLY_GROUPS.has(g.key))
-      .map(g => ({
-      ...g,
-      items: g.items
-        .filter(i => i.key !== 'widget' || widgetVisible)
-        .map(i => ({ ...i, path: wsPath(i.subPath) })),
-      }))
-      .filter(g => g.items.length > 0),
+    settingsMenu({ admin: canSeeAdminSettings, widgetVisible })
+      .map(g => ({ ...g, items: g.items.map(i => ({ ...i, path: wsPath(i.subPath) })) })),
     [wsPath, canSeeAdminSettings, widgetVisible]
   );
 

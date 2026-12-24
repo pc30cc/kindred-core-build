@@ -24,10 +24,10 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useIsGlobalAdmin } from '@/hooks/useAdmin';
 import { useInboxCounts, useInboxTabCounts, useInboxUnread } from '@/hooks/useConversations';
-import { useColleagues } from '@/hooks/useTeamChat';
+import { useColleagues, useTeamNews } from '@/hooks/useTeamChat';
 import { useWorkspaceSections } from '@/hooks/useWorkspaceSections';
 import type { AppSection } from '@/lib/planAccess';
-import { aiQueueVisible, channelInboxVisible, colleaguesQueueVisible, needsHumanQueueVisible, teamChatPageVisible } from '@/lib/planAccess';
+import { aiQueueVisible, channelInboxVisible, colleaguesQueueVisible, needsHumanQueueVisible, teamChatPageVisible, teamNewsVisible } from '@/lib/planAccess';
 import { pluginsApi } from '@/lib/plugins-api';
 import { channelLabel, type ChannelKey } from '@/components/inbox/ChannelBadge';
 import { artSubPath } from './layout';
@@ -42,6 +42,8 @@ export interface ArtNavItem {
   active: boolean;
   /** Shown as a count badge when above zero. */
   badge?: number;
+  /** Unread messages of colleagues, in words: a mark of its own beside the count. */
+  teamNews?: string;
 }
 
 export interface ArtQueueItem extends ArtNavItem {
@@ -118,8 +120,9 @@ export function useArtNav() {
   });
 
   const needsHuman = inboxCounts?.needs_human ?? 0;
+  const teamNews = useTeamNews(teamNewsVisible(sections) ? workspace?.id : undefined);
   const primary = PRIMARY.filter(offered).map((entry) =>
-    entry.key === 'inbox' ? { ...toItem(entry), badge: inboxUnread?.conversations ?? 0 }
+    entry.key === 'inbox' ? { ...toItem(entry), badge: inboxUnread?.conversations ?? 0, teamNews: teamNews ? t('notifications.teamMessage') : undefined }
       : entry.key === 'teamChat' ? { ...toItem(entry), badge: teamChatDir?.total_unread ?? 0 }
         : toItem(entry),
   );

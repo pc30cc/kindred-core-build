@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useAiAgentDiagnostics } from '@/hooks/useAiAgent';
+import { useAiCreditUsedUp } from '@/hooks/useWorkspaceAlerts';
 import { aiAgentApi, operatorAvailabilityStatus } from '@/lib/ai-agent-api';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -19,6 +20,7 @@ import {
 } from 'lucide-react';
 import TestAiPanel from './TestAiPanel';
 import { rebuildResultToast } from './rebuildToast';
+import { syncMessageText, syncStatusText } from './syncLogText';
 import { AiPageHeader } from '@/components/ai-agent/AiPageHeader';
 import { kbTabPath } from '@/components/app/knowledge/knowledgeBaseTabs';
 import { useKnowledgeAiTabs } from '@/components/app/knowledge/useKnowledgeAiTabs';
@@ -55,61 +57,6 @@ export default function OverviewPage() {
     const v = t(key as TranslationKey);
     return !v || v === key ? value : v;
   };
-  /** Sync-log status badge: prefer syncStatus, fall back to runStatus, then raw. */
-  const trSyncStatus = (value?: string | null): string => {
-    if (!value) return '—';
-    const s = trEnum('syncStatus', value);
-    if (s !== value) return s;
-    return trEnum('runStatus', value);
-  };
-  /** Translate a raw error/status code emitted by the sync worker. */
-  const trCode = (code: string): string => {
-    const clean = code.trim();
-    const key = `aiAgent.overview.syncCode.${clean}`;
-    const v = t(key as TranslationKey);
-    if (v && v !== key) return v;
-    const s = trEnum('syncStatus', clean);
-    return s !== clean ? s : clean;
-  };
-  /** Translate free-form sync log messages produced by the server/worker. */
-  const trSyncMessage = (raw?: string | null): string => {
-    const msg = (raw || '').trim();
-    if (!msg) return '';
-    const m = (k: string, vars?: Record<string, string>) => {
-      const key = `aiAgent.overview.syncMessage.${k}`;
-      const v = t(key as TranslationKey, vars);
-      return !v || v === key ? msg : v;
-    };
-    const exact: Record<string, string> = {
-      'Worker started': 'worker_started',
-      'Sync completed': 'sync_completed',
-      'Sync job queued': 'sync_queued',
-      'Sync job queued (admin bypass)': 'sync_queued_admin',
-      'Retry sync job queued': 'retry_queued',
-      'Retry sync job queued (admin bypass)': 'retry_queued_admin',
-      'Original stored': 'original_stored',
-      'Ingestion job queued': 'ingestion_queued',
-    };
-    if (exact[msg]) return m(exact[msg]);
-    const prefixed: Array<[RegExp, string, 'name' | 'value']> = [
-      [/^Upload accepted:\s*(.+)$/i, 'upload_accepted', 'name'],
-      [/^Crawl failed:\s*(.+)$/i, 'crawl_failed', 'value'],
-      [/^job_status=(.+)$/i, 'job_status', 'value'],
-      [/^source_status=(.+)$/i, 'source_status', 'value'],
-      [/^complete_lost_race:(.+)$/i, 'complete_lost_race', 'value'],
-      [/^fail_lost_race:(.+)$/i, 'fail_lost_race', 'value'],
-    ];
-    for (const [re, key, varName] of prefixed) {
-      const hit = msg.match(re);
-      if (hit) {
-        const val = hit[1].trim();
-        return m(key, { [varName]: varName === 'value' ? trCode(val) : val });
-      }
-    }
-    // Bare error/status codes (snake_case) coming from the worker.
-    if (/^[a-z0-9_]+$/.test(msg)) return trCode(msg);
-    return msg;
-  };
 
   const overview = useQuery({
     queryKey: ['ai-overview', wsId],
@@ -120,6 +67,7 @@ export default function OverviewPage() {
   // Who holds the conversations and who is online, as the Activation page
   // showed them before it became part of the behavior page.
   const { data: diag } = useAiAgentDiagnostics(wsId);
+  const creditUsedUp = useAiCreditUsedUp(wsId);
   // Knowledge is managed in the Knowledge Base: its tiles open its tabs.
   const kbTabs = useKnowledgeAiTabs();
 
@@ -139,16 +87,20 @@ export default function OverviewPage() {
   if (!data && overview.isError) return <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => overview.refetch()} />;
   if (!data) return <p className="text-sm text-muted-foreground">{tr('noData', 'No data available yet.')}</p>;
   const c = data.counts;
-  // Live only when the agent is on, in a mode that answers visitors, and has
-  // knowledge to answer from; suggestions-only is its own state.
+  // Live only when the agent is on, in a mode that answers visitors, has
+  // knowledge to answer from and credit to answer with; suggestions-only and
+  // no credit are their own states.
   const agentOn = data.settings.enabled && data.settings.mode !== 'off';
-  const suggestOnly = agentOn && data.settings.mode === 'suggest_only';
-  const ready = agentOn && !suggestOnly && c.activeChunks > 0;
+  const noCredit = agentOn && creditUsedUp;
+  const suggestOnly = agentOn && !noCredit && data.settings.mode === 'suggest_only';
+  const ready = agentOn && !noCredit && !suggestOnly && c.activeChunks > 0;
   const statusLabel = ready
     ? tr('statusReady', 'Ready')
+    : noCredit ? t('aiAgent.overview.statusNoCredit')
     : suggestOnly ? tr('statusSuggest', 'Suggestions only') : tr('statusNotReady', 'Not ready');
   const statusHint = ready
     ? tr('statusReadyHint', 'Your AI Agent is live and answering.')
+    : noCredit ? t('aiAgent.overview.statusNoCreditHint')
     : suggestOnly
       ? tr('statusSuggestHint', 'The assistant suggests replies to your operators and sends nothing to visitors.')
       : tr('statusNotReadyHint', 'Add knowledge or enable the agent to go live.');
@@ -158,7 +110,7 @@ export default function OverviewPage() {
   const availabilityStatus = operatorAvailabilityStatus(availability);
   // Only when the operators are known to be offline and the agent is on in
   // that mode: an unknown state is not "the assistant answers now".
-  const aiAnswersNow = diag?.checks.settings_enabled === true
+  const aiAnswersNow = !noCredit && diag?.checks.settings_enabled === true
     && diag.checks.mode === 'auto_reply_when_offline'
     && availabilityStatus === 'offline';
 
@@ -171,7 +123,7 @@ export default function OverviewPage() {
         subtitle={tr('subtitle', 'Status, knowledge readiness, recent activity, and notices for your AI Agent.')}
         meta={
           <>
-            <span data-ai-overview-status={ready ? 'ready' : suggestOnly ? 'suggest' : 'not-ready'} className={cn(
+            <span data-ai-overview-status={ready ? 'ready' : noCredit ? 'no-credit' : suggestOnly ? 'suggest' : 'not-ready'} className={cn(
               'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium border',
               ready
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
@@ -181,6 +133,11 @@ export default function OverviewPage() {
               {statusLabel}
             </span>
             <span className="text-xs text-muted-foreground">{statusHint}</span>
+            {noCredit && (
+              <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => navigate(wsPath('/billing'))}>
+                {t('aiAgent.overview.addCredit')}
+              </Button>
+            )}
           </>
         }
         actions={
@@ -284,7 +241,7 @@ export default function OverviewPage() {
           <CardTitle className="text-base flex items-center gap-2"><Zap className="h-4 w-4 text-primary" /> {tr('sectionQuick', 'Quick actions')}</CardTitle>
           <CardDescription>{tr('sectionQuickDesc', 'Most common next steps for your AI Agent.')}</CardDescription>
         </CardHeader>
-        <CardContent className="grid sm:grid-cols-2 gap-2.5 pt-5">
+        <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-5">
           {/* Knowledge is managed in the Knowledge Base: these open its tabs. */}
           <QuickAction tone="emerald" icon={Plus} label={tr('action.addQna', 'Add Q&A')} onClick={go(kbTabPath('qna'))} isRtl={isRtl} />
           {kbTabs.web && <QuickAction tone="sky" icon={Globe} label={tr('action.addWeb', 'Add web page source')} onClick={go(kbTabPath('web'))} isRtl={isRtl} />}
@@ -296,7 +253,7 @@ export default function OverviewPage() {
       <TestAiPanel />
 
       {/* Recent activity */}
-      <div className="grid lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card className="border-border/60">
           <CardHeader className="pb-3">
             <CardTitle className="text-sm flex items-center gap-2"><ActivityIcon className="h-4 w-4 text-primary" /> {tr('sectionRecentRuns', 'Recent AI runs')}</CardTitle>
@@ -324,9 +281,9 @@ export default function OverviewPage() {
               <p className="text-xs text-muted-foreground py-4 text-center">{tr('noRecentSync', 'No sync logs yet.')}</p>
             ) : data.recentSyncLogs.map((l) => (
               <div key={l.id} className="flex items-start gap-2 text-xs py-2 border-b border-border/40 last:border-b-0 hover:bg-accent/30 -mx-2 px-2 rounded-md transition-colors">
-                <Badge variant="outline" className="text-[10px] shrink-0">{trSyncStatus(l.status)}</Badge>
+                <Badge variant="outline" className="text-[10px] shrink-0">{syncStatusText(t, l.status)}</Badge>
                 <span className="flex-1 truncate">
-                  {trSyncMessage(l.message) || t('aiAgent.overview.syncSummary', { pages: String(l.pages_found ?? 0), chunks: String(l.chunks_created ?? 0) })}
+                  {syncMessageText(t, l.message) || t('aiAgent.overview.syncSummary', { pages: String(l.pages_found ?? 0), chunks: String(l.chunks_created ?? 0) })}
                 </span>
                 <span className="tabular-nums text-muted-foreground shrink-0">{new Date(l.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</span>
               </div>

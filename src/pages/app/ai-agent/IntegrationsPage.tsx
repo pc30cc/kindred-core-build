@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { aiAgentApi, type ToolRecord, type ToolServerRecord } from '@/lib/ai-agent-api';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { LoadFailed } from '@/components/inbox/LoadFailed';
@@ -55,6 +56,7 @@ const ERROR: Record<string, TranslationKey> = {
   owner_or_admin_required: 'aiAgent.integrations.error.owner_or_admin_required',
   high_risk_confirmation_required: 'aiAgent.integrations.error.high_risk_confirmation_required',
   invalid_params: 'aiAgent.integrations.error.invalid_params',
+  address_not_public: 'aiAgent.integrations.check.endpoint_url',
   not_found: 'aiAgent.integrations.error.not_found',
   network_error: 'aiAgent.integrations.error.network_error',
 };
@@ -97,14 +99,13 @@ function withSlot(text: string, name: string, slot: ReactNode): ReactNode {
 
 /** An add form keeps what was typed until the server took it; the refusal's toast is the mutation's. */
 function useAddForm() {
-  const [busy, setBusy] = useState(false);
-  const submit = async (create: () => Promise<unknown>, clear: () => void) => {
-    setBusy(true);
+  const { busy, run } = useOneAtATime();
+  const submit = (create: () => Promise<unknown>, clear: () => void) => run(async () => {
     try {
       await create();
       clear();
-    } catch { /* said by the mutation's onError */ } finally { setBusy(false); }
-  };
+    } catch { /* said by the mutation's onError */ }
+  });
   return { busy, submit };
 }
 
@@ -141,10 +142,11 @@ export default function IntegrationsPage() {
 
   const createServer = useMutation({
     mutationFn: (input: NewServerInput) => aiAgentApi.createToolServer({ workspaceId: wsId!, server_type: 'mcp', ...input }),
-    onSuccess: refreshAll,
+    onSuccess: () => { refreshAll(); toast({ title: t('aiAgent.integrations.toast.serverAdded') }); },
     onError: (e) => toast({ title: t('aiAgent.integrations.toast.failed'), description: errorText(t, e), variant: 'destructive' }),
   });
 
+  const { busy: seeding, run: runSeed } = useOneAtATime();
   const seedInternal = async () => {
     const list = tools.data?.defaultInternalTools || [];
     const existing = new Set((tools.data?.items || []).filter((tool) => tool.tool_type === 'internal').map((tool) => tool.name));
@@ -154,15 +156,15 @@ export default function IntegrationsPage() {
     for (const d of list) {
       if (existing.has(d.name)) continue;
       try {
-        await aiAgentApi.createTool({ workspaceId: wsId!, name: d.name, description: d.description, tool_type: 'internal', risk_level: d.risk_level, enabled: false });
-        added++;
+        const { existed } = await aiAgentApi.createTool({ workspaceId: wsId!, name: d.name, description: d.description, tool_type: 'internal', risk_level: d.risk_level, enabled: false });
+        if (!existed) added++;
       } catch (e) {
         // The others are still tried; the toast says how many were refused, and why.
         failed++;
         lastError = e;
       }
     }
-    refreshAll();
+    await Promise.all([tools.refetch(), servers.refetch()]);
     if (failed > 0) {
       toast({
         title: t('aiAgent.integrations.internal.seededPartly', { count: added, failed }),
@@ -201,7 +203,9 @@ export default function IntegrationsPage() {
             <CardDescription>{t('aiAgent.integrations.internal.desc')}</CardDescription>
           </div>
           {internalTools.length === 0 && (
-            <Button size="sm" onClick={seedInternal} disabled={!tools.data}>{t('aiAgent.integrations.internal.addDefaults')}</Button>
+            <Button size="sm" onClick={() => runSeed(seedInternal)} disabled={!tools.data || seeding}>
+              {seeding && <Loader2 className="h-4 w-4 me-1.5 animate-spin" />} {t('aiAgent.integrations.internal.addDefaults')}
+            </Button>
           )}
         </CardHeader>
         <CardContent>
@@ -272,7 +276,6 @@ export default function IntegrationsPage() {
         <CardContent className="space-y-2 text-sm">
           <p>• {t('aiAgent.integrations.security.credentials')}</p>
           <p>• {t('aiAgent.integrations.security.highRisk')}</p>
-          <p>• {withSlot(t('aiAgent.integrations.security.runtime'), 'flag', <code dir="ltr" className="px-1 py-0.5 rounded bg-muted text-xs">AI_AGENT_MCP_TEST_ENABLED=1</code>)}</p>
           <p>• {t('aiAgent.integrations.security.roles')}</p>
         </CardContent>
       </Card>
@@ -361,6 +364,7 @@ function ServerRow({ server, onChange }: { server: ToolServerRecord; onChange: (
     try {
       await aiAgentApi.deleteToolServer(server.id);
       onChange();
+      toast({ title: t('aiAgent.integrations.toast.serverRemoved') });
     } catch (e) {
       toast({ title: t('aiAgent.integrations.toast.failed'), description: errorText(t, e), variant: 'destructive' });
     }

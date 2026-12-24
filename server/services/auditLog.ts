@@ -2,11 +2,13 @@
  * COMPLIANCE — the single choke point for `audit_logs` writes from
  * TypeScript.
  *
- * Eleven producers append here: conversation/audit pairs, commerce, privacy,
+ * Twelve producers append here: conversation/audit pairs, commerce, privacy,
  * phone verification, the admin call-recording legal-hold surfaces, what a
  * Super Admin does to an account (deletion, block, password, address, "Login
- * as user"), the widget debug-mode toggle, the Map & Geo admin surface
- * and the platform call-center settings. Each keeps building its own row
+ * as user"), the widget debug-mode toggle, the Map & Geo admin surface,
+ * the platform call-center settings, and what a Super Admin changes about
+ * money (plans, assignments, gateways, billing and AI billing settings:
+ * recordAdminChange below). Each keeps building its own row
  * shape — this module exists only so there is ONE place where "is the
  * compliance record still being written?" can be answered and gated.
  *
@@ -16,8 +18,10 @@
  * no-op, so callers that inspect `error` never surface a spurious failure to
  * a user for a row the operator asked not to keep.
  */
+import { isDeepStrictEqual } from 'node:util';
 import type { ServerConfig } from '../config.js';
 import type { ServiceClient } from '../supabase.js';
+import { isPlainObject, isSecretField, redactRuntimeConfigValue } from '../lib/secretRedaction.js';
 
 export type AuditLogRow = Record<string, unknown>;
 
@@ -54,4 +58,96 @@ export async function recordAudit(
   } catch (err) {
     console.warn(`[audit_logs] ${action} was not recorded:`, err instanceof Error ? err.message : err);
   }
+}
+
+/** Columns that move with every save and say nothing about it. */
+const BOOKKEEPING = new Set(['id', 'created_at', 'updated_at', 'updated_by']);
+
+export interface FieldChanges {
+  old_value: Record<string, unknown>;
+  new_value: Record<string, unknown>;
+}
+
+/**
+ * The fields a save changed, each with its old and its new value; an object
+ * is compared field by field, so one new limit is one line and not the whole
+ * list. A credential is never written, neither the old one nor the new one
+ * nor anything about them: it only says 'changed'. Null when nothing changed.
+ */
+export function changedFields(before: unknown, after: unknown): FieldChanges | null {
+  const a = isPlainObject(before) ? before : {};
+  const b = isPlainObject(after) ? after : {};
+  const old_value: Record<string, unknown> = {};
+  const new_value: Record<string, unknown> = {};
+  for (const field of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    const was = a[field] ?? undefined;
+    const is = b[field] ?? undefined;
+    if (isDeepStrictEqual(was, is)) continue;
+    if (isSecretField(field, was) || isSecretField(field, is)) {
+      new_value[field] = 'changed';
+      continue;
+    }
+    if ((isPlainObject(was) || was === undefined) && (isPlainObject(is) || is === undefined)) {
+      const inner = changedFields(was, is);
+      if (inner && Object.keys(inner.old_value).length) old_value[field] = inner.old_value;
+      if (inner && Object.keys(inner.new_value).length) new_value[field] = inner.new_value;
+      continue;
+    }
+    // A list is one value; what it holds still never shows a credential.
+    if (was !== undefined) old_value[field] = redactRuntimeConfigValue(was).value;
+    if (is !== undefined) new_value[field] = redactRuntimeConfigValue(is).value;
+  }
+  return Object.keys(old_value).length || Object.keys(new_value).length ? { old_value, new_value } : null;
+}
+
+/** What a change is compared with, read for the record only: a read that fails never fails the change. */
+export async function readForRecord<T>(read: () => PromiseLike<T>): Promise<T | null> {
+  try {
+    return await read();
+  } catch (err) {
+    console.warn('[audit_logs] the value before a change was not read:', err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+/** The row's own columns, without the ones that move with every save. */
+function recorded(row: unknown): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(isPlainObject(row) ? row : {}).filter(([field]) => !BOOKKEEPING.has(field)));
+}
+
+/**
+ * What a Super Admin changed on the platform, for the change trail on Finance: who, what,
+ * and the old and new value of the changed fields. The change has already
+ * happened, so this never throws and never fails it; a save that changed
+ * nothing leaves no row.
+ */
+export async function recordAdminChange(
+  config: ServerConfig,
+  sb: ServiceClient,
+  change: {
+    actorId: string | null | undefined;
+    ip?: string | null;
+    action: string;
+    entityType: string;
+    entityId?: string | null;
+    /** The workspace it is about; a platform setting has none. */
+    workspaceId?: string | null;
+    before: unknown;
+    after: unknown;
+    /** What the row is about, in words (a plan's slug, a gateway's name). */
+    about?: Record<string, unknown>;
+  },
+): Promise<void> {
+  const changes = changedFields(recorded(change.before), recorded(change.after));
+  if (!changes) return;
+  await recordAudit(config, sb, {
+    workspace_id: change.workspaceId ?? null,
+    user_id: change.actorId ?? null,
+    action: change.action,
+    entity_type: change.entityType,
+    entity_id: change.entityId ?? null,
+    old_value: Object.keys(changes.old_value).length ? changes.old_value : null,
+    new_value: { ...change.about, ...changes.new_value },
+    ip_address: change.ip?.slice(0, 64) || null,
+  });
 }

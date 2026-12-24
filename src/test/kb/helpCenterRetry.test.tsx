@@ -85,13 +85,17 @@ describe.each([
 });
 
 describe('a read that worked', () => {
-  it.each([404, 400])('a missing article (%s) or category still goes to the index', async (status) => {
+  it.each([404, 400])('a missing article (%s) or category says so, under its address, with the way to the list', async (status) => {
     down = { article: status };
     visit('/help/en/a/gone');
-    await waitFor(() => expect(screen.getByTestId('at').textContent).toBe('/help/en'));
+    expect(await screen.findByRole('heading', { name: 'Article not found' })).toBeTruthy();
+    expect(screen.getByTestId('at').textContent).toBe('/help/en/a/gone');
+    expect(screen.getByRole('link', { name: 'All articles' }).getAttribute('href')).toBe('/help/en');
     cleanup();
-    visit('/help/en/c/gone');
-    await waitFor(() => expect(screen.getByTestId('at').textContent).toBe('/help/en'));
+    visit('/help/fa/c/gone');
+    expect(await screen.findByRole('heading', { name: 'این دسته پیدا نشد' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: 'همهٔ مقاله‌ها' }));
+    expect(screen.getByTestId('at').textContent).toBe('/help/fa');
   });
 
   it('a host without a help center is an empty one, asked once', async () => {

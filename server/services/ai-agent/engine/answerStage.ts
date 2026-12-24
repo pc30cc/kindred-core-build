@@ -20,6 +20,7 @@ import type { ServerConfig } from '../../../config.js';
 import { decideStrategy, countClarificationAttempts, isStrictKbNoGrounding } from '../answerStrategy.js';
 import { answersBusinessHoursFromSettings } from '../actions/readOnly.js';
 import { logRun } from '../logs.js';
+import { articleIdsOf } from '../runSources.js';
 import { insertAiMessage, deriveAgentDisplay } from '../responder.js';
 import { markAiManaged, commitNeedsHuman, routeAfterHandoff, type HandoffCommit, type HandoffReason } from '../handoffState.js';
 import { heldReason, holderOfState } from '../conversationHold.js';
@@ -484,7 +485,7 @@ export async function runAnswerStage(
       status: 'no_answer',
       inputText: question,
       skipReason: strategy.reason,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds: articleIdsOf(sources),
       confidence: strategy.confidence,
       metadata: { ...baseRuntimeMeta(), answer_strategy: strategyMeta, locale, language: languageMeta, retrieval: queryMeta },
     });
@@ -527,7 +528,7 @@ export async function runAnswerStage(
       status: 'handoff',
       inputText: question,
       skipReason: strategy.reason,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds: articleIdsOf(sources),
       confidence: strategy.confidence,
       metadata: { ...baseRuntimeMeta(), answer_strategy: strategyMeta, locale, language: languageMeta, retrieval: queryMeta },
     });

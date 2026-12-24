@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { splitKeywords } from '@/lib/splitKeywords';
 import { useTranslation } from '@/i18n';
 import { aiAgentApi, type TopicRecord, type TopicDetectionResult, type TopicAction } from '@/lib/ai-agent-api';
@@ -34,6 +35,7 @@ export default function TopicDetectionPage() {
   const { t } = useTranslation();
   const ws = useCurrentWorkspace();
   const wsId = ws?.id;
+  const { busy: seeding, run: runSeed } = useOneAtATime();
   const [items, setItems] = useState<TopicRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -100,7 +102,7 @@ export default function TopicDetectionPage() {
         </div>
       </div>
 
-      <div className="grid lg:grid-cols-[1fr_360px] gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-6">
         <div className="space-y-3">
           {loading ? (
             <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
@@ -117,7 +119,7 @@ export default function TopicDetectionPage() {
                   </p>
                 </div>
                 <div className="flex justify-center gap-2 pt-2">
-                  <Button variant="outline" onClick={seed}>
+                  <Button variant="outline" onClick={() => runSeed(seed)} disabled={seeding}>
                     <Sparkles className="h-4 w-4 mr-1.5" /> {t('aiAgent.topics.empty.addDefault')}
                   </Button>
                   <Button onClick={() => { setEditing(null); setDialogOpen(true); }}>
@@ -221,7 +223,7 @@ function TopicDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
     name: '', description: '', keywords: '', examples: '',
     confidence_threshold: 0.65, action: 'label_only' as TopicAction, enabled: true,
   });
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, run } = useOneAtATime();
 
   useEffect(() => {
     if (editing) {
@@ -241,7 +243,6 @@ function TopicDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
 
   async function save() {
     if (!form.name.trim()) { toast({ title: t('aiAgent.topics.toast.nameRequired'), variant: 'destructive' }); return; }
-    setSaving(true);
     try {
       const payload = {
         name: form.name.trim(),
@@ -256,7 +257,6 @@ function TopicDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
       else await aiAgentApi.createTopic({ workspaceId, ...payload });
       onSaved();
     } catch (e) { toast({ title: t('aiAgent.topics.toast.saveFailed'), description: (e as Error)?.message, variant: 'destructive' }); }
-    finally { setSaving(false); }
   }
 
   return (
@@ -303,7 +303,7 @@ function TopicDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>{t('aiAgent.topics.dialog.cancel')}</Button>
-          <Button onClick={save} disabled={saving}>
+          <Button onClick={() => run(save)} disabled={saving}>
             {saving && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
             {editing ? t('aiAgent.topics.dialog.saveChanges') : t('aiAgent.topics.dialog.createTopic')}
           </Button>

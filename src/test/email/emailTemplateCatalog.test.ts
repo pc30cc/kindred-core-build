@@ -403,6 +403,8 @@ const SOMETIMES: Record<string, string[]> = {
 };
 
 const SENT = EMAIL_TEMPLATE_CATALOG.filter((e) => e.status === 'sent');
+/** Card to card (migrations 274 and 440) is the Iranian edition's. */
+const TRANSFER = ['billing_transfer_rejected', 'card_transfer_waiting'];
 const LEGACY = EMAIL_TEMPLATE_CATALOG.filter((e) => e.status === 'legacy');
 const LOCALES = { en, fa, tr } as const;
 
@@ -446,15 +448,17 @@ describe('the email template catalog', () => {
     expect(catalogEntry('no_such_template')).toBeNull();
   });
 
-  it('sends the saved card\'s mails in the International edition only', () => {
+  it('sends the saved card\'s mails in the International edition only, the card-to-card ones in the Iranian one', () => {
     const card = SENT.filter((e) => e.slug.startsWith('billing_card_')).map((e) => e.slug).sort();
     expect(card).toEqual(['billing_card_payment_failed', 'billing_card_removed', 'billing_card_renewed']);
     for (const entry of SENT) {
-      expect([...entry.editions], entry.slug).toEqual(card.includes(entry.slug) ? ['international'] : ['iran', 'international']);
+      expect([...entry.editions], entry.slug).toEqual(
+        card.includes(entry.slug) ? ['international'] : TRANSFER.includes(entry.slug) ? ['iran'] : ['iran', 'international'],
+      );
     }
     const iran = catalogView('iran');
     expect(iran.filter((v) => v.status === 'sent' && !v.sentInEdition).map((v) => v.slug).sort()).toEqual(card);
-    expect(catalogView('international').filter((v) => v.status === 'sent' && !v.sentInEdition)).toEqual([]);
+    expect(catalogView('international').filter((v) => v.status === 'sent' && !v.sentInEdition).map((v) => v.slug).sort()).toEqual(TRANSFER);
   });
 
   it('writes the operator notices\' placeholders with double braces, every other one with single', () => {

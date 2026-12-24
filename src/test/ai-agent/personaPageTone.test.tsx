@@ -28,6 +28,7 @@ vi.mock('@/hooks/usePlatformRegion', async () => {
   return { usePlatformRegion: () => ({ mode: 'multi', allowedLocales: s.locales, canSwitchLanguage: s.locales.length > 1, currency: 'USD' }) };
 });
 vi.mock('@/pages/app/ai-agent/persona/ModelChoiceSection', () => ({ ModelChoiceSection: () => null }));
+vi.mock('@/hooks/useWorkspaceAlerts', () => ({ useAiCreditUsedUp: () => false }));
 vi.mock('@/hooks/useAiAgent', async () => {
   const React = await import('react');
   const h = await import('./helpers/personaPage');

@@ -1,6 +1,6 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, WebhookEvent } from '../types.js';
 import { majorToMinor, minorToMajorString, normalizeCurrencyCode, requireSupportedCurrency } from './minorAmount.js';
-import { isSettingOn, missingSettings, providerFetch, readProviderJson, settingText } from './providerHttp.js';
+import { checkoutTitle, isSettingOn, missingSettings, providerFetch, readProviderJson, settingText } from './providerHttp.js';
 import crypto from 'crypto';
 
 // ── Local, iyzico-scoped JSON readers (Create + testConnection only) ──
@@ -128,7 +128,7 @@ export const iyzicoProvider: BillingProviderHandler = {
       billingAddress: { contactName: 'User', city: 'Istanbul', country: 'Turkey', address: 'Istanbul' },
       basketItems: [{
         id: req.planId,
-        name: `Plan ${req.planId}`,
+        name: checkoutTitle(req),
         category1: 'Subscription',
         itemType: 'VIRTUAL',
         price: amount,

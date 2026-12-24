@@ -472,7 +472,9 @@ chat, as WhatsApp does, on every surface (iPhone, Android, web panel).
   `missed` and `cancelled`; now for `completed`, `declined` and `failed`.
 - After the insert: realtime `team_message` to both (the same envelope as a
   sent message: `{kind:'team_message', workspace_id, message_id, sender_id,
-  recipient_id}`), so open threads and lists refresh. No team-message push:
+  recipient_id}`), so open threads and lists refresh. The web
+  panel's notice of a colleague's message leaves a call's line out
+  (`src/features/notifications/teamChatAlert.ts`). No team-message push:
   the missed call already has its own notification.
 - API: every message of `GET /api/team-chat/thread` carries `call`: null, or
   `{ id, channel: 'audio'|'video', outcome:

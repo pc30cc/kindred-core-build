@@ -1,5 +1,5 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, PaymentVerification, WebhookEvent } from '../types.js';
-import { asRecord, errorText, missingSettings, probeCallbackUrl, providerFetch, readProviderJson, settingText } from './providerHttp.js';
+import { asRecord, checkoutTitle, errorText, missingSettings, probeCallbackUrl, providerFetch, readProviderJson, settingText } from './providerHttp.js';
 
 // PayPing (api.payping.ir, REST v3; v2 is retired). Amounts are TOMAN in
 // every PayPing service: the Rial amount is divided by 10, so it must be a
@@ -90,7 +90,7 @@ export const paypingProvider: BillingProviderHandler = {
         returnUrl: req.callbackUrl,
         ...(req.customerEmail ? { payerIdentity: req.customerEmail } : {}),
         ...(req.customerName ? { payerName: req.customerName } : {}),
-        description: `Plan ${req.planId}`,
+        description: checkoutTitle(req),
         clientRefId: req.intentId || `${req.workspaceId}_${req.planId}`,
       }),
     });

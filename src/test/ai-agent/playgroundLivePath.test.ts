@@ -6,6 +6,7 @@
  * only where the workspace's own settings make it one.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_AI_FALLBACK_MESSAGE } from '../../../shared/systemMessages';
 
 const state = vi.hoisted(() => ({
   settings: {} as Record<string, unknown>,
@@ -15,6 +16,7 @@ const state = vi.hoisted(() => ({
   topics: [] as Array<Record<string, unknown>>,
   completions: [] as Array<{ prompt?: string; temperature?: number }>,
   text: 'Delivery takes three days.',
+  failure: null as Error | null,
   runs: [] as Array<Record<string, unknown>>,
 }));
 
@@ -62,6 +64,7 @@ vi.mock('../../../server/services/ai/index.js', () => ({
   resolveAIConfig: async () => ({ provider: 'openai', model: 'm-1', apiKey: 'k' }),
   executeAICompletionWithConfig: async (_config: unknown, _ai: unknown, call: Record<string, unknown>) => {
     state.completions.push(call);
+    if (state.failure) throw state.failure;
     return { text: state.text, provider: 'openai', model: 'm-1', promptTokens: 1, completionTokens: 1, latencyMs: 1 };
   },
 }));
@@ -69,6 +72,7 @@ vi.mock('../../../server/services/ai-agent/logs.js', () => ({
   logRun: async (_config: unknown, run: Record<string, unknown>) => { state.runs.push(run); return 'run-1'; },
 }));
 
+const { AiBillingError } = await import('../../../server/services/ai-billing/errors.js');
 const { runPlayground } = await import('../../../server/services/ai-agent/playground.js');
 const { runDryRun } = await import('../../../server/services/ai-agent/overview.js');
 
@@ -97,6 +101,7 @@ beforeEach(() => {
   state.topics = [];
   state.completions = [];
   state.text = 'Delivery takes three days.';
+  state.failure = null;
   state.runs = [];
 });
 
@@ -111,6 +116,23 @@ describe('the full reply', () => {
     }]);
     expect(state.completions[0].prompt).toContain('We deliver to Canada in three days.');
     expect(state.hybridInput).toMatchObject({ workspaceId: WS, originalMessage: 'What are the shipping times to Canada?', responseLanguage: 'en' });
+  });
+
+  it('its run names the website page among the sources, and no page among the article ids', async () => {
+    const article = '22222222-2222-4222-8222-222222222222';
+    state.hybrid = [source(), source({ source_id: article, source_type: 'kb_article', kind: 'kb_article' })];
+    await play('What are the shipping times to Canada?');
+    expect(state.runs[0]).toMatchObject({
+      status: 'replied', kbArticleIds: [article],
+      metadata: { retrieval: { selected_sources: [{ id: 'page-1', source_type: 'web_page', title: 'Shipping times' }, { id: article, source_type: 'kb_article' }] } },
+    });
+  });
+
+  it('a test without an answer says why: no credit left, or no model answered', async () => {
+    state.failure = new AiBillingError('ai_allowance_exhausted', 'AI balance exhausted for this workspace', 403);
+    expect(await play('hello there')).toMatchObject({ action: 'blocked', blockedReason: 'no_credits' });
+    state.failure = new Error('timeout');
+    expect(await play('hello there')).toMatchObject({ action: 'blocked', blockedReason: 'model_failed' });
   });
 
   it('a greeting with no source is answered by the model, told that nothing is verified', async () => {
@@ -128,6 +150,24 @@ describe('the full reply', () => {
     expect(result).toMatchObject({ action: 'handoff', answer: null, fallbackMessage: 'A colleague will reply.' });
     expect(state.completions).toHaveLength(0);
     expect(state.runs[0]).toMatchObject({ runType: 'playground', status: 'handoff', skipReason: 'human_request' });
+  });
+
+  it('shows and records the answer as plain text, as the visitor gets it', async () => {
+    state.hybrid = [source()];
+    state.text = '**Three days**, see [Shipping](https://example.com/shipping).';
+    const result = await play('What are the shipping times to Canada?');
+    expect(result.answer).toBe('Three days, see Shipping: https://example.com/shipping.');
+    expect(state.runs[0]).toMatchObject({ status: 'replied', outputText: result.answer });
+  });
+
+  it('the hand-over line is the one a visitor of the chosen language gets', async () => {
+    const line = async (fallback_message: string, locale: string) => {
+      state.settings = { ...state.settings, fallback_message };
+      return (await play('I want to talk to a human', { locale })).fallbackMessage;
+    };
+    expect(await line(DEFAULT_AI_FALLBACK_MESSAGE, 'fa')).toBe('برای پاسخ دقیق‌تر، شما را به یک کارشناس وصل می‌کنم.');
+    expect(await line(DEFAULT_AI_FALLBACK_MESSAGE, 'en')).toBe(DEFAULT_AI_FALLBACK_MESSAGE);
+    expect(await line('همکارم پاسخ می‌دهد.', 'fa')).toBe('همکارم پاسخ می‌دهد.');
   });
 
   it("the owner's own rule for a business question nobody wrote an answer to applies here too", async () => {

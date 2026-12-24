@@ -7,7 +7,9 @@
  * rejects the request. Approval books what a gateway payment books
  * (billing_card_transfer_approve: a `manual` payment, verified and settled),
  * so the wallet, the numbered receipt, the receipt mail and revenue are the
- * same as for an online top-up.
+ * same as for an online top-up. The platform admins are mailed that requests
+ * wait (cardTransferMail.ts), and the person who sent one that is rejected is
+ * mailed the reason.
  *
  * The receipt file is platform-owned (platform/billing/card-transfers/…):
  * never counted toward the workspace's storage, streamed by the backend only
@@ -19,6 +21,8 @@ import { getPlatformEdition } from '../../platformRegion.js';
 import { uploadForOwner, downloadForOwner, deleteForOwner } from '../../storage/index.js';
 import { platformCardTransferReceiptKey } from '../../storage/keys.js';
 import { insertAuditLogRows } from '../../auditLog.js';
+import { tellAdminsOfCardTransfers } from './cardTransferMail.js';
+import { billingMailKey, sendBillingEmail } from './notify.js';
 import {
   AccountBillingError,
   UPSTREAM_FAILURE_STATUS,
@@ -281,6 +285,8 @@ export async function createCardTransfer(config: ServerConfig, input: CreateCard
     if (error.code === '23505') throw new AccountBillingError('CARD_TRANSFER_REFERENCE_USED', 409);
     dbFail(error, 'insert');
   }
+  // In the background: the payer does not wait for a mail to the admins.
+  void tellAdminsOfCardTransfers(config);
   return toRequest(asRecord(data));
 }
 
@@ -483,5 +489,15 @@ export async function rejectCardTransfer(
     new_value: { reason, net_minor: request.net_minor, reference: request.reference },
     ip_address: input.ipAddress ?? null,
   }).catch(() => undefined);
+  // The person who paid is told, with the reason: nobody watches the page for it.
+  void sendBillingEmail(config, request.workspace_id, 'billing_transfer_rejected', (ctx) => ({
+    amount: ctx.money(request.amount_minor, request.currency),
+    reference: request.reference ?? '—',
+    reason,
+  }), {
+    toUserId: str(asRecord(data).created_by),
+    queue: true,
+    dedupeKey: billingMailKey('billing_transfer_rejected', request.workspace_id, request.id),
+  });
   return request;
 }

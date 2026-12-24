@@ -21,12 +21,13 @@ import { useEffect, useState, useCallback } from 'react';
 import { API_BASE } from '@/lib/apiBase';
 import { formatToman, tomanLabel } from '@/lib/money';
 import { rialFromTomanText, tomanTextFromRial } from '@/lib/planPrice';
+import { decimalText } from '@/lib/asciiDigits';
 import { modelKindOf } from '../../../shared/ai/modelCatalog';
 import { useEdition } from '@/hooks/useEdition';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatDateTime } from '@/lib/date';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
-import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, SettingRow, StatTile, StatusPill } from '@/components/admin/AdminUi';
+import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, ConfirmDialog, SettingRow, StatTile, StatusPill } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -134,6 +135,8 @@ export default function AiBillingPage() {
   const [runs, setRuns] = useState<any[]>([]);
   const [health, setHealth] = useState<any>(null);
   const [saving, setSaving] = useState(false);
+  /** The question the switch asks before it moves; `enforce` stays while it closes. */
+  const [question, setQuestion] = useState({ open: false, enforce: true });
   const [fxLoading, setFxLoading] = useState(false);
   const [quotes, setQuotes] = useState<any[] | null>(null);
 
@@ -234,7 +237,7 @@ export default function AiBillingPage() {
 
   const publishPolicy = async () => {
     try {
-      await api('/admin/pricing/sell-policies', { method: 'POST', body: JSON.stringify({ scope: 'GLOBAL', multiplier }) });
+      await api('/admin/pricing/sell-policies', { method: 'POST', body: JSON.stringify({ scope: 'GLOBAL', multiplier: decimalText(multiplier) }) });
       toast.success(t('aiBilling.published'));
       setMultiplier('');
       void load();
@@ -246,6 +249,7 @@ export default function AiBillingPage() {
   /** An embedding model is billed on one component, its input. */
   const embeddingCard = modelKindOf(card.provider, card.modelKey) === 'embedding';
   const publishCard = async () => {
+    const [input, output] = [decimalText(card.input), decimalText(card.output)];
     try {
       await api('/admin/pricing/rate-cards', {
         method: 'POST',
@@ -254,10 +258,10 @@ export default function AiBillingPage() {
           modelKey: card.modelKey,
           currency: 'USD',
           components: embeddingCard ? [
-            { component_type: 'EMBEDDING_TOKENS', unit: 'TOKEN', unit_amount: card.input, per_units: 1_000_000 },
+            { component_type: 'EMBEDDING_TOKENS', unit: 'TOKEN', unit_amount: input, per_units: 1_000_000 },
           ] : [
-            { component_type: 'INPUT_TOKENS', unit: 'TOKEN', unit_amount: card.input, per_units: 1_000_000 },
-            { component_type: 'OUTPUT_TOKENS', unit: 'TOKEN', unit_amount: card.output, per_units: 1_000_000 },
+            { component_type: 'INPUT_TOKENS', unit: 'TOKEN', unit_amount: input, per_units: 1_000_000 },
+            { component_type: 'OUTPUT_TOKENS', unit: 'TOKEN', unit_amount: output, per_units: 1_000_000 },
           ],
         }),
       });
@@ -302,6 +306,14 @@ export default function AiBillingPage() {
 
   const activeFx = pricing.exchangeRates?.find((r: any) => r.from_currency === 'USD' && r.to_currency === 'IRR' && !r.effective_to);
   const activePolicy = pricing.sellPolicies?.find((p: any) => p.scope === 'GLOBAL' && !p.effective_to);
+  /** What enforced billing needs and does not have: without it the AI answers nobody. */
+  const missingForEnforced = [
+    ...(activeFx ? [] : [t('aiBilling.enforceNoFx')]),
+    ...(activePolicy ? [] : [t('aiBilling.enforceNoPolicy')]),
+    ...(pricing.rateCards?.some((c: any) => !c.effective_to)
+      ? coverage?.missingRates?.length ? [t('aiBilling.missingRatesHint', { count: String(coverage.missingRates.length) })] : []
+      : [t('aiBilling.enforceNoCards')]),
+  ];
 
   const kpis = [
     {
@@ -362,7 +374,7 @@ export default function AiBillingPage() {
           <>
             <div className="flex items-center gap-2 rounded-lg border bg-card px-3 py-1.5 shadow-sm">
               <Label htmlFor="mode" className="text-sm">{t('aiBilling.enforced')}</Label>
-              <Switch id="mode" disabled={saving} checked={enforced} onCheckedChange={toggleMode} />
+              <Switch id="mode" disabled={saving} checked={enforced} onCheckedChange={(enforce) => setQuestion({ open: true, enforce })} />
             </div>
             <Button variant="outline" size="sm" onClick={() => void load()}>
               <RefreshCw className="me-2 h-4 w-4" /> {t('aiBilling.refresh')}
@@ -552,7 +564,7 @@ export default function AiBillingPage() {
                 {(pricing.rateCards || []).slice(0, 40).map((c: any) => (
                   <TableRow key={c.id}>
                     <TableCell data-label={t('aiBilling.provider')} className="font-medium"><bdi dir="ltr">{c.provider}</bdi></TableCell>
-                    <TableCell data-primary data-label={t('aiBilling.model')} className="text-sm max-md:[overflow-wrap:anywhere]"><bdi dir="ltr" className="font-mono">{c.model_key}</bdi></TableCell>
+                    <TableCell data-primary data-label={t('aiBilling.model')} className="text-sm max-md:[overflow-wrap:anywhere]"><bdi dir="ltr" data-latin-digits="" className="font-mono">{c.model_key}</bdi></TableCell>
                     <TableCell data-label={t('aiBilling.version')} className="tabular-nums">{nf(c.version)}</TableCell>
                     <TableCell data-label={t('aiBilling.components')} className="text-sm md:min-w-[260px] max-md:!flex-col max-md:!items-stretch max-md:!gap-1.5">
                       <div className="flex w-full flex-col gap-1.5">
@@ -572,7 +584,11 @@ export default function AiBillingPage() {
                                     ? t('aiBilling.componentInput')
                                     : k.component_type === 'OUTPUT_TOKENS'
                                       ? t('aiBilling.componentOutput')
-                                      : k.component_type}
+                                      : k.component_type === 'CACHED_INPUT_TOKENS'
+                                        ? t('aiBilling.componentCachedInput')
+                                        : k.component_type === 'EMBEDDING_TOKENS'
+                                          ? t('aiBilling.componentEmbedding')
+                                          : k.component_type}
                                 </Badge>
                                 <span className="text-xs text-muted-foreground">{t('aiBilling.perMillionTitle')}</span>
                               </div>
@@ -638,7 +654,7 @@ export default function AiBillingPage() {
                 {(coverage?.runtimePaths || []).map((p: any) => (
                   <TableRow key={`${p.provider}/${p.model}`}>
                     <TableCell data-label={t('aiBilling.provider')} className="font-medium"><bdi dir="ltr">{p.provider}</bdi></TableCell>
-                    <TableCell data-primary data-label={t('aiBilling.model')} className="text-sm max-md:[overflow-wrap:anywhere]"><bdi dir="ltr" className="font-mono">{p.model}</bdi></TableCell>
+                    <TableCell data-primary data-label={t('aiBilling.model')} className="text-sm max-md:[overflow-wrap:anywhere]"><bdi dir="ltr" data-latin-digits="" className="font-mono">{p.model}</bdi></TableCell>
                     <TableCell data-label={t('aiBilling.discoverySource')} className="text-sm text-muted-foreground"><bdi dir="ltr">{p.source}</bdi></TableCell>
                     <TableCell data-label={t('aiBilling.priced')}>
                       <StatusPill tone={p.priced ? 'success' : 'danger'} icon={p.priced ? CheckCircle2 : AlertTriangle}>
@@ -679,7 +695,7 @@ export default function AiBillingPage() {
                     <TableCell data-label={t('aiBilling.entryPoint')} className="text-sm">
                       {entryPoint(r.entry_point)}
                     </TableCell>
-                    <TableCell data-label={t('aiBilling.model')} className="text-sm max-md:[overflow-wrap:anywhere]"><bdi dir="ltr" className="font-mono">{txt(r.primary_model)}</bdi></TableCell>
+                    <TableCell data-label={t('aiBilling.model')} className="text-sm max-md:[overflow-wrap:anywhere]"><bdi dir="ltr" data-latin-digits="" className="font-mono">{txt(r.primary_model)}</bdi></TableCell>
                     <TableCell data-label={t('aiBilling.status')}><Badge variant="outline" className="font-mono text-[11px]">{txt(r.status)}</Badge></TableCell>
                     <TableCell data-label={t('aiBilling.quality')}>
                       <StatusPill tone={r.billing_quality === 'UNRESOLVED' ? 'danger' : r.billing_quality === 'ESTIMATED' ? 'warning' : 'success'}>
@@ -882,6 +898,15 @@ export default function AiBillingPage() {
           </AdminPanel>
         </TabsContent>
       </Tabs>
+      <ConfirmDialog
+        open={question.open}
+        onOpenChange={(open) => setQuestion((q) => ({ ...q, open }))}
+        title={question.enforce ? t('aiBilling.enforceConfirmTitle') : t('aiBilling.meterConfirmTitle')}
+        description={question.enforce ? t('aiBilling.enforceConfirm') : t('aiBilling.meterConfirm')}
+        warnings={question.enforce ? missingForEnforced : []}
+        destructive={question.enforce}
+        onConfirm={() => void toggleMode(question.enforce)}
+      />
     </div>
   );
 }

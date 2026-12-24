@@ -3,6 +3,7 @@ import { Outlet, Link, useLocation, Navigate } from 'react-router-dom';
 import { useWorkspacePath, useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useAiAgentCapabilities } from '@/hooks/useAiAgentCapabilities';
 import { useAiAgentSettings } from '@/hooks/useAiAgent';
+import { useAiCreditUsedUp } from '@/hooks/useWorkspaceAlerts';
 import { useIsGlobalAdmin } from '@/hooks/useAdmin';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -12,22 +13,41 @@ import { AI_ACCENT } from '@/components/ai-agent/AiPageHeader';
 import { useAiAdvancedToolsAccess } from '@/features/ai-agent/useAiAdvancedToolsAccess';
 import { aiSectionForPath, aiSubPath, aiTabMatches, visibleAiMenu } from './aiAgentMenu';
 
-type AgentState = 'on' | 'suggest' | 'off';
+type AgentState = 'on' | 'suggest' | 'off' | 'no-credit';
 
 const STATE_LABEL: Record<AgentState, TranslationKey> = {
   on: 'aiAgent.menu.stateOn',
   suggest: 'aiAgent.menu.stateSuggest',
   off: 'aiAgent.menu.stateOff',
+  'no-credit': 'aiAgent.menu.stateNoCredit',
 };
 
-/** On, off or suggestions only, for the chip in the list's header. */
+/** On, off, suggestions only or out of credit, for the chip in the list's header. */
 function useAgentState(workspaceId: string | undefined): AgentState | null {
   const { data } = useAiAgentSettings(workspaceId);
+  const creditUsedUp = useAiCreditUsedUp(workspaceId);
   const settings = data?.settings;
   if (!settings) return null;
   if (!settings.enabled || settings.mode === 'off') return 'off';
+  if (creditUsedUp) return 'no-credit';
   if (settings.mode === 'suggest_only') return 'suggest';
   return 'on';
+}
+
+/** The Super Admin has turned the AI off for everyone. */
+function PlatformOffCard({ message }: { message: string | null | undefined }) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex h-full items-center justify-center p-6" data-testid="ai-platform-off">
+      <div role="status" className="w-full max-w-md rounded-2xl border border-border/60 bg-card p-8 text-center shadow-sm">
+        <Bot aria-hidden className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
+        <h1 className="text-base font-semibold text-foreground">{t('aiAgent.menu.platformOffTitle')}</h1>
+        <p dir="auto" className="mt-2 whitespace-pre-line break-words text-sm text-muted-foreground">
+          {message?.trim() || t('aiAgent.menu.platformOffMessage')}
+        </p>
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -76,11 +96,12 @@ export function AiAgentLayout() {
 
   // Platform kill switch ONLY — plan state must never cause a redirect;
   // a plan-off workspace must reach the upgrade screen below.
-  const platformDisabled =
-    !capabilities ||
-    capabilities.ai_agent_enabled !== true ||
-    capabilities.customer_ai_agent_visible !== true;
-  if (platformDisabled) {
+  // Turned off, the section says so, in the Super Admin's own words when they
+  // wrote some; only hidden (still on), or unread, its address leads to the Inbox.
+  if (capabilities && capabilities.ai_agent_enabled !== true) {
+    return <PlatformOffCard message={capabilities.disabled_message} />;
+  }
+  if (!capabilities || capabilities.customer_ai_agent_visible !== true) {
     return <Navigate to={wsPath('/inbox')} replace />;
   }
 
@@ -126,7 +147,7 @@ export function AiAgentLayout() {
                   className={cn(
                     'h-2 w-2 shrink-0 rounded-full',
                     agentState === 'on' && 'bg-emerald-500',
-                    agentState === 'suggest' && 'bg-amber-500',
+                    (agentState === 'suggest' || agentState === 'no-credit') && 'bg-amber-500',
                     agentState === 'off' && 'bg-muted-foreground/50',
                   )}
                 />

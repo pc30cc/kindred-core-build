@@ -271,6 +271,16 @@ describe('verifyPayment: the stored invoice, looked up publicly', () => {
     expect(await apironeProvider.verifyPayment!(config, params)).toEqual({ verified: false, providerRef: 'inv0001', status: 'expired' });
   });
 
+  it('created, nothing sent: pending, said as not paid yet, with the invoice\'s own page', async () => {
+    stubFetch(json(invoice({ status: 'created', history: [{ status: 'created' }], 'invoice-url': 'https://apirone.com/invoice?id=inv0001' })));
+    expect(await apironeProvider.verifyPayment!(config, params)).toEqual({
+      verified: false, providerRef: 'inv0001', status: 'pending', notPaidYet: true, paymentUrl: 'https://apirone.com/invoice?id=inv0001',
+    });
+    // Only a web address is handed on.
+    stubFetch(json(invoice({ status: 'created', history: [], 'invoice-url': 'javascript:1' })));
+    expect(await apironeProvider.verifyPayment!(config, params)).toEqual({ verified: false, providerRef: 'inv0001', status: 'pending', notPaidYet: true });
+  });
+
   it.each(['created', 'paid', 'partpaid', 'overpaid'])('%s: pending, nothing credited yet', async (status) => {
     stubFetch(json(invoice({ status, history: [{ status: 'created' }, { status, txid: 'tx-1', amount: 29_290_000 }] })));
     expect(await apironeProvider.verifyPayment!(config, params)).toEqual({ verified: false, providerRef: 'inv0001', status: 'pending' });

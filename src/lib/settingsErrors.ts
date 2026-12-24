@@ -6,6 +6,7 @@
  * they are ("file_too_large", "HTTP 403", "Request failed: 500").
  */
 import type { TranslationKey } from '@/i18n';
+import { planRefusalText } from './planRefusal';
 
 type Translate = (key: TranslationKey, params?: Record<string, string | number>) => string;
 
@@ -77,6 +78,8 @@ export function isDomainRefusal(err: unknown): boolean {
 
 export function settingsErrorMessage(err: unknown, t: Translate): string {
   if (err instanceof TypeError) return t('settings.errors.network');
+  const plan = planRefusalText(err);
+  if (plan) return plan;
   const code = codeOf(err);
   const status = err instanceof SettingsRequestError ? err.status : 0;
   if (BY_CODE[code]) return t(BY_CODE[code]);

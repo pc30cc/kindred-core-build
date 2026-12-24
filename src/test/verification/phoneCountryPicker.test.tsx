@@ -16,7 +16,8 @@ import {
 } from '@/lib/dialCountries';
 import { countryOfLanguageTags, countryOfTimeZone, detectPhoneCountry } from '@/lib/phoneCountryDefault';
 import { PhoneNumberField } from '@/components/phone/PhoneNumberField';
-import { buildCountryEntries, filterCountryEntries, foldForSearch } from '@/lib/countrySearch';
+import { buildCountryEntries, filterCountryEntries } from '@/lib/countrySearch';
+import { foldForSearch } from '@/lib/searchText';
 
 const LABELS = { search: 'search', noResults: 'none', suggested: 'suggested', all: 'all', chooseCountry: 'choose' };
 

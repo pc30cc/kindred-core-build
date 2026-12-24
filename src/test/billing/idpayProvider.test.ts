@@ -19,6 +19,7 @@ const checkoutReq: CheckoutRequest = {
   interval: 'monthly',
   currency: 'IRR',
   callbackUrl: 'https://example.test/callback',
+  description: 'Brand: Plan renewal',
   customerEmail: 'buyer@example.test',
   customerName: 'Buyer Name',
   metadata: { amount: '150000', phone: '09120000000' },
@@ -92,7 +93,7 @@ describe('idpay createCheckoutSession', () => {
       order_id: 'ws-1_pro_1700000000000',
       amount: 150000,
       callback: 'https://example.test/callback',
-      desc: 'Plan pro',
+      desc: 'Brand: Plan renewal',
       mail: 'buyer@example.test',
       name: 'Buyer Name',
     });

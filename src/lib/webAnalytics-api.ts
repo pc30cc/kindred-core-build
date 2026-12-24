@@ -83,6 +83,8 @@ export function getLiveVisitorCount(workspaceId: string) {
 export interface BreakdownRow {
   key: string;
   label: string;
+  /** A country's ISO code. */
+  code?: string;
   sessions: number;
   pageviews: number;
 }

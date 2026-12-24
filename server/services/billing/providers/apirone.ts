@@ -6,7 +6,7 @@ import type {
   PaymentVerification,
   WebhookEvent,
 } from '../types.js';
-import { asRecord, errorText, providerFetch, readProviderJson, settingText } from './providerHttp.js';
+import { asRecord, checkoutTitle, errorText, providerFetch, readProviderJson, settingText } from './providerHttp.js';
 import { requireSupportedCurrency } from './minorAmount.js';
 
 // Apirone (apirone.com, API v2): crypto invoices, here USDT on TRON only
@@ -228,7 +228,7 @@ export const apironeProvider: BillingProviderHandler = {
     const fee = apironeFeePercent(config) ?? APIRONE_DEFAULT_FEE_PERCENT;
     const subtotal = BigInt(cents) * MICRO_PER_CENT;
     const amount = apironeInvoiceAmount(cents, fee);
-    const title = (req.description || 'Payment').slice(0, 100);
+    const title = checkoutTitle(req);
     const merchant = settingText(config.merchant_name);
     const res = await providerFetch('Apirone', `${APIRONE_API}/accounts/${apironeAccountId(config)}/invoices`, {
       method: 'POST',
@@ -266,7 +266,9 @@ export const apironeProvider: BillingProviderHandler = {
    * the payment's amount in cents). completed, or expired with money:
    * verified, with what the confirmed transactions brought in cents
    * (`receivedFinal`). expired with nothing: `expired`. created / paid /
-   * partpaid / overpaid (all unconfirmed): pending, nothing is credited yet.
+   * partpaid / overpaid (all unconfirmed): pending, nothing is credited yet;
+   * a `created` invoice nothing arrived on says so (`notPaidYet`), with its
+   * own page to pay it on.
    */
   async verifyPayment(_config: BillingProviderConfig, params: Record<string, string>): Promise<PaymentVerification> {
     const invoiceId = (params.invoice || '').trim();
@@ -279,6 +281,13 @@ export const apironeProvider: BillingProviderHandler = {
     const state = apironeInvoiceState(invoice);
     if (!state.final) {
       if (state.status === 'expired') return { verified: false, providerRef: invoiceId, status: 'expired' };
+      if (state.status === 'created' && state.received === 0n) {
+        const invoiceUrl = settingText(invoice['invoice-url']);
+        return {
+          verified: false, providerRef: invoiceId, status: 'pending', notPaidYet: true,
+          ...(/^https:\/\//i.test(invoiceUrl) ? { paymentUrl: invoiceUrl } : {}),
+        };
+      }
       return { verified: false, providerRef: invoiceId, status: 'pending' };
     }
     // A completed invoice whose history lists no amount was paid in full.

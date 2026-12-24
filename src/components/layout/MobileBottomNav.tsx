@@ -3,9 +3,9 @@ import { LayoutDashboard, Inbox, Radar, Users, Menu as MenuIcon } from 'lucide-r
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useInboxUnread } from '@/hooks/useConversations';
-import { useColleagues } from '@/hooks/useTeamChat';
+import { useColleagues, useTeamNews } from '@/hooks/useTeamChat';
 import { useWorkspaceSections } from '@/hooks/useWorkspaceSections';
-import { teamChatPageVisible } from '@/lib/planAccess';
+import { teamChatPageVisible, teamNewsVisible } from '@/lib/planAccess';
 import { cn } from '@/lib/utils';
 import { navItemActive } from '@/components/layout/navActive';
 import { artSubPath } from '@/themes/art/shell/layout';
@@ -39,10 +39,12 @@ export function MobileBottomNav({ onMenuClick }: { onMenuClick: () => void }) {
   const teamChat = teamChatPageVisible(sections);
   const { data: teamChatDir } = useColleagues(teamChat ? workspace?.id : undefined);
 
-  const tabs: { key: string; icon: React.ElementType; onClick?: () => void; to?: string; active: boolean; badge?: number }[] = [
+  const teamNews = useTeamNews(teamNewsVisible(sections) ? workspace?.id : undefined);
+
+  const tabs: { key: string; icon: React.ElementType; onClick?: () => void; to?: string; active: boolean; badge?: number; teamNews?: boolean }[] = [
     { key: 'dashboard', icon: LayoutDashboard, to: wsPath(''), active: isActive('') },
     ...(sections.visible('inbox')
-      ? [{ key: 'inbox', icon: Inbox, to: wsPath('/inbox'), active: isActive('/inbox'), badge: unreadChats }]
+      ? [{ key: 'inbox', icon: Inbox, to: wsPath('/inbox'), active: isActive('/inbox'), badge: unreadChats, teamNews }]
       : []),
     ...(teamChat
       ? [{ key: 'teamChat', icon: Users, to: wsPath('/team-chat'), active: isActive('/team-chat'), badge: teamChatDir?.total_unread ?? 0 }]
@@ -78,6 +80,14 @@ export function MobileBottomNav({ onMenuClick }: { onMenuClick: () => void }) {
                 <span data-nav-count className="absolute -end-1.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-bold text-destructive-foreground">
                   {tab.badge > 99 ? '99+' : tab.badge}
                 </span>
+              )}
+              {tab.teamNews && (
+                <span
+                  data-team-news
+                  role="img"
+                  aria-label={t('notifications.teamMessage')}
+                  className="absolute -bottom-0.5 start-1/2 ms-1 h-2.5 w-2.5 rounded-full bg-success ring-2 ring-background"
+                />
               )}
             </span>
             <span className={cn('text-[10px] font-medium', tab.active ? 'text-primary' : 'text-muted-foreground')}>

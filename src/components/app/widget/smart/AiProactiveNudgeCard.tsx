@@ -247,7 +247,7 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
                     {typeof preview.data.score === 'number' && (
                       <p className="mt-1 text-muted-foreground">{t('widgetPage.smart.ai.previewScore')}: {preview.data.score} / {preview.data.threshold}</p>
                     )}
-                    <p className="mt-1 text-muted-foreground">{t('widgetPage.smart.ai.previewReason')}: {preview.data.reasons.join(', ')}</p>
+                    <p className="mt-1 text-muted-foreground">{t('widgetPage.smart.ai.previewReason')}: {preview.data.reasons.map((code) => t(`widgetPage.smart.studio.reason.${code}` as TranslationKey)).join(' · ')}</p>
                   </div>
                 )}
               </AccordionContent>

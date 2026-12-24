@@ -28,6 +28,7 @@ import { isAllowanceExhausted } from '../../ai-billing/errors.js';
 import { getOrCreateSettings } from '../settings.js';
 import { deriveWebPageParentSourceId, isAnsweringSourceStatus } from '../sourcePolicy.js';
 import { isKbArticleLocked, resolveKbLock } from '../../knowledge-base/locks.js';
+import { helpArticlePath } from '../../knowledge-base/publicAddress.js';
 import { readRows, readRowsByKey, keyPage } from '../../../lib/pagedRows.js';
 import { planFallbackSlug } from '../../../../shared/planLimits.js';
 
@@ -157,7 +158,7 @@ export async function syncKnowledgeSource(
       await index({
         title: art.title,
         locale: art.locale,
-        sourceUrl: art.slug ? `/help/${art.slug}` : null,
+        sourceUrl: helpArticlePath(art),
         chunks,
       });
       return;
@@ -426,7 +427,7 @@ async function runRebuild(
       sourceId: a.id as string,
       title: a.title as string,
       locale: (a.locale as string) || null,
-      sourceUrl: a.slug ? `/help/${a.slug}` : null,
+      sourceUrl: helpArticlePath(a as { slug?: string | null; locale?: string | null }),
       chunks: chunkText([a.title, a.content].filter(Boolean).join('\n\n')),
     });
   }

@@ -17,6 +17,7 @@ const req: CheckoutRequest = {
   interval: 'monthly',
   currency: 'IRR',
   callbackUrl: 'https://api.test.localhost/api/billing/account-return?payment=p1&provider=payping',
+  description: 'Brand: Plan renewal',
   customerEmail: 'buyer@test.localhost',
   customerName: 'Test Buyer',
   intentId: 'pay-1',
@@ -50,7 +51,7 @@ describe('payping createCheckoutSession (v3)', () => {
       returnUrl: req.callbackUrl,
       payerIdentity: 'buyer@test.localhost',
       payerName: 'Test Buyer',
-      description: 'Plan plan-pro',
+      description: 'Brand: Plan renewal',
       clientRefId: 'pay-1',
     });
   });

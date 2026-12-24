@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   /** The plan's ai_advanced_tools (owner, 2026-11-03); null: the snapshot is still loading. */
   planAdvanced: false as boolean | null,
   role: 'owner' as string | null,
+  creditUsedUp: false,
 }));
 
 vi.mock('@/hooks/useWorkspace', () => ({
@@ -34,6 +35,7 @@ vi.mock('@/hooks/useAiAgentCapabilities', () => ({
 vi.mock('@/hooks/useAiAgent', () => ({
   useAiAgentSettings: () => ({ data: state.settings ? { settings: state.settings } : undefined }),
 }));
+vi.mock('@/hooks/useWorkspaceAlerts', () => ({ useAiCreditUsedUp: () => state.creditUsedUp }));
 vi.mock('@/hooks/useAdmin', () => ({
   useIsGlobalAdmin: () => ({ data: state.isAdmin }),
 }));
@@ -102,6 +104,7 @@ beforeEach(() => {
   state.isAdmin = false;
   state.planAdvanced = false;
   state.role = 'owner';
+  state.creditUsedUp = false;
 });
 
 describe('AiAgentLayout', () => {
@@ -225,6 +228,16 @@ describe('AiAgentLayout', () => {
     expect(chip?.getAttribute('href')).toBe('/shop/ai-agent/behavior');
   });
 
+  it('without AI credit the chip says that it does not answer; an agent that is off stays off', () => {
+    state.creditUsedUp = true;
+    renderAt('/shop/ai-agent/overview');
+    expect(document.querySelector('[data-ai-agent-state]')?.textContent).toBe('Out of credit, not answering');
+    cleanup();
+    state.settings = { enabled: false, mode: 'auto_reply_always' };
+    renderAt('/shop/ai-agent/overview');
+    expect(document.querySelector('[data-ai-agent-state]')?.getAttribute('data-ai-agent-state')).toBe('off');
+  });
+
   it('the chip still opens the page that turns the agent on when both of its menu switches are off', () => {
     state.caps.customer_nav = { ...ALL_ON, behavior: false, settings: false };
     renderAt('/shop/ai-agent/overview');
@@ -246,8 +259,21 @@ describe('AiAgentLayout', () => {
     expect(screen.getByTestId('inbox')).toBeTruthy();
   });
 
-  it('still sends the member to the inbox when the platform switch is off', () => {
+  it("shows the Super Admin's message in place of the page while the platform switch is off", () => {
     state.caps.ai_agent_enabled = false;
+    state.caps.disabled_message = 'Back on Saturday.';
+    renderAt('/shop/ai-agent/overview');
+    expect(screen.getByTestId('ai-platform-off')).toHaveTextContent('Back on Saturday.');
+    expect(screen.queryByTestId('page')).toBeNull();
+    expect(sectionIds()).toEqual([]);
+    cleanup();
+    state.caps.disabled_message = null;
+    renderAt('/shop/ai-agent/overview');
+    expect(screen.getByTestId('ai-platform-off')).toHaveTextContent('It is turned off for now.');
+  });
+
+  it('sends the member to the inbox when the AI is on but hidden from customers', () => {
+    state.caps.customer_ai_agent_visible = false;
     renderAt('/shop/ai-agent/overview');
     expect(screen.getByTestId('inbox')).toBeTruthy();
   });

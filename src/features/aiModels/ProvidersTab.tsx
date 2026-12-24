@@ -22,7 +22,7 @@ import { useI18n } from '@/i18n';
 import { formatDateTime } from '@/lib/date';
 import { aiModelsApi, type AiModelsOverview, type AiProviderState } from '@/lib/aiModelsApi';
 import { Latin, TLatin } from './shared';
-import { errorText, useRefreshOverview } from './logic';
+import { errorText, syncRefusal, useRefreshOverview } from './logic';
 
 function ProviderCard({ provider, encryptionAvailable }: { provider: AiProviderState; encryptionAvailable: boolean }) {
   const { t, locale } = useI18n();
@@ -95,7 +95,10 @@ function ProviderCard({ provider, encryptionAvailable }: { provider: AiProviderS
       });
       await refresh();
     },
-    onError: (err) => setOutcome({ ok: false, text: errorText(t, err) }),
+    onError: (err) => {
+      const why = syncRefusal(t, err);
+      setOutcome({ ok: false, text: 'said' in why ? <TLatin text={(v) => t('adminAiModels.providers.syncFailed', v)} values={{ error: why.said }} /> : why.text });
+    },
   });
 
   const status = provider.usable ? 'ready' : provider.secretSet || provider.enabled ? 'off' : 'notConfigured';

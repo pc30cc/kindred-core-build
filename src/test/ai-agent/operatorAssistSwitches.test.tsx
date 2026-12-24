@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   settings: {} as Record<string, unknown>,
   capabilities: {} as Record<string, unknown>,
   draft: {} as Record<string, unknown>,
+  refusal: null as string | null,
   saved: [] as Record<string, unknown>[],
 }));
 
@@ -33,7 +34,10 @@ vi.mock('@/lib/ai-agent-api', () => ({
     },
     getAssistAnalytics: async () => ({ summary: null }),
     getCapabilities: async () => ({ capabilities: h.capabilities }),
-    suggestReply: async () => h.draft,
+    suggestReply: async () => {
+      if (h.refusal) throw new Error(h.refusal);
+      return h.draft;
+    },
     submitAssistFeedback: async () => ({}),
   },
 }));
@@ -52,6 +56,7 @@ beforeEach(() => {
   h.settings = { mode: 'suggest_only', allow_suggestions_after_takeover: true, show_sources_to_operator: true };
   h.capabilities = { ai_agent_enabled: true, operator_assist_enabled: true, operator_assist_on: true };
   h.draft = { assist_run_id: 'r', suggestion: 'Hello', confidence: 0.8, selected_sources: [], safety_notes: [] };
+  h.refusal = null;
   h.saved.length = 0;
 });
 afterEach(cleanup);
@@ -88,5 +93,13 @@ describe('the draft button in the Inbox', () => {
     fireEvent.click(screen.getByRole('button', { name: /inbox\.aiAssist\.generate/ }));
     await screen.findByText('Hello');
     expect(screen.queryByText('inbox.aiAssist.noKnowledge') !== null).toBe(badge);
+  });
+
+  it('a workspace out of AI credit is told so, not that something went wrong', async () => {
+    h.refusal = 'ai_allowance_exhausted';
+    show(panel);
+    fireEvent.click(await screen.findByRole('button', TRIGGER));
+    fireEvent.click(screen.getByRole('button', { name: /inbox\.aiAssist\.generate/ }));
+    expect(await screen.findByText('inbox.aiAssist.errNoCredit')).toBeInTheDocument();
   });
 });

@@ -119,6 +119,23 @@ describe('a read that failed', () => {
   });
 });
 
+describe('a run the assistant could not answer', () => {
+  it('ActivityPage says when the AI credit was used up', async () => {
+    const run = { status: 'handoff', run_type: 'handoff', created_at: TIMES.created_at };
+    api.answers.getRunsPaged = () => ({
+      runs: [
+        { ...run, id: 'r1', input_text: 'How much is it?', skip_reason: 'no_credits' },
+        { ...run, id: 'r2', input_text: 'A person please', skip_reason: 'human_request' },
+      ],
+      total: 2, totalPages: 1, page: 1, pageSize: 20,
+    });
+    await open('ActivityPage');
+    const row = (await screen.findByText('How much is it?')).parentElement;
+    expect(row?.textContent).toContain('The AI credit was used up');
+    expect(screen.getByText('A person please').parentElement?.textContent).not.toContain('credit');
+  });
+});
+
 describe('an action the server refused', () => {
   const refused = (title: string) => waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title, variant: 'destructive' })));
   const click = async (name: string | RegExp) => { fireEvent.click(await screen.findByRole('button', { name })); };
@@ -221,6 +238,50 @@ describe('an action the server refused', () => {
       await refused('Added 2 internal tools; 1 could not be added');
       expect(toastSpy.mock.calls.at(-1)?.[0].description).toBe(A.integrations.error.network_error);
     });
+  });
+});
+
+describe('two clicks at once', () => {
+  const twice = async (name: string, all = false) => {
+    const button = all ? (await screen.findAllByRole('button', { name })).at(-1)! : await screen.findByRole('button', { name });
+    await waitFor(() => expect(button).toBeEnabled());
+    await act(async () => { button.click(); button.click(); await new Promise((done) => setTimeout(done, 20)); });
+  };
+  const sent = (name: string) => api.calls.filter((c) => c === name).length;
+
+  it('the ready tools are added once', async () => {
+    api.answers.listTools = () => ({ items: [], defaultInternalTools: ['a', 'b'].map((name) => ({ name, description: name, risk_level: 'low' })) });
+    api.answers.listToolServers = () => ({ items: [] });
+    api.answers.createTool = async (input) => {
+      await new Promise((done) => setTimeout(done, 1));
+      return (input as { name: string }).name === 'b' ? { item: {}, existed: true } : { item: {} };
+    };
+    await open('IntegrationsPage');
+    await twice(A.integrations.internal.addDefaults);
+    await waitFor(() => expect(toastSpy).toHaveBeenCalled());
+    expect(sent('createTool')).toBe(2);
+    // One was there already, so one was added.
+    expect(toastSpy.mock.calls[0][0].title).toBe(A.integrations.internal.seeded.replace('{{count}}', '1'));
+  });
+
+  it('the default routing rules are added once', async () => {
+    api.answers.listRouting = () => ({ items: [] });
+    api.answers.createRouting = () => ({ item: {} });
+    await open('RoutingPage');
+    await twice(A.routing.empty.addDefaults);
+    await waitFor(() => expect(toastSpy).toHaveBeenCalled());
+    const names = api.sent.filter((c) => c.name === 'createRouting').map((c) => (c.args[0] as { name: string }).name);
+    expect(names.length).toBeGreaterThan(0);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it('a test case is saved once', async () => {
+    api.answers.listTestCases = () => ({ items: [CASE] });
+    api.answers.updateTestCase = () => ({ item: CASE });
+    await open('TestCasesPage');
+    fireEvent.click(await screen.findByRole('button', { name: A.adv.testCases.actions.edit }));
+    await twice(A.adv.testCases.form.save);
+    expect(sent('updateTestCase')).toBe(1);
   });
 });
 

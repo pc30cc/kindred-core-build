@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({ dict: {} as Record<string, unknown>, dir: 'rtl' })
 vi.mock('@/i18n', () => ({
   useTranslation: () => ({
     dir: h.dir,
+    locale: h.dir === 'rtl' ? 'fa' : 'tr',
     t: (key: string, params?: Record<string, string | number>) => {
       let value = String(key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], h.dict) ?? `MISSING ${key}`);
       for (const [k, v] of Object.entries(params ?? {})) value = value.split(`{{${k}}}`).join(String(v));
@@ -44,7 +45,7 @@ describe.each([['fa', fa, 'rtl'], ['tr', tr, 'ltr']])('ContactImportWizard in %s
     noEnglish();
 
     const csv = `name,phone,other\n۱,0912,x\n,,x\n۲,${'9'.repeat(65)},x\n`;
-    const file = Object.assign(new File([csv], 'list.csv', { type: 'text/csv' }), { text: async () => csv });
+    const file = new File([csv], 'list.csv', { type: 'text/csv' });
     fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } });
     await waitFor(() => expect(screen.getByText('list.csv')).toBeTruthy());
     expect(screen.getByText(w.rows.replace('{{count}}', '3'))).toBeTruthy();
@@ -73,7 +74,7 @@ it('a file with nothing in it leaves the input free, so the same file can be pic
   let value = 'C:\\fakepath\\list.csv';
   Object.defineProperty(input, 'value', { configurable: true, get: () => value, set: (next: string) => { value = next; } });
   const pick = (csv: string) =>
-    fireEvent.change(input, { target: { files: [Object.assign(new File([csv], 'list.csv'), { text: async () => csv })] } });
+    fireEvent.change(input, { target: { files: [new File([csv], 'list.csv')] } });
   pick('');
   await waitFor(() => expect(toast).toHaveBeenCalled());
   expect(input.value).toBe('');

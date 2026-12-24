@@ -1339,7 +1339,7 @@ export function GradientStatCard({
         </span>
         <div className="min-w-0">
           <div className="text-2xl font-bold leading-tight text-foreground">{value}</div>
-          <p className="truncate text-xs text-muted-foreground">{label}</p>
+          <p className="text-xs leading-snug text-muted-foreground">{label}</p>
         </div>
       </div>
     </div>

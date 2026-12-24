@@ -7,6 +7,9 @@
  */
 const MAX_LENGTH = 80;
 
+/** The longest title an article may have. */
+export const KB_TITLE_MAX = 300;
+
 export function kbArticleSlug(title: string): string {
   const words = String(title || '')
     .normalize('NFC')

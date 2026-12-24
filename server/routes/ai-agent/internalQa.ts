@@ -1372,7 +1372,10 @@ internalQaRouter.post('/test-ai', async (req: Request, res: Response) => {
       callLLM: true,
     });
     // The harness returns a failed search or AI call instead of throwing it.
-    if (result.status === 'failed') return res.status(500).json({ error: 'test_ai_failed' });
+    if (result.status === 'failed') {
+      if (result.error === 'ai_allowance_exhausted') return res.status(402).json({ error: 'ai_credits_exhausted' });
+      return res.status(500).json({ error: 'test_ai_failed' });
+    }
     const action = result.answer_strategy?.action || 'no_answer';
     const showSources = !!settings.show_sources_to_operator;
     const sources = showSources

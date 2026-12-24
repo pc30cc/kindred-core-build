@@ -24,6 +24,7 @@ import { cn } from '@/lib/utils';
 import { useAiAgentCapabilities } from '@/hooks/useAiAgentCapabilities';
 import { useTranslation } from '@/i18n';
 import { readableError } from '@/lib/errorText';
+import { aiErrorIsKnown, aiErrorWords } from './aiErrorWords';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { contentLocaleFor } from '@/lib/region';
 
@@ -52,21 +53,13 @@ function safetyNoteLabel(t: (k: string, v?: Record<string, string | number>) => 
   return t('inbox.aiAssist.notes.generic');
 }
 
-/** The server's codes in words; anything else as every page says it. */
-const ERROR_WORDS: Record<string, string> = {
-  feature_not_available: 'inbox.aiAssist.errFeature',
-  operator_assist_off: 'inbox.aiAssist.errOff',
-  operator_permission_required: 'inbox.aiAssist.errPermission',
-  ai_provider_not_configured: 'inbox.aiAssist.errProvider',
-  ai_allowance_exhausted: 'inbox.aiAssist.errNoCredit',
-  no_visitor_message: 'inbox.aiAssist.errNoVisitor',
-  rate_limited: 'inbox.aiAssist.errRateLimited',
-};
+/** A refused or failed draft: a known code in its own words, anything else as every page says it. */
 function errorWords(t: (k: string, v?: Record<string, string | number>) => string, code: string): string {
-  return Object.prototype.hasOwnProperty.call(ERROR_WORDS, code)
-    ? t(ERROR_WORDS[code])
+  return aiErrorIsKnown(code)
+    ? aiErrorWords(t, code, OWN_WORDS)
     : t('inbox.aiAssist.errGeneric', { msg: readableError(code) });
 }
+const OWN_WORDS = { no_visitor_message: 'inbox.aiAssist.errNoVisitor' } as const;
 
 export function OperatorAssistPanel({
   workspaceId, conversationId, composerHasText, onInsert, dir = 'ltr',
@@ -117,7 +110,7 @@ export function OperatorAssistPanel({
     } catch (e) {
       const message = (e as { message?: string } | null)?.message;
       if (!silent) {
-        toast({ title: t('inbox.aiAssist.feedbackFailed'), description: message || 'unknown', variant: 'destructive' });
+        toast({ title: t('inbox.aiAssist.feedbackFailed'), description: aiErrorWords(t, e), variant: 'destructive' });
       } else {
         // Non-blocking failure.
         console.warn('[ai-assist] feedback failed:', message);

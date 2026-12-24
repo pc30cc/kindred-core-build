@@ -264,7 +264,7 @@ describe('a turn that may not be opened goes to the team', () => {
     say('contact', 'Where is my order?');
     h.runError = new AiBillingError('ai_allowance_exhausted', 'refused', 403);
     const res = await maybeRunAiAssistantAfterVisitorMessage(CONFIG, { workspaceId: WS, conversationId: 'conv-1', visitorMessageId: 'm-1', question: 'Where is my order?', locale: 'en', operatorReplyNow: true });
-    expect(res).toMatchObject({ ran: false, action: 'failed' });
+    expect(res).toMatchObject({ ran: false, action: 'failed', reason: 'no_credits' });
     expect(meta().ai_state).toBe('ai_managed');
     expect(aiLines()).toEqual([]);
   });

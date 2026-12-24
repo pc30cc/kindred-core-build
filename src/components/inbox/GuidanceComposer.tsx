@@ -29,7 +29,7 @@ import {
   type SayNowAttribution,
 } from '@/lib/ai-agent-api';
 import { toast } from '@/hooks/use-toast';
-import { isMachineText } from '@/lib/errorText';
+import { aiErrorWords, aiRunReasonWords, blockedWords } from './aiErrorWords';
 import { useDraftText } from '@/hooks/useComposerDraft';
 import { cn } from '@/lib/utils';
 
@@ -110,15 +110,7 @@ export function GuidanceComposer({
 
   const blockedReason = useMemo(() => {
     if (!eligibility || eligibility.eligible) return null;
-    switch (eligibility.reason) {
-      case 'no_visitor_message': return t('inbox.guidance.blockedNoVisitorMessage');
-      case 'human_active': return t('inbox.guidance.blockedHumanActive');
-      case 'conversation_closed': return t('inbox.guidance.blockedClosed');
-      case 'handoff_in_progress': return t('inbox.guidance.blockedHandoff');
-      case 'not_ai_managed': return t('inbox.guidance.blockedNotAiManaged');
-      case 'reply_now_in_progress': return t('inbox.guidance.blockedInProgress');
-      default: return t('inbox.guidance.blockedGeneric');
-    }
+    return blockedWords(t, eligibility.reason);
   }, [eligibility, t]);
 
   const busy = saving || generating || sending;
@@ -137,7 +129,7 @@ export function GuidanceComposer({
       taken?.restore();
       toast({
         title: t('inbox.guidance.sayNowFailed'),
-        description: (e as Error | null)?.message || 'unknown',
+        description: aiErrorWords(t, e),
         variant: 'destructive',
       });
     } finally {
@@ -164,7 +156,7 @@ export function GuidanceComposer({
       taken?.restore();
       toast({
         title: t('inbox.guidance.saveFailed'),
-        description: (e as Error | null)?.message || 'unknown',
+        description: aiErrorWords(t, e),
         variant: 'destructive',
       });
     } finally {
@@ -197,7 +189,7 @@ export function GuidanceComposer({
       } else {
         toast({
           title: t('inbox.guidance.replyNowNoReply'),
-          description: isMachineText(res.reason) ? undefined : res.reason || undefined,
+          description: aiRunReasonWords(t, res.reason),
         });
       }
       void loadEligibility();
@@ -205,7 +197,7 @@ export function GuidanceComposer({
       taken?.restore();
       toast({
         title: t('inbox.guidance.replyNowFailed'),
-        description: (e as Error | null)?.message || 'unknown',
+        description: aiErrorWords(t, e),
         variant: 'destructive',
       });
       void loadEligibility();

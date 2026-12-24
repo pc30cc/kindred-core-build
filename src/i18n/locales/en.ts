@@ -1135,7 +1135,7 @@ const en = {
       errProvider: 'No AI provider is configured for this workspace.',
       errNoVisitor: 'No visitor message in this conversation yet.',
       errRateLimited: 'Too many AI Assist requests. Please wait a moment and try again.',
-      errNoCredit: 'The workspace\'s AI credit is used up, so there is no suggestion. The owner can add credit on the Billing page.',
+      errNoCredit: 'The workspace\'s AI credit is used up. The owner can add credit on the Billing page.',
       errGeneric: 'Could not generate a suggestion: {{msg}}',
       noKnowledge: 'No knowledge source used',
       notes: {

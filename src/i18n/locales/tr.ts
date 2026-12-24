@@ -1137,7 +1137,7 @@ const tr: TranslationKeys = {
       errProvider: 'Bu çalışma alanı için yapay zekâ sağlayıcısı yapılandırılmamış.',
       errNoVisitor: 'Bu sohbette henüz ziyaretçi mesajı yok.',
       errRateLimited: 'Çok fazla istek gönderildi. Lütfen biraz bekleyip tekrar deneyin.',
-      errNoCredit: 'Çalışma alanının yapay zekâ kredisi bitti, bu yüzden öneri yok. Hesap sahibi Faturalama sayfasından kredi ekleyebilir.',
+      errNoCredit: 'Çalışma alanının yapay zekâ kredisi bitti. Hesap sahibi Faturalama sayfasından kredi ekleyebilir.',
       errGeneric: 'Öneri oluşturulamadı: {{msg}}',
       noKnowledge: 'Bilgi kaynağı kullanılmadı',
       notes: {

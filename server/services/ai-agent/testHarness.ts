@@ -23,6 +23,7 @@ import { decideStrategy, type StrategyDecision } from './answerStrategy.js';
 import { classifyClarifyingReply, resolveClarificationPolicy } from './clarification.js';
 import { saysNoInformation } from './policy.js';
 import { buildSystemPrompt, buildUserPrompt } from './prompt.js';
+import { detectLimitErrorReason } from './limitHandoff.js';
 import { firstTurnSignals } from './previewTurn.js';
 import { loadPromptInputs } from './promptInputs.js';
 import { resolveAIConfig, executeAICompletion } from '../ai/index.js';
@@ -371,6 +372,7 @@ export async function runDryRunTest(
       runtime_parity: RUNTIME_PARITY,
     };
   } catch (err: unknown) {
+    const failure = detectLimitErrorReason(err) === 'no_credits' ? 'ai_allowance_exhausted' : (err as Error)?.message || 'unknown';
     return {
       status: 'failed', output_text: null,
       confidence: strategy.confidence,
@@ -380,9 +382,9 @@ export async function runDryRunTest(
       page_context: redactDeep(hybrid.pageContextDebug),
       answer_strategy: answerStrategy,
       prompt_preview: promptPreview,
-      safety_notes: [`llm_error:${(err as Error)?.message || 'unknown'}`, ...safetyNotes],
+      safety_notes: [`llm_error:${failure}`, ...safetyNotes],
       provider: aiCfg.provider, model: aiCfg.model,
-      error: (err as Error)?.message || 'llm_call_failed',
+      error: failure === 'unknown' ? 'llm_call_failed' : failure,
       runtime: buildRuntime(true, 'unknown'),
       runtime_parity: RUNTIME_PARITY,
     };

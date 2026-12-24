@@ -217,7 +217,7 @@ does not (migration 378).
   is removed. A page whose products could not be stamped as seen is read again;
   an answer without a `products` list is an error, never an empty catalogue; a
   product first indexed while the sync ran is left alone
-  (`commerce_sweep_absent_products`, migration 310b).
+  (`commerce_sweep_absent_products`, migration 312).
 - **A deletion is not final**: a listed product whose deletion was recorded
   (`commerce_deleted_entities`) before its page was asked for is taken back at
   the version the store sends, in every kind of sync. Events keep the version

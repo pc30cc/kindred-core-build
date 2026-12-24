@@ -1,4 +1,4 @@
--- 310 — a month's AI credit is its plan's, once, across upgrades.
+-- 311 — a month's AI credit is its plan's, once, across upgrades.
 --
 -- billing_account_grant_month(...) grants a month of a period the plan's AI
 -- credit once per source: 'plan' for the plan's own month, 'upgrade:<plan>'
@@ -37,7 +37,7 @@ DO $guard$
 BEGIN
   IF to_regprocedure('public.billing_account_grant_month(uuid, uuid, timestamptz, timestamptz, text, numeric, timestamptz)') IS NULL
      OR to_regprocedure('public.billing_plan_ai_allowance(uuid, uuid)') IS NULL THEN
-    RAISE EXCEPTION '310 needs 261 and 267 (the month''s AI credit grant is missing)';
+    RAISE EXCEPTION '311 needs 261 and 267 (the month''s AI credit grant is missing)';
   END IF;
 END $guard$;
 
@@ -86,7 +86,7 @@ BEGIN
   ) THEN
     RETURN 0;
   END IF;
-  -- (310) A month has one AI credit: its plan's. The upgrade gave it to the
+  -- (311) A month has one AI credit: its plan's. The upgrade gave it to the
   -- month it was made in: the whole of it when the plan before had none, else
   -- what that plan's lot was short of. So the plan's own lot never follows an
   -- upgrade's.
@@ -99,7 +99,7 @@ BEGIN
   ) THEN
     RETURN 0;
   END IF;
-  -- (310) And an upgrade adds at most what this month's lots are short of the
+  -- (311) And an upgrade adds at most what this month's lots are short of the
   -- new plan's credit (a plan without AI credit may have come in between).
   IF p_source LIKE 'upgrade:%' THEN
     v_amount := least(v_amount, public.billing_plan_ai_allowance(p_plan_id, p_workspace_id) - (

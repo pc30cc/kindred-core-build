@@ -32,7 +32,6 @@ import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 import { isReadOnlyRole } from '../../../shared/readOnlyRole';
 import { cn } from '@/lib/utils';
 import { downloadCsvText } from '@/lib/csvDownload';
-import { toLatinDigits } from '@/lib/persian-digits';
 import { toast } from '@/hooks/use-toast';
 import { ContactImportWizard } from '@/features/contacts/ContactImportWizard';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
@@ -42,7 +41,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import {
   contactSaveError, getDisplayName, timeAgo,
   getCompanyFromMetadata, getLocalizedLocation, getScoreFromMetadata,
-  exportContactsToCSV,
+  exportContactsToCSV, matchContacts,
 } from '@/features/contacts/utils';
 
 import { NETWORK_BATCH_MAX, useVisitorNetworkBatchByContact } from '@/hooks/useVisitorNetwork';
@@ -109,17 +108,12 @@ export default function ContactsPage() {
 
   const filtered = useMemo(() => {
     if (!contacts) return [];
+    const matches = search.trim() ? matchContacts(search) : null;
     let list = contacts.filter((c) => {
       if (filterHasEmail && !c.email) return false;
       if (filterHasPhone && !c.phone) return false;
       if (filterTag && !(c.tags ?? []).includes(filterTag)) return false;
-      if (search) {
-        // Phones are stored with Latin digits, whatever the keyboard typed.
-        const q = toLatinDigits(search).toLowerCase();
-        const haystack = toLatinDigits([c.name, c.email, c.phone, getCompanyFromMetadata(c)]
-          .filter(Boolean).join(' ')).toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
+      if (matches && !matches(c)) return false;
       return true;
     });
 

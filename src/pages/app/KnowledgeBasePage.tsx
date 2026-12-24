@@ -16,6 +16,7 @@ import KnowledgeQnaTab from '@/components/app/knowledge/KnowledgeQnaTab';
 import KnowledgeFilesTab from '@/components/app/knowledge/KnowledgeFilesTab';
 import { useKnowledgeAiTabs } from '@/components/app/knowledge/useKnowledgeAiTabs';
 import { isKbAiTab, kbTabFromParam, type KbTab } from '@/components/app/knowledge/knowledgeBaseTabs';
+import { searchable, textMatcher } from '@/lib/searchText';
 import {
   Plus, Trash2, BookOpen, Search, Eye, ThumbsUp, Globe,
   FileText, Edit, BookMarked, MessageCircleQuestion, Sparkles, Lock,
@@ -113,9 +114,10 @@ export default function KnowledgeBasePage() {
   };
 
   const query = searchQuery.trim();
+  const inTitle = textMatcher(query);
   const filtered = articles?.filter((a) =>
     (statusFilter === 'all' || a.status === statusFilter)
-    && (!query || a.title.toLowerCase().includes(query.toLowerCase()))
+    && (!query || inTitle(searchable(a.title)))
   );
 
   // Visitors' votes from the widget and the help center, on the articles listed.

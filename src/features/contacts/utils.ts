@@ -5,6 +5,7 @@ import { localizedLocationLabel } from '@/lib/geo/localizedGeo';
 import { flagEmoji } from '@/hooks/useVisitorNetwork';
 import { csvFile, readCsvText } from '../../../shared/csv';
 import { isContactExistsError } from '@/lib/contacts-api';
+import { phoneMatcher, searchable, textMatcher, type SearchableText } from '@/lib/searchText';
 import type { TranslationKey } from '@/i18n';
 
 /** What to tell the person when creating, importing or saving a contact failed. */
@@ -135,6 +136,23 @@ export function getScoreFromMetadata(c: Contact): number {
   const s = Number(meta.score);
   if (Number.isFinite(s) && s >= 0 && s <= 5) return s;
   return 0;
+}
+
+/** A contact's texts folded once; the list keeps the same object until the contact changes. */
+const searchTexts = new WeakMap<Contact, SearchableText>();
+
+/** The contact list's search: name, e-mail, phone and company, however they are typed (lib/searchText.ts). */
+export function matchContacts(query: string): (contact: Contact) => boolean {
+  const inText = textMatcher(query);
+  const inPhone = phoneMatcher(query);
+  return (c) => {
+    let text = searchTexts.get(c);
+    if (!text) {
+      text = searchable([c.name, c.email, c.phone, getCompanyFromMetadata(c)].filter(Boolean).join(' '));
+      searchTexts.set(c, text);
+    }
+    return inText(text) || (!!c.phone && !!inPhone?.(c.phone));
+  };
 }
 
 /** The contacts as a CSV file (`shared/csv.ts`), ready for `downloadCsvText`. */

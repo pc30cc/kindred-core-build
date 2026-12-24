@@ -216,6 +216,39 @@ it('sends a whole list, or its failed sites again, in one click and opens the se
   expect(await screen.findByText('Sending the message', { exact: false })).toBeTruthy();
 });
 
+it('keeps the request id of an unanswered send for its own list', async () => {
+  const original = state.request.getMockImplementation()!;
+  const sent: Array<{ path: string; id: string }> = [];
+  let made = 0;
+  vi.spyOn(crypto, 'randomUUID').mockImplementation(() => `00000000-0000-4000-8000-${String(++made).padStart(12, '0')}`);
+  state.request.mockImplementation(async (...args: unknown[]) => {
+    const path = String(args[1]);
+    if (path === '/directory') return { lists: ['goftino', 'crisp'].map(key => ({ key, label: key, total: 2, messaged: 1, failed: 0, provider: key, body: 'Default hello' })) };
+    if (path.startsWith('/directory/crisp?')) return { sites: [], total: 0, hasMore: false };
+    if (path.endsWith('/send')) { sent.push({ path, id: (args[3] as { clientBatchId: string }).clientBatchId }); throw new Error('Failed to fetch'); }
+    return original(...args);
+  });
+  mount(<WidgetBridgeSettingsPanel workspaceId="workspace-1" slug="admin" />);
+  const button = () => screen.findByRole('button', { name: 'Send to every site not messaged (1)' });
+  const send = async () => {
+    const before = sent.length;
+    fireEvent.click(await button());
+    await waitFor(() => expect(sent).toHaveLength(before + 1));
+    await screen.findByText(widgetBridgeEn.directory.sendError);
+  };
+  const pick = async (key: string) => fireEvent.change(await screen.findByLabelText(widgetBridgeEn.directory.list), { target: { value: key } });
+  await send();
+  await pick('crisp');
+  // The other list's failure is not this one's.
+  await waitFor(() => expect(screen.queryByText(widgetBridgeEn.directory.sendError)).toBeNull());
+  await send();
+  await pick('goftino');
+  await send();
+  expect(sent.map(value => value.path)).toEqual(['/directory/goftino/send', '/directory/crisp/send', '/directory/goftino/send']);
+  expect(sent[1].id).not.toBe(sent[0].id);
+  expect(sent[2].id).toBe(sent[0].id);
+});
+
 it('saves a list’s default message and blocks preparing until it is saved', async () => {
   mount(<WidgetBridgeSettingsPanel workspaceId="workspace-1" slug="admin" />);
   const box = await screen.findByLabelText('Default message for this list') as HTMLTextAreaElement;

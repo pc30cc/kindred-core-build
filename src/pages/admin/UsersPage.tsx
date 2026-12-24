@@ -1671,6 +1671,7 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
           ...(!subscriptions && !subscriptionsLoading ? [t('admin.plans.assign.unknown')] : paidPeriodWarnings(t, running)),
         ]}
         destructive
+        checking={subscriptionsLoading}
         onConfirm={handleRevoke}
       />
 

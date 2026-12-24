@@ -285,7 +285,7 @@ function CallWindow({ session, ctx }: { session: TeamCallSession; ctx: TeamCallC
     }
   })();
   const over = session.phase === 'ended';
-  const remoteVideo = live.remote.some((r) => !!r.videoTrack);
+  const theyAreIn = live.remote.length > 0;
   const showVideoStage = video && expanded && !over;
 
   return (
@@ -330,8 +330,8 @@ function CallWindow({ session, ctx }: { session: TeamCallSession; ctx: TeamCallC
           stage, which also plays the colleague's voice. */}
       {!over && (showVideoStage ? (
         <div className="relative aspect-video w-full bg-call-stage">
-          {remoteVideo ? (
-            <VideoCallStage remote={live.remote} size="large" />
+          {theyAreIn ? (
+            <VideoCallStage remote={live.remote} size="large" face={<PeerAvatar session={session} className="h-20 w-20" />} />
           ) : (
             <div className="absolute inset-0">
               <AudioCallStage remote={live.remote} face={<PeerAvatar session={session} className="relative h-20 w-20" />} />

@@ -1627,6 +1627,8 @@ const fa: TranslationKeys = {
     'callSurface.cancel': 'لغو دعوت',
     'callSurface.cancelFailed': 'لغو ممکن نشد',
     'callSurface.hangup': 'پایان',
+    'callSurface.remoteMuted': 'میکروفون طرف مقابل خاموش است',
+    'callSurface.remoteCameraOff': 'دوربین خاموش است',
     'callSurface.videoPaused': 'تصویر متوقف شد / در حال اتصال مجدد…',
     'callSurface.muteMic': 'بی‌صدا کردن میکروفون',
     'callSurface.unmuteMic': 'باز کردن میکروفون',

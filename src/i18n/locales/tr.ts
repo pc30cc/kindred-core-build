@@ -1631,6 +1631,8 @@ const tr: TranslationKeys = {
     'callSurface.cancel': 'Daveti iptal et',
     'callSurface.cancelFailed': 'İptal edilemedi',
     'callSurface.hangup': 'Bitir',
+    'callSurface.remoteMuted': 'Karşı tarafın mikrofonu kapalı',
+    'callSurface.remoteCameraOff': 'Kamera kapalı',
     'callSurface.videoPaused': 'Görüntü duraklatıldı / yeniden bağlanıyor…',
     'callSurface.muteMic': 'Mikrofonu kapat',
     'callSurface.unmuteMic': 'Mikrofonu aç',

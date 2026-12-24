@@ -5,7 +5,7 @@
  * looking broken. Read from the room's own publications, so it is right for a
  * side that joined later too.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /** `none`: nothing published (yet): still opening, refused, or no such device. `unknown`: nobody there to say it of. */
 export type RemoteDevice = 'on' | 'off' | 'none' | 'unknown';
@@ -17,6 +17,8 @@ interface Publication { kind?: string; source?: string; isMuted?: boolean }
 
 /** How long a side that has just come in has to open its devices before they read as off. */
 export const DEVICE_OPENING_MS = 6_000;
+/** One that was there and is taken away: a moment, for the device being only changed. */
+const DEVICE_CHANGING_MS = 1_000;
 
 export function remoteDevices(publications: { forEach(fn: (pub: Publication) => void): void } | null | undefined): RemoteDevices {
   const out: RemoteDevices = { mic: 'none', cam: 'none' };
@@ -32,9 +34,12 @@ export function remoteDevices(publications: { forEach(fn: (pub: Publication) => 
 /** Whether to say that the device is off: at once when it was switched off, after its time to open when it never came. */
 export function useDeviceOff(device: RemoteDevice): boolean {
   const [late, setLate] = useState(false);
+  const seen = useRef(false);
   useEffect(() => {
+    if (device === 'unknown') seen.current = false;
+    if (device === 'on' || device === 'off') seen.current = true;
     if (device !== 'none') return;
-    const timer = setTimeout(() => setLate(true), DEVICE_OPENING_MS);
+    const timer = setTimeout(() => setLate(true), seen.current ? DEVICE_CHANGING_MS : DEVICE_OPENING_MS);
     return () => { clearTimeout(timer); setLate(false); };
   }, [device]);
   return device === 'off' || (device === 'none' && late);

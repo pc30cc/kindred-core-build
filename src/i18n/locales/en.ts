@@ -1628,6 +1628,8 @@ const en = {
     'callSurface.cancel': 'Cancel invitation',
     'callSurface.cancelFailed': 'Could not cancel',
     'callSurface.hangup': 'End',
+    'callSurface.remoteMuted': 'The other side is muted',
+    'callSurface.remoteCameraOff': 'Camera is off',
     'callSurface.videoPaused': 'Video paused / reconnecting…',
     'callSurface.muteMic': 'Mute microphone',
     'callSurface.unmuteMic': 'Unmute microphone',

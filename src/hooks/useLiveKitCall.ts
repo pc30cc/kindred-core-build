@@ -31,6 +31,7 @@ import {
 } from 'livekit-client';
 import { computeCanSwitchCamera, enumerateCameras, type CameraDevice, type CameraFacing } from '@/features/calls/cameraFacing';
 import { callRoomOptions, precaptureLocalMedia, publishPrecaptured } from '@/lib/livekit-tuning';
+import { remoteDevices, type RemoteDevices } from '@/features/calls/remoteDevices';
 
 /**
  * Client-side defensive re-normalization of the LiveKit ws_url.
@@ -121,6 +122,8 @@ export interface RemoteMediaEntry {
    *  Use audioTrack/videoTrack with the LiveKit attach/detach API instead. */
   audio?: MediaStreamTrack | null;
   video?: MediaStreamTrack | null;
+  /** Whether their microphone and camera are on: a muted track is still here above. */
+  devices?: RemoteDevices;
 }
 
 export type LiveKitDisconnectReason =
@@ -252,6 +255,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
         videoTrack: null,
         audio: null,
         video: null,
+        devices: remoteDevices(p.trackPublications),
       };
       p.trackPublications.forEach((pub: RemoteTrackPublication) => {
         const t = pub.track as RemoteTrack | undefined;
@@ -321,6 +325,9 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
         console.debug('[livekit] TrackSubscriptionStatusChanged', pub.kind, p.identity, status);
         refreshRemotes();
       })
+      // The other side switched a device on or off: what is shown of it follows.
+      .on(RoomEvent.TrackPublished, () => refreshRemotes())
+      .on(RoomEvent.TrackUnpublished, () => refreshRemotes())
       .on(RoomEvent.LocalTrackPublished, (pub: LocalTrackPublication) => {
         if (pub.kind === Track.Kind.Audio) setMicEnabled(true);
         if (pub.kind === Track.Kind.Video) { setCameraEnabled(true); refreshLocalVideo(); }

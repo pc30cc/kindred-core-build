@@ -74,7 +74,6 @@ function localeName(loc: string | null | undefined): string | null {
   return loc === 'fa' ? 'فارسی' : loc === 'tr' ? 'Türkçe' : loc === 'en' ? 'English' : loc;
 }
 
-/** A workspace role in the admin's language, or as stored when unknown. */
 function useCopy() {
   const { t } = useTranslation();
   return async (text: string) => {

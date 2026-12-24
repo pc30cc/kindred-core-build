@@ -50,7 +50,6 @@ import {
   AlertCircle,
 } from 'lucide-react';
 
-
 const DAY_LABELS_DEFAULT: Record<DayKey, string> = {
   mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu',
   fri: 'Fri', sat: 'Sat', sun: 'Sun',

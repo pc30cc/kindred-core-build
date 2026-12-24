@@ -189,6 +189,8 @@ function DeskCallWindow({ call, hidden, small, onSize, bodyRef }: {
       className={cn(
         // Clear of the phone's navigation, of a minimized chat call and of a colleague's ring at the top.
         'fixed bottom-24 end-4 z-[45] max-h-[60dvh] w-[min(92vw,380px)] flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-elevated ring-1 ring-foreground/10',
+        // Made small on a phone it lies over the app's header: the foot of the page is where a reply is written.
+        small && 'max-md:bottom-auto max-md:top-[calc(0.5rem+env(safe-area-inset-top))]',
         hidden ? 'hidden' : 'flex',
       )}
     >

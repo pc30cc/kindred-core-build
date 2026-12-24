@@ -10,7 +10,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 
-const api = vi.hoisted(() => ({ settings: {} as Record<string, unknown>, saved: [] as Array<Record<string, unknown>> }));
+const api = vi.hoisted(() => ({ settings: {} as Record<string, unknown>, saved: [] as Array<Record<string, unknown>>, reads: 0 }));
 vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn(), useToast: () => ({ toast: vi.fn() }) }));
 vi.mock('@/lib/call-center-api', async (orig) => {
   const actual = await orig<typeof import('@/lib/call-center-api')>();
@@ -18,7 +18,12 @@ vi.mock('@/lib/call-center-api', async (orig) => {
     ...actual,
     callCenterAdminApi: {
       ...actual.callCenterAdminApi,
-      getPlatform: async () => ({ settings: structuredClone(api.settings), stats: { enabled_workspaces: 0, active_calls: 0, waiting_calls: 0 } }),
+      // The hold music's link is made anew at every read, as the server does.
+      getPlatform: async () => {
+        api.reads += 1;
+        const link = api.settings.ringback_music_path ? `https://files.example.test/${api.reads}.mp3` : null;
+        return { settings: { ...structuredClone(api.settings), ringback_music_url: link }, stats: { enabled_workspaces: 0, active_calls: 0, waiting_calls: 0 } };
+      },
       listWorkspaces: async () => ({ workspaces: [] }),
       updatePlatform: async (patch: Record<string, unknown>) => {
         api.saved.push(patch);
@@ -41,6 +46,7 @@ const words = en.callCenter.adminPage;
 let client: QueryClient;
 beforeEach(() => {
   api.saved = [];
+  api.reads = 0;
   api.settings = {
     call_center_enabled: true, disabled_message: {}, ringback_enabled: false, ringback_mode: 'tone', ringback_music_path: null,
     ringback_music_url: null, ringback_queue_audio_paths: { 1: 'one.mp3' }, max_concurrent_calls_per_workspace: 5,
@@ -50,18 +56,20 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const tab = (name: string) => fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0 });
-async function openAndType() {
+async function openPage() {
   render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLocale="en" initialTranslations={en}><MemoryRouter><AdminCallCenterPage /></MemoryRouter></I18nProvider>
     </QueryClientProvider>,
   );
-  fireEvent.change(await screen.findByPlaceholderText(words.disabledMessage.placeholders.tr), { target: { value: 'Closed today' } });
+  return screen.findByPlaceholderText(words.disabledMessage.placeholders.tr);
 }
+const openAndType = async () => fireEvent.change(await openPage(), { target: { value: 'Closed today' } });
 const files = () => Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]'));
 const upload = (input: HTMLInputElement) => act(async () => {
   fireEvent.change(input, { target: { files: [new File(['x'], 'x.mp3', { type: 'audio/mpeg' })] } });
 });
+const readAgain = () => act(async () => { await client.refetchQueries({ queryKey: ['call-center', 'admin', 'platform'] }); });
 async function saveNow() {
   fireEvent.click(screen.getByRole('button', { name: words.ringback.saveBtn }));
   await waitFor(() => expect(api.saved).toHaveLength(1));
@@ -84,12 +92,37 @@ describe('uploading an audio file', () => {
   it('keeps them when the settings are read again, with what changed elsewhere', async () => {
     await openAndType();
     api.settings = { ...api.settings, max_concurrent_calls_per_workspace: 9 };
-    await act(async () => { await client.refetchQueries({ queryKey: ['call-center', 'admin', 'platform'] }); });
+    await readAgain();
     tab(words.tabs.limits);
     expect(await screen.findByDisplayValue('9')).toBeTruthy();
     tab(words.tabs.kill);
     expect((screen.getByPlaceholderText(words.disabledMessage.placeholders.tr) as HTMLTextAreaElement).value).toBe('Closed today');
     tab(words.tabs.ringback);
     expect(await saveNow()).toMatchObject({ disabled_message: { tr: 'Closed today' }, max_concurrent_calls_per_workspace: 9 });
+  });
+
+  it('keeps a JSON text that is not finished yet', async () => {
+    await openPage();
+    fireEvent.click(screen.getByRole('button', { name: words.disabledMessage.advancedJson }));
+    const json = () => document.querySelector('textarea')!;
+    fireEvent.change(json(), { target: { value: '{"tr": "Closed' } });
+    api.settings = { ...api.settings, disabled_message: { tr: 'Another text' }, max_concurrent_calls_per_workspace: 9 };
+    await readAgain();
+    tab(words.tabs.limits);
+    expect(await screen.findByDisplayValue('9')).toBeTruthy();
+    tab(words.tabs.kill);
+    fireEvent.click(screen.getByRole('button', { name: words.disabledMessage.advancedJson }));
+    expect(json().value).toBe('{"tr": "Closed');
+  });
+
+  it('after a save nothing is left waiting: the page shows what is read next', async () => {
+    api.settings = { ...api.settings, ringback_music_path: 'm.mp3' };
+    await openAndType();
+    tab(words.tabs.ringback);
+    await saveNow();
+    const link = () => document.querySelector('audio')?.getAttribute('src');
+    await waitFor(() => expect(link()).toBe('https://files.example.test/2.mp3'));
+    await readAgain();
+    await waitFor(() => expect(link()).toBe('https://files.example.test/3.mp3'));
   });
 });

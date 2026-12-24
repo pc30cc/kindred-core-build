@@ -110,8 +110,6 @@ export default function AdminCallCenterPage() {
     ['queue_offer_callback_after_seconds', t('callCenter.adminPage.ringback.offerCallback'), t('callCenter.adminPage.ringback.offerCallbackHint')],
   ];
   const [draft, setDraft] = useState<Partial<CallCenterPlatformSettings>>({});
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
   const [jsonText, setJsonText] = useState('{}');
   const [messages, setMessages] = useState<Record<string, string>>({});
   const [jsonError, setJsonError] = useState<string | null>(null);
@@ -146,7 +144,8 @@ export default function AdminCallCenterPage() {
       const before = base.current;
       base.current = data.settings;
       setDraft((d) => ({ ...data.settings, ...unsaved(d, before) }));
-      if ('disabled_message' in unsaved(draftRef.current, before)) return;
+      // The message's fields follow the same rule, a JSON text not finished yet included.
+      if (jsonError || 'disabled_message' in unsaved(draft, before)) return;
       const dm = (data.settings.disabled_message || {}) as Record<string, string>;
       setJsonText(JSON.stringify(dm, null, 2));
       setMessages({
@@ -156,6 +155,8 @@ export default function AdminCallCenterPage() {
         fa: dm.fa || '',
       });
     }
+    // Only a new read fills the page; the draft is looked at as it is then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.settings]);
 
   function updateMessage(key: string, value: string) {

@@ -306,9 +306,9 @@ export function countArticleFeedback(
 
 /**
  * What the caller may do here, by the checks the writes below make: `manage`
- * (articles and categories), `publish`, and `sources` (the Q&A and the files:
- * owner and admin, server/routes/ai-agent/knowledge.ts). The panel shows its
- * buttons by it. A permission that could not be read is a 503, never a "no".
+ * (articles and categories), `publish`, and `sources` (the Q&A and the files,
+ * whose own routes take them from the owner and the admins). The panel shows
+ * its buttons by it. A permission that could not be read is a 503, never a "no".
  */
 knowledgeBaseRouter.get('/permissions', async (req: Request, res: Response) => {
   const auth = await authorizeWorkspaceAccess(req, res, workspaceIdOf(req));

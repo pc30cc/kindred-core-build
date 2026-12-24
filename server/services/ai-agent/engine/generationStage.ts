@@ -22,6 +22,7 @@ import { postValidateAnswer, type PostValidateContext } from '../policy.js';
 import type { InternalToolRecord } from '../runtimeConfig.js';
 import { resolveClarificationPolicy, classifyClarifyingReply } from '../clarification.js';
 import { logRun } from '../logs.js';
+import { articleIdsOf } from '../runSources.js';
 import { insertAiMessage, deriveAgentDisplay } from '../responder.js';
 import { commitNeedsHuman, routeAfterHandoff, type HandoffCommit } from '../handoffState.js';
 import { markHandoffRequested } from '../conversationState.js';
@@ -53,6 +54,7 @@ import type { RetrievalStageResult } from './retrievalStage.js';
 import type { AnswerStageResult } from './answerStage.js';
 import { repairCommerceLinks, urlsFromToolResults, urlsInText, verifyStoreLinks } from '../commerce-tools/answerLinks.js';
 import type { OrderStatusCard } from '../commerce-tools/orderCard.js';
+import { plainAnswer } from '../plainAnswer.js';
 
 export interface GenerationStageResult {
   aiResult: Awaited<ReturnType<typeof executeAICompletion>>;
@@ -139,7 +141,7 @@ export async function runGenerationStage(
       status: 'failed',
       inputText: question,
       errorMessage: 'no_ai_provider_configured',
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds: articleIdsOf(sources),
       confidence: strategy.confidence,
       metadata: { ...baseRuntimeMeta(), answer_strategy: strategyMeta, locale, language: languageMeta, retrieval: queryMeta },
     });
@@ -484,7 +486,7 @@ export async function runGenerationStage(
       errorMessage: err?.message || 'ai_call_failed',
       provider: aiConfig.provider,
       model: failover ? attemptedModels.join(', ') : aiConfig.model,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds: articleIdsOf(sources),
       confidence: strategy.confidence,
       metadata: {
         ...baseRuntimeMeta(),
@@ -774,6 +776,10 @@ export async function runGenerationStage(
     if (readOnlyToolResults.length) actionsMeta = { enabled: enabledActionNames, read_only_results: readOnlyToolResults };
   }
 
+  // The chat shows an answer's characters as they are: what is logged, stored
+  // and delivered from here on carries no Markdown marks.
+  aiResult = { ...aiResult, text: plainAnswer(aiResult.text || '') };
+
   // ─── Was the reply a clarifying question? (clarification.ts) ──────────
   // The model's own word in its status block decides; without it, the
   // reply's shape. Recorded as the turn's decision type, which the run log
@@ -808,9 +814,9 @@ export async function runGenerationStage(
       ...outcome.row, mode: settings.mode,
       inputText: question, outputText: aiResult.text,
       provider: aiResult.provider, model: aiResult.model,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds: articleIdsOf(sources),
       confidence: strategy.confidence,
-      metadata: { ...baseRuntimeMeta(), ...vnextMeta, ...freshnessMeta(freshPost), ...outcome.metadata, locale, language: languageMeta },
+      metadata: { ...baseRuntimeMeta(), ...vnextMeta, ...freshnessMeta(freshPost), ...outcome.metadata, locale, language: languageMeta, retrieval: queryMeta },
     });
     return { terminal: { ...outcome.result, runId } };
   }
@@ -856,7 +862,7 @@ export async function runGenerationStage(
       model: aiResult.model,
       promptTokens: aiResult.promptTokens,
       completionTokens: aiResult.completionTokens,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds: articleIdsOf(sources),
       confidence: strategy.confidence,
       metadata: {
         ...baseRuntimeMeta(), answer_strategy: strategyMeta, locale, language: languageMeta,

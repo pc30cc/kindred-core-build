@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -85,6 +86,7 @@ export default function ArticleEditorPage() {
   const { data: existing, isLoading: articleLoading } = useKBArticle(workspace?.id, id);
   const { user } = useAuth();
   const { data: members } = useWorkspaceMembers(workspace?.id);
+  const { run: runSave } = useOneAtATime();
   const createArticle = useCreateKBArticle(workspace?.id);
   const updateArticle = useUpdateKBArticle(workspace?.id);
 
@@ -361,7 +363,7 @@ export default function ArticleEditorPage() {
           <div className="flex items-center justify-end gap-3 pt-2 border-t border-border">
             <Button variant="outline" onClick={goBack}>{may.manage ? t('common.cancel') : t('knowledgeBase.editor.back')}</Button>
             {may.manage && <Button
-              onClick={handleSave}
+              onClick={() => runSave(handleSave)}
               disabled={locked || createArticle.isPending || updateArticle.isPending || !form.title}
               title={locked ? lockedText('tooltip') : undefined}
             >

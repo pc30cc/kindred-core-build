@@ -1052,13 +1052,59 @@ knowledgeRouter.get('/data-sources', async (req: Request, res: Response) => {
 const websiteCreateSchema = z.object({
   workspaceId: z.string().uuid(),
   name: z.string().min(1).max(160).optional(),
-  base_url: z.string().url().max(2048).optional(),
+  // An address typed without its scheme (shop.example.com) is the https one.
+  base_url: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() && !/^\s*[a-z][a-z0-9+.-]*:\/\//i.test(v) ? `https://${v.trim()}` : v),
+    z.string().url().max(2048).optional(),
+  ),
   include_rules: boundedArray(z.string().max(500), 50).optional(),
   exclude_rules: boundedArray(z.string().max(500), 50).optional(),
   crawl_depth: z.number().int().min(1).max(5).default(2),
   max_pages: z.number().int().min(1).max(5000).default(50),
   refresh_interval: z.enum(['manual','daily','weekly','monthly']).default('manual'),
 });
+
+/** One website, one source: http or https and a closing slash make no difference, www. does. */
+function websiteKey(address: unknown): string | null {
+  try {
+    const url = new URL(String(address));
+    return `${url.host}${url.pathname.replace(/\/+$/, '')}${url.search}`;
+  } catch {
+    return null;
+  }
+}
+
+/** A sync someone asked for by hand: its job is queued, logged and, where this process runs them, started. */
+async function startWebsiteSync(
+  config: ServerConfig,
+  auth: { userId: string | null; isAdmin: boolean },
+  source: { id: string; workspace_id: string },
+): Promise<QueuedWebsiteCrawl> {
+  // A job of this source that waits or runs is the answer. Otherwise (also
+  // when the latest one failed) a new one is queued, within the plan's
+  // monthly ceiling, which does not hold platform admins (operational use).
+  const queued = await queueWebsiteCrawl(config, {
+    workspaceId: source.workspace_id,
+    sourceId: source.id,
+    jobType: 'website_sync',
+    createdBy: auth.userId || null,
+    metadata: auth.isAdmin ? { admin_override: true } : {},
+    withoutPlanLimit: auth.isAdmin,
+  });
+  if (queued.ok === false) return queued;
+  await recordSourceSyncLog(config, {
+    workspaceId: source.workspace_id,
+    sourceId: source.id,
+    status: 'queued',
+    message: auth.isAdmin ? 'Sync job queued (admin bypass)' : 'Sync job queued',
+    metadata: { job_id: queued.job.id },
+  });
+  // In-process opportunistic kick.
+  if (sourceSyncRunsInProcess()) {
+    setImmediate(() => { processOneSourceJob(config).catch(() => {}); });
+  }
+  return queued;
+}
 
 knowledgeRouter.post('/data-sources/website', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
@@ -1098,6 +1144,16 @@ knowledgeRouter.post('/data-sources/website', async (req: Request, res: Response
   if (hostBare !== rootBare) {
     return res.status(400).json({ error: 'domain_not_allowed', registeredDomain });
   }
+  const { data: sites, error: sitesError } = await sb
+    .from('ai_data_sources')
+    .select('id, base_url')
+    .eq('workspace_id', workspaceId)
+    .eq('source_type', 'website')
+    .neq('status', 'deleted');
+  if (sitesError) return res.status(500).json({ error: sitesError.message });
+  if (((sites || []) as Array<{ base_url: string | null }>).some((site) => websiteKey(site.base_url) === websiteKey(url))) {
+    return res.status(409).json({ error: 'source_exists' });
+  }
 
   // Cap user input by plan limits at create time.
   const { limits } = await resolveAiAgentDataLimits(config, workspaceId);
@@ -1121,7 +1177,14 @@ knowledgeRouter.post('/data-sources/website', async (req: Request, res: Response
     .select('*')
     .single();
   if (error) return res.status(500).json({ error: error.message });
-  return res.status(201).json({ item: data, registeredDomain });
+  // Its first reading starts with it. The source is there even when the plan's
+  // month has no sync left (`sync.error`) or the job could not be queued.
+  const first = await startWebsiteSync(config, auth, data as { id: string; workspace_id: string }).catch(() => null);
+  return res.status(201).json({
+    item: data,
+    registeredDomain,
+    sync: first?.ok ? { ok: true } : { ok: false, error: first?.error ?? 'sync_not_queued' },
+  });
 });
 
 const dataSourcePatchSchema = z.object({
@@ -1219,30 +1282,9 @@ knowledgeRouter.post('/data-sources/:id/sync', async (req: Request, res: Respons
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
   if (refuseFileSource(res, existing)) return;
   if (existing.status === 'deleted') return res.status(400).json({ error: 'source_deleted' });
-  // A job of this source that waits or runs is the answer. Otherwise (also
-  // when the latest one failed) a new one is queued, within the plan's
-  // monthly ceiling, which does not hold platform admins (operational use).
-  const queued = await queueWebsiteCrawl(config, {
-    workspaceId: existing.workspace_id,
-    sourceId: existing.id,
-    jobType: 'website_sync',
-    createdBy: auth.userId || null,
-    metadata: auth.isAdmin ? { admin_override: true } : {},
-    withoutPlanLimit: auth.isAdmin,
-  });
+  const queued = await startWebsiteSync(config, auth, existing);
   if (queued.ok === false) return crawlRefused(res, queued);
   const job = queued.job;
-  await recordSourceSyncLog(config, {
-    workspaceId: existing.workspace_id,
-    sourceId: existing.id,
-    status: 'queued',
-    message: auth.isAdmin ? 'Sync job queued (admin bypass)' : 'Sync job queued',
-    metadata: { job_id: job.id },
-  }, sb);
-  // In-process opportunistic kick.
-  if (sourceSyncRunsInProcess()) {
-    setImmediate(() => { processOneSourceJob(config).catch(() => {}); });
-  }
   return res.json({ ok: true, jobId: job.id, status: job.status, bypass: auth.isAdmin || undefined, worker: getWorkerInfo() });
 });
 
@@ -1746,6 +1788,8 @@ knowledgeRouter.get('/knowledge/customer-summary', async (req: Request, res: Res
       eligible: !!it.eligible,
       reason: it.reason,
       updated_at: it.last_indexed_at || null,
+      // A file's or website's own state, so one that failed is not taken for one that waits.
+      ...(it.source_type === 'file' || it.source_type === 'website' ? { status: it.status, last_error: it.last_error } : {}),
     }));
     return res.json({ items });
   } catch (err) {

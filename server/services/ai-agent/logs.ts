@@ -58,11 +58,24 @@ export async function logRun(config: ServerConfig, input: LogRunInput): Promise<
   if (!error) return data?.id || null;
 
   // A diagnostic/enrichment field must never suppress an otherwise ready AI
-  // reply. Some retrieval sources carry non-article identifiers, and older
-  // self-host schemas can reject one of the optional observability fields.
-  // Retry with the stable core contract so delivery still has a durable run
-  // id; preserve the redacted first error for operators to diagnose.
+  // reply: older self-host schemas can lack one of the optional columns, or
+  // refuse a value. First without what was refused, and nothing else, so the
+  // run keeps its model, tokens, confidence, sources and topics; then the
+  // stable core contract, so delivery still has a durable run id. The redacted
+  // first error stays in the row for operators to diagnose.
   const firstError = redactErrorMessage(error.message) || 'run_log_insert_failed';
+  const degraded = { log_enrichment_degraded: true, log_enrichment_error: firstError };
+  const refused = refusedColumn(error.message);
+  if (refused) {
+    console.warn(`[ai-agent] logRun insert failed; retrying without ${refused}:`, firstError);
+    const { [refused]: _refused, ...kept } = fullRow;
+    const { data: keptData, error: keptError } = await sb
+      .from('ai_agent_runs')
+      .insert({ ...kept, ...(refused === 'metadata' ? {} : { metadata: { ...fullRow.metadata, ...degraded } }) })
+      .select('id')
+      .single();
+    if (!keptError) return keptData?.id || null;
+  }
   console.warn('[ai-agent] full logRun insert failed; retrying core row:', firstError);
   const { data: fallbackData, error: fallbackError } = await sb
     .from('ai_agent_runs')
@@ -78,10 +91,7 @@ export async function logRun(config: ServerConfig, input: LogRunInput): Promise<
       skip_reason: input.skipReason ?? null,
       error_message: redactErrorMessage(input.errorMessage),
       credits_used: input.creditsUsed ?? 0,
-      metadata: {
-        log_enrichment_degraded: true,
-        log_enrichment_error: firstError,
-      },
+      metadata: degraded,
     })
     .select('id')
     .single();
@@ -90,6 +100,16 @@ export async function logRun(config: ServerConfig, input: LogRunInput): Promise<
     return null;
   }
   return fallbackData?.id || null;
+}
+
+/** The columns a run can do without (the core row keeps the others). */
+const OPTIONAL_RUN_COLUMNS = ['kb_article_ids', 'provider', 'model', 'prompt_tokens', 'completion_tokens', 'confidence', 'metadata'] as const;
+
+/** The optional column a refused insert is about: the article ids for a value that is no uuid, else the one it names. */
+function refusedColumn(message: string | null | undefined): typeof OPTIONAL_RUN_COLUMNS[number] | null {
+  const text = String(message || '');
+  if (/type uuid/i.test(text)) return 'kb_article_ids';
+  return OPTIONAL_RUN_COLUMNS.find((column) => new RegExp(`\\b${column}\\b`).test(text)) ?? null;
 }
 
 /**

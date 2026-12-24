@@ -85,7 +85,8 @@ describe.each(PLACES)('%s', (_where, page, serve) => {
     await screen.findByText('one');
     const text = document.body.textContent || '';
     expect(text).toContain(line(locale, MESSAGES[locale].aiAgent.overview.syncCode.ai_billing_denied));
-    expect(text).toContain(line(locale, '\u2068http_503: https://shop.example/\u2069'));
+    expect(text).toContain(line(locale,
+      `${MESSAGES[locale].aiAgent.overview.syncCode.http_error.replace('{{status}}', locale === 'fa' ? '۵۰۳' : '503')} (\u2068https://shop.example/\u2069)`));
     expect(text).not.toContain('ai_billing_denied');
   });
 

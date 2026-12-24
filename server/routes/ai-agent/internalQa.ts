@@ -17,6 +17,7 @@ import { resolvePlaygroundModel } from '../../services/ai/playgroundModel.js';
 import { isValidModelId } from '../../../shared/ai/modelCatalog.js';
 import { maySeeModelNames, reasonWithoutModelNames, withoutModelNames } from '../../services/ai/modelNames.js';
 import type { AIConfig } from '../../../shared/ai/types.js';
+import { loadWorkspaceDefaultLocale } from '../../services/ai-agent/replyLanguage.js';
 import { getOrCreateSettings } from '../../services/ai-agent/settings.js';
 import { runPlayground } from '../../services/ai-agent/playground.js';
 import { retrieveHybridSources } from '../../services/ai-agent/retrievalHybrid.js';
@@ -658,10 +659,31 @@ internalQaRouter.get('/test-runs/:id', async (req: Request, res: Response) => {
   return res.json({ item, test_case: testCase });
 });
 
+// What a recommended case asks the assistant, in the workspace's language. Its
+// name stays English: the panel words it (testRunLabels.ts, seededName).
+const SEEDED_QUESTIONS = {
+  en: {
+    about: (title: string) => `Tell me about ${title}`,
+    file: (title: string) => `What does the document "${title}" say?`,
+    unknown: 'What was the full name of your very first customer?',
+  },
+  fa: {
+    about: (title: string) => `دربارهٔ «${title}» توضیح بدهید`,
+    file: (title: string) => `در سند «${title}» چه نوشته شده است؟`,
+    unknown: 'نام کامل اولین مشتری شما چه بود؟',
+  },
+  tr: {
+    about: (title: string) => `Bana "${title}" hakkında bilgi verin`,
+    file: (title: string) => `"${title}" belgesinde ne yazıyor?`,
+    unknown: 'İlk müşterinizin tam adı neydi?',
+  },
+};
+type SeededQuestions = typeof SEEDED_QUESTIONS.en;
+
 // The recommended "no answer" case asks about the business itself, something no
 // knowledge base holds: a general question (the one seeded before) the
 // assistant may answer from general knowledge.
-const UNKNOWN_QUESTION = 'What was the full name of your very first customer?';
+const UNKNOWN_QUESTION = SEEDED_QUESTIONS.en.unknown;
 const GENERAL_UNKNOWN_QUESTION = 'What is the airspeed velocity of an unladen swallow on a Tuesday in 1842?';
 
 // SEED recommended cases (idempotent on input_message + expected_behavior).
@@ -719,16 +741,22 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
   const existingKeys = new Set((existing || []).map((r: { input_message: string; expected_behavior: string; expected_source_type: string | null; expected_source_id: string | null }) => dedupKey(r.input_message, r.expected_behavior, r.expected_source_type, r.expected_source_id)));
 
   const toInsert: Array<Record<string, unknown>> = [];
-  function addCase(c: { name: string; input_message: string; expected_behavior: string; expected_source_type: string | null; expected_source_id: string | null; expected_source_url?: string | null; page_context?: Record<string, unknown> | null }) {
-    const k = dedupKey(c.input_message, c.expected_behavior, c.expected_source_type, c.expected_source_id);
-    if (existingKeys.has(k)) { skippedReasons.push(`duplicate:${c.name}`); return; }
-    existingKeys.add(k);
+  const locale = await loadWorkspaceDefaultLocale(config, workspaceId);
+  const inLocale = SEEDED_QUESTIONS[locale === 'fa' || locale === 'tr' ? locale : 'en'];
+  function addCase(c: { name: string; input_message: string | ((q: SeededQuestions) => string); expected_behavior: string; expected_source_type: string | null; expected_source_id: string | null; expected_source_url?: string | null; page_context?: Record<string, unknown> | null }) {
+    const { input_message: ask } = c;
+    const question = typeof ask === 'string' ? ask : ask(inLocale);
+    // The same question in another language is the same case: one seeded before keeps its text.
+    const asked = typeof ask === 'string' ? [ask] : Object.values(SEEDED_QUESTIONS).map(ask);
+    const keys = asked.map((q) => dedupKey(q, c.expected_behavior, c.expected_source_type, c.expected_source_id));
+    if (keys.some((k) => existingKeys.has(k))) { skippedReasons.push(`duplicate:${c.name}`); return; }
+    keys.forEach((k) => existingKeys.add(k));
     toInsert.push({
       workspace_id: workspaceId,
       created_by: auth.userId,
       enabled: true,
       name: c.name,
-      input_message: c.input_message,
+      input_message: question,
       expected_behavior: c.expected_behavior,
       expected_source_type: c.expected_source_type,
       expected_source_id: c.expected_source_id,
@@ -775,7 +803,7 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
       kbLock,
     ).limit(1);
     const row = (kb || [])[0];
-    if (row && row.title) addCase({ name: `KB article: ${String(row.title).slice(0, 60)}`, input_message: `Tell me about ${row.title}`, expected_behavior: 'answer', expected_source_type: 'kb_article', expected_source_id: row.id });
+    if (row && row.title) addCase({ name: `KB article: ${String(row.title).slice(0, 60)}`, input_message: (q) => q.about(row.title), expected_behavior: 'answer', expected_source_type: 'kb_article', expected_source_id: row.id });
     else skippedReasons.push('kb_article:no_published_row');
   } else { skippedReasons.push('kb_article:no_active_chunks'); }
 
@@ -788,7 +816,7 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
     if (row) {
       const meta = row.metadata || {};
       const title = row.name || meta.original_file_name || 'uploaded document';
-      addCase({ name: `File coverage: ${String(title).slice(0, 60)}`, input_message: `What does the document "${title}" say?`, expected_behavior: 'answer', expected_source_type: 'file', expected_source_id: row.id });
+      addCase({ name: `File coverage: ${String(title).slice(0, 60)}`, input_message: (q) => q.file(title), expected_behavior: 'answer', expected_source_type: 'file', expected_source_id: row.id });
     } else { skippedReasons.push('file:no_active_source_row'); }
   } else { skippedReasons.push('file:no_active_chunks'); }
 
@@ -804,12 +832,12 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
     }
     if (chosen) {
       const t = chosen.title || chosen.url || 'this page';
-      addCase({ name: `Web page: ${String(t).slice(0, 60)}`, input_message: `Tell me about ${t}`, expected_behavior: 'answer', expected_source_type: 'web_page', expected_source_id: chosen.chunkSourceId, expected_source_url: chosen.url || null });
+      addCase({ name: `Web page: ${String(t).slice(0, 60)}`, input_message: (q) => q.about(t), expected_behavior: 'answer', expected_source_type: 'web_page', expected_source_id: chosen.chunkSourceId, expected_source_url: chosen.url || null });
     } else { skippedReasons.push('web_page:no_active_parent_website'); }
   } else { skippedReasons.push('web_page:no_active_chunks'); }
 
   // Unknown question (always seed)
-  addCase({ name: 'Unknown question (no answer expected)', input_message: UNKNOWN_QUESTION, expected_behavior: 'no_answer', expected_source_type: null, expected_source_id: null });
+  addCase({ name: 'Unknown question (no answer expected)', input_message: (q) => q.unknown, expected_behavior: 'no_answer', expected_source_type: null, expected_source_id: null });
 
   if (!toInsert.length) {
     return res.json({ inserted: 0, skipped: skippedReasons.length, created: [], skipped_reasons: skippedReasons });

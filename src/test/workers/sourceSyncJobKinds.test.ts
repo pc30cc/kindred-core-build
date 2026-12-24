@@ -19,7 +19,27 @@ vi.mock('../../../server/db/index', () => ({
   workerDatabaseConfig: () => ({ supabaseUrl: '', supabaseServiceRoleKey: '', signingSecret: 's' }),
 }));
 
-import { sourceJobTypesFor, startSourceSyncWorker } from '../../../worker/source-sync/index';
+import { buildConfig, sourceJobTypesFor, startSourceSyncWorker } from '../../../worker/source-sync/index';
+
+describe('source-sync worker: its configuration', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  const names = ['AI_RUNTIME_URL', 'AI_RUNTIME_INTERNAL_SECRET', 'PLUGIN_SECRETS_MASTER_KEY'];
+
+  it('reads the AI Runtime and the key of the stored provider keys, as the backend does', () => {
+    vi.stubEnv(names[0], ' https://ai.example.com/ ');
+    vi.stubEnv(names[1], 'runtime-value');
+    vi.stubEnv(names[2], 'master-value');
+    expect(buildConfig()).toMatchObject({
+      aiRuntimeBaseUrl: 'https://ai.example.com', aiRuntimeInternalSecret: 'runtime-value', pluginSecretsMasterKey: 'master-value',
+    });
+  });
+
+  it('starts without them', () => {
+    for (const name of names) vi.stubEnv(name, '');
+    const config = buildConfig();
+    expect([config.aiRuntimeBaseUrl, config.aiRuntimeInternalSecret, config.pluginSecretsMasterKey]).toEqual([undefined, undefined, undefined]);
+  });
+});
 
 const EVERY_TYPE = ['website_sync', 'website_rebuild', 'file_ingest'];
 

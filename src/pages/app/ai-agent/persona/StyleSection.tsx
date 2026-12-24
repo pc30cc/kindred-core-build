@@ -58,7 +58,7 @@ export function StyleSection({ form, workspaceId }: { form: PersonaForm; workspa
         />
       </Field>
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Field
           label={t('aiAgent.persona.style.always')}
           htmlFor="persona-do-list"

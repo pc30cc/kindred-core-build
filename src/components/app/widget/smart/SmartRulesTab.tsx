@@ -10,6 +10,7 @@ import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { toast } from '@/hooks/use-toast';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { Copy, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -47,6 +48,7 @@ export function SmartRulesTab({
   const { data: rules } = useSmartRules(workspaceId);
   const { data: stats } = useSmartRuleStats(workspaceId);
   const save = useSaveSmartRule(workspaceId);
+  const { run: runSave } = useOneAtATime();
   const setStatus = useSetSmartRuleStatus(workspaceId);
   const remove = useDeleteSmartRule(workspaceId);
   const duplicate = useDuplicateSmartRule(workspaceId);
@@ -88,7 +90,7 @@ export function SmartRulesTab({
           saving={save.isPending}
           onChange={setDraft}
           onCancel={() => { closed.current += 1; setDraft(null); }}
-          onSave={handleSave}
+          onSave={(status) => runSave(() => handleSave(status))}
         />
         {/* Scenario studio — a simulator, not the generic tab preview. */}
         <div className="min-w-0">

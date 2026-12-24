@@ -7,7 +7,7 @@
  * nor that private job data is never requested for a blocked workspace.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 // The dashboard's language and the visitors' languages
 // (usePlatformRegion().allowedLocales), which differ on WebYar since the
@@ -255,6 +255,17 @@ describe('AiKbBuilderTab — drafts and the articles made of them', () => {
     expect(await screen.findByText(/Pages drafted before: 2/)).toBeTruthy();
     expect(screen.getByText(/nothing new was written and nothing was charged/)).toBeTruthy();
     expect(screen.queryByText(/No articles were generated/)).toBeNull();
+  });
+});
+
+describe('AiKbBuilderTab — the start button', () => {
+  it('two clicks at once start one scan', async () => {
+    getSource.mockResolvedValue(makeSource());
+    render(<AiKbBuilderTab />);
+    const button = await screen.findByRole('button', { name: /Start AI scan of my website/i });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => { button.click(); button.click(); });
+    expect(createJob).toHaveBeenCalledTimes(1);
   });
 });
 

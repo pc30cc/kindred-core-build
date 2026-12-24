@@ -173,7 +173,7 @@ export interface QnaEntry {
 export const knowledgeApi = {
   knowledgeCustomerSummary: (workspaceId: string) =>
     jsonFetch(`/api/ai-agent/knowledge/customer-summary?workspaceId=${workspaceId}`) as Promise<{
-      items: Array<{ source_type: string; title: string; eligible: boolean; reason: string; updated_at: string | null }>;
+      items: Array<{ source_type: string; title: string; eligible: boolean; reason: string; updated_at: string | null; status?: string | null; last_error?: string | null }>;
     }>,
   // Q&A
   listQna: (workspaceId: string, page: { q?: string; locale?: string; offset?: number; limit?: number } = {}) => {
@@ -254,7 +254,7 @@ export const knowledgeApi = {
   listDataSources: (workspaceId: string, sourceType?: string) =>
     jsonFetch(`/api/ai-agent/data-sources?workspaceId=${workspaceId}${sourceType ? `&sourceType=${sourceType}` : ''}`) as Promise<{ items: DataSource[] }>,
   createWebsiteSource: (input: { workspaceId: string; base_url?: string; name?: string; crawl_depth?: number; max_pages?: number; refresh_interval?: 'manual'|'daily'|'weekly'|'monthly'; include_rules?: string[]; exclude_rules?: string[] }) =>
-    jsonFetch(`/api/ai-agent/data-sources/website`, { method: 'POST', body: JSON.stringify(input) }) as Promise<{ item: DataSource; registeredDomain: string | null }>,
+    jsonFetch(`/api/ai-agent/data-sources/website`, { method: 'POST', body: JSON.stringify(input) }) as Promise<{ item: DataSource; registeredDomain: string | null; sync?: { ok: boolean; error?: string } }>,
   updateDataSource: (id: string, patch: Partial<DataSource>) =>
     jsonFetch(`/api/ai-agent/data-sources/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }) as Promise<{ item: DataSource }>,
   deleteDataSource: (id: string) =>

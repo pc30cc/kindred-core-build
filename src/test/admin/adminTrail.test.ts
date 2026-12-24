@@ -59,6 +59,7 @@ gate.patch('/users/:userId/profile', (_req, res) => { res.status(409).json({ err
 gate.post('/retention/run-all', ok);
 gate.delete('/management/workspaces/:workspaceId', ok);
 gate.post('/something/new', ok);
+gate.post('/something/slow', async (_req, res) => { await new Promise((r) => setTimeout(r, 150)); res.json({ ok: true }); });
 gate.put('/simple-billing/settings', async (req, res) => {
   await recordAdminChange(config, getServiceClient(config), {
     actorId: ADMIN, action: 'admin.billing_settings.updated', entityType: 'billing_settings', before: { a: 1 }, after: { a: 2 },
@@ -116,6 +117,16 @@ describe('the change trail', () => {
       { workspace_id: null, entity_id: WS, new_value: { ids: { workspaceId: WS } } },
       { workspace_id: null, new_value: { workspace_id: WS } },
     ]);
+  });
+
+  it('a change whose browser left before the answer is in it too', async () => {
+    const left = new AbortController();
+    const sent = fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/admin/something/slow`, {
+      method: 'POST', headers: { authorization: 'Bearer t' }, signal: left.signal,
+    }).catch(() => 'left');
+    setTimeout(() => left.abort(), 60);
+    expect(await sent).toBe('left');
+    await vi.waitFor(() => expect(db.rows).toMatchObject([{ action: 'admin.other.changed', user_id: ADMIN }]));
   });
 
   it('an address in the path is not kept', async () => {

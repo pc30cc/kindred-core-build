@@ -92,16 +92,22 @@ export function adminTrailRow(req: WatchedRequest, actorId: string): Record<stri
 /** Called for each request a platform admin was verified for, as often as it asks. */
 export function watchAdminRequest(request: object, response: object, actorId: string): void {
   const req = request as WatchedRequest;
-  const res = response as { statusCode?: number; once?: (event: 'finish', done: () => void) => unknown };
-  if (req[WATCHED] || !WRITES.has(req.method ?? '') || typeof res.once !== 'function') return;
+  const res = response as { statusCode?: number; end?: (...args: unknown[]) => unknown };
+  if (req[WATCHED] || !WRITES.has(req.method ?? '') || typeof res.end !== 'function') return;
   req[WATCHED] = true;
   const own = changeInProgress(req);
   // Outside the server's own pipeline a fuller row could not be told from none.
   if (!own) return;
-  res.once('finish', () => {
-    if ((res.statusCode ?? 500) >= 400 || own.recorded) return;
-    void write(req, actorId);
-  });
+  // The handler's own end, not 'finish': that one never comes when the browser left before the answer.
+  const end = res.end;
+  res.end = (...args) => {
+    res.end = end;
+    setImmediate(() => {
+      if ((res.statusCode ?? 500) >= 400 || own.recorded) return;
+      void write(req, actorId);
+    });
+    return end.apply(res, args);
+  };
 }
 
 async function write(req: WatchedRequest, actorId: string): Promise<void> {

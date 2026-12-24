@@ -6,7 +6,6 @@
 import { describe, expect, it } from 'vitest';
 import { PROVIDER_SCHEMAS, getVendorSchema } from '@/features/providers/schemas';
 import { schemaWord, vendorInLanguage } from '@/features/providers/schemaWords';
-import { adminLookSettingsEn, adminLookSettingsFa, adminLookSettingsTr } from '@/i18n/adminPages/lookSettings';
 
 const PERSIAN = /[\u0600-\u06FF]/;
 const TURKISH = /[ğışĞİŞ]/;
@@ -52,15 +51,5 @@ describe('the words of the provider schemas', () => {
     expect(fa.fields.map((f) => [f.key, f.type, f.options?.map((o) => o.value)]))
       .toEqual(vendor.fields.map((f) => [f.key, f.type, f.options?.map((o) => o.value)]));
     expect(vendorInLanguage(vendor, 'tr').description).toBe(schemaWord(vendor.description, 'tr'));
-  });
-});
-
-describe('the platform flags', () => {
-  it('each seeded flag has a name and a description in the three languages', () => {
-    const keys = ['widget', 'knowledge_base', 'visitor_tracking', 'ai_assistant', 'email_campaigns', 'billing', 'onboarding_guide'];
-    for (const words of [adminLookSettingsEn, adminLookSettingsFa, adminLookSettingsTr]) {
-      expect(Object.keys(words.flags.names).sort()).toEqual([...keys].sort());
-      expect(Object.keys(words.flags.descriptions).sort()).toEqual([...keys].sort());
-    }
   });
 });

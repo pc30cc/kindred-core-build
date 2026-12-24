@@ -100,7 +100,7 @@ describe('Super Admin bridge UI', () => {
     expect((screen.getByLabelText('Default name') as HTMLInputElement).value).toBe('My name');
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(state.request).toHaveBeenLastCalledWith('workspace-1', '/settings', 'PUT', expect.objectContaining({
-      allowedProviders: ['platform','raychat','goftino','custom'], identity: expect.objectContaining({ name: 'My name' }),
+      allowedProviders: ['platform','raychat','goftino','gapify','chatwoot','muchat','tawk-to','smartsupp','custom'], identity: expect.objectContaining({ name: 'My name' }),
     })));
   });
   it('saves the provider selection and starts a deduplicated ordered website batch', async () => {

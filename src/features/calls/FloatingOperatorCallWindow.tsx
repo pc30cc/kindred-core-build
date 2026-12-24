@@ -26,7 +26,7 @@ const EXPANDED_PORTRAIT_W = 380;
 const EXPANDED_PORTRAIT_H = 640;
 
 export function FloatingOperatorCallWindow() {
-  const { surface, live, loading, floatingMode, setFloatingMode, dockVisible, cancelInvite, hangup, closeTerminal, lastEnded, videoQuality, setVideoQuality } = useOperatorCall();
+  const { surface, waitingForVisitor, live, loading, floatingMode, setFloatingMode, dockVisible, cancelInvite, hangup, closeTerminal, lastEnded, videoQuality, setVideoQuality } = useOperatorCall();
   const i18n = useTranslation();
   const safeT = (key: string, fallback: string, vars?: Record<string, string>): string => {
     const value = (i18n.t as unknown as (k: string, v?: Record<string, string>) => string)(key, vars);
@@ -126,6 +126,7 @@ export function FloatingOperatorCallWindow() {
     isRemoteEndedTerminal ? safeT('inbox.callSurface.callEnded', 'Call ended') :
     live.state === 'connecting' ? safeT('inbox.callSurface.statusConnecting', 'Connecting') :
     live.state === 'reconnecting' ? safeT('inbox.callSurface.statusReconnecting', 'Reconnecting') :
+    waitingForVisitor ? safeT('inbox.callInvite.waitingForVisitor', 'Waiting for visitor to join…') :
     isVideo && surface.phase === 'connected' && !hasRemoteVideo ? safeT('inbox.callSurface.cameraOffStatus', 'Camera off') :
     live.state === 'connected' ? safeT('inbox.callSurface.statusLive', 'Live') :
     live.state === 'failed' ? safeT('inbox.callSurface.statusFailed', 'Connection failed') :
@@ -134,6 +135,7 @@ export function FloatingOperatorCallWindow() {
 
   const statusTone =
     isRemoteEndedTerminal ? 'bg-muted/70 text-muted-foreground border-border' :
+    waitingForVisitor ? 'bg-warning/20 text-warning border-warning/40' :
     live.state === 'connected' ? 'bg-success/20 text-success border-success/40' :
     live.state === 'reconnecting' || live.state === 'connecting' ? 'bg-warning/20 text-warning border-warning/40' :
     live.state === 'failed' ? 'bg-destructive/20 text-destructive border-destructive/40' :
@@ -231,7 +233,7 @@ export function FloatingOperatorCallWindow() {
       >
         <div className="flex min-w-0 items-center gap-3">
           {!isMinimized && <GripHorizontal className="h-4 w-4 shrink-0 text-call-stage-foreground/55" aria-hidden="true" />}
-          {isMinimized && <span className={cn('h-3 w-3 shrink-0 rounded-full ring-4 ring-success/10', live.state === 'connected' ? 'bg-success animate-pulse' : 'bg-warning')} aria-hidden="true" />}
+          {isMinimized && <span className={cn('h-3 w-3 shrink-0 rounded-full ring-4 ring-success/10', live.state === 'connected' && !waitingForVisitor ? 'bg-success animate-pulse' : 'bg-warning')} aria-hidden="true" />}
           <div className="min-w-0">
             <div className={cn('truncate font-semibold drop-shadow-sm', isMinimized ? 'text-[13px]' : 'text-sm')}>{title}{isMinimized ? ` · ${status}` : ''}</div>
             <div className={cn('mt-1 flex items-center gap-2', isMinimized && 'hidden')}>

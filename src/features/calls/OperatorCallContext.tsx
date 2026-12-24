@@ -108,6 +108,13 @@ const HANGUP_ANSWER_MS = 3_000;
 const WAITING_READ_MS = 4_000;
 
 /**
+ * How long an accepted call waits for a visitor who is not in the room: they
+ * closed the page, or their connection never got there. The phone apps wait
+ * as long.
+ */
+const VISITOR_JOIN_MS = 45_000;
+
+/**
  * The invitation this tab waits for, kept over a reload. Per tab: the same
  * operator's other tabs and apps show it as sent, and only the one that sent
  * it rings and joins (two would take each other's place in the call).
@@ -162,6 +169,8 @@ export type FloatingMode = 'docked' | 'expanded' | 'minimized';
 export interface OperatorCallContextValue {
   /** Current surface state — same semantics as the legacy SidebarCallCard. */
   surface: OperatorCallSurface;
+  /** This side is in the call and the visitor has not been in it yet. */
+  waitingForVisitor: boolean;
   /** Pending creation channel (so the sidebar can spin its CTA). */
   creating: InvitationChannel | null;
   /** Generic loading flag for cancel / create. */
@@ -279,7 +288,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
   // remote stream.
   const remoteLeftFallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previousRemoteCountRef = useRef<number>(0);
-  // Pass A.3 — record when we entered 'connected' so we can compute a
+  // Pass A.3 — record when both sides were in the call so we can compute a
   // best-effort local duration for the immediate visitor-ended terminal
   // state, before the server's /end response arrives with the canonical
   // duration_seconds.
@@ -296,11 +305,13 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
   const connectStartedAtRef = useRef<number>(0);
   const liveConnectPendingRef = useRef<boolean>(false);
   const realVisitorDisconnectedRef = useRef<boolean>(false);
+  const [visitorSeen, setVisitorSeen] = useState(false);
 
   const markRemoteParticipantSeen = useCallback((source: 'participant_connected' | 'track_subscribed' | 'snapshot', detail?: Record<string, unknown>) => {
     if (!hasRemoteParticipantEverConnectedRef.current) {
       hasRemoteParticipantEverConnectedRef.current = true;
       remoteParticipantSeenAtRef.current = Date.now();
+      setVisitorSeen(true);
       callLog('remote participant seen', { source, ...detail });
     }
   }, []);
@@ -314,6 +325,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     previousRemoteCountRef.current = 0;
     hasLiveConnectSucceededRef.current = false;
     hasRemoteParticipantEverConnectedRef.current = false;
+    setVisitorSeen(false);
     hasRemoteTrackEverSubscribedRef.current = false;
     remoteParticipantSeenAtRef.current = 0;
     connectStartedAtRef.current = 0;
@@ -672,7 +684,6 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
           call_session_id: callSessionId,
         });
         rtDebug('call', 'connected', { invitation_id: inv.id, channel: inv.channel });
-        connectedAtRef.current = Date.now();
         setSurface((prev) => prev.phase === 'connecting' ? { ...prev, phase: 'connected' } : prev);
       } catch (caught) {
         const err = caught as { message?: string } | null;
@@ -1166,6 +1177,42 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     return undefined;
   }, [live.remote.length, live.state, surface.phase, disconnectLive, markRemoteParticipantSeen]);
 
+  // The call starts once both sides are in it. A visitor who does not come
+  // ends it: nobody else would tell the operator that they speak to no one.
+  const waitingForVisitor = surface.phase === 'connected' && !visitorSeen;
+  useEffect(() => {
+    if (surface.phase === 'connected' && visitorSeen && !connectedAtRef.current) connectedAtRef.current = Date.now();
+  }, [surface.phase, visitorSeen]);
+  const disconnectLiveRef = useRef(disconnectLive);
+  disconnectLiveRef.current = disconnectLive;
+  // While this side is getting back into the room it sees nobody: the wait
+  // starts again once it is in.
+  const seesTheRoom = live.state !== 'reconnecting';
+  useEffect(() => {
+    if (!waitingForVisitor || !seesTheRoom) return;
+    const timer = setTimeout(() => {
+      const sessionId = activeCallSessionIdRef.current;
+      const conversationId = activeCallConversationIdRef.current;
+      // They may have come in at this very moment.
+      if (!sessionId || hangingUpRef.current || hasRemoteParticipantEverConnectedRef.current) return;
+      callLog('the visitor did not come into the call', { sessionId });
+      remoteEndedShownRef.current = true;
+      setLastEnded({
+        ended_by: 'system',
+        reason: 'visitor_connect_failed',
+        duration_seconds: 0,
+        ended_at: new Date().toISOString(),
+        conversation_id: conversationId,
+      });
+      setSurface((prev) => ({ ...prev, phase: 'terminal', terminalStatus: 'connect_failed_remote' }));
+      void callsApi.end(sessionId, 'system_ended').catch((err) => {
+        callWarn('end of a call the visitor did not join failed', { error: (err as { message?: string } | null)?.message });
+      });
+      void Promise.resolve(disconnectLiveRef.current('visitor_left', conversationId)).catch(() => undefined);
+    }, VISITOR_JOIN_MS);
+    return () => clearTimeout(timer);
+  }, [waitingForVisitor, seesTheRoom]);
+
   // Hard cleanup ONLY on full provider unmount (sign-out / shutdown).
   useEffect(() => {
     return () => {
@@ -1184,6 +1231,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<OperatorCallContextValue>(() => ({
     surface,
+    waitingForVisitor,
     creating,
     loading,
     live,
@@ -1203,7 +1251,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     videoQuality: live.videoQuality,
     setVideoQuality: live.setVideoQuality,
   }), [
-    surface, creating, loading, live, preview.stream, preview.state,
+    surface, waitingForVisitor, creating, loading, live, preview.stream, preview.state,
     floatingMode, registerDock, dockVisible, latestForConversation, sendInvite, cancelInvite, hangup, closeTerminal, refreshLatest,
     lastEnded, clearLastEnded,
   ]);

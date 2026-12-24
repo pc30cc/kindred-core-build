@@ -8,12 +8,13 @@
  * Strategy:
  *  - Normalize message (lower, strip diacritics for fa/ar where safe).
  *  - Score each enabled topic via:
- *      keyword hits (token-boundary aware for latin, substring for fa/tr)
+ *      keyword hits (words of the message, with their endings in fa/tr)
  *      example phrase contains
  *  - Confidence = clamp((kw_score * 0.65) + (example_score * 0.35), 0, 1)
  *  - Return topics whose confidence >= topic.confidence_threshold,
  *    sorted by confidence desc.
  */
+import { lowerCaseText } from '../../../lib/lowerCase.js';
 import type { TopicRecord, DetectedTopic, DetectionResult } from './types.js';
 
 function detectScript(text: string): 'fa' | 'tr' | 'en' | 'other' {
@@ -24,8 +25,8 @@ function detectScript(text: string): 'fa' | 'tr' | 'en' | 'other' {
 }
 
 function normalize(text: string): string {
-  return (text || '')
-    .toLowerCase()
+  return lowerCaseText(text)
+    .normalize('NFC')
     .replace(/\u200c/g, ' ') // Persian ZWNJ -> space
     .replace(/[\u064B-\u0652]/g, '') // Arabic diacritics
     .replace(/ي/g, 'ی')
@@ -34,18 +35,42 @@ function normalize(text: string): string {
     .trim();
 }
 
+/** One word of plain Latin letters. */
 function isLatinToken(s: string): boolean {
   return /^[a-z0-9'’\-]+$/i.test(s);
 }
 
+/**
+ * What a Persian word may carry and still be that word: a plural, a
+ * possessive, "is", or the object marker, written onto it ("قیمتهاتون",
+ * "مشکلاتم", "خرابه", "قیمتو"). "جنگل" is not "جنگ" with an ending.
+ */
+const PERSIAN_ENDING = '(?:ها|ات|ا)?(?:یی|ی?(?:مون|تون|شون|مان|تان|شان|م|ت|ش)|ی)?(?:ه|و|رو|را)?';
+
+/**
+ * Whether a keyword is in the message as a word of it, not as letters inside
+ * another word:
+ *   - a plain Latin word stands alone, or goes on with a Turkish ı or ü
+ *     ("planı"); a letter of another script begins a new word ("demoمیخوام");
+ *   - a Latin phrase, or a word with Turkish letters, begins a word and stays
+ *     open, because Turkish builds on its words ("ücretleri");
+ *   - a Persian or Arabic word begins a word (an Arabic article may stand
+ *     before it) and carries nothing more than an ending;
+ *   - other scripts, some of which put no space between words, are searched
+ *     as text.
+ */
 function keywordHit(textNorm: string, kwNorm: string): boolean {
   if (!kwNorm) return false;
+  const word = kwNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (isLatinToken(kwNorm)) {
-    // word-boundary match for short latin tokens
-    const re = new RegExp(`(^|[^a-z0-9])${kwNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`, 'i');
-    return re.test(textNorm);
+    return new RegExp(`(?<![\\p{Script=Latin}\\d])${word}(?=[ıü]|[^\\p{Script=Latin}\\d]|$)`, 'u').test(textNorm);
   }
-  // Persian/Turkish/multi-word: substring match (already normalized)
+  if (/^\p{Script=Latin}/u.test(kwNorm)) {
+    return new RegExp(`(?<![\\p{Script=Latin}\\d])${word}`, 'u').test(textNorm);
+  }
+  if (/^\p{Script=Arabic}/u.test(kwNorm)) {
+    return new RegExp(`(?<!\\p{L})(?:ال)?${word}${PERSIAN_ENDING}(?!\\p{L})`, 'u').test(textNorm);
+  }
   return textNorm.includes(kwNorm);
 }
 
@@ -101,9 +126,13 @@ export function detectTopics(message: string, topics: TopicRecord[]): DetectionR
     const matchedKeywords: string[] = [];
     const matchedExamples: string[] = [];
 
+    // A keyword listed twice (one spelling in two languages) is one keyword.
+    const seen = new Set<string>();
     let kwHits = 0;
     for (const kw of t.keywords || []) {
       const kn = normalize(kw);
+      if (seen.has(kn)) continue;
+      seen.add(kn);
       if (keywordHit(textNorm, kn)) {
         kwHits += 1;
         matchedKeywords.push(kw);

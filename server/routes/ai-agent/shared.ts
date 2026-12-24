@@ -54,6 +54,26 @@ export function isOwnerOrAdmin(role: string | null, isGlobalAdmin: boolean): boo
   return role === 'owner' || role === 'admin';
 }
 
+// ─── Auth: owner or admin (or global admin) ───
+// For the AI section's reads that carry what visitors wrote and what the AI
+// answered (the run log, the overview, the diagnostics, the learning list):
+// the panel shows the section to owners and admins only, and most staff roles
+// have no Inbox (docs/operations/CHAT_ROUTING.md).
+export async function authorizeOwnerOrAdmin(
+  req: Request,
+  res: Response,
+  config: ServerConfig,
+  workspaceId: string,
+): Promise<{ userId: string; isAdmin: boolean; role: string | null } | null> {
+  const auth = await authorizeMember(req, res, config, workspaceId);
+  if (!auth) return null;
+  if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) {
+    res.status(403).json({ error: 'owner_or_admin_required' });
+    return null;
+  }
+  return auth;
+}
+
 export function requireWorkspace(req: Request): string | null {
   return String(
     req.query.workspaceId || req.query.workspace_id || (req.body && req.body.workspaceId) || '',

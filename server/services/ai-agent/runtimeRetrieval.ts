@@ -3,7 +3,8 @@
  *
  * The ONE retrieval interface the production visitor-message runtime
  * (server/services/ai-agent/engine/retrievalStage.ts) is allowed to know
- * about. Wraps hybrid retrieval (retrievalHybrid.ts) as the primary path
+ * about, and the one the Playground's tests use to show what that runtime
+ * would read (previewTurn.ts). Wraps hybrid retrieval (retrievalHybrid.ts) as the primary path
  * with a conditional fallback to the legacy keyword-only retriever
  * (retrieval.ts) — exactly the orchestration that used to live inline in
  * retrievalStage.ts, moved here unchanged.
@@ -13,9 +14,8 @@
  * embedding resolution — those all remain owned by retrievalHybrid.ts and
  * retrieval.ts, untouched.
  *
- * Other product surfaces (Operator Assist, Internal QA/debug, Playground,
- * the read-only Overview/dry-run aggregator, the QA test harness) have
- * different retrieval contracts and intentionally keep calling
+ * Other product surfaces (Operator Assist, Internal QA/debug, the QA test
+ * harness) have different retrieval contracts and intentionally keep calling
  * retrieveHybridSources()/retrieveSources() directly — see the Phase 6
  * call-site audit in the PR/commit description. This facade is not a
  * replacement for those calls.

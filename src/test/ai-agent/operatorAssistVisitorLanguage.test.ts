@@ -27,6 +27,7 @@ const h = vi.hoisted(() => ({
   workspaceRow: null as Record<string, unknown> | null,
   visitorText: 'سلام، سفارشم کجاست؟',
   prompts: [] as string[],
+  sources: null as unknown[] | null,
   userPrompts: [] as string[],
   messages: null as Record<string, unknown>[] | null,
 }));
@@ -75,7 +76,7 @@ vi.mock('../../../server/services/ai-agent/settings.js', () => ({
   getOrCreateSettings: async () => makeSettings({ allowed_locales: h.workspaceLocales, instructions: h.instructions }),
 }));
 vi.mock('../../../server/services/ai-agent/retrievalHybrid.js', () => ({
-  retrieveHybridSources: async () => makeHybridResult({ sources: [makeHybridSource()] }),
+  retrieveHybridSources: async () => makeHybridResult({ sources: (h.sources as never) ?? [makeHybridSource()] }),
 }));
 vi.mock('../../../server/services/ai-agent/answerStrategy.js', async (importOriginal) => {
   const actual = await importOriginal<any>();
@@ -187,6 +188,16 @@ describe("the draft follows the workspace's reply language", () => {
     h.workspaceLocales = ['en', 'tr'];
     h.workspaceRow = { default_locale: 'fa' };
     expect(await draftLanguage('en')).toBe('en');
+  });
+});
+
+describe('the draft is asked for with the strategy of a visitor’s turn', () => {
+  it('a source that is only a weak match is not presented as part of an answer', async () => {
+    h.sources = [makeHybridSource({ final_score: 0.29, keyword_score: 0.29, vector_score: 0.29 })];
+    await draftLanguage('fa');
+    h.sources = null;
+    expect(h.userPrompts[0]).toContain('No verified business information was retrieved for this turn.');
+    expect(h.userPrompts[0]).not.toContain('only partially cover');
   });
 });
 

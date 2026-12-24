@@ -122,15 +122,11 @@ export default function CallCenterOverviewPage() {
     const longest = waits.length > 0 ? Math.max(...waits) : 0;
     const avg = waits.length > 0 ? Math.round(waits.reduce((a, b) => a + b, 0) / waits.length) : 0;
     const breached = waits.filter((w) => w > SLA_TARGET_SECONDS).length;
-    const todayCompleted = calls.filter((c) => c.state === 'completed');
-    const avgHandle = todayCompleted.length > 0
-      ? Math.round(todayCompleted.reduce((s, c) => s + (c.duration_seconds || 0), 0) / todayCompleted.length)
-      : 0;
-    const answered = calls.filter((c) => c.state === 'completed' || c.state === 'in_progress' || c.state === 'active').length;
-    const totalToday = overview?.today_calls ?? calls.length;
-    const answerRate = totalToday > 0 ? Math.round((answered / totalToday) * 100) : 100;
-    return { longest, avg, breached, avgHandle, answerRate };
-  }, [queue, calls, overview?.today_calls, now]);
+    return { longest, avg, breached };
+  }, [queue, now]);
+  // Counted by the server over all of today's calls; null: nothing to count yet.
+  const answerRate = overview?.answer_rate ?? null;
+  const avgHandle = overview?.avg_handle_seconds ?? null;
 
   const presenceRows: Array<{ label: string; value: number; tone: Tone }> = [
     { label: t('callCenter.overview.presence.available'), value: agentStats.available, tone: 'success' },
@@ -268,12 +264,12 @@ export default function CallCenterOverviewPage() {
             />
             <LevelStat
               label={t('callCenter.overview.metrics.answerRate')}
-              value={`${slaStats.answerRate}%`}
-              tone={slaStats.answerRate >= 90 ? 'success' : slaStats.answerRate >= 70 ? 'warning' : 'danger'}
+              value={answerRate === null ? '—' : `${answerRate}%`}
+              tone={answerRate === null ? 'neutral' : answerRate >= 90 ? 'success' : answerRate >= 70 ? 'warning' : 'danger'}
             />
             <LevelStat
               label={t('callCenter.overview.metrics.avgHandleTime')}
-              value={<CallDuration seconds={slaStats.avgHandle} unitScale={0.45} />}
+              value={avgHandle === null ? '—' : <CallDuration seconds={avgHandle} unitScale={0.45} />}
             />
             <LevelStat
               label={t('callCenter.overview.metrics.utilization')}

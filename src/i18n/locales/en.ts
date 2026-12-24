@@ -11330,6 +11330,13 @@ const en = {
     },
   },
   adminProviders: {
+    visitorIntel: {
+      intro: 'Where visitors are and the map they are drawn on are both set in Super Admin → Map & Geo.',
+      reenrich: 'Operators can look up recent visitor sessions again from the Visitors page header (admin role only).',
+    },
+    geoSource: {
+      note: 'Visitor locations come from the MaxMind database set in Super Admin → Map & Geo, else from the country alone. A vendor saved on this page is not used.',
+    },
     mapTilesSource: {
       label: 'Super Admin → Map & Geo',
       note: 'The visitor map uses the tile URL set in Super Admin → Map & Geo. A tile vendor saved on this page is not used by it; with no tile URL there, the map says its tiles are not configured.',
@@ -11600,6 +11607,7 @@ const en = {
       vendorActive: 'Active',
       comingSoon: 'Soon',
       comingSoonDesc: 'This vendor is listed in the catalogue but has no runtime implementation yet, so it cannot be activated.',
+      notInUse: 'Nothing reads this setting yet, so no vendor can be activated here. What is already saved is kept.',
       vendorActiveNote: 'This vendor is the current platform default. Saving updates its credentials in place.',
       vendorInactiveNote: 'Saving this form stores the credentials and makes this vendor the platform default.',
       fields: 'fields',

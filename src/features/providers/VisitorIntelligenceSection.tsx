@@ -2,71 +2,21 @@
 // VISITOR INTELLIGENCE SECTION
 //
 // Visibility & guidance layer for Geo Enrichment + Map Tiles providers.
-// Does NOT duplicate provider configuration — it surfaces the active geo
-// vendor (self-hosted / cloud / built-in, or the centroid fallback), says
-// where the map's tiles come from, and shows the recommended self-host vs
-// simple combinations.
-//
-// The actual "Configure" buttons remain on the underlying AdminProviderCard
-// instances rendered alongside this section.
+// Both are set in Super Admin → Map & Geo. The section says so, and shows the
+// recommended self-host vs simple combinations. A vendor saved in Providers is
+// read by neither, so none is called active here.
 // ============================================
 
-import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { MapPin, Map as MapIcon, ShieldCheck, Cloud, Server, Power, AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { getGlobalDefaultProvider } from '@/providers';
+import { MapPin, Map as MapIcon, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { useI18n } from '@/i18n';
-import { getVendorSchema } from './schemas';
-import { SettingsUnread } from './SettingsUnread';
 
-type Deployment = 'selfhosted' | 'external' | 'builtin' | 'disabled' | 'unknown';
-
-function deploymentBadge(d: Deployment) {
-  switch (d) {
-    case 'selfhosted':
-      return (
-        <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 text-[10px] h-5">
-          <Server className="h-3 w-3 me-1" /> Self-hosted
-        </Badge>
-      );
-    case 'external':
-      return (
-        <Badge className="bg-sky-500/15 text-sky-700 dark:text-sky-400 border-sky-500/30 text-[10px] h-5">
-          <Cloud className="h-3 w-3 me-1" /> Cloud / External
-        </Badge>
-      );
-    case 'builtin':
-      return (
-        <Badge className="bg-muted text-muted-foreground border-border text-[10px] h-5">
-          <ShieldCheck className="h-3 w-3 me-1" /> Built-in
-        </Badge>
-      );
-    case 'disabled':
-      return (
-        <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 text-[10px] h-5">
-          <Power className="h-3 w-3 me-1" /> Disabled
-        </Badge>
-      );
-    default:
-      return null;
-  }
-}
-
-function StatusRow({
-  icon: Icon,
-  title,
-  vendorName,
-  vendorLabel,
-  deployment,
-  fallbackReason,
-}: {
+function StatusRow({ icon: Icon, title, source, note }: {
   icon: typeof MapPin;
   title: string;
-  vendorName: string;
-  vendorLabel: string;
-  deployment: Deployment;
-  fallbackReason?: string;
+  source: string;
+  note: string;
 }) {
   return (
     <div className="flex items-start gap-3 p-3 rounded-md border border-border bg-muted/20">
@@ -74,21 +24,12 @@ function StatusRow({
         <Icon className="h-4 w-4 text-muted-foreground" />
       </div>
       <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs font-semibold text-foreground">{title}</span>
-          {deploymentBadge(deployment)}
+        <span className="text-xs font-semibold text-foreground">{title}</span>
+        <div className="mt-1 text-[12px] font-medium text-foreground truncate">{source}</div>
+        <div className="mt-1.5 flex items-start gap-1 text-[11px] text-amber-700 dark:text-amber-400">
+          <AlertTriangle className="h-3 w-3 mt-0.5 shrink-0" />
+          {note}
         </div>
-        <div className="mt-1 text-[12px] text-foreground truncate">
-          <span className="text-muted-foreground">Active:</span>{' '}
-          <span className="font-medium">{vendorLabel}</span>{' '}
-          <span className="text-muted-foreground text-[10px]">({vendorName})</span>
-        </div>
-        {fallbackReason && (
-          <div className="mt-1.5 flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400">
-            <AlertTriangle className="h-3 w-3" />
-            {fallbackReason}
-          </div>
-        )}
       </div>
     </div>
   );
@@ -137,28 +78,6 @@ function ComboCard({
 
 export function VisitorIntelligenceSection() {
   const { t } = useI18n();
-  const { data: geoCfg, isError, isFetching, refetch } = useQuery({
-    queryKey: ['global-provider', 'geo_enrichment'],
-    queryFn: () => getGlobalDefaultProvider('geo_enrichment'),
-  });
-  if (geoCfg === undefined) {
-    return <SettingsUnread failed={isError} retrying={isFetching} onRetry={() => void refetch()} />;
-  }
-
-  // Geo: when nothing is set, system uses centroid fallback automatically.
-  const geoVendorName = geoCfg?.provider_name ?? 'centroid';
-  const geoSchema = getVendorSchema('geo_enrichment', geoVendorName);
-  const geoDeployment: Deployment =
-    (geoSchema?.deployment as Deployment) ??
-    (geoVendorName === 'centroid' ? 'builtin' : 'unknown');
-  const geoLabel = geoSchema?.label ?? geoVendorName;
-  const geoFallback =
-    geoVendorName === 'maxmind_local'
-      ? 'MaxMind Local is platform infrastructure — its database path, reload and auto-update are owned by Super Admin → Map & Geo. Fields set here are ignored by the runtime.'
-      : geoVendorName === 'centroid' || geoVendorName === 'none'
-        ? 'Using centroid fallback — country-level precision only. Enable MaxMind Local in Super Admin → Map & Geo for city-level self-hosted accuracy.'
-        : 'External provider — only consulted when MaxMind Local (Map & Geo) returns no result.';
-
   return (
     <Card className="bg-card border-border">
       <CardHeader className="pb-3">
@@ -167,30 +86,22 @@ export function VisitorIntelligenceSection() {
           Visitor Intelligence — Geo &amp; Map
         </CardTitle>
         <p className="text-[11px] text-muted-foreground mt-1">
-          Visibility layer for the Geo Enrichment + Map Tiles providers powering the Visitors module.
-          Configuration lives in the cards below.
+          {t('adminProviders.visitorIntel.intro')}
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid gap-2 md:grid-cols-2">
           <StatusRow
             icon={MapPin}
-            title="Geo Enrichment"
-            vendorName={geoVendorName}
-            vendorLabel={geoLabel}
-            deployment={geoDeployment}
-            fallbackReason={geoFallback}
+            title={t('adminProviders.types.geo_enrichment.label')}
+            source={t('adminProviders.mapTilesSource.label')}
+            note={t('adminProviders.geoSource.note')}
           />
           <StatusRow
             icon={MapIcon}
-            title="Map Tiles"
-            vendorName="map-geo"
-            // The visitor map takes its tiles from Map & Geo's tile URL
-            // (server/services/maptiles), never from a platform-wide vendor
-            // saved in this section, so no saved vendor is called active here.
-            vendorLabel={t('adminProviders.mapTilesSource.label')}
-            deployment="unknown"
-            fallbackReason={t('adminProviders.mapTilesSource.note')}
+            title={t('adminProviders.types.map_tiles.label')}
+            source={t('adminProviders.mapTilesSource.label')}
+            note={t('adminProviders.mapTilesSource.note')}
           />
         </div>
 
@@ -212,15 +123,14 @@ export function VisitorIntelligenceSection() {
             />
             <ComboCard
               title="Cloud / managed"
-              geo="IPinfo or ipgeolocation"
+              geo="MaxMind Local DB"
               map="MapTiler / Mapbox"
             />
           </div>
         </div>
 
         <div className="text-[11px] text-muted-foreground border-t border-border pt-2 leading-relaxed">
-          <strong className="text-foreground">Resolution order</strong> · geo: workspace override → platform default → centroid fallback; tiles: Map &amp; Geo tile URL → workspace override → tiles not configured.
-          Operators can re-enrich recent visitor sessions from the Visitors page header (admin role only).
+          {t('adminProviders.visitorIntel.reenrich')}
         </div>
       </CardContent>
     </Card>

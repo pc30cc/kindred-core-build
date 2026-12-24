@@ -400,7 +400,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
               icon={Zap}
               tone="text-primary"
               label={t('adminProviders.panel.runtimeProvider')}
-              value={effectiveName ?? t('adminProviders.status.none')}
+              value={(schema.notInUse ? null : effectiveName) ?? t('adminProviders.status.none')}
               trailing={effectiveHealth ? <ProviderHealthDot health={effectiveHealth.health} /> : undefined}
             />
             <StatCell
@@ -589,7 +589,9 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
             <CardContent className="p-4 flex flex-wrap items-center gap-3">
               <Zap className="h-4 w-4 text-primary shrink-0" />
               <p className="text-xs text-muted-foreground leading-relaxed flex-1 min-w-[16rem]">
-                {effectiveName
+                {schema.notInUse
+                  ? t('adminProviders.panel.notInUse')
+                  : effectiveName
                   ? configuredVendor
                     ? t('adminProviders.panel.servingConfigured', { provider: effectiveName })
                     : t('adminProviders.panel.servingFallback', { provider: effectiveName })
@@ -664,29 +666,31 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                       </div>
                     </div>
 
-                    <div
-                      className={cn(
-                        'flex items-start gap-2 rounded-lg border p-2.5',
-                        activeVendorSchema.name === configuredVendor
-                          ? 'border-emerald-500/25 bg-emerald-500/5'
-                          : 'border-border bg-muted/20',
-                      )}
-                    >
-                      {activeVendorSchema.name === configuredVendor
-                        ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400 mt-0.5 shrink-0" />
-                        : <Info className="h-3.5 w-3.5 text-muted-foreground mt-0.5 shrink-0" />}
-                      <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    {!schema.notInUse && (
+                      <div
+                        className={cn(
+                          'flex items-start gap-2 rounded-lg border p-2.5',
+                          activeVendorSchema.name === configuredVendor
+                            ? 'border-emerald-500/25 bg-emerald-500/5'
+                            : 'border-border bg-muted/20',
+                        )}
+                      >
                         {activeVendorSchema.name === configuredVendor
-                          ? t('adminProviders.panel.vendorActiveNote')
-                          : t('adminProviders.panel.vendorInactiveNote')}
-                      </p>
-                    </div>
+                          ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400 mt-0.5 shrink-0" />
+                          : <Info className="h-3.5 w-3.5 text-muted-foreground mt-0.5 shrink-0" />}
+                        <p className="text-[11px] text-muted-foreground leading-relaxed">
+                          {activeVendorSchema.name === configuredVendor
+                            ? t('adminProviders.panel.vendorActiveNote')
+                            : t('adminProviders.panel.vendorInactiveNote')}
+                        </p>
+                      </div>
+                    )}
 
                     {activeVendorSchema.comingSoon ? (
                       <div className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 p-3">
                         <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-400 mt-0.5 shrink-0" />
                         <p className="text-xs text-muted-foreground leading-relaxed">
-                          {t('adminProviders.panel.comingSoonDesc')}
+                          {t(schema.notInUse ? 'adminProviders.panel.notInUse' : 'adminProviders.panel.comingSoonDesc')}
                         </p>
                       </div>
                     ) : isBilling && !gateway.data ? (

@@ -11313,6 +11313,13 @@ const tr: TranslationKeys = {
     },
   },
   adminProviders: {
+    visitorIntel: {
+      intro: 'Ziyaretçilerin konumu ve gösterildikleri harita, Süper Yönetici → Harita ve Konum bölümünde ayarlanır.',
+      reenrich: 'Son ziyaretçi oturumlarının konumu, Ziyaretçiler sayfasının üstünden yeniden alınabilir (yalnızca yönetici rolü).',
+    },
+    geoSource: {
+      note: 'Ziyaretçi konumları Süper Yönetici → Harita ve Konum bölümünde ayarlanan MaxMind veritabanından gelir; o yoksa yalnızca ülke bilinir. Bu sayfada kaydedilen sağlayıcı kullanılmaz.',
+    },
     mapTilesSource: {
       label: 'Süper Yönetici → Harita ve Konum',
       note: 'Ziyaretçi haritası, Süper Yönetici → Harita ve Konum bölümündeki karo adresini kullanır. Bu sayfada kaydedilen karo sağlayıcısı kullanılmaz; orada adres yoksa harita karoların yapılandırılmadığını söyler.',
@@ -11583,6 +11590,7 @@ const tr: TranslationKeys = {
       vendorActive: 'Etkin',
       comingSoon: 'Yakında',
       comingSoonDesc: 'Bu sağlayıcı katalogda listeleniyor ancak henüz çalışma zamanı uygulaması yok, bu yüzden etkinleştirilemez.',
+      notInUse: 'Bu ayarı henüz hiçbir şey okumuyor, bu yüzden buradan sağlayıcı etkinleştirilemez. Kaydedilenler korunur.',
       vendorActiveNote: 'Bu sağlayıcı mevcut platform varsayılanı. Kaydetmek kimlik bilgilerini yerinde günceller.',
       vendorInactiveNote: 'Bu formu kaydetmek kimlik bilgilerini saklar ve bu sağlayıcıyı platform varsayılanı yapar.',
       fields: 'alan',

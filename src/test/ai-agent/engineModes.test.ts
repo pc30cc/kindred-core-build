@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Phase 1 characterization — C1 (AI disabled), C2 (platform kill switch),
  * C3 (entitlement boundary), plus wiring tests tying runtimePolicy's

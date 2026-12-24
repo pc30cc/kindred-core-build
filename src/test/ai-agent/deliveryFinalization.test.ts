@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * P1 — delivery accounting must be observable: a run is only promoted to
  * replied/suggested (credits=1) after the artifact persisted, and a failed

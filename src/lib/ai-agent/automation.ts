@@ -93,8 +93,8 @@ export type WorkflowStatus = 'draft' | 'active' | 'paused' | 'archived';
 export interface WorkflowRecord {
   id: string; workspace_id: string; name: string;
   description: string | null;
-  trigger_json: Record<string, any>;
-  steps_json: Array<Record<string, any>>;
+  trigger_json: Record<string, unknown>;
+  steps_json: Array<Record<string, unknown>>;
   enabled: boolean; version: number; status: WorkflowStatus;
   created_at: string; updated_at: string;
 }
@@ -119,9 +119,9 @@ export interface MessageTriggerRecord {
   id: string; workspace_id: string; name: string;
   description: string | null;
   event_type: MessageTriggerEvent;
-  conditions_json: Record<string, any>;
+  conditions_json: Record<string, unknown>;
   action_type: MessageTriggerAction;
-  action_json: Record<string, any>;
+  action_json: Record<string, unknown>;
   delay_seconds: number;
   enabled: boolean;
   created_at: string; updated_at: string;
@@ -141,9 +141,9 @@ export interface ToolRecord {
   tool_type: ToolType;
   provider: string | null;
   server_id: string | null;
-  config_json: Record<string, any>;
+  config_json: Record<string, unknown>;
   enabled: boolean;
-  permissions_json: Record<string, any>;
+  permissions_json: Record<string, unknown>;
   risk_level: ToolRiskLevel;
   created_at: string;
   updated_at: string;
@@ -166,7 +166,7 @@ export interface ToolServerRecord {
   auth_type: ToolServerAuth;
   hasConfig?: boolean;
   allowed_tools: string[];
-  permissions_json: Record<string, any>;
+  permissions_json: Record<string, unknown>;
   last_checked_at: string | null;
   last_error: string | null;
   created_at: string;
@@ -219,7 +219,7 @@ export const automationApi = {
     jsonFetch(`/api/ai-agent/workflows/${id}/duplicate`, { method: 'POST' }) as Promise<{ item: WorkflowRecord }>,
   validateWorkflow: (id: string) =>
     jsonFetch(`/api/ai-agent/workflows/${id}/validate`, { method: 'POST' }) as Promise<{ valid: boolean; errors: string[] }>,
-  previewWorkflow: (input: { workspaceId: string; workflowDraft: any; sampleMessage?: string; sampleContext?: any }) =>
+  previewWorkflow: (input: { workspaceId: string; workflowDraft: unknown; sampleMessage?: string; sampleContext?: unknown }) =>
     jsonFetch(`/api/ai-agent/workflows/preview`, { method: 'POST', body: JSON.stringify(input) }) as Promise<WorkflowPreviewResult>,
   getWorkflowMeta: () =>
     jsonFetch(`/api/ai-agent/workflows/_meta`) as Promise<{ triggers: string[]; conditions: string[]; actions: string[] }>,

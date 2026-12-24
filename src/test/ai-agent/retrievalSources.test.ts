@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Phase 1B — C10: source-type coverage for the REAL retrieval
  * implementation (server/services/ai-agent/retrievalHybrid.ts), not mocked

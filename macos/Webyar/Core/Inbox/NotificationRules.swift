@@ -111,6 +111,28 @@ struct CallLineRules {
     }
 }
 
+/// Whose turn it is to ring. One call rings at a time, so a caller who joined
+/// the line while another rang is known only by the line: once the ringing one
+/// has been seen to (or has left), the next is taken from there. The Windows
+/// app keeps the same rule (Webyar.Core/Calls/RingTurns.cs).
+struct RingTurns {
+    /// How long a call rings; the server treats a 45 s ring as missed.
+    static let ringFor: TimeInterval = 45
+
+    private var seenTo = Set<String>()
+
+    /// The operator opened, answered or rejected this call: it does not take another turn.
+    mutating func seen(to callId: String) { seenTo.insert(callId) }
+
+    /// The first call still waiting that nobody here has seen to and is new enough to ring.
+    func next(in line: [QueueEntry], now: Date = Date()) -> QueueEntry? {
+        line.first { entry in
+            guard !seenTo.contains(entry.callSessionId), let at = entry.createdAt else { return false }
+            return now.timeIntervalSince(at) < Self.ringFor
+        }
+    }
+}
+
 /// A system notice rebuilt in the operator's language from its metadata, since
 /// the stored body is an English sentence frozen when it was written.
 enum SystemText {

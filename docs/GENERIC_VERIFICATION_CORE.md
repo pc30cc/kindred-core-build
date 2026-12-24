@@ -19,6 +19,13 @@ nothing; migration 411c switched `signup_email` on, which is what was live.
 own language. `commerce_order_lookup` has no settings row and keeps its
 policy.
 
+**Asked again too soon.** Within the waiting time a new sign-up code is not
+made. `/api/auth-email/otp/start` then answers the signed-in person's own
+code that is already in the mailbox (`findLiveVerificationChallenge`, with
+`alreadySent: true` and its countdown), so a second device can enter it. That
+only reads: nothing is mailed and no count changes, and a used, replaced,
+locked or expired code is never answered (429 `too_many_requests`, as before).
+
 **How long rows stay.** The backend deletes challenges, with their proofs,
 attempts and deliveries, seven days after they expire, and expired replay
 rows, once a day (`server/services/expiredRowsCleanup.ts`). When an account is

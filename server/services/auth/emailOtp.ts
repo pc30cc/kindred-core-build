@@ -24,6 +24,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import {
+  findLiveVerificationChallenge,
   requestVerificationChallenge,
   resendVerificationChallenge,
   verifyVerificationChallenge,
@@ -70,6 +71,8 @@ export interface EmailOtpChallenge {
   resendAvailableAt: string;
   codeLength: number;
   delivered: boolean;
+  /** The code was mailed by an earlier request; this one mailed nothing. */
+  alreadySent?: true;
 }
 
 function toLocale(value: string | null | undefined): VerificationLocale | undefined {
@@ -94,7 +97,12 @@ function mapCoreError(err: unknown): never {
   throw err;
 }
 
-/** Issue (or re-issue) a signup email OTP for the CALLER's own identity. */
+/**
+ * Issue (or re-issue) a signup email OTP for the CALLER's own identity. Asked
+ * again too soon (a second device, a browser that kept nothing), it answers
+ * the code already in the caller's mailbox, with its countdown; nothing is
+ * sent and no limit moves. With no such code it stays refused.
+ */
 export async function startEmailVerificationOtp(
   config: ServerConfig,
   input: {
@@ -125,6 +133,21 @@ export async function startEmailVerificationOtp(
       delivered: result.deliveryOutcome === 'provider_accepted',
     };
   } catch (err) {
+    if (err instanceof VerificationRateLimitedError) {
+      const live = await findLiveVerificationChallenge(config, {
+        purpose: PURPOSE, channel: CHANNEL, destination: input.email, subjectRef: input.userId, authenticatedUserId: input.userId,
+      });
+      if (live) {
+        return {
+          handle: live.handle,
+          expiresAt: live.expiresAt,
+          resendAvailableAt: live.resendAvailableAt,
+          codeLength: live.codeLength,
+          delivered: live.deliveryOutcome === 'provider_accepted',
+          alreadySent: true,
+        };
+      }
+    }
     return mapCoreError(err);
   }
 }

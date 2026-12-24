@@ -40,6 +40,8 @@ vi.mock('@/hooks/useContacts', () => ({
   useContact: () => ({ data: contact, isLoading: false }),
   useContactConversations: () => ({ data: [] }),
 }));
+const member = vi.hoisted(() => ({ role: 'agent' }));
+vi.mock('@/hooks/useWorkspaceRole', () => ({ useWorkspaceRole: () => ({ data: member.role }) }));
 
 const { default: MobileContactDetailPage } = await import('@/mobile/MobileContactDetailPage');
 
@@ -55,5 +57,19 @@ describe('the mobile contact profile', () => {
     const title = (container.querySelector('p.text-\\[19px\\]')?.textContent || '').trim();
     expect(title).toContain('Berlin');
     expect(title).not.toMatch(/\ben\b/);
+  });
+
+  it('keeps the chats for the members with an Inbox', () => {
+    const page = () => render(
+      <MemoryRouter initialEntries={['/shop/contacts/c-1']}>
+        <Routes><Route path="/:slug/contacts/:id" element={<MobileContactDetailPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    const shown = page();
+    expect(shown.queryByText(en.contacts.conversationHistory)).toBeTruthy();
+    shown.unmount();
+    member.role = 'viewer';
+    expect(page().queryByText(en.contacts.conversationHistory)).toBeNull();
+    member.role = 'agent';
   });
 });

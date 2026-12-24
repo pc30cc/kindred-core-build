@@ -7,6 +7,8 @@ import { useColleagues } from '@/hooks/useTeamChat';
 import { useWorkspaceSections } from '@/hooks/useWorkspaceSections';
 import { teamChatPageVisible } from '@/lib/planAccess';
 import { cn } from '@/lib/utils';
+import { navItemActive } from '@/components/layout/navActive';
+import { artSubPath } from '@/themes/art/shell/layout';
 
 /**
  * Fixed bottom tab bar — the primary navigation surface on mobile web/PWA
@@ -29,11 +31,8 @@ export function MobileBottomNav({ onMenuClick }: { onMenuClick: () => void }) {
   // has read. Asked for once the role is known (staff without an Inbox get 403).
   const { data: inboxUnread } = useInboxUnread(sections.roleKnown && sections.visible('inbox') ? workspace?.id : undefined);
 
-  const isActive = (subPath: string) => {
-    const fullPath = wsPath(subPath);
-    if (subPath === '') return location.pathname === fullPath;
-    return location.pathname.includes(subPath);
-  };
+  const sub = artSubPath(location.pathname, wsPath(''));
+  const isActive = (subPath: string) => navItemActive(sub, subPath);
 
   const unreadChats = inboxUnread?.conversations ?? 0;
   // Staff have no Inbox; the team chat takes its tab.

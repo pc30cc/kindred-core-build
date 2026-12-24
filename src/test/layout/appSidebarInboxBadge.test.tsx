@@ -66,12 +66,14 @@ vi.mock('@/hooks/useWorkspaceSections', () => ({
 }));
 
 const { AppSidebar } = await import('@/components/layout/AppSidebar');
+const { navItemActive } = await import('@/components/layout/navActive');
+const { artSubPath } = await import('@/themes/art/shell/layout');
 
-function sidebar({ collapsed = false }: { collapsed?: boolean } = {}) {
+function sidebar({ collapsed = false, at = '/acme' }: { collapsed?: boolean; at?: string } = {}) {
   localStorage.setItem('sidebar_collapsed', collapsed ? '1' : '0');
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={['/acme']}>
+      <MemoryRouter initialEntries={[at]}>
         <AppSidebar />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -138,5 +140,35 @@ describe('the sidebar\'s Inbox badge', () => {
       expect(sidebar(), role).toBeNull();
       expect(nav.unreadFor.every((ws) => ws === undefined), role).toBe(true);
     }
+  });
+});
+
+describe('the item of the open page', () => {
+  const lit = (at: string) => {
+    sidebar({ at });
+    const names = [...document.querySelectorAll('[data-nav-item][data-active="true"]')].map((a) => a.getAttribute('data-tour'));
+    cleanup();
+    return names;
+  };
+
+  it('is Settings on every settings page, and Team on its own page there', () => {
+    nav.role = 'admin';
+    expect(lit('/acme/settings/general')).toEqual(['nav-settings']);
+    expect(lit('/acme/settings/notifications')).toEqual(['nav-settings']);
+    expect(lit('/acme/settings/team-departments')).toEqual(['nav-team']);
+  });
+
+  it('is not one whose name the path only contains', () => {
+    nav.role = 'admin';
+    expect(lit('/acme/team-chat')).not.toContain('nav-team');
+    expect(lit('/acme/knowledge-base/articles/1')).toEqual(['nav-knowledgeBase']);
+    expect(lit('/acme/plugins/contacts')).toEqual(['nav-plugins']);
+  });
+
+  it('is not chosen by the workspace\'s own name in the address', () => {
+    const at = (path: string) => artSubPath(path, '/team-shop');
+    expect(navItemActive(at('/team-shop/visitors'), '/team')).toBe(false);
+    expect(navItemActive(at('/team-shop/visitors'), '/visitors')).toBe(true);
+    expect(navItemActive(at('/team-shop'), '')).toBe(true);
   });
 });

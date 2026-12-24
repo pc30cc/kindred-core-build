@@ -41,6 +41,8 @@ import {
   teamChatPageVisible,
 } from '@/lib/planAccess';
 import { PlanStatusBanner } from '@/components/layout/PlanStatusBanner';
+import { navItemActive } from '@/components/layout/navActive';
+import { artSubPath } from '@/themes/art/shell/layout';
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { AI_ACCENT, type AiAccent } from '@/components/ai-agent/AiPageHeader';
@@ -246,14 +248,8 @@ export function AppSidebar({
   const [internalInboxOpen, setInternalInboxOpen] = useState(true);
   const [otherInboxesOpen, setOtherInboxesOpen] = useState(true);
 
-  const isActive = (subPath: string) => {
-    const fullPath = wsPath(subPath);
-    if (subPath === '') return location.pathname === fullPath;
-    if (subPath === '/settings') return location.pathname.includes('/settings');
-    if (subPath === '/inbox') return location.pathname.includes('/inbox');
-    if (subPath === '/ai-agent') return location.pathname.includes('/ai-agent');
-    return location.pathname.includes(subPath);
-  };
+  const sub = artSubPath(location.pathname, wsPath(''));
+  const isActive = (subPath: string) => navItemActive(sub, subPath);
 
   // Operators (agents/viewers) never see AI assistant, widget or plugins.
   const isWsAdmin = sections.isAdmin;
@@ -730,13 +726,16 @@ export function AppSidebar({
 
       {/* Bottom section */}
       <div className="px-3 pb-2 space-y-0.5">
-        {bottomNav.map(item => (
+        {bottomNav.map(item => {
+          // Every settings page is Settings', whichever one the item opens.
+          const active = isActive(item.key === 'settings' ? '/settings' : item.path);
+          return (
           <NavTip key={item.key} label={t(`nav.${item.key}` as TranslationKey)} enabled={collapsed}>
           <Link
             to={item.path === '#' ? '#' : wsPath(item.path)}
             data-nav-item
             data-tour={`nav-${item.key}`}
-            data-active={isActive(item.path)}
+            data-active={active}
             title={collapsed ? undefined : t(`nav.${item.key}` as TranslationKey)}
             onClick={item.key === 'search' ? (e) => {
               e.preventDefault();
@@ -744,17 +743,18 @@ export function AppSidebar({
             } : undefined}
             className={cn(
               'group flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-all',
-              isActive(item.path)
+              active
                 ? 'nav-glow text-sidebar-foreground font-semibold'
                 : 'text-sidebar-muted-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-foreground',
               collapsed && 'justify-center px-0'
             )}
           >
-            <NavChip icon={item.icon} accent={item.accent} active={isActive(item.path)} collapsed={collapsed} />
+            <NavChip icon={item.icon} accent={item.accent} active={active} collapsed={collapsed} />
             {!collapsed && <span>{t(`nav.${item.key}` as TranslationKey)}</span>}
           </Link>
           </NavTip>
-        ))}
+          );
+        })}
 
         {isAdmin && (
           <NavTip label="Super Admin" enabled={collapsed}>

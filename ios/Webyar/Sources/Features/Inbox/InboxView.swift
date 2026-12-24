@@ -796,6 +796,28 @@ struct ConversationRow: View {
         )
     }
 
+    /// "You" is the signed-in operator alone; a colleague's file is named as
+    /// theirs, as the web panel's list names it.
+    private var sentByMe: Bool {
+        guard let last = conversation.lastMessage, last.senderType == "agent",
+              let sender = last.senderID, let currentUserID else { return false }
+        return sender == currentUserID
+    }
+
+    /// Who wrote the last message. The server names its own team only: a
+    /// visitor's name is the contact's.
+    private var senderName: String? {
+        switch conversation.lastMessage?.senderType {
+        case "agent":
+            let name = (conversation.lastMessage?.senderName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? Str.teamCallColleague(language) : name
+        case "ai", "bot":
+            return Str.aiReply(language)
+        default:
+            return conversation.contact?.name
+        }
+    }
+
     /// The one line under the name.
     ///
     /// Three things can be there, in this order. A system notice is rebuilt
@@ -814,8 +836,8 @@ struct ConversationRow: View {
            Format.preview(last?.body).isEmpty {
             return SystemMessage.attachmentPreview(
                 kind: kind,
-                isMe: last?.senderType == "agent",
-                name: last?.senderName ?? conversation.contact?.name,
+                isMe: sentByMe,
+                name: senderName,
                 language: language
             )
         }

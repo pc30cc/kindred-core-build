@@ -11,8 +11,8 @@
  * leaves (overview/performance/queries/pages/devices/opportunities) only
  * render once a property is linked.
  */
-import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Link2, Unlink, Search as SearchIcon, MousePointerClick, Eye, Percent, TrendingUp,
   Smartphone, Monitor, Tablet, Globe2, Sparkles, ArrowUpRight, Plus,
@@ -32,7 +32,7 @@ import { SkeletonStats, SkeletonTable } from '@/components/common/Skeletons';
 import { PlanLockedOverlay } from '@/components/plan/PlanLockedOverlay';
 import { toast } from '@/lib/toast';
 import {
-  useGscConnection, useGscProperties, useGscAvailableSites, useStartGscOAuth,
+  useGscConnection, useGscProperties, useGscAvailableSites, useStartGscOAuth, useCompleteGscOAuth,
   useDisconnectGsc, useLinkGscProperty, useUnlinkGscProperty, useSetPrimaryGscProperty,
   useGscSearchAnalytics, useGscLimits,
 } from '@/hooks/useSeo';
@@ -60,11 +60,17 @@ function last28DaysRange(): { startDate: string; endDate: string } {
   return { startDate: isoDate(start), endDate: isoDate(end) };
 }
 
+/** The text of an error code, or null for anything that is not one with a text. */
+function gscReasonText(code: string, t: (k: TranslationKey) => string): string | null {
+  if (!/^gsc_[a-z_]+$/.test(code)) return null;
+  const key = `seo.gsc.errors.${code}`;
+  const translated = t(key as TranslationKey);
+  return translated !== key ? translated : null;
+}
+
 function gscErrorMessage(err: unknown, t: (k: TranslationKey) => string): string {
   if (err instanceof SeoApiError) {
-    const key = `seo.gsc.errors.${err.code}`;
-    const translated = t(key as TranslationKey);
-    const base = translated !== key ? translated : `${t('seo.gsc.errors.generic')} (${err.code})`;
+    const base = gscReasonText(err.code, t) ?? `${t('seo.gsc.errors.generic')} (${err.code})`;
     return err.detail ? `${base} — ${err.detail}` : base;
   }
   return t('seo.gsc.errors.generic');
@@ -93,7 +99,57 @@ export function GscInsightsSection({ workspaceId, subsectionKey }: { workspaceId
   );
 }
 
+/**
+ * The way back from Google's consent. The server's callback returns the
+ * browser here with the code (`gsc_oauth`), which this member's own session
+ * exchanges, or with the reason it failed (`gsc=error&reason=`). Either is
+ * told once and leaves the address at once. True while the connect finishes.
+ */
+function useGscOAuthReturn(workspaceId: string): boolean {
+  const { t } = useTranslation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { mutateAsync: complete } = useCompleteGscOAuth(workspaceId);
+  const handled = useRef<string | null>(null);
+  // Its own flag: a mutation started in the mounting effect loses its observer
+  // (and with it `isPending`) when StrictMode mounts the page twice.
+  const [finishing, setFinishing] = useState(false);
+
+  useEffect(() => {
+    const returned = searchParams.has('gsc_oauth');
+    const outcome = searchParams.get('gsc');
+    if (!returned && !outcome) return;
+    const key = searchParams.toString();
+    if (handled.current === key) return;
+    handled.current = key;
+
+    const state = searchParams.get('state') || '';
+    const code = searchParams.get('code') || '';
+    const reason = searchParams.get('reason') || '';
+    const next = new URLSearchParams(searchParams);
+    for (const name of ['gsc_oauth', 'state', 'code', 'gsc', 'reason']) next.delete(name);
+    setSearchParams(next, { replace: true });
+
+    const failed = (failure: string) => toast.error(gscReasonText(failure, t) ?? t('seo.gsc.errors.generic'));
+    if (returned) {
+      setFinishing(true);
+      complete({ state, code })
+        .then(
+          () => toast.success(t('seo.gsc.connect.connected')),
+          (err: unknown) => failed(err instanceof SeoApiError ? err.code : ''),
+        )
+        .finally(() => setFinishing(false));
+    } else if (outcome === 'connected') {
+      toast.success(t('seo.gsc.connect.connected'));
+    } else {
+      failed(reason);
+    }
+  }, [searchParams, setSearchParams, complete, t]);
+
+  return finishing;
+}
+
 function GscInsightsInner({ workspaceId, subsectionKey }: { workspaceId: string; subsectionKey: string }) {
+  const finishingConnect = useGscOAuthReturn(workspaceId);
   const { data: connectionData, isLoading: connectionLoading } = useGscConnection(workspaceId);
   const { data: propertiesData, isLoading: propertiesLoading } = useGscProperties(workspaceId);
   const properties = propertiesData?.properties || [];
@@ -105,7 +161,7 @@ function GscInsightsInner({ workspaceId, subsectionKey }: { workspaceId: string;
     setPropertyId(primary?.id);
   }, [properties, propertyId]);
 
-  if (connectionLoading || propertiesLoading) return <SkeletonStats count={4} />;
+  if (finishingConnect || connectionLoading || propertiesLoading) return <SkeletonStats count={4} />;
 
   const connection = connectionData?.connection;
 
@@ -173,7 +229,7 @@ function GscConnectCard({
           <Badge variant="destructive" className="relative">{t('seo.gsc.connect.revoked')}</Badge>
         )}
         {status === 'error' && lastError && (
-          <p className="relative max-w-md text-xs text-destructive">{lastError}</p>
+          <p className="relative max-w-md text-xs text-destructive">{gscReasonText(lastError, t) ?? t('seo.gsc.errors.generic')}</p>
         )}
         {!platformConfigured ? (
           <p className="relative max-w-md text-xs text-muted-foreground">{t('seo.gsc.connect.notConfigured')}</p>

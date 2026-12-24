@@ -44,10 +44,19 @@ moves the create/import boundary into Express:
 - **UI migration**: `useCreateContact` / `useBulkCreateContacts` in
   `src/hooks/useContacts.ts` now call the new Express endpoints via
   `src/lib/contacts-api.ts`. The component surface is unchanged.
-- **Bulk semantics**: all-or-nothing. If `current + batchSize > limit`
-  the entire batch is rejected with
+- **Bulk semantics**: all-or-nothing on the limit. The people the
+  workspace already has (same email or phone, compared as the unique
+  indexes on `contacts` compare them) and repeats inside the file are left
+  out first; they consume nothing and are only counted. Then, if
+  `current + new contacts > limit`, the entire batch is rejected with
   `{ error: 'limit_exceeded', limit, used, requested, inserted: 0 }`
-  and zero rows are inserted. Matches the documented policy.
+  (`requested` = the new contacts) and zero rows are inserted. A success
+  answers `{ ok, inserted, skipped_duplicates }`.
+- **One spelling**: create, import and edit store an email in lower case
+  and one plain phone number as its digits and `+`
+  (`server/services/contactIdentifiers.ts`), as the widget and the store
+  sign-ins do. An email or phone another contact of the workspace has is
+  answered 409 `{ error: 'contact_exists', field: 'email' | 'phone' }`.
 
 ### What remains direct PostgREST
 

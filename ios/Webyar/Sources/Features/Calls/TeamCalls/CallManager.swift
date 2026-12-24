@@ -299,7 +299,7 @@ final class CallManager {
     /// push is done with.
     ///
     /// Every one is reported to CallKit — iOS's condition for delivering VoIP
-    /// pushes at all. One that is not a well-formed, unexpired colleague
+    /// pushes at all. One that is not a well-formed colleague
     /// ring, that arrives with nobody signed in here, while another call
     /// holds this phone, or for a workspace whose plan has the mobile app off
     /// (`TeamCallRing.mayRing`), is reported and ended at once. One that is is left
@@ -341,7 +341,6 @@ final class CallManager {
         let visitorCallOn = visitorCall != .none
         let accepted: TeamCallRing? = ring.flatMap { ring in
             guard ring.mayRing(
-                now: now,
                 holdsAudio: holdsAudio || visitorCallOn,
                 signedIn: TokenStore.read() != nil,
                 workspaceLocked: MobileAppLock.isLocked(workspaceID: ring.workspaceID)
@@ -356,7 +355,7 @@ final class CallManager {
             // Only inviting a visitor (no room yet): ended on this phone
             // alone, and the other phones may still answer. Either way
             // nothing touches the audio, and no `rang` is sent.
-            if let ring, visitorCall == .live, !holdsAudio, !ring.isExpired(now: now), TokenStore.read() != nil {
+            if let ring, visitorCall == .live, !holdsAudio, TokenStore.read() != nil {
                 tell(.decline, callID: ring.callID, answering: nil)
             }
             // Ended for what this phone last read of that workspace's plan,
@@ -385,7 +384,7 @@ final class CallManager {
         )
         takeAudio()
         watch(ring.callID, now: true)
-        ringUntil(TeamCallTiming.deadline(expiresAt: ring.expiresAt, receivedAt: now), uuid: uuid)
+        ringUntil(TeamCallTiming.deadline(from: now), uuid: uuid)
     }
 
     /// Reports the ring to CallKit, at once. Its answer comes back later: a
@@ -527,7 +526,7 @@ final class CallManager {
         }
         watch(placed.id, now: false)
         ringUntil(
-            TeamCallTiming.deadline(expiresAt: placed.expiresAt, receivedAt: Date())
+            TeamCallTiming.deadline(from: Date())
                 .addingTimeInterval(TeamCallTiming.callerGrace),
             uuid: uuid
         )
@@ -606,7 +605,7 @@ final class CallManager {
 
     /// Stops the ring at its deadline when the server's word has not come.
     ///
-    /// On the phone that rings, at `expires_at` (`TeamCallTiming.deadline`),
+    /// On the phone that rings, one ring after it began (`TeamCallTiming.deadline`),
     /// and without a word to the server: its ticker is turning the call
     /// `missed`. On the caller's, a little after (`callerGrace`), and with a
     /// hang-up: the server, not this phone, knows whether the colleague

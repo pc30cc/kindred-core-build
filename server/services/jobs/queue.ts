@@ -221,6 +221,14 @@ export async function cancelQueuedJob(config: ServerConfig, jobId: string): Prom
     .eq('status', 'queued');
 }
 
+/**
+ * The job will not move any more. A run's row left open beside an ended job
+ * has no worker that would close it, so a cancel closes it itself.
+ */
+export function hasJobEnded(job: BackgroundJob): boolean {
+  return job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled';
+}
+
 export async function getJob(config: ServerConfig, jobId: string): Promise<BackgroundJob | null> {
   const sb = getServiceClient(config);
   const { data } = await sb.from('background_jobs').select('*').eq('id', jobId).maybeSingle();

@@ -55,6 +55,7 @@ class AppState(
     private val cache: SessionCache,
     private val prefs: Preferences,
     private val hooks: SessionHooks = SessionHooks.None,
+    private val nanoTime: () -> Long = System::nanoTime,
 ) : ViewModel() {
 
     private val _session = MutableStateFlow<Session>(Session.Restoring)
@@ -283,7 +284,7 @@ class AppState(
      */
     private fun bringUpRingWorkspace(call: IncomingCallLink) {
         if (!_mobileAppLocked.value || call.workspaceId == _selectedWorkspace.value?.id) return
-        val target = _workspaces.value.firstOrNull { it.id == call.workspaceId } ?: return
+        val target = _workspaces.value.firstOrNull { it.id == call.workspaceId } ?: return askListForTap()
         if (target.id !in lockedWorkspaces) {
             selectWorkspace(target)
             return
@@ -303,7 +304,8 @@ class AppState(
     /**
      * The call, once it can be opened: signed in, the workspaces known, and
      * the one it rang for among them — switched to if it is not in front.
-     * One this operator has no part in is dropped.
+     * One missing from the list in hand waits for the server's to be read
+     * again ([askListForTap]); one this operator has no part in is dropped.
      */
     fun resolvePendingCall(): IncomingCallLink? {
         val link = _pendingCall.value ?: return null
@@ -311,8 +313,12 @@ class AppState(
         val list = _workspaces.value
         if (list.isEmpty()) return null
         val target = list.firstOrNull { it.id == link.workspaceId }
+        // Not in the list in hand: the server's, read now, decides ([askListForTap]).
+        if (target == null) {
+            askListForTap()
+            return null
+        }
         _pendingCall.value = null
-        if (target == null) return null
         // Its ring ran out while the app was starting — the session restored,
         // the workspaces read: no call is on offer any more, so no call screen
         // opens over the lock screen to offer one.
@@ -425,7 +431,7 @@ class AppState(
         val selected = _selectedWorkspace.value?.id
         val others = lockedWorkspaces.filter { it != selected }
         if (others.isEmpty()) return
-        val now = System.nanoTime()
+        val now = nanoTime()
         lockRecheckAt?.let { if (now - it < PLAN_FOREGROUND_NS) return }
         lockRecheckAt = now
         others.forEach { workspaceId -> viewModelScope.launch { recheckLock(workspaceId) } }
@@ -434,7 +440,9 @@ class AppState(
     /**
      * The link, once it can be followed: signed in, the workspaces known,
      * and the one it names among them — switched to if it is not the one in
-     * front. A link to a workspace this operator does not have is dropped.
+     * front. One missing from the list in hand waits for the server's to be
+     * read again ([askListForTap]); a link to a workspace this operator does
+     * not have is dropped.
      */
     fun resolvePendingLink(): PushPayload? {
         val link = _pendingLink.value ?: return null
@@ -442,8 +450,12 @@ class AppState(
         val list = _workspaces.value
         if (list.isEmpty()) return null
         val target = list.firstOrNull { it.id == link.workspaceId }
+        // Not in the list in hand: the server's, read now, decides ([askListForTap]).
+        if (target == null) {
+            askListForTap()
+            return null
+        }
         _pendingLink.value = null
-        if (target == null) return null
         // Locked: the tap does nothing, whichever workspace it names; and one
         // for a workspace only remembered locked asks its plan first.
         if (_mobileAppLocked.value) return null
@@ -536,6 +548,7 @@ class AppState(
         // A sign-out the process did not live to finish.
         prefs.pendingSignOut()?.let { pending ->
             withContext(NonCancellable) {
+                runCatching { prefs.setWorkspaces(null, emptyList()) }
                 runCatching { hooks.signedOut(pending.ifEmpty { null }) }
                 runCatching { prefs.setPendingSignOut(null) }
             }
@@ -573,8 +586,16 @@ class AppState(
         // ends, the moment it says so.
         cache.read()?.let { cached ->
             recallWorkspace(cached.id)
+            val kept = runCatching { prefs.workspaces(cached.id) }.getOrDefault(emptyList())
             hooks.signedIn(cached)
             _session.value = Session.SignedIn(cached)
+            // Their inbox is this workspace's cache: it opens now, not once
+            // the server has listed the workspaces.
+            if (kept.isNotEmpty()) {
+                workspacesKept = true
+                _workspaces.value = kept
+                selectWorkspace(kept.firstOrNull { it.id == rememberedWorkspace } ?: kept.first())
+            }
             loadWorkspaces()
             val epoch = sessionEpoch
             viewModelScope.launch { confirmSession(cached, epoch) }
@@ -683,7 +704,7 @@ class AppState(
         if (user != cached) _session.value = Session.SignedIn(user)
         // The cached launch asked for the workspaces before the origin was
         // confirmed; asked again, from the right place, if that found none.
-        if (_workspaces.value.isEmpty()) loadWorkspaces()
+        if (_workspaces.value.isEmpty() || workspacesKept) loadWorkspaces()
         loadAppConfig()
     }
 
@@ -813,7 +834,10 @@ class AppState(
         // selected here may carry across to them — and no retry still in
         // flight may bring the last one's back.
         workspacesJob?.cancel()
+        tapListJob?.cancel()
         rememberedWorkspace = null
+        workspacesKept = false
+        workspacesReadAt = null
         _workspaces.value = emptyList()
         _selectedWorkspace.value = null
         entitlementsRetry?.cancel()
@@ -826,6 +850,7 @@ class AppState(
         recheckedRequest = null
         hooks.mobileAppLocksChanged(emptySet())
         runCatching { prefs.setMobileAppLocked(null, emptySet()) }
+        runCatching { prefs.setWorkspaces(null, emptyList()) }
         avatarJob?.cancel()
         _avatarUrl.value = null
         _signOutFailed.value = false
@@ -926,7 +951,7 @@ class AppState(
                     if (user?.id != userId) return@onSuccess
                     // Profile set a photo while this was on its way: this
                     // answer may be from before it.
-                    if (asked == avatarSetByProfile) _avatarUrl.value = account.profile?.avatarUrl
+                    if (asked == avatarSetByProfile) setAvatar(account.profile?.avatarUrl)
                     // The name too, which the session only read at sign-in:
                     // otherwise one changed in Profile, or on the web, stays
                     // the old one in Settings' header and on a message still
@@ -955,7 +980,13 @@ class AppState(
     fun avatarChanged(url: String?) {
         if (_session.value !is Session.SignedIn) return
         avatarSetByProfile++
+        setAvatar(url)
+    }
+
+    /** On screen, and on the messages this operator sends from now on. */
+    private fun setAvatar(url: String?) {
         _avatarUrl.value = url
+        hooks.avatarChanged(url)
     }
 
     private var workspacesJob: Job? = null
@@ -966,6 +997,16 @@ class AppState(
      * choice then waits on nothing but the list.
      */
     private var rememberedWorkspace: String? = null
+
+    /**
+     * [workspaces] is the list this phone kept ([Preferences.workspaces]),
+     * not yet the server's: it is still asked for, and only its answer says
+     * that a workspace is not this operator's.
+     */
+    private var workspacesKept = false
+
+    /** When the server's list was last read ([System.nanoTime]); null until it is, in this session. */
+    private var workspacesReadAt: Long? = null
 
     private suspend fun recallWorkspace(userId: String) {
         rememberedWorkspace = runCatching { prefs.workspace(userId) }.getOrNull()
@@ -994,22 +1035,73 @@ class AppState(
     private fun loadWorkspaces() {
         if (workspacesJob?.isActive == true) return
         workspacesJob = viewModelScope.launch {
-            retrying { api.workspaces() }?.let { list ->
-                if (_session.value !is Session.SignedIn) return@let
-                _workspaces.value = list
-                loadAvatar()
-                val current = _selectedWorkspace.value
-                if (current == null || list.none { it.id == current.id }) {
-                    // Where this operator last was, while they still have it.
-                    val remembered = rememberedWorkspace
-                    val chosen = list.firstOrNull { it.id == remembered } ?: list.firstOrNull()
-                    chosen?.let(::selectWorkspace)
-                } else {
-                    // The same workspace, with a name or a logo that may
-                    // have changed since it was picked.
-                    list.firstOrNull { it.id == current.id }?.let { _selectedWorkspace.value = it }
-                }
+            retrying { api.workspaces() }?.let(::adoptWorkspaces)
+        }
+    }
+
+    /** The server's list, just read. */
+    private fun adoptWorkspaces(list: List<Workspace>) {
+        val userId = (_session.value as? Session.SignedIn)?.user?.id ?: return
+        val before = _workspaces.value
+        workspacesKept = false
+        workspacesReadAt = nanoTime()
+        _workspaces.value = list
+        if (list != before) {
+            viewModelScope.launch { runCatching { prefs.setWorkspaces(userId, list) } }
+        }
+        loadAvatar()
+        val current = _selectedWorkspace.value
+        if (current == null || list.none { it.id == current.id }) {
+            // Where this operator last was, while they still have it.
+            val remembered = rememberedWorkspace
+            val chosen = list.firstOrNull { it.id == remembered } ?: list.firstOrNull()
+            if (chosen != null) selectWorkspace(chosen) else leaveWorkspace()
+        } else {
+            // The same workspace, with a name or a logo that may
+            // have changed since it was picked.
+            list.firstOrNull { it.id == current.id }?.let { _selectedWorkspace.value = it }
+            // What arrives for the others is let in by this list.
+            if (list.map { it.id } != before.map { it.id }) announceWorkspace()
+        }
+        // A tap that waited for the server's list: dropped when its
+        // workspace is not in it, and a ring's is answered there even
+        // with the app locked over another ([bringUpRingWorkspace]).
+        dropUnlistedTaps()
+        _pendingCall.value?.let(::bringUpRingWorkspace)
+    }
+
+    private fun dropUnlistedTaps(callOnly: Boolean = false) {
+        val list = _workspaces.value
+        if (!callOnly) _pendingLink.value?.let { link -> if (list.none { it.id == link.workspaceId }) _pendingLink.value = null }
+        _pendingCall.value?.let { call -> if (list.none { it.id == call.workspaceId }) _pendingCall.value = null }
+    }
+
+    /** The list read once more for a tap ([askListForTap]). */
+    private var tapListJob: Job? = null
+
+    /**
+     * A tap names a workspace missing from the list in hand — one joined
+     * since it was read, perhaps: the list is read once more, and the tap,
+     * kept until then, is followed or dropped by that answer. Dropped too when
+     * there is none: a ring's tap keeps the app over the phone's lock screen
+     * while it waits, so it does not wait for a network to come back. A
+     * notification's tap does while only the list this phone kept is in hand:
+     * the server's is still being asked for ([loadWorkspaces]).
+     */
+    private fun askListForTap() {
+        if (tapListJob?.isActive == true) return
+        if (workspacesKept && _pendingCall.value == null) return
+        val epoch = sessionEpoch
+        tapListJob = viewModelScope.launch {
+            val list = try {
+                api.workspaces()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
             }
+            if (epoch != sessionEpoch) return@launch
+            if (list != null) adoptWorkspaces(list) else dropUnlistedTaps(callOnly = workspacesKept)
         }
     }
 
@@ -1019,11 +1111,8 @@ class AppState(
      */
     fun retryIfIncomplete() {
         if (_session.value !is Session.SignedIn) return
-        if (_selectedWorkspace.value == null) {
-            loadWorkspaces()
-        } else if (_entitlements.value == EntitlementsState.Failed) {
-            loadEntitlements()
-        }
+        if (_selectedWorkspace.value == null || workspacesKept) loadWorkspaces()
+        if (_entitlements.value == EntitlementsState.Failed) loadEntitlements()
     }
 
     /**
@@ -1046,6 +1135,16 @@ class AppState(
             wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
         }
         return null
+    }
+
+    /** The server lists no workspace for this operator: the one kept on this phone is no longer theirs. */
+    private fun leaveWorkspace() {
+        if (_selectedWorkspace.value == null) return
+        entitlementsRetry?.cancel()
+        _selectedWorkspace.value = null
+        setEntitlements(EntitlementsState.Loading)
+        _access.value = WorkspaceAccess.UNKNOWN
+        planLoadedAt = null
     }
 
     private fun announceWorkspace() {
@@ -1088,15 +1187,14 @@ class AppState(
         // A switch flipped in Super Admin reaches the phone the next time it
         // is opened. One small request, so no staleness window of its own.
         loadAppConfig()
-        if (_selectedWorkspace.value == null) {
-            // No workspace means the launch never got one; coming back to
-            // the app is as good a moment as any to ask again.
-            if (_session.value is Session.SignedIn) loadWorkspaces()
-            return
-        }
+        // No workspace, or one from the list this phone kept, means the
+        // launch never got the server's; coming back to the app is as good a
+        // moment as any to ask again.
+        if ((_selectedWorkspace.value == null || workspacesKept) && _session.value is Session.SignedIn) loadWorkspaces()
+        if (_selectedWorkspace.value == null) return
         if (entitlementsRetry?.isActive == true) return
         val loadedAt = planLoadedAt
-        if (loadedAt != null && System.nanoTime() - loadedAt < PLAN_REFRESH_NS) return
+        if (loadedAt != null && nanoTime() - loadedAt < PLAN_REFRESH_NS) return
         loadEntitlements()
     }
 
@@ -1109,17 +1207,20 @@ class AppState(
      * keeps the snapshot in hand, and a load already on its way is left to
      * finish. The other workspaces remembered locked are asked again too
      * ([recheckRememberedLocks]).
+     *
+     * The workspaces as well, once the list is over [WORKSPACES_REFRESH_NS]
+     * old: one joined, or left, since is announced by nothing.
      */
     fun onForeground() {
         loadAppConfig()
         recheckRememberedLocks()
-        if (_selectedWorkspace.value == null) {
-            if (_session.value is Session.SignedIn) loadWorkspaces()
-            return
-        }
+        val listedAt = workspacesReadAt
+        val listStale = listedAt == null || nanoTime() - listedAt >= WORKSPACES_REFRESH_NS
+        if ((_selectedWorkspace.value == null || workspacesKept || listStale) && _session.value is Session.SignedIn) loadWorkspaces()
+        if (_selectedWorkspace.value == null) return
         if (entitlementsRetry?.isActive == true) return
         val loadedAt = planLoadedAt
-        if (loadedAt != null && System.nanoTime() - loadedAt < PLAN_FOREGROUND_NS) return
+        if (loadedAt != null && nanoTime() - loadedAt < PLAN_FOREGROUND_NS) return
         loadEntitlements()
     }
 
@@ -1167,7 +1268,7 @@ class AppState(
                     // Same workspace (a switch resets it to unknown), so a
                     // side answer that did not come keeps the last one.
                     _access.value = nextAccess.filledFrom(_access.value)
-                    planLoadedAt = System.nanoTime()
+                    planLoadedAt = nanoTime()
                     // A ring's tap for another workspace, still waiting as the
                     // lock came, is answered there ([bringUpRingWorkspace]).
                     _pendingCall.value?.let(::bringUpRingWorkspace)
@@ -1190,6 +1291,9 @@ class AppState(
     private companion object {
         const val PLAN_RETRY_MS = 20_000L
         const val PLAN_REFRESH_NS = 3 * 60 * 1_000_000_000L
+
+        /** A workspace list this old is read again at a return to the foreground. */
+        const val WORKSPACES_REFRESH_NS = 5 * 60 * 1_000_000_000L
 
         /** A plan read this recently is not read again for a return to the foreground. */
         const val PLAN_FOREGROUND_NS = 30 * 1_000_000_000L

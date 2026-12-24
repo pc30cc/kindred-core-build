@@ -135,6 +135,7 @@ import { startNodeHealthRefresher } from './services/realtime/healthRefresher.js
 import { startReliabilityRollup } from './services/observability/reliabilityRollupTicker.js';
 import { startEnforcementTicker } from './services/observability/enforcementTicker.js';
 import { startMaxmindUpdateTicker } from './services/geo/maxmindUpdater.js';
+import { startRawIpRetention } from './services/geo/rawIpRetention.js';
 import { startRankTrackingTicker } from './services/seo/rankTrackingTicker.js';
 import { startGmailWatchRenewalTicker } from './services/channels/gmail/watchRenewalTicker.js';
 import { startNotificationEmailTicker } from './services/notificationEmail/ticker.js';
@@ -783,6 +784,10 @@ const httpServer = app.listen(config.port, () => {
   // Visitor tracking data retention (migration 281): 13 months, or the
   // workspace's own period. See server/services/privacy/visitorRetention.ts.
   startVisitorDataRetention(config);
+  // Raw visitor IPs older than Super Admin → Map & Geo's retention period are
+  // removed (every six hours, leased; a no-op before migration 327), and so
+  // are the geo caches' expired rows. See server/services/geo/rawIpRetention.ts.
+  startRawIpRetention(config);
   // GDPR — start privacy job worker (in-process loop).
   startPrivacyWorker(config);
   // Invitation outbox. Self-hosted single-container deployments have no

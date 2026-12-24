@@ -56,7 +56,14 @@ export default function InstallPage() {
     if (loaded) setDomains([...(data?.settings?.allowed_domains ?? [])]);
   }, [loaded, data?.settings?.allowed_domains]);
 
-  function copy(text: string) { navigator.clipboard.writeText(text); toast({ title: t('callCenter.common.copied') }); }
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast({ title: t('callCenter.common.copied') });
+    } catch {
+      toast({ title: t('common.copyFailed'), variant: 'destructive' });
+    }
+  }
 
   function updateDomain(i: number, v: string) {
     const next = [...domains]; next[i] = v.trim(); setDomains(next);

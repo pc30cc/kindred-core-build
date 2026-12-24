@@ -319,6 +319,14 @@ describe('the workspace icon is an active owner or admin\'s (core-6)', () => {
       expect(state.db.tables.workspace_branding[0]).toEqual({ workspace_id: WS, logo_url: null, logo_storage_key: null });
     });
   }
+
+  // The panel draws an SVG to a PNG first (src/test/branding/workspaceLogoUpload.test.ts).
+  it('an SVG is refused, never stored under another image\'s name', async () => {
+    state.user = ADMIN;
+    const res = await request(app).post('/api/account/workspace-icon').send({ ...icon, contentType: 'image/svg+xml' });
+    expect(res.status).toBe(400);
+    expect(state.db.tables.workspace_branding[0]).toEqual({ workspace_id: WS, logo_url: null, logo_storage_key: null });
+  });
 });
 
 describe('department members stay inside the workspace in the URL (core-7)', () => {

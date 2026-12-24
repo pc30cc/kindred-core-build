@@ -24,6 +24,7 @@
  */
 import type { Request } from 'express';
 import type { ServerConfig } from '../../config.js';
+import { isOriginAllowed } from '../../utils/domain.js';
 import { getWorkspaceWidgetSnapshot } from './configSnapshot.js';
 import { cutText } from '../../../shared/cutText.js';
 
@@ -78,9 +79,14 @@ export function trackedPage(url: unknown, keepQuery: boolean): string | null {
   return cutText(keepQuery ? noHash : noHash.split('?')[0], MAX_PAGE_LENGTH) || null;
 }
 
-/** A referrer as it is stored: never its query string or fragment. */
-export function trackedReferrer(url: unknown): string | null {
-  return trackedPage(url, false);
+/**
+ * A referrer as it is stored: never its query string or fragment. Another
+ * page of the site the request came from (`pageOrigin`) is none: a visit that
+ * goes on after a pause did not come from anywhere.
+ */
+export function trackedReferrer(url: unknown, pageOrigin?: string | null): string | null {
+  const referrer = trackedPage(url, false);
+  return referrer && pageOrigin && isOriginAllowed(referrer, [pageOrigin]) ? null : referrer;
 }
 
 /** The browser, device or system name of a visitor as it is stored. */

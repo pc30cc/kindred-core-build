@@ -83,8 +83,8 @@ export interface MergeResult {
  *
  * Two independent signals, both optional, either can supply a result:
  *   1. The visitor's own session ip_hash → resolveVisitorGeo's cache
- *      (visitor_geo_cache / geo_ip_cache, warmed by the widget's own
- *      /track ingest endpoint) — precise (city-level) when a real
+ *      (geo_ip_cache, warmed by the widget's own /track ingest endpoint)
+ *      — precise (city-level) when a real
  *      geo_enrichment provider or maxmind_local is configured.
  *   2. `cfCountry` — Cloudflare's CF-IPCountry header on THIS request —
  *      drives resolveVisitorGeo's country-centroid fallback. This is the
@@ -167,9 +167,9 @@ export async function mergeVisitorIdentity(
   // both branches below can fold it into whichever metadata write they
   // already do, instead of a second read/update pass.
   // Privacy gate (Phase 10): the raw IP may only be persisted when the
-  // workspace opted in via widget_settings.store_raw_ip. Without this,
-  // `contacts.metadata.first_ip` and the identity_merges audit row stored a
-  // raw IP for every workspace regardless of the toggle.
+  // workspace opted in via widget_settings.store_raw_ip, and then in the
+  // identity_merges row. The contact itself holds none: its visitor's session
+  // does.
   let mayStoreRawIp = false;
   try {
     const { data: wsRow } = await supabase
@@ -230,7 +230,6 @@ export async function mergeVisitorIdentity(
           visitor_id: opts.visitorId,
           source: 'widget',
           first_method: opts.method,
-          first_ip: persistableIp,
           ...placement.metadata,
           ...store?.metadata,
           ...geoPatch,

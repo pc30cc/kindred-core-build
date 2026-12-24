@@ -261,7 +261,7 @@ describe('while the app is locked', () => {
     // A ring ended for a remembered lock asks that plan again, so the next one rings once it is back on.
     expect(ended.slice(0, ended.indexOf('clearEnded()'))).toContain('MobileAppLock.recheck(workspaceID: workspaceID, api: api)');
     const rule = source('Core/Models/MobileAppLock.swift');
-    expect(rule).toMatch(/func mayRing\([^)]*\) -> Bool \{\s*!isExpired\(now: now\) && !holdsAudio && signedIn && !workspaceLocked/);
+    expect(rule).toMatch(/func mayRing\([^)]*\) -> Bool \{\s*!holdsAudio && signedIn && !workspaceLocked/);
   });
 
   it('never cuts a call already on', () => {

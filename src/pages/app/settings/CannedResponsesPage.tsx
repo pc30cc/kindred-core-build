@@ -11,7 +11,7 @@
  * - Live preview happens inside the form using SAMPLE_CONTEXT only.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
@@ -38,6 +38,8 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Plus, Pencil, Trash2, Search, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { toast } from '@/hooks/use-toast';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { CannedResponseForm, type CannedFormValues } from '@/components/canned-responses/CannedResponseForm';
 import { formatDate as formatLocalizedDate } from '@/lib/date';
 
@@ -70,7 +72,7 @@ export default function SettingsCannedResponsesPage() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
   // 200ms debounce on search input
-  useMemo(() => {
+  useEffect(() => {
     const id = setTimeout(() => setDebouncedSearch(search.trim()), 200);
     return () => clearTimeout(id);
   }, [search]);
@@ -122,13 +124,16 @@ export default function SettingsCannedResponsesPage() {
 
   const handleToggleActive = (row: CannedResponse, next: boolean) => {
     if (!canManageRow(row)) return;
-    updateMut.mutate({ id: row.id, patch: { is_active: next } });
+    updateMut.mutate({ id: row.id, patch: { is_active: next } }, {
+      onError: (e) => toast({ title: t('canned.updateFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' }),
+    });
   };
 
   const handleDelete = () => {
     if (!confirmDelete) return;
     deleteMut.mutate(confirmDelete.id, {
-      onSettled: () => setConfirmDelete(null),
+      onSuccess: () => setConfirmDelete(null),
+      onError: (e) => toast({ title: t('canned.deleteFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' }),
     });
   };
 
@@ -317,7 +322,9 @@ export default function SettingsCannedResponsesPage() {
           <AlertDialogFooter>
             <AlertDialogCancel>{t('canned.cancel')}</AlertDialogCancel>
             <AlertDialogAction
-              onClick={handleDelete}
+              // The question stays open until the response is gone.
+              onClick={(e) => { e.preventDefault(); handleDelete(); }}
+              disabled={deleteMut.isPending}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {deleteMut.isPending ? t('canned.deleting') : t('canned.delete')}

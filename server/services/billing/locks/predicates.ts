@@ -9,6 +9,7 @@
 // ============================================================================
 
 import type { ServerConfig } from '../../../config.js';
+import { quotedFilterValue } from '../../../lib/filterValues.js';
 import {
   LOCK_STATE_KEY,
   resolveLockState,
@@ -127,10 +128,6 @@ interface OrFilterable<Q> {
   or(filters: string): Q;
 }
 
-function quoted(value: string): string {
-  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-}
-
 /**
  * Only the rows of a count kind (kb_article, contact) at or before the cutoff:
  * the active ones. A null cut (nothing locked) leaves the query as it is.
@@ -139,7 +136,7 @@ export function applyUnlockedFilter<Q extends OrFilterable<Q>>(query: Q, cut: Lo
   if (!cut) return query;
   const id = cut.id ?? '';
   if (cut.ts === '-infinity') return query.or(`and(created_at.is.null,id.lte.${id})`);
-  const ts = quoted(cut.ts);
+  const ts = quotedFilterValue(cut.ts);
   return query.or(`created_at.is.null,created_at.lt.${ts},and(created_at.eq.${ts},id.lte.${id})`);
 }
 
@@ -151,14 +148,14 @@ export function applyLockedFilter<Q extends OrFilterable<Q> & { is(column: strin
   if (!cut) return query.is('id', null);
   const id = cut.id ?? '';
   if (cut.ts === '-infinity') return query.or(`created_at.not.is.null,and(created_at.is.null,id.gt.${id})`);
-  const ts = quoted(cut.ts);
+  const ts = quotedFilterValue(cut.ts);
   return query.or(`created_at.gt.${ts},and(created_at.eq.${ts},id.gt.${id})`);
 }
 
 /** Only the chats active since the retention cutoff (and those with no time at all). */
 export function applyConversationUnlockedFilter<Q extends OrFilterable<Q>>(query: Q, cut: LockCut | null | undefined): Q {
   if (!cut) return query;
-  const ts = quoted(cut.ts);
+  const ts = quotedFilterValue(cut.ts);
   return query.or(
     `updated_at.gte.${ts},and(updated_at.is.null,created_at.gte.${ts}),and(updated_at.is.null,created_at.is.null)`,
   );
@@ -170,7 +167,7 @@ export function applyConversationLockedFilter<Q extends OrFilterable<Q> & { is(c
   cut: LockCut | null | undefined,
 ): Q {
   if (!cut) return query.is('id', null);
-  const ts = quoted(cut.ts);
+  const ts = quotedFilterValue(cut.ts);
   return query.or(`updated_at.lt.${ts},and(updated_at.is.null,created_at.lt.${ts})`);
 }
 

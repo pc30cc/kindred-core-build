@@ -1,28 +1,6 @@
-/**
- * CSV export helpers for the operator activity report (owner/admin only).
- * Files are UTF-8 with BOM so Excel renders Persian/Turkish correctly.
- */
+/** CSV export helpers for the operator activity report (owner/admin only). */
+import { downloadCsv } from '@/lib/csvDownload';
 import { onlineTimeTracked, type OperatorActivityRow, type OperatorActivityStats } from '@/lib/operator-activity-api';
-
-function esc(v: unknown): string {
-  const s = v === null || v === undefined ? '' : String(v);
-  return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
-function toCsv(rows: (string | number | null)[][]): string {
-  return '\uFEFF' + rows.map((r) => r.map(esc).join(',')).join('\r\n');
-}
-
-export function download(filename: string, csv: string) {
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 const name = (o: OperatorActivityRow) => o.profile?.full_name || o.profile?.email || o.user_id;
 
@@ -66,7 +44,7 @@ export function exportSummaryCsv(data: OperatorActivityStats) {
     [],
     ...summaryRows(data),
   ];
-  download(`operator-activity-${data.days}d-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(rows));
+  downloadCsv(`operator-activity-${data.days}d-${new Date().toISOString().slice(0, 10)}.csv`, rows);
 }
 
 /** Summary + one row per operator per day (full detail). */
@@ -87,7 +65,7 @@ export function exportDetailedCsv(data: OperatorActivityStats) {
       rows.push([name(o), o.profile?.email || '', date, m, (m / 60).toFixed(2)]);
     }
   }
-  download(`operator-activity-detailed-${data.days}d-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(rows));
+  downloadCsv(`operator-activity-detailed-${data.days}d-${new Date().toISOString().slice(0, 10)}.csv`, rows);
 }
 
 /** Per-operator export with the daily breakdown. */
@@ -108,5 +86,5 @@ export function exportOperatorCsv(o: OperatorActivityRow, data: OperatorActivity
       : []),
   ];
   const slug = name(o).replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40);
-  download(`operator-${slug}-${data.days}d.csv`, toCsv(rows));
+  downloadCsv(`operator-${slug}-${data.days}d.csv`, rows);
 }

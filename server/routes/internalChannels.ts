@@ -928,6 +928,7 @@ const yahooUpsertSchema = z.object({
     in_reply_to: z.string().nullable().optional(),
     references: z.array(z.string()).optional(),
     from_address: z.string().min(1),
+    reply_to_addresses: z.array(z.string()).optional(),
     to_addresses: z.array(z.string()).optional(),
     cc_addresses: z.array(z.string()).optional(),
     bcc_addresses: z.array(z.string()).optional(),
@@ -1019,7 +1020,8 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
       threadId = newThread.id;
     }
 
-    const { data: inserted, error: insertError } = await sb
+    const replyTo = (data.message.reply_to_addresses ?? []).map((email) => ({ email }));
+    const insertMessage = (extra: { reply_to_addresses?: Array<{ email: string }> }) => sb
       .from('email_messages')
       .insert({
         thread_id: threadId,
@@ -1029,6 +1031,7 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
         message_references: data.message.references ?? [],
         direction: 'inbound',
         from_address: data.message.from_address,
+        ...extra,
         to_addresses: (data.message.to_addresses ?? []).map((email) => ({ email })),
         cc_addresses: (data.message.cc_addresses ?? []).map((email) => ({ email })),
         bcc_addresses: (data.message.bcc_addresses ?? []).map((email) => ({ email })),
@@ -1041,6 +1044,11 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
       })
       .select('id')
       .single();
+    let { data: inserted, error: insertError } = await insertMessage(replyTo.length ? { reply_to_addresses: replyTo } : {});
+    // A database without migration 383 keeps the mail, without its Reply-To.
+    if (insertError && insertError.code !== '23505' && /reply_to_addresses/.test(insertError.message ?? '')) {
+      ({ data: inserted, error: insertError } = await insertMessage({}));
+    }
 
     if (insertError) {
       if (insertError.code === '23505') {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, Mail, MailOpen, PenSquare, RefreshCw, Search, Star, WifiOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, ApiError } from '@/api/client'
@@ -36,6 +36,7 @@ function bodyOf(m: EmailMessageView): string {
   return m.snippet ?? ''
 }
 
+/** One mailbox: the shell gives every workspace a section of its own. */
 export function EmailSection() {
   const t = useT()
   const language = useApp((s) => s.language)
@@ -59,18 +60,25 @@ export function EmailSection() {
     void api.gmailConnection(workspaceId).then(setConnection).catch(() => setConnection(null))
   }, [workspaceId])
 
+  // Only the answer to the newest question counts: one for an earlier search may come after it.
+  const asked = useRef(0)
   const load = useCallback(async () => {
     if (!workspaceId) return
+    const n = ++asked.current
     try {
-      setThreads(await api.emailThreads(workspaceId, search))
+      const list = await api.emailThreads(workspaceId, search)
+      if (n !== asked.current) return
+      setThreads(list)
       setError(null)
     } catch (e) {
+      if (n !== asked.current) return
       setError(e instanceof ApiError ? e : new ApiError('transport'))
     }
   }, [workspaceId, search])
 
   useEffect(() => {
     setThreads(null)
+    setError(null)
   }, [search])
   usePoll(load, 30_000, [load])
 
@@ -173,7 +181,7 @@ function EmailThread({ summary, workspaceId, mailbox, onChanged }: { summary: Em
   }, [data, summary.participants, mailbox])
 
   async function send() {
-    if (!reply.trim() || !replyTo.length) return
+    if (sending || !reply.trim() || !replyTo.length) return
     setSending(true)
     try {
       const subject = summary.subject ? (/^re:/i.test(summary.subject) ? summary.subject : `Re: ${summary.subject}`) : ''
@@ -184,8 +192,8 @@ function EmailThread({ summary, workspaceId, mailbox, onChanged }: { summary: Em
       toast.success(t('emailSent'))
       await load()
       onChanged()
-    } catch {
-      toast.error(t('emailSendFailed'))
+    } catch (e) {
+      toast.error(t('emailSendFailed'), { description: errorText(e, language) })
     } finally {
       setSending(false)
     }
@@ -296,6 +304,7 @@ function EmailMessage({ message: m }: { message: EmailMessageView }) {
 
 function ComposeDialog({ open, onClose, workspaceId, onSent }: { open: boolean; onClose: () => void; workspaceId: string; onSent: () => void }) {
   const t = useT()
+  const language = useApp((s) => s.language)
   const [to, setTo] = useState('')
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
@@ -314,8 +323,8 @@ function ComposeDialog({ open, onClose, workspaceId, onSent }: { open: boolean; 
       setBody('')
       onClose()
       onSent()
-    } catch {
-      toast.error(t('emailSendFailed'))
+    } catch (e) {
+      toast.error(t('emailSendFailed'), { description: errorText(e, language) })
     } finally {
       setSending(false)
     }

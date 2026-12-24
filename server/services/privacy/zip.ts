@@ -38,6 +38,14 @@ function dosTimeDate(d: Date): { time: number; date: number } {
   return { time, date };
 }
 
+/** `fn` over `buf` in slices, with a turn of the event loop after each: exports are built in the API process. */
+export async function eachSlice(buf: Buffer, fn: (slice: Buffer) => void, size = 8 * 1024 * 1024): Promise<void> {
+  for (let from = 0; from < buf.length; from += size) {
+    fn(buf.subarray(from, from + size));
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
 export class ZipBuilder {
   private entries: ZipEntry[] = [];
   private chunks: Buffer[] = [];
@@ -45,12 +53,23 @@ export class ZipBuilder {
 
   add(name: string, data: Buffer | string): void {
     const buf = Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8');
+    this.append(name, buf, zlib.crc32(buf));
+  }
+
+  /** `add` for a large file: its checksum is worked out a slice at a time, and the event loop gets its turn in between. */
+  async addLarge(name: string, buf: Buffer): Promise<void> {
+    let crc = 0;
+    await eachSlice(buf, (slice) => { crc = zlib.crc32(slice, crc); });
+    this.append(name, buf, crc);
+  }
+
+  private append(name: string, buf: Buffer, crc32: number): void {
     const now = new Date();
     const { time, date } = dosTimeDate(now);
     const entry: ZipEntry = {
       name,
       data: buf,
-      crc32: zlib.crc32(buf),
+      crc32,
       size: buf.length,
       offset: this.offset,
       modTime: time,

@@ -46,6 +46,10 @@ enum AppBrand {
     /// Whether the site links follow the app's language (`SiteLinks`): RESPOK keeps
     /// the pages it is given.
     static let localizedSitePaths = false
+    /// Seconds ahead of UTC of the zone the server counts analytics days in
+    /// (docs/operations/EDITIONS.md): UTC for RESPOK, Tehran's for WebYar, which keeps
+    /// one offset all year (a phone's own zone data may still say otherwise).
+    static let analyticsUTCOffset = 0
     #else
     static let id = "webyar"
     static let name = "Webyar"
@@ -61,6 +65,7 @@ enum AppBrand {
     static let rialAsToman = true
     /// Persian at the site's root, every other language under its code (owner, 2026-11-01).
     static let localizedSitePaths = true
+    static let analyticsUTCOffset = 12_600
     #endif
 
     /// The API a fresh install makes its first request to: this brand's own bootstrap,

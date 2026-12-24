@@ -8,6 +8,7 @@ import { resolveHumanRequestSignal } from './humanRequest.js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { getOrCreateSettings } from './settings.js';
+import { promptGuidanceRules } from './prompt.js';
 import { getKnowledgeIndexStatus } from './knowledgeIndex/sync.js';
 
 export interface OverviewWarning {
@@ -401,7 +402,7 @@ export async function runDryRun(
   return {
     language: { detected: detectedLang, confidence: langDetail.confidence, mixed: langDetail.mixed },
     topics: topicResult,
-    guidanceRulesApplied: (runtimeCfg?.guidanceRules || []).map((g) => ({ id: g.id, title: g.title, type: g.type })),
+    guidanceRulesApplied: promptGuidanceRules(runtimeCfg?.guidanceRules).map((g) => ({ id: g.id, title: g.title, type: g.type })),
     retrieval: {
       query: input.message,
       sourceCount: sources.length,

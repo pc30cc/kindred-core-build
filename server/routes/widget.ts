@@ -137,6 +137,7 @@ import {
   issueContinuityCookieForContact,
   ensureVisitorSessionRow,
   resolveSessionNetworkContext,
+  upsertVisitorPresence,
 } from '../services/widget/crossWidgetIdentity.js';
 import { widgetIdentityRouter } from './widgetIdentity.js';
 import { widgetAttachmentsRouter, attachUploadedFileToMessage, enrichMessagesWithAttachments, enrichMessagesWithReplyTo, isVisitorVisibleMessageMeta, filterVisitorVisibleMessages, visitorReplyPreview, type ReplyToPreview } from './widgetAttachments.js';
@@ -865,6 +866,8 @@ widgetRouter.get('/poll', widgetRateLimit('poll'), async (req: Request, res: Res
     // (the widget sends neither), so it never reads another visitor's thread.
     if (conversationId) {
       const ownership = await verifyConversationOwnership(config, conversationId, workspaceId, null, null, req);
+      // A read that failed names no other conversation: the widget asks again.
+      if (ownership.failed) return res.status(500).json({ error: 'Poll failed' });
       if (ownership.valid && ownership.conversation) {
         conv = ownership.conversation;
         activeConversationId = conv.id;
@@ -3118,10 +3121,10 @@ widgetRouter.post('/track', widgetRateLimit('default'), async (req: Request, res
       // P-01: nothing at all while consent is asked for (the workspace's
       // setting, or the browser's Global Privacy Control) and was not given;
       // the path, its query string only when the workspace keeps it, and the
-      // referrer without its own.
+      // referrer without its own (none when it is the same site).
       if (!trackingAllowed(req, privacy, req.body?.consent)) return res.json({ ok: true, tracked: false });
       const normalizedPageUrl = trackedPage(page_url || current_page, privacy.keepQuery);
-      const referrer = trackedReferrer(rawReferrer);
+      const referrer = trackedReferrer(rawReferrer, getRequestOrigin(req));
       const ipRawForStorage = storeRawIp ? clientIp : null;
 
       let previousIpHash: string | null = null;
@@ -3273,12 +3276,8 @@ widgetRouter.post('/track', widgetRateLimit('default'), async (req: Request, res
           // The presence row and the first page view need only the session
           // id: written together.
           await Promise.all([
-            supabase.from('visitor_presence').insert({
-              workspace_id: workspaceId,
-              visitor_session_id: newSession.id,
-              status: 'online',
-              current_page: normalizedPageUrl,
-            }),
+            // The call widget of the same page may have made it already.
+            upsertVisitorPresence(supabase, workspaceId, newSession.id, normalizedPageUrl ?? null, { newSession: true }),
             // Always log the very first page view of a brand-new session.
             normalizedPageUrl
               ? recordVisitorPageView(config, supabase, {

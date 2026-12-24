@@ -14,6 +14,7 @@ import { usePlanAccess } from '@/hooks/useEntitlements';
 import {
   CALL_WIDGET_DOMAINS_LIMIT_KEY, canAddDomain, cleanDomainEntry, domainSlotsUsed, isValidDomainEntry,
 } from '../../../../shared/callCenter/callWidgetDomains';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 /** What is wrong with a row, or null. A row not filled in yet is not saved, so it is not wrong. */
 function domainError(d: string): 'whitespace' | 'protocol' | 'slashes' | 'invalid' | null {
@@ -55,6 +56,7 @@ export default function InstallPage() {
   useEffect(() => {
     if (loaded) setDomains([...(data?.settings?.allowed_domains ?? [])]);
   }, [loaded, data?.settings?.allowed_domains]);
+  useUnsavedChanges(loaded && domains.filter(Boolean).join() !== (data?.settings?.allowed_domains ?? []).join());
 
   async function copy(text: string) {
     try {

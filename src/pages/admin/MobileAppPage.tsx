@@ -55,6 +55,7 @@ import { AndroidReleaseTab } from '@/components/admin/mobile/android/AndroidRele
 import { AndroidInAppTab } from '@/components/admin/mobile/android/AndroidInAppTab';
 import { IosInAppTab } from '@/components/admin/mobile/IosInAppTab';
 import { cn } from '@/lib/utils';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 type Platform = 'ios' | 'android';
 
@@ -122,6 +123,7 @@ export default function MobileAppPage() {
 
   // `checklist` is owned by the acknowledge endpoint and `updated_at` by the database.
   const { draft, set, changes, dirty, adoptSaved, discard } = useSettingsDraft<MobileAppSettings>(data?.settings, ['checklist', 'updated_at']);
+  useUnsavedChanges(dirty);
 
   const onSave = async () => {
     if (!draft) return;

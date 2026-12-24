@@ -745,6 +745,10 @@ const tr: TranslationKeys = {
     support: 'Destek ile iletişime geç',
   },
   common: {
+    unsavedTitle: 'Kaydedilmemiş değişiklikler',
+    unsavedBody: 'Bu sayfadan ayrılırsanız kaydetmedikleriniz kaybolur.',
+    unsavedStay: 'Bu sayfada kal',
+    unsavedLeave: 'Kaydetmeden ayrıl',
     retry: 'Tekrar dene',
     loadFailed: 'Yüklenemedi.',
     deleteFailed: 'Silinemedi. Lütfen tekrar deneyin.',

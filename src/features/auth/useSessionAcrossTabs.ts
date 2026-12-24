@@ -18,13 +18,14 @@ import { useEffect, useRef } from 'react';
 import type { AuthProvider } from '@/types/providers';
 import { isNativePlatform } from '@/lib/native';
 import { onAccessDoubt } from '@/lib/accessWatch';
+import { leaveFreely } from '@/features/unsaved/unsavedChanges';
 
 const CHANNEL = 'app-session-user';
 /** Coming back to the tab asks at most this often. */
 const RETURN_CHECK_MS = 30_000;
 
 /** The full load, replaceable in tests (jsdom cannot navigate). */
-export const pageReload = { run: () => window.location.reload() };
+export const pageReload = { run: () => { leaveFreely(); window.location.reload(); } };
 
 export function useSessionAcrossTabs({ provider, userId, isLoading, onSignedOut }: {
   provider: AuthProvider;

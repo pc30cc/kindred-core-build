@@ -51,6 +51,7 @@ vi.mock('@/hooks/useKnowledgeBase', async (importOriginal) => ({
 }));
 
 import ArticleEditorPage from '@/pages/app/knowledge/ArticleEditorPage';
+import { hasUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import { KnowledgeBaseApiError } from '@/lib/knowledge-base-api';
 
 beforeAll(() => {
@@ -161,5 +162,27 @@ describe('the author select', () => {
     const { container } = render(<ArticleEditorPage />);
     expect(container.querySelector('label[for="kb-article-author"]')?.textContent).toBe(label);
     expect(trigger(container).textContent).toBe(none);
+  });
+});
+
+describe('leaving the editor', () => {
+  it('counts what was written until it is saved, and nothing before', async () => {
+    const { container } = render(<ArticleEditorPage />);
+    expect(hasUnsavedChanges()).toBe(false);
+    fireEvent.change(container.querySelector('input')!, { target: { value: 'New article' } });
+    expect(hasUnsavedChanges()).toBe(true);
+    save();
+    await vi.waitFor(() => expect(h.toast).toHaveBeenCalled());
+    expect(hasUnsavedChanges()).toBe(false);
+  });
+
+  it('an existing article opens with nothing unsaved, and so does one only read', () => {
+    h.params = { id: 'a-1' };
+    const { container, unmount } = render(<ArticleEditorPage />);
+    expect(hasUnsavedChanges()).toBe(false);
+    fireEvent.change(container.querySelector('input')!, { target: { value: 'Another title' } });
+    expect(hasUnsavedChanges()).toBe(true);
+    unmount();
+    expect(hasUnsavedChanges()).toBe(false);
   });
 });

@@ -33,6 +33,7 @@ import {
 } from '@/lib/widget-admin-api';
 import type { WidgetPlatformSettings } from '@/hooks/useWidgetPlatformSettings';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 interface Props {
   settings: WidgetPlatformSettings;
@@ -153,6 +154,7 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
       (draft.embed_footer_comment || '') !== (settings.embed_footer_comment || '')
     );
   }, [draft, settings]);
+  useUnsavedChanges(isDirty);
 
   const handleSave = () => {
     onSave({

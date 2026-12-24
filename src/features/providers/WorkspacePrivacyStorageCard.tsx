@@ -35,6 +35,7 @@ import {
   useClearWorkspacePrivacyStorage,
   type PrivacyStorageProvider,
 } from '@/hooks/useWorkspacePrivacyStorage';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 interface FieldDef { key: string; label: TranslationKey; placeholder?: string; secret?: boolean; }
 
@@ -90,6 +91,10 @@ export function WorkspacePrivacyStorageCard({ workspaceId }: { workspaceId: stri
     setProvider(existing?.provider_name ?? 's3');
     setConfig((existing?.config || {}) as Record<string, string>);
   }, [existing, workspaceId]);
+  const stored = (existing?.config || {}) as Record<string, string>;
+  useUnsavedChanges(!clear.isPending && (existing?.provider_name === provider
+    ? Object.keys({ ...stored, ...config }).some((key) => (config[key] ?? '') !== (stored[key] ?? ''))
+    : Object.values(config).some(Boolean)));
 
   const fields = PROVIDER_FIELDS[provider] || [];
   const isSaved = (key: string) =>

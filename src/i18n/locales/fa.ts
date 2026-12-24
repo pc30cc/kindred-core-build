@@ -745,6 +745,10 @@ const fa: TranslationKeys = {
     support: 'تماس با پشتیبانی',
   },
   common: {
+    unsavedTitle: 'تغییرات ذخیره‌نشده',
+    unsavedBody: 'اگر از این صفحه بروید، آنچه ذخیره نکرده‌اید از بین می‌رود.',
+    unsavedStay: 'ماندن در صفحه',
+    unsavedLeave: 'رفتن بدون ذخیره',
     retry: 'تلاش دوباره',
     loadFailed: 'بارگذاری نشد.',
     deleteFailed: 'حذف نشد. دوباره تلاش کنید.',

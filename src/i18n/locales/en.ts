@@ -743,6 +743,10 @@ const en = {
     support: 'Contact support',
   },
   common: {
+    unsavedTitle: 'Unsaved changes',
+    unsavedBody: 'If you leave this page, what you have not saved will be lost.',
+    unsavedStay: 'Stay on this page',
+    unsavedLeave: 'Leave without saving',
     retry: 'Retry',
     loadFailed: 'This could not be loaded.',
     deleteFailed: 'Not deleted. Please try again.',

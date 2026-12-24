@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
 import { aiAgentApi, type PlatformAiAgentSettings } from '@/lib/ai-agent-api';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import { useTranslation } from '@/i18n';
 import { useEdition } from '@/hooks/useEdition';
 import { formatToman } from '@/lib/money';
@@ -70,6 +71,8 @@ export default function AiAgentControlPage() {
     if (!data?.settings) return null;
     return { ...data.settings, ...draft } as PlatformAiAgentSettings;
   }, [data?.settings, draft]);
+  useUnsavedChanges(!!data?.settings
+    && (Object.keys(draft) as (keyof PlatformAiAgentSettings)[]).some((k) => draft[k] !== data.settings[k]));
 
   const update = useMutation({
     mutationFn: (patch: Patch) => aiAgentApi.updatePlatformSettings(patch),

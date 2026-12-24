@@ -30,8 +30,17 @@ function log(event: string, data: Record<string, unknown> = {}) {
   catch { console.log(`[seo-performance] ${event}`); }
 }
 
+/** Not one page could be measured: the audit has failed for the reason the last page did, and each page had its try. */
+export class NoPageAuditedError extends Error {
+  constructor(readonly category: string, message: string) {
+    super(message);
+    this.name = 'NoPageAuditedError';
+  }
+}
+
 export function classifyPerformanceAuditError(err: unknown): { category: string; message: string; retryable: boolean } {
   const message = (err as Error)?.message || String(err) || 'unknown_error';
+  if (err instanceof NoPageAuditedError) return { category: err.category, message, retryable: false };
   if (isPerformanceError(err)) {
     const retryable = err.code === 'performance_timeout' || err.code === 'performance_network_error' || err.code === 'performance_rate_limited';
     return { category: err.code, message, retryable };
@@ -65,6 +74,7 @@ export async function processPerformanceAudit(
 
   let audited = 0;
   let unavailable = 0;
+  let lastFailure: { category: string; message: string } | null = null;
 
   for (let i = 0; i < pending.length; i++) {
     const hb = await heartbeatJob(config, {
@@ -122,6 +132,7 @@ export async function processPerformanceAudit(
       log('page audit failed', { auditId: audit.id, url: row.url, category, message });
       await sb.from('seo_performance_results').update({ status: 'unavailable' }).eq('id', row.id);
       unavailable++;
+      lastFailure = { category, message };
     }
   }
 
@@ -132,12 +143,18 @@ export async function processPerformanceAudit(
   }
 
   // Counted from the stored pages: an audit another worker began has pages this one never saw.
-  const { count: auditedInAll } = await sb
+  const pagesThatAre = async (status: string) => (await sb
     .from('seo_performance_results')
     .select('id', { count: 'exact', head: true })
     .eq('audit_id', audit.id)
-    .eq('status', 'completed');
-  await completeRun(sb, 'seo_performance_audits', audit.id, { pages_audited: auditedInAll ?? audited });
+    .eq('status', status)).count;
+  const auditedInAll = await pagesThatAre('completed') ?? audited;
+  if (auditedInAll === 0) {
+    if (lastFailure) throw new NoPageAuditedError(lastFailure.category, lastFailure.message);
+    // The worker before this one was stopped after the last page failed.
+    if (await pagesThatAre('unavailable')) throw new NoPageAuditedError('performance_provider_error', 'no page could be audited');
+  }
+  await completeRun(sb, 'seo_performance_audits', audit.id, { pages_audited: auditedInAll });
 
   await completeJob(config, { jobId, workerId });
   log('audit completed', { auditId: audit.id, jobId, audited, unavailable, total: pending.length });

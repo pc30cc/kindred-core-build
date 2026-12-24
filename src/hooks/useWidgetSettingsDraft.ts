@@ -39,6 +39,7 @@ const FIELD_LABEL_KEYS: Record<string, string> = {
   default_max_concurrent_chats: 'widgetPage.behavior.assignment.capacity',
   first_response_timeout_minutes: 'widgetPage.behavior.assignment.timeout',
   inactivity_close_hours: 'widgetPage.behavior.assignment.inactivityClose',
+  visitor_reply_email: 'widgetPage.behavior.visitorReplyEmail',
   // Settings → Privacy requests → Visitor privacy (VisitorPrivacyCard).
   tracking_requires_consent: 'privacy.visitor.consentTitle',
   tracking_keep_query: 'privacy.visitor.keepQueryTitle',

@@ -248,6 +248,8 @@ export interface WidgetSettings {
   // (shared/inactivityClose.ts). It lives with the widget's settings because
   // routing reads them for every channel.
   inactivity_close_hours?: number | null;
+  /** Email a visitor who left when the team replies (migration 310; absent before it: on). */
+  visitor_reply_email?: boolean;
   allowed_domains: string[];
   allow_subdomains: boolean;
   chat_enabled: boolean;

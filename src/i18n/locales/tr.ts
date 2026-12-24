@@ -12440,6 +12440,7 @@ const tr: TranslationKeys = {
         excludePaths: 'Asla bu sayfalarda',
         maxPerSession: 'Oturum başına maksimum mesaj',
         cooldownSeconds: 'Mesajlar arası bekleme (saniye)',
+        range: '{{min}} ile {{max}} arasında',
         effectiveHint: 'Platform kuralları sonrası geçerli sınırlar',
         stopAfterDismiss: 'Ziyaretçi kapattıktan sonra durdur',
         stopAfterWidgetOpen: 'Ziyaretçi widget\'ı açtıktan sonra durdur',

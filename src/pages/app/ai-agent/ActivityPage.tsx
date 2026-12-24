@@ -49,13 +49,14 @@ function describeKey(run: ActivityRun): { key: 'suggested' | 'handoff' | 'no_ans
 const RunRow = memo(function RunRow({ run, label, reason }: { run: ActivityRun; label: string; reason?: string }) {
   const d = describeKey(run);
   return (
-    <div className="flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-md border-b border-border/40 last:border-b-0 hover:bg-accent/30 transition-colors">
+    <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1 py-2.5 px-2 -mx-2 rounded-md border-b border-border/40 last:border-b-0 hover:bg-accent/30 transition-colors">
       <Badge variant="outline" className={`text-[10px] shrink-0 ${d.tone}`}>{label}</Badge>
-      {reason && <span className="text-xs shrink-0 max-w-[45%] truncate text-foreground/80" title={reason}>{reason}</span>}
-      <span className="text-sm flex-1 truncate text-muted-foreground">{run.input_text || ''}</span>
-      <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
+      <span className="text-[11px] text-muted-foreground tabular-nums shrink-0 ms-auto sm:order-last">
         {run.created_at ? formatDateTime(run.created_at) : ''}
       </span>
+      {/* On a phone the reason and the question have lines of their own. */}
+      {reason && <span className="text-xs basis-full sm:basis-auto sm:shrink-0 sm:max-w-[45%] sm:truncate text-foreground/80" title={reason}>{reason}</span>}
+      {run.input_text && <span className="text-sm min-w-0 basis-full sm:basis-0 sm:grow line-clamp-2 sm:line-clamp-1 break-words text-muted-foreground">{run.input_text}</span>}
     </div>
   );
 });

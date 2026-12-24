@@ -12438,6 +12438,7 @@ const fa: TranslationKeys = {
         excludePaths: 'هرگز در این صفحات',
         maxPerSession: 'حداکثر پیام در هر نشست',
         cooldownSeconds: 'فاصله بین پیام‌ها (ثانیه)',
+        range: 'از {{min}} تا {{max}}',
         effectiveHint: 'محدودیت‌های نهایی پس از اعمال قوانین پلتفرم',
         stopAfterDismiss: 'توقف پس از بستن پیام توسط بازدیدکننده',
         stopAfterWidgetOpen: 'توقف پس از باز کردن ویجت توسط بازدیدکننده',

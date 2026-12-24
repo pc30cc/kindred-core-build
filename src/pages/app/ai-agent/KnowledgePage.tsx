@@ -156,10 +156,12 @@ export default function KnowledgePage({ embedded = false }: { embedded?: boolean
                           : code ? tr(`reason.${code}`, tr('reason.default', 'Needs attention')) : null;
                         return (
                           <div key={(it.source_id || it.id || idx) + ''} className="flex items-center gap-2 py-2 px-2 -mx-2 rounded-md text-sm hover:bg-accent/40 transition-colors border-b border-border/40 last:border-b-0">
-                            <span className="flex-1 truncate font-medium" {...(g.key === 'file' || g.key === 'website' ? { 'data-latin-digits': '' } : {})}>{it.title || it.name || tr('untitled', '(untitled)')}</span>
+                            <span className="min-w-0 flex-1 md:flex md:items-center md:gap-2">
+                            <span className="block md:flex-1 truncate font-medium" {...(g.key === 'file' || g.key === 'website' ? { 'data-latin-digits': '' } : {})}>{it.title || it.name || tr('untitled', '(untitled)')}</span>
                             {friendly && s.tone !== 'green' && (
-                              <span className="text-[11px] text-muted-foreground hidden md:inline">{friendly}</span>
+                              <span className="block text-[11px] text-muted-foreground break-words">{friendly}</span>
                             )}
+                            </span>
                             {updated && (
                               <span className="text-[11px] text-muted-foreground tabular-nums hidden sm:inline">
                                 {formatDate(updated)}

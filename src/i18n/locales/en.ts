@@ -12460,6 +12460,7 @@ const en = {
         excludePaths: 'Never on these pages',
         maxPerSession: 'Max nudges per session',
         cooldownSeconds: 'Cooldown between nudges (seconds)',
+        range: 'From {{min}} to {{max}}',
         effectiveHint: 'Effective limits after platform rules',
         stopAfterDismiss: 'Stop after the visitor dismisses one',
         stopAfterWidgetOpen: 'Stop after the visitor opens the widget',

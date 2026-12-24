@@ -1297,6 +1297,21 @@ const tr: TranslationKeys = {
     attachmentDownloadFailed: 'Dosya indirilemedi',
     unresolvedPlaceholderTitle: 'Bu yanıtta hâlâ doldurulmamış bir değişken var',
     unresolvedPlaceholderDesc: '{{placeholders}} burada bir değer almıyor. Göndermeden önce düzenleyin veya kaldırın.',
+    /** A customer's file that did not come (shared/channels/missingFile.ts). */
+    missingFile: {
+      image: 'Fotoğraf',
+      audio: 'Ses dosyası',
+      video: 'Video',
+      file: 'Dosya',
+      named: 'Dosya ulaşmadı (“{name}”): {reason}',
+      unnamed: '{name} ulaşmadı: {reason}',
+      card: 'Ulaşmadı: {reason}',
+      reason_kind: 'bu tür dosya kabul edilmiyor',
+      reason_size: 'dosya çok büyük',
+      reason_sizeLimit: 'dosya çok büyük (en fazla {limit} MB)',
+      reason_storage: 'çalışma alanının depolama alanı dolu',
+      reason_fetch: 'mesajlaşma uygulamasından alınamadı',
+    },
     notDelivered: {
       disconnected: 'İletilmedi: kanal bağlı değil',
       blocked: 'İletilmedi: müşteri bu kanalı engellemiş',

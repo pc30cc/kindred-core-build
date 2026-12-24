@@ -1295,6 +1295,21 @@ const en = {
     attachmentDownloadFailed: 'Could not download the file',
     unresolvedPlaceholderTitle: 'This reply still has a placeholder',
     unresolvedPlaceholderDesc: '{{placeholders}} has no value here. Edit or remove it before sending.',
+    /** A customer's file that did not come (shared/channels/missingFile.ts). */
+    missingFile: {
+      image: 'Photo',
+      audio: 'Audio file',
+      video: 'Video',
+      file: 'File',
+      named: 'The file “{name}” did not arrive: {reason}',
+      unnamed: '{name} did not arrive: {reason}',
+      card: 'Did not arrive: {reason}',
+      reason_kind: 'this kind of file is not accepted',
+      reason_size: 'the file is too large',
+      reason_sizeLimit: 'the file is too large (up to {limit} MB)',
+      reason_storage: 'the workspace’s storage is full',
+      reason_fetch: 'it could not be fetched from the messenger',
+    },
     notDelivered: {
       disconnected: 'Not delivered: the channel is disconnected',
       blocked: 'Not delivered: the customer has blocked this channel',

@@ -1297,6 +1297,21 @@ const fa: TranslationKeys = {
     attachmentDownloadFailed: 'دانلود فایل ممکن نشد',
     unresolvedPlaceholderTitle: 'این پاسخ هنوز متغیری جایگزین‌نشده دارد',
     unresolvedPlaceholderDesc: '{{placeholders}} اینجا مقداری ندارد. پیش از ارسال آن را ویرایش یا حذف کنید.',
+    /** A customer's file that did not come (shared/channels/missingFile.ts). */
+    missingFile: {
+      image: 'عکس',
+      audio: 'فایل صوتی',
+      video: 'ویدیو',
+      file: 'فایل',
+      named: 'فایل «{name}» نرسید: {reason}',
+      unnamed: '{name} نرسید: {reason}',
+      card: 'نرسید: {reason}',
+      reason_kind: 'این نوع فایل پذیرفته نمی‌شود',
+      reason_size: 'حجم فایل زیاد است',
+      reason_sizeLimit: 'حجم فایل زیاد است (حداکثر {limit} مگابایت)',
+      reason_storage: 'فضای ذخیره‌سازی پر شده است',
+      reason_fetch: 'دریافت آن از پیام‌رسان ممکن نشد',
+    },
     notDelivered: {
       disconnected: 'تحویل نشد: این کانال وصل نیست',
       blocked: 'تحویل نشد: مشتری این کانال را مسدود کرده است',

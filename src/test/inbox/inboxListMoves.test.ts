@@ -65,4 +65,13 @@ describe('the only list the panel holds', () => {
     expect(listMock).not.toHaveBeenCalled();
     expect(shown().find((r) => r.id === 'a')!.priority).toBe('high');
   });
+
+  it('reads the row again when its files came, or did not', async () => {
+    listMock.mockResolvedValue({ ids: ['a'], conversations: [{ id: 'a', status: 'open', last_message: { body: '', missing_files: [{}] } }] });
+    const { shown } = open();
+    subs[0].onEvent!({ ...event('conversation_updated', {}), reason: 'channel_files_settled' });
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS + 1);
+    expect(listMock).toHaveBeenCalledTimes(1);
+    expect(shown().find((r) => r.id === 'a')).toMatchObject({ last_message: { missing_files: [{}] } });
+  });
 });

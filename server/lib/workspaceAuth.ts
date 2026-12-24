@@ -18,6 +18,7 @@
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { isGlobalAdmin } from '../middleware/adminBypass.js';
+import { keepFailureTexts } from '../middleware/failureAnswers.js';
 import * as sessions from '../services/auth/sessions.js';
 import { verifyOriginForMutation, validateSessionToken } from '../services/auth/sessions.js';
 import { readSessionToken } from './sessionTransport.js';
@@ -282,6 +283,7 @@ export async function requirePlatformAdmin(req: AuthRequest, res: AuthResponse):
     res.status(403).json({ error: 'Not authorized' });
     return null;
   }
+  keepFailureTexts(req);
   return userId;
 }
 

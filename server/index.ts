@@ -174,6 +174,7 @@ import {
   abuseDetectionMiddleware,
   validateJsonBody,
 } from './middleware/security.js';
+import { failureAnswers } from './middleware/failureAnswers.js';
 import { waitForDatabase } from './db/status.js';
 
 installProcessErrorHandlers('server');
@@ -364,6 +365,10 @@ app.use((req, res, next) => {
   }
   return appCors(req, res, next);
 });
+
+// A failed request (5xx) answers a code; the reason's own text goes to the log.
+// In front of every route under /api, the ones with a raw body included.
+app.use('/api', failureAnswers());
 
 // Attach config FIRST so the webhook route (which bypasses json/cookieParser)
 // can still resolve its config off the request object.
@@ -758,7 +763,7 @@ app.use((err: Error & { status?: number; statusCode?: number }, req: express.Req
   if (!clientError) console.error(`Server error: ${req.method} ${req.path}:`, err);
   if (res.headersSent) return next(err);
   if (clientError) return res.status(status).json({ error: STATUS_CODES[status] || 'Bad Request' });
-  res.status(500).json({ error: 'Internal server error' });
+  res.status(500).json({ error: 'internal_error' });
 });
 
 // Invitation key material must exist before any invitation route or worker

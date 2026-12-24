@@ -23,6 +23,9 @@
  *     (`disconnect` push, close) means: get new tokens and join again.
  *   • A channel that could not be joined is tried again with backoff while the
  *     socket lives; its subscribers hear 'open' only once it is really held.
+ *     The first one refused with "permission denied" has the connection
+ *     negotiated anew, once: a channel token and a connection token go
+ *     together only when both were minted for the same person.
  *   • A 403 is final: that channel is not asked for again on this socket, and
  *     a refused connection ends. Subscribers hear 'error' with the reason
  *     'refused' and do not retry either.
@@ -374,6 +377,8 @@ interface SharedConnection {
    * initial-connection recovery and must emit zero reconnect telemetry.
    */
   everConnected: boolean;
+  /** Its token was replaced over a "permission denied" once: not again. */
+  deniedOnce: boolean;
 }
 
 /** Keyed by workspace: a new assignment of the socket URL never opens a second one beside the first. */
@@ -423,6 +428,7 @@ function buildConnection(workspaceId: string, negotiation: RealtimeNegotiation):
     generation: 0,
     rotating: false,
     everConnected: false,
+    deniedOnce: false,
   };
   // Phase 2 — kick off the hardening-settings prefetch (non-blocking).
   // First connection on this tab will use defaults; subsequent reconnects
@@ -811,6 +817,16 @@ async function attemptJoin(conn: SharedConnection, entry: ChannelEntry): Promise
           if (!tokenRefused && (code === 109 || /token|expired|unauthorized|401/i.test(msg))) {
             tokenRefused = true;
             continue;
+          }
+          // Permission denied, with a token the backend has just minted: the
+          // connection's own may be another person's. It is negotiated anew
+          // once, and the new socket joins every channel; a refusal after
+          // that is this channel's alone.
+          if (code === 103 && !conn.deniedOnce && conn.ws) {
+            conn.deniedOnce = true;
+            rtWarn('centrifugo', 'channel denied; negotiating the connection anew', { channel: entry.channel });
+            dropSocket(conn, conn.ws);
+            return;
           }
           retryChannel(conn, entry, msg);
           return;

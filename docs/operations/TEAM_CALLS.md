@@ -590,8 +590,10 @@ list no relay. Server, firewall, probe and changes:
   LiveKit as the ICE servers, which replaces LiveKit's own (its TURN among
   them), and leave LiveKit's alone for an empty list: so a caller abroad
   keeps LiveKit's TURN, and the apps need no change.
-- The credential: username `<expiry>:r<16 random hex>` (nothing about the
-  call or the member), password the base64 HMAC-SHA1 of it under the relay's
+- The credential: username `<expiry>:r<16 hex>` (a keyed hash of the member
+  and the UTC day, the same on all their tokens, so the relay's quota per
+  username is the member's; it names neither the call nor the member),
+  password the base64 HMAC-SHA1 of it under the relay's
   shared secret (`server/services/calls/turnAuth.ts`). It is valid for the
   page's credential lifetime, 6 hours by default (10 minutes to 24 hours),
   not for the LiveKit token's 10 minutes: the apps keep a call's ICE servers

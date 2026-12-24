@@ -1276,7 +1276,7 @@ export async function sendAttachment(
       .eq('id', attachmentId);
     throw new SupportError(502, 'upload_failed');
   }
-  await ctx.sb
+  const { error: keepError } = await ctx.sb
     .from('conversation_attachments')
     .update({
       status: 'uploaded',
@@ -1284,6 +1284,8 @@ export async function sendAttachment(
       ...(stored.provider ? { storage_provider: stored.provider } : {}),
     })
     .eq('id', attachmentId);
+  // A message must not name a file nobody can open.
+  if (keepError) throw new SupportError(502, 'upload_failed');
 
   const item = await postRequesterMessage(config, ctx, { body: '', clientMessageId, attachment: { id: attachmentId, storagePath } });
   return { conversation: await conversationViewFor(ctx.sb, ctx.thread), item };

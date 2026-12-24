@@ -329,6 +329,11 @@ conversationAttachmentsRouter.post('/:id/upload', async (req, res) => {
     // Taken out of the composer (or its conversation deleted) while the file
     // was on its way: with no row left, the file goes too.
     if (!keepError && Array.isArray(kept) && kept.length === 0) await removeStoredFile(config, row);
+    // A row that still says "uploading" can never be sent with a message.
+    if (keepError) {
+      console.error('[conversationAttachments/upload] row not saved:', keepError.message);
+      return res.status(500).json({ error: 'Upload failed' });
+    }
 
     return res.json({ attachment_id: row.id, status: 'uploaded' });
   } catch (err: unknown) {

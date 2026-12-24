@@ -39,7 +39,7 @@ export const SESSION_COOKIE_NAME = 'gs_session';
  * this project's documented reverse-proxy deployment topology
  * (SELF_HOST_GUIDE.md routes `/api/*` to the backend under the SAME
  * domain as the frontend — same-site by construction) and local dev
- * (Vite :5173 / Express :3001 are different ports but the same "site" —
+ * (Vite :8080 / Express :3001 are different ports but the same "site" —
  * both `localhost` — so Lax cookies flow between them once the frontend
  * sends `credentials: 'include'`/`'same-origin'`).
  *
@@ -74,7 +74,7 @@ function isLocalhostUrl(value: string | undefined): boolean {
  * Secure BY DEFAULT. The session cookie is the account credential, so it is
  * only ever sent without `Secure` when the process is explicitly local:
  *   - NODE_ENV is `development` or `test`, or
- *   - APP_BASE_URL is a plain-http loopback URL (http://localhost:5173).
+ *   - APP_BASE_URL is a plain-http loopback URL (http://localhost:8080).
  *
  * This used to be `NODE_ENV === 'production'`, and the production server
  * image never set NODE_ENV — so every real deployment issued a non-Secure

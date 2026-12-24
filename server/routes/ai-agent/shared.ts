@@ -20,7 +20,7 @@ export async function resolveCurrentUserId(
   req: Request,
   config: ServerConfig,
 ): Promise<{ userId: string | null; reason?: 'missing' | 'invalid' | 'unavailable' }> {
-  const token = readSessionToken(req as any).token;
+  const token = readSessionToken(req).token;
   if (!token) return { userId: null, reason: 'missing' };
   try {
     const session = await validateSessionToken(config, token);
@@ -88,11 +88,11 @@ export const SENSITIVE_KEY_PATTERNS = [
   'storage_path','storage_url','signed_url','signedurl','signature','token','secret',
   'password','credential','access_key','accesskey','api_key','apikey','authorization',
 ];
-export function redactDeep(obj: any, depth = 0): any {
+export function redactDeep(obj: unknown, depth = 0): unknown {
   if (obj == null || depth > 6) return obj;
   if (Array.isArray(obj)) return obj.map((v) => redactDeep(v, depth + 1));
   if (typeof obj === 'object') {
-    const out: any = {};
+    const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(obj)) {
       const lk = k.toLowerCase();
       if (SENSITIVE_KEY_PATTERNS.some((p) => lk.includes(p))) continue;

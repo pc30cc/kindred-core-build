@@ -11,7 +11,7 @@ import { PrivacyJobStatusBadge } from './PrivacyJobStatusBadge';
 import { useCancelPrivacyJob, downloadExport } from '@/hooks/usePrivacyJobs';
 import { toast } from '@/hooks/use-toast';
 import type { PrivacyJob } from '@/lib/privacy-api';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { generalErrorText } from '@/lib/errorText';
 
@@ -72,8 +72,8 @@ export function PrivacyJobsTable({ jobs, isLoading, isError, showActor = false }
 
   const handleDownload = async (id: string) => {
     try { await downloadExport(id); }
-    catch (e: any) {
-      toast({ title: t('privacy.download.failed'), description: e?.message, variant: 'destructive' });
+    catch (e) {
+      toast({ title: t('privacy.download.failed'), description: (e as Error)?.message, variant: 'destructive' });
     }
   };
 
@@ -108,7 +108,7 @@ export function PrivacyJobsTable({ jobs, isLoading, isError, showActor = false }
           return (
             <TableRow key={j.id}>
               <TableCell className="font-medium capitalize">
-                {t(`privacy.action.${j.action}` as any)}
+                {t(`privacy.action.${j.action}` as TranslationKey)}
                 <span className="ms-1 text-xs text-muted-foreground">({j.subject_type})</span>
               </TableCell>
               <TableCell className="text-sm">{subject}</TableCell>

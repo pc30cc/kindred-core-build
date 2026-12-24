@@ -2183,7 +2183,9 @@ export async function syncStorageReplica(
       if (errors.length < 10) errors.push(`${key}: ${downloaded.error ?? 'download failed'}`);
       continue;
     }
-    const uploaded = await uploadWithConfig(targetConfig, {
+    // A file the primary holds is copied whatever its size, as a mirrored write
+    // is: max_file_size limits what people upload.
+    const uploaded = await uploadWithConfig({ ...targetConfig, maxFileSizeMB: Infinity }, {
       fileKey: key,
       data: downloaded.data,
       contentType: contentTypeForKey(key),

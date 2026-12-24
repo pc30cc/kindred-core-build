@@ -52,7 +52,18 @@ export interface GenerateCandidatesResult {
 
 const LOW_CONFIDENCE_FLOOR = 0.45;
 
-function detectReason(run: any): CandidateReason | null {
+/** What the scan reads of a run to say why the AI failed. */
+interface ScannedRun {
+  status: string | null;
+  confidence: number | null;
+  metadata: {
+    answer_strategy?: { decision_type?: string; clarification_attempt_count?: number };
+    page_context?: { intent_override?: string | null };
+    retrieval?: { previous_ai_asked_clarification?: boolean };
+  } | null;
+}
+
+function detectReason(run: ScannedRun): CandidateReason | null {
   const status = (run?.status || '').toLowerCase();
   const decision = run?.metadata?.answer_strategy?.decision_type || '';
   const intentOverride = run?.metadata?.page_context?.intent_override || '';

@@ -6,7 +6,7 @@
 ┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
 │   Frontend SPA  │────▶│  Backend Server   │────▶│   PostgreSQL    │
 │   (Vite/React)  │     │  (Express/Node)   │     │  15+ (pgvector) │
-│   Port 5173     │     │   Port 3001       │     │ any, or Supabase│
+│   Port 8080     │     │   Port 3001       │     │ any, or Supabase│
 └─────────────────┘     └──────────────────┘     └─────────────────┘
                               │
                         ┌─────┴─────┐

@@ -38,8 +38,8 @@ export class CentrifugoPublisher implements ServerRealtimePublisher {
         if (!result.nodeDown) break;
       }
       return { ok: false, reason };
-    } catch (err: any) {
-      return { ok: false, reason: err?.message || 'centrifugo_publish_error' };
+    } catch (err) {
+      return { ok: false, reason: (err as Error)?.message || 'centrifugo_publish_error' };
     }
   }
 }

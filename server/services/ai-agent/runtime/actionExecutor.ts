@@ -61,7 +61,7 @@ export async function executeRuntimeActions(
     }
 
     if (a.type === 'reply_template') {
-      const body = (a.payload as any)?.body as string | undefined;
+      const body = a.payload?.body as string | undefined;
       if (!body) continue;
       const display = deriveAgentDisplay(ctx.settings);
       try {
@@ -78,7 +78,7 @@ export async function executeRuntimeActions(
         });
         if (ins.id) {
           result.insertedMessageIds.push(ins.id);
-          (a.payload as any).messageId = ins.id;
+          a.payload.messageId = ins.id;
         }
         if (a.source === 'message_trigger' && a.sourceId) {
           await updateRuntimeFlags(ctx.config, ctx.conversationId, {
@@ -86,8 +86,8 @@ export async function executeRuntimeActions(
           }).catch(() => {});
           result.triggerExecutedIds.push(a.sourceId);
         }
-      } catch (err: any) {
-        console.warn('[ai-agent.runtime.executor] reply_template failed:', err?.message || err);
+      } catch (err: unknown) {
+        console.warn('[ai-agent.runtime.executor] reply_template failed:', (err as Error)?.message || err);
       }
       continue;
     }
@@ -158,14 +158,14 @@ export async function executeRuntimeActions(
         if (a.type === 'tool_executed') result.toolUsedNames.push('handoff_to_operator');
         result.handoffExecuted = true;
 
-      } catch (err: any) {
-        console.warn('[ai-agent.runtime.executor] handoff failed:', err?.message || err);
+      } catch (err: unknown) {
+        console.warn('[ai-agent.runtime.executor] handoff failed:', (err as Error)?.message || err);
       }
       continue;
     }
 
     if (a.type === 'mark_priority' || (a.type === 'tool_executed' && a.sourceName === 'mark_priority')) {
-      const raw = String((a.payload as any)?.priority || (a.payload as any)?.level || 'high').toLowerCase();
+      const raw = String(a.payload?.priority || a.payload?.level || 'high').toLowerCase();
       // conversation_priority enum: low | normal | high | urgent
       const ALLOWED = new Set(['low', 'normal', 'high', 'urgent']);
       const desired = ALLOWED.has(raw) ? raw : 'high';
@@ -178,8 +178,8 @@ export async function executeRuntimeActions(
         result.priorityUpdated = true;
         if (a.type === 'tool_executed') result.toolUsedNames.push('mark_priority');
         console.log('[ai-agent.runtime.executor] mark_priority', { conversationId: ctx.conversationId, priority: desired });
-      } catch (err: any) {
-        console.warn('[ai-agent.runtime.executor] mark_priority failed:', err?.message || err);
+      } catch (err: unknown) {
+        console.warn('[ai-agent.runtime.executor] mark_priority failed:', (err as Error)?.message || err);
       }
       continue;
     }

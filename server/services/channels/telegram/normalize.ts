@@ -38,11 +38,35 @@ function fileReference(value: unknown): string | null {
 /** `locale`: the platform's language, for the line on what cannot be shown. */
 type Ctx = { workspaceId: string; integrationId: string; provider?: string; locale?: string };
 
+/** The parts of a message read below. */
+type BotFile = { file_id?: unknown; file_name?: unknown; mime_type?: unknown; file_size?: number };
+type BotMessage = {
+  chat?: { id?: unknown; type?: unknown };
+  from?: {
+    id?: unknown;
+    first_name?: unknown;
+    last_name?: unknown;
+    username?: unknown;
+    language_code?: unknown;
+    is_premium?: unknown;
+    is_bot?: unknown;
+  };
+  date?: number;
+  text?: unknown;
+  caption?: unknown;
+  photo?: BotFile[];
+  document?: BotFile;
+  voice?: BotFile;
+  audio?: BotFile;
+  video?: BotFile;
+  video_note?: BotFile;
+};
+
 export function normalizeTelegramUpdate(
-  update: Record<string, any>,
+  update: Record<string, unknown>,
   ctx: Ctx,
 ): NormalizedInboundMessage | null {
-  const message = update?.message ?? update?.edited_message;
+  const message = (update?.message ?? update?.edited_message) as BotMessage | undefined;
   // Bale sends the same envelope but has been observed to serialize
   // `update_id` as a string, so accept both shapes.
   const updateId = update?.update_id;

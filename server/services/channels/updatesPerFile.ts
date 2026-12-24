@@ -9,6 +9,16 @@
  */
 export type SharedFile = { kind: string; url: string };
 
+/** A message of the shared envelope: who wrote it and where, then its content. */
+type BotMessage = { from: { id: string }; chat: { id: string }; [field: string]: unknown };
+
+/** An update of the shared envelope, as the mappers write it. */
+export type BotUpdate = {
+  update_id: string;
+  message?: BotMessage;
+  callback_query?: Record<string, unknown>;
+};
+
 /** The file as the update carries it; Telegram's `photo` is a list of sizes. */
 function fileField({ kind, url }: SharedFile): Record<string, unknown> {
   if (kind === 'photo') return { photo: [{ file_id: url, file_size: null }] };
@@ -18,10 +28,10 @@ function fileField({ kind, url }: SharedFile): Record<string, unknown> {
 export function updatesPerFile(input: {
   updateId: string;
   /** Who wrote, where and when: the same on every update. */
-  message: Record<string, unknown>;
+  message: BotMessage;
   text: string | null;
   files: SharedFile[];
-}): Array<{ update_id: string; message: Record<string, unknown> }> {
+}): BotUpdate[] {
   const [first, ...others] = input.files;
   if (!first && !input.text) return [];
   return [

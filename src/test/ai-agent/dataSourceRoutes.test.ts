@@ -25,6 +25,7 @@ const FILE = 'aaaaaaaa-0000-4000-8000-000000000002';
 let db: KnowledgeTables;
 let isAdmin = false;
 let jobsPerMonth = 5;
+let crawl = { ai_kb_max_pages: 100, ai_kb_max_depth: 3 };
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => db.client() }));
 vi.mock('../../../server/routes/ai-agent/shared.js', async (importOriginal) => ({
@@ -37,7 +38,7 @@ vi.mock('../../../server/services/ai-agent/limits.js', async (importOriginal) =>
     planSlug: 'startup',
     planName: 'Startup',
     limits: {
-      ai_kb_max_pages: 100, ai_kb_max_depth: 3, ai_kb_jobs_per_month: jobsPerMonth, ai_kb_file_count: 5, ai_kb_file_size_mb: 5,
+      ...crawl, ai_kb_jobs_per_month: jobsPerMonth, ai_kb_file_count: 5, ai_kb_file_size_mb: 5,
     },
   }),
 }));
@@ -73,6 +74,7 @@ const crawlRoutes = Object.entries(CRAWL_ROUTES);
 beforeEach(() => {
   isAdmin = false;
   jobsPerMonth = 5;
+  crawl = { ai_kb_max_pages: 100, ai_kb_max_depth: 3 };
   db = new KnowledgeTables({
     ai_data_sources: [
       { id: SITE, workspace_id: WS, source_type: 'website', name: 'Site', base_url: 'https://shop.example/', status: 'active' },
@@ -157,6 +159,22 @@ describe('the monthly sync jobs of a plan', () => {
     const res = await CRAWL_ROUTES.sync();
     expect(res.status).toBe(500);
     expect(jobs()).toHaveLength(1);
+  });
+});
+
+describe('the pages and depth of a source', () => {
+  it.each([
+    ['are held at the plan\'s', { ai_kb_max_pages: 100, ai_kb_max_depth: 3 }, { max_pages: 100, crawl_depth: 3 }],
+    ['are as asked for on an unlimited plan (-1)', { ai_kb_max_pages: -1, ai_kb_max_depth: -1 }, { max_pages: 300, crawl_depth: 5 }],
+  ])('%s', async (_name, limits, saved) => {
+    crawl = limits;
+    db.rows.workspace_domains = [{ workspace_id: WS, domain: 'shop.example', is_primary: true }];
+    const made = await request(app).post('/data-sources/website').send({ workspaceId: WS, max_pages: 300, crawl_depth: 5 });
+    expect(made.status).toBe(201);
+    expect(made.body.item).toMatchObject(saved);
+    const edited = await request(app).patch(`/data-sources/${SITE}`).send({ max_pages: 300, crawl_depth: 5 });
+    expect(edited.status).toBe(200);
+    expect(source(SITE)).toMatchObject(saved);
   });
 });
 

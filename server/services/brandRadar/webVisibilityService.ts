@@ -25,7 +25,18 @@ export interface WebVisibilityCheckResult {
   createdAt: string;
 }
 
-function toResult(row: Record<string, any>): WebVisibilityCheckResult {
+/** A `brand_radar_web_checks` row, as far as it is read here. */
+interface WebCheckRow {
+  id: string;
+  term: string;
+  is_own_brand: boolean;
+  device: string;
+  position: number | null;
+  ranking_url: string | null;
+  created_at: string;
+}
+
+function toResult(row: WebCheckRow): WebVisibilityCheckResult {
   return {
     id: row.id,
     term: row.term,
@@ -104,8 +115,8 @@ export async function getLatestWebChecks(config: ServerConfig, workspaceId: stri
     .order('created_at', { ascending: false })
     .limit(200);
   if (error) throw new Error(`brand_radar_web_checks_read_failed: ${error.message}`);
-  const rows = (data || []) as Record<string, any>[];
-  const latestByTerm = new Map<string, Record<string, any>>();
+  const rows = (data || []) as WebCheckRow[];
+  const latestByTerm = new Map<string, WebCheckRow>();
   for (const row of rows) {
     if (!tracked.has(row.term.toLowerCase())) continue;
     const key = `${row.term.toLowerCase()}:${row.device}`;

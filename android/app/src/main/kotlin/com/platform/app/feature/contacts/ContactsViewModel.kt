@@ -2,6 +2,7 @@ package com.platform.app.feature.contacts
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.platform.app.core.WorkspaceRows
 import com.platform.app.core.model.Contact
 import com.platform.app.core.model.VisitorProfile
 import com.platform.app.core.net.ApiError
@@ -34,7 +35,7 @@ sealed interface ContactsState {
 class ContactsViewModel(
     private val api: ServerApi,
     private val language: () -> Language,
-) : ViewModel() {
+) : ViewModel(), WorkspaceRows {
 
     private val _state = MutableStateFlow<ContactsState>(ContactsState.Loading)
     val state: StateFlow<ContactsState> = _state.asStateFlow()
@@ -58,15 +59,30 @@ class ContactsViewModel(
     fun bind(workspaceId: String) {
         if (this.workspaceId == workspaceId) return
         this.workspaceId = workspaceId
-        // Nothing of the last workspace survives: not its rows (which search
-        // would re-show, and the detail screen would read), not its answers
-        // still on the way.
+        forgetLast()
+        load()
+    }
+
+    override fun unbind(): Boolean {
+        if (workspaceId == null) return false
+        workspaceId = null
+        forgetLast()
+        _refreshing.value = false
+        _state.value = ContactsState.Loading
+        return true
+    }
+
+    /**
+     * Nothing of the last workspace survives: not its rows (which search
+     * would re-show, and the detail screen would read), not its answers
+     * still on the way.
+     */
+    private fun forgetLast() {
         loadJob?.cancel()
         intelJob?.cancel()
         loaded = null
         _query.value = ""
         _intel.value = emptyMap()
-        load()
     }
 
     fun setQuery(value: String) {

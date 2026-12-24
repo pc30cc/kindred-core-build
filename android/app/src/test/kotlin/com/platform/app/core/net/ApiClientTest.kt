@@ -188,6 +188,14 @@ class ApiClientTest {
         assertTrue(body, "\"client_request_id\":\"mail-0001\"" in body)
     }
 
+    @Test
+    fun `a message to a colleague carries its id`() = runBlocking {
+        val wire = Wire { "{}" }
+        client(wire).sendTeamMessage("ws-1", "u-2", "Hi", "message-0001")
+        val body = wire.sent.single().json()
+        assertTrue(body, "\"client_message_id\":\"message-0001\"" in body)
+    }
+
     /**
      * The server writes the message with a model before it answers, 40
      * seconds and more: the 20 of an ordinary request, or a minute's

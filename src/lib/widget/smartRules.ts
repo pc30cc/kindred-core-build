@@ -8,6 +8,8 @@ import { removeElements, stripAngles } from '../../../shared/markupScan.js';
 import {
   SMART_ENGINE_SCHEMA_VERSION,
   isSafeSmartUrl,
+  type SmartLocaleContent,
+  type SmartPresentationConfig,
   type SmartRule,
 } from './smartEngine.js';
 
@@ -278,7 +280,7 @@ export function sanitizeSmartText(input: string): string {
   return stripAngles(removeElements(String(input || ''), RISKY_ELEMENTS, '', { spaced: true }), '')
     .replace(/\son[a-z]+\s*=/gi, ' ')
     .replace(/javascript:/gi, '')
-    .replace(/\u0000/g, '')
+    .split('\u0000').join('')
     .slice(0, SMART_LIMITS.maxBodyLength);
 }
 
@@ -293,12 +295,19 @@ export function validateSmartRuleForPublish(rule: unknown): SmartRuleValidationI
   }));
 }
 
+/** The columns of a rule's row read below; its texts and presentation may be of an older shape. */
+type PublicRuleSource = Omit<SmartRule, 'name' | 'version' | 'content_config' | 'presentation_config'> & {
+  published_version?: number;
+  content_config?: { default_locale?: string; locales?: Record<string, Partial<SmartLocaleContent> | null> } | null;
+  presentation_config?: Partial<SmartPresentationConfig> | null;
+};
+
 /**
  * Public payload sent to visitors' browsers. Drops every management field
  * (description, authorship, timestamps, metrics) and keeps only what the
  * evaluator needs.
  */
-export function toPublicSmartRule(row: Record<string, any>): SmartRule {
+export function toPublicSmartRule(row: PublicRuleSource): SmartRule {
   const content = row.content_config || { default_locale: 'en', locales: {} };
   const locales: Record<string, { title?: string; body: string; cta_label?: string }> = {};
   for (const key of Object.keys(content.locales || {})) {

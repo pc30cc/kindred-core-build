@@ -1313,10 +1313,10 @@ callCenterRouter.post('/calls/:id/reject', async (req, res) => {
     // ended with /end, which counts its minutes and closes its room. The one a
     // colleague hands to them is refused: it is the others' from then on.
     if (!isUnansweredCall(existing)) {
-      if (existing.assigned_agent_id === ctx.userId
-        && await refuseHandOver(ctx.config, { workspaceId: wid, callSessionId: req.params.id, userId: ctx.userId })) {
-        return res.json({ ok: true });
-      }
+      const offeredSince = existing.assigned_agent_id === ctx.userId
+        ? await refuseHandOver(ctx.config, { workspaceId: wid, callSessionId: req.params.id, userId: ctx.userId })
+        : null;
+      if (offeredSince) return res.json({ ok: true, offered_since: offeredSince });
       return res.status(409).json({ error: 'call_already_accepted' });
     }
     const removed = await removeCallFromQueue(ctx.config, wid, req.params.id, ctx.userId, {

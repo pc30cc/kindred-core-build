@@ -37,6 +37,7 @@ import { fixedDomainIds, isWebsiteRegistered, type DomainRowKey } from '../servi
 import { invalidateSignupPolicyCache } from '../services/auth/signupPolicy.js';
 import { invalidateSignupPlanCache } from '../services/billing/signupPlan.js';
 import { isParseableDate } from '../lib/dateInput.js';
+import { readCountedPage } from '../lib/pageParams.js';
 import { ilikeExact } from '../utils/ilike.js';
 import {
   attachUserDetailFaces, attachUserListFaces, attachWorkspaceDetailFaces, attachWorkspaceListFaces,
@@ -537,9 +538,7 @@ adminManagementRouter.get('/audit-logs', async (req, res) => {
     query = query.or(`action.ilike.%${s}%,entity_type.ilike.%${s}%,ip_address.ilike.%${s}%`);
   }
 
-  const { data, error, count } = await query
-    .order('created_at', { ascending: false })
-    .range(q.offset, q.offset + q.limit - 1);
+  const { data, error, count } = await readCountedPage(query.order('created_at', { ascending: false }), q.offset, q.limit);
   if (error) return res.status(500).json({ error: error.message });
 
   const logs = data || [];

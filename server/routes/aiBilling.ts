@@ -29,6 +29,7 @@ import { editionErrorResponse, getPlatformEdition } from '../services/billing/ed
 import { isCurrencyAllowedInEdition } from '../../shared/edition.js';
 import { AI_MODEL_ROUTING_KEY, readStoredRouting } from '../../shared/ai/modelRouting.js';
 import { planAiAllowance } from '../../shared/planLimits.js';
+import { readCountedPage } from '../lib/pageParams.js';
 
 export const aiBillingRouter = Router();
 
@@ -99,12 +100,11 @@ aiBillingRouter.get('/workspaces/:workspaceId/history', async (req, res) => {
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 200);
   const offset = Math.max(Number(req.query.offset) || 0, 0);
-  const { data, count, error } = await sb
+  const { data, count, error } = await readCountedPage(sb
     .from('workspace_ai_ledger')
     .select('id, entry_type, amount, billing_cycle_id, created_at, run_id', { count: 'exact' })
     .eq('workspace_id', req.params.workspaceId)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
+    .order('created_at', { ascending: false }), offset, limit);
   if (error) return res.status(500).json({ error: 'history_unavailable' });
   res.json({ entries: data || [], total: count ?? 0, limit, offset });
 });

@@ -20,6 +20,7 @@ import {
   evaluateExpectations,
   type DryRunResult,
 } from './testHarness.js';
+import { readCountedPage } from '../../lib/pageParams.js';
 
 const HARD_MAX_CASES = 100;
 
@@ -374,9 +375,8 @@ export async function listRegressionBatches(
     // batches that have at least one failure or errored run, OR whose status is failed/cancelled.
     q = q.or('failed.gt.0,errored.gt.0,status.eq.failed,status.eq.cancelled');
   }
-  const { data, count, error } = await q
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
+  const { data, count, error } = await readCountedPage(q
+    .order('created_at', { ascending: false }), offset, limit);
   if (error) throw new Error(error.message);
   return { items: (data || []) as RegressionBatch[], total: count || 0, limit, offset };
 }

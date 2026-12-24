@@ -10,6 +10,8 @@
  *     staged (or files of the same thread), and takes back what it wrote when
  *     the job cannot be queued: no 'queued' row is left that nothing sends;
  *   - /yahoo/outbound-result never turns a 'sent' reply into 'failed';
+ *   - /yahoo/upsert-thread-message keeps two messages of one new thread that
+ *     arrive at the same moment;
  *   - /yahoo/upsert-thread-message keeps a spam-folder message only when it
  *     answers one of the mailbox's threads;
  *   - a stored mail keeps where it asks to be answered (383), and a database
@@ -18,7 +20,7 @@
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -253,6 +255,41 @@ suite('289f — Email Inbox replies queued once, with their files checked (real 
     expect(answer.json).toMatchObject({ thread_id: ours.thread_id, is_new_message: true });
     expect(await q(`SELECT 1 FROM public.email_messages WHERE external_message_id = '<spam-1@spam.test>'`)).toHaveLength(0);
   });
+
+  it('two messages of one new thread at the same moment are both kept, in that thread', async () => {
+    const root = `<root-${randomUUID()}@example.test>`;
+    const twin = randomUUID();
+    // The other message's thread, stored but not yet visible when this one looks for it.
+    await q('BEGIN');
+    let answer: ReturnType<typeof post>;
+    try {
+      await q(
+        `INSERT INTO public.email_threads (id, workspace_id, integration_id, provider, external_thread_id, subject, last_message_at, is_read)
+         VALUES ($1, $2, $3, 'yahoo', $4, 'Two at once', '2026-10-01T10:00:00Z', true)`,
+        [twin, ws, integration, root],
+      );
+      answer = post('/yahoo/upsert-thread-message', {
+        integration_id: integration, workspace_id: ws, subject: 'Re: Two at once',
+        message: {
+          external_message_id: `<second-${randomUUID()}@example.test>`, in_reply_to: root, references: [root],
+          from_address: 'customer@example.test', text_body: 'and one more thing', sent_at: '2026-10-01T10:00:05Z',
+        },
+      });
+      await vi.waitFor(async () => {
+        // Inside a transaction the activity is read once, unless told otherwise.
+        await q('SELECT pg_stat_clear_snapshot()');
+        expect(await q(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%email_threads%'`)).toHaveLength(1);
+      }, { timeout: 15_000, interval: 50 });
+    } finally {
+      await q('COMMIT');
+    }
+    const { status, json } = await answer!;
+    expect(status).toBe(200);
+    expect(json).toMatchObject({ thread_id: twin, is_new_message: true });
+    const [thread] = await q(`SELECT is_read, last_message_at FROM public.email_threads WHERE id = $1`, [twin]);
+    expect(thread.is_read).toBe(false);
+    expect(new Date(thread.last_message_at as string).toISOString()).toBe('2026-10-01T10:00:05.000Z');
+  }, 30_000);
 
   it('keeps where a mail asks to be answered, and works without the column (383)', async () => {
     const receive = async (id: string) => {

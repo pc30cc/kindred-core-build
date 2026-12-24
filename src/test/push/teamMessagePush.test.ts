@@ -10,12 +10,14 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 type Row = Record<string, unknown>;
-type Result = { data: unknown; error: { code: string; message: string } | null };
+type Result = { data: unknown; count?: number; error: { code: string; message: string } | null };
 interface Builder {
   select(): Builder;
   eq(col: string, val: unknown): Builder;
   is(col: string, val: null): Builder;
   in(col: string, vals: unknown[]): Builder;
+  neq(col: string, val: unknown): Builder;
+  gt(col: string, val: string): Builder;
   not(): Builder;
   insert(values: Row): Builder;
   update(values: Row): Builder;
@@ -37,8 +39,10 @@ vi.mock('../../../server/supabase.js', () => ({
         eq(col, val) { filters.push((r) => r[col] === val); return builder; },
         is(col, val) { filters.push((r) => (r[col] ?? null) === val); return builder; },
         in(col, vals) { filters.push((r) => vals.includes(r[col])); return builder; },
+        neq(col, val) { filters.push((r) => r[col] !== val); return builder; },
+        gt(col, val) { filters.push((r) => String(r[col]) > val); return builder; },
         not: () => builder,
-        insert(values) { inserting = values; return builder; },
+        insert(values) { inserting = { created_at: new Date().toISOString(), ...values }; return builder; },
         update(values) { updating = values; return builder; },
         maybeSingle: async () => ({ data: matching()[0] ?? null, error: null }),
         then(resolve) {
@@ -57,7 +61,7 @@ vi.mock('../../../server/supabase.js', () => ({
             for (const match of matching()) Object.assign(match, updating);
             return resolve({ data: null, error: null });
           }
-          return resolve({ data: matching(), error: null });
+          return resolve({ data: matching(), count: matching().length, error: null });
         },
       };
       return builder;
@@ -77,11 +81,12 @@ interface Sent {
 }
 
 const sent = vi.hoisted(() => ({ fcm: [] as Sent[], apns: [] as Sent[] }));
+const answers = vi.hoisted(() => ({ fcm: { ok: true } as Record<string, unknown> }));
 const policy = vi.hoisted(() => ({ overrides: {} as Record<string, unknown> }));
 
 vi.mock('../../../server/services/push/fcm.js', () => ({
   isPushConfigured: () => true,
-  sendFcmMessage: async (msg: Sent) => { sent.fcm.push(msg); return { ok: true }; },
+  sendFcmMessage: async (msg: Sent) => { sent.fcm.push(msg); return answers.fcm; },
 }));
 vi.mock('../../../server/services/push/apns.js', () => ({
   isApnsConfigured: () => true,
@@ -173,6 +178,7 @@ beforeEach(() => {
   db.push_dispatch_log = [];
   sent.fcm = [];
   sent.apns = [];
+  answers.fcm = { ok: true };
   policy.overrides = {};
 });
 
@@ -222,6 +228,36 @@ describe('a colleague’s message is pushed', () => {
       device_count: 2,
       accepted_count: 2,
     });
+  });
+
+  it('no more than the platform allows a person each minute', async () => {
+    policy.overrides = { throttle_per_user_per_minute: 2 };
+    for (const id of ['tm-1', 'tm-2', 'tm-3', 'tm-4']) await send({ messageId: id });
+    expect(sent.fcm).toHaveLength(2);
+    expect(db.push_dispatch_log.map((r) => [r.status, r.suppressed_reason])).toEqual([
+      ['sent', undefined], ['sent', undefined], ['suppressed', 'throttled'], ['suppressed', 'throttled'],
+    ]);
+    // A minute later the next one goes: what was held back does not count.
+    for (const row of db.push_dispatch_log) {
+      if (row.status === 'sent') row.created_at = new Date(Date.now() - 61_000).toISOString();
+    }
+    await send({ messageId: 'tm-5' });
+    expect(sent.fcm).toHaveLength(3);
+  });
+
+  it('why a send failed is kept beside it', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    answers.fcm = { ok: false, unregistered: false, status: 400, error: 'INVALID_ARGUMENT: Android message is too big' };
+    await send();
+    expect(db.push_dispatch_log[0]).toMatchObject({
+      status: 'sent', accepted_count: 1, failed_count: 1, error: 'fcm 400: INVALID_ARGUMENT: Android message is too big',
+    });
+  });
+
+  it('a title of any length is sent at a length a phone takes', async () => {
+    db.profiles.find((p) => p.id === SENDER)!.full_name = 'x'.repeat(5000);
+    await send();
+    expect(sent.fcm[0].title.length).toBeLessThanOrEqual(180);
   });
 
   it('never to the sender', async () => {

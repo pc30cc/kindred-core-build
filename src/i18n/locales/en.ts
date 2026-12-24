@@ -6715,7 +6715,7 @@ const en = {
         guardrails: 'Guard rails',
         guardrailsHint: 'A limit that protects operators from a runaway loop. The notification log\'s cleanup is under Diagnostics.',
         throttle: 'Maximum notifications per operator per minute',
-        throttleHint: 'A ceiling, not a target. A busy inbox rarely comes close.',
+        throttleHint: 'A ceiling, not a target. Calls, and the first notification of each conversation, always go through.',
         logRetention: 'Delivery log retention (days)',
         logRetentionHint: 'Older dispatch rows are pruned. They are diagnostics, not a record you must keep.',
       },

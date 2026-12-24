@@ -30,6 +30,7 @@
  *     disconnected one stays disconnected
  */
 
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { redactToken } from '../../../../shared/channels/redact.js';
@@ -367,13 +368,14 @@ export async function applyConnectSuccess(
   // — seed the first tick here, once, right after the credential is live.
   // A reconnect replaces the loop rather than starting a second one beside it.
   if (findBotProvider(integration.provider)?.supportsPolling) {
-    await seedPollLoop(getServiceClient(config), {
+    const sb = getServiceClient(config);
+    await xPollStart(sb, integration.id, report.botId, verifiedAt).then((start) => seedPollLoop(sb, {
       provider: integration.provider,
       jobType: 'x_poll_dm_events',
       workspaceId: integration.workspace_id,
       integrationId: integration.id,
-      payload: { self_user_id: report.botId },
-    }).catch((err) => {
+      payload: { self_user_id: report.botId, ...start },
+    })).catch((err) => {
       console.error('[channels] failed to seed x poll job:', err instanceof Error ? err.message : err);
     });
   }
@@ -389,6 +391,35 @@ export async function applyConnectSuccess(
   });
 
   return { ok: true, verifiedAt };
+}
+
+/**
+ * Where the reading of an X inbox starts. X keeps a month of messages: a new
+ * connection takes those written from now on. New keys for the account a loop
+ * is reading already go on where that loop is, however long the old keys had
+ * been refused.
+ */
+async function xPollStart(
+  sb: SupabaseClient,
+  integrationId: string,
+  selfUserId: string,
+  connectedAt: string,
+): Promise<{ since: string | null; last_event_id: string | null }> {
+  const { data, error } = await sb
+    .from('channel_jobs')
+    .select('payload')
+    .eq('integration_id', integrationId)
+    .eq('job_type', 'x_poll_dm_events')
+    .in('status', ['pending', 'running'])
+    .order('created_at', { ascending: false })
+    .limit(1);
+  if (error) console.error('[channels] x poll state read failed:', error.message);
+  const running = (data as Array<{ payload: Record<string, unknown> | null }> | null)?.[0]?.payload;
+  if (running && running.self_user_id === selfUserId) {
+    return { since: (running.since as string) ?? null, last_event_id: (running.last_event_id as string) ?? null };
+  }
+  // X dates a message to the second.
+  return { since: new Date(Math.floor(Date.parse(connectedAt) / 1000) * 1000).toISOString(), last_event_id: null };
 }
 
 /**

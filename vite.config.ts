@@ -7,6 +7,7 @@ import { createHash } from "crypto";
 import { componentTagger } from "lovable-tagger";
 import { vendorChunk } from "./scripts/build/vendorChunks.mjs";
 import { precompressFiles } from "./scripts/build/precompress.mjs";
+import { localePreloadScript } from "./scripts/build/localePreload.mjs";
 import { IRAN_BRAND_PATTERNS, resolveBuildBrand } from "./scripts/build/brand.mjs";
 import { brandIndexHtml } from "./scripts/build/brandIndexHtml.mjs";
 
@@ -98,17 +99,16 @@ function pwaBuild(): Plugin {
  *    then jumps;
  *  - modulepreload of the locale file the app is about to load (src/main.tsx
  *    awaits it before the first render). Without it that request only starts
- *    after the whole entry script has downloaded and run. It predicts
- *    getStoredLocale() in src/i18n/index.tsx: the language picked in a
- *    switcher, else the one the page was last shown in (which follows the
- *    platform's default). The small script that picks it
+ *    after the whole entry script has downloaded and run. The small script
+ *    that picks it (scripts/build/localePreload.mjs, the same choice as
+ *    getStoredLocale() in src/i18n/index.tsx)
  *    goes right after runtime-config.js (it reads the default locale from
  *    there), ahead of the stylesheet: an inline script after a stylesheet
  *    waits for that stylesheet to download, and so would the preload.
  */
 const RUNTIME_CONFIG_TAG = '<script src="/runtime-config.js"></script>';
 
-function bootHints(): Plugin {
+function bootHints(brand: string): Plugin {
   const PRELOAD_FONT = /^assets\/iransans-(?:400|500|700)-[\w-]+\.woff2$/;
   const LOCALE_MODULE = /\/src\/i18n\/locales\/([a-z]{2})\.ts$/;
   return {
@@ -135,13 +135,7 @@ function bootHints(): Plugin {
           injectTo: "head",
         }));
         if (Object.keys(locales).length > 0) {
-          const script =
-            "(function(){try{var m=" + JSON.stringify(locales) + ",ok={en:1,fa:1,tr:1},l=null;" +
-            "try{l=localStorage.getItem('app-locale-choice')||localStorage.getItem('app-locale')}catch(e){}" +
-            "if(!ok[l]){var c=window.Capacitor,n=!!(c&&(c.isNativePlatform?c.isNativePlatform():c.isNative));" +
-            "var d=(window.__APP_RUNTIME_CONFIG__||{}).defaultLocale;l=n?'en':(ok[d]?d:'en')}" +
-            "if(m[l]){var k=document.createElement('link');k.rel='modulepreload';k.href=m[l];k.crossOrigin='';document.head.appendChild(k)}" +
-            "}catch(e){}})();";
+          const script = localePreloadScript(locales, brand);
           if (html.includes(RUNTIME_CONFIG_TAG)) {
             html = html.replace(RUNTIME_CONFIG_TAG, () => `${RUNTIME_CONFIG_TAG}\n    <script>${script}</script>`);
           } else {
@@ -192,8 +186,10 @@ const IRAN_ONLY_PUBLIC = [
   ["downloads", "opencart", "manifest.json.sig"],
 ];
 
-/** The Iran build leaves out the International edition of the commerce plugins. */
+/** The Iran build leaves out RESPOK's Android download and its edition of the commerce plugins. */
 const INTL_ONLY_PUBLIC = [
+  ["downloads", "RESPOK-Android.apk"],
+  ["downloads", "RESPOK-Android.json"],
   ...["respok-woocommerce", "respok-whmcs"].flatMap((slug) => [".zip", ".json", ".json.sig"].map((ext) => ["downloads", `${slug}${ext}`])),
   ["downloads", "opencart", "4.1", "respok.ocmod.zip"],
   ["downloads", "opencart", "3.0", "respok-oc3.ocmod.zip"],
@@ -345,7 +341,7 @@ export default defineConfig(({ mode }) => {
       brandPublicFiles(brand),
       brandIndexHtmlPlugin(brand),
       iranOnlyAssets(brand),
-      bootHints(),
+      bootHints(brand),
       precompress(),
       mode === "development" && componentTagger(),
       // Dev parity with nginx.conf.template: /widget/* assets (loader,

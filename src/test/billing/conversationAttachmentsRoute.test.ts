@@ -51,20 +51,15 @@ const sbMock = {
           return { data: state.isMember?.data ? { role: "agent", suspended_at: null } : null, error: state.isMember?.error ?? null };
         return { data: null, error: null };
       },
-      // Written when awaited, as the real client does; `.select()` answers the
-      // rows it changed.
-      update: (patch: Row) => {
-        let returning = false;
-        const write = {
-          eq: () => write,
-          select: () => { returning = true; return write; },
-          then: (ok: (r: { data: Row[] | null; error: null }) => unknown) => {
-            state.updates.push({ table, patch });
-            return Promise.resolve({ data: returning ? [{ id: state.attachmentRow?.id }] : null, error: null }).then(ok);
-          },
-        };
-        return write;
-      },
+      update: (patch: Row) => ({
+        eq: () => {
+          state.updates.push({ table, patch });
+          // The row is there: an update that asks for what it changed gets it.
+          return Object.assign(Promise.resolve({ data: null, error: null }), {
+            select: async () => ({ data: [{ id: state.attachmentRow?.id }], error: null }),
+          });
+        },
+      }),
     };
     return builder;
   },

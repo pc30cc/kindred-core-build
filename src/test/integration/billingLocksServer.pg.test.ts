@@ -19,7 +19,7 @@
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { createFullChainDatabase, type FullChainDatabase } from './fullChainDatabase';
 
@@ -256,6 +256,10 @@ suite('billing locks: server lock core, report and quote against the real chain'
     const kept = String((await one(`INSERT INTO public.conversations (workspace_id, status, assigned_to) VALUES ($1, 'open', $2) RETURNING id`, [ws, a1])).id);
     const released = await release.releaseLockedAgentChats(config, ws);
     expect(released).toEqual([open]);
+    // The thread says who lost it and why.
+    await vi.waitFor(async () => expect((await one(
+      `SELECT payload FROM public.conversation_events WHERE conversation_id = $1 AND event_type = 'unassigned'`, [open])).payload,
+    ).toMatchObject({ from: a2, to: null, method: 'seat_locked' }));
     expect((await one(`SELECT assigned_to FROM public.conversations WHERE id = $1`, [open])).assigned_to).toBeNull();
     expect((await one(`SELECT assigned_to FROM public.conversations WHERE id = $1`, [closed])).assigned_to).toBe(a2);
     expect((await one(`SELECT assigned_to FROM public.conversations WHERE id = $1`, [kept])).assigned_to).toBe(a1);

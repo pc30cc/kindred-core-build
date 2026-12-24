@@ -265,6 +265,8 @@ server {
 
     location /api/ {
         proxy_pass http://backend:3001;
+        # The backend's largest upload; nginx refuses everything above 1 MB by default.
+        client_max_body_size 50m;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

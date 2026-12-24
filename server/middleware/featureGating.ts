@@ -20,7 +20,7 @@ import { getTrustedGateWorkspaceId, isVisitorGateCaller } from './gateWorkspace.
 import { invalidateLocal, onInvalidate } from '../lib/cacheBus.js';
 import { selfHostBillingUnlimited } from '../lib/selfHostMode.js';
 
-interface EntitlementResult {
+export interface EntitlementResult {
   allowed: boolean;
   limit?: number;
   plan?: string;

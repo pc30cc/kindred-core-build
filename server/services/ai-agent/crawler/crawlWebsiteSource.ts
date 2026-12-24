@@ -196,7 +196,7 @@ export async function crawlWebsiteSource(
     }
 
     pagesRead += 1;
-    const ex = extractFromHtml(fetched.html, linkBase(fetched.html, fetched.finalUrl || url));
+    const ex = extractFromHtml(fetched.html, fetched.finalUrl || url);
     const contentHash = sha256Hex(ex.text);
     const lowText = ex.textLength < MIN_TEXT_LEN;
     const warning = lowText ? 'low_text_content_likely_csr' : null;
@@ -373,25 +373,6 @@ async function fetchPage(
     isUrlAllowed: (candidate) => isSameDomain(candidate, rootHost),
   });
   return { ok: result.ok, html: result.html, status: result.status, error: result.error, finalUrl: result.finalUrl };
-}
-
-/** How far into a page its `<base>` is looked for: it stands in the head. */
-const BASE_WITHIN = 64 * 1024;
-
-/**
- * What a page's relative links start from, as in a browser: its
- * `<base href>`, else the address that answered, after its redirects. The
- * page's own address is no base: it is kept without its closing slash, and
- * `install.html` on `/docs/` is not `/install.html`.
- */
-function linkBase(html: string, answeredAt: string): string {
-  const base = html.slice(0, BASE_WITHIN).match(/<base\s[^>]{0,2000}>/i)?.[0];
-  const href = base?.match(/\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i);
-  try {
-    return new URL((href?.[1] ?? href?.[2] ?? href?.[3] ?? '').trim(), answeredAt).toString();
-  } catch {
-    return answeredAt;
-  }
 }
 
 /**

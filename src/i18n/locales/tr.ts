@@ -1432,6 +1432,7 @@ const tr: TranslationKeys = {
     'timeline.method.member_removed': 'Operatör ekipten ayrıldı',
     'timeline.method.member_suspended': 'Operatör askıya alındı',
     'timeline.method.member_role_changed': 'Operatörün yeni rolü sohbet almıyor',
+    'timeline.method.seat_locked': 'Operatörün koltuğu plan nedeniyle duraklatıldı',
     'timeline.source.widget': 'Web sitesi sohbeti',
     'timeline.source.telegram': 'Telegram',
     'timeline.source.bale': 'Bale',

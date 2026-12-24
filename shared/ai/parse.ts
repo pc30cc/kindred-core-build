@@ -35,14 +35,31 @@ export function readProviderErrorMessage(value: unknown): string | undefined {
 }
 
 /**
+ * What only Gemini's `error.details` tell: the reason of a rejected key (its
+ * `status` is that of any invalid argument) and the id of a limit per day
+ * (its `status` is that of a limit per minute).
+ */
+function readGeminiErrorDetail(details: unknown): string | undefined {
+  for (const entry of asArray(details) || []) {
+    const detail = asRecord(entry);
+    if (detail?.reason === 'API_KEY_INVALID') return detail.reason;
+    for (const violation of asArray(detail?.violations) || []) {
+      const quotaId = asString(asRecord(violation)?.quotaId);
+      if (quotaId && /per_?day/i.test(quotaId)) return quotaId;
+    }
+  }
+  return undefined;
+}
+
+/**
  * The provider's own error code, as a string: OpenAI `error.code` (else
  * `error.type`), Anthropic `error.type`, Gemini `error.status` (its numeric
- * `error.code` is the HTTP status and is skipped).
+ * `error.code` is the HTTP status and is skipped) unless its details say more.
  */
 export function readProviderErrorCode(value: unknown): string | undefined {
   const err = asRecord(asRecord(value)?.error);
   if (!err) return undefined;
-  return asString(err.code) || asString(err.status) || asString(err.type) || undefined;
+  return readGeminiErrorDetail(err.details) || asString(err.code) || asString(err.status) || asString(err.type) || undefined;
 }
 
 /** OpenAI's `error.param` (the request field a 400 is about), when present. */
@@ -92,9 +109,18 @@ export function normalizeFinishReason(raw: unknown, hasToolCalls = false): Parse
 }
 
 interface ProviderUsage {
+  /** The whole prompt, its cached part included. */
   promptTokens: number;
+  /** Everything billed as output, hidden reasoning included. */
   completionTokens: number;
   totalTokens: number;
+  /** Of promptTokens, those the provider served from its cache (priced apart); absent when none. */
+  cachedInputTokens?: number;
+}
+
+function cachedPart(value: unknown): Pick<ProviderUsage, 'cachedInputTokens'> {
+  const cached = asNumber(value) || 0;
+  return cached > 0 ? { cachedInputTokens: cached } : {};
 }
 
 /** OpenAI (and OpenAI-compatible) `POST /chat/completions` success body. */
@@ -132,6 +158,8 @@ export function parseOpenAIChatCompletion(value: unknown): OpenAIChatCompletion 
       promptTokens: asNumber(usage?.prompt_tokens) || 0,
       completionTokens: asNumber(usage?.completion_tokens) || 0,
       totalTokens: asNumber(usage?.total_tokens) || 0,
+      // DeepSeek names it on its own (hit + miss = prompt_tokens).
+      ...cachedPart(asRecord(usage?.prompt_tokens_details)?.cached_tokens ?? usage?.prompt_cache_hit_tokens),
     },
   };
 }
@@ -207,8 +235,10 @@ export function parseGeminiGenerateContent(value: unknown): GeminiGenerateConten
     finishReason: normalizeFinishReason(candidate?.finishReason, toolCalls.length > 0),
     usage: {
       promptTokens: asNumber(meta?.promptTokenCount) || 0,
-      completionTokens: asNumber(meta?.candidatesTokenCount) || 0,
+      // Gemini counts thinking apart from the answer and bills both as output.
+      completionTokens: (asNumber(meta?.candidatesTokenCount) || 0) + (asNumber(meta?.thoughtsTokenCount) || 0),
       totalTokens: asNumber(meta?.totalTokenCount) || 0,
+      ...cachedPart(meta?.cachedContentTokenCount),
     },
   };
 }

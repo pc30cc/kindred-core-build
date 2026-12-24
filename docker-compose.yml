@@ -20,6 +20,9 @@ services:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:3001}
     ports:
       - "${FRONTEND_PORT:-80}:80"
+    environment:
+      # Where its nginx sends /api/. The container does not start without it.
+      - BACKEND_URL=${BACKEND_URL:-http://backend:3001}
     restart: unless-stopped
 
   backend:
@@ -44,6 +47,13 @@ services:
       - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-}
       - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY:-}
       - CORS_ORIGINS=${CORS_ORIGINS:-*}
+      # The dashboard's public URL, in the links of the account e-mails, while
+      # Super Admin → Domains has none.
+      - APP_BASE_URL=${APP_BASE_URL:-}
+      # Where the backend reads the widget's hashed file names (DEPLOYMENT.md §3).
+      - WIDGET_ASSET_BASE_URL=${WIDGET_ASSET_BASE_URL:-}
+      - WIDGET_MANIFEST_URL=${WIDGET_MANIFEST_URL:-}
+      - SESSION_SECRET=${SESSION_SECRET:-}
       # Empty (the default) keeps the in-process invitation worker on; 0
       # leaves delivery to the invitations-worker container below.
       - INVITATION_WORKER_INPROC=${INVITATION_WORKER_INPROC:-}
@@ -75,6 +85,16 @@ services:
       - GOOGLE_OAUTH_CLIENT_ID=${GOOGLE_OAUTH_CLIENT_ID:-}
       - GOOGLE_OAUTH_CLIENT_SECRET=${GOOGLE_OAUTH_CLIENT_SECRET:-}
       - GOOGLE_OAUTH_REDIRECT_URI=${GOOGLE_OAUTH_REDIRECT_URI:-}
+      # ── Email Inbox — Gmail (the same OAuth client) and Yahoo (optional) ──
+      # channels-worker below takes the client ids and secrets too: it
+      # refreshes the mailboxes' tokens itself. SELF_HOST_GUIDE.md.
+      - GOOGLE_GMAIL_OAUTH_REDIRECT_URI=${GOOGLE_GMAIL_OAUTH_REDIRECT_URI:-}
+      - GMAIL_PUBSUB_TOPIC=${GMAIL_PUBSUB_TOPIC:-}
+      - GMAIL_PUBSUB_PUSH_AUDIENCE=${GMAIL_PUBSUB_PUSH_AUDIENCE:-}
+      - GMAIL_PUBSUB_PUSH_SERVICE_ACCOUNT_EMAIL=${GMAIL_PUBSUB_PUSH_SERVICE_ACCOUNT_EMAIL:-}
+      - YAHOO_OAUTH_CLIENT_ID=${YAHOO_OAUTH_CLIENT_ID:-}
+      - YAHOO_OAUTH_CLIENT_SECRET=${YAHOO_OAUTH_CLIENT_SECRET:-}
+      - YAHOO_OAUTH_REDIRECT_URI=${YAHOO_OAUTH_REDIRECT_URI:-}
       # Centrifugo bootstrap defaults (optional — admin can also configure via UI).
       # When set, the backend can pre-populate the realtime provider config on first run.
       - CENTRIFUGO_WS_URL=${CENTRIFUGO_WS_URL:-ws://localhost:8000/connection/websocket}
@@ -107,6 +127,13 @@ services:
       - GENERIC_VERIFICATION_PEPPER=${GENERIC_VERIFICATION_PEPPER:-}
       - SELF_HOST_SEAT_LIMIT=${SELF_HOST_SEAT_LIMIT:-}
       - SELF_HOST_BILLING_MODE=${SELF_HOST_BILLING_MODE:-}
+      # ── Background writes; only `off` turns one off (SELF_HOST_GUIDE.md) ──
+      - OBSERVABILITY_REPORTING_TICKERS=${OBSERVABILITY_REPORTING_TICKERS:-}
+      - REALTIME_FAILOVER_TICKER=${REALTIME_FAILOVER_TICKER:-}
+      - PRODUCT_ANALYTICS_LOGGING=${PRODUCT_ANALYTICS_LOGGING:-}
+      - DELIVERY_DIAGNOSTICS_LOGGING=${DELIVERY_DIAGNOSTICS_LOGGING:-}
+      - COMPLIANCE_AUDIT_LOGGING=${COMPLIANCE_AUDIT_LOGGING:-}
+      - CHANNELS_WORKER_HEARTBEAT=${CHANNELS_WORKER_HEARTBEAT:-}
     volumes:
       # Persistent GeoIP data volume. The backend reads the .mmdb file from
       # /app/data (configured in Super Admin → Map & Geo) and the optional
@@ -126,7 +153,7 @@ services:
   # Configured via env vars; HMAC token signing shared with backend.
   # ─────────────────────────────────────────────────────────────────
   centrifugo:
-    image: centrifugo/centrifugo:v5
+    image: centrifugo/centrifugo:v5.4.5
     # No `--admin`: the admin UI is off. It used to ship enabled with a
     # published default password. Enable it (if ever) only behind a private
     # network, with CENTRIFUGO_ADMIN_PASSWORD / CENTRIFUGO_ADMIN_SECRET set.
@@ -142,22 +169,24 @@ services:
       # them rather than falling back to a public default from this file.
       # Generate each with: openssl rand -hex 32
       # Token signing — MUST match backend CENTRIFUGO_TOKEN_HMAC_SECRET.
-      - CENTRIFUGO_TOKEN_HMAC_SECRET_KEY=${CENTRIFUGO_TOKEN_HMAC_SECRET:?Set CENTRIFUGO_TOKEN_HMAC_SECRET in .env (openssl rand -hex 32)}
+      CENTRIFUGO_TOKEN_HMAC_SECRET_KEY: ${CENTRIFUGO_TOKEN_HMAC_SECRET:?Set CENTRIFUGO_TOKEN_HMAC_SECRET in .env (openssl rand -hex 32)}
       # Server-to-server API key — MUST match backend CENTRIFUGO_API_KEY.
-      - CENTRIFUGO_API_KEY=${CENTRIFUGO_API_KEY:?Set CENTRIFUGO_API_KEY in .env (openssl rand -hex 32)}
+      CENTRIFUGO_API_KEY: ${CENTRIFUGO_API_KEY:?Set CENTRIFUGO_API_KEY in .env (openssl rand -hex 32)}
       # Explicit browser origins (space-separated), e.g. https://app.example.com
       # — no `*` default.
-      - CENTRIFUGO_ALLOWED_ORIGINS=${CENTRIFUGO_ALLOWED_ORIGINS:?Set CENTRIFUGO_ALLOWED_ORIGINS in .env (your dashboard/widget origins, space-separated)}
-      - CENTRIFUGO_PRESENCE=true
-      - CENTRIFUGO_HISTORY_SIZE=50
-      - CENTRIFUGO_HISTORY_TTL=300s
-      - CENTRIFUGO_LOG_LEVEL=info
+      CENTRIFUGO_ALLOWED_ORIGINS: ${CENTRIFUGO_ALLOWED_ORIGINS:?Set CENTRIFUGO_ALLOWED_ORIGINS in .env (your dashboard/widget origins, space-separated)}
+      # Every channel is in the namespace `ws` or `vp` (buildChannelName(),
+      # server/services/realtime/types.ts); Centrifugo refuses a channel of a
+      # namespace it was not told about. The same value as
+      # docker-compose.centrifugo.yml, which says what each option is for.
+      CENTRIFUGO_NAMESPACES: >-
+        [{"name":"ws","presence":true,"join_leave":true,"force_push_join_leave":false,"history_size":50,"history_ttl":"300s","force_recovery":true,"allow_subscribe_for_client":false,"allow_publish_for_client":false,"allow_presence_for_client":false,"allow_history_for_client":false,"subscribe_for_anonymous":false},{"name":"vp","presence":true,"join_leave":false,"history_size":0,"allow_subscribe_for_client":false,"allow_publish_for_client":false,"allow_presence_for_client":false,"allow_history_for_client":false,"subscribe_for_anonymous":false}]
+      CENTRIFUGO_CLIENT_ANONYMOUS: "false"
+      # /health, for a check from outside: the image has no shell or wget, so
+      # there is no `healthcheck:` here (docker-compose.centrifugo.yml).
+      CENTRIFUGO_HEALTH: "true"
+      CENTRIFUGO_LOG_LEVEL: "info"
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8000/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
 
   # ─────────────────────────────────────────────────────────────────
   # Channels Gateway — public webhook ingress for Telegram.
@@ -201,6 +230,14 @@ services:
       - CORE_INTERNAL_BASE_URL=${CORE_INTERNAL_BASE_URL:-http://backend:3001}
       - CORE_INTERNAL_SECRET=${CORE_INTERNAL_SECRET:-}
       - PLUGIN_SECRETS_MASTER_KEY=${PLUGIN_SECRETS_MASTER_KEY:-}
+      # Gmail and Yahoo mailboxes: the same values as the backend's.
+      - GOOGLE_OAUTH_CLIENT_ID=${GOOGLE_OAUTH_CLIENT_ID:-}
+      - GOOGLE_OAUTH_CLIENT_SECRET=${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      - YAHOO_OAUTH_CLIENT_ID=${YAHOO_OAUTH_CLIENT_ID:-}
+      - YAHOO_OAUTH_CLIENT_SECRET=${YAHOO_OAUTH_CLIENT_SECRET:-}
+      - YAHOO_OAUTH_REDIRECT_URI=${YAHOO_OAUTH_REDIRECT_URI:-}
+      - CHANNELS_YAHOO_POLL_INTERVAL_MS=${CHANNELS_YAHOO_POLL_INTERVAL_MS:-}
+      - CHANNELS_WORKER_HEARTBEAT=${CHANNELS_WORKER_HEARTBEAT:-}
     restart: unless-stopped
     depends_on:
       - backend
@@ -234,6 +271,9 @@ services:
       - INVITATION_OTP_PEPPER=${INVITATION_OTP_PEPPER}
       - SELF_HOST_SEAT_LIMIT=${SELF_HOST_SEAT_LIMIT:-}
       - SELF_HOST_BILLING_MODE=${SELF_HOST_BILLING_MODE:-}
+      # The mail provider saved in Super Admin is encrypted under this key.
+      - PLUGIN_SECRETS_MASTER_KEY=${PLUGIN_SECRETS_MASTER_KEY:-}
+      - APP_BASE_URL=${APP_BASE_URL:-}
       - RESEND_API_KEY=${RESEND_API_KEY:-}
       - SENDGRID_API_KEY=${SENDGRID_API_KEY:-}
       - SMTP_HOST=${SMTP_HOST:-}

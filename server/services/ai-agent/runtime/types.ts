@@ -6,6 +6,9 @@ import type { AiAgentRuntimeConfig } from '../runtimeConfig.js';
 import type { ConversationState } from '../conversationState.js';
 import type { DetectedTopic } from '../topics/types.js';
 
+/** What the evaluators read of a detected topic. */
+export type RuntimeTopic = Pick<DetectedTopic, 'slug' | 'name'>;
+
 export interface RuntimeEvaluationContext {
   workspaceId: string;
   conversationId: string | null;
@@ -13,13 +16,14 @@ export interface RuntimeEvaluationContext {
   visitorText: string;
   inputLanguage: string;
   responseLanguage: string;
-  topTopic?: DetectedTopic | null;
-  detectedTopics: DetectedTopic[];
+  topTopic?: RuntimeTopic | null;
+  detectedTopics: RuntimeTopic[];
   settings: AgentSettings;
   runtimeConfig: AiAgentRuntimeConfig | null;
   conversationState: ConversationState | null;
   currentPageUrl?: string | null;
-  prechat?: Record<string, unknown> | null;
+  /** The visitor's contact, for the conditions on it. Null: not read, or not readable. */
+  prechat?: { email?: string | null } | null;
   answerStrategy?: { action?: string; confidence?: number; reason?: string | null } | null;
   /**
    * Precise reason behind the widget's online/offline availability state

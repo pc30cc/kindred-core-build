@@ -7,8 +7,9 @@
  * own fallback) and decides with the same strategy (answerStrategy.ts), so
  * the page never shows a handoff where the widget would have answered.
  * Nothing is written and no conversation exists: a preview is a
- * conversation's first turn, and unlike the runtime it always looks the
- * question up (retrievalDecision.ts skips the lookup only to save its cost).
+ * conversation's first turn. As in the runtime, plain small talk is not
+ * looked up (smallTalk.ts), and what a search nobody's topic asked for finds
+ * counts the same (retrievalDecision.ts).
  */
 import type { ServerConfig } from '../../config.js';
 import type { AgentSettings } from './settings.js';
@@ -17,7 +18,9 @@ import { decideStrategy, type StrategyDecision } from './answerStrategy.js';
 import { decideHandoff, resolveHandoffPolicy, resolveMaxAssistAttempts } from './handoffPolicy.js';
 import { isHumanRequest } from './runtimePolicy.js';
 import { detectInputLanguage } from './language.js';
-import { expandQuery } from './queryExpansion.js';
+import { detectTopics, expandQuery } from './queryExpansion.js';
+import { decideKnowledgeRetrieval, isBusinessEvidenceReason } from './retrievalDecision.js';
+import { isPlainSmallTalk } from './smallTalk.js';
 import { retrieveKnowledgeForRuntime } from './runtimeRetrieval.js';
 
 export type PreviewAction = 'answer' | 'handoff' | 'no_answer' | 'blocked';
@@ -31,6 +34,7 @@ export async function loadPreviewSources(
   config: ServerConfig,
   input: { workspaceId: string; question: string; locale: string; pageUrl?: string | null },
 ): Promise<PreviewSources> {
+  if (isPlainSmallTalk(input.question)) return { sources: [], hybridUsed: false };
   const { expanded } = expandQuery(input.question);
   const found = await retrieveKnowledgeForRuntime(config, {
     workspaceId: input.workspaceId,
@@ -43,6 +47,26 @@ export async function loadPreviewSources(
     pageContext: input.pageUrl ? { currentPageUrl: input.pageUrl } : null,
   });
   return { sources: found.sources, hybridUsed: found.hybridUsed };
+}
+
+/**
+ * What the runtime's retrieval stage tells the strategy about a conversation's
+ * first message. The test cases search for small talk too: what that finds
+ * counts as an open search's.
+ */
+export function firstTurnSignals(question: string, topicMatched: boolean): { businessSignalDetected: boolean; openSearch: boolean } {
+  const { reason } = decideKnowledgeRetrieval({
+    smallTalk: isPlainSmallTalk(question),
+    domainTopics: detectTopics(question),
+    addedTerms: [],
+    workspaceTopicSlugs: topicMatched ? ['matched'] : [],
+    pageContextAvailable: false,
+    pageContextReferenced: false,
+    followUp: false,
+    priorIntentDomainTopics: [],
+    priorTurnUsedBusinessKnowledge: false,
+  });
+  return { businessSignalDetected: isBusinessEvidenceReason(reason), openSearch: reason === 'open_question' || reason === 'no_business_signal' };
 }
 
 export interface PreviewDecision {
@@ -80,7 +104,7 @@ export function decidePreview(input: {
     sources: input.sources,
     clarificationAttemptCount: 0,
     hybridUsed: input.hybridUsed,
-    businessSignalDetected: input.topicMatched === true,
+    ...firstTurnSignals(question, input.topicMatched === true),
   });
   return {
     action: strategy.handoffRequired ? 'handoff' : strategy.decisionType === 'no_answer_silent' ? 'no_answer' : 'answer',

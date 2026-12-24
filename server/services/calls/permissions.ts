@@ -1,77 +1,63 @@
 /**
  * Phase 8C — Call-channel role permissions.
  *
- * Two-tier resolution:
- *   1. Platform default rows (workspace_id IS NULL).
- *   2. Workspace overrides (workspace_id = the workspace).
- *
- * The workspace row, when present, fully replaces the platform value
- * for that single (role_slug, permission_key) pair. Missing rows fall
- * back to a hard-coded conservative default (false). Cached for 30s
- * per workspace+role to keep the call hot path off the DB.
+ * Resolution, for each (role, key) of shared/callPermissions.ts:
+ *   0. A fixed cell: the owner and admins may always start, record and
+ *      transfer calls; a viewer never.
+ *   1. The workspace's row (workspace_id = the workspace).
+ *   2. The platform's row (workspace_id IS NULL).
+ *   3. The role's default.
+ * A role without a column (the other staff roles) is granted nothing. Cached
+ * for 30s per workspace+role to keep the call hot path off the DB.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import {
+  CALL_PERMISSION_KEYS,
+  defaultCallPermission,
+  fixedCallPermission,
+  isCallPermissionRole,
+  type CallActionKey,
+  type CallPermissionKey,
+} from '../../../shared/callPermissions.js';
 
-export type CallPermissionKey =
-  | 'can_start_audio_call'
-  | 'can_start_video_call'
-  | 'can_receive_audio_call'
-  | 'can_receive_video_call'
-  | 'can_record_calls'
-  | 'can_transfer_calls'
-  | 'can_join_queue_calls'
-  | 'can_manage_call_queue';
+export type { CallPermissionKey };
 
-export const ALL_CALL_PERMISSIONS: CallPermissionKey[] = [
-  'can_start_audio_call',
-  'can_start_video_call',
-  'can_receive_audio_call',
-  'can_receive_video_call',
-  'can_record_calls',
-  'can_transfer_calls',
-  'can_join_queue_calls',
-  'can_manage_call_queue',
-];
+export const ALL_CALL_PERMISSIONS: CallPermissionKey[] = [...CALL_PERMISSION_KEYS];
 
-export type RoleSlug = 'owner' | 'admin' | 'agent' | 'viewer';
+/** A `workspace_role` value. */
+export type RoleSlug = string;
 
 export type PermissionMap = Record<CallPermissionKey, boolean>;
 
-const HARD_DEFAULT: PermissionMap = {
-  can_start_audio_call: false,
-  can_start_video_call: false,
-  can_receive_audio_call: false,
-  can_receive_video_call: false,
-  can_record_calls: false,
-  can_transfer_calls: false,
-  can_join_queue_calls: false,
-  can_manage_call_queue: false,
-};
+function permissionMap(value: (key: CallPermissionKey) => boolean): PermissionMap {
+  return Object.fromEntries(CALL_PERMISSION_KEYS.map((key) => [key, value(key)])) as PermissionMap;
+}
+
+const NOTHING_GRANTED: PermissionMap = permissionMap(() => false);
 
 const CACHE_TTL_MS = 30_000;
 const cache = new Map<string, { value: PermissionMap; ts: number }>();
 
+// An id is the same workspace in capitals, as a caller may write it.
 function cacheKey(workspaceId: string, roleSlug: string): string {
-  return `${workspaceId}::${roleSlug}`;
+  return `${workspaceId.toLowerCase()}::${roleSlug}`;
 }
 
 export function invalidatePermissionCache(workspaceId?: string): void {
   if (!workspaceId) { cache.clear(); return; }
   for (const k of Array.from(cache.keys())) {
-    if (k.startsWith(`${workspaceId}::`)) cache.delete(k);
+    if (k.startsWith(cacheKey(workspaceId, ''))) cache.delete(k);
   }
 }
 
-/**
- * Resolve effective permissions for a single (workspace, role) pair.
- * Workspace rows override platform defaults; missing keys remain false.
- */
-export async function resolveRolePermissions(
+/** The role's permissions, or null when they could not be read. */
+async function readRolePermissions(
   config: ServerConfig,
   workspaceId: string,
   roleSlug: RoleSlug,
-): Promise<PermissionMap> {
+): Promise<PermissionMap | null> {
+  if (!isCallPermissionRole(roleSlug)) return { ...NOTHING_GRANTED };
   const key = cacheKey(workspaceId, roleSlug);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.ts < CACHE_TTL_MS) return hit.value;
@@ -82,43 +68,73 @@ export async function resolveRolePermissions(
     .select('permission_key, granted, workspace_id')
     .eq('role_slug', roleSlug)
     .or(`workspace_id.is.null,workspace_id.eq.${workspaceId}`);
+  // Never kept: the next request reads again.
+  if (error) return null;
 
-  const map: PermissionMap = { ...HARD_DEFAULT };
-  if (!error && Array.isArray(data)) {
-    // Apply platform defaults first.
-    for (const r of data) {
-      if (r.workspace_id === null && (ALL_CALL_PERMISSIONS as string[]).includes(r.permission_key)) {
-        (map as any)[r.permission_key] = !!r.granted;
-      }
-    }
-    // Workspace rows override.
-    for (const r of data) {
-      if (r.workspace_id === workspaceId && (ALL_CALL_PERMISSIONS as string[]).includes(r.permission_key)) {
-        (map as any)[r.permission_key] = !!r.granted;
-      }
-    }
-  }
-
-  // A read that failed denies this request only: it is never kept.
-  if (!error) cache.set(key, { value: map, ts: Date.now() });
+  const rows = (Array.isArray(data) ? data : []) as Array<{ permission_key: string; granted: boolean; workspace_id: string | null }>;
+  // The rows read are the platform's (no workspace) and this workspace's.
+  const rowOf = (permission: CallPermissionKey, platform: boolean) =>
+    rows.find((r) => r.permission_key === permission && (r.workspace_id === null) === platform);
+  const map = permissionMap((permission) => {
+    const row = rowOf(permission, false) ?? rowOf(permission, true);
+    return fixedCallPermission(roleSlug, permission)
+      ?? (row ? !!row.granted : defaultCallPermission(roleSlug, permission));
+  });
+  cache.set(key, { value: map, ts: Date.now() });
   return map;
 }
 
-/** Resolve permissions for the user's role inside a workspace. */
+/**
+ * Resolve effective permissions for a single (workspace, role) pair. A read
+ * that failed grants nothing, to this request only.
+ */
+export async function resolveRolePermissions(
+  config: ServerConfig,
+  workspaceId: string,
+  roleSlug: RoleSlug,
+): Promise<PermissionMap> {
+  return (await readRolePermissions(config, workspaceId, roleSlug)) ?? { ...NOTHING_GRANTED };
+}
+
+/**
+ * Resolve permissions for the user's role inside a workspace. `unreadable`:
+ * they could not be read, so nothing is granted and nothing was decided.
+ */
 export async function resolveUserCallPermissions(
   config: ServerConfig,
   workspaceId: string,
   userId: string,
-): Promise<PermissionMap & { role: RoleSlug | null }> {
+): Promise<PermissionMap & { role: RoleSlug | null; unreadable?: true }> {
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from('workspace_members')
     .select('role')
     .eq('workspace_id', workspaceId)
     .eq('user_id', userId)
     .maybeSingle();
+  if (error) return { ...NOTHING_GRANTED, role: null, unreadable: true };
   const role = (data?.role ?? null) as RoleSlug | null;
-  if (!role) return { ...HARD_DEFAULT, role: null };
-  const perms = await resolveRolePermissions(config, workspaceId, role);
+  if (!role) return { ...NOTHING_GRANTED, role: null };
+  const perms = await readRolePermissions(config, workspaceId, role);
+  if (!perms) return { ...NOTHING_GRANTED, role, unreadable: true };
   return { ...perms, role };
+}
+
+/**
+ * Why this member may not take a call action, as the answer to send, or null
+ * when they may. A platform admin holds no role here: the caller lets them
+ * through before asking.
+ */
+export async function callActionRefusal(
+  config: ServerConfig,
+  workspaceId: string,
+  userId: string,
+  action: CallActionKey,
+): Promise<{ status: 403 | 503; body: { error: string; permission?: CallActionKey; retryable?: true } } | null> {
+  const permissions = await resolveUserCallPermissions(config, workspaceId, userId);
+  // The owner and admins need no setting to be read.
+  if (permissions.role && fixedCallPermission(permissions.role, action)) return null;
+  if (permissions.unreadable) return { status: 503, body: { error: 'call_permissions_unavailable', retryable: true } };
+  if (permissions[action]) return null;
+  return { status: 403, body: { error: 'call_permission_denied', permission: action } };
 }

@@ -906,7 +906,11 @@
   "supportClosedColumnEmpty": "Conversations that end are kept here, with their rating.",
   "supportBackToCurrent": "Back to the current conversation",
   "supportReadOnly": "This conversation has ended — read only.",
-  "openFileBlocked": "This kind of file can run code, so it is not opened directly. Save it and check it first."
+  "openFileBlocked": "This kind of file can run code, so it is not opened directly. Save it and check it first.",
+  "unresolvedPlaceholderBody": "{placeholders} has no value here. Edit or remove it before sending.",
+  "callAlreadyJoined": "The visitor had just joined. Connecting…",
+  "previewColleague": "Colleague",
+  "sayNowNotAI": "The AI no longer handles this chat. Your text is still here to send yourself."
  },
  "fa": {
   "about": "درباره",
@@ -1815,7 +1819,11 @@
   "supportClosedColumnEmpty": "گفتگوهایی که پایان می‌یابند با امتیازشان اینجا می‌مانند.",
   "supportBackToCurrent": "بازگشت به گفتگوی فعلی",
   "supportReadOnly": "این گفتگو پایان یافته و فقط قابل خواندن است.",
-  "openFileBlocked": "این نوع فایل می‌تواند کد اجرا کند، پس مستقیم باز نمی‌شود. آن را ذخیره کنید و اول بررسی کنید."
+  "openFileBlocked": "این نوع فایل می‌تواند کد اجرا کند، پس مستقیم باز نمی‌شود. آن را ذخیره کنید و اول بررسی کنید.",
+  "unresolvedPlaceholderBody": "\u2066{placeholders}\u2069 اینجا مقداری ندارد. پیش از ارسال آن را ویرایش یا حذف کنید.",
+  "callAlreadyJoined": "بازدیدکننده همین حالا پیوست. در حال اتصال…",
+  "previewColleague": "همکار",
+  "sayNowNotAI": "این گفتگو دیگر دست هوش مصنوعی نیست. متن شما سر جایش است تا خودتان بفرستید."
  },
  "tr": {
   "about": "Hakkında",
@@ -2724,6 +2732,10 @@
   "supportClosedColumnEmpty": "Biten görüşmeler puanlarıyla burada kalır.",
   "supportBackToCurrent": "Geçerli görüşmeye dön",
   "supportReadOnly": "Bu görüşme bitti; yalnızca okunabilir.",
-  "openFileBlocked": "Bu tür bir dosya kod çalıştırabilir, bu yüzden doğrudan açılmaz. Kaydedip önce kontrol edin."
+  "openFileBlocked": "Bu tür bir dosya kod çalıştırabilir, bu yüzden doğrudan açılmaz. Kaydedip önce kontrol edin.",
+  "unresolvedPlaceholderBody": "{placeholders} burada bir değer almıyor. Göndermeden önce düzenleyin veya kaldırın.",
+  "callAlreadyJoined": "Ziyaretçi az önce katıldı. Bağlanılıyor…",
+  "previewColleague": "İş arkadaşı",
+  "sayNowNotAI": "Bu sohbet artık yapay zekâda değil. Metniniz duruyor, kendiniz gönderebilirsiniz."
  }
 }

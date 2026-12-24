@@ -1,8 +1,7 @@
 /**
- * An open SLO breach is bumped at most once per evaluation cycle,
- * cluster-wide. Every replica evaluates every 60s; counting each pass made
- * consecutive_breaches climb replica-count times a minute, so enforcement
- * rules gated on min_consecutive_breaches fired N times sooner.
+ * An open SLO breach counts the hours that missed the target: a bucket is
+ * read every minute, by every replica, until the next one exists, and counts
+ * once. A breach nothing measures any more ends.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { ServerConfig } from '../../config.js';
@@ -18,6 +17,8 @@ interface BreachRow {
 }
 
 let breach: BreachRow;
+let buckets: Row[];
+let enabled: boolean;
 const updates: Array<{ patch: Row; filters: Array<[string, unknown]> }> = [];
 
 function query(table: string) {
@@ -27,6 +28,10 @@ function query(table: string) {
     select: () => q,
     eq: (col: string, val: unknown) => {
       filters.push([col, val]);
+      return q;
+    },
+    in: (col: string, vals: unknown[]) => {
+      filters.push([col, vals[0]]);
       return q;
     },
     gte: () => q,
@@ -48,11 +53,11 @@ function query(table: string) {
         updates.push({ patch, filters: [...filters] });
         const matches = filters.every(([c, v]) => breach[c] === v);
         if (matches) Object.assign(breach, patch);
-        return resolve({ data: null, error: null });
+        return resolve({ data: matches ? [{ id: breach.id }] : [], error: null });
       }
       if (table === 'slo_definitions') {
         return resolve({
-          data: [{
+          data: !enabled ? [] : [{
             id: 'slo-1', slug: 'platform_uptime_24h', scope_type: 'platform', metric_key: 'uptime_pct',
             target_type: 'min', target_value: 99, window_seconds: 86400, enabled: true,
           }],
@@ -60,13 +65,10 @@ function query(table: string) {
         });
       }
       if (table === 'sla_reliability_hourly') {
-        return resolve({
-          data: [{ scope_type: 'platform', scope_key: 'platform', uptime_pct: 90, bucket_hour: new Date().toISOString() }],
-          error: null,
-        });
+        return resolve({ data: buckets, error: null });
       }
       if (table === 'slo_breach_events') {
-        return resolve({ data: [{ slo_id: 'slo-1', scope_type: 'platform', scope_key: 'platform' }], error: null });
+        return resolve({ data: [{ ...breach, slo_id: 'slo-1', scope_type: 'platform', scope_key: 'platform' }], error: null });
       }
       return resolve({ data: [], error: null });
     },
@@ -78,41 +80,60 @@ vi.mock('../../supabase.js', () => ({ getServiceClient: () => ({ from: (t: strin
 vi.mock('./metrics.js', () => ({ emitLog: () => undefined }));
 
 const cfg = {} as ServerConfig;
-const secondsAgo = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+const bucket = (hours: number) => ({ scope_type: 'platform', scope_key: 'platform', uptime_pct: 90, bucket_hour: hoursAgo(hours) });
 
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date('2026-09-26T10:00:00Z'));
+  vi.setSystemTime(new Date('2026-09-26T10:05:00Z'));
   updates.length = 0;
-  breach = { id: 'b-1', state: 'open', consecutive_breaches: 2, last_breach_at: secondsAgo(60) };
+  buckets = [bucket(1)];
+  enabled = true;
+  breach = { id: 'b-1', state: 'open', consecutive_breaches: 2, last_breach_at: hoursAgo(1), details: { bucket_hour: hoursAgo(2) } };
 });
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('SLO breach bump gate', () => {
-  it('bumps a breach last counted a cycle ago', async () => {
+describe('SLO breach count', () => {
+  it('counts a later hour that missed the target, once however often it is read', async () => {
     const { runSloEvaluation } = await import('./sloEvaluator.js');
-    const result = await runSloEvaluation(cfg);
-    expect(result.bumped).toBe(1);
+    expect((await runSloEvaluation(cfg)).bumped).toBe(1);
+    expect(breach).toMatchObject({ consecutive_breaches: 3, details: { bucket_hour: hoursAgo(1) } });
+
+    vi.advanceTimersByTime(60_000);
+    expect((await runSloEvaluation(cfg)).bumped).toBe(0);
+    expect(updates).toHaveLength(1);
     expect(breach.consecutive_breaches).toBe(3);
   });
 
-  it('does not bump — or write — a breach another replica already counted this cycle', async () => {
-    breach.last_breach_at = secondsAgo(20);
-    const { runSloEvaluation } = await import('./sloEvaluator.js');
-    const result = await runSloEvaluation(cfg);
-    expect(result.bumped).toBe(0);
-    expect(updates).toHaveLength(0);
-    expect(breach.consecutive_breaches).toBe(2);
-  });
-
-  it('two replicas passing the gate together bump once', async () => {
+  it('two replicas reading the breach together count the hour once', async () => {
     const { runSloEvaluation } = await import('./sloEvaluator.js');
     await Promise.all([runSloEvaluation(cfg), runSloEvaluation(cfg)]);
     expect(breach.consecutive_breaches).toBe(3);
     // Both conditioned their write on the count they read.
     expect(updates.every((u) => u.filters.some(([c, v]) => c === 'consecutive_breaches' && v === 2))).toBe(true);
+  });
+});
+
+describe('an SLO breach nothing measures', () => {
+  it('stays open while its last reading is a current one, and ends after', async () => {
+    buckets = [];
+    const { runSloEvaluation } = await import('./sloEvaluator.js');
+    breach.last_breach_at = hoursAgo(2.9);
+    expect((await runSloEvaluation(cfg)).resolved).toBe(0);
+    expect(updates).toHaveLength(0);
+
+    breach.last_breach_at = hoursAgo(3.1);
+    expect((await runSloEvaluation(cfg)).resolved).toBe(1);
+    expect(breach).toMatchObject({ state: 'resolved', consecutive_breaches: 2 });
+  });
+
+  it('ends with its SLO\'s switch', async () => {
+    enabled = false;
+    const { runSloEvaluation } = await import('./sloEvaluator.js');
+    expect((await runSloEvaluation(cfg)).resolved).toBe(1);
+    expect(breach.state).toBe('resolved');
   });
 });

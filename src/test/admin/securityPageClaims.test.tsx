@@ -42,6 +42,16 @@ describe.each(['en', 'fa', 'tr'] as const)('Super Admin → Security, %s', (lang
     expect(container.textContent).not.toMatch(/captcha|کپچا/i);
   });
 
+  it('names both thresholds of the detection that logs a busy address', () => {
+    const middleware = readFileSync('server/middleware/security.ts', 'utf8');
+    const limit = (name: string) => Number(new RegExp(`const ${name} = (\\d+)`).exec(middleware)?.[1]);
+    const text = textOf(lang, 'admin.security.config.detectionLimit') + textOf(lang, 'admin.security.config.globalLimit');
+    const digits = text.replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/[.,٬]/g, '');
+    for (const name of ['ABUSE_THRESHOLD', 'ABUSE_THRESHOLD_CREDENTIALED']) {
+      expect(digits.match(new RegExp(`(?<!\\d)${limit(name)}(?!\\d)`, 'g')), name).toHaveLength(2);
+    }
+  });
+
   it('Providers → Captcha says its settings are not used yet', () => {
     expect(textOf(lang, 'adminProviders.types.captcha.desc')).toMatch({ en: /Not used yet/, fa: /هنوز/, tr: /Henüz/ }[lang]);
   });

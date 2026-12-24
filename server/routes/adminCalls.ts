@@ -5,13 +5,19 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
-import { insertAuditLogRows } from '../services/auditLog.js';
+import { insertAuditLogRows, recordAudit } from '../services/auditLog.js';
 import {
   loadCallControlPlane,
   saveCallControlPlane,
   type CallProviderId,
 } from '../services/calls/controlPlane.js';
 import { ALL_CALL_PERMISSIONS, invalidatePermissionCache } from '../services/calls/permissions.js';
+import {
+  CALL_PERMISSION_ROLES,
+  defaultCallPermission,
+  fixedCallPermission,
+  type CallPermissionKey,
+} from '../../shared/callPermissions.js';
 import { getServiceClient } from '../supabase.js';
 import {
   getCallNetworkBundle,
@@ -447,10 +453,11 @@ adminCallsRouter.post('/livekit/test', async (req, res) => {
 
 // ────────────────────────────────────────────────────────────────────────
 // Phase 8C — Platform-default role permissions (workspace_id IS NULL).
-// Reads return the full default matrix (4 roles × 8 perms). Writes upsert
-// a single (role_slug, permission_key) row.
+// Reads return the full default matrix (every role × permission of
+// shared/callPermissions.ts). Writes upsert a single (role_slug,
+// permission_key) row; a fixed cell takes none.
 // ────────────────────────────────────────────────────────────────────────
-const ROLES = ['owner', 'admin', 'agent', 'viewer'] as const;
+const ROLES = CALL_PERMISSION_ROLES;
 
 adminCallsRouter.get('/role-permissions', async (req, res) => {
   const config: ServerConfig = (req as unknown as AdminRequest).serverConfig;
@@ -464,11 +471,12 @@ adminCallsRouter.get('/role-permissions', async (req, res) => {
   const matrix: Record<string, Record<string, boolean>> = {};
   for (const r of ROLES) {
     matrix[r] = {};
-    for (const p of ALL_CALL_PERMISSIONS) matrix[r][p] = false;
+    for (const p of ALL_CALL_PERMISSIONS) matrix[r][p] = fixedCallPermission(r, p) ?? defaultCallPermission(r, p);
   }
   for (const row of data ?? []) {
-    if (matrix[row.role_slug] && (ALL_CALL_PERMISSIONS as string[]).includes(row.permission_key)) {
-      matrix[row.role_slug][row.permission_key] = !!row.granted;
+    const permission = row.permission_key as CallPermissionKey;
+    if (matrix[row.role_slug] && ALL_CALL_PERMISSIONS.includes(permission) && fixedCallPermission(row.role_slug, permission) === null) {
+      matrix[row.role_slug][permission] = !!row.granted;
     }
   }
   res.json({ matrix, roles: ROLES, permissions: ALL_CALL_PERMISSIONS });
@@ -483,6 +491,9 @@ const rolePermPatchSchema = z.object({
 adminCallsRouter.put('/role-permissions', async (req, res) => {
   try {
     const body = rolePermPatchSchema.parse(req.body);
+    if (fixedCallPermission(body.role_slug, body.permission_key as CallPermissionKey) !== null) {
+      return res.status(400).json({ error: 'permission_fixed' });
+    }
     const config: ServerConfig = (req as unknown as AdminRequest).serverConfig;
     const sb = getServiceClient(config);
     // Upsert by (workspace_id IS NULL, role_slug, permission_key). Because
@@ -675,7 +686,7 @@ adminCallsRouter.post('/recordings/legal-hold/bulk', async (req, res) => {
       const rows = succeeded.map((id) => {
         const p = priorById.get(id);
         const wsId =
-          p?.call_sessions?.workspace_id ?? '00000000-0000-0000-0000-000000000000';
+          p?.call_sessions?.workspace_id ?? null;
         return {
           action,
           entity_type: 'call_recording',
@@ -687,7 +698,7 @@ adminCallsRouter.post('/recordings/legal-hold/bulk', async (req, res) => {
         };
       });
       if (rows.length > 0) {
-        await insertAuditLogRows(config, sb, rows).then(() => {}, () => {});
+        await recordAudit(config, sb, rows);
       }
     }
   }
@@ -730,8 +741,8 @@ adminCallsRouter.post('/recordings/:id/legal-hold', async (req, res) => {
   // Deleted by the janitor since it was read: no hold to report.
   if (!updated?.length) return res.status(404).json({ error: 'not_found' });
 
-  const wsId = priorRow.call_sessions?.workspace_id ?? '00000000-0000-0000-0000-000000000000';
-  await insertAuditLogRows(config, sb, {
+  const wsId = priorRow.call_sessions?.workspace_id ?? null;
+  await recordAudit(config, sb, {
     action: parsed.data.enabled ? 'call_recording.legal_hold.enable' : 'call_recording.legal_hold.disable',
     entity_type: 'call_recording',
     entity_id: id,
@@ -739,7 +750,7 @@ adminCallsRouter.post('/recordings/:id/legal-hold', async (req, res) => {
     workspace_id: wsId,
     old_value: { legal_hold: !!priorRow.legal_hold },
     new_value: { legal_hold: parsed.data.enabled, reason: parsed.data.reason ?? null },
-  }).then(() => {}, () => {});
+  });
 
   res.json({ id, legal_hold: parsed.data.enabled });
 });
@@ -1019,30 +1030,24 @@ adminCallsRouter.post('/recordings/:id/retention-override', async (req, res) => 
   // Deleted by the janitor since it was read: nothing was extended.
   if (!updated?.length) return res.status(404).json({ error: 'not_found' });
 
-  const wsId = priorRow.call_sessions?.workspace_id ?? '00000000-0000-0000-0000-000000000000';
-  await sb
-    .from('audit_logs')
-    .insert({
-      action: 'call_recording.retention.override',
-      entity_type: 'call_recording',
-      entity_id: id,
-      user_id: (req as unknown as AdminRequest).adminUser?.id ?? null,
-      workspace_id: wsId,
-      old_value: {
-        retention_policy: priorRow.retention_policy ?? null,
-        retention_expires_at: priorRow.retention_expires_at ?? null,
-      },
-      new_value: {
-        mode: parsed.data.mode,
-        retention_policy: nextPolicy,
-        retention_expires_at: nextExpiresAt,
-        reason: parsed.data.reason ?? null,
-      },
-    })
-    .then(
-      () => {},
-      () => {},
-    );
+  const wsId = priorRow.call_sessions?.workspace_id ?? null;
+  await recordAudit(config, sb, {
+    action: 'call_recording.retention.override',
+    entity_type: 'call_recording',
+    entity_id: id,
+    user_id: (req as unknown as AdminRequest).adminUser?.id ?? null,
+    workspace_id: wsId,
+    old_value: {
+      retention_policy: priorRow.retention_policy ?? null,
+      retention_expires_at: priorRow.retention_expires_at ?? null,
+    },
+    new_value: {
+      mode: parsed.data.mode,
+      retention_policy: nextPolicy,
+      retention_expires_at: nextExpiresAt,
+      reason: parsed.data.reason ?? null,
+    },
+  });
 
   res.json({
     id,
@@ -1134,27 +1139,24 @@ adminCallsRouter.post('/recordings/:id/retention-restore', async (req, res) => {
   if (updErr) return res.status(500).json({ error: updErr.message });
   if (!updated?.length) return res.status(404).json({ error: 'not_found' });
 
-  await sb
-    .from('audit_logs')
-    .insert({
-      action: 'call_recording.retention.restore',
-      entity_type: 'call_recording',
-      entity_id: id,
-      user_id: (req as unknown as AdminRequest).adminUser?.id ?? null,
-      workspace_id: wsId,
-      old_value: {
-        retention_policy: currentPolicy,
-        retention_expires_at: priorRow.retention_expires_at ?? null,
-      },
-      new_value: {
-        retention_policy: nextPolicy,
-        retention_expires_at: nextExpiresAt,
-        inherited_source: eff.source,
-        inherited_days: eff.days,
-        reason: parsed.data.reason ?? null,
-      },
-    })
-    .then(() => {}, () => {});
+  await recordAudit(config, sb, {
+    action: 'call_recording.retention.restore',
+    entity_type: 'call_recording',
+    entity_id: id,
+    user_id: (req as unknown as AdminRequest).adminUser?.id ?? null,
+    workspace_id: wsId,
+    old_value: {
+      retention_policy: currentPolicy,
+      retention_expires_at: priorRow.retention_expires_at ?? null,
+    },
+    new_value: {
+      retention_policy: nextPolicy,
+      retention_expires_at: nextExpiresAt,
+      inherited_source: eff.source,
+      inherited_days: eff.days,
+      reason: parsed.data.reason ?? null,
+    },
+  });
 
   res.json({
     id,
@@ -1251,27 +1253,24 @@ adminCallsRouter.post('/recordings/:id/retention-adopt', async (req, res) => {
   if (updErr) return res.status(500).json({ error: updErr.message });
   if (!updated?.length) return res.status(404).json({ error: 'not_found' });
 
-  await sb
-    .from('audit_logs')
-    .insert({
-      action: 'call_recording.retention.adopt',
-      entity_type: 'call_recording',
-      entity_id: id,
-      user_id: (req as unknown as AdminRequest).adminUser?.id ?? null,
-      workspace_id: wsId,
-      old_value: {
-        retention_policy: currentPolicy,
-        retention_expires_at: null,
-      },
-      new_value: {
-        retention_policy: nextPolicy,
-        retention_expires_at: nextExpiresAt,
-        inherited_source: eff.source,
-        inherited_days: eff.days,
-        reason: parsed.data.reason ?? null,
-      },
-    })
-    .then(() => {}, () => {});
+  await recordAudit(config, sb, {
+    action: 'call_recording.retention.adopt',
+    entity_type: 'call_recording',
+    entity_id: id,
+    user_id: (req as unknown as AdminRequest).adminUser?.id ?? null,
+    workspace_id: wsId,
+    old_value: {
+      retention_policy: currentPolicy,
+      retention_expires_at: null,
+    },
+    new_value: {
+      retention_policy: nextPolicy,
+      retention_expires_at: nextExpiresAt,
+      inherited_source: eff.source,
+      inherited_days: eff.days,
+      reason: parsed.data.reason ?? null,
+    },
+  });
 
   res.json({
     id,

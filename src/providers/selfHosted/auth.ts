@@ -57,7 +57,15 @@ function notify(session: AuthSession | null) {
   for (const l of listeners) l(session);
 }
 
-async function postJson(path: string, body: unknown): Promise<{ ok: boolean; status: number; json: any }> {
+/** What is read of an auth route's answer. */
+interface AuthAnswer {
+  error?: string;
+  passwordSetupRequired?: boolean;
+  sessionToken?: string;
+  user?: BackendUser | null;
+}
+
+async function postJson(path: string, body: unknown): Promise<{ ok: boolean; status: number; json: AuthAnswer }> {
   const res = await authFetch(`${API_BASE}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -127,7 +135,7 @@ export const selfHostedAuthProvider: AuthProvider = {
   async signOut() {
     let ok: boolean;
     let status: number;
-    let json: any;
+    let json: AuthAnswer;
     try {
       const res = await authFetch(`${API_BASE}/api/auth/logout`, { method: 'POST' });
       ok = res.ok;
@@ -150,20 +158,17 @@ export const selfHostedAuthProvider: AuthProvider = {
     return { error: null };
   },
 
+  // Null only when the server answered that nobody is signed in. A failure
+  // (no network, a restart, a rate limit) throws: it says nothing about the
+  // session, and AuthContext asks again. The stored token stays put.
   async getSession() {
-    try {
-      // Native: make sure the Keychain token is loaded before the first
-      // authenticated request of the launch.
-      await hydrateMobileSession();
-      const res = await authFetch(`${API_BASE}/api/auth/session`, { cache: 'no-store' });
-      // A transport/HTTP failure is NOT a logout: the stored token stays put
-      // and the next attempt (or a later app launch) can succeed.
-      if (!res.ok) return null;
-      const body = await res.json();
-      return mapSession(body?.user);
-    } catch {
-      return null;
-    }
+    // Native: make sure the Keychain token is loaded before the first
+    // authenticated request of the launch.
+    await hydrateMobileSession();
+    const res = await authFetch(`${API_BASE}/api/auth/session`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`Session check failed (HTTP ${res.status})`);
+    const body = await res.json();
+    return mapSession(body?.user);
   },
 
   async currentUserId() {

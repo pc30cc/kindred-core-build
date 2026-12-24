@@ -19,7 +19,7 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
-import { insertAuditLogRows } from '../services/auditLog.js';
+import { recordAudit } from '../services/auditLog.js';
 import { getServiceClient } from '../supabase.js';
 import { getMapGeoSettings, patchMapGeoSettings } from '../services/geo/settings.js';
 import { checkMaxmindLocalHealth, lookupMaxmindLocal } from '../services/geo/maxmindLocal.js';
@@ -129,14 +129,14 @@ mapGeoRouter.put('/settings', async (req, res) => {
     const merged = await patchMapGeoSettings(config, patch);
     // Audit
     const sb = getServiceClient(config);
-    await insertAuditLogRows(config, sb, {
+    await recordAudit(config, sb, {
       action: 'map_geo.settings.update',
       entity_type: 'app_runtime_config',
       entity_id: null,
       user_id: adminIdOf(req),
-      workspace_id: '00000000-0000-0000-0000-000000000000',
+      workspace_id: null,
       new_value: { keys: Object.keys(patch) },
-    }).then(() => {}, () => {});
+    });
     const safe = {
       ...merged,
       maxmind_update: { ...merged.maxmind_update, license_key: merged.maxmind_update.license_key ? '••••••••' : '' },
@@ -234,13 +234,13 @@ mapGeoRouter.post('/maxmind/run-update', async (req, res) => {
   const config: ServerConfig = serverConfigOf(req);
   const settings = await getMapGeoSettings(config);
   const sb = getServiceClient(config);
-  await insertAuditLogRows(config, sb, {
+  await recordAudit(config, sb, {
     action: 'map_geo.maxmind.update_requested',
     entity_type: 'app_runtime_config',
     user_id: adminIdOf(req),
-    workspace_id: '00000000-0000-0000-0000-000000000000',
+    workspace_id: null,
     new_value: { edition_id: settings.maxmind_update.edition_id },
-  }).then(() => {}, () => {});
+  });
 
   // Runs the same code path as the ticker: leased, atomic, validated.
   // Credentials never appear in the response or the audit payload.

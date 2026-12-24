@@ -124,11 +124,9 @@ async function sweepLockExports(config: ServerConfig): Promise<void> {
 
 /** Is the failed deletion of this export in the audit log already? Unread counts as yes: the next run asks again. */
 async function purgeFailureRecorded(config: ServerConfig, row: ExpiredJobRow): Promise<boolean> {
-  if (!row.workspace_id) return false; // writePrivacyAudit writes nothing for these
-  const { data, error } = await getServiceClient(config)
-    .from('audit_logs')
-    .select('id')
-    .eq('workspace_id', row.workspace_id)
+  const recorded = getServiceClient(config).from('audit_logs').select('id');
+  // A person's own export is no workspace's.
+  const { data, error } = await (row.workspace_id ? recorded.eq('workspace_id', row.workspace_id) : recorded.is('workspace_id', null))
     .eq('entity_type', 'privacy_job')
     .eq('entity_id', row.id)
     .eq('action', 'privacy.export.expired_purge_failed')

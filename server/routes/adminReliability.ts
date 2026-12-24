@@ -79,11 +79,17 @@ adminReliabilityRouter.get('/business', async (req, res) => {
       .range(from, to), 5000);
     if (error) return res.status(500).json({ error: error.message });
     const rows = data || [];
+    // Unanswered and stale are what a workspace had open when its hour was
+    // rolled up, not what happened in that hour: the newest row says it. The
+    // rows are newest first.
+    const newest = new Map<unknown, Record<string, unknown>>();
+    for (const row of rows) if (!newest.has(row.workspace_id)) newest.set(row.workspace_id, row);
+    const current = [...newest.values()];
     const summary = {
       new_conversations: sum(rows.map((r) => Number(r.new_conversations))),
       resolved_conversations: sum(rows.map((r) => Number(r.resolved_conversations))),
-      unanswered_conversations: sum(rows.map((r) => Number(r.unanswered_conversations))),
-      stale_open_conversations: sum(rows.map((r) => Number(r.stale_open_conversations))),
+      unanswered_conversations: sum(current.map((r) => Number(r.unanswered_conversations))),
+      stale_open_conversations: sum(current.map((r) => Number(r.stale_open_conversations))),
       messages_sent: sum(rows.map((r) => Number(r.messages_sent))),
       avg_first_response_p50: avg(
         rows.map((r) => Number(r.first_response_time_p50)).filter((n: number) => n > 0),
@@ -165,10 +171,16 @@ adminReliabilityRouter.post('/rollup', async (req, res) => {
     const sb = getServiceClient(config);
     const sla = await sb.rpc('sla_reliability_rollup_and_prune');
     const biz = await sb.rpc('business_metrics_rollup_and_prune');
+    // A function that fails says so in `error`, it does not throw.
+    const failures = [
+      sla.error && `SLA: ${sla.error.message}`,
+      biz.error && `Business: ${biz.error.message}`,
+    ].filter(Boolean);
+    if (failures.length > 0) return res.status(500).json({ error: failures.join('; ') });
     res.json({
       ok: true,
-      sla: sla.error ? { error: sla.error.message } : sla.data,
-      business: biz.error ? { error: biz.error.message } : biz.data,
+      sla: sla.data,
+      business: biz.data,
       // workspace_health_snapshot_compute() no longer exists; the key is kept
       // so the admin client's response shape is unchanged.
       health: null,

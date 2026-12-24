@@ -8,7 +8,7 @@ import { toast } from '@/hooks/use-toast';
 import { Play, Download, Link as LinkIcon, Mic, Video, AlertCircle } from 'lucide-react';
 import { RecordingTimeline } from '@/components/recordings/RecordingTimeline';
 import { formatDateTime } from '@/lib/date';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { isVideoRecording, recordingTypeLabel } from '@/features/calls/callLabels';
 import { LoadMoreRow } from '@/features/calls/callCenterUi';
 
@@ -48,10 +48,10 @@ function RecordingRow({
     try {
       const r = await callCenterApi.mintCallRecordingPlaybackToken(workspaceId, rec.call_id, rec.id);
       setUrl(r.url);
-    } catch (e: any) {
+    } catch (e) {
       toast({
         title: t('callCenter.calls.loadPlayback'),
-        description: e?.message || 'token_mint_failed',
+        description: (e as Error)?.message || 'token_mint_failed',
         variant: 'destructive',
       });
     } finally {
@@ -67,10 +67,10 @@ function RecordingRow({
       const a = document.createElement('a');
       a.href = r.url; a.rel = 'noopener';
       document.body.appendChild(a); a.click(); a.remove();
-    } catch (e: any) {
+    } catch (e) {
       toast({
         title: t('callCenter.calls.download'),
-        description: e?.message || 'token_mint_failed',
+        description: (e as Error)?.message || 'token_mint_failed',
         variant: 'destructive',
       });
     } finally {
@@ -88,10 +88,10 @@ function RecordingRow({
         title: t('callCenter.calls.shareLinkCopied'),
         description: t('callCenter.calls.shareLinkDesc'),
       });
-    } catch (e: any) {
+    } catch (e) {
       toast({
         title: t('callCenter.calls.shareLinkFailed'),
-        description: e?.message || 'token_mint_failed',
+        description: (e as Error)?.message || 'token_mint_failed',
         variant: 'destructive',
       });
     }
@@ -202,7 +202,7 @@ export default function RecordingsPage() {
             className="h-7 text-xs"
             onClick={() => setFilter(f)}
           >
-            {t(`callCenter.recordingsPage.filters.${f}` as any)}
+            {t(`callCenter.recordingsPage.filters.${f}` as TranslationKey)}
           </Button>
         ))}
       </div>

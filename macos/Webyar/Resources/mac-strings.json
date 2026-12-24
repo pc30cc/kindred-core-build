@@ -1,5 +1,6 @@
 {
  "en": {
+  "emailDraftKeptNew": "Your new email is kept. Choose “New email” to see it again.",
   "jumpToLatest": "Jump to the latest message",
   "startWithWindows": "Open at login",
   "startWithWindowsHint": "Opens quietly in the menu bar when you log in to your Mac.",
@@ -85,6 +86,7 @@
   "inboxNoAccessBody": "Your role in this workspace does not answer chats. If it should, ask the owner to add you to the team."
  },
  "fa": {
+  "emailDraftKeptNew": "ایمیل تازهٔ شما نگه داشته شد. برای دیدن آن، «ایمیل تازه» را بزنید.",
   "jumpToLatest": "رفتن به آخرین پیام",
   "startWithWindows": "باز شدن هنگام ورود به مک",
   "startWithWindowsHint": "هنگام ورود به مک، بی‌صدا در نوار منو باز می‌شود.",
@@ -170,6 +172,7 @@
   "inboxNoAccessBody": "نقش شما در این فضای کاری پاسخ‌گویی به گفتگوها نیست. اگر باید پاسخ دهید، از مالک بخواهید شما را به تیم اضافه کند."
  },
  "tr": {
+  "emailDraftKeptNew": "Yeni e-postanız saklandı. Yeniden görmek için “Yeni e-posta” düğmesine basın.",
   "jumpToLatest": "En son mesaja git",
   "startWithWindows": "Oturum açıldığında başlat",
   "startWithWindowsHint": "Mac’inize giriş yaptığınızda menü çubuğunda sessizce açılır.",

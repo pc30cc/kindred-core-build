@@ -26,6 +26,10 @@ export type RuntimeReason =
   | 'max_replies_reached'
   | 'rate_limited'
   | 'human_request'
+  // A rule, a trigger or a workflow handed the chat off (engine/runtimeDecisionStage.ts).
+  | 'routing_handoff'
+  | 'trigger_handoff'
+  | 'workflow_handoff'
   | 'ok';
 
 export interface RuntimeDecision {

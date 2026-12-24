@@ -4,13 +4,13 @@ using Xunit;
 
 namespace Webyar.Core.Tests;
 
-/// <summary>The mailbox's one composer (MailComposer) and what a send leaves in it.</summary>
+/// <summary>The mailbox's one composer (MailComposer), what a send leaves in it, and the mails that did not go out (UnsentMail).</summary>
 public class MailComposerTests
 {
     [Fact]
     public void ASendSettlesOnlyTheDraftItWasFor()
     {
-        var composer = new MailComposer<string>();
+        var composer = new MailComposer();
         composer.Turn();
         var sent = composer.Current;
         Assert.True(composer.Holds(sent));
@@ -22,14 +22,33 @@ public class MailComposerTests
     [Fact]
     public void UnsentTextWaitsForItsOwnThread()
     {
-        var composer = new MailComposer<string>();
-        composer.Keep("a", "for a");
-        composer.Keep(null, "new mail");
-        Assert.Null(composer.Take("b"));
-        Assert.Equal("for a", composer.Take("a"));
-        Assert.Null(composer.Take("a"));
-        Assert.Equal("new mail", composer.Take(null));
-        Assert.Null(composer.Take(null));
+        var unsent = new UnsentMail<string>();
+        unsent.Keep("w1", "a", "for a");
+        unsent.Keep("w1", null, "new mail");
+        Assert.Null(unsent.Take("w1", "b"));
+        Assert.Equal("for a", unsent.Take("w1", "a"));
+        Assert.Null(unsent.Take("w1", "a"));
+        Assert.Equal("new mail", unsent.Take("w1", null));
+        Assert.Null(unsent.Take("w1", null));
+    }
+
+    [Fact]
+    public void UnsentMailIsTheSessionsNotAPages()
+    {
+        // A page left while its mail is on its way, and the one opened next, share it.
+        var unsent = new UnsentMail<string>();
+        unsent.Keep("w1", null, "first");
+        unsent.Keep("w1", null, "second");
+        // Another workspace's mailbox does not offer it.
+        Assert.Null(unsent.Take("w2", null));
+        // Two new mails that both failed are both there, one after the other.
+        Assert.Equal("first", unsent.Take("w1", null));
+        Assert.Equal("second", unsent.Take("w1", null));
+        Assert.Null(unsent.Take("w1", null));
+
+        unsent.Keep("w1", "a", "written before sign-out");
+        unsent.Clear();
+        Assert.Null(unsent.Take("w1", "a"));
     }
 
     [Theory]

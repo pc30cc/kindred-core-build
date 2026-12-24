@@ -205,6 +205,8 @@ vi.mock('../../../server/routes/widgetAttachments.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/routes/widgetAttachments.js')>()),
   widgetAttachmentsRouter: express.Router(),
   attachUploadedFileToMessage: async () => true,
+  // The message's file is a stand-in here: sendable, as its bind above answers.
+  visitorFileSendable: async () => true,
   enrichMessagesWithAttachments: async (_c: unknown, _w: string, m: unknown[]) => m,
   enrichMessagesWithReplyTo: async (_c: unknown, _id: string, m: unknown[]) => m,
 }));
@@ -496,6 +498,15 @@ describe('widgetapi-10 — the widget’s call queue', () => {
     expect((await call('POST', '/api/widget/call-queue/enqueue', { channel: 'audio', conversation_id: mine.id })).status).toBe(200);
     expect(state.queue[0]).toMatchObject({ conversationId: mine.id });
     expect(state.queue[0].visitorSessionId).not.toBe(VISITOR);
+  });
+
+  it('a long page address or title is cut, never a refused call', async () => {
+    const page_url = `https://shop.example.com/?q=${'a'.repeat(4000)}`;
+    // Between characters: half an emoji is text the database refuses.
+    const page_title = `${'t'.repeat(511)}\u{1F600}${'t'.repeat(400)}`;
+    const made = await call('POST', '/api/widget/call-queue/enqueue', { channel: 'audio', page_url, page_title });
+    expect(made.status).toBe(200);
+    expect(state.queue[0]).toMatchObject({ metadata: { page_url: page_url.slice(0, 2048), page_title: 't'.repeat(511) } });
   });
 
   it('cancel: only the visitor whose entry it is', async () => {

@@ -22,7 +22,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { retrieveSources, type RetrievedSource } from './retrieval.js';
-import { retrieveHybridSources } from './retrievalHybrid.js';
+import { retrieveHybridSources, type HybridRetrievalResult } from './retrievalHybrid.js';
 
 export interface RuntimeRetrievalInput {
   workspaceId: string;
@@ -51,9 +51,9 @@ export interface RuntimeRetrievalResult {
   embeddingModelName: string | null;
   fallbackReason: string | null;
   selectedSourcesMeta: Array<Record<string, unknown>>;
-  pageContextDebug: any;
-  retrievalDebug: any;
-  excludedSummary: any;
+  pageContextDebug: HybridRetrievalResult['pageContextDebug'] | null;
+  retrievalDebug: HybridRetrievalResult['retrievalDebug'] | null;
+  excludedSummary: HybridRetrievalResult['excludedSummary'] | null;
 }
 
 /**
@@ -90,9 +90,9 @@ export async function retrieveKnowledgeForRuntime(
   let embeddingModelName: string | null = null;
   let fallbackReason: string | null = null;
   let selectedSourcesMeta: Array<Record<string, unknown>> = [];
-  let pageContextDebug: any = null;
-  let retrievalDebug: any = null;
-  let excludedSummary: any = null;
+  let pageContextDebug: RuntimeRetrievalResult['pageContextDebug'] = null;
+  let retrievalDebug: RuntimeRetrievalResult['retrievalDebug'] = null;
+  let excludedSummary: RuntimeRetrievalResult['excludedSummary'] = null;
   try {
     const hybrid = await retrieveHybridSources(config, {
       workspaceId,
@@ -149,7 +149,8 @@ export async function retrieveKnowledgeForRuntime(
       source_type: s.source_type,
       source_url: s.source_type === 'file' ? null : (s.source_url ?? null),
       url_boost: s.url_boost,
-    } as any));
+      page_share: s.page_share,
+    }));
     if (!sources.length && (vectorUsed || keywordUsed)) {
       // Fall through to legacy retriever only if hybrid produced nothing AND
       // the simple keyword-only path might still find loose matches.
@@ -167,9 +168,9 @@ export async function retrieveKnowledgeForRuntime(
         }));
       }
     }
-  } catch (err: any) {
-    console.warn('[ai-agent.engine] hybrid retrieval failed, falling back to keyword:', err?.message);
-    fallbackReason = `hybrid_throw:${err?.message || 'unknown'}`;
+  } catch (err: unknown) {
+    console.warn('[ai-agent.engine] hybrid retrieval failed, falling back to keyword:', (err as Error)?.message);
+    fallbackReason = `hybrid_throw:${(err as Error)?.message || 'unknown'}`;
     sources = await retrieveSources(config, workspaceId, retrievalQuery, locale, limit);
     // PHASE 2 FIX: the legacy retriever IS a keyword search, and it just
     // executed -- keywordUsed must reflect that so top-level queryMeta and

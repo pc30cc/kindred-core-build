@@ -44,13 +44,6 @@ const SUPPORTED_CONDITION_KEYS = new Set([
   'business_hours_open', 'has_email', 'visitor_email_exists',
 ]);
 
-function emailFromCtx(ctx: RuntimeEvaluationContext): string | null {
-  const p = (ctx.prechat || {}) as any;
-  const cs = ctx.conversationState as any;
-  const fromMeta = cs?._metadata?.contact_email || cs?._metadata?.visitor_email;
-  return p?.email || fromMeta || null;
-}
-
 function conditionsMatch(trigger: MessageTrigger, ctx: RuntimeEvaluationContext): {
   matched: boolean;
   unsupported: string[];
@@ -109,8 +102,8 @@ function conditionsMatch(trigger: MessageTrigger, ctx: RuntimeEvaluationContext)
       case 'has_email':
       case 'visitor_email_exists': {
         const want = v === undefined ? true : !!v;
-        const has = !!emailFromCtx(ctx);
-        if (has !== want) return { matched: false, unsupported };
+        // Not read: neither "has one" nor "has none" is met.
+        if (!ctx.prechat || !!ctx.prechat.email !== want) return { matched: false, unsupported };
         break;
       }
       case 'business_hours_open':

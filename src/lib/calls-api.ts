@@ -55,6 +55,29 @@ export interface CallSession {
   duration_seconds: number | null;
 }
 
+/** A `call_participants` row. */
+export interface CallParticipant {
+  id: string;
+  call_session_id: string;
+  participant_type: string;
+  participant_id: string | null;
+  provider_participant_id: string | null;
+  joined_at: string | null;
+  left_at: string | null;
+  media_state: unknown;
+  device_info: unknown;
+  created_at: string;
+}
+
+/** The room as the media server sees it; null when it could not be asked. */
+export interface CallRoomState {
+  providerRoomId: string;
+  active: boolean;
+  participantCount: number;
+  startedAt: string | null;
+  metadata?: Record<string, unknown>;
+}
+
 export interface CallTokenResponse {
   token: string;
   expires_at: number;
@@ -155,7 +178,7 @@ export const callsApi = {
     });
   },
   state(callId: string) {
-    return jsonFetch<{ session: CallSession; participants: any[]; provider_state: any }>(
+    return jsonFetch<{ session: CallSession; participants: CallParticipant[]; provider_state: CallRoomState | null }>(
       '/api/calls/' + callId + '/state',
     );
   },

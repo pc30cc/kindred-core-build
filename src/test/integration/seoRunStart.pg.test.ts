@@ -7,6 +7,7 @@
  *   · of requests sent together, only as many start as the plan allows, each
  *     with exactly one job, for every kind of run;
  *   · a refused or failed start leaves no row and no job behind;
+ *   · a run ends with its job, whoever ends it, so its place is free (416e);
  *   · a Site Explorer domain waits for the plan's interval in every lookup;
  *   · a website removed and added again keeps the clock of its last run;
  *   · keywords added together stay within the plan's number;
@@ -175,6 +176,66 @@ suite('SEO runs and keyword checks within the plan', () => {
     await expect(all.seo_explorer_competitor_scan()).rejects.toMatchObject({ reason: 'workspace_concurrency_limit' });
     expect(await jobs('seo_explorer_competitor_scan')).toBe(0);
   });
+
+  it('a run ends with its job, however the job ended, and its place is free again', async () => {
+    for (const key of [
+      'seo_crawl_frequency_hours', 'seo_backlinks_scan_frequency_hours', 'seo_keywords_lookup_frequency_hours',
+      'seo_performance_audit_frequency_hours', 'seo_explorer_scan_frequency_hours',
+    ]) await limit(key, 0);
+    for (const key of [
+      'seo_workspace_concurrent_jobs', 'seo_site_concurrent_jobs', 'seo_backlinks_workspace_concurrent_scans',
+      'seo_keywords_workspace_concurrent_runs', 'seo_explorer_workspace_concurrent_scans',
+    ]) await limit(key, 1);
+    const queue = await import('../../../server/services/jobs/queue.js');
+    await q(`UPDATE public.background_jobs SET status = 'cancelled' WHERE status = 'queued'`); // the other tests'
+    const audited = await (await starts()).seo_crawl();
+    await q(`UPDATE public.seo_crawls SET status = 'completed' WHERE id = $1`, [audited.id]);
+    await q(`UPDATE public.background_jobs SET status = 'completed' WHERE id = $1`, [audited.job_id]);
+    const all = await starts(audited.id);
+    for (const [kind, table] of [
+      ['seo_crawl', 'seo_crawls'], ['seo_backlink_scan', 'seo_backlink_scans'],
+      ['seo_keyword_research', 'seo_keyword_research_runs'], ['seo_performance_audit', 'seo_performance_audits'],
+      ['seo_explorer_backlink_scan', 'seo_explorer_backlink_scans'], ['seo_explorer_keyword_scan', 'seo_explorer_keyword_scans'],
+      ['seo_explorer_competitor_scan', 'seo_explorer_competitor_scans'],
+    ]) {
+      const state = (id: string) => one(`SELECT status, error_category, error_message, finished_at IS NOT NULL AS ended FROM public.${table} WHERE id = $1`, [id]);
+      const claim = (workerId: string) => queue.claimNextJob(config, { jobTypes: [kind], workerId, lockTtlSeconds: 120 });
+      const lapse = (id: string) => q(`UPDATE public.background_jobs SET lock_expires_at = now() - interval '1 second' WHERE id = $1`, [id]);
+
+      // The worker is stopped in both attempts and writes nothing.
+      const left = await all[kind]();
+      await q(`UPDATE public.${table} SET status = 'running' WHERE id = $1`, [left.id]);
+      for (const worker of ['one', 'two']) {
+        expect(await claim(worker), kind).toMatchObject({ id: left.job_id });
+        await lapse(left.job_id);
+        expect(await state(left.id), kind).toMatchObject({ status: 'running', ended: false });
+      }
+      expect(await claim('three'), kind).toBeNull();
+      expect(await state(left.id), kind).toEqual({ status: 'failed', error_category: 'internal_error', error_message: 'max_attempts_exceeded', ended: true });
+
+      // An attempt that is made again leaves the run open; a cancelled one ends as such.
+      const next = await all[kind]();
+      await claim('one');
+      await queue.failJob(config, { jobId: next.job_id, workerId: 'one', errorMessage: 'timeout', errorCategory: 'timeout', retryable: true });
+      expect(await state(next.id), kind).toMatchObject({ status: 'queued', ended: false });
+      await queue.cancelQueuedJob(config, next.job_id);
+      expect(await state(next.id), kind).toEqual({ status: 'cancelled', error_category: null, error_message: null, ended: true });
+
+      // The last attempt's failure is the run's.
+      const failed = await all[kind]();
+      await claim('one');
+      await queue.failJob(config, { jobId: failed.job_id, workerId: 'one', errorMessage: 'no such site', errorCategory: 'invalid_target' });
+      expect(await state(failed.id), kind).toEqual({ status: 'failed', error_category: 'invalid_target', error_message: 'no such site', ended: true });
+
+      // What the worker stored before it ended the job stays.
+      const done = await all[kind]();
+      await claim('one');
+      await q(`UPDATE public.${table} SET status = 'completed', finished_at = now() WHERE id = $1`, [done.id]);
+      await queue.completeJob(config, { jobId: done.job_id, workerId: 'one' });
+      expect(await state(done.id), kind).toMatchObject({ status: 'completed', error_category: null });
+    }
+    await q(readFileSync(resolve(process.cwd(), 'database/migrations/416e_seo_run_ends_with_its_job.sql'), 'utf8'));
+  }, 60_000);
 
   it('a domain looked up within the plan\'s interval waits, in every Site Explorer lookup', async () => {
     await limit('seo_explorer_workspace_concurrent_scans', 5);

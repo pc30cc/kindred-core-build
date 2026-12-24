@@ -228,7 +228,7 @@ export async function persistInboundAttachment(
       throw new Error(uploadResult.error || 'upload_failed');
     }
 
-    await sb
+    const { error: keepError } = await sb
       .from('conversation_attachments')
       .update({
         status: 'uploaded',
@@ -236,6 +236,7 @@ export async function persistInboundAttachment(
         ...(uploadResult.provider ? { storage_provider: uploadResult.provider } : {}),
       })
       .eq('id', attachmentId);
+    if (keepError) throw new Error('attachment_not_saved');
 
     return {
       fileId: input.fileId,

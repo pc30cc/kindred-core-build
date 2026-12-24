@@ -41,8 +41,7 @@ import { findIdentityById } from '../services/auth/identity.js';
 import { hashPassword, verifyPassword, InvalidPasswordError } from '../services/auth/password.js';
 import { forgetLoginFailures } from '../middleware/security.js';
 import { SESSION_COOKIE_NAME, validateSessionToken, revokeSession, revokeAllSessions, listActiveSessions } from '../services/auth/sessions.js';
-import { runInBackground } from '../services/jobs/background.js';
-import { endTeamCallsOfMember } from '../services/calls/teamCallLifecycle.js';
+import { deleteOwnAccount, legacyAvatarFile } from '../services/userDeletion/ownAccount.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { disableOtherDevices } from '../services/push/devices.js';
 import { storeWebsite, websiteEdit } from '../services/ownerWebsite.js';
@@ -116,22 +115,6 @@ async function requireUser(req: Request, res: Response, next: NextFunction) {
 }
 
 accountRouter.use(requireUser);
-
-// ── Helper: get user's primary workspace ──────────────────────────
-// Only used now as a fallback for cleaning up pre-migration avatar objects
-// (see cleanupPreviousAvatar) — new avatar uploads no longer depend on
-// workspace membership at all.
-async function getUserPrimaryWorkspaceId(config: ServerConfig, userId: string): Promise<string | null> {
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('workspace_members')
-    .select('workspace_id, created_at')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: true })
-    .limit(1)
-    .maybeSingle();
-  return (data as { workspace_id?: string } | null)?.workspace_id ?? null;
-}
 
 // ── GET /api/account/me ───────────────────────────────────────────
 accountRouter.get('/me', async (req, res) => {
@@ -318,19 +301,6 @@ async function cleanupPreviousAvatar(
   if (legacy) await deleteFile(config, legacy.workspaceId, legacy.key, { allowLegacyKey: true }).catch(() => undefined);
 }
 
-/** The object of an avatar only its old `avatars/<userId>/...` URL names, and the workspace it was written through. */
-async function legacyAvatarFile(
-  config: ServerConfig,
-  userId: string,
-  avatarUrl: string | null | undefined,
-): Promise<{ workspaceId: string; key: string } | null> {
-  if (!avatarUrl) return null;
-  const idx = avatarUrl.indexOf(`/avatars/${userId}/`);
-  if (idx < 0) return null;
-  const workspaceId = await getUserPrimaryWorkspaceId(config, userId);
-  return workspaceId ? { workspaceId, key: avatarUrl.slice(idx + 1) } : null; // without the leading slash
-}
-
 accountRouter.post('/avatar', async (req, res) => {
   try {
     const config = (req as AuthedRequest).serverConfig;
@@ -367,8 +337,6 @@ accountRouter.post('/avatar', async (req, res) => {
 
     const sb = getServiceClient(config);
 
-    await cleanupPreviousAvatar(config, user.id, existingProfile);
-
     // KEY ONLY. `avatar_url` is explicitly cleared rather than left alone:
     // a URL written under a previous primary must not survive next to the
     // key that replaces it, or a reader falling back to it would keep
@@ -396,6 +364,8 @@ accountRouter.post('/avatar', async (req, res) => {
       return res.status(500).json({ error: 'Avatar uploaded but profile row was not updated' });
     }
     publishCacheInvalidation([`user:${user.id}`]);
+    // The previous photo goes only once nothing names it any more.
+    await cleanupPreviousAvatar(config, user.id, existingProfile);
 
     return res.json({
       success: true,
@@ -416,19 +386,21 @@ accountRouter.delete('/avatar', async (req, res) => {
     const user = (req as AuthedRequest).authUser;
     const sb = getServiceClient(config);
 
-    const { data: prevProfile } = await sb
+    const { data: prevProfile, error: readError } = await sb
       .from('profiles')
       .select('avatar_url, avatar_storage_key')
       .eq('id', user.id)
       .maybeSingle();
+    if (readError) throw readError;
 
-    await cleanupPreviousAvatar(config, user.id, prevProfile as Pick<ProfileRow, 'avatar_url' | 'avatar_storage_key'> | null);
-
-    await sb
+    const { error: saveError } = await sb
       .from('profiles')
       .update({ avatar_url: null, avatar_storage_key: null, updated_at: new Date().toISOString() })
       .eq('id', user.id);
+    if (saveError) throw saveError;
     publishCacheInvalidation([`user:${user.id}`]);
+    // The file goes only once the profile no longer names it.
+    await cleanupPreviousAvatar(config, user.id, prevProfile as Pick<ProfileRow, 'avatar_url' | 'avatar_storage_key'> | null);
 
     return res.json({ success: true });
   } catch (err: unknown) {
@@ -864,6 +836,25 @@ accountRouter.get('/security/login-history', async (req, res) => {
 // icon uploaded before this migration is still found and deleted when
 // replaced/removed; new uploads never produce that shape again.
 
+/**
+ * Best-effort delete of an icon's stored file. logo_storage_key (184) is
+ * authoritative when present; only a row from before that column existed
+ * falls back to parsing logo_url for the legacy branding/<id>/... marker.
+ */
+async function deleteIconFile(
+  config: ServerConfig,
+  workspaceId: string,
+  branding: { logo_url?: string | null; logo_storage_key?: string | null } | null,
+): Promise<void> {
+  if (branding?.logo_storage_key) {
+    await deleteForOwner(config, { kind: 'workspace', workspaceId }, branding.logo_storage_key).catch(() => undefined);
+    return;
+  }
+  const url = branding?.logo_url;
+  const at = url ? url.indexOf(`/branding/${workspaceId}/`) : -1;
+  if (url && at >= 0) await deleteFile(config, workspaceId, url.slice(at + 1), { allowLegacyKey: true }).catch(() => undefined);
+}
+
 const workspaceIconSchema = z.object({
   workspaceId: z.string().uuid(),
   data: z.string().min(10),
@@ -920,33 +911,11 @@ accountRouter.post('/workspace-icon', async (req, res) => {
 
     const sb = getServiceClient(config);
 
-    // Best-effort cleanup of the previous icon. logo_storage_key (184) is
-    // authoritative when present; only a row from before that column
-    // existed falls back to parsing logo_url for the legacy
-    // branding/<id>/... marker.
     const { data: prevBranding } = await sb
       .from('workspace_branding')
       .select('logo_url, logo_storage_key')
       .eq('workspace_id', workspaceId)
       .maybeSingle();
-    const prevKey = prevBranding?.logo_storage_key;
-    if (prevKey && typeof prevKey === 'string') {
-      if (prevKey !== fileKey) {
-        await deleteForOwner(config, { kind: 'workspace', workspaceId }, prevKey).catch(() => undefined);
-      }
-    } else {
-      const prev = prevBranding?.logo_url;
-      if (prev && typeof prev === 'string') {
-        const legacyMarker = `/branding/${workspaceId}/`;
-        const legacyIdx = prev.indexOf(legacyMarker);
-        if (legacyIdx >= 0) {
-          const oldKey = prev.slice(legacyIdx + 1);
-          if (oldKey) {
-            await deleteFile(config, workspaceId, oldKey, { allowLegacyKey: true }).catch(() => undefined);
-          }
-        }
-      }
-    }
 
     const { error: saveError } = await sb
       .from('workspace_branding')
@@ -960,6 +929,8 @@ accountRouter.post('/workspace-icon', async (req, res) => {
       return res.status(500).json({ error: 'Icon uploaded but workspace update failed' });
     }
     publishCacheInvalidation([`widget:${workspaceId}`]);
+    // The previous icon goes only once nothing names it any more.
+    if (prevBranding?.logo_storage_key !== fileKey) await deleteIconFile(config, workspaceId, prevBranding);
 
     return res.json({
       success: true,
@@ -981,31 +952,21 @@ accountRouter.delete('/workspace-icon', async (req, res) => {
     if (!(await authorizeWorkspaceAccessFor(req, res, user.id, workspaceId, { manage: true }))) return;
 
     const sb = getServiceClient(config);
-    const { data: prevBranding } = await sb
+    const { data: prevBranding, error: readError } = await sb
       .from('workspace_branding')
       .select('logo_url, logo_storage_key')
       .eq('workspace_id', workspaceId)
       .maybeSingle();
-    const prevKey = prevBranding?.logo_storage_key;
-    if (prevKey && typeof prevKey === 'string') {
-      await deleteForOwner(config, { kind: 'workspace', workspaceId }, prevKey).catch(() => undefined);
-    } else {
-      const prev = prevBranding?.logo_url;
-      if (prev && typeof prev === 'string') {
-        const legacyMarker = `/branding/${workspaceId}/`;
-        const legacyIdx = prev.indexOf(legacyMarker);
-        if (legacyIdx >= 0) {
-          const oldKey = prev.slice(legacyIdx + 1);
-          if (oldKey) await deleteFile(config, workspaceId, oldKey, { allowLegacyKey: true }).catch(() => undefined);
-        }
-      }
-    }
+    if (readError) throw readError;
 
-    await sb
+    const { error: saveError } = await sb
       .from('workspace_branding')
       .update({ logo_url: null, logo_storage_key: null, updated_at: new Date().toISOString() })
       .eq('workspace_id', workspaceId);
+    if (saveError) throw saveError;
     publishCacheInvalidation([`widget:${workspaceId}`]);
+    // The file goes only once the workspace no longer names it.
+    await deleteIconFile(config, workspaceId, prevBranding);
 
     return res.json({ success: true });
   } catch (err: unknown) {
@@ -1060,7 +1021,8 @@ accountRouter.get('/provider-defaults', async (req, res) => {
  * phone should be able to do behind a password field. The response names the
  * workspaces so the operator knows exactly what to hand over first.
  *
- * WHAT ACTUALLY GOES. Everything personal, in ONE transaction:
+ * WHAT ACTUALLY GOES (services/userDeletion/ownAccount.ts, which the privacy
+ * page's "Delete my account" uses too). Everything personal, in ONE transaction:
  * `delete_own_account` (migration 316) deletes the account's own rows —
  * credentials, sessions, push devices, workspace memberships with their
  * details and consents, preferences, roles, phone verifications — then the
@@ -1070,7 +1032,9 @@ accountRouter.get('/provider-defaults', async (req, res) => {
  * reference to them (`conversations.assigned_to`, `canned_responses.created_by`,
  * …) is cleared, so a customer's thread and the team's saved replies survive
  * the operator who happened to write them, unattributed, and the audit log
- * keeps its rows as they were written (migration 316b).
+ * keeps its rows and the id in them (migration 316b), without the network
+ * address. Their open chats go back to routing, as a removed member's do
+ * (migration 413).
  *
  * THEIR FILES (users/<id>/ in storage: the photo, the exports of their data)
  * go through a job that transaction leaves the deletion worker (migration
@@ -1112,44 +1076,14 @@ accountRouter.delete('/', async (req: Request, res: Response) => {
       return res.status(409).json({ error: 'owns_workspaces', workspaces });
     }
 
-    // Their colleague calls end now, while the account the calls name still
-    // exists: the colleague's phones stop ringing, or the colleague is not
-    // left in an empty room (docs/operations/TEAM_CALLS.md). After the
-    // password and owner checks, so a refused deletion never touches a call.
-    // Best effort: a failed read never keeps an account somebody asked to
-    // delete.
-    try {
-      await endTeamCallsOfMember(config, user.id);
-    } catch (err) {
-      console.warn('[account] delete: ending team calls failed', errorMessage(err, 'unknown'));
-    }
-
-    // A photo from before the key column is outside users/<id>/, and only
-    // these rows say where it is.
-    const { data: photo } = await sb.from('profiles').select('avatar_url').eq('id', user.id).maybeSingle();
-    const legacyPhoto = await legacyAvatarFile(config, user.id, photo?.avatar_url);
-
-    const { data, error: deleteErr } = await sb.rpc('delete_own_account', { _user_id: user.id });
-    if (deleteErr) throw new Error(`delete_own_account failed: ${deleteErr.message}`);
-    const result = data as { ok?: boolean; error?: string } | null;
-    if (!result?.ok) {
-      if (result?.error === 'owns_workspaces') {
-        // One became theirs since the check above.
-        return res.status(409).json({ error: 'owns_workspaces', workspaces: await ownedWorkspaces() });
-      }
-      if (result?.error === 'last_platform_admin') {
-        return res.status(409).json({ error: 'last_platform_admin' });
-      }
-      // Already gone (a second tap): deleted is what was asked for.
-      if (result?.error !== 'user_not_found') throw new Error(`delete_own_account refused: ${result?.error ?? 'unknown'}`);
-    }
-
-    // Their name leaves every widget's team stack now, on every process, and
-    // no open connection of theirs outlives the account.
-    publishCacheInvalidation([`user:${user.id}`]);
-    void disconnectMember(config, user.id);
-    if (legacyPhoto) {
-      runInBackground('account-delete', () => deleteFile(config, legacyPhoto.workspaceId, legacyPhoto.key, { allowLegacyKey: true }));
+    // After the password and owner checks, so a refused deletion never
+    // touches one of their calls.
+    const deleted = await deleteOwnAccount(config, user.id);
+    if (deleted.ok !== true) {
+      // A workspace may have become theirs since the check above.
+      return deleted.error === 'owns_workspaces'
+        ? res.status(409).json({ error: 'owns_workspaces', workspaces: await ownedWorkspaces() })
+        : res.status(409).json({ error: deleted.error });
     }
     return res.json({ deleted: true });
   } catch (err) {

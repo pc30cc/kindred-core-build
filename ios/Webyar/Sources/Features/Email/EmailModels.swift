@@ -136,13 +136,47 @@ final class EmailInboxModel {
 
     /// Counts the workspace's mailboxes without loading a list — for the
     /// inbox's strip, which shows the email count before the mailbox is ever
-    /// opened. Cheap to call again; only a new workspace starts over.
+    /// opened. Cheap to call again; only a new workspace starts over. Nil: the
+    /// operator has no workspace any more, and nothing of its mail stays.
     func track(_ workspaceID: String?) async {
-        guard let workspaceID, tracked != workspaceID else { return }
+        guard tracked != workspaceID else { return }
         tracked = workspaceID
         mailboxes = []
         unread = 0
+        guard workspaceID != nil else {
+            forget()
+            return
+        }
         await refreshMailboxes()
+    }
+
+    /// The rows, the mail already read and the answers still on their way.
+    private func forget() {
+        workspaceID = nil
+        withoutMailbox = nil
+        signalTask?.cancel()
+        recountTask?.cancel()
+        pendingProviders = []
+        staleThreads = []
+        allStale = false
+        bodies = [:]
+        bodyOrder = []
+        generation += 1
+        mailboxGeneration += 1
+        folderGeneration += 1
+        loaded = []
+        nextBefore = nil
+        cursor = nil
+        provider = nil
+        publishAddress()
+        notConnected = false
+        folder = EmailMailFolder.inbox
+        filter = .all
+        folders = []
+        refreshing = false
+        syncing = false
+        query = ""
+        state = .loading
     }
 
     /// Loads the list of `workspaceID`'s mailbox — `provider`'s, or the one

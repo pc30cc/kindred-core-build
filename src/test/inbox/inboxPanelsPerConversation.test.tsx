@@ -229,6 +229,16 @@ describe('the private guidance of an AI conversation', () => {
     expect(calls('replyNow', 'A')).toHaveLength(1);
   });
 
+  it('what is written while the AI says a message stays for the next one', async () => {
+    await mount(true);
+    fireEvent.click(screen.getByRole('button', { name: 'inbox.guidance.modeSayNow' }));
+    write('inbox.guidance.sayNowPlaceholder', 'It ships tomorrow');
+    fireEvent.click(screen.getByRole('button', { name: 'inbox.guidance.sayNowAction' }));
+    write('inbox.guidance.sayNowPlaceholder', 'And it is free');
+    await answer(calls('sayNow', 'A')[0]);
+    expect(field('inbox.guidance.sayNowPlaceholder').value).toBe('And it is free');
+  });
+
   it('a message the AI is to say, sent again unchanged, is the same message', async () => {
     await mount(true);
     fireEvent.click(screen.getByRole('button', { name: 'inbox.guidance.modeSayNow' }));

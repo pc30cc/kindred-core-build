@@ -7,6 +7,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { isHumanOperatorMessage, isAiAgentMessage } from './handoffState.js';
+import { unverifiedKey } from '../widget/claimedIdentity.js';
 
 export interface ConversationState {
   exists: boolean;
@@ -158,6 +159,55 @@ export async function getConversationState(
     humanTakeoverAt,
     _metadata: meta || null,
   };
+}
+
+/**
+ * Is this message the first the visitor's conversation asks anything with? A
+ * file without a word, a tap on a channel's menu (inboundProcessing.ts) and a
+ * line that stood down for the next one (coalescing.ts) got no turn of their
+ * own, so the message after them is still the first. A failed read says no.
+ */
+export async function isFirstVisitorTurn(
+  config: ServerConfig,
+  args: { conversationId: string; visitorMessageId: string; stoodDown: readonly string[] },
+): Promise<boolean> {
+  const { data, error } = await getServiceClient(config)
+    .from('conversation_messages')
+    .select('id,body,metadata')
+    .eq('conversation_id', args.conversationId)
+    .eq('sender_type', 'contact')
+    .order('created_at', { ascending: true })
+    .order('id', { ascending: true })
+    .limit(50);
+  if (error) return false;
+  type VisitorRow = { id: string; body?: string | null; metadata?: Record<string, unknown> | null };
+  const hadTurn = (m: VisitorRow) => !!(m.body || '').trim()
+    && String(m.metadata?.channel_menu_event) !== 'true'
+    && !args.stoodDown.includes(m.id);
+  return ((data || []) as VisitorRow[]).find((m) => m.id === args.visitorMessageId || hadTurn(m))?.id === args.visitorMessageId;
+}
+
+/**
+ * What a condition on the visitor's e-mail reads: the one on their contact,
+ * proven or as they typed it (widget/claimedIdentity.ts keeps an address
+ * another contact holds beside the column). Null when it could not be read, so
+ * that nobody takes it for "has none".
+ */
+export async function readVisitorContactEmail(
+  config: ServerConfig,
+  args: { workspaceId: string; conversationId: string },
+): Promise<{ email: string | null } | null> {
+  const sb = getServiceClient(config);
+  const { data: conv, error } = await sb.from('conversations').select('contact_id')
+    .eq('id', args.conversationId).eq('workspace_id', args.workspaceId).maybeSingle();
+  if (error) return null;
+  const contactId = (conv as { contact_id?: string | null } | null)?.contact_id;
+  if (!contactId) return { email: null };
+  const { data: contact, error: contactError } = await sb.from('contacts').select('email,metadata')
+    .eq('id', contactId).eq('workspace_id', args.workspaceId).maybeSingle();
+  if (contactError) return null;
+  const row = contact as { email?: string | null; metadata?: Record<string, unknown> | null } | null;
+  return { email: String(row?.email || row?.metadata?.[unverifiedKey('email')] || '').trim() || null };
 }
 
 /**

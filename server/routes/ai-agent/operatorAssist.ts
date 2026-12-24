@@ -29,6 +29,7 @@ import {
 } from '../../services/ai-agent/testHarness.js';
 import { decideStrategy as e7_decideStrategy } from '../../services/ai-agent/answerStrategy.js';
 import { buildSystemPrompt as e7_buildSystemPrompt, buildUserPrompt as e7_buildUserPrompt } from '../../services/ai-agent/prompt.js';
+import { loadPromptInputs } from '../../services/ai-agent/promptInputs.js';
 import { languageDisplayName } from '../../services/ai-agent/language.js';
 import { isSpokenMessage, renderTranscript, TRANSCRIPT_RULE } from '../../services/ai-agent/conversationTranscript.js';
 import { resolveAIConfig as e7_resolveAIConfig, executeAICompletion as e7_executeAICompletion } from '../../services/ai/index.js';
@@ -474,10 +475,8 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
   };
 
   // Build prompts. Append operator assist framing + recent conversation.
-  const baseSystem = e7_buildSystemPrompt(settings, responseLocale, {
-    responseLanguage: responseLocale,
-    inputLanguage: responseLocale,
-  });
+  const { promptOptions } = await loadPromptInputs(config, { workspaceId, settings, message: inputMessage, locale: responseLocale });
+  const baseSystem = e7_buildSystemPrompt(settings, responseLocale, promptOptions);
   const operatorFraming = [
     '',
     'OPERATOR-ASSIST MODE:',

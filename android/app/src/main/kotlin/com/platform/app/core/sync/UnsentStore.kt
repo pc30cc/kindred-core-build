@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.UUID
 
 /**
  * A file that did not reach the server, whole. A photo can be picked again;
@@ -16,10 +17,16 @@ class UnsentFile(val bytes: ByteArray, val fileName: String, val mimeType: Strin
      * the message alone. The main thread's.
      */
     var attachmentId: String? = null
+
+    /** Names its message to a colleague, the same on every try. A visitor's gets its own in the outbox. */
+    val clientMessageId: String = newMessageId()
 }
 
-/** Words that did not reach a colleague, and why. */
-class UnsentText(val body: String, val error: Throwable)
+/** Words that did not reach a colleague, why, and the id they went under: sent again unchanged, it is one message. */
+class UnsentText(val body: String, val error: Throwable, val clientMessageId: String)
+
+/** The name of one message, for the server to know a repeat of it by. */
+fun newMessageId(): String = UUID.randomUUID().toString()
 
 /**
  * What could not be sent, kept until the operator sends it again or throws it
@@ -68,7 +75,7 @@ class UnsentStore {
         if (session != this.session) return
         _texts.update { all ->
             val before = all[thread]?.body
-            all + (thread to if (before == null) text else UnsentText("$before\n${text.body}", text.error))
+            all + (thread to if (before == null) text else UnsentText("$before\n${text.body}", text.error, newMessageId()))
         }
     }
 

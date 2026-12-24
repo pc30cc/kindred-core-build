@@ -39,7 +39,7 @@ export const SESSION_COOKIE_NAME = 'gs_session';
  * this project's documented reverse-proxy deployment topology
  * (SELF_HOST_GUIDE.md routes `/api/*` to the backend under the SAME
  * domain as the frontend — same-site by construction) and local dev
- * (Vite :5173 / Express :3001 are different ports but the same "site" —
+ * (Vite :8080 / Express :3001 are different ports but the same "site" —
  * both `localhost` — so Lax cookies flow between them once the frontend
  * sends `credentials: 'include'`/`'same-origin'`).
  *
@@ -74,7 +74,7 @@ function isLocalhostUrl(value: string | undefined): boolean {
  * Secure BY DEFAULT. The session cookie is the account credential, so it is
  * only ever sent without `Secure` when the process is explicitly local:
  *   - NODE_ENV is `development` or `test`, or
- *   - APP_BASE_URL is a plain-http loopback URL (http://localhost:5173).
+ *   - APP_BASE_URL is a plain-http loopback URL (http://localhost:8080).
  *
  * This used to be `NODE_ENV === 'production'`, and the production server
  * image never set NODE_ENV — so every real deployment issued a non-Secure
@@ -227,6 +227,8 @@ export interface CreateSessionInput {
   clientType?: SessionClientType;
   /** Web sessions only: a lifetime shorter than the default 30 days (impersonation). */
   ttlMs?: number;
+  /** "Login as user": the Super Admin session this one is made through, and ends with (migration 413c). */
+  impersonatorSessionId?: string;
 }
 
 export interface CreatedSession {
@@ -289,6 +291,15 @@ export async function createSession(config: ServerConfig, input: CreateSessionIn
 
   let data: { id: string } | null = null;
   let error: { message?: string; code?: string } | null = null;
+
+  if (input.impersonatorSessionId) {
+    // Never without the link: a database that cannot keep it makes no such
+    // session, and says nothing about the columns below.
+    const res = await sb.from('auth_sessions')
+      .insert({ ...extendedRow, impersonator_session_id: input.impersonatorSessionId }).select('id').single();
+    if (res.error || !res.data) throw new Error(`Failed to create session: ${res.error?.message ?? 'unknown error'}`);
+    return { token, sessionId: (res.data as { id: string }).id, expiresAt, clientType };
+  }
 
   if (mobileColumnsAvailable !== false) {
     const res = await sb.from('auth_sessions').insert(extendedRow).select('id').single();

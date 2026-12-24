@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * POST /api/account/change-password must revoke every OTHER active
  * first-party session for the caller while leaving their own current

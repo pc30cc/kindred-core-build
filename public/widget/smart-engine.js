@@ -879,8 +879,8 @@ window.__gs_smart_start = function (host, config) {
       maxPerSession: 5,
       cooldownSeconds: 30,
       stopAfterDismiss: false, // the workspace may allow another one: the server decides
-      stopAfterWidgetOpen: true,
-      stopAfterConversation: true,
+      stopAfterWidgetOpen: true, // no bubble shows beside an open panel; once it closes the page asks again
+      stopAfterConversation: !aiCfg.duringConversation,
       mobileEnabled: true,
     };
     try {

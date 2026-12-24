@@ -1,7 +1,8 @@
 /**
  * Super Admin → Security (src/pages/admin/SecurityPage.tsx): blocking an
  * address says when the server refused it and keeps what was typed; a block
- * that was saved empties the form.
+ * that was saved empties the form. An address that was not unblocked, or an
+ * event that was not resolved, is said too.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -18,18 +19,20 @@ import AdminSecurityPage from '@/pages/admin/SecurityPage';
 const L = en.admin.security.blocklist;
 let answer: { status: number; body: unknown };
 const posted: unknown[] = [];
+let listed: { ips: unknown[]; events: unknown[] };
 
 beforeEach(() => {
   localStorage.setItem('app-locale', 'en');
   localStorage.setItem('app-locale-choice', 'en');
   posted.length = 0;
+  listed = { ips: [], events: [] };
   toastError.mockReset();
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-    if (init?.method === 'POST') {
-      posted.push(JSON.parse(String(init.body)));
+    if (init?.method && init.method !== 'GET') {
+      if (init.method === 'POST' && init.body) posted.push(JSON.parse(String(init.body)));
       return { ok: answer.status < 400, status: answer.status, json: async () => answer.body };
     }
-    const body = url.includes('/blocked-ips') ? { ips: [] } : url.includes('/events') ? { events: [] } : {};
+    const body = url.includes('/blocked-ips') ? { ips: listed.ips } : url.includes('/events') ? { events: listed.events } : {};
     return { ok: true, status: 200, json: async () => body };
   }));
 });
@@ -65,6 +68,12 @@ describe('blocking an address', () => {
     expect(form.reason.value).toBe('abuse');
   });
 
+  it('one that is on the list already is said so', async () => {
+    answer = { status: 409, body: { error: 'ip_already_blocked' } };
+    block(await openBlockedTab(), '9.9.9.9');
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith(L.alreadyBlocked));
+  });
+
   it('any other failure is said too', async () => {
     answer = { status: 500, body: { error: 'db' } };
     const form = await openBlockedTab();
@@ -80,5 +89,27 @@ describe('blocking an address', () => {
     await waitFor(() => expect(form.ip.value).toBe(''));
     expect(form.reason.value).toBe('');
     expect(toastError).not.toHaveBeenCalled();
+  });
+});
+
+describe('a change the server did not take is said', () => {
+  beforeEach(() => { answer = { status: 500, body: { error: 'db' } }; });
+
+  it('an address that was not unblocked', async () => {
+    listed.ips = [{ id: 'b1', ip: '9.9.9.9', reason: 'abuse', created_at: '2026-12-01T00:00:00Z', expires_at: null }];
+    await openBlockedTab();
+    fireEvent.click(await screen.findByRole('button', { name: L.unblock }));
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith(L.unblockFailed));
+  });
+
+  it('an event that was not marked as resolved', async () => {
+    listed.events = [{ id: 'e1', event_type: 'brute_force', severity: 'critical', ip: '9.9.9.9', created_at: '2026-12-01T00:00:00Z', resolved: false, details: {} }];
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <I18nProvider><AdminSecurityPage /></I18nProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: en.admin.security.resolve }));
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith(en.admin.security.resolveFailed));
   });
 });

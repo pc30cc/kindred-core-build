@@ -241,8 +241,9 @@ export async function disconnectGsc(config: ServerConfig, workspaceId: string): 
     // Best-effort revoke; the local row is removed regardless below.
   }
   const sb = getServiceClient(config);
-  await sb.from('seo_gsc_connections').delete().eq('workspace_id', workspaceId);
+  const { error } = await sb.from('seo_gsc_connections').delete().eq('workspace_id', workspaceId);
   accessTokenCache.delete(workspaceId);
+  if (error) throw new GscError('gsc_provider_error');
 }
 
 // ─── Access-token cache (best-effort, in-process only) ─────────────────

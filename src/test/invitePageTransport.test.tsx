@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * WORKSPACE INVITATIONS v5.1 — Phase 0.3 / 0.4 component proofs.
  *

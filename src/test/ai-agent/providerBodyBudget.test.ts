@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * P1 — the advertised total AI budget must cover response BODY streaming and
  * JSON parsing, not just headers. Plus execution-level retry behaviour.

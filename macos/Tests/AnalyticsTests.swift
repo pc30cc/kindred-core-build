@@ -1,7 +1,8 @@
 import XCTest
 @testable import Webyar
 
-/// The visits chart counts in the server's days (UTC), wherever the Mac is.
+/// The visits chart draws and names the server's days, wherever the Mac is: a day is a date's name,
+/// read and written in UTC, whatever zone the server counted it in.
 @MainActor
 final class AnalyticsTests: XCTestCase {
     private func days(_ count: Int, from first: String = "2026-10-01") throws -> [Date] {

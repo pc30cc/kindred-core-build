@@ -6,6 +6,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { isSeatLocked } from '../../lib/workspaceAuth.js';
+import { isAccountBlocked } from '../auth/blockedAccounts.js';
 import { hydrateUserAvatars } from '../storage/urlResolver.js';
 import {
   TEAM_CALL_ENTRY_SOURCE,
@@ -49,13 +50,14 @@ async function membership(
 
 /**
  * Whether [userId] is an active member of [workspaceId]: a membership row,
- * not suspended, and a seat the plan has not paused. A platform admin is not
+ * not suspended, a seat the plan has not paused, and an account the platform
+ * has not blocked. A platform admin is not
  * a member by being an admin: a colleague call is between two members.
  * What placing and answering a call need. Throws on a failed read.
  */
 export async function isActiveMember(config: ServerConfig, workspaceId: string, userId: string): Promise<boolean> {
   const member = await membership(config, workspaceId, userId);
-  if (!member || member.suspended) return false;
+  if (!member || member.suspended || await isAccountBlocked(config, userId)) return false;
   return !(await isSeatLocked(config, workspaceId, userId));
 }
 

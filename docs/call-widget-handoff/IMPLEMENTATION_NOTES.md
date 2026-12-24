@@ -483,6 +483,14 @@ below are ones the shipped clients already handle):
   Routing, the phones' ring, assign, transfer (`404 agent_not_found`), the desk's list and `bootstrap.presence` follow
   it; suspending a member also sets their call center status to `offline`. A call can be handed by name to any of them,
   whatever department it is in; only a request naming both an operator and a department asks for one who takes its calls.
+- A member who loses their place (suspended, removed, blocked, or the account deleted) leaves every running call at once
+  (`services/calls/memberCalls.ts`), and the visitor is not left alone. A call-centre call they were on is everyone's
+  again: in the line as a call in progress handed to the whole team (`accepted_at` kept), and the other available phones
+  ring (`routing.ts releaseCallOfOperator`); the widget shows it as a transfer. One they had handed over stays with
+  whoever it went to and rings again. A call from a chat, which nobody else is offered, ends (`system_ended`) unless a
+  colleague is in it too, and the calls they offered in a chat are withdrawn. A join token outlives the change by up to
+  an hour, so the webhook takes out again whoever joins a running visitor call and is no active member of its workspace
+  nor a platform admin, or whose account is blocked; a read that fails takes nobody out.
 - Two members hidden from each other (`services/teamVisibility.ts`) are left out of each other's desk lists, and
   neither can hand the other a call by name (`404 agent_not_found`). `agent_status_changed` names nobody.
 

@@ -68,6 +68,7 @@ import { assertCallRecordingKey, StorageKeyError } from '../services/storage/key
 import { mustDb } from '../utils/mustDb.js';
 import { parseParticipantIdentity, resolveParticipantId } from '../services/calls/operatorIdentity.js';
 import { livekitRoomName } from '../services/calls/providers/livekitProvider.js';
+import { takeOutIfGone } from '../services/calls/memberCalls.js';
 import { TEAM_CALL_ENTRY_SOURCE } from '../services/calls/teamCall.js';
 import {
   closeRoomOfFinishedTeamCall,
@@ -489,6 +490,10 @@ export async function applyEvent(
         const current = await loadCallStateRow(config, session.id);
         if (current && isTerminalCallState(current.state)) {
           await closeRoomOfFinishedCall(config, current, ev.room?.name);
+          return { applied: true };
+        }
+        // A member who lost their place since their token was made.
+        if (await takeOutIfGone(config, { ...session, provider_room_id: eventRoomName(ev) }, identity, memberId)) {
           return { applied: true };
         }
       }

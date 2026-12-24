@@ -800,14 +800,15 @@ callCenterRouter.get('/calls/:id', async (req, res) => {
     .limit(1)
     .maybeSingle();
   // The call's story for operators: not the server's own bookkeeping (LiveKit's room and
-  // participant events, stored as lk.*, and the assignment every accept also records).
+  // participant events, stored as lk.*, whom the router picked, the assignment every accept also records).
   const timeline = (events || []).filter((e) => !isInternalCallEvent((e as { event_type?: string | null }).event_type));
   res.json({ call, events: timeline, rating: rating || null });
 });
 
 /** Events the server records for itself and operators never need to read. */
+const SERVER_CALL_EVENTS: ReadonlySet<string> = new Set(['call_assigned_on_accept', 'call_routed', 'recording_config_ready']);
 export function isInternalCallEvent(type: string | null | undefined): boolean {
-  return !type || type.startsWith('lk.') || type === 'call_assigned_on_accept';
+  return !type || type.startsWith('lk.') || SERVER_CALL_EVENTS.has(type);
 }
 
 // ── Live queue ────────────────────────────────────────────────────────────

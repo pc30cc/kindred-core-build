@@ -1483,7 +1483,7 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
       await sb.from('call_events').insert({
         call_session_id: call!.id,
         event_type: 'recording_config_ready',
-        actor_type: 'system',
+        actor_type: 'internal',
         payload: {
           recording_active: false,
           start_stop_wired: false,

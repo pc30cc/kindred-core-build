@@ -13,6 +13,7 @@ import {
   verdictFor,
   AI_FAILURE_CLASSES,
 } from '../../../shared/ai/failover';
+import { readProviderErrorCode, readProviderErrorMessage } from '../../../shared/ai/parse';
 
 describe('classifyProviderFailure — provider HTTP failures (runtime side)', () => {
   it.each([
@@ -68,6 +69,58 @@ describe('classifyProviderFailure — provider HTTP failures (runtime side)', ()
     [{ status: 400, code: 'API_KEY_INVALID', message: 'Gemini error: invalid' }, 'auth'],
   ])('%j → %s', (input, expected) => {
     expect(classifyProviderFailure(input)).toBe(expected);
+  });
+});
+
+describe("Gemini's error bodies, read as the runtime reads them", () => {
+  const ERROR_INFO = { '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'API_KEY_INVALID', domain: 'googleapis.com', metadata: { service: 'generativelanguage.googleapis.com' } };
+  const quota = (...quotaIds: string[]) => ({
+    '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+    violations: quotaIds.map((quotaId) => ({ quotaMetric: 'generativelanguage.googleapis.com/generate_content_free_tier_requests', quotaId, quotaValue: '10' })),
+  });
+  const RETRY = { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '28s' };
+  const LIMIT = 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head over to: https://ai.google.dev/gemini-api/docs/rate-limits.';
+  const classOf = (status: number, error: Record<string, unknown>) => {
+    const body = { error: { code: status, ...error } };
+    return classifyProviderFailure({ status, code: readProviderErrorCode(body), message: `Gemini error: ${readProviderErrorMessage(body)}` });
+  };
+
+  it.each([
+    'API key not valid. Please pass a valid API key.',
+    'API key expired. Please renew the API key.',
+    'API Key not found. Please pass a valid API key.',
+  ])('a rejected key is auth, with its reason or without it: %s', (message) => {
+    expect(classOf(400, { message, status: 'INVALID_ARGUMENT', details: [ERROR_INFO] })).toBe('auth');
+    expect(classOf(400, { message, status: 'INVALID_ARGUMENT' })).toBe('auth');
+    expect(classifyFailure({ code: 'provider_error', message: `Gemini error: ${message}` }).cls).toBe('auth');
+  });
+
+  it('the reason alone is enough, in any words', () => {
+    expect(classOf(400, { message: 'Bad key.', status: 'INVALID_ARGUMENT', details: [{ '@type': 'x' }, ERROR_INFO] })).toBe('auth');
+  });
+
+  it('any other invalid argument stays a bad request', () => {
+    expect(classOf(400, { message: 'Invalid value at contents[0]', status: 'INVALID_ARGUMENT', details: [{ fieldViolations: [] }] })).toBe('bad_request');
+    expect(classOf(400, { message: 'Invalid value', status: 'INVALID_ARGUMENT', details: 'none' })).toBe('bad_request');
+  });
+
+  it('a limit per minute is a rate limit, though it speaks of the quota', () => {
+    expect(classOf(429, { message: LIMIT, status: 'RESOURCE_EXHAUSTED', details: [quota('GenerateRequestsPerMinutePerProjectPerModel-FreeTier'), RETRY] })).toBe('rate_limited');
+    expect(classOf(429, { message: LIMIT, status: 'RESOURCE_EXHAUSTED' })).toBe('rate_limited');
+  });
+
+  it('a used-up day, prepaid credit or spending cap is an empty quota', () => {
+    expect(classOf(429, {
+      message: LIMIT, status: 'RESOURCE_EXHAUSTED',
+      details: [quota('GenerateRequestsPerMinutePerProjectPerModel-FreeTier', 'GenerateRequestsPerDayPerProjectPerModel-FreeTier'), RETRY],
+    })).toBe('provider_quota');
+    for (const message of [
+      "Quota exceeded for quota metric 'Generate Content API requests' and limit 'requests per day'",
+      'Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing.',
+      'Your project has exceeded its monthly spending cap.',
+    ]) {
+      expect(classOf(429, { message, status: 'RESOURCE_EXHAUSTED' }), message).toBe('provider_quota');
+    }
   });
 });
 

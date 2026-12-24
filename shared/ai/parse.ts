@@ -35,14 +35,31 @@ export function readProviderErrorMessage(value: unknown): string | undefined {
 }
 
 /**
+ * What only Gemini's `error.details` tell: the reason of a rejected key (its
+ * `status` is that of any invalid argument) and the id of a limit per day
+ * (its `status` is that of a limit per minute).
+ */
+function readGeminiErrorDetail(details: unknown): string | undefined {
+  for (const entry of asArray(details) || []) {
+    const detail = asRecord(entry);
+    if (detail?.reason === 'API_KEY_INVALID') return detail.reason;
+    for (const violation of asArray(detail?.violations) || []) {
+      const quotaId = asString(asRecord(violation)?.quotaId);
+      if (quotaId && /per_?day/i.test(quotaId)) return quotaId;
+    }
+  }
+  return undefined;
+}
+
+/**
  * The provider's own error code, as a string: OpenAI `error.code` (else
  * `error.type`), Anthropic `error.type`, Gemini `error.status` (its numeric
- * `error.code` is the HTTP status and is skipped).
+ * `error.code` is the HTTP status and is skipped) unless its details say more.
  */
 export function readProviderErrorCode(value: unknown): string | undefined {
   const err = asRecord(asRecord(value)?.error);
   if (!err) return undefined;
-  return asString(err.code) || asString(err.status) || asString(err.type) || undefined;
+  return readGeminiErrorDetail(err.details) || asString(err.code) || asString(err.status) || asString(err.type) || undefined;
 }
 
 /** OpenAI's `error.param` (the request field a 400 is about), when present. */

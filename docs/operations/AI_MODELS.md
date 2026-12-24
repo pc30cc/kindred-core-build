@@ -128,9 +128,9 @@ code sends only a message, so message heuristics are the last resort.
 |---|---|---|---|
 | `model_unavailable` | 404, 410; 400/403 "model … not found / does not exist / decommissioned / deprecated / no access" | yes, next entry | model **dead 6 h** |
 | `model_incompatible` | 400 `unsupported_parameter` / `unsupported_value` (after the runtime's one re-shape) | yes | model dead 6 h |
-| `auth` | 401; a 403 not about a model; a 400 "API key not valid" (Gemini `INVALID_ARGUMENT` / `API_KEY_INVALID`) | yes, **skipping every remaining entry of that provider** | provider cooling 10 min |
-| `provider_quota` | 402; 429 `insufficient_quota`; "insufficient credits"; a 400/403 "credit balance is too low" (Anthropic) | yes, skipping the provider | provider cooling 15 min |
-| `rate_limited` | 429 after the runtime's own retries | yes | model cooling 60 s |
+| `auth` | 401; a 403 not about a model; a 400 "API key not valid / expired / not found" (Gemini, whose `error.details` give the reason `API_KEY_INVALID`) | yes, **skipping every remaining entry of that provider** | provider cooling 10 min |
+| `provider_quota` | 402; 429 `insufficient_quota`; "insufficient credits"; a 400/403 "credit balance is too low" (Anthropic); Gemini's `RESOURCE_EXHAUSTED` for a limit per day, used-up prepaid credit or a spending cap | yes, skipping the provider | provider cooling 15 min |
+| `rate_limited` | 429 after the runtime's own retries; any other `RESOURCE_EXHAUSTED` (Gemini's limits per minute speak of "your current quota" too) | yes | model cooling 60 s |
 | `overloaded` | 500-504, 529, `overloaded_error`, Gemini `UNAVAILABLE` | yes | 3 failures in 2 min → cooling 60 s |
 | `timeout` / `network` | runtime budget, connection errors, Core per-attempt abort | yes | 2 failures in 2 min → cooling 60 s |
 | `unsupported_provider` | a vendor newer than the deployed runtime | yes, skipping the provider | none |

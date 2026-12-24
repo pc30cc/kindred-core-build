@@ -354,6 +354,11 @@ export async function saveProvider(
     if (meta.requiresBaseUrl && !baseUrl) return { ok: false, error: 'missing_field', field: 'baseUrl', status: 400 };
   }
 
+  // The last test spoke of the former key or address.
+  if (changed.some((column) => column !== 'enabled')) {
+    Object.assign(patch, { last_test_at: null, last_test_ok: null, last_test_error: null, last_test_latency_ms: null });
+  }
+
   const row = { provider, ...patch, updated_at: new Date().toISOString(), updated_by: actor.userId };
   const { error } = before
     ? await sb.from(AI_PROVIDERS_TABLE).update(row).eq('provider', provider)

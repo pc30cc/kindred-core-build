@@ -72,6 +72,7 @@ import {
   writeEmailProviderConfig,
   type EmailProviderKey,
 } from '../services/email/providerConfigStore.js';
+import { dataDriver } from '../db/index.js';
 import { emailProviderReadiness } from '../services/email/providers/index.js';
 
 
@@ -670,6 +671,8 @@ adminManagementRouter.get('/provider-states', async (req, res) => {
     const head = readStoredRouting(rows.get(AI_MODEL_ROUTING_KEY) ?? null)?.chain[0];
     if (head) saved.ai = head.provider;
     if (sms.configured && sms.enabled) saved.sms = sms.providerName;
+    // Not a choice of the page: the database this server is running on.
+    saved.database = dataDriver() === 'supabase-rest' ? 'supabase' : 'postgres_self_hosted';
     return res.json({ saved });
   } catch (err) {
     return res.status(500).json({ error: err instanceof Error ? err.message : 'provider_states_unavailable' });

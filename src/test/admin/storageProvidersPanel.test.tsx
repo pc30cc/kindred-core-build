@@ -223,3 +223,17 @@ describe('a back-fill', () => {
     expect(syncs()).toHaveLength(1);
   });
 });
+
+it('a refused test upload is said in words, with the status and the code of the service', async () => {
+  answer = (call) => (call.path.endsWith('/test')
+    ? { body: { success: false, latencyMs: 5, error: 'S3 upload failed: 403 SignatureDoesNotMatch' } } : null);
+  const mounted = render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <I18nProvider initialLocale="en" initialTranslations={en}><AdminStorageProvidersPanel /></I18nProvider>
+    </QueryClientProvider>,
+  );
+  fireEvent.click((await mounted.findAllByRole('button', { name: T.panel.test }))[0]);
+  await waitFor(() => expect(toasts).toHaveBeenCalledWith(expect.objectContaining({
+    title: T.panel.testFailed, description: T.storage.testRefused.replace('{{code}}', '403 SignatureDoesNotMatch'),
+  })));
+});

@@ -69,6 +69,7 @@ export const adminAiModelsEn = {
     lastSyncNone: 'Models not synced yet',
     notConfigured: 'Not configured',
     ready: 'Ready',
+    lastTestFailed: 'Last test failed',
     off: 'Off',
     errors: {
       missing_field_apiKey: 'Enter the API key again: a provider is turned on, or moved to another address, only with its key typed in.',
@@ -338,6 +339,7 @@ export const adminAiModelsFa: typeof adminAiModelsEn = {
     lastSyncNone: 'مدل‌ها هنوز همگام نشده‌اند',
     notConfigured: 'تنظیم نشده',
     ready: 'آماده',
+    lastTestFailed: 'آخرین آزمایش ناموفق بود',
     off: 'خاموش',
     errors: {
       missing_field_apiKey: 'کلید API را دوباره وارد کنید: ارائه‌دهنده فقط با کلید تایپ‌شده روشن می‌شود یا به نشانی دیگری می‌رود.',
@@ -607,6 +609,7 @@ export const adminAiModelsTr: typeof adminAiModelsEn = {
     lastSyncNone: 'Modeller henüz eşitlenmedi',
     notConfigured: 'Yapılandırılmadı',
     ready: 'Hazır',
+    lastTestFailed: 'Son test başarısız',
     off: 'Kapalı',
     errors: {
       missing_field_apiKey: 'API anahtarını yeniden girin: bir sağlayıcı yalnızca anahtarı yazılarak açılır veya başka bir adrese taşınır.',

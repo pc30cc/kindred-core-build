@@ -1052,7 +1052,7 @@ const cdnVendors: ProviderVendor[] = [
 const authVendors: ProviderVendor[] = [
   {
     name: 'supabase', label: 'Supabase Auth (Cloud)',
-    description: 'Managed Supabase authentication — current active instance',
+    description: 'Managed Supabase authentication',
     fields: [
       { key: 'supabase_url', label: 'Supabase URL', type: 'url', required: true, placeholder: 'https://xxxx.supabase.co', hint: 'Your project URL' },
       { key: 'supabase_anon_key', label: 'Anon/Public Key', type: 'text', required: true, hint: 'Publishable key — safe for frontend' },
@@ -1130,7 +1130,7 @@ const authVendors: ProviderVendor[] = [
 const databaseVendors: ProviderVendor[] = [
   {
     name: 'supabase', label: 'Supabase PostgreSQL (Cloud)',
-    description: 'Managed Supabase PostgreSQL — current active instance',
+    description: 'Managed Supabase PostgreSQL',
     fields: [
       { key: 'supabase_url', label: 'Supabase URL', type: 'url', required: true, placeholder: 'https://xxxx.supabase.co' },
       { key: 'supabase_anon_key', label: 'Anon/Public Key', type: 'text', required: true },
@@ -1201,7 +1201,7 @@ const databaseVendors: ProviderVendor[] = [
 const realtimeVendors: ProviderVendor[] = [
   {
     name: 'supabase', label: 'Supabase Realtime (Cloud)',
-    description: 'Managed Supabase Realtime — current active instance',
+    description: 'Managed Supabase Realtime',
     fields: [
       { key: 'supabase_url', label: 'Supabase URL', type: 'url', required: true, placeholder: 'https://xxxx.supabase.co' },
       { key: 'supabase_anon_key', label: 'Anon/Public Key', type: 'text', required: true },

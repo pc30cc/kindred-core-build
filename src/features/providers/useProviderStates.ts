@@ -37,12 +37,18 @@ export function providerTypeState(
   return { state: 'fallback', serving: effective };
 }
 
-export function useProviderStates() {
-  const summary = useProviderSummary();
-  const query = useQuery({
+/** The names the server gives: the saved vendors, and the database it runs on. */
+export function useSavedProviders(enabled = true) {
+  return useQuery({
     queryKey: PROVIDER_STATES_KEY,
+    enabled,
     queryFn: async () => (await adminFetch<{ saved: Record<string, string> }>('/api/admin/management/provider-states')).saved,
   });
+}
+
+export function useProviderStates() {
+  const summary = useProviderSummary();
+  const query = useSavedProviders();
   const saved = query.data;
   /** Null until the saved settings were read: "not set" would not be true before. */
   const stateOf = (type: ProviderTypeKey) => (saved ? providerTypeState(type, saved, summary) : null);

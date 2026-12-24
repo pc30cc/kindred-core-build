@@ -84,6 +84,21 @@ describe('the provider types nothing reads', () => {
     expect(document.body.textContent).not.toContain('is handling every request');
   });
 
+  it('the database names the one the server runs on', async () => {
+    saved.value = null;
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ saved: { database: 'postgres_self_hosted' } }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+    try {
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <I18nProvider initialLocale="en" initialTranslations={en}><MemoryRouter><AdminProviderWorkspace type="database" /></MemoryRouter></I18nProvider>
+        </QueryClientProvider>,
+      );
+      const label = await screen.findByText(p.runtimeProvider);
+      await vi.waitFor(() => expect(label.closest('div')!.parentElement!.textContent).toContain('PostgreSQL (Self-Hosted)'));
+      expect(document.body.textContent).not.toContain('current active instance');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('with nothing saved, ask for no vendor that would become the default', async () => {
     saved.value = null;
     render(

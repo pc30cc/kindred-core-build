@@ -346,6 +346,11 @@ describe('provider keys', () => {
     expect(state.tests[0]).toMatchObject({ provider: 'openai', apiKey: KEY, model: 'gpt-6-luna', endpointScope: 'platform' });
     expect(res.raw).not.toContain(KEY);
     expect(state.tables.ai_platform_providers[0]).toMatchObject({ last_test_ok: true, last_test_latency_ms: 120 });
+    // It spoke of that key: another one was not tested yet; a switch changes nothing.
+    await call('PUT', '/api/admin/ai/providers/openai', { enabled: false });
+    expect(state.tables.ai_platform_providers[0]).toMatchObject({ last_test_ok: true });
+    await call('PUT', '/api/admin/ai/providers/openai', { apiKey: `${KEY}-2` });
+    expect(state.tables.ai_platform_providers[0]).toMatchObject({ last_test_at: null, last_test_ok: null, last_test_latency_ms: null });
   });
 });
 

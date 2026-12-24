@@ -40,9 +40,10 @@ export interface ResolvedWidgetUrls {
 }
 
 export interface WidgetMismatch {
-  kind: 'loader_vs_asset' | 'asset_vs_public' | 'api_same_host';
-  message: string;
-  detail: string;
+  kind: 'loader_vs_asset' | 'asset_vs_public';
+  /** The two origins, in the order of the kind's name; the page has the words. */
+  first: string;
+  second: string;
 }
 
 const FALLBACK_PLACEHOLDER = 'https://widget.example.com';
@@ -103,18 +104,10 @@ export function resolveWidgetUrls(
   const apiOrigin = originOf(apiBase);
 
   if (loaderOrigin && assetOrigin && loaderOrigin !== assetOrigin) {
-    mismatches.push({
-      kind: 'loader_vs_asset',
-      message: 'Loader and asset origins do not match',
-      detail: `Loader: ${loaderOrigin} · Asset: ${assetOrigin}. The loader will load runtime assets from a different origin — make sure CORS and CDN are configured.`,
-    });
+    mismatches.push({ kind: 'loader_vs_asset', first: loaderOrigin, second: assetOrigin });
   }
   if (assetOrigin && publicOrigin && assetOrigin !== publicOrigin) {
-    mismatches.push({
-      kind: 'asset_vs_public',
-      message: 'Asset and public origins do not match',
-      detail: `Asset: ${assetOrigin} · Public: ${publicOrigin}. Embed previews will show ${publicOrigin} but assets are served from ${assetOrigin}.`,
-    });
+    mismatches.push({ kind: 'asset_vs_public', first: assetOrigin, second: publicOrigin });
   }
   if (apiOrigin && assetOrigin && apiOrigin === assetOrigin && apiBase !== FALLBACK_API) {
     // Not strictly an error — same-origin API+asset is a common single-host setup.

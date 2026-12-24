@@ -43,6 +43,7 @@ import { ArtTrend } from '@/themes/art/charts/ArtTrend';
 import { ArtBarList } from '@/themes/art/charts/ArtBarList';
 import type { ArtChartKit } from '@/themes/art/charts/kit';
 import { prettyUrl } from '@/lib/prettyUrl';
+import { useReportFormat } from './reportFormat';
 import { unread } from './unread';
 import { limitReached } from '../../../../shared/planLimits';
 import {
@@ -427,10 +428,11 @@ type ChartTooltipProps = {
 
 function GscChartTooltip({ active, payload, label }: ChartTooltipProps) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   if (!active || !payload?.length) return null;
   return (
     <div className="rounded-lg border border-border/60 bg-popover px-3 py-2 shadow-lg">
-      <p className="mb-1 text-xs font-medium text-foreground">{label}</p>
+      <p className="mb-1 text-xs font-medium text-foreground">{f.day(label, 'tooltip')}</p>
       {payload.map((p) => (
         <div key={p.dataKey} className="flex items-center gap-2 text-xs">
           <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p.color }} />
@@ -444,12 +446,13 @@ function GscChartTooltip({ active, payload, label }: ChartTooltipProps) {
 
 function GscTrendChart({ rows }: { rows: SeoGscSearchAnalyticsRow[] }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   // Art draws clicks and impressions as two plots on one time axis (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
   const data = useMemo(
     () => [...rows]
       .sort((a, b) => (a.keys[0] < b.keys[0] ? -1 : 1))
-      .map((r) => ({ date: r.keys[0]?.slice(5), clicks: r.clicks, impressions: r.impressions })),
+      .map((r) => ({ date: r.keys[0], clicks: r.clicks, impressions: r.impressions })),
     [rows],
   );
   if (art) return <GscArtTrend rows={rows} kit={art} />;
@@ -469,7 +472,7 @@ function GscTrendChart({ rows }: { rows: SeoGscSearchAnalyticsRow[] }) {
             </linearGradient>
           </defs>
           <CartesianGrid strokeDasharray="3 3" vertical={false} className="stroke-border/40" />
-          <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickLine={false} axisLine={false} />
+          <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickLine={false} axisLine={false} tickFormatter={(d: string) => f.day(d)} />
           <YAxis yAxisId="clicks" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickLine={false} axisLine={false} width={40} />
           <YAxis yAxisId="impressions" orientation="right" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickLine={false} axisLine={false} width={50} />
           <ReTooltip content={<GscChartTooltip />} />
@@ -633,6 +636,7 @@ function MiniRankedList({
 
 function GscPerformance({ workspaceId, propertyId }: { workspaceId: string; propertyId: string }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const range = useMemo(() => last28DaysRange(), []);
   const trend = useGscSearchAnalytics(workspaceId, propertyId, { ...range, dimensions: ['date'] });
 
@@ -673,7 +677,7 @@ function GscPerformance({ workspaceId, propertyId }: { workspaceId: string; prop
             <TableBody>
               {rows.map((r) => (
                 <TableRow key={r.keys[0]}>
-                  <TableCell className="font-medium">{r.keys[0]}</TableCell>
+                  <TableCell className="font-medium">{f.day(r.keys[0])}</TableCell>
                   <TableCell className="text-end tabular-nums">{formatCompact(r.clicks)}</TableCell>
                   <TableCell className="text-end tabular-nums">{formatCompact(r.impressions)}</TableCell>
                   <TableCell className="text-end tabular-nums">{formatCtr(r.ctr)}</TableCell>
@@ -747,6 +751,7 @@ const DEVICE_ICON: Record<string, typeof Monitor> = { DESKTOP: Monitor, MOBILE: 
 
 function GscDevices({ workspaceId, propertyId }: { workspaceId: string; propertyId: string }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const range = useMemo(() => last28DaysRange(), []);
   const query = useGscSearchAnalytics(workspaceId, propertyId, { ...range, dimensions: ['device'] });
 
@@ -768,7 +773,7 @@ function GscDevices({ workspaceId, propertyId }: { workspaceId: string; property
                 <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-500 text-white shadow-md">
                   <Icon className="h-4 w-4" />
                 </span>
-                <span className="text-sm font-semibold capitalize">{r.keys[0].toLowerCase()}</span>
+                <span className="text-sm font-semibold capitalize">{f.rowLabel('device', { key: r.keys[0], label: r.keys[0].toLowerCase() })}</span>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                 <div className="h-full rounded-full bg-primary" style={{ width: `${share}%` }} />

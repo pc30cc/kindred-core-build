@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({ db: null as unknown as FakeServiceDb }));
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeServiceClient(state.db) }));
 vi.mock('../../../server/services/platformRegion.js', () => ({ getPlatformEditionOrNull: async () => 'international' }));
 
-const { getOverview, getSiteStructure, getTrafficSources } = await import('../../../server/services/webAnalytics/reportService.js');
+const { getBrowsersSystems, getGeography, getOverview, getSiteStructure, getTrafficSources } = await import('../../../server/services/webAnalytics/reportService.js');
 
 const config = {} as never;
 const WS = 'ws-1';
@@ -105,4 +105,23 @@ describe('the site structure', () => {
     expect(root.children[1].children).toEqual([{ segment: 'cart', path: '/shop/cart', views: 2, children: [] }]);
     expect(truncated).toBe(true);
   });
+});
+
+it('a device is one row however it was written', async () => {
+  const at = '2026-12-10T08:00:00.000Z';
+  const on = (id: string, device: string | null) => ({ id, workspace_id: WS, visitor_id: id, device, started_at: at, last_seen_at: at });
+  state.db.tables.visitor_sessions = [on('s1', 'Mobile'), on('s2', 'mobile'), on('s3', 'desktop'), on('s4', null)];
+  const { rows } = await getBrowsersSystems(config, WS, DAY, 'device');
+  expect(rows.map((r) => [r.key, r.sessions])).toEqual([['mobile', 2], ['desktop', 1], ['(unknown)', 1]]);
+});
+
+it('a country row carries its code, beside the name it always had', async () => {
+  const at = '2026-12-10T08:00:00.000Z';
+  const from = (id: string, name: string | null, code: string | null) => ({ id, workspace_id: WS, visitor_id: id, geo_country_name: name, geo_country_code: code, country: null, started_at: at, last_seen_at: at });
+  state.db.tables.visitor_sessions = [from('s1', 'United States', null), from('s2', 'United States', 'us'), from('s3', null, null)];
+  const { rows } = await getGeography(config, WS, DAY, 'country');
+  expect(rows).toEqual([
+    { key: 'United States', label: 'United States', code: 'US', sessions: 2, pageviews: 0 },
+    { key: '(unknown)', label: '(unknown)', sessions: 1, pageviews: 0 },
+  ]);
 });

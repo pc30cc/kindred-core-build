@@ -23,6 +23,7 @@ const HOW_IT_WORKS = {
     'گوشی را همان روز به تیم تعمیرات منتقل می‌کنیم.',
     'خودرو را به کارشناس رنگ ارجاع می‌دهیم و گزارش آن را پیامک می‌کنیم.',
     'قطعهٔ خراب را به کارشناس ارجاع می‌دیم و اگه قابل تعمیر نباشه عوضش می‌کنیم.',
+    'دستگاه را تحویل می‌گیریم و آن را به کارشناس فنی ارجاع می‌دهیم.',
     // The other keyboard's letters
     'دستگاه معيوب را به كارشناس فني ارجاع مي‌دهيم و تعمير آن ۵ روز كاري طول مي‌كشد.',
     // Orders and wholesale
@@ -125,6 +126,8 @@ const HOW_IT_WORKS = {
     'Garanti kapsamındaki cihazları yetkili servise yönlendiriyoruz.',
     'Bozuk parçayı uzmanımıza iletiyoruz ve onarılamıyorsa değiştiriyoruz.',
     'Ürün bize ulaştıktan sonra teknik ekibimize aktarıyoruz.',
+    'Cihazı alıyoruz ve bunu teknik ekibimize iletiyoruz.',
+    'Siparişinizi onaylıyoruz, sonra depo ekibimize iletiyoruz.',
     // Orders and wholesale
     'Toplu siparişleri satış ekibimize yönlendiriyoruz ve aynı gün teklif gönderiyoruz.',
     'Siparişinizi depo ekibimize iletiyoruz ve aynı gün paketleniyor.',
@@ -176,6 +179,8 @@ const OFFERS = {
     'هر زمان بخواهید شما را به اپراتور وصل می‌کنم.',
     'شماره سفارش را بفرستید، شما را به کارشناس فروش وصل می‌کنم.',
     'فقط بگید «اپراتور»، وصلتون می‌کنم به همکارم.',
+    'شماره سفارش را ارسال کنید، شما را به کارشناس فروش وصل می‌کنم.',
+    'شماره تماستون رو بدید، وصلتون می‌کنم به همکارم.',
     'شما را به یک کارشناس وصل می‌کنم، موافقید؟',
   ],
   en: [
@@ -201,6 +206,7 @@ const OFFERS = {
     'Gerekirse konuyu uzmanımıza iletiyorum.',
     'Numaranızı paylaştığınızda sizi temsilcimize bağlıyorum.',
     'Sipariş numaranızı yazın, sizi satış ekibimize bağlıyorum.',
+    'Sipariş numaranızı girin, sizi satış ekibimize bağlıyorum.',
     'Arıza durumunda sizi teknik ekibimize yönlendiriyoruz.',
     'Sizi bir temsilciye bağlıyorum, olur mu?',
   ],
@@ -232,6 +238,10 @@ const PROMISES = {
     'موضوع را به تیم فنی ارجاع می‌دهیم.',
     'موضوع را ارجاع دادم.',
     'این مشکل را به تیم فنی ارجاع می‌دهیم.',
+    'مورد شما را به تیم فنی ارجاع می‌دهیم.',
+    'آن را به همکاران فنی ارجاع می‌دهیم.',
+    'پیام شما را خواندم و آن را به تیم فنی ارجاع می‌دهیم.',
+    'اجازه بدهید، شما را به همکارم وصل می‌کنم.',
     'مشکلتون رو به همکارای فنی ارجاع می‌دم.',
     'پیام شما را به تیم پشتیبانی ارجاع می‌دهیم.',
     'درخواستتان را به کارشناس مربوطه ارجاع می‌دهیم.',
@@ -285,6 +295,8 @@ const PROMISES = {
     'Sohbetinizi ekip arkadaşıma aktardım.',
     'Konuyu teknik ekibimize iletiyoruz.',
     'Bu konuyu yetkili arkadaşıma iletiyorum.',
+    'Bunu teknik ekibimize iletiyoruz.',
+    'Sorununuzu anladım ve bunu teknik ekibimize iletiyoruz.',
     'Talebinizi destek ekibimize ilettim.',
     'Talebinizi destek ekibimize iletiyoruz.',
     'Mesajınızı satış ekibimize ileteceğiz.',

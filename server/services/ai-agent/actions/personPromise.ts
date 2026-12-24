@@ -32,9 +32,9 @@ const OFFER = new RegExp([
 
 /** «شماره را بفرستید، وصلتان می‌کنم», "say so and I'll …": what comes before the verb asks the visitor first. */
 const ASKED_FIRST = new RegExp([
-  '(?<!\\p{L})(?:(?:بگوی|بگ|بنویس|بفرست)(?:ید|ین)|(?:وارد|اعلام|ثبت|تایید|تأیید|انتخاب|کلیک) کنید|کافی ?(?:است|ست|ه))(?!\\p{L})',
+  '(?<!\\p{L})(?:(?:بگوی|بگ|بنویس|بفرست)(?:ید|ین)|(?<!اجازه )بد(?:ه?ید|هین)|(?:وارد|اعلام|ثبت|تایید|تأیید|انتخاب|کلیک|ارسال|درج|پر) (?:کن(?:ید|ین)|بفرمایید|نمایید)|کافی ?(?:است|ست|ه))(?!\\p{L})',
   '(?:^|[,;:—–]|\\b(?:just|please|simply|or)) ?(?:say|tell me|let me know|type|reply|write|send|share|give me your|provide|confirm)\\b.*(?:,|\\b(?:and|then|so)) ?$',
-  '(?<!\\p{L})(?:yaz|gönder|paylaş|söyley|belirt|bildir|doldur|tıklay|seç)[ıiuü]n(?:[ıiuü]z)?(?!\\p{L})',
+  '(?<!\\p{L})(?:yaz|gönder|paylaş|söyley|belirt|bildir|doldur|tıklay|seç|gir|ilet)[ıiuü]n(?:[ıiuü]z)?(?!\\p{L})',
 ].join('|'), 'iu');
 
 /** With the plural verb of a business: what it does each time, or after something. */
@@ -106,7 +106,7 @@ const PASSED_ON_FA = new RegExp(`(?<!\\p{L})${CHAT_FA}(?! ?ها)[^.!?؟]{0,40}(?
 const VISITOR_OR_CHAT_FA = new RegExp(
   '(?:^|[^\\p{L}\\p{N} ]|(?<!\\p{L})(?:من|ما|و|هم|نیز|تا|الان|الآن|حالا|(?:هم ?)?اکنون|همینک|زودی|سرعت|سپس|پس|بعد|دیگر|دیگه|لحظه|حاضر|ظهر|صبح|عصر|امروز|فردا|لطفا|بله|باشه|چشم|خب|سلام|حتما|فورا|سریعا?|مستقیما?|بلافاصله|ادامه|کار|بیشتر|بهتر|(?:سریع|دقیق|زود|کامل) ?تر)) ?'
   + `(?:شما|خودتان|خودتون|(?:(?:این|همین) )?${CHAT_FA}(?: ?(?:شما|تان|تون|مان|مون))?`
-  + '|(?:این|همین) (?:مشکل|مورد|پیام|درخواست|س[ؤو]ال|پرسش|شکایت)|(?:مشکل|پیام|درخواست|س[ؤو]ال|پرسش|شکایت) ?(?:شما|تان|تون)'
+  + '|(?:این|همین) (?:مشکل|مورد|پیام|درخواست|س[ؤو]ال|پرسش|شکایت)|(?:مشکل|مورد|پیام|درخواست|س[ؤو]ال|پرسش|شکایت) ?(?:شما|تان|تون)'
   + '|این|آن|اون)$', 'u');
 
 const PEOPLE_FA = '(?:همکار|کارشناس|اپراتور|مشاور|مس[ئوؤ]ول|نماینده|(?<!نسخه ?ی? ?)پشتیبان(?! ?گیری))';
@@ -145,10 +145,14 @@ function promisesInPersian(sentence: string): boolean {
   });
 }
 
-/** What stands before the last «را» («شمارو» too), or null when none is named. */
+/**
+ * What stands before the last «را» («شمارو» too), or null when none is named. «دستگاه را
+ * می‌گیریم و آن را …»: a word that only points back means what was named before it.
+ */
 function objectInPersian(before: string): string | null {
-  const mark = [...before.matchAll(/ (?:را|رو)(?!\p{L})|(?<=شما)رو(?!\p{L})/gu)].pop();
-  return mark ? before.slice(0, mark.index) : null;
+  const marks = [...before.matchAll(/(?<back>(?<!\p{L})(?:این|آن|اون))? (?:را|رو)(?!\p{L})|(?<=شما)رو(?!\p{L})/gu)];
+  const mark = marks.filter((m) => !m.groups?.back).pop() ?? marks.pop();
+  return mark ? before.slice(0, mark.index + (mark.groups?.back?.length ?? 0)) : null;
 }
 
 // ─── Turkish ─────────────────────────────────────────────────────────────
@@ -157,9 +161,9 @@ const HANDS_OVER_TR = /(?<!\p{L})(?:(?<ours>(?:bağlıyor|aktarıyor|yönlendiri
 const VISITOR_OR_CHAT_TR = new RegExp(
   '(?<!\\p{L})sizi(?! aray)(?!\\p{L})'
   + '|(?:^|[^\\p{L} ]|(?<!\\p{L})(?:ben|biz|bu|şu|ve|de|da|hemen|şimdi|ayrıca|önce|sonra|için|olarak|tamam|peki|elbette|tabii|lütfen)) ?'
-  + '(?:sohbet(?:i|inizi)|görüşme(?:yi|nizi)|konuşma(?:yı|nızı)|yazışma(?:yı|nızı)|konu(?:yu|nuzu)|(?:talep|taleb|istek|isteğ|mesaj|soru|sorun|şikayet)[ıiuü]n[ıiuü]z[ıiuü]|bunu)(?!\\p{L})', 'iu');
-/** A word in the accusative: «ürünü», «siparişleri», «cihazınızı». */
-const OTHER_OBJECT_TR = /(?<!\p{L})(?!(?:ilgili|yetkili|şimdi|müşteri|yeni|acil|iyi|kendi|teknik|hızlı|canlı)(?!\p{L}))\p{L}{2,}[ıiuü](?!\p{L})/iu;
+  + '(?:sohbet(?:i|inizi)|görüşme(?:yi|nizi)|konuşma(?:yı|nızı)|yazışma(?:yı|nızı)|konu(?:yu|nuzu)|(?:talep|taleb|istek|isteğ|mesaj|soru|sorun|şikayet)[ıiuü]n[ıiuü]z[ıiuü])(?!\\p{L})', 'iu');
+/** A word in the accusative («ürünü», «siparişleri», «cihazınızı»), or a next step with what was named before («…, sonra depoya iletiyoruz»). */
+const OTHER_OBJECT_TR = /(?<!\p{L})(?:(?!(?:bunu|onu|ilgili|yetkili|şimdi|müşteri|yeni|acil|iyi|kendi|teknik|hızlı|canlı)(?!\p{L}))\p{L}{2,}[ıiuü]|sonra|ardından)(?!\p{L})/iu;
 /** The person or team in the dative («temsilciye», «ekibimize»), but not the visitor's own («operatörlerinize»). */
 const dativeTr = (words: string) => new RegExp(`(?<!\\p{L})(?:${words})\\p{L}*(?<![dtl]|n[ıiuü]z)[ae](?!\\p{L})`, 'iu');
 const TO_PERSON_TR = dativeTr('temsilci|uzman|yetkili|arkadaş|operatör|danışman|birin|ekib|ekip(?!man)|yönetici');

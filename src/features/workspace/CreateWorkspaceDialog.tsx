@@ -12,6 +12,7 @@ import { WorkspaceGlyph } from '@/components/ui/avatar-glyphs';
 import { useCreateWorkspace, useAccount } from '@/hooks/useWorkspace';
 import { toast } from '@/lib/toast';
 import { useTranslation } from '@/i18n';
+import { readableError } from '@/lib/errorText';
 import { cn } from '@/lib/utils';
 import { isDomainRefusal, settingsErrorMessage } from '@/lib/settingsErrors';
 import { useWorkspaceCapacity } from './useWorkspaceCapacity';
@@ -74,7 +75,7 @@ export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: Creat
       } else if (isDomainRefusal(err)) {
         toast.error(settingsErrorMessage(err, t));
       } else {
-        toast.error(msg || t('workspaceCreate.failed'));
+        toast.error(readableError(err, t('workspaceCreate.failed')));
       }
     }
   };

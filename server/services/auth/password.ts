@@ -29,17 +29,22 @@ export const CURRENT_PARAMS = Object.freeze({
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 512; // reject unreasonable payloads before they ever reach argon2
 
-export class InvalidPasswordError extends Error {}
+/** `code` is the refusal for a client to put in its own words; `message` is the English sentence. */
+export class InvalidPasswordError extends Error {
+  constructor(message: string, readonly code: 'password_invalid' | 'password_too_short' | 'password_too_long') {
+    super(message);
+  }
+}
 
 function assertValidPassword(password: unknown): asserts password is string {
   if (typeof password !== 'string') {
-    throw new InvalidPasswordError('Password must be a string');
+    throw new InvalidPasswordError('Password must be a string', 'password_invalid');
   }
   if (password.length < MIN_PASSWORD_LENGTH) {
-    throw new InvalidPasswordError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+    throw new InvalidPasswordError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`, 'password_too_short');
   }
   if (password.length > MAX_PASSWORD_LENGTH) {
-    throw new InvalidPasswordError('Password is too long');
+    throw new InvalidPasswordError('Password is too long', 'password_too_long');
   }
 }
 

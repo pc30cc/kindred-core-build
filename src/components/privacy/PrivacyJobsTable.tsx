@@ -13,6 +13,7 @@ import { toast } from '@/hooks/use-toast';
 import type { PrivacyJob } from '@/lib/privacy-api';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { settingsErrorMessage } from '@/lib/settingsErrors';
+import { generalErrorText } from '@/lib/errorText';
 
 function maskEmail(email?: string | null): string {
   if (!email) return '—';
@@ -63,6 +64,11 @@ export function PrivacyJobsTable({ jobs, isLoading, isError, showActor = false }
       </div>
     );
   }
+
+  /** A job's stored reason is the worker's own note: the one a person can act on is said, the rest is one sentence. */
+  const jobErrorText = (stored: string) => (stored.includes('belongs to more than one contact')
+    ? t('privacy.requests.severalContacts')
+    : generalErrorText(null));
 
   const handleDownload = async (id: string) => {
     try { await downloadExport(id); }
@@ -118,9 +124,7 @@ export function PrivacyJobsTable({ jobs, isLoading, isError, showActor = false }
                 {j.status === 'failed' && j.error_message && (
                   <div className="flex items-center gap-1 text-xs text-destructive mt-1">
                     <AlertCircle className="w-3 h-3" />
-                    <span className="truncate max-w-[200px]" title={j.error_message}>
-                      {j.error_message}
-                    </span>
+                    <span className="max-w-[260px]">{jobErrorText(j.error_message)}</span>
                   </div>
                 )}
               </TableCell>

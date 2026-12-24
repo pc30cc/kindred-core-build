@@ -21,6 +21,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
+import { isMachineText } from '@/lib/errorText';
 import { Link } from 'react-router-dom';
 import { useWorkspacePath } from '@/hooks/useWorkspace';
 import { usePanelTheme } from '@/themes/usePanelTheme';
@@ -275,7 +276,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
           'inbox.callSurface.visitorConnectFailed',
           'Visitor failed to connect',
         );
-      case 'failed':    return surface.errorMessage
+      case 'failed':    return surface.errorMessage && !isMachineText(surface.errorMessage)
         ? `${t('inbox.callSurface.terminalFailed') || 'Could not connect.'} ${surface.errorMessage}`
         : (t('inbox.callSurface.terminalFailed') || 'Could not connect.');
       default: return null;

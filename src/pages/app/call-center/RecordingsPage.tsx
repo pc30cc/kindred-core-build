@@ -9,6 +9,7 @@ import { Play, Download, Link as LinkIcon, Mic, Video, AlertCircle } from 'lucid
 import { RecordingTimeline } from '@/components/recordings/RecordingTimeline';
 import { formatDateTime } from '@/lib/date';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { readableError } from '@/lib/errorText';
 import { isVideoRecording, recordingTypeLabel } from '@/features/calls/callLabels';
 import { LoadMoreRow } from '@/features/calls/callCenterUi';
 
@@ -212,7 +213,7 @@ export default function RecordingsPage() {
       )}
       {list.error && (
         <Card className="p-3 text-sm text-destructive border-destructive/40 bg-destructive/5">
-          {t('callCenter.recordingsPage.loadFailed')}: {list.error.message}
+          {t('callCenter.recordingsPage.loadFailed')}: {readableError(list.error)}
         </Card>
       )}
       {list.data && !list.error && !list.hasNextPage && filtered.length === 0 && (

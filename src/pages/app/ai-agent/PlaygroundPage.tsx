@@ -4,6 +4,7 @@ import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useAiAgentSettings } from '@/hooks/useAiAgent';
 import { aiAgentApi, type PlaygroundResult, type TestRunResult } from '@/lib/ai-agent-api';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { readableError } from '@/lib/errorText';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { contentLocaleFor } from '@/lib/region';
 import { AiPageHeader } from '@/components/ai-agent/AiPageHeader';
@@ -81,10 +82,10 @@ function codeLabel(t: Translate, map: Record<string, TranslationKey>, code: stri
   return key ? t(key) : code;
 }
 
-/** A failed test's message: the server's code, in words when it is a known one. */
+/** A failed test's message: a known code in its own words, anything else as every page says it. */
 function failureText(t: Translate, e: unknown): string {
-  const message = (e as { message?: string } | null)?.message;
-  return (message && codeLabel(t, ERROR, message)) || t('aiAgent.playground.failed');
+  const known = keyFor(ERROR, (e as { message?: string } | null)?.message);
+  return known ? t(known) : readableError(e, t('aiAgent.playground.failed'));
 }
 
 const percent = (value: number) => (value * 100).toFixed(0);

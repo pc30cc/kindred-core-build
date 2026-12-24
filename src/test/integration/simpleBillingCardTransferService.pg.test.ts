@@ -33,7 +33,20 @@ const captured = vi.hoisted(() => ({
   emails: [] as Array<{ to: string; templateSlug?: string; data: Record<string, string>; localized?: Record<string, Record<string, string>> }>,
   failMail: false,
   files: new Map<string, { data: Buffer; contentType: string; owner: string }>(),
+  /** What a new request set going for the platform admins; the request does not wait for it. */
+  tells: [] as Array<Promise<number>>,
 }));
+vi.mock('../../../server/services/billing/account/cardTransferMail.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../server/services/billing/account/cardTransferMail')>();
+  return {
+    ...actual,
+    tellAdminsOfCardTransfers: (...args: Parameters<typeof actual.tellAdminsOfCardTransfers>) => {
+      const told = actual.tellAdminsOfCardTransfers(...args);
+      captured.tells.push(told);
+      return told;
+    },
+  };
+});
 vi.mock('../../../server/services/email/index.js', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const send = async (_c: unknown, req: { to: string; templateSlug?: string; templateData?: Record<string, string>; localizedData?: Record<string, Record<string, string>> }) => {
@@ -272,6 +285,8 @@ suite('card-to-card service against the real chain', () => {
     const anHourPasses = () => q(`UPDATE public.billing_settings SET card_transfer_told_at = card_transfer_told_at - interval '61 minutes' WHERE edition = 'iran'`);
     const waiting = async () => Number((await one(`SELECT count(*) AS n FROM public.billing_card_transfers WHERE status = 'pending'`)).n);
     const admins = [randomUUID(), randomUUID()];
+    // The mails of the requests above are done with before there is an admin to tell.
+    await Promise.all(captured.tells);
     for (const [i, id] of admins.entries()) {
       await q(`INSERT INTO public.profiles (id, email) VALUES ($1, $2)`, [id, `platform-${i}@test.local`]);
       await q(`INSERT INTO public.user_roles (user_id, role) VALUES ($1, 'admin')`, [id]);
@@ -282,13 +297,15 @@ suite('card-to-card service against the real chain', () => {
     // A request arrives: every platform admin gets one mail with how many wait.
     const { ws, owner } = await workspace();
     await create(ws, owner);
-    await vi.waitFor(() => expect(told()).toHaveLength(2), { timeout: 8000 });
+    await Promise.all(captured.tells);
+    expect(told()).toHaveLength(2);
     expect(told().map((m) => m.to).sort()).toEqual(['platform-0@test.local', 'platform-1@test.local']);
     expect(told()[0].localized?.en.count).toBe(String(await waiting()));
     expect(told()[0].data.action_url).toMatch(/\/admin\/finance\?tab=cardTransfers$/);
 
     // Another one inside the hour waits for the next mail; it is not forgotten.
     await create(ws, owner);
+    await Promise.all(captured.tells);
     expect(await tellAdminsOfCardTransfers(config)).toBe(0);
     expect(told()).toHaveLength(2);
     await q(`UPDATE public.billing_card_transfers SET created_at = created_at - interval '60 minutes' WHERE status = 'pending'`);

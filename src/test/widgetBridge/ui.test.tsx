@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { widgetBridgeEn } from '../../i18n/widgetBridge';
@@ -80,6 +80,28 @@ describe('Super Admin bridge UI', () => {
     await waitFor(() => expect(state.request).toHaveBeenCalledWith('workspace-1', '/settings', 'PUT', {
       roundSize:1, intervalSeconds:30, allowedProviders: ['platform','crisp','raychat','goftino','custom'], enabled: false, identity: { name: 'My name', email: 'admin@example.com', phone: '+90555' },
     }));
+  });
+  it('keeps a setting changed while an earlier save is still running', async () => {
+    const original=state.request.getMockImplementation()!;
+    let finish=()=>{};
+    let stored: unknown=null;
+    state.request.mockImplementation((...args: unknown[]) => {
+      if (args[1]==='/settings' && args[2]==='PUT') return new Promise(resolve => { finish=()=>{ stored=args[3]; resolve({ settings: args[3] }); }; });
+      if (args[1]==='/settings' && stored) return Promise.resolve({ settings: stored });
+      return original(...args);
+    });
+    mount(<WidgetBridgeSettingsPanel workspaceId="workspace-1" slug="admin" />);
+    fireEvent.change(await screen.findByLabelText('Default name'), { target: { value: 'My name' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(state.request).toHaveBeenCalledWith('workspace-1', '/settings', 'PUT', expect.anything()));
+    fireEvent.click(screen.getByLabelText('Crisp'));
+    await act(async () => { finish(); await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect((screen.getByLabelText('Crisp') as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText('Default name') as HTMLInputElement).value).toBe('My name');
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(state.request).toHaveBeenLastCalledWith('workspace-1', '/settings', 'PUT', expect.objectContaining({
+      allowedProviders: ['platform','raychat','goftino','custom'], identity: expect.objectContaining({ name: 'My name' }),
+    })));
   });
   it('saves the provider selection and starts a deduplicated ordered website batch', async () => {
     mount(<WidgetBridgeSettingsPanel workspaceId="workspace-1" slug="admin" />);

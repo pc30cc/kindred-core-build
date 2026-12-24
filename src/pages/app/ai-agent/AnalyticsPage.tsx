@@ -4,6 +4,7 @@ import { useAiAgentAnalytics, useAiAgentRuns } from '@/hooks/useAiAgent';
 import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useTranslation } from '@/i18n';
 import { aiAgentApi } from '@/lib/ai-agent-api';
+import { runReasonKey } from '@/lib/ai-agent/runReason';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { BarChart3, Loader2 } from 'lucide-react';
@@ -101,26 +102,9 @@ export default function AnalyticsPage() {
     no_answer: t('aiAgent.codes.status.no_answer'),
     failed: t('aiAgent.codes.status.failed'),
   };
-  const handoffReasonLabels: Record<string, string> = {
-    disabled_or_off: t('aiAgent.codes.handoffReason.disabled_or_off'),
-    mode_suggest_only: t('aiAgent.codes.handoffReason.mode_suggest_only'),
-    operators_online: t('aiAgent.codes.handoffReason.operators_online'),
-    human_already_joined: t('aiAgent.codes.handoffReason.human_already_joined'),
-    pending_handoff: t('aiAgent.codes.handoffReason.pending_handoff'),
-    max_replies_reached: t('aiAgent.codes.handoffReason.max_replies_reached'),
-    rate_limited: t('aiAgent.codes.handoffReason.rate_limited'),
-    human_request: t('aiAgent.codes.handoffReason.human_request'),
-    ok: t('aiAgent.codes.handoffReason.ok'),
-    explicit_human_request: t('aiAgent.codes.handoffReason.explicit_human_request'),
-    routing_rule: t('aiAgent.codes.handoffReason.routing_rule'),
-    routing_handoff: t('aiAgent.codes.handoffReason.routing_rule'),
-    trigger_handoff: t('aiAgent.codes.handoffReason.trigger_handoff'),
-    workflow_handoff: t('aiAgent.codes.handoffReason.workflow_handoff'),
-    model_handoff: t('aiAgent.codes.handoffReason.model_handoff'),
-    human_only_action: t('aiAgent.codes.handoffReason.human_only_action'),
-    owner_policy: t('aiAgent.codes.handoffReason.owner_policy'),
-    insufficient_verified_info_requires_human: t('aiAgent.codes.handoffReason.insufficient_verified_info_requires_human'),
-    unspecified: t('aiAgent.codes.handoffReason.unspecified'),
+  const reasonLabel = (code: string) => {
+    const key = runReasonKey(code);
+    return key ? t(key) : humanizeCode(code);
   };
 
   const cards = [
@@ -185,7 +169,7 @@ export default function AnalyticsPage() {
               <div className="space-y-1.5">
                 {topReasons.map(([reason, count]) => (
                   <div key={reason} className="flex items-center justify-between text-sm">
-                    <span className="truncate">{handoffReasonLabels[reason] || humanizeCode(reason)}</span>
+                    <span className="truncate">{reasonLabel(reason)}</span>
                     <Badge variant="outline">{count}</Badge>
                   </div>
                 ))}

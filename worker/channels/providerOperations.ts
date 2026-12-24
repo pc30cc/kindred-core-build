@@ -21,7 +21,7 @@ import {
   redactToken,
   type BotCredential,
 } from '../../channels/providers/telegram/client.js';
-import { botApiFor } from './botApi.js';
+import { botApiFor, type BotApi } from './botApi.js';
 import { botHtmlToPlainText, botProvider, renderBotText, type BotProviderDescriptor } from '../../shared/channels/botProviders.js';
 import { splitScreenText } from './outboundText.js';
 
@@ -539,6 +539,28 @@ async function runMediaFetch(
   await report(ctx, operation, { status: 'succeeded', result: { outcomes } });
 }
 
+/** What the channel says of this person: their photo and, where its messages carry none, their name. */
+type Profile = { photoFileId: string | null; named: { profile?: { name: string | null; username: string | null } } };
+
+/**
+ * A profile the channel does not give (the person's own settings, an account
+ * that is gone) is a person without a photo or a name. A lookup that was not
+ * answered (the way there, the provider's 5xx and limits, a token that ran
+ * out) says nothing about them: it is thrown, and Core asks again later.
+ */
+async function lookUpProfile(api: BotApi, token: BotCredential, userId: string): Promise<Profile> {
+  try {
+    if (!api.getUserProfile) return { photoFileId: await api.getUserProfilePhotoFileId(token, userId), named: {} };
+    const { photoFileId, name, username } = await api.getUserProfile(token, userId);
+    return { photoFileId, named: { profile: { name, username } } };
+  } catch (err) {
+    // 190: the Graph API's code of an access token that is no longer valid.
+    const refused = err instanceof TelegramApiError && !err.retryable && err.httpStatus !== 401 && err.errorCode !== 190;
+    if (!refused) throw err;
+    return { photoFileId: null, named: {} };
+  }
+}
+
 async function runAvatarFetch(ctx: OperationContext, operation: ProviderOperationRecord): Promise<void> {
   const integrationId = requireIntegration(operation);
   const provider = descriptorFor(operation);
@@ -553,17 +575,11 @@ async function runAvatarFetch(ctx: OperationContext, operation: ProviderOperatio
   const maxBytes = Number(request.max_bytes ?? 2 * 1024 * 1024);
 
   // Told with every outcome: a photo that fails does not cost the name.
-  let named: { profile?: { name: string | null; username: string | null } } = {};
+  let named: Profile['named'] = {};
   try {
     let fileId: string | null = null;
     if (userId && provider.supportsUserProfilePhotos) {
-      if (api.getUserProfile) {
-        const { photoFileId, name, username } = await api.getUserProfile(token, userId);
-        fileId = photoFileId;
-        named = { profile: { name, username } };
-      } else {
-        fileId = await api.getUserProfilePhotoFileId(token, userId);
-      }
+      ({ photoFileId: fileId, named } = await lookUpProfile(api, token, userId));
     }
     if (!fileId) {
       await report(ctx, operation, { status: 'succeeded', result: { no_photo: true, ...named } });

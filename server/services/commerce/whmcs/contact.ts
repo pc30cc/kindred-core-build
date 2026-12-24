@@ -13,6 +13,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { insertContactWithVisitorCode } from '../../widget/visitorCode.js';
 import {
   isClaimOnly,
+  isRemovedByTeam,
   placeUnverifiedIdentifiers,
   resolveProvenIdentifiers,
   unverifiedKey,
@@ -76,14 +77,15 @@ async function findByConfirmedEmail(sb: SupabaseClient, p: Profile, email: strin
  * What the profile's address changes on the contact. A confirmed one replaces
  * the stored address and ends its claim. An unconfirmed one fills an empty
  * field or corrects an earlier claim, when nobody else holds it (`free`);
- * beside a proven address it is only noted.
+ * beside a proven address it is only noted, and one the team took off the
+ * contact stays off.
  */
 function addressChanges(contact: Contact, email: string, confirmed: boolean, free: boolean): { email?: string; metadata: Record<string, string | null> } {
   const claim = unverifiedKey('email');
   if (confirmed) {
     return { ...(contact.email !== email ? { email } : {}), metadata: contact.metadata?.[claim] ? { [claim]: null } : {} };
   }
-  if (contact.email?.trim().toLowerCase() === email) return { metadata: {} };
+  if (contact.email?.trim().toLowerCase() === email || isRemovedByTeam(contact, 'email', email)) return { metadata: {} };
   const replaceable = !contact.email || isClaimOnly(contact, 'email');
   if (replaceable && free) return { email, metadata: { [claim]: email } };
   return { metadata: { [contact.email ? 'other_email' : claim]: email } };

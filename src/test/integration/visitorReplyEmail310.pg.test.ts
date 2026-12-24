@@ -153,6 +153,7 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     svc = await import('../../../server/services/visitorReplyEmail.js');
     const { conversationsRouter } = await import('../../../server/routes/conversations.js');
     const { widgetSettingsRouter } = await import('../../../server/routes/widgetSettings.js');
+    const { contactsRouter } = await import('../../../server/routes/contacts.js');
     const { visitorEmailUnsubscribeRouter } = await import('../../../server/routes/visitorEmailUnsubscribe.js');
     const { createSession } = await import('../../../server/services/auth/sessions.js');
     const { invalidateRegisteredWebsiteCache } = await import('../../../server/services/callCenter/callWidgetDomains.js');
@@ -163,6 +164,7 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     app.use((req, _res, next) => { Object.assign(req, { serverConfig: config }); next(); });
     app.use('/api/conversations', conversationsRouter);
     app.use('/api/widget-settings', widgetSettingsRouter);
+    app.use('/api/contacts', contactsRouter);
     app.use('/api/visitor-email/unsubscribe', visitorEmailUnsubscribeRouter);
     token = (await createSession(config as never, { userId: owner, email: 'o@mail.io' })).token;
   }, 600_000);
@@ -265,6 +267,42 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
              WHERE id = (SELECT contact_id FROM public.conversations WHERE id = $1)`, [cid]);
     expect(await passFor(cid)).toEqual({ queued: 1 });
     expect(mails()[0].to).toBe('sara@mail.io');
+  });
+
+  it('an address the team took off the contact is mailed no more, until the visitor gives it again', async () => {
+    const { storeMessageIdentity } = await import('../../../server/services/widget/messageIdentity.js');
+    const { mergeVisitorIdentity } = await import('../../../server/services/widget/identityMerge.js');
+    const { getServiceClient } = await import('../../../server/supabase.js');
+    const sb = getServiceClient(config);
+    const cid = await visitorChat({ email: 'gone@mail.io' });
+    const [{ contact_id: id }] = await q('SELECT contact_id FROM public.conversations WHERE id = $1', [cid]);
+    const visitorId = `v-${id}`;
+    const typed = { visitor_id: visitorId, source: 'widget', unverified_email: 'gone@mail.io', other_email: 'Gone@mail.io', unverified_phone: '+989120000001' };
+    await q('UPDATE public.contacts SET metadata = $2::jsonb WHERE id = $1', [id, JSON.stringify(typed)]);
+    const edit = (body: Row) => request(app).patch(`/api/contacts/${id}`).set({ Authorization: `Bearer ${token}` }).send(body);
+    const stored = async () => (await q('SELECT email, metadata FROM public.contacts WHERE id = $1', [id]))[0] as { email: string | null; metadata: Row };
+
+    // The page sends every field: one that stays as it is changes no claim.
+    expect((await edit({ name: 'Ali', email: 'gone@mail.io', phone: null })).status).toBe(200);
+    expect((await stored()).metadata).toEqual(typed);
+    // Another address in its place, then none.
+    expect((await edit({ email: 'instead@mail.io' })).status).toBe(200);
+    const emptied = await edit({ email: null, metadata: { company: 'Acme' } });
+    expect(emptied.status, JSON.stringify(emptied.body)).toBe(200);
+    const after = await stored();
+    expect(after.email).toBeNull();
+    expect(after.metadata).toMatchObject({ company: 'Acme', visitor_id: visitorId, unverified_phone: '+989120000001' });
+    expect(JSON.stringify(after.metadata)).not.toMatch(/gone@|instead@/i);
+    expect(await passFor(cid)).toEqual({ no_email: 1 });
+
+    // What a site sends with every message (identify()) does not bring it back; another address is news.
+    const message1 = (email: string) => storeMessageIdentity(config, sb, { workspaceId: ws, visitorId, details: { email } });
+    await message1('Gone@Mail.io');
+    await message1('instead@mail.io');
+    expect(await stored()).toEqual(after);
+    await mergeVisitorIdentity(config, sb, { workspaceId: ws, visitorId, identity: { email: 'gone@mail.io' }, method: 'prechat' });
+    expect(await stored()).toMatchObject({ email: 'gone@mail.io', metadata: { unverified_email: 'gone@mail.io' } });
+    expect(await passFor(cid)).toEqual({ queued: 1 });
   });
 
   it('the workspace\'s name is one short line that is no link; a Persian domain reads as it is written', async () => {

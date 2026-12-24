@@ -8566,7 +8566,7 @@ const en = {
       title: 'Privacy & Your Data',
       subtitle: 'Export a copy of your data or permanently delete your account.',
       exportTitle: 'Export my data',
-      exportDescription: 'Receive a downloadable archive of your profile, memberships, and audit history.',
+      exportDescription: 'Receive a downloadable archive of your profile, memberships, sessions, sign-ins and audit history.',
       exportButton: 'Request export',
       deleteTitle: 'Delete my account',
       deleteDescription: 'Permanently remove your account and anonymize your activity. This cannot be undone.',
@@ -8655,7 +8655,7 @@ const en = {
     },
     scope: {
       title: 'What this includes',
-      exportedSelf: 'Exported: profile, memberships, sessions metadata, your audit log entries.',
+      exportedSelf: 'Exported: profile, memberships, your sessions and sign-ins (when, from where, which browser), your audit log entries.',
       anonymizedSelf: 'Anonymized: audit logs and security events keep records but remove your identifiers.',
       retainedSelf: 'Retained: billing and payment records required for legal compliance.',
       exportedContact: 'Exported: contact details, conversations, messages (with sender_type & visibility), subject-uploaded attachments, visitor sessions with their page history, analytics and Smart Engagement events.',

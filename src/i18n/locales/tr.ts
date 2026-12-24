@@ -8549,7 +8549,7 @@ const tr: TranslationKeys = {
       title: 'Gizlilik & Verileriniz',
       subtitle: 'Verilerinizin bir kopyasını dışa aktarın veya hesabınızı kalıcı olarak silin.',
       exportTitle: 'Verilerimi dışa aktar',
-      exportDescription: 'Profilinizin, üyeliklerinizin ve denetim geçmişinizin indirilebilir bir arşivini alın.',
+      exportDescription: 'Profilinizin, üyeliklerinizin, oturumlarınızın, girişlerinizin ve denetim geçmişinizin indirilebilir bir arşivini alın.',
       exportButton: 'Dışa aktarımı talep et',
       deleteTitle: 'Hesabımı sil',
       deleteDescription: 'Hesabınızı kalıcı olarak silin ve etkinliğinizi anonimleştirin. Bu işlem geri alınamaz.',
@@ -8638,7 +8638,7 @@ const tr: TranslationKeys = {
     },
     scope: {
       title: 'Bu neleri kapsar',
-      exportedSelf: 'Dışa aktarılır: profil, üyelikler, oturum metaverisi, denetim günlüğü kayıtlarınız.',
+      exportedSelf: 'Dışa aktarılır: profil, üyelikler, oturumlarınız ve girişleriniz (ne zaman, nereden, hangi tarayıcıyla), denetim günlüğü kayıtlarınız.',
       anonymizedSelf: 'Anonimleştirilir: denetim günlükleri ve güvenlik olayları kayıt olarak tutulur, kimlik bilgileriniz kaldırılır.',
       retainedSelf: 'Saklanır: yasal uyumluluk için gerekli faturalama ve ödeme kayıtları.',
       exportedContact: 'Dışa aktarılır: kişi bilgileri, sohbetler, mesajlar (sender_type & visibility ile), özne tarafından yüklenen ekler, sayfa geçmişiyle ziyaretçi oturumları, analiz ve Akıllı Etkileşim olayları.',

@@ -254,12 +254,15 @@ describe('default (one conversation per visitor): a real close is its quiet line
 
   it('offline, or a 500: an error line, the pick kept, send again', async () => {
     const h = await dflt({ route: (u) => (u.includes('/csat?') ? { body: CSAT_OK } : u.endsWith('/csat') ? { status: 500, body: {} } : undefined) });
+    // No network, as the browser reports it: a missing live connection alone holds no request back.
+    const net = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     h.runtime.__test.setConnectionState('offline');
     click(h.q('[data-csat-rate="5"]'));
     click(h.q('[data-csat-submit]'));
     await flush(5);
     expect(posts(h, 'csat')).toEqual([]);
     expect(h.q('[data-csat] .wy-rate-note.is-error[role="alert"]')!.textContent).toBe('ارسال نشد');
+    net.mockRestore();
     h.runtime.__test.setConnectionState('online');
     await flush(5);
     click(h.q('[data-csat-submit]'));
@@ -704,12 +707,15 @@ describe('t2: the closed line and the rating card', () => {
   }
   it('offline: an error, and no request', async () => {
     const h = await thread();
+    // No network, as the browser reports it: a missing live connection alone holds no request back.
+    const net = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     h.runtime.__test.setConnectionState('offline');
     click(h.q('[data-csat-rate="4"]'));
     click(h.q('[data-csat-submit]'));
     await flush(5);
     expect(posts(h, 'csat')).toEqual([]);
     expect(h.q('[data-csat] .er')!.textContent).toBe('ارسال نشد');
+    net.mockRestore();
   });
 
   it('the card itself keeps the focus through a repaint (the visitor reading its status)', async () => {

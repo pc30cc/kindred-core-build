@@ -9,6 +9,7 @@ import { useTranslation } from '@/i18n';
 import { useAuth } from '@/features/auth/AuthContext';
 import { toAsciiDigits } from '@/lib/asciiDigits';
 import { toast } from '@/lib/toast';
+import { randomUuid } from '@/lib/uuid';
 import {
   EmailOtpError, keepOtpChallenge, readOtpChallenge, resendEmailOtp, startEmailOtp, verifyEmailOtp,
   type EmailOtpChallenge,
@@ -111,7 +112,7 @@ export function useEmailOtp({ active, onVerified }: { active: boolean; onVerifie
     setSubmitting(true);
     setError(null);
     const of = `${challenge.handle}:${code}`;
-    if (attemptRef.current?.of !== of) attemptRef.current = { of, id: crypto.randomUUID() };
+    if (attemptRef.current?.of !== of) attemptRef.current = { of, id: randomUuid() };
     try {
       await verifyEmailOtp(challenge.handle, code, attemptRef.current.id);
       if (account) keepOtpChallenge(account, null);

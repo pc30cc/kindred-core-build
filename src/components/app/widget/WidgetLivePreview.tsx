@@ -348,6 +348,8 @@ export function WidgetLivePreview({
     // (runtime.js, after the chat frame is drawn).
     const placeholder = typeof s.placeholder_text === 'string' ? s.placeholder_text.trim() : '';
     const offlineMsg = previewOfflineMessage(s, locale);
+    // The status labels written for this language, as the server marks them.
+    const ownLabels = ((s.availability_labels || {}) as Record<string, { online?: string; offline?: string }>)[locale] || {};
 
     // Scale is stored as percent (80–140) or multiplier (0.8–1.4) — normalize
     // exactly like public/widget/loader.js does.
@@ -500,7 +502,7 @@ export function WidgetLivePreview({
       placeholderText: placeholder,
       // What /config says about now (availability.ts): the state, the
       // offline behaviour and the owner's offline message in this language.
-      availability: { state: away ? 'offline' : 'online', offline_mode: offlineMode, offline_message: offlineMsg },
+      availability: { state: away ? 'offline' : 'online', offline_mode: offlineMode, offline_message: offlineMsg, labels: { own: ownLabels } },
       // The AI agent's greeting replaces the welcome in every template.
       ...(aiGreets ? { aiAgent: { suppressGreeting: true } } : {}),
       logoUrl: logo || null,
@@ -699,6 +701,7 @@ export function WidgetLivePreview({
     box-shadow:0 8px 20px rgba(0,0,0,.12);pointer-events:none;
     ${pos === 'bottom-left' ? `left:${fabSize + 10}px` : `right:${fabSize + 10}px`};
     transition:transform .62s cubic-bezier(.33,1,.68,1);transform:translateY(0);}
+  .fab-label span{unicode-bidi:plaintext;}
   .fab-label .label-title{font-size:13px;font-weight:600;line-height:1.3;color:${esc(s.fab_text_color && readsOnWhite(s.fab_text_color) ? s.fab_text_color : '#1c2024')};}
   .fab-label .label-sub{font-size:11px;line-height:1.3;color:#60646c;}
   .fab-label.enter{transform:translateY(var(--gs-fab-exit,112px));}
@@ -859,7 +862,14 @@ export function WidgetLivePreview({
     // never a raw key.
     var words = window.__gs_runtime && typeof window.__gs_runtime.t === 'function' ? window.__gs_runtime.t : null;
     function t(key) {
-      return words ? words(GS_PREVIEW.locale, key) : '';
+      return (GS_PREVIEW.config.words || {})[key] || (words ? words(GS_PREVIEW.locale, key) : '');
+    }
+    // The owner's own words and texts, by Core's own rules (runtime.js
+    // ownWords, ownText).
+    var core = window.__gs_runtime || {};
+    if (typeof core.ownWords === 'function') core.ownWords(GS_PREVIEW.config, GS_PREVIEW.locale);
+    function own(text) {
+      return text && typeof core.ownText === 'function' ? core.ownText(text, GS_PREVIEW.locale) : text;
     }
     // A word this Core may not have yet: another of its words instead.
     function tOr(key, fallbackKey) {
@@ -943,7 +953,8 @@ export function WidgetLivePreview({
       var homeVm = GS_PREVIEW.homeVm;
       if (homeVm.chatEnabled && !homeVm.isOnline && GS_PREVIEW.offline.mode === 'show_offline_message' && !GS_PREVIEW.config.aiAgent) {
         homeVm = Object.assign({}, homeVm, { chatEnabled: false });
-        homeVm.notice = homeVm.welcomeMessage = GS_PREVIEW.offline.message || tOr('offlineNotice', 'availOffline');
+        homeVm.welcomeMessage = GS_PREVIEW.offline.message || tOr('offlineNotice', 'availOffline');
+        homeVm.notice = own(homeVm.welcomeMessage);
       }
       body.innerHTML = R.homeHtml(homeVm);
     } else if (view === 'list') {
@@ -1005,12 +1016,14 @@ export function WidgetLivePreview({
       if (off.mode === 'show_offline_message' || off.mode === 'capture_message') {
         if (off.mode === 'capture_message' && !feat('awayThread')) {
           var form = GS_PREVIEW.prechat;
+          // The form says that message itself, once (as Core).
+          if (GS_PREVIEW.config.words) GS_PREVIEW.config.words.awayT = '';
           body.innerHTML = R.contactFallbackHtml({
             isAsked: function (k) { return !!form.asked[k]; },
             isRequired: function (k) { return !!form.required[k]; },
           }, {}, GS_PREVIEW.locale, {
             status: 'offline', offlineMode: off.mode, liveChatEnabled: true,
-            introLabel: off.message || undefined,
+            introLabel: own(off.message) || undefined,
           });
           var fbBtn = body.querySelector('[data-fb-submit]');
           var fbRow = fbBtn && (fbBtn.parentNode !== body && !fbBtn.parentNode.querySelector('[data-fb]') ? fbBtn.parentNode : fbBtn);
@@ -1062,7 +1075,7 @@ export function WidgetLivePreview({
     // only (runtime.js does it once the chat frame is drawn).
     var composer = panel.querySelector('[data-msg-input]');
     if (composer && GS_PREVIEW.placeholder) {
-      composer.setAttribute('placeholder', GS_PREVIEW.placeholder);
+      composer.setAttribute('placeholder', own(GS_PREVIEW.placeholder));
       if (composer.hasAttribute('aria-label')) composer.setAttribute('aria-label', GS_PREVIEW.placeholder);
     }
 

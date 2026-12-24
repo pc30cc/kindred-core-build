@@ -673,7 +673,7 @@ function AffectedUrlsPanel({
     const urls = pages?.pages.flatMap((p) => p.urls) ?? [];
     return searched ? urls.filter((u) => u.url.toLowerCase().includes(searched)) : urls;
   };
-  const total = data?.pages.at(-1)?.total ?? issue.affected_count;
+  const total = data?.pages[data.pages.length - 1]?.total ?? issue.affected_count;
   const filtered = matching(data);
 
   // `read` is what moves the search on: a quick answer changes nothing else here.

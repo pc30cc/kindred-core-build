@@ -5,6 +5,7 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { randomUuid } from '@/lib/uuid';
 import { bridgeRequest } from './api';
 import { bridgeDirectoryFilters, type BridgeBatchDraft, type BridgeDirectoryFilter, type BridgeDirectoryList, type BridgeDirectorySite } from '../../../shared/widgetBridge';
 
@@ -56,7 +57,7 @@ export function DirectoryPanel({ workspaceId, onPrepare, onStarted }: { workspac
   const sendIds = useRef(new Map<string, string>());
   const send = useMutation({
     mutationFn: ({ key, mode }: { key: string; mode: 'new' | 'failed' }) => {
-      const clientBatchId = sendIds.current.get(`${key}:${mode}`) ?? crypto.randomUUID();
+      const clientBatchId = sendIds.current.get(`${key}:${mode}`) ?? randomUuid();
       sendIds.current.set(`${key}:${mode}`, clientBatchId);
       return bridgeRequest<{ batch: { id: string }; count: number }>(workspaceId, `/directory/${key}/send`, 'POST', { mode, clientBatchId });
     },

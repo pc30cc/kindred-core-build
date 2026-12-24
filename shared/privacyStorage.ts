@@ -18,7 +18,7 @@ export type PrivacyStorageField = (typeof PRIVACY_STORAGE_REQUIRED)[keyof typeof
 
 /** The required fields of `provider` that `has` does not find; none for a provider that is not a workspace's to choose. */
 export function missingPrivacyStorageFields(provider: string, has: (field: PrivacyStorageField) => boolean): PrivacyStorageField[] {
-  const required: readonly PrivacyStorageField[] = Object.hasOwn(PRIVACY_STORAGE_REQUIRED, provider)
+  const required: readonly PrivacyStorageField[] = Object.prototype.hasOwnProperty.call(PRIVACY_STORAGE_REQUIRED, provider)
     ? PRIVACY_STORAGE_REQUIRED[provider as keyof typeof PRIVACY_STORAGE_REQUIRED]
     : [];
   return required.filter((field) => !has(field));

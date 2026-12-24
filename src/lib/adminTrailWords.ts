@@ -20,14 +20,14 @@ export function humanize(value: string | null | undefined): string {
 }
 
 const thingOf = (t: T, thing: string): string | null =>
-  Object.hasOwn(WORDS.things, thing) ? t(`${BASE}.things.${thing}` as TranslationKey) : null;
+  Object.prototype.hasOwnProperty.call(WORDS.things, thing) ? t(`${BASE}.things.${thing}` as TranslationKey) : null;
 
 /** 'admin.storage_provider.changed' -> "Storage provider: changed". */
 export function trailActionWords(t: T, action: string): string {
   const [, name, what] = /^admin\.([a-z_]+)\.([a-z_]+)$/.exec(action) ?? [];
   const thing = name ? thingOf(t, name) : null;
   if (!thing) return humanize(action);
-  const verb = Object.hasOwn(WORDS.verbs, what) ? t(`${BASE}.verbs.${what}` as TranslationKey) : what.replace(/_/g, ' ');
+  const verb = Object.prototype.hasOwnProperty.call(WORDS.verbs, what) ? t(`${BASE}.verbs.${what}` as TranslationKey) : what.replace(/_/g, ' ');
   return t(`${BASE}.line` as TranslationKey, { thing, verb });
 }
 

@@ -252,3 +252,12 @@ it('says the e-mail is copied once it is', async () => {
   await waitFor(() => expect(toast.success).toHaveBeenCalledWith(u.copied));
   expect(writeText).toHaveBeenCalledWith(PROFILE.email);
 });
+
+it('the messages tab says whose emails it lists, and never that none was sent', async () => {
+  open(`/admin/users?user=${ID}`);
+  const tab = await screen.findByRole('tab', { name: u.tabMessages });
+  fireEvent.mouseDown(tab, { button: 0 });
+  expect(await screen.findByText(u.messagesEmailsNote)).toBeTruthy();
+  expect(u.messagesEmailsNote).toMatch(/for a workspace/);
+  expect(screen.getByText(u.messagesNoEmails).textContent).toMatch(/of a workspace/);
+});

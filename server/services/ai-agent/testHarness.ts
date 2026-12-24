@@ -27,6 +27,7 @@ import { firstTurnSignals } from './previewTurn.js';
 import { loadPromptInputs } from './promptInputs.js';
 import { resolveAIConfig, executeAICompletion } from '../ai/index.js';
 import type { RetrievedSource } from './retrieval.js';
+import { plainAnswer } from './plainAnswer.js';
 
 export interface DryRunInput {
   workspaceId: string;
@@ -355,7 +356,7 @@ export async function runDryRunTest(
     });
     return {
       status: 'replied',
-      output_text: result.text,
+      output_text: result.text && plainAnswer(result.text),
       confidence: strategy.confidence,
       selected_sources: selectedSources,
       retrieval_debug: redactDeep(hybrid.retrievalDebug),

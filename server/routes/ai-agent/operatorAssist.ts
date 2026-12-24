@@ -45,6 +45,7 @@ import { conversationLockedBody, conversationLockedNow } from '../../services/co
 
 import { authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
 import { memberLimitKey } from '../../lib/workspaceId.js';
+import { plainAnswer } from '../../services/ai-agent/plainAnswer.js';
 
 export const operatorAssistRouter: Router = express.Router();
 
@@ -586,7 +587,7 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
       temperature: settings.answer_guidance === 'creative' ? 0.6
         : settings.answer_guidance === 'balanced' ? 0.4 : 0.25,
     }, assistRunCtx ?? undefined);
-    const suggestion = (result.text || '').trim() || null;
+    const suggestion = plainAnswer(result.text || '').trim() || null;
     // No usage-counter bump here. It incremented `ai_operator_suggestions`,
     // a workspace_usage_counters column that exists in neither migration
     // chain, so the RPC failed on every successful suggestion and each one

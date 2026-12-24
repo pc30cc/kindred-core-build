@@ -22,6 +22,7 @@ import { logRun } from './logs.js';
 import { articleIdsOf, namedSources } from './runSources.js';
 import { ownerFallbackMessage } from './engine/helpers.js';
 import { pickTemplate } from './runtime/templates.js';
+import { plainAnswer } from './plainAnswer.js';
 
 export interface PlaygroundInput {
   workspaceId: string;
@@ -163,7 +164,8 @@ export async function runPlayground(
       billing: { entryPoint: 'agent_playground' },
     });
 
-    const valid = postValidateAnswer(result.text, {
+    const answer = plainAnswer(result.text || '');
+    const valid = postValidateAnswer(answer, {
       groundingMode: strategy.groundingMode,
       escalateOnUncertainty: settings.handoff_when_no_kb_match !== false,
     });
@@ -174,7 +176,7 @@ export async function runPlayground(
         mode: settings.mode,
         status: 'handoff',
         inputText: input.question,
-        outputText: result.text,
+        outputText: answer,
         skipReason: valid.reason,
         provider: result.provider,
         model: result.model,
@@ -204,7 +206,7 @@ export async function runPlayground(
       mode: settings.mode,
       status: 'replied',
       inputText: input.question,
-      outputText: result.text,
+      outputText: answer,
       provider: result.provider,
       model: result.model,
       promptTokens: result.promptTokens,
@@ -216,7 +218,7 @@ export async function runPlayground(
 
     return {
       action: 'answer',
-      answer: result.text,
+      answer,
       retrievedArticles: retrievedSummary,
       confidence: decision.confidence,
       provider: result.provider,

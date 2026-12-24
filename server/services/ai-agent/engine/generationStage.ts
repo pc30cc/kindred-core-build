@@ -54,6 +54,7 @@ import type { RetrievalStageResult } from './retrievalStage.js';
 import type { AnswerStageResult } from './answerStage.js';
 import { repairCommerceLinks, urlsFromToolResults, urlsInText, verifyStoreLinks } from '../commerce-tools/answerLinks.js';
 import type { OrderStatusCard } from '../commerce-tools/orderCard.js';
+import { plainAnswer } from '../plainAnswer.js';
 
 export interface GenerationStageResult {
   aiResult: Awaited<ReturnType<typeof executeAICompletion>>;
@@ -774,6 +775,10 @@ export async function runGenerationStage(
     };
     if (readOnlyToolResults.length) actionsMeta = { enabled: enabledActionNames, read_only_results: readOnlyToolResults };
   }
+
+  // The chat shows an answer's characters as they are: what is logged, stored
+  // and delivered from here on carries no Markdown marks.
+  aiResult = { ...aiResult, text: plainAnswer(aiResult.text || '') };
 
   // ─── Was the reply a clarifying question? (clarification.ts) ──────────
   // The model's own word in its status block decides; without it, the

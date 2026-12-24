@@ -152,6 +152,14 @@ describe('the full reply', () => {
     expect(state.runs[0]).toMatchObject({ runType: 'playground', status: 'handoff', skipReason: 'human_request' });
   });
 
+  it('shows and records the answer as plain text, as the visitor gets it', async () => {
+    state.hybrid = [source()];
+    state.text = '**Three days**, see [Shipping](https://example.com/shipping).';
+    const result = await play('What are the shipping times to Canada?');
+    expect(result.answer).toBe('Three days, see Shipping: https://example.com/shipping.');
+    expect(state.runs[0]).toMatchObject({ status: 'replied', outputText: result.answer });
+  });
+
   it('the hand-over line is the one a visitor of the chosen language gets', async () => {
     const line = async (fallback_message: string, locale: string) => {
       state.settings = { ...state.settings, fallback_message };

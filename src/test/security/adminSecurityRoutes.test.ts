@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Admin security dashboard routes (security_events / ip_blocklist /
  * admin_security_stats) — proves the whole surface requires a real

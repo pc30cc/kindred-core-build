@@ -2,7 +2,7 @@
  * Phase 8D — Callback request HTTP routes (operator-side).
  * Visitor-side creation goes through the widget router (separate auth).
  */
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
@@ -17,25 +17,25 @@ import { OPERATOR_ROLES } from '../services/callCenter/callOwnership.js';
 
 export const callbacksRouter = Router();
 
-async function requireMember(req: any, res: any, _config: ServerConfig, workspaceId: string) {
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
-  if (!auth) return null;
-  return auth;
+type ReqWithConfig = Request & { serverConfig: ServerConfig };
+
+async function requireMember(req: Request, res: Response, _config: ServerConfig, workspaceId: string) {
+  return authorizeWorkspaceAccess(req, res, workspaceId);
 }
 
 // GET /api/callbacks/:workspaceId?status=open|requested|...
 callbacksRouter.get('/:workspaceId', async (req, res) => {
-  const config = (req as any).serverConfig as ServerConfig;
+  const config = (req as unknown as ReqWithConfig).serverConfig;
   const auth = await requireMember(req, res, config, req.params.workspaceId);
   if (!auth) return;
-  const status = (req.query.status as string | undefined) as any;
+  const status = req.query.status as CallbackStatus | 'open' | undefined;
   const rows = await listCallbacks(config, req.params.workspaceId, status);
   res.json({ callbacks: rows });
 });
 
 // GET /api/callbacks/:workspaceId/counts
 callbacksRouter.get('/:workspaceId/counts', async (req, res) => {
-  const config = (req as any).serverConfig as ServerConfig;
+  const config = (req as unknown as ReqWithConfig).serverConfig;
   const auth = await requireMember(req, res, config, req.params.workspaceId);
   if (!auth) return;
   const counts = await getCallbackCounts(config, req.params.workspaceId);
@@ -45,7 +45,7 @@ callbacksRouter.get('/:workspaceId/counts', async (req, res) => {
 // PATCH /api/callbacks/:workspaceId/:id  { status }
 // By a role that works with calls, as the call center's callback routes.
 callbacksRouter.patch('/:workspaceId/:id', async (req, res) => {
-  const config = (req as any).serverConfig as ServerConfig;
+  const config = (req as unknown as ReqWithConfig).serverConfig;
   const auth = await requireMember(req, res, config, req.params.workspaceId);
   if (!auth) return;
   if (!auth.isAdmin && !OPERATOR_ROLES.has(String(auth.role))) {
@@ -65,7 +65,7 @@ callbacksRouter.patch('/:workspaceId/:id', async (req, res) => {
     );
     if (!row) return res.status(404).json({ error: 'not_found' });
     res.json({ callback: row });
-  } catch (e: any) {
-    res.status(500).json({ error: e?.message || 'failed' });
+  } catch (e) {
+    res.status(500).json({ error: (e instanceof Error && e.message) || 'failed' });
   }
 });

@@ -150,6 +150,15 @@ describe('the change trail', () => {
     expect(db.rows).toEqual([]);
   });
 
+  it('the word of a dry run means nothing on a route that has none', async () => {
+    await send('PUT', `/users/${PERSON}/phone`, { phone: '+98912', dryRun: true });
+    await send('POST', '/retention/run-all', { dryRun: false });
+    expect(db.rows).toMatchObject([
+      { action: 'admin.user_phone.changed', entity_id: PERSON },
+      { action: 'admin.retention_cleanup.started' },
+    ]);
+  });
+
   it('a row that cannot be written costs the change nothing', async () => {
     db.fail = true;
     expect(await send('PUT', '/providers/storage/s3', {})).toBe(200);

@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ADMIN_NAV } from '@/components/layout/adminNav';
 import { adminAuditSupportEn, adminAuditSupportFa, adminAuditSupportTr } from '@/i18n/adminPages/auditSupport';
-import { ADMIN_CHANGES, NOT_A_CHANGE } from '../../../shared/adminTrail';
+import { ADMIN_CHANGES, DRY_RUNS, NOT_A_CHANGE } from '../../../shared/adminTrail';
 
 const ROOT = join(__dirname, '../../..');
 const sources = new Map<string, string>([
@@ -76,6 +76,9 @@ describe('the words of the change trail', () => {
     expect([...writes].filter((r) => !named.includes(r)).sort(), 'add these to shared/adminTrail.ts').toEqual([]);
     expect(named.filter((r) => !writes.has(r)).sort(), 'no such route').toEqual([]);
     expect(named.length).toBe(new Set(named).size);
+    // A route that can only count is a change too, and reads the word itself.
+    expect([...DRY_RUNS].filter((r) => !ADMIN_CHANGES.has(r))).toEqual([]);
+    expect(sources.get('server/routes/adminRetention.ts')).toContain('dryRun: parsed.data.dryRun');
   });
 
   it('name a page of Super Admin, and a thing and what happened that have words', () => {

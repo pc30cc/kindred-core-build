@@ -236,6 +236,16 @@ export const NOT_A_CHANGE: ReadonlySet<string> = new Set([
   'POST /api/call-center/admin/cache/invalidate',
 ]);
 
+/**
+ * The runs that only count when their body says `dryRun: true`
+ * (server/routes/adminRetention.ts). On every other route the word means
+ * nothing, and the change leaves its row.
+ */
+export const DRY_RUNS: ReadonlySet<string> = new Set([
+  'POST /api/admin/retention/policies/:policyKey/run',
+  'POST /api/admin/retention/run-all',
+]);
+
 export interface AdminChange {
   /** The Super Admin page, a key of ADMIN_NAV; 'other' for a route without a line. */
   page: string;

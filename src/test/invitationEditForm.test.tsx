@@ -49,7 +49,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
-async function openEdit(mode: 'staff' | 'customer_facing') {
+async function openEdit(mode: 'staff' | 'customer_facing', first?: () => Promise<void>) {
   render(
     <MemoryRouter>
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -57,6 +57,7 @@ async function openEdit(mode: 'staff' | 'customer_facing') {
       </QueryClientProvider>
     </MemoryRouter>,
   );
+  await first?.();
   fireEvent.keyDown(await screen.findByTestId('invitation-actions'), { key: 'Enter' });
   fireEvent.click(await screen.findByText('invitations.actionEdit'));
   await screen.findByTestId('invitation-form');
@@ -91,6 +92,19 @@ describe('the edit form', () => {
     expect(screen.getByTestId('invitation-submit')).toBeDisabled();
     fireEvent.click(await screen.findByText('common.retry'));
     expect((await save()).departmentIds).toEqual(['d-1', 'd-2']);
+  });
+
+  it('starts from the departments as they are now, not from what the open row read', async () => {
+    let answerNow: ((r: Response) => void) | undefined;
+    detailAnswers = [detail, () => new Promise<Response>((resolve) => { answerNow = resolve; })];
+    await openEdit('customer_facing', async () => {
+      fireEvent.click(await screen.findByTestId('invitation-details-toggle'));
+      await screen.findByTestId('invitation-detail');
+    });
+    await waitFor(() => expect(answerNow).toBeTruthy());
+    expect(screen.getByTestId('invitation-submit')).toBeDisabled();
+    answerNow!(answer({ invitation, deliveries: [], departmentIds: ['d-3'] }));
+    expect((await save()).departmentIds).toEqual(['d-3']);
   });
 
   it('keeps a team member one on the staff page', async () => {

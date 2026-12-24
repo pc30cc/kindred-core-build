@@ -732,10 +732,12 @@ export function InvitationFormDialog({
   });
 
   // An edit starts from the invitation's departments, so it waits for them:
-  // what is saved replaces all of them.
+  // what is saved replaces all of them. Read each time the form opens, never
+  // the copy an open row keeps.
   const detail = useQuery({
-    queryKey: invitationDetailKey(invitation?.id ?? ''),
+    queryKey: [...invitationDetailKey(invitation?.id ?? ''), 'edit'],
     queryFn: () => readInvitationDetail(invitation!.id),
+    gcTime: 0,
     enabled: isEdit && mode === 'customer_facing',
   });
   const departmentIds = pickedDepartments ?? detail.data?.departmentIds ?? [];

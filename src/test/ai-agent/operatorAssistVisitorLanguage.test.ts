@@ -164,6 +164,12 @@ describe('the operator-assist draft is in a visitor language', () => {
   });
 });
 
+it('the draft is written for the business a visitor\'s answer names', async () => {
+  h.workspaceRow = { name: 'Acme', default_locale: 'fa' };
+  await draftLanguage('fa');
+  expect(h.prompts[0]).toContain('the AI assistant for Acme');
+});
+
 describe("the draft follows the workspace's reply language", () => {
   it("'workspace_default': the workspace's default language, whatever the panel reads", async () => {
     platform(RESPOK);

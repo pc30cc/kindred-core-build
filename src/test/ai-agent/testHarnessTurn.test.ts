@@ -94,6 +94,15 @@ describe('the prompt of a test is the prompt of a visitor’s turn', () => {
   });
 });
 
+describe('the nearest passage a search always finds', () => {
+  it.each(['What is your name?', 'hello'])('hands "%s" to nobody, as in a visitor\u2019s turn', async (message) => {
+    h.settings.handoff_on_low_confidence = true;
+    expect((await turn('…', { message, sources: [article(0.24)] })).answer_strategy.action).toBe('answer');
+    // One about prices stays the owner's rule for an uncertain answer.
+    expect((await turn('…', { message: 'What does the Pro plan cost?', sources: [article(0.24)] })).answer_strategy.action).toBe('handoff');
+  });
+});
+
 describe('"no answer" is a reply that says it has no confirmed information', () => {
   it.each([
     "I don't have confirmed information about the ZX-9. Would you like me to bring in a colleague?",

@@ -49,7 +49,11 @@ export async function loadPreviewSources(
   return { sources: found.sources, hybridUsed: found.hybridUsed };
 }
 
-/** What the runtime's retrieval stage tells the strategy about a conversation's first message. */
+/**
+ * What the runtime's retrieval stage tells the strategy about a conversation's
+ * first message. The test cases search for small talk too: what that finds
+ * counts as an open search's.
+ */
 export function firstTurnSignals(question: string, topicMatched: boolean): { businessSignalDetected: boolean; openSearch: boolean } {
   const { reason } = decideKnowledgeRetrieval({
     smallTalk: isPlainSmallTalk(question),
@@ -62,7 +66,7 @@ export function firstTurnSignals(question: string, topicMatched: boolean): { bus
     priorIntentDomainTopics: [],
     priorTurnUsedBusinessKnowledge: false,
   });
-  return { businessSignalDetected: isBusinessEvidenceReason(reason), openSearch: reason === 'open_question' };
+  return { businessSignalDetected: isBusinessEvidenceReason(reason), openSearch: reason === 'open_question' || reason === 'no_business_signal' };
 }
 
 export interface PreviewDecision {

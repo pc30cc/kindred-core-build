@@ -19,7 +19,7 @@ import { AiFailoverError } from '../../ai/failover.js';
 import { buildSystemPrompt, buildUserPrompt } from '../prompt.js';
 import { toModelMessages, type ContextTurn } from '../conversationContext.js';
 import { postValidateAnswer, type PostValidateContext } from '../policy.js';
-import type { ExtendedInstructions, InternalToolRecord } from '../runtimeConfig.js';
+import type { InternalToolRecord } from '../runtimeConfig.js';
 import { resolveClarificationPolicy, classifyClarifyingReply } from '../clarification.js';
 import { logRun } from '../logs.js';
 import { insertAiMessage, deriveAgentDisplay } from '../responder.js';
@@ -27,6 +27,7 @@ import { commitNeedsHuman, routeAfterHandoff, type HandoffCommit } from '../hand
 import { markHandoffRequested } from '../conversationState.js';
 import { runLimitHandoff, detectLimitErrorReason } from '../limitHandoff.js';
 import { loadWorkspaceContext } from '../workspaceContext.js';
+import { workspacePromptOptions } from '../promptInputs.js';
 import { redactSecrets } from '../../../lib/redactSecrets.js';
 import {
   ACTION_CATALOG, getActionDefinition, parseActionPlan, runActionPipeline, stripUnverifiedClaims,
@@ -308,22 +309,10 @@ export async function runGenerationStage(
   // may be asked now.
   const clarificationPolicy = resolveClarificationPolicy(settings, answer.clarificationAttemptCount);
   const systemPrompt = buildSystemPrompt(settings, locale, {
-    responseLanguage: locale,
-    inputLanguage,
-    businessName: ctxStage.workspaceName,
-    handoffGuidance: (settings.handoff_message_localized || {})[locale] || settings.fallback_message || null,
-    workspaceLinks: wsContext ? {
-      pricing: wsContext.pricingUrl,
-      contact: wsContext.contactUrl,
-      help: wsContext.helpUrl,
-      domain: wsContext.domain,
-    } : undefined,
-    // The instructions as just read (preflight), not the runtime config's
-    // copy, which is cached for 30 s: a saved tone or list applies at once.
-    extendedInstructions: (settings.instructions as ExtendedInstructions | undefined) || runtimeCfg?.instructions,
+    ...workspacePromptOptions({
+      settings, locale, inputLanguage, name: ctxStage.workspaceName, pages: wsContext, runtime: runtimeCfg, topicSlug: topTopicSlug,
+    }),
     clarificationsAsked: clarificationPolicy.asked,
-    guidanceRules: runtimeCfg?.guidanceRules,
-    topicSlug: topTopicSlug,
     enabledActions: enabledActionNames,
     // vNext — private, non-visitor-visible context.
     operatorGuidanceBlock: operatorGuidance?.promptBlock || null,

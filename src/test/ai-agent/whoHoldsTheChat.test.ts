@@ -108,6 +108,8 @@ vi.mock('../../../server/services/ai-agent/workspaceContext.js', () => ({ loadWo
 
 const { maybeRunAiAssistantAfterVisitorMessage } = await import('../../../server/services/ai-agent/engine.js');
 const { __resetCoalescingState } = await import('../../../server/services/ai-agent/coalescing.js');
+const { runPlayground } = await import('../../../server/services/ai-agent/playground.js');
+const { runDryRunTest } = await import('../../../server/services/ai-agent/testHarness.js');
 const { commitNeedsHuman, markAiManaged, markNeedsHuman } = await import('../../../server/services/ai-agent/handoffState.js');
 const { containsCompletionClaim } = await import('../../../server/services/ai-agent/actions/index.js');
 const { pickActionNotDone } = await import('../../../server/services/ai-agent/engine/helpers.js');
@@ -675,6 +677,40 @@ describe('conditions on the page and on the visitor\'s e-mail', () => {
     h.db.reads.length = 0;
     await ask(PRICING);
     expect(h.db.reads).not.toContain('contacts');
+  });
+});
+
+describe('the prompt an owner tests is the prompt a visitor\'s turn gets', () => {
+  const RULE = 'Mention the free returns';
+  beforeEach(() => {
+    h.settings = {
+      ...h.settings, instructions: { tone: 'playful', brand_voice: 'warm and short', do_list: ['Thank the visitor'], pricing_instructions: 'Name the yearly price first' },
+      handoff_message_localized: { en: 'A colleague of ours takes over.' }, allow_clarifying_questions: false, handoff_when_no_kb_match: false,
+    };
+    h.sources = false;
+    h.runtime = {
+      topics: [{ id: 't1', slug: 'pricing', name: 'Pricing', enabled: true, action: 'answer', keywords: ['cost'], examples: [], confidence_threshold: 0.1, priority: 1 }],
+      guidanceRules: [{ id: 'g1', title: 'Returns', body: RULE, description: null, type: 'answer', enabled: true, priority: 1 }],
+      internalTools: [], warnings: [], routingRules: [], messageTriggers: [], workflows: [],
+    };
+  });
+  const QUESTION = 'What does it cost?';
+  const OWNERS_WORDS = ['the AI assistant for Acme', RULE, 'Tone preference: playful', 'warm and short', 'Thank the visitor', 'Name the yearly price first', 'A colleague of ours takes over.'];
+
+  it('in the Playground', async () => {
+    await visitor(QUESTION);
+    const turn = h.asked;
+    h.asked = { systemPrompt: '', prompt: '' };
+    expect(await runPlayground(CONFIG, { workspaceId: WS, question: QUESTION, locale: 'en' })).toMatchObject({ action: 'answer' });
+    for (const words of OWNERS_WORDS) expect(h.asked.systemPrompt).toContain(words);
+    const live = new Set(turn.systemPrompt.split('\n'));
+    expect(h.asked.systemPrompt.split('\n').filter((line) => !live.has(line))).toEqual([]);
+    expect(h.asked.prompt).toContain('Do not ask a clarifying question');
+  });
+
+  it('in the test cases', async () => {
+    const { prompt_preview: preview } = await runDryRunTest(CONFIG, { workspaceId: WS, message: QUESTION, locale: 'en', callLLM: false });
+    for (const words of OWNERS_WORDS) expect(preview?.system).toContain(words);
   });
 });
 

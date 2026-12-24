@@ -90,6 +90,11 @@ export function fetchLiveVisitors(workspaceId: string, includeOffline = false) {
   return get<{ items: VisitorIntelItem[] }>(`/api/visitor-intel/live?${q}`);
 }
 
+/** The visits that began today, in the zone the analytics count their days in. */
+export function fetchVisitsToday(workspaceId: string) {
+  return get<{ visits: number }>(`/api/visitor-intel/today?${new URLSearchParams({ workspace_id: workspaceId })}`);
+}
+
 export function fetchVisitorMap(workspaceId: string) {
   const q = new URLSearchParams({ workspace_id: workspaceId });
   return get<{

@@ -7,6 +7,7 @@ import {
   fetchVisitorMapConfig,
   fetchVisitorDetail,
   fetchVisitorPageHistory,
+  fetchVisitsToday,
 } from '@/lib/visitors-api';
 
 /**
@@ -25,11 +26,11 @@ function useLiveRefreshMs(workspaceId: string | undefined): number {
 }
 
 /**
- * Both hooks below reuse the already-authenticated `/api/visitor-intel/live`
+ * Reuses the already-authenticated `/api/visitor-intel/live`
  * endpoint (`fetchLiveVisitors`) instead of querying `visitor_presence` /
  * `visitor_sessions` directly — those tables' RLS requires `auth.uid()`,
  * which the browser's Supabase client no longer carries (first-party auth
- * uses the `gs_session` cookie). Field names are adapted to match what each
+ * uses the `gs_session` cookie). Field names are adapted to match what its
  * caller (OverviewPage.tsx) already expects.
  */
 export function useOnlineVisitors(workspaceId: string | undefined) {
@@ -48,18 +49,13 @@ export function useOnlineVisitors(workspaceId: string | undefined) {
   });
 }
 
-export function useVisitorSessions(workspaceId: string | undefined) {
+/** How many visits began today: counted by the server, since the live list holds the last half hour only. */
+export function useVisitsToday(workspaceId: string | undefined) {
   return useQuery({
-    queryKey: ['visitor-sessions', workspaceId],
-    queryFn: async () => {
-      const { items } = await fetchLiveVisitors(workspaceId!, true);
-      return items.map((i) => ({
-        id: i.id,
-        started_at: i.started_at,
-        last_seen_at: i.last_activity_at,
-      })) as unknown as VisitorSession[];
-    },
+    queryKey: ['visits-today', workspaceId],
+    queryFn: async () => (await fetchVisitsToday(workspaceId!)).visits,
     enabled: !!workspaceId,
+    refetchInterval: 60_000,
   });
 }
 

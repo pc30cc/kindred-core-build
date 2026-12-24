@@ -13,8 +13,8 @@ import { cx } from '@/lib/cx'
 import { createSendIds } from '@/lib/sendIds'
 import { useMailDraft } from './mailDrafts'
 
-/** One mail goes out under one id, however often it is tried. */
-const sendIds = createSendIds()
+/** One mail goes out under one id, however often it is tried. A day: one refused waits in its box until the operator comes back to it. */
+const sendIds = createSendIds(24 * 60 * 60_000)
 
 function people(thread: EmailThreadSummary, mailbox: string | null | undefined): string {
   const all = (thread.participants ?? []).map((p) => p.email)

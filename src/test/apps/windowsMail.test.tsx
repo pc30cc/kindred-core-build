@@ -114,6 +114,8 @@ describe('Windows (Electron): a mail that is sent', () => {
     write('Write a reply', 'Hello');
     await press('Send');
     send = () => answer({ success: true });
+    // It waited in its box over the night.
+    vi.setSystemTime(Date.now() + 10 * 3_600_000);
     await press('Send');
     // The same words again are a mail of their own once the first has gone.
     write('Write a reply', 'Hello');

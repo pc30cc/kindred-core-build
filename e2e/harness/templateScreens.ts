@@ -2133,7 +2133,8 @@ Object.assign(SCREEN_STATES, {
     drive: async ({ page }: Ctx) => {
       await autoClose(page, 'c-sara', AUTO_OP_LINE());
       await page.locator('[data-csat-rate="2"]').click();
-      await inst(page, "i.__test.setConnectionState('offline');");
+      // The browser itself: without the live connection alone a rating is sent.
+      await page.context().setOffline(true);
       await page.locator('[data-csat-submit]').click();
       await page.locator('[data-csat] [role="alert"]').first().waitFor();
       await page.mouse.move(0, 0);

@@ -6,7 +6,8 @@
  *     again: a save would put the form's own defaults in the place of what is
  *     stored;
  *   - an install with no row yet still gets its form;
- *   - saving one language, or one card, keeps what was typed in the others.
+ *   - saving one language, or one card, keeps what was typed in the others;
+ *   - what was changed while a save ran waits for its own save.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -16,8 +17,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const srv = vi.hoisted(() => ({
   down: new Set<string>(),
   settings: null as Record<string, unknown> | null,
+  domains: null as Record<string, unknown> | null,
   localized: [] as Array<Record<string, unknown>>,
   puts: [] as Array<Record<string, unknown>>,
+  /** Awaited before a write is answered. */
+  answer: Promise.resolve(),
 }));
 
 vi.mock('@/hooks/useAdmin', () => ({
@@ -25,7 +29,10 @@ vi.mock('@/hooks/useAdmin', () => ({
     const name = path.split('/').pop() as string;
     const body = options?.body ? JSON.parse(String(options.body)) as Record<string, unknown> : null;
     if (srv.down.has(name)) throw new Error('HTTP 503');
-    if (body) srv.puts.push(body);
+    if (body) {
+      srv.puts.push(body);
+      await srv.answer;
+    }
     if (name === 'platform-settings') {
       if (body) srv.settings = { ...srv.settings, ...body };
       return { settings: srv.settings };
@@ -35,7 +42,10 @@ vi.mock('@/hooks/useAdmin', () => ({
       srv.localized = srv.localized.map((r) => (r.locale === body.locale ? { ...r, ...body, updated_at: 'now' } : r));
       return { branding: srv.localized.find((r) => r.locale === body.locale) };
     }
-    if (name === 'platform-domains') return { domains: null };
+    if (name === 'platform-domains') {
+      if (body) srv.domains = { ...srv.domains, ...body };
+      return { domains: srv.domains };
+    }
     return { branding: null };
   }),
 }));
@@ -80,6 +90,8 @@ beforeEach(() => {
   localStorage.clear();
   srv.down.clear();
   srv.puts = [];
+  srv.answer = Promise.resolve();
+  srv.domains = null;
   srv.settings = { region_mode: 'iran', active_locales: ['fa'], default_locale: 'fa', timezone: 'Asia/Tehran', signup_enabled: true, signup_default_plan_mode: 'free' };
   srv.localized = [{ id: 'en', locale: 'en', platform_name: 'E1' }, { id: 'fa', locale: 'fa', platform_name: 'F1' }];
 });
@@ -170,6 +182,52 @@ describe('saving one of several', () => {
     expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
     fireEvent.click(saves()[0]);
     await waitFor(() => expect(srv.puts.at(-1)).toEqual({ signup_enabled: false }));
+  });
+});
+
+describe('a change made while a save runs', () => {
+  const holdAnswer = () => {
+    let release = () => {};
+    srv.answer = new Promise<void>((done) => { release = done; });
+    return () => release();
+  };
+  const save = () => screen.getByRole('button', { name: /common\.save/ });
+
+  it('Platform settings', async () => {
+    show(<AdminBrandingPage />);
+    openTab('admin.brandingPage.tabs.settings');
+    await screen.findByTestId('timezone-trigger');
+    const switcher = () => screen.getAllByTestId('select')[1] as HTMLSelectElement;
+    fireEvent.change(switcher(), { target: { value: 'single_language' } });
+    const release = holdAnswer();
+    fireEvent.click(save());
+    await waitFor(() => expect(srv.puts).toHaveLength(1));
+    fireEvent.change(switcher(), { target: { value: 'multi_language' } });
+    release();
+    await waitFor(() => expect(srv.settings?.site_mode).toBe('single_language'));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(switcher().value).toBe('multi_language');
+    expect(save()).toBeEnabled();
+    fireEvent.click(save());
+    await waitFor(() => expect(srv.settings?.site_mode).toBe('multi_language'));
+    await waitFor(() => expect(save()).toBeDisabled());
+  });
+
+  it('Domain URLs', async () => {
+    srv.domains = { id: 'd', primary_domain: 'a.example' };
+    show(<AdminBrandingPage />);
+    openTab('admin.brandingPage.tabs.domains');
+    const field = await screen.findByDisplayValue('a.example');
+    fireEvent.change(field, { target: { value: 'b.example' } });
+    const release = holdAnswer();
+    fireEvent.click(save());
+    await waitFor(() => expect(srv.puts).toHaveLength(1));
+    fireEvent.change(field, { target: { value: 'c.example' } });
+    release();
+    await waitFor(() => expect(srv.domains?.primary_domain).toBe('b.example'));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(field).toHaveValue('c.example');
+    expect(save()).toBeEnabled();
   });
 });
 

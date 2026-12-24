@@ -123,23 +123,23 @@ function SettingsCard() {
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="ct-holder">{t(`${K}.holder` as never)}</Label>
-                <Input id="ct-holder" value={form.holder_name} maxLength={80} disabled={!loaded}
+                <Input id="ct-holder" value={form.holder_name} maxLength={80} disabled={!loaded || saving}
                   onChange={(e) => setForm((f) => ({ ...f, holder_name: e.target.value }))} data-testid="ct-admin-holder" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ct-bank">{t(`${K}.bank` as never)}</Label>
-                <Input id="ct-bank" value={form.bank} maxLength={40} disabled={!loaded}
+                <Input id="ct-bank" value={form.bank} maxLength={40} disabled={!loaded || saving}
                   onChange={(e) => setForm((f) => ({ ...f, bank: e.target.value }))} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ct-card">{t(`${K}.cardNumber` as never)}</Label>
-                <Input id="ct-card" dir="ltr" inputMode="numeric" value={form.card_number} disabled={!loaded}
+                <Input id="ct-card" dir="ltr" inputMode="numeric" value={form.card_number} disabled={!loaded || saving}
                   aria-invalid={Boolean(form.card_number) && !card}
                   onChange={(e) => setForm((f) => ({ ...f, card_number: e.target.value }))} data-testid="ct-admin-card" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ct-iban">{t(`${K}.iban` as never)}</Label>
-                <Input id="ct-iban" dir="ltr" value={form.iban} placeholder="IR…" disabled={!loaded}
+                <Input id="ct-iban" dir="ltr" value={form.iban} placeholder="IR…" disabled={!loaded || saving}
                   aria-invalid={Boolean(form.iban) && !iban}
                   onChange={(e) => setForm((f) => ({ ...f, iban: e.target.value }))} data-testid="ct-admin-iban" />
               </div>

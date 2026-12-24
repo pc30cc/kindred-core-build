@@ -107,6 +107,7 @@ export default function SignupAccessCard() {
             <Switch
               id="signup-enabled"
               checked={enabled}
+              disabled={saving}
               onCheckedChange={(v) => { setEnabled(v); setDirty(true); }}
             />
           </div>

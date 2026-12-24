@@ -56,6 +56,13 @@ interface PlatformSettingsRow {
  */
 const isUnread = (stored: unknown, failed: boolean) => failed && stored === undefined;
 
+/** Asked when a save is answered: whether what was sent is still what the form holds. What was typed meanwhile waits for its own save. */
+function useStillHeld<T>(form: T) {
+  const latest = useRef(form);
+  latest.current = form;
+  return (sent: T) => latest.current === sent;
+}
+
 // ── Reusable field row ──
 function FieldRow({
   label, desc, value, onChange, type = 'text', placeholder,
@@ -86,6 +93,7 @@ function VisualIdentitySection() {
   const { data: branding, isLoading, isError, refetch } = usePlatformBranding();
   const update = useUpdatePlatformBranding();
   const [form, setForm] = useState<Partial<PlatformBranding>>({});
+  const stillHeld = useStillHeld(form);
   const [dirty, setDirty] = useState(false);
 
   // A refetch never overwrites edits not saved yet.
@@ -102,7 +110,7 @@ function VisualIdentitySection() {
       default_ui_font_size, default_ui_accent, default_ui_chroma, default_ui_skin, ...rest
     } = form as Partial<PlatformBranding> & Partial<Record<`default_ui_${'font_size' | 'accent' | 'chroma' | 'skin'}`, string>>;
     update.mutate(rest, {
-      onSuccess: () => { toast({ title: t('admin.brandingPage.identity.saved') }); setDirty(false); },
+      onSuccess: () => { toast({ title: t('admin.brandingPage.identity.saved') }); if (stillHeld(form)) setDirty(false); },
       onError: (e) => toast({ title: t('admin.brandingPage.common.error'), description: e.message, variant: 'destructive' }),
     });
   };
@@ -210,6 +218,7 @@ function UiDefaultsSection() {
   const { data: branding, isLoading, isError, refetch } = usePlatformBranding();
   const update = useUpdatePlatformBranding();
   const [form, setForm] = useState<Record<string, string>>({});
+  const stillHeld = useStillHeld(form);
   const [dirty, setDirty] = useState(false);
 
   // A refetch never overwrites edits not saved yet.
@@ -230,7 +239,7 @@ function UiDefaultsSection() {
     update.mutate(form, {
       onSuccess: () => {
         toast({ title: t('admin.brandingPage.uiDefaults.saved') });
-        setDirty(false);
+        if (stillHeld(form)) setDirty(false);
         qc.invalidateQueries({ queryKey: ['platform_ui_defaults'] });
       },
       onError: (e: Error) => toast({ title: t('admin.brandingPage.common.error'), description: e.message, variant: 'destructive' }),
@@ -487,21 +496,23 @@ function SettingsSection() {
     });
   };
 
-  const handleSaveSettings = async () => {
-    const payload = {
-      default_locale: defaultLocale,
-      active_locales: activeLocales,
-      timezone,
-      site_mode: siteMode,
-      region_mode: regionMode,
-      region_currency: REGION_CURRENCY[regionMode],
-    };
+  const payload = JSON.stringify({
+    default_locale: defaultLocale,
+    active_locales: activeLocales,
+    timezone,
+    site_mode: siteMode,
+    region_mode: regionMode,
+    region_currency: REGION_CURRENCY[regionMode],
+  });
+  const settingsStillHeld = useStillHeld(payload);
 
+  const handleSaveSettings = async () => {
+    let saved: PlatformSettingsRow | null | undefined;
     try {
-      await adminFetch('/api/admin/management/platform-settings', {
+      ({ settings: saved } = await adminFetch<{ settings?: PlatformSettingsRow | null }>('/api/admin/management/platform-settings', {
         method: 'PUT',
-        body: JSON.stringify(payload),
-      });
+        body: payload,
+      }));
     } catch (e) {
       toast({ title: t('admin.brandingPage.common.error'), description: e instanceof Error ? e.message : t('admin.brandingPage.common.saveFailed'), variant: 'destructive' });
       return;
@@ -531,7 +542,8 @@ function SettingsSection() {
     if (defaultChanged) setLocale(uiLocale, { remember: false });
     setCachedRegionMode(regionMode);
     setAutoAdded(null);
-    setSettingsDirty(false);
+    if (saved) qc.setQueryData(['platform_settings'], saved);
+    if (settingsStillHeld(payload)) setSettingsDirty(false);
     const language = t(`admin.brandingPage.languages.${after.defaultLocale}` as never);
     toast({
       title: t('admin.brandingPage.settings.saved'),
@@ -861,6 +873,7 @@ function DomainUrlsSection() {
   const { data: domains, isLoading, isError, refetch } = usePlatformDomains();
   const update = useUpdatePlatformDomains();
   const [form, setForm] = useState<Partial<PlatformDomains>>({});
+  const stillHeld = useStillHeld(form);
   const [dirty, setDirty] = useState(false);
 
   // A refetch never overwrites edits not saved yet.
@@ -871,7 +884,7 @@ function DomainUrlsSection() {
   const handleSave = () => {
     const { id, created_at, updated_at, ...rest } = form;
     update.mutate(rest, {
-      onSuccess: () => { toast({ title: t('admin.brandingPage.domains.saved') }); setDirty(false); },
+      onSuccess: () => { toast({ title: t('admin.brandingPage.domains.saved') }); if (stillHeld(form)) setDirty(false); },
       onError: (e) => toast({ title: t('admin.brandingPage.common.error'), description: e.message, variant: 'destructive' }),
     });
   };

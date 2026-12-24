@@ -91,7 +91,7 @@ export default function SignupPlanCard() {
         ) : (
           <div className="grid max-w-sm gap-1.5">
             <Label>{t('admin.coreSettings.signupPlan.plan' as TranslationKey)}</Label>
-            <Select value={choice} onValueChange={(v: SignupPlanChoice) => { setChoice(v); setDirty(true); }}>
+            <Select value={choice} disabled={saving} onValueChange={(v: SignupPlanChoice) => { setChoice(v); setDirty(true); }}>
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="trial">{t('admin.coreSettings.signupPlan.modeTrial' as TranslationKey)}</SelectItem>

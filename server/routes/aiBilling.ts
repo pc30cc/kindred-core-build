@@ -80,12 +80,12 @@ function unitPrice(value: string | number): string | null {
 /** An amount of credit: NUMERIC(24,6), like every amount of the wallet. */
 const positiveAmount = (value: string | number) => positiveDecimal(value, 18, D.toStoredIrr);
 
-/** The current UTC calendar month, the cycle the admin health counts read. */
 /** A body that does not read: the code, and which fields it is about. */
 function invalidInput(res: Response, error: z.ZodError) {
   return res.status(400).json({ error: 'invalid_input', fields: error.flatten().fieldErrors });
 }
 
+/** The current UTC calendar month, the cycle the admin health counts read. */
 function cycleStart(): string {
   const d = new Date();
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString();

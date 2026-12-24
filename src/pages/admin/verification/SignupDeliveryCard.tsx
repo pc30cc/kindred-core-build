@@ -107,7 +107,7 @@ export default function SignupDeliveryCard() {
           <div className="grid gap-5 md:grid-cols-2">
             <div className="grid gap-1.5">
               <Label>{t('admin.brandingPage.settings.general.signupMethod' as TranslationKey)}</Label>
-              <Select value={method} onValueChange={(v) => { setMethod(v as Method); setDirty(true); }}>
+              <Select value={method} disabled={saving} onValueChange={(v) => { setMethod(v as Method); setDirty(true); }}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="link">{t('admin.brandingPage.settings.general.signupMethodLink' as TranslationKey)}</SelectItem>
@@ -122,7 +122,7 @@ export default function SignupDeliveryCard() {
             </div>
             <div className="grid gap-1.5">
               <Label>{t('admin.brandingPage.settings.general.signupGate' as TranslationKey)}</Label>
-              <Select value={gate} onValueChange={(v) => { setGate(v as Gate); setDirty(true); }}>
+              <Select value={gate} disabled={saving} onValueChange={(v) => { setGate(v as Gate); setDirty(true); }}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="before">{t('admin.brandingPage.settings.general.signupGateBefore' as TranslationKey)}</SelectItem>

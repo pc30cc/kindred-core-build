@@ -121,7 +121,7 @@ describe.each(PAGES)('%s app page', (_name, page, defaults, tab, field, others) 
     save();
     await waitFor(() => expect(srv.finish).not.toBeNull());
     fireEvent.change(screen.getByDisplayValue(/b\.example\.com/), { target: { value: 'https://c.example.com' } });
-    await act(async () => { srv.finish!(); });
+    await act(async () => { srv.finish!(); await new Promise((r) => setTimeout(r, 30)); });
     await waitFor(() => expect(srv.row.updated_at).toBe('v1'));
     expect(screen.getByDisplayValue('https://c.example.com')).toBeInTheDocument();
     expect(saveBar()).not.toBeNull();

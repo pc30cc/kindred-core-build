@@ -100,12 +100,12 @@ final class BannerReplyTests: XCTestCase {
     /// Without a network the thread may not be found either: then nothing on
     /// screen would say that the reply did not go.
     func testAReplyIsSaidWhenItsThreadCannotBeOpened() async {
-        push.couldNotOpen(chat)
+        let colleague = PushTarget.colleague(workspaceID: "w1", peerID: "u2")
+        push.couldNotOpen(colleague)
         XCTAssertNil(push.unopenedReply, "a plain tap has nothing to say")
 
         await reply("on my way", to: toTheColleague)
         XCTAssertNil(push.unopenedReply, "its thread is about to open and says it itself")
-        let colleague = PushTarget.colleague(workspaceID: "w1", peerID: "u2")
         push.couldNotOpen(colleague)
         XCTAssertEqual(push.unopenedReply?.body, "on my way")
 

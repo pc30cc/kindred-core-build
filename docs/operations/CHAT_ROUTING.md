@@ -38,6 +38,13 @@ only while unassigned).
   section's reads that carry what visitors wrote (its run log, overview,
   diagnostics and learning list) are for the owner and admins only, as the
   section is in the panel (403 `owner_or_admin_required`).
+- `viewer` is read-only access, as Staff access tells the owner
+  (`shared/readOnlyRole.ts`): it reads what the other staff roles read, and
+  creates, changes and deletes nothing the workspace shares (contacts, canned
+  responses), nor makes it call an outside service (a store check, an AI
+  test): 403 `read_only_role`, by `write: true` in
+  `authorizeWorkspaceAccess`. The panel does not offer it those buttons. Its
+  own profile, notifications and team chat stay its own.
 - Supervisors (`owner`, `admin`, `team_lead`) see "All conversations" and may
   move anyone's chat. Everyone else may take an unassigned chat or transfer
   their own. The list's `assigned_to_me` takes the caller's own id; a

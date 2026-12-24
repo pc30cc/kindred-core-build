@@ -40,13 +40,16 @@ export function sendUnresolvedUser(res: Response, reason?: 'missing' | 'invalid'
 }
 
 // ─── Auth: workspace member (or global admin) ───
+// `write: true` for a test that calls the AI (it spends the workspace's
+// credit) or a route that changes the shared knowledge: not by a read-only role.
 export async function authorizeMember(
   req: Request,
   res: Response,
   _config: ServerConfig,
   workspaceId: string,
+  opts: { write?: boolean } = {},
 ): Promise<{ userId: string; isAdmin: boolean; role: string | null } | null> {
-  return authorizeWorkspaceAccess(req, res, workspaceId);
+  return authorizeWorkspaceAccess(req, res, workspaceId, opts);
 }
 
 export function isOwnerOrAdmin(role: string | null, isGlobalAdmin: boolean): boolean {

@@ -28,6 +28,8 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Skeleton } from '@/components/ui/skeleton';
 import { ReadPending } from '@/components/common/ReadPending';
 import { toast } from '@/hooks/use-toast';
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
+import { isReadOnlyRole } from '../../../shared/readOnlyRole';
 import { formatDateTime } from '@/lib/date';
 import { Loader2, RefreshCw, Download, ShieldCheck } from 'lucide-react';
 import { WHMCS_CONNECTION_PERMISSIONS, WHMCS_DEFAULT_PERMISSIONS } from '../../../shared/commerce/whmcs';
@@ -101,6 +103,9 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 export function WhmcsConfigPanel({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  // The check calls the merchant's server: not offered to a read-only member.
+  const { data: role } = useWorkspaceRole(workspaceId);
+  const readOnly = isReadOnlyRole(role);
   const [checking, setChecking] = useState(false);
   const [coolingDown, setCoolingDown] = useState(false);
   const [lastCheck, setLastCheck] = useState<CheckResult | null>(null);
@@ -263,7 +268,7 @@ export function WhmcsConfigPanel({ workspaceId }: { workspaceId: string }) {
           <PreviousPluginNotice pluginEdition={connection.plugin_edition} downloadPath={COMMERCE_PLUGIN_DOWNLOADS.whmcsZip} />
           <div>{t('plugins.whmcs.connection.protocol')}: <code dir="ltr">{connection.protocol_version}</code></div>
           {errorText && <div className="text-destructive">{errorText}</div>}
-          <div className="flex flex-wrap gap-2 pt-2">
+          {!readOnly && <div className="flex flex-wrap gap-2 pt-2">
             <Button variant="outline" disabled={checking || coolingDown || disconnecting} onClick={runCheck}>
               {checking ? <Loader2 className="h-4 w-4 animate-spin me-2" /> : <RefreshCw className="h-4 w-4 me-2" />}
               {checking ? t('plugins.whmcs.actions.checking') : t('plugins.whmcs.actions.check')}
@@ -272,7 +277,7 @@ export function WhmcsConfigPanel({ workspaceId }: { workspaceId: string }) {
               {disconnecting && <Loader2 className="h-4 w-4 animate-spin me-2" />}
               {t('plugins.whmcs.actions.disconnect')}
             </Button>
-          </div>
+          </div>}
         </CardContent>
       </Card>
 

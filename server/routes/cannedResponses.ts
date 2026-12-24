@@ -22,6 +22,7 @@
  *   Create : any workspace member (created_by forced to caller)
  *   Edit   : author OR workspace owner/admin
  *   Delete : author OR workspace owner/admin
+ *   A read-only role (shared/readOnlyRole.ts) views only.
  *
  * ─── IMMUTABLE FIELDS ON EDIT ──────────────────────────────────────
  *   workspace_id, created_by, usage_count, last_used_at
@@ -109,8 +110,9 @@ async function authorizeMember(
   res: Response,
   _config: ServerConfig,
   workspaceId: string,
+  opts: { write?: boolean } = {},
 ): Promise<{ userId: string } | null> {
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, opts);
   if (!auth) return null;
   return { userId: auth.userId };
 }
@@ -271,7 +273,7 @@ cannedResponsesRouter.post('/', async (req, res) => {
         .status(400)
         .json({ error: 'Invalid payload', details: parsed.error.flatten().fieldErrors });
     }
-    const auth = await authorizeMember(req, res, config, parsed.data.workspace_id);
+    const auth = await authorizeMember(req, res, config, parsed.data.workspace_id, { write: true });
     if (!auth) return;
 
     const sb = getServiceClient(config);
@@ -324,7 +326,7 @@ cannedResponsesRouter.patch('/:id', async (req, res) => {
         .status(400)
         .json({ error: 'Invalid payload', details: parsed.error.flatten().fieldErrors });
     }
-    const auth = await authorizeMember(req, res, config, parsed.data.workspace_id);
+    const auth = await authorizeMember(req, res, config, parsed.data.workspace_id, { write: true });
     if (!auth) return;
 
     const sb = getServiceClient(config);
@@ -386,7 +388,7 @@ cannedResponsesRouter.delete('/:id', async (req, res) => {
     const id = req.params.id;
     const workspaceId = String(req.query.workspace_id || '');
     if (!workspaceId) return res.status(400).json({ error: 'workspace_id required' });
-    const auth = await authorizeMember(req, res, config, workspaceId);
+    const auth = await authorizeMember(req, res, config, workspaceId, { write: true });
     if (!auth) return;
 
     const sb = getServiceClient(config);
@@ -420,7 +422,7 @@ cannedResponsesRouter.delete('/:id', async (req, res) => {
 // POST /api/canned-responses/:id/track-use
 // Body: { workspace_id }
 // The ONLY route that mutates usage_count / last_used_at. Any workspace
-// member may track a use. We do an atomic UPDATE ... SET usage_count =
+// member but a read-only one may track a use. We do an atomic UPDATE ... SET usage_count =
 // usage_count + 1 to avoid lost-update races.
 // ═══════════════════════════════════════════════════════════════════
 cannedResponsesRouter.post('/:id/track-use', async (req, res) => {
@@ -429,7 +431,7 @@ cannedResponsesRouter.post('/:id/track-use', async (req, res) => {
     const id = req.params.id;
     const parsed = trackUseSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'Invalid payload' });
-    const auth = await authorizeMember(req, res, config, parsed.data.workspace_id);
+    const auth = await authorizeMember(req, res, config, parsed.data.workspace_id, { write: true });
     if (!auth) return;
 
     const sb = getServiceClient(config);

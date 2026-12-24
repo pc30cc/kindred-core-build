@@ -14,7 +14,7 @@
  * strings that carry a password (`database_url`, `connection_string`) and
  * Telegram's `api_hash`.
  */
-const SECRET_FIELD = /pass(word|wd)?|secret|token|credential|private|merchant|service_account|apikey|api_hash|database_url|connection_string|.+_key(_|$)/i;
+const SECRET_FIELD = /pass(word|wd)?|secret|token|credential|private|merchant|service_account|apikey|api_hash|database_url|connection_string|._key(_|$)/i;
 
 /**
  * Names the pattern above catches that are not credentials, in the provider

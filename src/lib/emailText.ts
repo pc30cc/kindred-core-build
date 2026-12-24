@@ -38,7 +38,11 @@ export function htmlToPlainText(html: string): string {
   };
   body.childNodes.forEach((child) => walk(child, false, false));
 
-  return out.replace(/\u00a0/g, ' ').replace(/[ \t]+$/gm, '').trim();
+  // Spaces at the end of a line go. Each run is read once: a mail can hold a
+  // very long one.
+  return out.replace(/\u00a0/g, ' ')
+    .replace(/[ \t]+([\n\r\u2028\u2029]|$)|[ \t]+/g, (run, end?: string) => end ?? run)
+    .trim();
 }
 
 /**

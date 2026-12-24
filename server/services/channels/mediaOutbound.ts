@@ -100,13 +100,13 @@ async function enqueueOutboundMedia(config: ServerConfig, input: OutboundFileInp
 
   const { data: att, error: attachmentError } = await sb
     .from('conversation_attachments')
-    .select('id, workspace_id, message_id, mime_type, file_name, status')
+    .select('id, workspace_id, message_id, mime_type, file_name')
     .eq('id', input.attachmentId)
     .maybeSingle();
   if (attachmentError) throw new Error(attachmentError.message);
-  if (!att || att.workspace_id !== input.workspaceId) return 'attachment_unavailable';
-  if (att.status !== 'uploaded' && att.status !== 'attached') return 'attachment_unavailable';
-  if (att.message_id && att.message_id !== input.messageId) return 'attachment_unavailable';
+  // Only the reply's own file, which the route bound to it: not one that is
+  // gone, nor another message's, nor a colleague's from the team chat.
+  if (!att || att.workspace_id !== input.workspaceId || att.message_id !== input.messageId) return 'attachment_unavailable';
 
   // Prefer the live request origin so a stale `platform_domains.api_base_url`
   // (e.g. right after a domain change) can never break media delivery.

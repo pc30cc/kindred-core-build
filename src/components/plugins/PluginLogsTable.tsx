@@ -87,6 +87,8 @@ export function PluginLogsTable({
 }) {
   const { t } = useTranslation();
   const isAdmin = scope === 'admin';
+  // Of a mailbox only sent email is recorded; what it received is in the Email Inbox.
+  const sentOnly = !isAdmin && pluginId === 'yahoomail';
 
   const { data, isError, isFetching, refetch } = useQuery({
     queryKey: ['plugins', 'logs', scope, pluginId, workspaceId ?? null],
@@ -117,12 +119,12 @@ export function PluginLogsTable({
           </Button>
         }
       />
-      <p className="text-sm leading-relaxed text-muted-foreground">{t('plugins.logs.hint')}</p>
+      <p className="text-sm leading-relaxed text-muted-foreground">{t(sentOnly ? 'plugins.logs.hintSent' : 'plugins.logs.hint')}</p>
 
       {!data ? (
         <Skeleton className="h-40 rounded-lg" />
       ) : rows.length === 0 ? (
-        <EmptyState icon={Activity} title={t('plugins.logs.empty')} />
+        <EmptyState icon={Activity} title={t(sentOnly ? 'plugins.logs.emptySent' : 'plugins.logs.empty')} />
       ) : (
         <ul className="divide-y divide-border/60">
           {rows.map((row) => <LogRow key={`${row.kind}-${row.id}`} row={row} pluginId={pluginId} isAdmin={isAdmin} />)}

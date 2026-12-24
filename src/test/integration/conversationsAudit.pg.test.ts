@@ -384,16 +384,18 @@ suite('the operator conversations API, rows past DATABASE_MAX_ROWS (audit 2026-1
     expect(metadata).toMatchObject({ attachment_id: file });
     expect(metadata).not.toHaveProperty('channel_delivery_skip');
 
-    // A file that is not there: the text goes by itself.
-    expect((await send({ body: 'See the file', attachment_id: randomUUID() })).status).toBe(200);
-    expect((await deliveries())[1]).toMatchObject({ job_type: 'telegram_outbound_message', text: 'See the file' });
+    // A file that is not there: the words do not go without it, and the message says so.
+    expect((await send({ body: 'See the file', attachment_id: randomUUID() })).body).toMatchObject({
+      delivery: { accepted: false }, message: { body: 'See the file', metadata: { channel_delivery: 'failed', channel_delivery_error: 'attachment_fetch_failed' } },
+    });
+    expect(await deliveries()).toHaveLength(1);
 
     const { setInstallationStatus } = await import('../../../server/services/plugins/state.js');
     await setInstallationStatus((await import('../../../server/config.js')).loadConfig(), installation, 'disabled');
     const refused = await send({ body: 'Are you there?' });
     expect([refused.status, refused.body]).toEqual([403, { error: 'plugin_paused' }]);
     expect((await one(`SELECT count(*)::int AS n FROM public.conversation_messages WHERE conversation_id = $1 AND sender_type = 'agent'`, [cid])).n).toBe(2);
-    expect(await deliveries()).toHaveLength(2);
+    expect(await deliveries()).toHaveLength(1);
   });
 
   it('F8 a reply with a file whose request was cut off is finished by the panel\'s next try, once', async () => {
@@ -457,7 +459,9 @@ suite('the operator conversations API, rows past DATABASE_MAX_ROWS (audit 2026-1
       state.unanswered.add(call);
       expect((await send(body)).status, call).toBe(500);
       state.unanswered.clear();
-      expect((await send(body)).body, call).toMatchObject({ duplicate: true, delivery: { accepted: true, result: 'enqueued' } });
+      // It sends the reply, so it is the one that shows it to the colleagues.
+      expect((await send(body)).body, call).toMatchObject({ duplicate: true, delivery: { accepted: true, result: 'enqueued' }, realtime: { published: true } });
+      expect((await send(body)).body, call).toMatchObject({ duplicate: true, delivery: { accepted: true, result: 'already_enqueued' }, realtime: { published: false } });
       // What the first request did not come to is done too.
       expect(await one(`SELECT status, assigned_to FROM public.conversations WHERE id = $1`, [cid]), call).toEqual({ status: 'open', assigned_to: a });
     }
@@ -468,13 +472,29 @@ suite('the operator conversations API, rows past DATABASE_MAX_ROWS (audit 2026-1
     const { send, deliveries, upload } = await messenger('x', '704');
     const used = await upload();
     await send({ body: 'Your invoice', attachment_id: used });
-    for (const file of [randomUUID(), used]) {
+    // What the team chat leaves behind a colleague's file.
+    const colleagues = await upload();
+    await q(`UPDATE public.conversation_attachments SET status = 'attached' WHERE id = $1`, [colleagues]);
+    for (const file of [randomUUID(), used, colleagues]) {
       const body = { attachment_id: file, client_message_id: `alone-${file}` };
       const failed = { delivery: { accepted: false }, message: { metadata: { channel_delivery: 'failed', channel_delivery_error: 'attachment_fetch_failed' } } };
       expect((await send(body)).body).toMatchObject(failed);
       expect((await send(body)).body).toMatchObject({ duplicate: true, ...failed });
     }
     expect(await deliveries()).toHaveLength(1);
+
+    // One that only waited in the message box over the weekend is still there: the janitor's mark is not the end of it.
+    const [waited, broken] = [await upload(), await upload()];
+    await q(`UPDATE public.conversation_attachments SET created_at = now() - interval '3 days' WHERE id = $1`, [waited]);
+    await q(`UPDATE public.conversation_attachments SET status = 'failed', error_message = 'Upload failed' WHERE id = $1`, [broken]);
+    const { sweepAttachments } = await import('../../../server/services/attachmentJanitor.js');
+    await sweepAttachments((await import('../../../server/config.js')).loadConfig());
+    const mark = () => one(`SELECT status, error_message FROM public.conversation_attachments WHERE id = $1`, [waited]);
+    expect(await mark()).toEqual({ status: 'failed', error_message: 'orphan: never attached to a message' });
+    expect((await send({ body: 'After the weekend', attachment_id: waited })).body).toMatchObject({ delivery: { accepted: true } });
+    expect(await mark()).toEqual({ status: 'attached', error_message: null });
+    expect((await send({ body: 'Never uploaded', attachment_id: broken })).body).toMatchObject({ delivery: { accepted: false } });
+    expect((await deliveries()).map((job) => [job.text, job.files])).toEqual([['Your invoice', 1], ['After the weekend', 1]]);
 
     const picked = await upload();
     const remove = (file: string) => request(app).delete(`/api/conversation-attachments/${file}`).query({ workspace_id: ws }).set(as(a));

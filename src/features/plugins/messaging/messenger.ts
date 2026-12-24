@@ -7,6 +7,7 @@
 import type { Locale } from '@/i18n/config';
 import type { TelegramCommandLabels, TelegramLocaleMessages, TelegramStatus } from '@/lib/plugins-api';
 import type { BotProviderDescriptor, BotProviderId } from '../../../../shared/channels/botProviders';
+import { buttonTitle } from '../../../../shared/channels/buttonTitle';
 
 const ACCOUNT_PAGES: Record<BotProviderId, string> = {
   telegram: 'https://t.me/',
@@ -112,5 +113,5 @@ export function commandLimit(bot: BotProviderDescriptor, key: CommandKey): numbe
 /** An entry's button as the customer sees it there: with its icon, cut where the provider cuts it. */
 export function buttonText(bot: BotProviderDescriptor, key: CommandKey, label: string): string {
   const text = `${COMMAND_ICONS[key]} ${label}`.trim();
-  return bot.keyboardStyle === 'telegram' ? text : text.slice(0, LIMITS[bot.keyboardStyle].button);
+  return bot.keyboardStyle === 'telegram' ? text : buttonTitle(text, LIMITS[bot.keyboardStyle].button);
 }

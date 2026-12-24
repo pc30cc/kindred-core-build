@@ -61,7 +61,7 @@ export const pluginsErrorsEn = {
   },
   plan_locked: {
     title: '{{provider}} is not in your plan',
-    body: 'To use it, choose a plan that includes it.',
+    body: 'Choose a plan that includes it, or contact support.',
   },
   plan_unreadable: {
     title: 'We could not read your plan just now',
@@ -69,7 +69,7 @@ export const pluginsErrorsEn = {
   },
   plugin_paused: {
     title: '{{provider}} is switched off',
-    body: 'Nothing is received or sent while it is off. Switch it on first.',
+    body: 'It does not work while it is off. Switch it on first.',
   },
   not_connected: {
     title: '{{provider}} is not connected',
@@ -86,7 +86,7 @@ export const pluginsErrorsEn = {
   },
   credential_rejected: {
     title: 'Access to {{provider}} is no longer valid',
-    body: 'Its token or key was changed or revoked. In the Connection section, enter a new token or sign in again.',
+    body: 'Its token or key has expired, or was changed or revoked. In the Connection section, enter a new token or sign in again.',
   },
   duplicate_account: {
     title: 'This account is connected in another workspace',
@@ -105,8 +105,8 @@ export const pluginsErrorsEn = {
     body: 'If it is only one customer, they may have blocked you. Otherwise check at {{provider}} that your account is not restricted.',
   },
   payment_required: {
-    title: '{{provider}} needs a working payment method',
-    body: 'Meta did not send the message because of the payment settings of your account there. Add or correct the payment method in WhatsApp Manager, then send it again. It can take up to a day before messages go out again.',
+    title: 'Your {{provider}} account has a payment problem',
+    body: 'That is why Meta did not send your message. In WhatsApp Manager, check that a payment method is active, that no bill is unpaid and that your tax details are complete, then send it again. It can take up to a day before messages go out again.',
   },
   account_restricted: {
     title: 'Meta has restricted your {{provider}} account',
@@ -125,7 +125,7 @@ export const pluginsErrorsEn = {
     body: 'A test number only writes to the numbers on its own list at Meta. Register your real business number there, and connect it in place of the test number.',
   },
   webhook_failed: {
-    title: 'Messages from {{provider}} could not be switched on',
+    title: 'We could not start receiving messages from {{provider}}',
     body: 'Try again in a moment. If the account was already connected, repair it in the Connection section.',
   },
   webhook_delete_failed: {
@@ -138,7 +138,7 @@ export const pluginsErrorsEn = {
   },
   invalid_signature: {
     title: 'The App secret does not match your app at Meta',
-    body: 'That is why messages are refused. Copy the App secret from your app’s Basic settings and enter it again in the Connection section.',
+    body: 'That is why messages are refused. Copy the App secret from your app’s Basic settings, then press “Enter new details” in the Connection section. You enter the token there again too.',
   },
   operation_in_flight: {
     title: 'The previous attempt is still running',
@@ -167,7 +167,7 @@ export const pluginsErrorsEn = {
 
   permission_missing: {
     title: 'The token is missing a permission',
-    body: 'Create a new token with the permissions named in the guide, then enter it on this plugin’s page.',
+    body: 'Create a new token with the permissions named in the guide, then enter it on this plugin’s page together with the other values.',
   },
   account_not_subscribed: {
     title: 'Meta is not sending this account’s messages yet',
@@ -195,15 +195,15 @@ export const pluginsErrorsEn = {
   },
   instagram_login_token: {
     title: 'This token was created another way',
-    body: 'In your app at Meta, open the tab API setup with Unified login, create the token there and enter it again.',
+    body: 'In your app at Meta, open the tab API setup with Unified login, create a new token there and enter that one.',
   },
   x_dm_permission_missing: {
-    title: 'Your X app has no permission for direct messages',
-    body: 'In the app’s settings at X, choose Read and write and Direct message, save, and sign in with X again.',
+    title: 'Your X app does not have the access it needs',
+    body: 'In the app’s settings, select Read and write and Direct message and save. Also make sure the app is in the Pay-per-use package and the Production environment in X’s console. Then sign in with X again.',
   },
   x_credits_exhausted: {
     title: 'Your X credits have run out',
-    body: 'Buy credits under Billing in X’s console, or raise your spending limit. After that, messages come in again.',
+    body: 'Buy credits in X’s console, under Billing, or raise the spending limit. Messages then come in again within about ten minutes.',
   },
   x_poll_failed: {
     title: 'New messages on X could not be read',
@@ -257,7 +257,7 @@ export const pluginsErrorsEn = {
   },
   mail_permission_missing: {
     title: 'One of the permissions was not given',
-    body: 'Reading and sending email both need your permission. Sign in again and keep both boxes ticked.',
+    body: 'Reading and sending email both need your permission. Sign in again and tick both boxes.',
   },
   mail_token_revoked: {
     title: 'Access to {{provider}} was withdrawn',
@@ -277,7 +277,7 @@ export const pluginsErrorsEn = {
   },
   mail_poll_failed: {
     title: 'New email from {{provider}} arrives late',
-    body: 'We have not been able to look into this mailbox for a while. We keep trying. If it does not pass in a few hours, connect the mailbox again.',
+    body: 'We have not been able to check this mailbox for a while. We keep trying. If it does not pass in a few hours, connect the mailbox again.',
   },
   mail_send_failed: {
     title: 'The email was not sent',
@@ -298,19 +298,19 @@ export const pluginsErrorsEn = {
   },
   store_authentication_error: {
     title: 'Your site’s connection key was not accepted',
-    body: 'This usually happens after our plugin was reinstalled or a backup was restored. Connect it again from your site’s admin.',
+    body: 'This usually happens after our plugin was reinstalled or a backup was restored, or when your server’s clock is more than 5 minutes off. Check the clock first, then connect it again from your site’s admin.',
   },
   store_plugin_outdated: {
     title: 'Our plugin on your site is out of date',
-    body: 'Download the latest version from this page and install it on your site. The connection stays.',
+    body: 'Download the latest version from this page and put it on your site as described under “Updating” in the guide. The connection stays.',
   },
   store_plugin_inactive: {
     title: 'Our plugin is not active on your site',
     body: 'Activate it in your site’s admin, then check the connection again.',
   },
   store_protocol_mismatch: {
-    title: 'The plugin version on your site does not fit',
-    body: 'Download the latest version from this page and install it on your site.',
+    title: 'The plugin version on your site is not compatible',
+    body: 'Download the latest version from this page and put it on your site as described under “Updating” in the guide. The connection stays.',
   },
   store_stale_origin: {
     title: 'Your site’s address has changed',
@@ -329,8 +329,8 @@ export const pluginsErrorsEn = {
     body: 'The AI assistant answers from the sections it can read. Update WHMCS and our addon, then press “Check connection” on our addon’s page in WHMCS. Do not deactivate the addon: that deletes the connection and its settings.',
   },
   store_switched_off: {
-    title: 'The connection is switched off on your site',
-    body: 'Switch our plugin on in your site’s admin. If it is on already, connect it again.',
+    title: 'The connection is switched off or disconnected on your site',
+    body: 'Switch our plugin on in your site’s admin, then press “Check connection” here. If it is on already, connect it again.',
   },
   store_catalog_syncing: {
     title: 'We are still reading your products',

@@ -9,6 +9,7 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { PluginApiError, pluginsApi, waitForOperation, type TelegramSettings, type TelegramStatus } from '@/lib/plugins-api';
 import { toast } from '@/lib/toast';
 import type { BotProviderDescriptor } from '../../../../shared/channels/botProviders';
+import { GuideText } from '../GuideText';
 import { SaveBar } from './SaveBar';
 import { TextSetting } from './TextSetting';
 import { useDraft } from './useDraft';
@@ -91,7 +92,7 @@ export function ProfileSection({ workspaceId, bot, name, status, saved, disabled
           />
         ))}
         <p className="border-t border-border/60 pt-4 text-xs leading-relaxed text-muted-foreground">
-          {t(`plugins.${bot.id}.profile.elsewhere` as TranslationKey)}
+          <GuideText>{t(`plugins.${bot.id}.profile.elsewhere` as TranslationKey)}</GuideText>
         </p>
       </Panel>
       {!disabled && (

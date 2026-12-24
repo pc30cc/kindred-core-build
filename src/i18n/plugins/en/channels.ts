@@ -16,7 +16,7 @@ export const pluginsChannelsEn = {
       },
       finishing: {
         title: 'Still connecting {{provider}}…',
-        body: 'It can take a minute or two. You may leave this page: it goes on by itself.',
+        body: 'It can take a minute or two. You can leave this page; it finishes on its own.',
       },
     },
     account: {
@@ -25,7 +25,7 @@ export const pluginsChannelsEn = {
       name: 'Name',
       lastOutbound: 'Last message sent',
       link: 'Link for your customers',
-      linkHint: 'Put it on your website, in your bio or in your email signature, so customers can write to you.',
+      linkHint: 'Put it on your website, in your social media profiles or in your email signature, so customers can write to you.',
     },
     webhook: {
       title: 'How messages arrive',
@@ -33,7 +33,7 @@ export const pluginsChannelsEn = {
       testTitle: 'Meta confirmed the address. Now send a test message',
       callbackUrl: 'Callback URL',
       verifyToken: 'Verify token',
-      notYet: 'The address and the verify token appear here once you have entered the values above and pressed Connect.',
+      notYet: 'The address and the verify token appear here once you have entered the values above and pressed “Connect”.',
       waiting: 'Meta has not confirmed this address yet. This changes by itself once you save it there.',
       confirmed: 'Meta confirmed this address on {{date}}.',
       receiving: 'Messages arrive at this address.',
@@ -42,14 +42,14 @@ export const pluginsChannelsEn = {
     },
     care: {
       title: 'Look after the connection',
-      hint: 'If messages stop coming in, check the connection first. If the check finds a problem, repair it.',
+      hint: 'If messages stop coming in, press “Check connection” first. If it finds a problem, press “Repair”.',
       check: 'Check connection',
       repair: 'Repair',
       repaired: 'The {{provider}} connection was set up again.',
     },
     check: {
       credential: {
-        good: '{{provider}} accepts our access.',
+        good: 'Our access to {{provider}} is valid.',
         unknown: '{{provider}} has not answered yet. Check again in a minute.',
       },
       registered: 'Messages are sent to the right address.',
@@ -77,9 +77,9 @@ export const pluginsChannelsEn = {
       hint: 'Disconnecting stops messages from {{provider}}. You can connect again at any time.',
       hintBlocked: 'If you disconnect it, you cannot connect it again for now.',
       title: 'Disconnect {{provider}}?',
-      body: 'Messages from {{provider}} no longer arrive here, and no reply is sent from here.',
-      secret: 'The token and keys are deleted from our servers. To connect again, you enter them again.',
-      kept: 'Earlier chats stay in the Inbox. The messages and settings of this plugin are kept too.',
+      body: 'Messages from {{provider}} will no longer arrive here, and no replies will be sent from here.',
+      secret: 'The token and keys are deleted from our servers. To connect again, you will need to enter them again.',
+      kept: 'Earlier chats stay in the Inbox. The texts and settings of this plugin are kept too.',
       cancel: 'Stay connected',
       done: '{{provider}} was disconnected.',
     },
@@ -88,7 +88,7 @@ export const pluginsChannelsEn = {
       team: 'Only the team',
       teamHint: 'Every message goes straight to your operators.',
       assistant: 'The AI assistant first',
-      assistantHint: 'The assistant answers, and hands the chat to the team when it is needed.',
+      assistantHint: 'The assistant answers, and hands the chat to the team when needed.',
       settings: 'AI assistant settings',
       silent: {
         plan: {
@@ -109,13 +109,13 @@ export const pluginsChannelsEn = {
         },
         offlineOnly: {
           title: 'The AI assistant answers only when nobody is online',
-          body: 'While an operator is online, messages go to the team. You change this in the assistant’s settings.',
+          body: 'While an operator is online, messages go to the team. You can change this in the assistant’s settings.',
         },
       },
     },
     away: {
       title: 'When nobody can answer',
-      hint: 'This applies when no operator is online and the AI assistant does not answer either.',
+      hint: 'This applies when no operator is online, or outside your business hours, and the AI assistant does not answer either.',
       notice: 'Tell the customer',
       noticeHint: 'They read that nobody is online right now. The message is not repeated after every line they write.',
       closed: 'Say that support is closed',
@@ -124,7 +124,7 @@ export const pluginsChannelsEn = {
     text: {
       title: 'What customers read',
       languages: 'Language of the texts',
-      reset: 'Original text',
+      reset: 'Restore the original',
       count: '{{count}} of {{limit}}',
       welcome: 'Welcome message',
       welcomeHint: {
@@ -135,9 +135,9 @@ export const pluginsChannelsEn = {
       offlineNotice: 'Away message',
       offlineLocked: 'Message while support is closed',
       offlineInputHint: 'Text in the empty message box',
-      offlineInputHintHint: 'Shown in grey where the customer writes, for as long as nobody is online.',
+      offlineInputHintHint: 'Appears in grey where the customer writes, together with the message above, and stays until they open the menu again.',
       departments: 'Choosing a department',
-      departmentsHint: 'Only sent when your workspace has two or more chat departments: the customer chooses one after their first message.',
+      departmentsHint: 'Only sent when your workspace has two or more chat departments. The customer chooses one after the first message that goes to the team; while the AI assistant answers, nothing is asked.',
       deptTitle: 'Question',
       deptHint: 'Explanation under the question',
       deptConfirmed: 'After choosing',
@@ -160,20 +160,21 @@ export const pluginsChannelsEn = {
       opens: {
         ai: 'When the AI assistant answers first, it greets customers itself. They open the menu by writing `/new`',
         start: 'The menu opens when a customer presses **Start** or writes `/menu`',
-        written: 'On {{provider}} the menu does not open by itself: customers open it by writing `/menu`. Mention it in your bio or in a reply.',
+        written: 'On {{provider}} the menu does not open by itself: customers open it by writing `/menu`. Mention it in your profile or in a reply.',
       },
       faq: 'Frequently asked questions',
-      faqHint: 'Your questions and answers from the Knowledge Base, one button each.',
+      faqHint: 'Your questions and answers from the Knowledge Base, one button each, on several pages when there are many.',
       faqManage: 'Edit questions and answers',
       guides: 'Help articles',
-      guidesHint: 'The published articles of your Knowledge Base, read inside the chat.',
+      guidesHint: 'The published articles of your Knowledge Base, read inside the chat as plain text, without pictures or links. A very long one is cut short.',
       guidesManage: 'Edit articles',
-      newAlways: 'Starting a new conversation is always in the menu.',
-      words: 'Words of the menu',
+      newAlways: '“New conversation” cannot be taken out of the menu; only the away message comes without it. Pressing it shows the welcome message and the menu again, and the chat in your Inbox goes on.',
+      words: 'Menu texts',
       main: 'First page',
       names: 'Names of the entries',
       commandsHint: 'Customers see these names on the buttons and in {{provider}}’s list of commands.',
       commandsLanguage: 'That list is always in one language: {{language}}.',
+      buttonsHint: 'Buttons in {{provider}} have little room: a long name is cut.',
       label: {
         start: 'Start',
         new: 'New conversation',
@@ -185,10 +186,10 @@ export const pluginsChannelsEn = {
       preview: 'How it looks in {{provider}}',
     },
     profile: {
-      title: 'Profile at {{provider}}',
-      hint: 'What you save here changes at {{provider}} itself. A field you leave empty changes nothing there.',
-      hintBot: 'What you save here changes at {{provider}} itself. If you clear a description, it is removed there too. The name cannot be empty.',
-      save: 'Save at {{provider}}',
+      title: 'Profile on {{provider}}',
+      hint: 'What you save here changes on {{provider}} itself. A field you leave empty changes nothing there.',
+      hintBot: 'What you save here changes on {{provider}} itself. If you clear a description, it is removed there too. The name cannot be empty.',
+      save: 'Save to {{provider}}',
       delay: 'It can take a few minutes until everyone sees it in {{provider}}.',
       putBack: '“{{field}}” cannot be empty, so the earlier text is back.',
     },
@@ -210,7 +211,7 @@ export const pluginsChannelsEn = {
 
   telegram: {
     name: 'Telegram',
-    description: 'Answer the messages customers send to your Telegram bot from the Inbox, with the whole team or the AI assistant.',
+    description: 'Answer messages to your Telegram bot in the Inbox, with the whole team or the AI assistant.',
     lastInbound: 'Last message received',
     never: 'Never',
     afterDisconnect: 'The bot itself stays in Telegram and keeps its link.',
@@ -234,12 +235,12 @@ export const pluginsChannelsEn = {
         label: 'Description',
         hint: 'Shown in the empty chat, before the customer presses Start.',
       },
-      elsewhere: 'You set the bot’s photo in BotFather, with the command /setuserpic. Telegram does not let us change it from here.',
+      elsewhere: 'The bot’s photo cannot be changed from here. To set it, send `/setuserpic` to BotFather.',
     },
   },
   bale: {
     name: 'Bale',
-    description: 'Answer the messages customers send to your bot in Bale from the Inbox, with the whole team or the AI assistant.',
+    description: 'Answer messages to your Bale bot in the Inbox, with the whole team or the AI assistant.',
     afterDisconnect: 'The bot itself stays in Bale and keeps its link.',
     field: {
       bot_token: {
@@ -261,12 +262,12 @@ export const pluginsChannelsEn = {
       },
       business_account_id: {
         label: 'WhatsApp Business Account ID',
-        hint: 'On the same page, beside the first ID.',
+        hint: 'On the same page, beside the first ID. Meta may also call it **Messaging account ID**.',
         wrong: 'This ID has digits only, without spaces, a plus sign or dashes.',
       },
       access_token: {
         label: 'Access token',
-        hint: 'The permanent token of your system user. The temporary one from **API Setup** soon stops working.',
+        hint: 'The token of your system user. The temporary one from **API Setup** soon stops working.',
         wrong: 'This is not a complete token. It is one long string without spaces.',
       },
       app_secret: {
@@ -289,7 +290,7 @@ export const pluginsChannelsEn = {
         label: 'Business description',
         hint: 'Customers read it when they open your business profile.',
       },
-      elsewhere: 'You change the display name and the photo in WhatsApp Manager. Meta reviews a new name first.',
+      elsewhere: 'You change the display name and the photo in [WhatsApp Manager](https://business.facebook.com/wa/manage/home/). Meta reviews a new name first.',
     },
   },
   instagram: {
@@ -309,7 +310,7 @@ export const pluginsChannelsEn = {
       },
       page_id: {
         label: 'Facebook Page ID',
-        hint: 'Leave it empty if you followed this guide. It is only for a token that belongs to a Facebook Page.',
+        hint: 'Leave it empty if you followed our guide. It is only for a token that belongs to a Facebook Page.',
         wrong: 'This ID has digits only. If you have none, leave the field empty.',
       },
       app_secret: {
@@ -321,7 +322,7 @@ export const pluginsChannelsEn = {
   },
   x: {
     name: 'X (Twitter)',
-    description: 'Answer the direct messages of your business’s X account from the Inbox. X charges you for reading and sending them.',
+    description: 'Answer the direct messages of your business’s X account in the Inbox. X charges you for reading and sending them.',
     afterDisconnect: 'Your app and your credits at X stay. To end its access completely, remove the app in the settings of your X account.',
     address: {
       label: 'Callback address',
@@ -331,7 +332,7 @@ export const pluginsChannelsEn = {
     field: {
       clientId: {
         label: 'Client ID',
-        hint: 'In your X app, under **Keys and tokens**, in the OAuth 2.0 part.',
+        hint: 'In your X app, under **Keys & Tokens**, in the **OAuth 2.0 Keys** section.',
       },
       clientSecret: {
         label: 'Client Secret',

@@ -12,7 +12,7 @@ import { TLatin } from '@/features/aiModels/shared';
 import { StatusChip } from '@/features/calls/callCenterUi';
 import { useTranslation } from '@/i18n';
 import type { PluginCatalogItem } from '@/lib/plugins-api';
-import { cannotSwitchOn, pluginKindOf } from './panel';
+import { pluginKindOf } from './panel';
 import { usePluginNames } from './pluginNames';
 import { PluginSwitch } from './PluginSwitch';
 import { StateChip } from './ui';
@@ -65,7 +65,7 @@ export function PluginHero({ plugin, workspaceId, installing, onInstall }: {
 
       <div data-hero-tools className="relative flex items-center gap-2 self-center empty:hidden">
         {(state === 'active' || state === 'attention' || state === 'paused') && (
-          <PluginSwitch workspaceId={workspaceId} pluginId={plugin.id} accounts={accounts} isStore={isStore} disabled={cannotSwitchOn(plugin)} />
+          <PluginSwitch workspaceId={workspaceId} pluginId={plugin.id} accounts={accounts} isStore={isStore} blockedReason={plugin.blockedReason} />
         )}
         {state === 'available' && !isStore && (
           <Button onClick={onInstall} disabled={installing}>

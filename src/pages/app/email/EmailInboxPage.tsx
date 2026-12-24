@@ -330,16 +330,20 @@ function DeliveryStatusBadge({ message }: { message: EmailMessageView }) {
 
 type ComposerAttachment = { filename: string; staged?: StagedEmailAttachment; file?: File };
 
-/** Says in words why an email or a file was refused (`lead`: what did not happen). */
-function useRefusedToast(mailbox: EmailMailbox): (error: unknown, lead: string) => void {
+/**
+ * Says in words why an email or a file was refused (`lead`: what did not
+ * happen). Core does not say which part of an email it cannot take: `check`
+ * is what the member can put right where they wrote it.
+ */
+function useRefusedToast(mailbox: EmailMailbox): (error: unknown, lead: string, check?: string) => void {
   const { t } = useTranslation();
   const { nameOf } = usePluginNames();
   const { words } = usePluginErrors(nameOf(pluginIdOfMailbox(mailbox)));
-  return (error, lead) => {
+  return (error, lead, check) => {
     const refusal = error instanceof PluginApiError ? error : null;
     const tell = (title: string, description?: string) => toast.error(title, { description, ...REFUSED_TOAST });
     if (refusal?.status === 413) tell(lead, t('emailInbox.attachmentsTooLarge'));
-    else if (refusal?.code === 'invalid_payload') tell(lead, t('emailInbox.checkAddresses'));
+    else if (check && refusal?.code === 'invalid_payload') tell(lead, check);
     // The mailbox closed: the page finds out how, and says it with the remedy.
     else if (refusal?.code === 'email_not_connected') tell(lead);
     else {
@@ -355,7 +359,7 @@ function useRefusedToast(mailbox: EmailMailbox): (error: unknown, lead: string) 
  * the email may have gone out. What was written stays in its composer, which
  * goes when another email is opened.
  */
-function useSendRefusedToast(mailbox: EmailMailbox): (error: unknown) => void {
+function useSendRefusedToast(mailbox: EmailMailbox): (error: unknown, check?: string) => void {
   const { t } = useTranslation();
   const refusedToast = useRefusedToast(mailbox);
   const composing = useRef(false);
@@ -363,11 +367,11 @@ function useSendRefusedToast(mailbox: EmailMailbox): (error: unknown) => void {
     composing.current = true;
     return () => { composing.current = false; };
   }, []);
-  return (error) => {
+  return (error, check) => {
     const unanswered = error instanceof PluginApiError
       && (error.code === 'network' || error.code === 'send_outcome_unknown' || (!error.code && error.status >= 500));
     const what = t(unanswered ? 'inbox.replyRefused.lost' : 'emailInbox.sendFailed');
-    refusedToast(unanswered ? 'send_outcome_unknown' : error, composing.current ? `${what} ${t('inbox.replyRefused.kept')}` : what);
+    refusedToast(unanswered ? 'send_outcome_unknown' : error, composing.current ? `${what} ${t('inbox.replyRefused.kept')}` : what, check);
   };
 }
 
@@ -463,7 +467,8 @@ function ReplyComposer({
       requestId.forget();
       toast.success(t('emailInbox.sent'));
     } catch (error) {
-      sendRefusedToast(error);
+      // The thread gives the addresses and the subject: what Core cannot take here is the files.
+      sendRefusedToast(error, attachments.length > 0 ? t('emailInbox.attachmentsTooLarge') : undefined);
     } finally {
       setSending(false);
     }
@@ -976,7 +981,8 @@ function ComposeDialog({ workspaceId, scope, mailbox, notice, open, onOpenChange
   const requestId = useRequestId([to, subject, html]);
 
   const plainText = useMemo(() => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), [html]);
-  const toList = useMemo(() => to.split(',').map((s) => s.trim()).filter(Boolean), [to]);
+  // The comma of a Persian keyboard and the semicolon other mail programs use separate them too.
+  const toList = useMemo(() => to.split(/[,،;؛]/).map((s) => s.trim()).filter(Boolean), [to]);
 
   const handleSend = async () => {
     if (!toList.length || !subject.trim() || !plainText || sendEmailMutation.isPending) return;
@@ -993,7 +999,7 @@ function ComposeDialog({ workspaceId, scope, mailbox, notice, open, onOpenChange
       onOpenChange(false);
       toast.success(t('emailInbox.sent'));
     } catch (error) {
-      sendRefusedToast(error);
+      sendRefusedToast(error, t('emailInbox.checkAddresses'));
     }
   };
 

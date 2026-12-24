@@ -167,7 +167,7 @@ function defaultLocaleMessages(locale: TelegramLocale): TelegramLocaleMessages {
         deptTitle: '🗂 Hangi ekip yardımcı olabilir?',
         deptHint: 'Talebinize uygun departmanı seçin; sizi doğru ekip arkadaşına bağlayalım. Bu sırada yazmaya devam edebilirsiniz.',
         deptConfirmed: '✅ {department} departmanına bağlandınız. Bu departmandan bir temsilci kısa süre içinde yanıtlayacak.',
-        deptChange: 'Departmanı değiştir',
+        deptChange: 'Başka departman',
         offlineNotice: '🌙 Ekibimiz şu anda çevrimdışı. Mesajınız kaydedildi; ekip döner dönmez burada yanıtlayacağız.',
         offlineLocked: '🔒 Destek şu anda kapalı. Lütfen daha sonra tekrar deneyin; bu sırada sık sorulan sorulara ve yardım makalelerine göz atabilirsiniz.',
         offlineInputHint: 'Destek şu anda çevrimdışı',
@@ -199,11 +199,12 @@ function defaultLocaleMessages(locale: TelegramLocale): TelegramLocaleMessages {
   }
 }
 
+/** All but `start` are buttons too: with their icon they fit the 20 characters of WhatsApp and Instagram. */
 const DEFAULT_COMMANDS_BY_LOCALE: Record<TelegramLocale, Record<TelegramCommandKey, string>> = {
   en: {
     start: 'Start the conversation',
-    new: 'Start a new conversation',
-    faq: 'Frequently asked questions',
+    new: 'New conversation',
+    faq: 'Common questions',
     guides: 'Help articles',
   },
   fa: {
@@ -214,8 +215,8 @@ const DEFAULT_COMMANDS_BY_LOCALE: Record<TelegramLocale, Record<TelegramCommandK
   },
   tr: {
     start: 'Sohbeti başlat',
-    new: 'Yeni sohbet başlat',
-    faq: 'Sık sorulan sorular',
+    new: 'Yeni sohbet',
+    faq: 'Sık sorulanlar',
     guides: 'Yardım makaleleri',
   },
 };
@@ -228,7 +229,8 @@ const DEFAULT_COMMANDS: Record<TelegramCommandKey, string> = { ...DEFAULT_COMMAN
  * the old words stored: they are read as today's. What somebody wrote
  * themselves stays as it is.
  */
-const FORMER_TEXTS: Partial<Record<TelegramLocale, ReadonlySet<string>>> = {
+const FORMER_TEXTS: Record<TelegramLocale, ReadonlySet<string>> = {
+  en: new Set(['Start a new conversation', 'Frequently asked questions']),
   fa: new Set([
     '❓ سوالات متداول',
     '📚 مقالات راهنما',
@@ -249,7 +251,10 @@ const FORMER_TEXTS: Partial<Record<TelegramLocale, ReadonlySet<string>>> = {
     '🔒 Destek şu anda kapalı. Lütfen daha sonra tekrar deneyin; bu sırada SSS ve yardım makalelerine göz atabilirsiniz.',
     'Görüşmeyi başlat',
     'Yeni görüşme başlat',
+    'Yeni sohbet başlat',
     'Sıkça sorulan sorular',
+    'Sık sorulan sorular',
+    'Departmanı değiştir',
   ]),
 };
 
@@ -259,8 +264,8 @@ const FORMER_TEXTS: Partial<Record<TelegramLocale, ReadonlySet<string>>> = {
  * tapped (menu.ts, matchReplyKeyboardCommand).
  */
 export const FORMER_LABELS: Partial<Record<TelegramCommandKey, readonly string[]>> = {
-  new: ['Yeni görüşme başlat'],
-  faq: ['سوالات متداول', 'Sıkça sorulan sorular'],
+  new: ['Start a new conversation', 'Yeni görüşme başlat', 'Yeni sohbet başlat'],
+  faq: ['Frequently asked questions', 'سوالات متداول', 'Sıkça sorulan sorular', 'Sık sorulan sorular'],
   guides: ['مقالات راهنما'],
 };
 
@@ -296,6 +301,9 @@ function str(value: unknown, max: number, fallback: string): string {
   return typeof value === 'string' ? value.slice(0, max) : fallback;
 }
 
+/** A stored text, or today's built-in one in place of a former (FORMER_TEXTS). */
+const todays = (locale: TelegramLocale, text: string, builtIn: string): string => (FORMER_TEXTS[locale].has(text) ? builtIn : text);
+
 /**
  * Merges arbitrary stored/submitted JSON on top of the defaults. Never
  * trusts shape from the DB or the request body, and NEVER reads/writes
@@ -321,16 +329,15 @@ export function parseTelegramSettings(raw: unknown): TelegramSettings {
     const base = defaults.locales[locale];
     const merged = {} as TelegramLocaleMessages;
     for (const key of MESSAGE_KEYS) {
-      merged[key] = str(localeInput[key], 2000, base[key]);
+      merged[key] = todays(locale, str(localeInput[key], 2000, base[key]), base[key]);
     }
-    for (const key of MESSAGE_KEYS) if (FORMER_TEXTS[locale]?.has(merged[key])) merged[key] = base[key];
     locales[locale] = merged;
   }
 
   const commandsInput = (input.commands ?? {}) as Record<string, unknown>;
   const commands = {} as Record<TelegramCommandKey, string>;
   for (const key of TELEGRAM_COMMAND_KEYS) {
-    commands[key] = str(commandsInput[key], 256, DEFAULT_COMMANDS[key]);
+    commands[key] = todays('en', str(commandsInput[key], 256, DEFAULT_COMMANDS[key]), DEFAULT_COMMANDS[key]);
   }
 
   // Per-locale labels: authored values win; otherwise the localized default.
@@ -343,8 +350,7 @@ export function parseTelegramSettings(raw: unknown): TelegramSettings {
     const base = locale === 'en' ? commands : DEFAULT_COMMANDS_BY_LOCALE[locale];
     commandLocales[locale] = {} as Record<TelegramCommandKey, string>;
     for (const key of TELEGRAM_COMMAND_KEYS) {
-      const label = str(localeInput[key], 256, base[key]);
-      commandLocales[locale][key] = FORMER_TEXTS[locale]?.has(label) ? base[key] : label;
+      commandLocales[locale][key] = todays(locale, str(localeInput[key], 256, base[key]), base[key]);
     }
   }
 

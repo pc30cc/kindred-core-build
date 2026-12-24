@@ -369,8 +369,8 @@ Web Yar memory (bounded by the cache caps above: ≤ 8 MB plus limiter maps).
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
-| Health *Authentication error* | secret mismatch (reinstalled addon, restored DB) | Addons → Web Yar → Connect again |
-| Check says `store_plugin_inactive` | the site answers 404 at the addon's address: addon folder removed, or the System URL changed | upload the addon again, or Connect again |
+| Health *Connection key not accepted* | secret mismatch (reinstalled addon, restored DB) | Addons → Web Yar → Connect again |
+| Health *Plugin not active*, `store_plugin_inactive` | the site answers 404 at the addon's address: addon folder removed, or the System URL changed | upload the addon again, or Connect again |
 | Health *Unreachable* | System URL offline, firewall, not HTTPS | open `<SystemURL>/modules/addons/webyar/api.php` from outside (it should answer JSON 405/401, not HTML) |
 | Health *Needs attention*, `schema_unsupported` | a WHMCS table or column that one of the sections needs is missing; the other sections work | update WHMCS and the addon, then "Check connection" on the addon's page; never deactivate it (that disconnects and deletes its settings) |
 | Assistant says "sign in" although signed in | widget injection off, a page cache served a guest page, or assertion clock skew > 60 s | enable injection; exclude client-area pages from caching; fix server time (NTP) |

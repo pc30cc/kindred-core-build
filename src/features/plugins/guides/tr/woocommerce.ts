@@ -133,6 +133,10 @@ const guide: PluginGuide = {
       body: 'Sitenizi mobil veri kullanan bir telefonda açın; açılması gerekir. Sonra sitenizin adresinin sonuna `/wp-json/` ekleyip tarayıcıda açın; koda benzeyen metinle dolu bir sayfa görmelisiniz. Başka bir şey çıkıyorsa bir güvenlik eklentisi, Cloudflare veya bakım modu bizi engelliyordur; o adrese orada izin verin. Yurt dışından erişim de kapalı olmamalı. Son olarak bu sayfada **Bağlantıyı kontrol et** düğmesine basın.',
     },
     {
+      title: 'Mağaza “Eklenti etkin değil” görünüyor, oysa eklenti etkin',
+      body: 'WordPress eklentimizin adresini bulamıyor. WordPress’te **Ayarlar → Kalıcı bağlantılar** (Settings → Permalinks) sayfasını açın, **Düz** (Plain) dışında bir seçenek seçip **Değişiklikleri kaydet** (Save Changes) düğmesine basın. Zaten başka bir seçenek seçiliyse yalnızca kaydedin. Sonra bu sayfada **Bağlantıyı kontrol et** düğmesine basın. Düzelmezse bir güvenlik eklentisi veya barındırma şirketiniz `/wp-json/` adresini engelliyor olabilir; bu adres açık olmalı.',
+    },
+    {
       title: 'Mağazanın bağlantı anahtarı kabul edilmiyor',
       body: 'Genellikle yedekten dönünce veya site taşınınca olur ya da sunucunun saati 5 dakikadan fazla kaymıştır. Saati düzeltin, sonra WordPress’te **Disconnect** düğmesine basıp yeniden bağlanın.',
     },
@@ -168,7 +172,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Eklentiyi WordPress’te devre dışı bırakır veya silersem ne olur?',
-      body: 'Sohbet sitenizden kalkar ama mağaza burada bağlı kalır ve bir süre sonra “Ulaşılamıyor” görünür. Önce bağlantıyı kesin, sonra eklentiyi silin.',
+      body: 'Sohbet sitenizden kalkar ama mağaza burada bağlı kalır ve bir süre sonra “Eklenti etkin değil” görünür. Önce bağlantıyı kesin, sonra eklentiyi silin.',
     },
     {
       title: 'Eklenti ödeme sayfamı yavaşlatır mı?',

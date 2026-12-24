@@ -107,7 +107,7 @@ export function PluginStateNotice({ plugin, workspaceId, billingPath, onOpenConn
   if (state === 'active' && reason) {
     return (
       <Notice tone="neutral" title={t('plugins.notice.connectedBlocked.title')} action={remedy}>
-        <p>{`${reason.title}. ${t('plugins.notice.connectedBlocked.body')}`}</p>
+        <p>{`${reason.title}. ${t(kind === 'store' ? 'plugins.notice.connectedBlocked.bodyStore' : 'plugins.notice.connectedBlocked.body')}`}</p>
       </Notice>
     );
   }

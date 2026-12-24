@@ -126,7 +126,8 @@ describe('the keyboard under the customer’s text field', () => {
   it('works after its words were changed: the customer has the old one until the bot writes again', async () => {
     connected('telegram');
     for (const [label, key] of [['📚 مقالات راهنما', 'guides'], ['❓ سوالات متداول', 'faq'], ['📚 مقاله‌های راهنما', 'guides'], ['❓ پرسش‌های متداول', 'faq'],
-      ['❓ Sıkça sorulan sorular', 'faq'], ['🆕 Yeni görüşme başlat', 'new'], ['🆕 Yeni sohbet başlat', 'new']]) {
+      ['❓ Sıkça sorulan sorular', 'faq'], ['🆕 Yeni görüşme başlat', 'new'], ['🆕 Yeni sohbet başlat', 'new'], ['❓ Sık sorulan sorular', 'faq'],
+      ['❓ Frequently asked questions', 'faq'], ['🆕 Start a new conversation', 'new'], ['🆕 New conversation', 'new']]) {
       expect(matchReplyKeyboardCommand(settings, label), label).toBe(key);
       expect(await isTelegramMenuInput(config, { provider: 'telegram', workspaceId: WS, text: label }), label).toBe(true);
     }
@@ -431,7 +432,7 @@ describe('a list longer than one screen', () => {
     db.tables.ai_agent_qna = Array.from({ length: 4 }, (_, n) => ({
       id: `q-${n}`, workspace_id: WS, enabled: true, locale: 'en', updated_at: '2026-01-01', question: `Question ${n + 1}?`, answer: 'x',
     }));
-    expect((await tap('whatsapp', 'tg:faq')).opensWith).toBe('Frequently asked…');
+    expect((await tap('whatsapp', 'tg:faq')).opensWith).toBe('Common questions');
     departments.visible = Array.from({ length: 4 }, (_, n) => ({ id: `d-${n}`, name: `Team ${n}` }));
     for (const [locale, words] of [['en', 'Choose a department'], ['tr', 'Departman seçin'], ['fa', 'انتخاب بخش']]) {
       const screen = await resolveDepartmentPickerScreen(config, { provider: 'whatsapp', settings, workspaceId: WS, conversationId: 'c-1', locale });

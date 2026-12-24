@@ -57,7 +57,8 @@ export function pluginSectionsOf(plugin: PluginCatalogItem): PluginSection[] {
     return settingUp ? ['setup', 'guide'] : ['guide'];
   }
   if (kind === 'store') return ['setup', 'guide'];
-  if (kind === 'mail') return ['setup', 'activity', 'guide'];
+  // Gmail is read and answered at Google itself: no activity of it is recorded.
+  if (kind === 'mail') return plugin.id === 'gmail' ? ['setup', 'guide'] : ['setup', 'activity', 'guide'];
   const bot = findBotProvider(plugin.id)!;
   return [
     'setup',
@@ -72,9 +73,4 @@ export function pluginSectionsOf(plugin: PluginCatalogItem): PluginSection[] {
 /** Whether an account can be connected, or its credential replaced, now. */
 export function canSetUp(plugin: PluginCatalogItem): boolean {
   return plugin.blockedReason === null && plugin.state !== 'stopped';
-}
-
-/** It is off, and the server would refuse to switch it on. Switching off is always allowed. */
-export function cannotSwitchOn(plugin: PluginCatalogItem): boolean {
-  return plugin.state === 'paused' && plugin.blockedReason !== null;
 }

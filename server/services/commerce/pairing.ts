@@ -344,8 +344,9 @@ export interface ExchangeResult {
  *     `store_already_connected` instead of the 500;
  *   - another workspace's unproven claim is revoked (and its secret), so the
  *     store's real owner always gets through. A squatter can at most undo a
- *     pairing in the seconds before its first handshake; the owner's retry
- *     then wins and, once proven, stays.
+ *     pairing in the seconds before its first handshake (the first with its
+ *     key: pairing again starts over); the owner's retry then wins and, once
+ *     proven, stays.
  * The released plugins see no change: the exchange answers as before.
  */
 export async function clearUnprovenStoreClaims(

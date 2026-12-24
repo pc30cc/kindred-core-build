@@ -30,11 +30,11 @@ describe('POST /send-message — duplicate protection', () => {
   });
 
   it('a replay does not re-publish realtime, re-dispatch or re-attach', () => {
-    // A file whose first request stopped half-way is the one exception
-    // (src/test/integration/conversationsAudit.pg.test.ts runs it).
-    expect(route).toContain("? { ok: false, reason: 'duplicate_request' as string | null }");
+    // A file whose first request stopped half-way is the one exception: what
+    // finishes it also tells of it (src/test/integration/conversationsAudit.pg.test.ts).
     expect(route).toMatch(/if \(duplicate && [\s\S]{0,160}already_enqueued/);
-    expect(route).toMatch(/!duplicate && parsed\.data\.attachment_id/);
+    expect(route).toMatch(/const told = duplicate && dispatch\.result !== 'enqueued';\s+const pub = told\s+\? \{ ok: false, reason: 'duplicate_request'/);
+    expect(route).toMatch(/!told && parsed\.data\.attachment_id/);
   });
 
   it('migration 070 enforces one message per client_message_id in the DB', () => {

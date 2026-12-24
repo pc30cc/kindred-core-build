@@ -45,6 +45,7 @@ import { visitorSystemPreview, type VisitorSystemPreview } from '../../shared/sy
 import { isResolveClosedLine } from '../services/widget/visitorConversations.js';
 import { readVisitorCookie } from '../services/widget/visitorIdentity.js';
 import { isMissingColumnError } from '../lib/missingColumn.js';
+import { NEVER_ATTACHED } from '../services/attachmentJanitor.js';
 
 export const widgetAttachmentsRouter = Router();
 
@@ -772,15 +773,17 @@ export async function attachUploadedFileToMessage(
   visitor?: { visitorId: string | null },
 ): Promise<boolean> {
   const sb = getServiceClient(config);
-  const { row, legacy, error: unread } = await readAttachmentRow<{ id: string; workspace_id: string; status: string; message_id: string | null }>(
-    config, attachmentId, 'id, workspace_id, status, message_id',
-  );
+  const { row, legacy, error: unread } = await readAttachmentRow<{
+    id: string; workspace_id: string; status: string; message_id: string | null; error_message: string | null;
+  }>(config, attachmentId, 'id, workspace_id, status, message_id, error_message');
   if (unread && !visitor) throw new Error(unread.message);
 
   if (!row || row.workspace_id !== workspaceId) return false;
   // Bound already, by the same request sent before (or right now, twice).
   if (row.status === 'attached' && row.message_id === messageId) return true;
-  if (row.status !== 'uploaded') return false;
+  // The janitor gives an upload up after a day, but a message can wait longer
+  // in its box, and the file is still there.
+  if (row.status !== 'uploaded' && !(row.status === 'failed' && row.error_message === NEVER_ATTACHED)) return false;
   if (visitor && !isVisitorsOwnUpload(row, visitor.visitorId, legacy, true)) return false;
 
   const { error } = await sb
@@ -789,9 +792,10 @@ export async function attachUploadedFileToMessage(
       conversation_id: conversationId,
       message_id: messageId,
       status: 'attached',
+      error_message: null,
     })
     .eq('id', attachmentId)
-    .eq('status', 'uploaded');
+    .eq('status', row.status);
 
   if (error && !visitor) throw new Error(error.message);
   return !error;

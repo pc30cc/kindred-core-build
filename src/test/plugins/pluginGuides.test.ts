@@ -156,6 +156,7 @@ describe.each(LANGS)('names on the screen, in %s', (lang) => {
     else quotes(id, lang, [plugins.stores.actions.check]);
     if (id === 'whmcs') quotes(id, lang, [plugins.whmcs.permissions.catalog]);
     expect(allText(guides[id][lang]).toLocaleLowerCase(lang)).toContain(plugins.stores.health.offline.toLocaleLowerCase(lang));
+    if (id === 'woocommerce') expect(allText(guides[id][lang])).toContain(plugins.stores.health.plugin_inactive);
   });
 
   it('woocommerce quotes our WordPress plugin', () => {

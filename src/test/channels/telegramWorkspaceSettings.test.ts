@@ -8,6 +8,8 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerConfig } from '../../../server/config.js';
+import { BOT_PROVIDERS } from '../../../shared/channels/botProviders';
+import { commandLimit, textLimit, type TextKey } from '../../features/plugins/messaging/messenger';
 
 const moduleAccess = vi.fn(async (..._args: unknown[]) => ({ allowed: true }));
 
@@ -60,6 +62,21 @@ describe('settings parsing', () => {
     }
   });
 
+  it.each(BOT_PROVIDERS.map((bot) => [bot.id, bot] as const))('starts with texts that fit %s, its buttons too', (_id, bot) => {
+    const { locales, commandLocales } = defaultTelegramSettings();
+    for (const locale of settings.TELEGRAM_LOCALES) {
+      const { offline: _offline, fallback: _fallback, ...sent } = locales[locale];
+      for (const [key, text] of Object.entries(sent)) {
+        expect(text.length, `${locale} ${key}`).toBeLessThanOrEqual(textLimit(bot, key as TextKey));
+      }
+      for (const key of settings.TELEGRAM_COMMAND_KEYS) {
+        // It has no button, only a line in Telegram's and Bale's list of commands.
+        if (key === 'start' && !bot.supportsCommands) continue;
+        expect(commandLocales[locale][key].length, `${locale} ${key}`).toBeLessThanOrEqual(commandLimit(bot, key));
+      }
+    }
+  });
+
   it('keeps stored values and ignores unknown junk', () => {
     const parsed = parseTelegramSettings({
       handlingMode: 'ai_first',
@@ -87,6 +104,17 @@ describe('settings parsing', () => {
     });
     expect(turkish.locales.tr).toEqual({ ...today.locales.tr, back: 'Geri dön' });
     expect(turkish.commandLocales.tr).toEqual(today.commandLocales.tr);
+
+    // Names that were cut on the buttons of WhatsApp and Instagram; the English ones are stored twice.
+    const cut = parseTelegramSettings({
+      locales: { tr: { deptChange: 'Departmanı değiştir' } },
+      commands: { new: 'Start a new conversation', faq: 'Frequently asked questions' },
+      commandLocales: {
+        en: { new: 'Start a new conversation', faq: 'Frequently asked questions' },
+        tr: { new: 'Yeni sohbet başlat', faq: 'Sık sorulan sorular' },
+      },
+    });
+    expect(cut).toEqual(today);
 
     const saved = parseTelegramSettings({
       locales: {

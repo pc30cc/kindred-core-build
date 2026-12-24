@@ -294,6 +294,9 @@ const telegramConnectSchema = z.object({
   bot_token: z.string().min(20).max(200).regex(/^\d{6,}:[A-Za-z0-9_-]{20,}$/, 'Invalid bot token format'),
 });
 
+/** In one piece, as it goes into a request header; the form asks for the same (CredentialForm.tsx). */
+const metaAccessToken = z.string().trim().regex(/^[\x21-\x7e]{20,512}$/);
+
 /**
  * WhatsApp Cloud is not a bot-token provider: a connection is a phone number
  * id, the WhatsApp Business account it belongs to and a permanent access
@@ -305,7 +308,7 @@ const telegramConnectSchema = z.object({
 const whatsappConnectSchema = z.object({
   workspace_id: z.string().uuid(),
   phone_number_id: z.string().min(5).max(64).regex(/^\d+$/, 'Invalid phone number id'),
-  access_token: z.string().min(20).max(512),
+  access_token: metaAccessToken,
   business_account_id: z.string().min(5).max(64).regex(/^\d+$/, 'Invalid business account id'),
   pin: z.string().regex(/^\d{6}$/, 'Invalid PIN').optional().nullable(),
   /** Optional Meta App Secret: enables X-Hub-Signature-256 webhook verification. */
@@ -321,7 +324,7 @@ const whatsappConnectSchema = z.object({
 const instagramConnectSchema = z.object({
   workspace_id: z.string().uuid(),
   ig_account_id: z.string().min(5).max(64).regex(/^\d+$/, 'Invalid Instagram account id'),
-  access_token: z.string().min(20).max(512),
+  access_token: metaAccessToken,
   page_id: z.string().max(64).regex(/^\d*$/, 'Invalid Page id').optional().nullable(),
   /** Optional Meta App Secret: enables X-Hub-Signature-256 webhook verification. */
   app_secret: z.string().max(256).optional().nullable(),

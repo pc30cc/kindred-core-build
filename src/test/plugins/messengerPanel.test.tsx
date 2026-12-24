@@ -803,6 +803,22 @@ describe('the messages and the menu', () => {
     expect(server.sent[0][2].settings).toEqual({ menu: { ...defaultTelegramSettings().menu, faqEnabled: false } });
   });
 
+  it('shows a name as it stands on the customer’s button, and says where a long one is cut', async () => {
+    const saysCut = (id: BotProviderId) => screen.queryByText(fill(m.menu.buttonsHint, { provider: text[id].name })) !== null;
+    const named = (id: BotProviderId) => {
+      const status = statusOf(id, true);
+      status.settings!.commandLocales.en.faq = 'Frequently asked questions';
+      return show(id, 'active', { section: 'menu', status });
+    };
+    const { unmount } = named('whatsapp');
+    await screen.findByText('❓ Frequently asked…');
+    expect(saysCut('whatsapp')).toBe(true);
+    unmount();
+    named('telegram');
+    await screen.findByText('❓ Frequently asked questions');
+    expect(saysCut('telegram')).toBe(false);
+  });
+
   it('says why the AI assistant would not answer', async () => {
     const status = statusOf('telegram', true);
     status.settings!.handlingMode = 'ai_first';
@@ -898,13 +914,21 @@ describe('the profile', () => {
     await field(text.whatsapp.profile.shortDescription.label);
     expect(document.getElementById('bot-profile-name')).toBeNull();
   });
+
+  it('says where the rest is changed, with the command or the page for it', async () => {
+    const { unmount } = show('telegram', 'active', { section: 'profile' });
+    expect((await screen.findByText('/setuserpic')).tagName).toBe('CODE');
+    unmount();
+    show('whatsapp', 'active', { section: 'profile' });
+    expect((await screen.findByRole<HTMLAnchorElement>('link', { name: 'WhatsApp Manager' })).href).toBe('https://business.facebook.com/wa/manage/home/');
+  });
 });
 
 describe('every page, in every language', () => {
   const PAGES: [PluginState, PluginPanelSection][] = [['setup', 'setup'], ['attention', 'setup'], ['active', 'messages'], ['active', 'menu'], ['active', 'profile']];
 
   it.each((['en', 'fa', 'tr'] as const).flatMap((locale) => BOT_PROVIDER_IDS.map((id) => [locale, id] as const)))(
-    '%s %s shows no key, placeholder or code',
+    '%s %s shows no key, placeholder, mark or code',
     async (locale, id) => {
       for (const [state, section] of PAGES) {
         if (!pluginSectionsOf(plugin(id, state)).includes(section)) continue;
@@ -915,7 +939,7 @@ describe('every page, in every language', () => {
         await screen.findAllByRole('heading');
         const shown = container.textContent ?? '';
         expect(shown).not.toMatch(/\bplugins\.\w+/);
-        expect(shown).not.toMatch(/\{\{|\}\}|undefined|credential_rejected/);
+        expect(shown).not.toMatch(/\{\{|\}\}|\*\*|`|\]\(|undefined|credential_rejected/);
         // A heading is read to its end, also on a small phone.
         expect(container.querySelector('[data-cc-heading-title].truncate')).toBeNull();
         unmount();

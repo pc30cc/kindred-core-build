@@ -15,7 +15,7 @@ import { useTranslation } from '@/i18n';
 import type { PluginCatalogItem } from '@/lib/plugins-api';
 import { cn } from '@/lib/utils';
 import type { PluginState } from '../../../shared/plugins/state';
-import { cannotSwitchOn, pluginKindOf } from './panel';
+import { pluginKindOf } from './panel';
 import { usePluginNames } from './pluginNames';
 import { PluginSwitch } from './PluginSwitch';
 import { StateChip } from './ui';
@@ -73,7 +73,7 @@ export function PluginCard({ plugin, workspaceId, slug }: { plugin: PluginCatalo
             pluginId={plugin.id}
             accounts={accounts}
             isStore={pluginKindOf(plugin) === 'store'}
-            disabled={cannotSwitchOn(plugin)}
+            blockedReason={plugin.blockedReason}
             showLabel={false}
             className="relative z-10 shrink-0"
           />

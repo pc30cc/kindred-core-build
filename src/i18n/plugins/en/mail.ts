@@ -25,12 +25,12 @@ export const pluginsMailEn = {
     connect: 'Connect with Yahoo',
     beforeConnect: {
       mailbox: 'Sign in with the Yahoo address your customers write to. Your replies are sent from it.',
-      permissions: 'Yahoo asks you to allow reading and sending emails. Agree to both; without them the mailbox does not work.',
+      permissions: 'Yahoo asks you to allow reading and sending emails. Agree to it; without it the mailbox does not work.',
     },
     afterDisconnect: {
       stops: 'This mailbox leaves the Email Inbox: its emails are no longer read or answered here, and no new ones are copied.',
       access: 'Our access to your Yahoo Mail is deleted.',
-      kept: 'Your emails stay at Yahoo. The copies already made here are kept too, and still count towards your plan’s storage.',
+      kept: 'Your emails stay at Yahoo. The copies already made here are kept too, and their attachments still count towards your plan’s storage.',
     },
   },
   mailbox: {

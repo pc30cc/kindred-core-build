@@ -9,16 +9,16 @@
 
 /** Up to a space, a quote, a Persian mark, or the next address written right behind a comma or a bar. */
 const ADDRESS = /https?:\/\/(?:(?![,|]https?:\/\/)[^\s<>"«»“”‘’،؛؟`])+/gi;
-/** Not `_`: an Instagram name may end with one. */
-const SENTENCE_MARKS = new Set(".,;:!?'…*");
+/** Behind an address, not of it: what ends the sentence (not `_`: an Instagram name may end with one), an emoji, and what draws nothing. */
+const BEHIND = /[.,;:!?'…*\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\p{Cf}\ufe0f\u20e3]/u;
 /** Draws nothing, or only a gap. The two joiners stay: Persian words are written with them. */
 const UNSEEN = /(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Z}\u115f\u1160\u2800\u3164\uffa0]/gu;
 
 type Link = { href: string; label: string };
 
 /**
- * The address without the marks that end the sentence, and without a bracket
- * it did not open: `(see https://a.example/b)`, but `https://a.example/b_(c)`.
+ * The address without what stands behind it, and without a bracket it did not
+ * open: `(see https://a.example/b)`, but `https://a.example/b_(c)`.
  * One pass there and one back: a customer writes this text, and every operator
  * who opens the conversation reads it.
  */
@@ -28,15 +28,16 @@ function trimmed(address: string): string {
     if (character === ')' || character === ']') unopened += 1;
     else if (character === '(' || character === '[') unopened -= 1;
   }
-  let end = address.length;
+  const characters = Array.from(address);
+  let end = characters.length;
   for (; end > 0; end -= 1) {
-    const last = address[end - 1];
+    const last = characters[end - 1];
     if (last === ')' || last === ']') {
       if (unopened <= 0) break;
       unopened -= 1;
-    } else if (!SENTENCE_MARKS.has(last)) break;
+    } else if (!BEHIND.test(last)) break;
   }
-  return address.slice(0, end);
+  return characters.slice(0, end).join('');
 }
 
 /** For reading. A line break or a turned direction would let the rest pass for another address. */

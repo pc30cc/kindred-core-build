@@ -133,6 +133,10 @@ const guide: PluginGuide = {
       body: 'Open your site on a phone that uses mobile data: it has to load. Then add `/wp-json/` to the end of your site’s address and open it in a browser: you should see a page full of text that looks like code. If something else comes up, a security plugin, Cloudflare or maintenance mode is blocking us: allow that address there. Visitors from other countries must not be blocked either. Finally, press **Check connection** on this page.',
     },
     {
+      title: 'The store is shown as “Plugin not active”, though the plugin is active',
+      body: 'WordPress does not find our plugin’s address. In WordPress open **Settings → Permalinks**, choose anything but **Plain** and press **Save Changes**. If another option is chosen already, just save. Then press **Check connection** on this page. If nothing changes, a security plugin or your hosting company may be blocking `/wp-json/`: that address has to be open.',
+    },
+    {
       title: 'The store’s connection key is not accepted',
       body: 'This usually follows a restored backup or a moved site, or the server’s clock is more than 5 minutes off. Correct the clock, then press **Disconnect** in WordPress and connect again.',
     },
@@ -168,7 +172,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'What if I deactivate or delete the plugin in WordPress?',
-      body: 'The chat leaves your site, but the store stays connected here and is shown as “Unreachable” after a while. Disconnect first, then delete the plugin.',
+      body: 'The chat leaves your site, but the store stays connected here and is shown as “Plugin not active” after a while. Disconnect first, then delete the plugin.',
     },
     {
       title: 'Does the plugin slow down my checkout?',

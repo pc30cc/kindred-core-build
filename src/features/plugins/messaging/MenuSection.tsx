@@ -78,7 +78,7 @@ export function MenuSection({ bot, name, form, aiFirst, disabled }: SettingsSect
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,19rem)]">
             <div className="min-w-0 space-y-6 max-lg:order-2">
               <Group title={t('plugins.messenger.menu.main')}>{fields(['menuTitle', 'menuHint'])}</Group>
-              <Group title={t('plugins.messenger.menu.names')} hint={bot.supportsCommands ? commandsHint : undefined}>
+              <Group title={t('plugins.messenger.menu.names')} hint={bot.supportsCommands ? commandsHint : t('plugins.messenger.menu.buttonsHint', { provider: name })}>
                 {entries.map((key) => (
                   <TextSetting
                     key={key}

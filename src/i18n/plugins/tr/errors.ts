@@ -59,7 +59,7 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   plan_locked: {
     title: '{{provider}} planınızda yok',
-    body: 'Kullanmak için bu eklentiyi içeren bir plan seçin.',
+    body: 'Bu eklentiyi içeren bir plan seçin veya destek ekibimizle iletişime geçin.',
   },
   plan_unreadable: {
     title: 'Planınız şu anda okunamadı',
@@ -67,7 +67,7 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   plugin_paused: {
     title: '{{provider}} kapalı',
-    body: 'Kapalıyken bu yoldan hiçbir şey alınmaz veya gönderilmez. Önce açın.',
+    body: 'Kapalıyken çalışmaz. Önce açın.',
   },
   not_connected: {
     title: '{{provider}} bağlı değil',
@@ -84,7 +84,7 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   credential_rejected: {
     title: '{{provider}} erişimi artık geçerli değil',
-    body: 'Belirteci veya anahtarı değiştirilmiş ya da iptal edilmiş. Bağlantı bölümünde yeni bir belirteç girin veya yeniden giriş yapın.',
+    body: 'Belirteç veya anahtar, süresi dolduğu, değiştirildiği ya da iptal edildiği için artık çalışmıyor. Bağlantı bölümünde yeni bir belirteç girin veya yeniden giriş yapın.',
   },
   duplicate_account: {
     title: 'Bu hesap başka bir çalışma alanında bağlı',
@@ -103,8 +103,8 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
     body: 'Yalnızca tek bir müşteride oluyorsa sizi engellemiş olabilir. Değilse {{provider}} tarafında hesabınızın kısıtlanmadığını kontrol edin.',
   },
   payment_required: {
-    title: '{{provider}} için geçerli bir ödeme yöntemi gerekiyor',
-    body: 'Meta, hesabınızın ödeme ayarları yüzünden mesajı göndermedi. WhatsApp Manager’da ödeme yöntemini ekleyin veya düzeltin, sonra mesajı yeniden gönderin. Mesajların yeniden gitmesi bir günü bulabilir.',
+    title: '{{provider}} hesabınızda ödeme sorunu var',
+    body: 'Meta mesajı bu yüzden göndermedi. WhatsApp Manager’da ödeme yönteminin etkin olduğunu, ödenmemiş fatura bulunmadığını ve vergi bilgilerinin tam olduğunu kontrol edin, sonra mesajı yeniden gönderin. Mesajların yeniden gitmesi bir günü bulabilir.',
   },
   account_restricted: {
     title: 'Meta, {{provider}} hesabınızı kısıtladı',
@@ -123,7 +123,7 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
     body: 'Test numarası yalnızca Meta’daki kendi listesinde bulunan numaralara yazar. Gerçek işletme numaranızı Meta’ya ekleyin ve test numarasının yerine onu bağlayın.',
   },
   webhook_failed: {
-    title: '{{provider}} mesajlarının alınması açılamadı',
+    title: '{{provider}} mesajlarını almaya başlayamadık',
     body: 'Biraz sonra yeniden deneyin. Hesap zaten bağlıysa Bağlantı bölümünde onarın.',
   },
   webhook_delete_failed: {
@@ -136,7 +136,7 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   invalid_signature: {
     title: 'App secret, Meta’daki uygulamanızla eşleşmiyor',
-    body: 'Mesajlar bu yüzden kabul edilmiyor. App secret değerini uygulamanızın Basic ayarlarından kopyalayıp Bağlantı bölümünde yeniden girin.',
+    body: 'Mesajlar bu yüzden kabul edilmiyor. App secret değerini uygulamanızın Basic ayarlarından kopyalayın, sonra Bağlantı bölümünde “Yeni bilgileri gir” düğmesine basın. Orada belirteci de yeniden girersiniz.',
   },
   operation_in_flight: {
     title: 'Önceki işlem hâlâ sürüyor',
@@ -165,7 +165,7 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
 
   permission_missing: {
     title: 'Belirteçte bir izin eksik',
-    body: 'Kılavuzda adı geçen izinlerle yeni bir belirteç oluşturun ve bu eklentinin sayfasına girin.',
+    body: 'Kılavuzda adı geçen izinlerle yeni bir belirteç oluşturun ve diğer değerlerle birlikte bu eklentinin sayfasına girin.',
   },
   account_not_subscribed: {
     title: 'Meta bu hesabın mesajlarını henüz göndermiyor',
@@ -193,15 +193,15 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   instagram_login_token: {
     title: 'Bu belirteç başka bir yolla oluşturulmuş',
-    body: 'Meta’daki uygulamanızda API setup with Unified login sekmesini açın, belirteci orada oluşturup yeniden girin.',
+    body: 'Meta’daki uygulamanızda API setup with Unified login sekmesini açın, orada yeni bir belirteç oluşturup onu girin.',
   },
   x_dm_permission_missing: {
-    title: 'X uygulamanızın direkt mesaj izni yok',
-    body: 'X’teki uygulama ayarlarında Read and write and Direct message seçeneğini seçip kaydedin, sonra X ile yeniden giriş yapın.',
+    title: 'X uygulamanızın gerekli erişimi yok',
+    body: 'Uygulama ayarlarında Read and write and Direct message seçeneğini seçip kaydedin. Uygulamanın X konsolunda Pay-per-use paketinde ve Production ortamında olduğundan da emin olun. Sonra X ile yeniden giriş yapın.',
   },
   x_credits_exhausted: {
     title: 'X krediniz bitti',
-    body: 'X konsolunda Billing bölümünden kredi alın veya harcama sınırını yükseltin. Sonrasında mesajlar yeniden gelir.',
+    body: 'X konsolunda Billing bölümünden kredi alın veya harcama sınırını yükseltin. Ardından mesajlar en geç on dakika içinde yeniden gelir.',
   },
   x_poll_failed: {
     title: 'X’teki yeni mesajlar okunamadı',
@@ -213,7 +213,7 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   x_recipient_refused: {
     title: 'Bu kişi sizden mesaj kabul etmiyor',
-    body: 'Doğrudan mesajlarını kapatmış veya hesabınızı engellemiş olabilir. Yeniden yazdığında yanıtlayın.',
+    body: 'Direkt mesajlarını kapatmış veya hesabınızı engellemiş olabilir. Yeniden yazdığında yanıtlayın.',
   },
 
   x_app_rejected: {
@@ -255,11 +255,11 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   mail_permission_missing: {
     title: 'İzinlerden biri verilmedi',
-    body: 'E-postaları okumak ve göndermek için iki izin de gerekir. Yeniden giriş yapın ve iki kutuyu da işaretli bırakın.',
+    body: 'E-postaları okumak ve göndermek için iki izin de gerekir. Yeniden giriş yapın ve iki kutuyu da işaretleyin.',
   },
   mail_token_revoked: {
     title: '{{provider}} erişimi geri alınmış',
-    body: 'Genellikle parola değişince veya erişim kaldırılınca olur. Posta kutusunu burada açmak için yeniden giriş yapın.',
+    body: 'Genellikle şifre değişince veya erişim kaldırılınca olur. Posta kutusunu burada açmak için yeniden giriş yapın.',
   },
   mail_account_in_use: {
     title: 'Bu posta kutusu başka bir çalışma alanında bağlı',
@@ -275,7 +275,7 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   mail_poll_failed: {
     title: 'Yeni e-postalar geç geliyor',
-    body: 'Bir süredir bu posta kutusuna bakamıyoruz. Denemeyi sürdürüyoruz; birkaç saat içinde düzelmezse posta kutusunu yeniden bağlayın.',
+    body: 'Bir süredir bu posta kutusunu kontrol edemiyoruz. Denemeyi sürdürüyoruz; birkaç saat içinde düzelmezse posta kutusunu yeniden bağlayın.',
   },
   mail_send_failed: {
     title: 'E-posta gönderilemedi',
@@ -296,11 +296,11 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   store_authentication_error: {
     title: 'Sitenizin bağlantı anahtarı kabul edilmedi',
-    body: 'Genellikle eklentimiz yeniden kurulunca veya yedekten dönülünce olur. Sitenizin yönetim panelinden yeniden bağlayın.',
+    body: 'Genellikle eklentimiz yeniden kurulunca, yedekten dönülünce ya da sunucunuzun saati 5 dakikadan fazla kayınca olur. Önce sunucunun saatini kontrol edin, sonra sitenizin yönetim panelinden yeniden bağlayın.',
   },
   store_plugin_outdated: {
     title: 'Sitenizdeki eklentimiz eski',
-    body: 'Son sürümü bu sayfadan indirip sitenize kurun. Bağlantı korunur.',
+    body: 'Son sürümü bu sayfadan indirin ve kılavuzdaki “Güncelleme” bölümünde anlatıldığı gibi sitenize yükleyin. Bağlantı korunur.',
   },
   store_plugin_inactive: {
     title: 'Eklentimiz sitenizde etkin değil',
@@ -308,7 +308,7 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   store_protocol_mismatch: {
     title: 'Sitenizdeki eklenti sürümü uyumlu değil',
-    body: 'Son sürümü bu sayfadan indirip sitenize kurun.',
+    body: 'Son sürümü bu sayfadan indirin ve kılavuzdaki “Güncelleme” bölümünde anlatıldığı gibi sitenize yükleyin. Bağlantı korunur.',
   },
   store_stale_origin: {
     title: 'Sitenizin adresi değişmiş',
@@ -324,11 +324,11 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   store_schema_unsupported: {
     title: 'WHMCS’inizin bazı bölümleri okunamıyor',
-    body: 'Yapay zekâ asistanı okuyabildiği bölümlerden yanıt verir. WHMCS’i ve eklentimizi güncelleyin, sonra WHMCS’teki eklenti sayfamızda “Check connection” düğmesine basın. Eklentiyi devre dışı bırakmayın: bu, bağlantıyı ve ayarlarını siler.',
+    body: 'Yapay zekâ asistanı okuyabildiği bölümlerden yanıt verir. WHMCS’i ve eklentimizi güncelleyin, sonra WHMCS’teki eklenti sayfamızda “Check connection” (Bağlantıyı kontrol et) düğmesine basın. Eklentiyi devre dışı bırakmayın: bu, bağlantıyı ve ayarlarını siler.',
   },
   store_switched_off: {
-    title: 'Bağlantı sitenizde kapatılmış',
-    body: 'Sitenizin yönetim panelinde eklentimizi açın. Zaten açıksa yeniden bağlayın.',
+    title: 'Bağlantı sitenizde kapatılmış veya kesilmiş',
+    body: 'Sitenizin yönetim panelinde eklentimizi açın, sonra burada “Bağlantıyı kontrol et” düğmesine basın. Zaten açıksa yeniden bağlayın.',
   },
   store_catalog_syncing: {
     title: 'Ürünlerinizi hâlâ okuyoruz',

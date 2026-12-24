@@ -331,6 +331,39 @@ describe('the Email page', () => {
     expect(new Set(ids).size).toBe(3);
   });
 
+  it.each([
+    ['a new email: its addresses', newEmail, '', false, TRANSLATIONS.en.emailInbox.checkAddresses],
+    // Its address is the thread's, and there is nothing to type it in.
+    ['a reply with a file: its files', replyEmail, '/t1', true, TRANSLATIONS.en.emailInbox.attachmentsTooLarge],
+    ['a reply without one: nothing we know of', replyEmail, '/t1', false, `${errors.generic.body} (invalid_payload)`],
+  ] as const)('says what to put right in an email that cannot be taken as it is: %s', async (_what, written, thread, withFile, advice) => {
+    const said = vi.spyOn(toast, 'error');
+    api.catalog = [plugin('gmail', 'active')];
+    api.answers = {
+      '/threads/t1': { status: 200, body: { thread: summary, messages: [undelivered('unknown error')] } },
+      '/send': { status: 400, body: { error: 'invalid_payload' } },
+    };
+    const { container } = show(<EmailInboxPage />, `/shop/email${thread}`);
+    const { body, send } = await written('It ships today.');
+    if (withFile) fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [new File(['1'], 'invoice.pdf')] } });
+    await send();
+    await waitFor(() => expect(said).toHaveBeenCalled());
+    const [title, options] = said.mock.lastCall;
+    const notSent = `${TRANSLATIONS.en.emailInbox.sendFailed} ${TRANSLATIONS.en.inbox.replyRefused.kept}`;
+    expect(`${title} ${String(options.description)}`).toContain(`${notSent} ${advice}`);
+    expect(body.value).toBe('It ships today.');
+  });
+
+  it('sends to every address, whichever comma or semicolon stands between them', async () => {
+    api.catalog = [plugin('yahoomail', 'active')];
+    show(<EmailInboxPage />);
+    const { dialog, send } = await newEmail('It ships today.');
+    fireEvent.change(within(dialog).getByPlaceholderText(/^To/), { target: { value: 'a@example.com, b@example.com، c@example.com؛ d@example.com;' } });
+    await send();
+    const [, email] = api.sent.find(([path]) => path.endsWith('/send'));
+    expect(email.to).toEqual(['a', 'b', 'c', 'd'].map((name) => `${name}@example.com`));
+  });
+
   it.each([['is still open', true], ['gave way to another', false]] as const)('a refused reply whose email %s: says that it was not sent, and that it is still there only when it is', async (_what, stays) => {
     const said = vi.spyOn(toast, 'error');
     const another = { ...summary, id: 't2', subject: 'Another order' };

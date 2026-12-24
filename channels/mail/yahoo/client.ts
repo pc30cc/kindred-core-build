@@ -350,7 +350,8 @@ export async function pollYahooInbox(
         const message = await client.fetchOne(String(uid), { source: true, uid: true }, { uid: true });
         const source = message ? (message as { source?: Buffer }).source : undefined;
         if (!source) continue;
-        messages.push(toYahooParsedMessage(uid, await simpleParser(source)));
+        const parsed = await parsedMail(uid, source);
+        if (parsed) messages.push(parsed);
       }
     } finally {
       lock.release();
@@ -371,6 +372,16 @@ export async function pollYahooInbox(
   return { messages, lastUid, spam };
 }
 
+/** Null for a mail the parser breaks on: thrown, it would hold back every mail behind it, at each poll. */
+async function parsedMail(uid: number, source: Buffer): Promise<YahooParsedMessage | null> {
+  try {
+    return toYahooParsedMessage(uid, await simpleParser(source));
+  } catch (err) {
+    console.error(`[yahoo] mail ${uid} could not be read and is left out:`, (err as Error)?.message || err);
+    return null;
+  }
+}
+
 async function pollSpamFolder(client: ImapFlow, sinceUid: number | null, maxMessages: number): Promise<YahooFolderPoll | null> {
   const path = findYahooSpamFolder(await client.list());
   if (!path) return null;
@@ -389,7 +400,8 @@ async function pollSpamFolder(client: ImapFlow, sinceUid: number | null, maxMess
       const message = await client.fetchOne(String(uid), { source: true, uid: true }, { uid: true });
       const source = message ? (message as { source?: Buffer }).source : undefined;
       if (!source) continue;
-      result.messages.push(toYahooParsedMessage(uid, await simpleParser(source)));
+      const parsed = await parsedMail(uid, source);
+      if (parsed) result.messages.push(parsed);
     }
   } finally {
     lock.release();

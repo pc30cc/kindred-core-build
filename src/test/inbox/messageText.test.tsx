@@ -73,6 +73,18 @@ describe('a message with an address in it', () => {
     expect(hrefs('https://www.instagram.com/some_shop_')).toEqual(['https://www.instagram.com/some_shop_']);
   });
 
+  it('leaves an emoji or an unseen mark right behind the address out of it', () => {
+    const behind = ['\u200f', '\u200e', '\u2069', '\u202c', '\u200c', '\u200b', '\ufeff', '🌹', '👇', '❤️', '👍🏽', '✅', '🇮🇷', '👩‍👧', '1️⃣'.slice(1), '🌹🌹.', '!👇'];
+    for (const mark of behind) {
+      for (const [href, label] of [['https://shop.example/p/12', 'shop.example/p/12'], ['https://shop.example', 'shop.example']]) {
+        expect(messageParts(`${href}${mark}`), JSON.stringify(mark)).toEqual([{ href, label }, mark]);
+      }
+    }
+    // Inside the address it belongs to it.
+    expect(links('https://shop.example/🌹/12')[0].href).toBe('https://shop.example/🌹/12');
+    expect(messageParts('(https://a.example/b_(c)👇)')).toEqual(['(', { href: 'https://a.example/b_(c)', label: 'a.example/b_(c)' }, '👇)']);
+  });
+
   it('reads a text of any content in no time', () => {
     const texts = {
       'marks, a letter and brackets': `https://a.example/${'.'.repeat(2_000)}x${')'.repeat(2_000)}`,

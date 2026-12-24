@@ -213,7 +213,7 @@ describe('a reply with a file', () => {
     ...input, req: { headers: { host: 'api.test.local', 'x-forwarded-proto': 'https' }, protocol: 'https' },
   });
   const file = (patch: Row = {}) => rows('conversation_attachments').push({
-    id: 'file', workspace_id: WS, mime_type: 'application/pdf', file_name: 'invoice.pdf', status: 'uploaded', ...patch,
+    id: 'file', workspace_id: WS, message_id: MESSAGE, mime_type: 'application/pdf', file_name: 'invoice.pdf', status: 'attached', ...patch,
   });
 
   beforeEach(() => vi.stubEnv('PLATFORM_SIGNING_SECRET', 'signing-secret-for-this-test-only-0123456789'));
@@ -232,8 +232,9 @@ describe('a reply with a file', () => {
 
   it.each([
     ['of another workspace', { workspace_id: 'ws-2' }],
-    ['of another message', { status: 'attached', message_id: 'another' }],
-    ['that never finished uploading', { status: 'uploading' }],
+    ['of another message', { message_id: 'another' }],
+    ['of the team chat', { message_id: null }],
+    ['that never finished uploading', { message_id: null, status: 'uploading' }],
   ])(
     'a file %s stays behind, its words with it, and the reply says that it was not delivered', async (_case, patch) => {
       world('telegram', 'installed');

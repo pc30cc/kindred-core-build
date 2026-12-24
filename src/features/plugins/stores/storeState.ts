@@ -17,17 +17,22 @@ const HEALTH_TONES = {
   protocol_mismatch: 'danger',
   stale_origin: 'danger',
   offline: 'danger',
+  plugin_inactive: 'danger',
   disconnected: 'neutral',
 } satisfies Record<string, Tone>;
 
 /**
  * Its name (plugins.stores.health.*) and colour. `degraded` with nothing to
- * put right is one answer that did not come, which passes by itself. A word
- * this panel does not know yet reads as "needs attention".
+ * put right is one answer that did not come, which passes by itself. `offline`
+ * is also a site that did answer, without our plugin: it is not out of reach.
+ * A word this panel does not know yet reads as "needs attention".
  */
 export function healthLook(store: StoreConnection): { health: keyof typeof HEALTH_TONES; tone: Tone } {
   const known = store.health in HEALTH_TONES ? (store.health as keyof typeof HEALTH_TONES) : 'degraded';
-  const health = store.health === 'degraded' && !storeProblem(store) ? 'unanswered' : known;
+  const problem = storeProblem(store);
+  const health = store.health === 'degraded' && !problem ? 'unanswered'
+    : pluginErrorKeyOf(problem) === 'store_plugin_inactive' ? 'plugin_inactive'
+    : known;
   return { health, tone: HEALTH_TONES[health] };
 }
 

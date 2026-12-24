@@ -182,7 +182,9 @@ describe('connected', () => {
     ['telegram', ['connection', 'messages', 'menu', 'profile', 'activity', 'guide']],
     ['bale', ['connection', 'messages', 'menu', 'activity', 'guide']],
     ['x', ['connection', 'messages', 'activity', 'guide']],
-    ['gmail', ['connection', 'activity', 'guide']],
+    // Gmail is read and answered at Google itself: there is no activity of it to list.
+    ['gmail', ['connection', 'guide']],
+    ['yahoomail', ['connection', 'activity', 'guide']],
     ['whmcs', ['connection', 'guide']],
   ] as const)('%s has the sections it needs', async (id, keys) => {
     open(id, 'active');
@@ -260,7 +262,7 @@ describe('connected', () => {
     open('whmcs', 'active');
     fireEvent.click(await screen.findByRole('switch'));
     const dialog = within(await screen.findByRole('alertdialog'));
-    dialog.getByText(text.switch.confirmBodyStore);
+    dialog.getByText(`${text.switch.confirmBodyStore} ${text.switch.again}`);
     fireEvent.click(dialog.getByRole('button', { name: text.switch.confirm }));
     await screen.findByText(text.notice.paused.bodyStore);
   });
@@ -371,22 +373,32 @@ describe('connected', () => {
     expect(card.textContent.includes(text.remove.switchOffInstead)).toBe(said);
   });
 
-  it('keeps what is connected manageable while the platform takes no new connection', async () => {
-    open('telegram', 'active', { over: { blockedReason: 'maintenance_mode' } });
+  it.each([
+    ['telegram', 'Telegram', 'messaging', text.notice.connectedBlocked.body],
+    // The assistant reads no WHMCS meanwhile: nothing is said to keep working.
+    ['whmcs', 'WHMCS', 'whmcs', text.notice.connectedBlocked.bodyStore],
+  ] as const)('%s: keeps what is connected manageable while the platform takes no new connection', async (id, provider, name, body) => {
+    open(id, 'active', { over: { blockedReason: 'maintenance_mode' } });
     await screen.findByText(text.notice.connectedBlocked.title);
-    screen.getByText(`${fill(text.errors.maintenance_mode.title, { provider: 'Telegram' })}. ${text.notice.connectedBlocked.body}`);
-    expect(screen.getByTestId('panel').textContent).toBe('messaging setup (closed)');
-    expect(screen.getByRole<HTMLButtonElement>('switch').disabled).toBe(false);
+    screen.getByText(`${fill(text.errors.maintenance_mode.title, { provider })}. ${body}`);
+    expect(screen.getByTestId('panel').textContent).toBe(`${name} setup (closed)`);
+    expect(screen.getByRole('switch').getAttribute('aria-disabled')).toBeNull();
     expect(screen.getByRole('button', { name: text.remove.action })).toBeTruthy();
   });
 
   it('says why it cannot be switched on again, instead of offering what would be refused', async () => {
     open('telegram', 'paused', { over: { blockedReason: 'maintenance_mode' } });
-    const { title, body } = text.errors.maintenance_mode;
-    await screen.findByText(`${fill(title, { provider: 'Telegram' })}. ${body}`);
+    const { body } = text.errors.maintenance_mode;
+    const title = fill(text.errors.maintenance_mode.title, { provider: 'Telegram' });
+    await screen.findByText(`${title}. ${body}`);
     expect(screen.queryByRole('button', { name: text.switch.turnOn })).toBeNull();
-    expect(screen.getByRole<HTMLButtonElement>('switch').disabled).toBe(true);
     expect(screen.queryByRole('link', { name: text.notice.plans })).toBeNull();
+    // The switch says it too, to whoever presses it.
+    const button = await pressFocused('switch');
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(world.toasts).toEqual([`error: ${title}`]);
+    expect(world.refusals[0].description).toBe(body);
+    expect(api.writes).toEqual([]);
   });
 
   it.each(['active', 'attention', 'paused'] as const)('%s: leads to the plans when they are what helps', async (state) => {
@@ -563,9 +575,14 @@ describe('the activity', () => {
     for (const event of ['connection', 'other'] as const) expect(screen.queryByText(text.logs.event[event])).toBeNull();
   });
 
-  it('says so when there is nothing yet', async () => {
-    open('telegram', 'active', { search: '?tab=activity' });
-    await screen.findByText(text.logs.empty);
+  it.each([
+    ['telegram', text.logs.hint, text.logs.empty],
+    // What a mailbox received is in the Email Inbox: only sent email is listed here.
+    ['yahoomail', text.logs.hintSent, text.logs.emptySent],
+  ])('%s: says what is listed, and so when there is nothing yet', async (id, hint, empty) => {
+    open(id, 'active', { search: '?tab=activity' });
+    await screen.findByText(empty);
+    screen.getByText(hint);
   });
 });
 

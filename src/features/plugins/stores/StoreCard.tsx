@@ -7,6 +7,7 @@ import { runsPreviousBuild } from '@/components/plugins/pluginDownloads';
 import { Panel, SectionHeading, StatusChip } from '@/features/calls/callCenterUi';
 import { useTranslation } from '@/i18n';
 import { formatDateTime } from '@/lib/date';
+import type { PluginBlockReason } from '../../../../shared/plugins/state';
 import { PluginSwitch } from '../PluginSwitch';
 import { FactList, type Fact } from '../ui';
 import type { StoreConnection, StoreFeatures, StoreProvider } from './api';
@@ -15,7 +16,7 @@ import { StoreNotices } from './StoreNotices';
 import { StorePermissions } from './StorePermissions';
 import { copiesProducts, healthLook, isCopyDue, lastCheckOf, needsUpdate, storeName } from './storeState';
 
-export function StoreCard({ workspaceId, provider, store, oneOfSeveral, features, stopped, canSetUp, packagePath, refresh }: {
+export function StoreCard({ workspaceId, provider, store, oneOfSeveral, features, stopped, blockedReason, packagePath, refresh }: {
   workspaceId: string;
   provider: StoreProvider;
   store: StoreConnection;
@@ -24,8 +25,8 @@ export function StoreCard({ workspaceId, provider, store, oneOfSeveral, features
   features: StoreFeatures;
   /** The plan stops it: nothing is read from it, and it can only be let go. */
   stopped: boolean;
-  /** It can be connected, or switched on again, now. */
-  canSetUp: boolean;
+  /** Why it cannot be switched on again now. */
+  blockedReason?: PluginBlockReason | null;
   /** The package of our plugin that fits this store. */
   packagePath: string;
   refresh: () => Promise<void>;
@@ -55,7 +56,8 @@ export function StoreCard({ workspaceId, provider, store, oneOfSeveral, features
             pluginId={provider}
             accounts={[{ connectionId: store.id, label: name, name: null, connectedAt: null, lastActivityAt: null, paused, problem: null }]}
             store={{ connectionId: store.id, label: name }}
-            disabled={stopped || (paused && !canSetUp)}
+            blockedReason={blockedReason}
+            disabled={stopped}
           />
         </div>
       )}

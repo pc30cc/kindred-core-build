@@ -127,7 +127,12 @@ describe('a connected store', () => {
     await screen.findByText('https://outlet.example.com/');
     const [running, off] = cards(container).map((card) => within(card).getAllByRole('switch')[0]);
     expect(running).toBeEnabled();
-    expect(off).toBeDisabled();
+    expect(running).not.toHaveAttribute('aria-disabled');
+    // It stays within reach, to say why (PluginSwitch.tsx).
+    expect(off).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(off);
+    expect(off).toHaveAttribute('aria-checked', 'false');
+    expect(writes).toEqual([]);
   });
 
   it('names what is wrong with its remedy, never the code', async () => {
@@ -137,6 +142,14 @@ describe('a connected store', () => {
     expect(await screen.findByText(words.errors.store_timeout.title)).toBeInTheDocument();
     expect(screen.getByText(words.stores.health.offline)).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/commerce_|store_/);
+  });
+
+  it('a site that answers without our plugin is not called unreachable', async () => {
+    answer.connections = [store('woocommerce', { health: 'offline', problem: 'store_plugin_inactive', last_error_code: 'store_plugin_inactive', sync: synced })];
+    open('woocommerce');
+    expect(await screen.findByText(words.errors.store_plugin_inactive.title)).toBeInTheDocument();
+    expect(screen.getByText(words.stores.health.plugin_inactive)).toBeInTheDocument();
+    expect(screen.queryByText(words.stores.health.offline)).toBeNull();
   });
 
   it.each(['store_schema_unsupported', null])('a WHMCS with sections that cannot be read needs its owner, also when the server is older and sends %s', async (problem) => {

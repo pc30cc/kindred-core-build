@@ -63,7 +63,9 @@ meaning.
   waiting are cancelled, and their messages say so (`plugin_paused`). The
   credential, the settings and the conversations stay. Always allowed.
 - **On** (`POST /api/plugins/enable`): asks what a set-up asks (platform and
-  plan; the panel says why instead of offering it), then starts what does not
+  plan; the panel says why instead of offering it, also when the switch is
+  pressed, and the question before switching off says that there is no way back
+  for now), then starts what does not
   start by itself: X's and Yahoo's reading loop, and a full product sync of a
   store whose changes were ignored meanwhile. A cancelled reply is not sent
   after all. Connecting a messenger or a mailbox, also again with a new
@@ -93,7 +95,8 @@ delivered, `not_connected`.
 The Super Admin's switches (Super Admin → Plugins) are about offering a
 plugin: they stop new set-ups. They do not stop what is already connected: its
 settings, check, repair and disconnecting stay usable, and only a new
-credential has to wait.
+credential has to wait. One exception: the AI assistant reads no WHMCS or
+OpenCart shop while its plugin is switched off or under maintenance there.
 
 ## Messengers
 
@@ -202,7 +205,9 @@ refused consent comes back as `?gmail=error&reason=<code>` and is said in
 words; the routes answer the code only, and what Google or Yahoo said is in the
 log. Gmail's watch at Google keeps being renewed while the plugin is off, so
 switching on needs nothing from the owner. Yahoo's mail is copied to our
-storage, and stays there after a disconnect.
+storage, and stays there after a disconnect. Gmail is read and answered at
+Google itself and leaves no record, so its page has no Activity section;
+Yahoo's lists only the email sent from the panel.
 
 - A mailbox that cannot be used is closed everywhere by one question
   (`channelStopReason`): switched off, no channel in the plan, or no Email
@@ -250,7 +255,7 @@ The commerce-sync workers (WebYar's app 26, RESPOK's 39) do not deploy on a
 push: queue both by hand right with a merge that changes
 `server/services/commerce` or `worker/commerce-sync`. A worker from before
 2026-12-24 keeps contacting and copying a WooCommerce store that is switched
-off, and never asks again a store that reads "Authentication error" or
+off, and never asks again a store that reads "Connection key not accepted" or
 "Connecting…". The new worker also runs against the old Core, so it may go
 first. Once an hour it deletes finished jobs, and the products that are left of
 stores disconnected more than ten minutes ago.

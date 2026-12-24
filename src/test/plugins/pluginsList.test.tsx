@@ -192,6 +192,7 @@ describe('one plugin in the list', () => {
     open([plugin('telegram', 'active')]);
     fireEvent.click(await screen.findByRole('switch'));
     const words = TRANSLATIONS.en.plugins.switch;
+    screen.getByText(`${words.confirmBody} ${words.again}`);
     fireEvent.click(await screen.findByRole('button', { name: words.cancel }));
     expect(api.writes).toEqual([]);
     expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true');
@@ -207,11 +208,24 @@ describe('one plugin in the list', () => {
     expect(api.writes).toEqual(['disable telegram', 'enable telegram']);
   });
 
-  it('can be switched off while the platform takes nothing new, but not on again', async () => {
+  it('can be switched off while the platform takes nothing new, but not on again: a press says why', async () => {
+    const { switch: words, errors } = TRANSLATIONS.en.plugins;
     open([plugin('telegram', 'active', { blockedReason: 'maintenance_mode' }), plugin('gmail', 'paused', { blockedReason: 'maintenance_mode' })]);
     await screen.findByText('Telegram');
-    expect(card('telegram').getByRole<HTMLButtonElement>('switch').disabled).toBe(false);
-    expect(card('gmail').getByRole<HTMLButtonElement>('switch').disabled).toBe(true);
+
+    // Not `disabled`: the keyboard and a screen reader reach it too.
+    const off = card('gmail').getByRole<HTMLButtonElement>('switch');
+    expect([off.disabled, off.getAttribute('aria-disabled')]).toEqual([false, 'true']);
+    fireEvent.click(off);
+    expect(world.toasts).toEqual([`error: ${errors.maintenance_mode.title.replace('{{provider}}', 'Gmail')}`]);
+    expect(off.getAttribute('aria-checked')).toBe('false');
+
+    const on = card('telegram').getByRole<HTMLButtonElement>('switch');
+    expect([on.disabled, on.getAttribute('aria-disabled')]).toEqual([false, null]);
+    fireEvent.click(on);
+    // Whoever switches it off now is told first that there is no way back yet.
+    screen.getByText(`${words.confirmBody} ${words.notAgain}`);
+    expect(api.writes).toEqual([]);
   });
 
   it('leaves a plugin with several stores to its page', async () => {

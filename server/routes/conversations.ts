@@ -715,12 +715,12 @@ conversationsRouter.post('/send-message', async (req, res) => {
     //
     // An attachment reply takes the MEDIA path (heldForFile above). It is one
     // job however often it is asked for, so a replay asks too: the first
-    // request may have stopped just before. So does a file alone that did not
-    // bind: nothing is left to send, and the message says so.
+    // request may have stopped just before. So does one whose file did not
+    // bind: it does not go without it, and the message says so.
     let dispatch: { accepted: boolean; result: string };
     if (duplicate && (!heldForFile || storedMeta.channel_delivery)) {
       dispatch = { accepted: storedMeta.channel_delivery !== 'failed', result: 'already_enqueued' };
-    } else if (heldForFile && (attachmentBound || !messageBody.trim())) {
+    } else if (heldForFile) {
       dispatch = await dispatchOutboundFileIfChannelConversation(config, {
         workspaceId: parsed.data.workspace_id,
         conversationId: parsed.data.conversation_id,
@@ -775,8 +775,10 @@ conversationsRouter.post('/send-message', async (req, res) => {
     }
 
     // Publish to realtime — fire-and-forget semantics. A replayed request must
-    // not emit a second message envelope.
-    const pub = duplicate
+    // not emit a second message envelope — unless it is the one that made the
+    // delivery: the first request stopped before it told anybody.
+    const told = duplicate && dispatch.result !== 'enqueued';
+    const pub = told
       ? { ok: false, reason: 'duplicate_request' as string | null }
       : await publishConversationEvent(
           config,
@@ -791,10 +793,10 @@ conversationsRouter.post('/send-message', async (req, res) => {
         );
     // A visitor whose widget is not listening yet (another page, or never
     // opened: Visitors → Start chat) hears of it through the loader.
-    if (!duplicate) void wakeVisitorWidget(config, parsed.data.workspace_id, parsed.data.conversation_id);
+    if (!told) void wakeVisitorWidget(config, parsed.data.workspace_id, parsed.data.conversation_id);
     // One who has left the site is mailed that there is a reply, if they have
     // not seen it five minutes from now (services/visitorReplyEmail.ts).
-    if (!duplicate) {
+    if (!told) {
       void noteReplyForVisitor(config, {
         workspaceId: parsed.data.workspace_id,
         conversationId: parsed.data.conversation_id,
@@ -806,7 +808,7 @@ conversationsRouter.post('/send-message', async (req, res) => {
     // Platform support: when this conversation is an operator's support
     // thread, the reply reaches them on their own channel, as a push and —
     // for a ticket — by email. One primary-key read for any other thread.
-    if (!duplicate && inserted?.id) {
+    if (!told && inserted?.id) {
       void onTeamReply(config, {
         workspaceId: parsed.data.workspace_id,
         conversationId: parsed.data.conversation_id,
@@ -818,7 +820,7 @@ conversationsRouter.post('/send-message', async (req, res) => {
     }
 
     // Phase 3 — record attachment_added event (timeline-only) when applicable.
-    if (!duplicate && parsed.data.attachment_id) {
+    if (!told && parsed.data.attachment_id) {
       void recordConversationEvent(config, {
         workspaceId: parsed.data.workspace_id,
         conversationId: parsed.data.conversation_id,
@@ -848,7 +850,7 @@ conversationsRouter.post('/send-message', async (req, res) => {
 
     // AI Agent — learning candidate v1. Pair this operator reply with the
     // visitor's last question if the AI recently bailed out. Best-effort.
-    if (!duplicate && inserted?.id && (parsed.data.body || '').trim().length > 0) {
+    if (!told && inserted?.id && (parsed.data.body || '').trim().length > 0) {
       void maybeCreateLearningCandidateFromOperatorReply(config, {
         workspaceId: parsed.data.workspace_id,
         conversationId: parsed.data.conversation_id,

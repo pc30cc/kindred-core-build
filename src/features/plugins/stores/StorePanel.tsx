@@ -93,7 +93,7 @@ export function StorePanel({ workspaceId, plugin, canSetUp = true, onChanged, pr
           oneOfSeveral={stores.length > 1}
           features={features}
           stopped={stopped}
-          canSetUp={canConnect}
+          blockedReason={plugin?.blockedReason}
           packagePath={packageFor(store)}
           refresh={refresh}
         />

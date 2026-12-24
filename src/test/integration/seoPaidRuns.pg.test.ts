@@ -6,8 +6,11 @@
  *
  *   · a fractional traffic estimate is stored, and the next lookup may start;
  *   · a link, keyword or domain the vendor names twice is stored once;
- *   · a result that cannot be stored ends the run as failed, with no part of
- *     it kept and without asking the vendor again;
+ *   · a row the database refuses is left out, and the rest of the answer is
+ *     kept; an answer of which nothing can be stored ends the run as failed.
+ *     Neither asks the vendor again;
+ *   · a write that failed for a passing reason is made again, and the vendor
+ *     is not;
  *   · a run that starts over replaces what its first try stored;
  *   · the vendor is asked about the domain, not about its home page;
  *   · a performance audit that starts over keeps its pages and counts them all;
@@ -17,7 +20,7 @@
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createFullChainDatabase, type FullChainDatabase } from './fullChainDatabase';
@@ -171,15 +174,39 @@ suite('paid SEO lookups, from the request to the stored result', () => {
     expect(vendor.asked.map((c) => c.body.target)).toEqual(['rival.test', `site-${ws.slice(0, 8)}.test`]);
   });
 
-  it('a result that cannot be stored fails the run, keeps no part of it and buys no second answer', async () => {
+  const closed = (scan: { id: string }) => one(
+    `SELECT s.status, s.total_backlinks, j.status AS job FROM public.seo_explorer_backlink_scans s JOIN public.background_jobs j ON j.id = s.job_id WHERE s.id = $1`, [scan.id]);
+
+  it('a row the database refuses costs that row, whatever refused it, and buys no second answer', async () => {
     const { createExplorerBacklinkScan, createExplorerKeywordScan } = await explorer();
-    // More than one chunk, and the database refuses the last row.
-    await q(`ALTER TABLE public.seo_explorer_backlinks ADD CONSTRAINT test_refused_row CHECK (anchor_text IS DISTINCT FROM 'refused')`);
-    vendor.items = Array.from({ length: 501 }, (_, i) => link(`https://s${i}.test/p`, 'https://rival.test/', i === 500 ? 'refused' : 'ok'));
+    const endless = `https://long.test/?t=${randomBytes(2_000).toString('hex')}`;
+    vendor.items = Array.from({ length: 503 }, (_, i) => link(`https://s${i}.test/p`, 'https://rival.test/', 'ok'));
+    vendor.items[7] = link(endless, 'https://rival.test/', 'too long for the index');
+    vendor.items[499] = link('https://date.test/p', 'https://rival.test/', 'no such day', { first_seen: '2026-02-31 10:00:00 +00:00' });
+    vendor.items[502] = link('https://nul.test/p', 'https://rival.test/', 'a\u0000b\ud83d');
     const scan = await createExplorerBacklinkScan(config, { workspaceId: ws, domain: 'rival.test', userId: owner });
     await tick(config);
-    expect(await one(`SELECT s.status, s.total_backlinks, j.status AS job FROM public.seo_explorer_backlink_scans s JOIN public.background_jobs j ON j.id = s.job_id WHERE s.id = $1`, [scan.id]))
-      .toEqual({ status: 'failed', total_backlinks: null, job: 'failed' });
+    expect(await closed(scan)).toEqual({ status: 'completed', total_backlinks: 503, job: 'completed' });
+    expect(await count('seo_explorer_backlinks', 'scan_id', scan.id)).toBe(501);
+    expect(await q(`SELECT anchor_text FROM public.seo_explorer_backlinks WHERE scan_id = $1 AND anchor_text <> 'ok'`, [scan.id])).toEqual([{ anchor_text: 'ab' }]);
+    expect(vendor.asked).toHaveLength(1);
+
+    // The totals are those of the rows stored.
+    vendor.items = [ranked('shoes', 5), ranked('boots', 7)];
+    (vendor.items[1] as { ranked_serp_element: { serp_item: Row } }).ranked_serp_element.serp_item.url = endless;
+    const keywords = await createExplorerKeywordScan(config, { workspaceId: ws, domain: 'rival.test', userId: owner });
+    await tick(config);
+    expect(await one(`SELECT status, total_keywords, total_traffic_estimate FROM public.seo_explorer_keyword_scans WHERE id = $1`, [keywords.id]))
+      .toEqual({ status: 'completed', total_keywords: 1, total_traffic_estimate: 5 });
+  });
+
+  it('an answer of which nothing can be stored fails the run, once, and buys no second one', async () => {
+    const { createExplorerBacklinkScan, createExplorerKeywordScan } = await explorer();
+    await q(`ALTER TABLE public.seo_explorer_backlinks ADD CONSTRAINT test_refused_row CHECK (anchor_text IS DISTINCT FROM 'refused')`);
+    vendor.items = Array.from({ length: 3 }, (_, i) => link(`https://s${i}.test/p`, 'https://rival.test/', 'refused'));
+    const scan = await createExplorerBacklinkScan(config, { workspaceId: ws, domain: 'rival.test', userId: owner });
+    await tick(config);
+    expect(await closed(scan)).toEqual({ status: 'failed', total_backlinks: null, job: 'failed' });
     expect(await count('seo_explorer_backlinks', 'scan_id', scan.id)).toBe(0);
     expect(await tick(config)).toBe(false);
     expect(vendor.asked).toHaveLength(1);
@@ -190,6 +217,22 @@ suite('paid SEO lookups, from the request to the stored result', () => {
     await expect(createExplorerKeywordScan(config, { workspaceId: ws, domain: 'rival.test', userId: owner })).resolves.toMatchObject({ status: 'queued' });
     await tick(config);
   });
+
+  it('a write that failed for a passing reason is made again, not the paid request', async () => {
+    const { createExplorerBacklinkScan } = await explorer();
+    // The second chunk meets a full disk, once.
+    await q(`CREATE SEQUENCE public.test_writes`);
+    await q(`CREATE FUNCTION public.test_disk_full() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+             BEGIN IF nextval('public.test_writes') = 2 THEN RAISE EXCEPTION 'disk full' USING ERRCODE = '53100'; END IF; RETURN NULL; END $$`);
+    await q(`CREATE TRIGGER test_disk_full AFTER INSERT ON public.seo_explorer_backlinks FOR EACH STATEMENT EXECUTE FUNCTION public.test_disk_full()`);
+    vendor.items = Array.from({ length: 501 }, (_, i) => link(`https://s${i}.test/p`, 'https://rival.test/', 'ok'));
+    const scan = await createExplorerBacklinkScan(config, { workspaceId: ws, domain: 'rival.test', userId: owner });
+    await tick(config);
+    await q(`DROP FUNCTION public.test_disk_full() CASCADE`);
+    expect(await closed(scan)).toEqual({ status: 'completed', total_backlinks: 501, job: 'completed' });
+    expect(await count('seo_explorer_backlinks', 'scan_id', scan.id)).toBe(501);
+    expect(vendor.asked).toHaveLength(1);
+  }, 30_000);
 
   it('a run that starts over replaces what its first try stored', async () => {
     const { createExplorerBacklinkScan } = await explorer();

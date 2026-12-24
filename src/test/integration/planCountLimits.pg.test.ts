@@ -10,6 +10,7 @@
  *     builder's accept, publish and publish-all share one limit;
  *   - the one that finds the last place taken answers what the check in front
  *     of it answers;
+ *   - an e-mail, a phone or a slug that is taken keeps its own answer;
  *   - a plan without a limit, and a database without the functions, write as
  *     before;
  *   - the functions refuse a row of another workspace and are the backend's
@@ -140,7 +141,7 @@ suite('max_contacts and max_kb_articles for requests that arrive together (394)'
         error: 'limit_exceeded', feature: 'max_contacts', plan: expect.anything(), limit: 20, used: expect.any(Number), requested: 8, inserted: 0, upgrade_required: true,
       });
     }
-    expect(all.find((x) => x.status === 200)!.body).toEqual({ ok: true, inserted: 8 });
+    expect(all.find((x) => x.status === 200)!.body).toEqual({ ok: true, inserted: 8, skipped_duplicates: 0 });
   });
 
   it('single creates sent at once for the last places: the places are filled, the rest answer the limit', async () => {
@@ -190,6 +191,25 @@ suite('max_contacts and max_kb_articles for requests that arrive together (394)'
     expect(await count('knowledge_base_articles', ws)).toBe(2);
   });
 
+  it('within the limit, what is taken keeps its own answer: the same person once, a title\'s next free slug', async () => {
+    const ws = await workspace();
+    const person = { name: 'Sara', email: 'sara@shop.example' };
+    const singles = await Promise.all([0, 1, 2].map(() => request(app).post('/api/contacts').send({ workspace_id: ws, ...person })));
+    expect(statuses(singles)).toEqual([200, 409, 409]);
+    expect(singles.find((r) => r.status === 409)!.body).toEqual({ error: 'contact_exists', field: 'email' });
+
+    const file = [{ name: 'Omid', phone: '+989121234567' }, person];
+    const imports = await Promise.all([0, 1].map(() => request(app).post('/api/contacts/bulk').send({ workspace_id: ws, contacts: file })));
+    expect(imports.map((r) => r.status)).toEqual([200, 200]);
+    expect(imports.map((r) => r.body.inserted).sort()).toEqual([0, 1]);
+    expect(await count('contacts', ws)).toBe(2);
+
+    const titled = () => request(app).post('/api/knowledge-base/articles').query({ workspaceId: ws }).send({ title: 'Opening hours', content: '<p>x</p>', locale: 'en' });
+    const made = await Promise.all([titled(), titled()]);
+    expect(made.map((r) => (r.body.article as Row | undefined)?.slug).sort()).toEqual(['opening-hours', 'opening-hours-2']);
+    expect((await titled()).body).toMatchObject({ error: 'Limit reached: max_kb_articles', limit: 2, used: 2 });
+  });
+
   it('a full plan still updates the article a draft is linked to; a plan without a limit writes everything', async () => {
     const ws = await workspace();
     const { ids } = await drafts(ws, 1);
@@ -227,7 +247,7 @@ suite('max_contacts and max_kb_articles for requests that arrive together (394)'
     await q(`DROP FUNCTION public.insert_within_plan_limit(text, uuid, jsonb, integer)`);
     await q(`DROP FUNCTION public.ai_kb_apply_within_limit(text, uuid, uuid, uuid, text, text, integer)`);
     const { ids } = await drafts(ws, 1);
-    expect((await importOf(ws, 3)).body).toEqual({ ok: true, inserted: 3 });
+    expect((await importOf(ws, 3)).body).toEqual({ ok: true, inserted: 3, skipped_duplicates: 0 });
     expect((await request(app).post('/api/contacts').send({ workspace_id: ws, name: 'One' })).body.contact).toMatchObject({ name: 'One' });
     expect((await article(ws)).status).toBe(201);
     expect((await request(app).post(`/api/ai-kb/generated/${ids[0]}/publish`).send({})).status).toBe(200);

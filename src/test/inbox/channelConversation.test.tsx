@@ -88,6 +88,11 @@ const reply = (id: string, metadata: Record<string, unknown> = {}) => ({
   id, conversation_id: 'c-1', sender_type: 'agent', sender_id: 'me', body: `reply ${id}`, created_at: `2026-10-25T09:00:0${id}Z`, metadata,
 });
 
+// A desktop window: on a narrow one the details beside the thread start closed.
+vi.stubGlobal('matchMedia', (query: string) => ({
+  matches: /min-width/.test(query), media: query, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined,
+}));
+
 async function open() {
   const { container } = render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -143,6 +148,8 @@ describe('the call invitation', () => {
   it.each([['telegram', false], ['whatsapp', false], ['x', false], ['platform_support', true], ['widget', true], [undefined, true]])(
     'in a %s conversation: %s', async (channel, offered) => {
       held.channel = channel as string | undefined;
-      expect(!!(await open()).querySelector('[data-testid="call-card"]')).toBe(offered);
+      const container = await open();
+      expect(container.querySelector('[data-inbox="info"]')).not.toBeNull();
+      expect(!!container.querySelector('[data-testid="call-card"]')).toBe(offered);
     });
 });

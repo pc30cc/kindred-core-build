@@ -63,16 +63,24 @@ public sealed class HandedCalls
 /// <summary>After a transfer: whether whoever took the call is in the room yet.</summary>
 public static class Handover
 {
-    /// <summary>Operators join the room as `operator:&lt;user id&gt;` (the server's LiveKit identity); visitors as anything else.</summary>
+    /// <summary>
+    /// Operators join the room as `operator:&lt;opaque reference&gt;` (the server's LiveKit identity;
+    /// `operator:&lt;user id&gt;` on a server from before that); visitors as anything else.
+    /// </summary>
     public const string OperatorPrefix = "operator:";
 
     public static bool IsOperator(string? identity) => identity?.StartsWith(OperatorPrefix, StringComparison.Ordinal) == true;
 
     /// <summary>
-    /// The colleague the call went to is in the room — for a department, any
-    /// operator other than me, since the server picks who takes it.
+    /// The colleague the call went to is in the room: under the identity the
+    /// transfer's answer named (<paramref name="targetIdentity"/>), or, from a
+    /// server from before that, `operator:&lt;their user id&gt;`. With neither (a
+    /// department nobody was picked for yet), any operator other than me, since
+    /// the server picks who takes it.
     /// </summary>
-    public static bool Joined(IEnumerable<string?> remoteIdentities, string? localIdentity, string? targetUserId) =>
+    public static bool Joined(IEnumerable<string?> remoteIdentities, string? localIdentity, string? targetUserId, string? targetIdentity = null) =>
         remoteIdentities.Any(id => IsOperator(id) && id != localIdentity
-                                   && (string.IsNullOrEmpty(targetUserId) || id == OperatorPrefix + targetUserId));
+                                   && (string.IsNullOrEmpty(targetIdentity)
+                                       ? string.IsNullOrEmpty(targetUserId) || id == OperatorPrefix + targetUserId
+                                       : id == targetIdentity || (!string.IsNullOrEmpty(targetUserId) && id == OperatorPrefix + targetUserId)));
 }

@@ -5,7 +5,7 @@ import type { CallChannel, Conversation, ConversationNote, ConversationPriority,
 import { usePoll } from '@/hooks/usePoll'
 import { INBOX_EVENT } from '@/features/notifications/realtime'
 import { pollInterval } from '@/features/notifications/pollBudget'
-import { useApp } from '@/store/app'
+import { currentUser, useApp } from '@/store/app'
 import { translate } from '@/i18n'
 import { contactName } from '@/lib/format'
 import { toastSendFailure } from '@/lib/outgoing'
@@ -87,8 +87,9 @@ export function useTranscript(conversation: Conversation) {
         }
         await api.sendMessage({ conversationId: conversation.id, workspaceId: conversation.workspace_id, body, attachmentId, clientMessageId })
         await load(true)
+        const me = currentUser(useApp.getState())
         useInbox.getState().patchLocal(conversation.id, {
-          last_message: { body, created_at: new Date().toISOString(), sender_type: 'agent', attachment_kind: attachment ? attachment.mime.split('/')[0] : null },
+          last_message: { body, created_at: new Date().toISOString(), sender_type: 'agent', sender_id: me?.id, sender_name: me?.fullName, attachment_kind: attachment ? attachment.mime.split('/')[0] : null },
         })
         return true
       } catch (e) {

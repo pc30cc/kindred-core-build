@@ -71,6 +71,7 @@ public sealed class LiveCall
     private string? _transferredTo;
     private string? _transferText;
     private string? _transferTargetId;
+    private string? _transferTargetIdentity;
     private bool _transferring;
     private bool _handoverJoined;
     private string? _localIdentity;
@@ -872,9 +873,10 @@ public sealed class LiveCall
         Post(new { type = "transferState", busy = true });
         try
         {
-            await Host.Api.TransferCallAsync(_workspaceId, desk.CallId, agentId, departmentId, reason);
+            var targetIdentity = await Host.Api.TransferCallAsync(_workspaceId, desk.CallId, agentId, departmentId, reason);
             Log.Write($"[call] transferred {desk.CallId} to {agentId ?? departmentId}");
             _transferTargetId = agentId;
+            _transferTargetIdentity = targetIdentity;
             _transferredTo = name.Length > 0 ? name : s["callTransferDepartments"];
             _transferText = s.Get("callTransferredWaiting", "name", _transferredTo);
             Post(new { type = "transferState", busy = false, done = true });
@@ -897,7 +899,7 @@ public sealed class LiveCall
     private void CheckHandover()
     {
         if (_transferredTo is null || _handoverJoined || _ended) return;
-        if (!Handover.Joined(_roomOperators, _localIdentity, _transferTargetId)) return;
+        if (!Handover.Joined(_roomOperators, _localIdentity, _transferTargetId, _transferTargetIdentity)) return;
         _handoverJoined = true;
         Log.Write("[call] colleague joined, leaving");
         _transferText = Host.Strings.Get("callHandoverJoined", "name", _transferredTo);

@@ -49,11 +49,15 @@ async function openApp(section: 'email' | 'contacts') {
     onFocusChange: () => () => undefined,
     setBadge: async () => undefined,
   });
-  const { app, shell } = loadWindowsApp({ app: 'renderer/src/store/app.ts', shell: 'renderer/src/features/shell/Shell.tsx' }, { sonner: { toast } });
+  const { app, shell, account } = loadWindowsApp({ app: 'renderer/src/store/app.ts', shell: 'renderer/src/features/shell/Shell.tsx', account: 'renderer/src/lib/accountData.ts' }, { sonner: { toast } });
   app.useApp.setState({ session: { kind: 'signedIn', user: ME }, workspaces: [A, B], workspace: A, section, plan: { kind: 'loaded', value: PLAN } });
   render(<shell.Shell />);
   await pass();
-  return { to: async (w: typeof A) => { act(() => app.useApp.getState().selectWorkspace(w)); await pass(); } };
+  return {
+    to: async (w: typeof A) => { act(() => app.useApp.getState().selectWorkspace(w)); await pass(); },
+    show: async (s: 'email' | 'contacts') => { act(() => app.useApp.setState({ section: s })); await pass(); },
+    forget: () => account.forgetAccountData(),
+  };
 }
 
 beforeEach(() => {
@@ -78,11 +82,14 @@ describe('Windows (Electron): a mail that is sent', () => {
   const press = async (name: string) => { fireEvent.click(screen.getByRole('button', { name })); await pass(); };
   const write = (placeholder: string, value: string) => fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value } });
 
+  const box = () => screen.getByPlaceholderText('Write a reply') as HTMLTextAreaElement;
+
   async function openThread() {
     threads = () => answer({ threads: [mail('t', null)] });
-    await openApp('email');
+    const app = await openApp('email');
     fireEvent.click(screen.getByText('t@example.com'));
     await pass();
+    return app;
   }
 
   it('answers a mail that has no subject without inventing one', async () => {
@@ -107,6 +114,8 @@ describe('Windows (Electron): a mail that is sent', () => {
     write('Write a reply', 'Hello');
     await press('Send');
     send = () => answer({ success: true });
+    // It waited in its box over the night.
+    vi.setSystemTime(Date.now() + 10 * 3_600_000);
     await press('Send');
     // The same words again are a mail of their own once the first has gone.
     write('Write a reply', 'Hello');
@@ -133,12 +142,57 @@ describe('Windows (Electron): a mail that is sent', () => {
     const slow = later();
     send = () => slow.promise;
     write('Write a reply', 'Hello');
-    const box = screen.getByPlaceholderText('Write a reply');
-    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    fireEvent.keyDown(box(), { key: 'Enter', ctrlKey: true });
     await pass();
-    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    fireEvent.keyDown(box(), { key: 'Enter', ctrlKey: true });
     await slow.give(answer({ success: true }));
     expect(sent()).toHaveLength(1);
+  });
+
+  it('is still in its box when it was not sent after its page was left', async () => {
+    const app = await openThread();
+    let slow = later();
+    send = () => slow.promise;
+    write('Write a reply', 'Hello');
+    await press('Send');
+    await app.show('contacts');
+    await slow.give(offline);
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    await app.show('email');
+    expect(box().value).toBe('Hello');
+
+    // Back before the answer: the same mail, still on its way, and gone from the box once it went out.
+    slow = later();
+    await press('Send');
+    await app.show('contacts');
+    await app.show('email');
+    expect(box().value).toBe('Hello');
+    fireEvent.keyDown(box(), { key: 'Enter', ctrlKey: true });
+    await slow.give(answer({ success: true }));
+    expect(box().value).toBe('');
+    const ids = sent().map((b) => b.client_request_id);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+  });
+
+  it('is kept when it is a new one too, for the workspace it was written in and the person who wrote it', async () => {
+    const app = await openApp('email');
+    const slow = later();
+    send = () => slow.promise;
+    await press('New email');
+    write('To', 'visitor@example.com');
+    write('Subject', 'Order 12');
+    write('Write a reply', 'Hello');
+    await press('Send');
+    await app.to(B);
+    await slow.give(offline);
+    await press('New email');
+    expect(box().value).toBe('');
+    await app.to(A);
+    await press('New email');
+    expect(['To', 'Subject', 'Write a reply'].map((p) => (screen.getByPlaceholderText(p) as HTMLInputElement).value)).toEqual(['visitor@example.com', 'Order 12', 'Hello']);
+    act(() => app.forget());
+    expect(box().value).toBe('');
   });
 
   it('says why it was refused', async () => {

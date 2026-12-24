@@ -89,7 +89,7 @@ final class Pages {
         visitors.stop()
         calls.stop()
         colleagues.stop()
-        email.stop()
+        email.close()
         analytics.stop()
     }
 }

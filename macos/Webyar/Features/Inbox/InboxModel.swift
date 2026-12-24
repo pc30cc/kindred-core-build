@@ -108,7 +108,7 @@ final class InboxModel {
         let s = app.strings
         return conversations.filter { c in
             Display.conversationName(c, s).localizedCaseInsensitiveContains(q)
-                || Display.preview(c.lastMessage, s).localizedCaseInsensitiveContains(q)
+                || Display.preview(c.lastMessage, me: app.user?.id, visitor: c.contacts?.name, s).localizedCaseInsensitiveContains(q)
                 || (c.contacts?.email?.localizedCaseInsensitiveContains(q) ?? false)
         }
     }

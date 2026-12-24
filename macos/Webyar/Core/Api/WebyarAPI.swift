@@ -403,17 +403,16 @@ final class WebyarAPI {
 
     /// Hands a live call to another operator or to a department. The call stays up: the new
     /// operator joins the same room, and the one handing it on leaves without ending it.
-    private struct TransferResult: Decodable { var assignedAgentId: String? }
-
-    /// Returns the colleague the call went to: the server picks one when handed to a department.
+    /// Returns whom it went to: the server picks a colleague when it is handed to a department.
     @discardableResult
-    func transferCall(workspaceId: String, callId: String, toAgentId: String?, toDepartmentId: String?, reason: String?) async throws -> String? {
+    func transferCall(workspaceId: String, callId: String, toAgentId: String?, toDepartmentId: String?, reason: String?) async throws -> CallTransferTarget {
         var body: [String: Any?] = ["workspaceId": workspaceId]
         if let toAgentId { body["to_agent_id"] = toAgentId }
         if let toDepartmentId { body["to_department_id"] = toDepartmentId }
         if let reason, !reason.isEmpty { body["reason"] = reason }
-        let r: TransferResult = try await client.post("/api/call-center/calls/\(Self.e(callId))/transfer", body: body, query: [("workspaceId", workspaceId)])
-        return r.assignedAgentId ?? toAgentId
+        var target: CallTransferTarget = try await client.post("/api/call-center/calls/\(Self.e(callId))/transfer", body: body, query: [("workspaceId", workspaceId)])
+        target.assignedAgentId = target.assignedAgentId ?? toAgentId
+        return target
     }
 
     // MARK: People and notes

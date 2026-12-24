@@ -519,10 +519,10 @@ describe('RecordingRetentionPanel', () => {
   });
 
   it('an empty days box is asked for, never sent as 0', async () => {
-    const fetchSpy = vi.spyOn(global, 'fetch' as any).mockResolvedValue({
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
       json: async () => ({ items: FIXTURE_ROWS, total: FIXTURE_ROWS.length, limit: 25, offset: 0 }),
-    } as any);
+    } as Response);
     renderPanel();
     fireEvent.click(await screen.findByTestId('retention-override-open-rec-1'));
     fireEvent.change(await screen.findByTestId('retention-override-days-rec-1'), { target: { value: '' } });

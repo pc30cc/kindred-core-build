@@ -71,16 +71,16 @@ export type ProviderOperationRecord = {
   integration_id: string | null;
   installation_id: string | null;
   status?: string;
-  request: Record<string, any>;
+  request: Record<string, unknown>;
 };
 
 export type OperationContext = {
   /** Authenticated JSON POST to Core. Throws on non-2xx. */
-  corePost: (path: string, body: unknown) => Promise<any>;
+  corePost: (path: string, body: unknown) => Promise<unknown>;
   /** Authenticated GET to Core. Throws on non-2xx. */
-  coreGet: (path: string) => Promise<any>;
+  coreGet: (path: string) => Promise<unknown>;
   /** Streams raw provider bytes to Core over the internal boundary. */
-  coreUpload: (path: string, bytes: Uint8Array, contentType: string) => Promise<any>;
+  coreUpload: (path: string, bytes: Uint8Array, contentType: string) => Promise<unknown>;
   /** Decrypts a credential for an integration. Never leaves the worker. */
   resolveToken: (integrationId: string, secretKey: string, use?: CredentialUse) => Promise<string>;
 };
@@ -172,18 +172,29 @@ function requireIntegration(operation: ProviderOperationRecord): string {
   return operation.integration_id;
 }
 
+/** What Core answers to a report: `rollback` when it could not commit a connect. */
+type OperationReceipt = { ok?: boolean; rollback?: boolean };
+
 async function report(
   ctx: OperationContext,
   operation: ProviderOperationRecord,
   body: Record<string, unknown>,
-): Promise<any> {
+): Promise<OperationReceipt | null> {
   return ctx.corePost('/internal/channels/operation-result', {
     operation_id: operation.id,
     ...body,
-  });
+  }) as Promise<OperationReceipt | null>;
 }
 
 // ── connect ───────────────────────────────────────────────────────────
+
+/** The webhook contract of a connect, and what the channel had before it. */
+type ConnectPreflight = {
+  webhook_url: string;
+  secret_token: string;
+  has_previous_token: boolean;
+  open_disconnect_id?: string | null;
+};
 
 async function runConnect(ctx: OperationContext, operation: ProviderOperationRecord): Promise<void> {
   const integrationId = requireIntegration(operation);
@@ -202,17 +213,12 @@ async function runConnect(ctx: OperationContext, operation: ProviderOperationRec
   }
 
   // Ownership is decided by the DATABASE before ANY provider mutation.
-  let preflight: { webhook_url: string; secret_token: string; has_previous_token: boolean; open_disconnect_id?: string | null };
-  try {
-    preflight = await ctx.corePost('/internal/channels/connect-preflight', {
-      operation_id: operation.id,
-      bot_id: identity.id,
-    });
-  } catch (err) {
-    // Core already recorded the rejection (duplicate_bot etc.) — nothing was
-    // changed on the provider, so there is nothing to roll back.
-    throw err;
-  }
+  // An error is Core's rejection (duplicate_bot etc.), already recorded:
+  // nothing was changed on the provider, so there is nothing to roll back.
+  const preflight = (await ctx.corePost('/internal/channels/connect-preflight', {
+    operation_id: operation.id,
+    bot_id: identity.id,
+  })) as ConnectPreflight;
 
   // The disconnect asked for before this connect, when it has not run yet: it
   // needs the credential this one replaces, and run later it would undo the
@@ -294,7 +300,7 @@ async function runConnect(ctx: OperationContext, operation: ProviderOperationRec
 async function restorePreviousWebhook(
   ctx: OperationContext,
   operation: ProviderOperationRecord,
-  preflight: { webhook_url: string; secret_token: string; has_previous_token: boolean },
+  preflight: ConnectPreflight,
 ): Promise<void> {
   if (!preflight.has_previous_token || !operation.integration_id) return;
   const provider = descriptorFor(operation);
@@ -356,12 +362,12 @@ async function runWebhookRepair(ctx: OperationContext, operation: ProviderOperat
   // bot, so it must use the ownership-free contract endpoint — running the
   // connect preflight here would re-claim the account of a healthy
   // integration and reject on the bot-replacement rule.
-  const contract = await ctx
+  const contract = (await ctx
     .corePost('/internal/channels/webhook-contract', { operation_id: operation.id })
-    .catch(() => null);
+    .catch(() => null)) as { webhook_url?: string; secret_token?: string } | null;
 
-  const target = contract?.webhook_url ?? String((operation.request as any)?.webhook_url ?? '');
-  const secret = contract?.secret_token ?? String((operation.request as any)?.secret_token ?? '');
+  const target = contract?.webhook_url ?? String(operation.request?.webhook_url ?? '');
+  const secret = contract?.secret_token ?? String(operation.request?.secret_token ?? '');
   if (!target || !secret) {
     await report(ctx, operation, {
       status: 'failed',
@@ -412,12 +418,20 @@ async function runDiagnostics(ctx: OperationContext, operation: ProviderOperatio
   }
 }
 
+/** The bot's public profile as Core asks for it. */
+type BotProfile = {
+  name?: string | null;
+  short_description?: string | null;
+  description?: string | null;
+  commands?: Array<{ command: string; description: string }>;
+};
+
 async function runProfileSync(ctx: OperationContext, operation: ProviderOperationRecord): Promise<void> {
   const integrationId = requireIntegration(operation);
   const provider = descriptorFor(operation);
   const api = botApiFor(provider);
   const token = await credential(ctx, provider, integrationId);
-  const profile = ((operation.request as any)?.profile ?? {}) as any;
+  const profile = (operation.request?.profile ?? {}) as BotProfile;
   const applied: string[] = [];
   // Providers without a bot-profile API (Bale) silently skip those fields
   // instead of failing the whole sync — commands still apply.
@@ -454,6 +468,10 @@ async function runProfileSync(ctx: OperationContext, operation: ProviderOperatio
 
 // ── media ─────────────────────────────────────────────────────────────
 
+/** A file of the customer's message, and what became of it. */
+type RequestedFile = { file_id?: string; kind?: string; file_name?: string | null; mime_type?: string | null };
+type FileOutcome = { fileId: string; kind: string; status: string; error?: string };
+
 async function runMediaFetch(
   ctx: OperationContext,
   operation: ProviderOperationRecord,
@@ -464,13 +482,13 @@ async function runMediaFetch(
   const descriptor = descriptorFor(operation);
   const api = botApiFor(descriptor);
   const token = await credential(ctx, descriptor, integrationId);
-  const request = (operation.request ?? {}) as any;
+  const request = (operation.request ?? {}) as { max_bytes?: number; attachments?: RequestedFile[] };
   const maxBytes = Number(request.max_bytes ?? 25 * 1024 * 1024);
-  const attachments: any[] = Array.isArray(request.attachments) ? request.attachments : [];
+  const attachments: RequestedFile[] = Array.isArray(request.attachments) ? request.attachments : [];
   // A file that is stored, or cannot be had, is settled: a later attempt of
   // the job goes on with the others only.
   const saved = progress?.read();
-  const outcomes: any[] = Array.isArray(saved) ? [...saved] : [];
+  const outcomes: FileOutcome[] = Array.isArray(saved) ? [...saved] : [];
   let unsettled: unknown = null;
 
   for (const attachment of attachments) {
@@ -492,11 +510,11 @@ async function runMediaFetch(
       if (attachment?.file_name) query.set('file_name', String(attachment.file_name));
       if (attachment?.mime_type) query.set('mime_type', String(attachment.mime_type));
 
-      const response = await ctx.coreUpload(
+      const response = (await ctx.coreUpload(
         `/internal/channels/media-ingest?${query.toString()}`,
         bytes,
         'application/octet-stream',
-      );
+      )) as { outcome?: FileOutcome } | null;
       outcomes.push(response?.outcome ?? { fileId, kind, status: 'stored' });
     } catch (err) {
       // A Core that is being replaced costs no attempt, so the last one waits
@@ -520,7 +538,11 @@ async function runAvatarFetch(ctx: OperationContext, operation: ProviderOperatio
   const provider = descriptorFor(operation);
   const api = botApiFor(provider);
   const token = await credential(ctx, provider, integrationId);
-  const request = (operation.request ?? {}) as any;
+  const request = (operation.request ?? {}) as {
+    telegram_user_id?: string | number;
+    bot_user_id?: string | number;
+    max_bytes?: number;
+  };
   const userId = String(request.telegram_user_id ?? request.bot_user_id ?? '');
   const maxBytes = Number(request.max_bytes ?? 2 * 1024 * 1024);
 
@@ -576,6 +598,19 @@ function screenParts(
   return parts.length > 1 ? { parts, parseMode: undefined } : { parts: [text], parseMode };
 }
 
+/** A queued action, as Core writes it (server/services/channels/providerActions.ts). */
+type OutboundAction = {
+  kind?: string;
+  chat_id?: string | number;
+  text?: string;
+  parse_mode?: string;
+  reply_markup?: Record<string, unknown>;
+  typing?: boolean;
+  message_id?: number;
+  send_on_edit_failure?: boolean;
+  callback_query_id?: string;
+};
+
 /**
  * Runs a screen's actions in order. `progress` counts the messages that went
  * out, so a retry goes on with the next instead of repeating the screen.
@@ -583,7 +618,7 @@ function screenParts(
 export async function executeOutboundActions(
   ctx: OperationContext,
   integrationId: string,
-  actions: any[],
+  actions: unknown[],
   providerId = 'telegram',
   progress: { sent: number; record: (sent: number) => Promise<void> } = { sent: 0, record: async () => undefined },
 ): Promise<void> {
@@ -599,7 +634,7 @@ export async function executeOutboundActions(
     await progress.record(position);
   };
 
-  for (const action of actions) {
+  for (const action of actions as OutboundAction[]) {
     const kind = String(action?.kind ?? '');
     // Providers that ignore `parse_mode` (Bale) must never receive markup —
     // flatten it here, once, for every outbound screen.

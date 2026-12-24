@@ -84,7 +84,17 @@ export function useUpdateWidgetSettings(workspaceId: string | undefined) {
       if (!res.ok) throw new WidgetSettingsSaveError(json.error || `Update failed: ${res.status}`, res.status, json);
       return json.settings as WidgetSettings;
     },
-    onSuccess: () => {
+    onSuccess: (saved, updates) => {
+      // The stored values of what was sent, now: a control or a next save that
+      // starts from them must not read the old ones until the re-read lands.
+      if (saved) {
+        qc.setQueryData<WidgetSettings>(['widget-settings', workspaceId], (current) => {
+          if (!current) return current;
+          const next: Record<string, unknown> = { ...current };
+          for (const field of Object.keys(updates)) if (field in saved) next[field] = (saved as unknown as Record<string, unknown>)[field];
+          return next as unknown as WidgetSettings;
+        });
+      }
       void qc.invalidateQueries({ queryKey: ['widget-settings', workspaceId] });
       void qc.invalidateQueries({ queryKey: ['widget-availability-now', workspaceId] });
     },

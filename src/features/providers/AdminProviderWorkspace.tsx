@@ -53,9 +53,9 @@ const LOCALE_GROUPS: { key: 'en' | 'fa' | 'tr'; flag: string }[] = [
 ];
 
 const DEPLOYMENT_TONE: Record<string, string> = {
-  selfhosted: 'border-sky-500/30 bg-sky-500/10 text-sky-400',
-  external: 'border-violet-500/30 bg-violet-500/10 text-violet-400',
-  builtin: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400',
+  selfhosted: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-400',
+  external: 'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-400',
+  builtin: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
   disabled: 'border-border bg-muted text-muted-foreground',
 };
 
@@ -387,7 +387,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
             />
             <StatCell
               icon={ShieldCheck}
-              tone={configuredVendor ? 'text-emerald-400' : 'text-muted-foreground'}
+              tone={configuredVendor ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}
               label={t('adminProviders.panel.globalDefault')}
               value={
                 configLoading
@@ -441,7 +441,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                      <CheckCircle2 className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                       <span className="text-sm font-semibold text-foreground">{configuredVendorSchema.label}</span>
                       <Badge variant="outline" className="text-[10px] h-5 font-mono border-border text-muted-foreground">
                         {configuredVendorSchema.name}
@@ -624,7 +624,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                         </Badge>
                         <VendorBadges vendor={activeVendorSchema} />
                         {activeVendorSchema.name === configuredVendor && (
-                          <Badge className="h-5 text-[10px] bg-emerald-500/15 text-emerald-400 border-emerald-500/30">
+                          <Badge className="h-5 text-[10px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30">
                             {t('adminProviders.panel.vendorActive')}
                           </Badge>
                         )}
@@ -659,7 +659,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                       )}
                     >
                       {activeVendorSchema.name === configuredVendor
-                        ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 mt-0.5 shrink-0" />
+                        ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400 mt-0.5 shrink-0" />
                         : <Info className="h-3.5 w-3.5 text-muted-foreground mt-0.5 shrink-0" />}
                       <p className="text-[11px] text-muted-foreground leading-relaxed">
                         {activeVendorSchema.name === configuredVendor
@@ -670,7 +670,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
 
                     {activeVendorSchema.comingSoon ? (
                       <div className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 p-3">
-                        <AlertTriangle className="h-4 w-4 text-amber-400 mt-0.5 shrink-0" />
+                        <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-400 mt-0.5 shrink-0" />
                         <p className="text-xs text-muted-foreground leading-relaxed">
                           {t('adminProviders.panel.comingSoonDesc')}
                         </p>
@@ -902,7 +902,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
       </Tabs>
 
       <AlertDialog open={removeOpen} onOpenChange={setRemoveOpen}>
-        <AlertDialogContent className="admin-scope bg-card border-border text-foreground">
+        <AlertDialogContent className="bg-card border-border text-foreground">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-foreground">
               {t('adminProviders.panel.removeTitle')}

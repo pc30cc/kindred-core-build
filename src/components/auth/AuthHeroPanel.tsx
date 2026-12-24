@@ -117,7 +117,7 @@ export function AuthHeroPanel({ title, subtitle, className }: Props) {
 
 
         <div dir="ltr" className="relative mt-10 w-full max-w-lg overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_15%,black_85%,transparent)]">
-          <div className="animate-marquee flex w-max gap-2" style={{ animationDirection: 'reverse' }}>
+          <div className="animate-marquee flex w-max gap-2 pe-2">
             {[...CHIPS, ...CHIPS].map(({ icon: Icon, label, fa }, i) => (
               <span key={i} className="glass inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium text-foreground/80">
                 <Icon className="h-3.5 w-3.5 text-primary" />

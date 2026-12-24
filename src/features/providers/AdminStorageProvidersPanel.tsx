@@ -99,7 +99,7 @@ function SyncProgressView({ run }: { run: SyncRun }) {
   const cells = total
     ? [
         { label: t('adminProviders.storage.sync.scanned'), value: total.scanned, tone: 'text-foreground' },
-        { label: t('adminProviders.storage.sync.copied'), value: total.copied, tone: 'text-emerald-400' },
+        { label: t('adminProviders.storage.sync.copied'), value: total.copied, tone: 'text-emerald-700 dark:text-emerald-400' },
         { label: t('adminProviders.storage.sync.skipped'), value: total.skipped, tone: 'text-muted-foreground' },
         { label: t('adminProviders.storage.sync.failed'), value: total.failed, tone: total.failed > 0 ? 'text-destructive' : 'text-muted-foreground' },
       ]
@@ -110,10 +110,10 @@ function SyncProgressView({ run }: { run: SyncRun }) {
       ? { icon: XCircle, tone: 'border-destructive/30 bg-destructive/5 text-destructive', text: run.error ?? t('adminProviders.storage.sync.failedState') }
       : run.phase === 'complete'
         ? report?.markedSynchronized
-          ? { icon: CheckCircle2, tone: 'border-emerald-500/30 bg-emerald-500/5 text-emerald-400', text: t('adminProviders.storage.sync.completeFull') }
-          : { icon: CheckCircle2, tone: 'border-sky-500/30 bg-sky-500/5 text-sky-400', text: t('adminProviders.storage.sync.completePrefix') }
+          ? { icon: CheckCircle2, tone: 'border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400', text: t('adminProviders.storage.sync.completeFull') }
+          : { icon: CheckCircle2, tone: 'border-sky-500/30 bg-sky-500/5 text-sky-700 dark:text-sky-400', text: t('adminProviders.storage.sync.completePrefix') }
         : run.phase === 'paused'
-          ? { icon: AlertTriangle, tone: 'border-amber-500/30 bg-amber-500/5 text-amber-400', text: t('adminProviders.storage.sync.more') }
+          ? { icon: AlertTriangle, tone: 'border-amber-500/30 bg-amber-500/5 text-amber-700 dark:text-amber-400', text: t('adminProviders.storage.sync.more') }
           : { icon: RefreshCw, tone: 'border-border bg-muted/20 text-muted-foreground', text: t('adminProviders.storage.sync.running') };
 
   return (
@@ -438,7 +438,7 @@ export function AdminStorageProvidersPanel() {
             {/* Primary */}
             <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3">
               <div className="flex items-center gap-2">
-                <Crown className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                <Crown className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                 <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
                   {t('adminProviders.storage.primary')}
                 </span>
@@ -456,7 +456,7 @@ export function AdminStorageProvidersPanel() {
             {/* Mirrors */}
             <div className="rounded-lg border border-border bg-muted/20 p-3">
               <div className="flex items-center gap-2">
-                <Copy className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+                <Copy className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400 shrink-0" />
                 <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
                   {t('adminProviders.storage.mirrors')}
                 </span>
@@ -532,19 +532,19 @@ export function AdminStorageProvidersPanel() {
                       {vendorSchema.name}
                     </Badge>
                     {isPrimary && (
-                      <Badge className="h-5 text-[10px] bg-emerald-500/15 text-emerald-400 border-emerald-500/30 gap-1">
+                      <Badge className="h-5 text-[10px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 gap-1">
                         <Crown className="h-3 w-3" />
                         {t('adminProviders.storage.primaryShort')}
                       </Badge>
                     )}
                     {isMirror && (
-                      <Badge className="h-5 text-[10px] bg-sky-500/15 text-sky-400 border-sky-500/30 gap-1">
+                      <Badge className="h-5 text-[10px] bg-sky-500/15 text-sky-700 dark:text-sky-400 border-sky-500/30 gap-1">
                         <Copy className="h-3 w-3" />
                         {t('adminProviders.storage.mirrorShort')}
                       </Badge>
                     )}
                     {entry && !entry.enabled && (
-                      <Badge variant="outline" className="h-5 text-[10px] border-amber-500/30 text-amber-400">
+                      <Badge variant="outline" className="h-5 text-[10px] border-amber-500/30 text-amber-700 dark:text-amber-400">
                         {t('adminProviders.storage.offShort')}
                       </Badge>
                     )}
@@ -569,8 +569,8 @@ export function AdminStorageProvidersPanel() {
                         : 'border-border bg-muted/20',
                   )}
                 >
-                  {isPrimary ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 mt-0.5 shrink-0" />
-                    : isMirror ? <Copy className="h-3.5 w-3.5 text-sky-400 mt-0.5 shrink-0" />
+                  {isPrimary ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400 mt-0.5 shrink-0" />
+                    : isMirror ? <Copy className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400 mt-0.5 shrink-0" />
                       : <Info className="h-3.5 w-3.5 text-muted-foreground mt-0.5 shrink-0" />}
                   <p className="text-[11px] text-muted-foreground leading-relaxed">
                     {isPrimary ? t('adminProviders.storage.state.primary')
@@ -590,8 +590,8 @@ export function AdminStorageProvidersPanel() {
                     )}
                   >
                     {entry.synchronized
-                      ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 mt-0.5 shrink-0" />
-                      : <ShieldAlert className="h-3.5 w-3.5 text-amber-400 mt-0.5 shrink-0" />}
+                      ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400 mt-0.5 shrink-0" />
+                      : <ShieldAlert className="h-3.5 w-3.5 text-amber-700 dark:text-amber-400 mt-0.5 shrink-0" />}
                     <p className="text-[11px] text-muted-foreground leading-relaxed">
                       {entry.synchronized
                         ? t('adminProviders.storage.readiness.ready')
@@ -665,7 +665,7 @@ export function AdminStorageProvidersPanel() {
                     {!isPrimary && !canPromote && canServeUrls && (
                       <Button
                         size="sm" variant="ghost"
-                        className="text-amber-400 hover:text-amber-400 hover:bg-amber-500/10"
+                        className="text-amber-700 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-400 hover:bg-amber-500/10"
                         onClick={() => setForcePromoteOpen(true)}
                         disabled={promote.isPending}
                       >
@@ -727,7 +727,7 @@ export function AdminStorageProvidersPanel() {
                   )
                 ) : vendorSchema.comingSoon ? (
                   <div className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 p-3">
-                    <AlertTriangle className="h-4 w-4 text-amber-400 mt-0.5 shrink-0" />
+                    <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-400 mt-0.5 shrink-0" />
                     <p className="text-xs text-muted-foreground leading-relaxed">
                       {t('adminProviders.panel.comingSoonDesc')}
                     </p>
@@ -760,7 +760,7 @@ export function AdminStorageProvidersPanel() {
                 {entry && !isPrimary && (
                   <div className="space-y-3 rounded-lg border border-border bg-muted/10 p-3">
                     <div className="flex items-center gap-2">
-                      <CloudUpload className="h-3.5 w-3.5 text-sky-400" />
+                      <CloudUpload className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400" />
                       <span className="text-xs font-medium text-foreground">
                         {t('adminProviders.storage.sync.title')}
                       </span>
@@ -830,7 +830,7 @@ export function AdminStorageProvidersPanel() {
       </div>
 
       <AlertDialog open={forceRemoveOpen} onOpenChange={setForceRemoveOpen}>
-        <AlertDialogContent className="admin-scope bg-card border-border text-foreground">
+        <AlertDialogContent className="bg-card border-border text-foreground">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-foreground flex items-center gap-2">
               <ShieldAlert className="h-4 w-4 text-destructive" />
@@ -856,10 +856,10 @@ export function AdminStorageProvidersPanel() {
       </AlertDialog>
 
       <AlertDialog open={forcePromoteOpen} onOpenChange={setForcePromoteOpen}>
-        <AlertDialogContent className="admin-scope bg-card border-border text-foreground">
+        <AlertDialogContent className="bg-card border-border text-foreground">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-foreground flex items-center gap-2">
-              <ShieldAlert className="h-4 w-4 text-amber-400" />
+              <ShieldAlert className="h-4 w-4 text-amber-700 dark:text-amber-400" />
               {t('adminProviders.storage.forcePromoteTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription className="text-muted-foreground">
@@ -881,7 +881,7 @@ export function AdminStorageProvidersPanel() {
       </AlertDialog>
 
       <AlertDialog open={removeOpen} onOpenChange={setRemoveOpen}>
-        <AlertDialogContent className="admin-scope bg-card border-border text-foreground">
+        <AlertDialogContent className="bg-card border-border text-foreground">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-foreground">
               {t('adminProviders.storage.removeTitle')}

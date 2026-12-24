@@ -63,6 +63,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -123,6 +124,22 @@ describe('the chat business hours editor', () => {
     ]);
   });
 
+  it('a special day whose date was cleared stays a draft until it has one again', () => {
+    const { onChange, view } = mount();
+    fireEvent.change(view.container.querySelector<HTMLInputElement>('input[type="date"]')!, { target: { value: '' } });
+    expect(onChange.mock.calls).toEqual([
+      [{ business_hours: { ...normalised, overrides: [{ date: '', closed: true }] } }, { delay: 500, draftOnly: true }],
+    ]);
+  });
+
+  it('turning the hours off drops a special day without a date: the save is not refused for it', () => {
+    const { onChange } = mount({ ...HOURS, overrides: [{ date: '', closed: true }, { date: '2026-10-29', closed: true }] });
+    fireEvent.click(screen.getByRole('switch', { name: A.enableHours }));
+    expect(onChange.mock.calls).toEqual([
+      [{ business_hours: { ...normalised, enabled: false } }, { delay: 0, draftOnly: false }],
+    ]);
+  });
+
   it('editing a time and copying Monday to Friday write the same shape', () => {
     const { onChange, view } = mount();
     const mon = view.container.querySelector<HTMLElement>('[data-hours-day="mon"]')!;
@@ -146,11 +163,14 @@ describe('the chat business hours editor', () => {
   });
 
   it('a new override is today, closed; opening it starts from that weekday\'s hours, editable, never saved while invalid', () => {
+    // Today where the hours are: in Istanbul the 29th has begun, in UTC it has not.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-28T22:30:00Z') });
     const { onChange } = mount();
     fireEvent.click(screen.getByRole('button', { name: /Add override/ }));
+    vi.useRealTimers();
     const overrides = onChange.mock.calls[0][0].business_hours.overrides;
     expect(overrides).toHaveLength(2);
-    expect(overrides[1]).toEqual({ date: new Date().toISOString().slice(0, 10), closed: true });
+    expect(overrides[1]).toEqual({ date: '2026-10-29', closed: true });
     cleanup();
 
     // 2026-10-26 is a Monday: its special hours start from Monday's.

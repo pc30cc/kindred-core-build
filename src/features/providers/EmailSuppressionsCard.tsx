@@ -183,7 +183,7 @@ export function EmailSuppressionsCard() {
       </CardContent>
 
       <AlertDialog open={!!pending} onOpenChange={(open) => { if (!open) setPending(null); }}>
-        <AlertDialogContent className="admin-scope bg-card border-border text-foreground">
+        <AlertDialogContent className="bg-card border-border text-foreground">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-foreground">
               {t('adminProviders.email.suppressions.removeTitle', { address: pending?.address ?? '' })}

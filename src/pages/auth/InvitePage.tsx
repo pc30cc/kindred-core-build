@@ -20,6 +20,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { inAppRedirect } from '@/lib/inAppRedirect';
+import { canonicalPassword } from '@/lib/latinKeyboard';
 import { API_BASE } from '@/lib/apiBase';
 import { toast } from '@/lib/toast';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -558,12 +559,12 @@ export default function InvitePage() {
           {!existingContinuation ? <><div className="space-y-2">
             <Label htmlFor="pw">{t('invite.password')}</Label>
             <Input id="pw" type="password" value={password} autoComplete="new-password"
-                   onChange={(e) => { bumpRev('accept_new'); setPassword(e.target.value); }} />
+                   onChange={(e) => { bumpRev('accept_new'); setPassword(canonicalPassword(e.target.value)); }} />
           </div>
           <div className="space-y-2">
             <Label htmlFor="pw2">{t('invite.confirmPassword')}</Label>
             <Input id="pw2" type="password" value={confirm} autoComplete="new-password"
-                   onChange={(e) => { bumpRev('accept_new'); setConfirm(e.target.value); }} />
+                   onChange={(e) => { bumpRev('accept_new'); setConfirm(canonicalPassword(e.target.value)); }} />
           </div></> : null}
 
           <div className="flex items-start gap-2">

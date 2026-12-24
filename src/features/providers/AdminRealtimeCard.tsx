@@ -103,14 +103,14 @@ export function AdminRealtimeCard() {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className={`p-2 rounded-lg ${isActive ? 'bg-emerald-500/10' : 'bg-muted'}`}>
-                <Radio className={`h-5 w-5 ${isActive ? 'text-emerald-400' : 'text-muted-foreground'}`} />
+                <Radio className={`h-5 w-5 ${isActive ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}`} />
               </div>
               <div>
                 <CardTitle className="text-sm text-foreground flex items-center gap-2">
                   Realtime
                   <Badge className={
                     isCentrifugo
-                      ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30 text-[9px] h-4'
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 text-[9px] h-4'
                       : 'bg-muted text-muted-foreground border-border text-[9px] h-4'
                   }>
                     {isCentrifugo ? 'Centrifugo' : config?.vendor === 'disabled' ? 'Disabled' : 'Polling'}
@@ -153,8 +153,8 @@ export function AdminRealtimeCard() {
 
           {testResult && (
             <div className={`flex items-center gap-1.5 text-[11px] ${
-              testResult.status === 'healthy' ? 'text-emerald-400' :
-              testResult.status === 'degraded' ? 'text-amber-400' : 'text-red-400'
+              testResult.status === 'healthy' ? 'text-emerald-700 dark:text-emerald-400' :
+              testResult.status === 'degraded' ? 'text-amber-700 dark:text-amber-400' : 'text-red-700 dark:text-red-400'
             }`}>
               {testResult.status === 'healthy' ? <CheckCircle className="h-3 w-3" /> :
                testResult.status === 'degraded' ? <AlertTriangle className="h-3 w-3" /> :
@@ -261,7 +261,7 @@ function RealtimeConfigDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="admin-scope max-w-2xl max-h-[90vh] overflow-y-auto bg-card border-border text-foreground">
+      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto bg-card border-border text-foreground">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-foreground">
             <Radio className="h-5 w-5 text-admin-accent" />
@@ -270,7 +270,7 @@ function RealtimeConfigDialog({
         </DialogHeader>
 
         <div className="rounded-md border border-amber-500/30 bg-amber-500/5 p-2 flex items-start gap-2">
-          <ShieldAlert className="h-4 w-4 text-amber-400 mt-0.5" />
+          <ShieldAlert className="h-4 w-4 text-amber-700 dark:text-amber-400 mt-0.5" />
           <div className="text-[11px] text-muted-foreground">
             This is a <strong>global</strong> setting and applies to every workspace. Workspace-level overrides are not available in this phase.
             Secrets are stored server-side and never returned to the browser.
@@ -423,7 +423,7 @@ function RealtimeAuditDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="admin-scope max-w-xl max-h-[80vh] overflow-y-auto bg-card border-border text-foreground">
+      <DialogContent className="max-w-xl max-h-[80vh] overflow-y-auto bg-card border-border text-foreground">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><History className="h-4 w-4" /> Realtime Provider Audit</DialogTitle>
         </DialogHeader>
@@ -442,15 +442,15 @@ function RealtimeAuditDialog({ open, onOpenChange }: { open: boolean; onOpenChan
                     <Badge variant="outline" className="text-[9px] h-4 border-border text-foreground">{e.action}</Badge>
                     {e.prev_vendor && e.vendor && e.prev_vendor !== e.vendor && (
                       <span className="text-muted-foreground">
-                        <span className="text-red-400 line-through">{e.prev_vendor}</span> →{' '}
+                        <span className="text-red-700 dark:text-red-400 line-through">{e.prev_vendor}</span> →{' '}
                         <span className="text-foreground">{e.vendor}</span>
                       </span>
                     )}
                     {e.result && (
                       <Badge className={
                         e.result === 'success'
-                          ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30 text-[9px] h-4'
-                          : 'bg-red-500/15 text-red-400 border-red-500/30 text-[9px] h-4'
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 text-[9px] h-4'
+                          : 'bg-red-500/15 text-red-700 dark:text-red-400 border-red-500/30 text-[9px] h-4'
                       }>{e.result}</Badge>
                     )}
                   </div>
@@ -458,7 +458,7 @@ function RealtimeAuditDialog({ open, onOpenChange }: { open: boolean; onOpenChan
                     {new Date(e.created_at).toLocaleString()}
                   </span>
                 </div>
-                {e.error_message && <div className="text-red-400 text-[10px]">{e.error_message}</div>}
+                {e.error_message && <div className="text-red-700 dark:text-red-400 text-[10px]">{e.error_message}</div>}
                 {e.config_diff && Object.keys(e.config_diff).length > 0 && (
                   <pre className="text-[10px] text-muted-foreground overflow-x-auto bg-muted/20 p-1 rounded">
                     {JSON.stringify(e.config_diff, null, 2)}

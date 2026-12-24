@@ -155,7 +155,8 @@ export default function AdminDashboardPage() {
         <div className="min-w-0 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-2xl font-bold tracking-tight text-foreground">{t('admin.dashboard.title' as TranslationKey)}</h1>
-            <PlatformStatus state={platformState} t={t} />
+            {/* "Healthy" is said from the alerts and the workspaces' health, not before they are read. */}
+            {(platformState !== 'healthy' || (alertsQ.data && workspaceHealth)) && <PlatformStatus state={platformState} t={t} />}
           </div>
           <p className="text-sm text-muted-foreground">{t('admin.dashboard.subtitle' as TranslationKey)}</p>
         </div>

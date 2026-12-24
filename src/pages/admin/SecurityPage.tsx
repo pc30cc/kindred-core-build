@@ -6,6 +6,7 @@ import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, StatTile, StatusPill, type TileTone } from '@/components/admin/AdminUi';
 import { LoadFailed } from '@/components/admin/LoadFailed';
 import { cn } from '@/lib/utils';
+import { pollState } from '@/lib/queryRetry';
 import {
   Shield, AlertTriangle, Ban, Activity, Eye, Lock,
   CheckCircle, XCircle, Clock, TrendingUp, ShieldCheck,
@@ -31,8 +32,13 @@ const severityTone: Record<string, 'info' | 'warning' | 'danger'> = {
 
 export default function AdminSecurityPage() {
   const { t } = useTranslation();
-  const { data: stats, isLoading: statsLoading, isError: statsFailed } = useSecurityStats();
-  const { data: events, isError: eventsFailed, refetch: readEvents } = useSecurityEvents(200);
+  const statsRead = useSecurityStats();
+  const eventsRead = useSecurityEvents(200);
+  const { data: stats } = statsRead;
+  const { data: events, refetch: readEvents } = eventsRead;
+  // Both are read again every 30 s: a failure stands until a read succeeds.
+  const statsFailed = pollState(statsRead).isError;
+  const eventsFailed = pollState(eventsRead).isError;
   const { data: blockedIPs, isError: blockedFailed, refetch: readBlocked } = useBlockedIPs();
   const blockIP = useBlockIP();
   const unblockIP = useUnblockIP();
@@ -127,10 +133,10 @@ export default function AdminSecurityPage() {
       />
 
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <StatTile icon={XCircle} tone="danger" label={t('admin.security.stats.failedLogins')} value={stats?.failed_logins_24h ?? '—'} loading={statsLoading} />
-        <StatTile icon={Clock} tone="warning" label={t('admin.security.stats.rateLimited')} value={stats?.rate_limited_24h ?? '—'} loading={statsLoading} />
-        <StatTile icon={Ban} tone="sky" label={t('admin.security.stats.blockedIps')} value={stats?.blocked_ips ?? '—'} loading={statsLoading} />
-        <StatTile icon={AlertTriangle} tone="info" label={t('admin.security.stats.unresolved')} value={stats?.unresolved_events ?? '—'} loading={statsLoading} />
+        <StatTile icon={XCircle} tone="danger" label={t('admin.security.stats.failedLogins')} value={stats?.failed_logins_24h ?? '—'} loading={!stats && !statsFailed} />
+        <StatTile icon={Clock} tone="warning" label={t('admin.security.stats.rateLimited')} value={stats?.rate_limited_24h ?? '—'} loading={!stats && !statsFailed} />
+        <StatTile icon={Ban} tone="sky" label={t('admin.security.stats.blockedIps')} value={stats?.blocked_ips ?? '—'} loading={!stats && !statsFailed} />
+        <StatTile icon={AlertTriangle} tone="info" label={t('admin.security.stats.unresolved')} value={stats?.unresolved_events ?? '—'} loading={!stats && !statsFailed} />
       </div>
 
       {stats && (stats.brute_force_24h > 0 || stats.abuse_detected_24h > 0 || stats.critical_events_24h > 0) && (

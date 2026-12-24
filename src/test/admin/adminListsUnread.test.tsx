@@ -1,11 +1,11 @@
 /**
  * Super Admin's lists and figures: a read that failed says so and offers
  * Retry, its numbers are a dash, and "nothing here", "not found", "never" or a
- * zero wait for an answer. A page that
- * edits what it read opens no edit without it.
+ * zero wait for an answer. A page that edits what it read opens no edit
+ * without it.
  */
 import type { ReactNode } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -112,6 +112,42 @@ describe('a list that could not be read', { timeout: 60_000 }, () => {
     fireEvent.click(tab().getByRole('button', { name: RETRY }));
     expect(await tab().findByText('admin.security.blocklist.empty')).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'admin.security.tabs.blocked' })).toBeTruthy();
+  });
+
+  it('the dashboard is not "healthy" while the alerts are unread', async () => {
+    const Dashboard = await page('DashboardPage');
+    let answer = () => {};
+    const waiting = new Promise<void>((go) => { answer = go; });
+    const read = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (/alerts/.test(String(url))) await waiting;
+      return read(url);
+    }));
+    show(<Dashboard />);
+    await screen.findByText('admin.dashboard.health.empty');
+    nothingSaid('admin.dashboard.platform.healthy');
+    answer();
+    expect(await screen.findByText('admin.dashboard.platform.healthy')).toBeTruthy();
+  });
+
+  it('brand uploads: the kit is not named as the logo in use', async () => {
+    const { BrandAssetUploads } = await import('@/components/admin/BrandAssetUploads');
+    srv.down = /platform-branding/;
+    show(<BrandAssetUploads />);
+    expect(await screen.findByText(FAILED)).toBeTruthy();
+    nothingSaid('admin.brandingPage.identity.kitDefault');
+  });
+
+  it('invitations: a later failure leaves the list on the screen', async () => {
+    const { InvitationManagement } = await import('@/features/invitations/InvitationManagement');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(['ws-members', 'ws-1'], [{ user_id: 'me', role: 'owner' }]);
+    render(<QueryClientProvider client={client}><MemoryRouter><InvitationManagement workspaceId="ws-1" mode="staff" /></MemoryRouter></QueryClientProvider>);
+    expect(await screen.findByTestId('invitations-empty')).toBeTruthy();
+    srv.down = /workspace-invitations/;
+    await act(async () => { await client.refetchQueries({ queryKey: ['ws-invitations', 'ws-1'] }); });
+    expect(screen.queryByText('invitations.errors.INTERNAL_ERROR')).toBeNull();
+    expect(screen.getByTestId('invitations-empty')).toBeTruthy();
   });
 
   it('a list read while its total was not still pages, with a dash for the total', async () => {

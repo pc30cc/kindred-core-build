@@ -133,7 +133,7 @@ function CallCenterShell() {
       readiness = { tone: 'warning', label: t('callCenter.layout.pill.workspaceDisabled'), icon: AlertTriangle };
     } else if (overview && !overview.provider?.ready) {
       readiness = { tone: 'warning', label: t('callCenter.layout.pill.providerMissing'), icon: AlertTriangle };
-    } else {
+    } else if (overview) {
       readiness = { tone: 'success', label: t('callCenter.layout.pill.ready'), icon: CheckCircle2 };
     }
   }

@@ -265,16 +265,17 @@ export default function AdminSystemPage() {
             </div>
           ) : undefined}
         >
-          {perfSummaryQ.isLoading && (
-            <p className="text-muted-foreground text-sm">{t('admin.common.loading')}</p>
+          {!perfSummaryQ.data && (
+            <ReadPending
+              query={pollState(perfSummaryQ)}
+              title={t('admin.system.performanceUnavailable')}
+              skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading')}</p>}
+            />
           )}
-          {(perfSummaryQ.error || perfProcessQ.error) && !perfSummaryQ.isLoading && (
-            <p className="text-destructive text-sm">{t('admin.system.performanceUnavailable')}</p>
-          )}
-          {!perfSummaryQ.isLoading && !perfSummaryQ.error && !perfProcessQ.error && perfRows.length === 0 && (
+          {perfSummaryQ.data && perfRows.length === 0 && (
             <p className="text-muted-foreground text-sm">{t('admin.system.noPerformance')}</p>
           )}
-          {!perfSummaryQ.error && !perfProcessQ.error && perfRows.length > 0 && (
+          {perfRows.length > 0 && (
             <ul className="divide-y">
               {perfRows.map((r) => (
                 <li key={`${r.route_group}|${r.method}`} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">

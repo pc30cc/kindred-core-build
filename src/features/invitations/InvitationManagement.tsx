@@ -192,7 +192,7 @@ export function InvitationManagement({
   );
   const canManage = myRole === 'owner' || myRole === 'admin';
 
-  const { data: invitations = [], isLoading, isError, refetch } = useQuery({
+  const { data: invitations, isError, refetch } = useQuery({
     queryKey: ['ws-invitations', workspaceId],
     queryFn: async () => {
       const { invitations: rows } = await api<{ invitations: InvitationRow[] }>(
@@ -206,7 +206,7 @@ export function InvitationManagement({
   // Both settings pages show the complete invitation ledger. Previously each
   // page silently hid invitations created from the other page, making a
   // successfully-created customer-facing invitation look lost on Staff Access.
-  const scoped = invitations;
+  const scoped = invitations ?? [];
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ['ws-invitations', workspaceId] });
@@ -345,12 +345,16 @@ export function InvitationManagement({
         </Button>
       </div>
 
-      {isLoading ? (
-        <div className="p-8 text-center" role="status" aria-label={t('invitations.loading')}>
-          <Loader2 className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
-        </div>
-      ) : isError ? (
-        <LoadFailed title={t('invitations.errors.INTERNAL_ERROR')} onRetry={refetch} />
+      {!invitations ? (
+        <ReadPending
+          query={{ isError, refetch }}
+          title={t('invitations.errors.INTERNAL_ERROR')}
+          skeleton={(
+            <div className="p-8 text-center" role="status" aria-label={t('invitations.loading')}>
+              <Loader2 className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
+            </div>
+          )}
+        />
       ) : scoped.length === 0 ? (
         <div className="py-12 text-center" data-testid="invitations-empty">
           <Mail className="mx-auto mb-3 h-8 w-8 text-muted-foreground/50" />

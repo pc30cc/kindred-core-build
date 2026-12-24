@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Follow-up 6B — behavioral characterization of server/services/ai-agent/
  * sourceHealth.ts, which previously had ZERO behavioral test coverage (per

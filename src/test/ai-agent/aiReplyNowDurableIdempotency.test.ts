@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * AI Reply Now — blocker 2: durable, multi-process idempotency.
  *

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Phase 1B — C15: Workflows. evaluateWorkflows() is pure and tested
  * directly with no mocking. executeMatchedWorkflows() performs real IO

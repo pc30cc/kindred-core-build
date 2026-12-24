@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * POST /api/account/resend-verification checked
  * `user.user_metadata.app_email_verified === true` to decide "already

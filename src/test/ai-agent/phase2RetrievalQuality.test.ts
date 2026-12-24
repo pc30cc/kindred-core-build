@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Phase 2.4 / 2.5 / 2.6 / 2.7 — retrieval diversity, grounding discipline,
  * confidence quality and conflicting-source handling. Pure-module tests.

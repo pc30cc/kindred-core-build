@@ -2833,12 +2833,8 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
           // The file is still free: the write failed, and the widget sends
           // the message again (into this conversation, by its client key).
           if (await fileSendable()) throw new Error('attachment_bind_failed');
-          // Another message took it meanwhile. A conversation made for this
-          // one alone goes too: it would stay in the Inbox empty.
-          if (createdConversation) {
-            const { data: held, error: heldErr } = await supabase.from('conversation_messages').select('id').eq('conversation_id', convId).limit(1);
-            if (!heldErr && !held?.length) await supabase.from('conversations').delete().eq('id', convId).eq('workspace_id', workspaceId);
-          }
+          // Another message took it meanwhile. The conversation stays, even one
+          // made for this message: the visitor's next one may be landing in it.
           return res.status(409).json(ATTACHMENT_UNAVAILABLE);
         }
       }

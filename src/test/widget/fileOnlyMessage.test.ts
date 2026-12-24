@@ -131,14 +131,14 @@ describe('a message that is only a file', () => {
     expect(messages()).toHaveLength(1);
   });
 
-  it('whose file another message took a moment before is taken back, with the conversation made for it', async () => {
+  it('whose file another message took a moment before is taken back; its conversation stays for the next one', async () => {
     state.db.beforeInsert = (table: string) => {
       if (table === 'conversation_messages') Object.assign(file(), { status: 'attached', message_id: randomUUID() });
     };
     const res = await send({ attachment_id: FILE, client_message_id: 'local_1_file' });
     expect(res.status).toBe(409);
     expect(messages()).toEqual([]);
-    expect(tables().conversations).toEqual([]);
+    expect(tables().conversations).toHaveLength(1);
     quiet();
   });
 

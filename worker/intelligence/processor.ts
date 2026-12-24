@@ -833,7 +833,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     await jobQueue.updateJob(job.id, {
       articles_generated: articlesGenerated,
       credits_used: creditsUsed,
-      progress: Math.min(95, 55 + Math.floor((articlesGenerated / maxArticles) * 40)),
+      progress: Math.min(95, 55 + Math.floor((articlesGenerated / Math.min(maxArticles, fetched.length)) * 40)),
     });
     await sb.from('ai_kb_usage').insert({
       workspace_id: job.workspace_id, job_id: job.id, generated_article_id: ins?.id || null,

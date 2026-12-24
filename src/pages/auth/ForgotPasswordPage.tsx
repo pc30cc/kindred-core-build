@@ -14,6 +14,9 @@ import { usePlatformBrandingForLocale } from '@/hooks/usePublicBranding';
 import { LanguageSelector } from '@/components/auth/LanguageSelector';
 import { sendResetEmail } from '@/lib/auth-email-api';
 
+/** As the sign-in form takes it: an account's address may be older than today's rule. */
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export default function ForgotPasswordPage() {
   const [params] = useSearchParams();
   const [email, setEmail] = useState(() => toLatinKeyboard(params.get('email') || '').trim().toLowerCase());
@@ -26,6 +29,10 @@ export default function ForgotPasswordPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!EMAIL_RE.test(email.trim())) {
+      toast.error(t('auth.emailInvalid'));
+      return;
+    }
     setLoading(true);
     try {
       await sendResetEmail(email.trim().toLowerCase(), locale);

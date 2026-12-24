@@ -2,7 +2,7 @@ import { useTranslation } from '@/i18n';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
-import { Check, UserCheck, Loader2, Building2, Globe } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, UserCheck, Loader2, Building2, Globe } from 'lucide-react';
 
 interface SignupStepCompanyProps {
   companyName: string;
@@ -12,14 +12,17 @@ interface SignupStepCompanyProps {
   loading: boolean;
   succeeded?: boolean;
   onSubmit: (e: React.FormEvent) => void;
+  /** To the first step; what was typed stays. */
+  onBack: () => void;
   brandName: string;
 }
 
 export default function SignupStepCompany({
   companyName, setCompanyName, websiteDomain, setWebsiteDomain,
-  loading, succeeded = false, onSubmit,
+  loading, succeeded = false, onSubmit, onBack,
 }: SignupStepCompanyProps) {
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
+  const BackIcon = dir === 'rtl' ? ArrowRight : ArrowLeft;
 
   return (
     <form onSubmit={onSubmit} className="space-y-5">
@@ -86,6 +89,11 @@ export default function SignupStepCompany({
             {t('auth.completeSignup')}
           </span>
         )}
+      </Button>
+
+      <Button type="button" variant="ghost" className="w-full gap-2" onClick={onBack} disabled={loading || succeeded}>
+        <BackIcon className="w-4 h-4" aria-hidden />
+        {t('common.back')}
       </Button>
     </form>
   );

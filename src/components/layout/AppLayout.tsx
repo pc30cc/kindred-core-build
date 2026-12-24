@@ -18,7 +18,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import type { Locale } from '@/i18n/config';
 import { SUPPORTED_LOCALES, LOCALE_CONFIG } from '@/i18n/config';
 import { AlertTriangle, CheckCircle2, Loader2, MailCheck, X } from 'lucide-react';
-import { resendMyVerificationEmail, ResendVerificationError } from '@/lib/api';
+import { resendWait, resendWaitText } from '@/features/auth/resendVerification';
+import { resendMyVerificationEmail } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { useState, useEffect } from 'react';
 import DegradedModeBanner from '@/components/realtime/DegradedModeBanner';
@@ -110,11 +111,6 @@ function EmailVerificationBar() {
     setCooldownMs(ms);
   };
 
-  const waitLabel = (seconds: number) =>
-    seconds >= 60
-      ? t('auth.resendCooldown').replace('{minutes}', String(Math.ceil(seconds / 60)))
-      : t('auth.resendCooldownSeconds').replace('{seconds}', String(seconds));
-
   const handleResend = async () => {
     if (sending || isCoolingDown) return;
     setSending(true);
@@ -130,10 +126,10 @@ function EmailVerificationBar() {
         description: t('auth.resendCheckInbox').replace('{email}', result.email || user?.email || ''),
       });
     } catch (err) {
-      if (err instanceof ResendVerificationError && err.code === 'too_many_requests') {
-        const wait = err.retryAfterSeconds || 60;
+      const wait = resendWait(err);
+      if (wait !== null) {
         startCooldown(wait * 1000);
-        toast.warning(waitLabel(wait));
+        toast.warning(resendWaitText(t, wait));
       } else {
         toast.error(t('auth.resendFailed'));
       }
@@ -153,7 +149,7 @@ function EmailVerificationBar() {
   const buttonLabel = sending
     ? t('auth.resendSending')
     : isCoolingDown
-      ? waitLabel(Math.ceil(cooldownMs / 1000))
+      ? resendWaitText(t, Math.ceil(cooldownMs / 1000))
       : t('auth.resendEmail');
 
   return (

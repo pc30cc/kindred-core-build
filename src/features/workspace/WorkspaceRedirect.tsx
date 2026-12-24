@@ -13,7 +13,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { LogOut, RefreshCw, HeadsetIcon, Mail } from 'lucide-react';
 import { WorkspaceGlyph } from '@/components/ui/avatar-glyphs';
+import { EmailOtpDialog } from '@/components/auth/EmailOtpDialog';
+import { resendErrorText } from '@/features/auth/resendVerification';
 import { resendMyVerificationEmail } from '@/lib/api';
+import { fetchSignupPolicy } from '@/lib/emailOtp';
 import { isDomainRefusal, settingsErrorMessage } from '@/lib/settingsErrors';
 import { toast } from '@/lib/toast';
 import { useEffect, useRef, useState } from 'react';
@@ -31,6 +34,9 @@ export function WorkspaceRedirect() {
   const [error, setError] = useState<string | null>(null);
   const [needsVerification, setNeedsVerification] = useState(false);
   const [resending, setResending] = useState(false);
+  // Confirmed with a code (the Super Admin's sign-up method): no link is mailed then.
+  const [byCode, setByCode] = useState(false);
+  const [codeOpen, setCodeOpen] = useState(false);
   // The owner's website, asked for when provisioning refused the one stored
   // (missing, or taken meanwhile): required for an account of one's own.
   const [askWebsite, setAskWebsite] = useState(false);
@@ -79,12 +85,17 @@ export function WorkspaceRedirect() {
           console.error('Auto-provision failed:', err);
           const raw = String((err instanceof Error && err.message) || '');
           if (raw === 'email_verification_required') {
+            setByCode((await fetchSignupPolicy()).method === 'otp');
             setNeedsVerification(true);
           } else if (err instanceof TypeError || /failed to fetch|network/i.test(raw)) {
             setError(t('workspaceRedirect.connectionFailed'));
+          } else if (raw === 'EMPTY') {
+            // Nobody gave a website yet (somebody who joined by invitation):
+            // a question, not an error.
+            setAskWebsite(true);
           } else if (isDomainRefusal(err)) {
-            // The owner's website is missing, invalid or verified by another
-            // workspace already: the existing sentence, and the website field.
+            // The owner's website is invalid or verified by another workspace
+            // already: the existing sentence, and the website field.
             setAskWebsite(true);
             setError(settingsErrorMessage(err, t));
           } else {
@@ -110,13 +121,21 @@ export function WorkspaceRedirect() {
   const loadFailed = isError && !workspaces;
 
   if (needsVerification) {
+    const askAgain = () => {
+      attempted.current = false;
+      setNeedsVerification(false);
+      setError(null);
+      setAttempt((n) => n + 1);
+      refetch();
+    };
     const handleResend = async () => {
       setResending(true);
       try {
-        await resendMyVerificationEmail(locale);
-        toast.success(t('auth.verificationResent'));
-      } catch {
-        toast.error(t('auth.error'));
+        const result = await resendMyVerificationEmail(locale);
+        if (result.already_verified) askAgain();
+        else toast.success(t('auth.verificationResent'));
+      } catch (err) {
+        toast.error(resendErrorText(err, t));
       }
       setResending(false);
     };
@@ -133,7 +152,7 @@ export function WorkspaceRedirect() {
               {t('auth.checkEmailTitle')}
             </h1>
             <p className="text-muted-foreground text-sm leading-relaxed max-w-sm mx-auto">
-              {t('workspaceRedirect.emailVerificationRequired')}
+              {t(byCode ? 'workspaceRedirect.emailCodeRequired' : 'workspaceRedirect.emailVerificationRequired')}
             </p>
             {user?.email && (
               <p className="text-sm font-medium text-foreground" dir="ltr">{user.email}</p>
@@ -141,29 +160,32 @@ export function WorkspaceRedirect() {
           </div>
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+            {byCode && (
+              <Button onClick={() => setCodeOpen(true)} className="w-full sm:w-auto gap-2">
+                <Mail className="h-4 w-4" />
+                {t('auth.otpVerifyNow')}
+              </Button>
+            )}
             <Button
-              variant="default"
-              onClick={() => {
-                attempted.current = false;
-                setNeedsVerification(false);
-                setError(null);
-                setAttempt((n) => n + 1);
-                refetch();
-              }}
+              variant={byCode ? 'outline' : 'default'}
+              onClick={askAgain}
               className="w-full sm:w-auto gap-2"
             >
               <RefreshCw className="h-4 w-4" />
               {t('workspaceRedirect.tryAgain')}
             </Button>
-            <Button variant="outline" onClick={handleResend} disabled={resending} className="w-full sm:w-auto gap-2">
-              <RefreshCw className={`h-4 w-4 ${resending ? 'animate-spin' : ''}`} />
-              {t('auth.resendEmail')}
-            </Button>
+            {!byCode && (
+              <Button variant="outline" onClick={handleResend} disabled={resending} className="w-full sm:w-auto gap-2">
+                <RefreshCw className={`h-4 w-4 ${resending ? 'animate-spin' : ''}`} />
+                {t('auth.resendEmail')}
+              </Button>
+            )}
             <Button variant="ghost" onClick={() => signOut()} className="w-full sm:w-auto gap-2">
               <LogOut className="h-4 w-4" />
               {t('workspaceRedirect.signOut')}
             </Button>
           </div>
+          {byCode && <EmailOtpDialog open={codeOpen} onOpenChange={setCodeOpen} />}
         </div>
       </div>
     );
@@ -185,6 +207,8 @@ export function WorkspaceRedirect() {
               ? t('workspaceRedirect.connectionFailed')
               : error
               ? t('workspaceRedirect.errorPrefix', { message: error })
+              : askWebsite
+              ? t('workspaceRedirect.websiteNeeded')
               : t('workspaceRedirect.description')}
           </p>
         </div>

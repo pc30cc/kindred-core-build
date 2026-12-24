@@ -678,6 +678,56 @@ describe('conditions on the page and on the visitor\'s e-mail', () => {
   });
 });
 
+describe('a workflow for "the AI has no answer"', () => {
+  const QUESTION = 'What is your order number?';
+  const withStep = (action: Row, tools: string[] = ['handoff_to_operator']) => {
+    h.runtime = {
+      topics: [{ id: 't1', slug: 'plans', name: 'Plans', enabled: true, action: 'answer', keywords: ['plan'], examples: [], confidence_threshold: 0.1, priority: 1 }],
+      guidanceRules: [], warnings: [], routingRules: [], messageTriggers: [],
+      internalTools: tools.map((name) => ({ name, enabled: true, tool_type: 'internal' })),
+      workflows: [{ id: 'wf1', name: 'Ask', enabled: true, status: 'active', trigger_json: { type: 'ai_no_answer' }, steps_json: [{ type: 'action', action }] }],
+    };
+  };
+  beforeEach(() => {
+    h.sources = false;
+    h.db.tables.conversation_messages = [];
+  });
+
+  it('that asks the visitor something waits for the answer; the next time, the team gets the chat', async () => {
+    withStep({ type: 'ask_question', message: QUESTION });
+    expect(await visitor('How much is the Pro plan?')).toMatchObject({ ran: true, action: 'replied', messageId: aiLines()[0]?.id });
+    expect(thread().slice(1)).toEqual([`ai: ${QUESTION}`]);
+    expect(meta().ai_state).toBe('ai_managed');
+    expect(h.routed).toEqual([]);
+    expect(runs()).toEqual([{ type: 'auto_reply', status: 'replied', reason: null }]);
+
+    expect(await visitor('How much is the Pro plan, for order 1234?')).toMatchObject({ action: 'handoff' });
+    expect(thread().filter((line) => line === `ai: ${QUESTION}`)).toHaveLength(1);
+    expect(meta().ai_state).toBe('needs_human');
+  });
+
+  it('that asks is the reply of an agent that is otherwise silent there', async () => {
+    h.settings.fallback_behavior = 'silent';
+    withStep({ type: 'ask_question', message: QUESTION });
+    expect(await visitor('How much is the Pro plan?')).toMatchObject({ action: 'replied', messageId: aiLines()[0]?.id });
+    expect(runs()).toEqual([{ type: 'auto_reply', status: 'replied', reason: null }]);
+  });
+
+  it('that only writes a line still hands the chat over', async () => {
+    withStep({ type: 'send_message', message: 'I could not find that.' });
+    expect(await visitor('How much is the Pro plan?')).toMatchObject({ action: 'handoff' });
+    expect(thread()[1]).toBe('ai: I could not find that.');
+    expect(meta().ai_state).toBe('needs_human');
+  });
+
+  it('and a rule of the owner that hands such a chat over wins over the question', async () => {
+    withStep({ type: 'ask_question', message: QUESTION }, []);
+    (h.runtime as { routingRules: Row[] }).routingRules = [{ id: 'rr1', name: 'No answer', enabled: true, trigger_type: 'no_answer', conditions_json: {}, action_type: 'handoff', action_json: {}, priority: 1 }];
+    expect(await visitor('How much is the Pro plan?')).toMatchObject({ action: 'handoff' });
+    expect(meta().ai_state).toBe('needs_human');
+  });
+});
+
 describe('the row is read again before anything is written', () => {
   it('an answer the AI is not sure of does not take the chat from the operator who stepped in', async () => {
     h.answer = "I don't know the answer to that, I'm not sure.";

@@ -72,6 +72,44 @@
       typeof p.pastBarHtml === 'function' && m.metadata.status === 'resolved');
   }
 
+  /**
+   * The privacy line of the visitor's forms (`p`: { text, url, consent }, `t`:
+   * the words), before it is placed: the owner's sentence or the widget's own,
+   * the policy link (https only) and the consent box. For the dashboard's live
+   * preview too (__gs_runtime.privacyLine).
+   */
+  function privacyLine(p, t) {
+    var box = document.createElement('div');
+    box.className = 'prechat-privacy';
+    box.setAttribute('data-prechat-privacy', '');
+    var line = document.createElement('p');
+    line.className = 'prechat-privacy__text';
+    line.textContent = String(p.text || t('prechatPrivacy'));
+    if (p.url && /^https:\/\//i.test(String(p.url))) {
+      var a = document.createElement('a');
+      a.href = String(p.url);
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = t('privacyPolicyLink');
+      line.appendChild(document.createTextNode(' '));
+      line.appendChild(a);
+    }
+    box.appendChild(line);
+    if (p.consent) {
+      var label = document.createElement('label');
+      label.className = 'prechat-privacy__consent';
+      var cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.setAttribute('data-prechat-consent', '');
+      var span = document.createElement('span');
+      span.textContent = t('privacyConsentLabel');
+      label.appendChild(cb);
+      label.appendChild(span);
+      box.appendChild(label);
+    }
+    return box;
+  }
+
   // The AI's built-in English name, the stored default of an agent the
   // owner never named (shared/systemMessages.ts DEFAULT_AI_AGENT_NAME). The
   // server still sends it, for the runtime.js loaded before this release,
@@ -2939,38 +2977,14 @@
     function privacyInto(scope, before) {
       var p = privacy();
       if (!p || !scope || scope.querySelector('[data-prechat-privacy]')) return null;
-      var box = document.createElement('div');
-      box.className = 'prechat-privacy';
-      box.setAttribute('data-prechat-privacy', '');
-      var line = document.createElement('p');
-      line.className = 'prechat-privacy__text';
-      line.textContent = String(p.text || t('prechatPrivacy'));
-      if (p.url && /^https:\/\//i.test(String(p.url))) {
-        var a = document.createElement('a');
-        a.href = String(p.url);
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        a.textContent = t('privacyPolicyLink');
-        line.appendChild(document.createTextNode(' '));
-        line.appendChild(a);
-      }
-      box.appendChild(line);
-      if (p.consent) {
-        var label = document.createElement('label');
-        label.className = 'prechat-privacy__consent';
-        var cb = document.createElement('input');
-        cb.type = 'checkbox';
-        cb.setAttribute('data-prechat-consent', '');
+      var box = privacyLine(p, t);
+      var cb = box.querySelector('[data-prechat-consent]');
+      if (cb) {
         cb.checked = privacyAccepted;
         cb.addEventListener('change', function () {
           privacyAccepted = !!cb.checked;
           if (privacyAccepted) consentError(box, '');
         });
-        var span = document.createElement('span');
-        span.textContent = t('privacyConsentLabel');
-        label.appendChild(cb);
-        label.appendChild(span);
-        box.appendChild(label);
       }
       if (before && before.parentNode === scope) scope.insertBefore(box, before);
       else scope.appendChild(box);
@@ -12612,6 +12626,8 @@
   // The widget's own words, for the dashboard's live preview
   // (WidgetLivePreview.tsx), which paints with them instead of a copy.
   __gs_runtime.t = I18n.t;
+  // And its visitor forms carry the same privacy line.
+  __gs_runtime.privacyLine = privacyLine;
   // The panel's live preview wears the accent by the same rule (WidgetLivePreview.tsx).
   __gs_runtime.readableAccent = Util.readableAccent;
 

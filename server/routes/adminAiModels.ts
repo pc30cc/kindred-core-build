@@ -203,6 +203,15 @@ adminAiModelsRouter.get('/overview', route(async (req, res) => {
     publicConversationBasis(config),
     effectivePlatformDefault(config).catch(() => null),
   ]);
+  if (plans.error) throw new Error(`billing_plans_read_failed: ${plans.error.message}`);
+  // A rate or a multiplier that could not be read is not one that is missing:
+  // the screen asks for a new one only then.
+  if (!pc.fxUsdToIrr || !pc.multiplier) {
+    const sb = getServiceClient(config);
+    for (const { error } of await Promise.all([
+      sb.from('ai_exchange_rates').select('id').limit(1), sb.from('ai_sell_policies').select('id').limit(1),
+    ])) if (error) throw new Error(`price_context_read_failed: ${error.message}`);
+  }
   let aiBillingMode: string | null = null;
   try {
     aiBillingMode = await getBillingMode(config);

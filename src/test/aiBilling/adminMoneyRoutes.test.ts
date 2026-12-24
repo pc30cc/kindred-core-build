@@ -14,6 +14,8 @@ import express from 'express';
 type Row = Record<string, any>;
 let tables: Record<string, Row[]> = {};
 let rpcError = '';
+/** The table whose reads fail. */
+let unreadable = '';
 let edition = 'iran';
 const rpc = vi.fn(async (_fn: string, _args: Row) => (rpcError ? { data: null, error: { message: rpcError } } : { data: 'id-1', error: null }));
 
@@ -21,6 +23,7 @@ function from(table: string) {
   const filters: Array<(r: Row) => boolean> = [];
   let limit = 1000;
   const run = () => {
+    if (table === unreadable) return { data: null, error: { message: 'statement timeout' }, count: null };
     const rows = (tables[table] ?? []).filter((r) => filters.every((f) => f(r)));
     return { data: rows.slice(0, limit), error: null, count: rows.length };
   };
@@ -34,7 +37,8 @@ function from(table: string) {
     gt: (c: string, v: string) => { filters.push((r) => String(r[c]) > v); return q; },
     gte: (c: string, v: string) => { filters.push((r) => String(r[c]) >= v); return q; },
     lt: (c: string, v: string) => { filters.push((r) => String(r[c]) < v); return q; },
-    maybeSingle: async () => ({ data: run().data[0] ?? null, error: null }),
+    range: (a: number, b: number) => { filters.push((r) => { const i = (tables[table] ?? []).indexOf(r); return i >= a && i <= b; }); return q; },
+    maybeSingle: async () => { const { data, error } = run(); return { data: data?.[0] ?? null, error }; },
     insert: async () => ({ data: null, error: null }),
     then: (ok: any, bad: any) => Promise.resolve(run()).then(ok, bad),
   };
@@ -63,6 +67,7 @@ afterAll(() => new Promise((r) => server.close(r)));
 beforeEach(() => {
   tables = {};
   rpcError = '';
+  unreadable = '';
   edition = 'iran';
   rpc.mockClear();
 });
@@ -75,6 +80,20 @@ const call = async (path: string, body?: unknown) => {
 };
 const NOT_POSITIVE = ['abc', '', ' ', '-400', -400, 0, '0', '0.0000001', '1,000', '1'.repeat(30), 'NaN', 'Infinity'];
 const command = { reason: 'correction', commandKey: 'cmd-123456' };
+
+describe('a read that failed is an error, never an empty list or a zero', () => {
+  it.each([
+    ['/pricing', 'ai_rate_cards'], ['/pricing', 'ai_exchange_rates'], ['/pricing', 'ai_sell_policies'],
+    ['/overview', 'ai_runs'], ['/overview', 'ai_run_settlements'],
+    ['/runs', 'ai_runs'], ['/runs/run-1', 'ai_runs'], ['/runs/run-1', 'ai_usage_events'], ['/runs/run-1', 'ai_run_settlements'],
+    ['/health', 'ai_runs'], ['/health', 'ai_usage_event_conflicts'], ['/health', 'workspace_ai_reservations'], ['/health', 'ai_billing_audit_log'], ['/health', 'ai_usage_events'],
+  ])('%s without %s', async (path, table) => {
+    tables = { ai_runs: [{ id: 'run-1', workspace_id: null }] };
+    expect((await call(path)).status).toBe(200);
+    unreadable = table;
+    expect((await call(path)).status).toBe(500);
+  });
+});
 
 describe('a typed amount', () => {
   it.each(['ADJUSTMENT', 'PURCHASE'])('of a credit (%s) is a positive number, else 400 and nothing is written', async (kind) => {

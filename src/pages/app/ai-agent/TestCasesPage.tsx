@@ -186,6 +186,11 @@ export default function TestCasesPage() {
         description: capped ? `${counts} ${capped}` : counts,
       });
     },
+    onError: (e: unknown) => {
+      // The tests that ran before the answer was lost are in the list.
+      invalidateAll();
+      toast({ title: t('aiAgent.adv.testCases.toast.errored'), description: labels.error(e), variant: 'destructive' });
+    },
   });
   const seedMut = useMutation({
     mutationFn: () => aiAgentApi.seedRecommendedTests(wsId!),

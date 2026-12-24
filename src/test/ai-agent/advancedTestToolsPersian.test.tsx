@@ -251,6 +251,19 @@ describe('Test cases in Persian', () => {
   });
 });
 
+it('"Run all" that got no answer says so, and shows the tests it did run', async () => {
+  mount(<TestCasesPage />, '/acme/ai-agent/test-cases', '/acme/ai-agent/test-cases');
+  await screen.findByText(CASE.name);
+  const T = fa.aiAgent.adv.testCases;
+  api.runBulkTests.mockRejectedValue(new Error('Failed to fetch'));
+  const listed = api.listTestRuns.mock.calls.length;
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: new RegExp(T.runAll) })); });
+  await waitFor(() => expect(toastSpy).toHaveBeenCalled());
+  expect(toastSpy.mock.calls[0][0]).toMatchObject({ title: T.toast.errored, variant: 'destructive' });
+  expect(toastWords()).toEqual([]);
+  await waitFor(() => expect(api.listTestRuns.mock.calls.length).toBeGreaterThan(listed));
+});
+
 describe('"Run all" with more tests than one request holds', () => {
   const press = async () => {
     enabledCases = 11;

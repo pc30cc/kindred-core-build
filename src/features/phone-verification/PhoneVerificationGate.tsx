@@ -8,6 +8,7 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from '@/i18n';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 import { Loader2, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { PhoneVerificationPurpose } from '@/lib/api';
 import { PhoneVerificationFlow } from './PhoneVerificationFlow';
@@ -41,7 +42,7 @@ export function PhoneVerificationGate({
   // `sms_verification`). Off, nothing is gated, and the server never requires
   // it either (server/services/phoneVerification).
   const { features } = useEdition();
-  const { data, isLoading, isError, refetch } = usePhoneVerificationStatus(ctx, features.smsVerification);
+  const { data, isLoading, isError, isFetching, refetch } = usePhoneVerificationStatus(ctx, features.smsVerification);
 
   if (!features.smsVerification) return <>{children}</>;
 
@@ -53,11 +54,15 @@ export function PhoneVerificationGate({
     );
   }
 
-  // Fail closed: an unreadable status never unlocks the surface.
-  if (isError) {
+  // Fail closed: a status never read does not unlock the surface. One read
+  // before stands while a later read fails (the server checks every write).
+  if (isError && !data) {
     return (
-      <div className="p-8 text-center text-sm text-muted-foreground">
-        {t('phoneVerification.errors.phone_verification_unavailable')}
+      <div className="space-y-3 p-8 text-center text-sm text-muted-foreground">
+        <p>{t('phoneVerification.errors.phone_verification_unavailable')}</p>
+        <Button variant="outline" size="sm" disabled={isFetching} onClick={() => { void refetch(); }}>
+          {t('common.retry')}
+        </Button>
       </div>
     );
   }

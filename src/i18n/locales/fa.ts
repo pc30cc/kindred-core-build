@@ -3373,6 +3373,7 @@ const fa: TranslationKeys = {
     phoneHint: 'قالب بین‌المللی همراه با کد کشور.',
     expiryDays: '{{days}} روز',
     expiryUnlimited: 'بدون انقضا (تا زمان تصمیم شما)',
+    expiryKeep: 'بدون تغییر ({{current}})',
     departmentCount: '{{count}} دپارتمان',
     noDepartments: 'بدون دپارتمان',
     noDepartmentsHint: 'برای دعوت اعضای مشتری‌محور ابتدا یک دپارتمان بسازید.',

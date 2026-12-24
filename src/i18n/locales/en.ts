@@ -3387,6 +3387,7 @@ const en = {
     phoneHint: 'International format with country code.',
     expiryDays: '{{days}} days',
     expiryUnlimited: 'No expiry (until you decide)',
+    expiryKeep: 'No change ({{current}})',
     departmentCount: '{{count}} departments',
     noDepartments: 'No departments',
     noDepartmentsHint: 'Create a department first to invite customer-facing members.',

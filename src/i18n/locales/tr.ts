@@ -3377,6 +3377,7 @@ const tr: TranslationKeys = {
     phoneHint: 'Ülke koduyla uluslararası biçim.',
     expiryDays: '{{days}} gün',
     expiryUnlimited: 'Süresiz (siz karar verene kadar)',
+    expiryKeep: 'Değişiklik yok ({{current}})',
     departmentCount: '{{count}} departman',
     noDepartments: 'Departman yok',
     noDepartmentsHint: 'Müşteriyle ilgilenen üye davet etmek için önce bir departman oluşturun.',

@@ -848,7 +848,8 @@ instead (below).
   Billing settings stay in Plans (`/admin/plans`), whose tabs follow
   `?tab=`; `?tab=assign&workspace=<id>` preselects the workspace to assign.
   The assign form shows the running plan and the new end, takes a length and
-  an end date, and asks first when the running period is cut or was paid for.
+  an end date, and asks first when the running period is cut or was paid for;
+  the plan dialog of Users asks the same (`src/pages/admin/assignPlanExpiry.ts`).
 - **Change trail.** The last tab lists who changed which money setting, with
   the old and new value of the changed fields (`recordAdminChange`,
   `server/services/auditLog.ts`): plans (`admin.plan.*`, assign and revoke

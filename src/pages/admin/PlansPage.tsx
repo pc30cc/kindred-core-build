@@ -39,7 +39,7 @@ import {
 import type { PlanRow, SubscriptionRow } from '@/hooks/usePlans';
 import { PRICING_GROUPS, pricingGroupOf, type PricingGroup } from '../../../shared/pricingGroup';
 import { adminAssignmentEnd, type AssignmentInterval } from '../../../shared/planAssignment';
-import { assignExpiresAt, endsEarlier, runningPeriod } from './assignPlanExpiry';
+import { assignExpiresAt, assignmentQuestion, paidPeriodWarnings, planName, runningPeriod, runningPeriodText } from './assignPlanExpiry';
 import { useAdminWorkspaces } from '@/hooks/useAdmin';
 import { fetchPlatformPublicConfig } from '@/lib/platformPublicConfig';
 import {
@@ -177,10 +177,6 @@ function statusLabel(t: (key: TranslationKey) => string, status: string | null |
   return label && label !== key ? label : status;
 }
 
-/** A plan's name in the admin's language (its own translations), else its base name. */
-function planName(plan: { name?: string | null; localized?: Record<string, { name?: string | null } | null | undefined> | null } | null | undefined, locale: string): string {
-  return plan?.localized?.[locale]?.name?.trim() || plan?.name || '—';
-}
 
 /** A capability's name and description in the admin's language (src/lib/capability-i18n.ts). */
 const capName = (cap: CapabilityDefinition, locale: string) => capabilityLabel(cap.key, locale, cap.label);
@@ -2335,13 +2331,11 @@ export default function AdminPlansPage() {
   // The assign form: the period it would replace, and the one it would open.
   const dateText = (d: Date) => d.toLocaleDateString(locale);
   const assignSub = subList.find((sub) => sub.workspace_id === assignForm.workspaceId);
-  const runningIsFree = Boolean(assignSub?.plan_id && planById.get(assignSub.plan_id)?.is_free);
+  const isOnFree = (sub: AdminSubscription | undefined) => Boolean(sub?.plan_id && planById.get(sub.plan_id)?.is_free);
+  const runningIsFree = isOnFree(assignSub);
   const running = runningPeriod(assignSub, runningIsFree);
-  const runningText = !running || !assignSub
-    ? t('admin.plans.assign.noneRunning')
-    : running.end
-      ? t('admin.plans.assign.running', { plan: subPlanName(assignSub), end: dateText(running.end) })
-      : t('admin.plans.assign.runningOpen', { plan: subPlanName(assignSub) });
+  const runningPlan = assignSub ? subPlanName(assignSub) : '';
+  const runningText = runningPeriodText(t, locale, running, runningPlan);
   const chosenEnd = assignExpiresAt(assignForm.endsOn, null);
   const newEnd = chosenEnd ? new Date(chosenEnd) : adminAssignmentEnd(new Date(), assignForm.interval);
   const newEndPassed = !(newEnd.getTime() > Date.now());
@@ -2355,18 +2349,12 @@ export default function AdminPlansPage() {
       interval: assignForm.interval,
       expiresAt: chosenEnd,
     };
-    const warnings = [
-      ...(subscriptions === undefined ? [t('admin.plans.assign.unknown')] : []),
-      ...(endsEarlier(running, runningIsFree, newEnd) ? [t('admin.plans.assign.confirmEarlier')] : []),
-      ...(running?.paid ? [t('admin.plans.assign.confirmPaid')] : []),
-    ];
-    if (!warnings.length) return void runAssign(assignment);
-    const plan = planById.get(assignment.planId);
-    const question = [
-      ...(running ? [runningText] : []),
-      t('admin.plans.assign.confirmNew', { plan: planName(plan, locale), end: dateText(newEnd) }),
-    ].join(' ');
-    setPending({ kind: 'assign', assignment, question, warnings });
+    const ask = assignmentQuestion(t, locale, {
+      known: subscriptions !== undefined, running, runningIsFree, runningPlan,
+      newPlan: planName(planById.get(assignment.planId), locale), newEnd,
+    });
+    if (!ask) return void runAssign(assignment);
+    setPending({ kind: 'assign', assignment, ...ask });
   }
 
   async function runAssign(assignment: Assignment) {
@@ -2778,7 +2766,13 @@ export default function AdminPlansPage() {
                 ? confirmShown.question
                 : ''
         }
-        warnings={confirmShown?.kind === 'assign' ? confirmShown.warnings : []}
+        warnings={
+          confirmShown?.kind === 'assign'
+            ? confirmShown.warnings
+            : confirmShown?.kind === 'revoke'
+              ? paidPeriodWarnings(t, runningPeriod(confirmShown.sub, isOnFree(confirmShown.sub)))
+              : []
+        }
         destructive
         onConfirm={confirmPending}
       />

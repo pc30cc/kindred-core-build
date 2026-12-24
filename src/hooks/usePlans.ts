@@ -220,9 +220,11 @@ export function useRevokePlan() {
   });
 }
 
-export function useAdminSubscriptions() {
+/** Every workspace's subscription, whole; `enabled` false waits with the read. */
+export function useAdminSubscriptions({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ['admin-subscriptions'],
+    enabled,
     queryFn: async () => {
       const { subscriptions } = await plansFetch<{ subscriptions: SubscriptionRow[] }>('/api/plans/admin/subscriptions');
       return subscriptions ?? [];

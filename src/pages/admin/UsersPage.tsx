@@ -40,7 +40,7 @@ import {
   useAdminProfiles, useAdminProfileCount, useAdminUserDetail,
   useAdminUserRoles, useAssignRole, useRemoveRole, adminFetch } from '@/hooks/useAdmin';
 import type { AdminPhoneStatusFilter } from '@/hooks/useAdmin';
-import { useAdminPlans, useAssignPlan, useRevokePlan, useWorkspacePlan } from '@/hooks/usePlans';
+import { useAdminPlans, useAdminSubscriptions, useAssignPlan, useRevokePlan, useWorkspacePlan } from '@/hooks/usePlans';
 import { usePanelLanguages } from '@/hooks/usePlatformRegion';
 import {
   adminSendResetLink, adminChangePassword, adminBlockUser, adminGetUserStatus, adminImpersonateUser,
@@ -62,7 +62,10 @@ import { cn } from '@/lib/utils';
 import { copyText } from '@/lib/clipboard';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import UserBillingAccountsCard from '@/components/admin/UserBillingAccountsCard';
-import { assignExpiresAt, assignExpiryPrefill, type ExpiryPrefill } from './assignPlanExpiry';
+import {
+  assignExpiresAt, assignExpiryPrefill, assignmentQuestion, paidPeriodWarnings, planName, runningPeriod, runningPeriodText, type ExpiryPrefill,
+} from './assignPlanExpiry';
+import { adminAssignmentEnd } from '../../../shared/planAssignment';
 import {
   ConfirmDialog, Field, HeaderFigure, PlanFigure, Section, SettingRow, StatusPill, SummaryCard,
   WorkspaceBadge, type Tone,
@@ -1444,7 +1447,7 @@ function LoginHistoryCard({ email, className }: { email: string; className?: str
 
 /* ─── One workspace with its plan ─── */
 function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: string; slug: string; role: string; logo_url?: string | null } }) {
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
   const label = useLabel();
   const { data: planData, isLoading, isError, refetch } = useWorkspacePlan(workspace.id);
   const { data: allPlans } = useAdminPlans();
@@ -1456,10 +1459,26 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
   const [expiryPrefill, setExpiryPrefill] = useState<ExpiryPrefill | null>(null);
+  /** An assignment waiting for the admin's answer; `asking` false keeps the text while the dialog closes. */
+  const [ask, setAsk] = useState({ asking: false, question: '', warnings: [] as string[] });
 
   const sub = planData?.subscription;
   const plan = planData?.plan;
   const hasActiveSub = !!sub && ['active', 'trialing'].includes(sub.status || '');
+
+  // What an assignment or a revoke replaces, as on Super Admin → Plans: the
+  // admin list says whether the period was paid for, which the card's own
+  // read (a member may see it) does not.
+  const { data: subscriptions, isLoading: subscriptionsLoading } = useAdminSubscriptions({ enabled: dialogOpen || revokeOpen });
+  const runningSub = subscriptions?.find((row) => row.workspace_id === workspace.id);
+  const planById = (id: string | null | undefined) => allPlans?.find((pl) => pl.id === id);
+  const runningIsFree = Boolean(planById(runningSub?.plan_id)?.is_free);
+  const running = runningPeriod(runningSub, runningIsFree);
+  const runningPlan = planName(planById(runningSub?.plan_id) ?? runningSub?.billing_plans, locale);
+  const chosenEnd = assignExpiresAt(expiresAt, expiryPrefill);
+  // Without a date, the server's default: one month on.
+  const newEnd = chosenEnd ? new Date(chosenEnd) : adminAssignmentEnd(new Date(), 'monthly');
+  const newEndPassed = !(newEnd.getTime() > Date.now());
 
   const openDialog = () => {
     setSelectedPlanId(plan?.id || '');
@@ -1472,14 +1491,20 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
     setDialogOpen(true);
   };
 
-  const handleSave = async () => {
-    if (!selectedPlanId) return;
+  /** Asks first when the assignment would cut a running period, or replace one the customer paid for. */
+  const handleSave = () => {
+    if (!selectedPlanId || newEndPassed) return;
+    const question = assignmentQuestion(t, locale, {
+      known: subscriptions !== undefined, running, runningIsFree, runningPlan,
+      newPlan: planName(planById(selectedPlanId), locale), newEnd,
+    });
+    if (question) setAsk({ asking: true, ...question });
+    else void runAssign();
+  };
+
+  const runAssign = async () => {
     try {
-      await assignPlan.mutateAsync({
-        workspaceId: workspace.id,
-        planId: selectedPlanId,
-        expiresAt: assignExpiresAt(expiresAt, expiryPrefill),
-      });
+      await assignPlan.mutateAsync({ workspaceId: workspace.id, planId: selectedPlanId, expiresAt: chosenEnd });
       toast.success(t('admin.users.planAssigned'));
       setDialogOpen(false);
     } catch (err) {
@@ -1589,8 +1614,19 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
         onOpenChange={setRevokeOpen}
         title={t('admin.users.revokeConfirmTitle')}
         description={t('admin.users.revokeConfirm')}
+        warnings={!subscriptions && !subscriptionsLoading ? [t('admin.plans.assign.unknown')] : paidPeriodWarnings(t, running)}
         destructive
         onConfirm={handleRevoke}
+      />
+
+      <ConfirmDialog
+        open={ask.asking}
+        onOpenChange={(open) => { if (!open) setAsk((a) => ({ ...a, asking: false })); }}
+        title={t('admin.plans.assign.confirmTitle')}
+        description={ask.question}
+        warnings={ask.warnings}
+        destructive
+        onConfirm={() => void runAssign()}
       />
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
@@ -1617,10 +1653,18 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
               <label className="text-xs font-medium text-muted-foreground">{t('admin.users.expiresAt')}</label>
               <Input type="date" dir="ltr" value={expiresAt} onChange={e => setExpiresAt(e.target.value)} />
             </div>
+            <div className="space-y-1 text-xs text-muted-foreground">
+              {subscriptions
+                ? <p>{runningPeriodText(t, locale, running, runningPlan)}</p>
+                : !subscriptionsLoading && <p className="text-destructive">{t('admin.plans.assign.unknown')}</p>}
+              {newEndPassed
+                ? <p className="text-destructive">{t('admin.plans.assign.endPassed')}</p>
+                : <p>{t('admin.plans.assign.newEnd', { end: newEnd.toLocaleDateString(locale) })}</p>}
+            </div>
           </div>
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setDialogOpen(false)}>{t('admin.users.cancel')}</Button>
-            <Button onClick={handleSave} disabled={!selectedPlanId || assignPlan.isPending}>
+            <Button onClick={handleSave} disabled={!selectedPlanId || newEndPassed || subscriptionsLoading || assignPlan.isPending}>
               {assignPlan.isPending && <Loader2 className="h-4 w-4 animate-spin me-2" />}
               {t('admin.users.save')}
             </Button>

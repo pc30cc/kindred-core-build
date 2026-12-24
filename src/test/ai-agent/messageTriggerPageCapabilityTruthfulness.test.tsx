@@ -276,8 +276,8 @@ describe('TriggersPage — rule list runtime-capability truthfulness (Follow-up 
   });
 });
 
-describe('TriggersPage — Test button surfaces the truthful dry-run note (Follow-up 9G.1)', () => {
-  it('does not execute a side effect and shows the API-provided note verbatim via toast', async () => {
+describe('TriggersPage — Test button says truthfully what the dry run found (Follow-up 9G.1)', () => {
+  it('does not execute a side effect and says in its own words what the test found', async () => {
     listMessageTriggers.mockResolvedValue({ items: [triggerRow({ id: 't-test', name: 'Testable rule' })] });
     testMessageTrigger.mockResolvedValue({
       ok: true, dryRun: true, runtimeExecutionEnabled: true, eventRuntimeEnabled: true, actionRuntimeEnabled: true,
@@ -289,6 +289,10 @@ describe('TriggersPage — Test button surfaces the truthful dry-run note (Follo
     const beaker = within(card!).getAllByRole('button')[0]; // [beaker, pencil, trash]
     fireEvent.click(beaker);
     await waitFor(() => expect(testMessageTrigger).toHaveBeenCalledWith('t-test'));
+    // The server's note is English; the panel says it in its own language.
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      description: 'This rule works: its event and its action both run in chats. The test sends nothing.',
+    })));
   });
 });
 

@@ -128,7 +128,7 @@ export default function TrainPage({ embedded = false }: { embedded?: boolean }) 
   const typeText = (sourceType: string) => fromMap(TYPE_LABEL, sourceType) ?? sourceType;
   /** A model or provider name; the server's "noop" means there is none. */
   const indexValue = (value: string) => (
-    value === 'noop' ? t('aiAgent.train.index.none') : <span className="font-mono" dir="ltr">{value}</span>
+    value === 'noop' ? t('aiAgent.train.index.none') : <span className="font-mono" dir="ltr" data-latin-digits="">{value}</span>
   );
 
   if (overview.isLoading || workspaceLoading) {

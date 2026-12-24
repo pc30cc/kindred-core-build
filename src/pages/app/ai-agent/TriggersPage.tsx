@@ -86,8 +86,14 @@ export default function MessageTriggersPage() {
   async function test(rule: MessageTriggerRecord) {
     try {
       const r = await aiAgentApi.testMessageTrigger(rule.id);
-      // The note is the server's own text, shown as it comes.
-      toast({ title: t('aiAgent.triggers.toast.dryRun'), description: r.note });
+      const live = r.eventRuntimeEnabled && r.actionRuntimeEnabled;
+      toast({
+        title: t('aiAgent.triggers.toast.dryRun'),
+        description: live ? t('aiAgent.triggers.toast.dryRunLive')
+          : r.actionRuntimeEnabled ? t('aiAgent.triggers.toast.dryRunEvent')
+            : r.eventRuntimeEnabled ? t('aiAgent.triggers.toast.dryRunAction')
+              : t('aiAgent.triggers.toast.dryRunNeither'),
+      });
     } catch (e) { toast({ title: t('aiAgent.triggers.toast.testFailed'), description: messageOf(e), variant: 'destructive' }); }
   }
 

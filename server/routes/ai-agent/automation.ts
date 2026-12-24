@@ -10,7 +10,8 @@ import { z } from 'zod';
 import { boundedArray } from '../../lib/boundedZod.js';
 import { getServiceClient } from '../../supabase.js';
 import { detectTopics } from '../../services/ai-agent/topics/detector.js';
-import { DEFAULT_TOPICS } from '../../services/ai-agent/topics/defaults.js';
+import { defaultTopics } from '../../services/ai-agent/topics/defaults.js';
+import { loadWorkspaceDefaultLocale } from '../../services/ai-agent/replyLanguage.js';
 import { lowerCaseText } from '../../lib/lowerCase.js';
 import { cutText } from '../../../shared/cutText.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
@@ -347,7 +348,7 @@ automationRouter.post('/topics/seed-defaults', async (req: Request, res: Respons
   const sb = getServiceClient(config);
   const { data: existing } = await sb.from('ai_agent_topics').select('slug').eq('workspace_id', workspaceId);
   const have = new Set((existing || []).map((r: { slug: string }) => r.slug));
-  const toInsert = DEFAULT_TOPICS.filter((t) => !have.has(t.slug)).map((t) => ({
+  const toInsert = defaultTopics(await loadWorkspaceDefaultLocale(config, workspaceId)).filter((t) => !have.has(t.slug)).map((t) => ({
     workspace_id: workspaceId,
     name: t.name,
     description: t.description,

@@ -552,7 +552,7 @@ export default function AiBillingPage() {
                 {(pricing.rateCards || []).slice(0, 40).map((c: any) => (
                   <TableRow key={c.id}>
                     <TableCell data-label={t('aiBilling.provider')} className="font-medium"><bdi dir="ltr">{c.provider}</bdi></TableCell>
-                    <TableCell data-primary data-label={t('aiBilling.model')} className="text-sm max-md:[overflow-wrap:anywhere]"><bdi dir="ltr" className="font-mono">{c.model_key}</bdi></TableCell>
+                    <TableCell data-primary data-label={t('aiBilling.model')} className="text-sm max-md:[overflow-wrap:anywhere]"><bdi dir="ltr" data-latin-digits="" className="font-mono">{c.model_key}</bdi></TableCell>
                     <TableCell data-label={t('aiBilling.version')} className="tabular-nums">{nf(c.version)}</TableCell>
                     <TableCell data-label={t('aiBilling.components')} className="text-sm md:min-w-[260px] max-md:!flex-col max-md:!items-stretch max-md:!gap-1.5">
                       <div className="flex w-full flex-col gap-1.5">
@@ -572,7 +572,11 @@ export default function AiBillingPage() {
                                     ? t('aiBilling.componentInput')
                                     : k.component_type === 'OUTPUT_TOKENS'
                                       ? t('aiBilling.componentOutput')
-                                      : k.component_type}
+                                      : k.component_type === 'CACHED_INPUT_TOKENS'
+                                        ? t('aiBilling.componentCachedInput')
+                                        : k.component_type === 'EMBEDDING_TOKENS'
+                                          ? t('aiBilling.componentEmbedding')
+                                          : k.component_type}
                                 </Badge>
                                 <span className="text-xs text-muted-foreground">{t('aiBilling.perMillionTitle')}</span>
                               </div>
@@ -638,7 +642,7 @@ export default function AiBillingPage() {
                 {(coverage?.runtimePaths || []).map((p: any) => (
                   <TableRow key={`${p.provider}/${p.model}`}>
                     <TableCell data-label={t('aiBilling.provider')} className="font-medium"><bdi dir="ltr">{p.provider}</bdi></TableCell>
-                    <TableCell data-primary data-label={t('aiBilling.model')} className="text-sm max-md:[overflow-wrap:anywhere]"><bdi dir="ltr" className="font-mono">{p.model}</bdi></TableCell>
+                    <TableCell data-primary data-label={t('aiBilling.model')} className="text-sm max-md:[overflow-wrap:anywhere]"><bdi dir="ltr" data-latin-digits="" className="font-mono">{p.model}</bdi></TableCell>
                     <TableCell data-label={t('aiBilling.discoverySource')} className="text-sm text-muted-foreground"><bdi dir="ltr">{p.source}</bdi></TableCell>
                     <TableCell data-label={t('aiBilling.priced')}>
                       <StatusPill tone={p.priced ? 'success' : 'danger'} icon={p.priced ? CheckCircle2 : AlertTriangle}>
@@ -679,7 +683,7 @@ export default function AiBillingPage() {
                     <TableCell data-label={t('aiBilling.entryPoint')} className="text-sm">
                       {entryPoint(r.entry_point)}
                     </TableCell>
-                    <TableCell data-label={t('aiBilling.model')} className="text-sm max-md:[overflow-wrap:anywhere]"><bdi dir="ltr" className="font-mono">{txt(r.primary_model)}</bdi></TableCell>
+                    <TableCell data-label={t('aiBilling.model')} className="text-sm max-md:[overflow-wrap:anywhere]"><bdi dir="ltr" data-latin-digits="" className="font-mono">{txt(r.primary_model)}</bdi></TableCell>
                     <TableCell data-label={t('aiBilling.status')}><Badge variant="outline" className="font-mono text-[11px]">{txt(r.status)}</Badge></TableCell>
                     <TableCell data-label={t('aiBilling.quality')}>
                       <StatusPill tone={r.billing_quality === 'UNRESOLVED' ? 'danger' : r.billing_quality === 'ESTIMATED' ? 'warning' : 'success'}>

@@ -9,6 +9,7 @@ import { useQuery, useMutation } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useTranslation } from '@/i18n';
+import { formatDate } from '@/lib/date';
 import { aiAgentApi, type OperatorAssistAnalytics } from '@/lib/ai-agent-api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -28,6 +29,9 @@ import { ArtChartLegend } from '@/themes/art/charts/ArtChartLegend';
 import { ArtBarList } from '@/themes/art/charts/ArtBarList';
 
 type Range = '7d' | '30d' | '90d';
+
+/** A day of the trend (YYYY-MM-DD) as the panel writes dates; noon, so no clock moves it. */
+const dayText = (day: string) => formatDate(`${day}T12:00:00`);
 
 function pct(n: number) { return `${Math.round(n * 100)}%`; }
 
@@ -230,9 +234,9 @@ export default function OperatorAssistAnalyticsPage() {
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={a.by_day}>
                     <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
-                    <XAxis dataKey="day" tick={{ fontSize: 11 }} />
+                    <XAxis dataKey="day" tick={{ fontSize: 11 }} tickFormatter={dayText} />
                     <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                    <Tooltip />
+                    <Tooltip labelFormatter={dayText} />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
                     <Line type="monotone" dataKey="suggestions" name={t('aiAgent.assistAnalytics.dailyTrend.seriesSuggestions')} stroke="hsl(var(--primary))" strokeWidth={2} dot={false} />
                     <Line type="monotone" dataKey="positive" name={t('aiAgent.assistAnalytics.summary.positive')} stroke="hsl(var(--success, 142 71% 45%))" strokeWidth={2} dot={false} />

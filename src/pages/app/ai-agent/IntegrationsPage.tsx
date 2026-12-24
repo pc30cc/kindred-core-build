@@ -276,7 +276,6 @@ export default function IntegrationsPage() {
         <CardContent className="space-y-2 text-sm">
           <p>• {t('aiAgent.integrations.security.credentials')}</p>
           <p>• {t('aiAgent.integrations.security.highRisk')}</p>
-          <p>• {withSlot(t('aiAgent.integrations.security.runtime'), 'flag', <code dir="ltr" className="px-1 py-0.5 rounded bg-muted text-xs">AI_AGENT_MCP_TEST_ENABLED=1</code>)}</p>
           <p>• {t('aiAgent.integrations.security.roles')}</p>
         </CardContent>
       </Card>

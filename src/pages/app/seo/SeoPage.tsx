@@ -506,7 +506,7 @@ function SeoDashboard({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6 flex-1">
+        <div className="grid grow basis-full grid-cols-2 gap-4 sm:basis-0 sm:grid-cols-3 lg:grid-cols-6">
           <StatCard label={t('seo.summary.seoScore')} value={<ScoreRing score={crawl.score} />} />
           <StatCard label={t('seo.summary.lastCrawl')} value={crawl.finished_at ? <span className="whitespace-nowrap text-base">{new Date(crawl.finished_at).toLocaleDateString()}</span> : t('seo.summary.never')} />
           <StatCard label={t('seo.summary.pagesCrawled')} value={crawl.pages_crawled} />
@@ -1813,7 +1813,7 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
               className="mt-3"
               locale={art.locale}
               n={1}
-              items={topKeywords.map((k) => ({ key: k.keyword, label: k.keyword, title: k.keyword, labelDir: 'auto' as const, value: k.volume, display: art.compact(k.volume) }))}
+              items={topKeywords.map((k) => ({ key: k.keyword, label: <span data-latin-digits="">{k.keyword}</span>, title: k.keyword, labelDir: 'auto' as const, value: k.volume, display: art.compact(k.volume) }))}
             />
           ) : (
           <div className="h-[220px] w-full" dir="ltr">
@@ -1855,7 +1855,7 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
             {results.map((r) => (
               <TableRow key={r.id}>
                 <TableCell className="max-w-xs truncate font-medium">
-                  {r.keyword}
+                  <span data-latin-digits="">{r.keyword}</span>
                   {r.is_seed && <Badge variant="outline" className="ms-2 text-[9px]">{t('seo.keywords.seedBadge')}</Badge>}
                 </TableCell>
                 <TableCell>{r.search_volume?.toLocaleString() ?? '—'}</TableCell>
@@ -2055,7 +2055,7 @@ function RankTrackingTab({ workspaceId, siteId }: { workspaceId: string; siteId:
             {keywords.map((k) => (
               <Fragment key={k.id}>
                 <TableRow className="cursor-pointer" onClick={() => setExpandedId(expandedId === k.id ? null : k.id)}>
-                  <TableCell className="font-medium">{k.keyword}</TableCell>
+                  <TableCell data-latin-digits="" className="font-medium">{k.keyword}</TableCell>
                   <TableCell>
                     <Badge variant="outline" className={`text-[10px] ${positionBadgeClass(k.last_position)}`}>
                       {k.last_position ?? (k.last_checked_at ? t('seo.rankTracking.notRanked') : '—')}
@@ -2235,7 +2235,7 @@ function RankTrackingOverviewTab({ workspaceId, siteId }: { workspaceId: string;
                   const DeltaIcon = moverDeltaIcon(m.delta);
                   return (
                     <TableRow key={m.keywordId}>
-                      <TableCell className="font-medium">{m.keyword}</TableCell>
+                      <TableCell data-latin-digits="" className="font-medium">{m.keyword}</TableCell>
                       <TableCell className="text-end tabular-nums text-muted-foreground">{m.previousPosition ?? '—'}</TableCell>
                       <TableCell className="text-end tabular-nums">{m.currentPosition ?? '—'}</TableCell>
                       <TableCell className={`text-end tabular-nums ${moverDeltaClass(m.delta)}`}>

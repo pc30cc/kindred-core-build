@@ -334,6 +334,14 @@ describe('the SEO pages', () => {
     expect(figures(history.newIssues, history.resolvedIssues, history.persistentIssues)).toEqual(['—', '—', '—']);
   });
 
+  it('on a phone the figures take the width, and "run again" its own line', async () => {
+    open('site-audit/overview');
+    const button = await screen.findByRole('button', { name: en.seo.runAgain });
+    const tiles = screen.getByText(en.seo.summary.seoScore).closest('.grid')!;
+    expect(tiles.parentElement).toBe(button.closest('.flex-wrap'));
+    expect(tiles.className).toMatch(/(^| )basis-full .*sm:basis-0/);
+  });
+
   it("a keyword's history that was not read is not an empty one", async () => {
     h.tracked = 1;
     h.refuse.add('checks');

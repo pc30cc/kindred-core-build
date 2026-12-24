@@ -631,7 +631,7 @@ function MiniRankedList({
             n={1}
             items={rows.map((r) => ({
               key: r.keys[0],
-              label: prettyUrl(r.keys[0]),
+              label: <span data-latin-digits="">{prettyUrl(r.keys[0])}</span>,
               title: prettyUrl(r.keys[0]),
               labelDir: isAddress(r.keys[0]) ? 'ltr' as const : 'auto' as const,
               value: r.clicks,
@@ -642,7 +642,7 @@ function MiniRankedList({
           <div className="space-y-1.5">
             {rows.map((r) => (
               <div key={r.keys[0]} className="flex items-center justify-between gap-3 py-1 text-sm">
-                <span {...(isAddress(r.keys[0]) ? ADDRESS : undefined)} className="truncate text-foreground">{prettyUrl(r.keys[0])}</span>
+                <span data-latin-digits="" {...(isAddress(r.keys[0]) ? ADDRESS : undefined)} className="truncate text-foreground">{prettyUrl(r.keys[0])}</span>
                 <span className="shrink-0 tabular-nums text-muted-foreground">{formatCompact(r.clicks)}</span>
               </div>
             ))}
@@ -748,7 +748,7 @@ function GscDimensionPage({
               <TableBody>
                 {rows.map((r) => (
                   <TableRow key={r.keys[0]}>
-                    <TableCell {...(dimension === 'page' ? ADDRESS : undefined)} className={`max-w-[420px] truncate font-medium ${dimension === 'page' ? 'rtl:text-end' : ''}`} title={prettyUrl(r.keys[0])}>{prettyUrl(r.keys[0])}</TableCell>
+                    <TableCell data-latin-digits="" {...(dimension === 'page' ? ADDRESS : undefined)} className={`max-w-[420px] truncate font-medium ${dimension === 'page' ? 'rtl:text-end' : ''}`} title={prettyUrl(r.keys[0])}>{prettyUrl(r.keys[0])}</TableCell>
                     <TableCell className="text-end tabular-nums">{formatCompact(r.clicks)}</TableCell>
                     <TableCell className="text-end tabular-nums">{formatCompact(r.impressions)}</TableCell>
                     <TableCell className="text-end tabular-nums">{formatCtr(r.ctr)}</TableCell>

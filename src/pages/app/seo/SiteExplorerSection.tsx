@@ -748,7 +748,7 @@ function ExplorerKeywordsView({ workspaceId, domain }: { workspaceId: string; do
                   <TableBody>
                     {resultsQuery.data.results.map((k) => (
                       <TableRow key={k.id}>
-                        <TableCell className="max-w-[260px] truncate font-medium" title={k.keyword}>{k.keyword}</TableCell>
+                        <TableCell data-latin-digits="" className="max-w-[260px] truncate font-medium" title={k.keyword}>{k.keyword}</TableCell>
                         <TableCell className="text-end tabular-nums">{k.search_volume ?? '—'}</TableCell>
                         <TableCell className="text-end tabular-nums">
                           <Badge variant="outline" className="tabular-nums">{k.position ?? '—'}</Badge>

@@ -140,6 +140,7 @@ describe('a phone, which shows the list or the thread', () => {
     openFrom('ana', async () => (down ? new Response('{}', { status: 500 }) : list()));
     await screen.findByText('inbox.colleaguesLoadFailed');
     expect([hidden('list'), hidden('thread')]).toEqual([false, true]);
+    expect(container.querySelector('[data-inbox="list-count"]')!.textContent).toBe('—');
     down = false;
     fireEvent.click(screen.getByText('common.retry'));
     await waitFor(() => expect(shown()).toHaveLength(PAGE));

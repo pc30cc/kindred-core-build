@@ -251,7 +251,7 @@ export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
             <Users data-inbox="list-icon" className="w-[18px] h-[18px] text-primary" />
             <h2 className="text-[15px] font-bold text-foreground">{t('inbox.colleagues') || 'Colleagues'}</h2>
             <span data-inbox="list-count" className="text-[11px] bg-primary/15 text-primary px-1.5 py-0.5 rounded-full font-semibold tabular-nums">
-              {colleagues.length}
+              {dirData ? colleagues.length : '—'}
             </span>
           </div>
           <div data-inbox="search" className="relative">

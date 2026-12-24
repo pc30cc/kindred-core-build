@@ -32,7 +32,7 @@ vi.mock('@/hooks/useWorkspaceRole', async (original) => ({
   useWorkspaceRole: () => role.value,
 }));
 vi.mock('@/hooks/useWorkspaceSections', () => ({
-  useWorkspaceSections: () => ({ visible: () => true, roleKnown: true, ready: true, workspaceId: 'ws-1' }),
+  useWorkspaceSections: () => ({ visible: () => true, roleKnown: role.value.data !== undefined, ready: true, workspaceId: 'ws-1' }),
 }));
 vi.mock('@/hooks/usePlatformRegion', () => ({ usePlatformRegion: () => ({ allowedLocales: ['en'], canSwitchLanguage: false }), usePanelLanguages: () => ({ locales: ['en'], switcher: false }) }));
 vi.mock('@/hooks/useKnowledgeBase', async (original) => ({
@@ -140,6 +140,16 @@ describe('a page whose reads failed', () => {
     const text = (container.textContent ?? '').replace(en.dashboard.activitySubtitle, '');
     expect(text).not.toMatch(/\d/);
     expect(text).not.toContain('∞');
+  });
+
+  it('dashboard: conversations that wait for the role read the role again', async () => {
+    const refetch = vi.fn();
+    role.value = { data: undefined, isError: true, refetch };
+    const { default: Dashboard } = await import('@/pages/app/OverviewPage');
+    mount(<Dashboard />);
+    await waitFor(() => expect(screen.getAllByText(loadFailed)).toHaveLength(3));
+    for (const again of screen.getAllByRole('button', { name: en.common.retry })) fireEvent.click(again);
+    expect(refetch).toHaveBeenCalledTimes(2);
   });
 
   it('contact: neither "no conversations" nor "no calls", and no source is named', async () => {

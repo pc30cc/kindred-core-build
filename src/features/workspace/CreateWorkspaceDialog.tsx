@@ -15,6 +15,7 @@ import { useTranslation } from '@/i18n';
 import { readableError } from '@/lib/errorText';
 import { cn } from '@/lib/utils';
 import { isDomainRefusal, settingsErrorMessage } from '@/lib/settingsErrors';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useWorkspaceCapacity } from './useWorkspaceCapacity';
 
 interface CreateWorkspaceDialogProps {
@@ -36,7 +37,7 @@ export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: Creat
 
   // Plan capacity is resolved server-side (max_workspaces is an
   // account-level cap enforced at creation), so the dialog only mirrors it.
-  const { data: capacity, isLoading: capacityLoading } = useWorkspaceCapacity(open);
+  const { data: capacity, isLoading: capacityLoading, refetch: readCapacityAgain } = useWorkspaceCapacity(open);
 
   const locked = capacity ? !capacity.canCreate : false;
   // A member who joined by invitation has no account a workspace could belong to.
@@ -123,7 +124,7 @@ export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: Creat
               </>
             ) : (
               // Not read: the server still decides when the workspace is created.
-              <p className="text-[12px] text-muted-foreground">{t('common.loadFailed')}</p>
+              <LoadFailed compact title={t('common.loadFailed')} onRetry={readCapacityAgain} />
             )}
           </div>}
         </div>

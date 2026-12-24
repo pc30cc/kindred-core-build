@@ -60,7 +60,7 @@ describe('the open "new workspace" dialog', () => {
     open(404);
     await screen.findByText(en.workspaceCreate.ownerOnlyTitle);
     expect(screen.queryByLabelText(en.workspaceCreate.nameLabel)).toBeNull();
-    expect(screen.queryByText(en.workspaceCreate.checking)).toBeNull();
+    expect(screen.queryByText(en.common.loadFailed)).toBeNull();
   });
 
   it('says so when the account could not be read', async () => {
@@ -68,6 +68,9 @@ describe('the open "new workspace" dialog', () => {
     fireEvent.change(await screen.findByLabelText(en.workspaceCreate.nameLabel), { target: { value: 'Acme' } });
     const submit = screen.getByRole('button', { name: en.workspaceCreate.submit }) as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false));
+    // The plan's usage beside it was not read either: said, with its own retry.
+    expect(screen.getByText(en.common.loadFailed)).toBeTruthy();
+    expect(screen.getByRole('button', { name: en.common.retry })).toBeTruthy();
     fireEvent.click(submit);
     await waitFor(() => expect(toastError).toHaveBeenCalledWith(en.workspaceCreate.failed));
   });

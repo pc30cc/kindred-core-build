@@ -3400,7 +3400,6 @@ const tr: TranslationKeys = {
     limitTitle: 'Planınızın çalışma alanı sınırına ulaştınız',
     limitDesc: 'Mevcut planınız {limit} çalışma alanına izin veriyor ve zaten {used} tane var. Daha fazlası için planınızı yükseltin.',
     upgrade: 'Planı yükselt',
-    checking: 'Planınız kontrol ediliyor…',
   },
   invite: {
     invitedBy: 'Davet eden',

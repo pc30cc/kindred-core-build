@@ -3411,7 +3411,6 @@ const en = {
     limitTitle: 'Your plan\u2019s workspace limit is reached',
     limitDesc: 'Your current plan allows {limit} workspace(s) and you already have {used}. Upgrade your plan to create more.',
     upgrade: 'Upgrade plan',
-    checking: 'Checking your plan\u2026',
   },
   invite: {
     invitedBy: 'Invited by',

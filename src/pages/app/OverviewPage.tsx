@@ -102,6 +102,10 @@ export default function OverviewPage() {
   // without one get 403 from its routes.
   const conversationList = useConversations(inboxOk && sections.roleKnown ? workspace?.id : undefined);
   const conversations = conversationList.data;
+  const roleRead = useWorkspaceRole(workspace?.id);
+  const wsRole = roleRead.data;
+  /** The conversations wait for the role: one that failed is read again first. */
+  const conversationsRead = sections.roleKnown ? conversationList : roleRead;
   const visitorsInPlan = sections.visible('visitors');
   const contactsInPlan = sections.visible('contacts');
   const { data: visitors } = useOnlineVisitors(visitorsInPlan ? workspace?.id : undefined);
@@ -136,7 +140,6 @@ export default function OverviewPage() {
       }),
     [teamData, memberById],
   );
-  const { data: wsRole } = useWorkspaceRole(workspace?.id);
   // Operators (agents/viewers) never see plan, billing or onboarding surfaces.
   const canSeeBilling = isWorkspaceAdmin(wsRole);
   // The plan card reads the same effective snapshot every gate reads
@@ -406,7 +409,7 @@ export default function OverviewPage() {
           </div>
           <div className="relative h-[240px] w-full" dir="ltr">
             {!conversations ? (
-              <ReadPending query={conversationList} skeleton={<Skeleton className="h-full w-full rounded-xl" />} />
+              <ReadPending query={conversationsRead} skeleton={<Skeleton className="h-full w-full rounded-xl" />} />
             ) : art ? (
               <ArtColumns
                 kit={art}
@@ -566,7 +569,7 @@ export default function OverviewPage() {
             </Link>
           </div>
           {!conversations ? (
-            <ReadPending query={conversationList} skeleton={<IdentityListSkeleton rows={5} avatarClassName="h-8 w-8" />} />
+            <ReadPending query={conversationsRead} skeleton={<IdentityListSkeleton rows={5} avatarClassName="h-8 w-8" />} />
           ) : recent.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 px-5 py-12 text-center">
               <MessageSquare className="h-7 w-7 text-muted-foreground/50" />

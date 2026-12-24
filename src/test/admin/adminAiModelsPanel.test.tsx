@@ -305,6 +305,21 @@ function latinOutsideIslands(root: HTMLElement): string[] {
   return out;
 }
 
+it('a price typed on a Persian keyboard is previewed and published as the figure it is', async () => {
+  current = overview('iran');
+  renderPanel('fa');
+  await openTab(fa.adminAiModels.tabs.models);
+  fireEvent.click((await screen.findAllByRole('button', { name: fa.adminAiModels.models.editPrice }))[0]);
+  const dialog = await screen.findByRole('dialog');
+  const type = (label: string, value: string) => fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
+  type(fa.adminAiModels.price.input, '۰٫۱۰');
+  type(fa.adminAiModels.price.output, '۰٫۵');
+  type(fa.adminAiModels.price.cachedInput, '۰٫۰۱');
+  expect(within(dialog).getByTestId('price-preview')).toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole('button', { name: fa.adminAiModels.price.publish }));
+  await waitFor(() => expect(requests.find((r) => r.method !== 'GET')?.body).toMatchObject({ input: '0.10', output: '0.5', cachedInput: '0.01' }));
+});
+
 describe('the copy comes from the locale', () => {
   it('Persian: no English word outside the Latin islands, on every tab and in the price dialog', async () => {
     current = { ...overview('iran'), legacy: { provider: 'openai', model: 'gpt-5.4-nano', imported: true },

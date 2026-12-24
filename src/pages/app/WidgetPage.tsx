@@ -22,6 +22,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Slider } from '@/components/ui/slider';
+import { WIDGET_TABS } from '@/lib/widgetTabs';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Copy, Check, Code, ExternalLink, Globe, Info, Palette, Settings, Shield, Eye, MessageSquare, Link2, Clock, Sparkles, Plus, Paperclip, Mic, Smile, Lock, Mail } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
@@ -102,8 +103,7 @@ function isValidDomain(d: string): boolean {
   return /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)$/.test(d);
 }
 
-/** The page's tabs, as `?tab=` may name them (the tab strip below lists them in order). */
-const WIDGET_TAB_IDS: ReadonlySet<string> = new Set(['appearance', 'behavior', 'smart', 'prechat', 'availability', 'domains', 'install']);
+const WIDGET_TAB_IDS: ReadonlySet<string> = new Set(WIDGET_TABS.map((tab) => tab.v));
 
 function WidgetPageContent() {
   const { t, dir, locale } = useTranslation();
@@ -542,15 +542,6 @@ function WidgetPageContent() {
     domains: 'widget_domain_allowlist',
     install: null,
   };
-  const visibleTabs = [
-    { v: 'appearance', icon: Palette },
-    { v: 'behavior', icon: Settings },
-    { v: 'smart', icon: Sparkles },
-    { v: 'prechat', icon: MessageSquare },
-    { v: 'availability', icon: Clock },
-    { v: 'domains', icon: Shield },
-    { v: 'install', icon: Code },
-  ] as const;
   const tabAllowed = (v: string): boolean => {
     const cap = TAB_CAPABILITY[v];
     return !cap || capAllowed(cap);
@@ -614,7 +605,7 @@ function WidgetPageContent() {
           </div>
 
           <TabsList className="mt-4 flex h-auto w-full flex-wrap items-center justify-start gap-1 rounded-full border border-border/70 bg-secondary/40 p-1">
-            {visibleTabs.map(({ v, icon: Icon }) => (
+            {WIDGET_TABS.map(({ v, icon: Icon }) => (
               <TabsTrigger
                 key={v}
                 value={v}

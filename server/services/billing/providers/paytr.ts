@@ -1,6 +1,6 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, WebhookEvent } from '../types.js';
 import { minorToMajorString, requireSupportedCurrency } from './minorAmount.js';
-import { isSettingOn, missingSettings, providerFetch, readProviderJson, settingText } from './providerHttp.js';
+import { checkoutTitle, isSettingOn, missingSettings, providerFetch, readProviderJson, settingText } from './providerHttp.js';
 import crypto from 'crypto';
 
 // Local, PayTR-specific parsers for the get-token response only.
@@ -143,7 +143,7 @@ export const paytrProvider: BillingProviderHandler = {
       currency,
       okUrl: req.callbackUrl,
       failUrl: req.callbackUrl,
-      basketName: `Plan ${req.planId}`,
+      basketName: checkoutTitle(req),
       userName: req.customerName || 'User',
       userPhone: req.metadata?.phone || '',
       testMode: paytrTestMode(config),

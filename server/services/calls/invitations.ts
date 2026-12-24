@@ -23,6 +23,7 @@ import {
   publishOperatorEvent,
   buildMessageEnvelope,
 } from '../realtime/publish.js';
+import { isBotProvider } from '../../../shared/channels/botProviders.js';
 import { recordConversationEvent } from '../conversationEvents.js';
 
 export type InvitationChannel = 'audio' | 'video';
@@ -109,11 +110,12 @@ async function loadConversationContext(
   workspace_id: string;
   contact_id: string | null;
   visitor_session_id: string | null;
+  provider: string | null;
 } | null> {
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('conversations')
-    .select('id, workspace_id, contact_id, visitor_session_id')
+    .select('id, workspace_id, contact_id, visitor_session_id, metadata')
     .eq('id', conversationId)
     .maybeSingle();
   if (error || !data) return null;
@@ -121,6 +123,7 @@ async function loadConversationContext(
     workspace_id: data.workspace_id as string,
     contact_id: (data.contact_id as string | null) ?? null,
     visitor_session_id: (data.visitor_session_id as string | null) ?? null,
+    provider: String((data.metadata as Record<string, unknown> | null)?.channel ?? '') || null,
   };
 }
 
@@ -173,6 +176,9 @@ export async function createInvitation(
   if (ctx.workspace_id !== input.workspaceId) {
     return { ok: false, reason: 'workspace_mismatch' };
   }
+  // The invitation is a card in the website's chat. Someone who writes from
+  // Telegram, WhatsApp, … would never see it.
+  if (ctx.provider && isBotProvider(ctx.provider)) return { ok: false, reason: 'channel_has_no_calls' };
 
   // Cancel any other pending invitations on this conversation so the
   // visitor only ever sees one active card at a time: the earlier card and

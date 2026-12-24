@@ -138,6 +138,11 @@ export function colleaguesQueueVisible(plan: PlanAccess): boolean {
   return plan.feature('inbox_team_chat');
 }
 
+/** Whether the Inbox's menu entry carries the colleagues' own mark: the member has the Inbox and its Colleagues tab. */
+export function teamNewsVisible(ctx: Pick<SectionContext, 'plan' | 'inboxAllowed'> & { roleKnown: boolean }): boolean {
+  return ctx.roleKnown && ctx.inboxAllowed && colleaguesQueueVisible(ctx.plan);
+}
+
 /**
  * The team chat (direct messages between members) on its own page, for a
  * member whose role has no Inbox: the Inbox's Colleagues tab is everyone

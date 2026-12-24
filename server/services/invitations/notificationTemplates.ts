@@ -224,7 +224,7 @@ const ROLE_LABELS: Record<NotificationLocale, Record<string, string>> = {
   tr: {
     owner: 'Sahip', admin: 'Yönetici', agent: 'Operatör', team_lead: 'Ekip lideri', support_agent: 'Destek temsilcisi',
     sales_agent: 'Satış temsilcisi', marketing_manager: 'Pazarlama müdürü', seo_manager: 'SEO müdürü', analyst: 'Analist',
-    developer: 'Geliştirici', billing: 'Faturalama', viewer: 'İzleyici',
+    developer: 'Geliştirici', billing: 'Faturalandırma', viewer: 'İzleyici',
   },
 };
 

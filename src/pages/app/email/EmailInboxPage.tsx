@@ -39,7 +39,8 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { emailCacheScope, clearWorkspaceEmailCache } from '@/lib/emailCache';
 import { API_BASE } from '@/lib/apiBase';
 import { htmlToPlainText, mailTypedSince } from '@/lib/emailText';
-import { parseAddress, replyRecipients } from '@/lib/emailReply';
+import { parseAddress, readRecipients, replyRecipients } from '@/lib/emailReply';
+import { placeMailPictures, readMailPictures, type MailPictures } from '@/lib/emailPictures';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   completeMailOAuth,
@@ -338,6 +339,9 @@ function DeliveryStatusBadge({ message }: { message: EmailMessageView }) {
   return <Badge variant="outline" className="gap-1 text-xs text-emerald-600 dark:text-emerald-400"><CheckCircle2 className="h-3 w-3" />{t('emailInbox.statusSent')}</Badge>;
 }
 
+/** The direction goes with the mail: each reader's program would else lay Persian out as English. */
+const directedMail = (html: string) => `<div dir="auto">${html}</div>`;
+
 // ─── Reply composer (inline, bottom of thread) ─────────────────────────
 
 type ComposerAttachment = { filename: string; staged?: StagedEmailAttachment; file?: File };
@@ -346,7 +350,7 @@ function ReplyComposer({
   workspaceId, scope, mailbox, threadId, defaultTo, defaultSubject,
 }: { workspaceId: string; scope: string | null; mailbox: EmailMailbox; threadId: string; defaultTo: string[]; defaultSubject: string }) {
   const live = mailbox === 'gmail';
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
   const [html, setHtml] = useState('');
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -403,7 +407,7 @@ function ReplyComposer({
         to: defaultTo,
         subject: defaultSubject,
         textBody: plainText,
-        htmlBody: html,
+        htmlBody: directedMail(html),
         attachments: attachments.flatMap((a) => (a.staged ? [a.staged] : [])),
         inlineAttachments: await Promise.all(
           attachments.flatMap((a) => (a.file ? [a.file] : [])).map(async (file) => ({
@@ -464,7 +468,7 @@ function ReplyComposer({
           </button>
         )}
       </div>
-      <RichTextEditor value={html} onChange={setHtml} placeholder={t('emailInbox.replyPlaceholder')} minHeightClassName="min-h-[120px]" />
+      <RichTextEditor value={html} onChange={setHtml} placeholder={t('emailInbox.replyPlaceholder')} dir={plainText ? 'auto' : dir} minHeightClassName="min-h-[120px]" />
       {attachments.length > 0 && (
         <div className="flex flex-wrap gap-2 border-t border-border px-3 py-2">
           {attachments.map((att, i) => (
@@ -532,20 +536,26 @@ function fullDate(iso: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso));
 }
 
-function attachmentHref(att: EmailMessageView['attachments'][number]): string {
+/** Where a mail's file is read. Our own route is asked for the open mailbox: without it the server takes Gmail's. */
+function attachmentHref(att: EmailMessageView['attachments'][number], mailbox: EmailMailbox): string {
   const path = att.downloadPath || att.url || '';
   if (!path) return '#';
   if (/^https?:\/\//.test(path)) return path;
-  return `${API_BASE || window.location.origin}${path}`;
+  return `${API_BASE || window.location.origin}${path}${path.includes('?') ? '&' : '?'}provider=${mailbox}`;
 }
 
-function bodyHtml(m: EmailMessageView, t: (k: string) => string): string {
+/** What the reader needs besides the messages: whose mailbox they are in, and the pictures read so far. */
+type ReaderFiles = { mailbox: EmailMailbox; pictures: MailPictures };
+
+function bodyHtml(m: EmailMessageView, t: (k: string) => string, files: ReaderFiles): string {
   const isHtml = !!(m.htmlBody && m.htmlBody.trim());
   // `data-kind`: a theme's reader stylesheet can tell an HTML mail (written
   // for a light page) from plain text, message by message.
   const parts: string[] = [`<div class="b" dir="auto" data-kind="${isHtml ? 'html' : 'text'}">`];
   if (isHtml && m.htmlBody) {
-    parts.push(DOMPurify.sanitize(m.htmlBody, { FORCE_BODY: true, ADD_ATTR: ['target'], FORBID_TAGS: ['form', 'input', 'button'] }));
+    const body = DOMPurify.sanitize(m.htmlBody, { FORCE_BODY: true, ADD_ATTR: ['target'], FORBID_TAGS: ['form', 'input', 'button'], RETURN_DOM: true }) as HTMLElement;
+    placeMailPictures(body, m, files.pictures);
+    parts.push(body.innerHTML);
   } else {
     parts.push('<pre>', escapeHtml(m.textBody || m.snippet || ''), '</pre>');
   }
@@ -557,7 +567,7 @@ function bodyHtml(m: EmailMessageView, t: (k: string) => string): string {
         parts.push(`<span class="file" dir="auto">📎 ${escapeHtml(a.filename)}</span>`);
         continue;
       }
-      parts.push(`<a class="file" dir="auto" href="${escapeHtml(attachmentHref(a))}">📎 ${escapeHtml(a.filename || t('emailInbox.attach'))}</a>`);
+      parts.push(`<a class="file" dir="auto" href="${escapeHtml(attachmentHref(a, files.mailbox))}">📎 ${escapeHtml(a.filename || t('emailInbox.attach'))}</a>`);
     }
     parts.push('</div>');
   }
@@ -573,7 +583,7 @@ function bodyHtml(m: EmailMessageView, t: (k: string) => string): string {
  */
 type ArtReader = { css: string };
 
-function readerDocument(messages: EmailMessageView[], dir: string, locale: string, t: (k: string) => string, extraCss = '', art?: ArtReader): string {
+function readerDocument(messages: EmailMessageView[], files: ReaderFiles, dir: string, locale: string, t: (k: string) => string, extraCss = '', art?: ArtReader): string {
   const css = [
     'html,body{background:#ffffff}',
     "body{margin:0;padding:14px 18px 20px;font-family:'Segoe UI Variable Text','Segoe UI',Vazirmatn,Tahoma,system-ui,sans-serif;font-size:14px;line-height:1.55;color:#1f2633}",
@@ -607,7 +617,7 @@ function readerDocument(messages: EmailMessageView[], dir: string, locale: strin
   ];
   if (art) out.push('<div class="sheet">');
   const latest = messages[messages.length - 1];
-  if (latest) out.push(bodyHtml(latest, t));
+  if (latest) out.push(bodyHtml(latest, t, files));
   if (messages.length > 1) {
     const count = art ? new Intl.NumberFormat(locale).format(messages.length - 1) : String(messages.length - 1);
     out.push(`<div class="earlier"><div class="et">${escapeHtml(t('emailInbox.earlierMessages').replace('{n}', count))}</div>`);
@@ -636,7 +646,7 @@ function readerDocument(messages: EmailMessageView[], dir: string, locale: strin
         escapeHtml(`${t('emailInbox.to')}: ${formatAddressList(m.toAddresses)}`),
       );
       if (m.ccAddresses.length) out.push('<br>', escapeHtml(`Cc: ${formatAddressList(m.ccAddresses)}`));
-      out.push('<br>', escapeHtml(fullDate(m.sentAt, locale)), '</div>', bodyHtml(m, t), '</div></details>');
+      out.push('<br>', escapeHtml(fullDate(m.sentAt, locale)), '</div>', bodyHtml(m, t, files), '</div></details>');
     }
     out.push('</div>');
   }
@@ -793,12 +803,34 @@ function useArtReaderCss(enabled: boolean): string {
   return enabled && css ? fonts + css : '';
 }
 
-function ThreadReader({ messages }: { messages: EmailMessageView[] }) {
+/** The mail's own pictures: the shown message's as soon as they are here, then the earlier ones'. */
+function useMailPictures(messages: EmailMessageView[], mailbox: EmailMailbox): MailPictures {
+  const [pictures, setPictures] = useState<MailPictures>(() => new Map());
+  const known = useRef(pictures);
+  useEffect(() => {
+    const stop = new AbortController();
+    const read = (part: EmailMessageView[]) => readMailPictures(part, (file) => attachmentHref(file, mailbox), stop.signal, known.current);
+    void (async () => {
+      for (const part of [messages.slice(-1), messages.slice(0, -1)]) {
+        const found = await read(part);
+        if (stop.signal.aborted) return;
+        if (!found.size) continue;
+        known.current = new Map([...known.current, ...found]);
+        setPictures(known.current);
+      }
+    })();
+    return () => stop.abort();
+  }, [messages, mailbox]);
+  return pictures;
+}
+
+function ThreadReader({ messages, mailbox }: { messages: EmailMessageView[]; mailbox: EmailMailbox }) {
   const { t, locale, dir } = useTranslation();
   const artCss = useArtReaderCss(isArtFamilyTheme(usePanelTheme().theme));
+  const pictures = useMailPictures(messages, mailbox);
   const doc = useMemo(
-    () => readerDocument(messages, dir || 'ltr', locale, (k) => t(k as TranslationKey), '', artCss ? { css: artCss } : undefined),
-    [messages, dir, locale, t, artCss],
+    () => readerDocument(messages, { mailbox, pictures }, dir || 'ltr', locale, (k) => t(k as TranslationKey), '', artCss ? { css: artCss } : undefined),
+    [messages, mailbox, pictures, dir, locale, t, artCss],
   );
   return (
     <iframe
@@ -901,7 +933,7 @@ function ThreadView({
       </div>
       {messages.length > 0 && <LatestMessageHeader message={messages[messages.length - 1]} />}
       <div data-email="sheet-frame" className="flex min-h-0 flex-1">
-        <ThreadReader messages={messages} />
+        <ThreadReader messages={messages} mailbox={mailbox} />
       </div>
       {replyTo.length > 0 && (
         <div data-email="reply" className="border-t border-border p-4">
@@ -915,32 +947,44 @@ function ThreadView({
 // ─── Compose (new thread) dialog ────────────────────────────────────────
 
 function ComposeDialog({ workspaceId, scope, mailbox, open, onOpenChange }: { workspaceId: string; scope: string | null; mailbox: EmailMailbox; open: boolean; onOpenChange: (v: boolean) => void }) {
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
   const [to, setTo] = useState('');
+  // Shown once sending was tried, and gone as soon as the field is right.
+  const [toChecked, setToChecked] = useState(false);
   const [subject, setSubject] = useState('');
   const [html, setHtml] = useState('');
   const sendEmailMutation = useSendEmail(workspaceId, scope, mailbox);
   const requestIdRef = useRef<string>(crypto.randomUUID());
+  const toRef = useRef<HTMLInputElement>(null);
   // Each opening of the dialog is a new email.
   useEffect(() => {
     if (open) requestIdRef.current = crypto.randomUUID();
+    setToChecked(false);
   }, [open]);
 
   const plainText = useMemo(() => htmlToPlainText(html), [html]);
-  const toList = useMemo(() => to.split(',').map((s) => s.trim()).filter(Boolean), [to]);
+  const { list: toList, wrong } = useMemo(() => readRecipients(to), [to]);
+  const toError = toChecked && wrong.length > 0
+    ? t(wrong.length > 1 ? 'emailInbox.wrongAddresses' : 'emailInbox.wrongAddress', { address: wrong.map((a) => `\u2068${a}\u2069`).join(t('emailInbox.listSeparator')) })
+    : null;
   // What the dialog holds now, for a send that ends after more was written in it.
   const written = useRef({ to, subject, html });
   useEffect(() => { written.current = { to, subject, html }; }, [to, subject, html]);
 
   const handleSend = async () => {
-    if (!toList.length || !plainText || sendEmailMutation.isPending) return;
+    if (!plainText || sendEmailMutation.isPending) return;
+    if (wrong.length || !toList.length) {
+      setToChecked(true);
+      toRef.current?.focus();
+      return;
+    }
     try {
       await sendEmailMutation.mutateAsync({
         clientRequestId: requestIdRef.current,
         to: toList,
         subject: subject.trim(),
         textBody: plainText,
-        htmlBody: html,
+        htmlBody: directedMail(html),
       });
       requestIdRef.current = crypto.randomUUID();
       // Only the mail that went leaves the dialog: what was written while it
@@ -949,7 +993,7 @@ function ComposeDialog({ workspaceId, scope, mailbox, open, onOpenChange }: { wo
       const next = mailTypedSince(html, now.html);
       setHtml(next);
       if (!next && now.to === to && now.subject === subject) {
-        setTo(''); setSubject('');
+        setTo(''); setSubject(''); setToChecked(false);
         onOpenChange(false);
       }
       toast({ title: t('emailInbox.sent') });
@@ -965,14 +1009,34 @@ function ComposeDialog({ workspaceId, scope, mailbox, open, onOpenChange }: { wo
           <DialogTitle>{t('emailInbox.compose')}</DialogTitle>
         </DialogHeader>
         <div className="space-y-2">
-          <Input value={to} onChange={(e) => setTo(e.target.value)} placeholder={t('emailInbox.toPlaceholder')} />
+          <Input
+            ref={toRef}
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+            onPaste={(e) => {
+              // A field of one line drops line breaks: a column of addresses would become one word.
+              const pasted = e.clipboardData.getData('text');
+              if (!/[\r\n]/.test(pasted.trim())) return;
+              e.preventDefault();
+              const { selectionStart, selectionEnd } = e.currentTarget;
+              const lines = pasted.split(/[\r\n]+/).map((line) => line.trim()).filter(Boolean).join(', ');
+              setTo(to.slice(0, selectionStart ?? to.length) + lines + to.slice(selectionEnd ?? to.length));
+            }}
+            placeholder={t('emailInbox.toPlaceholder')}
+            aria-label={t('emailInbox.to')}
+            aria-invalid={toError ? true : undefined}
+            aria-describedby={toError ? 'compose-to-error' : undefined}
+            className={cn(toError && 'border-destructive focus-visible:ring-destructive')}
+            data-latin-digits=""
+          />
+          {toError && <p id="compose-to-error" role="alert" className="text-xs text-destructive [overflow-wrap:anywhere]" data-latin-digits="">{toError}</p>}
           <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder={t('emailInbox.subjectPlaceholder')} />
-          <RichTextEditor value={html} onChange={setHtml} placeholder={t('emailInbox.bodyPlaceholder')} minHeightClassName="min-h-[180px]" />
+          <RichTextEditor value={html} onChange={setHtml} placeholder={t('emailInbox.bodyPlaceholder')} dir={plainText ? 'auto' : dir} minHeightClassName="min-h-[180px]" />
         </div>
         <DialogFooter>
           <Button
             onClick={handleSend}
-            disabled={!toList.length || !plainText || sendEmailMutation.isPending}
+            disabled={!to.trim() || !plainText || sendEmailMutation.isPending}
             className="gap-1.5"
           >
             {sendEmailMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
@@ -982,6 +1046,27 @@ function ComposeDialog({ workspaceId, scope, mailbox, open, onOpenChange }: { wo
       </DialogContent>
     </Dialog>
   );
+}
+
+/**
+ * What to do about a mailbox that did not connect. The codes are the
+ * callback's and /oauth/complete's (server/routes/plugins.ts), after the
+ * provider's own prefix; one not named here gets the general sentence.
+ */
+const OAUTH_FAILURES: Record<string, TranslationKey> = {
+  access_denied: 'emailInbox.oauthError.denied',
+  insufficient_scope: 'emailInbox.oauthError.scope',
+  account_already_connected: 'emailInbox.oauthError.elsewhere',
+  invalid_state: 'emailInbox.oauthError.expired',
+  not_configured: 'emailInbox.oauthError.notConfigured',
+  timeout: 'emailInbox.oauthError.noAnswer',
+  network_error: 'emailInbox.oauthError.noAnswer',
+  rate_limited: 'emailInbox.oauthError.noAnswer',
+};
+
+function oauthFailureText(reason: string | null, provider: string, t: (k: TranslationKey, params?: Record<string, string>) => string): string {
+  const key = OAUTH_FAILURES[(reason ?? '').replace(/^(?:gmail|yahoo)_/, '')];
+  return t(key ?? 'plugins.error.generic', { provider });
 }
 
 // ─── Page shell ─────────────────────────────────────────────────────────
@@ -1047,7 +1132,7 @@ export default function EmailInboxPage() {
     } else {
       toast({
         title: t('emailInbox.oauthFailed', { provider: name }),
-        description: searchParams.get('reason') || undefined,
+        description: oauthFailureText(searchParams.get('reason'), name, t),
         variant: 'destructive',
       });
     }

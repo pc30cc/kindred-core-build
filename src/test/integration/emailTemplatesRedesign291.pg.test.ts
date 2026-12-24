@@ -60,6 +60,8 @@ const SLUGS = Object.keys(SENT);
 const SEEDED_AFTER_291: Record<string, string> = {
   ai_model_alert: '307b_ai_model_alert_email_template.sql',
   visitor_reply_notice: '310_visitor_reply_email.sql',
+  card_transfer_waiting: '440_card_transfer_mails.sql',
+  billing_transfer_rejected: '440_card_transfer_mails.sql',
 };
 /** The rows this test edits before 291, which 291 keeps. */
 const EDITED = ['iran/password_reset/en', 'international/visitor_conversation_transcript/tr'];

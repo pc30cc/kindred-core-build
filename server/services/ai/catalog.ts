@@ -477,7 +477,7 @@ async function readModel(config: ServerConfig, provider: string, model: string):
   };
 }
 
-async function openPriceOf(config: ServerConfig, provider: string, model: string): Promise<OpenPrice | null> {
+export async function openPriceOf(config: ServerConfig, provider: string, model: string): Promise<OpenPrice | null> {
   return (await readOpenPrices(config)).get(modelKey(provider, model)) ?? null;
 }
 

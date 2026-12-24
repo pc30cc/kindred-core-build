@@ -8,7 +8,11 @@ import { formatDateTime } from '@/lib/date';
 import { planPriceDecimals, planPriceFactor, planPriceToDisplay } from '@/lib/planPrice';
 import { PRICING_GROUPS, pricingGroupOf, type PricingGroup } from '../../../../../shared/pricingGroup';
 
-/** Server error → translated message, with the gateway's own reason when it refused a checkout or a card. */
+/**
+ * Server error → translated message. A gateway's own words come only to a
+ * platform admin (the server sends them to nobody else); a card's decline
+ * reason is one of ours.
+ */
 export function accountErrorText(e: unknown, t: (k: TranslationKey) => string): string {
   const err = e as { code?: unknown; message?: unknown; details?: unknown } | null | undefined;
   const code = typeof err?.code === 'string' ? err.code : '';
@@ -138,10 +142,8 @@ export async function followCheckout(
       });
     } catch (e) {
       if (!options.onError) throw e;
-      options.onError(Object.assign(new Error('CHECKOUT_PROVIDER_ERROR'), {
-        code: 'CHECKOUT_PROVIDER_ERROR',
-        details: { providerMessage: e instanceof Error ? e.message : '' },
-      }));
+      console.warn('[billing] the checkout did not open:', e);
+      options.onError(Object.assign(new Error('CHECKOUT_PROVIDER_ERROR'), { code: 'CHECKOUT_PROVIDER_ERROR' }));
     }
     return;
   }

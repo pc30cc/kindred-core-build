@@ -43,6 +43,7 @@ import { ProviderHealthBadge, ProviderHealthDot } from './ProviderHealthBadge';
 import { ProviderIcon } from './ProviderIcon';
 import { ProviderVendorRail, type VendorState } from './ProviderVendorRail';
 import { SettingsUnread } from './SettingsUnread';
+import { readableError } from '@/lib/errorText';
 
 type Section = 'overview' | 'vendors' | 'runtime';
 type HealthMap = Record<string, { health: ProviderHealth; checkedAt: number }>;
@@ -179,6 +180,8 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
   const [healthMap, setHealthMap] = useState<HealthMap>({});
   const [checking, setChecking] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
+  // Billing: what the server's own test of a gateway said, in words.
+  const [gatewayTest, setGatewayTest] = useState<{ name: string; ok: boolean; text: string; detail?: string } | null>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
 
   const typeLabelKey = `adminProviders.types.${type}.label`;
@@ -243,6 +246,8 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
         description: t('adminProviders.panel.savedDesc', { vendor: vars.vendor }),
       });
       qc.invalidateQueries({ queryKey: ['global-provider', type] });
+      // A test said something about the settings before this save.
+      setGatewayTest(null);
       // Reset, not only refetched: the form opens on what was just saved.
       if (isBilling) void qc.resetQueries({ queryKey: ['billing-gateway', vars.vendor] });
       setSection('overview');
@@ -282,8 +287,23 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
 
   const handleTest = useCallback(async (providerName: string) => {
     setTesting(providerName);
+    setGatewayTest(null);
     try {
       const result = await testProviderConnection(type, providerName);
+      if (type === 'billing') {
+        const ok = result.status === 'healthy';
+        setGatewayTest(
+          ok ? { name: providerName, ok, text: t('adminProviders.panel.gatewayTestOk') }
+            // The gateway answered (or its settings are incomplete): its own reason goes with it.
+            : result.status === 'auth_failed' ? { name: providerName, ok, text: t('adminProviders.panel.gatewayTestRefused'), detail: result.message }
+              : { name: providerName, ok, text: result.message === 'PROVIDER_NOT_AVAILABLE_IN_EDITION'
+                ? t('adminProviders.panel.gatewayNotInEdition')
+                : result.message === 'Unknown provider'
+                  ? t('adminProviders.panel.gatewayUnknown')
+                  : readableError(result.message, t('adminProviders.panel.gatewayTestNotRun')) },
+        );
+        return;
+      }
       setHealthMap((prev) => ({
         ...prev,
         [providerName]: { health: result.status as ProviderHealth, checkedAt: result.checkedAt },
@@ -376,7 +396,9 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
         <CardContent className="p-4 space-y-4">
           <ProviderPanelHeader
             type={type}
-            actions={
+            // The browser's registry knows no billing gateway: each one is
+            // tested on its own card, by the server.
+            actions={!isBilling && (
               <>
                 {effectiveName && (
                   <Button
@@ -395,28 +417,32 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                   {t('adminProviders.panel.recheck')}
                 </Button>
               </>
-            }
+            )}
           />
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-px rounded-lg border border-border/60 bg-border/60 overflow-hidden">
-            <StatCell
-              icon={Zap}
-              tone="text-primary"
-              label={t('adminProviders.panel.runtimeProvider')}
-              value={(notInUse ? null : effectiveName) ?? t('adminProviders.status.none')}
-              trailing={effectiveHealth ? <ProviderHealthDot health={effectiveHealth.health} /> : undefined}
-            />
+          <div className={cn('grid grid-cols-2 gap-px rounded-lg border border-border/60 bg-border/60 overflow-hidden', !isBilling && 'lg:grid-cols-4')}>
+            {!isBilling && (
+              <StatCell
+                icon={Zap}
+                tone="text-primary"
+                label={t('adminProviders.panel.runtimeProvider')}
+                value={(notInUse ? null : effectiveName) ?? t('adminProviders.status.none')}
+                trailing={effectiveHealth ? <ProviderHealthDot health={effectiveHealth.health} /> : undefined}
+              />
+            )}
             <StatCell
               icon={ShieldCheck}
               tone={configuredVendor && !notInUse ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}
               label={t('adminProviders.panel.globalDefault')}
               value={configuredVendorSchema?.label ?? configuredVendor ?? t(notInUse ? 'adminProviders.status.none' : 'adminProviders.panel.usingFallback')}
             />
-            <StatCell
-              icon={Server}
-              label={t('adminProviders.panel.registered')}
-              value={String(providers.length)}
-            />
+            {!isBilling && (
+              <StatCell
+                icon={Server}
+                label={t('adminProviders.panel.registered')}
+                value={String(providers.length)}
+              />
+            )}
             <StatCell
               icon={Layers}
               label={t('adminProviders.panel.vendorsAvailable')}
@@ -444,10 +470,12 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
               {schema.vendors.length}
             </Badge>
           </TabsTrigger>
-          <TabsTrigger value="runtime" className="gap-1.5 text-xs">
-            <Server className="h-3.5 w-3.5" />
-            {t('adminProviders.panel.tabs.runtime')}
-          </TabsTrigger>
+          {!isBilling && (
+            <TabsTrigger value="runtime" className="gap-1.5 text-xs">
+              <Server className="h-3.5 w-3.5" />
+              {t('adminProviders.panel.tabs.runtime')}
+            </TabsTrigger>
+          )}
         </TabsList>
 
         {/* ── Overview ─────────────────────────────────────────────── */}
@@ -594,16 +622,20 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
               <p className="text-xs text-muted-foreground leading-relaxed flex-1 min-w-[16rem]">
                 {notInUse
                   ? t('adminProviders.panel.notInUse')
+                  : isBilling
+                  ? t('adminProviders.panel.billingServing')
                   : effectiveName
                   ? configuredVendor
                     ? t('adminProviders.panel.servingConfigured', { provider: effectiveName })
                     : t('adminProviders.panel.servingFallback', { provider: effectiveName })
                   : t('adminProviders.panel.servingNone')}
               </p>
-              <Button variant="ghost" size="sm" className="text-xs" onClick={() => setSection('runtime')}>
-                {t('adminProviders.panel.tabs.runtime')}
-                <ChevronRight className={cn('h-3.5 w-3.5 ms-1', rtl && 'rotate-180')} />
-              </Button>
+              {!isBilling && (
+                <Button variant="ghost" size="sm" className="text-xs" onClick={() => setSection('runtime')}>
+                  {t('adminProviders.panel.tabs.runtime')}
+                  <ChevronRight className={cn('h-3.5 w-3.5 ms-1', rtl && 'rotate-180')} />
+                </Button>
+              )}
             </CardContent>
           </Card>
 
@@ -699,6 +731,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                     ) : isBilling && !gateway.data ? (
                       <SettingsUnread failed={gateway.isError} retrying={gateway.isFetching} onRetry={() => void gateway.refetch()} />
                     ) : (
+                      <>
                       <ProviderConfigForm
                         key={`${type}:${activeVendorSchema.name}:${configuredVendor ?? ''}`}
                         vendor={activeVendorSchema}
@@ -717,7 +750,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                         }
                         extraActions={
                           <>
-                            {providers.some((p) => p.name === activeVendorSchema.name) && (
+                            {(isBilling || providers.some((p) => p.name === activeVendorSchema.name)) && (
                               <Button
                                 type="button" variant="outline" size="sm"
                                 onClick={() => handleTest(activeVendorSchema.name)}
@@ -748,6 +781,26 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                           </>
                         }
                       />
+                      {gatewayTest?.name === activeVendorSchema.name && (
+                        <div
+                          role="status"
+                          className={cn(
+                            'flex items-start gap-2 rounded-lg border p-3',
+                            gatewayTest.ok ? 'border-emerald-500/25 bg-emerald-500/5' : 'border-destructive/30 bg-destructive/5',
+                          )}
+                        >
+                          {gatewayTest.ok
+                            ? <CheckCircle2 className="h-4 w-4 text-emerald-700 dark:text-emerald-400 mt-0.5 shrink-0" />
+                            : <AlertTriangle className="h-4 w-4 text-destructive mt-0.5 shrink-0" />}
+                          <div className="min-w-0 space-y-1">
+                            <p className="text-xs text-foreground leading-relaxed">{gatewayTest.text}</p>
+                            {gatewayTest.detail && (
+                              <p dir="ltr" className="text-xs text-muted-foreground leading-relaxed break-words text-start">{gatewayTest.detail}</p>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                      </>
                     )}
                   </>
                 )}

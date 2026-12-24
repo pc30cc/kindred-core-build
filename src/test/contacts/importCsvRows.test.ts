@@ -22,6 +22,12 @@ describe('parseCSV', () => {
     expect(parseCSV('name,notes\nAli,5" pipe\nSara, "a, b"\nBob,').rows).toEqual([['Ali', '5" pipe'], ['Sara', 'a, b'], ['Bob', '']]);
   });
 
+  it('takes the semicolon or the tab for the separator when the first line has more of them', () => {
+    expect(parseCSV('name;notes\nAli;a, b').rows).toEqual([['Ali', 'a, b']]);
+    expect(parseCSV('name\tphone\nAli\t12;3').rows).toEqual([['Ali', '12;3']]);
+    expect(parseCSV('name,"a;b;c",phone\nAli,x,1').rows).toEqual([['Ali', 'x', '1']]);
+  });
+
   it('nothing in the file is no header', () => {
     expect(parseCSV(' \r\n\n')).toEqual({ headers: [], rows: [] });
   });

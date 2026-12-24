@@ -26,7 +26,7 @@
  *     -stats / -bulkbar / -scroller, data-col on its cells);
  *   data-section-nav-wrap (SEO's two lists), data-section-title (the open
  *     report, Art only), data-section-crumbs (SEO), data-page-toolbar,
- *     data-figure-grid, data-chart-card, data-live-visitors (analytics);
+ *     data-chart-card, data-live-visitors (analytics);
  *   data-kb-tabs / -stats / -status, data-visitors-stats / -stat,
  *     data-list-title, data-gate / -strip / -halo / -icon and
  *     data-phone-field / -prefix (phone verification), data-banner-actions
@@ -2050,14 +2050,7 @@
   display: none;
 }
 
-/* Stat tiles: three to a row beside the side list (six left each label
-   two or three letters), labels on up to two lines instead of cut off. */
-@media (min-width: 1024px) {
-  :root[data-panel-family="art"] [data-figure-grid].lg\:grid-cols-6 {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
+/* Stat tiles: labels on up to two lines instead of cut off. */
 :root[data-panel-family="art"] [data-figure] > .relative.flex > .min-w-0 > .truncate:last-child {
   display: -webkit-box;
   overflow: hidden;

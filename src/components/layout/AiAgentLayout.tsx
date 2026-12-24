@@ -3,6 +3,7 @@ import { Outlet, Link, useLocation, Navigate } from 'react-router-dom';
 import { useWorkspacePath, useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useAiAgentCapabilities } from '@/hooks/useAiAgentCapabilities';
 import { useAiAgentSettings } from '@/hooks/useAiAgent';
+import { useAiCreditUsedUp } from '@/hooks/useWorkspaceAlerts';
 import { useIsGlobalAdmin } from '@/hooks/useAdmin';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -12,20 +13,23 @@ import { AI_ACCENT } from '@/components/ai-agent/AiPageHeader';
 import { useAiAdvancedToolsAccess } from '@/features/ai-agent/useAiAdvancedToolsAccess';
 import { aiSectionForPath, aiSubPath, aiTabMatches, visibleAiMenu } from './aiAgentMenu';
 
-type AgentState = 'on' | 'suggest' | 'off';
+type AgentState = 'on' | 'suggest' | 'off' | 'no-credit';
 
 const STATE_LABEL: Record<AgentState, TranslationKey> = {
   on: 'aiAgent.menu.stateOn',
   suggest: 'aiAgent.menu.stateSuggest',
   off: 'aiAgent.menu.stateOff',
+  'no-credit': 'aiAgent.menu.stateNoCredit',
 };
 
-/** On, off or suggestions only, for the chip in the list's header. */
+/** On, off, suggestions only or out of credit, for the chip in the list's header. */
 function useAgentState(workspaceId: string | undefined): AgentState | null {
   const { data } = useAiAgentSettings(workspaceId);
+  const creditUsedUp = useAiCreditUsedUp(workspaceId);
   const settings = data?.settings;
   if (!settings) return null;
   if (!settings.enabled || settings.mode === 'off') return 'off';
+  if (creditUsedUp) return 'no-credit';
   if (settings.mode === 'suggest_only') return 'suggest';
   return 'on';
 }
@@ -143,7 +147,7 @@ export function AiAgentLayout() {
                   className={cn(
                     'h-2 w-2 shrink-0 rounded-full',
                     agentState === 'on' && 'bg-emerald-500',
-                    agentState === 'suggest' && 'bg-amber-500',
+                    (agentState === 'suggest' || agentState === 'no-credit') && 'bg-amber-500',
                     agentState === 'off' && 'bg-muted-foreground/50',
                   )}
                 />

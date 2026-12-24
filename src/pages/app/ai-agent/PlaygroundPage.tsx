@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useAiAgentSettings } from '@/hooks/useAiAgent';
+import { useAiCreditUsedUp } from '@/hooks/useWorkspaceAlerts';
 import { aiAgentApi, type PlaygroundResult, type TestRunResult } from '@/lib/ai-agent-api';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { readableError } from '@/lib/errorText';
@@ -107,6 +108,7 @@ export default function PlaygroundPage() {
   const replyLocale = contentLocaleFor(uiLocale, allowedLocales);
   const { data: settingsData } = useAiAgentSettings(workspace?.id);
   const settings = settingsData?.settings;
+  const creditUsedUp = useAiCreditUsedUp(workspace?.id);
   const [question, setQuestion] = useState('');
   const [guidance, setGuidance] = useState<'conservative' | 'balanced' | 'creative' | 'auto'>('auto');
   const [model, setModel] = useState<string>('auto');
@@ -186,6 +188,12 @@ export default function PlaygroundPage() {
         <div className="flex items-start gap-2.5 rounded-md bg-warning/10 border border-warning/30 px-4 py-3 text-sm">
           <AlertTriangle className="h-4 w-4 text-warning mt-0.5 shrink-0" />
           <p>{t('aiAgent.playground.disabled')}</p>
+        </div>
+      )}
+      {creditUsedUp && (
+        <div data-playground-no-credit="" className="flex items-start gap-2.5 rounded-md bg-warning/10 border border-warning/30 px-4 py-3 text-sm">
+          <AlertTriangle className="h-4 w-4 text-warning mt-0.5 shrink-0" />
+          <p>{t('aiAgent.overview.statusNoCreditHint')}</p>
         </div>
       )}
 

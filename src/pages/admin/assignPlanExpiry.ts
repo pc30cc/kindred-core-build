@@ -1,3 +1,5 @@
+import type { SubscriptionRow } from '@/hooks/usePlans';
+
 /**
  * The "expires at" field of Super Admin's assign-plan dialog (UsersPage).
  *
@@ -33,4 +35,34 @@ export function assignExpiresAt(field: string, prefill: ExpiryPrefill | null): s
   if (prefill && field === prefill.date) return prefill.iso;
   const chosen = new Date(field);
   return Number.isNaN(chosen.getTime()) ? undefined : chosen.toISOString();
+}
+
+// ─── The form on Super Admin → Plans ───────────────────────────────────────
+
+/** The changes that paid for the period they opened (billing_account_write_subscription). */
+const PAID_CHANGES = new Set(['purchase', 'renewal', 'change', 'upgrade']);
+const RUNNING_STATUSES = new Set(['active', 'trialing', 'past_due']);
+
+/** The period an assignment would replace. */
+export interface RunningPeriod {
+  /** null: it runs with no end. */
+  end: Date | null;
+  /** The customer paid for it, so replacing it takes something they bought. */
+  paid: boolean;
+}
+
+/** The workspace's running period, or null when none runs (or it has ended). */
+export function runningPeriod(sub: SubscriptionRow | null | undefined, isFree: boolean, now: number = Date.now()): RunningPeriod | null {
+  if (!sub?.plan_id || !RUNNING_STATUSES.has(sub.status ?? '')) return null;
+  const raw = (sub.status === 'trialing' ? sub.trial_end : null) ?? sub.current_period_end;
+  const end = raw ? new Date(raw) : null;
+  if (end && !(end.getTime() > now)) return null;
+  const change = sub.metadata?.source === 'simple_billing' ? sub.metadata.change : null;
+  return { end, paid: !isFree && sub.status !== 'trialing' && typeof change === 'string' && PAID_CHANGES.has(change) };
+}
+
+/** Whether the new period ends before the running one. The free plan is what a workspace falls back to: nothing is cut. */
+export function endsEarlier(running: RunningPeriod | null, isFree: boolean, newEnd: Date): boolean {
+  if (!running || (isFree && !running.end)) return false;
+  return !running.end || newEnd.getTime() < running.end.getTime();
 }

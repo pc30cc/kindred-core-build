@@ -33,11 +33,15 @@ import { ReadPending } from '@/components/common/ReadPending';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation } from '@/i18n';
-import { pluginsApi, type BotOperationPending } from '@/lib/plugins-api';
+import { pluginsApi, type BotOperationPending, type ChannelDiagnosticsReport } from '@/lib/plugins-api';
 import { storageUpload } from '@/lib/api';
 import { formatDateTime } from '@/lib/date';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { findBotProvider } from '../../../shared/channels/botProviders';
+import { isMachineText } from '@/lib/errorText';
+import { accountHandle, pluginName } from '@/lib/pluginName';
+import { ChannelDiagnostics } from './ChannelDiagnostics';
+import { channelStateKey, connectErrorKey, lastErrorKey } from './channelWords';
 import {
   AlertCircle,
   CheckCircle2,
@@ -80,33 +84,6 @@ const EMPTY_COMMANDS: Record<CommandKey, string> = {
 /** Locales the Telegram bot copy can ever be authored in. */
 const TELEGRAM_LOCALES = ['en', 'fa', 'tr'] as const;
 
-/** Maps machine reasons from the API to localized, actionable copy. */
-function connectErrorKey(code: string | null | undefined): string {
-  switch (code) {
-    case 'duplicate_bot':
-      return 'plugins.telegram.error.duplicateBot';
-    case 'invalid_token':
-    case 'get_me_failed':
-      return 'plugins.telegram.error.invalidToken';
-    case 'not_configured':
-    case 'channels_not_configured':
-      return 'plugins.telegram.error.notConfigured';
-    case 'encryption_not_configured':
-    case 'credential_store_failed':
-      return 'plugins.telegram.error.encryptionNotConfigured';
-    case 'webhook_rejected':
-    case 'set_webhook_failed':
-      return 'plugins.telegram.error.webhookRejected';
-    case 'verification_failed':
-    case 'get_webhook_info_failed':
-    case 'webhook_url_mismatch':
-    case 'webhook_provider_error':
-      return 'plugins.telegram.error.verificationFailed';
-    default:
-      return 'plugins.telegram.connectFailed';
-  }
-}
-
 const EMPTY_LOCALES: Record<'en' | 'fa' | 'tr', Record<MessageKey, string>> = {
   en: emptyMessages(),
   fa: emptyMessages(),
@@ -130,7 +107,7 @@ export function TelegramConfigPanel({
   const { t } = useTranslation();
   const qc = useQueryClient();
   /** Human-readable provider name so toasts never say "Telegram" for Bale. */
-  const providerLabel = t(`plugins.${provider}.name` as never) || (provider === 'bale' ? 'Bale' : 'Telegram');
+  const providerLabel = pluginName(t, provider);
   /**
    * Capability, never a provider id: Bale exposes no `setMyName` /
    * `setMyDescription`, so pushing branding to it is impossible — only the
@@ -166,7 +143,7 @@ export function TelegramConfigPanel({
   const [xApiKey, setXApiKey] = useState('');
   const [xApiSecret, setXApiSecret] = useState('');
   const [xAccessTokenSecret, setXAccessTokenSecret] = useState('');
-  const [diagnostics, setDiagnostics] = useState<Record<string, unknown> | null>(null);
+  const [diagnostics, setDiagnostics] = useState<ChannelDiagnosticsReport | null>(null);
   const [botName, setBotName] = useState('');
   const [shortDescription, setShortDescription] = useState('');
   const [description, setDescription] = useState('');
@@ -343,8 +320,11 @@ export function TelegramConfigPanel({
   const onConnectFailed = (err: BotError) =>
     toast({
       variant: 'destructive',
-      title: t(connectErrorKey(err?.code) as never, { provider: providerLabel }),
-      description: err?.code === 'duplicate_bot' ? undefined : err?.message,
+      title: t(connectErrorKey(err?.code, provider), { provider: providerLabel }),
+      // The title says what to do; only a sentence of the provider's adds to it.
+      description: ['duplicate_bot', 'invalid_token', 'get_me_failed'].includes(err?.code ?? '') || isMachineText(err?.message)
+        ? undefined
+        : err?.message ?? undefined,
     });
 
   const connect = useMutation({
@@ -468,7 +448,9 @@ export function TelegramConfigPanel({
   if (!status) return <ReadPending query={statusRead} skeleton={<Skeleton className="h-64 rounded-xl" />} />;
 
   const connected = integration?.status === 'connected';
-  const hasToken = !!status?.hasToken;
+  // A disconnected channel is over here at once; its token goes as soon as
+  // the worker has taken the webhook back.
+  const hasToken = !!status?.hasToken && integration?.status !== 'disconnected';
 
   // Meta signs its webhooks with it (server/services/channels/metaSignature.ts).
   const appSecretField = (
@@ -491,7 +473,7 @@ export function TelegramConfigPanel({
     return (
       <div className="space-y-4">
         <Card className="space-y-4 p-4">
-          {integration?.botUsername && (
+          {integration?.botUsername && integration.status !== 'disconnected' && (
             <div className="flex flex-wrap items-center gap-2 text-sm">
               {connected ? (
                 <CheckCircle2 className="h-4 w-4 text-emerald-500" />
@@ -499,8 +481,8 @@ export function TelegramConfigPanel({
                 <AlertCircle className="h-4 w-4 text-amber-500" />
               )}
               <span className="text-muted-foreground">{t('plugins.telegram.connectedAs')}</span>
-              <Badge variant="secondary" dir="ltr">@{integration.botUsername}</Badge>
-              <Badge variant={connected ? 'default' : 'outline'}>{integration.status}</Badge>
+              <Badge variant="secondary" dir="ltr" data-latin-digits="">{accountHandle(provider, integration.botUsername)}</Badge>
+              <Badge variant={connected ? 'default' : 'outline'}>{t(channelStateKey(integration.status))}</Badge>
             </div>
           )}
 
@@ -707,8 +689,8 @@ export function TelegramConfigPanel({
               {integration.lastErrorCode && (
                 <div className="col-span-2 flex items-start gap-1.5 text-destructive">
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <span className="break-all" dir="ltr">
-                    {integration.lastErrorCode}
+                  <span title={integration.lastErrorCode}>
+                    {t(lastErrorKey(integration.lastErrorCode, provider), { provider: providerLabel })}
                     {integration.lastErrorAt ? ` · ${formatDateTime(integration.lastErrorAt)}` : ''}
                   </span>
                 </div>
@@ -719,9 +701,7 @@ export function TelegramConfigPanel({
           {diagnostics && (
             <div className="space-y-1.5">
               <Label>{t('plugins.telegram.diagnosticsTitle')}</Label>
-              <pre dir="ltr" className="max-h-56 overflow-auto rounded-lg bg-muted p-3 text-[11px]">
-                {JSON.stringify(diagnostics, null, 2)}
-              </pre>
+              <ChannelDiagnostics report={diagnostics} provider={provider} providerLabel={providerLabel} />
             </div>
           )}
 
@@ -829,6 +809,7 @@ export function TelegramConfigPanel({
                 </div>
               </div>
               <Switch
+                aria-label={t(labelKey as never)}
                 checked={menuSettings[key]}
                 onCheckedChange={(value) => setMenuSettings((prev) => ({ ...prev, [key]: value }))}
               />

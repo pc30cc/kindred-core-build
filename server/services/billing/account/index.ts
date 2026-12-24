@@ -24,7 +24,7 @@ import {
   buildBoundVerifyParams,
   providerRefMatchesIntent,
 } from '../gatewayVerification.js';
-import { extractProviderRefCandidates, requiresReferenceBinding } from '../providerBinding.js';
+import { extractProviderRefCandidates, getProviderReferenceContract, requiresReferenceBinding } from '../providerBinding.js';
 import { IRANIAN_PAYMENT_PROVIDERS } from '../../../../shared/edition.js';
 import type { BillingProviderConfig, WebhookEvent } from '../types.js';
 import type { Edition } from '../../../../shared/edition.js';
@@ -214,7 +214,7 @@ function toAccount(row: Record<string, unknown>): AccountRow {
   };
 }
 
-function toPayment(row: Record<string, unknown>): AccountPaymentRow {
+export function toPayment(row: Record<string, unknown>): AccountPaymentRow {
   return {
     ...(row as unknown as AccountPaymentRow),
     amount_minor: num(row.amount_minor),
@@ -707,6 +707,8 @@ export interface VerifyOutcome {
   /** A payment for a plan, renewal or upgrade: what spending it did ({ action } or { error }). */
   purpose?: string;
   purposeResult?: Record<string, unknown> | null;
+  /** With the reason NOT_PAID_YET: the gateway's page, where the payment can still be made. */
+  paymentUrl?: string;
 }
 
 /** Adds what the payment was spent on to a success, so the return page can say whether it happened. */
@@ -765,6 +767,31 @@ function acceptsAlreadyVerified(payment: AccountPaymentRow): boolean {
     && Boolean((payment.provider_ref || '').trim());
 }
 
+/**
+ * The AUTHORITY_KEYED_VERIFY gateways that need nothing but the stored
+ * reference, so the server may ask them without the customer (recheck.ts).
+ * PayPing is not one: its verify needs the payment reference that only the
+ * customer's return carries.
+ */
+export const RETURN_BY_REFERENCE_PROVIDERS: ReadonlySet<string> = new Set([...AUTHORITY_KEYED_VERIFY].filter((name) => name !== 'payping'));
+
+/**
+ * What the customer's return would carry for this payment, from its stored
+ * reference (and, for IDPay, which verifies the pair, the order id sent at
+ * checkout: the payment's id); null when the gateway cannot be asked so.
+ */
+export function returnParamsOf(payment: Pick<AccountPaymentRow, 'id' | 'provider' | 'provider_ref'>): Record<string, string> | null {
+  const ref = (payment.provider_ref || '').trim();
+  if (!ref || !RETURN_BY_REFERENCE_PROVIDERS.has(payment.provider)) return null;
+  return { [getProviderReferenceContract(payment.provider).callbackKeys[0]]: ref, order_id: payment.id };
+}
+
+/** verifyAccountPayment's reason when the gateway has seen no payment yet (the page then says so, with the way back to it). */
+export const NOT_PAID_YET = 'not_paid_yet';
+
+/** verifyAccountPayment's reason when a gateway did not answer an `onlyConfirm` question. */
+export const GATEWAY_UNREACHABLE = 'gateway_unreachable';
+
 /** Card gateways send back their own reference; Iranian gateways must echo ours exactly. */
 function isCardGateway(providerName: string): boolean {
   return !IRANIAN.has(providerName);
@@ -790,7 +817,10 @@ function isCardGateway(providerName: string): boolean {
  *     (unique per provider): one real payment settles one attempt;
  *   - a charge made on a saved card has no checkout to ask about: an upgrade
  *     charge is looked up on the card's subscription (resolveCardCharge), a
- *     renewal Paddle charged is settled by its own events only.
+ *     renewal Paddle charged is settled by its own events only;
+ *   - asked without the customer (`onlyConfirm`, recheck.ts), only a
+ *     confirmation has an effect: any other answer, or none, leaves the
+ *     payment exactly as it is.
  */
 export async function verifyAccountPayment(
   config: ServerConfig,
@@ -798,6 +828,7 @@ export async function verifyAccountPayment(
     payment: AccountPaymentRow;
     providerConfig: BillingProviderConfig;
     params: unknown;
+    onlyConfirm?: boolean;
   },
 ): Promise<VerifyOutcome> {
   const { payment } = input;
@@ -824,18 +855,27 @@ export async function verifyAccountPayment(
     if (binding.ok === false) return { status: 'failed', reason: 'REFERENCE_MISMATCH' };
   }
 
-  const result = await provider.verifyPayment(
-    input.providerConfig,
-    buildBoundVerifyParams(bindable, input.params, quotedAmountOf(payment)),
-  );
+  let result: Awaited<ReturnType<typeof provider.verifyPayment>>;
+  try {
+    result = await provider.verifyPayment(
+      input.providerConfig,
+      buildBoundVerifyParams(bindable, input.params, quotedAmountOf(payment)),
+    );
+  } catch (e) {
+    if (!input.onlyConfirm) throw e;
+    console.warn(`[billing-account] payment=${payment.id} provider=${payment.provider} not asked again now:`, e instanceof Error ? e.message : e);
+    return { status: 'pending', reason: GATEWAY_UNREACHABLE };
+  }
 
   if (!result.verified) {
+    if (input.onlyConfirm) return { status: 'pending' };
     const status = result.status || 'pending';
     if (payment.status === 'pending' && (status === 'canceled' || status === 'failed' || status === 'expired')) {
       await failAccountPayment(config, payment.id, status === 'canceled' ? 'canceled' : 'failed', `gateway_${status}`);
       return { status: 'failed', reason: `gateway_${status}` };
     }
     if (payment.status !== 'pending') return { status: 'failed', reason: payment.failure_reason || payment.status };
+    if (result.notPaidYet) return { status: 'pending', reason: NOT_PAID_YET, ...(result.paymentUrl ? { paymentUrl: result.paymentUrl } : {}) };
     return { status: 'pending' };
   }
 
@@ -876,6 +916,7 @@ export async function verifyAccountPayment(
   }
   if (confirmed === null || confirmed !== expected || currency !== payment.currency || !gatewayTxn) {
     console.error(`[billing-account] REVIEW payment=${payment.id} provider=${payment.provider} gateway ${confirmed} ${currency} ref=${gatewayTxn || '-'} != ${payment.amount_minor} ${payment.currency}`);
+    if (input.onlyConfirm) return { status: 'pending', reason: 'PAYMENT_AMOUNT_MISMATCH' };
     if (payment.status === 'pending') await failAccountPayment(config, payment.id, 'failed', 'gateway_amount_mismatch');
     return { status: 'failed', reason: 'PAYMENT_AMOUNT_MISMATCH' };
   }

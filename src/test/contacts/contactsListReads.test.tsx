@@ -3,6 +3,7 @@
  *   - one network batch serves the list, whatever is searched in it; of a
  *     list longer than a batch, the first rows are asked for once the typing
  *     rests, and the rows already known keep their name and place meanwhile;
+ *     the rows further down once the person scrolls to them;
  *   - a list that could not be read is not an empty one;
  *   - an e-mail is shown as written (no Persian digits), so it can be copied.
  */
@@ -100,6 +101,29 @@ describe('the network batch', () => {
     await act(async () => { h.release.forEach((go) => go()); });
     await waitFor(() => expect(screen.getByText('Person 10')).toBeTruthy());
   });
+});
+
+it('of a longer list asks for the rows the person scrolls to, and calls no place unknown before', async () => {
+  h.list = Array.from({ length: 40 }, (_, i) => contact(i + 1));
+  const { container } = open();
+  await screen.findByText('Person 1');
+  await rested();
+  const place = (i: number) => screen.getByText(`Person ${i}`).closest('tr')!.querySelector('[data-col="location"]')!.textContent;
+  expect(place(1)).toBe('Tehran');
+  expect(place(21)).toBe('…');
+  // Half the table is above the top edge: the twentieth row and on.
+  const box = container.querySelector('tbody')!;
+  box.getBoundingClientRect = () => ({ top: -2000, height: 4000 }) as DOMRect;
+  fireEvent.scroll(container.querySelector('[data-page-scroller]')!);
+  await waitFor(() => expect(place(21)).toBe('Tehran'));
+  expect(h.batches).toHaveLength(2);
+  expect(h.batches[1]).toHaveLength(5);
+});
+
+it('a long e-mail reads from its start in the Persian panel', async () => {
+  h.list = [contact(1, { email: 'a-long-address-1864@example.com' })];
+  open();
+  expect((await screen.findByText('a-long-address-1864@example.com')).getAttribute('dir')).toBe('ltr');
 });
 
 describe('a failed read', () => {

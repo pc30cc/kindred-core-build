@@ -100,6 +100,15 @@ describe('the article editor', () => {
     expect(writes).toHaveLength(1);
   });
 
+  it('a title past the server\'s length is said, and not sent', async () => {
+    open('/articles/new');
+    fireEvent.change(screen.getByPlaceholderText('عنوان مقاله'), { target: { value: 'م'.repeat(301) } });
+    fireEvent.click(screen.getByRole('button', { name: 'ایجاد' }));
+    await waitFor(() => expect(h.toast).toHaveBeenCalled());
+    expect(h.toast.mock.calls[0][0].description).toContain('عنوان خیلی بلند است');
+    expect(writes).toEqual([]);
+  });
+
   it('a slug that is taken says so', async () => {
     refusal = json({ error: 'slug_taken' }, 409);
     open('/articles/new');

@@ -1,5 +1,5 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, WebhookEvent } from '../types.js';
-import { providerFetch } from './providerHttp.js';
+import { checkoutTitle, providerFetch } from './providerHttp.js';
 
 // ── Local, ZarinPal-scoped readers (Create + testConnection only) ─────
 /** Narrows the top-level envelope. Nullish bodies keep the previous TypeError behaviour. */
@@ -179,8 +179,8 @@ function zarinpalHandler(name: string, hosts: ZarinpalHosts): BillingProviderHan
         merchant_id: config.merchant_id,
         amount,
         callback_url: req.callbackUrl,
-        description: `Plan ${req.planId} for workspace ${req.workspaceId}`,
-        metadata: { email: req.customerEmail, workspace_id: req.workspaceId, plan_id: req.planId },
+        description: checkoutTitle(req),
+        ...(req.customerEmail ? { metadata: { email: req.customerEmail } } : {}),
         currency,
       });
       const data = await readZarinpalJson(res, 'create payment');

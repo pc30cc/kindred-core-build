@@ -25,6 +25,7 @@ import { routeHumanBoundConversation } from '../chatRouting.js';
 import { handleTelegramInboundFlow, isTelegramMenuInput, menuCommandOf } from './telegram/runtime.js';
 import { insertContactWithVisitorCode } from '../widget/visitorCode.js';
 import { anonCodeFrom } from '../widget/anonymousContact.js';
+import { refreshedChannelName } from './contactName.js';
 import { justClosedForInactivity, reopenAfterIdleCloseRace } from '../idleCloseRace.js';
 import { isBotProvider } from '../../../shared/channels/botProviders.js';
 import { INACTIVITY_CLOSE_CHANNEL_RACE_GRACE_SECONDS } from '../../../shared/inactivityClose.js';
@@ -115,13 +116,15 @@ async function ensureChannelContact(
     const nextName =
       input.senderName || (input.senderUsername ? `@${input.senderUsername}` : null);
     const prevMetadata = row.metadata || {};
-    const nameChanged = !!nextName && nextName !== row.name;
+    const newName = refreshedChannelName({
+      current: row.name, metadata: prevMetadata, channelUserId: input.externalUserId, incoming: nextName,
+    });
     const metadataChanged = Object.entries(channelMetadata).some(([key, value]) => prevMetadata[key] !== value);
-    if (nameChanged || metadataChanged) {
+    if (newName || metadataChanged) {
       await sb
         .from('contacts')
         .update({
-          ...(nameChanged ? { name: nextName } : {}),
+          ...(newName ? { name: newName } : {}),
           metadata: { ...prevMetadata, ...channelMetadata },
         })
         .eq('id', row.id);

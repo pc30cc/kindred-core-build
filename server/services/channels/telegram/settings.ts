@@ -17,6 +17,7 @@
 
 import type { ServerConfig } from '../../../config.js';
 import { checkModuleAccess } from '../../../middleware/featureGating.js';
+import { cutText } from '../../../../shared/cutText.js';
 import { getPlatformState } from '../../plugins/state.js';
 
 export const TELEGRAM_LOCALES = ['en', 'fa', 'tr'] as const;
@@ -28,7 +29,7 @@ export type TelegramCommandKey = (typeof TELEGRAM_COMMAND_KEYS)[number];
 /** Emoji shown next to every menu entry — one shared visual language. */
 export const TELEGRAM_COMMAND_ICONS: Record<TelegramCommandKey, string> = {
   start: '🏠',
-  new: '🆕',
+  new: '🏠',
   faq: '❓',
   guides: '📚',
 };
@@ -205,23 +206,31 @@ function defaultLocaleMessages(locale: TelegramLocale): TelegramLocaleMessages {
 const DEFAULT_COMMANDS_BY_LOCALE: Record<TelegramLocale, Record<TelegramCommandKey, string>> = {
   en: {
     start: 'Start the conversation',
-    new: 'Start a new conversation',
+    new: 'Main menu',
     faq: 'Frequently asked questions',
     guides: 'Help articles',
   },
   fa: {
     start: 'شروع گفتگو',
-    new: 'شروع گفتگوی تازه',
+    new: 'منوی اصلی',
     faq: 'سوالات متداول',
     guides: 'مقالات راهنما',
   },
   tr: {
     start: 'Görüşmeyi başlat',
-    new: 'Yeni görüşme başlat',
+    new: 'Ana menü',
     faq: 'Sıkça sorulan sorular',
     guides: 'Yardım makaleleri',
   },
 };
+
+/**
+ * What `/new` and its button used to be called. They open the menu and leave
+ * the customer in the conversation they are in, so a saved copy of the old
+ * built-in label reads as the new one; a label the team wrote stays. A
+ * keyboard sent before still carries the old one, and taps on it are taps.
+ */
+export const RETIRED_NEW_LABELS: readonly string[] = ['Start a new conversation', 'شروع گفتگوی تازه', 'Yeni görüşme başlat'];
 
 const DEFAULT_COMMANDS: Record<TelegramCommandKey, string> = { ...DEFAULT_COMMANDS_BY_LOCALE.en };
 
@@ -289,10 +298,12 @@ export function parseTelegramSettings(raw: unknown): TelegramSettings {
     locales[locale] = merged;
   }
 
+  const label = (key: TelegramCommandKey, value: unknown, fallback: string) =>
+    str(key === 'new' && RETIRED_NEW_LABELS.includes(String(value).trim()) ? undefined : value, 256, fallback);
   const commandsInput = (input.commands ?? {}) as Record<string, unknown>;
   const commands = {} as Record<TelegramCommandKey, string>;
   for (const key of TELEGRAM_COMMAND_KEYS) {
-    commands[key] = str(commandsInput[key], 256, DEFAULT_COMMANDS[key]);
+    commands[key] = label(key, commandsInput[key], DEFAULT_COMMANDS[key]);
   }
 
   // Per-locale labels: authored values win; otherwise the localized default.
@@ -305,7 +316,7 @@ export function parseTelegramSettings(raw: unknown): TelegramSettings {
     const base = locale === 'en' ? commands : DEFAULT_COMMANDS_BY_LOCALE[locale];
     commandLocales[locale] = {} as Record<TelegramCommandKey, string>;
     for (const key of TELEGRAM_COMMAND_KEYS) {
-      commandLocales[locale][key] = str(localeInput[key], 256, base[key]);
+      commandLocales[locale][key] = label(key, localeInput[key], base[key]);
     }
   }
 
@@ -427,6 +438,26 @@ export function resolveLocalizedMessage(
   }
   const fallback = normalizeLocale(fallbackLocale) || 'en';
   return defaultLocaleMessages(fallback)[key];
+}
+
+/** A field's placeholder holds at most this many characters (Telegram). */
+const INPUT_HINT_MAX = 64;
+
+/** The built-in menu hint, short enough for the message field. */
+const SHORT_MENU_HINT: Record<TelegramLocale, string> = {
+  en: 'Pick an option or type your question',
+  fa: 'یک گزینه را انتخاب کنید یا پرسش خود را بنویسید',
+  tr: 'Bir seçenek seçin ya da sorunuzu yazın',
+};
+
+/** What the message field shows while it is empty: whole words only, whoever wrote them. */
+export function inputFieldHint(text: string): string {
+  const builtIn = TELEGRAM_LOCALES.find((locale) => defaultLocaleMessages(locale).menuHint === text);
+  const hint = (builtIn ? SHORT_MENU_HINT[builtIn] : text).replace(/\s+/g, ' ').trim();
+  if (hint.length <= INPUT_HINT_MAX) return hint;
+  // One place is the "…"'s.
+  const end = hint.lastIndexOf(' ', INPUT_HINT_MAX - 1);
+  return end > 0 ? `${hint.slice(0, end)}…` : cutText(hint, INPUT_HINT_MAX);
 }
 
 export function normalizeLocale(locale: string | null | undefined): TelegramLocale | null {

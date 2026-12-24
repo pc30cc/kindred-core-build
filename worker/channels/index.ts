@@ -91,9 +91,11 @@ const POLL_INTERVAL_MS = parseInt(process.env.CHANNELS_POLL_INTERVAL_MS || '1500
 // Ceiling for the idle backoff below. POLL_INTERVAL_MS stays the cadence for
 // a queue that is working and for the first empty poll after it drains; this
 // is only how far the interval is allowed to stretch once the queue has been
-// empty for several cycles in a row. It bounds worst-case pickup latency for
-// a job enqueued by another replica.
-const MAX_IDLE_POLL_MS = parseInt(process.env.CHANNELS_MAX_IDLE_POLL_MS || '30000', 10);
+// empty for several cycles in a row. People wait on this queue at both ends
+// (a customer's message, the team's reply, a bot being connected), and a new
+// job does not wake the worker, so the ceiling is what they wait at worst.
+// An empty poll is one indexed look of about a millisecond, some 21,600 a day.
+export const MAX_IDLE_POLL_MS = parseInt(process.env.CHANNELS_MAX_IDLE_POLL_MS || '4000', 10);
 // X has no push webhook on accessible API tiers (see `shared/channels/botProviders.ts`),
 // so the Worker polls `GET /2/dm_events` on this cadence instead. Kept
 // conservative by default to stay well inside typical per-account DM rate
@@ -501,9 +503,9 @@ async function resolveIntegrationToken(integrationId: string, secretKey: string,
     .eq('id', integrationId)
     .maybeSingle<{ installation_id: string; status: string | null }>();
   if (error) throw new Error(`integration lookup failed: ${error.message}`);
-  if (!integration) throw Object.assign(new Error('integration not found'), { permanent: true });
+  if (!integration) throw Object.assign(new Error('integration not found'), { permanent: true, channelDisconnected: true });
   if (use === 'traffic' && integration.status === 'disconnected') {
-    throw Object.assign(new Error('integration disconnected'), { permanent: true });
+    throw Object.assign(new Error('integration disconnected'), { permanent: true, channelDisconnected: true });
   }
   if (use === 'disconnect' && integration.status === 'connected') {
     throw Object.assign(new Error('integration connected again'), { permanent: true });
@@ -516,7 +518,7 @@ async function resolveIntegrationToken(integrationId: string, secretKey: string,
     .eq('secret_key', secretKey)
     .maybeSingle<Pick<SecretEnvelope, 'algorithm' | 'nonce' | 'ciphertext' | 'auth_tag'>>();
   if (secretError) throw new Error(`credential lookup failed: ${secretError.message}`);
-  if (!secret) throw Object.assign(new Error('credential missing'), { permanent: true });
+  if (!secret) throw Object.assign(new Error('credential missing'), { permanent: true, channelDisconnected: true });
 
   return decryptPluginSecret(secret, masterKey);
 }
@@ -524,6 +526,30 @@ async function resolveIntegrationToken(integrationId: string, secretKey: string,
 /** Outbound jobs that carry a canonical `conversation_messages` row. */
 function isOutboundMessageJob(jobType: string): boolean {
   return /_outbound_(message|media)$/.test(jobType);
+}
+
+/**
+ * The code a reply that did not go out carries on its message
+ * (`channel_delivery_error`). `shared/channels/deliveryFailure.ts` turns it
+ * into what the operator reads, so a new ending belongs there too.
+ */
+function outboundFailureCode(job: ChannelJob, err: unknown): string {
+  const code = (kind: string | number) => `${job.provider}_${kind}`;
+  if ((err as { channelDisconnected?: unknown } | null)?.channelDisconnected === true) return code('disconnected');
+  const refusal = err instanceof TelegramApiError ? err : null;
+  if (refusal) {
+    // 190: Meta's own code for an access token it no longer takes.
+    if (refusal.httpStatus === 401 || refusal.errorCode === 190) return code(401);
+    if (refusal.errorCode === 131047 || /outside (of )?(the )?allowed window/i.test(refusal.message)) return code('window_closed');
+    // Telegram and Bale say it with a bare 403, Meta with 551, X in words.
+    if (refusal.errorCode === 551 || /permission to DM|cannot send messages to this user/i.test(refusal.message)) return code('blocked');
+    if (refusal.httpStatus === 403) return code(403);
+  }
+  // A reply with files that ended before the last of them was out.
+  const files = (job.payload as ChannelJobPayload | null)?.attachments;
+  if (/_outbound_media$/.test(job.job_type) && Array.isArray(files)
+    && (Number(job.payload?.[OUTBOUND_MEDIA_NEXT]) || 0) < files.length) return code('file');
+  return refusal ? code(refusal.httpStatus) : code('retries_exhausted');
 }
 
 /** Reports a delivery outcome to Core, which owns the canonical message row. */
@@ -1300,7 +1326,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
         }));
       } catch (err) {
         if (err instanceof TelegramApiError && !err.retryable) {
-          await reportOutbound(job, messageId, 'failed', null, `${job.provider}_${err.httpStatus}`);
+          await reportOutbound(job, messageId, 'failed', null, outboundFailureCode(job, err));
         }
         throw err;
       }
@@ -1416,7 +1442,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
         await markOutboundProgress(job, { [OUTBOUND_SENT]: new Date().toISOString() });
       } catch (err) {
         if (err instanceof TelegramApiError && !err.retryable) {
-          await reportOutbound(job, messageId, 'failed', null, `${job.provider}_${err.httpStatus}`);
+          await reportOutbound(job, messageId, 'failed', null, outboundFailureCode(job, err));
         }
         throw err;
       }
@@ -1583,7 +1609,7 @@ async function processBatch(): Promise<number> {
           failedMessageId,
           'failed',
           null,
-          telegramError ? `${job.provider}_${telegramError.httpStatus}` : `${job.provider}_retries_exhausted`,
+          outboundFailureCode(job, err),
         ).catch((reportErr) => {
           console.error(`[channels-worker] outbound failure report failed for job ${job.id}:`, reportErr);
         });

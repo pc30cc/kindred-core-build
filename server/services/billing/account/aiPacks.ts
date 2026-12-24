@@ -111,7 +111,8 @@ interface LotRow {
   expires_at: string | null;
 }
 
-async function walletOf(config: ServerConfig, workspaceId: string, now = Date.now()) {
+/** The AI wallet as the billing page shows it: what can be spent now, and its parts. */
+export async function walletOf(config: ServerConfig, workspaceId: string, now = Date.now()) {
   const { data, error } = await getServiceClient(config)
     .from('workspace_ai_balance_lots')
     .select('source_type, remaining_amount, reserved_amount, expires_at')

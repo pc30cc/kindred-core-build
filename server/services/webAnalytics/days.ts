@@ -41,6 +41,11 @@ function dayAt(at: Date, timeZone: string): string {
   return dateKey(p.y, p.mo, p.d);
 }
 
+/** The instant today began. */
+export function startOfToday(timeZone: string, now: Date = new Date()): string {
+  return new Date(startOfDay(dayAt(now, timeZone), timeZone)).toISOString();
+}
+
 /** The first and the last instant of a range of days. */
 export function rangeBounds(range: DateRange, timeZone: string): { startIso: string; endIso: string } {
   return {

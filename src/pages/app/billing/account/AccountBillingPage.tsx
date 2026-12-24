@@ -45,7 +45,7 @@ type PendingReturn = { paymentId: string; provider: string; params: Record<strin
 /** A payment that saved a card: the card is waited for (saving), shows (saved), or is still on its way (later). */
 type CardSetup = 'saving' | 'saved' | 'later';
 type Return =
-  | { phase: 'checking'; crypto?: boolean }
+  | { phase: 'checking'; outcome?: VerifyOutcome; pending: PendingReturn }
   | { phase: 'done'; outcome: VerifyOutcome; amount?: number; pending: PendingReturn; card?: CardSetup };
 type CardReturn = { kind: 'updated' | 'paid'; phase: 'checking' | 'done' | 'pending' };
 
@@ -203,7 +203,7 @@ export default function AccountBillingPage({ workspaceId, slug }: { workspaceId:
   const confirmReturn = useCallback(
     async (pending: PendingReturn) => {
       const crypto = isCryptoGateway(pending.provider);
-      setRet({ phase: 'checking', crypto });
+      setRet({ phase: 'checking', pending });
       let outcome: VerifyOutcome = { status: 'pending' };
       for (let i = 0; i < 20 && mounted.current; i += 1) {
         if (i > 0) await wait(crypto ? CRYPTO_RECHECK_MS : RECHECK_MS);
@@ -223,13 +223,15 @@ export default function AccountBillingPage({ workspaceId, slug }: { workspaceId:
                   : {}),
               }
               : status.status === 'pending'
-                ? { status: 'pending' }
+                // The gateway was not asked: what it said last still stands.
+                ? outcome
                 : { status: 'failed', reason: status.failure_reason ?? status.status };
           }
         } catch {
-          outcome = { status: 'pending' };
+          /* no answer this time: still pending, as last said */
         }
         if (outcome.status !== 'pending') break;
+        if (mounted.current) setRet({ phase: 'checking', outcome, pending });
       }
       if (!mounted.current) return;
       if (outcome.status !== 'pending') {
@@ -537,12 +539,23 @@ function ReturnBanner({ ret, currency, slug, onDismiss, onCheckAgain }: {
   onCheckAgain: (pending: PendingReturn) => void;
 }) {
   const { t, locale } = useTranslation();
+  // The gateway has seen no payment: said so, with the way back to its page.
+  const unpaid = ret.outcome?.status === 'pending' && ret.outcome.reason === 'not_paid_yet';
+  const openInvoice = unpaid && ret.outcome?.paymentUrl ? (
+    <Button asChild size="sm" variant="outline">
+      <a href={ret.outcome.paymentUrl} target="_blank" rel="noopener noreferrer">{t('billing.account.result.openInvoice')}</a>
+    </Button>
+  ) : null;
   if (ret.phase === 'checking') {
-    // A crypto payment takes minutes: said calmly from the start.
+    // A crypto payment takes minutes: said calmly from the gateway's first answer.
+    const key = unpaid ? 'cryptoUnpaid' : ret.outcome && isCryptoGateway(ret.pending.provider) ? 'cryptoPending' : 'checking';
     return (
       <Alert role="status" data-testid="payment-checking">
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-        <AlertDescription>{t(ret.crypto ? 'billing.account.result.cryptoPending' : 'billing.account.result.checking')}</AlertDescription>
+        <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+          <span>{t(`billing.account.result.${key}`)}</span>
+          {openInvoice}
+        </AlertDescription>
       </Alert>
     );
   }
@@ -568,7 +581,7 @@ function ReturnBanner({ ret, currency, slug, onDismiss, onCheckAgain }: {
           : t(`billing.account.result.purposeDone.${outcome.purpose === 'renewal' ? 'renewal' : outcome.purpose === 'upgrade' ? 'upgrade' : 'plan'}` as TranslationKey)
         : t('billing.account.result.succeeded', { amount: money(ret.amount ?? 0, locale, currency) })
       : outcome.status === 'pending'
-        ? t(isCryptoGateway(ret.pending.provider) ? 'billing.account.result.cryptoPending' : 'billing.account.result.pending')
+        ? t(unpaid ? 'billing.account.result.cryptoUnpaid' : isCryptoGateway(ret.pending.provider) ? 'billing.account.result.cryptoPending' : 'billing.account.result.pending')
         : t('billing.account.result.failed');
   return (
     <Alert role="status" variant={outcome.status === 'failed' ? 'destructive' : 'default'} data-testid="payment-result">
@@ -586,6 +599,7 @@ function ReturnBanner({ ret, currency, slug, onDismiss, onCheckAgain }: {
           <span>{text}</span>
         )}
         <span className="flex gap-2">
+          {openInvoice}
           {outcome.status === 'pending' && (
             <Button size="sm" variant="outline" onClick={() => onCheckAgain(ret.pending)}>
               {t('billing.account.result.checkAgain')}

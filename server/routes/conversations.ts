@@ -41,6 +41,7 @@ import {
   recordAuditAndEvent,
 } from '../services/conversationEvents.js';
 import { isActionActive } from '../services/observability/autoActionsCache.js';
+import { isBotProvider } from '../../shared/channels/botProviders.js';
 import { isTelegramMenuEventsVisible } from '../services/channels/telegram/settings.js';
 import { emitLog } from '../services/observability/metrics.js';
 import { markHumanTakeover } from '../services/ai-agent/handoffState.js';
@@ -77,6 +78,7 @@ import { readVisitorLastRead } from '../services/visitorReadReceipts.js';
 import { channelOutboundStopped, channelStoppedBody, dispatchOutboundIfChannelConversation } from '../services/channels/outbound.js';
 import { enqueueOutboundMediaIfChannelConversation } from '../services/channels/mediaOutbound.js';
 import { sanitizeClientMessageMetadata } from '../services/channels/clientMessageMetadata.js';
+import { isIntegrationOff } from '../services/channels/integrations.js';
 import { cancelWorkspaceChatReplies } from '../services/channels/jobs.js';
 
 import { applyPostSendAction } from '../services/conversationPostSend.js';
@@ -762,7 +764,22 @@ conversationsRouter.post('/send-message', async (req, res) => {
       const fileQueued = !['attachment_unavailable', 'base_url_unresolved', 'failed'].includes(mediaResult);
       if (!fileQueued) {
         // The file cannot leave. Its text still does; the send is not
-        // reported as delivered, so "Send & resolve" keeps the chat open.
+        // reported as delivered, so "Send & resolve" keeps the chat open, and
+        // the message of a channel says so in the thread, unless the channel
+        // answered for it already (a repeated request).
+        const channel = String((conv as { channel?: string | null }).channel ?? '');
+        const held = inserted.metadata as Record<string, unknown> | null;
+        if (isBotProvider(channel) && !held?.channel_delivery) {
+          const marked = {
+            ...held,
+            channel_delivery: 'failed',
+            channel_delivery_at: new Date().toISOString(),
+            channel_delivery_error: `${channel}_file`,
+          };
+          const { error: markErr } = await sb.from('conversation_messages').update({ metadata: marked }).eq('id', inserted.id);
+          if (markErr) console.warn('[conversations/send-message] could not mark the undelivered file:', markErr.message);
+          else inserted = { ...inserted, metadata: marked };
+        }
         await dispatchOutboundIfChannelConversation(config, {
           workspaceId: parsed.data.workspace_id,
           conversationId: parsed.data.conversation_id,
@@ -770,7 +787,9 @@ conversationsRouter.post('/send-message', async (req, res) => {
           body: messageBody,
         });
       }
-      dispatch = { accepted: fileQueued, result: mediaResult };
+      // A repeated request finds the text on its way; its file still did not leave.
+      const undelivered = (inserted.metadata as Record<string, unknown> | null)?.channel_delivery === 'failed';
+      dispatch = { accepted: fileQueued && !undelivered, result: mediaResult };
     } else {
       dispatch = await dispatchOutboundIfChannelConversation(config, {
         workspaceId: parsed.data.workspace_id,
@@ -2492,7 +2511,7 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
 
     const { data: conv } = await sb
       .from('conversations')
-      .select('id, workspace_id, created_at, updated_at, channel:metadata->>channel')
+      .select('id, workspace_id, created_at, updated_at, channel:metadata->>channel, channel_integration_id:metadata->>channel_integration_id')
       .eq('id', conversationId)
       .maybeSingle();
     if (!conv) return res.status(404).json({ error: 'conversation_not_found' });
@@ -2500,6 +2519,13 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
     const auth = await authorizeWorkspaceMember(req, res, config, conv.workspace_id);
     if (!auth) return;
     if (await refuseLockedConversation(res, config, conv.workspace_id, conv)) return;
+
+    // The channel the replies leave by, for the line above the composer. The
+    // newest page only: an older one or a delta says nothing about it.
+    const { channel: threadChannel, channel_integration_id: integrationId } = conv as { channel?: string | null; channel_integration_id?: string | null };
+    const channelOffP = !req.query.before && !req.query.since && integrationId && isBotProvider(String(threadChannel ?? ''))
+      ? isIntegrationOff(config, conv.workspace_id, integrationId)
+      : Promise.resolve(false);
 
     // Reactions (a widget conversation only: no other channel has them) are
     // read for the messages this answer carries, below. `can_react` marks
@@ -2677,7 +2703,7 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
       ? await resolveWorkspaceAgentLogoUrl(config, conv.workspace_id).catch(() => null)
       : null;
 
-    const [reactions, reactionsShown, readerLocale] = await Promise.all([reactionsP, reactionsShownP, readerLocaleP]);
+    const [reactions, reactionsShown, readerLocale, channelOff] = await Promise.all([reactionsP, reactionsShownP, readerLocaleP, channelOffP]);
     const canReact = reactionsShown && !!reactions?.ready;
 
     const enriched = messages.map((m) => {
@@ -2714,7 +2740,7 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
     // `updated_at` (then the client simply keeps reading in full).
     // `older` is new too: the page before this one, null at the thread's
     // start or on a delta read.
-    return res.json({ messages: enriched, sync: { mode: syncMode, cursor: syncCursor }, older });
+    return res.json({ messages: enriched, sync: { mode: syncMode, cursor: syncCursor }, older, ...(channelOff ? { channel_disconnected: true } : {}) });
   } catch (err) {
     console.error('[conversations messages] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });

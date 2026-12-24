@@ -115,7 +115,8 @@ vi.mock('@/lib/accountBillingApi', () => ({ accountBillingApi: { ai: h.ai } }));
 const { billingRouter, billingWebhookRouter } = await import('../../../../server/routes/billing.js');
 const { adminBillingRouter } = await import('../../../../server/routes/adminBilling.js');
 const { aiBillingRouter } = await import('../../../../server/routes/aiBilling.js');
-const { plansRouter, adminAssignmentEnd } = await import('../../../../server/routes/plans.js');
+const { plansRouter } = await import('../../../../server/routes/plans.js');
+const { adminAssignmentEnd } = await import('../../../../shared/planAssignment.js');
 const { useAiWalletSummary } = await import('@/hooks/useAiWalletSummary');
 
 const app = express();

@@ -37,6 +37,8 @@ const state = vi.hoisted(() => ({
   updates: [] as unknown[],
   toasts: [] as Array<{ title?: string; description?: string }>,
   conversations: [] as unknown[],
+  sections: ['inbox'],
+  visitsToday: undefined as number | undefined,
 }));
 
 vi.mock('@/hooks/useWorkspace', () => ({
@@ -73,7 +75,7 @@ vi.mock('@/hooks/useConversations', async (orig) => ({
   useConversations: (ws: string | undefined) => ({ data: ws ? state.conversations : undefined, isPending: false }),
 }));
 vi.mock('@/hooks/useWorkspaceSections', () => ({
-  useWorkspaceSections: () => ({ visible: (section: string) => section === 'inbox', roleKnown: true, ready: true, workspaceId: 'ws-1' }),
+  useWorkspaceSections: () => ({ visible: (section: string) => state.sections.includes(section), roleKnown: true, ready: true, workspaceId: 'ws-1' }),
 }));
 vi.mock('@/hooks/useKnowledgeBase', async (orig) => ({
   ...(await orig<typeof import('@/hooks/useKnowledgeBase')>()),
@@ -87,6 +89,11 @@ vi.mock('@/hooks/usePlans', async (orig) => ({ ...(await orig<typeof import('@/h
 vi.mock('@/hooks/useEntitlements', async (orig) => ({
   ...(await orig<typeof import('@/hooks/useEntitlements')>()),
   useWorkspaceEffectiveEntitlements: () => ({ data: null }),
+}));
+vi.mock('@/hooks/useVisitors', () => ({
+  // The live list: who was here in the last half hour, this one since yesterday.
+  useOnlineVisitors: (ws: string | undefined) => ({ data: ws ? [{ status: 'offline', visitor_sessions: { id: 's-1', started_at: '2020-01-01T00:00:00Z' } }] : undefined }),
+  useVisitsToday: (ws: string | undefined) => ({ data: ws ? state.visitsToday : undefined }),
 }));
 vi.mock('@/hooks/useAiWalletSummary', () => ({ useAiWalletSummary: () => ({ data: null }) }));
 vi.mock('@/hooks/useEdition', async (orig) => ({ ...(await orig<typeof import('@/hooks/useEdition')>()), useEdition: () => ({ isIran: true }) }));
@@ -303,6 +310,14 @@ describe('the Overview\'s conversation pills', () => {
     (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
   });
 
+  it('the seats of the plan are the team\'s members, not who is online', () => {
+    state.role = 'owner';
+    mountWith(<OverviewPage />);
+    // The figure on top is who is online; the row with the plan's limit counts members.
+    expect(screen.getAllByText(en.dashboard.statTeamOnline)).toHaveLength(1);
+    expect(screen.getByText(en.dashboard.usageMembers).parentElement).toHaveTextContent(`${en.dashboard.usageMembers}${state.presence.length} / ∞`);
+  });
+
   it('an automatic close of an open or pending conversation is no resolve; it has its own pill', async () => {
     state.role = 'agent';
     state.conversations = [
@@ -400,5 +415,22 @@ describe('the conversations chart', () => {
     expect(days().join(' ')).toMatch(/^[A-Za-z0-9 ]+$/);
     fireEvent.click(screen.getByText('fa'));
     await waitFor(() => expect(days().join(' ')).toMatch(/^[۰-۹\p{Script=Arabic}\u200c ]+$/u));
+  });
+});
+
+describe('the dashboard\'s visits today', () => {
+  const visits = () => [...document.querySelectorAll('[data-figure="kpi"]')].find((el) => el.textContent?.includes(en.dashboard.statVisitsToday))?.textContent;
+
+  it('is the server\'s count of the day, not of the visitors still here; unknown is not zero', async () => {
+    state.role = 'owner';
+    state.sections = ['inbox', 'visitors'];
+    state.visitsToday = 45;
+    mountWith(<OverviewPage />);
+    await waitFor(() => expect(visits()).toBe(`45${en.dashboard.statVisitsToday}`));
+    cleanup();
+    state.visitsToday = undefined;
+    mountWith(<OverviewPage />);
+    await waitFor(() => expect(visits()).toBe(`—${en.dashboard.statVisitsToday}`));
+    state.sections = ['inbox'];
   });
 });

@@ -34,6 +34,7 @@ vi.mock('@/lib/ai-agent-api', () => ({
       items: [
         { id: 'l-1', status: 'file_index_completed', message: 'Indexed', created_at: '2026-12-01T10:00:00Z' },
         { id: 'l-2', status: 'file_parse_failed', message: 'empty_text', created_at: '2026-12-01T09:00:00Z' },
+        { id: 'l-3', status: 'file_job_failed_non_retryable', message: 'download_failed', created_at: '2026-12-01T08:00:00Z' },
       ],
     }),
   },
@@ -60,9 +61,12 @@ describe('a file\'s log', () => {
     expect(await screen.findByText('prices.csv')).toHaveAttribute('data-latin-digits');
     fireEvent.click(screen.getByTitle(LOCALES[language].knowledgeBase.files.logs));
     const { syncStatus, syncCode } = LOCALES[language].aiAgent.overview;
-    expect(await screen.findByText(syncStatus.file_parse_failed)).toBeInTheDocument();
+    const { event } = LOCALES[language].knowledgeBase.files;
+    expect(await screen.findByText(event.file_parse_failed)).toBeInTheDocument();
     expect(screen.getByText(syncCode.empty_text)).toBeInTheDocument();
-    expect(screen.getAllByText(syncStatus.file_index_completed)).toHaveLength(2);
-    expect(document.body.textContent).not.toMatch(/file_|empty_text|Indexed/);
+    expect(screen.getByText(event.file_index_completed)).toBeInTheDocument();
+    // An event the tab has no words of its own for has those of every sync log.
+    expect(screen.getByText(syncStatus.file_job_failed_non_retryable)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/file_|empty_text|download_failed|Indexed/);
   });
 });

@@ -8,7 +8,7 @@ import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useConversations } from '@/hooks/useConversations';
-import { useOnlineVisitors, useVisitorSessions } from '@/hooks/useVisitors';
+import { useOnlineVisitors, useVisitsToday } from '@/hooks/useVisitors';
 import { useKBArticles } from '@/hooks/useKnowledgeBase';
 import { useContacts } from '@/hooks/useContacts';
 import { useTeamPresence } from '@/hooks/useTeamPresence';
@@ -101,7 +101,7 @@ export default function OverviewPage() {
   const visitorsInPlan = sections.visible('visitors');
   const contactsInPlan = sections.visible('contacts');
   const { data: visitors } = useOnlineVisitors(visitorsInPlan ? workspace?.id : undefined);
-  const { data: sessions } = useVisitorSessions(visitorsInPlan ? workspace?.id : undefined);
+  const { data: visitsToday } = useVisitsToday(visitorsInPlan ? workspace?.id : undefined);
   const { data: articles } = useKBArticles(workspace?.id);
   const { data: contacts } = useContacts(contactsInPlan ? workspace?.id : undefined);
   const { data: teamData, isPending: teamPending } = useTeamPresence(workspace?.id);
@@ -170,17 +170,6 @@ export default function OverviewPage() {
     if (!ts) return true;
     return Date.now() - new Date(ts).getTime() < 5 * 60 * 1000;
   }).length;
-  // Distinct visitors seen today (total visits today)
-  const visitsToday = useMemo(() => {
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
-    const ids = new Set<string>();
-    for (const s of (sessions ?? []) as Array<{ id?: string; visitor_id?: string; started_at?: string; created_at?: string; first_seen_at?: string; last_seen_at?: string }>) {
-      const ts = s.started_at || s.created_at || s.first_seen_at || s.last_seen_at;
-      if (ts && new Date(ts).getTime() >= start.getTime()) ids.add(s.id ?? s.visitor_id ?? String(ts));
-    }
-    return ids.size;
-  }, [sessions]);
   const teamOnline = team.filter((m) => m.state === 'online' || m.status === 'online').length;
 
 
@@ -254,7 +243,8 @@ export default function OverviewPage() {
   const contactUsed = (contacts ?? []).length;
 
 
-  const stats: { label: string; value: number; icon: React.ElementType; accent: AiAccent; path: string }[] = [
+  // `undefined`: not known yet, or its read failed.
+  const stats: { label: string; value: number | undefined; icon: React.ElementType; accent: AiAccent; path: string }[] = [
     ...(inboxOk
       ? [{ label: tr('dashboard.statOpenConversations'), value: openConvos, icon: Inbox, accent: 'indigo' as AiAccent, path: '/inbox' }]
       : []),
@@ -351,7 +341,7 @@ export default function OverviewPage() {
                   <s.icon className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
-                  <div className="text-lg font-bold leading-none tabular-nums text-foreground">{typeof s.value === 'number' ? <NumberTicker value={s.value} format={(n) => fmt(n)} /> : fmt(s.value)}</div>
+                  <div className="text-lg font-bold leading-none tabular-nums text-foreground">{typeof s.value === 'number' ? <NumberTicker value={s.value} format={(n) => fmt(n)} /> : '—'}</div>
                   <div className="mt-1 truncate text-[11px] font-medium text-muted-foreground">{s.label}</div>
                 </div>
               </div>
@@ -513,7 +503,7 @@ export default function OverviewPage() {
               ...(contactsInPlan
                 ? [{ label: tr('dashboard.statContacts'), used: contactUsed, limit: contactLimit, grad: 'from-amber-500 to-orange-500' }]
                 : []),
-              { label: tr('dashboard.statTeamOnline'), used: seatUsed, limit: seatLimit, grad: 'from-rose-500 to-pink-500' },
+              { label: tr('dashboard.usageMembers'), used: seatUsed, limit: seatLimit, grad: 'from-rose-500 to-pink-500' },
               // The snapshot already reads the legacy KB keys enforcement falls back to.
               { label: tr('dashboard.statKbArticles'), used: articles?.length ?? 0, limit: limitNum('max_kb_articles'), grad: 'from-cyan-500 to-sky-500' },
             ].map((row) => {

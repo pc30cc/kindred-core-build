@@ -447,12 +447,28 @@ below are ones the shipped clients already handle):
   ordinary accept. Until someone does, the operator who handed it to the team may still end it. The end of a call, by
   whatever way, takes its entry out of the line (`callStateGuards.ts closeQueueEntryOfEndedCall`), and `GET /queue`
   never lists a call that is over.
+- The call an operator answered at the web panel's Live Desk is kept above the routes (`src/features/calls/
+  DeskCallContext.tsx`, mounted by `AppLayout` around the shell): one console, shown at the desk and, on every other
+  page or in another workspace, in a small window with the way back. No row, page or workspace opened meanwhile takes
+  the operator out of the room. The desk answers one call at a time (Answer is off on the others while a call is on),
+  and the browser asks before the page is closed or reloaded. After a reload the desk leads back: a call in progress
+  assigned to this operator (`GET /calls?status=active`) that is not open there and not in the line shows "Return to
+  the call", an ordinary accept. End in that console only leaves a call a colleague has taken (`takeover: false`),
+  whatever the operator's role, and its Reconnect never takes one back from them. The window opens by itself when the
+  console asks something of the operator. A note typed and not saved is kept in the tab until sign-out
+  (`callNoteDrafts.ts`): a call that ended on another page then has its wrap-up at the desk. The console's time runs
+  from when the visitor is in the call. On a phone the desk's columns lie under each other with the call first, and
+  the window made small lies over the app's header, clear of where a reply is written.
 - The callback actions (`/callbacks/:id/assign`, `complete`, `cancel`) are compare-and-sets too: assign from `requested`
   or `scheduled`, complete and cancel from any open state. A colleague who got there first is `409
   callback_already_handled` (with the `status` it is in now), an unknown id 404, a save that failed 500; the same action
   again by the same operator is `ok`.
 - The overview's "today" and "missed today" count from midnight in the workspace's zone: the one of its call hours
-  (`business_hours.timezone`), else the edition's default (Tehran, UTC) (`services/callCenter/callDay.ts`).
+  (`business_hours.timezone`), else the edition's default (Tehran, UTC) (`services/callCenter/callDay.ts`). So do
+  its answer rate and handle time (`servedToday` there; additive `answered_today`, `answer_rate`, `avg_handle_seconds`):
+  answered is a call the visitor and an operator were both in (`connected_at`), the rate is out of the day's calls that
+  are not still waiting, and the handle time is the average length of the answered calls that ended; null, drawn as
+  "—", when there is nothing to count.
 - `/reject` (Decline) is for a call nobody has answered (`pending`, `ringing`); one in progress goes on and answers
   `409 call_already_accepted`. A declined call's room closes with it.
 - Recording (`services/callCenter/recording.ts`) follows every switch above it: the platform's and the workspace's

@@ -2,6 +2,7 @@
  * Call center lists that reach back further than today (the visitor's earlier
  * calls on the Live Desk, the Overview's missed calls) say the day with the
  * time; the waits on both pages grow while the queue itself stays as it is;
+ * the Overview's answer rate and handle time are the server's;
  * and a live call the server refuses to end from the call log says so.
  *
  * @vitest-environment jsdom
@@ -22,6 +23,7 @@ const h = vi.hoisted(() => ({
   toast: vi.fn(),
   invalidated: 0,
   queue: null as unknown,
+  overview: undefined as unknown,
 }));
 vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace: { id: 'ws-1' }, notFound: false }) }));
 vi.mock('@/hooks/useWorkspaceRole', () => ({ useWorkspaceRole: () => ({ data: 'agent' }) }));
@@ -33,7 +35,7 @@ vi.mock('@/hooks/useCallCenter', () => ({
     data: { queue: h.live ? [{ id: 'q1', call_session_id: h.live.id, state: 'queued', channel: 'voice', priority: 100, created_at: h.live.created_at, call_session: h.live }] : [] },
     isLoading: false,
   }),
-  useCallCenterOverview: () => ({ data: undefined }),
+  useCallCenterOverview: () => ({ data: h.overview }),
   useCallCenterSettings: () => ({ data: undefined }),
   useCallCenterCallbacks: () => ({ data: undefined }),
   useCallCenterAgentPresence: () => ({ data: undefined }),
@@ -81,7 +83,7 @@ function mount(page: ReactNode) {
     </QueryClientProvider>,
   );
 }
-beforeEach(() => { h.calls = []; h.live = null; h.queue = null; h.end.mockReset(); h.toast.mockReset(); });
+beforeEach(() => { h.calls = []; h.live = null; h.queue = null; h.overview = undefined; h.end.mockReset(); h.toast.mockReset(); });
 afterEach(cleanup);
 
 describe('when an earlier call was', () => {
@@ -118,6 +120,26 @@ describe('a caller waiting alone', () => {
     expect(counted()).toBe('0');
     await act(async () => { await vi.advanceTimersByTimeAsync(200_000); });
     expect(counted()).toBe('1');
+  });
+});
+
+describe('the Overview\'s answer rate and handle time', () => {
+  const figure = (label: string) => screen.getByText(label).nextElementSibling!.textContent;
+  const { answerRate, avgHandleTime } = en.callCenter.overview.metrics;
+
+  it('are the server\'s, over all of today\'s calls, whatever the loaded list holds', () => {
+    h.calls = [row('c1', 'ended', LAST_WEEK), row('c2', 'missed', TODAY)];
+    h.overview = { today_calls: 5, answered_today: 4, answer_rate: 80, avg_handle_seconds: 240 };
+    mount(<OverviewPage />);
+    expect(figure(answerRate)).toBe('80%');
+    expect(figure(avgHandleTime)).toMatch(/4/);
+  });
+
+  it('with nothing to count: no figure', () => {
+    h.overview = { today_calls: 0, answered_today: 0, answer_rate: null, avg_handle_seconds: null };
+    mount(<OverviewPage />);
+    expect(figure(answerRate)).toBe('—');
+    expect(figure(avgHandleTime)).toBe('—');
   });
 });
 

@@ -2050,12 +2050,14 @@ const en = {
     noArticles: 'No articles yet',
     noArticlesHint: 'Create your first article to get started',
     allArticles: 'All Articles',
+    deleteConfirm: 'Delete the article "{{title}}" permanently?',
+    deleteFailed: 'The article could not be deleted.',
+    deleteDenied: 'You do not have permission to change the Knowledge Base.',
     usedByAi: 'Use as AI knowledge source',
     usedByAiHint: 'Allow the AI assistant to retrieve and cite this article.',
     aiDisabled: 'AI off',
     stats: {
       articles: 'Articles',
-      views: 'Views',
       helpful: 'Helpful',
     },
     status: {
@@ -2175,6 +2177,8 @@ const en = {
       charCount: '{{count}} chars',
       slugLabel: 'Slug',
       slugHint: 'Used in URL. Auto-generated if empty.',
+      slugTaken: 'Another article already uses this slug. Choose another one, or leave it empty to have it made for you.',
+      articleChanged: 'This article was saved elsewhere after you opened it. Copy your text, then open the article again.',
       localeLabel: 'Locale',
       authorLabel: 'Author',
       authorNone: 'No author shown',
@@ -9809,6 +9813,7 @@ const en = {
         stuckQueued: 'The worker has not picked up this job yet. Check the intelligence-worker service logs.',
         events: 'Job events ({{count}})',
         checkProvider: 'Check AI provider',
+        providerRetryHint: 'Please try again later, or contact support if this keeps happening.',
         stepFailed: 'Step failed.',
         loadFailed: 'Failed to load AI Builder jobs',
         status: {
@@ -11719,6 +11724,7 @@ const en = {
       editRule: 'Edit smart action',
       noRules: 'No smart action yet. Create your first one to let the widget start conversations for you.',
       statusLabel: { draft: 'Draft', active: 'Active', paused: 'Paused' },
+      unpublishedChanges: 'Unpublished changes',
       steps: { trigger: 'Trigger', audience: 'Audience', message: 'Message', schedule: 'Schedule & frequency', review: 'Review' },
       fields: {
         name: 'Internal name',
@@ -11851,6 +11857,7 @@ const en = {
           elapsedOf: '{{elapsed}}s of {{required}}s',
           scrollOf: '{{current}}% of {{required}}%',
           shownOf: 'shown {{shown}} of {{cap}}',
+          hoursOf: '{{elapsed}}h of {{cap}}h',
         },
         timeline: {
           idle: 'Page loaded',
@@ -11919,6 +11926,7 @@ const en = {
       saved: 'Smart action saved.',
       published: 'Smart action is live.',
       deleted: 'Smart action deleted.',
+      actionFailed: 'That did not work. Please try again.',
       validationFailed: 'Some fields need attention before this can go live.',
       ai: {
         title: 'AI proactive assistant',

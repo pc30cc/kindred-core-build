@@ -257,6 +257,12 @@ interface ServerApi {
     suspend fun realtimeUserSubscribe(workspaceId: String): RealtimeSubscribe =
         RealtimeSubscribe(vendor = "disabled")
 
+    /** The operator is at work in this app ([interacted]: they touched it since the last beat). */
+    suspend fun operatorHeartbeat(workspaceId: String, sourceId: String, interacted: Boolean) {}
+
+    /** This app went to the background: [sourceId]'s part of the operator's presence ends now. */
+    suspend fun operatorLeave(workspaceId: String, sourceId: String) {}
+
     // MARK: - Visitors (`/api/visitor-intel`, plan module `visitor_tracking`)
 
     /** Who is on the site, newest activity first as the server sorts it; offline ones only when asked. */

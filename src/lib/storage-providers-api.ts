@@ -15,14 +15,22 @@ import { authFetch } from './authFetch';
 
 const BASE = '/api/admin/providers/storage';
 
+/** A refusal, with the server's machine-readable `reason` and the HTTP status. */
+export class StorageProviderApiError extends Error {
+  constructor(message: string, readonly status: number, readonly reason?: string) {
+    super(message);
+    this.name = 'StorageProviderApiError';
+  }
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await authFetch(`${API_BASE}${path}`, {
     ...options,
     headers: { 'Content-Type': 'application/json', ...options?.headers },
   });
   if (!res.ok) {
-    const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error((body as { error?: string }).error || `API error: ${res.status}`);
+    const body = (await res.json().catch(() => ({ error: res.statusText }))) as { error?: string; reason?: string };
+    throw new StorageProviderApiError(body.error || `API error: ${res.status}`, res.status, body.reason);
   }
   return res.json() as Promise<T>;
 }

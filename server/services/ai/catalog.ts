@@ -7,7 +7,7 @@
  * ai_model_routing`) and the persisted health (`ai_model_health`). It lives
  * 15 s and is dropped at once by cache scopes 'ai' and 'all' (every node,
  * through the cache bus), so a Super Admin change applies from the next
- * message.
+ * message. A read that fails leaves the snapshot in use.
  *
  * From it:
  *   - resolvePlatformChain(): the platform chain's usable entries, in order
@@ -28,6 +28,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { onInvalidate, publishCacheInvalidation } from '../../lib/cacheBus.js';
+import { readRows } from '../../lib/pagedRows.js';
 import { redactSecrets } from '../../lib/redactSecrets.js';
 import { insertAuditLogRows } from '../auditLog.js';
 import { getBillingMode } from '../ai-billing/mode.js';
@@ -41,7 +42,7 @@ import {
   loadProviderSecrets,
   providerAiConfig,
   providerUsable,
-  readLegacyDefaultProvider,
+  readLegacyRow,
   type ProviderSecretRow,
 } from './providerStore.js';
 import {
@@ -114,12 +115,11 @@ export interface CatalogSnapshot {
   prices: Map<string, OpenPrice>;
   routing: AiModelRouting | null;
   health: Map<string, HealthRow>;
-  loadedAt: number;
 }
 
 export const modelKey = (provider: string, model: string): string => `${provider}\u0000${model}`;
 
-const MODEL_COLUMNS = 'provider, model_key, display_name, is_active, lifecycle, selectable, workspace_selectable, capabilities, source, provider_seen_at';
+const MODEL_COLUMNS = 'id, provider, model_key, display_name, is_active, lifecycle, selectable, workspace_selectable, capabilities, source, provider_seen_at';
 const HEALTH_COLUMNS = 'provider, model_key, state, failure_class, cooldown_until, consecutive_failures, last_error, last_failure_at, last_success_at, updated_at';
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -134,13 +134,15 @@ export function isPriced(price: OpenPrice | undefined | null, kind: 'chat' | 'em
 
 // ─── Reads ───────────────────────────────────────────────────────────────
 
+/** Every model of the catalog, by provider and id; page by page (an aggregator lists hundreds, and one read stops at 1000 rows). */
 export async function readCatalogModels(config: ServerConfig): Promise<CatalogModelRow[]> {
-  const { data, error } = await getServiceClient(config).from('ai_models').select(MODEL_COLUMNS).order('provider').order('model_key');
+  const { data, error } = await readRows<Record<string, unknown>>((from, to) =>
+    getServiceClient(config).from('ai_models').select(MODEL_COLUMNS).order('provider').order('model_key').range(from, to));
   if (error) {
     if (isAiCatalogSchemaMissing(error)) throw new AiMigrationRequiredError();
     throw new Error(`ai_models_read_failed: ${error.message}`);
   }
-  return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
+  return data.map((r) => ({
     provider: String(r.provider),
     model_key: String(r.model_key),
     display_name: (r.display_name as string | null) ?? null,
@@ -206,7 +208,10 @@ export async function readHealthRows(config: ServerConfig): Promise<HealthRow[]>
 // ─── Snapshot ────────────────────────────────────────────────────────────
 
 const SNAPSHOT_TTL_MS = 15_000;
+/** After a failed read: long enough to spare a database in trouble, short enough to be no outage of ours. */
+const SNAPSHOT_RETRY_MS = 2_000;
 let snapshot: CatalogSnapshot | null = null;
+let freshUntil = 0;
 let loading: Promise<CatalogSnapshot> | null = null;
 let generation = 0;
 
@@ -222,7 +227,7 @@ export function resetCatalogSnapshot(): void {
 onInvalidate('ai', () => resetCatalogSnapshot());
 
 function emptySnapshot(status: CatalogSnapshot['status']): CatalogSnapshot {
-  return { status, providers: new Map(), models: new Map(), prices: new Map(), routing: null, health: new Map(), loadedAt: Date.now() };
+  return { status, providers: new Map(), models: new Map(), prices: new Map(), routing: null, health: new Map() };
 }
 
 async function loadSnapshot(config: ServerConfig): Promise<CatalogSnapshot> {
@@ -243,7 +248,6 @@ async function loadSnapshot(config: ServerConfig): Promise<CatalogSnapshot> {
       prices,
       routing,
       health: new Map(health.map((h) => [modelKey(h.provider, h.model_key), h])),
-      loadedAt: Date.now(),
     };
   } catch (err) {
     if (err instanceof AiMigrationRequiredError) return emptySnapshot('missing');
@@ -252,15 +256,21 @@ async function loadSnapshot(config: ServerConfig): Promise<CatalogSnapshot> {
   }
 }
 
-/** The process's catalog snapshot (15 s; dropped by cache scopes 'ai' / 'all'). */
+/**
+ * The process's catalog snapshot (15 s; dropped by cache scopes 'ai' / 'all').
+ * A read that failed never replaces what was read before: that stays in use
+ * and is read again after 2 s. Without one, the answer is 'error' for as long.
+ */
 export async function getCatalogSnapshot(config: ServerConfig): Promise<CatalogSnapshot> {
-  if (snapshot && Date.now() - snapshot.loadedAt < SNAPSHOT_TTL_MS) return snapshot;
+  if (snapshot && Date.now() < freshUntil) return snapshot;
   if (!loading) {
     const gen = generation;
     loading = loadSnapshot(config).then((s) => {
       // An invalidation during the load wins: do not keep a stale copy.
-      if (gen === generation) snapshot = s;
-      return s;
+      if (gen !== generation) return s;
+      if (s.status !== 'error' || !snapshot) snapshot = s;
+      freshUntil = Date.now() + (s.status === 'error' ? SNAPSHOT_RETRY_MS : SNAPSHOT_TTL_MS);
+      return snapshot;
     }).finally(() => { if (gen === generation) loading = null; });
   }
   return loading;
@@ -778,7 +788,9 @@ async function routingProblems(config: ServerConfig, value: { chain: RouteRef[];
   return null;
 }
 
-export type LegacyMirror = 'updated' | 'unchanged' | 'no_legacy_row' | 'no_legacy_provider_in_chain';
+export type LegacyMirror = 'updated' | 'unchanged' | 'no_legacy_row' | 'no_legacy_provider_in_chain' | 'failed';
+
+const MIRROR_ATTEMPTS = 3;
 
 /**
  * Owner decision 7 (2026-12-16): the workers that build AI calls without
@@ -790,26 +802,38 @@ export type LegacyMirror = 'updated' | 'unchanged' | 'no_legacy_row' | 'no_legac
  * model as the rest. Only `model` is written; the provider and its
  * plaintext key are left as they are (no new plaintext key is ever written),
  * and the row's shape (nested or flat) is kept.
+ *
+ * The write replaces only the row it was made from (compare-and-set on
+ * updated_at): one changed meanwhile is read again, and an unread one is
+ * never written. The routing is saved by then, so a failure is reported
+ * ('failed'), not thrown.
  */
 async function mirrorLegacyHead(config: ServerConfig, chain: RouteRef[]): Promise<{ mirror: LegacyMirror; model?: string; previousModel?: string | null }> {
-  const legacy = await readLegacyDefaultProvider(config);
-  if (!legacy) return { mirror: 'no_legacy_row' };
-  const target = chain.find((r) => r.provider === legacy.provider);
-  if (!target) return { mirror: 'no_legacy_provider_in_chain' };
-  if (legacy.model === target.model) return { mirror: 'unchanged', model: target.model, previousModel: legacy.model };
-  const sb = getServiceClient(config);
-  const { data } = await sb.from('app_runtime_config').select('value').eq('key', 'default_ai_provider').maybeSingle();
-  const raw = asObject((data as { value?: unknown } | null)?.value);
-  const value = legacy.nested
-    ? { ...raw, config: { ...asObject(raw.config), model: target.model } }
-    : { ...raw, model: target.model };
-  const { error } = await sb.from('app_runtime_config')
-    .upsert({ key: 'default_ai_provider', value, updated_at: new Date().toISOString() }, { onConflict: 'key' });
-  if (error) {
-    console.warn('[ai] routing saved, but the legacy default model was not mirrored:', error.message);
-    return { mirror: 'unchanged', model: legacy.model ?? undefined, previousModel: legacy.model };
+  let previousModel: string | null | undefined;
+  try {
+    for (let attempt = 0; attempt < MIRROR_ATTEMPTS; attempt += 1) {
+      const row = await readLegacyRow(config);
+      if (!row) return { mirror: 'no_legacy_row' };
+      const { legacy, raw, updatedAt } = row;
+      previousModel = legacy.model;
+      const target = chain.find((r) => r.provider === legacy.provider);
+      if (!target) return { mirror: 'no_legacy_provider_in_chain' };
+      if (legacy.model === target.model) return { mirror: 'unchanged', model: target.model, previousModel };
+      const value = legacy.nested
+        ? { ...raw, config: { ...asObject(raw.config), model: target.model } }
+        : { ...raw, model: target.model };
+      const update = getServiceClient(config).from('app_runtime_config')
+        .update({ value, updated_at: new Date().toISOString() })
+        .eq('key', 'default_ai_provider');
+      const { data, error } = await (updatedAt === null ? update.is('updated_at', null) : update.eq('updated_at', updatedAt)).select('key');
+      if (error) throw new Error(error.message);
+      if (Array.isArray(data) && data.length > 0) return { mirror: 'updated', model: target.model, previousModel };
+    }
+    throw new Error('the row kept changing');
+  } catch (err) {
+    console.warn('[ai] routing saved, but the legacy default model was not mirrored:', err instanceof Error ? err.message : err);
+    return { mirror: 'failed', model: previousModel ?? undefined, previousModel };
   }
-  return { mirror: 'updated', model: target.model, previousModel: legacy.model };
 }
 
 /**

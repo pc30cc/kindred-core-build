@@ -78,8 +78,9 @@ export interface CallTokenResponse {
 export interface CreateCallInput {
   workspace_id: string;
   call_type: CallType;
-  context_type: CallContextType;
-  context_id?: string | null;
+  /** A chat's call. One between members goes through /api/team-calls. */
+  context_type: 'conversation';
+  context_id: string;
   recording_enabled?: boolean;
 }
 
@@ -159,7 +160,8 @@ export const callsApi = {
     );
   },
   startRecording(callId: string) {
-    return jsonFetch<{ recording_id: string; status: string }>(
+    // Asked again while a recording runs: `idempotent`, with its id once known.
+    return jsonFetch<{ recording_id: string | null; status: string; idempotent?: boolean }>(
       '/api/calls/' + callId + '/recording/start',
       { method: 'POST' },
     );

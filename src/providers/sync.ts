@@ -181,6 +181,26 @@ export async function removeGlobalDefaultProvider(
 }
 
 /**
+ * One billing gateway's own saved settings, whether or not it is the platform
+ * default: several gateways are active at once and each keeps its own row. Its
+ * credentials stay on the server and are only named (`secretKeysSet`, the
+ * top-level fields). A failed read throws: a save replaces every setting that
+ * is not a credential, so a form must never start from settings it could not
+ * read.
+ */
+export async function getBillingGatewayConfig(
+  providerName: string,
+): Promise<{ config: Record<string, unknown>; secretKeysSet: string[] }> {
+  const credentials = await apiFetch<{ config?: Record<string, unknown>; secretKeysSet?: string[] }>(
+    `/api/admin/billing/providers/${encodeURIComponent(providerName)}`,
+  );
+  return {
+    config: credentials.config ?? {},
+    secretKeysSet: (credentials.secretKeysSet ?? []).filter((field) => !field.includes('.')),
+  };
+}
+
+/**
  * Get the current global default for a provider type; null when none is set.
  * A failed read throws: it is not "nothing is configured".
  */
@@ -206,11 +226,8 @@ export async function getGlobalDefaultProvider(
       // Like every other provider screen, the gateway's credentials stay on
       // the server: they are named in secretKeysSet (top-level fields of the
       // config), shown as saved, and a save that leaves one blank keeps it.
-      const credentials = await apiFetch<{ config: Record<string, unknown>; secretKeysSet?: string[] }>(
-        `/api/admin/billing/providers/${encodeURIComponent(pointer.provider_name)}`,
-      );
-      const gatewaySecrets = (credentials.secretKeysSet ?? []).filter((field) => !field.includes('.'));
-      return { provider_name: pointer.provider_name, config: credentials.config ?? {}, secretKeysSet: gatewaySecrets };
+      const { config, secretKeysSet: gatewaySecrets } = await getBillingGatewayConfig(pointer.provider_name);
+      return { provider_name: pointer.provider_name, config, secretKeysSet: gatewaySecrets };
     } catch (err) {
       // A default left over from the other edition: its settings are not shown
       // here, and another gateway can still be chosen.

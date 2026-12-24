@@ -14,6 +14,7 @@ import {
   type StorageConfig,
 } from '../services/storage/index.js';
 import { assertWorkspaceScopedKey, StorageKeyError } from '../services/storage/keys.js';
+import { imageTypeOfBytes } from '../services/storage/imageBytes.js';
 import { logSecurityEvent } from '../middleware/security.js';
 import { requireLimit } from '../middleware/featureGating.js';
 import { setTrustedGateWorkspaceId } from '../middleware/gateWorkspace.js';
@@ -79,20 +80,27 @@ function workspaceKeyError(workspaceId: string, fileKey: unknown): string | null
   }
 }
 
+/** What this route stores: the pictures its one caller, a channel's bot avatar, may be. */
+const UPLOAD_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+
 /**
  * POST /api/storage/upload
- * Upload a file through the resolved storage provider.
- * Expects multipart form data or base64 JSON.
+ * Upload a picture (base64 JSON) through the resolved storage provider.
+ *
+ * The key names where it goes, a stored file included, so this takes what a
+ * delete takes: the owner or an admin. A CDN serves an object by its key's
+ * ending, so the type and the ending both come from the bytes; the answer's
+ * `fileKey` and `url` are the ones stored.
  */
 storageRouter.post('/upload', async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
-    const { workspaceId, fileKey, data, contentType } = req.body;
+    const { workspaceId, fileKey, data } = req.body;
     if (!workspaceId || !fileKey || !data) {
       return res.status(400).json({ error: 'workspaceId, fileKey, and data (base64) are required' });
     }
 
-    const auth = await authorizeStorageAccess(req, res, config, workspaceId);
+    const auth = await authorizeStorageAccess(req, res, config, workspaceId, { ownerOrAdmin: true });
     if (!auth) return;
 
     // Validate file key (traversal + workspace-prefix scoping)
@@ -102,6 +110,10 @@ storageRouter.post('/upload', async (req, res) => {
     const buffer = Buffer.from(data, 'base64');
     if (buffer.length > MAX_UPLOAD_SIZE) {
       return res.status(413).json({ error: `File too large (max ${MAX_UPLOAD_SIZE / 1024 / 1024}MB)` });
+    }
+    const image = imageTypeOfBytes(buffer);
+    if (!image || !UPLOAD_IMAGE_MIMES.has(image.mime)) {
+      return res.status(415).json({ success: false, error: 'unsupported_image_type' });
     }
 
     // ── storage_mb cap enforcement ──
@@ -118,9 +130,9 @@ storageRouter.post('/upload', async (req, res) => {
 
     const result = await uploadFile(config, {
       workspaceId,
-      fileKey,
+      fileKey: `${String(fileKey).replace(/\.[^./]*$/, '')}.${image.ext}`,
       data: buffer,
-      contentType: contentType || 'application/octet-stream',
+      contentType: image.mime,
     });
 
     return res.status(result.success ? 200 : 500).json(result);

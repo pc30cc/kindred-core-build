@@ -6,11 +6,12 @@
  * Effective state (global AND workspace) is summarised at the bottom so
  * admins can verify what visitors actually see.
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
+import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -44,19 +45,28 @@ export function WorkspaceCallSettingsCard({ workspaceId }: { workspaceId: string
   const [data, setData] = useState<WorkspaceCallSettingsResponse | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const loadId = useRef(0);
 
-  async function load() {
+  const load = useCallback(async () => {
+    // Another workspace's settings never stay on screen while this one's load.
+    const id = ++loadId.current;
+    const isCurrent = () => loadId.current === id;
+    setData(null);
+    setLoadError(null);
     setLoading(true);
     try {
-      setData(await fetchWorkspaceCallSettings(workspaceId));
-    } catch (e: any) {
-      toast({ title: t('settings.providersPage.calls.loadFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' });
+      const next = await fetchWorkspaceCallSettings(workspaceId);
+      if (isCurrent()) setData(next);
+    } catch (e) {
+      if (!isCurrent()) return;
+      setLoadError(e);
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }
+  }, [workspaceId]);
 
-  useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [workspaceId]);
+  useEffect(() => { void load(); }, [load]);
 
   async function toggle(row: CallToggleRow, value: boolean) {
     if (!data) return;
@@ -66,12 +76,26 @@ export function WorkspaceCallSettingsCard({ workspaceId }: { workspaceId: string
     try {
       const r = await updateWorkspaceCallSettings(workspaceId, { [row.key]: value } as Partial<WorkspaceCallOverrides>);
       setData(prev2 => prev2 ? { ...prev2, overrides: r.overrides, effective: r.effective } : prev2);
-    } catch (e: any) {
+    } catch (e) {
       setData(d => d && ({ ...d, overrides: { ...d.overrides, [row.key]: prev } }));
       toast({ title: t('settings.providersPage.saveFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' });
     } finally {
       setSaving(null);
     }
+  }
+
+  if (!loading && !data) {
+    return (
+      <Card>
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div role="alert" className="min-w-0">
+            <p className="text-sm text-destructive">{t('settings.providersPage.calls.loadFailed')}</p>
+            <p className="text-xs text-muted-foreground break-words">{settingsErrorMessage(loadError, t)}</p>
+          </div>
+          <Button size="sm" variant="outline" onClick={() => void load()}>{t('common.retry')}</Button>
+        </CardContent>
+      </Card>
+    );
   }
 
   if (loading || !data) {
@@ -135,8 +159,8 @@ export function WorkspaceCallSettingsCard({ workspaceId }: { workspaceId: string
               onValueChange={(v) => {
                 setSaving('default_video_quality');
                 const prev = data.overrides.default_video_quality;
-                setData({ ...data, overrides: { ...data.overrides, default_video_quality: v as any } });
-                updateWorkspaceCallSettings(workspaceId, { default_video_quality: v as any })
+                setData({ ...data, overrides: { ...data.overrides, default_video_quality: v as WorkspaceCallOverrides['default_video_quality'] } });
+                updateWorkspaceCallSettings(workspaceId, { default_video_quality: v as WorkspaceCallOverrides['default_video_quality'] })
                   .then((r) => setData(p => p ? { ...p, overrides: r.overrides, effective: r.effective } : p))
                   .catch((e) => {
                     setData(d => d && ({ ...d, overrides: { ...d.overrides, default_video_quality: prev } }));

@@ -8,9 +8,13 @@
  *
  * ─── ROUTES ────────────────────────────────────────────────────────
  *   GET  /api/team-chat/colleagues?workspace_id=  → directory + unread + last msg
- *   GET  /api/team-chat/thread?workspace_id=&peer_id=[&limit=]
+ *   GET  /api/team-chat/thread?workspace_id=&peer_id=[&limit=][&before=&before_id=]
  *   POST /api/team-chat/messages   { workspace_id, recipient_id, body[, attachment_id, reply_to_id, client_message_id] }
  *   POST /api/team-chat/read       { workspace_id, peer_id }
+ *
+ * The thread answers its newest messages, with `older: { before, before_id }`
+ * while earlier ones exist: sent back as they are, they ask for the page
+ * before (lib/threadCursor.ts, as the Inbox's thread).
  *
  * A colleague call leaves one line in the two members' thread, written by
  * the server at the call's end (services/calls/teamCallChat.ts; never through
@@ -48,6 +52,7 @@ import { hydrateUserAvatars } from '../services/storage/urlResolver.js';
 import { publishTeamEvent } from '../services/realtime/publish.js';
 import { notifyTeamMessage } from '../services/push/index.js';
 import { readWithColumnFallback } from '../lib/missingColumn.js';
+import { beforeRow, parseThreadBefore } from '../lib/threadCursor.js';
 import { keyPage, readRowsByKey } from '../lib/pagedRows.js';
 import { errorMessage } from '../lib/errorMessage.js';
 import { teamCallChatViews } from '../services/calls/teamCallChat.js';
@@ -291,26 +296,35 @@ teamChatRouter.get('/thread', async (req, res) => {
       return res.status(404).json({ error: 'Peer is not a workspace member' });
     }
 
-    const limit = Math.min(Number(req.query.limit) || 200, 500);
+    const before = parseThreadBefore(req.query.before, req.query.before_id);
+    if (before === 'invalid') return res.status(400).json({ error: 'invalid_before' });
+    const limit = Math.min(Math.max(Math.trunc(Number(req.query.limit)) || 200, 1), 500);
     const sb = getServiceClient(config);
     const { data, error } = await readWithColumnFallback(
-      (columns) => sb
-        .from('team_messages')
-        .select(columns)
-        .eq('workspace_id', workspaceId)
-        .or(
-          `and(sender_id.eq.${auth.userId},recipient_id.eq.${peerId}),` +
-          `and(sender_id.eq.${peerId},recipient_id.eq.${auth.userId})`,
-        )
-        .order('created_at', { ascending: false })
-        .limit(limit),
+      (columns) => {
+        const pair = sb
+          .from('team_messages')
+          .select(columns)
+          .eq('workspace_id', workspaceId)
+          .or(
+            `and(sender_id.eq.${auth.userId},recipient_id.eq.${peerId}),` +
+            `and(sender_id.eq.${peerId},recipient_id.eq.${auth.userId})`,
+          );
+        // One more than the page: whether anything is before it.
+        return (before ? beforeRow(pair, before.createdAt, before.id) : pair)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .limit(limit + 1);
+      },
       MESSAGE_COLUMNS,
       MESSAGE_COLUMNS_BEFORE_294,
       ['call_session_id'],
     );
     if (error) return res.status(500).json({ error: (error as { message?: string }).message || 'Internal error' });
 
-    const rows = ((data ?? []) as TeamMessageRow[]).slice().reverse();
+    const read = (data ?? []) as TeamMessageRow[];
+    const rows = read.slice(0, limit).reverse();
+    const older = read.length > rows.length ? { before: rows[0].created_at, before_id: rows[0].id } : null;
     const [atts, calls] = await Promise.all([
       hydrateAttachments(sb, workspaceId, rows.map((m) => m.attachment_id).filter(Boolean)),
       teamCallChatViews(sb, workspaceId, rows),
@@ -321,7 +335,7 @@ teamChatRouter.get('/thread', async (req, res) => {
       attachment: m.attachment_id ? atts.get(String(m.attachment_id)) ?? null : null,
       call: calls.get(m.id) ?? null,
     }));
-    return res.json({ ok: true, messages, me: auth.userId });
+    return res.json({ ok: true, messages, older, me: auth.userId });
   } catch (err) {
     console.error('[team-chat thread] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });

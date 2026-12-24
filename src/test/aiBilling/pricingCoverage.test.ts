@@ -1,8 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- the Supabase double is intentionally loose. */
 /**
  * GET /api/ai-billing/admin/pricing/coverage: every model that ran is checked
- * for a price, however many usage rows there are, and nothing is said while a
- * read fails (a failed read would look like "all priced").
+ * for a price, however many usage rows there are, and so is every enabled model
+ * of the catalog, however long it is; nothing is said while a read fails (a
+ * failed read would look like "all priced").
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
@@ -17,9 +18,11 @@ let failing = '';
 const answer = (name: string, rows: unknown[]) =>
   (failing === name ? { data: null, error: { message: `${name} read failed` } } : { data: rows.slice(0, MAX_ROWS), error: null });
 const from = (table: string) => {
+  let page: [number, number] = [0, Infinity];
   const q: any = {
+    range: (first: number, last: number) => { page = [first, last + 1]; return q; },
     maybeSingle: async () => { const r = answer(table, tables[table] ?? []); return { ...r, data: r.data?.[0] ?? null }; },
-    then: (ok: any, bad: any) => Promise.resolve(answer(table, tables[table] ?? [])).then(ok, bad),
+    then: (ok: any, bad: any) => Promise.resolve(answer(table, (tables[table] ?? []).slice(...page))).then(ok, bad),
   };
   for (const m of ['select', 'eq', 'lte', 'or', 'limit', 'order']) q[m] = () => q;
   return q;
@@ -80,6 +83,12 @@ describe('pricing coverage', () => {
     const { body } = await coverage();
     expect(body.readyForEnforced).toBe(false);
     expect(body.missingRates.map((m: any) => `${m.provider}/${m.model}`)).toEqual(['openai/gpt-rare', 'other/old']);
+  });
+
+  it('names an enabled model without a price at the end of a long catalog', async () => {
+    const listed = (model_key: string, selectable: boolean) => ({ id: model_key, provider: 'together', model_key, selectable });
+    tables.ai_models = [...Array.from({ length: 1500 }, (_, i) => listed(`m-${i}`, false)), listed('last', true)];
+    expect((await coverage()).body).toMatchObject({ readyForEnforced: false, missingRates: [{ provider: 'together', model: 'last', source: 'catalog' }] });
   });
 
   it.each(['ai_rate_cards', 'ai_exchange_rates', 'ai_sell_policies', 'ai_models', 'app_runtime_config', 'ai_billing_used_models', 'billing_plans'])(

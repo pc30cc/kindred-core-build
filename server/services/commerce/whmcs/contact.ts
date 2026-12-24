@@ -190,7 +190,8 @@ export async function syncWhmcsContact(sb: SupabaseClient, p: Profile): Promise<
     if (conversation.contact_id && conversation.contact_id !== contact.id && conversation.contact_id !== visitorContact?.id) continue;
     conversationIds.push(conversation.id);
     if (conversation.contact_id === contact.id) continue;
-    let query = sb.from('conversations').update({ contact_id: contact.id, updated_at: new Date().toISOString() })
+    // A link is not activity: updated_at (the Inbox's order) stays.
+    let query = sb.from('conversations').update({ contact_id: contact.id })
       .eq('workspace_id', p.workspaceId).eq('id', conversation.id);
     query = conversation.contact_id ? query.eq('contact_id', conversation.contact_id) : query.is('contact_id', null);
     checked(await query);

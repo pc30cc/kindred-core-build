@@ -278,7 +278,8 @@ describe('GET /:workspaceId/contact-channels — member level', () => {
       { id: 'c3', workspace_id: WS_B, contact_id: 'contact-3' },
     ];
     db.call_sessions = [
-      { id: 'call1', context_type: 'conversation', context_id: 'c2', created_at: '2026-01-02' },
+      { id: 'call1', workspace_id: WS_A, context_type: 'conversation', context_id: 'c2', created_at: '2026-01-02' },
+      { id: 'call2', workspace_id: WS_B, context_type: 'conversation', context_id: 'c1', created_at: '2026-01-02' },
     ];
   });
 
@@ -303,13 +304,16 @@ describe('GET /:workspaceId/contacts/:contactId/calls — tenant isolation', () 
       { id: 'contact-x', workspace_id: WS_B },
     ];
     db.conversations = [{ id: 'c1', contact_id: 'contact-1' }];
-    db.call_sessions = [{ id: 'call1', context_type: 'conversation', context_id: 'c1', created_at: '2026-01-02', assigned_agent_id: null }];
+    db.call_sessions = [
+      { id: 'call1', workspace_id: WS_A, context_type: 'conversation', context_id: 'c1', created_at: '2026-01-02', assigned_agent_id: null },
+      { id: 'call2', workspace_id: WS_B, context_type: 'conversation', context_id: 'c1', created_at: '2026-01-03', assigned_agent_id: null },
+    ];
   });
 
-  it('returns call history for a contact in the caller\'s own workspace', async () => {
+  it('returns call history for a contact in the caller\'s own workspace, of that workspace\'s calls', async () => {
     const res = await call('GET', `/api/workspace-integrations/${WS_A}/contacts/contact-1/calls`, 'owner-a-token');
     expect(res.status).toBe(200);
-    expect(res.json.calls).toHaveLength(1);
+    expect((res.json.calls as Row[]).map((c) => c.id)).toEqual(['call1']);
   });
 
   it('a contact belonging to a DIFFERENT workspace 404s, even under a valid workspaceId the caller owns', async () => {

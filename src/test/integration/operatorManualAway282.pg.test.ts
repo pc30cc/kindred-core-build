@@ -265,7 +265,7 @@ suite('282 — "Away from desk" (real PostgreSQL, whole chain)', () => {
         const cid = randomUUID();
         await q(`INSERT INTO public.conversations (id, workspace_id, status, metadata) VALUES ($1, $2, 'open', $3::jsonb)`, [cid, ws, JSON.stringify({ department_id: dept })]);
         expect(await routing.routeConversationToOperator(config as never, { workspaceId: ws, conversationId: cid }))
-          .toEqual({ outcome: 'no_eligible_agent', assignedTo: null });
+          .toEqual({ outcome: 'no_eligible_agent', assignedTo: null, departmentPoolOnly: true });
         await online(owner);
         expect(await routing.routeConversationToOperator(config as never, { workspaceId: ws, conversationId: cid }))
           .toEqual({ outcome: 'assigned_owner_fallback', assignedTo: owner });

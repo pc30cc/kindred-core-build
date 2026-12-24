@@ -92,6 +92,8 @@ export interface AIResponse {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  /** Of promptTokens, those the provider served from its cache (absent: none, or an older runtime). */
+  cachedInputTokens?: number;
   latencyMs: number;
   /**
    * Model-emitted tool calls, normalized. The AI Runtime NEVER executes an

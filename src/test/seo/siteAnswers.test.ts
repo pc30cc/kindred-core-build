@@ -123,6 +123,26 @@ beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
 });
 
+describe('a site as minifiers and sitemap plugins write one', () => {
+  const at = (path: string) => `https://${domain}${path}`;
+
+  it('is read whole: no link lost, none asked for under another address', async () => {
+    network = {
+      [at('/robots.txt')]: text(`Sitemap: ${at('/sitemap.xml')}`),
+      [at('/sitemap.xml')]: sitemap(at('/q?a=1&amp;b=2'), `<![CDATA[${at('/only-here')}]]>`),
+      [at('/')]: { body: '<html lang=en><title>Home</title><meta name=description content="All of it"><h1>Home</h1><!-- <meta name=robots content=noindex> --><a href=/blog/post>x</a><img src=http://cdn.example/a.png alt=Shoe>' },
+      [at('/blog/post')]: { body: '<title>Post</title><base href=/><a href=about>x</a><a href="/q?b=3&amp;a=1">x</a>' },
+      [at('/about')]: page('About'), [at('/only-here')]: page('Only here'),
+      [at('/q?a=1&b=2')]: page('List'), [at('/q?b=3&a=1')]: page('Another list'),
+    };
+    const report = await audit();
+    expect(Object.keys(report.pages).sort()).toEqual(['/', '/about', '/blog/post', '/only-here', '/q?a=1&b=2', '/q?b=3&a=1'].map(at));
+    expect(report.crawl).toMatchObject({ pages_crawled: 6, pages_failed: 0 });
+    expect(report.pages[at('/')]).toMatchObject({ lang: 'en', meta_description: 'All of it', is_indexable: true, images_missing_alt_count: 0, has_mixed_content: true });
+    for (const issue of ['http_4xx', 'noindex_pages', 'sitemap_non_indexable_urls']) expect(await report.affected(issue)).toBeNull();
+  });
+});
+
 describe('an address that redirects', () => {
   it('is a redirect in the report, and its page is audited once', async () => {
     const at = (path: string) => `https://${domain}${path}`;

@@ -115,11 +115,13 @@ import {
   SYNC_DELTA_MAX,
 } from '../services/messageSync.js';
 import { isConversationId, parseConversationIds } from '../services/conversationIds.js';
+import { recordOperatorActivity } from '../services/widget/operatorActivity.js';
 import { queueTranscript } from '../services/notificationEmail/producers.js';
 import { operatorLocale } from '../services/operatorLocale.js';
 import { readListSummaries } from '../services/conversationListSummaries.js';
 import { operatorSystemText, withOperatorSystemBody, withoutPlaceholderNames } from '../services/operatorSystemText.js';
 import { coalesce } from '../lib/inflight.js';
+import { beforeRow, parseThreadBefore } from '../lib/threadCursor.js';
 import { onSupportConversationChanged, onTeamReply } from '../services/platformSupport/service.js';
 import {
   CONTACT_LOCK_COLUMNS,
@@ -378,6 +380,7 @@ conversationsRouter.post('/:conversationId/take-over', async (req, res) => {
     previousAiState: conv.ai_state ?? null,
   });
   if ('heldBy' in taken) return res.status(409).json({ error: 'already_assigned', assigned_to: taken.heldBy });
+  recordOperatorActivity(workspaceId, auth.userId);
   return res.json({ ok: true });
 });
 
@@ -881,6 +884,10 @@ conversationsRouter.post('/send-message', async (req, res) => {
         console.warn('[conversations/send-message] learning candidate hook failed:', e?.message),
       );
     }
+
+    // Whoever answers is at work, whichever app they use: routing counts them
+    // as active. ("Seen" does not: an open chat marks it by itself.)
+    recordOperatorActivity(parsed.data.workspace_id, auth.userId);
 
     // Split Send — optional status transition, applied ONLY now that the
     // message really exists AND the transport accepted it. Shared by every
@@ -1499,6 +1506,7 @@ conversationsRouter.post('/:id/claim', async (req, res) => {
         assigned_to: result.assignedTo,
       });
     }
+    recordOperatorActivity(parsed.data.workspace_id, auth.userId);
     if (result.alreadyHeld) return res.json({ ok: true, assigned_to: auth.userId });
     // Taken during a pre-chat wait: the wait ends with it, as with the first
     // reply's claim (claimUnassigned). The flag was read before the claim;
@@ -2454,20 +2462,7 @@ interface MessageRow {
 /** Messages per full read of a thread (under the default DATABASE_MAX_ROWS). */
 export const THREAD_PAGE = 1000;
 
-const THREAD_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}(:?\d{2})?)$/;
-const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/**
- * `?before=<created_at>&before_id=<id>`: the oldest message a client holds,
- * exactly as the thread gave it (`older`). Null without one, 'invalid' when
- * malformed. The text is kept as sent (a Date would drop the microseconds).
- */
-export function parseThreadBefore(rawBefore: unknown, rawId: unknown): { createdAt: string; id: string } | null | 'invalid' {
-  if (rawBefore === undefined && rawId === undefined) return null;
-  if (typeof rawBefore !== 'string' || typeof rawId !== 'string') return 'invalid';
-  if (!THREAD_TS.test(rawBefore) || !Number.isFinite(Date.parse(rawBefore)) || !THREAD_ID.test(rawId)) return 'invalid';
-  return { createdAt: rawBefore, id: rawId };
-}
+export { parseThreadBefore };
 
 /**
  * `?limit=<n>`: messages per page of a full or an older read, 1 to
@@ -2480,21 +2475,6 @@ export function parseThreadLimit(raw: unknown): number | null | 'invalid' {
   if (typeof raw !== 'string' || !/^\d{1,4}$/.test(raw)) return 'invalid';
   const n = Number(raw);
   return n >= 1 && n <= THREAD_PAGE ? n : 'invalid';
-}
-
-/** The rows before (created_at, id) in thread order, as a PostgREST `or`. */
-function olderThan(createdAt: string, id: string): string {
-  return `created_at.lt."${createdAt}",and(created_at.eq."${createdAt}",id.lt.${id})`;
-}
-
-/**
- * A thread read narrowed to the rows before (created_at, id): the plain
- * `created_at <= before` bound lets Postgres range-scan the thread-order
- * index (migration 304) from that row back, the `or` keeps the exact
- * keyset. The text is the client's own, microseconds kept.
- */
-function beforeRow<Q extends { lte(column: string, value: string): Q; or(filters: string): Q }>(query: Q, createdAt: string, id: string): Q {
-  return query.lte('created_at', createdAt).or(olderThan(createdAt, id));
 }
 
 conversationsRouter.get('/:id/messages', async (req, res) => {

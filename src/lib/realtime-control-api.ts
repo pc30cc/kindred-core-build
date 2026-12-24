@@ -1,4 +1,5 @@
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
+import type { EffectivePolicySnapshot } from '@/lib/effective-policy-api';
 /**
  * Phase 6A — Realtime control-plane admin client.
  * Talks to the self-hosted Express backend (NEVER edge functions).
@@ -86,6 +87,12 @@ export interface RealtimeFailoverState {
 }
 
 export const realtimeControlApi = {
+  /** The policy every client is handed now, not tied to a workspace. */
+  async effective(): Promise<EffectivePolicySnapshot> {
+    const res = await fetch(`${API_BASE}/api/realtime/admin/control/effective`, { credentials: 'include' });
+    if (!res.ok) throw new Error(`Load failed: ${res.status}`);
+    return (await res.json()).policy as EffectivePolicySnapshot;
+  },
   async get(): Promise<RealtimeControlBundle> {
     const res = await fetch(`${API_BASE}/api/realtime/admin/control`, {credentials: 'include', 
     });
@@ -108,7 +115,7 @@ export const realtimeControlApi = {
   async audit(): Promise<RealtimeControlAuditEntry[]> {
     const res = await fetch(`${API_BASE}/api/realtime/admin/control/audit`, {credentials: 'include', 
     });
-    if (!res.ok) return [];
+    if (!res.ok) throw new Error(`Load failed: ${res.status}`);
     const json = await res.json();
     return (json.entries ?? []) as RealtimeControlAuditEntry[];
   },

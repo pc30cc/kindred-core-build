@@ -1,7 +1,7 @@
 /**
  * An existing account whose e-mail address is not verified yet, on its way to
  * accept an invitation link that was handed over by hand: verify first, then
- * accept. The platform's own verification does the work (a six-digit code or
+ * accept. The platform's own verification does the work (a mailed code or
  * a mailed link, whichever the Super Admin chose for signup); the invitation
  * itself waits in its HttpOnly context cookie, so both ways lead back here.
  */

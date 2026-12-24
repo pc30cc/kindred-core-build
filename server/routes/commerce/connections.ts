@@ -39,9 +39,9 @@ const testLimiter = rateLimit({
   keyGenerator: (req) => `${req.params.workspaceId}:${req.params.connectionId}:${ipKeyGenerator(req.ip ?? '')}`,
 });
 const MAX_INFLIGHT_CHECKS = 200;
-const inflightChecks = new Map<string, Promise<void>>();
+const inflightChecks = new Map<string, Promise<unknown>>();
 
-function checkOnce(config: ServerConfig, workspaceId: string, connectionId: string): Promise<void> {
+function checkOnce(config: ServerConfig, workspaceId: string, connectionId: string): Promise<unknown> {
   const key = `${workspaceId}:${connectionId}`;
   const existing = inflightChecks.get(key);
   if (existing) return existing;

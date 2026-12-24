@@ -33,14 +33,14 @@ import {
   VerificationIdempotencyConflictError,
 } from '../verification/service.js';
 import { hasVerificationPepper } from '../verification/crypto.js';
-import type { VerificationLocale } from '../verification/types.js';
+import { VerificationPurposeDisabledError, type VerificationLocale } from '../verification/types.js';
 
 const PURPOSE = 'signup_email' as const;
 const CHANNEL = 'email' as const;
 
 export class EmailOtpUnavailableError extends Error {
   constructor() {
-    super('Email OTP is not available — GENERIC_VERIFICATION_PEPPER is not configured on this deployment');
+    super('Email OTP is not available — GENERIC_VERIFICATION_PEPPER is not configured on this deployment, or sign-up codes are switched off');
     this.name = 'EmailOtpUnavailableError';
   }
 }
@@ -56,6 +56,7 @@ export interface EmailOtpChallenge {
   handle: string;
   expiresAt: string;
   resendAvailableAt: string;
+  codeLength: number;
   delivered: boolean;
 }
 
@@ -76,6 +77,8 @@ function mapCoreError(err: unknown): never {
   ) {
     throw new EmailOtpRateLimitedError();
   }
+  // Switched off in Super Admin → Verification & OTP.
+  if (err instanceof VerificationPurposeDisabledError) throw new EmailOtpUnavailableError();
   throw err;
 }
 
@@ -106,6 +109,7 @@ export async function startEmailVerificationOtp(
       handle: result.handle,
       expiresAt: result.expiresAt,
       resendAvailableAt: result.resendAvailableAt,
+      codeLength: result.codeLength,
       delivered: result.deliveryOutcome === 'provider_accepted',
     };
   } catch (err) {
@@ -140,6 +144,7 @@ export async function resendEmailVerificationOtp(
       handle: result.handle,
       expiresAt: result.expiresAt,
       resendAvailableAt: result.resendAvailableAt,
+      codeLength: result.codeLength,
       delivered: result.deliveryOutcome === 'provider_accepted',
     };
   } catch (err) {

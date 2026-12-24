@@ -14,6 +14,7 @@ import { requestJobCancel, cancelQueuedJob, getJob, hasJobEnded } from '../jobs/
 import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
 import { resolveBacklinksLimits } from './backlinksLimits.js';
 import { startSeoRun } from './startRun.js';
+import { readLatestRuns, type LatestRuns } from './latestRun.js';
 import { readCountedPage } from '../../lib/pageParams.js';
 
 export type BacklinkScanLimitReason = 'workspace_concurrency_limit' | 'frequency_limit' | 'module_not_available';
@@ -93,17 +94,8 @@ export async function getBacklinkScan(config: ServerConfig, workspaceId: string,
   return (data as SeoBacklinkScanRow | null) ?? null;
 }
 
-export async function getLatestBacklinkScanForSite(config: ServerConfig, workspaceId: string, siteId: string): Promise<SeoBacklinkScanRow | null> {
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('seo_backlink_scans')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .eq('website_id', siteId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return (data as SeoBacklinkScanRow | null) ?? null;
+export function getLatestBacklinkScanForSite(config: ServerConfig, workspaceId: string, siteId: string): Promise<LatestRuns<SeoBacklinkScanRow>> {
+  return readLatestRuns<SeoBacklinkScanRow>(config, 'seo_backlink_scans', { workspace_id: workspaceId, website_id: siteId });
 }
 
 export async function listBacklinkScansForSite(

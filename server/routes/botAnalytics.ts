@@ -8,6 +8,7 @@
  * nothing is collected until a workspace uploads a log (see
  * server/services/botAnalytics/importService.ts).
  */
+import { createHash } from 'node:crypto';
 import { Router, type Request } from 'express';
 import { authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
 import type { ServerConfig } from '../config.js';
@@ -102,6 +103,7 @@ botAnalyticsRouter.post('/:workspaceId/imports', requireModule('bot_analytics'),
   if (!auth) return;
 
   const { filename, data } = req.body as { filename?: string; data?: string };
+  if (filename && data === '') return res.status(400).json({ error: 'bot_import_empty' });
   if (!filename || typeof filename !== 'string' || !data || typeof data !== 'string') {
     return res.status(400).json({ error: 'filename_and_data_required' });
   }
@@ -109,9 +111,9 @@ botAnalyticsRouter.post('/:workspaceId/imports', requireModule('bot_analytics'),
     return res.status(413).json({ error: 'bot_import_too_large' });
   }
 
-  let content: string;
+  let bytes: Buffer;
   try {
-    content = Buffer.from(data, 'base64').toString('utf-8');
+    bytes = Buffer.from(data, 'base64');
   } catch {
     return res.status(400).json({ error: 'invalid_base64' });
   }
@@ -126,14 +128,15 @@ botAnalyticsRouter.post('/:workspaceId/imports', requireModule('bot_analytics'),
       workspaceId,
       userId: auth.userId,
       filename,
-      content,
+      content: bytes.toString('utf-8'),
+      fileSha256: createHash('sha256').update(bytes).digest('hex'),
       maxLines: limits.bot_analytics_max_log_lines,
     });
     res.json({ import: summary });
   } catch (err) {
     if (err instanceof BotImportError) {
-      const status = err.reason === 'too_large' ? 413 : 400;
-      return res.status(status).json({ error: `bot_import_${err.reason}` });
+      const status = err.reason === 'too_large' ? 413 : err.reason === 'duplicate' ? 409 : 400;
+      return res.status(status).json({ error: `bot_import_${err.reason}`, uploadedAt: err.uploadedAt });
     }
     console.error('[BotAnalytics] import failed:', (err as Error)?.message);
     res.status(500).json({ error: 'bot_import_failed' });

@@ -38,6 +38,7 @@ import {
   listProperties as listGscProperties,
   discoverAvailableSites,
   linkProperty as linkGscProperty,
+  replaceProperty as replaceGscProperty,
   unlinkProperty as unlinkGscProperty,
   setPrimaryProperty as setPrimaryGscProperty,
   querySearchAnalytics,
@@ -161,8 +162,8 @@ seoRouter.get('/:workspaceId/sites/:siteId/latest-crawl', async (req, res) => {
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
   if (!isUuid(siteId)) return res.status(400).json({ error: 'invalid_site_id' });
-  const crawl = await getLatestCrawlForSite(configOf(req), workspaceId, siteId);
-  res.json({ crawl });
+  const { latest, completed } = await getLatestCrawlForSite(configOf(req), workspaceId, siteId);
+  res.json({ crawl: latest, completed });
 });
 
 // ─── GET /:workspaceId/sites/:siteId/crawls — crawl history ───
@@ -199,6 +200,7 @@ seoRouter.post('/:workspaceId/crawls', async (req, res) => {
       return res.status(404).json({ error: err.code });
     }
     if (err instanceof CrawlLimitError) {
+      if (err.reason === 'no_pages_in_plan') return res.status(403).json({ error: err.reason, message: err.message, upgrade_required: true });
       return res.status(429).json({ error: err.reason, retryAfterSeconds: err.retryAfterSeconds, message: err.message });
     }
     res.status(500).json({ error: 'create_crawl_failed', detail: (err as Error)?.message });
@@ -349,8 +351,8 @@ seoRouter.get('/:workspaceId/sites/:siteId/backlink-scans/latest', requireModule
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
   if (!isUuid(siteId)) return res.status(400).json({ error: 'invalid_site_id' });
-  const scan = await getLatestBacklinkScanForSite(configOf(req), workspaceId, siteId);
-  res.json({ scan });
+  const { latest, completed } = await getLatestBacklinkScanForSite(configOf(req), workspaceId, siteId);
+  res.json({ scan: latest, completed });
 });
 
 // ─── GET /:workspaceId/sites/:siteId/backlink-scans — scan history ───
@@ -446,8 +448,8 @@ seoRouter.get('/:workspaceId/sites/:siteId/keyword-runs/latest', requireModule('
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
   if (!isUuid(siteId)) return res.status(400).json({ error: 'invalid_site_id' });
-  const run = await getLatestKeywordResearchRunForSite(configOf(req), workspaceId, siteId);
-  res.json({ run });
+  const { latest, completed } = await getLatestKeywordResearchRunForSite(configOf(req), workspaceId, siteId);
+  res.json({ run: latest, completed });
 });
 
 seoRouter.get('/:workspaceId/sites/:siteId/keyword-runs', requireModule('seo_keywords'), async (req, res) => {
@@ -659,8 +661,8 @@ seoRouter.get('/:workspaceId/crawls/:crawlId/performance-audits/latest', require
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
   if (!(await requireCrawlInWorkspace(req, res, workspaceId, crawlId))) return;
-  const audit = await getLatestPerformanceAuditForCrawl(configOf(req), workspaceId, crawlId);
-  res.json({ audit });
+  const { latest, completed } = await getLatestPerformanceAuditForCrawl(configOf(req), workspaceId, crawlId);
+  res.json({ audit: latest, completed });
 });
 
 seoRouter.post('/:workspaceId/crawls/:crawlId/performance-audits', requireModule('seo_performance'), async (req, res) => {
@@ -744,6 +746,7 @@ function gscErrorStatus(code: string): number {
     case 'gsc_rate_limited':
       return 429;
     case 'gsc_limit_reached':
+    case 'gsc_property_forbidden':
       return 403;
     case 'gsc_timeout':
     case 'gsc_network_error':
@@ -753,16 +756,18 @@ function gscErrorStatus(code: string): number {
   }
 }
 
+/** The code and its own words; what the vendor answered stays in the log. */
 function sendGscError(res: Response, err: unknown) {
   if (isGscError(err)) {
+    if (err.detail) console.error(`[gsc] ${err.code}: ${err.detail}`);
     return res.status(gscErrorStatus(err.code)).json({
       error: err.code,
       message: err.message,
-      detail: err.detail,
       upgrade_required: err.code === 'gsc_limit_reached',
     });
   }
-  res.status(500).json({ error: 'gsc_unexpected_error', detail: (err as Error)?.message });
+  console.error(`[gsc] unexpected: ${(err as Error)?.message || 'no message'}`);
+  res.status(500).json({ error: 'gsc_unexpected_error' });
 }
 
 
@@ -894,8 +899,13 @@ seoRouter.post('/:workspaceId/gsc/properties', requireModule('seo_gsc_insights')
   const siteUrl = typeof req.body?.siteUrl === 'string' ? req.body.siteUrl.trim() : '';
   const websiteId = isUuid(req.body?.websiteId) ? req.body.websiteId : null;
   if (!siteUrl) return res.status(400).json({ error: 'invalid_site_url' });
+  // With the id of a linked property, the site takes its place instead of being added.
+  const replaces = req.body?.replacePropertyId;
+  if (replaces !== undefined && !isUuid(replaces)) return res.status(400).json({ error: 'invalid_property_id' });
   try {
-    const property = await linkGscProperty(configOf(req), workspaceId, siteUrl, websiteId);
+    const property = replaces
+      ? await replaceGscProperty(configOf(req), workspaceId, replaces, siteUrl, websiteId)
+      : await linkGscProperty(configOf(req), workspaceId, siteUrl, websiteId);
     res.status(201).json({ property });
   } catch (err) {
     sendGscError(res, err);

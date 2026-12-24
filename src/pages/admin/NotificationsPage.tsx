@@ -33,6 +33,7 @@ import { NotificationCategoriesTab } from '@/components/admin/notifications/Noti
 import { NotificationTemplatesTab } from '@/components/admin/notifications/NotificationTemplatesTab';
 import { NotificationDiagnosticsTab } from '@/components/admin/notifications/NotificationDiagnosticsTab';
 import { NotificationEmailTab } from '@/components/admin/notifications/NotificationEmailTab';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 const TABS = [
   { value: 'status', icon: Send },
@@ -71,6 +72,7 @@ export default function AdminNotificationsPage() {
     );
   }, [draft, data?.settings]);
   const dirty = Object.keys(changes).length > 0;
+  useUnsavedChanges(dirty);
 
   const set = (patch: Partial<PushPlatformSettings>) =>
     setDraft((previous) => (previous ? { ...previous, ...patch } : previous));

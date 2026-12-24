@@ -50,6 +50,8 @@ export function useAvailabilityDraft(saved: AvailabilityPrefs | undefined, local
   const [edits, setEdits] = useState<Edits>({});
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  /** Something was saved since the page opened. */
+  const [savedOnce, setSavedOnce] = useState(false);
   const waiting = useRef<Edits>({});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inFlight = useRef(0);
@@ -81,6 +83,7 @@ export function useAvailabilityDraft(saved: AvailabilityPrefs | undefined, local
       }
       inFlight.current -= 1;
       setFailed(!ok);
+      if (ok) setSavedOnce(true);
       setEdits((prev) => Object.fromEntries(
         Object.entries(prev).filter(([name, value]) => {
           const k = name as EditKey;
@@ -138,5 +141,5 @@ export function useAvailabilityDraft(saved: AvailabilityPrefs | undefined, local
     return { ...saved, ...settings, weekly_schedule: { ...saved.weekly_schedule, ...weekly_schedule } };
   }, [saved, edits]);
 
-  return { prefs, setSetting, setDay, saving, failed };
+  return { prefs, setSetting, setDay, saving, failed, savedOnce };
 }

@@ -34,8 +34,13 @@ export const UI_FONT_SIZE_PX: Record<UiFontSize, number> = {
   xl: 19,
 };
 
+/**
+ * The colour each accent gives the panel (src/index.css), as its swatch.
+ * `blue` is the stored name of the platform's own accent, a teal, which every
+ * account starts with; what people see is its colour and a true name.
+ */
 export const UI_ACCENT_SWATCH: Record<UiAccent, string> = {
-  blue: '#3B82F6',
+  blue: '#0C8D88',
   emerald: '#10B981',
   violet: '#8B5CF6',
   amber: '#F59E0B',

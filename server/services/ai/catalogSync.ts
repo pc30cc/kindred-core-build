@@ -49,12 +49,13 @@ export async function syncProviderModels(config: ServerConfig, row: ProviderSecr
     const { model: _model, ...providerConfig } = providerAiConfig(row, '');
     models = await runtimeListModels(config, providerConfig);
   } catch (err) {
+    // 424, as the runtime itself answers: a proxy in front may put its own page in place of a 502's body.
     if (err instanceof AiRuntimeError) {
       // An older runtime has no /models route (runtimeClient marks it outdated).
-      if (err.runtimeOutdated) return { ok: false, status: 502, error: 'runtime_not_updated' };
-      return { ok: false, status: 502, error: err.code, message: redactSecrets(err.message).slice(0, 500) };
+      if (err.runtimeOutdated) return { ok: false, status: 424, error: 'runtime_not_updated' };
+      return { ok: false, status: 424, error: err.code, message: redactSecrets(err.message).slice(0, 500) };
     }
-    return { ok: false, status: 502, error: 'internal_error', message: redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 500) };
+    return { ok: false, status: 424, error: 'internal_error', message: redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 500) };
   }
   // One moment for both writes: a listed model's provider_seen_at equals the
   // provider's models_synced_at, so only an id the provider left out reads

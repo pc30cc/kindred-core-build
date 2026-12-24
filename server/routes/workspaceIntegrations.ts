@@ -25,6 +25,7 @@ import { authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
 import { checkWorkspaceProviderBaseUrl } from '../../shared/ai/endpointPolicy.js';
 import {
   WORKSPACE_PRIVACY_STORAGE_PROVIDERS,
+  workspacePrivacyStorageMissing,
   workspacePrivacyStorageRefusalForRaw,
 } from '../services/privacy/storageResolver.js';
 import { hydrateUserAvatars } from '../services/storage/urlResolver.js';
@@ -369,10 +370,16 @@ type PrivacyStorageRow = { id: string; provider_name: string; config: Record<str
 /**
  * The storage as the browser may see it: its keys stay on the server, and
  * `secretSet` says which ones are saved (as redactProviderSetting above).
+ * `missing` names what it still lacks: with any, the platform's is in use.
  */
 function redactPrivacyStorage(row: PrivacyStorageRow): Record<string, unknown> {
   const { value, secretKeysSet } = redactRuntimeConfigValue(row.config ?? {});
-  return { ...row, config: value, secretSet: Object.fromEntries(secretKeysSet.map((name) => [name, true])) };
+  return {
+    ...row,
+    config: value,
+    secretSet: Object.fromEntries(secretKeysSet.map((name) => [name, true])),
+    missing: workspacePrivacyStorageMissing(row.provider_name, row.config ?? {}),
+  };
 }
 
 workspaceIntegrationsRouter.get('/:workspaceId/privacy-storage', async (req, res) => {
@@ -434,6 +441,11 @@ workspaceIntegrationsRouter.put('/:workspaceId/privacy-storage', async (req, res
       message: 'The endpoint must be an https address on a public host, with a plain bucket name and region.',
     });
   }
+
+  // Without what its provider needs it could hold no export: it is not made
+  // the storage in use.
+  const missing = workspacePrivacyStorageMissing(next.provider_name, storageConfig);
+  if (missing.length) return res.status(400).json({ error: 'incomplete_storage_config', missing });
 
   // The new choice is written before the former one is turned off, so a save
   // that fails, or two at once, never leaves the workspace without a storage

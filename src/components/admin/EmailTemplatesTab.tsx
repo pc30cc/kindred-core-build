@@ -25,6 +25,7 @@ import {
   type EmailTemplatePreview,
   type PlatformEmailTemplate,
 } from '@/features/emailTemplates/emailTemplatesApi';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 /**
  * Super Admin → Branding → Email templates.
@@ -149,15 +150,7 @@ export default function EmailTemplatesTab({ onDirtyChange }: Props) {
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   // Closing or reloading the page with unsaved edits: the browser asks.
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  useUnsavedChanges(dirty);
 
   // The preview follows the editor: the text as it stands, rendered by the server.
   useEffect(() => {

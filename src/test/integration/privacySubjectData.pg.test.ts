@@ -28,7 +28,9 @@
  *       the memberships, the phone and the devices go with the profile, and an
  *       owner is refused with nothing changed;
  *   S16 an address the person typed that is only noted on their contact is
- *       theirs, in the mail log too; one another contact has is that contact's.
+ *       theirs, in the mail log too; one another contact has is that contact's;
+ *   S17 a member's own export has their sessions and sign-ins, whole: when,
+ *       from where, which browser, and nothing that proves a session.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -635,6 +637,36 @@ suite('privacy jobs cover the subject, whole and alone (real PostgreSQL)', () =>
     const { runAnonymize } = await import('../../../server/services/privacy/anonymizer.js');
     return runAnonymize(config, { ...await jobFor('contact', randomUUID(), 'delete'), workspace_id: null, subject_type: 'user', subject_id: user } as PrivacyJobRow);
   };
+
+  it('S17 a member\'s own export has their sessions and sign-ins, and nothing that proves one', async () => {
+    const user = randomUUID();
+    const other = randomUUID();
+    await q(`INSERT INTO public.profiles (id, email, full_name, created_at) VALUES ($1, 'mina@example.com', 'Mina', '2026-02-01'), ($2, 'other@example.com', 'Other', '2026-02-01')`, [user, other]);
+    const signedIn = (who: string, hash: string, more: Row = {}) => insert('auth_sessions', {
+      user_id: who, email: 'mina@example.com', token_hash: hash, ip_address: '203.0.113.9', user_agent: 'Mina browser', expires_at: '2027-01-01', ...more,
+    });
+    const ids = [];
+    for (const n of [1, 2, 3, 4, 5]) ids.push(await signedIn(user, `proof-${n}`, { created_at: `2026-03-0${n}` }));
+    await signedIn(other, 'proof-other', { ip_address: '198.51.100.1' });
+    await signedIn(user, 'proof-support', { ip_address: '198.51.100.2', impersonator_session_id: randomUUID() });
+    const attempt = (email: string, at: string, ip: string) => insert('login_attempts', { email, ip_address: ip, success: true, created_at: at });
+    for (const n of [1, 2, 3, 4]) await attempt('mina@example.com', `2026-03-0${n}`, '203.0.113.9');
+    await attempt('mina@example.com', '2026-01-15', '198.51.100.3');
+    await attempt('other@example.com', '2026-03-01', '198.51.100.4');
+
+    const { buildExportZip } = await import('../../../server/services/privacy/exporter.js');
+    const { buffer, manifestSummary } = await buildExportZip(config, {
+      ...await jobFor('contact', randomUUID(), 'export'), workspace_id: null, subject_type: 'user', subject_id: user, resolved_identity: null,
+    } as unknown as PrivacyJobRow);
+    const files = unzip(buffer);
+    expect(manifestSummary).toMatchObject({ sessions: 5, sign_ins: 4 });
+    const sessions = JSON.parse(files['sessions.json']) as Row[];
+    expect(sessions[0]).toMatchObject({ client_type: 'web', ip_address: '203.0.113.9', user_agent: 'Mina browser' });
+    expect(new Date(String(sessions[0].created_at)).toISOString()).toContain('2026-03-05');
+    expect(JSON.parse(files['sign_ins.json'])[0]).toMatchObject({ success: true, ip_address: '203.0.113.9' });
+    const all = Object.values(files).join('\n');
+    for (const left of ['proof-', '198.51.100', ...ids]) expect(all).not.toContain(left);
+  });
 
   it('S16 the addresses only noted on the contact, but not those another contact has', async () => {
     const held = await contact('Held', { email: ' Held@example.com ' });

@@ -3,7 +3,7 @@
  * browser is never a bot, and a bot outside the list keeps its own name.
  */
 import { describe, expect, it } from 'vitest';
-import { classifyBot } from '../../../server/services/botAnalytics/signatures';
+import { classifyBot, isListedCrawler } from '../../../server/services/botAnalytics/signatures';
 
 describe('a bot outside the list is named by its agent', () => {
   it.each([
@@ -35,9 +35,11 @@ describe("a person's browser is no bot", () => {
     ["Pinterest's app on an iPhone", 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [Pinterest/iOS]'],
     ["Pinterest's app on Android", 'Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36 [Pinterest/Android]'],
     ["Sogou's own browser", 'Mozilla/5.0 (Linux; U; Android 11; zh-cn) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/87.0.0.0 Mobile Safari/537.36 SogouSearch Android1.0 SogouMobileBrowser/5.31.3'],
+    ['a browser inside WhatsApp', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 WhatsApp/2.24.5'],
     ['Chrome', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'],
   ])('%s', (_name, userAgent) => {
     expect(classifyBot(userAgent)).toBeNull();
+    expect(isListedCrawler(userAgent)).toBe(false);
   });
 
   it('a crawler on a CUBOT phone string is still a bot', () => {
@@ -48,6 +50,7 @@ describe("a person's browser is no bot", () => {
 describe('the crawlers of those same companies keep their entry', () => {
   it.each([
     ['Pinterest', 'social', 'Mozilla/5.0 (compatible; Pinterestbot/1.0; +http://www.pinterest.com/bot.html)'],
+    ['WhatsApp', 'social', 'WhatsApp/2.23.20.0 A'],
     ['Pinterest', 'social', 'Pinterest/0.2 (+https://www.pinterest.com/bot.html)'],
     ['Sogou', 'search_engine', 'Sogou web spider/4.0(+http://www.sogou.com/docs/help/webmasters.htm#07)'],
     ['Sogou', 'search_engine', 'New-Sogou-Spider/1.0 (compatible; MSIE 5.5; Windows 98)'],

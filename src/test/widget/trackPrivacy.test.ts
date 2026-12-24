@@ -12,7 +12,9 @@
  *   - a browser sending Global Privacy Control (`Sec-GPC: 1`) is tracked only
  *     with consent, whatever the workspace's setting;
  *   - a database before migration 281 (no such columns) reads the settings
- *     again without them, and the defaults apply.
+ *     again without them, and the defaults apply;
+ *   - a crawler Bot analytics names is answered ok and nothing is read or
+ *     stored for it: page view, session, presence, event, nudge.
  *
  * And the helpers themselves (trackedPage, trackedReferrer, trackingAllowed).
  */
@@ -327,5 +329,34 @@ describe('the helpers', () => {
     expect(trackingAllowed(req('1'), free, true)).toBe(true);
     // Only `true` is consent.
     expect(trackingAllowed(req(), asks, 'yes')).toBe(false);
+  });
+});
+
+describe('a crawler that runs the page\'s scripts', () => {
+  const GOOGLEBOT = 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Googlebot/2.1; +http://www.google.com/bot.html) Chrome/130.0.0.0 Safari/537.36';
+  const HEADLESS = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/130.0.0.0 Safari/537.36';
+  const post = (path: string, body: Row) => {
+    db.ops.length = 0;
+    return request(app).post(`/api/widget/${path}`).set('Origin', ORIGIN).set('X-Widget-Token', createSessionToken(WS, ORIGIN))
+      .set('User-Agent', GOOGLEBOT).send({ workspace_id: WS, ...body });
+  };
+
+  it('is no visit and nobody online', async () => {
+    const res = await track({}, { 'User-Agent': GOOGLEBOT });
+    expect([res.status, res.body]).toEqual([200, { ok: true, tracked: false }]);
+    expect(writes()).toEqual([]);
+    expect((await track({}, { 'User-Agent': HEADLESS })).body.session_id).toBe('sess-new');
+  });
+
+  it('has no event, no nudge and no figure of one', async () => {
+    const event = await post('event', { event_name: 'signup' });
+    expect([event.status, event.body]).toEqual([200, { ok: true, tracked: false }]);
+    expect(writes()).toEqual([]);
+    const shown = await post('smart/event', { rule_id: VISITOR, rule_version: 1, event_type: 'shown', idempotency_key: 'k-123456' });
+    expect([shown.status, shown.body]).toEqual([200, { ok: true }]);
+    expect(writes()).toEqual([]);
+    const nudge = await post('nudge/evaluate', {});
+    expect([nudge.status, nudge.body]).toEqual([200, { decision: 'suppress' }]);
+    expect(writes()).toEqual([]);
   });
 });

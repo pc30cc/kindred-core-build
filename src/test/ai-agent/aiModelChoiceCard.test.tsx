@@ -154,7 +154,8 @@ describe('the AI model card', () => {
     renderCard();
     const radios = await screen.findAllByRole('radio');
     expect(radios[0]).toBeChecked();
-    expect(screen.getByRole('status').textContent).toContain('GPT Old');
+    // The name is the saved model's, never put after "answers now".
+    expect(screen.getByRole('status').textContent).toMatch(/^Your saved model, .GPT Old., is no longer offered\. The platform default answers now\./);
   });
 
   it('a stale choice is cleared from its notice: the stored row goes (save null)', async () => {
@@ -188,7 +189,7 @@ describe('the AI model card', () => {
     const radios = await screen.findAllByRole('radio');
     expect(screen.getByRole('status').textContent).toBe(en.aiAgent.persona.model.catalogUnavailable);
     expect(screen.queryByRole('button', { name: en.aiAgent.persona.model.useDefault })).toBeNull();
-    expect(document.body.textContent).not.toContain(en.aiAgent.persona.model.notInUse);
+    expect(document.body.textContent).not.toContain('is no longer offered');
     expect(document.body.textContent).not.toContain(en.aiAgent.persona.model.noOptions);
     for (const r of radios) expect(r).toBeDisabled();
     fireEvent.click(radios[0]);

@@ -23,6 +23,10 @@
  *   profile.json           — for user-subject only
  *   memberships.json       — for user-subject only
  *   audit_logs.json        — for user-subject only (self-scoped)
+ *   sessions.json          — for user-subject only: their sessions, when, from
+ *                            where and in which browser or app
+ *   sign_ins.json          — for user-subject only: the sign-ins to their
+ *                            address, the refused ones too, when and from where
  *   attachments_index.json — every file the subject sent; `exported_as` is null
  *                            for one that is not in the archive
  *   attachments/<id>__<safe-name>  — those files, up to EXPORT_ATTACHMENT_BUDGET
@@ -48,6 +52,7 @@
 import * as crypto from 'crypto';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { findIdentityById } from '../auth/identity.js';
 import { downloadFile } from '../storage/index.js';
 import { ZipBuilder, eachSlice } from './zip.js';
 import { readAllPages, type PagedRead } from './pagedRead.js';
@@ -215,6 +220,35 @@ export async function buildExportZip(
       .range(from, to));
     writeJson('audit_logs.json', audit);
     summary.audit_logs = audit.length;
+
+    // Named columns: a session's row also holds what proves it. One a Super
+    // Admin opened as this person ("Login as user") has that admin's address.
+    const sessions = await readAllRows('sessions', (from, to) => sb
+      .from('auth_sessions')
+      .select('client_type,ip_address,user_agent,created_at,last_renewed_at,expires_at,revoked_at')
+      .eq('user_id', userId)
+      .is('impersonator_session_id', null)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, to));
+    writeJson('sessions.json', sessions);
+    summary.sessions = sessions.length;
+
+    // The sign-ins are kept by address: from the day this account had it.
+    const identity = await findIdentityById(config, userId);
+    const address = identity?.email?.trim().toLowerCase();
+    const signIns = identity && address
+      ? await readAllRows('sign-ins', (from, to) => sb
+        .from('login_attempts')
+        .select('success,ip_address,created_at')
+        .eq('email', address)
+        .gte('created_at', identity.createdAt)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, to))
+      : [];
+    writeJson('sign_ins.json', signIns);
+    summary.sign_ins = signIns.length;
   } else {
     // ─── Contact / visitor branch (workspace-scoped) ──────────────
     if (!job.workspace_id) {

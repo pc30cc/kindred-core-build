@@ -121,7 +121,8 @@ suite('SEO figures past DATABASE_MAX_ROWS', () => {
     await track('first check', [4]);
     await track('first check, not found', [null]);
     await track('not checked yet', []);
-    expect(await getRankTrackingOverview(config, workspaces[1], other)).toMatchObject({ totalKeywords: 3, improved: 0, declined: 0, unchanged: 0 });
+    await q(`UPDATE public.seo_tracked_keywords SET last_checked_at = now() WHERE website_id = $1 AND keyword LIKE 'first check%'`, [other]);
+    expect(await getRankTrackingOverview(config, workspaces[1], other)).toMatchObject({ totalKeywords: 3, distribution: { top10: 1, notRanked: 1, notChecked: 1 }, improved: 0, declined: 0, unchanged: 0 });
     await track('found again', [9, null]);
     expect(await getRankTrackingOverview(config, workspaces[1], other)).toMatchObject({ totalKeywords: 4, improved: 1, declined: 0, unchanged: 0 });
     await q(`DELETE FROM public.workspace_domains WHERE id = $1`, [other]);

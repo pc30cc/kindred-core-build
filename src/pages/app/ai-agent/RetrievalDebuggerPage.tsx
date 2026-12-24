@@ -43,12 +43,12 @@ interface DebugRetrievalResult {
 const RECOMMENDATIONS = ['answer_possible', 'needs_clarification', 'handoff_likely', 'no_answer_likely'] as const;
 
 export default function RetrievalDebuggerPage() {
-  const { t } = useTranslation();
+  const { t, locale: panelLocale } = useTranslation();
   const labels = useTestRunLabels();
   const { workspace } = useActiveWorkspace();
   const [params] = useSearchParams();
   const [message, setMessage] = useState(params.get('message') || '');
-  const [locale, setLocale] = useState(params.get('locale') || 'en');
+  const [locale, setLocale] = useState(params.get('locale') || panelLocale);
   const [pageUrl, setPageUrl] = useState(params.get('pageUrl') || '');
   const [pagePath, setPagePath] = useState(params.get('pagePath') || '');
   const [pageTitle, setPageTitle] = useState(params.get('pageTitle') || '');

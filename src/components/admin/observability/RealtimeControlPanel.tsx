@@ -20,6 +20,7 @@ import { ArrowDown, ArrowUp, History, ListOrdered, Lock, Radio, RotateCcw, Save,
 import { realtimeControlApi, type RealtimeControlBundle, type RealtimeControlSettings, type RealtimeProviderId } from '@/lib/realtime-control-api';
 import FailoverStatePanel from './FailoverStatePanel';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 const PROVIDER_LABEL: Record<RealtimeProviderId, string> = {
   centrifugo: 'Centrifugo',
@@ -154,6 +155,7 @@ export default function RealtimeControlPanel() {
     [draft, serverSettings],
   );
   const dirty = Object.keys(patch).length > 0;
+  useUnsavedChanges(dirty);
 
   const save = useMutation({
     mutationFn: (patch: Partial<RealtimeControlSettings>) => realtimeControlApi.update(patch),

@@ -64,6 +64,7 @@ import {
   resolveSessionNetworkContext,
   ensureVisitorSessionRow as ensureSharedVisitorSessionRow,
 } from '../services/widget/crossWidgetIdentity.js';
+import { isListedCrawler } from '../services/botAnalytics/signatures.js';
 import type { Request as ExpressRequest } from 'express';
 import {
   createSignedContactContinuityToken,
@@ -1007,7 +1008,10 @@ callWidgetRouter.get('/bootstrap', async (req, res) => {
     } else {
       // A visitor id minted just now has no session, contact or call yet.
       scanForCall = !isNew;
-      const sessionRowId = await ensureVisitorSessionRow(config, ws.workspace_id, visitorId, origin, origin, req as unknown as ExpressRequest);
+      // A page view of a named crawler is no visitor (POST /api/widget/track's rule).
+      const sessionRowId = isListedCrawler(req.headers['user-agent'])
+        ? null
+        : await ensureVisitorSessionRow(config, ws.workspace_id, visitorId, origin, origin, req as unknown as ExpressRequest);
       contact =
         (isNew ? null : await findLinkedContactForVisitor(config, ws.workspace_id, visitorId)) ||
         await restoreContactFromContinuityCookie(req, config, ws.workspace_id, visitorId);

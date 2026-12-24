@@ -91,6 +91,8 @@ export interface CrawlSiteResult {
   firstFailure: string | null;
   cancelled: boolean;
   truncatedBy: TruncationReason;
+  /** The normalized addresses of the pages read that no sitemap names. */
+  missingFromSitemap: string[];
 }
 
 interface QueueItem {
@@ -263,12 +265,13 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   }
 
   const validSitemaps = sitemapResults.filter((s) => s.status === 'valid');
+  const missingFromSitemap = Array.from(crawledNormalizedUrls).filter((u) => !sitemapUrls.has(u));
   const sitemapSummary: SitemapCoverage = {
     sitemapCount: sitemapResults.length,
     validSitemapCount: validSitemaps.length,
     invalidSitemapCount: sitemapResults.length - validSitemaps.length,
     totalSitemapUrls: sitemapUrls.size,
-    crawledButMissingFromSitemap: Array.from(crawledNormalizedUrls).filter((u) => !sitemapUrls.has(u)).length,
+    crawledButMissingFromSitemap: missingFromSitemap.length,
     sitemapUrlsNotCrawled: Array.from(sitemapUrls).filter((u) => !crawledNormalizedUrls.has(u)).length,
     sampleUrls: Array.from(sitemapUrls).slice(0, SITEMAP_SAMPLE_CAP),
   };
@@ -280,6 +283,7 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
     pagesSkipped,
     robotsSummary,
     sitemapSummary,
+    missingFromSitemap,
     startUrl: rootUrl,
     firstFailure,
     cancelled,

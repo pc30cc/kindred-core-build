@@ -155,7 +155,7 @@ export const contactsApi = {
       body: JSON.stringify(patch),
     });
     const json = await res.json();
-    if (!res.ok) throw planLockedErrorOf(res.status, json) ?? new Error(json.error || `Update failed: ${res.status}`);
+    if (!res.ok) throw planLockedErrorOf(res.status, json) ?? Object.assign(new Error(json.error || `Update failed: ${res.status}`), { status: res.status, body: json });
     return json.contact;
   },
 

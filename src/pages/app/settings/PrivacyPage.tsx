@@ -12,7 +12,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useTranslation } from '@/i18n';
 import { useCreatePrivacyJob, usePrivacyJobs } from '@/hooks/usePrivacyJobs';
-import { isExportUnavailable } from '@/lib/privacy-api';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -63,7 +63,7 @@ export default function PrivacyPage() {
     } catch (e) {
       toast({
         title: t('privacy.toast.failed'),
-        description: isExportUnavailable(e) ? t('privacy.toast.exportUnavailable') : (e as Error | null)?.message,
+        description: settingsErrorMessage(e, t),
         variant: 'destructive',
       });
     } finally {
@@ -88,7 +88,7 @@ export default function PrivacyPage() {
         setOwnsAccount(true);
         setDeleteOpen(false);
       } else {
-        toast({ title: t('privacy.toast.failed'), description: (e as Error | null)?.message, variant: 'destructive' });
+        toast({ title: t('privacy.toast.failed'), description: settingsErrorMessage(e, t), variant: 'destructive' });
       }
     } finally {
       setPending(null);

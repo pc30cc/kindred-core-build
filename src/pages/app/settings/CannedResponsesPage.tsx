@@ -13,7 +13,6 @@
 
 import { useEffect, useState } from 'react';
 import { useTranslation } from '@/i18n';
-import { readableError } from '@/lib/errorText';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -110,7 +109,7 @@ export default function SettingsCannedResponsesPage() {
     setServerError(null);
     createMut.mutate(values, {
       onSuccess: () => setCreateOpen(false),
-      onError: (e) => setServerError(readableError(e, t('canned.createFailed'))),
+      onError: (e) => setServerError(settingsErrorMessage(e, t, t('canned.createFailed'))),
     });
   };
 
@@ -121,7 +120,7 @@ export default function SettingsCannedResponsesPage() {
       { id: editing.id, patch: values },
       {
         onSuccess: () => setEditing(null),
-        onError: (e) => setServerError(readableError(e, t('canned.updateFailed'))),
+        onError: (e) => setServerError(settingsErrorMessage(e, t, t('canned.updateFailed'))),
       },
     );
   };
@@ -191,7 +190,7 @@ export default function SettingsCannedResponsesPage() {
           </div>
         ) : list.isError ? (
           <div className="p-8 text-sm text-destructive">
-            {t('canned.loadFailed', { error: readableError(list.error) })}
+            {t('canned.loadFailed', { error: settingsErrorMessage(list.error, t) })}
           </div>
         ) : items.length === 0 ? (
           <div className="p-12 text-center">

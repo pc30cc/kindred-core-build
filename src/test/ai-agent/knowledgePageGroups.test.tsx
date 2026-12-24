@@ -50,6 +50,8 @@ const ITEMS = [
   { source_id: 'site-1:https://example.com/pricing', source_type: 'web_page', title: 'Pricing page', eligible: true, reason: 'eligible', updated_at: null },
   { source_id: 'site-1:https://example.com/about', source_type: 'web_page', title: 'About us page', eligible: false, reason: 'no_active_chunks', updated_at: null },
   { source_id: 'f1', source_type: 'file', title: 'price-list.pdf', eligible: true, reason: 'eligible', updated_at: null },
+  { source_id: 'f2', source_type: 'file', title: 'broken.pdf', eligible: false, reason: 'no_active_chunks', updated_at: null, status: 'failed', last_error: 'pdf_parse_failed' },
+  { source_id: 'f3', source_type: 'file', title: 'new.pdf', eligible: false, reason: 'no_active_chunks', updated_at: null, status: 'syncing', last_error: null },
   { source_id: 'kb1', source_type: 'kb_article', title: 'Shipping policy', eligible: true, reason: 'eligible', updated_at: null },
   { source_id: 'lc1', source_type: 'learned_qna', title: 'Do you ship to Canada?', eligible: true, reason: 'eligible', updated_at: null },
   { source_id: 'lc2', source_type: 'learned_qna', title: 'Can I pay by card?', eligible: false, reason: 'candidate_not_approved', updated_at: null },
@@ -111,8 +113,17 @@ describe('KnowledgePage — every summary row lands in its group', () => {
     const { group } = await renderPage();
 
     expect(titlesIn(group('qna'))).toEqual(['What are your hours?']);
-    expect(titlesIn(group('file'))).toEqual(['price-list.pdf']);
+    expect(titlesIn(group('file'))).toEqual(['price-list.pdf', 'broken.pdf', 'new.pdf']);
     expect(titlesIn(group('kb_article'))).toEqual(['Shipping policy']);
+  });
+
+  it('a file that failed says so and why; one that waits is being indexed', async () => {
+    await renderPage();
+    const row = (title: string) => screen.getByText(title).parentElement!;
+    expect(within(row('broken.pdf')).getByText('Failed')).toBeInTheDocument();
+    expect(within(row('broken.pdf')).getByText('Failed to parse PDF (file may be corrupted).')).toBeInTheDocument();
+    expect(within(row('broken.pdf')).queryByText('Indexing')).toBeNull();
+    expect(within(row('new.pdf')).getByText('Indexing')).toBeInTheDocument();
   });
 
   it('no row is dropped or shown twice', async () => {

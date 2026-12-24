@@ -15,7 +15,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Link2, Unlink, Search as SearchIcon, MousePointerClick, Eye, Percent, TrendingUp,
-  Smartphone, Monitor, Tablet, Globe2, Sparkles, ArrowUpRight, Plus,
+  Smartphone, Monitor, Tablet, Globe2, Sparkles, ArrowUpRight, ArrowLeftRight, Plus,
 } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useWorkspacePath } from '@/hooks/useWorkspace';
@@ -43,6 +43,7 @@ import { ArtTrend } from '@/themes/art/charts/ArtTrend';
 import { ArtBarList } from '@/themes/art/charts/ArtBarList';
 import type { ArtChartKit } from '@/themes/art/charts/kit';
 import { prettyUrl } from '@/lib/prettyUrl';
+import { ADDRESS } from './address';
 import { useReportFormat } from './reportFormat';
 import { unread } from './unread';
 import { limitReached } from '../../../../shared/planLimits';
@@ -72,13 +73,15 @@ function gscReasonText(code: string, t: (k: TranslationKey) => string): string |
 }
 
 function gscErrorMessage(err: unknown, t: (k: TranslationKey) => string): string {
-  if (err instanceof SeoApiError) {
-    const base = gscReasonText(err.code, t) ?? `${t('seo.gsc.errors.generic')} (${err.code})`;
-    return err.detail ? `${base} — ${err.detail}` : base;
-  }
-  return t('seo.gsc.errors.generic');
+  return (err instanceof SeoApiError ? gscReasonText(err.code, t) : null) ?? t('seo.gsc.errors.generic');
 }
 
+/** What the account may do with a property, in Search Console's own three levels. */
+const PERMISSION_KEYS: Record<string, TranslationKey> = {
+  siteOwner: 'seo.gsc.permission.owner',
+  siteFullUser: 'seo.gsc.permission.full',
+  siteRestrictedUser: 'seo.gsc.permission.restricted',
+};
 
 function formatCtr(v: number): string {
   return `${(v * 100).toFixed(1)}%`;
@@ -291,7 +294,9 @@ function GscPropertyPicker({ workspaceId, connectionEmail }: { workspaceId: stri
               <div key={s.siteUrl} className="flex items-center justify-between rounded-lg border border-border/60 px-3 py-2.5">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium" dir="ltr">{prettyUrl(s.siteUrl)}</p>
-                  {s.permissionLevel && <p className="text-xs text-muted-foreground">{s.permissionLevel}</p>}
+                  {s.permissionLevel && PERMISSION_KEYS[s.permissionLevel] && (
+                    <p className="text-xs text-muted-foreground">{t(PERMISSION_KEYS[s.permissionLevel])}</p>
+                  )}
                 </div>
                 <Button size="sm" variant="outline" onClick={() => handleLink(s.siteUrl)} disabled={linkProperty.isPending}>
                   {t('seo.gsc.pickProperty.link')}
@@ -328,6 +333,8 @@ function GscPropertyBar({
   const { data: availableData } = useGscAvailableSites(workspaceId);
   const maxProps = limitsData?.limits.seo_gsc_max_properties ?? properties.length;
   const linkedUrls = useMemo(() => new Set(properties.map((p) => p.siteUrl)), [properties]);
+  // A full plan has no room for another: the one shown gives its place to the picked site.
+  const full = limitReached(properties.length, maxProps);
   const linkable = (availableData?.sites || []).filter((s) => !linkedUrls.has(s.siteUrl));
 
   return (
@@ -347,19 +354,22 @@ function GscPropertyBar({
         {connectionEmail && <span className="hidden truncate text-xs text-muted-foreground sm:inline">{connectionEmail}</span>}
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        {!limitReached(properties.length, maxProps) && linkable.length > 0 && (
+        {limitsData && linkable.length > 0 && (
           // Holds no choice of its own: a site that was not linked is not shown as picked.
           <Select
             value=""
             disabled={linkProperty.isPending}
-            onValueChange={(siteUrl) => linkProperty.mutate({ siteUrl }, {
-              onSuccess: () => toast.success(t('seo.gsc.property.linked')),
+            onValueChange={(siteUrl) => linkProperty.mutate({ siteUrl, replacePropertyId: full ? activePropertyId : undefined }, {
+              onSuccess: ({ property }) => {
+                if (full) onChange(property.id);
+                toast.success(t('seo.gsc.property.linked'));
+              },
               onError: (err) => toast.error(gscErrorMessage(err, t)),
             })}
           >
             <SelectTrigger className="h-8 w-[170px] text-xs">
-              <Plus className="me-1 h-3 w-3" />
-              <SelectValue placeholder={t('seo.gsc.property.addAnother')} />
+              {full ? <ArrowLeftRight className="me-1 h-3 w-3" /> : <Plus className="me-1 h-3 w-3" />}
+              <SelectValue placeholder={t(full ? 'seo.gsc.property.change' : 'seo.gsc.property.addAnother')} />
             </SelectTrigger>
             <SelectContent>
               {linkable.map((s) => <SelectItem key={s.siteUrl} value={s.siteUrl}>{prettyUrl(s.siteUrl)}</SelectItem>)}
@@ -586,6 +596,9 @@ function GscOverview({ workspaceId, propertyId }: { workspaceId: string; propert
   );
 }
 
+/** A page's address among the rows; what people searched for is text. */
+const isAddress = (key: string) => /^https?:\/\//i.test(key);
+
 function MiniRankedList({
   title, rows, loading, viewAllHref,
 }: { title: string; rows: SeoGscSearchAnalyticsRow[]; loading: boolean; viewAllHref: string }) {
@@ -612,9 +625,9 @@ function MiniRankedList({
             n={1}
             items={rows.map((r) => ({
               key: r.keys[0],
-              label: r.keys[0],
-              title: r.keys[0],
-              labelDir: 'auto' as const,
+              label: prettyUrl(r.keys[0]),
+              title: prettyUrl(r.keys[0]),
+              labelDir: isAddress(r.keys[0]) ? 'ltr' as const : 'auto' as const,
               value: r.clicks,
               display: art.compact(r.clicks),
             }))}
@@ -623,7 +636,7 @@ function MiniRankedList({
           <div className="space-y-1.5">
             {rows.map((r) => (
               <div key={r.keys[0]} className="flex items-center justify-between gap-3 py-1 text-sm">
-                <span className="truncate text-foreground">{r.keys[0]}</span>
+                <span {...(isAddress(r.keys[0]) ? ADDRESS : undefined)} className="truncate text-foreground">{prettyUrl(r.keys[0])}</span>
                 <span className="shrink-0 tabular-nums text-muted-foreground">{formatCompact(r.clicks)}</span>
               </div>
             ))}
@@ -731,7 +744,7 @@ function GscDimensionPage({
               <TableBody>
                 {rows.map((r) => (
                   <TableRow key={r.keys[0]}>
-                    <TableCell className="max-w-[420px] truncate font-medium" title={r.keys[0]}>{r.keys[0]}</TableCell>
+                    <TableCell {...(dimension === 'page' ? ADDRESS : undefined)} className={`max-w-[420px] truncate font-medium ${dimension === 'page' ? 'rtl:text-end' : ''}`} title={prettyUrl(r.keys[0])}>{prettyUrl(r.keys[0])}</TableCell>
                     <TableCell className="text-end tabular-nums">{formatCompact(r.clicks)}</TableCell>
                     <TableCell className="text-end tabular-nums">{formatCompact(r.impressions)}</TableCell>
                     <TableCell className="text-end tabular-nums">{formatCtr(r.ctr)}</TableCell>

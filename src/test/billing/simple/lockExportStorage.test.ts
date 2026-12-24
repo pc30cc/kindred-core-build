@@ -103,7 +103,7 @@ const MB = 1024 * 1024;
 const HOUR = 3_600_000;
 const LOCAL = { provider: 'local', localPath: DIR, publicUrl: 'https://files.test' };
 /** An address of our own network: the resolver refuses it, as it does a name that does not resolve. */
-const refusedOverride = { workspace_id: WS, provider_type: 'privacy_export_storage', is_active: true, provider_name: 's3', config: { endpoint: 'https://10.1.2.3', bucket: 'b' } };
+const refusedOverride = { workspace_id: WS, provider_type: 'privacy_export_storage', is_active: true, provider_name: 's3', config: { endpoint: 'https://10.1.2.3', bucket: 'b', access_key_id: 'k', secret_access_key: 'dummy' } };
 
 function job(over: Row = {}): any {
   const row = { id: randomUUID(), workspace_id: WS, status: 'running', kinds: ['conversation'], attempts: 1, created_at: new Date().toISOString(), ...over };

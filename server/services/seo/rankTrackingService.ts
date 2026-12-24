@@ -19,7 +19,8 @@ export type TrackedKeywordLimitReason =
   | 'max_keywords_reached'
   | 'duplicate_keyword'
   | 'keyword_not_found'
-  | 'frequency_limit';
+  | 'frequency_limit'
+  | 'site_checks_used';
 
 export class TrackedKeywordLimitError extends Error {
   reason: TrackedKeywordLimitReason;
@@ -131,6 +132,8 @@ export async function checkTrackedKeywordNow(
         break;
       case 'checked_recently':
         throw new TrackedKeywordLimitError('frequency_limit', 'This keyword was checked too recently', result.retryAfterSeconds);
+      case 'site_checks_used':
+        throw new TrackedKeywordLimitError('site_checks_used', "This site's rank checks for now are used", result.retryAfterSeconds);
       case 'max_keywords_reached':
         throw new TrackedKeywordLimitError('max_keywords_reached', 'This keyword is beyond the number the plan tracks for this site');
       default:
@@ -199,6 +202,7 @@ interface KeywordWithChecks {
   id: string;
   keyword: string;
   last_position: number | null;
+  last_checked_at: string | null;
   /** Its two most recent checks, newest first. */
   checks: Array<{ id: string; position: number | null }>;
 }
@@ -208,7 +212,7 @@ async function readKeywordsWithChecks(config: ServerConfig, workspaceId: string,
   const sb = getServiceClient(config);
   const { data, error } = await readRows<KeywordWithChecks>((from, to) => sb
     .from('seo_tracked_keywords')
-    .select('id, keyword, last_position, checks:seo_rank_checks(id, position)')
+    .select('id, keyword, last_position, last_checked_at, checks:seo_rank_checks(id, position)')
     .eq('workspace_id', workspaceId)
     .eq('website_id', siteId)
     .eq('is_active', true)
@@ -231,7 +235,7 @@ export interface RankTrackingMover {
 export interface RankTrackingOverviewStats {
   totalKeywords: number;
   avgPosition: number | null;
-  distribution: { top3: number; top10: number; top50: number; top100: number; notRanked: number };
+  distribution: { top3: number; top10: number; top50: number; top100: number; notRanked: number; /** Waiting for the first check. */ notChecked: number };
   improved: number;
   declined: number;
   unchanged: number;
@@ -244,7 +248,7 @@ export async function getRankTrackingOverview(config: ServerConfig, workspaceId:
   const empty: RankTrackingOverviewStats = {
     totalKeywords: 0,
     avgPosition: null,
-    distribution: { top3: 0, top10: 0, top50: 0, top100: 0, notRanked: 0 },
+    distribution: { top3: 0, top10: 0, top50: 0, top100: 0, notRanked: 0, notChecked: 0 },
     improved: 0,
     declined: 0,
     unchanged: 0,
@@ -252,7 +256,7 @@ export async function getRankTrackingOverview(config: ServerConfig, workspaceId:
   };
   if (keywords.length === 0) return empty;
 
-  const distribution = { top3: 0, top10: 0, top50: 0, top100: 0, notRanked: 0 };
+  const distribution = { top3: 0, top10: 0, top50: 0, top100: 0, notRanked: 0, notChecked: 0 };
   let positionSum = 0;
   let positionCount = 0;
   let improved = 0;
@@ -262,7 +266,8 @@ export async function getRankTrackingOverview(config: ServerConfig, workspaceId:
 
   for (const kw of keywords) {
     const current = kw.last_position;
-    if (current === null) distribution.notRanked += 1;
+    if (current === null && !kw.last_checked_at) distribution.notChecked += 1;
+    else if (current === null) distribution.notRanked += 1;
     else {
       positionSum += current;
       positionCount += 1;

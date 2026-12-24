@@ -40,6 +40,8 @@ const state = vi.hoisted(() => ({
   seq: 0,
   /** Reads of the legacy row that still answer; the ones after them fail. */
   legacyReads: Infinity,
+  /** What the provider says when it does not list its models. */
+  listRefused: '',
 }));
 const ADMIN = '00000000-0000-4000-8000-0000000000aa';
 const MASTER = 'b'.repeat(64);
@@ -193,6 +195,7 @@ vi.mock('../../../server/services/ai/runtimeClient.js', () => {
     runtimeListModels: async () => {
       // A provider's list takes a while: the sync's own clock moves on meanwhile.
       await new Promise((r) => setTimeout(r, 25));
+      if (state.listRefused) throw new AiRuntimeError('provider_error', state.listRefused);
       return [{ id: 'gpt-6-luna' }, { id: 'gpt-5.4-nano' }, { id: 'gpt-brand-new' }];
     },
   };
@@ -268,6 +271,7 @@ beforeEach(() => {
   state.rpcCalls = [];
   state.tests = [];
   state.legacyReads = Infinity;
+  state.listRefused = '';
   serverConfig.pluginSecretsMasterKey = MASTER;
   resetCatalogSnapshot();
 });
@@ -343,6 +347,13 @@ describe('provider keys', () => {
     expect(res.raw).not.toContain(KEY);
     expect(state.tables.ai_platform_providers[0]).toMatchObject({ last_test_ok: true, last_test_latency_ms: 120 });
   });
+});
+
+it('a model list the provider refused comes back with its words, as a 424 (a proxy may replace a 502)', async () => {
+  await enableOpenAi();
+  state.listRefused = 'Incorrect API key provided';
+  const res = await call('POST', '/api/admin/ai/providers/openai/sync');
+  expect([res.status, res.body]).toEqual([424, { error: 'provider_error', message: 'Incorrect API key provided' }]);
 });
 
 describe('no price, no route', () => {

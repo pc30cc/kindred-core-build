@@ -101,7 +101,7 @@ const dayOrder = (container: HTMLElement) =>
   [...container.querySelectorAll('[data-hours-day]')].map((el) => el.getAttribute('data-hours-day'));
 
 describe('the chat business hours editor', () => {
-  it('International: Monday first; Iran: Saturday first; the stored intervals as time fields', () => {
+  it('Monday first in English on both editions, the copy button the edition\'s working week; the stored intervals as time fields', () => {
     const { view } = mount();
     expect(dayOrder(view.container)).toEqual(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
     const times = [...view.container.querySelectorAll<HTMLInputElement>('[data-hours-day] input[type="time"]')].map((i) => i.value);
@@ -110,7 +110,11 @@ describe('the chat business hours editor', () => {
     cleanup();
     flags.edition = 'iran';
     const iran = mount();
-    expect(dayOrder(iran.view.container)).toEqual(['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri']);
+    expect(dayOrder(iran.view.container)).toEqual(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
+    fireEvent.click(screen.getByRole('button', { name: A.copySatWed }));
+    const { weekly } = iran.onChange.mock.calls[0][0].business_hours;
+    for (const d of ['sun', 'mon', 'tue', 'wed']) expect(weekly[d], d).toEqual([{ from: '10:00', to: '14:00' }]);
+    expect(weekly.thu).toEqual([]);
   });
 
   it('adding an interval drafts the whole normalised hours object and saves it after a delay', () => {

@@ -117,7 +117,7 @@ export function SectionHeading({
             </span>
           )}
         </div>
-        {hint && <p data-cc-heading-hint className="mt-0.5 truncate text-[11px] text-muted-foreground">{hint}</p>}
+        {hint && <p data-cc-heading-hint className="mt-0.5 text-[11px] text-muted-foreground">{hint}</p>}
       </div>
       {action && <div className="ms-auto flex shrink-0 items-center gap-1.5">{action}</div>}
     </div>

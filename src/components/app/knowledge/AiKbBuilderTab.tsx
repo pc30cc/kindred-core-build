@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import {
   aiKbApi,
   AiKbApiError,
@@ -76,7 +77,7 @@ export default function AiKbBuilderTab() {
   const [jobEvents, setJobEvents] = useState<AiKbJobEventDto[]>([]);
   /** Pages of the latest scan an earlier scan had already made a draft of. */
   const [skippedPages, setSkippedPages] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const { busy, run: runScan } = useOneAtATime();
   const [stuckQueued, setStuckQueued] = useState(false);
   const [viewingId, setViewingId] = useState<string | null>(null);
 
@@ -182,7 +183,6 @@ export default function AiKbBuilderTab() {
 
   const startScan = async () => {
     if (!workspace?.id) return;
-    setBusy(true);
     try {
       const r = await aiKbApi.createJob(workspace.id, { locale: contentLocale });
       const id = r?.job?.id;
@@ -196,7 +196,7 @@ export default function AiKbBuilderTab() {
     } catch (e) {
       const code = e instanceof Error ? e.message : undefined;
       toast.error(errorText(code, tr('scan.failedStart', 'Failed to start scan')));
-    } finally { setBusy(false); }
+    }
   };
 
   // Detect "queued > 60s without worker pickup" so we can surface a clear hint.
@@ -455,7 +455,7 @@ export default function AiKbBuilderTab() {
           </div>
         )}
         <Button
-          onClick={startScan}
+          onClick={() => runScan(startScan)}
           disabled={busy || scanning || blocked || noDomain || limitReached}
           className="gap-2"
           title={disabledReason || undefined}

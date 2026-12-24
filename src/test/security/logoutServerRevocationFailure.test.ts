@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * revokeSession() (server/services/auth/sessions.ts) previously ignored the
  * `{ error }` PostgREST/Supabase returns on a failed UPDATE — a database

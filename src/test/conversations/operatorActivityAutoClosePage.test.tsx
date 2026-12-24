@@ -13,6 +13,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
+import en from '@/i18n/locales/en';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { OperatorActivityRow, OperatorActivityStats } from '@/lib/operator-activity-api';
 
@@ -30,6 +31,12 @@ const { summaryRows } = await import('@/lib/operator-activity-export');
 const { I18nProvider } = await import('@/i18n');
 
 afterEach(() => cleanup());
+
+/** The panel's words, as the page's `t` gives them. */
+const words = (messages: unknown) => (key: string) =>
+  String(key.split('.').reduce<unknown>((at, part) => (at as Record<string, unknown> | undefined)?.[part], messages) ?? key);
+const t = words(en);
+const csv = en.operatorActivity.csv;
 
 const row = (user_id: string, name: string, extra: Partial<OperatorActivityRow> = {}): OperatorActivityRow => ({
   user_id, role: 'agent', profile: { id: user_id, full_name: name, email: `${user_id}@x.test`, avatar_url: null },
@@ -93,17 +100,17 @@ describe('the Operator Activity page', () => {
 
 describe('the CSV', () => {
   it('carries conversations_auto_closed right after conversations_resolved', () => {
-    const [head, first] = summaryRows(report([row('sara', 'Sara', { conversations_auto_closed: 2 })]));
-    const at = head.indexOf('conversations_resolved');
-    expect(head.slice(at - 2, at + 2)).toEqual(['replies_sent', 'conversations_assigned', 'conversations_resolved', 'conversations_auto_closed']);
+    const [head, first] = summaryRows(report([row('sara', 'Sara', { conversations_auto_closed: 2 })]), t);
+    const at = head.indexOf(csv.resolved);
+    expect(head.slice(at - 2, at + 2)).toEqual([csv.replies, csv.assigned, csv.resolved, csv.autoClosed]);
     expect(first.slice(at, at + 2)).toEqual([3, 2]);
     // Online time recorded: still right after the resolves.
-    const tracked = summaryRows({ ...report([row('sara', 'Sara')]), online_time_tracked: true })[0];
-    expect(tracked[tracked.indexOf('conversations_resolved') + 1]).toBe('conversations_auto_closed');
+    const tracked = summaryRows({ ...report([row('sara', 'Sara')]), online_time_tracked: true }, t)[0];
+    expect(tracked[tracked.indexOf(csv.resolved) + 1]).toBe(csv.autoClosed);
   });
 
   it('an older server reads 0', () => {
-    const [head, first] = summaryRows(report([row('sara', 'Sara')]));
-    expect(first[head.indexOf('conversations_auto_closed')]).toBe(0);
+    const [head, first] = summaryRows(report([row('sara', 'Sara')]), t);
+    expect(first[head.indexOf(csv.autoClosed)]).toBe(0);
   });
 });

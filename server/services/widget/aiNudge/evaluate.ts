@@ -38,6 +38,7 @@ import {
   type SmartEvalContext,
 } from '../../../../src/lib/widget/smartEngine.js';
 import { cutText } from '../../../../shared/cutText.js';
+import { plainAnswer } from '../../ai-agent/plainAnswer.js';
 
 export interface NudgeEvaluateInput {
   workspaceId: string;
@@ -473,7 +474,7 @@ export async function evaluateAiProactiveNudge(
     return SUPPRESS;
   }
 
-  const message = cutText(decision.message, policy.maxMessageLength);
+  const message = cutText(plainAnswer(decision.message), policy.maxMessageLength);
   const cta = nudgeCta(decision.cta && decision.cta.action !== 'none' ? decision.cta.label : '');
 
   // ─── Persist as GENERATED, not shown. The browser only earns a "shown"

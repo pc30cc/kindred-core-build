@@ -53,6 +53,7 @@ import {
   type PanelThemeId,
   type VividPalette,
 } from '../../../shared/panelThemes';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 const BRANDING_QUERY_KEY = ['platform_branding'] as const;
 const OPTIONS_COLUMN = 'workspace_panel_theme_options';
@@ -147,6 +148,7 @@ export default function PanelThemePage() {
   const [vividDraft, setVividDraft] = useState<VividPreviewOptions | null>(null);
   const vivid = vividDraft ?? storedVivid;
   const vividDirty = vivid.palette !== storedVivid.palette || vivid.layout !== storedVivid.layout;
+  useUnsavedChanges(artDirty || vividDirty);
 
   const refresh = () =>
     Promise.all([

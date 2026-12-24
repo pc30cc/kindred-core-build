@@ -41,6 +41,7 @@ import { SettingsLayout } from "@/components/layout/SettingsLayout";
 import { AiAgentLayout } from "@/components/layout/AiAgentLayout";
 import { CallCenterLayout } from "@/components/layout/CallCenterLayout";
 import { HelpDefaultRedirect } from "@/components/help/HelpDefaultRedirect";
+import { UnsavedChangesGate } from '@/features/unsaved/UnsavedChangesGate';
 
 // The SAME bundle powers web and the Capacitor iOS shell; only the native
 // shell gets the reduced mobile route table.
@@ -449,6 +450,7 @@ const App = ({ initialLocale, initialTranslations }: AppProps) => (
           <Toaster />
           <Sonner />
           <BrowserRouter>
+            <UnsavedChangesGate>
             {!isNativeApp && <ImpersonationBanner />}
             {!isNativeApp && <RoutePrefetcher />}
             {isNativeApp ? <MobileRoutes /> : (
@@ -724,6 +726,7 @@ const App = ({ initialLocale, initialTranslations }: AppProps) => (
               <Route path="*" element={<NotFound />} />
             </Routes>
             )}
+            </UnsavedChangesGate>
           </BrowserRouter>
           </TooltipProvider>
           </PlatformBrandingGate>

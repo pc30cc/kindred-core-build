@@ -73,7 +73,7 @@ export function PrivacyJobsTable({ jobs, isLoading, isError, showActor = false }
   const handleDownload = async (id: string) => {
     try { await downloadExport(id); }
     catch (e) {
-      toast({ title: t('privacy.download.failed'), description: (e as Error)?.message, variant: 'destructive' });
+      toast({ title: t('privacy.download.failed'), description: settingsErrorMessage(e, t), variant: 'destructive' });
     }
   };
 

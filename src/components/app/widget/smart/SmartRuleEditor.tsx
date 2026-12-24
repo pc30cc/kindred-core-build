@@ -16,6 +16,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { fromLocalInput, toLocalInput } from '@/lib/localDateTime';
 import { cn } from '@/lib/utils';
+import { weekOrder, weekdayNumber } from '@/lib/weekOrder';
 import {
   SMART_ACTIONS, SMART_CONDITION_FIELDS, SMART_FREQUENCY_MODES, SMART_LIMITS,
   SMART_OPERATORS, SMART_PRESENTATIONS, SMART_TRIGGERS, SMART_VARIABLES,
@@ -47,7 +48,7 @@ export interface SmartRuleEditorProps {
 export function SmartRuleEditor({
   value, locales, localeLabels, kbArticles, saving, onChange, onCancel, onSave,
 }: SmartRuleEditorProps) {
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
   const rtl = dir === 'rtl';
   const [step, setStep] = useState<Step>('trigger');
   const [contentLocale, setContentLocale] = useState(value.content_config.default_locale);
@@ -461,7 +462,8 @@ export function SmartRuleEditor({
             <div className="space-y-1.5">
               <Label className="text-xs">{t('widgetPage.smart.schedule.weekdays')}</Label>
               <div className="flex flex-wrap gap-1.5">
-                {[0, 1, 2, 3, 4, 5, 6].map((day) => {
+                {weekOrder(locale).map((name) => {
+                  const day = weekdayNumber(name); // as stored: 0 = Sunday
                   const active = (value.schedule_config.weekdays || []).includes(day);
                   return (
                     <button
@@ -478,7 +480,7 @@ export function SmartRuleEditor({
                         active ? 'bg-primary text-primary-foreground' : 'bg-secondary hover:bg-secondary/70',
                       )}
                     >
-                      {weekdayLabel(day, dir)}
+                      {t(`availabilityPage.dayShort.${name}`)}
                     </button>
                   );
                 })}
@@ -616,14 +618,4 @@ export function SmartRuleEditor({
       </CardContent>
     </Card>
   );
-}
-
-const WEEKDAYS: Record<string, string[]> = {
-  ltr: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
-  rtl: ['یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه', 'شنبه'],
-};
-
-function weekdayLabel(day: number, dir: string): string {
-  const list = dir === 'rtl' ? WEEKDAYS.rtl : WEEKDAYS.ltr;
-  return list[day] || String(day);
 }

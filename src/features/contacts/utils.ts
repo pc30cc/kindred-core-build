@@ -6,15 +6,13 @@ import { flagEmoji } from '@/hooks/useVisitorNetwork';
 import { csvFile, readCsvText } from '../../../shared/csv';
 import { isContactExistsError } from '@/lib/contacts-api';
 import { phoneMatcher, searchable, textMatcher, type SearchableText } from '@/lib/searchText';
-import { planRefusalText } from '@/lib/planRefusal';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import type { TranslationKey } from '@/i18n';
 
 /** What to tell the person when creating, importing or saving a contact failed. */
-export function contactSaveError(err: unknown, t: (key: TranslationKey) => string): string | undefined {
+export function contactSaveError(err: unknown, t: (key: TranslationKey, params?: Record<string, string | number>) => string): string {
   if (isContactExistsError(err)) return t('contacts.alreadyExists');
-  const plan = planRefusalText(err);
-  if (plan) return plan;
-  return err instanceof Error ? err.message : undefined;
+  return settingsErrorMessage(err, t);
 }
 
 export function getInitials(name?: string | null, email?: string | null): string {

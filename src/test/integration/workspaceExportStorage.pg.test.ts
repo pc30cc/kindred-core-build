@@ -81,17 +81,17 @@ suite('a workspace\'s own export storage', () => {
   it('E1 to E4: every save is the storage the exports use', async () => {
     expect(await used()).toMatchObject({ source: 'platform_default', bucket: 'platform' });
 
-    expect(await save('s3', { bucket: 'one', secret_access_key: 'dummy-1' })).toBe(200);
+    expect(await save('s3', { access_key_id: 'k', bucket: 'one', secret_access_key: 'dummy-1' })).toBe(200);
     expect(await used()).toEqual({ source: 'workspace_override', provider: 's3', bucket: 'one', secret: 'dummy-1' });
-    expect(await save('s3', { bucket: 'two', secret_access_key: 'dummy-2' })).toBe(200);
+    expect(await save('s3', { access_key_id: 'k', bucket: 'two', secret_access_key: 'dummy-2' })).toBe(200);
     expect(await used()).toEqual({ source: 'workspace_override', provider: 's3', bucket: 'two', secret: 'dummy-2' });
 
-    expect(await save('minio', { bucket: 'three', secret_access_key: 'dummy-3' })).toBe(200);
+    expect(await save('minio', { access_key_id: 'k', endpoint: 'https://93.184.216.34', bucket: 'three', secret_access_key: 'dummy-3' })).toBe(200);
     expect(await used()).toEqual({ source: 'workspace_override', provider: 'minio', bucket: 'three', secret: 'dummy-3' });
-    expect(await save('s3', { bucket: 'four', secret_access_key: 'dummy-4' })).toBe(200);
+    expect(await save('s3', { access_key_id: 'k', bucket: 'four', secret_access_key: 'dummy-4' })).toBe(200);
     expect(await used()).toEqual({ source: 'workspace_override', provider: 's3', bucket: 'four', secret: 'dummy-4' });
 
-    expect(await save('s3', { bucket: 'five', secret_access_key: '' })).toBe(200);
+    expect(await save('s3', { access_key_id: 'k', bucket: 'five', secret_access_key: '' })).toBe(200);
     expect(await used()).toEqual({ source: 'workspace_override', provider: 's3', bucket: 'five', secret: 'dummy-4' });
   });
 });

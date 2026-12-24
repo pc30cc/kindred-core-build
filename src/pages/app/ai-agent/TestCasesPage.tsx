@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { aiAgentApi, type TestCase, type TestRun } from '@/lib/ai-agent-api';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
@@ -147,6 +148,7 @@ export default function TestCasesPage() {
     qc.invalidateQueries({ queryKey: ['ai-agent', 'test-summary', wsId] });
   };
 
+  const { run: runSave } = useOneAtATime();
   const saveMut = useMutation({
     mutationFn: async ({ id, payload }: { id?: string; payload: Partial<TestCase> }) => {
       if (id) return aiAgentApi.updateTestCase(id, payload);
@@ -161,7 +163,8 @@ export default function TestCasesPage() {
       toast({ title: t('aiAgent.routing.toast.invalidConfidence'), description: t('aiAgent.routing.toast.invalidConfidenceHint'), variant: 'destructive' });
       return;
     }
-    saveMut.mutate({ id: f.id, payload: formToPayload(f, minConfidence) });
+    // A refusal is said by the mutation's onError.
+    void runSave(() => saveMut.mutateAsync({ id: f.id, payload: formToPayload(f, minConfidence) })).catch(() => {});
   };
   const deleteMut = useMutation({
     mutationFn: (id: string) => aiAgentApi.deleteTestCase(id),

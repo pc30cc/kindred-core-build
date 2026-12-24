@@ -16,7 +16,7 @@ import {
   type LocalizedMap,
 } from './personaForm';
 import type { PersonaForm } from './usePersonaForm';
-import { defaultHandoffMessage, defaultHandoffPrechatMessage, defaultIntro, localeDir } from './defaults';
+import { defaultFallbackMessage, defaultHandoffMessage, defaultHandoffPrechatMessage, defaultIntro, localeDir } from './defaults';
 import { languageName } from './text';
 import { ChoiceList, CountField, Field, InstantNote, SwitchRow } from './ui';
 
@@ -320,6 +320,7 @@ export function AdvancedSettings({
                   dir="auto"
                   maxLength={MAX_LENGTH.fallback_message}
                   value={values.fallback_message}
+                  placeholder={defaultFallbackMessage(primary)}
                   onChange={(e) => form.set('fallback_message', e.target.value)}
                 />
               </Field>
@@ -376,7 +377,7 @@ export function AdvancedSettings({
           </Group>
 
           <Group value="limits" title={t('aiAgent.persona.advanced.limitsTitle')} desc={t('aiAgent.persona.advanced.limitsDesc')}>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <CountField
                 form={form}
                 field="max_replies_per_conversation"

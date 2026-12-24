@@ -46,7 +46,7 @@ function ctx(pages: SeoPageForRules[], overrides: Partial<RuleContext> = {}): Ru
     links: [],
     sitemaps: [],
     sitemapUrls: [],
-    crawledButMissingFromSitemapCount: 0,
+    crawledButMissingFromSitemap: [],
     sitemapUrlsNotCrawledCount: 0,
     ...overrides,
   };
@@ -250,5 +250,14 @@ describe('SEO rules — link graph health', () => {
   it('flags an indexable page that is also marked nofollow', () => {
     const issues = runAllRules(ctx([page({ isNofollow: true })]));
     expect(issues.find((i) => i.issueType === 'nofollow_indexable_page')).toBeTruthy();
+  });
+});
+
+describe('SEO rules — pages missing from the sitemap', () => {
+  it('names each page, so the report counts and lists them', () => {
+    const pages = [page({ url: 'https://example.com/a/', normalizedUrl: 'https://example.com/a' }), page({})];
+    const gap = runAllRules(ctx(pages, { crawledButMissingFromSitemap: ['https://example.com/a'] })).find((i) => i.issueType === 'sitemap_coverage_gap');
+    expect(gap).toMatchObject({ severity: 'info', affectedUrls: ['https://example.com/a/'] });
+    expect(gap?.description).toContain('1 page');
   });
 });

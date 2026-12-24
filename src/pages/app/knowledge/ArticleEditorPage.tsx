@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -18,6 +19,7 @@ import {
   ArrowLeft, ArrowRight, FileText,
   BarChart3, CheckCircle2, AlertCircle, Loader2, Lock,
 } from 'lucide-react';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 /** Article content is HTML (see RichTextEditor's header comment) — SEO
  * checks read tag/text signals accordingly, not markdown syntax. */
@@ -43,6 +45,9 @@ type FormData = {
 
 /** The author select's "no author shown" choice (stored as null). */
 const AUTHOR_NONE = '__none';
+
+/** What the editor says for a text that was emptied. */
+const EMPTY_EDITOR = '<p></p>';
 
 type SeoTipId = 'titleLength' | 'excerptLength' | 'cleanSlug' | 'wordCount' | 'headings';
 
@@ -85,6 +90,7 @@ export default function ArticleEditorPage() {
   const { data: existing, isLoading: articleLoading } = useKBArticle(workspace?.id, id);
   const { user } = useAuth();
   const { data: members } = useWorkspaceMembers(workspace?.id);
+  const { run: runSave } = useOneAtATime();
   const createArticle = useCreateKBArticle(workspace?.id);
   const updateArticle = useUpdateKBArticle(workspace?.id);
 
@@ -145,6 +151,15 @@ export default function ArticleEditorPage() {
     headings: t('knowledgeBase.editor.seo.headings'),
   };
 
+  // What the form started from: the saved article, or the empty form (whose
+  // language and status are chosen, not written).
+  const start = isNew ? emptyForm : loaded?.form;
+  const written = (Object.keys(emptyForm) as Array<keyof FormData>).filter((k) => !isNew || (k !== 'locale' && k !== 'status'));
+  const valueOf = (f: FormData, k: keyof FormData) => (k === 'content' && f.content === EMPTY_EDITOR ? '' : f[k]);
+  const saved = useUnsavedChanges(!readOnly && !!start && (
+    (authorChoice !== null && authorChoice !== (storedAuthor ?? AUTHOR_NONE))
+    || written.some((k) => valueOf(form, k) !== valueOf(start, k))));
+
   const goBack = () => navigate(wsPath('/knowledge-base'));
 
   /**
@@ -186,6 +201,7 @@ export default function ArticleEditorPage() {
           ? t('knowledgeBase.editor.publishedSuccess')
           : t('knowledgeBase.editor.savedSuccess'),
       });
+      saved();
       goBack();
     } catch (e) {
       const err = e instanceof KnowledgeBaseApiError ? e : null;
@@ -361,7 +377,7 @@ export default function ArticleEditorPage() {
           <div className="flex items-center justify-end gap-3 pt-2 border-t border-border">
             <Button variant="outline" onClick={goBack}>{may.manage ? t('common.cancel') : t('knowledgeBase.editor.back')}</Button>
             {may.manage && <Button
-              onClick={handleSave}
+              onClick={() => runSave(handleSave)}
               disabled={locked || createArticle.isPending || updateArticle.isPending || !form.title}
               title={locked ? lockedText('tooltip') : undefined}
             >

@@ -144,7 +144,7 @@ export interface EvaluateResult {
 
 export async function evaluateAndPersistIssues(
   config: ServerConfig,
-  args: { crawlId: string; workspaceId: string; websiteId: string; crawlCreatedAt: string; sitemapSampleUrls: string[]; crawledButMissingFromSitemapCount: number; sitemapUrlsNotCrawledCount: number },
+  args: { crawlId: string; workspaceId: string; websiteId: string; crawlCreatedAt: string; sitemapSampleUrls: string[]; crawledButMissingFromSitemap: string[]; sitemapUrlsNotCrawledCount: number },
 ): Promise<EvaluateResult> {
   const sb = getServiceClient(config);
 
@@ -160,7 +160,7 @@ export async function evaluateAndPersistIssues(
     links,
     sitemaps,
     sitemapUrls: args.sitemapSampleUrls,
-    crawledButMissingFromSitemapCount: args.crawledButMissingFromSitemapCount,
+    crawledButMissingFromSitemap: args.crawledButMissingFromSitemap,
     sitemapUrlsNotCrawledCount: args.sitemapUrlsNotCrawledCount,
   };
 

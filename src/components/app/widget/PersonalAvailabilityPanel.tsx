@@ -38,6 +38,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import { weekOrder } from '@/lib/weekOrder';
 import { intervalsProblem } from './businessHoursProblems';
 import {
   CheckCircle2,
@@ -48,8 +49,6 @@ import {
   Globe2,
   AlertCircle,
 } from 'lucide-react';
-
-const DAY_KEYS: DayKey[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 
 const DAY_LABELS_DEFAULT: Record<DayKey, string> = {
   mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu',
@@ -239,7 +238,7 @@ export function PersonalAvailabilityPanel() {
     queryKey: ['availability', locale],
     queryFn: () => fetchAvailability(locale),
   });
-  const { prefs, setSetting, setDay, saving, failed } = useAvailabilityDraft(data?.prefs, locale);
+  const { prefs, setSetting, setDay, saving, failed, savedOnce } = useAvailabilityDraft(data?.prefs, locale);
 
   if (!prefs) {
     if (isError) {
@@ -262,7 +261,8 @@ export function PersonalAvailabilityPanel() {
   const updateDay = (day: DayKey, patch: Partial<AvailabilityDay>, delay?: number) =>
     setDay(day, { ...prefs.weekly_schedule[day], ...patch }, delay);
 
-  const saveState = saving ? 'saving' : failed || DAY_KEYS.some((d) => dayProblem(prefs.weekly_schedule[d])) ? 'error' : 'saved';
+  const days = weekOrder(locale);
+  const saveState = saving ? 'saving' : failed || days.some((d) => dayProblem(prefs.weekly_schedule[d])) ? 'error' : savedOnce ? 'saved' : 'idle';
 
   const status = data?.status;
   const scheduleLocked = prefs.force_offline;
@@ -288,13 +288,14 @@ export function PersonalAvailabilityPanel() {
           data-save-status={saveState}
           className={cn(
             'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium',
-            saveState === 'saving' && 'border-border bg-muted/40 text-muted-foreground',
+            (saveState === 'saving' || saveState === 'idle') && 'border-border bg-muted/40 text-muted-foreground',
             saveState === 'error' && 'border-destructive/30 bg-destructive/10 text-destructive',
             saveState === 'saved' && 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
           )}
         >
           {saveState === 'saving' && (<><Loader2 className="h-3 w-3 animate-spin" />{t('account.saving')}</>)}
           {saveState === 'error' && (<><AlertCircle className="h-3 w-3" />{t('widgetPage.save.failed')}</>)}
+          {saveState === 'idle' && t('account.savesItself')}
           {saveState === 'saved' && (<><CheckCircle2 className="h-3 w-3" />{t('account.autoSaved')}</>)}
         </span>
       </div>
@@ -392,10 +393,10 @@ export function PersonalAvailabilityPanel() {
         <SectionHeader
           icon={Clock}
           title={t('availabilityPage.days')}
-          hint={`${num(DAY_KEYS.filter((d) => prefs.weekly_schedule[d]?.enabled).length)}/${num(7)}`}
+          hint={`${num(days.filter((d) => prefs.weekly_schedule[d]?.enabled).length)}/${num(7)}`}
         />
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          {DAY_KEYS.map((day) => (
+          {days.map((day) => (
             <DayChip
               key={day}
               day={day}
@@ -449,7 +450,7 @@ export function PersonalAvailabilityPanel() {
           hint={t('availabilityPage.hoursHint')}
         />
         <div className="mt-4 space-y-3">
-          {DAY_KEYS.map((day) => {
+          {days.map((day) => {
             const cfg = prefs.weekly_schedule[day];
             const active = !!cfg?.enabled;
             const dayLocked = intervalsLocked || !active;

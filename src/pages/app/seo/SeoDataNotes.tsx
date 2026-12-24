@@ -2,6 +2,8 @@
 import type { TranslationKey } from '@/i18n';
 import { useTranslation } from '@/i18n';
 
+const figure = (n: number) => n.toLocaleString();
+
 function DataNote({ children }: { children: string }) {
   return <p className="text-xs leading-relaxed text-muted-foreground">{children}</p>;
 }
@@ -23,6 +25,14 @@ export function BacklinksCoverageNote({ scan }: {
   const total = scan.total_backlinks ?? 0;
   const read = (scan.dofollow_count ?? 0) + (scan.nofollow_count ?? 0);
   if (read >= total) return null;
-  const figure = (n: number) => n.toLocaleString();
   return <DataNote>{t('seo.dataNote.backlinksRead' as TranslationKey, { read: figure(read), total: figure(total) })}</DataNote>;
+}
+
+/** The same of a domain's organic keywords: the plan's number of them is read, a thousand at most in one lookup. */
+export function KeywordsCoverageNote({ scan }: { scan: { total_keywords: number | null; max_keywords: number } }) {
+  const { t } = useTranslation();
+  const total = scan.total_keywords ?? 0;
+  const read = Math.min(total, scan.max_keywords, 1000);
+  if (!(read < total)) return null;
+  return <DataNote>{t('seo.dataNote.keywordsRead' as TranslationKey, { read: figure(read), total: figure(total) })}</DataNote>;
 }

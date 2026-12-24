@@ -11,13 +11,16 @@ export class BotAnalyticsApiError extends Error {
   status: number;
   code: string;
   upgradeRequired?: boolean;
-  constructor(status: number, body: { error?: unknown; upgrade_required?: unknown } | null) {
+  /** Of `bot_import_duplicate`: when the same log was uploaded before. */
+  uploadedAt?: string;
+  constructor(status: number, body: { error?: unknown; upgrade_required?: unknown; uploadedAt?: unknown } | null) {
     const code = typeof body?.error === 'string' ? body.error : 'bot_analytics_request_failed';
     super(code);
     this.name = 'BotAnalyticsApiError';
     this.status = status;
     this.code = code;
     this.upgradeRequired = body?.upgrade_required === true;
+    this.uploadedAt = typeof body?.uploadedAt === 'string' ? body.uploadedAt : undefined;
   }
 }
 

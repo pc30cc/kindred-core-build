@@ -197,5 +197,9 @@ suite('call-centre routing on PostgreSQL', { timeout: 60_000 }, () => {
     expect(await callRow(id)).toMatchObject({ state: 'active', assigned_agent_id: bob });
     expect(await entryOf(id)).toMatchObject({ state: 'accepted', assigned_agent_id: bob });
     expect(await entryOf(newer)).toMatchObject({ state: 'queued' });
+    // Bob did not answer, whatever the line could not say: Ann is still the one on it.
+    expect((await as(owner).post<Row>(`/api/call-center/calls/${id}/transfer?workspaceId=${ws}`, { to_agent_id: can })).status).toBe(200);
+    expect(await one(`SELECT assigned_agent_id, transfer_from_agent_id FROM public.call_sessions WHERE id = $1`, [id]))
+      .toEqual({ assigned_agent_id: can, transfer_from_agent_id: ann });
   });
 });

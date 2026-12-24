@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const ent: { value: any } = { value: { allowed: true, limit: 30, plan: "pro" } };
+const ent: { value: unknown } = { value: { allowed: true, limit: 30, plan: "pro" } };
 vi.mock("../../../server/middleware/featureGating.js", () => ({
   checkEntitlementFromDB: async (_u: string, _k: string, _ws: string, f: string) => {
     if (f !== "recording_retention_days") return { allowed: false };
@@ -16,7 +16,7 @@ vi.mock("../../../server/middleware/featureGating.js", () => ({
   },
 }));
 
-const plane: { value: any; unreadable?: boolean } = { value: { retention_default_days: 30 } };
+const plane: { value: unknown; unreadable?: boolean } = { value: { retention_default_days: 30 } };
 vi.mock("../../../server/services/calls/controlPlane.js", () => ({
   // As the real one: a failed read answers with the built-in settings, unless strict.
   loadCallControlPlane: async (_config: unknown, _refresh?: boolean, opts: { strict?: boolean } = {}) => {
@@ -30,7 +30,7 @@ import {
   resolveEffectiveRecordingRetentionDays,
 } from "../../../server/services/recordings/recordingRetention";
 
-const cfg: any = { supabaseUrl: "http://x", supabaseServiceRoleKey: "k" };
+const cfg = { supabaseUrl: "http://x", supabaseServiceRoleKey: "k" } as Parameters<typeof resolveEffectiveRecordingRetentionDays>[0];
 const WS = "33333333-3333-3333-3333-333333333333";
 
 describe("recording_retention_days — effective resolver", () => {

@@ -391,14 +391,17 @@ async function operatorOnCall(config: ServerConfig, workspaceId: string, call: C
   if (!assigned || !before) return assigned ?? before;
   const { data, error } = await getServiceClient(config)
     .from('call_queue_entries')
-    .select('state, accepted_at')
+    .select('state, accepted_at, offered_to_user_id')
     .eq('call_session_id', call.id)
     .eq('workspace_id', workspaceId)
     .maybeSingle();
   if (error) throw error;
-  // Answered once, and not by the one it is assigned to now (updateEntryOfCall).
-  const entry = data as { state?: string | null; accepted_at?: string | null } | null;
-  return entry?.accepted_at && entry.state !== 'accepted' ? before : assigned;
+  // Answered once, but not by the one it is assigned to now: it is in the line
+  // for them, or, when it could not be (updateEntryOfCall), its entry still
+  // names whoever answered it last (an accept writes both).
+  const entry = data as { state?: string | null; accepted_at?: string | null; offered_to_user_id?: string | null } | null;
+  const answeredByThem = entry?.state === 'accepted' && (entry.offered_to_user_id ?? assigned) === assigned;
+  return entry?.accepted_at && !answeredByThem ? before : assigned;
 }
 
 export async function assignCallToAgent(

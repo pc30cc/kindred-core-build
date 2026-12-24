@@ -44,6 +44,11 @@ let subscriptions: () => Response;
 let phone: Promise<unknown>;
 let plan: () => Response;
 let saved: () => Response;
+let refusal: string | null;
+let roles: Array<{ role: string }>;
+/** Answers of assign and revoke, one after the other; then they succeed. */
+let refusals: Response[] = [];
+let sent: Array<Record<string, unknown>> = [];
 const json = (body: unknown, code = 200) => new Response(JSON.stringify(body), { status: code, headers: { 'Content-Type': 'application/json' } });
 
 beforeAll(() => {
@@ -51,22 +56,27 @@ beforeAll(() => {
 });
 beforeEach(() => {
   calls = [];
+  refusals = [];
+  sent = [];
   phone = Promise.resolve({ phone: '+905551112233', country: 'TR', verified: true });
   plan = () => json({ plan: null, subscription: null });
   subscriptions = () => json({ subscriptions: [] });
   saved = () => json({ success: true });
+  refusal = null;
+  roles = [];
   for (const f of Object.values(toast)) f.mockReset();
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
     const path = String(url).replace(/^.*?\/api\//, '/').replace(/\?.*$/, '');
     // The sign-in state is read with a POST.
     if (path === '/admin/user-status') return json({});
-    if (method !== 'GET') { calls.push(`${method} ${path}`); return path.endsWith('/profile') ? saved() : json({ success: true }); }
+    if (path === '/plans/admin/assign' || path === '/plans/admin/revoke') { sent.push(JSON.parse(String(init?.body))); if (refusals.length) { calls.push(`${method} ${path}`); return refusals.shift()!; } }
+    if (method !== 'GET') { calls.push(`${method} ${path}`); if (refusal) return json({ error: refusal, code: refusal }, 409); return path.endsWith('/profile') ? saved() : json({ success: true }); }
     if (path === '/admin/management/users/count') return json({ count: 1 });
     if (path === '/admin/management/users') return json({ profiles: [PROFILE], users: [PROFILE] });
     if (path === `/admin/management/users/${ID}`) return json({ profile: PROFILE, workspaces: [{ id: WS, name: 'Acme', slug: 'acme', role: 'owner' }], roles: [] });
     if (path.endsWith('/phone-verification')) return json(await phone);
-    if (path.endsWith('/roles')) return json({ roles: [] });
+    if (path.endsWith('/roles')) return json({ roles });
     if (path.endsWith('/messages')) return json({ emails: [], sms: [] });
     if (path === `/plans/workspace/${WS}`) return plan();
     if (path === '/plans/admin/subscriptions') return subscriptions();
@@ -107,6 +117,17 @@ it('Enter on the copy button is the button\'s, Enter on the row opens the user',
   expect(where()).toBe('/admin/users');
   fireEvent.keyDown(copy.closest('tr')!, { key: 'Enter' });
   await waitFor(() => expect(where()).toBe(`/admin/users?user=${ID}`));
+});
+
+it('the edit form of someone with no language chosen says so', async () => {
+  const chosen = PROFILE.preferred_locale;
+  (PROFILE as { preferred_locale: string | null }).preferred_locale = null;
+  try {
+    open(`/admin/users?user=${ID}`);
+    await screen.findAllByText(PROFILE.full_name);
+    fireEvent.click((await screen.findAllByRole('button', { name: u.editUser }))[0]);
+    expect((await screen.findByRole('combobox', { name: u.preferredLocale })).textContent).toBe(u.localeNotSet);
+  } finally { PROFILE.preferred_locale = chosen; }
 });
 
 describe('the phone in the edit form', () => {
@@ -155,6 +176,29 @@ it.each([
   fireEvent.click(within(dialog).getByRole('button', { name: u.saveChanges }));
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith(sentence));
   expect(screen.getByRole('dialog')).toBeInTheDocument();
+});
+
+it.each([
+  ['cannot_block_self', u.cannotBlockSelf],
+  ['last_platform_admin', u.lastPlatformAdmin],
+])('an account that may not be blocked (%s): why, in a sentence', async (code, sentence) => {
+  refusal = code;
+  open(`/admin/users?user=${ID}`);
+  fireEvent.keyDown(await screen.findByRole('button', { name: u.moreActions }), { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: u.blockUser }));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: en.common.confirm }));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(sentence));
+});
+
+it("one's own admin role is not taken: why, in a sentence", async () => {
+  roles = [{ role: 'admin' }];
+  refusal = 'cannot_remove_own_admin';
+  open(`/admin/users?user=${ID}`);
+  const tab = await screen.findByRole('tab', { name: u.tabSecurity });
+  fireEvent.mouseDown(tab, { button: 0 });
+  fireEvent.click(await screen.findByRole('button', { name: u.removeRole }));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: en.common.confirm }));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(u.cannotRemoveOwnAdmin));
 });
 
 it('the sent emails say which ones are not listed', async () => {
@@ -287,6 +331,32 @@ describe('assigning and revoking over a running period', () => {
     expect(calls).toEqual([]);
   });
 
+  it('a plan bought after the list was read: asked with the fresh one, for an assignment and for a revoke', async () => {
+    const changed = () => json({ error: 'SUBSCRIPTION_CHANGED' }, 409);
+    runs(inDays(20), 'admin_assign');
+    const { save, end } = await dialogOf();
+    await ready(save);
+    fireEvent.change(end, { target: { value: inDays(90).slice(0, 10) } });
+    refusals = [changed()];
+    runs(inDays(30), 'purchase');
+    fireEvent.click(save);
+    const ask = await screen.findByRole('alertdialog');
+    expect(ask).toHaveTextContent(a.changed);
+    expect(ask).toHaveTextContent(a.confirmPaid);
+    fireEvent.click(within(ask).getByRole('button', { name: u.confirmAction }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(u.planAssigned));
+    expect(sent).toHaveLength(2);
+    expect(sent[0].seen).not.toBe(sent[1].seen);
+
+    refusals = [changed()];
+    fireEvent.click(await screen.findByRole('button', { name: u.revokePlan }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: u.confirmAction }));
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toHaveTextContent(a.changed));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: u.confirmAction }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(u.planRevoked));
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
   it('a revoke says that the period was paid for', async () => {
     runs(inDays(200), 'renewal');
     await card();
@@ -316,4 +386,13 @@ it('says the e-mail is copied once it is', async () => {
   fireEvent.click(await screen.findByRole('button', { name: u.copy }));
   await waitFor(() => expect(toast.success).toHaveBeenCalledWith(u.copied));
   expect(writeText).toHaveBeenCalledWith(PROFILE.email);
+});
+
+it('the messages tab says whose emails it lists, and never that none was sent', async () => {
+  open(`/admin/users?user=${ID}`);
+  const tab = await screen.findByRole('tab', { name: u.tabMessages });
+  fireEvent.mouseDown(tab, { button: 0 });
+  expect(await screen.findByText(u.messagesEmailsNote)).toBeTruthy();
+  expect(u.messagesEmailsNote).toMatch(/for a workspace/);
+  expect(screen.getByText(u.messagesNoEmails).textContent).toMatch(/of a workspace/);
 });

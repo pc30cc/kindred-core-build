@@ -384,17 +384,20 @@ export default function TeamDepartmentsPage() {
                       )}
                     </div>
                   </div>
-                  <Button variant="ghost" size="sm" onClick={() => setMembersFor(d)}>
+                  {/* Each names its department: read out, "Edit" alone is every row's. */}
+                  <Button variant="ghost" size="sm" aria-label={`${t('teamDept.membersBtn')}: ${d.name}`} onClick={() => setMembersFor(d)}>
                     <Users className="h-4 w-4 me-1" /> {t('teamDept.membersBtn')}
                   </Button>
                   <Switch
                     checked={d.enabled}
+                    aria-label={`${t('teamDept.deptEnabled')}: ${d.name}`}
                     onCheckedChange={(v) => toggleEnabled.mutate({ id: d.id, enabled: v })}
                   />
-                  <Button variant="ghost" size="sm" onClick={() => setEditingDept(d)}>{t('teamDept.editBtn')}</Button>
+                  <Button variant="ghost" size="sm" aria-label={`${t('teamDept.editBtn')}: ${d.name}`} onClick={() => setEditingDept(d)}>{t('teamDept.editBtn')}</Button>
                   <Button
                     variant="ghost"
                     size="icon"
+                    aria-label={`${t('common.delete')}: ${d.name}`}
                     onClick={() => { if (confirm(t('teamDept.deleteDeptConfirm', { name: d.name }))) removeDept.mutate(d.id); }}
                   >
                     <Trash2 className="h-4 w-4 text-destructive" />
@@ -503,25 +506,28 @@ export default function TeamDepartmentsPage() {
                       <p dir="ltr" className="text-xs text-muted-foreground truncate">{m.profile?.email}</p>
                     </div>
 
-                    {/* Department membership */}
-                    <button
-                      type="button"
-                      onClick={() => setEditDeptsFor({
-                        userId: m.user_id,
-                        name: m.profile?.full_name || m.profile?.email || 'member',
-                      })}
-                      title={userDepts.length ? userDepts.join(', ') : t('teamDept.noDeptTooltip')}
-                      className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-background/40 px-2.5 py-1 text-[10px] text-muted-foreground hover:text-foreground hover:border-border transition-colors max-w-[200px]"
-                    >
-                      <Building2 className="w-3 h-3 shrink-0" />
-                      <span className="truncate">
-                        {userDepts.length === 0
-                          ? t('teamDept.generalPool')
-                          : userDepts.length === 1
-                            ? userDepts[0]
-                            : `${userDepts[0]} +${userDepts.length - 1}`}
-                      </span>
-                    </button>
+                    {/* Department membership. A phone: a line of its own, as the owner and you have no menu. */}
+                    <div className="order-last basis-full ps-[3.25rem] md:order-none md:basis-auto md:ps-0">
+                      <button
+                        type="button"
+                        onClick={() => setEditDeptsFor({
+                          userId: m.user_id,
+                          name: m.profile?.full_name || m.profile?.email || 'member',
+                        })}
+                        title={userDepts.length ? userDepts.join(', ') : t('teamDept.noDeptTooltip')}
+                        aria-label={`${t('teamDept.manageDepartments')}: ${memberName}, ${userDepts.length ? userDepts.join(', ') : t('teamDept.generalPool')}`}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-background/40 px-2.5 py-1 text-[10px] text-muted-foreground hover:text-foreground hover:border-border transition-colors max-w-[200px]"
+                      >
+                        <Building2 className="w-3 h-3 shrink-0" />
+                        <span className="truncate">
+                          {userDepts.length === 0
+                            ? t('teamDept.generalPool')
+                            : userDepts.length === 1
+                              ? userDepts[0]
+                              : `${userDepts[0]} +${userDepts.length - 1}`}
+                        </span>
+                      </button>
+                    </div>
 
                     {/* Chat routing — everyone here, the owner and you included. */}
                     <div className="order-last basis-full ps-[3.25rem] md:order-none md:basis-auto md:ps-0">
@@ -539,7 +545,7 @@ export default function TeamDepartmentsPage() {
                     {!isOwner && !isCurrent && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="h-8 w-8">
+                          <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`${t('common.actions')}: ${memberName}`}>
                             <Settings2 className="h-4 w-4" />
                           </Button>
                         </DropdownMenuTrigger>
@@ -649,7 +655,7 @@ function ToggleRow({
   return (
     <div className="flex items-center justify-between gap-4">
       <Label className={`text-xs ${disabled ? 'text-muted-foreground' : 'text-foreground'}`}>{label}</Label>
-      <Switch checked={checked} onCheckedChange={onChange} disabled={disabled} />
+      <Switch checked={checked} onCheckedChange={onChange} disabled={disabled} aria-label={label} />
     </div>
   );
 }

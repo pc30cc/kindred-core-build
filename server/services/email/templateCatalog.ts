@@ -225,6 +225,49 @@ export function templateVariables(entry: EmailTemplateCatalogEntry): string[] {
   return [...entry.keys, ...CORE_TEMPLATE_KEYS].map(wrap);
 }
 
+/**
+ * What a mail is useless without: its link, its code, or the text it was
+ * asked for. A template cannot be saved without it, in the HTML or, for a
+ * code, in the subject (templateVariableProblems).
+ */
+export const REQUIRED_TEMPLATE_KEYS: Readonly<Record<string, string>> = {
+  email_verify: 'action_url',
+  verification_code: 'code',
+  password_reset: 'action_url',
+  invite_member: 'action_url',
+  invite_otp: 'code',
+  visitor_reply_notice: 'action_url',
+  visitor_conversation_transcript: 'transcript',
+  [NOTIFICATION_EMAILS.transcripts.slug]: 'transcript',
+  [NOTIFICATION_EMAILS.product_updates.slug]: 'body',
+  billing_payment_receipt: 'receipt_url',
+};
+
+/** The keys a text names, as the email core reads them (index.ts interpolate); CSS in braces is none. */
+function namedKeys(text: string): string[] {
+  return [...text.matchAll(/\{\{([^{}]+)\}\}|\{([^{}]+)\}/g)].map((m) => m[1] ?? m[2]).filter((key) => /^\s*[A-Za-z_][\w.-]*\s*$/.test(key));
+}
+
+/**
+ * The placeholders of a template being saved, as problem codes:
+ * `missing_variable:{key}` refuses the save, `unknown_variable:{key}` is
+ * shown in the preview (the mail would carry it as typed). Nothing is asked
+ * of a mail nothing sends.
+ */
+export function templateVariableProblems(
+  slug: string,
+  content: { subject: string; html_body: string; text_body?: string | null },
+): string[] {
+  const entry = catalogEntry(slug);
+  if (entry?.status !== 'sent') return [];
+  const required = REQUIRED_TEMPLATE_KEYS[slug];
+  const filled = new Set<string>([...entry.keys, ...CORE_TEMPLATE_KEYS]);
+  const where = required === 'code' ? `${content.subject}\n${content.html_body}` : content.html_body;
+  const missing = required && !namedKeys(where).includes(required) ? [`missing_variable:{${required}}`] : [];
+  const unknown = new Set(namedKeys(`${content.subject}\n${content.html_body}\n${content.text_body ?? ''}`).filter((key) => !filled.has(key)));
+  return [...missing, ...[...unknown].map((key) => `unknown_variable:{${key.trim()}}`)];
+}
+
 /** One template as Super Admin's tab reads it (GET …/email-templates/catalog). */
 export interface EmailTemplateCatalogView {
   slug: string;

@@ -21,6 +21,7 @@ import {
   type AutoActionEvent,
 } from '@/lib/admin-auto-actions-api';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { refusalText } from '@/lib/refusedFields';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
@@ -47,12 +48,19 @@ function DefinitionRow({ def }: { def: AutoActionDefinition }) {
         title: t('admin.observability.autoActions.actionUpdated' as TranslationKey),
       });
     },
-    onError: (err: Error) =>
+    onError: (err: Error) => {
       toast({
         title: t('admin.observability.autoActions.updateFailed' as TranslationKey),
-        description: err.message,
+        description: refusalText(err, t, t('settings.errors.generic'), {
+          cooldown_seconds: t('admin.observability.autoActions.cooldownSeconds' as TranslationKey),
+          max_duration_seconds: t('admin.observability.autoActions.maxDurationSeconds' as TranslationKey),
+        }),
         variant: 'destructive',
-      }),
+      });
+      // What was not saved does not stay in the fields.
+      setCooldown(String(def.cooldown_seconds));
+      setDuration(String(def.max_duration_seconds));
+    },
   });
 
   return (

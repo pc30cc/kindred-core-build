@@ -33,9 +33,12 @@ function fmtBytes(n?: number | null) {
 function RecordingRow({
   workspaceId,
   rec,
+  canDownload,
 }: {
   workspaceId: string;
   rec: WorkspaceRec;
+  /** The operator roles' (the server refuses the others): they play it here. */
+  canDownload: boolean;
 }) {
   const { t } = useTranslation();
   const [url, setUrl] = useState<string | null>(null);
@@ -123,14 +126,16 @@ function RecordingRow({
             <Button size="sm" variant="outline" className="h-7 text-xs" onClick={load} disabled={loading}>
               <Play className="h-3 w-3 me-1" /> {loading ? t('callCenter.calls.preparing') : t('callCenter.calls.loadPlayback')}
             </Button>
-            <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={download} disabled={downloading}>
-              <Download className="h-3 w-3 me-1" /> {downloading ? t('callCenter.calls.preparing') : t('callCenter.calls.download')}
-            </Button>
-            <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={share}>
-              <LinkIcon className="h-3 w-3 me-1" /> {t('callCenter.calls.copyShareLink')}
-            </Button>
+            {canDownload && <>
+              <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={download} disabled={downloading}>
+                <Download className="h-3 w-3 me-1" /> {downloading ? t('callCenter.calls.preparing') : t('callCenter.calls.download')}
+              </Button>
+              <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={share}>
+                <LinkIcon className="h-3 w-3 me-1" /> {t('callCenter.calls.copyShareLink')}
+              </Button>
+            </>}
           </div>
-        ) : (
+        ) : canDownload && (
           <div className="flex items-center gap-1">
             <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={download} disabled={downloading}>
               <Download className="h-3 w-3 me-1" /> {downloading ? t('callCenter.calls.preparing') : t('callCenter.calls.download')}
@@ -224,7 +229,7 @@ export default function RecordingsPage() {
 
       <div className="space-y-2">
         {workspace && filtered.map((rec) => (
-          <RecordingRow key={rec.id} workspaceId={workspace.id} rec={rec} />
+          <RecordingRow key={rec.id} workspaceId={workspace.id} rec={rec} canDownload={caps?.viewer_may_operate !== false} />
         ))}
       </div>
 

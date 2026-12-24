@@ -12,6 +12,8 @@
  * those columns are deprecated.
  */
 
+import { isWebAddress } from '../../shared/platformFields';
+
 export interface WidgetUrlSources {
   widget_loader_base_url: string | null;
   widget_asset_base_url: string | null;
@@ -50,6 +52,12 @@ function trim(value: string | null | undefined) {
   return (value || '').trim().replace(/\/+$/, '');
 }
 
+/** A stored base address without its last slash; '' when it is no web address, so the snippet falls back as if it were empty. */
+function base(value: string | null | undefined) {
+  const address = trim(value);
+  return isWebAddress(address) ? address : '';
+}
+
 function originOf(url: string): string | null {
   if (!url) return null;
   try {
@@ -68,10 +76,10 @@ export function resolveWidgetUrls(
   sources: Partial<WidgetUrlSources> | null | undefined,
   fallbackOrigin?: string,
 ): ResolvedWidgetUrls {
-  const loader = trim(sources?.widget_loader_base_url);
-  const asset = trim(sources?.widget_asset_base_url);
-  const pub = trim(sources?.widget_public_base_url);
-  const api = trim(sources?.widget_api_base_url);
+  const loader = base(sources?.widget_loader_base_url);
+  const asset = base(sources?.widget_asset_base_url);
+  const pub = base(sources?.widget_public_base_url);
+  const api = base(sources?.widget_api_base_url);
   const fb = trim(fallbackOrigin) || FALLBACK_PLACEHOLDER;
 
   // Resolution order: explicit field → next most-specific field → fallback.
@@ -86,11 +94,7 @@ export function resolveWidgetUrls(
   const stylesheetUrl = `${assetBase}/widget/runtime.css`;
   const bootstrapUrl = `${apiBase}/api/widget/bootstrap`;
 
-  const hasMissing =
-    !sources?.widget_loader_base_url ||
-    !sources?.widget_asset_base_url ||
-    !sources?.widget_public_base_url ||
-    !sources?.widget_api_base_url;
+  const hasMissing = !loader || !asset || !pub || !api;
 
   const mismatches: WidgetMismatch[] = [];
   const loaderOrigin = originOf(loaderBase);

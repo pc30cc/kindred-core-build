@@ -145,7 +145,9 @@ export function useArtNav() {
   // which lists every view of the inbox in one place (and hides the slot).
   // Same queries and cache entries as InboxPage's tabs; asked for only on
   // the inbox.
-  const onInbox = isActive('/inbox');
+  // A member whose role has no Inbox gets the page's own sentence there, and
+  // none of the views.
+  const onInbox = isActive('/inbox') && sections.inboxAllowed;
   const { data: tabCounts } = useInboxTabCounts(onInbox && inboxData ? workspace?.id : undefined);
   const { data: colleagueDir } = useColleagues(onInbox && colleaguesQueueVisible(plan) ? workspace?.id : undefined);
   const queues: ArtQueueItem[] = [];

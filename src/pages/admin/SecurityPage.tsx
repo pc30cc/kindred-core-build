@@ -47,7 +47,10 @@ export default function AdminSecurityPage() {
   };
 
   const handleBlockIP = () => {
-    if (!blockIPInput.trim() || !blockReason.trim()) return;
+    if (!blockIPInput.trim() || !blockReason.trim()) {
+      toast.error(t('admin.security.blocklist.bothNeeded'));
+      return;
+    }
     blockIP.mutate({ ip: blockIPInput.trim(), reason: blockReason.trim() }, {
       onSuccess: () => {
         setBlockIPInput('');
@@ -57,7 +60,8 @@ export default function AdminSecurityPage() {
         toast.error(t(
           err.message === 'invalid_ip' ? 'admin.security.blocklist.invalidIp'
             : err.message === 'ip_already_blocked' ? 'admin.security.blocklist.alreadyBlocked'
-              : 'admin.security.blocklist.blockFailed',
+              : err.message === 'cannot_block_own_ip' ? 'admin.security.blocklist.ownIp'
+                : 'admin.security.blocklist.blockFailed',
         ));
       },
     });

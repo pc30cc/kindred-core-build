@@ -26,6 +26,13 @@ export default function AdminFeatureFlagsPage() {
     qc.invalidateQueries({ queryKey: ['admin-feature-flags'] });
   };
 
+  // A flag's words are the panel's; the row's own text stands in for a flag without any.
+  const words = (key: string, part: 'names' | 'descriptions', fallback: string) => {
+    const path = `adminPages.lookSettings.flags.${part}.${key}`;
+    const text = t(path as never);
+    return text === path ? fallback : text;
+  };
+
   const total = flags?.length ?? 0;
   const on = flags?.filter((f) => f.enabled).length ?? 0;
 
@@ -55,9 +62,10 @@ export default function AdminFeatureFlagsPage() {
             {flags?.map(f => (
               <TableRow key={f.id}>
                 <TableCell data-primary data-label={t('admin.featureFlags.key')}>
-                  <bdi dir="ltr" className="font-mono text-sm font-medium text-foreground max-md:[overflow-wrap:anywhere]">{f.key}</bdi>
+                  <span className="block text-sm font-medium text-foreground">{words(f.key, 'names', f.key)}</span>
+                  <bdi dir="ltr" className="font-mono text-xs text-muted-foreground max-md:[overflow-wrap:anywhere]">{f.key}</bdi>
                 </TableCell>
-                <TableCell data-label={t('admin.common.description')} className="text-sm text-muted-foreground">{f.description || '—'}</TableCell>
+                <TableCell data-label={t('admin.common.description')} className="text-sm text-muted-foreground">{words(f.key, 'descriptions', f.description || '—')}</TableCell>
                 <TableCell data-label={t('admin.common.enabled')} className="md:text-end">
                   <div className="inline-flex items-center gap-2">
                     <StatusPill tone={f.enabled ? 'success' : 'neutral'}>
@@ -66,7 +74,7 @@ export default function AdminFeatureFlagsPage() {
                     <Switch
                       checked={f.enabled ?? false}
                       onCheckedChange={(v) => toggleFlag(f.id, v)}
-                      aria-label={f.key}
+                      aria-label={words(f.key, 'names', f.key)}
                     />
                   </div>
                 </TableCell>

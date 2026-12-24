@@ -17,6 +17,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { MailCheck } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import { adminFetch } from '@/hooks/useAdmin';
+import { useVerificationOverview } from '@/hooks/useVerificationAdmin';
 import { SettingsUnread } from '@/features/providers/SettingsUnread';
 import { useTranslation, type TranslationKey } from '@/i18n';
 
@@ -38,6 +39,11 @@ export default function SignupDeliveryCard() {
       return body.settings;
     },
   });
+
+  // A code can be chosen only where one can be sent: the server has the key
+  // codes are made with. Unknown (not read) leaves the choice open.
+  const { data: verification } = useVerificationOverview();
+  const codesOff = verification?.readiness?.pepperConfigured === false;
 
   // The cards of this page share one read: another card's save never
   // overwrites a choice made here and not saved yet.
@@ -111,9 +117,12 @@ export default function SignupDeliveryCard() {
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="link">{t('admin.brandingPage.settings.general.signupMethodLink' as TranslationKey)}</SelectItem>
-                  <SelectItem value="otp">{t('admin.brandingPage.settings.general.signupMethodOtp' as TranslationKey)}</SelectItem>
+                  <SelectItem value="otp" disabled={codesOff}>{t('admin.brandingPage.settings.general.signupMethodOtp' as TranslationKey)}</SelectItem>
                 </SelectContent>
               </Select>
+              {codesOff && (
+                <p className="text-xs text-amber-700 dark:text-amber-400">{t('admin.brandingPage.settings.general.signupMethodOtpUnavailable' as TranslationKey)}</p>
+              )}
               <p className="text-xs text-muted-foreground">
                 {method === 'otp'
                   ? t('admin.brandingPage.settings.general.signupMethodOtpHint' as TranslationKey)

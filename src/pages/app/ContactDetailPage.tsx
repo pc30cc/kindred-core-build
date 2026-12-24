@@ -3,7 +3,7 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatDateTime, formatRelative } from '@/lib/date';
 import { useContact, useContactConversations, useUpdateContact, useDeleteContact } from '@/hooks/useContacts';
 import { isPlanLockedError } from '@/lib/contacts-api';
-import { useContactCalls, type ContactCall } from '@/hooks/useContactChannels';
+import { useContactCalls, useContactChannels, type ContactCall } from '@/hooks/useContactChannels';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
@@ -40,6 +40,7 @@ import { Globe, Lock } from 'lucide-react';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
 import { usePlanAccess } from '@/hooks/useEntitlements';
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
+import { inboxAllowed } from '@/lib/inboxAccess';
 import { isReadOnlyRole } from '../../../shared/readOnlyRole';
 import { systemMessageText, type SystemMessageMeta } from '@/lib/systemMessageText';
 import { CONVERSATION_STATUS_BADGE, conversationStatusLabel, normalizeConversationStatus } from '@/lib/conversationStatus';
@@ -101,8 +102,14 @@ export default function ContactDetailPage() {
   // start with the contact, in parallel, as they always did.
   const lockedError = isPlanLockedError(contactError, 'contact_locked') ? contactError : null;
   const readId = lockedError ? undefined : id;
-  const { data: conversations } = useContactConversations(readId);
   const workspace = useCurrentWorkspace();
+  const { data: role, isLoading: roleLoading } = useWorkspaceRole(workspace?.id);
+  // A contact's chats are the Inbox's (shared/chatRoles.ts): the server hands
+  // them to nobody else, so a member without one sees no count and no tab.
+  const mayReadChats = inboxAllowed(role);
+  const { data: conversations } = useContactConversations(mayReadChats && !roleLoading ? readId : undefined);
+  // Where the contact comes from is no secret of the Inbox's: the list says it too.
+  const { data: channels } = useContactChannels(mayReadChats ? undefined : workspace?.id);
   const { data: calls } = useContactCalls(workspace?.id, readId);
   const { data: ipState } = useContactIp(readId);
   const updateMutation = useUpdateContact();
@@ -118,7 +125,6 @@ export default function ContactDetailPage() {
   // them otherwise.
   const plan = usePlanAccess(workspace?.id);
   // A read-only member (viewer) sees the contact without the buttons.
-  const { data: role } = useWorkspaceRole(workspace?.id);
   const readOnly = isReadOnlyRole(role);
   const canEdit = plan.feature('contact_edit');
   const canTags = plan.feature('contact_tags');
@@ -257,14 +263,14 @@ export default function ContactDetailPage() {
   const contactNotes = (contact as { notes?: string | null } | null | undefined)?.notes;
   const totalTalk = callList.reduce((acc, c) => acc + (c.duration_seconds ?? 0), 0);
   const hasCalls = callList.length > 0;
-  const hasChat = (conversations ?? []).some(
-    (c: { id: string }) => !callList.some((call) => call.conversation_id === c.id),
-  );
+  const hasChat = mayReadChats
+    ? (conversations ?? []).some((c: { id: string }) => !callList.some((call) => call.conversation_id === c.id))
+    : channels?.[contact.id]?.chat === true;
   const sourceLabel = hasCalls && hasChat
     ? t('contacts.sourceBoth')
     : hasCalls
       ? t('contacts.sourceCall')
-      : (conversations ?? []).length
+      : hasChat || (conversations ?? []).length
         ? t('contacts.sourceChat')
         : t('contacts.sourceUnknown');
 
@@ -292,7 +298,7 @@ export default function ContactDetailPage() {
           </p>
         </div>
         <div className="hidden sm:flex items-center gap-3 text-[11px] text-muted-foreground shrink-0">
-          <span className="inline-flex items-center gap-1"><MessageSquare className="w-3.5 h-3.5" />{conversations?.length ?? 0}</span>
+          {mayReadChats && <span className="inline-flex items-center gap-1"><MessageSquare className="w-3.5 h-3.5" />{conversations?.length ?? 0}</span>}
           <span className="inline-flex items-center gap-1"><PhoneCall className="w-3.5 h-3.5" />{callList.length}</span>
           {contact.updated_at && (
             <span className="inline-flex items-center gap-1"><Clock className="w-3.5 h-3.5" />{formatRelative(contact.updated_at)}</span>
@@ -397,7 +403,7 @@ export default function ContactDetailPage() {
               <Tabs defaultValue="overview" dir={dir}>
                 <TabsList className="w-full justify-start flex-wrap h-auto">
                   <TabsTrigger value="overview" className="gap-1.5"><UserIcon className="w-3.5 h-3.5" />{t('contacts.tabOverview')}</TabsTrigger>
-                  <TabsTrigger value="conversations" className="gap-1.5"><MessageSquare className="w-3.5 h-3.5" />{t('contacts.tabChats')}</TabsTrigger>
+                  {mayReadChats && <TabsTrigger value="conversations" className="gap-1.5"><MessageSquare className="w-3.5 h-3.5" />{t('contacts.tabChats')}</TabsTrigger>}
                   <TabsTrigger value="calls" className="gap-1.5"><PhoneCall className="w-3.5 h-3.5" />{t('contacts.tabCalls')}</TabsTrigger>
                   {canNotes && <TabsTrigger value="notes" className="gap-1.5"><StickyNote className="w-3.5 h-3.5" />{t('contacts.tabNotes')}</TabsTrigger>}
                   {canTags && <TabsTrigger value="tags" className="gap-1.5"><Tag className="w-3.5 h-3.5" />{t('contacts.tabTags')}</TabsTrigger>}
@@ -441,7 +447,7 @@ export default function ContactDetailPage() {
                           ) : (
                             <Row icon={Globe} label={t('contacts.ipAddress')} value={ipValue || t('contacts.ipUnavailable')} />
                           )}
-                          <Row icon={MessageSquare} label={t('contacts.tabChats')} value={String(conversations?.length ?? 0)} />
+                          {mayReadChats && <Row icon={MessageSquare} label={t('contacts.tabChats')} value={String(conversations?.length ?? 0)} />}
                           <Row icon={PhoneCall} label={t('contacts.tabCalls')} value={String(callList.length)} />
                           <Row icon={Activity} label={t('contacts.colSource')} value={sourceLabel} />
                         </div>
@@ -559,8 +565,8 @@ export default function ContactDetailPage() {
                               return (
                                 <div
                                   key={call.id}
-                                  className={cn('p-4 transition-colors', rtl && 'text-right', call.conversation_id && 'hover:bg-secondary/50 cursor-pointer')}
-                                  onClick={() => call.conversation_id && navigate(`/${wsSlug}/inbox?c=${call.conversation_id}`)}
+                                  className={cn('p-4 transition-colors', rtl && 'text-right', mayReadChats && call.conversation_id && 'hover:bg-secondary/50 cursor-pointer')}
+                                  onClick={() => mayReadChats && call.conversation_id && navigate(`/${wsSlug}/inbox?c=${call.conversation_id}`)}
                                 >
                                   <div className="flex items-center gap-2 flex-wrap">
                                     <span className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground">
@@ -627,7 +633,7 @@ export default function ContactDetailPage() {
                         </p>
                       ) : (
                         <p className="text-muted-foreground text-sm rounded-lg border border-dashed border-border p-4">
-                          {t('contacts.notesEmpty')}
+                          {t(canEdit && !readOnly ? 'contacts.notesEmpty' : 'inbox.noNotes')}
                         </p>
                       )}
 

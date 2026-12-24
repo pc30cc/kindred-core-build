@@ -21,7 +21,7 @@ import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { recordAudit } from '../services/auditLog.js';
 import { getServiceClient } from '../supabase.js';
-import { getMapGeoSettings, patchMapGeoSettings } from '../services/geo/settings.js';
+import { getMapGeoSettings, patchMapGeoSettings, type MapGeoSettings } from '../services/geo/settings.js';
 import { checkMaxmindLocalHealth, lookupMaxmindLocal } from '../services/geo/maxmindLocal.js';
 import { purgeExpiredIpCache } from '../services/geo/ipCache.js';
 import { RAW_IP_RETENTION_MAX_DAYS } from '../services/geo/rawIpRetention.js';
@@ -29,7 +29,8 @@ import { resolveMapTilesConfig } from '../services/maptiles/index.js';
 import { runMaxmindUpdateNow, MIN_INTERVAL_HOURS } from '../services/geo/maxmindUpdater.js';
 import { requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
 import { hashIp } from '../utils/clientIp.js';
-import { unknownTilePlaceholders } from '../../shared/mapTiles.js';
+import { tileAddressProblem, type FieldProblem } from '../../shared/platformFields.js';
+import { refusedFieldsOf } from '../lib/refusedFields.js';
 
 export const mapGeoRouter = Router();
 
@@ -96,8 +97,8 @@ const settingsPatchSchema = z.object({
   }).partial().optional(),
   tiles: z.object({
     provider: z.string().optional(),
-    // An address no map can draw is refused; an empty one is "not configured".
-    url_template: z.string().refine((url) => !unknownTilePlaceholders(url).length, 'has a placeholder no map can fill').optional(),
+    // An address no map can draw is refused (tilesProblems); an empty one is "not configured".
+    url_template: z.string().optional(),
     attribution: z.string().optional(),
     min_zoom: z.number().int().min(0).max(24).optional(),
     max_zoom: z.number().int().min(0).max(24).optional(),
@@ -120,10 +121,25 @@ const settingsPatchSchema = z.object({
   }).partial().optional(),
 }).strict();
 
+/** What is wrong with the tiles of a save; what is left as it is stored is not asked again. */
+function tilesProblems(tiles: { url_template?: string; min_zoom?: number; max_zoom?: number }, stored: MapGeoSettings['tiles']): FieldProblem[] {
+  const next = { ...stored, ...tiles };
+  const address = next.url_template === stored.url_template ? null : tileAddressProblem(next.url_template);
+  const zoomed = next.min_zoom !== stored.min_zoom || next.max_zoom !== stored.max_zoom;
+  return [
+    ...(address ? [{ field: 'tiles.url_template', code: address }] : []),
+    ...(zoomed && next.min_zoom > next.max_zoom ? [{ field: 'tiles.min_zoom', code: 'zoom_order' as const }] : []),
+  ];
+}
+
 mapGeoRouter.put('/settings', async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
-    const patch = settingsPatchSchema.parse(req.body);
+    const parsed = settingsPatchSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Invalid settings', fields: refusedFieldsOf(parsed.error) });
+    const patch = parsed.data;
+    const refused = patch.tiles ? tilesProblems(patch.tiles, (await getMapGeoSettings(config)).tiles) : [];
+    if (refused.length) return res.status(400).json({ error: 'Invalid settings', fields: refused });
     // If client sends the redacted marker, drop it so we don't overwrite the real key.
     if (patch.maxmind_update?.license_key === '••••••••') {
       delete patch.maxmind_update.license_key;
@@ -145,7 +161,8 @@ mapGeoRouter.put('/settings', async (req, res) => {
     };
     res.json({ settings: safe });
   } catch (err) {
-    res.status(400).json({ error: errorMessage(err, 'Invalid settings') });
+    // What was asked for is checked above: what fails here is ours.
+    res.status(500).json({ error: errorMessage(err, 'Failed to save settings') });
   }
 });
 

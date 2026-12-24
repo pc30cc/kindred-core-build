@@ -8,6 +8,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { getVendorSchema, getVendorsForEdition } from '@/features/providers/schemas';
+import { vendorInLanguage } from '@/features/providers/schemaWords';
 
 vi.mock('@/i18n', () => ({
   useI18n: () => ({ locale: 'en', dir: 'ltr', t: (key: string) => key }),
@@ -22,7 +23,7 @@ describe('the Apirone provider form', () => {
     expect(vendor.label).toBe('Apirone (USDT · TRON)');
     expect(vendor.docsUrl).toBe('https://apirone.com/docs');
     expect(vendor.currency).toBe('USD');
-    expect(vendor.description).toMatch(/[؀-ۿ]/);
+    expect(vendorInLanguage(vendor, 'fa').description).toMatch(/[؀-ۿ]/);
     const fields = Object.fromEntries(vendor.fields.map((f) => [f.key, f]));
     expect(Object.keys(fields)).toEqual(['account', 'fee_percent']);
     expect(fields.account).toMatchObject({ type: 'text', required: true });

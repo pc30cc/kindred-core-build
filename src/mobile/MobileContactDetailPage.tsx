@@ -7,6 +7,8 @@ import { ChevronLeft, ChevronRight, Mail, Phone, MapPin, Building2, Calendar, Me
 
 import { useTranslation } from '@/i18n';
 import { useContact, useContactConversations } from '@/hooks/useContacts';
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
+import { inboxAllowed } from '@/lib/inboxAccess';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { getDisplayName, getCompanyFromMetadata, getLocalizedLocation, getUnconfirmedIdentifier } from '@/features/contacts/utils';
 import { formatDate, formatRelative } from '@/lib/date';
@@ -28,7 +30,10 @@ export default function MobileContactDetailPage() {
   const { slug, id } = useParams<{ slug: string; id: string }>();
 
   const { data: contact, isLoading } = useContact(id);
-  const { data: conversations } = useContactConversations(id);
+  // As on the web's page: a contact's chats are the Inbox's.
+  const { data: role, isLoading: roleLoading } = useWorkspaceRole(contact?.workspace_id);
+  const mayReadChats = inboxAllowed(role);
+  const { data: conversations } = useContactConversations(mayReadChats && !roleLoading ? id : undefined);
 
   const BackIcon = dir === 'rtl' ? ChevronRight : ChevronLeft;
   const name = contact ? getDisplayName(contact, t, null, locale) : '';
@@ -107,7 +112,7 @@ export default function MobileContactDetailPage() {
             />
           </MobileGroup>
 
-          <MobileGroup title={t('contacts.conversationHistory')}>
+          {mayReadChats && <MobileGroup title={t('contacts.conversationHistory')}>
             {(conversations ?? []).length === 0 ? (
               <p className="px-4 py-4 text-[14px] text-muted-foreground">
                 {t('contacts.noConversations')}
@@ -123,7 +128,7 @@ export default function MobileContactDetailPage() {
                 />
               ))
             )}
-          </MobileGroup>
+          </MobileGroup>}
         </>
       )}
     </MobileScreen>

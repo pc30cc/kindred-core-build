@@ -34,7 +34,7 @@ import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { invalidatePlatformPublicConfig } from '../services/platformPublicConfig.js';
 import { readCustomBrandAssets, type BrandAssetKeyColumn } from '../services/platformBrandAssets.js';
-import { deleteWithConfig, resolveGlobalStorageConfig, uploadWithConfig } from '../services/storage/index.js';
+import { deletePlatformFile, resolveGlobalStorageConfig, uploadPlatformFile } from '../services/storage/index.js';
 import { platformBrandAssetKey } from '../services/storage/keys.js';
 import {
   BrandUploadError,
@@ -215,12 +215,12 @@ platformBrandAssetsRouter.post('/:variant', async (req, res) => {
   const storage = await resolveGlobalStorageConfig(config);
   if (!storage) return res.status(500).json({ error: 'global_storage_not_configured' });
   const written: string[] = [];
-  const dropWritten = () => Promise.all(written.map((key) => deleteWithConfig(storage, key).catch(() => undefined)));
+  const dropWritten = () => Promise.all(written.map((key) => deletePlatformFile(config, storage, key).catch(() => undefined)));
   const patch: Record<string, unknown> = { ...prepared.extra };
   if (dropsDark) Object.assign(patch, Object.fromEntries(DARK_PAIR.map((column) => [column, null])), DARK_SIZE);
   for (const file of prepared.files) {
     const fileKey = platformBrandAssetKey({ variant: file.name, ext: file.ext });
-    const uploaded = await uploadWithConfig(storage, { fileKey, data: file.bytes, contentType: file.contentType });
+    const uploaded = await uploadPlatformFile(config, storage, { fileKey, data: file.bytes, contentType: file.contentType });
     if (!uploaded.success) {
       await dropWritten();
       return res.status(500).json({ error: 'upload_failed', detail: uploaded.error ?? null });
@@ -241,7 +241,7 @@ platformBrandAssetsRouter.post('/:variant', async (req, res) => {
   for (const column of replaced) {
     const previous = current[column];
     if (!KEPT_FOR_SENT_EMAILS.has(column) && typeof previous === 'string' && previous && previous !== patch[column]) {
-      await deleteWithConfig(storage, previous).catch(() => undefined);
+      await deletePlatformFile(config, storage, previous).catch(() => undefined);
     }
   }
   announce();
@@ -267,7 +267,7 @@ platformBrandAssetsRouter.delete('/:variant', async (req, res) => {
     const storage = await resolveGlobalStorageConfig(config).catch(() => null);
     if (storage) {
       for (const column of named) {
-        if (!KEPT_FOR_SENT_EMAILS.has(column)) await deleteWithConfig(storage, current[column] as string).catch(() => undefined);
+        if (!KEPT_FOR_SENT_EMAILS.has(column)) await deletePlatformFile(config, storage, current[column] as string).catch(() => undefined);
       }
     }
     announce();

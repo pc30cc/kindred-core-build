@@ -8,6 +8,7 @@
  * the logs read as one product rather than three.
  */
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
+import { isWorkspaceAdmin, useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 import {
   useCallCenterCapabilities,
   useCallCenterOverview, useCallCenterSettings, useCallCenterQueue,
@@ -77,6 +78,7 @@ export default function CallCenterOverviewPage() {
   const { data: presenceData } = useCallCenterAgentPresence(workspace?.id);
   const { data: caps } = useCallCenterCapabilities(workspace?.id);
   const master = useCallCenterMasterSwitch(workspace?.id);
+  const { data: role } = useWorkspaceRole(workspace?.id);
   const callbackOn = caps?.platform_callback_enabled !== false;
 
   const platformOk = !!settings?.platform?.call_center_enabled;
@@ -296,11 +298,11 @@ export default function CallCenterOverviewPage() {
             icon={Users}
             title={t('callCenter.overview.agentPresence')}
             count={agentStats.total || undefined}
-            action={
+            action={isWorkspaceAdmin(role) ? (
               <Button asChild size="sm" variant="ghost" className="h-7 text-xs">
                 <Link to="settings">{t('callCenter.overview.manage')}</Link>
               </Button>
-            }
+            ) : undefined}
           />
           <div className="mt-4 space-y-2.5">
             {presenceRows.map((row) => (

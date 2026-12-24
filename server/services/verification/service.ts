@@ -591,6 +591,61 @@ export async function requestVerificationChallenge(
   );
 }
 
+/**
+ * The code the caller is already waiting for: the newest challenge of this
+ * subject, purpose and destination, while it can still be entered. Null when
+ * that one was used, replaced, revoked, locked, refused by the provider or
+ * has expired. It only reads: nothing is sent and no attempt, send or window
+ * count changes, so a consumer whose request was refused for coming too soon
+ * can let the same signed-in person enter that code on another device. The
+ * handle opens nothing without the subject it is bound to (`_gv_do_verify`).
+ */
+export async function findLiveVerificationChallenge(
+  config: ServerConfig,
+  input: { purpose: RequestChallengeInput['purpose']; channel: 'email'; destination: string; subjectRef: string; authenticatedUserId: string },
+): Promise<RequestChallengeResult | null> {
+  const shipped = assertChannelAllowed(input.purpose, input.channel);
+  assertPolicyBindings(input.purpose, shipped, { subjectKind: 'user', subjectRef: input.subjectRef, authenticatedUserId: input.authenticatedUserId });
+  const policy = await applyStoredSettings(config, input.purpose, shipped, 'send');
+  const normalized = normalizeDestination(input.channel, input.destination);
+  if (!normalized.ok || !normalized.normalized) return null;
+
+  const sb = getServiceClient(config);
+  const { data, error } = await sb
+    .from('verification_challenges')
+    .select('id, handle, generation, status, attempt_count, max_attempts, resend_cooldown_seconds, expires_at, created_at')
+    .eq('subject_ref_hash', hashSubjectRef(input.subjectRef))
+    .eq('purpose', input.purpose)
+    .eq('channel', input.channel)
+    .eq('destination_hash', hashDestination(normalized.normalized))
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (
+    !data || !['pending_delivery', 'provider_accepted'].includes(data.status)
+    || data.attempt_count >= data.max_attempts || new Date(data.expires_at).getTime() <= Date.now()
+  ) return null;
+
+  // No recorded outcome yet: the request that made it is sending it now.
+  let deliveryOutcome: RequestChallengeResult['deliveryOutcome'] = 'provider_accepted';
+  if (data.status === 'pending_delivery') {
+    const { data: attempt, error: attemptError } = await sb
+      .from('verification_delivery_attempts').select('outcome')
+      .eq('challenge_id', data.id).order('created_at', { ascending: false }).limit(1).maybeSingle();
+    if (attemptError) throw new Error(attemptError.message);
+    if (attempt) deliveryOutcome = attempt.outcome as RequestChallengeResult['deliveryOutcome'];
+  }
+  return {
+    handle: data.handle,
+    generation: data.generation,
+    expiresAt: new Date(data.expires_at).toISOString(),
+    resendAvailableAt: new Date(new Date(data.created_at).getTime() + data.resend_cooldown_seconds * 1000).toISOString(),
+    codeLength: policy.otpLength,
+    deliveryOutcome,
+  };
+}
+
 export async function resendVerificationChallenge(
   config: ServerConfig,
   input: ResendChallengeInput,

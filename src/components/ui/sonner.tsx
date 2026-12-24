@@ -21,6 +21,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner
       theme={theme as ToasterProps["theme"]}
+      // The toast's row follows it by itself: icon, text, and the button at the far end.
       dir={dir}
       // At the top, below the panel's header: the bottom edge is where the
       // composer's Send button and the phone's bar are.
@@ -31,7 +32,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast:
-            "group toast group-[.toaster]:bg-background group-[.toaster]:text-foreground group-[.toaster]:border-border group-[.toaster]:shadow-lg rtl:text-right rtl:flex-row-reverse",
+            "group toast group-[.toaster]:bg-background group-[.toaster]:text-foreground group-[.toaster]:border-border group-[.toaster]:shadow-lg rtl:text-right",
           title: "rtl:text-right",
           description: "group-[.toast]:text-muted-foreground rtl:text-right",
           actionButton: "group-[.toast]:bg-primary group-[.toast]:text-primary-foreground",

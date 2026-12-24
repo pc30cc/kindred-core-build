@@ -619,26 +619,28 @@ html[lang="en"] * {
 /* Phones: a table marked `admin-table-cards` shows each row as a card of
    label/value lines; the labels come from each cell's `data-label`, the
    cell marked `data-primary` heads the card and one marked
-   `data-card-hidden` is left out (src/components/admin/AdminUi.tsx). */
+   `data-card-hidden` is left out (src/components/admin/AdminUi.tsx). A page
+   outside Super Admin puts the table in an element with the class
+   `table-cards` (the billing history; Art: themes/art/pages.css). */
 @media (max-width: 767px) {
-  .admin-main table.admin-table-cards,
-  .admin-main table.admin-table-cards > tbody,
-  .admin-main table.admin-table-cards > tfoot {
+  :is(.admin-main, .table-cards) table.admin-table-cards,
+  :is(.admin-main, .table-cards) table.admin-table-cards > tbody,
+  :is(.admin-main, .table-cards) table.admin-table-cards > tfoot {
     display: block;
     width: 100%;
   }
-  .admin-main table.admin-table-cards > thead {
+  :is(.admin-main, .table-cards) table.admin-table-cards > thead {
     display: none;
   }
-  .admin-main table.admin-table-cards > tbody > tr,
-  .admin-main table.admin-table-cards > tfoot > tr {
+  :is(.admin-main, .table-cards) table.admin-table-cards > tbody > tr,
+  :is(.admin-main, .table-cards) table.admin-table-cards > tfoot > tr {
     display: flex;
     flex-direction: column;
     gap: 0.4rem;
     padding: 0.875rem 1rem;
   }
-  .admin-main table.admin-table-cards > tbody > tr > td,
-  .admin-main table.admin-table-cards > tfoot > tr > td {
+  :is(.admin-main, .table-cards) table.admin-table-cards > tbody > tr > td,
+  :is(.admin-main, .table-cards) table.admin-table-cards > tfoot > tr > td {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -650,8 +652,8 @@ html[lang="en"] * {
     text-align: end;
     white-space: normal;
   }
-  .admin-main table.admin-table-cards > tbody > tr > td[data-label]::before,
-  .admin-main table.admin-table-cards > tfoot > tr > td[data-label]::before {
+  :is(.admin-main, .table-cards) table.admin-table-cards > tbody > tr > td[data-label]::before,
+  :is(.admin-main, .table-cards) table.admin-table-cards > tfoot > tr > td[data-label]::before {
     content: attr(data-label);
     flex-shrink: 0;
     font-size: 0.75rem;
@@ -659,17 +661,17 @@ html[lang="en"] * {
     color: hsl(var(--muted-foreground));
     text-align: start;
   }
-  .admin-main table.admin-table-cards > tbody > tr > td[data-primary] {
+  :is(.admin-main, .table-cards) table.admin-table-cards > tbody > tr > td[data-primary] {
     order: -1;
     justify-content: flex-start;
     text-align: start;
   }
-  .admin-main table.admin-table-cards > tbody > tr > td:empty,
-  .admin-main table.admin-table-cards > tfoot > tr > td:empty,
-  .admin-main table.admin-table-cards > tbody > tr > td[data-card-hidden] {
+  :is(.admin-main, .table-cards) table.admin-table-cards > tbody > tr > td:empty,
+  :is(.admin-main, .table-cards) table.admin-table-cards > tfoot > tr > td:empty,
+  :is(.admin-main, .table-cards) table.admin-table-cards > tbody > tr > td[data-card-hidden] {
     display: none;
   }
-  .admin-main table.admin-table-cards > tbody > tr > td[colspan] {
+  :is(.admin-main, .table-cards) table.admin-table-cards > tbody > tr > td[colspan] {
     display: block;
     text-align: start;
   }

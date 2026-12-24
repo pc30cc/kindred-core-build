@@ -95,8 +95,8 @@ vi.mock('../../../server/services/storage/index.js', async () => {
     deleteFile: async () => ({ success: false, error: 'noop' }),
     resolveStorageConfig: async () => null,
     resolveGlobalStorageConfig: async () => null,
-    uploadWithConfig: async () => ({ success: false, error: 'noop' }),
-    deleteWithConfig: async () => ({ success: false, error: 'noop' }),
+    uploadPlatformFile: async () => ({ success: false, error: 'noop' }),
+    deletePlatformFile: async () => ({ success: false, error: 'noop' }),
     getFileUrlWithConfig: () => null,
   };
 });

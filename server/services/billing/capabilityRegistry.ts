@@ -63,7 +63,7 @@ export interface CapabilityDefinition {
 export const CAPABILITY_REGISTRY: CapabilityDefinition[] = [
   // ─── Modules (boolean access at module level) ───
   { key: 'chat',              type: 'module', label: 'Live Chat',          group: 'modules', defaultValue: true,  planConfigurable: true, workspaceOverridable: true, userVisible: true, sortOrder: 10 },
-  { key: 'knowledge_base',    type: 'module', label: 'Knowledge Base',     group: 'modules', defaultValue: true,  planConfigurable: true, workspaceOverridable: true, userVisible: true, sortOrder: 20 },
+  { key: 'knowledge_base',    type: 'module', label: 'Knowledge Base',     group: 'modules', description: 'The help section of the chat widget. The Knowledge Base page and the public help center belong to every plan and stay open.', defaultValue: true,  planConfigurable: true, workspaceOverridable: true, userVisible: true, sortOrder: 20 },
   { key: 'ai_assistant',      type: 'module', label: 'AI Assistant',       group: 'modules', defaultValue: false, planConfigurable: true, workspaceOverridable: true, userVisible: true, sortOrder: 30 },
   { key: 'visitor_tracking',  type: 'module', label: 'Visitor Tracking',   group: 'modules', defaultValue: true,  planConfigurable: true, workspaceOverridable: true, userVisible: true, sortOrder: 40 },
   { key: 'email_campaigns',   type: 'module', label: 'Email Campaigns',    group: 'modules', defaultValue: false, planConfigurable: true, workspaceOverridable: true, userVisible: true, sortOrder: 50 },

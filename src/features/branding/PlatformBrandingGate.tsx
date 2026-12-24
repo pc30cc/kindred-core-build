@@ -55,7 +55,8 @@ interface PlatformBrandingLocalizedRow {
   platform_name: string;
   meta_title: string | null;
   meta_description: string | null;
-  browser_title_format: string | null;
+  social_share_title: string | null;
+  social_share_description: string | null;
 }
 
 function usePlatformBrandingGlobal() {
@@ -118,9 +119,9 @@ export function PlatformBrandingGate({ children }: { children: React.ReactNode }
       if (metaDesc) metaDesc.setAttribute('content', locRow.meta_description);
     }
 
-    // Set OG title
-    const ogTitle = document.querySelector('meta[property="og:title"]');
-    if (ogTitle) ogTitle.setAttribute('content', title);
+    // What a link's preview reads: the social texts when they are written, else the page's own.
+    document.querySelector('meta[property="og:title"]')?.setAttribute('content', locRow?.social_share_title || title);
+    document.querySelector('meta[property="og:description"]')?.setAttribute('content', locRow?.social_share_description || locRow?.meta_description || '');
 
     // Set favicon: the kit's in international mode, else the operator's. A
     // page that wore the kit's (boot script, or a language switch) gets

@@ -28,7 +28,7 @@ vi.mock('@/hooks/useWorkspace', () => ({
   useActiveWorkspace: () => ({ workspace: { id: 'ws-1', slug: 'acme' } }),
 }));
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
-vi.mock('@/hooks/useWorkspaceRole', () => ({ useWorkspaceRole: () => ({ data: state.role }) }));
+vi.mock('@/hooks/useWorkspaceRole', async (importOriginal) => ({ ...(await importOriginal<object>()), useWorkspaceRole: () => ({ data: state.role }) }));
 vi.mock('@/hooks/useCallCenter', () => ({
   useCallCenterCapabilities: () => ({ data: state.caps }),
   useCallCenterOverview: () => ({ data: { waiting_calls: 0, active_calls: 0, provider: { ready: true } } }),

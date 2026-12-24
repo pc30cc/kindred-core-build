@@ -22,6 +22,7 @@ const contact = vi.hoisted(() => ({
   id: 'c-1', workspace_id: 'ws-1', name: 'Sara', email: null as string | null, phone: null as string | null, avatar_url: null, notes: null,
   tags: [], metadata: {} as Record<string, unknown>, created_at: '2026-10-18T10:00:00Z', updated_at: '2026-10-18T10:00:00Z',
 }));
+vi.mock('@/hooks/useWorkspaceRole', () => ({ useWorkspaceRole: () => ({ data: 'owner' }) }));
 vi.mock('@/hooks/useContacts', () => ({
   useContact: () => ({ data: contact, isLoading: false }),
   useContactConversations: () => ({ data: [] }),

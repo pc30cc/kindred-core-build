@@ -114,6 +114,7 @@ suite('331, 331b, 412 — Super Admin → Database (the whole chain, the real ro
   let token: string;
   let root: pg.Client;
   const extra: string[] = [];
+  let seededByMigrations: string[] = [];
 
   const connect = async (name: string) => {
     const url = new URL(DSN!);
@@ -164,6 +165,7 @@ suite('331, 331b, 412 — Super Admin → Database (the whole chain, the real ro
 
   beforeAll(async () => {
     chain = await createFullChainDatabase(DSN!, MAIN);
+    seededByMigrations = Object.entries(await counts(chain.db)).filter(([, n]) => n > 0).map(([t]) => t);
     await seed(chain.db);
     Object.assign(process.env, {
       DATABASE_URL: chain.url,
@@ -217,6 +219,15 @@ suite('331, 331b, 412 — Super Admin → Database (the whole chain, the real ro
     expect([...named].sort()).toEqual(Object.keys(await counts(chain.db)).sort());
   });
 
+  it("what ships with the product: every table of settings a new database has rows in is kept by 'full', or said to go", async () => {
+    const settings = await list('admin_reset_settings_tables');
+    const shipped = await list('admin_reset_shipped_tables');
+    expect(shipped.filter((t) => !settings.includes(t))).toEqual([]);
+    // Connections and keys, which the code has defaults for, and a trail.
+    const goes = ['app_runtime_config', 'ai_billing_audit_log'];
+    expect(seededByMigrations.filter((t) => settings.includes(t) && !goes.includes(t) && !shipped.includes(t))).toEqual([]);
+  });
+
   // ── The purge ──────────────────────────────────────────────────────────
 
   it("'data' empties the operational tables and leaves every other one as it was", () => onCopy('data', async (db) => {
@@ -232,16 +243,35 @@ suite('331, 331b, 412 — Super Admin → Database (the whole chain, the real ro
     }
   }), 120_000);
 
-  it("'full' keeps people and what outlives a purge, and archives the money that goes", () => onCopy('full', async (db) => {
+  it("'full' keeps people, what ships with the product and what outlives a purge, and archives the money that goes", () => onCopy('full', async (db) => {
+    const shipped = await list('admin_reset_shipped_tables');
     const before = await contents(db);
+    // What the operator and the workspaces added to those tables.
+    await db.query(`UPDATE platform_settings SET region_mode = 'iran', default_locale = 'fa', active_locales = '{fa}'`);
+    await db.query(`INSERT INTO platform_branding_localized (locale, platform_name) VALUES ('fa', 'The brand')`);
+    await db.query(`INSERT INTO email_templates (workspace_id, edition, slug, locale, subject, html_body)
+                    SELECT $1, edition, slug, locale, 'mine', html_body FROM email_templates WHERE workspace_id IS NULL LIMIT 1`, [wsA]);
+    await db.query(`INSERT INTO role_permissions (workspace_id, role_slug, permission_key) SELECT $1, role_slug, permission_key FROM role_permissions WHERE workspace_id IS NULL LIMIT 1`, [wsA]);
+    await db.query(`UPDATE platform_support_settings SET enabled = true, workspace_id = $1`, [wsB]);
+    await db.query(`UPDATE billing_gateways SET is_active = true, config = '{"merchant":"m"}' WHERE provider_name = 'zarinpal'`);
+    await db.query(`UPDATE widget_platform_settings SET alert_webhook_url = 'https://hooks.test', alert_webhook_secret = 's'`);
     const { rows: [{ r }] } = await db.query(`SELECT public.admin_purge_database($1, 'full') AS r`, [admin]);
     expect(r).toMatchObject({ scope: 'full', rows_deleted: { workspaces: 2, billing_account_payments: 1 } });
     const after = await contents(db);
-    for (const t of ['profiles', 'user_roles', 'user_email_notification_prefs', '_schema_migrations', 'backup_runs',
+    for (const t of [...shipped.filter((x) => before[x] && !['platform_settings', 'billing_gateways', 'widget_platform_settings'].includes(x)),
+      'profiles', 'user_roles', 'user_email_notification_prefs', '_schema_migrations', 'backup_runs',
       'observability_ticker_lease', 'ai_billing_recovery_lease', 'realtime_failover_state']) {
       expect(after[t], t).toBe(before[t]);
     }
-    expect(Object.keys(after).sort()).toEqual([
+    expect((await db.query(`SELECT region_mode, default_locale, active_locales FROM platform_settings`)).rows)
+      .toEqual([{ region_mode: 'iran', default_locale: 'fa', active_locales: ['fa'] }]);
+    expect((await db.query(`SELECT platform_name FROM platform_branding_localized`)).rows).toEqual([{ platform_name: 'The brand' }]);
+    expect((await db.query(`SELECT count(*)::int AS n FROM billing_gateways WHERE is_active OR config <> '{}'`)).rows[0].n).toBe(0);
+    expect((await counts(db)).billing_gateways).toBe(Number(before.billing_gateways.split(' ')[0]));
+    expect((await db.query(`SELECT alert_webhook_url, alert_webhook_secret FROM widget_platform_settings`)).rows)
+      .toEqual([{ alert_webhook_url: null, alert_webhook_secret: null }]);
+    // Nothing else is left.
+    expect(Object.keys(after).filter((t) => !shipped.includes(t)).sort()).toEqual([
       '_schema_migrations', 'ai_billing_recovery_lease', 'backup_runs', 'billing_account_cards', 'billing_ledger_archive',
       'billing_revenue_archive', 'observability_ticker_lease', 'profiles', 'realtime_failover_state',
       'user_email_notification_prefs', 'user_notification_prefs', 'user_roles',
@@ -406,7 +436,10 @@ suite('331, 331b, 412 — Super Admin → Database (the whole chain, the real ro
     const db = chain.db;
     const asIs = await restore({ payload: file });
     expect(asIs).toMatchObject({ status: 200, body: { schema: { failed_count: 0 }, schemaKept: false } });
-    expect(await contents(db)).toEqual({ ...before, ...Object.fromEntries(Object.entries(await contents(db)).filter(([t]) => t.endsWith('_archive'))) });
+    // But for the row that says so, in the change trail.
+    expect((await db.query(`SELECT user_id, action, new_value ->> 'with_structure' AS structure FROM audit_logs`)).rows)
+      .toEqual([{ user_id: admin, action: 'admin.database.restored', structure: 'true' }]);
+    expect(await contents(db)).toEqual({ ...before, ...Object.fromEntries(Object.entries(await contents(db)).filter(([t]) => t.endsWith('_archive') || t === 'audit_logs')) });
 
     // Life goes on after the backup, and the database is updated.
     const later = randomUUID();
@@ -427,7 +460,7 @@ suite('331, 331b, 412 — Super Admin → Database (the whole chain, the real ro
     expect((await db.query(`SELECT to_regclass('public.older_structure') AS t`)).rows[0].t).toBeNull();
     expect(res.body.result).toMatchObject({ restored: { workspaces: 2, conversations: 1, conversation_messages: 1, workspace_domains: 1 }, skipped: {}, adjusted: {} });
 
-    const changed = ['_schema_migrations', 'backup_runs', 'billing_account_cards', 'billing_revenue_archive', 'billing_ledger_archive'];
+    const changed = ['_schema_migrations', 'audit_logs', 'backup_runs', 'billing_account_cards', 'billing_revenue_archive', 'billing_ledger_archive'];
     const after = await contents(db);
     expect(Object.fromEntries(Object.entries(after).filter(([t]) => !changed.includes(t))))
       .toEqual(Object.fromEntries(Object.entries(before).filter(([t]) => !changed.includes(t))));

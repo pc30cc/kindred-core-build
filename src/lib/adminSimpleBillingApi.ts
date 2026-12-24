@@ -165,7 +165,7 @@ export const adminSimpleBillingApi = {
   listCardTransfers: (status: CardTransferStatus | 'all' = 'pending') =>
     request<{ items: AdminCardTransfer[]; pending: number }>(`/card-transfers${query({ status })}`),
   approveCardTransfer: (id: string, netMinor?: number) =>
-    request<{ replayed: boolean; ledger_id: string | null; receipt_number: string | null; balance_minor: number | null }>(
+    request<{ replayed: boolean; ledger_id: string | null; receipt_number: string | null; balance_minor: number | null; net_minor?: number | null }>(
       `/card-transfers/${encodeURIComponent(id)}/approve`,
       { method: 'POST', body: JSON.stringify(netMinor !== undefined ? { netMinor } : {}) },
     ),

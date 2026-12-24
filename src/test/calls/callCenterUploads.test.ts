@@ -27,10 +27,10 @@ vi.mock('../../../server/services/storage/index.js', async (importOriginal) => (
   resolveStorageConfig: async () => ({ provider: 'local' }),
   resolveGlobalStorageConfig: async () => ({ provider: 'local' }),
   uploadFile: async (_c: unknown, f: Upload) => { h.stored.push(f); return { success: true, url: `https://files.example/${f.fileKey}` }; },
-  uploadWithConfig: async (_s: unknown, f: Upload) => { h.stored.push(f); return { success: true }; },
+  uploadPlatformFile: async (_c: unknown, _s: unknown, f: Upload) => { h.stored.push(f); return { success: true }; },
   getFileUrlWithConfig: (_s: unknown, key: string) => `https://files.example/${key}`,
   deleteFile: async () => {},
-  deleteWithConfig: async () => {},
+  deletePlatformFile: async () => {},
 }));
 vi.mock('../../../server/services/billing/planStops.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/billing/planStops.js')>()),

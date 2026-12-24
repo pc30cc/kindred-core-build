@@ -233,7 +233,16 @@ export function AdminStorageProvidersPanel() {
         description: t('adminProviders.storage.promotedDesc', { vendor: vars.name }),
       });
     },
-    onError,
+    onError: (err: Error) => {
+      // Something reached the primary alone since the page read the pool: show
+      // the mirror as it is, and say what promoting it now would leave behind.
+      if (err instanceof StorageProviderApiError && err.reason === 'not_synchronized') {
+        qc.invalidateQueries({ queryKey: POOL_KEY });
+        setForcePromoteOpen(true);
+        return;
+      }
+      onError(err);
+    },
   });
 
   const remove = useMutation({

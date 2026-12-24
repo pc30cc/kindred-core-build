@@ -49,7 +49,7 @@ import { mintPlaybackToken } from '../services/calls/recordingPlaybackToken.js';
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
 import { CALL_PLAN_UNREADABLE_BODY } from '../services/calls/planAnswers.js';
 import { checkModuleAccess } from '../middleware/featureGating.js';
-import { uploadFile, deleteFile, resolveStorageConfig, resolveGlobalStorageConfig, uploadWithConfig, deleteWithConfig, getFileUrlWithConfig } from '../services/storage/index.js';
+import { uploadFile, deleteFile, resolveStorageConfig, resolveGlobalStorageConfig, uploadPlatformFile, deletePlatformFile, getFileUrlWithConfig } from '../services/storage/index.js';
 import { callCenterAvatarKey, platformCallCenterRingbackKey } from '../services/storage/keys.js';
 import { storageUploadAllowed } from '../services/billing/planStops.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
@@ -2184,10 +2184,10 @@ callCenterRouter.post('/admin/platform/ringback-audio', async (req, res) => {
   // platformCallCenterRingbackKey() builder. This object is genuinely
   // platform-owned (a global admin setting, not tied to any workspace) —
   // the previous all-zero-UUID sentinel workspaceId was dead code
-  // (uploadWithConfig() never reads it for key construction or scope
+  // (the upload never reads it for key construction or scope
   // enforcement) and is removed rather than perpetuated.
   const fileKey = platformCallCenterRingbackKey({ slot, fileName: `${slot}.${ext}` });
-  const uploaded = await uploadWithConfig(storage, { fileKey, data: buffer, contentType: input.contentType });
+  const uploaded = await uploadPlatformFile(ctx.config, storage, { fileKey, data: buffer, contentType: input.contentType });
   // The link is derived, never persisted — see resolvePlatformRingbackUrls.
   const url = getFileUrlWithConfig(storage, fileKey);
   if (!uploaded.success || !url) return res.status(500).json({ error: 'audio_upload_failed', details: uploaded.error });
@@ -2213,7 +2213,7 @@ callCenterRouter.post('/admin/platform/ringback-audio', async (req, res) => {
   }
   const updated = await updatePlatformCallCenterSettings(ctx.config, patch);
   if (previousPath && previousPath !== fileKey) {
-    try { await deleteWithConfig(storage, previousPath); } catch { /* best-effort */ }
+    try { await deletePlatformFile(ctx.config, storage, previousPath); } catch { /* best-effort */ }
   }
   res.json({ settings: { ...updated, ringback_music_url: (await resolvePlatformRingbackUrls(ctx.config, updated)).music_url }, url, file_key: fileKey });
 });

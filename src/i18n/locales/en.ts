@@ -11943,11 +11943,11 @@ const en = {
       promoteNoPublicUrl: 'This vendor has no public URL for stored files, so avatars and logos could not be linked if it became primary. Set its public/CDN address first.',
       forcePromote: 'Force promote (recovery)',
       forcePromoteTitle: 'Promote an unsynchronized vendor?',
-      forcePromoteDesc: 'Every read will move to {{vendor}} immediately. Objects it has not received yet will be unavailable until a sync completes. Only do this to recover from a primary that is already gone.',
+      forcePromoteDesc: 'Every read will move to {{vendor}} immediately. Files it has not received yet (attachments, photos, logos, recordings, backups) will be unavailable until a sync completes. Only do this to recover from a primary that is already gone.',
       readiness: {
         ready: 'Proven to hold everything the current primary holds — safe to promote.',
         notReady: 'Not yet proven to match the primary. Run a full sync (leave the prefix empty) until it reports complete.',
-        dirty: 'A mirrored write to this vendor failed since its last sync, so it is missing at least one object. Run a full sync again before promoting it.',
+        dirty: 'The primary holds at least one newer file that this vendor did not get (a copy failed, or a database backup, which is never mirrored). Run a full sync again before promoting it.',
       },
       retiredNote: 'Switched off: it receives no new mirrored writes, but it keeps what it already holds — so workspace and account deletion still purge it. That is why retiring is safer than removing.',
       forceRemoveTitle: 'Forget this vendor anyway?',
@@ -11955,7 +11955,7 @@ const en = {
       forceRemove: 'Forget vendor (destructive)',
       state: {
         primary: 'This vendor is the primary — it serves every read and every write right now.',
-        mirror: 'This vendor is a mirror: it receives a copy of every write to the primary, and can be promoted at any time.',
+        mirror: 'This vendor is a mirror: it receives a copy of every upload to the primary, and can be promoted once a full sync has proven it.',
         off: 'Credentials are stored but this vendor is switched off — it receives no writes.',
         unconfigured: 'Nothing is stored for this vendor yet. Fill in the fields below to add it to the pool.',
       },

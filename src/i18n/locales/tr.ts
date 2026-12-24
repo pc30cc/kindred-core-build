@@ -11925,11 +11925,11 @@ const tr: TranslationKeys = {
       promoteNoPublicUrl: 'Bu sağlayıcının saklanan dosyalar için genel bir adresi yok; birincil olursa avatar ve logo bağlantıları oluşturulamaz. Önce genel/CDN adresini tanımlayın.',
       forcePromote: 'Zorla birincil yap (kurtarma)',
       forcePromoteTitle: 'Eşitlenmemiş sağlayıcı birincil yapılsın mı?',
-      forcePromoteDesc: 'Tüm okumalar hemen {{vendor}} sağlayıcısına geçer. Henüz ulaşmamış nesneler, eşitleme tamamlanana kadar erişilemez olur. Bunu yalnızca birincil tamamen kaybolduğunda yapın.',
+      forcePromoteDesc: 'Tüm okumalar hemen {{vendor}} sağlayıcısına geçer. Henüz ulaşmamış dosyalar (ekler, fotoğraflar, logolar, kayıtlar, yedekler) eşitleme tamamlanana kadar erişilemez olur. Bunu yalnızca birincil tamamen kaybolduğunda yapın.',
       readiness: {
         ready: 'Mevcut birinciddeki her şeye sahip olduğu kanıtlandı — birincil yapmak güvenli.',
         notReady: 'Birincil ile eşitliği henüz kanıtlanmadı. Tam bir eşitleme (öneki boş bırakın) tamamlanana kadar çalıştırın.',
-        dirty: 'Son eşitlemeden bu yana bu sağlayıcıya yapılan bir aynalı yazma başarısız oldu; en az bir nesne eksik. Birincil yapmadan önce tam eşitlemeyi yeniden çalıştırın.',
+        dirty: 'Birincilde bu sağlayıcıya ulaşmamış en az bir yeni dosya var (bir kopya başarısız oldu ya da hiç aynalanmayan bir veritabanı yedeği alındı). Birincil yapmadan önce tam eşitlemeyi yeniden çalıştırın.',
       },
       retiredNote: 'Kapalı: yeni aynalı yazma almaz ama elindekini korur — bu yüzden çalışma alanı ve hesap silme işlemleri onu yine de temizler. Kaldırmak yerine emekliye ayırmak bu nedenle daha güvenlidir.',
       forceRemoveTitle: 'Bu sağlayıcı yine de unutulsun mu?',
@@ -11937,7 +11937,7 @@ const tr: TranslationKeys = {
       forceRemove: 'Sağlayıcıyı unut (yıkıcı)',
       state: {
         primary: 'Bu sağlayıcı birincil — şu anda tüm okuma ve yazmaları o karşılıyor.',
-        mirror: 'Bu sağlayıcı bir ayna: birincile yapılan her yazmanın kopyasını alır ve istediğiniz an birincil yapılabilir.',
+        mirror: 'Bu sağlayıcı bir ayna: birincile yapılan her yüklemenin kopyasını alır; tam bir eşitleme eşitliğini kanıtladığında birincil yapılabilir.',
         off: 'Kimlik bilgileri saklı ama bu sağlayıcı kapalı — hiçbir yazma almıyor.',
         unconfigured: 'Bu sağlayıcı için henüz bir şey saklanmadı. Havuza eklemek için aşağıdaki alanları doldurun.',
       },

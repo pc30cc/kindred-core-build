@@ -44,7 +44,7 @@ describe('a refused publish', () => {
     fireEvent.change(await screen.findByLabelText(en.aiBilling.provider), { target: { value: 'openai' } });
     fireEvent.change(screen.getByLabelText(en.aiBilling.model), { target: { value: 'm' } });
     fireEvent.click(screen.getAllByRole('button', { name: en.aiBilling.publish }).at(-1)!);
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(en.aiBilling.checkFields.replace('{{fields}}', names)));
+    await waitFor(() => expect(toast.error.mock.calls[0]?.[0]).toBe(en.aiBilling.checkFields.replace('{{fields}}', names)));
   });
 });
 

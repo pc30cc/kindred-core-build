@@ -7,14 +7,14 @@
  * file follows as an update of its own, named after the message, so a repeated
  * delivery finds each of them already there.
  */
+export type SharedFile = { kind: string; url: string };
+
 /** An update of the shared envelope, as the mappers write it. */
 export type BotUpdate = {
   update_id: string;
   message?: Record<string, unknown>;
   callback_query?: Record<string, unknown>;
 };
-
-export type SharedFile = { kind: string; url: string };
 
 /** The file as the update carries it; Telegram's `photo` is a list of sizes. */
 function fileField({ kind, url }: SharedFile): Record<string, unknown> {

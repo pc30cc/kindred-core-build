@@ -295,11 +295,6 @@ export function validateSmartRuleForPublish(rule: unknown): SmartRuleValidationI
   }));
 }
 
-/**
- * Public payload sent to visitors' browsers. Drops every management field
- * (description, authorship, timestamps, metrics) and keeps only what the
- * evaluator needs.
- */
 /** The columns of a rule's row read below; its texts and presentation may be of an older shape. */
 type PublicRuleSource = Omit<SmartRule, 'name' | 'version' | 'content_config' | 'presentation_config'> & {
   published_version?: number;
@@ -307,6 +302,11 @@ type PublicRuleSource = Omit<SmartRule, 'name' | 'version' | 'content_config' | 
   presentation_config?: Partial<SmartPresentationConfig> | null;
 };
 
+/**
+ * Public payload sent to visitors' browsers. Drops every management field
+ * (description, authorship, timestamps, metrics) and keeps only what the
+ * evaluator needs.
+ */
 export function toPublicSmartRule(row: PublicRuleSource): SmartRule {
   const content = row.content_config || { default_locale: 'en', locales: {} };
   const locales: Record<string, { title?: string; body: string; cta_label?: string }> = {};

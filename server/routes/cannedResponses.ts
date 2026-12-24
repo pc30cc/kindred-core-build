@@ -55,10 +55,10 @@ import { authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
 
 export const cannedResponsesRouter = Router();
 
-// ─── Validation ────────────────────────────────────────────────────
-const LOCALES = ['en', 'fa', 'tr'] as const;
 type ConfiguredRequest = Request & { serverConfig?: ServerConfig };
 
+// ─── Validation ────────────────────────────────────────────────────
+const LOCALES = ['en', 'fa', 'tr'] as const;
 const SHORTCUT_RE = /^[a-z0-9][a-z0-9_-]{0,40}$/;
 
 const localeSchema = z.enum(LOCALES);

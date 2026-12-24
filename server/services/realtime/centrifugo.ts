@@ -41,7 +41,6 @@ export function isCentrifugoApiResponse(value: unknown): value is CentrifugoApiR
   return typeof value === 'object' && value !== null;
 }
 
-/** One node as described by Centrifugo's `info` reply. */
 /** One channel's reply inside a batch, in the shapes Centrifugo's versions give it. */
 interface PresenceStats { num_clients?: unknown }
 interface PresenceStatsReply {
@@ -50,6 +49,7 @@ interface PresenceStatsReply {
   result?: PresenceStats & { presence_stats?: PresenceStats };
 }
 
+/** One node as described by Centrifugo's `info` reply. */
 export interface CentrifugoNodeInfo {
   /** Stable node name (CENTRIFUGO_NAME / CENTRIFUGO_NODE_NAME). */
   name?: string;

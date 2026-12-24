@@ -427,10 +427,13 @@ interface ServerApi {
 
     suspend fun colleagues(workspaceId: String): ColleaguesResponse
     suspend fun teamThread(workspaceId: String, peerId: String): TeamThreadResponse
+
+    /** [clientMessageId] names the message: sent again under it, it is still one. */
     suspend fun sendTeamMessage(
         workspaceId: String,
         recipientId: String,
         body: String,
+        clientMessageId: String,
         attachmentId: String? = null,
     )
     suspend fun markTeamThreadRead(workspaceId: String, peerId: String)

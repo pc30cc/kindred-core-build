@@ -383,12 +383,16 @@ class SampleApi : ServerApi {
         workspaceId: String,
         recipientId: String,
         body: String,
+        clientMessageId: String,
         attachmentId: String?,
     ) {
         lock.withLock {
-            teamMessages.getOrPut(recipientId) { mutableListOf() }.add(
+            val thread = teamMessages.getOrPut(recipientId) { mutableListOf() }
+            // As the server does: a repeat is the message already stored.
+            if (thread.any { it.id == "tm-$clientMessageId" }) return
+            thread.add(
                 TeamMessage(
-                    id = "tm-${System.nanoTime()}",
+                    id = "tm-$clientMessageId",
                     senderId = OPERATOR.id,
                     recipientId = recipientId,
                     body = body,

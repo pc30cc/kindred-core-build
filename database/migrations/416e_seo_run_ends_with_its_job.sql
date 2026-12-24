@@ -9,9 +9,9 @@
 --
 -- A trigger on background_jobs now closes the row in the same step that ends
 -- the job, whoever ends it: a cancelled job's run is 'cancelled', any other
--- run still open is 'failed', with the job's own error. What the worker or the server closed
--- before is not touched, and what they write after finds nothing open. A job
--- queued again is not over and its run waits with it.
+-- run still open is 'failed', with the job's own error. What the worker or the
+-- server closed before is not touched, and what they write after finds nothing
+-- open. A job queued again is not over and its run waits with it.
 --
 -- It adds one function and one trigger and writes no data: the runs that are
 -- open already beside an ended job are closed by 416c. Safe to run twice.

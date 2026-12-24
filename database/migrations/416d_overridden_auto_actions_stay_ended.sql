@@ -10,8 +10,9 @@
 -- (server/services/observability/autoActions.ts and enforcementEngine.ts).
 --
 -- Everything else in the function is as it was; the signature, SECURITY
--- DEFINER, search_path and grants (EXECUTE for service_role only) are kept. It
--- writes no data.
+-- DEFINER, search_path and grants (EXECUTE for service_role only) are kept. A
+-- small index holds the overridden actions, which both look for every minute.
+-- It writes no data.
 --
 -- Needs nothing and may be applied before or after the code (CLAUDE.md,
 -- "Migrations": by hand on WebYar after a dry run inside BEGIN … ROLLBACK; by
@@ -133,5 +134,9 @@ BEGIN
   );
 END;
 $function$;
+
+CREATE INDEX IF NOT EXISTS auto_action_events_overridden_idx
+  ON public.auto_action_events (definition_id, ended_at DESC)
+  WHERE state = 'overridden';
 
 RESET lock_timeout;

@@ -294,6 +294,20 @@ describe('TriggersPage — Test button says truthfully what the dry run found (F
       description: 'This rule works: its event and its action both run in chats. The test sends nothing.',
     })));
   });
+
+  it('a rule without a message does not read as one that works', async () => {
+    listMessageTriggers.mockResolvedValue({ items: [triggerRow({ id: 't-empty', name: 'Empty rule', action_json: {} })] });
+    testMessageTrigger.mockResolvedValue({
+      ok: true, dryRun: true, runtimeExecutionEnabled: false, eventRuntimeEnabled: true, actionRuntimeEnabled: true,
+      planned: {}, note: 'This rule has no message to send, so the runtime skips it.',
+    });
+    render(<TriggersPage />);
+    const card = (await screen.findByText('Empty rule')).closest('div.p-4') as HTMLElement;
+    fireEvent.click(within(card).getAllByRole('button')[0]);
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      description: 'This rule has no message to send, so it is skipped in chats. Write its message first.',
+    })));
+  });
 });
 
 describe('TriggersPage — legacy round-trip (Follow-up 9G.1)', () => {

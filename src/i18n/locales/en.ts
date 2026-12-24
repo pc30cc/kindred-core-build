@@ -9402,6 +9402,7 @@ const en = {
         deleteFailed: 'Delete failed',
         dryRun: 'Dry run',
         dryRunLive: 'This rule works: its event and its action both run in chats. The test sends nothing.',
+        dryRunNoMessage: 'This rule has no message to send, so it is skipped in chats. Write its message first.',
         dryRunEvent: 'The test sends nothing. This event does not happen in chats yet, so the rule never starts.',
         dryRunAction: 'The test sends nothing. This action is not carried out in chats yet.',
         dryRunNeither: 'The test sends nothing. Neither this event nor this action runs in chats yet.',

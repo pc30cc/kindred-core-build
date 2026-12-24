@@ -89,7 +89,8 @@ export default function MessageTriggersPage() {
       const live = r.eventRuntimeEnabled && r.actionRuntimeEnabled;
       toast({
         title: t('aiAgent.triggers.toast.dryRun'),
-        description: live ? t('aiAgent.triggers.toast.dryRunLive')
+        // Both run, yet the rule does not: it has no message to send.
+        description: live ? t(r.runtimeExecutionEnabled ? 'aiAgent.triggers.toast.dryRunLive' : 'aiAgent.triggers.toast.dryRunNoMessage')
           : r.actionRuntimeEnabled ? t('aiAgent.triggers.toast.dryRunEvent')
             : r.eventRuntimeEnabled ? t('aiAgent.triggers.toast.dryRunAction')
               : t('aiAgent.triggers.toast.dryRunNeither'),

@@ -9384,6 +9384,7 @@ const tr: TranslationKeys = {
         deleteFailed: 'Silinemedi',
         dryRun: 'Deneme çalıştırması',
         dryRunLive: 'Bu kural çalışıyor: olayı ve eylemi sohbetlerde yürütülüyor. Deneme hiçbir şey göndermez.',
+        dryRunNoMessage: 'Bu kuralın gönderecek mesajı yok, bu yüzden sohbetlerde atlanır. Önce mesajını yazın.',
         dryRunEvent: 'Deneme hiçbir şey göndermez. Bu olay sohbetlerde henüz oluşmuyor, bu yüzden kural başlamaz.',
         dryRunAction: 'Deneme hiçbir şey göndermez. Bu eylem sohbetlerde henüz yapılmıyor.',
         dryRunNeither: 'Deneme hiçbir şey göndermez. Ne bu olay ne de bu eylem sohbetlerde henüz çalışıyor.',

@@ -22,7 +22,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { boot, flush, resetWindow, type BootOptions } from './coreFeaturesHarness';
+import { boot, click, flush, resetWindow, typeInto, type BootOptions } from './coreFeaturesHarness';
 
 const runtime = readFileSync(resolve(process.cwd(), 'public/widget/runtime.js'), 'utf8');
 
@@ -125,6 +125,40 @@ describe('default, the team away at load', () => {
     // The form replaces the chat frame and its composer.
     expect(h.q('[data-input-bar]')).toBeNull();
     expect(h.lastCall('contactFallbackHtml')![3]).toMatchObject({ status: 'offline', label: 'تیم در دسترس نیست', offlineMode: 'capture_message' });
+  });
+
+  it.each(['default', 't1', 't2'] as const)('%s, details asked first: the leave-a-message form at once, no pre-chat before or after it', async (renderer) => {
+    const h = await chat({
+      renderer,
+      config: { availability: AWAY },
+      identity: { identity_state: 'anonymous', contact: null, prechat: { ask_name: true, ask_email: true, require_email: true, timing: 'after_handoff' } },
+      api: (u) => (u.endsWith('/api/widget/offline-messages') ? { body: { ok: true, captured: true, conversation_id: 'c-off', transitioning: false } } : undefined),
+    });
+    expect(h.q('[data-fb="message"]')).not.toBeNull();
+    typeInto(h.q<HTMLInputElement>('[data-fb="name"]')!, 'علی');
+    typeInto(h.q<HTMLInputElement>('[data-fb="email"]')!, 'ali@example.com');
+    typeInto(h.q<HTMLTextAreaElement>('[data-fb="message"]')!, 'سلام');
+    click(h.q('[data-fb-submit]'));
+    await flush(30);
+    expect(h.posts.filter((p) => p.url.endsWith('/api/widget/offline-messages'))).toHaveLength(1);
+    expect(h.q('[data-chat-messages]')!.textContent).toContain('سلام');
+    expect(h.q('[data-prechat-submit], [data-prechat], [data-prechat-step]')).toBeNull();
+    expect(h.calls.some((c) => /prechat/i.test(c.surface))).toBe(false);
+  });
+
+  it('a conversation under way keeps its own flow: the pre-chat of a handoff, away or not', async () => {
+    const h = boot({
+      renderer: 'default',
+      config: { availability: AWAY },
+      identity: { identity_state: 'anonymous', contact: null, prechat: { ask_name: true, ask_email: true, timing: 'after_handoff' } },
+      conversations: [{ id: 'c1' }],
+      history: { c1: [{ id: 'm1', role: 'visitor', sender_type: 'contact', text: 'سلام', time: new Date().toISOString(), conversation_id: 'c1' }] },
+    });
+    await flush(20);
+    h.runtime.__test.openConversation('c1');
+    await flush(30);
+    expect(drewForm(h)).toBe(false);
+    expect(h.q('[data-prechat-submit]')).not.toBeNull();
   });
 
   it('show_offline_message: the owner\'s offline message alone, no form and no composer', async () => {

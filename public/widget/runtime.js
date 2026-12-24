@@ -11263,7 +11263,18 @@
         return { name: ENTRY_FLOW_STATE.OFFLINE_NOTICE, aiActiveNow: aiActiveNow, hasMsgs: hasMsgs, aiOwnsThread: aiOwnsThread };
       }
 
-      if (identity.shouldRequirePrechat(flow) && !ext('skip')) {
+      // Nobody (human or AI) answers a new thread and messages are taken: the
+      // leave-a-message form at once, which asks for the details itself; a
+      // pre-chat, which speaks of an operator, never comes before it.
+      var asks = identity.shouldRequirePrechat(flow) && !ext('skip');
+      var isOfflineFallbackMode = (pNow.status === 'offline' || pNow.status === 'unavailable')
+        && (pNow.offlineMode === 'contact_fallback' || pNow.offlineMode === 'capture_message');
+      // With no details to ask for, a renderer feature may take the message
+      // in the thread instead (ext 'away').
+      if (isOfflineFallbackMode && !hasMsgs && !aiActiveNow && (asks || !ext('away'))) {
+        return { name: ENTRY_FLOW_STATE.OFFLINE_CONTACT, aiActiveNow: aiActiveNow, hasMsgs: hasMsgs, aiOwnsThread: aiOwnsThread };
+      }
+      if (asks) {
         // Presentation choice — a full-page form may only take over the tab
         // when there is genuinely nothing to hide behind it. The moment the
         // thread already has messages (the classic case: the AI just handed
@@ -11283,14 +11294,6 @@
       }
       if (aiOwnsThread) {
         return { name: ENTRY_FLOW_STATE.AI_CHAT, aiActiveNow: aiActiveNow, hasMsgs: hasMsgs, aiOwnsThread: aiOwnsThread };
-      }
-      var pStatus = presenceStore.get().status;
-      var pMode = presenceStore.get().offlineMode;
-      var isOfflineFallbackMode = (pStatus === 'offline' || pStatus === 'unavailable')
-        && (pMode === 'contact_fallback' || pMode === 'capture_message');
-      // A renderer feature may take the message in the thread instead (ext 'away').
-      if (isOfflineFallbackMode && !hasMsgs && !aiActiveNow && !ext('away')) {
-        return { name: ENTRY_FLOW_STATE.OFFLINE_CONTACT, aiActiveNow: aiActiveNow, hasMsgs: hasMsgs, aiOwnsThread: aiOwnsThread };
       }
       if (!aiActiveNow && !hasMsgs) {
         return { name: ENTRY_FLOW_STATE.HUMAN_WELCOME, aiActiveNow: aiActiveNow, hasMsgs: hasMsgs, aiOwnsThread: aiOwnsThread };

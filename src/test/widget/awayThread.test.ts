@@ -92,6 +92,14 @@ describe('t1: the thread, away', () => {
     expect(composer(h).disabled).toBe(false);
   });
 
+  it('with details to ask for first: the leave-a-message form, which asks for them, and no pre-chat', async () => {
+    const h = start({ identity: { identity_state: 'anonymous', contact: null, prechat: { ask_name: true, ask_email: true, timing: 'after_handoff' } } });
+    await toChat(h);
+    expect(h.q('[data-fb="message"]')).not.toBeNull();
+    expect(h.q('[data-fb="email"]')).not.toBeNull();
+    expect(h.calls.some((c) => /prechat/i.test(c.surface))).toBe(false);
+  });
+
   it('the first message is the message left for the team (its bubble\'s id makes a retry safe); later ones go as any message', async () => {
     const h = start({ identity: { identity_state: 'anonymous', contact: { name: 'علی' } } });
     await toChat(h);

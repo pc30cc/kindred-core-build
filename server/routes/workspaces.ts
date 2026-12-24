@@ -43,6 +43,7 @@ import { getCapability } from '../services/billing/capabilityRegistry.js';
 import { invalidateOriginHostCache, invalidateWorkspaceOriginCache } from '../services/widget/public.js';
 import { parseWorkspaceDomainInput, type DomainInputResult } from '../utils/workspaceDomainInput.js';
 import { shownHost } from '../utils/shownHost.js';
+import { sitesWithSeoData } from '../services/seo/siteResolver.js';
 import { dropPlatformWebsite, isPlatformHost, isPlatformWorkspace } from '../services/platformHosts.js';
 import { fixedDomainIds, isOwnerWebsiteTaken, storeWebsite, storedWebsite, websiteEdit, type DomainRowKey } from '../services/ownerWebsite.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
@@ -662,10 +663,12 @@ workspacesRouter.get(`/${WORKSPACE_ID_PARAM}/domains`, async (req: WorkspaceIdRe
   if (error) return res.status(500).json({ error: error.message });
   // `fixed`: the registered website (services/ownerWebsite.ts), which the
   // page offers no control to remove or replace. `shown`: the name as people
-  // read it (a Persian domain is stored as xn--…).
+  // read it (a Persian domain is stored as xn--…). `seo_data`: SEO results go
+  // with the row when it is removed.
   const rows = (data ?? []) as Array<DomainRowKey & Record<string, unknown>>;
   const fixed = await fixedDomainIds(config, rows);
-  return res.json({ domains: rows.map((d) => ({ ...d, fixed: fixed.has(d.id), shown: shownHost(String(d.domain ?? '')) })) });
+  const withSeo = await sitesWithSeoData(config, rows.map((d) => d.id).filter((id) => !fixed.has(id)));
+  return res.json({ domains: rows.map((d) => ({ ...d, fixed: fixed.has(d.id), shown: shownHost(String(d.domain ?? '')), seo_data: withSeo.has(d.id) })) });
 });
 
 const addDomainSchema = z.object({ domain: z.string().min(1).max(300) });

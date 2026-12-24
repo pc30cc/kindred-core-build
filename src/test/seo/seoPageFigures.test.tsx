@@ -7,6 +7,7 @@
  *   · "View all" in Site Explorer opens the list of the explored domain;
  *   · Site Explorer takes any domain, starting from the workspace's own;
  *   · the watchlist is all of it, however long;
+ *   · a tracked keyword is removed after a question that names its history;
  *   · "not on your plan" and "nothing yet" are said only of what was read.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,7 +23,7 @@ const t = (key: string, params: Record<string, unknown> = {}) => {
   const text = key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], en);
   return typeof text === 'string' ? text.replace(/\{\{(\w+)\}\}/g, (_m, name) => String(params[name])) : key;
 };
-const h = vi.hoisted(() => ({ crawl: {} as Record<string, unknown>, issues: [] as string[], seeds: vi.fn(), chart: [] as unknown[], explored: [] as string[], tracked: 0, refuse: new Set<string>() }));
+const h = vi.hoisted(() => ({ crawl: {} as Record<string, unknown>, issues: [] as string[], seeds: vi.fn(), chart: [] as unknown[], explored: [] as string[], tracked: 0, refuse: new Set<string>(), removed: vi.fn() }));
 
 vi.mock('@/i18n', () => ({ useTranslation: () => ({ t, dir: 'ltr', locale: 'en' }) }));
 vi.mock('@/hooks/useWorkspace', () => ({
@@ -71,6 +72,7 @@ vi.mock('@/lib/seo-api', async (importOriginal) => ({
       .slice(offset, offset + Math.min(limit, 500)),
     total: h.tracked,
   }),
+  removeTrackedKeyword: h.removed,
   getRankTrackingLandscape: async () => ({ points: [{ date: '2026-12-20', avgPosition: 4, top10Count: 2 }] }),
   getLatestExplorerBacklinkScan: read('explorer', (_ws: string, domain: string) => { h.explored.push(domain); return { scan: { id: 'scan', status: 'completed', total_backlinks: 1, referring_domains: 1 } }; }),
   getLatestExplorerKeywordScan: async () => ({ scan: { id: 'words', status: 'completed', total_keywords: 1 } }),
@@ -129,6 +131,21 @@ describe('the SEO pages', () => {
     setAppTimeZone('America/New_York');
     open('rank-tracker/landscape');
     await waitFor(() => expect(h.chart).toMatchObject([{ date: '12/20/2026' }]));
+  });
+
+  it('a tracked keyword goes only after a yes, and the question says its history goes too', async () => {
+    h.tracked = 1;
+    h.removed.mockReset().mockResolvedValue({ ok: true });
+    const R = en.seo.rankTracking;
+    open('rank-tracker/trackedKeywords');
+    const bin = await screen.findByRole('button', { name: `${R.removeConfirm}: word 0` });
+    fireEvent.click(bin);
+    expect(screen.getByRole('alertdialog').textContent).toContain(`word 0${R.removeDescription}`);
+    fireEvent.click(screen.getByRole('button', { name: en.common.cancel }));
+    expect(h.removed).not.toHaveBeenCalled();
+    fireEvent.click(bin);
+    fireEvent.click(screen.getByRole('button', { name: R.removeConfirm }));
+    await waitFor(() => expect(h.removed).toHaveBeenCalledWith('ws-1', 'k0'));
   });
 
   it('"View all" keeps the explored domain', async () => {

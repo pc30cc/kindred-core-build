@@ -19,7 +19,7 @@ vi.mock('@/hooks/useWorkspaceDomains', () => ({
   useWorkspaceDomains: () => ({
     data: [
       { id: 'd1', domain: 'shop.com', verified: true, is_primary: true },
-      { id: 'd2', domain: 'pending.com', verified: false, is_primary: false },
+      { id: 'd2', domain: 'pending.com', verified: false, is_primary: false, seo_data: true },
       { id: 'd3', domain: 'xn--mgbug1ed6a.xn--mgba3a4f16a', shown: 'فروشگاه.ایران', verified: false, is_primary: false },
     ],
     isLoading: false,
@@ -78,9 +78,16 @@ describe('Settings → Domains', () => {
     const second = screen.getByRole('alertdialog');
     expect(second.textContent).toContain(P.removeUnverified);
     expect(second.textContent).not.toContain(P.removeStops);
+    expect(second.textContent).not.toContain(P.removeSeoData);
     await act(async () => { fireEvent.click(within(second).getByRole('button', { name: P.removeConfirm })); });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(fetchSpy).toHaveBeenCalledWith(expect.stringMatching(/\/domains\/d3$/), expect.objectContaining({ method: 'DELETE' }));
+  });
+
+  it('the question names the SEO results that go with a site which has some', () => {
+    mount('fa');
+    fireEvent.click(screen.getByRole('button', { name: fa.settings.domainsPage.remove.replace('{{domain}}', 'pending.com') }));
+    expect(screen.getByRole('alertdialog').textContent).toContain(fa.settings.domainsPage.removeSeoData);
   });
 
   it('a refused add says why, in a sentence', async () => {

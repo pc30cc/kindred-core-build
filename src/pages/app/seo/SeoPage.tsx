@@ -31,6 +31,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Progress } from '@/components/ui/progress';
 import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { unread } from './unread';
@@ -1955,6 +1959,8 @@ function RankTrackingTab({ workspaceId, siteId }: { workspaceId: string; siteId:
 
   const [newKeyword, setNewKeyword] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  /** The keyword whose removal is being asked about. */
+  const [removing, setRemoving] = useState<{ id: string; keyword: string } | null>(null);
 
   const maxKeywords = limitsData?.limits.seo_rank_tracking_max_keywords ?? 0;
   const moduleAvailable = maxKeywords !== 0;
@@ -2060,9 +2066,10 @@ function RankTrackingTab({ workspaceId, siteId }: { workspaceId: string; siteId:
                     </Button>
                     <Button
                       size="sm" variant="ghost" className="text-destructive"
+                      aria-label={`${t('seo.rankTracking.removeConfirm')}: ${k.keyword}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        removeKeyword.mutate(k.id, { onError: () => toast.error(t('seo.rankTracking.errors.removeFailed')) });
+                        setRemoving(k);
                       }}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -2081,6 +2088,29 @@ function RankTrackingTab({ workspaceId, siteId }: { workspaceId: string; siteId:
           </TableBody>
         </Table>
       </Card>
+
+      <AlertDialog open={!!removing} onOpenChange={(open) => { if (!open) setRemoving(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('seo.rankTracking.removeTitle')}</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2">
+                <p dir="auto" className="break-words font-medium text-foreground">{removing?.keyword}</p>
+                <p>{t('seo.rankTracking.removeDescription')}</p>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => { if (removing) removeKeyword.mutate(removing.id, { onError: () => toast.error(t('seo.rankTracking.errors.removeFailed')) }); }}
+            >
+              {t('seo.rankTracking.removeConfirm')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

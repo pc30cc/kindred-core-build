@@ -117,6 +117,21 @@ export interface WorkspaceSiteSummary {
   created_at: string;
 }
 
+const SITE_DATA_TABLES = ['seo_crawls', 'seo_backlink_scans', 'seo_keyword_research_runs', 'seo_tracked_keywords'];
+
+/**
+ * Which of these websites have SEO results of their own; they are deleted with
+ * the website, so its removal names them. A failed read counts as "has some".
+ */
+export async function sitesWithSeoData(config: ServerConfig, siteIds: string[]): Promise<Set<string>> {
+  const sb = getServiceClient(config);
+  const found = await Promise.all(siteIds.map(async (id) => {
+    const reads = await Promise.all(SITE_DATA_TABLES.map((table) => sb.from(table).select('id').eq('website_id', id).limit(1)));
+    return reads.some(({ data, error }) => !!error || (data ?? []).length > 0);
+  }));
+  return new Set(siteIds.filter((_, i) => found[i]));
+}
+
 export async function listWorkspaceSites(config: ServerConfig, workspaceId: string): Promise<WorkspaceSiteSummary[]> {
   const sb = getServiceClient(config);
   const { data, error } = await sb

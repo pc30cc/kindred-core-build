@@ -11,6 +11,8 @@ export interface WorkspaceDomain {
   is_primary: boolean | null;
   /** The registered website (the account owner's, verified): never removed, keeps the primary flag. */
   fixed?: boolean;
+  /** It has SEO results (audits, backlinks, keywords, ranks), which are deleted with it. */
+  seo_data?: boolean;
 }
 
 /**

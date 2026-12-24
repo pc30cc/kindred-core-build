@@ -187,6 +187,7 @@ export default function SettingsDomainsPage() {
                   </p>
                 )}
                 <p>{t(removing?.verified ? 'settings.domainsPage.removeStops' : 'settings.domainsPage.removeUnverified')}</p>
+                {removing?.seo_data && <p>{t('settings.domainsPage.removeSeoData')}</p>}
                 {removing?.is_primary && <p>{t('settings.domainsPage.removePrimary')}</p>}
               </div>
             </AlertDialogDescription>

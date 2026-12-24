@@ -493,6 +493,13 @@ describe('the registered website\'s row is never removed and keeps the primary f
     expect(Object.fromEntries(res.body.domains.map((d: Row) => [d.id, d.fixed]))).toEqual({ 'd-primary': true, 'd-extra': false });
   });
 
+  it('GET …/domains marks a row whose SEO results would go with it', async () => {
+    const marked = async () => (await request(app).get(`/api/workspaces/${WS}/domains`)).body.domains.filter((d: Row) => d.seo_data).map((d: Row) => d.id);
+    expect(await marked()).toEqual([]);
+    state.db.seo_tracked_keywords = [{ id: 'k1', website_id: 'd-extra' }];
+    expect(await marked()).toEqual(['d-extra']);
+  });
+
   it('DELETE: refused on the website\'s row; other rows, a primary one included, go as before', async () => {
     const refused = await request(app).delete(`/api/workspaces/${WS}/domains/d-primary`);
     expect(refused.status).toBe(403);

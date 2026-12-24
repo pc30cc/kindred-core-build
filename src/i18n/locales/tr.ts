@@ -2582,6 +2582,7 @@ const tr: TranslationKeys = {
       removeTitle: 'Bu alan adı kaldırılsın mı?',
       removeStops: 'Bu sitede çağrı merkezi widget\'ı durur; Widget → Alan adları\'nda başka bir site varsa sohbet widget\'ı da durur. Bir widget yalnızca site kendi listesinde de varsa çalışmaya devam eder.',
       removeUnverified: 'Bu alan adı doğrulanmamış, hiçbir widget ona bağlı değil: yalnızca bu listeden çıkar.',
+      removeSeoData: 'Sitenin SEO denetimleri, geri bağlantıları, anahtar kelimeleri ve sıralama geçmişi de onunla birlikte silinir ve geri getirilemez.',
       removePrimary: 'Bu, birincil alan adı: bağlantılar ve e-postalar artık onu kullanmaz.',
       removeConfirm: 'Kaldır',
       added: 'Alan adı eklendi',
@@ -14173,6 +14174,9 @@ const tr: TranslationKeys = {
       columnLastChecked: 'Son Kontrol',
       notRanked: 'Sıralanmadı',
       pendingFirstCheck: 'İlk kontrol bekleniyor',
+      removeTitle: 'Bu anahtar kelimenin takibi bırakılsın mı?',
+      removeDescription: 'Sıralama geçmişi de onunla birlikte silinir ve geri getirilemez.',
+      removeConfirm: 'Anahtar kelimeyi kaldır',
       limits: {
         module_not_available: 'Sıralama takibi mevcut planınızda bulunmuyor.',
         max_keywords_reached: 'Bu site, mevcut planınızın takip edilen anahtar kelime limitine ulaştı.',

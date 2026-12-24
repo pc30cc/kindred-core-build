@@ -2592,6 +2592,7 @@ const en = {
       removeTitle: 'Remove this domain?',
       removeStops: 'On this site the call center widget stops, and so does the chat widget while Widget → Domains names other sites. A widget goes on only when the site is in its own list too.',
       removeUnverified: 'This domain is not verified, so no widget depends on it: it only leaves this list.',
+      removeSeoData: 'The site\'s SEO audits, backlinks, keywords and rank history are deleted with it and cannot be brought back.',
       removePrimary: 'It is the primary domain: links and emails will no longer use it.',
       removeConfirm: 'Remove',
       added: 'Domain added',
@@ -14192,6 +14193,9 @@ const en = {
       columnLastChecked: 'Last Checked',
       notRanked: 'Not ranked',
       pendingFirstCheck: 'Pending first check',
+      removeTitle: 'Stop tracking this keyword?',
+      removeDescription: 'Its rank history is deleted with it and cannot be brought back.',
+      removeConfirm: 'Remove keyword',
       limits: {
         module_not_available: 'Rank tracking is not available on your current plan.',
         max_keywords_reached: 'This site has reached its tracked keyword limit for your current plan.',

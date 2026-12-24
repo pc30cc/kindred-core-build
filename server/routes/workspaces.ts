@@ -534,6 +534,16 @@ workspacesRouter.get(`/${WORKSPACE_ID_PARAM}/primary-domain`, async (req: Worksp
 });
 
 // ── Workspace branding (settings/GeneralPage.tsx, useBranding.ts) ─────────
+/** The branding of a workspace that has no row: what the columns hold in a new one. Its first save writes the row. */
+const unsavedBranding = (workspaceId: string): Record<string, unknown> => ({
+  workspace_id: workspaceId,
+  platform_name: '',
+  short_name: 'Platform',
+  primary_color: '#3B82F6',
+  accent_color: '#1E40AF',
+  contact_info: {},
+});
+
 workspacesRouter.get(`/${WORKSPACE_ID_PARAM}/branding`, async (req: WorkspaceIdRequest, res) => {
   const config: ServerConfig = serverConfigOf(req);
   const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId);
@@ -543,9 +553,9 @@ workspacesRouter.get(`/${WORKSPACE_ID_PARAM}/branding`, async (req: WorkspaceIdR
     .from('workspace_branding')
     .select('*')
     .eq('workspace_id', req.params.workspaceId)
-    .single();
+    .maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
-  return res.json({ branding: await withDerivedLogoUrl(config, req.params.workspaceId, data) });
+  return res.json({ branding: await withDerivedLogoUrl(config, req.params.workspaceId, data ?? unsavedBranding(req.params.workspaceId)) });
 });
 
 /**
@@ -574,6 +584,9 @@ const brandingUpdateSchema = z.object({}).passthrough();
  * platform_branding). Silently stripped so older clients keep working.
  */
 const PLATFORM_OWNED_BRANDING_FIELDS = ['platform_name'] as const;
+
+/** Which row it is: the route's own workspace, never the body's. */
+const ROW_KEY_BRANDING_FIELDS = ['id', 'workspace_id'] as const;
 
 /**
  * Storage-owned branding columns. `logo_storage_key` names an object in the
@@ -607,12 +620,11 @@ workspacesRouter.patch(`/${WORKSPACE_ID_PARAM}/branding`, async (req: WorkspaceI
   const updates = { ...(parsed.data as Record<string, unknown>) };
   for (const field of PLATFORM_OWNED_BRANDING_FIELDS) delete updates[field];
   for (const field of STORAGE_OWNED_BRANDING_FIELDS) delete updates[field];
+  for (const field of ROW_KEY_BRANDING_FIELDS) delete updates[field];
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('workspace_branding')
-    .update({ ...updates, updated_at: new Date().toISOString() })
-
-    .eq('workspace_id', req.params.workspaceId)
+    .upsert({ ...updates, workspace_id: req.params.workspaceId, updated_at: new Date().toISOString() }, { onConflict: 'workspace_id' })
     .select()
     .single();
   if (error) return res.status(500).json({ error: error.message });

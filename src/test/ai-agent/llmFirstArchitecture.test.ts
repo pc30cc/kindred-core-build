@@ -9,6 +9,16 @@
  *      phrasings that appear in no list anywhere in the codebase
  */
 import { afterAll, describe, it, expect, vi, beforeEach } from 'vitest';
+import type { ServerConfig } from '../../../server/config.js';
+import type * as AnswerStrategy from '../../../server/services/ai-agent/answerStrategy.js';
+import type { MaybeRunInput } from '../../../server/services/ai-agent/engine/types.js';
+import type * as HandoffState from '../../../server/services/ai-agent/handoffState.js';
+import type { LogRunInput } from '../../../server/services/ai-agent/logs.js';
+import type { BuiltRetrievalQuery } from '../../../server/services/ai-agent/queryBuilder.js';
+import type { InsertAiMessageInput } from '../../../server/services/ai-agent/responder.js';
+import type { AiAgentRuntimeConfig } from '../../../server/services/ai-agent/runtimeConfig.js';
+import type { AgentSettings } from '../../../server/services/ai-agent/settings.js';
+import type { TopicRecord } from '../../../server/services/ai-agent/topics/types.js';
 import {
   makeFakeSupabase,
   makeSettings,
@@ -24,27 +34,49 @@ import {
 } from './helpers/engineFixtures.js';
 import { isBusinessEvidenceReason } from '../../../server/services/ai-agent/retrievalDecision.js';
 
+/** A run as the engine logs it, with the metadata these tests read. */
+type LoggedRun = Omit<LogRunInput, 'metadata'> & {
+  metadata?: {
+    answer_strategy?: {
+      decision_type?: string;
+      reason?: string;
+      grounding_mode?: string;
+      handoff_required?: boolean;
+      requires_business_knowledge?: boolean;
+    };
+    retrieval?: ReplyRetrievalMeta;
+  };
+};
+type MarkNeedsHumanInput = Parameters<typeof HandoffState.markNeedsHuman>[1];
+/** What the run's metadata says about the search for this turn. */
+interface ReplyRetrievalMeta {
+  retrieval_attempted?: boolean;
+  retrieval_decision_reason?: string;
+  business_signal_detected?: boolean;
+}
+type StrategyMeta = NonNullable<LoggedRun['metadata']>['answer_strategy'];
+
 let settingsFixture = makeSettings();
 let conversationStateFixture = makeConversationState();
 let availabilityFixture = makeAvailability();
-let hybridImpl: () => Promise<any> = async () => makeHybridResult({ sources: [] });
-let builtQueryImpl: () => Promise<any> = async () => makeBuiltQuery();
-const logRunCalls: any[] = [];
-const insertAiMessageCalls: any[] = [];
-const markNeedsHumanCalls: any[] = [];
+let hybridImpl: () => Promise<ReturnType<typeof makeHybridResult>> = async () => makeHybridResult({ sources: [] });
+let builtQueryImpl: () => Promise<ReturnType<typeof makeBuiltQuery>> = async () => makeBuiltQuery();
+const logRunCalls: LoggedRun[] = [];
+const insertAiMessageCalls: InsertAiMessageInput[] = [];
+const markNeedsHumanCalls: MarkNeedsHumanInput[] = [];
 let aiCallCount = 0;
-const aiCalls: any[][] = [];
+const aiCalls: unknown[][] = [];
 let fakeSb: ReturnType<typeof makeFakeSupabase>;
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeSb }));
 
 vi.mock('../../../server/services/ai/index.js', () => ({
-  executeAICompletion: async (...args: any[]) => {
+  executeAICompletion: async (...args: unknown[]) => {
     aiCallCount++;
     aiCalls.push(args);
     return makeAIResponse();
   },
-  executeAICompletionWithConfig: async (...args: any[]) => {
+  executeAICompletionWithConfig: async (...args: unknown[]) => {
     aiCallCount++;
     aiCalls.push(args);
     return makeAIResponse();
@@ -66,17 +98,17 @@ vi.mock('../../../server/services/ai-agent/retrieval.js', () => ({
 
 let hybridCallCount = 0;
 vi.mock('../../../server/services/ai-agent/retrievalHybrid.js', () => ({
-  retrieveHybridSources: (...args: any[]) => { hybridCallCount++; return hybridImpl(); },
+  retrieveHybridSources: (...args: unknown[]) => { hybridCallCount++; return hybridImpl(); },
 }));
 
 vi.mock('../../../server/services/ai-agent/answerStrategy.js', async (importOriginal) => {
-  const actual = await importOriginal<any>();
+  const actual = await importOriginal<typeof AnswerStrategy>();
   return { ...actual, countClarificationAttempts: async () => 0 };
 });
 
 vi.mock('../../../server/services/ai-agent/logs.js', () => ({
   finalizeRun: async () => ({ ok: true as const, attempts: 1 }),
-  logRun: async (_config: any, input: any) => {
+  logRun: async (_config: ServerConfig, input: LoggedRun) => {
     logRunCalls.push(input);
     return `run-${logRunCalls.length}`;
   },
@@ -92,11 +124,11 @@ vi.mock('../../../server/services/ai-agent/availability.js', () => ({
 }));
 
 vi.mock('../../../server/services/ai-agent/responder.js', () => ({
-  insertAiMessage: async (_config: any, input: any) => {
+  insertAiMessage: async (_config: ServerConfig, input: InsertAiMessageInput) => {
     insertAiMessageCalls.push(input);
     return { id: `msg-${insertAiMessageCalls.length}` };
   },
-  deriveAgentDisplay: (settings: any) => ({
+  deriveAgentDisplay: (settings: AgentSettings) => ({
     agentName: settings.agent_name || 'AI Assistant',
     agentLogoUrl: settings.agent_logo_url || null,
   }),
@@ -104,14 +136,14 @@ vi.mock('../../../server/services/ai-agent/responder.js', () => ({
 
 vi.mock('../../../server/services/ai-agent/handoffState.js', () => ({
   markAiManaged: vi.fn(async () => {}),
-  markNeedsHuman: async (_config: any, input: any) => {
+  markNeedsHuman: async (_config: ServerConfig, input: MarkNeedsHumanInput) => {
     markNeedsHumanCalls.push(input);
   },
 
   // vNext blocker 1 — handoff is a two-phase commit; the engine calls
   // commitNeedsHuman() then routeAfterHandoff(). Both are recorded here so
   // these suites keep asserting on handoff side effects.
-  commitNeedsHuman: async (_config: any, input: any) => {
+  commitNeedsHuman: async (_config: ServerConfig, input: MarkNeedsHumanInput) => {
     markNeedsHumanCalls.push(input);
     return { ok: true, routingDeferred: false };
   },
@@ -123,10 +155,11 @@ vi.mock('../../../server/services/ai-agent/spamGuard.js', () => ({
 }));
 
 vi.mock('../../../server/services/ai-agent/queryBuilder.js', () => ({
-  buildRetrievalQuery: (...args: any[]) => builtQueryImpl(),
+  buildRetrievalQuery: (...args: unknown[]) => builtQueryImpl(),
 }));
 
-let runtimeCfgFixture: any = null;
+/** One test leaves the knowledge counts out. */
+let runtimeCfgFixture: AiAgentRuntimeConfig | Omit<AiAgentRuntimeConfig, 'knowledgeStatus'> | null = null;
 vi.mock('../../../server/services/ai-agent/runtimeConfig.js', () => ({
   loadAiAgentRuntimeConfig: async () => runtimeCfgFixture,
 }));
@@ -160,9 +193,9 @@ const CONFIG = {
   supabaseUrl: 'https://example.supabase.co',
   supabaseAnonKey: 'ANON_KEY',
   supabaseServiceRoleKey: 'SERVICE_KEY',
-} as any;
+} as ServerConfig;
 
-function baseInput(overrides: Record<string, any> = {}) {
+function baseInput(overrides: Partial<MaybeRunInput> = {}) {
   return {
     workspaceId: DEFAULT_WORKSPACE_ID,
     conversationId: DEFAULT_CONVERSATION_ID,
@@ -307,13 +340,13 @@ describe('LLM-first — no intent phrases anywhere', () => {
 
 
 /** Metadata the engine persisted for the auto_reply run. */
-function replyRetrievalMeta(): any {
+function replyRetrievalMeta(): ReplyRetrievalMeta {
   const log = logRunCalls.find((c) => c.runType === 'auto_reply');
   return log?.metadata?.retrieval || {};
 }
 
 describe('Signal-based retrieval decision — no message-shape heuristics', () => {
-  async function ask(question: string, built: Record<string, any> = {}) {
+  async function ask(question: string, built: Partial<BuiltRetrievalQuery> = {}) {
     builtQueryImpl = async () => makeBuiltQuery({
       originalMessage: question, retrievalQuery: question, expandedQuery: question, ...built,
     });
@@ -393,7 +426,7 @@ describe('Signal-based retrieval decision — no message-shape heuristics', () =
       settingsFixture = { ...settingsFixture, handoff_when_no_kb_match: true };
       runtimeCfgFixture = {
         settings: settingsFixture, instructions: {}, guidanceRules: [], routingRules: [], messageTriggers: [], workflows: [], internalTools: [],
-        topics: [{ id: 't', slug: 'greeting', name: 'Greeting', enabled: true, action: 'label_only', keywords: ['سلام', 'ممنون', 'hi', 'merhaba', '👍'], examples: [], confidence_threshold: 0.1, priority: 1 }],
+        topics: [{ id: 't', slug: 'greeting', name: 'Greeting', enabled: true, action: 'label_only', keywords: ['سلام', 'ممنون', 'hi', 'merhaba', '👍'], examples: [], confidence_threshold: 0.1, priority: 1 } as TopicRecord & { priority: number }],
         warnings: [], loadedAt: Date.now(),
       };
       const result = await ask(question);
@@ -445,7 +478,7 @@ describe('Signal-based retrieval decision — no message-shape heuristics', () =
 describe('Page context present is not a business-knowledge requirement', () => {
   const PAGE = { currentPageUrl: 'https://acme.test/pricing', currentPageTitle: 'Pricing' };
 
-  async function askOnPage(question: string, built: Record<string, any> = {}) {
+  async function askOnPage(question: string, built: Partial<BuiltRetrievalQuery> = {}) {
     builtQueryImpl = async () => makeBuiltQuery({
       originalMessage: question, retrievalQuery: question, expandedQuery: question, ...built,
     });
@@ -454,7 +487,7 @@ describe('Page context present is not a business-knowledge requirement', () => {
     );
   }
 
-  function strategyMeta(): any {
+  function strategyMeta(): StrategyMeta {
     const log = logRunCalls.find((c) => c.runType === 'auto_reply');
     return log?.metadata?.answer_strategy || {};
   }
@@ -595,7 +628,7 @@ describe('Domain vocabulary triggers retrieval but is not business evidence', ()
     });
     return maybeRunAiAssistantAfterVisitorMessage(CONFIG, baseInput({ question }));
   }
-  function strategyMeta(): any {
+  function strategyMeta(): StrategyMeta {
     const log = logRunCalls.find((c) => c.runType === 'auto_reply');
     return log?.metadata?.answer_strategy || {};
   }

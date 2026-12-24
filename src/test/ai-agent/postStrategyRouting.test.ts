@@ -21,6 +21,7 @@ import {
   POST_STRATEGY_ROUTING_TRIGGER_TYPES,
 } from '../../../server/services/ai-agent/runtime/routingRuntime.js';
 import type { RuntimeEvaluationContext } from '../../../server/services/ai-agent/runtime/types.js';
+import type { AiAgentRuntimeConfig, RoutingRule } from '../../../server/services/ai-agent/runtimeConfig.js';
 import { makeSettings } from './helpers/engineFixtures.js';
 
 function baseCtx(overrides: Partial<RuntimeEvaluationContext> = {}): RuntimeEvaluationContext {
@@ -33,7 +34,7 @@ function baseCtx(overrides: Partial<RuntimeEvaluationContext> = {}): RuntimeEval
     responseLanguage: 'en',
     topTopic: null,
     detectedTopics: [],
-    settings: makeSettings() as any,
+    settings: makeSettings(),
     runtimeConfig: null,
     conversationState: null,
     answerStrategy: null,
@@ -43,7 +44,7 @@ function baseCtx(overrides: Partial<RuntimeEvaluationContext> = {}): RuntimeEval
   };
 }
 
-function rule(overrides: Record<string, any> = {}) {
+function rule(overrides: Partial<RoutingRule> = {}): RoutingRule {
   return {
     id: 'rule-1',
     name: 'Test rule',
@@ -54,11 +55,11 @@ function rule(overrides: Record<string, any> = {}) {
     priority: 1,
     enabled: true,
     ...overrides,
-  } as any;
+  };
 }
 
-function runtimeConfigWith(rules: any[]) {
-  return { routingRules: rules } as any;
+function runtimeConfigWith(rules: RoutingRule[]) {
+  return { routingRules: rules } as AiAgentRuntimeConfig;
 }
 
 // ─── PHASE PARTITION ───────────────────────────────────────────────────────
@@ -182,7 +183,7 @@ describe('9E.3 — POST match contract: no_answer', () => {
     const ctx = baseCtx({
       // answerStrategy.action (legacy ai_no_answer adapter shape) is NOT the
       // discriminant; only .reason is. This context has no .reason set.
-      answerStrategy: { action: 'handoff', confidence: 0 } as any,
+      answerStrategy: { action: 'handoff', confidence: 0 },
       runtimeConfig: runtimeConfigWith([rule({ id: 'na-1', trigger_type: 'no_answer' })]),
     });
     const result = evaluateRoutingRules(ctx);
@@ -400,7 +401,7 @@ describe('9E.3 — buildRoutingMetadata / mergeRoutingMetadata', () => {
     const result = evaluateRoutingRules(ctx);
     const meta = buildRoutingMetadata(result, 'post_strategy');
     expect(meta.executedActions).toHaveLength(1);
-    expect((meta.executedActions[0] as any).phase).toBe('post_strategy');
+    expect((meta.executedActions[0] as { phase?: string }).phase).toBe('post_strategy');
   });
 
   it('merges pre + post metadata without overwriting either side, across all 5 fields', () => {
@@ -421,8 +422,8 @@ describe('9E.3 — buildRoutingMetadata / mergeRoutingMetadata', () => {
     expect(merged.matchedRuleIds).toEqual(['hr-1', 'lc-1']);
     expect(merged.matchedRuleNames).toEqual(['Human req', 'Low conf']);
     expect(merged.executedActions).toHaveLength(2);
-    expect((merged.executedActions[0] as any).phase).toBe('pre_strategy');
-    expect((merged.executedActions[1] as any).phase).toBe('post_strategy');
+    expect((merged.executedActions[0] as { phase?: string }).phase).toBe('pre_strategy');
+    expect((merged.executedActions[1] as { phase?: string }).phase).toBe('post_strategy');
   });
 
   it('a dormant/skipped rule never appears matched in the merged metadata even though it appears in skippedActions', () => {
@@ -433,7 +434,7 @@ describe('9E.3 — buildRoutingMetadata / mergeRoutingMetadata', () => {
     const postResult = evaluateRoutingRulesForTriggerTypes(postCtx, POST_STRATEGY_ROUTING_TRIGGER_TYPES);
     const meta = buildRoutingMetadata(postResult, 'post_strategy');
     expect(meta.matchedRuleIds).not.toContain('lc-dormant');
-    expect(meta.skippedActions.some((a: any) => a.sourceId === 'lc-dormant')).toBe(true);
+    expect(meta.skippedActions.some((a) => a.sourceId === 'lc-dormant')).toBe(true);
   });
 });
 

@@ -25,10 +25,10 @@ vi.mock('@/components/admin/observability/EffectivePolicyPanel', () => ({
 import AdminSystemPage from '@/pages/admin/SystemPage';
 
 function jsonOk(body: unknown) {
-  return { ok: true, status: 200, json: async () => body } as any;
+  return { ok: true, status: 200, json: async () => body } as Response;
 }
 function jsonFail(status = 500) {
-  return { ok: false, status, json: async () => ({ error: 'boom' }) } as any;
+  return { ok: false, status, json: async () => ({ error: 'boom' }) } as Response;
 }
 
 /** Baseline: every non-metrics/perf endpoint SystemPage queries, all empty/healthy. */
@@ -68,7 +68,7 @@ describe('SystemPage — Realtime and Performance cards distinguish error from e
   });
 
   it('renders live counts on the happy path (no error text anywhere)', async () => {
-    vi.spyOn(global, 'fetch' as any).mockImplementation(async (url: any) => {
+    vi.spyOn(global, 'fetch').mockImplementation(async (url) => {
       const u = String(url);
       const base = baselineRoute(u);
       if (base) return base;
@@ -100,7 +100,7 @@ describe('SystemPage — Realtime and Performance cards distinguish error from e
   });
 
   it('shows metricsUnavailable (not a silent 0) when the realtime summary fetch fails', async () => {
-    vi.spyOn(global, 'fetch' as any).mockImplementation(async (url: any) => {
+    vi.spyOn(global, 'fetch').mockImplementation(async (url) => {
       const u = String(url);
       const base = baselineRoute(u);
       if (base) return base;
@@ -120,7 +120,7 @@ describe('SystemPage — Realtime and Performance cards distinguish error from e
   });
 
   it('shows performanceUnavailable when the perf summary/process fetch fails', async () => {
-    vi.spyOn(global, 'fetch' as any).mockImplementation(async (url: any) => {
+    vi.spyOn(global, 'fetch').mockImplementation(async (url) => {
       const u = String(url);
       const base = baselineRoute(u);
       if (base) return base;
@@ -138,7 +138,7 @@ describe('SystemPage — Realtime and Performance cards distinguish error from e
   });
 
   it('shows noPerformance — NOT performanceUnavailable — when perf summary genuinely has zero rows (fresh restart, not a failure)', async () => {
-    vi.spyOn(global, 'fetch' as any).mockImplementation(async (url: any) => {
+    vi.spyOn(global, 'fetch').mockImplementation(async (url) => {
       const u = String(url);
       const base = baselineRoute(u);
       if (base) return base;
@@ -161,7 +161,7 @@ describe('SystemPage — Realtime and Performance cards distinguish error from e
   });
 
   it('never renders a bare "0" fallback for the realtime card while its fetch is still failing', async () => {
-    vi.spyOn(global, 'fetch' as any).mockImplementation(async (url: any) => {
+    vi.spyOn(global, 'fetch').mockImplementation(async (url) => {
       const u = String(url);
       const base = baselineRoute(u);
       if (base) return base;

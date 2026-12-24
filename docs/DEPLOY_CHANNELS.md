@@ -127,10 +127,13 @@ curl -s https://channels.example.com/ready    # {"ready":true,"core":"reachable"
   connect asked for meanwhile finishes the open disconnect first, whichever job
   the Worker takes first. A reconnect that fails leaves the channel
   disconnected.
-- A customer's file whose fetch meets a rate limit, a timeout or a Core that is
-  being replaced is fetched again by the next attempts of the same job; files
-  already stored are not. Only a file that cannot be had, or one that still
-  fails on the last attempt, is shown as failed.
+- A customer's file whose fetch meets a rate limit, a timeout, a Core that is
+  being replaced or a storage that fails for a moment is fetched again by the
+  next attempts of the same job; files already stored are not. Only a file that
+  cannot be had or is refused (its type, its size, the plan's storage), or one
+  that still fails on the last attempt, is shown as failed. Core stores a file
+  once however often it is sent: its `conversation_attachments` id is derived
+  from the message and the provider's file id.
 - On SIGTERM (every deploy) the Worker finishes the job it is on, hands the
   rest of its batch back at once without spending an attempt, and exits, within
   `SHUTDOWN_TIMEOUT_MS` (25 s).

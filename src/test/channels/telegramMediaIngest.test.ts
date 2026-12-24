@@ -8,7 +8,9 @@
  *     and must never place a credential in the job/operation payload;
  *  2. `persistInboundAttachment` keeps every guarantee the old in-Core
  *     download had: size cap, mime allow-list, the shared storage_mb
- *     entitlement gate, canonical row lifecycle, and redacted failures.
+ *     entitlement gate, canonical row lifecycle, and redacted failures;
+ *  3. a file that could not be stored for the moment is an error (the worker
+ *     sends it again), and one sent again is stored once.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { instagramToBotUpdates } from '../../../server/services/channels/instagram/toBotUpdate.js';
@@ -16,59 +18,59 @@ import { normalizeTelegramUpdate } from '../../../server/services/channels/teleg
 import { whatsappToBotUpdates } from '../../../server/services/channels/whatsapp/toBotUpdate.js';
 
 type Row = Record<string, unknown>;
-type Updated = { data: Row[] | null; error: { message: string } | null };
-type UpdateAnswer = Promise<Updated> & { select: () => Promise<Updated> };
-interface MockQueryBuilder {
-  select: () => MockQueryBuilder;
-  eq: () => MockQueryBuilder;
-  order: () => MockQueryBuilder;
-  limit: () => MockQueryBuilder;
-  maybeSingle: () => Promise<{ data: null; error: null }>;
-  insert: (payload: Row) => { select: () => { single: () => Promise<{ data: Row | null; error: null }> } };
-  update: (patch: Row) => { eq: () => UpdateAnswer };
-}
+type Answer = { data: Row | Row[] | null; error: { code?: string; message: string } | null };
 
 const state: {
   attachmentRows: Row[];
   operations: Row[];
   gateAllow: boolean;
+  /** What the limit answers when it does not allow. */
+  gateStatus: number;
   uploadOk: boolean;
   /** Updates that fail before one goes through. */
   failUpdates: number;
+  /** The error of the next insert. */
+  insertError: Answer['error'];
   /** Files deleted from storage. */
   deleted: string[];
-} = { attachmentRows: [], operations: [], gateAllow: true, uploadOk: true, failUpdates: 0, deleted: [] };
+} = {
+  attachmentRows: [], operations: [], gateAllow: true, gateStatus: 403, uploadOk: true, failUpdates: 0, insertError: null, deleted: [],
+};
 
+const DB_DOWN: Answer = { data: null, error: { message: 'db down' } };
+
+/** `conversation_attachments`, filtered as the code asks; any other table is empty. */
 const sbMock = {
   from: (table: string) => {
-    const builder: MockQueryBuilder = {
+    const filters: Array<(row: Row) => boolean> = [];
+    let patch: Row | null = null;
+    const run = (): Answer => {
+      if (patch && state.failUpdates > 0) {
+        state.failUpdates -= 1;
+        return DB_DOWN;
+      }
+      const rows = table === 'conversation_attachments' ? state.attachmentRows.filter((row) => filters.every((f) => f(row))) : [];
+      if (patch) for (const row of rows) Object.assign(row, patch);
+      return { data: rows.map((row) => ({ ...row })), error: null };
+    };
+    const builder = {
       select: () => builder,
-      eq: () => builder,
-      order: () => builder,
-      limit: () => builder,
-      maybeSingle: async () => ({ data: null, error: null }),
-      insert: (payload: Row) => ({
+      eq: (column: string, value: unknown) => { filters.push((row) => row[column] === value); return builder; },
+      in: (column: string, values: unknown[]) => { filters.push((row) => values.includes(row[column])); return builder; },
+      maybeSingle: async (): Promise<Answer> => ({ data: (run().data as Row[])[0] ?? null, error: null }),
+      insert: (row: Row) => ({
         select: () => ({
-          single: async () => {
-            if (table === 'conversation_attachments') {
-              const row: Row = { id: `att-${state.attachmentRows.length + 1}`, ...payload };
-              state.attachmentRows.push(row);
-              return { data: row, error: null };
-            }
-            return { data: null, error: null };
+          single: async (): Promise<Answer> => {
+            const error = state.insertError;
+            state.insertError = null;
+            if (error) return { data: null, error };
+            state.attachmentRows.push({ ...row });
+            return { data: { ...row }, error: null };
           },
         }),
       }),
-      update: (patch: Row) => ({
-        eq: () => {
-          const row = table === 'conversation_attachments' ? state.attachmentRows.at(-1) : undefined;
-          const failed = state.failUpdates > 0;
-          if (failed) state.failUpdates -= 1;
-          else if (row) Object.assign(row, patch);
-          const answer: Updated = failed ? { data: null, error: { message: 'db down' } } : { data: row ? [row] : [], error: null };
-          return Object.assign(Promise.resolve(answer), { select: async () => answer });
-        },
-      }),
+      update: (values: Row) => { patch = values; return builder; },
+      then: <T,>(done: (answer: Answer) => T) => Promise.resolve(run()).then(done),
     };
     return builder;
   },
@@ -93,14 +95,14 @@ const { uploadFileMock } = vi.hoisted(() => ({
 vi.mock('../../../server/services/storage/index.js', () => ({
   uploadFile: uploadFileMock,
   deleteFile: async (_config: unknown, _workspaceId: string, key: string) => { state.deleted.push(key); return { success: true }; },
-  resolveStorageConfig: async () => ({ provider: 'local', localPath: '/tmp/storage' }),
+  resolveStorageConfig: async () => ({ provider: 'local', localPath: '/tmp/storage', maxFileSizeMB: 20 }),
   getFileUrlWithConfig: (_c: unknown, key: string) => `https://cdn.example.com/${key}`,
 }));
 
 vi.mock('../../../server/middleware/featureGating.js', () => ({
   requireLimit: () => async (_req: unknown, res: { status: (c: number) => { json: (b: unknown) => void } }, next: () => void) => {
     if (state.gateAllow) return next();
-    res.status(403).json({ error: 'storage_mb limit reached' });
+    res.status(state.gateStatus).json({ error: state.gateStatus === 403 ? 'storage_mb limit reached' : 'usage_status_unavailable' });
   },
 }));
 vi.mock('../../../server/services/billing/usageResolvers.js', () => ({
@@ -133,8 +135,10 @@ beforeEach(() => {
   state.attachmentRows = [];
   state.operations = [];
   state.gateAllow = true;
+  state.gateStatus = 403;
   state.uploadOk = true;
   state.failUpdates = 0;
+  state.insertError = null;
   state.deleted = [];
   uploadFileMock.mockClear();
   uploadFileMock.mockImplementation(async (_config, req) =>
@@ -172,6 +176,11 @@ describe('requestTelegramMediaFetch (no provider I/O in Core)', () => {
   });
 });
 
+/** One photo, as the worker sends it. */
+const send = (input: Partial<Parameters<typeof persistInboundAttachment>[1]> = {}) => persistInboundAttachment(CONFIG, {
+  ...baseInput, fileId: 'f1', kind: 'photo', mimeType: 'image/jpeg', bytes: bytes(8), ...input,
+});
+
 describe('persistInboundAttachment (Core owns validation + storage)', () => {
   it('stores an allowed file and finalizes the canonical row', async () => {
     const outcome = await persistInboundAttachment(CONFIG, {
@@ -199,11 +208,8 @@ describe('persistInboundAttachment (Core owns validation + storage)', () => {
 
   it('a file whose row could not be written is not one that was stored', async () => {
     state.failUpdates = 2;
-    const outcome = await persistInboundAttachment(CONFIG, {
-      workspaceId: '11111111-1111-1111-1111-111111111111',
-      conversationId: 'conv-1', messageId: 'msg-1', fileId: 'f1', kind: 'photo', mimeType: 'image/jpeg', bytes: bytes(8),
-    });
-    expect(outcome).toMatchObject({ status: 'failed', error: 'attachment_row_update_failed' });
+    await expect(send()).rejects.toThrow('attachment_row_update_failed');
+    expect(state.attachmentRows).toMatchObject([{ status: 'failed' }]);
     expect(state.deleted).toEqual([state.attachmentRows[0].storage_path]);
   });
 
@@ -241,6 +247,11 @@ describe('persistInboundAttachment (Core owns validation + storage)', () => {
     expect(uploadFileMock).not.toHaveBeenCalled();
   });
 
+  it('rejects a file larger than its storage takes', async () => {
+    expect(await send({ bytes: bytes(20 * 1024 * 1024 + 1) })).toMatchObject({ status: 'failed', error: 'file_too_large' });
+    expect(uploadFileMock).not.toHaveBeenCalled();
+  });
+
   it('honours the SHARED storage_mb entitlement gate', async () => {
     state.gateAllow = false;
     const outcome = await persistInboundAttachment(CONFIG, {
@@ -258,20 +269,25 @@ describe('persistInboundAttachment (Core owns validation + storage)', () => {
     expect(uploadFileMock).not.toHaveBeenCalled();
   });
 
-  it('marks the row failed when the upload itself fails', async () => {
+  it('marks the row failed when the upload itself fails, and says so to who sent it', async () => {
     state.uploadOk = false;
-    const outcome = await persistInboundAttachment(CONFIG, {
-      workspaceId: '11111111-1111-1111-1111-111111111111',
-      conversationId: 'conv-1',
-      messageId: 'msg-1',
-      fileId: 'f1',
-      kind: 'photo',
-      mimeType: 'image/png',
-      bytes: bytes(10),
-    });
+    await expect(send()).rejects.toThrow('disk full');
+    expect(state.attachmentRows).toMatchObject([{ status: 'failed', error_message: 'disk full' }]);
+  });
 
-    expect(outcome.status).toBe('failed');
-    expect(state.attachmentRows[0].status).toBe('failed');
+  it.each([
+    ['the row could not be written', () => { state.insertError = { message: 'connection lost' }; }, 'attachment_row_insert_failed'],
+    ['the limit could not be read', () => { state.gateAllow = false; state.gateStatus = 503; }, 'usage_status_unavailable'],
+  ])('%s: nothing is decided about the file', async (_name, given, reason) => {
+    given();
+    await expect(send()).rejects.toThrow(reason);
+    expect(uploadFileMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['23503', '22P05'])('a file whose message cannot carry it is refused for good (%s)', async (code) => {
+    state.insertError = { code, message: 'refused' };
+    expect(await send()).toMatchObject({ status: 'failed', error: 'attachment_row_refused' });
+    expect(uploadFileMock).not.toHaveBeenCalled();
   });
 
   it('never leaks a bot token into a row or an outcome', async () => {
@@ -288,6 +304,58 @@ describe('persistInboundAttachment (Core owns validation + storage)', () => {
 
     const dump = JSON.stringify({ outcome, rows: state.attachmentRows });
     expect(dump).not.toContain(TOKEN);
+  });
+});
+
+describe('a file sent again', () => {
+  const keyOf = (call: number) => uploadFileMock.mock.calls[call][1].fileKey;
+
+  it('is answered from its row once it is stored', async () => {
+    const first = await send();
+    // The limit is not asked either: its bytes are counted already.
+    state.gateAllow = false;
+    expect(await send()).toEqual(first);
+    expect(uploadFileMock).toHaveBeenCalledTimes(1);
+    expect(state.attachmentRows).toHaveLength(1);
+  });
+
+  it('takes the row of the attempt that failed, and what that one left goes', async () => {
+    state.uploadOk = false;
+    await expect(send()).rejects.toThrow('disk full');
+    state.uploadOk = true;
+    const outcome = await send();
+    expect(outcome).toMatchObject({ status: 'stored', attachmentId: state.attachmentRows[0].id });
+    expect(state.attachmentRows).toMatchObject([{ status: 'uploaded', error_message: null, storage_path: keyOf(1) }]);
+    expect(state.deleted).toEqual([keyOf(0)]);
+  });
+
+  it('waits for the attempt that is still going on', async () => {
+    let done!: () => void;
+    uploadFileMock.mockImplementationOnce(() => new Promise((resolve) => { done = () => resolve({ success: true }); }));
+    const first = send();
+    await vi.waitFor(() => expect(uploadFileMock).toHaveBeenCalled());
+    const second = send();
+    done();
+    expect(await second).toEqual(await first);
+    expect(uploadFileMock).toHaveBeenCalledTimes(1);
+    expect(state.attachmentRows).toHaveLength(1);
+  });
+
+  it('is left to the process that took it over', async () => {
+    uploadFileMock.mockImplementationOnce(async () => {
+      Object.assign(state.attachmentRows[0], { storage_path: 'the-other-one', status: 'uploading' });
+      return { success: true };
+    });
+    await expect(send()).rejects.toThrow('attachment_row_update_failed');
+    expect(state.attachmentRows).toMatchObject([{ storage_path: 'the-other-one', status: 'uploading' }]);
+    expect(state.deleted).toEqual([keyOf(0)]);
+  });
+
+  it('is another file on another message, and another file of the same message', async () => {
+    await send();
+    await send({ messageId: 'msg-2' });
+    await send({ fileId: 'f2' });
+    expect(new Set(state.attachmentRows.map((row) => row.id)).size).toBe(3);
   });
 });
 

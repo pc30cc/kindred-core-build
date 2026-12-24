@@ -16,7 +16,8 @@ export interface StoredAttachment {
 
 /**
  * Marks the row `uploaded`; `provider` is the one the file went to. `gone`:
- * the row was deleted while the file was on its way. `failed`: it could not be
+ * the row was deleted while the file was on its way, or names another file by
+ * now (a channel's file sent again keeps its row). `failed`: it could not be
  * written, twice; the row still waits for its file, so the same upload may be
  * sent again. Either way the stored file is taken out again: a client that
  * tries again begins with a new row, and nothing would name this file.
@@ -31,6 +32,7 @@ export async function markAttachmentUploaded(
       ...(provider ? { storage_provider: provider } : {}),
     })
     .eq('id', row.id)
+    .eq('storage_path', row.storage_path)
     .select('id');
   let { data, error } = await write();
   if (error) ({ data, error } = await write());

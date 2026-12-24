@@ -14,9 +14,12 @@
  * an attachment. Only the bot-agnostic `file_id` is allowed in metadata.
  *
  * Failures are NON-FATAL: a media problem must never lose the already
- * inserted text message.
+ * inserted text message. A file that is refused for what it is ends there; one
+ * that could not be stored for the moment is sent here again by the worker, and
+ * a file sent again is one row, one object and counted once.
  */
 
+import * as crypto from 'node:crypto';
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { redactToken } from '../../../../shared/channels/redact.js';
@@ -24,10 +27,11 @@ import { requestProviderOperation, type ProviderOperation } from '../operations.
 import { uploadFile, resolveStorageConfig } from '../../storage/index.js';
 import { chatAttachmentKey } from '../../storage/keys.js';
 import { attachmentDisplayName, attachmentKeyName } from '../../attachmentFileName.js';
-import { markAttachmentUploaded } from '../../attachmentStored.js';
+import { markAttachmentUploaded, removeStoredFile, type StoredAttachment } from '../../attachmentStored.js';
 import { fileNameOfPath, inboundMediaType } from '../mediaType.js';
 import { requireLimit } from '../../../middleware/featureGating.js';
 import { usageFnForLimit } from '../../billing/usageResolvers.js';
+import { isRefusedForItsValues } from '../../../lib/refusedValues.js';
 
 export type TelegramInboundAttachment = {
   fileId: string;
@@ -78,7 +82,7 @@ function buildStoragePath(workspaceId: string, fileName: string, mime: string): 
 async function checkStorageQuota(
   config: ServerConfig,
   workspaceId: string,
-): Promise<{ allowed: boolean; reason?: string }> {
+): Promise<{ allowed: boolean; status?: number; reason?: string }> {
   const limitMw = requireLimit('storage_mb', usageFnForLimit('storage_mb'));
   // The middleware is written for Express; this drives it with the smallest
   // request/response shape it actually touches.
@@ -95,7 +99,7 @@ async function checkStorageQuota(
     res as unknown as Parameters<typeof limitMw>[1],
     () => { allowed = true; },
   );
-  return allowed ? { allowed: true } : { allowed: false, reason: reason || 'storage_mb limit reached' };
+  return allowed ? { allowed: true } : { allowed: false, status, reason: reason || 'storage_mb limit reached' };
 }
 
 export type TelegramMediaIngestInput = {
@@ -158,61 +162,142 @@ export async function requestTelegramMediaFetch(
   }
 }
 
+/** A file a customer sent, as the worker hands it over. */
+type InboundFile = {
+  workspaceId: string;
+  conversationId: string;
+  messageId: string;
+  fileId: string;
+  kind: string;
+  fileName?: string | null;
+  mimeType?: string | null;
+  filePath?: string | null;
+  bytes: Buffer;
+};
+
+/** The file, or what it was sent with, is refused: it would be every time. */
+class FileRefusedError extends Error {}
+
+/** The row id of a file: one per message and provider file, so a file sent here again meets its own row. */
+function inboundAttachmentId({ workspaceId, messageId, fileId }: InboundFile): string {
+  const b = crypto.createHash('sha256')
+    .update(JSON.stringify(['channel-file', workspaceId, messageId, fileId]))
+    .digest()
+    .subarray(0, 16);
+  b[6] = (b[6] & 0x0f) | 0x80; // version 8: an id of our own making (RFC 9562)
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const hex = b.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** The files this process is storing right now, by the id of their row. */
+const underWay = new Map<string, Promise<TelegramMediaOutcome>>();
+
 /**
- * Persists ONE attachment delivered by the worker. Never throws: the caller
- * gets an outcome it can safely write into message metadata.
+ * Persists ONE attachment delivered by the worker, once however often it is
+ * sent: a file that is stored is answered from its row, and one that is still
+ * being stored (the worker stopped waiting for it) is waited for.
+ *
+ * `failed` is a file that is refused, for good. Throws, with a redacted reason,
+ * when it could not be stored for the moment: the same file may be sent again.
  */
-export async function persistInboundAttachment(
-  config: ServerConfig,
-  input: {
-    workspaceId: string;
-    conversationId: string;
-    messageId: string;
-    fileId: string;
-    kind: string;
-    fileName?: string | null;
-    mimeType?: string | null;
-    filePath?: string | null;
-    bytes: Buffer;
-  },
-): Promise<TelegramMediaOutcome> {
-  const sb = getServiceClient(config);
+export function persistInboundAttachment(config: ServerConfig, input: InboundFile): Promise<TelegramMediaOutcome> {
+  const id = inboundAttachmentId(input);
+  let run = underWay.get(id);
+  if (!run) {
+    run = storeInboundFile(config, input, id).finally(() => underWay.delete(id));
+    underWay.set(id, run);
+  }
+  return run;
+}
+
+async function storeInboundFile(config: ServerConfig, input: InboundFile, attachmentId: string): Promise<TelegramMediaOutcome> {
+  const attachments = () => getServiceClient(config).from('conversation_attachments');
+  const stored = (row: { file_name: string; mime_type: string; size_bytes: number }): TelegramMediaOutcome => ({
+    fileId: input.fileId,
+    kind: input.kind,
+    status: 'stored',
+    attachmentId,
+    fileName: row.file_name,
+    mimeType: row.mime_type,
+    sizeBytes: Number(row.size_bytes),
+  });
+  /** The row, once it names the file of this run. */
+  let ours: StoredAttachment | null = null;
   try {
-    if (input.bytes.byteLength > HARD_MAX_BYTES) throw new Error('file_too_large');
+    if (input.bytes.byteLength > HARD_MAX_BYTES) throw new FileRefusedError('file_too_large');
 
     const mimeType = inboundMediaType({ ...input, declared: input.mimeType });
-    if (!ALLOWED_MIMES.has(mimeType)) throw new Error(`mime_type_not_allowed:${mimeType}`);
+    if (!ALLOWED_MIMES.has(mimeType)) throw new FileRefusedError(`mime_type_not_allowed:${mimeType}`);
 
-    // Same storage_mb entitlement gate as the HTTP upload routes.
-    const quota = await checkStorageQuota(config, input.workspaceId);
-    if (!quota.allowed) throw new Error(quota.reason || 'storage_mb_limit_reached');
+    const { data, error: readError } = await attachments()
+      .select('id, workspace_id, storage_path, file_name, mime_type, size_bytes, status')
+      .eq('id', attachmentId)
+      .eq('workspace_id', input.workspaceId)
+      .maybeSingle();
+    if (readError) throw new Error('attachment_row_read_failed');
+    const known = data as (StoredAttachment & { file_name: string; mime_type: string; size_bytes: number; status: string }) | null;
+    if (known && (known.status === 'uploaded' || known.status === 'attached')) return stored(known);
+
+    const storageConfig = await resolveStorageConfig(config, input.workspaceId);
+    const maxMB = storageConfig?.maxFileSizeMB;
+    if (maxMB && input.bytes.byteLength > maxMB * 1024 * 1024) throw new FileRefusedError('file_too_large');
 
     const fileName = attachmentDisplayName(input.fileName || fileNameOfPath(input.filePath) || input.kind, mimeType);
     const storagePath = buildStoragePath(input.workspaceId, fileName, mimeType);
+    const file = {
+      storage_provider: storageConfig?.provider || 'local',
+      storage_path: storagePath,
+      file_name: fileName,
+      mime_type: mimeType,
+      size_bytes: input.bytes.byteLength,
+      status: 'uploading',
+      error_message: null,
+    };
 
-    const storageConfig = await resolveStorageConfig(config, input.workspaceId);
-    const providerName = storageConfig?.provider || 'local';
+    if (known) {
+      // An earlier run ended before the file was stored, or still goes on in a
+      // process that is being replaced: the row is this run's from here on.
+      // Whatever the earlier one left is taken out first, so that the limit
+      // below does not count it, and one that still goes on takes out its own.
+      const { data: taken, error } = await attachments()
+        .update(file)
+        .eq('id', attachmentId)
+        .eq('storage_path', known.storage_path)
+        .in('status', ['uploading', 'failed'])
+        .select('id');
+      if (error || !taken?.length) throw new Error('attachment_row_update_failed');
+      ours = { id: attachmentId, workspace_id: input.workspaceId, storage_path: storagePath };
+      await removeStoredFile(config, known);
+    }
 
-    // Reserve the canonical row exactly like the widget/operator path.
-    const { data: row, error: insertError } = await sb
-      .from('conversation_attachments')
-      .insert({
-        workspace_id: input.workspaceId,
-        conversation_id: input.conversationId,
-        message_id: input.messageId,
-        storage_provider: providerName,
-        storage_path: storagePath,
-        file_name: fileName,
-        mime_type: mimeType,
-        size_bytes: input.bytes.byteLength,
-        uploaded_by_type: 'contact',
-        uploaded_by_id: null,
-        status: 'uploading',
-      })
-      .select('id')
-      .single();
-    if (insertError || !row) throw new Error('attachment_row_insert_failed');
-    const attachmentId = (row as { id: string }).id;
+    // Same storage_mb entitlement gate as the HTTP upload routes. A limit that
+    // could not be read (503) says nothing about the file.
+    const quota = await checkStorageQuota(config, input.workspaceId);
+    if (!quota.allowed) {
+      const reason = quota.reason || 'storage_mb_limit_reached';
+      throw quota.status === 403 ? new FileRefusedError(reason) : new Error(reason);
+    }
+
+    if (!ours) {
+      // Reserve the canonical row exactly like the widget/operator path.
+      const { data: row, error } = await attachments()
+        .insert({
+          id: attachmentId,
+          workspace_id: input.workspaceId,
+          conversation_id: input.conversationId,
+          message_id: input.messageId,
+          uploaded_by_type: 'contact',
+          uploaded_by_id: null,
+          ...file,
+        })
+        .select('id')
+        .single();
+      // 23503: the message, or its conversation, is no longer there.
+      if (error && (isRefusedForItsValues(error) || error.code === '23503')) throw new FileRefusedError('attachment_row_refused');
+      if (error || !row) throw new Error('attachment_row_insert_failed');
+      ours = { id: attachmentId, workspace_id: input.workspaceId, storage_path: storagePath };
+    }
 
     const uploadResult = await uploadFile(config, {
       workspaceId: input.workspaceId,
@@ -220,39 +305,28 @@ export async function persistInboundAttachment(
       data: input.bytes,
       contentType: mimeType,
     });
+    if (!uploadResult.success) throw new Error(uploadResult.error || 'upload_failed');
 
-    if (!uploadResult.success) {
-      await sb
-        .from('conversation_attachments')
-        .update({ status: 'failed', error_message: (uploadResult.error || 'upload_failed').slice(0, 200) })
-        .eq('id', attachmentId);
-      throw new Error(uploadResult.error || 'upload_failed');
-    }
-
-    const recorded = await markAttachmentUploaded(
-      config, { id: attachmentId, workspace_id: input.workspaceId, storage_path: storagePath }, uploadResult.provider,
-    );
+    const recorded = await markAttachmentUploaded(config, ours, uploadResult.provider);
     if (recorded !== 'uploaded') throw new Error('attachment_row_update_failed');
-
-    return {
-      fileId: input.fileId,
-      kind: input.kind,
-      status: 'stored',
-      attachmentId,
-      fileName,
-      mimeType,
-      sizeBytes: input.bytes.byteLength,
-    };
+    return stored(file);
   } catch (err) {
     const reason = redactToken(err instanceof Error ? err.message : String(err)).slice(0, 200);
-    console.warn('[telegram-media] attachment rejected:', reason);
-    return { fileId: input.fileId, kind: input.kind, status: 'failed', error: reason };
+    if (ours) {
+      await attachments().update({ status: 'failed', error_message: reason }).eq('id', ours.id).eq('storage_path', ours.storage_path);
+    }
+    if (err instanceof FileRefusedError) {
+      console.warn('[telegram-media] attachment rejected:', reason);
+      return { fileId: input.fileId, kind: input.kind, status: 'failed', error: reason };
+    }
+    throw new Error(reason);
   }
 }
 
 /**
  * Merges the worker's outcomes into the message metadata, replacing the
- * `pending` placeholders written when the fetch was queued.
+ * `pending` placeholders written when the fetch was queued. Throws when they
+ * could not be written: the worker reports them again.
  */
 export async function recordMediaOutcomes(
   config: ServerConfig,
@@ -260,11 +334,12 @@ export async function recordMediaOutcomes(
   outcomes: TelegramMediaOutcome[],
 ): Promise<void> {
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error: readError } = await sb
     .from('conversation_messages')
     .select('id, metadata')
     .eq('id', messageId)
     .maybeSingle();
+  if (readError) throw new Error(`media outcomes not recorded: ${readError.message}`);
   if (!data) return;
 
   const metadata = { ...(((data as { metadata?: unknown }).metadata ?? {}) as Record<string, unknown>) };
@@ -275,7 +350,8 @@ export async function recordMediaOutcomes(
   for (const outcome of outcomes) byFileId.set(outcome.fileId, outcome);
   metadata.attachments = Array.from(byFileId.values());
 
-  await sb.from('conversation_messages').update({ metadata }).eq('id', messageId);
+  const { error } = await sb.from('conversation_messages').update({ metadata }).eq('id', messageId);
+  if (error) throw new Error(`media outcomes not recorded: ${error.message}`);
 }
 
 /**

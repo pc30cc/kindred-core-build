@@ -1776,7 +1776,10 @@ async function applyOperationFailure(
             status: 'failed' as const,
             error: failure.errorCode,
           };
-        }));
+        })).catch((err: Error) => {
+          // The job is over and says so once: its operation is closed anyway.
+          console.error('[internal-channels]', err.message);
+        });
       }
       break;
     }
@@ -1794,7 +1797,9 @@ async function applyOperationFailure(
  *
  * The Worker downloaded the file (Core cannot); Core validates size/mime,
  * enforces the storage entitlement and persists it. Metadata travels in the
- * query string so the body stays a pure binary stream.
+ * query string so the body stays a pure binary stream. An `outcome` is final;
+ * a file that could not be stored for the moment is a 500, and may be sent
+ * again without being stored twice.
  */
 internalChannelsRouter.post(
   '/media-ingest',
@@ -1836,7 +1841,7 @@ internalChannelsRouter.post(
       res.json({ ok: true, outcome });
     } catch (err) {
       console.error('[internal-channels] media-ingest failed:', err);
-      res.status(500).json({ error: 'media_ingest_failed' });
+      res.status(500).json({ error: 'media_ingest_failed', details: (err as Error).message?.slice(0, 200) });
     }
   },
 );

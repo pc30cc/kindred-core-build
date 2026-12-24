@@ -142,3 +142,12 @@ describe('finishing the connect from the page', () => {
     expect(connections()).toEqual([]);
   });
 });
+
+it('an answer names the fault in its own words; the vendor\'s stay in the log', async () => {
+  const state = await start();
+  vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ error: 'invalid_client', error_description: 'vendor words' }), { status: 401 }));
+  const res = await request(app).post(`/api/seo/${WS}/gsc/oauth/complete`).send({ state, code: 'code' });
+  expect(res.body).toMatchObject({ error: 'gsc_auth_failed', message: expect.any(String) });
+  expect(res.text).not.toMatch(/googleapis|vendor words|detail/);
+  expect(vi.mocked(console.error).mock.calls.flat().join(' ')).toContain('vendor words');
+});

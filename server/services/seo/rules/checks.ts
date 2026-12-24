@@ -423,15 +423,15 @@ const sitemapErrors: Rule = ({ sitemaps }) => {
   });
 };
 
-const sitemapCoverageGap: Rule = ({ crawledButMissingFromSitemapCount }) => {
-  if (crawledButMissingFromSitemapCount <= 0) return [];
-  return [{
+const sitemapCoverageGap: Rule = ({ pages, crawledButMissingFromSitemap }) => {
+  const urlOf = new Map(pages.map((p) => [p.normalizedUrl, p.url]));
+  return issue({
     issueType: 'sitemap_coverage_gap', category: 'sitemap', severity: 'info',
     title: 'Crawled pages missing from sitemap',
-    description: `${crawledButMissingFromSitemapCount} page(s) reachable by crawling this site were not found in any discovered sitemap.`,
+    description: `${crawledButMissingFromSitemap.length} page(s) reachable by crawling this site were not found in any discovered sitemap.`,
     recommendation: 'Add these URLs to the sitemap so search engines can discover them directly.',
-    affectedUrls: [],
-  }];
+    affectedUrls: crawledButMissingFromSitemap.map((u) => urlOf.get(u) ?? u),
+  });
 };
 
 const sitemapContainsNonIndexable: Rule = ({ pages, sitemapUrls }) => {

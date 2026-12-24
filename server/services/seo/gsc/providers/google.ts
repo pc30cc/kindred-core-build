@@ -50,7 +50,7 @@ export interface GoogleSiteEntry {
 
 /** Google's two error envelopes: the token endpoint's flat one, and every resource API's. */
 type GoogleErrorBody = { error?: unknown; error_description?: unknown };
-type GoogleApiErrorBody = { error?: { message?: string; status?: string } };
+type GoogleApiErrorBody = { error?: { message?: string; status?: string; errors?: Array<{ reason?: string }> } };
 
 async function requestJson(
   url: string,
@@ -99,6 +99,14 @@ async function requestJson(
       // reconnect with the right checkbox ticked can fix it.
       if (/insufficient authentication scopes|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(reasonText)) {
         throw new GscError('gsc_insufficient_scope', undefined, detail);
+      }
+      // The account is fine and this one property is not its to read: listed
+      // without being verified, or a permission taken back in Search Console.
+      // Any other 403 (the API switched off, a quota) says a reason of its own.
+      const reasons = (body as GoogleApiErrorBody)?.error?.errors;
+      if (res.status === 403 && url.startsWith(`${WEBMASTERS_API_BASE}/sites/`)
+        && (/sufficient permission for site/i.test(reasonText) || (Array.isArray(reasons) && reasons[0]?.reason === 'forbidden'))) {
+        throw new GscError('gsc_property_forbidden', undefined, detail);
       }
       throw new GscError('gsc_auth_failed', undefined, detail);
     }

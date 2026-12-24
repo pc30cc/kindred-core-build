@@ -80,6 +80,7 @@ import {
 
 import { recordSmartEvent } from '../services/widget/smartEngagement.js';
 import { evaluateAiProactiveNudge } from '../services/widget/aiNudge/evaluate.js';
+import { isListedCrawler } from '../services/botAnalytics/signatures.js';
 import {
   touchVisitorLiveness,
   VISITOR_LIVENESS_NAVIGATION_ONLY_MS,
@@ -694,6 +695,7 @@ widgetRouter.post('/smart/event', widgetRateLimit('default'), async (req: Reques
 
   const parsed = smartEventSchema.safeParse(req.body || {});
   if (!parsed.success) return res.status(400).json({ error: 'invalid_payload' });
+  if (isListedCrawler(req.get('user-agent'))) return res.json({ ok: true });
 
   try {
     const supabase = getServiceClient(config);
@@ -783,6 +785,7 @@ widgetRouter.post('/nudge/evaluate', widgetRateLimit('nudge'), async (req: Reque
   const workspaceId = resolveWorkspaceId(req, res, req.body?.workspace_id);
   if (res.headersSent) return;
   if (!workspaceId) return res.status(400).json({ error: 'workspace_id required' });
+  if (isListedCrawler(req.get('user-agent'))) return res.json({ decision: 'suppress' });
 
   const parsed = nudgeEvaluateSchema.safeParse(req.body || {});
   if (!parsed.success) return res.json({ decision: 'suppress' }); // fail closed, never surface schema errors to the page
@@ -3087,6 +3090,8 @@ widgetRouter.post('/track', widgetRateLimit('default'), async (req: Request, res
   const workspaceId = resolveWorkspaceId(req, res, req.body?.workspace_id);
   if (res.headersSent) return;
   if (!workspaceId) return res.status(400).json({ error: 'workspace_id required' });
+  // A crawler that runs the page's scripts is no visit and nobody online.
+  if (isListedCrawler(req.get('user-agent'))) return res.json({ ok: true, tracked: false });
 
   const supabase = getServiceClient(config);
   const {
@@ -3408,6 +3413,7 @@ widgetRouter.post('/event', widgetRateLimit('default'), async (req: Request, res
   if (typeof event_name !== 'string' || !event_name.trim()) {
     return res.status(400).json({ error: 'event_name required' });
   }
+  if (isListedCrawler(req.get('user-agent'))) return res.json({ ok: true, tracked: false });
 
   try {
     // P-01: nothing while consent is asked for (the workspace, or the

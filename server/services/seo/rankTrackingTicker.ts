@@ -68,7 +68,9 @@ export interface DueKeywordRow {
 export type RankCheckOutcome =
   | { outcome: 'checked' | RankTrackingRefusal }
   /** Asked for within the interval already, under this or an earlier row. */
-  | { outcome: 'checked_recently'; retryAfterSeconds: number };
+  | { outcome: 'checked_recently'; retryAfterSeconds: number }
+  /** Never asked for, but the website has asked for as many keywords as its plan tracks within the interval. */
+  | { outcome: 'site_checks_used'; retryAfterSeconds: number };
 
 /**
  * Read-only gates, checked BEFORE the lease. The lease is a database write
@@ -149,7 +151,7 @@ async function runOnce(config: ServerConfig): Promise<void> {
         const result = await checkOneKeyword(config, row);
         if (result.outcome === 'checked') {
           checked++;
-        } else if (result.outcome === 'checked_recently') {
+        } else if (result.outcome === 'checked_recently' || result.outcome === 'site_checks_used') {
           await sb.from('seo_tracked_keywords').update({ next_check_at: inHours(result.retryAfterSeconds / 3600) }).eq('id', row.id);
         } else {
           notInPlan++;
@@ -209,7 +211,9 @@ export async function checkOneKeyword(
     cooldownHours: opts.manual ? MANUAL_RANK_CHECK_COOLDOWN_HOURS : limits.seo_rank_tracking_check_frequency_hours,
     maxPerCooldown: opts.manual || !row.last_checked_at ? limits.seo_rank_tracking_max_keywords : undefined,
   });
-  if (wait > 0) return { outcome: 'checked_recently', retryAfterSeconds: wait };
+  if (wait.seconds > 0) {
+    return { outcome: wait.clock === 'site' ? 'site_checks_used' : 'checked_recently', retryAfterSeconds: wait.seconds };
+  }
 
   const { provider, result } = await checkKeywordRank(config, {
     keyword: row.keyword,

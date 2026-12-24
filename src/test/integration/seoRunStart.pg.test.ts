@@ -10,6 +10,8 @@
  *   · a run ends with its job, whoever ends it, so its place is free (416e);
  *   · a Site Explorer domain waits for the plan's interval in every lookup;
  *   · a website removed and added again keeps the clock of its last run;
+ *   · a run that failed on our side or the vendor's holds the next one back for
+ *     an hour at most, any other for the plan's cooldown (441);
  *   · keywords added together stay within the plan's number;
  *   · a keyword removed and added again keeps the clock of its last check;
  *   · the scheduled check asks the vendor only about keywords the plan in
@@ -277,6 +279,70 @@ suite('SEO runs and keyword checks within the plan', () => {
     await expect(seo_backlink_scan()).resolves.toMatchObject({ website_id: site });
   });
 
+  it('a run that failed on our side holds the next one back for an hour, any other for the plan\'s cooldown', async () => {
+    for (const key of ['seo_crawl_frequency_hours', 'seo_backlinks_scan_frequency_hours', 'seo_keywords_lookup_frequency_hours', 'seo_performance_audit_frequency_hours']) await limit(key, 168);
+    for (const key of ['seo_workspace_concurrent_jobs', 'seo_site_concurrent_jobs', 'seo_backlinks_workspace_concurrent_scans', 'seo_keywords_workspace_concurrent_runs']) await limit(key, -1);
+    const audited = await (await starts()).seo_crawl();
+    await q(`UPDATE public.seo_crawls SET status = 'completed', created_at = now() - interval '30 days' WHERE id = $1`, [audited.id]);
+    await q(`UPDATE public.background_jobs SET status = 'completed', created_at = now() - interval '30 days' WHERE id = $1`, [audited.job_id]);
+    const all = await starts(audited.id);
+    const hoursLeft = async (kind: string): Promise<number> => {
+      const refusal = await all[kind]().then(() => ({ retryAfterSeconds: 0 }), (e: unknown) => e as { retryAfterSeconds: number });
+      return refusal.retryAfterSeconds / 3600;
+    };
+    for (const [kind, table, ours, theirs] of [
+      ['seo_crawl', 'seo_crawls', 'internal_error', 'dns_failure'],
+      ['seo_backlink_scan', 'seo_backlink_scans', 'backlinks_insufficient_credit', 'backlinks_invalid_target'],
+      ['seo_keyword_research', 'seo_keyword_research_runs', 'keywords_provider_error', 'keywords_invalid_input'],
+      ['seo_performance_audit', 'seo_performance_audits', 'performance_rate_limited', 'performance_invalid_target'],
+    ]) {
+      const run = await all[kind]();
+      const ended = async (status: string, category: string | null, ago: string) => {
+        await q(`UPDATE public.${table} SET status = $2, error_category = $3, created_at = now() - $4::interval WHERE id = $1`, [run.id, status, category, ago]);
+        await q(`UPDATE public.background_jobs SET status = $2, error_category = $3, created_at = now() - $4::interval WHERE id = $1`, [run.job_id, status, category, ago]);
+      };
+      await ended('failed', ours, '10 minutes');
+      expect(await hoursLeft(kind), kind).toBeCloseTo(50 / 60, 1);
+      for (const [status, category] of [['failed', theirs], ['cancelled', null], ['completed', null], ['completed', ours]] as const) {
+        await ended(status, category, '10 minutes');
+        expect(await hoursLeft(kind), `${kind} ${status}`).toBeCloseTo(168 - 10 / 60, 1);
+      }
+      // A run made before the failed one keeps its own clock.
+      await ended('failed', ours, '2 hours');
+      const again = await all[kind]();
+      await q(`UPDATE public.${table} SET status = 'completed', created_at = now() - interval '100 hours' WHERE id = $1`, [again.id]);
+      await q(`UPDATE public.background_jobs SET status = 'completed', created_at = now() - interval '100 hours' WHERE id = $1`, [again.job_id]);
+      expect(await hoursLeft(kind), kind).toBeCloseTo(68, 1);
+    }
+  });
+
+  it('a cooldown shorter than an hour stays as it is after a failure on our side', async () => {
+    const run = { workspace_id: ws, website_id: site, target_url: 'https://site.test', provider: 'dataforseo', max_backlinks: 10 };
+    const start = async () => (await one(`SELECT public.seo_run_start('seo_backlink_scan', $1, 'site.test', NULL, NULL, 0.5) AS v`, [JSON.stringify(run)])).v as Row;
+    await start();
+    await q(`UPDATE public.seo_backlink_scans SET status = 'failed', error_category = 'internal_error' WHERE workspace_id = $1`, [ws]);
+    expect(Number((await start()).retry_after_seconds)).toBeLessThanOrEqual(1800);
+  });
+
+  it('the job of a removed website is read by its own error', async () => {
+    await limit('seo_backlinks_scan_frequency_hours', 168);
+    await limit('seo_backlinks_workspace_concurrent_scans', 5);
+    const { seo_backlink_scan } = await starts();
+    const { job_id } = await seo_backlink_scan();
+    await q(`DELETE FROM public.workspace_domains WHERE id = $1`, [site]);
+    site = await addSite();
+    for (const [category, message, hours] of [
+      ['backlinks_timeout', 'timed out', 1],
+      ['limit_exceeded', 'max_attempts_exceeded', 1],
+      ['backlinks_invalid_target', 'no such site', 168],
+    ] as const) {
+      await q(`UPDATE public.background_jobs SET status = 'failed', error_category = $2, error_message = $3 WHERE id = $1`, [job_id, category, message]);
+      const refusal = await seo_backlink_scan().catch((e: unknown) => e as { reason: string; retryAfterSeconds: number });
+      expect(refusal, category).toMatchObject({ reason: 'frequency_limit' });
+      expect((refusal as { retryAfterSeconds: number }).retryAfterSeconds / 3600, category).toBeCloseTo(hours, 1);
+    }
+  });
+
   it('a start that cannot be written leaves no job behind', async () => {
     const start = (run: Row, kind = 'seo_backlink_scan') => q(
       `SELECT public.seo_run_start($1, $2, 'site.test', NULL, NULL, 0)`, [kind, JSON.stringify(run)]);
@@ -292,8 +358,9 @@ suite('SEO runs and keyword checks within the plan', () => {
   });
 
   it('only the backend may call the functions and read the times, and the file may run twice', async () => {
-    const sql = readFileSync(resolve(process.cwd(), 'database/migrations/390c_seo_runs_start_in_one_step.sql'), 'utf8');
-    await q(sql);
+    for (const file of ['390c_seo_runs_start_in_one_step.sql', '441_seo_failed_runs_wait_an_hour.sql']) {
+      await q(readFileSync(resolve(process.cwd(), 'database/migrations', file), 'utf8'));
+    }
     for (const signature of ['seo_run_start(text, jsonb, text, integer, integer, numeric)', 'seo_tracked_keyword_add(uuid, uuid, text, text, uuid, integer)']) {
       expect(await one(`SELECT has_function_privilege('service_role', $1, 'EXECUTE') AS backend, has_function_privilege('authenticated', $1, 'EXECUTE') AS member,
                                has_function_privilege('anon', $1, 'EXECUTE') AS anyone`, [`public.${signature}`])).toEqual({ backend: true, member: false, anyone: false });
@@ -374,7 +441,8 @@ suite('SEO runs and keyword checks within the plan', () => {
     const { checkTrackedKeywordNow, removeTrackedKeyword } = await ranks();
     for (const keyword of ['a', 'b', 'c']) {
       const id = await track(keyword);
-      if (keyword === 'c') await expect(checkTrackedKeywordNow(config, ws, id)).rejects.toMatchObject({ reason: 'frequency_limit' });
+      // Never asked for itself: it is the website's checks that are used.
+      if (keyword === 'c') await expect(checkTrackedKeywordNow(config, ws, id)).rejects.toMatchObject({ reason: 'site_checks_used', retryAfterSeconds: expect.any(Number) });
       else await checkTrackedKeywordNow(config, ws, id);
       await removeTrackedKeyword(config, ws, id);
     }

@@ -34,6 +34,7 @@ import { takeNewVisitorSession, readWidgetToken, verifySessionToken } from '../s
 import { readVisitorCookie } from '../services/widget/visitorIdentity.js';
 import { canonicalWorkspaceId } from '../lib/workspaceId.js';
 import { recordVisitorPageView } from '../services/webAnalytics/pageViews.js';
+import { isListedCrawler } from '../services/botAnalytics/signatures.js';
 import { upsertVisitorPresence } from '../services/widget/crossWidgetIdentity.js';
 import { isConversationId } from '../services/conversationIds.js';
 import { contactLockedBody, lockedContactsOf } from '../services/contactChatLocks.js';
@@ -84,6 +85,9 @@ visitorRouter.post('/track', async (req: Request, res: Response) => {
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid tracking data', details: parsed.error.flatten().fieldErrors });
   }
+
+  // The same rule as POST /api/widget/track: a named crawler is no visitor.
+  if (isListedCrawler(req.get('user-agent'))) return res.json({ ok: true, tracked: false });
 
   const data = parsed.data;
   const supabase = getServiceClient(config);

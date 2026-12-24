@@ -37,9 +37,11 @@ import {
 } from '@/hooks/useSeo';
 import { SeoApiError, type SeoExplorerBacklinkScan } from '@/lib/seo-api';
 import { GradientStatCard } from './SeoPage';
-import { BacklinksCoverageNote, SearchMarketNote } from './SeoDataNotes';
+import { BacklinksCoverageNote, KeywordsCoverageNote, SearchMarketNote } from './SeoDataNotes';
+import { runFailureText } from './runFailure';
 import { findSection, findLeaf } from './seoNavTree';
 import { prettyUrl } from '@/lib/prettyUrl';
+import { ADDRESS } from './address';
 import { unread } from './unread';
 
 function explorerErrorMessage(err: unknown, t: (k: TranslationKey) => string): string {
@@ -50,15 +52,6 @@ function explorerErrorMessage(err: unknown, t: (k: TranslationKey) => string): s
     if (translated !== key) return translated;
   }
   return t('seo.explorer.errors.generic');
-}
-
-/** Why a lookup failed: the vendor's own reason, or the general text for a failure on our side. */
-function failedLookupMessage(
-  scan: { error_message: string | null; error_category: string | null },
-  t: (k: TranslationKey) => string,
-): string {
-  const reason = scan.error_category === 'internal_error' ? null : scan.error_message;
-  return reason || t('seo.explorer.errors.generic');
 }
 
 function formatCompact(v: number): string {
@@ -175,7 +168,7 @@ function DomainHeading({ domain }: { domain: string }) {
   return (
     <div className="flex items-center gap-2">
       <Globe2 className="h-4 w-4 text-muted-foreground" />
-      <h2 className="truncate text-base font-semibold">{domain}</h2>
+      <h2 {...ADDRESS} className="truncate text-base font-semibold">{domain}</h2>
       <a
         href={`https://${domain}`}
         target="_blank"
@@ -254,7 +247,7 @@ function ExplorerOverview({ workspaceId, domain }: { workspaceId: string; domain
         <GradientStatCard icon={TrendingUp} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={keywordScan?.status === 'completed' ? formatCompact(keywordScan.total_traffic_estimate ?? 0) : '—'} label={t('seo.explorer.stat.trafficEstimate')} />
       </div>
       {backlinkScan?.status === 'completed' && <BacklinksCoverageNote scan={backlinkScan} />}
-      {keywordScan?.status === 'completed' && <SearchMarketNote />}
+      {keywordScan?.status === 'completed' && <><KeywordsCoverageNote scan={keywordScan} /><SearchMarketNote /></>}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
@@ -283,7 +276,7 @@ function ExplorerOverview({ workspaceId, domain }: { workspaceId: string; domain
                 <Row label={t('seo.explorer.stat.new')} value={formatCompact(backlinkScan.new_backlinks ?? 0)} />
               </div>
             ) : (
-              <p className="text-sm text-destructive">{failedLookupMessage(backlinkScan, t)}</p>
+              <p className="text-sm text-destructive">{runFailureText(t, backlinkScan)}</p>
             )}
           </CardContent>
         </Card>
@@ -314,7 +307,7 @@ function ExplorerOverview({ workspaceId, domain }: { workspaceId: string; domain
                 <Row label={t('seo.explorer.stat.trafficEstimate')} value={formatCompact(keywordScan.total_traffic_estimate ?? 0)} />
               </div>
             ) : (
-              <p className="text-sm text-destructive">{failedLookupMessage(keywordScan, t)}</p>
+              <p className="text-sm text-destructive">{runFailureText(t, keywordScan)}</p>
             )}
           </CardContent>
         </Card>
@@ -342,10 +335,10 @@ function LinkTypeDonut({ dofollow, nofollow }: { dofollow: number; nofollow: num
   const total = dofollow + nofollow;
   const data = useMemo(
     () => [
-      { key: 'dofollow', value: dofollow, label: 'dofollow' },
-      { key: 'nofollow', value: nofollow, label: 'nofollow' },
+      { key: 'dofollow', value: dofollow, label: t('seo.backlinks.dofollow') },
+      { key: 'nofollow', value: nofollow, label: t('seo.backlinks.nofollow') },
     ].filter((d) => d.value > 0),
-    [dofollow, nofollow],
+    [t, dofollow, nofollow],
   );
   const dofollowPct = total > 0 ? Math.round((dofollow / total) * 100) : 0;
 
@@ -356,7 +349,7 @@ function LinkTypeDonut({ dofollow, nofollow }: { dofollow: number; nofollow: num
       </CardHeader>
       <CardContent>
         {total === 0 ? (
-          <p className="py-8 text-center text-xs text-muted-foreground">{t('seo.gsc.empty.noData')}</p>
+          <p className="py-8 text-center text-xs text-muted-foreground">{t('seo.explorer.noData')}</p>
         ) : art ? (
           <ArtDonut
             className="py-2"
@@ -386,14 +379,14 @@ function LinkTypeDonut({ dofollow, nofollow }: { dofollow: number; nofollow: num
             </div>
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
               <span className="text-xl font-bold tabular-nums">{dofollowPct}%</span>
-              <span className="text-[10px] text-muted-foreground">dofollow</span>
+              <span className="text-[10px] text-muted-foreground">{t('seo.backlinks.dofollow')}</span>
             </div>
           </div>
         )}
         {!art && (
         <div className="mt-2 flex items-center justify-center gap-4 text-xs text-muted-foreground">
           <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-primary" />{t('seo.explorer.stat.dofollow')}</span>
-          <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-slate-400" />nofollow</span>
+          <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-slate-400" />{t('seo.backlinks.nofollow')}</span>
         </div>
         )}
       </CardContent>
@@ -436,7 +429,7 @@ function ExplorerBacklinksView({ workspaceId, domain }: { workspaceId: string; d
       ) : scan.status !== 'completed' && scan.status !== 'failed' && scan.status !== 'cancelled' ? (
         <ExplorerScanProgress progressStage={scan.progress_stage} />
       ) : scan.status !== 'completed' ? (
-        <p className="text-sm text-destructive">{failedLookupMessage(scan, t)}</p>
+        <p className="text-sm text-destructive">{runFailureText(t, scan)}</p>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -472,7 +465,7 @@ function ExplorerBacklinksView({ workspaceId, domain }: { workspaceId: string; d
               {resultsQuery.isLoading ? (
                 <SkeletonTable rows={8} columns={4} />
               ) : (resultsQuery.data?.backlinks.length || 0) === 0 ? (
-                <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.gsc.empty.noData')}</p>
+                <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.explorer.noData')}</p>
               ) : (
                 <Table>
                   <TableHeader>
@@ -486,14 +479,14 @@ function ExplorerBacklinksView({ workspaceId, domain }: { workspaceId: string; d
                   <TableBody>
                     {(resultsQuery.data?.backlinks || []).map((b) => (
                       <TableRow key={b.id}>
-                        <TableCell className="max-w-[280px] truncate font-medium" title={prettyUrl(b.source_url)}>
+                        <TableCell {...ADDRESS} className="max-w-[280px] truncate font-medium rtl:text-end" title={prettyUrl(b.source_url)}>
                           <a href={b.source_url} target="_blank" rel="noreferrer" className="hover:underline">{b.source_domain}</a>
                         </TableCell>
                         <TableCell className="max-w-[240px] truncate text-muted-foreground">{b.anchor_text || '—'}</TableCell>
                         <TableCell className="text-end tabular-nums">{b.domain_rank ?? '—'}</TableCell>
                         <TableCell className="text-end">
                           <Badge variant={b.is_dofollow ? 'default' : 'outline'} className="text-[10px]">
-                            {b.is_dofollow ? 'dofollow' : 'nofollow'}
+                            {t(b.is_dofollow ? 'seo.backlinks.dofollow' : 'seo.backlinks.nofollow')}
                           </Badge>
                         </TableCell>
                       </TableRow>
@@ -546,7 +539,7 @@ function ExplorerBacklinkRollupShell({
       ) : scan.status !== 'completed' && scan.status !== 'failed' && scan.status !== 'cancelled' ? (
         <ExplorerScanProgress progressStage={scan.progress_stage} />
       ) : scan.status !== 'completed' ? (
-        <p className="text-sm text-destructive">{failedLookupMessage(scan, t)}</p>
+        <p className="text-sm text-destructive">{runFailureText(t, scan)}</p>
       ) : (
         <>
           <BacklinksCoverageNote scan={scan} />
@@ -574,7 +567,7 @@ function ExplorerReferringDomainsTable({ workspaceId, scanId }: { workspaceId: s
         {isLoading ? (
           <SkeletonTable rows={8} columns={3} />
         ) : (data?.rows.length || 0) === 0 ? (
-          <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.gsc.empty.noData')}</p>
+          <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.explorer.noData')}</p>
         ) : (
           <Table>
             <TableHeader>
@@ -588,7 +581,7 @@ function ExplorerReferringDomainsTable({ workspaceId, scanId }: { workspaceId: s
             <TableBody>
               {(data?.rows || []).map((r) => (
                 <TableRow key={r.domain}>
-                  <TableCell className="max-w-[280px] truncate font-medium">
+                  <TableCell {...ADDRESS} className="max-w-[280px] truncate font-medium rtl:text-end">
                     <a href={`https://${r.domain}`} target="_blank" rel="noreferrer" className="hover:underline">{r.domain}</a>
                   </TableCell>
                   <TableCell className="text-end tabular-nums">{formatCompact(r.backlinkCount)}</TableCell>
@@ -621,7 +614,7 @@ function ExplorerTopPagesTable({ workspaceId, scanId }: { workspaceId: string; s
         {isLoading ? (
           <SkeletonTable rows={8} columns={3} />
         ) : (data?.rows.length || 0) === 0 ? (
-          <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.gsc.empty.noData')}</p>
+          <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.explorer.noData')}</p>
         ) : (
           <Table>
             <TableHeader>
@@ -635,8 +628,8 @@ function ExplorerTopPagesTable({ workspaceId, scanId }: { workspaceId: string; s
             <TableBody>
               {(data?.rows || []).map((r) => (
                 <TableRow key={r.url}>
-                  <TableCell className="max-w-[320px] truncate font-medium" title={r.url}>
-                    <a href={r.url} target="_blank" rel="noreferrer" className="hover:underline">{r.url}</a>
+                  <TableCell {...ADDRESS} className="max-w-[320px] truncate font-medium rtl:text-end" title={prettyUrl(r.url)}>
+                    <a href={r.url} target="_blank" rel="noreferrer" className="hover:underline">{prettyUrl(r.url)}</a>
                   </TableCell>
                   <TableCell className="text-end tabular-nums">{formatCompact(r.backlinkCount)}</TableCell>
                   <TableCell className="text-end tabular-nums text-muted-foreground">{formatCompact(r.referringDomainCount)}</TableCell>
@@ -686,20 +679,21 @@ function ExplorerKeywordsView({ workspaceId, domain }: { workspaceId: string; do
       ) : scan.status !== 'completed' && scan.status !== 'failed' && scan.status !== 'cancelled' ? (
         <ExplorerScanProgress progressStage={scan.progress_stage} />
       ) : scan.status !== 'completed' ? (
-        <p className="text-sm text-destructive">{failedLookupMessage(scan, t)}</p>
+        <p className="text-sm text-destructive">{runFailureText(t, scan)}</p>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <GradientStatCard icon={Search} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={formatCompact(scan.total_keywords ?? 0)} label={t('seo.explorer.stat.organicKeywords')} />
             <GradientStatCard icon={TrendingUp} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={formatCompact(scan.total_traffic_estimate ?? 0)} label={t('seo.explorer.stat.trafficEstimate')} />
           </div>
+          <KeywordsCoverageNote scan={scan} />
           <SearchMarketNote />
           <Card>
             <CardContent className="pt-6">
               {resultsQuery.isLoading ? (
                 <SkeletonTable rows={8} columns={5} />
               ) : (resultsQuery.data?.results.length || 0) === 0 ? (
-                <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.gsc.empty.noData')}</p>
+                <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.explorer.noData')}</p>
               ) : (
                 <Table>
                   <TableHeader>
@@ -720,8 +714,8 @@ function ExplorerKeywordsView({ workspaceId, domain }: { workspaceId: string; do
                           <Badge variant="outline" className="tabular-nums">{k.position ?? '—'}</Badge>
                         </TableCell>
                         <TableCell className="text-end tabular-nums">{k.traffic_estimate ?? '—'}</TableCell>
-                        <TableCell className="max-w-[220px] truncate text-muted-foreground" title={k.ranking_url || undefined}>
-                          {k.ranking_url ? <a href={k.ranking_url} target="_blank" rel="noreferrer" dir="ltr" className="hover:underline">{prettyUrl(k.ranking_url)}</a> : '—'}
+                        <TableCell {...ADDRESS} className="max-w-[220px] truncate text-muted-foreground rtl:text-end" title={prettyUrl(k.ranking_url) || undefined}>
+                          {k.ranking_url ? <a href={k.ranking_url} target="_blank" rel="noreferrer" className="hover:underline">{prettyUrl(k.ranking_url)}</a> : '—'}
                         </TableCell>
                       </TableRow>
                     ))}
@@ -771,7 +765,7 @@ function ExplorerCompetingDomainsView({ workspaceId, domain }: { workspaceId: st
       ) : scan.status !== 'completed' && scan.status !== 'failed' && scan.status !== 'cancelled' ? (
         <ExplorerScanProgress progressStage={scan.progress_stage} />
       ) : scan.status !== 'completed' ? (
-        <p className="text-sm text-destructive">{failedLookupMessage(scan, t)}</p>
+        <p className="text-sm text-destructive">{runFailureText(t, scan)}</p>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -783,12 +777,12 @@ function ExplorerCompetingDomainsView({ workspaceId, domain }: { workspaceId: st
               {resultsQuery.isLoading ? (
                 <SkeletonTable rows={8} columns={3} />
               ) : (resultsQuery.data?.results.length || 0) === 0 ? (
-                <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.gsc.empty.noData')}</p>
+                <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.explorer.noData')}</p>
               ) : (
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>{t('seo.explorer.column.sourceDomain')}</TableHead>
+                      <TableHead>{t('seo.explorer.column.competingDomain')}</TableHead>
                       <TableHead className="text-end">{t('seo.explorer.column.intersections')}</TableHead>
                       <TableHead className="text-end">{t('seo.explorer.column.avgPosition')}</TableHead>
                     </TableRow>
@@ -796,7 +790,7 @@ function ExplorerCompetingDomainsView({ workspaceId, domain }: { workspaceId: st
                   <TableBody>
                     {(resultsQuery.data?.results || []).map((c) => (
                       <TableRow key={c.id}>
-                        <TableCell className="max-w-[280px] truncate font-medium">
+                        <TableCell {...ADDRESS} className="max-w-[280px] truncate font-medium rtl:text-end">
                           <a href={`https://${c.domain}`} target="_blank" rel="noreferrer" className="hover:underline">{c.domain}</a>
                         </TableCell>
                         <TableCell className="text-end tabular-nums">{c.intersections ?? '—'}</TableCell>

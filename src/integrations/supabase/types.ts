@@ -5943,6 +5943,7 @@ export type Database = {
           created_by: string | null
           date_range_end: string | null
           date_range_start: string | null
+          file_sha256: string | null
           filename: string
           format: string
           id: string
@@ -5957,6 +5958,7 @@ export type Database = {
           created_by?: string | null
           date_range_end?: string | null
           date_range_start?: string | null
+          file_sha256?: string | null
           filename: string
           format: string
           id?: string
@@ -5971,6 +5973,7 @@ export type Database = {
           created_by?: string | null
           date_range_end?: string | null
           date_range_start?: string | null
+          file_sha256?: string | null
           filename?: string
           format?: string
           id?: string

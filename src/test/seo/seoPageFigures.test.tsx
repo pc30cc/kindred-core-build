@@ -7,6 +7,10 @@
  *   · "View all" in Site Explorer opens the list of the explored domain;
  *   · Site Explorer takes any domain, starting from the workspace's own;
  *   · the watchlist is all of it, however long;
+ *   · a tracked keyword is removed after a question that names its history;
+ *   · a site chosen among several stays chosen after a reload;
+ *   · without audit pages on the plan no audit can be started, and it says so;
+ *   · links are read page by page, with their total;
  *   · "not on your plan" and "nothing yet" are said only of what was read.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,7 +26,7 @@ const t = (key: string, params: Record<string, unknown> = {}) => {
   const text = key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], en);
   return typeof text === 'string' ? text.replace(/\{\{(\w+)\}\}/g, (_m, name) => String(params[name])) : key;
 };
-const h = vi.hoisted(() => ({ crawl: {} as Record<string, unknown>, issues: [] as string[], seeds: vi.fn(), chart: [] as unknown[], explored: [] as string[], tracked: 0, refuse: new Set<string>() }));
+const h = vi.hoisted(() => ({ crawl: {} as Record<string, unknown>, issues: [] as string[], sites: [] as Array<Record<string, unknown>>, limits: {} as Record<string, number>, links: 0, unchecked: false, seeds: vi.fn(), chart: [] as unknown[], explored: [] as string[], tracked: 0, refuse: new Set<string>(), removed: vi.fn() }));
 
 vi.mock('@/i18n', () => ({ useTranslation: () => ({ t, dir: 'ltr', locale: 'en' }) }));
 vi.mock('@/hooks/useWorkspace', () => ({
@@ -44,15 +48,18 @@ const read = <A extends unknown[], T>(name: string, answer: (...args: A) => T) =
 };
 vi.mock('@/lib/seo-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/seo-api')>()),
-  listSeoSites: read('sites', () => ({ sites: [{ id: 'site-1', domain: 'site.example', is_primary: true }] })),
-  getSeoLimits: async () => ({ limits: {} }),
+  listSeoSites: read('sites', () => ({ sites: h.sites })),
+  getSeoLimits: async () => ({ limits: h.limits }),
   getLatestCrawl: read('crawl', () => ({ crawl: { ...h.crawl } })),
-  getCrawl: async () => ({ crawl: { ...h.crawl } }),
   listCrawlHistory: async () => ({ crawls: [{ ...h.crawl }], total: 1 }),
   compareCrawl: async () => ({ hasPrevious: false, newIssues: [], resolvedIssues: [], persistentIssues: [] }),
   listCrawlIssues: async () => ({
     issues: h.issues.map((issue_type) => ({ id: issue_type, issue_type, title: issue_type, severity: 'medium', category: 'content', affected_count: 6 })),
     total: h.issues.length, checks_total: 33,
+  }),
+  listCrawlLinks: async (_ws: string, _crawl: string, { limit = 50, offset = 0 } = {}) => ({
+    links: Array.from({ length: h.links }, (_, i) => ({ target_url: `https://site.example/gone${i}`, http_status: 404, source_page: { url: 'https://site.example/%D9%85' } })).slice(offset, offset + limit),
+    total: h.links,
   }),
   getKeywordsLimits: read('limits', () => ({ limits: { seo_keywords_max_per_lookup: 20 } })),
   getLatestKeywordRun: async () => ({ run: null }),
@@ -67,10 +74,11 @@ vi.mock('@/lib/seo-api', async (importOriginal) => ({
   getGscConnection: read('gsc', () => ({ connection: null, platformConfigured: true })),
   listGscProperties: async () => ({ properties: [] }),
   listTrackedKeywords: async (_ws: string, _site: string, { limit = 100, offset = 0 } = {}) => ({
-    keywords: Array.from({ length: h.tracked }, (_, i) => ({ id: `k${i}`, keyword: `word ${i}`, last_position: i < 100 ? 1 : 51, last_checked_at: null }))
+    keywords: Array.from({ length: h.tracked }, (_, i) => ({ id: `k${i}`, keyword: `word ${i}`, last_position: h.unchecked ? null : i < 100 ? 1 : 51, last_checked_at: null }))
       .slice(offset, offset + Math.min(limit, 500)),
     total: h.tracked,
   }),
+  removeTrackedKeyword: h.removed,
   getRankTrackingLandscape: async () => ({ points: [{ date: '2026-12-20', avgPosition: 4, top10Count: 2 }] }),
   getLatestExplorerBacklinkScan: read('explorer', (_ws: string, domain: string) => { h.explored.push(domain); return { scan: { id: 'scan', status: 'completed', total_backlinks: 1, referring_domains: 1 } }; }),
   getLatestExplorerKeywordScan: async () => ({ scan: { id: 'words', status: 'completed', total_keywords: 1 } }),
@@ -91,8 +99,13 @@ const open = (page: string) => render(
 beforeEach(() => {
   h.crawl = { id: 'crawl-1', status: 'completed', progress: 100, pages_crawled: 10, score: 80, finished_at: '2026-01-01', created_at: '2026-01-01' };
   h.issues = [];
+  h.sites = [{ id: 'site-1', domain: 'site.example', is_primary: true }];
+  h.limits = {};
+  h.links = 0;
+  localStorage.clear();
   h.explored = [];
   h.tracked = 0;
+  h.unchecked = false;
   h.refuse.clear();
   h.seeds.mockReset().mockResolvedValue({ run: { id: 'run', status: 'queued' } });
 });
@@ -117,6 +130,63 @@ describe('the SEO pages', () => {
     await waitFor(() => expect(label.parentElement!.textContent).toBe(`${en.seo.summary.passedChecks}31`));
   });
 
+  it('the warnings tile counts the issues, as the list of them does', async () => {
+    h.issues = ['missing_title', 'missing_h1'];
+    open('site-audit/overview');
+    const label = await screen.findByText(en.seo.summary.warnings);
+    await waitFor(() => expect(label.parentElement!.textContent).toBe(`${en.seo.summary.warnings}2`));
+  });
+
+  it('a site chosen among several is still chosen after a reload', async () => {
+    h.sites = [{ id: 'site-1', domain: 'site.example' }, { id: 'site-2', domain: 'second.example' }];
+    Element.prototype.scrollIntoView ??= () => {};
+    open('site-audit/overview');
+    fireEvent.keyDown(await screen.findByRole('combobox'), { key: 'Enter' });
+    fireEvent.keyDown(await screen.findByRole('option', { name: 'second.example' }), { key: 'Enter' });
+    await screen.findByText(en.seo.summary.warnings);
+    cleanup();
+    open('site-audit/overview');
+    expect((await screen.findByRole('combobox')).textContent).toBe('second.example');
+    await screen.findByText(en.seo.summary.warnings);
+    cleanup();
+    localStorage.setItem('seo-site:ws-1', 'a site since removed');
+    open('site-audit/overview');
+    await waitFor(() => expect(screen.getByRole('combobox').textContent).toBe(en.seo.sitePlaceholder));
+  });
+
+  it('a plan without audit pages has the button off, with the reason', async () => {
+    h.limits = { seo_max_pages_per_crawl: 0 };
+    open('site-audit/overview');
+    await screen.findByText(en.seo.limits.no_pages_in_plan);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: en.seo.runAgain }).disabled).toBe(true);
+    cleanup();
+    h.crawl = { ...h.crawl, status: 'failed' };
+    open('site-audit/overview');
+    await screen.findByText(new RegExp(en.seo.limits.no_pages_in_plan));
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: en.seo.empty.failedCta }).disabled).toBe(true);
+  });
+
+  it('links are read page by page, with their total', async () => {
+    h.links = 130;
+    open('site-audit/links');
+    await screen.findByText('1–100 of 130');
+    const cell = screen.getByText('https://site.example/gone0');
+    expect([cell.dir, cell.hasAttribute('data-latin-digits')]).toEqual(['ltr', true]);
+    expect(screen.getAllByText('https://site.example/م')).toHaveLength(100);
+    fireEvent.click(screen.getByRole('button', { name: en.common.next }));
+    await screen.findByText('101–130 of 130');
+    expect(screen.getByText('https://site.example/gone129')).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: en.common.next }).disabled).toBe(true);
+  });
+
+  it('a keyword waiting for its first check is not called unranked', async () => {
+    h.tracked = 1;
+    h.unchecked = true;
+    open('rank-tracker/trackedKeywords');
+    await screen.findByText(en.seo.rankTracking.pendingFirstCheck);
+    expect(screen.queryByText(en.seo.rankTracking.notRanked)).toBeNull();
+  });
+
   it('Persian commas set seed keywords apart', async () => {
     open('site-audit/keywords');
     fireEvent.change(await screen.findByPlaceholderText(en.seo.keywords.seedInputPlaceholder), { target: { value: 'کفش، کیف؛ کمربند, belt\nکفش' } });
@@ -129,6 +199,21 @@ describe('the SEO pages', () => {
     setAppTimeZone('America/New_York');
     open('rank-tracker/landscape');
     await waitFor(() => expect(h.chart).toMatchObject([{ date: '12/20/2026' }]));
+  });
+
+  it('a tracked keyword goes only after a yes, and the question says its history goes too', async () => {
+    h.tracked = 1;
+    h.removed.mockReset().mockResolvedValue({ ok: true });
+    const R = en.seo.rankTracking;
+    open('rank-tracker/trackedKeywords');
+    const bin = await screen.findByRole('button', { name: `${R.removeConfirm}: word 0` });
+    fireEvent.click(bin);
+    expect(screen.getByRole('alertdialog').textContent).toContain(`word 0${R.removeDescription}`);
+    fireEvent.click(screen.getByRole('button', { name: en.common.cancel }));
+    expect(h.removed).not.toHaveBeenCalled();
+    fireEvent.click(bin);
+    fireEvent.click(screen.getByRole('button', { name: R.removeConfirm }));
+    await waitFor(() => expect(h.removed).toHaveBeenCalledWith('ws-1', 'k0'));
   });
 
   it('"View all" keeps the explored domain', async () => {

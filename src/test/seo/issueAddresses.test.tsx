@@ -145,5 +145,6 @@ it('a keyword that could not be removed is told', async () => {
   open('rank-tracker/trackedKeywords');
   const row = (await screen.findByText('shoes')).closest('tr')!;
   fireEvent.click(row.querySelector('button.text-destructive')!);
+  fireEvent.click(screen.getByRole('button', { name: en.seo.rankTracking.removeConfirm }));
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith(en.seo.rankTracking.errors.removeFailed));
 });

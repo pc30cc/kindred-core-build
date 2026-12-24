@@ -10,7 +10,7 @@ const state = vi.hoisted(() => ({ db: null as unknown as FakeServiceDb }));
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeServiceClient(state.db) }));
 vi.mock('../../../server/services/platformRegion.js', () => ({ getPlatformEditionOrNull: async () => 'international' }));
 
-const { computeFunnel } = await import('../../../server/services/webAnalytics/eventsService.js');
+const { computeFunnel, createFunnel } = await import('../../../server/services/webAnalytics/eventsService.js');
 
 const config = {} as never;
 const WS = 'ws-1';
@@ -20,6 +20,7 @@ beforeEach(() => {
   state.db = createFakeServiceDb();
   state.db.tables.visitor_page_views = [];
   state.db.tables.web_analytics_events = [];
+  state.db.tables.workspace_domains = [];
 });
 
 /** One visit of these pages, in this order. */
@@ -73,4 +74,39 @@ it('an event step is the event of that name, spaces around it aside', async () =
   visit('s1', ['/a']);
   state.db.tables.web_analytics_events = [{ id: 'e1', workspace_id: WS, visitor_session_id: 's1', event_name: 'signup', created_at: '2026-12-10T13:00:00.000Z' }];
   expect(await reached([contains('/a'), { type: 'event', eventName: ' signup ' }])).toEqual([1, 1]);
+});
+
+describe('a page step with a full address', () => {
+  /** The steps written for the workspace, whose website is shop.test. */
+  const saved = async (...values: string[]) => {
+    state.db.rpc = (_fn, args) => ({ data: { verdict: 'created', funnel: { steps: args.p_steps } }, error: null });
+    const funnel = await createFunnel(config, { workspaceId: WS, name: 'f', steps: values.map((v) => contains(v)) as never, userId: 'u', maxFunnels: 5 });
+    return funnel.steps.map((s) => [(s as { matcher: string }).matcher, (s as { value: string }).value]);
+  };
+  beforeEach(() => {
+    state.db.tables.workspace_domains = [{ workspace_id: WS, domain: 'shop.test' }, { workspace_id: 'ws-2', domain: 'other.test' }];
+  });
+
+  it('of the own site is saved as its path', async () => {
+    expect(await saved('https://www.shop.test/cart?x=1#top', 'shop.test/blog/', 'http://fa.shop.test/%D9%85', 'https://shop.test'))
+      .toEqual([['contains', '/cart'], ['contains', '/blog/'], ['contains', '/م'], ['exact', '/']]);
+    expect(await saved('/cart', 'thanks.html')).toEqual([['contains', '/cart'], ['contains', 'thanks.html']]);
+  });
+
+  it('of another site is refused, and nothing is written', async () => {
+    for (const foreign of ['https://other.test/cart', '//other.test/cart', 'https://notshop.test/cart']) {
+      await expect(saved('/cart', foreign)).rejects.toMatchObject({ reason: 'foreign_address' });
+    }
+    expect(state.db.rpcs).toEqual([]);
+  });
+
+  it('is taken for the own site while the workspace lists none', async () => {
+    state.db.tables.workspace_domains = [];
+    expect(await saved('https://shop.test/cart', '/done')).toEqual([['contains', '/cart'], ['contains', '/done']]);
+  });
+
+  it('counts its page in a funnel saved before too', async () => {
+    visit('s1', ['/cart', '/done']);
+    expect(await reached([contains('https://shop.test/cart'), contains('/done')])).toEqual([1, 1]);
+  });
 });

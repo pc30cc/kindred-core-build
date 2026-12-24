@@ -36,11 +36,11 @@
  * which stays off: the transcript and the away thread's email step.
  */
 import crypto from 'node:crypto';
-import { domainToUnicode } from 'node:url';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient, type ServiceClient } from '../supabase.js';
 import { platformSigningSecret } from '../lib/platformSecret.js';
 import { normalizeDomain } from '../utils/domain.js';
+import { shownHost } from '../utils/shownHost.js';
 import { parseEmailAddress } from '../../shared/emailProviders.js';
 import { resolveEmailScope, type EmailRequest } from './email/index.js';
 import { enqueueEmail } from './email/outbox.js';
@@ -263,15 +263,6 @@ function nameForMail(value: unknown): string | null {
   if (!read.trim() || LINK.test(read)) return null;
   const letters = [...name];
   return letters.length > NAME_MAX ? `${letters.slice(0, NAME_MAX - 1).join('').trimEnd()}…` : name;
-}
-
-/**
- * A Persian domain as people write it, not as xn--…. Any other such name stays
- * as it is: its letters may only look like those of somebody else's.
- */
-function shownHost(host: string): string {
-  const name = domainToUnicode(host);
-  return name.split('.').every((label) => /^(?:[a-z0-9-]+|[\p{Script=Arabic}\p{Nd}\u200c-]+)$/u.test(label)) ? name : host;
 }
 
 /**

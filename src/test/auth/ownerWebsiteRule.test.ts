@@ -493,6 +493,13 @@ describe('the registered website\'s row is never removed and keeps the primary f
     expect(Object.fromEntries(res.body.domains.map((d: Row) => [d.id, d.fixed]))).toEqual({ 'd-primary': true, 'd-extra': false });
   });
 
+  it('GET …/domains marks a row whose SEO results would go with it', async () => {
+    const marked = async () => (await request(app).get(`/api/workspaces/${WS}/domains`)).body.domains.filter((d: Row) => d.seo_data).map((d: Row) => d.id);
+    expect(await marked()).toEqual([]);
+    state.db.seo_tracked_keywords = [{ id: 'k1', website_id: 'd-extra' }];
+    expect(await marked()).toEqual(['d-extra']);
+  });
+
   it('DELETE: refused on the website\'s row; other rows, a primary one included, go as before', async () => {
     const refused = await request(app).delete(`/api/workspaces/${WS}/domains/d-primary`);
     expect(refused.status).toBe(403);
@@ -525,6 +532,17 @@ describe('the registered website\'s row is never removed and keeps the primary f
   it('POST …/domains: adding another domain stays as it is', async () => {
     expect((await request(app).post(`/api/workspaces/${WS}/domains`).send({ domain: 'second-site.example' })).status).toBe(200);
     expect(state.db.workspace_domains.some((d) => d.domain === 'second-site.example' && !d.verified && !d.is_primary)).toBe(true);
+  });
+
+  it('POST …/domains: a domain already on the workspace\'s list is refused, however it is typed; another workspace\'s list is its own', async () => {
+    const add = (ws: string, domain: string) => request(app).post(`/api/workspaces/${ws}/domains`).send({ domain });
+    const before = state.db.workspace_domains.length;
+    for (const domain of ['bare.example', 'https://www.Bare.example/']) {
+      const res = await add(BARE_WS, domain);
+      expect([res.status, res.body.code]).toEqual([409, 'DOMAIN_LISTED']);
+    }
+    expect(state.db.workspace_domains).toHaveLength(before);
+    expect((await add(WS, 'bare.example')).status).toBe(200);
   });
 
   it('a public suffix is refused as a domain too, in Settings → Domains and for Super Admin', async () => {

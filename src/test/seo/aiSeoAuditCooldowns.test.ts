@@ -246,6 +246,13 @@ describe('the SEO runs honour their plan cooldowns', () => {
     expect(enqueued).toHaveLength(1);
   });
 
+  it('a plan without audit pages starts no audit', async () => {
+    LIMITS.seo_crawl_frequency_hours = -1;
+    LIMITS.seo_max_pages_per_crawl = 0;
+    await expect(createCrawl(CONFIG, { workspaceId: WS, siteId: SITE, userId: 'u' })).rejects.toMatchObject({ reason: 'no_pages_in_plan' });
+    expect(enqueued).toEqual([]);
+  });
+
   it('the crawl error is the one the route answers 429 for', async () => {
     await expect(createCrawl(CONFIG, { workspaceId: WS, siteId: SITE, userId: 'u' })).rejects.toBeInstanceOf(CrawlLimitError);
   });
@@ -272,6 +279,8 @@ describe('a manual rank check is throttled', () => {
     TABLES.seo_tracked_keywords[0].last_checked_at = null;
     rankOutcome = { outcome: 'checked_recently', retryAfterSeconds: 1200 };
     await expect(checkTrackedKeywordNow(CONFIG, WS, KEYWORD)).rejects.toMatchObject({ reason: 'frequency_limit', retryAfterSeconds: 1200 });
+    rankOutcome = { outcome: 'site_checks_used', retryAfterSeconds: 7200 };
+    await expect(checkTrackedKeywordNow(CONFIG, WS, KEYWORD)).rejects.toMatchObject({ reason: 'site_checks_used', retryAfterSeconds: 7200 });
     for (const reason of ['module_not_available', 'max_keywords_reached']) {
       rankOutcome = { outcome: reason };
       await expect(checkTrackedKeywordNow(CONFIG, WS, KEYWORD)).rejects.toMatchObject({ reason });

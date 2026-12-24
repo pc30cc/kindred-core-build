@@ -17,6 +17,7 @@ import { getCrawl } from './crawlService.js';
 import { getCrawlPages } from './canonicalRepository.js';
 import { resolvePerformanceLimits } from './performanceLimits.js';
 import { startSeoRun } from './startRun.js';
+import { readLatestRuns, type LatestRuns } from './latestRun.js';
 
 export type PerformanceAuditLimitReason = 'crawl_not_found' | 'frequency_limit' | 'module_not_available';
 
@@ -138,17 +139,8 @@ export async function getPerformanceAudit(config: ServerConfig, workspaceId: str
   return (data as SeoPerformanceAuditRow | null) ?? null;
 }
 
-export async function getLatestPerformanceAuditForCrawl(config: ServerConfig, workspaceId: string, crawlId: string): Promise<SeoPerformanceAuditRow | null> {
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('seo_performance_audits')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .eq('crawl_id', crawlId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return (data as SeoPerformanceAuditRow | null) ?? null;
+export function getLatestPerformanceAuditForCrawl(config: ServerConfig, workspaceId: string, crawlId: string): Promise<LatestRuns<SeoPerformanceAuditRow>> {
+  return readLatestRuns<SeoPerformanceAuditRow>(config, 'seo_performance_audits', { workspace_id: workspaceId, crawl_id: crawlId });
 }
 
 export async function listPerformanceResults(config: ServerConfig, workspaceId: string, auditId: string) {

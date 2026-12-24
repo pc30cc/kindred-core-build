@@ -1196,6 +1196,8 @@ export async function routeConversationToOperator(
     return { outcome, assignedTo: null, ...(pick.departmentPoolOnly ? { departmentPoolOnly: true } : {}) };
   } catch (err) {
     console.warn('[chat-routing] routeConversationToOperator failed:', err instanceof Error ? err.message : err);
+    // The ticker tries again (a wait on a chat someone has by now ends there).
+    await recordWait(config, args.workspaceId, args.conversationId, 'all_busy', opts.fromTicker === true);
     return { outcome: 'error', assignedTo: null };
   }
 }

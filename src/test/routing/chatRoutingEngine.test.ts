@@ -634,6 +634,15 @@ describe('what a routing run leaves behind', () => {
     expect(c.metadata).toEqual({ routing_pending: true });
   });
 
+  it('a run that broke off waits for the ticker too', async () => {
+    state.presence.set(ALI, here());
+    state.claimAnswer = () => { throw new Error('connection reset'); };
+    const c = conversation();
+    expect(await routing.routeConversationToOperator(config, { workspaceId: WS, conversationId: c.id as string }))
+      .toEqual({ outcome: 'error', assignedTo: null });
+    expect(rpcsOf('chat_routing_wait', c.id).map((r) => r.args.p_reason)).toEqual(['all_busy']);
+  });
+
   it('a plan that cannot be read keeps the stored mode for the run (not Manual); a plan without routing is Manual', async () => {
     state.presence.set(ALI, here());
     state.planUnreadable = true;

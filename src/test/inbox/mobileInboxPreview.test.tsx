@@ -71,6 +71,11 @@ describe('the mobile inbox list preview', () => {
     expect(closed).toBe('Sara گفتگو را بست');
   });
 
+  it("says in the app language that the visitor's message was erased", () => {
+    rows.list = [conversation('c1', { sender_type: 'contact', body: "Deleted at the visitor's request", erased: true })];
+    expect(previews()).toEqual([fa.inbox['system.erased']]);
+  });
+
   it('keeps the stored body for a kind it cannot write', () => {
     rows.list = [conversation('c1', { sender_type: 'system', body: 'Something new', system_kind: 'something_new', system_meta: {} })];
     expect(previews()).toEqual(['Something new']);

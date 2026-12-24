@@ -22,6 +22,13 @@ export const SYSTEM_MESSAGE_KINDS = [
   'call_invitation', 'call_ended', 'platform_support_requester', 'support_rating',
 ] as const;
 
+/**
+ * What stands in `body` once a message was erased at its writer's request
+ * (server/services/privacy/anonymizer.ts). Stored as it is, never printed:
+ * a reader's sentence is `erasedMessageText` (shared/systemMessageText.ts).
+ */
+export const ERASED_MESSAGE_BODY = '[deleted by user request]';
+
 export type SystemMessageKind = (typeof SYSTEM_MESSAGE_KINDS)[number];
 
 /**

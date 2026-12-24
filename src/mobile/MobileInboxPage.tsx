@@ -138,7 +138,7 @@ export default function MobileInboxPage() {
             const name = contactDisplayName(c.contacts, c.id, displayT, c.visitor_country_name, locale);
             const unread = c.unread_count || 0;
             const last = c.last_message as
-              | { body: string; created_at: string; sender_type: string; sender_id?: string | null; sender_name?: string | null; attachment_kind?: string | null; system_kind?: string | null; system_meta?: SystemMessageMeta | null }
+              | { body: string; created_at: string; sender_type: string; sender_id?: string | null; sender_name?: string | null; attachment_kind?: string | null; system_kind?: string | null; system_meta?: SystemMessageMeta | null; erased?: boolean }
               | null
               | undefined;
             // The desktop list's rule (InboxPage): a system notice is stored
@@ -146,7 +146,7 @@ export default function MobileInboxPage() {
             // language; an attachment-only turn is described; else the body.
             const systemText = last?.system_kind
               ? systemMessageText({ ...(last.system_meta || {}), kind: last.system_kind }, t)
-              : null;
+              : last?.erased ? t('inbox.system.erased') : null;
             const attachmentText = !systemText && !last?.body && last?.attachment_kind
               ? attachmentPreviewText(
                 last.attachment_kind as AttachmentPreviewKind,

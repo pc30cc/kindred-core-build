@@ -49,7 +49,7 @@ import {
 } from '../services/widget/claimedIdentity.js';
 import { hydrateContactAvatars, hydrateUserAvatars } from '../services/storage/urlResolver.js';
 import { operatorLocale } from '../services/operatorLocale.js';
-import { withOperatorSystemBody } from '../services/operatorSystemText.js';
+import { operatorErasedText, withOperatorSystemBody } from '../services/operatorSystemText.js';
 import {
   contactLockedBody,
   contactRowForPanel,
@@ -545,6 +545,8 @@ contactsRouter.get('/:id/conversations', async (req, res) => {
         // shared/systemMessageText.ts.
         last_message_meta:
           lastMessage?.sender_type === 'system' ? (lastMessage.metadata ?? null) : null,
+        // The visitor's message was erased: the page says so in its own language.
+        ...(last && operatorErasedText(last, readerLocale) !== null ? { last_message_erased: true } : {}),
         message_count: mine.length,
         locked_by_retention: false,
       };

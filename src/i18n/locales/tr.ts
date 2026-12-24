@@ -1703,6 +1703,7 @@ const tr: TranslationKeys = {
     'system.closedBy': '{name} sohbeti kapattı',
     'system.closed': 'Sohbet kapatıldı',
     'system.closedInactive': 'Bir süre mesajlaşılmadığı için otomatik kapatıldı',
+    'system.erased': 'Bu mesaj ziyaretçinin isteğiyle silindi',
     'system.noAgentAvailable': 'Şu anda ekibimizden kimse çevrimiçi değil. Mesajınız kaydedildi; biri döner dönmez burada yanıtlayacağız.',
     'system.inQueue': 'Ziyaretçi destek kuyruğunda bekliyor',
     'system.inQueueAllBusy': 'Tüm operatörler meşguldü; ziyaretçi kuyrukta bekliyor',
@@ -8720,6 +8721,7 @@ const tr: TranslationKeys = {
       actor: 'Talep eden',
       requestedAt: 'Talep zamanı',
       completedAt: 'Tamamlanma',
+      take: 'İndir veya iptal et',
     },
     subjectType: {
       contact: 'kişi',

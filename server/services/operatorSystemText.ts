@@ -17,7 +17,7 @@
  * ('a colleague'), which are nulled so a client's own table takes its
  * generic sentence instead of printing them inside a Persian one.
  */
-import { systemMessageText, type SystemMessageMeta } from '../../shared/systemMessageText.js';
+import { erasedMessageText, systemMessageText, type SystemMessageMeta } from '../../shared/systemMessageText.js';
 import { isPlaceholderName } from '../../shared/systemMessages.js';
 import { REQUESTER_KIND } from './platformSupport/requester.js';
 import type { OperatorLocale } from './operatorLocale.js';
@@ -43,6 +43,7 @@ export const OPERATOR_SYSTEM_STRINGS: Record<OperatorLocale, Record<string, stri
     'inbox.system.closed': 'گفتگو بسته شد',
     'inbox.system.closedBy': '{name} گفتگو را بست',
     'inbox.system.closedInactive': 'گفتگو پس از مدتی بی‌پیامی به‌طور خودکار بسته شد',
+    'inbox.system.erased': 'این پیام به درخواست بازدیدکننده پاک شده است',
     'inbox.system.inQueue': 'بازدیدکننده در صف پشتیبانی منتظر است',
     'inbox.system.inQueueAllBusy': 'همهٔ اپراتورها مشغول بودند؛ بازدیدکننده در صف منتظر است',
     'inbox.system.noAgentAvailable': 'در حال حاضر هیچ‌یک از همکاران ما آنلاین نیست. پیام شما ثبت شد و به‌محض بازگشت یکی از همکاران، همین‌جا پاسخ می‌دهیم.',
@@ -74,6 +75,7 @@ export const OPERATOR_SYSTEM_STRINGS: Record<OperatorLocale, Record<string, stri
     'inbox.system.closed': 'The conversation was closed',
     'inbox.system.closedBy': '{name} closed the conversation',
     'inbox.system.closedInactive': 'Closed automatically after a quiet period',
+    'inbox.system.erased': "Deleted at the visitor's request",
     'inbox.system.inQueue': 'The visitor is waiting in the support queue',
     'inbox.system.inQueueAllBusy': 'Everyone on the team was busy; the visitor is waiting in the queue',
     'inbox.system.noAgentAvailable': "Nobody from our team is online right now. Your message is saved and we'll reply here as soon as someone is back.",
@@ -105,6 +107,7 @@ export const OPERATOR_SYSTEM_STRINGS: Record<OperatorLocale, Record<string, stri
     'inbox.system.closed': 'Sohbet kapatıldı',
     'inbox.system.closedBy': '{name} sohbeti kapattı',
     'inbox.system.closedInactive': 'Bir süre mesajlaşılmadığı için otomatik kapatıldı',
+    'inbox.system.erased': 'Bu mesaj ziyaretçinin isteğiyle silindi',
     'inbox.system.inQueue': 'Ziyaretçi destek kuyruğunda bekliyor',
     'inbox.system.inQueueAllBusy': 'Tüm operatörler meşguldü; ziyaretçi kuyrukta bekliyor',
     'inbox.system.noAgentAvailable': 'Şu anda ekibimizden kimse çevrimiçi değil. Mesajınız kaydedildi; biri döner dönmez burada yanıtlayacağız.',
@@ -139,6 +142,12 @@ export function operatorSystemText(metadata: unknown, locale: OperatorLocale): s
   return systemMessageText(meta as SystemMessageMeta, (key) => strings[key] ?? key);
 }
 
+/** An erased visitor message's sentence in `locale`; null for any other row. */
+export function operatorErasedText(row: Parameters<typeof erasedMessageText>[0], locale: OperatorLocale): string | null {
+  const strings = OPERATOR_SYSTEM_STRINGS[locale] ?? OPERATOR_SYSTEM_STRINGS.en;
+  return erasedMessageText(row, (key) => strings[key] ?? key);
+}
+
 /**
  * The metadata with the English stand-ins once stored as a name set to
  * null; the same object when there is none.
@@ -153,7 +162,8 @@ export function withoutPlaceholderNames<T>(metadata: T): T {
 
 /**
  * A message row as the operator API returns it: a system row's `body` in
- * the operator's language and its metadata without placeholder names. Any
+ * the operator's language and its metadata without placeholder names, and an
+ * erased visitor message says so in that language. Any
  * other row, or a system row the localizer cannot write and whose metadata
  * holds no placeholder, comes back as the same object.
  */
@@ -161,6 +171,8 @@ export function withOperatorSystemBody<R extends { sender_type?: unknown; body?:
   row: R,
   locale: OperatorLocale,
 ): R {
+  const erased = operatorErasedText(row, locale);
+  if (erased !== null) return { ...row, body: erased };
   if (!row || row.sender_type !== 'system') return row;
   // The requester card's body is the whole card (platformSupport/
   // requester.ts), which macOS and the Electron app print in the thread:

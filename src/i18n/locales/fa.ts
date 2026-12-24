@@ -1699,6 +1699,7 @@ const fa: TranslationKeys = {
     'system.closedBy': '{name} گفتگو را بست',
     'system.closed': 'گفتگو بسته شد',
     'system.closedInactive': 'گفتگو پس از مدتی بی‌پیامی به‌طور خودکار بسته شد',
+    'system.erased': 'این پیام به درخواست بازدیدکننده پاک شده است',
     'system.noAgentAvailable': 'در حال حاضر هیچ‌یک از همکاران ما آنلاین نیست. پیام شما ثبت شد و به‌محض بازگشت یکی از همکاران، همین‌جا پاسخ می‌دهیم.',
     'system.inQueue': 'بازدیدکننده در صف پشتیبانی منتظر است',
     'system.inQueueAllBusy': 'همهٔ اپراتورها مشغول بودند؛ بازدیدکننده در صف منتظر است',
@@ -8718,6 +8719,7 @@ const fa: TranslationKeys = {
       actor: 'درخواست‌دهنده',
       requestedAt: 'زمان درخواست',
       completedAt: 'زمان اتمام',
+      take: 'دریافت یا لغو',
     },
     subjectType: {
       contact: 'مخاطب',

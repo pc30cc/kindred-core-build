@@ -25,7 +25,7 @@ import { readRows } from '../lib/pagedRows.js';
 import { attachmentPreviewKind, type AttachmentPreviewKind } from './attachmentPreviewKind.js';
 import { isChannelMenuEvent } from './inboxUnread.js';
 import { isActionableCustomerTurn, isQualifiedCustomerFacingAnswer, type NeedsReplyMessage } from './needsReply.js';
-import { operatorSystemText, withoutPlaceholderNames } from './operatorSystemText.js';
+import { operatorErasedText, operatorSystemText, withoutPlaceholderNames } from './operatorSystemText.js';
 
 /** Newest messages the fallback window reads for its previews, unread and needs-reply. */
 export const LIST_MESSAGE_WINDOW = 2000;
@@ -40,6 +40,8 @@ export interface ListPreview {
   attachment_kind?: AttachmentPreviewKind | null;
   system_kind?: string | null;
   system_meta?: Record<string, unknown> | null;
+  /** The visitor's message was erased at their request: `body` says so in the reader's language. */
+  erased?: true;
 }
 
 export interface ListVisitorMessage {
@@ -112,8 +114,10 @@ function previewOf(
 ): ListPreview {
   const isSystem = m.sender_type === 'system';
   const file = fileOf(meta);
+  const erased = operatorErasedText({ ...m, metadata: meta }, readerLocale);
   return {
-    body: (isSystem ? operatorSystemText(meta, readerLocale) : null) ?? m.body ?? '',
+    ...(erased !== null ? { erased: true as const } : {}),
+    body: erased ?? (isSystem ? operatorSystemText(meta, readerLocale) : null) ?? m.body ?? '',
     created_at: m.created_at,
     sender_type: m.sender_type,
     sender_id: m.sender_id ?? null,

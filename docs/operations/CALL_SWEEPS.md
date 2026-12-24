@@ -11,6 +11,7 @@ such calls; each runs on one replica at a time (`tickerLease.ts`).
 
 | Sweep | Calls | After | Becomes | Billed |
 |---|---|---|---|---|
+| `queue.ts` `missLeftCalls` (in the queue's pass) | call-centre `pending` whose visitor closed the page | 150 s without the page asking for its status (`call_queue_entries.visitor_seen_at`, migration 439; no note, no end) | `missed` | nothing |
 | `queue.ts` `sweepStalePendingCalls` (in the queue's pass) | call-centre `pending` nobody answered | 1 h since created | `missed` | nothing |
 | `staleConnectingSweep.ts` (lease `call_stale_connecting`, every minute) | `connecting`, no `connected_at` | 2 h since created | `failed` (`end_reason` `failed`) | nothing |
 | `staleActiveSweep.ts` (lease `call_stale_active`, every minute) | `active` | 10 min with no sign of life | `ended` (`ended_by` `system`, `end_reason` `system_ended`) | up to the last leave |

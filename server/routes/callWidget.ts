@@ -30,7 +30,7 @@ import { takeAnonymousCallBootstrap } from '../services/widget/security.js';
 import { resolveEffectiveCallProvider, resolveCallProvider } from '../services/calls/providerResolver.js';
 import { clearInCallOf } from '../services/calls/availability.js';
 import { LIVE_CALL_STATES, isLiveCallState, isTerminalCallState, syncAgentActiveCallCount } from '../services/calls/callStateGuards.js';
-import { cancelEntry } from '../services/calls/queue.js';
+import { cancelEntry, noteVisitorSeen } from '../services/calls/queue.js';
 import { clientAddressKey, takeCallRequest, giveBackCallRequest, mayRingForVisitor } from '../services/calls/callRequestLimiter.js';
 import type { CallProviderId } from '../services/calls/providers/types.js';
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
@@ -1648,9 +1648,10 @@ callWidgetRouter.get('/calls/:id/status', async (req, res) => {
   const callState = String(call.state || '');
   if (call && !['cancelled', 'ended', 'missed', 'failed', 'active', 'ringing', 'connecting'].includes(callState)) {
     const { data: entry } = await sb.from('call_queue_entries')
-      .select('id,created_at,workspace_id,channel,priority,state')
+      .select('id,created_at,workspace_id,channel,priority,state,visitor_seen_at')
       .eq('call_session_id', req.params.id).maybeSingle();
     if (entry && ['queued', 'offered'].includes(String(entry.state || ''))) {
+      void noteVisitorSeen(config, { id: String(entry.id), visitor_seen_at: entry.visitor_seen_at as string | null });
       const { data: activeRows } = await sb.from('call_queue_entries')
         .select('id,created_at,priority')
         .eq('workspace_id', entry.workspace_id)

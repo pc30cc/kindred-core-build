@@ -2,6 +2,7 @@
  * Phase 8C/8D — Periodic queue maintenance.
  *
  *   • expireStaleEntries  — entries past expires_at → 'expired'
+ *   • missLeftCalls       — a call whose visitor closed the page → 'missed'
  *   • reapStaleOffers     — offered too long → re-queue or 'missed'
  *   • passOnUnansweredPicks — a call-centre call routed to one operator who
  *     did not answer in time → everyone's (callCenter/routing.ts)
@@ -13,7 +14,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { expireStaleEntries, reapStaleOffers, offerEntry, sweepStalePendingCalls, type QueueEntry } from './queue.js';
+import { expireStaleEntries, missLeftCalls, reapStaleOffers, offerEntry, sweepStalePendingCalls, VISITOR_LEFT_MS, type QueueEntry } from './queue.js';
 import { pickOperatorForOffer } from './routing.js';
 import { passOnUnansweredPicks } from '../callCenter/routing.js';
 
@@ -148,6 +149,13 @@ export function startCallQueueTicker(config: ServerConfig): void {
       if (!(await hasActiveEntries(config))) return;
       try { await expireStaleEntries(config); } catch (err) {
         console.warn('[callQueue] expiry sweep failed:', err?.message || err);
+      }
+      // A server that has just started has heard no page yet: the last notes
+      // are from before it stopped.
+      if (process.uptime() * 1000 >= VISITOR_LEFT_MS) {
+        try { await missLeftCalls(config); } catch (err) {
+          console.warn('[callQueue] calls left by their visitor not ended:', err?.message || err);
+        }
       }
       try { await reapStaleOffers(config); } catch (err) {
         console.warn('[callQueue] reap stale offers failed:', err?.message || err);

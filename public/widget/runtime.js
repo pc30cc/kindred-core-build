@@ -2801,6 +2801,11 @@
       sendTyping: sendTyping,
       loadHistory: loadHistory,
       loadConversationHistory: loadConversationHistory,
+      // The visitor does not wait for the live connection ("Try again" on a
+      // waiting message): polling takes over now, not after CONNECT_WAIT_MS.
+      pollNow: function () {
+        if (rtDriver && rtFallback && browserOnline && fallbackPolicy === 'lenient' && fsm && !fsm.isSendable() && !fsm.isOffline()) rtFallback('visitor_retry');
+      },
 
       on: on,
       getDriverName: function () { return capabilities.driver; },
@@ -3308,9 +3313,13 @@
       var msg = String(preview || '');
       if (msg.length > 90) msg = msg.slice(0, 87) + '…';
       toastEl.innerHTML =
-        '<div class="gs-toast-title">' + Util.escapeHtml(name) + '</div>' +
-        '<div class="gs-toast-body">' + Util.escapeHtml(msg) + '</div>';
+        '<div class="gs-toast-title" dir="auto">' + Util.escapeHtml(name) + '</div>' +
+        '<div class="gs-toast-body" dir="auto">' + Util.escapeHtml(msg) + '</div>';
+      toastEl.dir = /^fa/i.test(ctx.locale || '') ? 'rtl' : 'ltr';
       toastEl.style.display = 'block';
+      // Above an open nudge, never on it (its offset counts up from the corner).
+      var nudge = toastEl.parentNode.querySelector('.smart-nudge:not([hidden]):not(.leaving)');
+      toastEl.style.bottom = nudge && nudge.offsetTop < 0 ? (20 - nudge.offsetTop) + 'px' : '';
       // Force reflow so the transition runs even when replacing content fast.
       void toastEl.offsetWidth;
       toastEl.classList.add('visible');
@@ -3965,9 +3974,24 @@
         if (m.id) times[m.id] = serverTimeOf(m);
         if (sendKeyOf(m)) times[sendKeyOf(m)] = serverTimeOf(m);
       });
-      messages.forEach(function (b) {
-        b.serverAt = times[b.__id] || times[b.localId] || b.serverAt;
+      messages.slice().forEach(function (b) {
+        var at = times[b.__id] || times[b.localId];
+        if (at && at !== b.serverAt) stored(b, at);
       });
+      // The server's time of a bubble is known: written while away, it may
+      // have been stored after rows that stand below it, or before one above
+      // it. It moves only then; a bubble without a time holds its place.
+      function stored(b, at) {
+        b.serverAt = at;
+        var from = messages.indexOf(b);
+        var to = from;
+        var i;
+        for (i = from + 1; i < messages.length; i++) if (messages[i].serverAt < at) to = i;
+        if (to === from) for (i = from - 1; i >= 0; i--) if (messages[i].serverAt > at) to = i;
+        if (to === from) return;
+        messages.splice(to, 0, messages.splice(from, 1)[0]);
+        changed = true;
+      }
 
       incoming.forEach(function (m) {
         if (hiddenRow(m)) return;
@@ -4085,6 +4109,8 @@
             } else if (prev !== 'seen') {
               messages[dupIdx].status = 'sent';
             }
+            // (One told by its words has no time yet.)
+            if (!messages[dupIdx].serverAt) stored(messages[dupIdx], serverTimeOf(m));
             changed = true;
             return;
           }
@@ -5625,7 +5651,14 @@
         if (cs.messages[i].localId === localId) { msg = cs.messages[i]; break; }
       }
       if (!msg || msg.status !== 'failed') return;
-      if (!canSendNow()) return;
+      if (!canSendNow()) {
+        // It goes in its turn with the others that wait (flushQueued), as
+        // soon as polling is up, whatever it failed for before; the visitor's
+        // own retry starts its count over.
+        updateMessageByLocalId(localId, { failReason: 'offline', failText: t('msgFailOffline'), autoTries: 0 }, onChange);
+        if (transport.pollNow) transport.pollNow();
+        return;
+      }
       clearAutoResend(localId);
       // The visitor's own retry starts the automatic ones over.
       updateMessageByLocalId(localId, { status: 'sending', autoTries: 0 }, onChange);
@@ -6286,6 +6319,8 @@
 
       // Core owns state + data (and sanitization); the active template owns
       // every byte of markup below this line.
+      // Help offers the chat only while it has one to offer.
+      var noChat = !!(deps.noChat && deps.noChat());
       var vm = {
         rtl: isRtl(),
         state: (view === 'article' && currentArticle) ? 'article' : view,
@@ -6303,7 +6338,7 @@
         // while an article is open; the rating shown is the one this
         // visitor actually submitted in this session.
         feedback: (view === 'article' && currentArticle)
-          ? { enabled: true, rating: articleRatings[currentArticle.slug] || null }
+          ? { enabled: true, rating: articleRatings[currentArticle.slug] || null, noChat: noChat || undefined }
           : { enabled: false, rating: null },
         results: (s.searchResults || []).map(function (a) {
           return { slug: a.slug, title: a.title, excerpt: a.excerpt };
@@ -6319,6 +6354,7 @@
           };
         }),
       };
+      if (noChat) vm.hideChatCta = true;
       ext('kbVm', vm);
       return vm;
     }
@@ -8207,6 +8243,7 @@
       t: t,
       kbStore: kbStore,
       helpShown: function () { return shellStore.get().activeTab === 'help'; },
+      noChat: function () { return !!noChatToOffer(); },
       onSwitchToChat: function () {
         if (!chatEnabled) return;
         // One conversation: help's "chat with us" is that one (or a fresh thread).
@@ -10028,7 +10065,8 @@
         '</button>';
       }
       html += '</div></div>';
-      body.innerHTML = html;
+      // On a page as the others: the shop's name and the way back home.
+      body.innerHTML = Presentation.pageHtml ? Presentation.pageHtml(html) : html;
       var btns = body.querySelectorAll('[data-dept-id]');
       Array.prototype.forEach.call(btns, function (btn) {
         btn.addEventListener('click', function () {
@@ -10568,6 +10606,21 @@
         });
     }
 
+    /**
+     * When the server stored the newest line the visitor was sent and has on
+     * screen. With none that has a time (a greeting drawn from its preview is
+     * stored just before the first message), their own newest one (0: none).
+     */
+    function shownUpTo() {
+      var last = 0;
+      var own = 0;
+      (chatStore.get().messages || []).forEach(function (m) {
+        if (m.sender !== 'visitor') { if (m.serverAt > last) last = m.serverAt; }
+        else if (m.serverAt > own) own = m.serverAt;
+      });
+      return last || own;
+    }
+
     // Durable read marker so the unread badge reflects reality across
     // reloads and devices. Fire-and-forget; failure just leaves the badge.
     function markConversationRead(conversationId) {
@@ -10579,12 +10632,15 @@
       }
       delete readOwed[conversationId];
       readLastAt = Date.now();
+      var shownAt = String(chatStore.get().conversationId) === String(conversationId) ? shownUpTo() : 0;
       try {
         ctx.fetchWith(ctx.apiBase + '/api/widget/conversations/' +
           encodeURIComponent(conversationId) + '/read', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ workspace_id: ctx.workspaceId }),
+          body: JSON.stringify(shownAt
+            ? { workspace_id: ctx.workspaceId, shown_at: new Date(shownAt).toISOString() }
+            : { workspace_id: ctx.workspaceId }),
         }).then(function () {
           var cs = conversationsStore.get();
           if (convMeta[conversationId]) convMeta[conversationId].unreadReplies = 0;
@@ -10604,8 +10660,9 @@
     // in view, the replies a thread had when the panel opens on it, the
     // first lines of a conversation the visitor just started. `readOwed`
     // holds the threads with replies the marker may not cover yet. At most
-    // one request every few seconds: the marker is the server's clock, so
-    // the last one covers every reply before it.
+    // one request every few seconds: it names the time of the newest line
+    // shown (`shown_at`, the server's own), so the last one covers every
+    // reply before it and none that has not come.
     var readOwed = {};
     var readTimer = null;
     var readLastAt = 0;
@@ -11126,6 +11183,27 @@
       }
     }
 
+    /**
+     * The team away with "show only the offline message", nobody (the AI
+     * neither) to answer: a new conversation cannot start, so nothing offers
+     * one. The words to show in its place; '' otherwise. A full monthly quota
+     * has its own form (deriveChatTabState).
+     */
+    function offlineNotice() {
+      var p = presenceStore.get();
+      var ai = config.aiAgent;
+      if ((p.status !== 'offline' && p.status !== 'unavailable') || p.offlineMode !== 'show_offline_message'
+          || (ai && ai.suppressGreeting === true) || ctx.__quotaFull === true
+          || (config.availability && config.availability.quota_full === true)) return '';
+      return offlineMessageOf(config) || t('offlineNotice');
+    }
+    /** The same, for a visitor with no conversation to go on with (a list that did not come does not say so). */
+    function noChatToOffer() {
+      var list = conversationsStore.get() || {};
+      if (list.error && !list.loaded) return '';
+      return (oneChat() ? currentConversation() : (list.items || []).length) ? '' : offlineNotice();
+    }
+
     // Same contract as renderConversationList() above: pure render of
     // current store state, never itself a loadConversations() call site.
     function renderHome() {
@@ -11158,6 +11236,10 @@
         homeVm.pastCount = pastConversations().length;
         homeVm.pastUnread = pastUnread();
       }
+      // The offline message in the place of the start button (`default`'s
+      // home says it as its welcome; t1 and t2 draw `notice`).
+      var notice = chatEnabled && noChatToOffer();
+      if (notice) { homeVm.chatEnabled = false; homeVm.notice = homeVm.welcomeMessage = notice; }
       body.innerHTML = Presentation.homeHtml(homeVm);
       bindViewHooks(body);
       Array.prototype.forEach.call(body.querySelectorAll('[data-home-action="chat"]'), function (ctaBtn) {
@@ -11280,7 +11362,18 @@
         return { name: ENTRY_FLOW_STATE.OFFLINE_NOTICE, aiActiveNow: aiActiveNow, hasMsgs: hasMsgs, aiOwnsThread: aiOwnsThread };
       }
 
-      if (identity.shouldRequirePrechat(flow) && !ext('skip')) {
+      // Nobody (human or AI) answers a new thread and messages are taken: the
+      // leave-a-message form at once, which asks for the details itself; a
+      // pre-chat, which speaks of an operator, never comes before it.
+      var asks = identity.shouldRequirePrechat(flow) && !ext('skip');
+      var isOfflineFallbackMode = (pNow.status === 'offline' || pNow.status === 'unavailable')
+        && (pNow.offlineMode === 'contact_fallback' || pNow.offlineMode === 'capture_message');
+      // With no details to ask for, a renderer feature may take the message
+      // in the thread instead (ext 'away').
+      if (isOfflineFallbackMode && !hasMsgs && !aiActiveNow && (asks || !ext('away'))) {
+        return { name: ENTRY_FLOW_STATE.OFFLINE_CONTACT, aiActiveNow: aiActiveNow, hasMsgs: hasMsgs, aiOwnsThread: aiOwnsThread };
+      }
+      if (asks) {
         // Presentation choice — a full-page form may only take over the tab
         // when there is genuinely nothing to hide behind it. The moment the
         // thread already has messages (the classic case: the AI just handed
@@ -11300,14 +11393,6 @@
       }
       if (aiOwnsThread) {
         return { name: ENTRY_FLOW_STATE.AI_CHAT, aiActiveNow: aiActiveNow, hasMsgs: hasMsgs, aiOwnsThread: aiOwnsThread };
-      }
-      var pStatus = presenceStore.get().status;
-      var pMode = presenceStore.get().offlineMode;
-      var isOfflineFallbackMode = (pStatus === 'offline' || pStatus === 'unavailable')
-        && (pMode === 'contact_fallback' || pMode === 'capture_message');
-      // A renderer feature may take the message in the thread instead (ext 'away').
-      if (isOfflineFallbackMode && !hasMsgs && !aiActiveNow && !ext('away')) {
-        return { name: ENTRY_FLOW_STATE.OFFLINE_CONTACT, aiActiveNow: aiActiveNow, hasMsgs: hasMsgs, aiOwnsThread: aiOwnsThread };
       }
       if (!aiActiveNow && !hasMsgs) {
         return { name: ENTRY_FLOW_STATE.HUMAN_WELCOME, aiActiveNow: aiActiveNow, hasMsgs: hasMsgs, aiOwnsThread: aiOwnsThread };
@@ -11462,6 +11547,8 @@
               current: !!currentConversation(),
               online: pp.status === 'online' && pp.liveChatEnabled !== false,
             }));
+            var on = noChatToOffer() && inputBar.parentNode.querySelector('[data-chat-current]');
+            if (on) on.hidden = true;
           }
           chatUI.renderChat(mountChatFrame() || body);
           return;
@@ -11801,7 +11888,8 @@
         // Silent only for a system row Core cannot write: an attachment
         // with no caption has no text either, and still toasts.
         if (canToast && (lastText || !lastIsSystem)) {
-          notify.showToast(lastSenderName || (ctx.config.brandName || ''), lastText);
+          var lastFile = lastIncoming.attachment;
+          notify.showToast(lastSenderName || (ctx.config.brandName || ''), lastText || (lastFile ? attachmentPreviewText(lastFile.kind) : ''));
         }
         notify.playBeep();
         // ─── Operator-initiated outreach: auto-open the panel ───

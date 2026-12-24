@@ -370,8 +370,14 @@
       var v = t(key);
       return (v && v !== key) ? v : fallback;
     }
+    /** Away with "show only the offline message": no line promises an answer. */
+    function noticeOnly() {
+      var av = config.availability || {};
+      return (av.offlineMode || av.offline_mode) === 'show_offline_message';
+    }
     /** This design's own copy, `{name}` placeholders filled with plain text. */
     function L(key, vars) {
+      if (key === 'away' && noticeOnly()) key = 'off';
       var s = D[key] != null ? D[key] : (DICT.en[key] || '');
       for (var k in vars || {}) {
         if (Object.prototype.hasOwnProperty.call(vars, k)) s = s.split('{' + k + '}').join(String(vars[k]));
@@ -501,7 +507,7 @@
      */
     function replyTimeText(online) {
       if (typeof config.replyTimeText === 'string') return config.replyTimeText.trim();
-      return online === false ? tf('homeReplySlow', '') : tf('homeReplyFast', '');
+      return online === false ? noticeOnly() ? '' : tf('homeReplySlow', '') : tf('homeReplyFast', '');
     }
     function nextOpen() {
       var iso = config.availability && config.availability.next_open_at;
@@ -1462,7 +1468,7 @@
         '<div class="aur" aria-hidden="true"><i></i><i></i></div>' + markSvg('mk', MARK) +
         '<div class="top cas" style="--i:0">' + logo + '<span class="sp"></span><span class="cs" aria-hidden="true"></span></div>' +
         '<p class="hi cas" style="--i:1">' + esc(name ? L('hiBack', { name: name }) : tf('homeGreeting', 'Hello 👋')) + '</p>' +
-        '<h2 class="hq cas" style="--i:2">' + L(online ? 'q' : 'qAway').split('\n').map(esc).join('<br>') + '</h2>' +
+        '<h2 class="hq cas" style="--i:2">' + L(online || vm.notice ? 'q' : 'qAway').split('\n').map(esc).join('<br>') + '</h2>' +
         '<div class="pres cas' + (online ? '' : ' off') + '" style="--i:3">' + stackHtml(28) +
           '<span><i class="dot"></i>' + esc(online ? L('on') + (rt ? L('sep') + rt : '') : awayLine()) + '</span>' +
         '</div>' +
@@ -1471,7 +1477,7 @@
       // The one elevated thing: a question that starts a conversation
       // (feature `homeAsk`), with the workspace's examples rotating in its
       // placeholder and its topics as chips; away, a note instead.
-      var ask = '';
+      var ask = vm.notice ? '<div class="ask cas" style="--i:4"><p class="note">' + ico('chat', 16, 1.8) + esc(vm.notice) + '</p></div>' : '';
       if (vm.chatEnabled) {
         // One or two examples rotate after the prompt (two or three slots).
         var ph = online
@@ -1992,6 +1998,11 @@
       smartSurfaceHtml: smartSurfaceHtml,
       // Generic contract extensions (template-agnostic surfaces).
       conversationListHtml: conversationListHtml,
+      // A page of Core's own (the department picker): the shop's name, the way back home.
+      pageHtml: function (inner) {
+        return viewOpen('wy-view-page', lang === 'fa') + titleBarHtml(workspaceName) +
+          '<div class="wy-scroll">' + inner + '</div>' + footerHtml() + '</div>';
+      },
       conversationRowHtml: conversationRowHtml,
       // Knowledge Base surfaces
       kbHtml: kbHtml,

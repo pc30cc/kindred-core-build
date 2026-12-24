@@ -438,7 +438,7 @@ below are ones the shipped clients already handle):
   is its operator's: only an elevated role takes it over.
 - A call in progress handed over (`/transfer`, or `/assign` to someone) goes back in the line for whoever it went to:
   its queue entry is `offered` (one operator) or `queued` (the whole team), with `accepted_at` kept, which tells it from
-  a new call: the ticker neither offers it, nor passes it on, nor misses it, and it counts among the active calls, not
+  a new call: the ticker neither offers it nor misses it (what it does is the next entry), and it counts among the active calls, not
   the waiting ones. `GET /queue` answers it in the additive `handed_over` for the operator it was given to by name, and
   in `queue` for everyone but the operator on it when it went to a department nobody was picked in; then every other
   available phone rings too. The operator on it is `call_sessions.transfer_from_agent_id`: whoever answered it last and
@@ -448,6 +448,13 @@ below are ones the shipped clients already handle):
   operator on a call handed to the team may still end, record and rejoin it. The end of a call, by
   whatever way, takes its entry out of the line (`callStateGuards.ts closeQueueEntryOfEndedCall`), and `GET /queue`
   never lists a call that is over.
+- A call handed over that nobody takes (`services/callCenter/handOvers.ts`, on the queue ticker): one colleague has 45 s,
+  or refuses it (`POST /calls/:id/reject`, which answers `{ ok: true }` to them alone), and it is everyone's; 60 s later
+  the operator still in the room has it again (`assigned_agent_id` back on them, which the widget reads as no transfer
+  after all), and with nobody of the team in the room it ends. The minutes the visitor talked count; the widget's status
+  answers `missed`, so any engine shows "no operator now" with its callback. A room that cannot be read is left for a
+  later pass. The operator who handed it over at the web desk leaves the room when the colleague is in it, as the
+  desktop apps do, and is told when they have the call again.
 - The call an operator answered at the web panel's Live Desk is kept above the routes (`src/features/calls/
   DeskCallContext.tsx`, mounted by `AppLayout` around the shell): one console, shown at the desk and, on every other
   page or in another workspace, in a small window with the way back. No row, page or workspace opened meanwhile takes
@@ -471,7 +478,8 @@ below are ones the shipped clients already handle):
   are not still waiting, and the handle time is the average length of the answered calls that ended; null, drawn as
   "—", when there is nothing to count.
 - `/reject` (Decline) is for a call nobody has answered (`pending`, `ringing`); one in progress goes on and answers
-  `409 call_already_accepted`. A declined call's room closes with it.
+  `409 call_already_accepted`, except to the colleague it is offered to by a hand-over (above). A declined call's room
+  closes with it.
 - Recording (`services/callCenter/recording.ts`) follows every switch above it: the platform's and the workspace's
   call center switch, the plan (`voice_video` and `call_recording`), and the Voice & Video recording switches (Super
   Admin's and the workspace's). Starting and stopping one follow the call's ownership, as joining its room does.

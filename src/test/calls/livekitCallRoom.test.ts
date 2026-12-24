@@ -155,6 +155,14 @@ describe('the room a call is made in', () => {
     expect(JSON.parse(roomOf(sent('CreateRoom')[0] as TwirpCall).metadata)).toMatchObject({ call_session_id: NEW_CALL, workspace_id: WS, note: 'x' });
   });
 
+  it('createRoom tells a LiveKit that does not answer from one that refuses', async () => {
+    const { CallProviderUnreachableError } = await import('../../../server/services/calls/providers/types.js');
+    h.roomFails = true;
+    await expect(livekitProvider.createRoom(CONFIG as never, {
+      workspaceId: WS, callSessionId: NEW_CALL, callType: 'audio', maxParticipants: 2, recordingEnabled: false,
+    })).rejects.toBeInstanceOf(CallProviderUnreachableError);
+  });
+
   it('a recording id the caller sends is no recording of the call', async () => {
     await create({ recording: { recording_id: 'EG_someone_elses' } });
     const res = await api.post(`/api/calls/${NEW_CALL}/recording/stop`, { recording_id: 'EG_someone_elses' });

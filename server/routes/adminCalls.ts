@@ -215,7 +215,7 @@ adminCallsRouter.put('/control-plane', async (req, res) => {
     const merged = await saveCallControlPlane(config, body);
     res.json({ control_plane: merged });
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'update_failed' });
+    res.status(400).json({ error: describeRefusal(err) });
   }
 });
 
@@ -248,7 +248,7 @@ const rtcSchema = z.object({
 });
 
 /** A refusal the Super Admin can read: each field and what is wrong with it, not zod's JSON. */
-function describeRtcRefusal(err: unknown): string {
+function describeRefusal(err: unknown): string {
   if (err instanceof z.ZodError) {
     return err.issues
       .map((issue) => (issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message))
@@ -263,7 +263,7 @@ adminCallsRouter.put('/rtc-endpoints', async (req, res) => {
   try {
     body = rtcSchema.parse(req.body);
   } catch (err) {
-    return res.status(400).json({ error: describeRtcRefusal(err) });
+    return res.status(400).json({ error: describeRefusal(err) });
   }
   // The client's own idea of whether a secret is stored is never written.
   if (body.turn) delete body.turn.static_secret_present;
@@ -271,7 +271,7 @@ adminCallsRouter.put('/rtc-endpoints', async (req, res) => {
   try {
     saved = await saveRtcEndpoints(config, body as RtcEndpointsPatch);
   } catch (err) {
-    return res.status(400).json({ error: describeRtcRefusal(err) });
+    return res.status(400).json({ error: describeRefusal(err) });
   }
   invalidateRtcCache();
   // Who changed which fields, never a value: the URLs and countries are not
@@ -339,7 +339,7 @@ adminCallsRouter.put('/agora', async (req, res) => {
     const merged = await saveAgoraConfig(config, patch as Partial<AgoraConfig>);
     res.json({ agora: toPublicView(merged) });
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'update_failed' });
+    res.status(400).json({ error: describeRefusal(err) });
   }
 });
 
@@ -517,7 +517,7 @@ adminCallsRouter.put('/role-permissions', async (req, res) => {
     invalidatePermissionCache();
     res.json({ ok: true });
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'update_failed' });
+    res.status(400).json({ error: describeRefusal(err) });
   }
 });
 

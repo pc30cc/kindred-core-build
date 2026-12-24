@@ -79,7 +79,7 @@ export function FloatingOperatorCallWindow() {
     };
   }, [effectiveMode]);
 
-  const hasRemoteVideo = live.remote.some((r) => !!r.videoTrack);
+  const hasRemoteVideo = live.remote.some((r) => !!r.videoTrack && r.devices?.cam !== 'off');
   // Detect remote orientation from the first published remote video track
   // so we can resize/restyle the whole floating window to match — no more
   // black bars next to a portrait phone stream.

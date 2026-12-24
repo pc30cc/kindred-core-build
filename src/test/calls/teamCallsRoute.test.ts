@@ -549,6 +549,28 @@ describe('POST /api/team-calls — placing a call', () => {
       provider.createRoom = original;
     }
   });
+
+  it('tells a call server that does not answer from one that is not set up', async () => {
+    const { resolveCallProvider } = await import('../../../server/services/calls/providerResolver.js');
+    const { CallProviderNotReadyError, CallProviderUnreachableError } = await import('../../../server/services/calls/providers/types.js');
+    const provider = resolveCallProvider('livekit');
+    const original = provider.createRoom;
+    try {
+      for (const [failure, code] of [
+        [new CallProviderUnreachableError('livekit', 'no answer'), 'provider_unreachable'],
+        [new CallProviderNotReadyError('livekit', 'no address'), 'provider_not_ready'],
+      ] as const) {
+        provider.createRoom = async () => { throw failure; };
+        const res = await place();
+        expect(res.status).toBe(503);
+        expect(res.body.error).toBe(code);
+        await settle();
+      }
+      expect(h.db.tables.call_sessions.map((r) => r.state)).toEqual(['ended', 'ended']);
+    } finally {
+      provider.createRoom = original;
+    }
+  });
 });
 
 describe('GET /api/team-calls/:id', () => {

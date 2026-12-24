@@ -39,7 +39,7 @@ export interface BridgeSelectors {
   messageIdAttribute?: string;
 }
 export interface BridgeIdentity { name: string; email: string; phone: string }
-export const bridgeProviders = ['platform', 'crisp', 'raychat', 'goftino', 'custom'] as const;
+export const bridgeProviders = ['platform', 'crisp', 'raychat', 'goftino', 'gapify', 'chatwoot', 'muchat', 'tawk-to', 'smartsupp', 'custom'] as const;
 export type BridgeAllowedProvider = typeof bridgeProviders[number];
 export interface BridgeSettings { enabled: boolean; identity: BridgeIdentity; allowedProviders: BridgeAllowedProvider[]; roundSize: number; intervalSeconds: number }
 export interface BridgeBatch {

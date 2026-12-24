@@ -530,6 +530,8 @@
 .chip:active { transform: scale(.95); }
 .note { display: flex; align-items: center; gap: 8px; margin: 12px 4px 2px; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); }
 .note svg { flex: none; color: var(--ink-4); }
+/* Alone in the box: the offline message, in the ask field's place. */
+.note:first-child { margin: 4px; font-size: 13.5px; line-height: 1.7; }
 
 /* Quiet rows. */
 .list { position: relative; margin: 16px 14px 0; padding: 4px; border-radius: 22px; background: #fff; box-shadow: 0 0 0 1px var(--line); }

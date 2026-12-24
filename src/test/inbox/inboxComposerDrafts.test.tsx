@@ -12,7 +12,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClientProvider } from '@tanstack/react-query';
+import { createPanelQueryClient } from '@/lib/queryClient';
 
 type Sent = { conversation_id: string; body: string; attachment_id: string | null; client_message_id: string; post_send_action: string };
 type Held = { args: unknown; ok: (value?: unknown) => void; fail: (message: string) => void };
@@ -142,7 +143,7 @@ async function attach(name: string, id: string) {
 const sent = () => net.sends.map(({ args }) => [args.conversation_id, args.body, args.attachment_id]);
 
 function mount() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const qc = createPanelQueryClient();
   ({ container } = render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={['/shop/inbox']}>
@@ -192,6 +193,51 @@ describe('one key per message', () => {
     type('hello there');
     await enter();
     expect(net.sends[3].args.client_message_id).not.toBe(net.sends[2].args.client_message_id);
+  });
+});
+
+describe('without a network', () => {
+  afterEach(() => onlineManager.setOnline(true));
+
+  it('a message is tried at once, comes back with its notice, and is not sent later on its own', async () => {
+    onlineManager.setOnline(false);
+    type('are you there?');
+    await enter();
+    expect(net.sends).toHaveLength(1);
+    await act(async () => { net.sends[0].fail('Failed to fetch'); });
+    expect(box().value).toBe('are you there?');
+    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'inbox.sendFailed', variant: 'destructive' }));
+    await act(async () => { onlineManager.setOnline(true); });
+    await settle();
+    expect(net.sends).toHaveLength(1);
+  });
+
+  it('a change of the status is tried and says it failed', async () => {
+    onlineManager.setOnline(false);
+    fireEvent.click(container.querySelector('button[aria-label="inbox.resolve"]') as HTMLElement);
+    await settle();
+    expect(net.patches).toHaveLength(1);
+    await act(async () => { net.patches[0].fail('Failed to fetch'); });
+    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }));
+  });
+});
+
+describe('a file that cannot be sent', () => {
+  const pickFile = async (file: File) => {
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, { target: { files: [file] } });
+    await settle();
+  };
+
+  it('is refused when it is empty, before anything is uploaded', async () => {
+    await pickFile(new File([], 'empty.txt', { type: 'text/plain' }));
+    expect(net.inits).toHaveLength(0);
+    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'inbox.attachEmpty', variant: 'destructive' }));
+  });
+
+  it('of another type is told without the type\'s code', async () => {
+    await pickFile(new File(['x'], 'setup.exe', { type: 'application/x-msdownload' }));
+    expect(net.inits).toHaveLength(0);
+    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'inbox.attachInvalidType', description: 'inbox.attachInvalidTypeDesc' }));
   });
 });
 

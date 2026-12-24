@@ -114,6 +114,17 @@ describe('call status: the operator\'s privacy', () => {
   });
 });
 
+describe('call status: a call no colleague took after a hand-over', () => {
+  it('is missed for the visitor, whose widget offers a callback; any other end is an end', async () => {
+    Object.assign(db.call_sessions[0], { state: 'ended', end_reason: 'system_ended', metadata: { call_center_reason: 'transfer_unanswered' } });
+    Object.assign(db.call_sessions[1], { state: 'ended', end_reason: 'operator_ended', metadata: {} });
+    const { body, text } = await status(CALL_A);
+    expect(body.call.state).toBe('missed');
+    expect(text).not.toContain('transfer_unanswered');
+    expect((await status(CALL_B)).body.call.state).toBe('ended');
+  });
+});
+
 describe('call status: the server\'s time', () => {
   it('comes with every answer', async () => {
     const before = Date.now();
@@ -146,7 +157,8 @@ describe('call status: the place in the line', () => {
       entry('q1', 'x1', '1', { state: 'cancelled' }),
       entry('q2', 'x2', '2'),
       entry('q3', 'x3', '3'),
-      entry('q4', CALL_A, '4', { state: 'offered' }),
+      // Noted just now as there (queue.ts noteVisitorSeen): this answer writes nothing.
+      entry('q4', CALL_A, '4', { state: 'offered', visitor_seen_at: new Date().toISOString() }),
       entry('q5', 'x5', '5'),
     ];
     const from = vi.spyOn(fakeClient, 'from');
@@ -157,6 +169,14 @@ describe('call status: the place in the line', () => {
     } finally {
       from.mockRestore();
     }
+  });
+
+  it('the visitor who asks is noted as there, and nobody else', async () => {
+    db.call_sessions[0].state = 'pending';
+    db.call_queue_entries = [entry('q2', 'x2', '2'), entry('q3', CALL_A, '3')];
+    await status(CALL_A);
+    await vi.waitFor(() => expect(db.call_queue_entries[1].visitor_seen_at).toBeTruthy());
+    expect(db.call_queue_entries[0].visitor_seen_at).toBeUndefined();
   });
 
   it('is none once the entry has left the line', async () => {

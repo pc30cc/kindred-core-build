@@ -16,7 +16,7 @@ import type { BridgeAllowedProvider, BridgeProvider, BridgeSiteLists } from '../
 export const LEGACY_PLATFORM_PROVIDER = 'webyar' as const;
 
 /** Stored provider ids, in the API's order. */
-export const storedBridgeProviders = [LEGACY_PLATFORM_PROVIDER, 'crisp', 'raychat', 'goftino', 'custom'] as const;
+export const storedBridgeProviders = [LEGACY_PLATFORM_PROVIDER, 'crisp', 'raychat', 'goftino', 'gapify', 'chatwoot', 'muchat', 'tawk-to', 'smartsupp', 'custom'] as const;
 export type StoredBridgeAllowedProvider = typeof storedBridgeProviders[number];
 export type StoredBridgeProvider = 'auto' | StoredBridgeAllowedProvider;
 

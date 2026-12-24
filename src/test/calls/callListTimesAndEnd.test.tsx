@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   invalidated: 0,
   queue: null as unknown,
   overview: undefined as unknown,
+  settings: undefined as unknown,
 }));
 vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace: { id: 'ws-1' }, notFound: false }) }));
 vi.mock('@/hooks/useWorkspaceRole', () => ({ useWorkspaceRole: () => ({ data: 'agent' }) }));
@@ -36,7 +37,7 @@ vi.mock('@/hooks/useCallCenter', () => ({
     isLoading: false,
   }),
   useCallCenterOverview: () => ({ data: h.overview }),
-  useCallCenterSettings: () => ({ data: undefined }),
+  useCallCenterSettings: () => ({ data: h.settings }),
   useCallCenterCallbacks: () => ({ data: undefined }),
   useCallCenterAgentPresence: () => ({ data: undefined }),
   useCallCenterCapabilities: () => ({ data: undefined }),
@@ -83,7 +84,7 @@ function mount(page: ReactNode) {
     </QueryClientProvider>,
   );
 }
-beforeEach(() => { h.calls = []; h.live = null; h.queue = null; h.overview = undefined; h.end.mockReset(); h.toast.mockReset(); });
+beforeEach(() => { h.calls = []; h.live = null; h.queue = null; h.overview = undefined; h.settings = undefined; h.end.mockReset(); h.toast.mockReset(); });
 afterEach(cleanup);
 
 describe('when an earlier call was', () => {
@@ -140,6 +141,22 @@ describe('the Overview\'s answer rate and handle time', () => {
     mount(<OverviewPage />);
     expect(figure(answerRate)).toBe('—');
     expect(figure(avgHandleTime)).toBe('—');
+  });
+});
+
+describe('the Overview\'s status', () => {
+  const { operationsLive, minutesUsedUp, minutesUsedUpHint } = en.callCenter.overview;
+  it('names the month\'s call minutes once they are used up', () => {
+    h.settings = { platform: { call_center_enabled: true }, settings: { enabled: true } };
+    h.overview = { provider: { ready: true }, minutes_used_up: null };
+    mount(<OverviewPage />);
+    expect(screen.getByText(operationsLive)).toBeTruthy();
+    cleanup();
+    h.overview = { provider: { ready: true }, minutes_used_up: { limit: 1500 } };
+    mount(<OverviewPage />);
+    expect(screen.queryByText(operationsLive)).toBeNull();
+    expect(screen.getByText(minutesUsedUp)).toBeTruthy();
+    expect(screen.getByText(minutesUsedUpHint.replace('{{limit}}', '1,500'))).toBeTruthy();
   });
 });
 

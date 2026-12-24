@@ -199,6 +199,54 @@ describe('a realtime server that cannot be reached', () => {
     expect(FakeSocket.all).toHaveLength(sockets);
   });
 
+  it('"Try again" on a waiting message does not wait for it: polling takes over at once, every waiting message goes, in order', async () => {
+    const s = start();
+    await wait(500);
+    FakeSocket.up = false;
+    FakeSocket.all[0].drop();
+    s.send('first');
+    s.send('second');
+    await wait(5_000);
+    expect(s.sent()).toEqual([]);
+    const retry = s.h.panel.querySelectorAll<HTMLElement>('[data-msg-retry]');
+    expect(retry.length).toBe(2);
+    retry[1].click();
+    await wait(2_000);
+    expect(s.sent()).toEqual(['first', 'second']);
+    await wait(15_000);
+    expect(s.count('/api/widget/poll')).toBeGreaterThan(0);
+  });
+
+  it('"Try again" while the connection is away takes a message the server had refused along too', async () => {
+    let down = false;
+    const s = start({ down: () => down });
+    await wait(500);
+    down = true;
+    s.send('hello');
+    await wait(30_000);
+    down = false;
+    FakeSocket.up = false;
+    FakeSocket.all[FakeSocket.all.length - 1].drop();
+    await wait(500);
+    const before = s.sent().length;
+    s.h.panel.querySelector<HTMLElement>('[data-msg-retry]')!.click();
+    await wait(2_000);
+    expect(s.sent()).toHaveLength(before + 1);
+  });
+
+  it('"Try again" under the strict policy: the message goes on waiting', async () => {
+    const strict = start({ policy: 'strict' });
+    await wait(500);
+    FakeSocket.up = false;
+    FakeSocket.all[0].drop();
+    strict.send('hello');
+    await wait(2_000);
+    strict.h.panel.querySelector<HTMLElement>('[data-msg-retry]')!.click();
+    await wait(2_000);
+    expect(strict.sent()).toEqual([]);
+    expect(strict.count('/api/widget/poll')).toBe(0);
+  });
+
   it('a connection that opens and drops before it is live, over and over: the same', async () => {
     const s = start({ subscribe: () => { FakeSocket.all[FakeSocket.all.length - 1].drop(); return { status: 503 }; } });
     await wait(3_000);

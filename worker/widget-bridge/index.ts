@@ -9,6 +9,7 @@ import { iranRouteConfig, macRouteConfig, startBridgeEgress } from './egress.js'
 import { connectMacBrowser, macReachesProvider, macReady, watchMac, type MacBrowser } from './macBrowser.js';
 import { BridgeStore, replyCheckPending, type LeasedContact, type RouteAvailability } from './store.js';
 import { makeAdapter, type BridgeAdapter } from './adapters.js';
+import { watchPageSockets } from './frameWidgets.js';
 
 import { assertBridgeTarget } from '../../shared/widgetBridgeTargets.js';
 import { guardBridgePage } from './targetGuard.js';
@@ -182,6 +183,7 @@ export async function startWidgetBridgeWorker() {
           const page = await context.newPage();
           context.on('page', extra => { if (extra !== page) void extra.close(); });
           page.setDefaultTimeout(10000);
+          watchPageSockets(page);
           const guard = await guardBridgePage(page, { sitePictures: contact.provider === 'custom' });
           live = new LiveView(store, contact, page);
           live.start();

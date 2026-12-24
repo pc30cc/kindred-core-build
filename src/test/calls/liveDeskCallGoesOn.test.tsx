@@ -6,7 +6,7 @@
  *
  * @vitest-environment jsdom
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useNavigate, useParams } from 'react-router-dom';
@@ -15,10 +15,11 @@ import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 
 type Dict = Record<string, unknown>;
-interface ConsoleProps { callId: string; token: string; onEnd: () => Promise<void>; onEndedConfirmed: (goesOn?: boolean) => void; onElsewhere: () => void; onAttention: () => void; onReconnect: () => Promise<unknown>; externalEndedReason: string | null }
+interface ConsoleProps { callId: string; token: string; onEnd: () => Promise<void>; onEndedConfirmed: (goesOn?: boolean) => void; onElsewhere: () => void; onAttention: () => void; onReconnect: () => Promise<unknown>; externalEndedReason: string | null; statusSlot: ReactNode }
 const h = vi.hoisted(() => ({
   queue: [] as Record<string, unknown>[],
   calls: {} as Record<string, Record<string, unknown>>,
+  events: [] as Record<string, unknown>[],
   accept: null as unknown as ReturnType<typeof vi.fn>,
   end: null as unknown as ReturnType<typeof vi.fn>,
   log: [] as string[],
@@ -43,9 +44,10 @@ vi.mock('@/hooks/useCallCenter', () => ({
   useCallCenterCalls: (_ws: string, filters?: { status?: string }) => ({
     data: { calls: Object.values(h.calls).filter((c) => !filters?.status || c.state === filters.status) },
   }),
-  useCallCenterCall: (_ws: string, id: string | null) => ({ data: id && h.calls[id] ? { call: h.calls[id], events: [], rating: null } : undefined }),
+  useCallCenterCall: (_ws: string, id: string | null) => ({ data: id && h.calls[id] ? { call: h.calls[id], events: h.events, rating: null } : undefined }),
   useCallCenterQueue: () => ({ data: { queue: h.queue, handed_over: [] }, isLoading: false }),
   useCallCenterOverview: () => ({ data: undefined }),
+  useCallCenterCapabilities: () => ({ data: undefined }),
   useCallCenterSettings: () => ({ data: undefined }),
 }));
 vi.mock('@/hooks/useVisitorNetwork', () => ({ useVisitorNetworkBatchBySession: () => ({ data: undefined, isPending: false }) }));
@@ -67,7 +69,7 @@ vi.mock('@/components/call-center/OperatorMediaConsole', () => ({
       h.log.push(`in ${id}`);
       return () => { h.log.push(`out ${id}`); };
     }, []);
-    return <div data-testid="console">{props.callId}</div>;
+    return <div data-testid="console">{props.callId}{props.statusSlot}</div>;
   },
 }));
 
@@ -131,7 +133,7 @@ async function onCallA() {
 }
 
 beforeEach(() => {
-  h.queue = []; h.calls = {}; h.log = [];
+  h.queue = []; h.calls = {}; h.log = []; h.events = []; h.toast.mockClear();
   h.accept = vi.fn(async (_ws: string, id: string) => ({ ok: true, token: `tok-${id}`, connect: { supported: true, provider: 'livekit' } }));
   h.end = vi.fn(async () => ({ ok: true }));
 });
@@ -372,5 +374,47 @@ describe('a call in progress that is not open here', () => {
     mount();
     await screen.findAllByText('Reza Karimi');
     expect(back()).toBeNull();
+  });
+});
+
+describe('a call this operator handed over', () => {
+  const shown = () => h.console as ConsoleProps;
+  const event = (event_type: string, actor_id: string | null) => { h.events.push({ id: `e${h.events.length}`, event_type, actor_id }); };
+  async function handedOver(to: string | null) {
+    await onCallA();
+    event('call_accepted', 'me');
+    event('call_transferred', 'me');
+    h.calls.a.assigned_agent_id = to;
+    act(() => update());
+  }
+
+  it('waits for a colleague, and is left to the one who took it', async () => {
+    await handedOver('bob');
+    expect(screen.getByText(en.callCenter.transfer.waiting)).toBeTruthy();
+    expect(shown().externalEndedReason).toBeNull();
+    event('call_accepted', 'bob');
+    act(() => update());
+    expect(screen.queryByText(en.callCenter.transfer.waiting)).toBeNull();
+    expect(shown().externalEndedReason).toBe('handed_over');
+  });
+
+  it('nobody took it: the operator is told that it is theirs again', async () => {
+    await handedOver(null);
+    expect(screen.getByText(en.callCenter.transfer.waiting)).toBeTruthy();
+    h.calls.a.assigned_agent_id = 'me';
+    act(() => update());
+    expect(screen.queryByText(en.callCenter.transfer.waiting)).toBeNull();
+    expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ title: en.callCenter.transfer.notTaken }));
+    expect(shown().externalEndedReason).toBeNull();
+  });
+
+  it('taken over by a lead, with no hand-over: the console stays as it is', async () => {
+    await onCallA();
+    event('call_accepted', 'me');
+    event('call_accepted', 'lead');
+    h.calls.a.assigned_agent_id = 'lead';
+    act(() => update());
+    expect(shown().externalEndedReason).toBeNull();
+    expect(screen.queryByText(en.callCenter.transfer.waiting)).toBeNull();
   });
 });

@@ -85,6 +85,11 @@ vi.mock('@/hooks/useConversations', async (orig) => ({
 
 const { default: InboxPage } = await import('@/pages/app/InboxPage');
 
+// The wide layout: the details are beside the thread, not in a closed drawer.
+window.matchMedia = ((query: string) => ({
+  matches: query.includes('min-width'), media: query, addEventListener: () => undefined, removeEventListener: () => undefined,
+})) as unknown as typeof window.matchMedia;
+
 vi.setConfig({ testTimeout: 20_000 });
 Element.prototype.scrollIntoView = () => undefined;
 

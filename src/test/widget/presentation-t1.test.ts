@@ -249,6 +249,7 @@ describe('t1: every hook the default renderer emits', () => {
       contactFallbackHtml: [[id, {}, 'fa', {}]],
       smartSurfaceHtml: [[{ title: 't', body: 'b', ctaLabel: 'c' }]],
       conversationListHtml: [[{ conversations: [conv], chatEnabled: true }], [{ conversations: [], error: true, chatEnabled: true }], [{ loading: true }]],
+      pageHtml: [['<p>x</p>']],
       conversationRowHtml: [[conv, true], [conv, false]],
       // One conversation: a past conversation's bar, with a current one and without (online, away).
       pastBarHtml: [[{ current: true, online: true }], [{ current: false, online: true }], [{ current: false, online: false }]],

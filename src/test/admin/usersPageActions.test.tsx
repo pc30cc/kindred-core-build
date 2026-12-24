@@ -40,6 +40,8 @@ let calls: string[] = [];
 let phone: Promise<unknown>;
 let plan: () => Response;
 let saved: () => Response;
+let refusal: string | null;
+let roles: Array<{ role: string }>;
 const json = (body: unknown, code = 200) => new Response(JSON.stringify(body), { status: code, headers: { 'Content-Type': 'application/json' } });
 
 beforeAll(() => {
@@ -50,18 +52,20 @@ beforeEach(() => {
   phone = Promise.resolve({ phone: '+905551112233', country: 'TR', verified: true });
   plan = () => json({ plan: null, subscription: null });
   saved = () => json({ success: true });
+  refusal = null;
+  roles = [];
   for (const f of Object.values(toast)) f.mockReset();
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
     const path = String(url).replace(/^.*?\/api\//, '/').replace(/\?.*$/, '');
     // The sign-in state is read with a POST.
     if (path === '/admin/user-status') return json({});
-    if (method !== 'GET') { calls.push(`${method} ${path}`); return path.endsWith('/profile') ? saved() : json({ success: true }); }
+    if (method !== 'GET') { calls.push(`${method} ${path}`); if (refusal) return json({ error: refusal, code: refusal }, 409); return path.endsWith('/profile') ? saved() : json({ success: true }); }
     if (path === '/admin/management/users/count') return json({ count: 1 });
     if (path === '/admin/management/users') return json({ profiles: [PROFILE], users: [PROFILE] });
     if (path === `/admin/management/users/${ID}`) return json({ profile: PROFILE, workspaces: [{ id: WS, name: 'Acme', slug: 'acme', role: 'owner' }], roles: [] });
     if (path.endsWith('/phone-verification')) return json(await phone);
-    if (path.endsWith('/roles')) return json({ roles: [] });
+    if (path.endsWith('/roles')) return json({ roles });
     if (path.endsWith('/messages')) return json({ emails: [], sms: [] });
     if (path === `/plans/workspace/${WS}`) return plan();
     if (path.startsWith('/plans/admin')) return json({ plans: [] });
@@ -149,6 +153,29 @@ it.each([
   fireEvent.click(within(dialog).getByRole('button', { name: u.saveChanges }));
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith(sentence));
   expect(screen.getByRole('dialog')).toBeInTheDocument();
+});
+
+it.each([
+  ['cannot_block_self', u.cannotBlockSelf],
+  ['last_platform_admin', u.lastPlatformAdmin],
+])('an account that may not be blocked (%s): why, in a sentence', async (code, sentence) => {
+  refusal = code;
+  open(`/admin/users?user=${ID}`);
+  fireEvent.keyDown(await screen.findByRole('button', { name: u.moreActions }), { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: u.blockUser }));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: en.common.confirm }));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(sentence));
+});
+
+it("one's own admin role is not taken: why, in a sentence", async () => {
+  roles = [{ role: 'admin' }];
+  refusal = 'cannot_remove_own_admin';
+  open(`/admin/users?user=${ID}`);
+  const tab = await screen.findByRole('tab', { name: u.tabSecurity });
+  fireEvent.mouseDown(tab, { button: 0 });
+  fireEvent.click(await screen.findByRole('button', { name: u.removeRole }));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: en.common.confirm }));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(u.cannotRemoveOwnAdmin));
 });
 
 it('the sent emails say which ones are not listed', async () => {

@@ -137,6 +137,12 @@ vi.mock('../../../server/supabase.js', () => ({
         (db.user_roles ||= []).push({ id: crypto.randomUUID(), user_id: args._user_id, role: 'admin' });
         return { data: true, error: null };
       }
+      if (name === 'admin_revoke_role') {
+        // 443b, whose own rules are proven on PostgreSQL (platformAdminStays443b.pg.test.ts).
+        if (args._role === 'admin' && args._user_id === args._actor_user_id) return { data: { ok: false, error: 'cannot_remove_own_admin' }, error: null };
+        db.user_roles = (db.user_roles || []).filter((r) => r.user_id !== args._user_id || r.role !== args._role);
+        return { data: { ok: true, removed: true }, error: null };
+      }
       if (name === 'admin_change_user_email') {
         // The same address changes nothing and revokes no session (migration 035).
         return { data: [{ changed: args._new_email !== 'x@example.com' }], error: null };
@@ -411,6 +417,12 @@ describe('platform admin management routes — authorization', () => {
     expect((db.user_roles || []).some((r) => r.user_id === ORDINARY_USER && r.role === 'moderator')).toBe(false);
     // What they joined with that role ends with it.
     expect(disconnected).toEqual([ORDINARY_USER]);
+  });
+
+  it('nobody takes their own admin role: refused with its code, and the role stays', async () => {
+    const res = await call('DELETE', `/api/admin/management/users/${ADMIN_USER}/roles/admin`, 'admin-token');
+    expect([res.status, res.json]).toEqual([409, { error: 'cannot_remove_own_admin', code: 'cannot_remove_own_admin' }]);
+    expect((db.user_roles || []).some((r) => r.user_id === ADMIN_USER && r.role === 'admin')).toBe(true);
   });
 
   it('an address the admin changes ends the open connections with the sessions; the same address does not', async () => {

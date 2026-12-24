@@ -353,6 +353,10 @@ const blockSchema = z.object({
 adminRouter.post('/block-user', async (req, res) => {
   try {
     const { userId, blocked } = blockSchema.parse(req.body);
+    // Nobody blocks their own account: it would sign them out for good.
+    if (blocked && userId === ctx(req).adminUser?.id) {
+      return res.status(409).json({ error: 'cannot_block_self', code: 'cannot_block_self' });
+    }
     const config: ServerConfig = ctx(req).serverConfig;
     const sb = getServiceClient(config);
 
@@ -364,6 +368,10 @@ adminRouter.post('/block-user', async (req, res) => {
       _user_id: userId,
       _blocked: blocked,
     });
+    // The last admin who can sign in is never blocked (443b).
+    if (error?.message?.includes('last_platform_admin')) {
+      return res.status(409).json({ error: 'last_platform_admin', code: 'last_platform_admin' });
+    }
     if (error) {
       return res.status(500).json({ error: error.message });
     }

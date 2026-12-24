@@ -179,16 +179,23 @@ adminManagementRouter.post('/users/:userId/roles', async (req, res) => {
 });
 
 adminManagementRouter.delete('/users/:userId/roles/:role', async (req, res) => {
-  if (!(await requirePlatformAdmin(req, res))) return;
+  const actorId = await requirePlatformAdmin(req, res);
+  if (!actorId) return;
   if (!roleSchema.safeParse({ role: req.params.role }).success) return res.status(400).json({ error: 'invalid_role' });
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
-  const { error } = await sb
-    .from('user_roles')
-    .delete()
-    .eq('user_id', req.params.userId)
-    .eq('role', req.params.role);
+  // Never one's own admin role, nor the last one: judged in the database, so
+  // two admins who take each other's at the same moment leave one (443b).
+  const { data, error } = await sb.rpc('admin_revoke_role', {
+    _user_id: req.params.userId,
+    _role: req.params.role,
+    _actor_user_id: actorId,
+  });
   if (error) return res.status(500).json({ error: error.message });
+  if (!data?.ok) {
+    const code = String(data?.error ?? 'role_not_removed');
+    return res.status(code === 'forbidden' ? 403 : 409).json({ error: code, code });
+  }
   // Their open connections were joined with this role's rights.
   void disconnectMember(config, req.params.userId);
   return res.json({ success: true });
@@ -226,8 +233,8 @@ adminManagementRouter.delete('/users/:userId', async (req, res) => {
 
   if (!data?.ok) {
     if (data?.error === 'user_not_found') return res.status(404).json({ error: 'User not found' });
-    if (data?.error === 'cannot_delete_self') return res.status(400).json({ error: 'Cannot delete your own account' });
-    return res.status(409).json({ error: data?.error ?? 'enqueue_failed' });
+    if (data?.error === 'cannot_delete_self') return res.status(400).json({ error: 'Cannot delete your own account', code: 'cannot_delete_self' });
+    return res.status(409).json({ error: data?.error ?? 'enqueue_failed', code: data?.error ?? 'enqueue_failed' });
   }
 
   if (data.started) {
@@ -276,6 +283,7 @@ adminManagementRouter.get('/users/:userId/deletion-status', async (req, res) => 
 adminManagementRouter.post('/users/:userId/deletion-retry', async (req, res) => {
   const actorId = await requirePlatformAdmin(req, res);
   if (!actorId) return;
+  if (req.params.userId === actorId) return res.status(400).json({ error: 'Cannot delete your own account', code: 'cannot_delete_self' });
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
 

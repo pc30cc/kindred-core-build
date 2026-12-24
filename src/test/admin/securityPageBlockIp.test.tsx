@@ -74,6 +74,12 @@ describe('blocking an address', () => {
     await waitFor(() => expect(toastError).toHaveBeenCalledWith(L.alreadyBlocked));
   });
 
+  it('one\'s own address is refused in words', async () => {
+    answer = { status: 409, body: { error: 'cannot_block_own_ip' } };
+    block(await openBlockedTab(), '9.9.9.9');
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith(L.ownIp));
+  });
+
   it('any other failure is said too', async () => {
     answer = { status: 500, body: { error: 'db' } };
     const form = await openBlockedTab();

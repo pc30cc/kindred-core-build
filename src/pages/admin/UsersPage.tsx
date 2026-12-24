@@ -76,6 +76,17 @@ import {
 } from 'lucide-react';
 
 type AppRole = 'admin' | 'moderator' | 'user';
+
+/** What is never done to one's own account, or to the last platform admin, in words. */
+const ACCOUNT_REFUSALS: Record<string, TranslationKey> = {
+  cannot_block_self: 'admin.users.cannotBlockSelf',
+  cannot_delete_self: 'admin.users.cannotDeleteSelf',
+  cannot_remove_own_admin: 'admin.users.cannotRemoveOwnAdmin',
+  last_platform_admin: 'admin.users.lastPlatformAdmin',
+};
+function accountRefusal(err: { code?: unknown; body?: { code?: unknown } } | null): TranslationKey | undefined {
+  return ACCOUNT_REFUSALS[String(err?.code ?? err?.body?.code)];
+}
 type BadgeVariant = 'secondary' | 'destructive' | 'outline';
 interface LoginAttempt {
   id: string;
@@ -614,7 +625,8 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       toast.success(result.blocked ? t('admin.users.userBlocked') : t('admin.users.userUnblocked'));
       refetchStatus();
     } catch (err) {
-      toast.error(err.message || t('admin.users.blockFailed'));
+      const refusal = accountRefusal(err);
+      toast.error(refusal ? t(refusal) : err.message || t('admin.users.blockFailed'));
     } finally {
       setBlockLoading(false);
     }
@@ -716,7 +728,8 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
         setDeleteDialog(false);
       }
     } catch (err) {
-      toast.error(err.message || t('admin.users.deleteUserFailed'));
+      const refusal = accountRefusal(err);
+      toast.error(refusal ? t(refusal) : err.message || t('admin.users.deleteUserFailed'));
     } finally {
       setDeleteLoading(false);
     }
@@ -743,7 +756,8 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       await removeRole.mutateAsync({ userId, role: role as AppRole });
       toast.success(t('admin.users.roleRemoved'));
     } catch (err) {
-      toast.error(err.message || t('admin.users.blockFailed'));
+      const refusal = accountRefusal(err);
+      toast.error(refusal ? t(refusal) : err.message || t('admin.users.blockFailed'));
     }
   };
 

@@ -353,6 +353,8 @@ suite('316 — delete_own_account', () => {
     await expect(applyMigrationSql(chain.db, readFileSync('database/migrations/413b_audit_rows_without_an_actor.sql', 'utf8'))).rejects.toThrow(/apply 413 first/);
     await applyMigrationSql(chain.db, readFileSync('database/migrations/413_deleted_person_releases_chats.sql', 'utf8'));
     await applyMigrationSql(chain.db, readFileSync('database/migrations/413b_audit_rows_without_an_actor.sql', 'utf8'));
+    // 443b counts the admins who stay the same way in every path.
+    await applyMigrationSql(chain.db, readFileSync('database/migrations/443b_a_platform_admin_always_stays.sql', 'utf8'));
     expect(await defs()).toEqual(before);
     expect(await constraints()).toEqual(keys);
     await check();

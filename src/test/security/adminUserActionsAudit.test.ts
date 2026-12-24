@@ -102,6 +102,15 @@ describe('what a Super Admin did to an account', () => {
     expect(state.audit).toEqual([]);
   });
 
+  it('nobody blocks their own account, nor the last admin', async () => {
+    const own = await as('post', '/block-user', { userId: ADMIN, blocked: true });
+    expect([own.status, own.body.code]).toEqual([409, 'cannot_block_self']);
+    state.rpcError = { message: 'last_platform_admin' };
+    const last = await as('post', '/block-user', { userId: USER, blocked: true });
+    expect([last.status, last.body.code]).toEqual([409, 'last_platform_admin']);
+    expect(state.audit).toEqual([]);
+  });
+
   it('a row that could not be written does not undo the action', async () => {
     state.auditError = { message: 'full' };
     expect((await as('post', '/block-user', { userId: USER, blocked: true })).body).toEqual({ success: true, blocked: true });

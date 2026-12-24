@@ -57,7 +57,8 @@ export default function AdminSecurityPage() {
         toast.error(t(
           err.message === 'invalid_ip' ? 'admin.security.blocklist.invalidIp'
             : err.message === 'ip_already_blocked' ? 'admin.security.blocklist.alreadyBlocked'
-              : 'admin.security.blocklist.blockFailed',
+              : err.message === 'cannot_block_own_ip' ? 'admin.security.blocklist.ownIp'
+                : 'admin.security.blocklist.blockFailed',
         ));
       },
     });

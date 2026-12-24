@@ -131,12 +131,12 @@ export default function InterfacePage() {
           ) : (
             <span
               data-autosave
-              className={`inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded-full transition-opacity ${
-                savedAt ? 'opacity-100' : 'opacity-70'
-              } text-emerald-600 bg-emerald-500/10`}
+              className={`inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded-full transition-colors ${
+                savedAt ? 'text-emerald-600 bg-emerald-500/10' : 'text-muted-foreground bg-muted/50'
+              }`}
             >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              {t('interface.autoSaved')}
+              {savedAt && <CheckCircle2 className="h-3.5 w-3.5" />}
+              {savedAt ? t('interface.autoSaved') : t('account.savesItself')}
             </span>
           )}
         </div>

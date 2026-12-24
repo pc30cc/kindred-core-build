@@ -2665,6 +2665,7 @@ const en = {
     title: 'Account information',
     subtitle: 'Manage how your account appears.',
     autoSaved: 'Automatically saved',
+    savesItself: 'Changes are saved automatically',
     saving: 'Saving…',
     unverifiedBanner: 'Your account email address has not been verified.',
     sendEmailNow: 'Send an email now',
@@ -2761,7 +2762,6 @@ const en = {
   security: {
     title: 'Security',
     subtitle: 'Manage active sessions on your account and review recent login history.',
-    autoSaved: 'Automatically saved',
     activeSessions: 'Active sessions',
     activeSessionsHelper: 'Devices currently signed in to your account. Revoke any session you don\'t recognize.',
     sessionDevice: 'Device',

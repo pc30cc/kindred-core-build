@@ -44,8 +44,8 @@ function contactInfoOf(branding: unknown): ContactInfo {
  *  - Workspace name                          → `workspaces.name`
  *  - Domain (display)                        → primary `workspace_domains.domain`
  *
- * All inline edits autosave on blur. The "Automatically Saved" badge
- * flashes whenever a save settles successfully.
+ * All inline edits autosave on blur. The badge says so, and
+ * "Automatically saved" once a save has gone through.
  */
 export default function SettingsGeneralPage() {
   const { t } = useTranslation();
@@ -58,7 +58,7 @@ export default function SettingsGeneralPage() {
   const updateBranding = useUpdateBranding();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
-  const [savedFlash, setSavedFlash] = useState(0);
+  const [savedOnce, setSavedOnce] = useState(false);
 
   // Pull primary domain (display only — managed in Domains page).
   const { data: primaryDomain } = useQuery({
@@ -84,18 +84,18 @@ export default function SettingsGeneralPage() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['workspaces'] });
-      flashSaved();
+      markSaved();
     },
     onError: (e: Error) => toast({ title: t('workspaceInfo.saveFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' }),
   });
 
-  const flashSaved = () => setSavedFlash(Date.now());
+  const markSaved = () => setSavedOnce(true);
 
   // mutateAsync: every save reports its own end, not only the last one.
   const saveBranding = (updates: Parameters<typeof updateBranding.mutateAsync>[0]['updates']) => {
     if (!workspace) return;
     updateBranding.mutateAsync({ workspaceId: workspace.id, updates }).then(
-      flashSaved,
+      markSaved,
       (e: unknown) => toast({ title: t('workspaceInfo.saveFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' }),
     );
   };
@@ -126,7 +126,7 @@ export default function SettingsGeneralPage() {
       const res = await uploadWorkspaceIcon(workspace.id, file);
       qc.invalidateQueries({ queryKey: ['branding', workspace.id] });
       qc.invalidateQueries({ queryKey: ['platform-branding'] });
-      flashSaved();
+      markSaved();
       toast({ title: t('workspaceInfo.iconUpdated') });
       return res;
     } catch (e: unknown) {
@@ -142,7 +142,7 @@ export default function SettingsGeneralPage() {
     try {
       await removeWorkspaceIcon(workspace.id);
       qc.invalidateQueries({ queryKey: ['branding', workspace.id] });
-      flashSaved();
+      markSaved();
     } catch (e: unknown) {
       toast({ title: t('workspaceInfo.removeFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' });
     } finally {
@@ -156,12 +156,11 @@ export default function SettingsGeneralPage() {
 
   const iconUrl = branding?.logo_url || null;
   const supportEmail = branding?.support_email || '';
-  const showSavedFlash = Date.now() - savedFlash < 2000;
 
   return (
     <div className="space-y-10 animate-fade-in pb-12">
       {/* Header */}
-      <header className="flex items-start justify-between gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="flex items-center gap-2">
           <h1 className="text-2xl font-semibold text-foreground">{t('workspaceInfo.title')}</h1>
           <HelpCircle className="h-4 w-4 text-muted-foreground" />
@@ -169,12 +168,12 @@ export default function SettingsGeneralPage() {
         <Badge
           variant="outline"
           className={cn(
-            'gap-1.5 transition-opacity',
-            showSavedFlash ? 'opacity-100 border-emerald-500/40 text-emerald-600 dark:text-emerald-400' : 'opacity-60',
+            'gap-1.5 whitespace-nowrap transition-colors',
+            savedOnce ? 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground',
           )}
         >
-          <CheckCircle2 className="h-3.5 w-3.5" />
-          <span className="text-xs">{t('workspaceInfo.autoSaved')}</span>
+          {savedOnce && <CheckCircle2 className="h-3.5 w-3.5" />}
+          <span className="text-xs">{savedOnce ? t('workspaceInfo.autoSaved') : t('account.savesItself')}</span>
         </Badge>
       </header>
       <p className="-mt-6 text-sm text-muted-foreground max-w-2xl">

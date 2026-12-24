@@ -2655,6 +2655,7 @@ const tr: TranslationKeys = {
     title: 'Hesap bilgileri',
     subtitle: 'Hesabınızın nasıl göründüğünü yönetin.',
     autoSaved: 'Otomatik olarak kaydedildi',
+    savesItself: 'Değişiklikler otomatik kaydedilir',
     saving: 'Kaydediliyor…',
     unverifiedBanner: 'Hesap e-posta adresiniz doğrulanmadı.',
     sendEmailNow: 'Şimdi bir e-posta gönder',
@@ -2751,7 +2752,6 @@ const tr: TranslationKeys = {
   security: {
     title: 'Güvenlik',
     subtitle: 'Hesabınızdaki aktif oturumları yönetin ve son giriş geçmişini inceleyin.',
-    autoSaved: 'Otomatik kaydedildi',
     activeSessions: 'Aktif oturumlar',
     activeSessionsHelper: 'Hesabınıza şu an giriş yapmış cihazlar. Tanımadığınız bir oturumu sonlandırın.',
     sessionDevice: 'Cihaz',

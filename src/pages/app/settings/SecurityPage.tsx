@@ -33,7 +33,6 @@ import {
 } from '@/components/ui/alert-dialog';
 import { toast } from '@/hooks/use-toast';
 import {
-  CheckCircle2,
   Loader2,
   Monitor,
   RefreshCw,
@@ -251,10 +250,6 @@ export default function SettingsSecurityPage() {
             {t('security.title' as any)}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">{t('security.subtitle' as any)}</p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-xs text-foreground">
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-          {t('security.autoSaved' as any)}
         </div>
       </div>
 

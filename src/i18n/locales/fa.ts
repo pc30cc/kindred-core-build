@@ -2651,6 +2651,7 @@ const fa: TranslationKeys = {
     title: 'اطلاعات حساب',
     subtitle: 'نحوه نمایش حساب کاربری خود را مدیریت کنید.',
     autoSaved: 'به‌صورت خودکار ذخیره شد',
+    savesItself: 'تغییرات خودکار ذخیره می‌شود',
     saving: 'در حال ذخیره…',
     unverifiedBanner: 'آدرس ایمیل حساب شما تأیید نشده است.',
     sendEmailNow: 'هم‌اکنون ایمیل ارسال شود',
@@ -2747,7 +2748,6 @@ const fa: TranslationKeys = {
   security: {
     title: 'امنیت',
     subtitle: 'نشست‌های فعال حساب خود را مدیریت کنید و سابقه ورود اخیر را ببینید.',
-    autoSaved: 'به‌صورت خودکار ذخیره شد',
     activeSessions: 'نشست‌های فعال',
     activeSessionsHelper: 'دستگاه‌هایی که اکنون وارد حساب شما هستند. به هر نشست ناشناسی پایان دهید.',
     sessionDevice: 'دستگاه',

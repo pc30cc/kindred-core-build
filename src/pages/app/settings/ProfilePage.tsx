@@ -277,6 +277,7 @@ export default function SettingsProfilePage() {
   const avatarUrl = me?.profile?.avatar_url || '';
   const isVerified = !!me?.email_confirmed_at;
   const saving = update.isPending || uploadAvatar.isPending || removeAvatar.isPending;
+  const savedOnce = update.isSuccess || uploadAvatar.isSuccess || removeAvatar.isSuccess;
 
   return (
     <div className="space-y-8 animate-fade-in">
@@ -308,11 +309,13 @@ export default function SettingsProfilePage() {
               <AlertCircle className="h-3.5 w-3.5 text-destructive" />
               {t('account.saveError')}
             </>
-          ) : (
+          ) : savedOnce ? (
             <>
               <CheckCircle2 className="h-3.5 w-3.5" />
               {t('account.autoSaved')}
             </>
+          ) : (
+            t('account.savesItself')
           )}
         </div>
       </div>

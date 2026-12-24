@@ -331,13 +331,20 @@ export default function SettingsNotificationsPage() {
         </span>
       );
     }
+    if (!mutation.isSuccess) {
+      return (
+        <span className="inline-flex items-center rounded-full border border-border bg-muted/40 px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground">
+          {t('account.savesItself')}
+        </span>
+      );
+    }
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11.5px] font-medium text-emerald-600 dark:text-emerald-400">
         <CheckCircle2 className="h-3 w-3" />
         {t('notifications.autoSaved')}
       </span>
     );
-  }, [mutation.isPending, savingKey, t]);
+  }, [mutation.isPending, mutation.isSuccess, savingKey, t]);
 
   // Only when there is nothing to show: a later read that fails leaves the form.
   if (isError && !prefs) {

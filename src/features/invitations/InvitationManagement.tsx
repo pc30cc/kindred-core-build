@@ -27,7 +27,8 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { toast } from '@/lib/toast';
 import { API_BASE } from '@/lib/apiBase';
 import { useRequestIdBook } from '@/features/invitations/requestIds';
-import { invitationErrorKey } from '@/features/invitations/errors';
+import { deliveryErrorKey, deliveryStatusKey, failedDeliveries } from '@/features/invitations/delivery';
+import { invitationErrorCode, invitationErrorKey } from '@/features/invitations/errors';
 import { listDepartments } from '@/lib/workspace-departments-api';
 
 import { Card } from '@/components/ui/card';
@@ -194,7 +195,11 @@ export function InvitationManagement({
   // successfully-created customer-facing invitation look lost on Staff Access.
   const scoped = invitations;
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: ['ws-invitations', workspaceId] });
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ['ws-invitations', workspaceId] });
+    // The open row's deliveries change with a resend or an edit too.
+    qc.invalidateQueries({ queryKey: ['ws-invitation-detail'] });
+  };
   const fail = (e: unknown) => toast.error(t(invitationErrorKey(e)));
 
   const resend = useMutation({
@@ -216,6 +221,11 @@ export function InvitationManagement({
       const out = await api<{ manualLink: string }>(`/api/workspace-invitations/${inv.id}/rotate-link`, {
         method: 'POST',
         body: JSON.stringify({ requestId: requestIds.get(key) }),
+      }).catch((e: unknown) => {
+        // Rotated, but its answer was lost: the link is shown only once, so
+        // the next press is a new rotation, not a retry of this one.
+        if (invitationErrorCode(e) === 'OPERATION_COMMITTED_LINK_NOT_REPLAYABLE') requestIds.reset(key);
+        throw e;
       });
       requestIds.reset(key);
       return out.manualLink;
@@ -537,7 +547,7 @@ function InvitationDetail({ invitationId, invitation }: { invitationId: string; 
   const latest = (channel: string) => deliveries.find((d) => d.channel === channel);
   const email = latest('email');
   const sms = latest('sms');
-  const failures = deliveries.filter((d) => d.status === 'failed');
+  const failures = failedDeliveries(deliveries);
 
   return (
     <div className="mt-3 grid gap-3 rounded-md border border-border/60 bg-muted/20 p-3 text-xs sm:grid-cols-2"
@@ -571,12 +581,12 @@ function InvitationDetail({ invitationId, invitation }: { invitationId: string; 
       <DetailRow
         label={t('invitations.fieldEmailStatus')}
         icon={<Mail className="h-3 w-3" />}
-        value={t(`invitations.delivery.${email?.status || 'none'}` as TranslationKey)}
+        value={t(deliveryStatusKey(email?.status))}
       />
       <DetailRow
         label={t('invitations.fieldSmsStatus')}
         icon={<MessageSquare className="h-3 w-3" />}
-        value={t(`invitations.delivery.${sms?.status || 'none'}` as TranslationKey)}
+        value={t(deliveryStatusKey(sms?.status))}
       />
       {invitation.job_title ? (
         <DetailRow label={t('invitations.fieldJobTitle')} value={invitation.job_title} />
@@ -594,7 +604,7 @@ function InvitationDetail({ invitationId, invitation }: { invitationId: string; 
             {failures.map((f) => (
               <li key={f.id}>
                 {t(`invitations.channel.${f.channel}` as TranslationKey)} ·{' '}
-                {t(`invitations.deliveryError.${f.error_code || 'UNKNOWN'}` as TranslationKey)}
+                {t(deliveryErrorKey(f.channel, f.error_code))}
                 {f.attempt_number ? ` · ${t('invitations.attempt', { n: String(f.attempt_number) })}` : ''}
               </li>
             ))}
@@ -770,6 +780,9 @@ export function InvitationFormDialog({
       toast.error(t(invitationErrorKey(e)), {
         description: fields?.length ? fields.join(', ') : undefined,
       });
+      // Created, but its answer was lost: the invitation is in the list, where
+      // its link is rotated.
+      if (invitationErrorCode(e) === 'OPERATION_COMMITTED_LINK_NOT_REPLAYABLE') { onEdited(); onClose(); }
     },
 
   });

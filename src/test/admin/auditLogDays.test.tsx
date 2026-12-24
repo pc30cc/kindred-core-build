@@ -50,4 +50,11 @@ describe('the search box', () => {
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(asked.last).toMatchObject({ offset: 0, search: 'plan' });
   });
+
+  it('has a button that searches', () => {
+    render(<AdminAuditLogsPage />);
+    fireEvent.change(screen.getByPlaceholderText('admin.audit.searchPlaceholder'), { target: { value: 'coupon' } });
+    fireEvent.click(screen.getByRole('button', { name: 'admin.audit.searchGo' }));
+    expect(asked.last).toMatchObject({ search: 'coupon' });
+  });
 });

@@ -380,11 +380,10 @@ describe('a template is saved only as the platform may send it', () => {
     });
     expect(put.status).toBe(422);
     expect(db.email_templates.find((t) => t.id === 't-global')?.html_body).toBe('<p>hi</p>');
-    // Read in the running edition, in the row's own language.
-    expect(tries.checks).toEqual([
-      { edition: 'international', locale: 'en', html_body: html },
-      { edition: 'international', locale: 'en', html_body: html },
-    ]);
+    // Read in the running edition, as the row's own template and language.
+    const asked = { edition: 'international', slug: 'welcome', locale: 'en', subject: 'Hi', html_body: html };
+    expect(tries.checks).toHaveLength(2);
+    for (const check of tries.checks) expect(check).toMatchObject(asked);
   });
 
   it('a content with nothing refused is saved', async () => {

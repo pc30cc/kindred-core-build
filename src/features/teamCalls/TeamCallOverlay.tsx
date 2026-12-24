@@ -83,7 +83,7 @@ function IncomingCard({ session, ctx }: { session: TeamCallSession; ctx: TeamCal
           <PeerAvatar session={session} className="relative h-14 w-14" />
         </div>
         <div className="min-w-0 flex-1">
-          <p id="team-call-ring-name" className="truncate text-[15px] font-semibold">{name}</p>
+          <p id="team-call-ring-name" dir="auto" className="truncate text-[15px] font-semibold">{name}</p>
           <p id="team-call-ring-kind" className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
             {video ? <Video className="h-3.5 w-3.5" aria-hidden="true" /> : <Phone className="h-3.5 w-3.5" aria-hidden="true" />}
             {title}
@@ -311,7 +311,7 @@ function CallWindow({ session, ctx }: { session: TeamCallSession; ctx: TeamCallC
       <div className="flex items-center gap-3 px-3 py-2.5">
         <PeerAvatar session={session} className="h-10 w-10" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[13.5px] font-semibold">{name}</p>
+          <p dir="auto" className="truncate text-[13.5px] font-semibold">{name}</p>
           <p className="flex items-center gap-1.5 truncate text-[12px] text-muted-foreground" aria-live="polite">
             {(session.phase === 'answering' || session.phase === 'connecting' || session.phase === 'placing') && (
               <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />

@@ -404,7 +404,7 @@ export function MessageAttachmentView({
         <FileText className="w-4 h-4" />
       </div>
       <div className="flex-1 min-w-0">
-        <div className="text-[12px] font-medium text-foreground truncate">{att.file_name}</div>
+        <div dir="auto" className="text-[12px] font-medium text-foreground truncate">{att.file_name}</div>
         <div className="text-[10px] text-muted-foreground">{humanSize(att.size_bytes, locale)}</div>
       </div>
       <Download className="w-3.5 h-3.5 text-muted-foreground shrink-0" />

@@ -222,6 +222,9 @@ function OverviewTab() {
   );
 }
 
+/** The workspace's page in Super Admin: its own panel is for its members, and an admin is not one. */
+const workspaceHref = (id: string) => `/admin/workspaces?id=${encodeURIComponent(id)}`;
+
 /** A workspace line of a list: its mark, name, a second line and what is on its end. */
 function WorkspaceLink({ to, name, sub, end }: { to: string; name: string; sub?: React.ReactNode; end: React.ReactNode }) {
   return (
@@ -248,7 +251,7 @@ function WorkspaceOverridesTab() {
   const { t } = useTranslation();
   // Lightweight visibility list — the actual per-workspace toggles live in
   // the workspace's own Widget Behavior page. This admin view just lets
-  // platform managers see which workspaces exist and jump in if needed.
+  // platform managers see which workspaces exist and open the workspace in Super Admin.
   const { data: workspaces, isLoading } = useAdminWorkspaces(50, 0, '', 'newest');
 
   if (isLoading) return <Loading />;
@@ -264,7 +267,7 @@ function WorkspaceOverridesTab() {
         {(workspaces ?? []).map((w) => (
           <WorkspaceLink
             key={w.id}
-            to={`/${w.slug}/widget`}
+            to={workspaceHref(w.id)}
             name={w.name}
             sub={
               <>
@@ -302,11 +305,11 @@ function LiveOperationsTab() {
         {(workspaces ?? []).slice(0, 10).map((w) => (
           <WorkspaceLink
             key={w.id}
-            to={`/${w.slug}/inbox`}
+            to={workspaceHref(w.id)}
             name={w.name}
             end={
               <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
-                {t('admin.voiceVideo.live.openInbox')}
+                {t('admin.voiceVideo.open')}
                 <ChevronRight className="h-3.5 w-3.5 rtl:rotate-180" />
               </span>
             }
@@ -581,7 +584,7 @@ function CallbacksTab() {
                 return (
                   <WorkspaceLink
                     key={w.id}
-                    to={`/${w.slug}/inbox`}
+                    to={workspaceHref(w.id)}
                     name={w.name}
                     end={
                       <>

@@ -114,7 +114,7 @@ function RecordingRow({
           {isVideo ? <Video className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="font-medium truncate">{visitor}</div>
+          <div dir="auto" className="font-medium truncate">{visitor}</div>
           <div className="text-xs text-muted-foreground">
             {when} · {recordingTypeLabel(t, isVideo ? rec.recording_type : 'audio_only')} · {fmtDuration(rec.duration_seconds)} · {fmtBytes(rec.size_bytes)}
           </div>

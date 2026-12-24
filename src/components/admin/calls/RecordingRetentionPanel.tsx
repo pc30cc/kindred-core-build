@@ -48,6 +48,7 @@ import {
 } from '@/components/ui/dialog';
 import { CalendarClock } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { isolateLtr } from '@/lib/bidi';
 
 const PAGE_SIZE = 25;
 
@@ -93,10 +94,10 @@ function fmtDate(s: string | null): string {
 
 function fmtBytes(n: number | null): string {
   if (n == null) return '—';
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (n < 1024) return isolateLtr(`${n} B`);
+  if (n < 1024 * 1024) return isolateLtr(`${(n / 1024).toFixed(1)} KB`);
+  if (n < 1024 * 1024 * 1024) return isolateLtr(`${(n / (1024 * 1024)).toFixed(1)} MB`);
+  return isolateLtr(`${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`);
 }
 
 function fmtDuration(sec: number | null): string {

@@ -547,6 +547,29 @@ describe('never fails or holds up the operator', () => {
     expect(closedRows(cid)).toHaveLength(0);
   });
 
+  it('an end by the PATCH or "Send & resolve" withdraws the open call invitation; another change leaves it', async () => {
+    const invited = (cid: string) => {
+      const inv: Row = { id: randomUUID(), workspace_id: WS, conversation_id: cid, status: 'pending', channel: 'audio', system_message_id: null, expires_at: '2999-01-01T00:00:00.000Z' };
+      (state.db.tables.call_invitations ||= []).push(inv);
+      return () => state.db.tables.call_invitations!.find((i) => i.id === inv.id)!;
+    };
+    const kept = conversation();
+    const waiting = invited(kept);
+    expect((await patch(kept, { workspace_id: WS, priority: 'high' })).status).toBe(200);
+    for (const status of ['resolved', 'closed']) {
+      const cid = conversation();
+      const inv = invited(cid);
+      expect((await patch(cid, { workspace_id: WS, status })).status).toBe(200);
+      await vi.waitFor(() => expect(inv()).toMatchObject({ status: 'cancelled', cancel_reason: 'conversation_ended' }));
+    }
+    const sent = conversation();
+    const inv = invited(sent);
+    state.rpc = async () => ({ data: [{ changed: true, new_status: 'resolved', changed_at: tick() }], error: null });
+    await applyPostSendAction(config, { action: 'resolve', workspaceId: WS, conversationId: sent, actorId: CLOSER, messageId: randomUUID() });
+    await vi.waitFor(() => expect(inv()).toMatchObject({ status: 'cancelled' }));
+    expect(waiting().status).toBe('pending');
+  });
+
   it('neither "Send & resolve" nor "Send & wait" writes the line', async () => {
     const cid = conversation();
     const reply = message(cid, 'agent');

@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
@@ -48,7 +49,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const open = (vendor: string) => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <I18nProvider initialLocale="en" initialTranslations={en}>
-      <AdminProviderWorkspace type="billing" initialVendor={vendor} />
+      <MemoryRouter><AdminProviderWorkspace type="billing" initialVendor={vendor} /></MemoryRouter>
     </I18nProvider>
   </QueryClientProvider>,
 );

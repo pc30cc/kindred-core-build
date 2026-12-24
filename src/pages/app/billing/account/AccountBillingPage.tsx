@@ -431,8 +431,8 @@ export default function AccountBillingPage({ workspaceId, slug }: { workspaceId:
           {ledger.items.length === 0 ? (
             <EmptyState message={t('billing.account.history.empty')} />
           ) : (
-            <div className="overflow-x-auto">
-              <Table>
+            <div className="table-cards overflow-x-auto">
+              <Table className="admin-table-cards">
                 <TableHeader>
                   <TableRow>
                     <TableHead>{t('billing.account.history.date')}</TableHead>
@@ -445,12 +445,15 @@ export default function AccountBillingPage({ workspaceId, slug }: { workspaceId:
                 <TableBody>
                   {ledger.items.map((entry) => (
                     <TableRow key={entry.id}>
-                      <TableCell className="whitespace-nowrap">{billingDate(entry.created_at, locale)}</TableCell>
-                      <TableCell>
-                        <div>{t(`billing.account.history.kinds.${entry.kind}` as TranslationKey)}</div>
-                        <LedgerDetail entry={entry} />
+                      <TableCell className="whitespace-nowrap" data-label={t('billing.account.history.date')}>{billingDate(entry.created_at, locale)}</TableCell>
+                      <TableCell data-primary="">
+                        <div className="min-w-0 max-md:font-medium">
+                          <div>{t(`billing.account.history.kinds.${entry.kind}` as TranslationKey)}</div>
+                          <LedgerDetail entry={entry} />
+                        </div>
                       </TableCell>
                       <TableCell
+                        data-label={t('billing.account.history.amount')}
                         className={`text-end tabular-nums ${entry.amount_minor > 0 ? 'text-emerald-600 dark:text-emerald-400' : ''}`}
                       >
                         <bdi>
@@ -458,8 +461,12 @@ export default function AccountBillingPage({ workspaceId, slug }: { workspaceId:
                           {money(Math.abs(entry.amount_minor), locale, entry.currency)}
                         </bdi>
                       </TableCell>
-                      <TableCell className="text-end tabular-nums">{money(entry.balance_after, locale, entry.currency)}</TableCell>
-                      <TableCell className="text-end">
+                      <TableCell className="text-end tabular-nums" data-label={t('billing.account.history.balanceAfter')}>{money(entry.balance_after, locale, entry.currency)}</TableCell>
+                      <TableCell
+                        className="text-end"
+                        data-label={t('billing.account.history.receipt')}
+                        data-card-hidden={entry.receipt_number ? undefined : ''}
+                      >
                         {entry.receipt_number ? (
                           <Button asChild size="sm" variant="ghost">
                             <Link to={`/${slug}/billing/receipts/${entry.id}`}>
@@ -664,7 +671,7 @@ function LedgerDetail({ entry }: { entry: LedgerEntry }) {
       end: billingDate(entry.period_end, locale),
     }));
   }
-  return <div className="text-xs text-muted-foreground" data-testid="ledger-detail">{parts.join(' · ')}</div>;
+  return <div className="text-xs font-normal text-muted-foreground" data-testid="ledger-detail">{parts.join(' · ')}</div>;
 }
 
 /** "AI credit · Small pack · $6.00": the pack bought, as its ledger row recorded it. */
@@ -679,7 +686,7 @@ function AiPackDetail({ entry }: { entry: LedgerEntry }) {
     ? packLabel({ label: d.label as Record<string, string> }, locale, '')
     : '';
   return (
-    <div className="text-xs text-muted-foreground" data-testid="ledger-detail">
+    <div className="text-xs font-normal text-muted-foreground" data-testid="ledger-detail">
       {label ? `${label} · ${creditText}` : creditText}
     </div>
   );

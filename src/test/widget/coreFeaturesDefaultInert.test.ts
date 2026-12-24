@@ -29,7 +29,7 @@ const HOME_VM_KEYS = [
   // One conversation per visitor: how many are history, and the answers unseen there.
   'pastCount', 'pastUnread',
 ];
-const CONVERSATION_VM_KEYS = ['id', 'status', 'preview', 'unreadCount', 'timeLabel'];
+const CONVERSATION_VM_KEYS = ['previewDir', 'id', 'status', 'preview', 'unreadCount', 'timeLabel'];
 // …and the history's back (where the visitor came from).
 const LIST_VM_KEYS = ['rtl', 'loading', 'conversations', 'error', 'chatEnabled', 'back'];
 const KB_VM_KEYS = ['rtl', 'state', 'query', 'article', 'feedback', 'results', 'articles', 'categories'];

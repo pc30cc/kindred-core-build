@@ -36,6 +36,7 @@ import { useOperatorInboxAlerts } from '@/features/notifications/useOperatorInbo
 import { fetchSignupPolicy } from '@/lib/emailOtp';
 import { EmailOtpDialog } from '@/components/auth/EmailOtpDialog';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { ToastsBelow } from '@/components/ui/toast-place';
 import { PhoneVerificationFlow } from '@/features/phone-verification/PhoneVerificationFlow';
 import { useEdition } from '@/hooks/useEdition';
 import { usePhoneVerificationStatus } from '@/features/phone-verification/hooks';
@@ -439,6 +440,7 @@ function AppShell() {
         )}
         <div data-shell="frame" className="flex flex-1 flex-col overflow-hidden">
           <AppTopBar />
+          <ToastsBelow />
           <DegradedModeBanner />
           {/* Data the plan's limits lock (phase 4): owner and admins only. */}
           <LockedDataBanner workspaceId={workspace?.id} />

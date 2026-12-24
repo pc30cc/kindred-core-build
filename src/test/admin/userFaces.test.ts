@@ -118,6 +118,7 @@ describe('Super Admin → Workspaces: logos and photos', () => {
       { id: 'u1', full_name: 'Owner One', avatar_storage_key: 'users/u1/avatar/a.webp' },
       { id: 'u2', full_name: null, avatar_storage_key: null },
     ],
+    workspaces: [{ id: 'w1', status: 'deleting' }],
     workspace_branding: [
       { workspace_id: 'w1', logo_url: null, logo_storage_key: 'workspaces/w1/logo.png' },
       { workspace_id: 'w2', logo_url: 'https://pasted.example/logo.png', logo_storage_key: 'ignored' },
@@ -130,6 +131,7 @@ describe('Super Admin → Workspaces: logos and photos', () => {
       { id: 'w2', owner_id: 'u2' },
       { id: 'w3', owner_id: 'u9' },
     ]);
+    expect(rows.map((r) => r.status)).toEqual(['deleting', null, null]);
     expect(rows[0]).toMatchObject({ logo_url: 'https://cdn.test/ws/w1/workspaces/w1/logo.png', owner_full_name: 'Owner One', owner_avatar_url: 'https://cdn.test/users/u1/avatar/a.webp' });
     expect(rows[1]).toMatchObject({ logo_url: 'https://pasted.example/logo.png', owner_full_name: null, owner_avatar_url: null });
     expect(rows[2]).toMatchObject({ logo_url: null, owner_full_name: null, owner_avatar_url: null });

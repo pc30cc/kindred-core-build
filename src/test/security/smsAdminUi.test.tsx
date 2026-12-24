@@ -136,6 +136,15 @@ describe('AdminSmsProviderCard', () => {
     expect(screen.getByTestId('sms-test-balance').textContent).toBe('Balance: 5,000');
   });
 
+  it('a test refused for its number per minute is said in a sentence', async () => {
+    api.test.mockRejectedValue(Object.assign(new Error('too_many_test_requests'), { status: 429 }));
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><AdminSmsProviderCard /></I18nProvider>);
+    await waitFor(() => expect(screen.getByText('Test Connection')).toBeInTheDocument());
+    await click(screen.getByText('Test Connection'));
+    await waitFor(() => expect(screen.getByTestId('sms-test-result').textContent).toContain('Wait a minute and try again.'));
+    expect(screen.queryByText(/too_many_test_requests/)).toBeNull();
+  });
+
   it('renders a normalized failure message', async () => {
     api.test.mockResolvedValue({ success: false, provider: 'kavenegar', error: 'SMS authentication failed' });
     render(<AdminSmsProviderCard />);

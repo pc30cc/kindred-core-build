@@ -356,7 +356,7 @@
           var min = Math.floor(Number(a.readingMinutes)) || 0;
           return '<button type="button" class="ta" data-kb-action="open" data-kb-slug="' + esc(a.slug) + '">' +
             '<span class="it" aria-hidden="true">' + H.ico('book', 18, 1.7) + '</span>' +
-            '<span class="tx"><span class="tt">' + marked(a.title, a.matches) + '</span>' +
+            '<span class="tx"><span class="tt" dir="auto">' + marked(a.title, a.matches) + '</span>' +
               (min > 0 ? '<small>' + esc(H.L('read', { n: H.fmtNum(min) })) + '</small>' : '') + '</span>' +
             H.ico('fwd', 18, 2, 'ch dirf') + '</button>';
         }).join('') + '</div>';

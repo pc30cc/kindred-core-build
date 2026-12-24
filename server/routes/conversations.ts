@@ -63,6 +63,8 @@ import {
   takeOverConversation,
 } from '../services/conversationAssignment.js';
 import { continueConversationThread, endConversationThread } from '../services/conversationLifecycle.js';
+import { reopenForOperator } from '../services/conversationReopen.js';
+import { withdrawInvitationsOfConversations } from '../services/calls/invitations.js';
 import { findLiveVisitorConversation, resolveVisitorConversationScope, type LiveVisitorConversation, type VisitorConversationScope } from '../services/widget/visitorConversations.js';
 import {
   dropReplyJoin,
@@ -218,72 +220,6 @@ async function refuseLockedConversation(
   if (!locked) return false;
   res.status(403).json(conversationLockedBody(state));
   return true;
-}
-
-/**
- * An operator continues a finished conversation, which reopens it:
- *   - a reply into a closed one (send-message; reason operator_replied,
- *     source composer);
- *   - reaching out from the Visitors page to a visitor whose live
- *     conversation is resolved (start-from-visitor; reason and source
- *     visitor_outreach): resolved is still live for the visitor, so it is
- *     the one the operator writes in, back in the Open lists.
- * Only while it still has that status, on the timeline (`reopened`) and in
- * every inbox. The operator continues the thread, so routing does not
- * re-examine who has it when the visitor answers — unless `continueThread`
- * is false (the outreach, which decides that once it knows who holds it).
- * Never throws (a reply already went out). True when it reopened it.
- */
-async function reopenForOperator(
-  config: ServerConfig,
-  a: {
-    workspaceId: string; conversationId: string; actorId: string; messageId: string | null;
-    from: 'closed' | 'resolved'; reason: 'operator_replied' | 'visitor_outreach'; source: 'composer' | 'visitor_outreach';
-    continueThread?: boolean;
-  },
-): Promise<boolean> {
-  try {
-    const { data } = await getServiceClient(config)
-      .from('conversations')
-      .update({ status: 'open', updated_at: new Date().toISOString() })
-      .eq('id', a.conversationId)
-      .eq('workspace_id', a.workspaceId)
-      .eq('status', a.from)
-      .select('id, updated_at')
-      .maybeSingle();
-    if (!data) return false;
-    // Out of `closed`: the close it was in is over (shared/inactivityClose.ts).
-    if (a.from === 'closed') {
-      await patchConversationMetadata(config, a.conversationId, clearedClosedMarkers(), a.workspaceId);
-    }
-    void recordAuditAndEvent(config, {
-      workspaceId: a.workspaceId,
-      conversationId: a.conversationId,
-      actorType: 'agent',
-      actorId: a.actorId,
-      eventType: 'reopened',
-      auditAction: 'conversation.status_changed',
-      oldValue: { status: a.from },
-      newValue: { status: 'open' },
-      payload: { from: a.from, to: 'open', reason: a.reason, source: a.source, message_id: a.messageId },
-    });
-    void publishOperatorEvent(config, {
-      kind: 'conversation_reopened',
-      conversation_id: a.conversationId,
-      workspace_id: a.workspaceId,
-      actor_id: a.actorId,
-      changes: { status: { from: a.from, to: 'open' } },
-      updated_at: (data as { updated_at?: string }).updated_at,
-    });
-    if (a.continueThread !== false) {
-      await continueConversationThread(config, { workspaceId: a.workspaceId, conversationId: a.conversationId });
-    }
-    void onSupportConversationChanged(config, { workspaceId: a.workspaceId, conversationId: a.conversationId });
-    return true;
-  } catch (err) {
-    console.warn(`[conversations] reopening a ${a.from} conversation failed:`, err?.message || err);
-    return false;
-  }
 }
 
 /**
@@ -1349,6 +1285,8 @@ conversationsRouter.patch('/:id', async (req, res) => {
       // the visitor is the close (GET /api/widget/conversations `endedAt`).
       if (statusEvType === 'resolved' || (parsed.data.status === 'closed' && before.status === 'resolved')) {
         await endConversationThread(config, { workspaceId: parsed.data.workspace_id, conversationId });
+        // An open call invitation ends with it; a call that runs goes on.
+        void withdrawInvitationsOfConversations(config, parsed.data.workspace_id, [conversationId]);
       }
       // The close markers (shared/inactivityClose.ts), read only while the
       // conversation is closed: a close by the operator is theirs (the

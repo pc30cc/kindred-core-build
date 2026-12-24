@@ -103,6 +103,20 @@ describe('saving a storage vendor', () => {
   });
 });
 
+describe('making a mirror the primary', () => {
+  it('one that fell behind since the page was opened: asks, and says what would be missing', async () => {
+    pool = { ...pool, providers: [provider('bunny_storage', { isPrimary: true }), provider('s3', { synchronized: true, syncedAt: 'x' })] };
+    answer = (c) => (c.path === '/s3/primary' && !c.body.force ? { status: 409, body: { error: 'x', reason: 'not_synchronized' } } : null);
+    await open('Amazon S3');
+    fireEvent.click(button(T.storage.makePrimary));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('logos');
+    expect(toasts).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: T.storage.forcePromote }));
+    await waitFor(() => expect(calls.some((c) => c.path === '/s3/primary' && c.body.force === true)).toBe(true));
+  });
+});
+
 describe('removing a storage vendor', () => {
   const removeOnce = async () => {
     fireEvent.click(button(T.storage.remove));

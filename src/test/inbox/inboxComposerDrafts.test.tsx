@@ -281,6 +281,31 @@ describe('a draft belongs to its conversation', () => {
     expect(box().value).toBe('one\ntwo\nthree');
   });
 
+  it('several that come back stand in their order, then what is being written', async () => {
+    for (const text of ['one', 'two', 'three']) { type(text); await enter(); }
+    type('half');
+    await act(async () => { net.sends[0].fail('x'); });
+    expect(box().value).toBe('one\nhalf');
+    // Written on meanwhile, at its end.
+    type('one\nhalf written');
+    await act(async () => { net.sends[2].fail('x'); });
+    expect(box().value).toBe('one\nthree\nhalf written');
+    await act(async () => { net.sends[1].fail('x'); });
+    expect(box().value).toBe('one\ntwo\nthree\nhalf written');
+    // Several messages in one are a new message.
+    await enter();
+    expect(net.sends[3].args.body).toBe('one\ntwo\nthree\nhalf written');
+    expect(net.sends.slice(0, 3).map((s) => s.args.client_message_id)).not.toContain(net.sends[3].args.client_message_id);
+  });
+
+  it('a returned message that was edited is what the person writes from there on', async () => {
+    for (const text of ['one', 'two']) { type(text); await enter(); }
+    await act(async () => { net.sends[0].fail('x'); });
+    type('one, in other words');
+    await act(async () => { net.sends[1].fail('x'); });
+    expect(box().value).toBe('two\none, in other words');
+  });
+
   it('a reply to a closed conversation goes to it, though another one was opened while it reopened', async () => {
     cleanup();
     net.rows = [row('A', 'closed'), row('B', 'closed')];

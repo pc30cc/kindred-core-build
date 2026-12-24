@@ -305,7 +305,7 @@ export default function StaffAccessPage() {
                   />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium text-foreground truncate">
+                      <span dir="auto" className="text-sm font-medium text-foreground truncate">
                         {m.profile?.full_name || '—'}
                       </span>
                       {isCurrent && <Badge variant="outline" className="text-[9px] px-1.5 py-0">{t('staffAccess.youBadge')}</Badge>}
@@ -317,7 +317,7 @@ export default function StaffAccessPage() {
                       )}
                       {isSeatLocked(m) && <SeatLockedBadge />}
                     </div>
-                    <p className="text-xs text-muted-foreground truncate">{m.profile?.email}</p>
+                    <p dir="ltr" className="text-xs text-muted-foreground truncate">{m.profile?.email}</p>
                   </div>
                   <div className="hidden md:block text-end">
                     <Badge className={`text-[10px] px-2 py-0.5 border ${ROLE_BADGE[m.role] || 'bg-secondary text-muted-foreground border-border'}`}>

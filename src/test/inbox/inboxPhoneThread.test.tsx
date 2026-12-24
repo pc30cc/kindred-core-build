@@ -2,7 +2,8 @@
  * On the small layout an open conversation covers the list, so it is one step
  * of the browser's history: Back closes it and the next one leaves the Inbox,
  * however it was opened and closed. On the wide layout nothing is added. The
- * details drawer waits to be asked for wherever it would cover the thread.
+ * details drawer waits to be asked for wherever it would cover the thread,
+ * which the page's own width decides, not the window's.
  *
  * The real page over the real list hooks and the browser's history.
  *
@@ -93,6 +94,12 @@ function row(id: string, over: Record<string, unknown> = {}) {
   };
 }
 
+/** The page's width; 0 as in jsdom, which measures nothing. */
+let pageWidth = 0;
+vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+  return this.dataset.inbox === 'page' ? pageWidth : 0;
+});
+
 let wide = true;
 window.matchMedia = ((query: string) => ({
   matches: query.includes('min-width') ? wide : false, media: query,
@@ -142,7 +149,7 @@ beforeEach(() => {
   Object.assign(net, { listed: rows, byId: { A: rows[0], B: rows[1] } });
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 });
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); localStorage.clear(); pageWidth = 0; });
 
 describe('the small layout', () => {
   it('Back closes the conversation, and the next one leaves the page', async () => {
@@ -231,4 +238,80 @@ describe('the wide layout', () => {
     await back();
     expect(at()).toBe('home');
   });
+});
+
+describe('a wide window whose page is not', () => {
+  const details = () => container.querySelector<HTMLElement>('[data-inbox="info"]');
+  const eye = () => container.querySelector('[data-inbox="chat-action"]') as HTMLElement;
+  const resize = async (to: number) => {
+    pageWidth = to;
+    await act(async () => { window.dispatchEvent(new Event('resize')); });
+  };
+  const listWidth = () => container.querySelector<HTMLElement>('[data-inbox="list"]')!.style.width;
+  /** An open menu takes 220px; the list is as wide as the person set it. */
+  const enterAt = async (width: number, list = 410) => {
+    localStorage.setItem('inbox.listWidth', String(list));
+    pageWidth = width;
+    await enter(true);
+  };
+
+  it('the details wait as a drawer where the thread would be left too little', async () => {
+    await enterAt(804);
+    await open('A');
+    expect(details()).toBeNull();
+    fireEvent.click(eye());
+    expect(details()?.dataset.drawer).toBe('true');
+    // The drawer covers the button that opened it, so it has one of its own.
+    fireEvent.click(container.querySelector('[data-inbox="info-close"]') as HTMLElement);
+    expect(details()).toBeNull();
+  });
+
+  it('they follow the window, and stay as the person left them beside the thread', async () => {
+    await enterAt(1220);
+    await open('A');
+    expect(details()).toBeTruthy();
+    expect(details()?.dataset.drawer).toBeUndefined();
+    await resize(804);
+    expect(details()).toBeNull();
+    fireEvent.click(eye());
+    await resize(1220);
+    expect(details()?.dataset.drawer).toBeUndefined();
+    await resize(804);
+    expect(details()).toBeNull();
+    await resize(1220);
+    fireEvent.click(eye());
+    await resize(804);
+    await resize(1220);
+    expect(details()).toBeNull();
+  });
+
+  it('the list gives way for the thread and gets its own width back', async () => {
+    await enterAt(804, 600);
+    expect(listWidth()).toBe('424px');
+    await resize(1400);
+    expect(listWidth()).toBe('600px');
+    expect(localStorage.getItem('inbox.listWidth')).toBe('600');
+  });
+
+  it('where even a narrow list leaves too little, list and thread take turns, and Back closes the thread', async () => {
+    await enterAt(548);
+    await open('A');
+    expect(container.querySelector('[data-inbox="list"]')!.classList.contains('hidden')).toBe(true);
+    await back();
+    expect(at()).toBe('list');
+    expect(container.querySelector('[data-inbox="list"]')!.classList.contains('hidden')).toBe(false);
+  });
+});
+
+it('the columns: the thread keeps its 380px at every width the person can set', async () => {
+  const { inboxColumns } = await import('@/hooks/useInboxColumns');
+  wide = true;
+  for (const art of [false, true]) for (const listWidth of [260, 410, 640]) for (const detailsWidth of [240, 300, 600]) {
+    for (let pageWidth = 500; pageWidth <= 1900; pageWidth += 20) {
+      const c = inboxColumns({ listWidth, detailsWidth, pageWidth, windowWidth: pageWidth, art });
+      const thread = pageWidth - (c.sideBySide ? c.listWidth : 0) - (c.detailsBeside ? detailsWidth + 6 : 0);
+      expect(thread).toBeGreaterThanOrEqual(380);
+      expect(c.listWidth).toBeLessThanOrEqual(listWidth);
+    }
+  }
 });

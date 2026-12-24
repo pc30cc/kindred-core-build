@@ -6,6 +6,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -67,7 +68,7 @@ describe('the provider types nothing reads', () => {
     saved.value = { provider_name: 'turnstile', config: { site_key: 'k' }, secretKeysSet: ['secret_key'] };
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <I18nProvider initialLocale="en" initialTranslations={en}><AdminProviderWorkspace type="captcha" /></I18nProvider>
+        <I18nProvider initialLocale="en" initialTranslations={en}><MemoryRouter><AdminProviderWorkspace type="captcha" /></MemoryRouter></I18nProvider>
       </QueryClientProvider>,
     );
     expect(await screen.findByText(p.notInUse)).toBeTruthy();
@@ -87,7 +88,7 @@ describe('the provider types nothing reads', () => {
     saved.value = null;
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <I18nProvider initialLocale="en" initialTranslations={en}><AdminProviderWorkspace type="captcha" /></I18nProvider>
+        <I18nProvider initialLocale="en" initialTranslations={en}><MemoryRouter><AdminProviderWorkspace type="captcha" /></MemoryRouter></I18nProvider>
       </QueryClientProvider>,
     );
     expect(await screen.findByText(p.notInUse)).toBeTruthy();

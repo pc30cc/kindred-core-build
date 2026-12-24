@@ -86,14 +86,16 @@ export function runningPeriodText(t: Translate, locale: string, running: Running
 /**
  * What to ask before an assignment that would cut a running period, replace
  * one the customer paid for, or replace one that could not be read (`known`
- * false); null when there is nothing to ask.
+ * false) or is not the one shown any more (`changed`); null when there is
+ * nothing to ask.
  */
 export function assignmentQuestion(
   t: Translate,
   locale: string,
-  a: { known: boolean; running: RunningPeriod | null; runningIsFree: boolean; runningPlan: string; newPlan: string; newEnd: Date },
+  a: { known: boolean; changed?: boolean; running: RunningPeriod | null; runningIsFree: boolean; runningPlan: string; newPlan: string; newEnd: Date },
 ): { question: string; warnings: string[] } | null {
   const warnings = [
+    ...(a.changed ? [t('admin.plans.assign.changed')] : []),
     ...(a.known ? [] : [t('admin.plans.assign.unknown')]),
     ...(endsEarlier(a.running, a.runningIsFree, a.newEnd) ? [t('admin.plans.assign.confirmEarlier')] : []),
     ...paidPeriodWarnings(t, a.running),

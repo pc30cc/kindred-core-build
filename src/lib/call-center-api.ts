@@ -47,7 +47,7 @@ async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     const code = String(body?.error || body?.message || `HTTP ${res.status}`);
     const friendly = FRIENDLY_API_ERRORS[String(body?.error || '')];
-    throw apiError(friendly || code, body?.error, res.status, body?.details);
+    throw Object.assign(apiError(friendly || code, body?.error, res.status, body?.details), { body });
   }
   return body as T;
 }

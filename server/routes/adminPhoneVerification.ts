@@ -6,6 +6,7 @@
 
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { markChangeRecorded } from '../services/auditLog.js';
 import type { ServerConfig } from '../config.js';
 import { getClientIp } from '../utils/clientIp.js';
 import {
@@ -67,13 +68,14 @@ adminPhoneVerificationRouter.post('/:userId/phone-verification/resend', async (r
   const parsed = userIdSchema.safeParse(req.params.userId);
   if (!parsed.success) return res.status(400).json({ error: 'phone_invalid' });
   try {
-    res.json(
-      await adminResendVerification(configOf(req), {
-        targetUserId: parsed.data,
-        adminUserId: adminIdOf(req),
-        clientIp: getClientIp(req),
-      }),
-    );
+    const sent = await adminResendVerification(configOf(req), {
+      targetUserId: parsed.data,
+      adminUserId: adminIdOf(req),
+      clientIp: getClientIp(req),
+    });
+    // phone_verification_admin_resend_requested() wrote its row.
+    markChangeRecorded();
+    res.json(sent);
   } catch (err) {
     fail(res, err);
   }
@@ -87,13 +89,14 @@ adminPhoneVerificationRouter.post('/:userId/phone-verification/manual-verify', a
   const parsed = manualSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'phone_verification_not_allowed' });
   try {
-    res.json(
-      await adminManualVerify(configOf(req), {
-        targetUserId: parsedId.data,
-        adminUserId: adminIdOf(req),
-        reason: parsed.data.reason,
-      }),
-    );
+    const verified = await adminManualVerify(configOf(req), {
+      targetUserId: parsedId.data,
+      adminUserId: adminIdOf(req),
+      reason: parsed.data.reason,
+    });
+    // phone_verification_manual_verify() wrote its row.
+    markChangeRecorded();
+    res.json(verified);
   } catch (err) {
     fail(res, err);
   }

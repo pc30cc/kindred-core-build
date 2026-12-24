@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { useTranslation } from '@/i18n';
+import { isolateLtr } from '@/lib/bidi';
 import { useEdition } from '@/hooks/useEdition';
 import {
   getBackupOverview, listBackupRuns, listRestoreDrills, requestBackupCommand,
@@ -33,7 +34,7 @@ const fmtBytes = (n: number | null | undefined) => {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let v = n, i = 0;
   while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
-  return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
+  return isolateLtr(`${v.toFixed(v >= 10 || i === 0 ? 0 : 1)} ${units[i]}`);
 };
 
 export default function BackupPage() {

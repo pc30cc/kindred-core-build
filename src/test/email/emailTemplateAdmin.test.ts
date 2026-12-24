@@ -82,7 +82,7 @@ vi.mock('../../../server/services/platformRegion.js', async (importOriginal) => 
 
 const { sendEmail } = await import('../../../server/services/email/index.js');
 const { invalidateNotificationEmailSettingsCache } = await import('../../../server/services/notificationEmail/settings.js');
-const { previewPlatformTemplate, sendPlatformTemplateTest } = await import('../../../server/services/email/templateAdmin.js');
+const { previewPlatformTemplate, refusedTemplateContent, sendPlatformTemplateTest } = await import('../../../server/services/email/templateAdmin.js');
 
 const CONFIG = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k', corsOrigins: ['*'], deliveryDiagnosticsLoggingEnabled: true } as never;
 
@@ -156,6 +156,25 @@ describe('the preview', () => {
     expect(preview.text).toMatch(/^مبلغ: [۰-۹٬]+ تومان/);
     expect(preview.problems).toEqual(['foreign_link']);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('names a variable the mail does not fill, and the one it is useless without', async () => {
+    const seen = async (slug: string, content: { subject: string; html_body: string; text_body: string | null }) => (await previewPlatformTemplate(CONFIG, {
+      edition: 'iran', slug, locale: 'en', scheme: 'light', content,
+    })).problems;
+    const css = '<style>p{color:red}</style>';
+    expect(await seen('password_reset', { subject: 'Hi {foo}', html_body: '<h1>Reset</h1><p>{ name } {brand}</p>', text_body: '{action_url} {foo}' }))
+      .toEqual(['missing_variable:{action_url}', 'unknown_variable:{foo}', 'unknown_variable:{name}']);
+    expect(await seen('verification_code', { subject: 'Your code: {code}', html_body: `${css}<h1>Code</h1>`, text_body: null }))
+      .not.toContain('missing_variable:{code}');
+    // Nothing fills a mail nothing sends, and nobody waits for it.
+    expect(await seen('welcome', { subject: 'Hi {foo}', html_body: '<h1>Hi</h1>', text_body: null })).toEqual([]);
+  });
+
+  it('a save is refused only for the variable the mail is useless without', async () => {
+    const save = (html_body: string) => refusedTemplateContent(CONFIG, { edition: 'iran', slug: 'password_reset', locale: 'en', subject: 'Reset {foo}', html_body });
+    expect(await save('<h1>Reset</h1><p>{foo}</p>')).toEqual(['missing_variable:{action_url}']);
+    expect(await save('<h1>Reset</h1><p class="action"><a href="{action_url}">Reset</a></p>')).toEqual([]);
   });
 
   it('forces the dark palette when asked, and the light one otherwise', async () => {

@@ -94,6 +94,7 @@ import { recordRealtimeProviderAudit } from '../services/realtime/providerAudit.
 import { authorizeWorkspaceAccess, requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
 import { INBOX_NOT_ALLOWED, mayUseInbox } from '../lib/inboxAccess.js';
 import { isLoginAsUserRequest } from '../services/auth/requestSession.js';
+import { refusedFieldsOf } from '../lib/refusedFields.js';
 
 export const realtimeRouter = Router();
 
@@ -1275,7 +1276,7 @@ realtimeRouter.put('/admin/config', requireAdmin, async (req, res) => {
     const config: ServerConfig = serverConfigOf(req);
     const adminUserId = adminUserIdOf(res);
     const parsed = adminUpdateSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Invalid payload', details: parsed.error.flatten() });
+    if (!parsed.success) return res.status(400).json({ error: 'Invalid payload', details: parsed.error.flatten(), fields: refusedFieldsOf(parsed.error) });
 
     const prev = await readRealtimeConfig(config);
 
@@ -1495,7 +1496,7 @@ realtimeRouter.post('/admin/nodes', requireAdmin, async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
     const parsed = nodeInputSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Invalid node', details: parsed.error.flatten() });
+    if (!parsed.success) return res.status(400).json({ error: 'Invalid node', details: parsed.error.flatten(), fields: refusedFieldsOf(parsed.error) });
     const nodes = await addNode(config, parsed.data as Parameters<typeof addNode>[1]);
     await auditNodeAction(req, res, 'node_add', { id: parsed.data.id ?? null, ws_url: parsed.data.ws_url });
     res.json({ ok: true, nodes });
@@ -1508,7 +1509,7 @@ realtimeRouter.put('/admin/nodes/:id', requireAdmin, async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
     const parsed = nodePatchSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Invalid patch', details: parsed.error.flatten() });
+    if (!parsed.success) return res.status(400).json({ error: 'Invalid patch', details: parsed.error.flatten(), fields: refusedFieldsOf(parsed.error) });
     const nodes = await updateNode(config, req.params.id, parsed.data);
     await auditNodeAction(req, res, 'node_update', { id: req.params.id, patch: parsed.data });
     res.json({ ok: true, nodes });

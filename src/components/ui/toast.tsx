@@ -16,8 +16,9 @@ const ToastViewport = React.forwardRef<
     data-slot="toast-viewport"
     className={cn(
       // At the top, below the panel's header: the bottom edge is where the
-      // composer's Send button and the phone's bar are.
-      "fixed top-[env(safe-area-inset-top,0px)] z-[100] flex max-h-screen w-full flex-col-reverse p-4 sm:right-0 sm:top-14 rtl:sm:left-0 rtl:sm:right-auto rtl:text-right md:max-w-[420px]",
+      // composer's Send button and the phone's bar are. A phone's header may
+      // be more than the bar (toast-place.tsx).
+      "fixed top-[var(--toast-top,env(safe-area-inset-top,0px))] z-[100] flex max-h-screen w-full flex-col-reverse p-4 sm:right-0 sm:top-[var(--toast-top,3.5rem)] rtl:sm:left-0 rtl:sm:right-auto rtl:text-right md:max-w-[420px]",
       className,
     )}
     {...props}

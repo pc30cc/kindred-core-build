@@ -71,11 +71,11 @@ export default function TeamPage() {
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-foreground">
+                      <p dir="auto" className="truncate text-sm font-medium text-foreground">
                         {m.full_name || m.email || '—'}
                       </p>
                       {m.email && (
-                        <p className="truncate text-xs text-muted-foreground">{m.email}</p>
+                        <p dir="ltr" className="truncate text-xs text-muted-foreground">{m.email}</p>
                       )}
                     </div>
                     <Badge variant="secondary" className="text-[11px]">

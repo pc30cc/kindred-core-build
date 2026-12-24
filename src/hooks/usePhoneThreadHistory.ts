@@ -23,7 +23,8 @@ function entryOf(state: unknown): ThreadEntry | null {
 }
 
 export function usePhoneThreadHistory({ phone, threadId, onOpen, onClose }: {
-  phone: boolean;
+  /** The layout; undefined while it is not known yet. */
+  phone: boolean | undefined;
   /** The conversation that covers the list, null while the list shows. */
   threadId: string | null;
   /** Back (or forward, or a reload) came to an entry that shows this one. */
@@ -43,6 +44,7 @@ export function usePhoneThreadHistory({ phone, threadId, onOpen, onClose }: {
   const opening = useRef<string | null>(null);
 
   useEffect(() => {
+    if (phone === undefined) return;
     // A link (`?c=`): the page puts its conversation in this entry (linkState).
     if (new URLSearchParams(search).has('c')) return;
     if (opening.current === threadId) opening.current = null;

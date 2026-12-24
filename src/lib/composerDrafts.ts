@@ -25,9 +25,11 @@ export interface ComposerAttachment {
   offered?: boolean;
 }
 
-/** A message whose send failed, back in the composer as it was. */
+/** The messages whose send failed, back in the composer. */
 interface Restored {
-  order: number;
+  /** Each one's text, in the order they were sent. */
+  parts: { order: number; text: string }[];
+  /** What the box held then: they, then what the person had written since. */
   text: string;
   attachmentId: string | null;
   /** Its idempotency key; null once it is no longer that one message alone. */
@@ -50,10 +52,11 @@ export interface TakenDraft {
    */
   clientMessageId: string;
   /**
-   * The send failed: back into its own thread's composer, beside whatever was
-   * written there since. With `fileError` the file itself can no longer be
-   * sent and has to be uploaded again. Answers the name of a file that found
-   * no place (another one was attached meanwhile), else null.
+   * The send failed: back into its own thread's composer, after those sent
+   * before it that came back too and before whatever was written since. With
+   * `fileError` the file itself can no longer be sent and has to be uploaded
+   * again. Answers the name of a file that found no place (another one was
+   * attached meanwhile), else null.
    */
   restore: (fileError?: string) => string | null;
 }
@@ -89,6 +92,18 @@ export function clearComposerDrafts(): void {
   listeners.forEach((l) => l());
 }
 
+const lines = (...texts: string[]): string => texts.filter(Boolean).join('\n');
+
+/**
+ * What stands in the box, as the messages that came back and the person's own
+ * text after them. Once they edited a returned one, all of it is their own.
+ */
+function boxParts({ text, restored }: ComposerDraft): { parts: Restored['parts']; own: string } {
+  const back = lines(...(restored?.parts ?? []).map((p) => p.text));
+  if (!restored || !back || (text !== back && !text.startsWith(`${back}\n`))) return { parts: [], own: text };
+  return { parts: restored.parts, own: text.slice(back.length + 1) };
+}
+
 /** Empties the composer of a thread and hands over what stood in it. */
 export function takeComposerDraft(key: string): TakenDraft {
   const { text, attachment, restored } = composerDraft(key);
@@ -107,16 +122,14 @@ export function takeComposerDraft(key: string): TakenDraft {
         : { ...attachment, offered: true };
       const keepsOther = now.attachment.status !== 'idle';
       if (keepsOther && attachmentId) homeless = attachment.fileName;
-      // In the order they were sent: after an earlier message that came back
-      // too, before anything written since.
-      const parts = now.restored && now.restored.text === now.text && now.restored.order < order
-        ? [now.text, text] : [text, now.text];
-      const merged = parts.filter(Boolean).join('\n');
+      const { parts: before, own } = boxParts(now);
+      const parts = [...before, { order, text }].sort((a, b) => a.order - b.order);
+      const merged = lines(...parts.map((p) => p.text), own);
       return {
         text: merged,
         attachment: keepsOther ? now.attachment : file,
         restored: {
-          order: Math.max(order, now.restored?.order ?? 0),
+          parts,
           text: merged,
           attachmentId,
           clientMessageId: untouched ? clientMessageId : null,

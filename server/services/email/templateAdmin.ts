@@ -28,7 +28,7 @@ import {
   type EmailRequest,
   type SendResult,
 } from './index.js';
-import { catalogEntry, sampleTemplateData } from './templateCatalog.js';
+import { catalogEntry, sampleTemplateData, templateVariableProblems } from './templateCatalog.js';
 import { notificationFooter } from '../notificationEmail/unsubscribe.js';
 import { operatorNoticeProviderKey } from '../notificationEmail/dispatcher.js';
 import { isNotificationEmailType } from '../notificationEmail/types.js';
@@ -117,19 +117,23 @@ export async function previewPlatformTemplate(
     }),
     templateContentProblems(config, { edition: input.edition, locale: input.locale, html_body: input.content.html_body }),
   ]);
-  return { ...mail, problems };
+  return { ...mail, problems: [...templateVariableProblems(input.slug, input.content), ...problems] };
 }
 
 /**
  * What in a template's content refuses its save (index.ts
  * REFUSED_CONTENT_PROBLEMS), read against the edition's brand in the row's
- * language, as the preview reads it: empty when it may be saved.
+ * language, as the preview reads it, and the variable its mail is useless
+ * without: empty when it may be saved.
  */
 export async function refusedTemplateContent(
   config: ServerConfig,
-  input: { edition: Edition; locale: string; html_body: string },
+  input: { edition: Edition; slug: string; locale: string; subject: string; html_body: string },
 ): Promise<string[]> {
-  return refusedContentProblems(await templateContentProblems(config, input));
+  return [
+    ...templateVariableProblems(input.slug, input).filter((code) => code.startsWith('missing_variable:')),
+    ...refusedContentProblems(await templateContentProblems(config, input)),
+  ];
 }
 
 /**

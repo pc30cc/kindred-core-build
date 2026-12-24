@@ -104,7 +104,7 @@ export function ProviderVendorRail({
   const defaultSubtitle = (vendor: ProviderVendor) =>
     vendor.deployment
       ? t(`adminProviders.panel.deployment.${vendor.deployment}` as never)
-      : `${vendor.fields.length} ${t('adminProviders.panel.fields')}`;
+      : t('adminProviders.panel.fields', { count: vendor.fields.length });
 
   return (
     <div className="space-y-2.5">

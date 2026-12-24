@@ -362,7 +362,7 @@ export default function AdminVerificationPage() {
                         ? <StatusPill tone="info" icon={Pencil}>{t('admin.verification.audit.actionUpdate')}</StatusPill>
                         : <StatusPill tone="warning" icon={RotateCcw}>{t('admin.verification.audit.actionReset')}</StatusPill>}
                     </TableCell>
-                    <TableCell data-label={PT.actor} className="font-mono text-xs max-md:[overflow-wrap:anywhere]"><bdi>{row.actorProfileId ?? t('admin.verification.audit.unknownActor')}</bdi></TableCell>
+                    <TableCell data-label={PT.actor} className="text-xs max-md:[overflow-wrap:anywhere]" title={row.actorEmail ?? row.actorProfileId ?? undefined}><bdi>{row.actorName || row.actorEmail || row.actorProfileId || t('admin.verification.audit.unknownActor')}</bdi></TableCell>
                     <TableCell data-label={PT.locale} className="text-xs uppercase"><bdi>{row.locale ?? '—'}</bdi></TableCell>
                   </TableRow>
                 ))}

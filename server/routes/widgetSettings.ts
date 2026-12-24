@@ -37,6 +37,7 @@ import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
 import { storageUploadAllowed } from '../services/billing/planStops.js';
 import { invalidatePlatformPublicConfig } from '../services/platformPublicConfig.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { changedFieldProblems } from '../../shared/platformFields.js';
 import { PLATFORM_TUNING_RANGES } from '../../shared/platformTuning.js';
 import {
   aiAgentWhileTeamIs,
@@ -1101,6 +1102,13 @@ widgetSettingsRouter.patch('/platform/config', async (req, res) => {
   if (!userId) return;
   const { id, ...updates } = parsed.data;
   const sb = getServiceClient(config);
+  if (changedFieldProblems(updates, null).length) {
+    // An address stored before the rule stays as it is until it is edited.
+    const { data: stored, error: readError } = await sb.from('widget_platform_settings').select('*').eq('id', id).maybeSingle();
+    if (readError) return res.status(500).json({ error: readError.message });
+    const fields = changedFieldProblems(updates, stored as Record<string, unknown> | null);
+    if (fields.length) return res.status(400).json({ error: 'Invalid input', fields });
+  }
   const { data, error } = await sb
     .from('widget_platform_settings')
     .update({ ...updates, updated_by: userId })

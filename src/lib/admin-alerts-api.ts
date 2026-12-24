@@ -89,7 +89,7 @@ export async function updateAlertRule(
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(typeof body.error === 'string' ? body.error : `Update failed: ${res.status}`);
+    throw Object.assign(new Error(typeof body.error === 'string' ? body.error : `Update failed: ${res.status}`), { status: res.status, body });
   }
   return res.json();
 }
@@ -144,7 +144,7 @@ export async function updateAlertWebhookConfig(input: {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(typeof body.error === 'string' ? body.error : `Update failed: ${res.status}`);
+    throw Object.assign(new Error(typeof body.error === 'string' ? body.error : `Update failed: ${res.status}`), { status: res.status, body });
   }
   return res.json();
 }

@@ -114,7 +114,8 @@ callInvitationsRouter.post('/', async (req, res) => {
     ttlSeconds: ttl_seconds ?? null,
   });
   if (!result.ok) {
-    return res.status(409).json({ error: (result as { ok: false; reason: string }).reason });
+    const refused = result as Extract<typeof result, { ok: false }>;
+    return refused.locked ? res.status(403).json(refused.locked) : res.status(409).json({ error: refused.reason });
   }
   return res.json({
     invitation: result.invitation,

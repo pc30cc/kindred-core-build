@@ -10,12 +10,13 @@ let finalizeResult: any = { ok: true, attempts: 1 };
 let insertResult: any = { id: 'msg_1' };
 let suggestionInsert: any = { data: { id: 'sug_1' }, error: null };
 let logRunResult: any = 'run_1';
-const logRunCalls: any[] = [];
+type LoggedRow = { kbArticleIds?: string[]; metadata: { retrieval: { selected_sources: unknown[] } } };
+const logRunCalls: LoggedRow[] = [];
 const insertMessageCalls: any[] = [];
 const suggestionInsertCalls: any[] = [];
 
 vi.mock('../../../server/services/ai-agent/logs.js', () => ({
-  logRun: async (_c: any, row: any) => { logRunCalls.push(row); return logRunResult; },
+  logRun: async (_c: unknown, row: LoggedRow) => { logRunCalls.push(row); return logRunResult; },
   finalizeRun: async (_c: any, runId: any, patch: any) => {
     finalizeCalls.push({ runId, ...patch });
     return finalizeResult;
@@ -178,15 +179,16 @@ describe('the sources a delivered answer names', () => {
     { kind: 'kb_article', source_type: 'learned_qna', id: LEARNED },
     { kind: 'qna', source_type: 'qna', id: 'q1' },
   ];
+  const deliver = (a: unknown[]) => runDeliveryStage(...(a as Parameters<typeof runDeliveryStage>));
   const withSources = (canAutoReply: boolean) => {
-    const a = [...args(canAutoReply)] as any[];
+    const a: unknown[] = [...args(canAutoReply)];
     a[6] = { sources, queryMeta: { selected_sources: sources } };
     return a;
   };
 
   it('only help articles go into the uuid columns; the run metadata names every source', async () => {
-    await (runDeliveryStage as any)(...withSources(true));
-    await (runDeliveryStage as any)(...withSources(false));
+    await deliver(withSources(true));
+    await deliver(withSources(false));
     for (const row of logRunCalls) {
       expect(row.kbArticleIds).toEqual([ARTICLE]);
       expect(row.metadata.retrieval.selected_sources).toHaveLength(4);
@@ -197,7 +199,7 @@ describe('the sources a delivered answer names', () => {
   it('the message still says that the answer stood on knowledge, also from a website page alone', async () => {
     const a = withSources(true);
     a[6] = { sources: [sources[0]], queryMeta: {} };
-    await (runDeliveryStage as any)(...a);
+    await deliver(a);
     expect(insertMessageCalls[0].kbArticleIds).toEqual([PAGE]);
   });
 });

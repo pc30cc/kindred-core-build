@@ -92,8 +92,12 @@ function VisualIdentitySection() {
 
   const handleSave = () => {
     // The old URL fields are not edited here any more (only cleared, below):
-    // a save never writes them back.
-    const { id, created_at, updated_at, logo_url, favicon_url, pwa_icon_url, ...rest } = form;
+    // a save never writes them back. The interface defaults are the next
+    // tab's to save.
+    const {
+      id, created_at, updated_at, logo_url, favicon_url, pwa_icon_url,
+      default_ui_font_size, default_ui_accent, default_ui_chroma, default_ui_skin, ...rest
+    } = form as Partial<PlatformBranding> & Partial<Record<`default_ui_${'font_size' | 'accent' | 'chroma' | 'skin'}`, string>>;
     update.mutate(rest, {
       onSuccess: () => { toast({ title: t('admin.brandingPage.identity.saved') }); setDirty(false); },
       onError: (e) => toast({ title: t('admin.brandingPage.common.error'), description: e.message, variant: 'destructive' }),

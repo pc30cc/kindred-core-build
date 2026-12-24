@@ -15,7 +15,7 @@ import { usePlatformBrandingForLocale } from '@/hooks/usePublicBranding';
 import { usePanelLanguages } from '@/hooks/usePlatformRegion';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
-import { normalizeEmail, stripInvisible } from './normalizeCredentials';
+import { normalizeEmail } from './normalizeCredentials';
 import { brandTokens } from '@/lib/brand';
 import { BrandImage } from '@/components/brand/BrandLogo';
 import { inAppRedirect } from '@/lib/inAppRedirect';
@@ -66,7 +66,9 @@ export default function MobileLoginPage() {
     try {
       const { error } = await signIn({
         email: normalizeEmail(email),
-        password: stripInvisible(password),
+        // As typed: the server knows the forms it may be stored in
+        // (shared/latinKeyboard.ts).
+        password,
       });
       if (error) {
         toast.error(t('auth.loginFailed'), { description: authErrorText(error, t) });

@@ -81,4 +81,13 @@ describe('background_jobs terminal writes are scoped to the lease holder', () =>
     const mine = await heartbeatJob(CONFIG, { jobId: 'job-1', workerId: 'worker-b', lockTtlSeconds: 120 });
     expect(mine.ok).toBe(true);
   });
+
+  it('a heartbeat that comes after the end does not start the job again', async () => {
+    for (const status of ['completed', 'failed', 'cancelled']) {
+      rows['job-1'].status = status;
+      const late = await heartbeatJob(CONFIG, { jobId: 'job-1', workerId: 'worker-b', lockTtlSeconds: 120, progress: 99, status: 'processing' });
+      expect(late).toMatchObject({ ok: false, leaseLost: true });
+      expect(rows['job-1'].status).toBe(status);
+    }
+  });
 });

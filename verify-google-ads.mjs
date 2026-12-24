@@ -23,6 +23,9 @@ const events = () => window.dataLayer.map(args => Array.from(args)).filter(args 
 assert.equal(events().length, 1, 'Pending successful signup sent after consent');
 assert.equal(ads.trackSuccessfulSignup(id), false);
 assert.equal(events().length, 1, 'Duplicate suppressed');
+for (const entry of window.dataLayer) {
+  assert.equal(Object.prototype.toString.call(entry), '[object Arguments]', 'gtag.js runs arguments objects only');
+}
 const payload = events()[0][2];
 assert.equal(payload.send_to, 'AW-11183167040/_HRMCLijlJIdEMCsxtQp');
 assert.equal(payload.transaction_id, id);

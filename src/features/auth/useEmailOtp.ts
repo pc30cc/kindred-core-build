@@ -14,7 +14,8 @@ import {
   type EmailOtpChallenge,
 } from '@/lib/emailOtp';
 
-export const OTP_LENGTH = 6;
+/** What a server that names no length sends. */
+const DEFAULT_CODE_LENGTH = 6;
 
 /** Answers after which the code that was sent can no longer be redeemed. */
 const SPENT = new Set(['expired', 'not_found', 'revoked', 'delivery_failed', 'already_verified', 'locked']);
@@ -30,6 +31,7 @@ export function useEmailOtp({ active, onVerified }: { active: boolean; onVerifie
   const account = user ? `${user.id}:${user.email}` : null;
 
   const [challenge, setChallenge] = useState<EmailOtpChallenge | null>(null);
+  const codeLength = challenge?.codeLength ?? DEFAULT_CODE_LENGTH;
   const [code, setCodeState] = useState('');
   const [starting, setStarting] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -101,7 +103,7 @@ export function useEmailOtp({ active, onVerified }: { active: boolean; onVerifie
     return () => clearInterval(id);
   }, [cooldown]);
 
-  const canSubmit = !!challenge && code.length === OTP_LENGTH && !submitting;
+  const canSubmit = !!challenge && code.length === codeLength && !submitting;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -131,7 +133,8 @@ export function useEmailOtp({ active, onVerified }: { active: boolean; onVerifie
   return {
     email: user?.email,
     code,
-    setCode: (typed: string) => setCodeState(toAsciiDigits(typed).replace(/\D/g, '').slice(0, OTP_LENGTH)),
+    codeLength,
+    setCode: (typed: string) => setCodeState(toAsciiDigits(typed).replace(/\D/g, '').slice(0, codeLength)),
     starting,
     submitting,
     canSubmit,

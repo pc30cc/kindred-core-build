@@ -1,5 +1,5 @@
 /**
- * Six-digit email verification code screen.
+ * Email verification code screen.
  *
  * Used when the platform's signup verification METHOD is `otp`: no link is
  * ever mailed in that mode, so this page is the only redemption surface.
@@ -59,7 +59,7 @@ export default function VerifyOtpPage() {
                 autoComplete="one-time-code"
                 autoFocus
                 dir="ltr"
-                placeholder="------"
+                placeholder={'-'.repeat(otp.codeLength)}
                 className="h-14 text-center text-2xl font-bold tracking-[0.5em]"
               />
               {otp.error && <p className="text-sm text-destructive" role="alert">{otp.error}</p>}

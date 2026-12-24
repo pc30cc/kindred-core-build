@@ -1,5 +1,5 @@
 /**
- * In-app six-digit email verification dialog.
+ * In-app email verification dialog.
  *
  * Used by the "email not verified" bar when the platform's signup
  * verification METHOD is `otp` and the GATE is `after`: the user is already
@@ -60,7 +60,7 @@ export function EmailOtpDialog({ open, onOpenChange }: Props) {
               autoComplete="one-time-code"
               autoFocus
               dir="ltr"
-              placeholder="------"
+              placeholder={'-'.repeat(otp.codeLength)}
               className="h-14 text-center text-2xl font-bold tracking-[0.5em]"
             />
             {otp.error && <p className="text-sm text-destructive" role="alert">{otp.error}</p>}

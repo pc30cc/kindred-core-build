@@ -43,6 +43,8 @@ export interface EmailOtpChallenge {
   handle: string;
   expiresAt: string;
   resendAvailableAt: string;
+  /** How many digits the code has; absent from an older server, which sends 6. */
+  codeLength?: number;
   delivered: boolean;
   alreadyVerified?: boolean;
 }
@@ -99,7 +101,7 @@ async function otpPost<T>(path: string, body: Record<string, unknown>): Promise<
   return json as T;
 }
 
-/** Ask for a fresh 6-digit code for the signed-in account's own email. */
+/** Ask for a fresh code for the signed-in account's own email. */
 export function startEmailOtp(locale?: string) {
   return otpPost<EmailOtpChallenge>('start', { locale });
 }

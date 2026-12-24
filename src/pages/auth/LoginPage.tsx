@@ -76,7 +76,9 @@ export default function LoginPage() {
     setLoading(true);
     setSetupRequired(false);
     try {
-      const { error } = await signIn({ email: normalizeEmail(email), password: stripInvisible(password) });
+      // The password as typed: the server knows the forms it may be stored in
+      // (shared/latinKeyboard.ts).
+      const { error } = await signIn({ email: normalizeEmail(email), password });
       if (error) {
         // Migrated account with no first-party password yet — the backend
         // answers 403 { passwordSetupRequired: true }. Surface the real
@@ -219,8 +221,6 @@ export default function LoginPage() {
                       type={showPassword ? 'text' : 'password'}
                       placeholder="••••••••"
                       value={password}
-                      // Kept as typed: a password may hold any letter. The
-                      // server also reads it by the Latin keys it was typed on.
                       onChange={(e) => setPassword(e.target.value)}
                       onFocus={() => setFocused('password')}
                       onBlur={() => setFocused(null)}

@@ -133,7 +133,7 @@ function localizeOptions<T>(opts: T): T {
 
 type ToastFn = typeof sonnerToast;
 
-function wrap<F extends (...args: any[]) => any>(fn: F): F {
+function wrap<F extends (...args: never[]) => unknown>(fn: F): F {
   return ((message: unknown, opts?: unknown) =>
     fn(translate(message) as never, localizeOptions(opts) as never)) as F;
 }
@@ -144,7 +144,7 @@ const error = ((message: unknown, opts?: { description?: unknown }) => {
   return sonnerToast.error(translate(words.title) as never, localizeOptions(options) as never);
 }) as typeof sonnerToast.error;
 
-const base = wrap(sonnerToast as unknown as (...a: any[]) => any);
+const base = wrap(sonnerToast as (...a: Parameters<ToastFn>) => ReturnType<ToastFn>);
 
 export const toast = Object.assign(base, sonnerToast, {
   success: wrap(sonnerToast.success),

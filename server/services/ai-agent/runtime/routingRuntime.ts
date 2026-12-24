@@ -129,7 +129,7 @@ function safeRuleMatches(rule: RoutingRule, ctx: RuntimeEvaluationContext): Matc
 }
 
 function ruleMatches(rule: RoutingRule, ctx: RuntimeEvaluationContext): MatchResult {
-  const cond = (rule.conditions_json as any) || {};
+  const cond = rule.conditions_json || {};
   switch (rule.trigger_type) {
     case 'human_request': {
       // Topic evidence is SUPPORTING only — it can no longer match by itself.
@@ -236,7 +236,7 @@ export function evaluateRoutingRules(ctx: RuntimeEvaluationContext): RoutingEval
   const rules = ctx.runtimeConfig?.routingRules || [];
   if (!rules.length) return { actions, matchedRuleIds, matchedRuleNames, hardHandoff, keepAi };
 
-  const flags = readRuntimeFlags((ctx.conversationState as any)?._metadata);
+  const flags = readRuntimeFlags(ctx.conversationState?._metadata);
 
   for (const rule of rules) {
     if (!rule.enabled) continue;
@@ -259,7 +259,7 @@ export function evaluateRoutingRules(ctx: RuntimeEvaluationContext): RoutingEval
     console.log('[ai-agent.runtime.routing] matched', { id: rule.id, name: rule.name, trigger: rule.trigger_type, action: rule.action_type });
 
     const action = rule.action_type;
-    const payload = (rule.action_json as any) || {};
+    const payload = rule.action_json || {};
 
     if (action === 'handoff') {
       // Skip duplicate hard handoff if already sent on this conversation.

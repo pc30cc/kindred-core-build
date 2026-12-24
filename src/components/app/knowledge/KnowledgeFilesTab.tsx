@@ -15,6 +15,17 @@ import { FileText, Loader2, RefreshCw, Pause, Play, Trash2, Upload, AlertTriangl
 const ACCEPT = '.txt,.md,.markdown,.csv,.pdf,text/plain,text/markdown,text/csv,application/pdf';
 const SUPPORTED_EXT = ['txt', 'md', 'markdown', 'csv', 'pdf'];
 
+/** What the panel reads of a file source's metadata (server/services/ai-agent/files/fileIngestion.ts). */
+interface FileSourceMetadata {
+  size_bytes?: number | null;
+  storage_provider?: string | null;
+  job_status?: string | null;
+  parser?: string | null;
+  page_count?: number | null;
+  parse_error?: string | null;
+  warnings?: string[];
+}
+
 function inferMime(file: File): string {
   if (file.type) return file.type;
   const ext = (file.name.split('.').pop() || '').toLowerCase();
@@ -42,8 +53,8 @@ function fmtBytes(n?: number | null) {
  * standalone /ai-agent/files page.
  */
 export default function KnowledgeFilesTab() {
-  const workspace = useCurrentWorkspace() as any;
-  const wsId = workspace?.id as string | undefined;
+  const workspace = useCurrentWorkspace();
+  const wsId = workspace?.id;
   const { t, dir } = useTranslation();
   const tr = (k: string, fb: string, vars?: Record<string, string>) => {
     const v = t(`knowledgeBase.files.${k}` as never, vars) as unknown as string;
@@ -83,8 +94,8 @@ export default function KnowledgeFilesTab() {
       ]);
       setItems(r.items || []);
       setLimits(l);
-    } catch (e: any) {
-      if (!quiet) toast({ title: tr('loadFailed', 'Failed to load'), description: e?.message, variant: 'destructive' });
+    } catch (e) {
+      if (!quiet) toast({ title: tr('loadFailed', 'Failed to load'), description: (e as Error)?.message, variant: 'destructive' });
     } finally { if (!quiet) setLoading(false); }
   }
   useEffect(() => { refresh(); /* eslint-disable-next-line */ }, [wsId]);
@@ -92,7 +103,7 @@ export default function KnowledgeFilesTab() {
   // Poll while any source is queued/syncing so the user sees worker progress.
   useEffect(() => {
     const hasPending = items.some((s) => {
-      const m = (s.metadata || {}) as any;
+      const m = (s.metadata || {}) as FileSourceMetadata;
       return s.status === 'syncing' || m.job_status === 'queued' || m.job_status === 'running';
     });
     if (!hasPending) return;
@@ -125,8 +136,8 @@ export default function KnowledgeFilesTab() {
         try {
           const r = await aiAgentApi.uploadAiFile(wsId, tagged);
           toast({ title: tr('queued', 'Queued: {{name}}', { name: file.name }), description: tr('queuedHint', 'Job {{id}}… running in background', { id: r.jobId.slice(0, 8) }) });
-        } catch (e: any) {
-          toast({ title: tr('uploadFailed', 'Upload failed: {{name}}', { name: file.name }), description: errorLabel(e?.message), variant: 'destructive' });
+        } catch (e) {
+          toast({ title: tr('uploadFailed', 'Upload failed: {{name}}', { name: file.name }), description: errorLabel((e as Error)?.message), variant: 'destructive' });
         }
       }
       await refresh();
@@ -139,7 +150,7 @@ export default function KnowledgeFilesTab() {
   async function reindex(s: DataSource) {
     setBusyId(s.id);
     try { await aiAgentApi.reindexAiFile(s.id); toast({ title: tr('reindexQueued', 'Reindex queued') }); refresh(); }
-    catch (e: any) { toast({ title: tr('reindexFailed', 'Reindex failed'), description: e?.message, variant: 'destructive' }); }
+    catch (e) { toast({ title: tr('reindexFailed', 'Reindex failed'), description: (e as Error)?.message, variant: 'destructive' }); }
     finally { setBusyId(null); }
   }
   async function togglePause(s: DataSource) {
@@ -148,7 +159,7 @@ export default function KnowledgeFilesTab() {
       if (s.status === 'paused') await aiAgentApi.resumeAiFile(s.id);
       else await aiAgentApi.pauseAiFile(s.id);
       refresh();
-    } catch (e: any) { toast({ title: tr('actionFailed', 'Action failed'), description: e?.message, variant: 'destructive' }); }
+    } catch (e) { toast({ title: tr('actionFailed', 'Action failed'), description: (e as Error)?.message, variant: 'destructive' }); }
     finally { setBusyId(null); }
   }
   async function remove(s: DataSource) {
@@ -158,18 +169,18 @@ export default function KnowledgeFilesTab() {
       const r = await aiAgentApi.deleteAiFile(s.id);
       toast({ title: tr('deleted', 'Deleted'), description: tr('deletedHint', '{{count}} chunks removed', { count: String(r.chunks_deleted) }) + (r.storage_deleted ? '' : ` ${tr('storageDeleteFailed', '(storage delete failed)')}`) });
       refresh();
-    } catch (e: any) { toast({ title: tr('deleteFailed', 'Delete failed'), description: e?.message, variant: 'destructive' }); }
+    } catch (e) { toast({ title: tr('deleteFailed', 'Delete failed'), description: (e as Error)?.message, variant: 'destructive' }); }
     finally { setBusyId(null); }
   }
   async function openPreview(s: DataSource) {
     setPreviewOpen(true); setPreviewData(null);
     try { setPreviewData(await aiAgentApi.getAiFilePreview(s.id)); }
-    catch (e: any) { toast({ title: tr('previewFailed', 'Preview failed'), description: e?.message, variant: 'destructive' }); setPreviewOpen(false); }
+    catch (e) { toast({ title: tr('previewFailed', 'Preview failed'), description: (e as Error)?.message, variant: 'destructive' }); setPreviewOpen(false); }
   }
   async function openLogs(s: DataSource) {
     setLogsOpen(true); setLogsData(null);
     try { setLogsData(await aiAgentApi.getAiFileLogs(s.id)); }
-    catch (e: any) { toast({ title: tr('logsFailed', 'Logs failed'), description: e?.message, variant: 'destructive' }); setLogsOpen(false); }
+    catch (e) { toast({ title: tr('logsFailed', 'Logs failed'), description: (e as Error)?.message, variant: 'destructive' }); setLogsOpen(false); }
   }
 
   if (!wsId) return null;
@@ -177,7 +188,7 @@ export default function KnowledgeFilesTab() {
   const effectiveMax = limits?.effectiveMaxFileSizeMB ?? 25;
   const filteredItems = items.filter((s) => {
     if (statusFilter !== 'all') {
-      const m = (s.metadata || {}) as any;
+      const m = (s.metadata || {}) as FileSourceMetadata;
       if (statusFilter === 'queued' || statusFilter === 'running') {
         if ((m.job_status || '') !== statusFilter) return false;
       } else if (s.status !== statusFilter) return false;
@@ -291,9 +302,9 @@ export default function KnowledgeFilesTab() {
             <span className="text-xs text-muted-foreground ms-auto">{tr('countOf', '{{shown}} of {{total}}', { shown: String(filteredItems.length), total: String(items.length) })}</span>
           </div>
           {filteredItems.map((s) => {
-            const m = (s.metadata || {}) as any;
-            const statusVariant: any = s.status === 'active' ? 'default' : s.status === 'failed' ? 'destructive' : 'secondary';
-            const jobStatus = m.job_status as string | undefined;
+            const m = (s.metadata || {}) as FileSourceMetadata;
+            const statusVariant = s.status === 'active' ? 'default' : s.status === 'failed' ? 'destructive' : 'secondary';
+            const jobStatus = m.job_status;
             const pending = jobStatus === 'queued' || jobStatus === 'running';
             const failure = pending ? null : lastSyncFailure(t, { status: s.status, last_error: s.last_error || m.parse_error });
             return (
@@ -312,7 +323,7 @@ export default function KnowledgeFilesTab() {
                       {m.storage_provider && <Badge variant="outline">{m.storage_provider}</Badge>}
                     </div>
                     <p className="text-[11px] text-muted-foreground mt-0.5">
-                      {fmtBytes(m.size_bytes)} · {tr('chunks', '{{count}} chunks', { count: String((s as any).chunks_created ?? 0) })} · {tr('embedded', '{{count}} embedded', { count: String((s as any).embedded_chunks ?? 0) })}
+                      {fmtBytes(m.size_bytes)} · {tr('chunks', '{{count}} chunks', { count: String(s.chunks_created ?? 0) })} · {tr('embedded', '{{count}} embedded', { count: String(s.embedded_chunks ?? 0) })}
                       {s.last_synced_at ? ` · ${tr('indexedAt', 'indexed {{date}}', { date: new Date(s.last_synced_at).toLocaleString() })}` : ''}
                     </p>
                     {failure && (

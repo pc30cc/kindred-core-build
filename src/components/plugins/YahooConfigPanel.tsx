@@ -38,7 +38,7 @@ export function YahooConfigPanel({ workspaceId }: { workspaceId: string }) {
   if (!data.platformConfigured) {
     return (
       <Card className="p-6 text-sm text-muted-foreground">
-        {t('plugins.yahoomail.notConfigured' as any)}
+        {t('plugins.yahoomail.notConfigured')}
       </Card>
     );
   }
@@ -49,17 +49,17 @@ export function YahooConfigPanel({ workspaceId }: { workspaceId: string }) {
     try {
       const result = await startOAuth.mutateAsync();
       window.location.href = result.url;
-    } catch (err: any) {
-      toast({ variant: 'destructive', title: t('plugins.error.generic'), description: err?.message });
+    } catch (err) {
+      toast({ variant: 'destructive', title: t('plugins.error.generic'), description: (err as Error)?.message });
     }
   };
 
   const handleDisconnect = async () => {
     try {
       await disconnect.mutateAsync();
-      toast({ title: t('plugins.yahoomail.disconnect' as any) });
-    } catch (err: any) {
-      toast({ variant: 'destructive', title: t('plugins.error.generic'), description: err?.message });
+      toast({ title: t('plugins.yahoomail.disconnect') });
+    } catch (err) {
+      toast({ variant: 'destructive', title: t('plugins.error.generic'), description: (err as Error)?.message });
     }
   };
 
@@ -71,15 +71,15 @@ export function YahooConfigPanel({ workspaceId }: { workspaceId: string }) {
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold text-foreground">{t('plugins.yahoomail.connectTitle' as any)}</h3>
-            {connected && <Badge>{t('plugins.yahoomail.connected' as any)}</Badge>}
+            <h3 className="text-sm font-semibold text-foreground">{t('plugins.yahoomail.connectTitle')}</h3>
+            {connected && <Badge>{t('plugins.yahoomail.connected')}</Badge>}
           </div>
           {connected ? (
             <p className="text-sm text-muted-foreground">
-              {t('plugins.yahoomail.connectedAs' as any)} <span className="font-medium text-foreground">{data.connection.emailAddress}</span>
+              {t('plugins.yahoomail.connectedAs')} <span className="font-medium text-foreground">{data.connection.emailAddress}</span>
             </p>
           ) : (
-            <p className="text-sm text-muted-foreground">{t('plugins.yahoomail.connectDescription' as any)}</p>
+            <p className="text-sm text-muted-foreground">{t('plugins.yahoomail.connectDescription')}</p>
           )}
         </div>
       </div>
@@ -90,17 +90,17 @@ export function YahooConfigPanel({ workspaceId }: { workspaceId: string }) {
             <Button asChild size="sm" className="gap-1.5">
               <Link to={wsPath('/email')}>
                 <ExternalLink className="h-3.5 w-3.5" />
-                {t('plugins.yahoomail.openInbox' as any)}
+                {t('plugins.yahoomail.openInbox')}
               </Link>
             </Button>
             <Button variant="ghost" size="sm" disabled={disconnect.isPending} onClick={handleDisconnect}>
-              {t('plugins.yahoomail.disconnect' as any)}
+              {t('plugins.yahoomail.disconnect')}
             </Button>
           </>
         ) : (
           <Button size="sm" className="gap-1.5" disabled={startOAuth.isPending} onClick={handleConnect}>
             <Mail className="h-3.5 w-3.5" />
-            {t('plugins.yahoomail.connect' as any)}
+            {t('plugins.yahoomail.connect')}
           </Button>
         )}
       </div>

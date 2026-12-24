@@ -21,7 +21,7 @@ const ACTION_VALUES: TopicAction[] = ['label_only', 'route', 'trigger_workflow',
  * explains its result in English, regardless of workspace locale. Map the
  * two fixed strings it can return to the localized equivalent; anything
  * else (future variants) is shown as-is. */
-function localizeExplanation(explanation: string, t: (k: any, p?: any) => string): string {
+function localizeExplanation(explanation: string, t: ReturnType<typeof useTranslation>['t']): string {
   if (explanation === 'No topic matched the visitor message above its confidence threshold.') {
     return t('aiAgent.topics.test.noMatch');
   }
@@ -32,8 +32,8 @@ function localizeExplanation(explanation: string, t: (k: any, p?: any) => string
 
 export default function TopicDetectionPage() {
   const { t } = useTranslation();
-  const ws = useCurrentWorkspace() as any;
-  const wsId = ws?.id as string | undefined;
+  const ws = useCurrentWorkspace();
+  const wsId = ws?.id;
   const [items, setItems] = useState<TopicRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -43,14 +43,14 @@ export default function TopicDetectionPage() {
   const [testing, setTesting] = useState(false);
 
   const ACTIONS: { value: TopicAction; label: string }[] = ACTION_VALUES.map((value) => ({
-    value, label: t(`aiAgent.topics.actions.${value}` as any),
+    value, label: t(`aiAgent.topics.actions.${value}`),
   }));
 
   async function refresh() {
     if (!wsId) return;
     setLoading(true);
     try { setItems((await aiAgentApi.listTopics(wsId)).items || []); }
-    catch (e: any) { toast({ title: t('aiAgent.topics.toast.loadFailed'), description: e?.message, variant: 'destructive' }); }
+    catch (e) { toast({ title: t('aiAgent.topics.toast.loadFailed'), description: (e as Error)?.message, variant: 'destructive' }); }
     finally { setLoading(false); }
   }
   useEffect(() => { refresh(); /* eslint-disable-next-line */ }, [wsId]);
@@ -59,23 +59,23 @@ export default function TopicDetectionPage() {
     try {
       await aiAgentApi.updateTopic(t2.id, { enabled: !t2.enabled });
       setItems((it) => it.map((x) => x.id === t2.id ? { ...x, enabled: !t2.enabled } : x));
-    } catch (e: any) { toast({ title: t('aiAgent.topics.toast.updateFailed'), description: e?.message, variant: 'destructive' }); }
+    } catch (e) { toast({ title: t('aiAgent.topics.toast.updateFailed'), description: (e as Error)?.message, variant: 'destructive' }); }
   }
   async function remove(t2: TopicRecord) {
     if (!confirm(t('aiAgent.topics.confirmDelete', { name: t2.name }))) return;
     try { await aiAgentApi.deleteTopic(t2.id); setItems((it) => it.filter((x) => x.id !== t2.id)); }
-    catch (e: any) { toast({ title: t('aiAgent.topics.toast.deleteFailed'), description: e?.message, variant: 'destructive' }); }
+    catch (e) { toast({ title: t('aiAgent.topics.toast.deleteFailed'), description: (e as Error)?.message, variant: 'destructive' }); }
   }
   async function seed() {
     if (!wsId) return;
     try { const r = await aiAgentApi.seedDefaultTopics(wsId); toast({ title: t('aiAgent.topics.toast.seeded', { count: r.created }) }); refresh(); }
-    catch (e: any) { toast({ title: t('aiAgent.topics.toast.seedFailed'), description: e?.message, variant: 'destructive' }); }
+    catch (e) { toast({ title: t('aiAgent.topics.toast.seedFailed'), description: (e as Error)?.message, variant: 'destructive' }); }
   }
   async function runTest() {
     if (!wsId || !testText.trim()) return;
     setTesting(true); setTestResult(null);
     try { setTestResult(await aiAgentApi.testTopics({ workspaceId: wsId, text: testText })); }
-    catch (e: any) { toast({ title: t('aiAgent.topics.toast.testFailed'), description: e?.message, variant: 'destructive' }); }
+    catch (e) { toast({ title: t('aiAgent.topics.toast.testFailed'), description: (e as Error)?.message, variant: 'destructive' }); }
     finally { setTesting(false); }
   }
 
@@ -215,7 +215,7 @@ function TopicDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
 }) {
   const { t } = useTranslation();
   const ACTIONS: { value: TopicAction; label: string }[] = ACTION_VALUES.map((value) => ({
-    value, label: t(`aiAgent.topics.actions.${value}` as any),
+    value, label: t(`aiAgent.topics.actions.${value}`),
   }));
   const [form, setForm] = useState({
     name: '', description: '', keywords: '', examples: '',
@@ -252,10 +252,10 @@ function TopicDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
         action: form.action,
         enabled: form.enabled,
       };
-      if (editing) await aiAgentApi.updateTopic(editing.id, payload as any);
+      if (editing) await aiAgentApi.updateTopic(editing.id, payload);
       else await aiAgentApi.createTopic({ workspaceId, ...payload });
       onSaved();
-    } catch (e: any) { toast({ title: t('aiAgent.topics.toast.saveFailed'), description: e?.message, variant: 'destructive' }); }
+    } catch (e) { toast({ title: t('aiAgent.topics.toast.saveFailed'), description: (e as Error)?.message, variant: 'destructive' }); }
     finally { setSaving(false); }
   }
 

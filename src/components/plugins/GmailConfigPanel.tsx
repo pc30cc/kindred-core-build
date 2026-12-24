@@ -38,7 +38,7 @@ export function GmailConfigPanel({ workspaceId }: { workspaceId: string }) {
   if (!data.platformConfigured) {
     return (
       <Card className="p-6 text-sm text-muted-foreground">
-        {t('plugins.gmail.notConfigured' as any)}
+        {t('plugins.gmail.notConfigured')}
       </Card>
     );
   }
@@ -49,17 +49,17 @@ export function GmailConfigPanel({ workspaceId }: { workspaceId: string }) {
     try {
       const result = await startOAuth.mutateAsync();
       window.location.href = result.url;
-    } catch (err: any) {
-      toast({ variant: 'destructive', title: t('plugins.error.generic'), description: err?.message });
+    } catch (err) {
+      toast({ variant: 'destructive', title: t('plugins.error.generic'), description: (err as Error)?.message });
     }
   };
 
   const handleDisconnect = async () => {
     try {
       await disconnect.mutateAsync();
-      toast({ title: t('plugins.gmail.disconnect' as any) });
-    } catch (err: any) {
-      toast({ variant: 'destructive', title: t('plugins.error.generic'), description: err?.message });
+      toast({ title: t('plugins.gmail.disconnect') });
+    } catch (err) {
+      toast({ variant: 'destructive', title: t('plugins.error.generic'), description: (err as Error)?.message });
     }
   };
 
@@ -71,15 +71,15 @@ export function GmailConfigPanel({ workspaceId }: { workspaceId: string }) {
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold text-foreground">{t('plugins.gmail.connectTitle' as any)}</h3>
-            {connected && <Badge>{t('plugins.gmail.connected' as any)}</Badge>}
+            <h3 className="text-sm font-semibold text-foreground">{t('plugins.gmail.connectTitle')}</h3>
+            {connected && <Badge>{t('plugins.gmail.connected')}</Badge>}
           </div>
           {connected ? (
             <p className="text-sm text-muted-foreground">
-              {t('plugins.gmail.connectedAs' as any)} <span className="font-medium text-foreground">{data.connection.emailAddress}</span>
+              {t('plugins.gmail.connectedAs')} <span className="font-medium text-foreground">{data.connection.emailAddress}</span>
             </p>
           ) : (
-            <p className="text-sm text-muted-foreground">{t('plugins.gmail.connectDescription' as any)}</p>
+            <p className="text-sm text-muted-foreground">{t('plugins.gmail.connectDescription')}</p>
           )}
         </div>
       </div>
@@ -90,17 +90,17 @@ export function GmailConfigPanel({ workspaceId }: { workspaceId: string }) {
             <Button asChild size="sm" className="gap-1.5">
               <Link to={wsPath('/email')}>
                 <ExternalLink className="h-3.5 w-3.5" />
-                {t('plugins.gmail.openInbox' as any)}
+                {t('plugins.gmail.openInbox')}
               </Link>
             </Button>
             <Button variant="ghost" size="sm" disabled={disconnect.isPending} onClick={handleDisconnect}>
-              {t('plugins.gmail.disconnect' as any)}
+              {t('plugins.gmail.disconnect')}
             </Button>
           </>
         ) : (
           <Button size="sm" className="gap-1.5" disabled={startOAuth.isPending} onClick={handleConnect}>
             <Mail className="h-3.5 w-3.5" />
-            {t('plugins.gmail.connect' as any)}
+            {t('plugins.gmail.connect')}
           </Button>
         )}
       </div>

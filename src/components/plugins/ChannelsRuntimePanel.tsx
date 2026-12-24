@@ -64,7 +64,7 @@ export function ChannelsRuntimePanel() {
       toast({ title: t('plugins.runtime.disconnected') });
       qc.invalidateQueries({ queryKey: ['admin', 'channels'] });
     },
-    onError: (err: any) =>
+    onError: (err) =>
       toast({ variant: 'destructive', title: t('plugins.admin.saveFailed'), description: err?.message }),
   });
 
@@ -77,7 +77,7 @@ export function ChannelsRuntimePanel() {
       });
       qc.invalidateQueries({ queryKey: ['admin', 'channels', 'health'] });
     },
-    onError: (err: any) =>
+    onError: (err) =>
       toast({ variant: 'destructive', title: t('plugins.runtime.retryFailed'), description: err?.message }),
   });
 

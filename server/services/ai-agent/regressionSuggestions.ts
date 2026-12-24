@@ -39,16 +39,23 @@ function shortName(prefix: string, msg: string): string {
   return `${prefix}: ${m.slice(0, 80)}${m.length > 80 ? '…' : ''}`;
 }
 
-function safeExpectedSourceType(t: any): string | null {
+function safeExpectedSourceType(t: unknown): string | null {
   if (typeof t !== 'string') return null;
   return VALID_EXPECTED_SOURCE_TYPES.has(t) ? t : null;
+}
+
+/** The keys read of a stored `selected_sources` entry (free-form JSON). */
+interface SelectedSource {
+  source_type?: unknown;
+  source_url?: unknown;
+  source_id?: unknown;
 }
 
 /**
  * From a selected_sources array, infer the primary source_type and (when safe)
  * a non-file source_url. File sources NEVER expose a URL.
  */
-function inferSourceFromSelected(selected: any[]): {
+function inferSourceFromSelected(selected: SelectedSource[]): {
   expected_source_type: string | null;
   expected_source_url: string | null;
   expected_source_id: string | null;
@@ -73,7 +80,7 @@ function inferSourceFromSelected(selected: any[]): {
 }
 
 async function existsDuplicate(
-  sb: any,
+  sb: ReturnType<typeof getServiceClient>,
   workspaceId: string,
   sourceType: SuggestedSourceType,
   sourceId: string | null,
@@ -116,7 +123,7 @@ export interface SuggestedTestCaseRow {
   name: string;
   input_message: string;
   locale: string | null;
-  page_context: any;
+  page_context: Record<string, unknown> | null;
   expected_behavior: ExpectedBehavior;
   expected_source_type: string | null;
   expected_source_url: string | null;
@@ -125,13 +132,19 @@ export interface SuggestedTestCaseRow {
   expected_not_contains: string[];
   min_confidence: number | null;
   reason: string | null;
-  metadata: any;
+  metadata: Record<string, unknown>;
   created_by: string | null;
   reviewed_by: string | null;
   reviewed_at: string | null;
   created_at: string;
   updated_at: string;
 }
+
+/** What a suggestion takes over from an `ai_agent_test_cases` row. */
+type TestCaseExpectations = Pick<SuggestedTestCaseRow,
+  | 'input_message' | 'locale' | 'page_context' | 'expected_behavior'
+  | 'expected_source_type' | 'expected_source_url' | 'expected_source_id'
+  | 'expected_contains' | 'expected_not_contains' | 'min_confidence'>;
 
 export interface SuggestionResult {
   ok: boolean;
@@ -145,7 +158,7 @@ export interface SuggestionResult {
  * feedback row. Only safe, redacted fields are persisted.
  */
 export async function suggestFromAssistFeedback(
-  sb: any,
+  sb: ReturnType<typeof getServiceClient>,
   workspaceId: string,
   feedbackId: string,
   createdBy: string | null,
@@ -228,7 +241,7 @@ export async function suggestFromAssistFeedback(
  * test_case exists, copy its expectations as the baseline; otherwise infer.
  */
 export async function suggestFromFailedTestRun(
-  sb: any,
+  sb: ReturnType<typeof getServiceClient>,
   workspaceId: string,
   testRunId: string,
   createdBy: string | null,
@@ -243,7 +256,7 @@ export async function suggestFromFailedTestRun(
   if (!run) return { ok: false, reason: 'run_not_found' };
   if (run.status === 'passed') return { ok: false, reason: 'run_not_failed' };
 
-  let tc: any = null;
+  let tc: TestCaseExpectations | null = null;
   if (run.test_case_id) {
     const { data } = await sb
       .from('ai_agent_test_cases')
@@ -270,10 +283,10 @@ export async function suggestFromFailedTestRun(
   const expected_source_id = (typeof tc?.expected_source_id === 'string' ? tc.expected_source_id : inferred.expected_source_id) || null;
 
   const expected_contains: string[] = Array.isArray(tc?.expected_contains)
-    ? tc.expected_contains.slice(0, 20).map((s: any) => redactString(String(s).slice(0, 500))).filter(Boolean)
+    ? tc.expected_contains.slice(0, 20).map((s: unknown) => redactString(String(s).slice(0, 500))).filter(Boolean)
     : [];
   const expected_not_contains: string[] = Array.isArray(tc?.expected_not_contains)
-    ? tc.expected_not_contains.slice(0, 20).map((s: any) => redactString(String(s).slice(0, 500))).filter(Boolean)
+    ? tc.expected_not_contains.slice(0, 20).map((s: unknown) => redactString(String(s).slice(0, 500))).filter(Boolean)
     : [];
 
   const reason = (Array.isArray(run.failure_reasons) ? run.failure_reasons.slice(0, 5).map((r: unknown) => reasonWithoutModelNames(String(r))).join('; ') : null) || null;
@@ -314,7 +327,7 @@ export async function suggestFromFailedTestRun(
 }
 
 export async function listSuggestedCases(
-  sb: any,
+  sb: ReturnType<typeof getServiceClient>,
   workspaceId: string,
   filters: { status?: SuggestedStatus | 'all'; limit?: number } = {},
 ): Promise<SuggestedTestCaseRow[]> {
@@ -353,7 +366,7 @@ export async function countSuggestedCases(
  * fields in the review modal before saving.
  */
 export async function acceptSuggestedCase(
-  sb: any,
+  sb: ReturnType<typeof getServiceClient>,
   suggestionId: string,
   reviewerId: string | null,
   overrides: Partial<SuggestedTestCaseRow> = {},
@@ -367,7 +380,7 @@ export async function acceptSuggestedCase(
   if (!s) return { ok: false, reason: 'not_found' };
   if (s.status === 'converted') return { ok: false, reason: 'already_converted' };
 
-  const merged: any = { ...s, ...overrides };
+  const merged: SuggestedTestCaseRow = { ...s, ...overrides };
   // Re-validate / sanitize.
   const expected_source_type = safeExpectedSourceType(merged.expected_source_type);
   const isFile = expected_source_type === 'file';
@@ -375,11 +388,11 @@ export async function acceptSuggestedCase(
 
   const expected_contains_clean = (Array.isArray(merged.expected_contains) ? merged.expected_contains : [])
     .slice(0, 20)
-    .map((s: any) => redactString(String(s).slice(0, 500)))
+    .map((s: unknown) => redactString(String(s).slice(0, 500)))
     .filter(Boolean);
   const expected_not_contains_clean = (Array.isArray(merged.expected_not_contains) ? merged.expected_not_contains : [])
     .slice(0, 20)
-    .map((s: any) => redactString(String(s).slice(0, 500)))
+    .map((s: unknown) => redactString(String(s).slice(0, 500)))
     .filter(Boolean);
 
   const tcInsert = {
@@ -421,7 +434,7 @@ export async function acceptSuggestedCase(
 }
 
 export async function rejectSuggestedCase(
-  sb: any,
+  sb: ReturnType<typeof getServiceClient>,
   suggestionId: string,
   reviewerId: string | null,
   rejectionReason: string | null,

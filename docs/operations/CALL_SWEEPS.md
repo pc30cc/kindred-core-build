@@ -6,18 +6,19 @@ A call (call-centre or chat; colleague calls have their own room check,
 (`server/routes/livekitWebhook.ts`). When neither comes, the row would stay
 live for ever: it fills the plan's `max_concurrent_calls` (pending, ringing,
 connecting and active all count), holds its operator's in-call marker, and
-an end written later would bill up to that later moment. Three timers end
-such calls; each runs on one replica at a time (`tickerLease.ts`).
+an end written later would bill up to that later moment. These timers end
+such calls; those with a lease run on one replica at a time (`tickerLease.ts`).
 
 | Sweep | Calls | After | Becomes | Billed |
 |---|---|---|---|---|
 | `queue.ts` `missLeftCalls` (in the queue's pass) | call-centre `pending` whose visitor closed the page | 150 s without the page asking for its status (`call_queue_entries.visitor_seen_at`, migration 439; no note, no end) | `missed` | nothing |
 | `queue.ts` `sweepStalePendingCalls` (in the queue's pass) | call-centre `pending` nobody answered | 1 h since created | `missed` | nothing |
 | `staleConnectingSweep.ts` (lease `call_stale_connecting`, every minute) | `connecting`, no `connected_at` | 2 h since created | `failed` (`end_reason` `failed`) | nothing |
+| `visitorAloneSweep.ts` (lease `call_visitor_alone`, every 15 s) | a chat's call the visitor is alone in | 45 s without a member of the workspace in it, by `call_participants` and the room's list | `ended` (`ended_by` `system`) | up to the pass |
 | `staleActiveSweep.ts` (lease `call_stale_active`, every minute) | `active` | 10 min with no sign of life | `ended` (`ended_by` `system`, `end_reason` `system_ended`) | up to the last leave |
 
-The last two hold the call against its LiveKit room (`listRoomIdentities`):
-anyone in the room keeps the call (its webhooks were lost, the call is
+`staleConnectingSweep.ts` and `staleActiveSweep.ts` hold the call against its
+LiveKit room (`listRoomIdentities`): anyone in the room keeps the call (its webhooks were lost, the call is
 real); LiveKit not answering keeps it for a later pass; a provider with no
 room listing is never read; an empty or gone room (or no room at all) means
 nobody is in the call. Each pass reads up to 200 calls after an id cursor

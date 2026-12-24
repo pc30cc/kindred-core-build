@@ -107,6 +107,7 @@ import { sourceSyncRunsInProcess, startInProcessSourceWorker } from './services/
 import { startCallQueueTicker } from './services/calls/queueTicker.js';
 import { startStaleConnectingSweep } from './services/calls/staleConnectingSweep.js';
 import { startStaleActiveSweep } from './services/calls/staleActiveSweep.js';
+import { startVisitorAloneSweep } from './services/calls/visitorAloneSweep.js';
 import { startInvitationExpirySweeper } from './services/calls/invitations.js';
 import { startAttachmentJanitor } from './services/attachmentJanitor.js';
 import { startDispatchLogJanitor } from './services/push/logRetention.js';
@@ -1025,6 +1026,7 @@ const httpServer = app.listen(config.port, () => {
   startCallQueueTicker(config);
   startStaleConnectingSweep(config);
   startStaleActiveSweep(config);
+  startVisitorAloneSweep(config);
 
   // MaxMind GeoLite2 auto-update ticker. No-ops unless Map & Geo has
   // maxmind_local enabled + auto mode + credentials. Never blocks startup and

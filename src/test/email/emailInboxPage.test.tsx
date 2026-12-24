@@ -232,6 +232,12 @@ describe('a mail that did not go out', () => {
       .toEqual(['disconnected', 'disconnected', 'disconnected', 'unanswered', 'unanswered', 'refused']);
     expect(kinds(GMAIL_ERROR_MESSAGES, ['gmail_token_revoked', 'gmail_auth_failed', 'gmail_not_connected', 'gmail_insufficient_scope', 'gmail_timeout', 'gmail_network_error', 'gmail_rate_limited']))
       .toEqual(['disconnected', 'disconnected', 'disconnected', 'disconnected', 'unanswered', 'unanswered', 'unanswered']);
+    // As the worker reports it: the mailbox's code, then what was said (its detail when there is one).
+    expect(Object.keys({ ...YAHOO_ERROR_MESSAGES, ...GMAIL_ERROR_MESSAGES }).filter((code) => /token_revoked|auth_failed|not_connected|insufficient_scope|timeout|network_error|rate_limited|smtp_error/.test(code))
+      .map((code) => [code, mailFailureReason(`${code}: 550 5.1.1 as the server said it`)])
+      .filter(([, reason]) => reason === 'other')).toEqual([]);
+    expect(mailFailureReason('yahoo_smtp_error: 550 5.1.1 no such user')).toBe('refused');
+    expect(mailFailureReason('gmail_timeout: Gmail request timed out')).toBe('unanswered');
     expect(['integration disconnected', 'integration not found', 'credential missing', 'attachment_unreadable: a.pdf (HTTP 404)'].map(mailFailureReason))
       .toEqual(['disconnected', 'disconnected', 'disconnected', 'file']);
   });

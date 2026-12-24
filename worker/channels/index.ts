@@ -596,30 +596,6 @@ function isOutboundMessageJob(jobType: string): boolean {
 
 /**
  * The code a reply that did not go out carries on its message
- * (`channel_delivery_error`). `shared/channels/deliveryFailure.ts` turns it
- * into what the operator reads, so a new ending belongs there too.
- */
-function outboundFailureCode(job: ChannelJob, err: unknown): string {
-  const code = (kind: string | number) => `${job.provider}_${kind}`;
-  if ((err as { channelDisconnected?: unknown } | null)?.channelDisconnected === true) return code('disconnected');
-  const refusal = err instanceof TelegramApiError ? err : null;
-  if (refusal) {
-    // 190: Meta's own code for an access token it no longer takes.
-    if (refusal.httpStatus === 401 || refusal.errorCode === 190) return code(401);
-    if (refusal.errorCode === 131047 || /outside (of )?(the )?allowed window/i.test(refusal.message)) return code('window_closed');
-    // Telegram and Bale say it with a bare 403, Meta with 551, X in words.
-    if (refusal.errorCode === 551 || /permission to DM|cannot send messages to this user/i.test(refusal.message)) return code('blocked');
-    if (refusal.httpStatus === 403) return code(403);
-  }
-  // A reply with files that ended before the last of them was out.
-  const files = (job.payload as ChannelJobPayload | null)?.attachments;
-  if (/_outbound_media$/.test(job.job_type) && Array.isArray(files)
-    && (Number(job.payload?.[OUTBOUND_MEDIA_NEXT]) || 0) < files.length) return code('file');
-  return refusal ? code(refusal.httpStatus) : code('retries_exhausted');
-}
-
-/**
- * The code a reply that did not go out carries on its message
  * (`channel_delivery_error`): what `shared/channels/deliveryFailure.ts` turns
  * into what the operator reads, so a new ending belongs there too.
  */

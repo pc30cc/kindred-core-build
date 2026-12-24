@@ -3,8 +3,8 @@
  * person can act on.
  *
  * `email_messages.delivery_error` keeps what the Channels Worker reported: the
- * fixed sentences of the two mailboxes (YAHOO_ERROR_MESSAGES,
- * GMAIL_ERROR_MESSAGES) and the worker's own words. It is for support; the
+ * mailbox's code and what was said (an older row has the sentence alone, one of
+ * YAHOO_ERROR_MESSAGES or GMAIL_ERROR_MESSAGES), or the worker's own words. It is for support; the
  * panel words the kind and never shows the text. Text it does not know, or
  * none at all, is `other`.
  */
@@ -17,6 +17,10 @@ const REASONS: ReadonlyArray<[RegExp, MailFailureReason]> = [
   // Switched off in Plugins, or not in the plan, while the mail waited.
   [/^plugin_paused$/, 'paused'],
   [/^plan_locked$/, 'plan'],
+  // The mailboxes' own codes, which the worker puts before what was said.
+  [/^(gmail|yahoo)_(token_revoked|auth_failed|not_connected|insufficient_scope)\b/, 'disconnected'],
+  [/^(gmail|yahoo)_(timeout|network_error|rate_limited)\b/, 'unanswered'],
+  [/^yahoo_smtp_error\b/, 'refused'],
   // The mailbox was disconnected, or its access is refused.
   [/^(integration disconnected|integration not found|credential missing)$/, 'disconnected'],
   [/^Access to this (Yahoo|Gmail) account was revoked|^Authentication with (Yahoo Mail|Gmail) failed|^No (Yahoo Mail|Gmail) account is connected|did not grant Gmail permission/, 'disconnected'],

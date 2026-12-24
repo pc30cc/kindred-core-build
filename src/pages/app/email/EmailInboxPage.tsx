@@ -343,8 +343,6 @@ function useRefusedToast(mailbox: EmailMailbox): (error: unknown, lead: string, 
     const tell = (title: string, description?: string) => toast.error(title, { description, ...REFUSED_TOAST });
     if (refusal?.status === 413) tell(lead, t('emailInbox.attachmentsTooLarge'));
     else if (check && refusal?.code === 'invalid_payload') tell(lead, check);
-    // The mailbox closed: the page finds out how, and says it with the remedy.
-    else if (refusal?.code === 'email_not_connected') tell(lead);
     else {
       const { title, body, code } = words(error);
       tell(title, `${lead} ${body}${code ? ` (${code})` : ''}`);

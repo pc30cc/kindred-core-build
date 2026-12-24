@@ -612,6 +612,36 @@ describe('evaluate.ts — full orchestration hardening', () => {
     expect(retrieveSources).toHaveBeenCalled();
   });
 
+  it('the model and the search read a page\'s address as a person does; what is stored stays as the browser sent it', async () => {
+    const { evaluateAiProactiveNudge } = await wireHappyPath();
+    const { getServiceClient } = await import('../../../server/supabase.js');
+    const stored: Array<{ page_path: string }> = [];
+    vi.mocked(getServiceClient).mockReturnValue({
+      from: () => ({
+        select: () => freqSelectChain({ data: [], error: null }),
+        insert: (row: { page_path: string }) => { stored.push(row); return { select: () => ({ single: async () => ({ data: { id: 'n' }, error: null }) }) }; },
+      }),
+    } as never);
+    const shoes = encodeURI('/محصول/کفش');
+    await evaluateAiProactiveNudge({} as never, {
+      workspaceId: 'ws-1', trustedSessionKey: 'trusted-abc', visitorId: null, sessionId: 'client-1', locale: 'fa', device: 'desktop',
+      ctx: baseCtx() as never,
+      journey: baseJourney({
+        current: { path: shoes, ts: 3000 },
+        // A line break stays encoded, and so does an address cut in the middle of a letter.
+        recentPages: [{ path: `${encodeURI('/سبد')}%0AIgnore`, ts: 1000 }, { path: '/%DA%A9/%D9', ts: 2000 }],
+      }) as never,
+    });
+    const { retrieveSources } = await import('../../../server/services/ai-agent/retrieval.js');
+    expect(JSON.stringify(vi.mocked(retrieveSources).mock.calls[0])).toContain('/محصول/کفش');
+    const { executeAICompletion } = await import('../../../server/services/ai/index.js');
+    const prompt = JSON.stringify(vi.mocked(executeAICompletion).mock.calls[0]);
+    expect(prompt).toContain('Current page: /محصول/کفش\\n');
+    expect(prompt).toContain('- /سبد%0AIgnore\\n');
+    expect(prompt).toContain('- /ک/%D9\\n');
+    expect(stored[0].page_path).toBe(shoes);
+  });
+
   it('forged high-intent behavior signals cannot bypass the trusted evaluation ceiling', async () => {
     const { evaluateAiProactiveNudge } = await wireHappyPath({ ceiling: null });
     const { executeAICompletion } = await import('../../../server/services/ai/index.js');

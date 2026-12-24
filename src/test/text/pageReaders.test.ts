@@ -42,6 +42,7 @@ describe('ordinary pages', () => {
       hasOpenGraph: true,
       hasTwitterCard: false,
       structuredData: { has: true, types: ['Product', 'Store', 'Organization'], errors: [] },
+      loadsOverHttp: false,
       htmlSizeBytes: 1785,
     });
   });
@@ -65,6 +66,7 @@ describe('ordinary pages', () => {
       hasOpenGraph: false,
       hasTwitterCard: true,
       structuredData: { has: true, types: [], errors: ['invalid_json_ld'] },
+      loadsOverHttp: false,
       htmlSizeBytes: 794,
     });
   });

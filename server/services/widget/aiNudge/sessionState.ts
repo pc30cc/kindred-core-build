@@ -57,7 +57,7 @@ export async function acquireAiNudgeEvaluation(
   if (!fingerprint) return null;
   try {
     const sb = getServiceClient(config);
-    const { data, error } = await sb.rpc('ai_nudge_acquire_evaluation' as any, {
+    const { data, error } = await sb.rpc('ai_nudge_acquire_evaluation', {
       _workspace_id: workspaceId,
       _session_key: trustedSessionKey,
       _fingerprint: fingerprint,

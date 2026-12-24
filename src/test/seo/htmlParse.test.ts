@@ -161,3 +161,24 @@ describe('parseHtml: what relative links start from', () => {
     expect(page.canonicalUrl).toBe(address);
   });
 });
+
+describe('parseHtml: what a page loads over plain http', () => {
+  it.each([
+    ['a link, whatever its quotes', '<a href="http://seal.test/">x</a><a href=http://seal.test/>x</a><map><area href="http://seal.test/"></map>'],
+    ['the page\'s other addresses', '<link rel="canonical" href="http://x.test/"><link rel="alternate" hreflang="fa" href="http://x.test/fa"><link rel="preconnect" href="http://cdn.test">'],
+    ['a comment, a script\'s own text, a data attribute', '<!-- <img src="http://x.test/a.png"> --><script>const html = \'<img src="http://x.test/a.png">\'</script><img data-src="http://x.test/a.png" src="/a.png">'],
+    ['an address of the page\'s own scheme', '<img src="//cdn.test/a.png"><script src="/a.js"></script><img srcset="/a.png 1x, https://cdn.test/b.png 2x">'],
+  ])('is not %s', (_name, html) => {
+    expect(parse(html).loadsOverHttp).toBe(false);
+  });
+
+  it.each([
+    '<img src=http://cdn.test/a.png>', '<img src="/a.png" srcset="/a.png 1x, http://cdn.test/b.png 2x">', '<picture><source srcset="http://cdn.test/a.webp"></picture>',
+    '<script src="http://cdn.test/a.js"></script>', '<iframe src="http://map.test/"></iframe>', '<video poster="http://cdn.test/a.jpg"></video>',
+    '<audio src=\'http://cdn.test/a.mp3\'></audio>', '<embed src="http://cdn.test/a.pdf">', '<object data="http://cdn.test/a.pdf"></object>', '<input type="image" src="http://cdn.test/a.png">',
+    '<link rel="stylesheet" href="http://cdn.test/a.css">', '<link rel="shortcut icon" href="HTTP://cdn.test/a.ico">',
+    '<base href="http://x.test/"><img src="a.png">',
+  ])('is %s', (html) => {
+    expect(parse(html).loadsOverHttp).toBe(true);
+  });
+});

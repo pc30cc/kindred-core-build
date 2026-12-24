@@ -14,6 +14,7 @@
 import { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import crypto from 'node:crypto';
 import type { ServerConfig } from '../config.js';
@@ -160,26 +161,27 @@ async function requireInvitationManager(req: Request, res: Response, workspaceId
   return false;
 }
 
-/** The workspace (and current contact) of a v2 invitation, or null. */
+/** The workspace (and current contact and end) of a v2 invitation, or null. */
 async function invitationWorkspace(
   config: ServerConfig,
   id: string,
   v2Only: boolean,
-): Promise<{ workspaceId: string; email: string | null; phone: string | null } | null> {
+): Promise<{ workspaceId: string; email: string | null; phone: string | null; expiresAt: string | null } | null> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
   let query = getServiceClient(config)
     .from('workspace_invitations')
-    .select('workspace_id, invited_email_normalized, invited_phone_e164')
+    .select('workspace_id, invited_email_normalized, invited_phone_e164, expires_at')
     .eq('id', id);
   // The RPCs check the flow version themselves; only the detail read is v2-only.
   if (v2Only) query = query.eq('invitation_flow_version', 2);
   const { data } = await query.maybeSingle();
-  const row = data as { workspace_id?: string | null; invited_email_normalized?: string | null; invited_phone_e164?: string | null } | null;
+  const row = data as { workspace_id?: string | null; invited_email_normalized?: string | null; invited_phone_e164?: string | null; expires_at?: string | null } | null;
   if (!row?.workspace_id) return null;
   return {
     workspaceId: String(row.workspace_id),
     email: row.invited_email_normalized ?? null,
     phone: row.invited_phone_e164 ?? null,
+    expiresAt: row.expires_at ?? null,
   };
 }
 
@@ -411,7 +413,7 @@ const createSchema = z.object({
   phone: z.string().trim().regex(/^\+[1-9]\d{6,14}$/).optional().nullable(),
   memberType: z.enum(['staff', 'customer_facing']),
   role: z.string().trim().min(1).max(40),
-  departmentIds: z.array(z.string().uuid()).max(50).optional(),
+  departmentIds: boundedArray(z.string().uuid(), 50).optional(),
   jobTitle: z.string().trim().max(120).optional().nullable(),
   staffCode: z.string().trim().max(60).optional().nullable(),
   /**
@@ -610,7 +612,7 @@ workspaceInvitationsRouter.get('/:id', rejectTokenInUrl, requireUser, async (req
 
   if (!(await requireInvitationOfManager(req, res, true))) return;
 
-  const [{ data: safe }, { data: deliveries }, { data: departments }] = await Promise.all([
+  const [{ data: safe }, { data: deliveries }, { data: departments, error: departmentsError }] = await Promise.all([
     sb.rpc('wi_safe_invitation', { _invitation_id: id }),
     sb.from('workspace_invitation_deliveries')
       .select('id, channel, status, attempt_number, provider_name, error_code, safe_error_message, created_at, provider_accepted_at, sent_at, delivered_at, failed_at')
@@ -619,6 +621,8 @@ workspaceInvitationsRouter.get('/:id', rejectTokenInUrl, requireUser, async (req
       .limit(50),
     sb.from('workspace_invitation_departments').select('department_id').eq('invitation_id', id),
   ]);
+  // The edit form starts from these: a failed read is not "no departments".
+  if (departmentsError) return res.status(500).json({ error: 'INTERNAL_ERROR' });
 
   return res.json({
     invitation: safe,
@@ -646,8 +650,12 @@ workspaceInvitationsRouter.patch('/:id', requireOrigin, rejectTokenInUrl, requir
   // A changed address or phone makes edit_workspace_invitation_v2 queue a new
   // invitation mail (and SMS), so it is a send like create and resend: the
   // same verified-account rule and the same daily/hourly allowances. An edit
-  // that keeps the contact sends nothing and takes nothing.
-  const contactChanged = inv.email !== email || (inv.phone ?? null) !== (body.phone ?? null);
+  // that keeps the contact sends nothing and takes nothing. The panel's form
+  // has no phone: an edit that names none keeps the invitation's.
+  const phone = body.phone === undefined ? inv.phone : body.phone;
+  const contactChanged = inv.email !== email || inv.phone !== phone;
+  // An edit that names no expiry keeps the invitation's own.
+  const keepsExpiry = body.expiresInDays === undefined && body.neverExpires === undefined && !!inv.expiresAt;
   let uses: InvitationUses = [];
   if (contactChanged) {
     if (!(await isEmailVerified(config, authUserOf(req).id))) {
@@ -667,7 +675,7 @@ workspaceInvitationsRouter.patch('/:id', requireOrigin, rejectTokenInUrl, requir
     fingerprintInput: {
       invitationId: id,
       email,
-      phone: body.phone ?? null,
+      phone,
       memberType: body.memberType,
       role: body.role,
       departmentIds,
@@ -675,22 +683,22 @@ workspaceInvitationsRouter.patch('/:id', requireOrigin, rejectTokenInUrl, requir
       lastName: body.lastName,
       jobTitle: body.jobTitle ?? null,
       staffCode: body.staffCode ?? null,
-      expiresInDays: body.expiresInDays ?? 7,
+      expiresInDays: keepsExpiry ? 'unchanged' : body.expiresInDays ?? 7,
       neverExpires: body.neverExpires ?? body.expiresInDays === 0,
     },
     args: {
       first_name: body.firstName,
       last_name: body.lastName,
       email_normalized: email,
-      phone_e164: body.phone ?? null,
+      phone_e164: phone,
       member_type: body.memberType,
       role: body.role,
-      expires_at: resolveExpiry(body.expiresInDays, body.neverExpires).invitationExpiresAt,
+      expires_at: keepsExpiry ? inv.expiresAt : resolveExpiry(body.expiresInDays, body.neverExpires).invitationExpiresAt,
       department_ids: departmentIds,
       email_job_idempotency_key: sha256Hex(`email|${id}|${email}|${nonce}`),
-      sms_job_idempotency_key: sha256Hex(`sms|${id}|${body.phone ?? ''}|${nonce}`),
+      sms_job_idempotency_key: sha256Hex(`sms|${id}|${phone ?? ''}|${nonce}`),
       email_destination_hash: destinationHash(email),
-      sms_destination_hash: destinationHash(body.phone ?? ''),
+      sms_destination_hash: destinationHash(phone ?? ''),
       job_title: body.jobTitle ?? null,
       staff_code: body.staffCode ?? null,
     },

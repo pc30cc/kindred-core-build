@@ -29,6 +29,7 @@ import {
   type SayNowAttribution,
 } from '@/lib/ai-agent-api';
 import { toast } from '@/hooks/use-toast';
+import { isMachineText } from '@/lib/errorText';
 import { useDraftText } from '@/hooks/useComposerDraft';
 import { cn } from '@/lib/utils';
 
@@ -132,11 +133,11 @@ export function GuidanceComposer({
       await aiAgentApi.aiSayNow(conversationId, { body: text, attribution, client_message_id: taken?.clientMessageId });
       toast({ title: t('inbox.guidance.sayNowSent') });
       onChanged?.();
-    } catch (e: any) {
+    } catch (e) {
       taken?.restore();
       toast({
         title: t('inbox.guidance.sayNowFailed'),
-        description: e?.message || 'unknown',
+        description: (e as Error | null)?.message || 'unknown',
         variant: 'destructive',
       });
     } finally {
@@ -159,11 +160,11 @@ export function GuidanceComposer({
       onClearAnsweringRequest?.();
       onChanged?.();
       toast({ title: t('inbox.guidance.saved') });
-    } catch (e: any) {
+    } catch (e) {
       taken?.restore();
       toast({
         title: t('inbox.guidance.saveFailed'),
-        description: e?.message || 'unknown',
+        description: (e as Error | null)?.message || 'unknown',
         variant: 'destructive',
       });
     } finally {
@@ -196,15 +197,15 @@ export function GuidanceComposer({
       } else {
         toast({
           title: t('inbox.guidance.replyNowNoReply'),
-          description: res.reason || undefined,
+          description: isMachineText(res.reason) ? undefined : res.reason || undefined,
         });
       }
       void loadEligibility();
-    } catch (e: any) {
+    } catch (e) {
       taken?.restore();
       toast({
         title: t('inbox.guidance.replyNowFailed'),
-        description: e?.message || 'unknown',
+        description: (e as Error | null)?.message || 'unknown',
         variant: 'destructive',
       });
       void loadEligibility();

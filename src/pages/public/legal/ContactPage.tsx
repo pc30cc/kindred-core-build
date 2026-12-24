@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { applySeoHead } from '@/lib/seoHead';
+import { applySeoHead, clearSeoHead } from '@/lib/seoHead';
 import { LegalLayout } from './LegalLayout';
 import { contactFormError, contactMailto, type ContactFields as Fields } from './contactForm';
 import { CONTACT_PAGE, LEGAL_CONTACT_EMAIL } from './legalDocuments';
@@ -50,6 +50,7 @@ export default function ContactPage() {
   const email = supportEmail || LEGAL_CONTACT_EMAIL;
   const pageTitle = fill(CONTACT_PAGE.pageTitle);
 
+  useEffect(() => clearSeoHead, []);
   useEffect(() => {
     const url = `${window.location.origin}/contact`;
     applySeoHead({

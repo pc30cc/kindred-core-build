@@ -28,11 +28,12 @@ export const SEO_PERFORMANCE_PLAN_KEYS = [
 
 export interface ResolvedSeoPerformanceLimits {
   limits: SeoPerformanceLimits;
+  unlimited: string[];
   planSlug: string | null;
   planName: string | null;
 }
 
 export async function resolvePerformanceLimits(config: ServerConfig, workspaceId: string): Promise<ResolvedSeoPerformanceLimits> {
   const info = await readServicePlanInfo(config, workspaceId);
-  return { ...servicePlanIdentity(info), limits: registryLimits(info, SEO_PERFORMANCE_PLAN_KEYS) };
+  return { ...servicePlanIdentity(info), ...registryLimits(info, SEO_PERFORMANCE_PLAN_KEYS) };
 }

@@ -175,7 +175,7 @@ export async function applyProviderDeliveryStatuses(
             reason: 'outbound_delivery_failed',
             message_id: message.id,
             updated_at: new Date().toISOString(),
-          } as any);
+          });
         } else {
           outcomes.push('applied');
         }

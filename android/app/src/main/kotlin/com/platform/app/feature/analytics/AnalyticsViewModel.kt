@@ -3,6 +3,7 @@ package com.platform.app.feature.analytics
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.platform.app.core.AppBrand
+import com.platform.app.core.WorkspaceRows
 import com.platform.app.core.model.AnalyticsEvents
 import com.platform.app.core.model.AnalyticsOverview
 import com.platform.app.core.model.AnalyticsPages
@@ -114,7 +115,7 @@ class AnalyticsViewModel(
     /** The server said the plan no longer has it: the tabs should look again. */
     private val onLocked: () -> Unit = {},
     private val clock: Clock = Clock.systemUTC(),
-) : ViewModel() {
+) : ViewModel(), WorkspaceRows {
 
     private val _state = MutableStateFlow(AnalyticsState())
     val state: StateFlow<AnalyticsState> = _state.asStateFlow()
@@ -132,6 +133,14 @@ class AnalyticsViewModel(
         generation++
         _state.value = AnalyticsState()
         liveKick.trySend(Unit)
+    }
+
+    override fun unbind(): Boolean {
+        if (workspaceId == null) return false
+        workspaceId = null
+        generation++
+        _state.value = AnalyticsState()
+        return true
     }
 
     /** "12 on the site now", every thirty seconds while the tab is up. */

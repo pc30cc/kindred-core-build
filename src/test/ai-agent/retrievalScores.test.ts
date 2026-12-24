@@ -110,3 +110,25 @@ describe('a score says as much without the vectors', () => {
     expect(await strengthOf(question, 'https://shop.example/about')).toBe('medium');
   });
 });
+
+describe('an open search whose nearest passage is weak', () => {
+  it.each(['helpful_first', 'balanced'])('makes no business question of a word in common, "%s" style', async (style) => {
+    fakeSb = makeFakeSupabase(makeRetrievalTables({
+      knowledge_base_articles: [makeKbArticleRow({ id: 'a1', title: 'Ways you can pay', content: 'By card or bank transfer.' })],
+    }));
+    const question = 'Do you like music?';
+    const r = await retrieve(question);
+    // Above the floor from which "helpful first" hedges, below the medium band.
+    expect(r.sources[0].final_score).toBeGreaterThanOrEqual(0.35);
+    expect(r.sources[0].final_score).toBeLessThan(0.45);
+    const decide = (openSearch: boolean) => decideStrategy({
+      settings: { escalation_style: style, allow_answer_with_caveat: true, handoff_on_low_confidence: false } as never,
+      question, sources: r.sources as never, hybridUsed: r.hybridUsed, clarificationAttemptCount: 0, openSearch,
+    });
+    expect(decide(true)).toMatchObject({
+      decisionType: 'answer', reason: 'no_verified_evidence', groundingMode: 'unverified', requiresBusinessKnowledge: false,
+    });
+    // A topic of the workspace asked for the search: the style decides, as before.
+    expect(decide(false)).toMatchObject({ reason: 'weak_evidence_only', requiresBusinessKnowledge: true });
+  });
+});

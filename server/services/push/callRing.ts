@@ -52,6 +52,7 @@ import { contactOwnName } from './contactName.js';
 import { mobileAppAllowed, mobileAppRingMayBeLive } from '../mobileApp/planGate.js';
 import { answeringOperators, CALL_OPERATOR_ROLES } from '../callCenter/operators.js';
 import { operatorsWithPhonesPaused } from './recipients.js';
+import { cutText } from '../../../shared/cutText.js';
 
 /** How long a ring is worth delivering. Past this it is a missed call. */
 const RING_TTL_SECONDS = 45;
@@ -253,11 +254,11 @@ export function androidRingData(input: {
     callId: input.callSessionId,
     workspaceId: input.workspaceId,
     channel: input.channel,
-    caller: input.caller.slice(0, 120),
+    caller: cutText(input.caller, 120),
     callerId: input.callerId,
     expiresAt: String(input.expiresAt),
   };
-  if (input.workspaceName) data.workspaceName = input.workspaceName.slice(0, 120);
+  if (input.workspaceName) data.workspaceName = cutText(input.workspaceName, 120);
   if (input.callerCode) data.callerCode = input.callerCode.slice(0, 32);
   // FCM caps a message at 4 KB; a signed URL that would crowd that out is
   // left behind, and the app draws the caller without a face.

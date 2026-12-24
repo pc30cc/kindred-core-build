@@ -157,6 +157,7 @@ export interface PlanValidationIssue {
     | 'limit_in_entitlements'
     | 'unknown_limit'
     | 'limit_not_number'
+    | 'credit_not_unlimited'
     | 'not_a_limit';
   message: string;
 }

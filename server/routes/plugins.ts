@@ -11,6 +11,7 @@
 
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
 import { redactSecrets } from '../lib/redactSecrets.js';
 import { checkChannelAccess, checkModuleAccess } from '../middleware/featureGating.js';
@@ -1129,7 +1130,7 @@ adminPluginsRouter.get('/channels/health', async (req, res) => {
 });
 
 const retryChannelJobsSchema = z.object({
-  job_ids: z.array(z.string().uuid()).min(1).max(100),
+  job_ids: boundedArray(z.string().uuid(), 100, 1),
 });
 
 /**

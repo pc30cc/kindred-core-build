@@ -3,13 +3,15 @@
  *
  * Reactively rebuilds when URL/attribution/zoom or center/zoom defaults
  * change so admins can verify their settings before saving them.
- * Renders a "not configured" placeholder when no tile URL is set.
+ * Renders a "not configured" placeholder when no tile URL is set, and names
+ * the placeholders of a URL the map cannot fill in the place of a map.
  */
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Globe2 } from 'lucide-react';
 import { useTranslation } from '@/i18n';
+import { unknownTilePlaceholders } from '../../../shared/mapTiles';
 
 interface Props {
   tileUrl: string;
@@ -23,9 +25,11 @@ interface Props {
 }
 
 export function MapTilesPreview({
-  tileUrl, attribution, minZoom, maxZoom, centerLat, centerLng, zoom, heightPx,
+  tileUrl: typedUrl, attribution, minZoom, maxZoom, centerLat, centerLng, zoom, heightPx,
 }: Props) {
   const { t } = useTranslation();
+  const unknown = unknownTilePlaceholders(typedUrl);
+  const tileUrl = unknown.length ? '' : typedUrl;
   const ref = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.TileLayer | null>(null);
@@ -59,9 +63,13 @@ export function MapTilesPreview({
   useEffect(() => {
     const map = mapRef.current; const layer = layerRef.current;
     if (!map || !layer) return;
-    layer.options.attribution = attribution;
-    map.attributionControl?.removeAttribution(layer.getAttribution() || '');
-    if (attribution) map.attributionControl?.addAttribution(attribution);
+    // The credit on the map now is taken off before the new one is added.
+    const previous = layer.getAttribution() || '';
+    if (previous !== attribution) {
+      if (previous) map.attributionControl?.removeAttribution(previous);
+      layer.options.attribution = attribution;
+      if (attribution) map.attributionControl?.addAttribution(attribution);
+    }
     layer.options.minZoom = Math.max(0, minZoom || 0);
     layer.options.maxZoom = maxZoom || 19;
   }, [attribution, minZoom, maxZoom]);
@@ -87,8 +95,10 @@ export function MapTilesPreview({
         style={{ height: `${heightPx}px` }}
       >
         <Globe2 className="w-8 h-8 opacity-40 mb-2" />
-        <p className="text-sm font-medium text-foreground">{t('admin.mapGeo.preview.empty')}</p>
-        <p className="text-xs">{t('admin.mapGeo.preview.emptyHint')}</p>
+        <p className="text-sm font-medium text-foreground">{t(unknown.length ? 'admin.mapGeo.preview.badUrl' : 'admin.mapGeo.preview.empty')}</p>
+        <p className="text-xs">{unknown.length
+          ? t('admin.mapGeo.tiles.unknownPlaceholder', { names: unknown.join(' ') })
+          : t('admin.mapGeo.preview.emptyHint')}</p>
       </div>
     );
   }

@@ -22,7 +22,7 @@ export interface AiKbJobRow {
   locale: string;
   status: AiKbJobStatus;
   progress: number;
-  plan_snapshot: any;
+  plan_snapshot: PlanSnapshot;
   pages_discovered: number;
   pages_crawled: number;
   pages_failed: number;

@@ -50,10 +50,24 @@ const LEGACY_FALLBACKS = {
   enterprise: ENTERPRISE_LEGACY,
 };
 
+export interface ResolvedAiKbLimits {
+  limits: AiKbLimits;
+  /** The names of `limits` the plan does not limit. */
+  unlimited: string[];
+  planSlug: string | null;
+}
+
+/** The registry keys under the names this service gives them. */
+const PLAN_LIMIT_NAMES: Record<string, keyof AiKbLimits> = {
+  ai_kb_max_pages: 'maxPages',
+  ai_kb_max_depth: 'maxDepth',
+  ai_kb_jobs_per_month: 'jobsPerMonth',
+};
+
 export async function resolveAiKbLimits(
   config: ServerConfig,
   workspaceId: string,
-): Promise<{ limits: AiKbLimits; planSlug: string | null }> {
+): Promise<ResolvedAiKbLimits> {
   const info = await getWorkspacePlanInfo(
     config.supabaseUrl,
     config.supabaseServiceRoleKey,
@@ -62,8 +76,8 @@ export async function resolveAiKbLimits(
   return projectLimits(info);
 }
 
-function projectLimits(info: PlanLimitSource): { limits: AiKbLimits; planSlug: string | null } {
-  const plan = registryLimits(info, AI_KB_BUILDER_PLAN_KEYS);
+function projectLimits(info: PlanLimitSource): ResolvedAiKbLimits {
+  const { limits: plan, unlimited } = registryLimits(info, AI_KB_BUILDER_PLAN_KEYS);
   const legacy = unregisteredLimits(info, LEGACY_FALLBACKS);
   return {
     planSlug: servicePlanIdentity(info).planSlug,
@@ -75,6 +89,7 @@ function projectLimits(info: PlanLimitSource): { limits: AiKbLimits; planSlug: s
       maxChars: legacy.ai_kb_max_chars,
       monthlyCredits: legacy.ai_kb_monthly_credits,
     },
+    unlimited: unlimited.map((key) => PLAN_LIMIT_NAMES[key]),
   };
 }
 
@@ -88,7 +103,7 @@ function projectLimits(info: PlanLimitSource): { limits: AiKbLimits; planSlug: s
 export async function resolveAiKbLimitsDetailed(
   config: ServerConfig,
   workspaceId: string,
-): Promise<ReadResult<{ limits: AiKbLimits; planSlug: string | null }>> {
+): Promise<ReadResult<ResolvedAiKbLimits>> {
   const info = await getWorkspacePlanInfoDetailed(
     config.supabaseUrl,
     config.supabaseServiceRoleKey,

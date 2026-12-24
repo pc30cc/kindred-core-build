@@ -5,6 +5,8 @@
  *     no workspace is created, when the account's workspaces cannot be read;
  *   - first-run provisioning answers 500 before it creates anything or starts
  *     a signup trial, when the caller's account or its workspaces cannot be.
+ * A creation that fails answers its own code; what the function refuses on
+ * purpose is a 400.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
@@ -19,6 +21,8 @@ const h = vi.hoisted(() => ({
   unreadable: new Set<string>(),
   rpcs: [] as string[],
   trials: [] as string[],
+  /** What the creation itself answers instead of a workspace. */
+  creationError: null as string | null,
 }));
 
 vi.mock('../../../server/supabase.js', () => ({
@@ -40,6 +44,7 @@ vi.mock('../../../server/supabase.js', () => ({
     },
     rpc: async (name: string) => {
       h.rpcs.push(name);
+      if (name === 'create_workspace_within_limit' && h.creationError) return { data: null, error: { message: h.creationError } };
       return { data: name === 'create_workspace_within_limit' ? { verdict: 'created', workspace_id: 'ws-new' } : null, error: null };
     },
   }),
@@ -81,6 +86,7 @@ beforeEach(() => {
   h.unreadable.clear();
   h.rpcs.length = 0;
   h.trials.length = 0;
+  h.creationError = null;
 });
 afterAll(() => vi.restoreAllMocks());
 
@@ -113,5 +119,20 @@ describe('they can', () => {
     expect((await provision()).status).toBe(200);
     expect(h.rpcs).toEqual(['provision_account_on_signup']);
     expect(h.trials).toEqual([]);
+  });
+});
+
+describe('the creation itself does not go through', () => {
+  it.each([
+    ['Not an account member', 400, 'Not an account member'],
+    ['some_rule_code', 400, 'some_rule_code'],
+    ['canceling statement due to lock timeout', 500, 'workspace_create_failed'],
+  ])('%s', async (message, status, error) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    h.creationError = message;
+    const res = await create();
+    expect([res.status, res.body]).toEqual([status, { error }]);
+    expect(log.mock.calls.length).toBe(status === 500 ? 1 : 0);
+    log.mockRestore();
   });
 });

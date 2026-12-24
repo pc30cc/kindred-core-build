@@ -10,7 +10,7 @@
  */
 import { parseActionPlan } from './planner.js';
 import { evaluateActionPlan, type ActionDecision, type GateContext } from './policyGate.js';
-import type { ActionRunner } from './runner.js';
+import type { ActionRunner, ActionRunResult } from './runner.js';
 import type { IdempotencyStore } from './idempotency.js';
 import { stripUnverifiedClaims } from './claims.js';
 
@@ -69,14 +69,14 @@ export async function runActionPipeline(input: ActionPipelineInput): Promise<Act
       }
     }
     const started = Date.now();
-    const res = await input.runner.run(d.name, d.arguments).catch(() => ({ ok: false, reason: 'execution_error' }));
+    const res = await input.runner.run(d.name, d.arguments).catch((): ActionRunResult => ({ ok: false, reason: 'execution_error' }));
     const rec: ActionExecutionRecord = {
       name: d.name,
       ok: !!res.ok,
       reason: res.reason || (res.ok ? 'ok' : 'failed'),
       durationMs: Date.now() - started,
       idempotencyKey: d.idempotencyKey,
-      data: (res as any).data,
+      data: res.data,
     };
     executions.push(rec);
     if (res.ok) {

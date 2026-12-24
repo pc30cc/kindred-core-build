@@ -37,6 +37,7 @@ interface RouteLayer {
 interface Chain {
   select(): Chain;
   eq(): Chain;
+  or(): Promise<{ data: unknown[]; error: null }>;
   maybeSingle(): Promise<{ data: unknown; error: null }>;
 }
 
@@ -64,6 +65,8 @@ const sbMock = {
     const chain: Chain = {
       select: () => chain,
       eq: () => chain,
+      // role_permissions: this workspace set nothing.
+      or: async () => ({ data: [], error: null }),
       maybeSingle: async () => ({ data: memberRow, error: null }),
     };
     return chain;

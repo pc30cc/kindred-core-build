@@ -60,7 +60,7 @@ function trimLineEnd(line: string): string {
 function normalizeText(s: string): string {
   if (!s) return '';
   // Strip control chars except \n \t
-  const cleaned = s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+  const cleaned = s.replace(/[^\P{Cc}\t\n\r\u0080-\u009F]/gu, '');
   return cleaned
     .replace(/\r\n?/g, '\n')
     .split('\n').map(trimLineEnd).join('\n')

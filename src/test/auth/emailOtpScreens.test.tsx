@@ -160,6 +160,24 @@ describe.each([['the page', page], ['the dialog', dialog]])('%s', (_name, ui) =>
     expect(ids[2]).not.toBe(ids[0]);
   });
 
+  it.each([
+    ['too many requests', 429, { error: 'too_many_requests' }, en.auth.otpTooManyRequests],
+    ['too many from this address', 429, { error: 'Email rate limit exceeded.' }, en.auth.otpTooManyRequests],
+    ['signed out meanwhile', 401, { error: 'Not authenticated' }, en.auth.errGeneric],
+  ])('keeps the typed code when it was not judged (%s)', async (_why, status, body, words) => {
+    answer = (path, nth) => (path !== 'verify' ? challenge('h1') : nth === 1 ? { status, body } : { status: 400, body: { reason: 'expired' } });
+    await show(ui());
+    await enter('123456');
+    await waitFor(() => expect(said()).toBe(words));
+    const field = screen.getByPlaceholderText('------');
+    expect(field).toHaveProperty('value', '123456');
+    // Sent again as it stands; judged, it goes.
+    fireEvent.click(screen.getByRole('button', { name: en.auth.otpVerifyButton }));
+    await waitFor(() => expect(said()).toBe(en.auth.otpExpired));
+    expect(asked('verify').map((c) => c.body.code)).toEqual(['123456', '123456']);
+    expect(field).toHaveProperty('value', '');
+  });
+
   it('asks for a new code when the one it shows was replaced elsewhere', async () => {
     answer = (path, nth) => (path === 'resend' ? { status: 409, body: { error: 'not_found' } } : challenge(`h${nth}`));
     await show(ui());

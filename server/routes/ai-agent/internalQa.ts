@@ -54,6 +54,7 @@ import { authorizeMember, isOwnerOrAdmin, requireWorkspace, redactDeep } from '.
 import { memberLimitKey } from '../../lib/workspaceId.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 import { errorMessage } from '../../lib/errorMessage.js';
+import { refusalCode } from '../../middleware/failureAnswers.js';
 
 export const internalQaRouter: Router = express.Router();
 
@@ -383,8 +384,8 @@ const e6TestCaseFields = {
   expected_source_type: z.enum(['qna','learned_qna','kb_article','web_page','file','business_profile']).nullable().optional(),
   expected_source_url: z.string().max(2000).nullable().optional(),
   expected_source_id: z.string().max(200).nullable().optional(),
-  expected_contains: z.array(z.string().max(500)).max(20).optional(),
-  expected_not_contains: z.array(z.string().max(500)).max(20).optional(),
+  expected_contains: boundedArray(z.string().max(500), 20).optional(),
+  expected_not_contains: boundedArray(z.string().max(500), 20).optional(),
   min_confidence: z.number().min(0).max(1).nullable().optional(),
   enabled: z.boolean().optional(),
   metadata: z.record(z.any()).optional(),
@@ -1059,7 +1060,7 @@ internalQaRouter.patch('/regression/schedules/:id', async (req: Request, res: Re
     const item = await e10_updateSchedule(config, id, req.body || {}, auth.userId);
     return res.json({ item });
   } catch (e) {
-    return res.status(400).json({ error: 'update_failed', details: errorMessage(e) });
+    return res.status(400).json({ error: 'update_failed', details: refusalCode(e, 'update_failed') });
   }
 });
 

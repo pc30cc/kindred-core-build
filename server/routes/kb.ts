@@ -995,8 +995,10 @@ publicKbRouter.get('/help/:locale/a/:slug', async (req: Request, res: Response) 
 });
 
 // The one help page that reads every article's text: under the widget
-// search's limits (the other pages have none, search engines read them).
-publicKbRouter.get('/help/:locale/search', publicKbGlobalCeiling, publicKbRateLimiter, async (req: Request, res: Response) => {
+// search's limits (the other pages have none, search engines read them). The
+// per-address one comes first: the ceiling is one counter for everybody, the
+// widget's knowledge base included, and counts only admitted requests.
+publicKbRouter.get('/help/:locale/search', publicKbRateLimiter, publicKbGlobalCeiling, async (req: Request, res: Response) => {
   const config = configOf(req);
   const rawLocale = paramStr(req.params.locale);
   const locale = await helpLocaleOf(config, rawLocale);

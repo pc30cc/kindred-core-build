@@ -42,17 +42,17 @@ const SITEMAP_TIMEOUT_MS = 15_000;
 const SITEMAP_MAX_BYTES = 20 * 1024 * 1024;
 
 /**
- * The addresses of a sitemap, the first MAX_URLS_PER_SITEMAP of them, their
- * entities decoded, or as they stand in a CDATA section. The pattern takes
- * everything up to the next "<" and the white space is trimmed here: a `<loc>`
- * that is never closed is read once.
+ * The addresses of a sitemap, the first `limit` of them, their entities
+ * decoded, or as they stand in a CDATA section. The pattern takes everything
+ * up to the next "<" and the white space is trimmed here: a `<loc>` that is
+ * never closed is read once.
  */
-export function extractLocs(xml: string): string[] {
+export function extractLocs(xml: string, limit: number = MAX_URLS_PER_SITEMAP): string[] {
   const out: string[] = [];
   for (const [, plain, section] of removeComments(xml).matchAll(/<loc>([^<]*)(?:<!\[CDATA\[([^<]*))?<\/loc>/gi)) {
     const loc = (section === undefined ? decodeEntities(plain) : section.split(']]>')[0]).trim();
     if (loc) out.push(loc);
-    if (out.length === MAX_URLS_PER_SITEMAP) break;
+    if (out.length === limit) break;
   }
   return out;
 }
@@ -75,8 +75,8 @@ export interface DiscoverSitemapsArgs {
 export interface DiscoveredSitemaps {
   sitemaps: SitemapResult[];
   bytesRead: number;
-  /** The limit that left sitemaps unread, null when none did. */
-  truncatedBy: 'max_duration' | 'max_total_bytes' | null;
+  /** The limit that left sitemaps, or addresses of one, unread, null when none did. */
+  truncatedBy: 'max_duration' | 'max_total_bytes' | 'max_sitemaps' | null;
 }
 
 export async function discoverAndFetchSitemaps(args: DiscoverSitemapsArgs): Promise<DiscoveredSitemaps> {
@@ -96,14 +96,24 @@ export async function discoverAndFetchSitemaps(args: DiscoverSitemapsArgs): Prom
   for (const s of args.robotsDeclaredSitemaps) pushCandidate(s, 'robots');
 
   const found: DiscoveredSitemaps = { sitemaps: [], bytesRead: 0, truncatedBy: null };
+  const asked = new Set<string>();
   let fetchCount = 0;
+  // More sitemaps, or more addresses in one, than are read. The others are
+  // read all the same, so it is said at the end.
+  let more = false;
 
   /** Reads one sitemap, then the ones it names when it is an index. */
   const visit = async (url: string, via: SitemapDiscoveredVia, out: SitemapResult[]): Promise<void> => {
-    if (fetchCount >= MAX_SITEMAPS || found.truncatedBy) return;
+    if (found.truncatedBy) return;
+    if (fetchCount >= MAX_SITEMAPS) {
+      if (via !== 'default_path' && !asked.has(url)) more = true;
+      return;
+    }
     fetchCount++;
+    asked.add(url);
     const read = await readSitemap(url, via, args, found);
     if (!read) return;
+    if (read.more) more = true;
     out.push(read.sitemap);
     for (const child of read.children) await visit(child, 'sitemap_index', out);
   };
@@ -117,21 +127,22 @@ export async function discoverAndFetchSitemaps(args: DiscoverSitemapsArgs): Prom
     if (guessed[0]?.status === 'valid') found.sitemaps.push(...guessed);
   }
 
+  if (more) found.truncatedBy ??= 'max_sitemaps';
   return found;
 }
 
 /**
- * One sitemap and, of an index, the addresses of the sitemaps it names. Null
- * when it did not fit in what was left of the crawl's bytes or time, which
- * `found` then says. Every address returned is a string of its own, so the
- * file is let go of here.
+ * One sitemap and, of an index, the addresses of the sitemaps it names; `more`
+ * when it holds addresses past the ones that are read. Null when it did not
+ * fit in what was left of the crawl's bytes or time, which `found` then says.
+ * Every address returned is a string of its own, so the file is let go of here.
  */
 async function readSitemap(
   url: string,
   via: SitemapDiscoveredVia,
   args: DiscoverSitemapsArgs,
   found: DiscoveredSitemaps,
-): Promise<{ sitemap: SitemapResult; children: string[] } | null> {
+): Promise<{ sitemap: SitemapResult; children: string[]; more?: boolean } | null> {
   const timeoutMs = Math.min(SITEMAP_TIMEOUT_MS, args.deadline - Date.now());
   const maxBytes = Math.min(SITEMAP_MAX_BYTES, Math.floor(args.maxBytes - found.bytesRead));
   if (timeoutMs <= 0) { found.truncatedBy = 'max_duration'; return null; }
@@ -162,15 +173,17 @@ async function readSitemap(
     return { sitemap: { ...sitemap, status: 'invalid', errorMessage: 'not_a_sitemap' }, children: [] };
   }
 
-  const locs = extractLocs(res.html);
+  const locs = extractLocs(res.html, MAX_URLS_PER_SITEMAP + 1);
+  const more = locs.length > MAX_URLS_PER_SITEMAP;
+  if (more) locs.pop();
   if (isIndex) {
     const children = locs.filter((loc) => isSameDomain(loc, args.canonicalHost)).map((loc) => new URL(loc).toString());
-    return { sitemap: { ...sitemap, status: 'valid', errorMessage: null, urlCount: children.length }, children };
+    return { sitemap: { ...sitemap, status: 'valid', errorMessage: null, urlCount: children.length }, children, more };
   }
   const urls: string[] = [];
   for (const loc of locs) {
     const page = canonicalize(loc);
     if (page.ok && page.url && isSameDomain(page.url, args.canonicalHost)) urls.push(page.url);
   }
-  return { sitemap: { ...sitemap, status: 'valid', errorMessage: null, urlCount: locs.length, urls }, children: [] };
+  return { sitemap: { ...sitemap, status: 'valid', errorMessage: null, urlCount: locs.length, urls }, children: [], more };
 }

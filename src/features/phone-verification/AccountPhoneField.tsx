@@ -3,8 +3,8 @@
  * the widget gate. Whether the user starts verification here or in the gate,
  * it is one challenge, one state, one source of truth (the backend).
  *
- * When the user cannot verify (no workspace context, or not the owner) the
- * legacy plain profile-phone field is rendered instead.
+ * When the user is not the one who verifies (no workspace context, or not the
+ * owner) the legacy plain profile-phone field is rendered instead.
  */
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from '@/i18n';
@@ -45,12 +45,16 @@ export function AccountPhoneField({ fallback }: Props) {
     Boolean(workspace?.slug) && features.smsVerification,
   );
 
+  // The status is the owner's. Only the owner is told that they can verify or
+  // when they did; for a member `satisfied` is about somebody else's number.
+  const isSubject = Boolean(data?.canVerify || data?.verifiedAt);
+
   if (
     !features.smsVerification ||
     data?.required === false ||
     !workspace?.slug ||
-    isError ||
-    (!isLoading && !data?.canVerify && !data?.satisfied)
+    (isError && !data) ||
+    (!isLoading && !isSubject)
   ) {
     return <>{fallback}</>;
   }
@@ -66,12 +70,9 @@ export function AccountPhoneField({ fallback }: Props) {
     );
   }
 
-  // A missing number is never "verified": `satisfied` can be true simply
-  // because this purpose isn't enforced. Only a real, verified number counts.
-  const status = resolvePhoneStatus({
-    phoneMasked: data?.phoneMasked,
-    verified: Boolean(data?.satisfied || data?.verifiedAt),
-  });
+  // The time of the verification is what makes it verified, even where the
+  // masked number is not in the answer.
+  const status = data?.verifiedAt ? 'verified' : resolvePhoneStatus({ phoneMasked: data?.phoneMasked });
   const verified = status === 'verified';
 
   return (
@@ -124,7 +125,6 @@ export function AccountPhoneField({ fallback }: Props) {
             <DialogDescription>{t('phoneVerification.accountDialogBody')}</DialogDescription>
           </DialogHeader>
           <PhoneVerificationFlow
-            key={data?.activeChallengeId ?? 'new'}
             context={ctx}
             initialPhoneMasked={data?.phoneMasked ?? null}
             initialResendAfterSeconds={data?.resendAfterSeconds ?? 0}

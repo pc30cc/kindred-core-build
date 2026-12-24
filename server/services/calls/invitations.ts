@@ -413,7 +413,8 @@ async function settlePendingInvitation(
 export async function cancelInvitation(
   config: ServerConfig,
   invitationId: string,
-  actorUserId: string,
+  /** Null: the server withdrew it. */
+  actorUserId: string | null,
   reason: string = 'operator_cancelled',
 ): Promise<{ ok: boolean; reason?: string; invitation?: CallInvitationRow }> {
   const result = await settlePendingInvitation(config, invitationId, {
@@ -429,12 +430,32 @@ export async function cancelInvitation(
     workspaceId: next.workspace_id,
     conversationId: next.conversation_id,
     eventType: 'call_invitation_cancelled',
-    actorType: 'agent',
+    actorType: actorUserId ? 'agent' : 'system',
     actorId: actorUserId,
     payload: { invitation_id: next.id, reason },
   });
 
   return { ok: true, invitation: next };
+}
+
+/**
+ * The offers of a member who lost their place (memberCalls.ts), in one
+ * workspace or (null) in all: a visitor who joined one would find nobody.
+ */
+export async function withdrawInvitationsOfMember(
+  config: ServerConfig,
+  userId: string,
+  workspaceId: string | null,
+): Promise<void> {
+  const pending = getServiceClient(config)
+    .from('call_invitations')
+    .select('id')
+    .eq('created_by_user_id', userId)
+    .eq('status', 'pending')
+    .gt('expires_at', new Date().toISOString());
+  const { data, error } = await (workspaceId ? pending.eq('workspace_id', workspaceId) : pending);
+  if (error) throw new Error(error.message);
+  for (const { id } of (data ?? []) as Array<{ id: string }>) await cancelInvitation(config, id, null, 'operator_gone');
 }
 
 export async function declineInvitation(

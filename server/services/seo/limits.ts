@@ -81,14 +81,13 @@ const TUNING_FALLBACKS = {
 
 export interface ResolvedSeoLimits {
   limits: SeoCrawlLimits;
+  unlimited: string[];
   planSlug: string | null;
   planName: string | null;
 }
 
 export async function resolveSeoLimits(config: ServerConfig, workspaceId: string): Promise<ResolvedSeoLimits> {
   const info = await readServicePlanInfo(config, workspaceId);
-  return {
-    ...servicePlanIdentity(info),
-    limits: { ...unregisteredLimits(info, TUNING_FALLBACKS), ...registryLimits(info, SEO_CRAWL_PLAN_KEYS) },
-  };
+  const { limits, unlimited } = registryLimits(info, SEO_CRAWL_PLAN_KEYS);
+  return { ...servicePlanIdentity(info), limits: { ...unregisteredLimits(info, TUNING_FALLBACKS), ...limits }, unlimited };
 }

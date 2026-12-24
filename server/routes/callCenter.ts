@@ -6,6 +6,7 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { boundedArray, boundedRecord } from '../lib/boundedZod.js';
 import { randomUUID } from 'node:crypto';
 import type { ServerConfig } from '../config.js';
 import { insertAuditLogRows } from '../services/auditLog.js';
@@ -66,6 +67,8 @@ import {
   assignCallToAgent, transferCall, RoutingException,
 } from '../services/callCenter/routing.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin } from '../lib/workspaceAuth.js';
+import { callActionRefusal } from '../services/calls/permissions.js';
+import type { CallActionKey } from '../../shared/callPermissions.js';
 import { validateSessionToken, SESSION_COOKIE_NAME } from '../services/auth/sessions.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { cancelRing } from '../services/push/callRing.js';
@@ -259,6 +262,24 @@ async function requireCallOperator(req: Request, res: Response, workspaceId: str
   return ctx;
 }
 
+/**
+ * Whether the operator's role may take a call action (the workspace's own
+ * setting, services/calls/permissions.ts). A platform admin always may. False
+ * when the refusal has been written.
+ */
+async function mayTakeCallAction(
+  ctx: { config: ServerConfig; userId: string },
+  res: Response,
+  workspaceId: string,
+  action: CallActionKey,
+): Promise<boolean> {
+  if (await isGlobalAdmin(ctx.config, ctx.userId)) return true;
+  const refusal = await callActionRefusal(ctx.config, workspaceId, ctx.userId, action);
+  if (!refusal) return true;
+  res.status(refusal.status).json(refusal.body);
+  return false;
+}
+
 async function requireGlobalAdmin(req: Request, res: Response) {
   const config = (req as ReqWithConfig).serverConfig;
   const userId = await requirePlatformAdmin(req, res);
@@ -434,7 +455,7 @@ function isMissingDesignColumn(error: unknown): boolean {
 
 const settingsPatchSchema = z.object({
   enabled: z.boolean().optional(),
-  allowed_domains: z.array(z.string().max(255)).max(1000).optional(),
+  allowed_domains: boundedArray(z.string().max(255), 1000).optional(),
   // Stored as one of the five placements: an older spelling becomes its
   // placement, anything else `right` (where it always rendered), so an old
   // dashboard resending what it loaded never fails.
@@ -474,8 +495,8 @@ const settingsPatchSchema = z.object({
   departments_enabled: z.boolean().optional(),
   allow_visitor_department_choice: z.boolean().optional(),
   widget_default_locale: z.enum(['en', 'fa', 'tr']).nullable().optional(),
-  widget_enabled_locales: z.array(z.enum(['en', 'fa', 'tr'])).nullable().optional(),
-  widget_custom_texts: z.record(z.record(z.string().max(200))).nullable().optional(),
+  widget_enabled_locales: boundedArray(z.enum(['en', 'fa', 'tr']), 3).nullable().optional(),
+  widget_custom_texts: boundedRecord(boundedRecord(z.string().max(200), 1000), 50).nullable().optional(),
 }).strict();
 
 callCenterRouter.put('/settings', async (req, res) => {
@@ -779,14 +800,15 @@ callCenterRouter.get('/calls/:id', async (req, res) => {
     .limit(1)
     .maybeSingle();
   // The call's story for operators: not the server's own bookkeeping (LiveKit's room and
-  // participant events, stored as lk.*, and the assignment every accept also records).
+  // participant events, stored as lk.*, whom the router picked, the assignment every accept also records).
   const timeline = (events || []).filter((e) => !isInternalCallEvent((e as { event_type?: string | null }).event_type));
   res.json({ call, events: timeline, rating: rating || null });
 });
 
 /** Events the server records for itself and operators never need to read. */
+const SERVER_CALL_EVENTS: ReadonlySet<string> = new Set(['call_assigned_on_accept', 'call_routed', 'recording_config_ready']);
 export function isInternalCallEvent(type: string | null | undefined): boolean {
-  return !type || type.startsWith('lk.') || type === 'call_assigned_on_accept';
+  return !type || type.startsWith('lk.') || SERVER_CALL_EVENTS.has(type);
 }
 
 // ── Live queue ────────────────────────────────────────────────────────────
@@ -1364,7 +1386,8 @@ const recordingTypeSchema = z.enum(['composite', 'individual', 'audio_only']).op
  * Starting and stopping a recording follows the call's ownership, as joining
  * its room does (callOwnership.ts, `join`; the rule /api/calls keeps too): a
  * colleague's call is recorded, or no longer recorded, only by an elevated
- * role. False when the answer has been written.
+ * role. The operator's role must also be allowed to record. False when the
+ * answer has been written.
  */
 async function mayRecordCall(
   ctx: { config: ServerConfig; userId: string },
@@ -1390,7 +1413,7 @@ async function mayRecordCall(
     if (sendOwnershipError(res, e)) return false;
     throw e;
   }
-  return true;
+  return mayTakeCallAction(ctx, res, wid, 'can_record_calls');
 }
 
 callCenterRouter.post('/calls/:id/recording/start', async (req, res) => {
@@ -2066,7 +2089,7 @@ const platformPatchSchema = z.object({
   max_recording_storage_mb: z.number().int().min(0).optional(),
   disabled_message: z.record(z.unknown()).optional(),
   widget_default_locale: z.enum(['en', 'fa', 'tr']).optional(),
-  widget_available_locales: z.array(z.enum(['en', 'fa', 'tr'])).min(1).optional(),
+  widget_available_locales: boundedArray(z.enum(['en', 'fa', 'tr']), 3, 1).optional(),
   // Ringback / queue experience (super-admin scope) — was missing from the
   // schema and silently dropped by z.object.strip() in the previous task.
   ringback_enabled: z.boolean().optional(),
@@ -2823,7 +2846,9 @@ const assignSchema = z.object({
  * The ownership rule for a reassignment (audit 2026-11-04, calls-8): a call
  * held by another operator is moved (assigned, transferred) only by an
  * elevated role, the same as a takeover on accept; an unassigned call by any
- * operator. False when the answer has been written.
+ * operator. Giving it to somebody else is a transfer, whichever route does
+ * it, so the operator's role must be allowed to transfer calls; taking it
+ * oneself is not. False when the answer has been written.
  */
 async function mayReassignCall(
   ctx: { config: ServerConfig; userId: string },
@@ -2831,6 +2856,7 @@ async function mayReassignCall(
   wid: string,
   callId: string,
   action: 'assign' | 'transfer',
+  toSelf = false,
 ): Promise<boolean> {
   const sb = getServiceClient(ctx.config);
   const { data: call } = await sb.from('call_sessions')
@@ -2849,7 +2875,7 @@ async function mayReassignCall(
     if (sendOwnershipError(res, e)) return false;
     throw e;
   }
-  return true;
+  return toSelf || mayTakeCallAction(ctx, res, wid, 'can_transfer_calls');
 }
 
 callCenterRouter.post('/calls/:id/assign', async (req, res) => {
@@ -2860,7 +2886,7 @@ callCenterRouter.post('/calls/:id/assign', async (req, res) => {
   const parsed = assignSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten() });
   try {
-    if (!(await mayReassignCall(ctx, res, wid, req.params.id, 'assign'))) return;
+    if (!(await mayReassignCall(ctx, res, wid, req.params.id, 'assign', parsed.data.agent_id === ctx.userId))) return;
     if (parsed.data.agent_id && await areHiddenFromEachOther(ctx.config, wid, ctx.userId, parsed.data.agent_id)) {
       return res.status(404).json({ error: 'agent_not_found' });
     }

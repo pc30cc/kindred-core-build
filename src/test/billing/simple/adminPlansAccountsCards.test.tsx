@@ -124,6 +124,7 @@ function account(overrides: Record<string, unknown> = {}) {
 let settingsAnswer: unknown = SETTINGS;
 const requests: string[] = [];
 let accountAnswer: unknown = account();
+let accountStatus = 200;
 let accountsAnswer: unknown = { edition: 'iran', currencies: ['IRR'], total: 0, page: 1, pageSize: 20, items: [] };
 
 function json(body: unknown, status = 200) {
@@ -142,6 +143,7 @@ beforeEach(() => {
   requests.length = 0;
   settingsAnswer = SETTINGS;
   accountAnswer = account();
+  accountStatus = 200;
   plansData.list = [PLAN];
   updatePlan.mockReset().mockResolvedValue({});
   createPlan.mockReset().mockResolvedValue({});
@@ -152,7 +154,7 @@ beforeEach(() => {
     requests.push(url);
     if (url.includes('/api/admin/simple-billing/settings')) return json(settingsAnswer);
     if (/\/api\/admin\/simple-billing\/accounts\?/.test(url)) return json(accountsAnswer);
-    if (url.includes(`/api/admin/simple-billing/accounts/${WS_ID}`)) return json(accountAnswer);
+    if (url.includes(`/api/admin/simple-billing/accounts/${WS_ID}`)) return json(accountAnswer, accountStatus);
     return json({ error: 'NOT_FOUND' }, 404);
   }));
 });
@@ -168,7 +170,7 @@ function Where() {
 
 function renderAt(ui: React.ReactElement, path = '/') {
   return render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 1 } } })}>
       <I18nProvider initialLocale="en" initialTranslations={en}>
         <MemoryRouter initialEntries={[path]}>
           <Routes>
@@ -390,6 +392,17 @@ describe('WorkspaceBillingSummary', () => {
     const card = screen.getByTestId('workspace-billing-summary');
     expect(card.textContent).toContain(en.admin.simpleBilling.detail.dueUnprocessed);
     expect(card.textContent).toContain('visa ••••4242');
+  });
+
+  it('calls a workspace unknown only when the server says so; any other failure can be read again', async () => {
+    accountStatus = 500;
+    renderAt(<WorkspaceBillingSummary workspaceId={WS_ID} />);
+    expect(await screen.findByText(en.admin.simpleBilling.common.loadFailed)).toBeTruthy();
+    expect(screen.queryByText(en.admin.simpleBilling.detail.notFound)).toBeNull();
+    accountStatus = 404;
+    fireEvent.click(screen.getByRole('button', { name: en.admin.simpleBilling.common.retry }));
+    expect(await screen.findByText(en.admin.simpleBilling.detail.notFound)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: en.admin.simpleBilling.common.retry })).toBeNull();
   });
 });
 

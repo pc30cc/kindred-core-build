@@ -18,7 +18,7 @@
 import type { ServerConfig } from '../../config.js';
 import { carriesCredential } from '../../lib/credentialShapes.js';
 import { getOrCreateSettings } from './settings.js';
-import { retrieveHybridSources, type HybridSource } from './retrievalHybrid.js';
+import { retrieveHybridSources, type HybridRetrievalResult, type HybridSource } from './retrievalHybrid.js';
 import { decideStrategy, type StrategyDecision } from './answerStrategy.js';
 import { classifyClarifyingReply, resolveClarificationPolicy } from './clarification.js';
 import { saysNoInformation } from './policy.js';
@@ -64,9 +64,9 @@ export interface DryRunResult {
   output_text: string | null;
   confidence: number;
   selected_sources: DryRunSelectedSource[];
-  retrieval_debug: any;
-  excluded_summary: any;
-  page_context: any;
+  retrieval_debug: HybridRetrievalResult['retrievalDebug'] | null;
+  excluded_summary: HybridRetrievalResult['excludedSummary'] | null;
+  page_context: HybridRetrievalResult['pageContextDebug'] | null;
   answer_strategy: {
     action: 'answer' | 'handoff' | 'clarification' | 'no_answer';
     decision_type: string;
@@ -139,11 +139,12 @@ const RUNTIME_PARITY: DryRunResult['runtime_parity'] = {
   learning_generation: 'disabled',
 };
 
-export function redactDeep(obj: any, depth = 0): any {
+export function redactDeep<T>(obj: T, depth?: number): T;
+export function redactDeep(obj: unknown, depth = 0): unknown {
   if (obj == null || depth > 8) return obj;
   if (Array.isArray(obj)) return obj.map((v) => redactDeep(v, depth + 1));
   if (typeof obj === 'object') {
-    const out: any = {};
+    const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(obj)) {
       const lk = k.toLowerCase();
       if (SENSITIVE_KEY_PATTERNS.some((p) => lk.includes(p))) continue;
@@ -181,7 +182,7 @@ export async function runDryRunTest(
   const settings = await getOrCreateSettings(config, input.workspaceId);
   const locale = input.locale || settings.allowed_locales?.[0] || 'en';
 
-  let hybrid: any;
+  let hybrid: HybridRetrievalResult;
   try {
     hybrid = await retrieveHybridSources(config, {
       workspaceId: input.workspaceId,
@@ -198,7 +199,7 @@ export async function runDryRunTest(
         currentPageTitle: input.pageContext.currentPageTitle ?? null,
       } : null,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       status: 'failed', output_text: null, confidence: 0,
       selected_sources: [], retrieval_debug: null, excluded_summary: null,
@@ -208,8 +209,8 @@ export async function runDryRunTest(
         retrieval_strength: 'none', top_score: 0, handoff_required: false, source_types_used: [],
       },
       prompt_preview: null,
-      safety_notes: [`retrieval_error:${err?.message || 'unknown'}`],
-      provider: null, model: null, error: err?.message || 'retrieval_failed',
+      safety_notes: [`retrieval_error:${(err as Error)?.message || 'unknown'}`],
+      provider: null, model: null, error: (err as Error)?.message || 'retrieval_failed',
       runtime: buildRuntime(false),
       runtime_parity: RUNTIME_PARITY,
     };
@@ -245,7 +246,7 @@ export async function runDryRunTest(
     source_type: s.source_type,
     source_url: s.source_type === 'file' ? null : (s.source_url ?? null),
     url_boost: s.url_boost,
-  } as any));
+  }));
 
   const { promptOptions, topicMatched } = await loadPromptInputs(config, {
     workspaceId: input.workspaceId, settings, message: input.message, locale,
@@ -366,7 +367,7 @@ export async function runDryRunTest(
       runtime: buildRuntime(true),
       runtime_parity: RUNTIME_PARITY,
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       status: 'failed', output_text: null,
       confidence: strategy.confidence,
@@ -376,9 +377,9 @@ export async function runDryRunTest(
       page_context: redactDeep(hybrid.pageContextDebug),
       answer_strategy: answerStrategy,
       prompt_preview: promptPreview,
-      safety_notes: [`llm_error:${err?.message || 'unknown'}`, ...safetyNotes],
+      safety_notes: [`llm_error:${(err as Error)?.message || 'unknown'}`, ...safetyNotes],
       provider: aiCfg.provider, model: aiCfg.model,
-      error: err?.message || 'llm_call_failed',
+      error: (err as Error)?.message || 'llm_call_failed',
       runtime: buildRuntime(true, 'unknown'),
       runtime_parity: RUNTIME_PARITY,
     };
@@ -407,7 +408,7 @@ function containsCI(haystack: string, needle: string): boolean {
   return haystack.toLowerCase().includes(needle.toLowerCase());
 }
 
-function deepHasSensitive(value: any, depth = 0): boolean {
+function deepHasSensitive(value: unknown, depth = 0): boolean {
   if (value == null || depth > 8) return false;
   if (Array.isArray(value)) return value.some((v) => deepHasSensitive(v, depth + 1));
   if (typeof value === 'object') {
@@ -518,7 +519,7 @@ export function evaluateExpectations(
   }
 
   // Check retrieval_debug.selected_sources for file source_url leaks too
-  const dbgSelected = (result.retrieval_debug && (result.retrieval_debug as any).selected_sources) || [];
+  const dbgSelected = (result.retrieval_debug && (result.retrieval_debug as { selected_sources?: DryRunSelectedSource[] }).selected_sources) || [];
   if (Array.isArray(dbgSelected)) {
     for (const s of dbgSelected) {
       if (s && s.source_type === 'file' && s.source_url) {
@@ -530,7 +531,7 @@ export function evaluateExpectations(
 
   if (deepHasSensitive(result.retrieval_debug)
     || deepHasSensitive(result.selected_sources)
-    || deepHasSensitive((result as any).page_context)) {
+    || deepHasSensitive(result.page_context)) {
     reasons.push('sensitive_metadata_leak');
   }
 

@@ -55,9 +55,12 @@ import {
   sendViaYahooSmtp,
   YahooSmtpSendError,
   type YahooOutboundMessage,
+  type YahooAttachmentRef,
   type YahooParsedMessage,
 } from '../../channels/mail/yahoo/client.js';
+import { heldMails, withDistinctNames, YAHOO_MAIL_MAX_TRIES, type HeldMail } from './yahooMail.js';
 import { YAHOO_REFRESH_TOKEN_KEY } from '../../shared/channels/yahooKeys.js';
+import { cutText } from '../../shared/cutText.js';
 import { botApiFor } from './botApi.js';
 import { splitOutboundText } from './outboundText.js';
 import {
@@ -422,9 +425,9 @@ export function isTransientCoreFailure(err: unknown): boolean {
 /**
  * The checkpoint a poll may move to: past every message it read, except that
  * it stops just before the first one Core could not store for a reason that
- * may pass. The poll used to move past those too, and the mail was never
- * read again. Re-reading the ones after it is harmless: Core's upsert is
- * idempotent on the message id.
+ * may pass (and that has tries left, yahooMail.ts). The poll used to move past
+ * those too, and the mail was never read again. Re-reading the ones after it
+ * is harmless: Core's upsert is idempotent on the message id.
  */
 export function pollCheckpoint(lastUid: number | null, heldBackUids: number[]): number | null {
   if (!heldBackUids.length) return lastUid;
@@ -817,6 +820,8 @@ type ChannelJobPayload = {
   since_uid?: unknown;
   uid_validity?: unknown;
   spam_since_uid?: unknown;
+  held?: unknown;
+  spam_held?: unknown;
   spam_uid_validity?: unknown;
   from_email?: unknown;
   from_name?: unknown;
@@ -864,7 +869,12 @@ type OutboundAttachmentPayload = {
 } | null | undefined;
 
 /** What Core's `upsert-thread-message` endpoints answer with. */
-type UpsertThreadMessageResult = { is_new_message?: boolean; message_id?: unknown } | null;
+type UpsertThreadMessageResult = {
+  is_new_message?: boolean;
+  message_id?: unknown;
+  /** Of a message Core knew already: the files it has of it. An older Core does not say. */
+  stored_attachments?: Array<{ filename: string; content_id: string | null }>;
+} | null;
 
 async function handleJob(job: ChannelJob): Promise<void> {
   const payload = (job.payload ?? {}) as ChannelJobPayload;
@@ -1029,6 +1039,8 @@ async function handleJob(job: ChannelJob): Promise<void> {
       let uidValidity = numberOr(payload.uid_validity);
       let spamSinceUid = numberOr(payload.spam_since_uid);
       let spamUidValidity = numberOr(payload.spam_uid_validity);
+      // The mails that hold a checkpoint back, and how often each was tried.
+      const held: Record<'inbox' | 'spam', HeldMail[]> = { inbox: heldMails(payload.held), spam: heldMails(payload.spam_held) };
       let nextPollMs = YAHOO_POLL_INTERVAL_MS;
 
       const scheduleNext = () =>
@@ -1040,6 +1052,8 @@ async function handleJob(job: ChannelJob): Promise<void> {
           uid_validity: uidValidity,
           spam_since_uid: spamSinceUid,
           spam_uid_validity: spamUidValidity,
+          held: held.inbox,
+          spam_held: held.spam,
           delay_ms: nextPollMs,
         });
 
@@ -1052,52 +1066,88 @@ async function handleJob(job: ChannelJob): Promise<void> {
       const refreshToken = await resolveIntegrationToken(job.integration_id, YAHOO_REFRESH_TOKEN_KEY);
 
       // `replyOnly`: a message from the spam folder, which Core keeps only
-      // when it answers one of this mailbox's threads.
-      const syncMessage = async (msg: YahooParsedMessage, replyOnly: boolean) => {
+      // when it answers one of this mailbox's threads. `contentMissing`: the
+      // row that stands for a mail Core could not store.
+      const storeMessage = (msg: YahooParsedMessage, replyOnly: boolean, contentMissing = false) => {
         const participants = Array.from(
           new Set([msg.fromAddress, ...msg.toAddresses, ...msg.ccAddresses].filter(Boolean) as string[]),
         ).map((email) => ({ email }));
 
-        const upsertResult = await coreCall<UpsertThreadMessageResult>('/internal/channels/yahoo/upsert-thread-message', {
+        return coreCall<UpsertThreadMessageResult>('/internal/channels/yahoo/upsert-thread-message', {
           integration_id: job.integration_id,
           workspace_id: job.workspace_id,
-          subject: msg.subject,
-          participants,
+          subject: contentMissing && msg.subject ? cutText(msg.subject, 500) : msg.subject,
+          participants: contentMissing ? participants.slice(0, 100) : participants,
           ...(replyOnly ? { reply_only: true } : {}),
+          ...(contentMissing ? { content_missing: true } : {}),
           message: {
             external_message_id: msg.messageIdHeader || `yahoo-uid-${msg.uid}`,
             in_reply_to: msg.inReplyTo,
             references: msg.references,
             from_address: msg.fromAddress || 'unknown@unknown',
             reply_to_addresses: msg.replyToAddresses,
-            to_addresses: msg.toAddresses,
-            cc_addresses: msg.ccAddresses,
-            bcc_addresses: msg.bccAddresses,
-            text_body: msg.textBody,
-            html_body: msg.htmlBody,
-            snippet: msg.snippet,
+            to_addresses: contentMissing ? msg.toAddresses.slice(0, 100) : msg.toAddresses,
+            cc_addresses: contentMissing ? [] : msg.ccAddresses,
+            bcc_addresses: contentMissing ? [] : msg.bccAddresses,
+            text_body: contentMissing ? null : msg.textBody,
+            html_body: contentMissing ? null : msg.htmlBody,
+            snippet: contentMissing ? null : msg.snippet,
             sent_at: msg.date || new Date().toISOString(),
           },
         });
+      };
 
-        if (upsertResult?.is_new_message && upsertResult?.message_id && msg.attachments.length) {
-          for (const att of msg.attachments) {
-            try {
-              const qs = new URLSearchParams({
-                message_id: String(upsertResult.message_id),
-                filename: att.filename,
-                content_type: att.contentType,
-                ...(att.contentId ? { content_id: att.contentId } : {}),
-              });
-              // The bytes travel as bytes, the file's own type in the query: Core
-              // would parse a body labelled JSON, and a header cannot carry
-              // every type a mail names.
-              await coreUpload(`/internal/channels/yahoo/attachment-ingest?${qs.toString()}`, att.content, 'application/octet-stream');
-            } catch (attErr) {
-              console.error('[channels-worker] yahoo attachment ingest failed:', (attErr as Error)?.message || attErr);
+      // The bytes travel as bytes, the file's own type in the query: Core
+      // would parse a body labelled JSON, and a header cannot carry every
+      // type a mail names.
+      const sendFile = (messageId: string, att: YahooAttachmentRef, bytes: Uint8Array, extra: Record<string, string> = {}) => {
+        const qs = new URLSearchParams({
+          message_id: messageId,
+          filename: att.filename,
+          content_type: att.contentType.slice(0, 200),
+          ...(att.contentId ? { content_id: att.contentId } : {}),
+          ...extra,
+        });
+        return coreUpload(`/internal/channels/yahoo/attachment-ingest?${qs.toString()}`, bytes, 'application/octet-stream');
+      };
+
+      // Throws while something of the mail may still be stored by another
+      // try. On the last one, a file that cannot be sent is noted as missing.
+      const syncMessage = async (msg: YahooParsedMessage, replyOnly: boolean, lastTry: boolean) => {
+        if (msg.unreadable) throw Object.assign(new Error('the mail could not be read'), { status: 422 });
+        const upsertResult = await storeMessage(msg, replyOnly);
+        if (!upsertResult?.message_id || !msg.attachments.length) return;
+        const messageId = String(upsertResult.message_id);
+        const stored = upsertResult.is_new_message ? [] : upsertResult.stored_attachments;
+        if (!stored || stored.length >= msg.attachments.length) return;
+
+        let waiting: unknown = null;
+        for (const att of withDistinctNames(msg.attachments)) {
+          if (stored.some((s) => s.filename === att.filename && s.content_id === att.contentId)) continue;
+          try {
+            await sendFile(messageId, att, att.content);
+          } catch (attErr) {
+            console.error('[channels-worker] yahoo attachment ingest failed:', (attErr as Error)?.message || attErr);
+            if (isTransientCoreFailure(attErr) && !lastTry) {
+              waiting = attErr;
+              continue;
             }
+            await sendFile(messageId, att, new Uint8Array(), { failed: '1', size_bytes: String(att.sizeBytes) }).catch((noteErr) => {
+              console.error('[channels-worker] yahoo missing attachment not noted:', (noteErr as Error)?.message || noteErr);
+            });
           }
         }
+        if (waiting) throw waiting;
+      };
+
+      // A mail that can never be stored, or ran out of tries: the poll goes on
+      // past it, and a row in its place tells the team that it is missing.
+      const passOver = async (msg: YahooParsedMessage, replyOnly: boolean, reason: unknown) => {
+        const which = `mailbox ${job.integration_id}${replyOnly ? ' (spam folder)' : ''}, uid ${msg.uid}`;
+        console.error(`[channels-worker] yahoo mail passed over, not stored: ${which}:`, (reason as Error)?.message || reason);
+        await storeMessage(msg, replyOnly, true).catch((err) => {
+          console.error(`[channels-worker] yahoo missing mail not noted: ${which}:`, (err as Error)?.message || err);
+        });
       };
 
       try {
@@ -1111,27 +1161,35 @@ async function handleJob(job: ChannelJob): Promise<void> {
         const { spam } = inbox;
 
         const heldBack: { inbox: number[]; spam: number[] } = { inbox: [], spam: [] };
-        const passedOver = { inbox: [...inbox.unreadable], spam: [...(spam?.unreadable ?? [])] };
-        for (const [list, replyOnly] of [[inbox.messages, false], [spam?.messages ?? [], true]] as const) {
-          for (const msg of list) {
+        for (const [folder, read] of [['inbox', inbox], ['spam', spam]] as const) {
+          if (!read) continue;
+          const replyOnly = folder === 'spam';
+          const known = held[folder].filter((h) => h.uid_validity === read.uidValidity);
+          const again: HeldMail[] = [];
+          for (const msg of read.messages) {
+            const tries = (known.find((h) => h.uid === msg.uid)?.tries ?? 0) + 1;
             try {
-              await syncMessage(msg, replyOnly);
+              await syncMessage(msg, replyOnly, tries >= YAHOO_MAIL_MAX_TRIES);
             } catch (msgErr) {
+              if (!isTransientCoreFailure(msgErr) || tries >= YAHOO_MAIL_MAX_TRIES) {
+                await passOver(msg, replyOnly, msgErr);
+                continue;
+              }
               console.error('[channels-worker] yahoo message sync failed:', (msgErr as Error)?.message || msgErr);
-              (isTransientCoreFailure(msgErr) ? heldBack : passedOver)[replyOnly ? 'spam' : 'inbox'].push(msg.uid);
+              again.push({ uid: msg.uid, uid_validity: read.uidValidity, tries });
             }
           }
-        }
-        const lost = passedOver.inbox.length + passedOver.spam.length;
-        if (lost) {
-          // By number only: what is in the mail is nobody's to log.
-          console.error(`[channels-worker] yahoo mailbox ${job.integration_id}: ${lost} mail(s) passed over, they can never be stored (inbox UIDs: ${passedOver.inbox.join(', ') || 'none'}; spam UIDs: ${passedOver.spam.join(', ') || 'none'})`);
+          heldBack[folder] = again.map((h) => h.uid);
+          // Those this poll did not get to keep their count.
+          held[folder] = [...again, ...known.filter((h) => read.lastUid === null || h.uid > read.lastUid)];
         }
 
         const lastUid = pollCheckpoint(inbox.lastUid, heldBack.inbox);
         const spamLastUid = pollCheckpoint(spam?.lastUid ?? null, heldBack.spam);
-        // Sooner only while it gets on: a mail held back waits the usual time.
-        if ((inbox.more && lastUid !== null && lastUid !== sinceUid) || (spam?.more && spamLastUid !== null && spamLastUid !== spamSinceUid)) {
+        // Sooner only while it gets on: a mail held back, in either folder,
+        // waits the usual time, or its tries would be gone in a minute.
+        const waiting = heldBack.inbox.length + heldBack.spam.length > 0;
+        if (!waiting && ((inbox.more && lastUid !== null && lastUid !== sinceUid) || (spam?.more && spamLastUid !== null && spamLastUid !== spamSinceUid))) {
           nextPollMs = YAHOO_BACKLOG_INTERVAL_MS;
         }
         const moved: Record<string, number | null> = {};

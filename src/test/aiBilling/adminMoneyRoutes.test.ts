@@ -103,7 +103,7 @@ describe('a typed amount', () => {
 
 describe('a typed price', () => {
   it('of a model is a number from 0 up, per a positive number of units, else 400', async () => {
-    const card = (component: Row) => call('/pricing/rate-cards', { provider: 'openai', modelKey: 'm', components: [{ component_type: 'INPUT_TOKENS', ...component }] });
+    const card = (component: Row) => call('/pricing/rate-cards', { provider: 'openai', modelKey: 'm', components: [{ component_type: 'INPUT_TOKENS', ...component }, { component_type: 'OUTPUT_TOKENS', unit_amount: '1' }] });
     for (const component of [{ unit_amount: '' }, { unit_amount: 'abc' }, { unit_amount: '-1' }, { unit_amount: '1', per_units: 0 }, { unit_amount: '1', per_units: 'x' }]) {
       expect([component, await card(component)]).toEqual([component, { status: 400, body: { error: 'invalid_price' } }]);
     }
@@ -112,6 +112,18 @@ describe('a typed price', () => {
     expect((await card({ unit_amount: 0 })).status).toBe(200);
     expect(rpc.mock.calls.map(([, args]) => args.p_components[0])).toEqual(['0.1', '0'].map((unit_amount) => (
       { component_type: 'INPUT_TOKENS', unit: 'TOKEN', unit_amount, per_units: '1000000' })));
+  });
+
+  it('is given for every component the model is billed on, else 400', async () => {
+    const card = (modelKey: string, ...types: string[]) => call('/pricing/rate-cards', {
+      provider: 'openai', modelKey, components: types.map((component_type) => ({ component_type, unit_amount: '0.02' })),
+    });
+    for (const res of [
+      await card('text-embedding-3-small', 'INPUT_TOKENS', 'OUTPUT_TOKENS'), await card('gpt-6-luna', 'INPUT_TOKENS'), await card('gpt-6-luna', 'EMBEDDING_TOKENS'),
+    ]) expect(res).toMatchObject({ status: 400, body: { error: 'invalid_input', fields: { components: [expect.any(String)] } } });
+    expect(rpc).not.toHaveBeenCalled();
+    expect((await card('text-embedding-3-small', 'EMBEDDING_TOKENS')).status).toBe(200);
+    expect((await card('gpt-6-luna', 'INPUT_TOKENS', 'OUTPUT_TOKENS')).status).toBe(200);
   });
 
   it('an exchange rate is a positive number, else 400', async () => {
@@ -130,6 +142,21 @@ describe('a typed price', () => {
     expect(rpc).not.toHaveBeenCalled();
     expect((await call('/pricing/sell-policies', { multiplier: '4.25' })).status).toBe(200);
     expect(rpc.mock.calls.at(-1)?.[1]).toMatchObject({ p_multiplier: '4.25' });
+  });
+});
+
+describe('a body that does not read', () => {
+  it.each([
+    ['/pricing/rate-cards', { provider: '', modelKey: 'm', components: [] }, ['components', 'provider']],
+    ['/pricing/exchange-rates', { from: 'USD', to: 'IRR' }, ['rate']],
+    ['/pricing/sell-policies', {}, ['multiplier']],
+    ['/workspaces/ws-1/credit', { amount: 1, commandKey: 'cmd-123456' }, ['reason']],
+    ['/runs/run-1/refund', { amount: 1, reason: 'r' }, ['commandKey']],
+  ])('%s: a code that is text, and the fields beside it', async (path, body, fields) => {
+    const res = await call(path, body);
+    expect(res).toMatchObject({ status: 400, body: { error: 'invalid_input' } });
+    expect(Object.keys(res.body.fields).sort()).toEqual(fields);
+    expect(rpc).not.toHaveBeenCalled();
   });
 });
 

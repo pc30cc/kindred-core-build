@@ -36,9 +36,9 @@ describe('the App Store checklist\'s "Mark as done"', () => {
     expect(screen.queryByText('Mark as done')).toBeNull();
     await open('More than a repackaged website');
     fireEvent.click(await screen.findByText('Mark as done'));
-    expect(acknowledge).toHaveBeenCalledWith({ key: 'minimumFunctionality', done: true });
+    expect(acknowledge).toHaveBeenCalledWith({ key: 'minimumFunctionality', done: true }, expect.anything());
     await open('Store screenshots uploaded');
     fireEvent.click(await screen.findByText('Mark as not done'));
-    expect(acknowledge).toHaveBeenLastCalledWith({ key: 'screenshots', done: false });
+    expect(acknowledge).toHaveBeenLastCalledWith({ key: 'screenshots', done: false }, expect.anything());
   }, 15_000);
 });

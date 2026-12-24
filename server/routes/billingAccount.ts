@@ -47,6 +47,7 @@ import crypto from 'node:crypto';
 import express, { Router } from 'express';
 import { gatewayReturnsByPost } from '../services/billing/providerBinding.js';
 import { z } from 'zod';
+import { boundedRecord } from '../lib/boundedZod.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { getServiceClient } from '../supabase.js';
 import { logBillingEvent } from '../services/billing/index.js';
@@ -443,7 +444,7 @@ billingAccountRouter.get('/account/:workspaceId/payments/:paymentId', async (req
 
 // ─── Billing profile ──────────────────────────────────────────────────────
 
-const profileSchema = z.object({ profile: z.record(z.string(), z.string().max(300)) });
+const profileSchema = z.object({ profile: boundedRecord(z.string().max(300), 100) });
 
 billingAccountRouter.put('/account/:workspaceId/profile', async (req, res) => {
   const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });

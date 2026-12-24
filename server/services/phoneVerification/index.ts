@@ -201,6 +201,8 @@ export async function getStatusForActor(
       required: true,
       satisfied: true,
       canVerify: false,
+      phoneSet: state.phone !== null,
+      phoneMasked: state.phoneMasked,
       verifiedAt: state.verifiedAt,
     };
   }

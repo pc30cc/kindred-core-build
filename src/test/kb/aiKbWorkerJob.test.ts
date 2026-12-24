@@ -141,6 +141,12 @@ describe('how far one scan goes on a site', () => {
     expect(job).toMatchObject({ status: 'completed', articles_generated: 1 });
   });
 
+  it('unlimited pages, links and drafts go on over the site; a depth of 0 stays on the first page', async () => {
+    site.pages = { [HOME]: links(8, (i) => `/p-${i}`), ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`${new URL(HOME).origin}/p-${i}`, `page ${i}`])) };
+    expect((await runJob([], { maxPages: -1, maxDepth: -1, maxArticles: -1 })).job).toMatchObject({ status: 'completed', pages_crawled: 9, articles_generated: 9 });
+    expect((await runJob([], { maxPages: 5, maxDepth: 0 })).job).toMatchObject({ pages_crawled: 1 });
+  });
+
   it('files are not pages: they are not asked for', async () => {
     site.pages = { [HOME]: `${links(60, (i) => `/files/catalog-${i}.pdf`)} <img> ${links(60, (i) => `/img/${i}.JPG?v=2`)} <a href="/about">about</a>`, [ABOUT]: 'about us' };
     const { job } = await runJob([], { maxPages: 3 });

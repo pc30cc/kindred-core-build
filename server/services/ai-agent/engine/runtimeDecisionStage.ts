@@ -116,28 +116,26 @@ export async function runRuntimeDecisionStage(
     decision.action !== 'handoff' &&
     decision.action !== 'skip'
   ) {
-    (decision as any).action = 'handoff';
-    (decision as any).reason = 'human_request';
+    decision.action = 'handoff';
+    decision.reason = 'human_request';
     decisionTimeline.push(`immediate_intent_human_request:${humanRequest.reason}`);
   } else if (!operatorForcedReply && humanRequestFromTopics && !humanRequest.explicit) {
     decisionTimeline.push('human_request_topic_not_escalated');
   }
 
-  // Routing rule with action=handoff overrides the legacy decision.
-  if (mayHandOff && routingResult?.hardHandoff && decision.action !== 'skip') {
-    (decision as any).action = 'handoff';
-    (decision as any).reason = (decision as any).reason || 'routing_handoff';
-    decisionTimeline.push('routing_handoff_executed');
-  }
-  // Trigger forced handoff also overrides legacy decision.
-  if (mayHandOff && triggerForcesHandoff && decision.action !== 'skip') {
-    (decision as any).action = 'handoff';
-    (decision as any).reason = (decision as any).reason || 'trigger_handoff';
-  }
-  // Pass D — workflow handoff / stopAi can also override legacy decision.
-  if (mayHandOff && workflowHandoffExecuted && decision.action !== 'skip') {
-    (decision as any).action = 'handoff';
-    (decision as any).reason = (decision as any).reason || 'workflow_handoff';
+  // A routing rule, a trigger or a workflow that hands off overrides the
+  // decision, and the run names it (the order of `final_handoff_source`
+  // below). A request for a person stays the reason where there was one: the
+  // handoff policy counts it.
+  const automationHandoff =
+    triggerForcesHandoff ? 'trigger_handoff'
+    : workflowHandoffExecuted ? 'workflow_handoff'
+    : routingResult?.hardHandoff ? 'routing_handoff'
+    : null;
+  if (mayHandOff && automationHandoff && decision.action !== 'skip') {
+    if (decision.action !== 'handoff') decision.reason = automationHandoff;
+    decision.action = 'handoff';
+    if (routingResult?.hardHandoff) decisionTimeline.push('routing_handoff_executed');
   }
   // Pass D — workflow stopAi without handoff: short-circuit before retrieval.
   if (workflowStopAi && !workflowHandoffExecuted && decision.action !== 'skip' && decision.action !== 'handoff') {
@@ -169,7 +167,7 @@ export async function runRuntimeDecisionStage(
   const mandatoryHuman = !!routingResult?.hardHandoff || !!triggerForcesHandoff || !!workflowHandoffExecuted;
   let handoffPolicyDecision: HandoffPolicyDecision | null = null;
   let assistFirstActive = false;
-  if (decision.action === 'handoff' && (decision as any).reason === 'human_request') {
+  if (decision.action === 'handoff' && decision.reason === 'human_request') {
     const policy = resolveHandoffPolicy(settings);
     handoffPolicyDecision = decideHandoff({
       policy,
@@ -190,10 +188,10 @@ export async function runRuntimeDecisionStage(
         visitorText: question,
       });
       if (downgraded.action !== 'handoff') {
-        (decision as any).action = downgraded.action;
-        (decision as any).reason = downgraded.reason;
-        (decision as any).canAutoReply = downgraded.canAutoReply;
-        (decision as any).canSuggest = downgraded.canSuggest;
+        decision.action = downgraded.action;
+        decision.reason = downgraded.reason;
+        decision.canAutoReply = downgraded.canAutoReply;
+        decision.canSuggest = downgraded.canSuggest;
         assistFirstActive = true;
         decisionTimeline.push('handoff_assist_first');
       } else {
@@ -339,8 +337,8 @@ export async function runRuntimeDecisionStage(
           triggerForcesHandoff ? 'message_trigger'
           : workflowHandoffExecuted ? 'workflow'
           : routingResult?.hardHandoff ? 'routing_rule'
-          : (decision as any).reason === 'human_request' ? `explicit_human_request:${humanRequest.reason}`
-          : String((decision as any).reason || 'runtime_decision'),
+          : decision.reason === 'human_request' ? `explicit_human_request:${humanRequest.reason}`
+          : String(decision.reason || 'runtime_decision'),
         ...(handoffDurable ? {} : { handoff_failure: 'handoff_state_commit_failed' }),
       },
     });

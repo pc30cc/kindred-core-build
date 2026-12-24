@@ -1,9 +1,10 @@
 /**
  * Phase 8C — Platform-default role permissions for call channels.
  *
- * 4 roles (owner/admin/agent/viewer) × 8 permission keys. Each cell is
- * a switch that PUTs to /api/admin/calls/role-permissions. Workspace
- * admins can override these per-workspace via the workspace UI.
+ * Every role × permission of shared/callPermissions.ts. Each cell is a
+ * switch that PUTs to /api/admin/calls/role-permissions; a fixed cell (what
+ * the owner and admins may always do, what a viewer never can) is locked.
+ * Workspace admins can override the others via the workspace UI.
  */
 import { useEffect, useState } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
@@ -19,6 +20,7 @@ import {
 } from '@/lib/admin-calls-api';
 import { useToast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { fixedCallPermission } from '../../../../shared/callPermissions';
 
 export function RolePermissionsPanel() {
   const { t } = useTranslation();
@@ -123,6 +125,7 @@ export function RolePermissionsPanel() {
                     </td>
                     {data.roles.map((r) => {
                       const cellKey = `${r}::${p}`;
+                      const fixed = fixedCallPermission(r, p);
                       return (
                         <td
                           key={r}
@@ -131,8 +134,9 @@ export function RolePermissionsPanel() {
                         >
                           <div className="inline-flex items-center justify-center">
                             <Switch
-                              checked={data.matrix[r][p]}
-                              disabled={pending === cellKey}
+                              checked={fixed ?? data.matrix[r][p]}
+                              disabled={fixed !== null || pending === cellKey}
+                              aria-label={`${t(`admin.voiceVideo.permissions.roles.${r}` as TranslationKey)}: ${t(`admin.voiceVideo.permissions.items.${p}.label` as TranslationKey)}`}
                               onCheckedChange={(v) => void toggle(r, p, v)}
                             />
                           </div>

@@ -14,7 +14,7 @@ import { AlertTriangle, ExternalLink, Loader2, Wallet } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { useAdminAccount } from '@/lib/adminSimpleBillingApi';
+import { AdminBillingApiError, useAdminAccount } from '@/lib/adminSimpleBillingApi';
 import { useEdition } from '@/hooks/useEdition';
 import { isRialCurrency } from '../../../shared/edition';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -54,7 +54,9 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 export default function WorkspaceBillingSummary({ workspaceId }: { workspaceId: string }) {
   const { t, locale } = useTranslation();
   const edition = useEdition();
-  const { data: account, isLoading, isError } = useAdminAccount(workspaceId);
+  const { data: account, isLoading, isError, error, refetch } = useAdminAccount(workspaceId);
+  // Only the server's own word makes a workspace unknown; any other failure is a failed read.
+  const notFound = error instanceof AdminBillingApiError && (error.status === 404 || error.status === 400);
 
   const statusLabel = (status: string | null | undefined) => {
     if (!status) return t('admin.plans.statuses.none');
@@ -84,7 +86,12 @@ export default function WorkspaceBillingSummary({ workspaceId }: { workspaceId: 
         {isLoading ? (
           <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="loading" />
         ) : isError || !account ? (
-          <p className="text-xs text-destructive">{t('admin.simpleBilling.detail.notFound')}</p>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+            <p>{t(notFound ? 'admin.simpleBilling.detail.notFound' : 'admin.simpleBilling.common.loadFailed')}</p>
+            {!notFound && (
+              <Button size="sm" variant="outline" onClick={() => void refetch()}>{t('admin.simpleBilling.common.retry')}</Button>
+            )}
+          </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {!account.has_account && (

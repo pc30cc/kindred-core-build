@@ -40,3 +40,23 @@ export function htmlToPlainText(html: string): string {
 
   return out.replace(/\u00a0/g, ' ').replace(/[ \t]+$/gm, '').trim();
 }
+
+/**
+ * What stays in a mail's box once `sent`, the HTML it held, has gone out:
+ * whatever was added after it is the next mail. Words changed since stay
+ * whole: which of them went is the operator's to tell.
+ */
+export function mailTypedSince(sent: string, now: string): string {
+  const lastLine = sent.endsWith('</p>') ? sent.slice(0, -'</p>'.length) : null;
+  let rest = now;
+  if (now.startsWith(sent)) {
+    rest = now.slice(sent.length);
+  } else if (lastLine && now.startsWith(lastLine)) {
+    const added = now.slice(lastLine.length);
+    // "Monday" that became "Mondays" was changed, not added to; after a space
+    // or on an empty line a new word began.
+    const newWord = /(?:\s|&nbsp;|<p[^>]*>|<br[^>]*>)$/.test(lastLine);
+    if (newWord || !/^[\p{L}\p{N}\p{M}\p{Cf}]/u.test(added)) rest = `<p>${added.trimStart()}`;
+  }
+  return htmlToPlainText(rest) ? rest : '';
+}

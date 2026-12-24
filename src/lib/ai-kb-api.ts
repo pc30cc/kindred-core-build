@@ -185,6 +185,7 @@ export interface AiKbSourceResponse {
       maxPages: number; maxDepth: number; jobsPerMonth: number;
       maxArticles: number; maxChars: number; monthlyCredits: number;
     };
+    unlimited?: string[];
     jobs_used_this_month: number;
     can_start_job: boolean;
   };

@@ -444,8 +444,8 @@ const MOBILE_CREATIVE_KEYS = ['ads_banner', 'ads_fullscreen'] as const;
  * WebYar's) is replaced by RESPOK's default for it (the names and the
  * required privacy strings) or cleared; a language map keeps its other
  * languages, and a promotion naming WebYar is dropped whole. Identifiers are
- * never rewritten (MOBILE_PEOPLE_TEXT_KEYS). Saving the Super Admin page then
- * stores the clean values.
+ * never rewritten (MOBILE_PEOPLE_TEXT_KEYS). The row itself keeps its value
+ * until that field is saved: the Super Admin page sends only what was changed.
  */
 export function mobileSettingsForEdition(s: MobileAppSettings, edition: Edition | null): MobileAppSettings {
   if (edition !== 'international') return s;

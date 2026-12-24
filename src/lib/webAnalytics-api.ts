@@ -50,6 +50,8 @@ export interface DateRangeParams {
 export interface WebAnalyticsLimits {
   planSlug: string | null;
   planName: string | null;
+  /** The keys of `limits` the plan does not limit; their number is the most the platform does. */
+  unlimited?: string[];
   limits: { web_analytics_max_funnels: number; [key: string]: number };
 }
 

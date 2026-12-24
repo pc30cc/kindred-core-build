@@ -50,6 +50,14 @@ const { runScopeCleanupTickMock, userStorageScopesMock, resolveOwnerCdnMock, pur
 
 vi.mock('../../../server/services/realtime/memberConnections.js', () => ({ disconnectMember: disconnectMemberMock }));
 
+/** Who was taken out of their live calls, and whether their rows were still there. */
+const outOfCalls: Array<{ userId: string; workspaceId: string | null; purged: boolean }> = [];
+vi.mock('../../../server/services/calls/memberCalls.js', () => ({
+  takeMemberOutOfCalls: async (_config: unknown, userId: string, workspaceId: string | null) => {
+    outOfCalls.push({ userId, workspaceId, purged: rpcCalls.some((c) => c.fn === 'admin_delete_user') });
+  },
+}));
+
 vi.mock('../../../server/services/cdn/ownerPurge.js', () => ({
   resolveOwnerCdn: resolveOwnerCdnMock,
   purgeOwnerFromCdn: purgeOwnerFromCdnMock,
@@ -264,6 +272,7 @@ beforeEach(async () => {
     { name: 'privacy_export', resolve: async () => ({ configured: false, reason: 'not configured in this test' }) },
   ]);
   vi.mocked(console.warn).mockClear();
+  outOfCalls.length = 0;
   // Fresh module instance per test: the module's `started` singleton guard
   // would otherwise make every startUserDeletionWorker() call after the
   // first a silent no-op.
@@ -580,6 +589,8 @@ describe('purging_user (via a single tick) — multi-provider storage_scopes cle
     expect(currentJobRow().purge_result).toEqual(purged);
     // The workspaces they were in hear that a seat is free (413).
     expect(seatFree).toEqual(['ws-left']);
+    // Their calls end while the rows that name them are still there.
+    expect(outOfCalls).toEqual([{ userId: USER_A, workspaceId: null, purged: false }]);
     expect(currentJobRow().completed_at).toBeTruthy();
     expect((currentJobRow().storage_scopes as Record<string, unknown>).default).toEqual({ status: 'done', verified: true });
   });

@@ -44,6 +44,8 @@ export class FakeDb {
   tables: Record<string, Row[]> = {};
   /** Every RPC call, in order. */
   rpcs: Array<{ name: string; args: Record<string, unknown> }> = [];
+  /** Updates of a table that fail before one goes through. */
+  failUpdates: Record<string, number> = {};
   private clock = Date.parse('2026-09-30T10:00:00.000Z');
   private threadNumber = 1000;
 
@@ -207,6 +209,10 @@ class Query implements PromiseLike<Result> {
         return this.returning ? this.shape(created) : { data: null, error: null };
       }
       case 'update': {
+        if (this.db.failUpdates[this.name]) {
+          this.db.failUpdates[this.name] -= 1;
+          return { data: null, error: { message: `${this.name} unavailable` } };
+        }
         const rows = this.matching();
         for (const row of rows) {
           const next = { ...row, ...(this.payload as Row) };

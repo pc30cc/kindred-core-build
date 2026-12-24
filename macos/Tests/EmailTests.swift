@@ -138,10 +138,33 @@ final class EmailTests: XCTestCase {
         drafts.keep(reply("hello "), for: "t1")
         drafts.sent(reply("hello"), in: "t1")
         XCTAssertNil(drafts.take("t1"))
-        // Changed since it was sent: that is a new one.
-        drafts.keep(reply("hello again"), for: "t1")
-        drafts.sent(reply("hello"), in: "t1")
-        XCTAssertEqual(drafts.take("t1")?.text, "hello again")
+        // What was written after it is a new one; words changed since stay whole.
+        for (now, left) in [("hello again", "again"), ("hellos", "hellos"), ("thanks", "thanks")] {
+            drafts.keep(reply(now), for: "t1")
+            drafts.sent(reply("hello"), in: "t1")
+            XCTAssertEqual(drafts.take("t1")?.text, left)
+        }
+    }
+
+    func testWhatWasAddedWhileAMailWasOnItsWayIsTheNextOne() {
+        let file = OutgoingAttachment(name: "a.txt", mime: "text/plain", size: 1)
+        let second = OutgoingAttachment(name: "b.txt", mime: "text/plain", size: 1)
+        let left = reply("hello\n\nand this", files: [file, second]).added(since: reply("hello ", files: [file]))
+        XCTAssertEqual(left.text, "and this")
+        XCTAssertEqual(left.attachments, [second])
+        XCTAssertTrue(reply("hello", files: [file]).added(since: reply("hello", files: [file])).isEmpty)
+
+        let sent = NewMailDraft(to: "a@x.example", subject: "Offer", text: "hello", files: [file])
+        XCTAssertNil(sent.added(since: sent))
+        var now = sent
+        now.text = "hello there"
+        XCTAssertEqual(now.added(since: sent)?.text, "there")
+        XCTAssertEqual(now.added(since: sent)?.files, [])
+        // For someone else by then: a mail of its own, with all it holds.
+        now = sent
+        now.to = "b@x.example"
+        XCTAssertEqual(now.added(since: sent)?.text, "hello")
+        XCTAssertEqual(now.added(since: sent)?.files, [file])
     }
 
     func testAReplyThatFailedComesBackUnlessANewerOneIsThere() {

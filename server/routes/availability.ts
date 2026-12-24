@@ -16,6 +16,7 @@
 
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
@@ -201,7 +202,7 @@ const intervalSchema = z.object({
  */
 const daySchema = z.object({
   enabled: z.boolean(),
-  intervals: z.array(intervalSchema).max(8),
+  intervals: boundedArray(intervalSchema, 8),
 }).superRefine((day, ctx) => {
   if (!day.enabled) return;
   const minutes = (time: string) => {

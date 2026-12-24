@@ -87,6 +87,13 @@ describe('workspace snapshot cache', () => {
     }
   });
 
+  it('the page is told of an AI nudge that goes on during a conversation only when the workspace chose so', async () => {
+    expect((await getWorkspaceWidgetSnapshot(config, WS)).aiProactive).toEqual({ enabled: true, mode: 'balanced' });
+    freshDb((t) => { t.widget_ai_nudge_settings[0].stop_after_conversation = false; });
+    await resetAll();
+    expect((await getWorkspaceWidgetSnapshot(config, WS)).aiProactive).toEqual({ enabled: true, mode: 'balanced', duringConversation: true });
+  });
+
   it('keys are case-blind and per workspace (no cross-workspace leakage)', async () => {
     const a = await getWorkspaceWidgetSnapshot(config, WS);
     holder.db.resetCalls();

@@ -5,9 +5,13 @@
  * known phrases (exact match, prefix match for "X: " style messages, and
  * simple template patterns) into the active UI locale before displaying.
  * Import `toast` from here instead of from 'sonner'.
+ *
+ * `toast.error` also never prints a code, the status of an answer, a JSON
+ * body or what the browser or the database said: src/lib/errorText.ts.
  */
 import { toast as sonnerToast } from 'sonner';
 import { getStoredLocale } from '@/i18n';
+import { errorToastWords } from '@/lib/errorText';
 import type { Locale } from '@/i18n/config';
 
 type Dict = Record<string, { fa: string; tr: string }>;
@@ -134,11 +138,17 @@ function wrap<F extends (...args: any[]) => any>(fn: F): F {
     fn(translate(message) as never, localizeOptions(opts) as never)) as F;
 }
 
+const error = ((message: unknown, opts?: { description?: unknown }) => {
+  const words = errorToastWords(message, opts?.description);
+  const options = words.description === opts?.description ? opts : { ...opts, description: words.description };
+  return sonnerToast.error(translate(words.title) as never, localizeOptions(options) as never);
+}) as typeof sonnerToast.error;
+
 const base = wrap(sonnerToast as unknown as (...a: any[]) => any);
 
 export const toast = Object.assign(base, sonnerToast, {
   success: wrap(sonnerToast.success),
-  error: wrap(sonnerToast.error),
+  error,
   info: wrap(sonnerToast.info),
   warning: wrap(sonnerToast.warning),
   message: wrap(sonnerToast.message),

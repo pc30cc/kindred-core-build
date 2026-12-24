@@ -18,6 +18,7 @@ import { requireModule } from '../../middleware/featureGating.js';
 import { getSourceHealth, type HealthSourceType } from '../../services/ai-agent/sourceHealth.js';
 import { syncKnowledgeSource, rebuildWorkspaceIndex, getKnowledgeIndexStatus } from '../../services/ai-agent/knowledgeIndex/sync.js';
 import { enqueueKnowledgeBaseCatchup } from '../../services/ai-agent/knowledgeIndex/kbEvents.js';
+import type { IndexSourceResult } from '../../services/ai-agent/knowledgeIndex/indexer.js';
 import { buildTrainOverview, listChunks, rebuildSingleSource } from '../../services/ai-agent/train.js';
 import { resolveAiAgentDataLimits, countSourceJobsThisMonth } from '../../services/ai-agent/limits.js';
 import { queueWebsiteCrawl, cancelSourceSyncJob, type QueuedWebsiteCrawl } from '../../services/ai-agent/sourceJobs.js';
@@ -31,6 +32,7 @@ import {
   IngestError,
 } from '../../services/ai-agent/files/fileIngestion.js';
 import { SUPPORTED_MIMES, isSupportedMime } from '../../services/ai-agent/files/parsers.js';
+import { underPlanLimit } from '../../../shared/planLimits.js';
 import { authorizeMember, authorizeOwnerOrAdmin, isOwnerOrAdmin, requireWorkspace } from './shared.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 import { errorMessage } from '../../lib/errorMessage.js';
@@ -337,9 +339,10 @@ knowledgeRouter.post('/knowledge-index/rebuild', async (req: Request, res: Respo
     return res.status(403).json({ error: 'owner_or_admin_required' });
   }
   try {
-    const summary = await rebuildWorkspaceIndex(config, workspaceId);
-    // What it could not finish (its budget, a provider that is down) is gone
-    // on with by the worker.
+    const summary = await rebuildWorkspaceIndex(config, workspaceId, { embedStored: false });
+    // What it could not finish (its budget, a provider that is down), and what
+    // files, websites and learned answers still lack, is gone on with by the
+    // worker.
     if (!summary.ok || summary.embeddingsPending > 0) await enqueueKnowledgeBaseCatchup(config, workspaceId);
     return res.json(summary);
   } catch (err) {
@@ -602,6 +605,7 @@ knowledgeRouter.patch('/learning-candidates/:id', async (req: Request, res: Resp
       markReindexed: true,
     });
     if (!indexed) return res.status(500).json({ error: 'index_failed' });
+    if (indexed.embeddingFailures > 0) await enqueueKnowledgeBaseCatchup(config, cand.workspace_id);
   }
   const { data, error } = await sb.from('ai_agent_learning_candidates').update(patch).eq('id', req.params.id).select('*').single();
   if (error) return res.status(500).json({ error: error.message });
@@ -666,6 +670,8 @@ knowledgeRouter.post('/learning-candidates/:id/approve', async (req: Request, re
     metadata: { ...(cand.metadata || {}), approved_by: auth.userId, approved_at: nowIso },
   });
   if (!saved) return res.status(500).json({ error: 'candidate_update_failed' });
+  // Only now: the worker's pass gives an approved answer its vector.
+  if (indexed.embeddingFailures > 0) await enqueueKnowledgeBaseCatchup(config, cand.workspace_id);
   return res.json({ ok: true, candidate_id: cand.id });
 });
 
@@ -747,7 +753,7 @@ async function updateCandidate(config: ServerConfig, id: string, patch: Record<s
 
 // Shared helper: (re)index a learned_qna chunk for an approved candidate. The
 // answer is one chunk, written over the one it has, so a failed write leaves
-// that one in place. False when the index was not written.
+// that one in place. Null when the index was not written.
 async function reindexLearnedCandidate(
   config: ServerConfig,
   args: {
@@ -759,7 +765,7 @@ async function reindexLearnedCandidate(
     actorId: string | null;
     markReindexed?: boolean;
   },
-): Promise<boolean> {
+): Promise<IndexSourceResult | null> {
   try {
     const { indexSource, getEmbedderForWorkspace } = await import('../../services/ai-agent/knowledgeIndex/indexer.js');
     const { chunkQna } = await import('../../services/ai-agent/knowledgeIndex/chunker.js');
@@ -777,10 +783,10 @@ async function reindexLearnedCandidate(
         reindexed_at: args.markReindexed ? new Date().toISOString() : undefined,
       },
     }, embedder);
-    return result.ok;
+    return result.ok ? result : null;
   } catch (err) {
     console.warn('[learning-candidates] reindex failed:', errorMessage(err));
-    return false;
+    return null;
   }
 }
 
@@ -1026,8 +1032,8 @@ const websiteCreateSchema = z.object({
   workspaceId: z.string().uuid(),
   name: z.string().min(1).max(160).optional(),
   base_url: z.string().url().max(2048).optional(),
-  include_rules: z.array(z.string().max(500)).max(50).optional(),
-  exclude_rules: z.array(z.string().max(500)).max(50).optional(),
+  include_rules: boundedArray(z.string().max(500), 50).optional(),
+  exclude_rules: boundedArray(z.string().max(500), 50).optional(),
   crawl_depth: z.number().int().min(1).max(5).default(2),
   max_pages: z.number().int().min(1).max(5000).default(50),
   refresh_interval: z.enum(['manual','daily','weekly','monthly']).default('manual'),
@@ -1074,8 +1080,8 @@ knowledgeRouter.post('/data-sources/website', async (req: Request, res: Response
 
   // Cap user input by plan limits at create time.
   const { limits } = await resolveAiAgentDataLimits(config, workspaceId);
-  const cappedMaxPages = Math.min(max_pages, limits.ai_kb_max_pages);
-  const cappedDepth = Math.min(crawl_depth, limits.ai_kb_max_depth);
+  const cappedMaxPages = underPlanLimit(max_pages, limits.ai_kb_max_pages);
+  const cappedDepth = underPlanLimit(crawl_depth, limits.ai_kb_max_depth);
 
   const { data, error } = await sb
     .from('ai_data_sources')
@@ -1101,8 +1107,8 @@ const dataSourcePatchSchema = z.object({
   name: z.string().min(1).max(160).optional(),
   // Pause and resume. The worker sets syncing and failed; DELETE deletes.
   status: z.enum(['active','paused']).optional(),
-  include_rules: z.array(z.string().max(500)).max(50).optional(),
-  exclude_rules: z.array(z.string().max(500)).max(50).optional(),
+  include_rules: boundedArray(z.string().max(500), 50).optional(),
+  exclude_rules: boundedArray(z.string().max(500), 50).optional(),
   crawl_depth: z.number().int().min(1).max(5).optional(),
   max_pages: z.number().int().min(1).max(5000).optional(),
   refresh_interval: z.enum(['manual','daily','weekly','monthly']).optional(),
@@ -1124,8 +1130,8 @@ knowledgeRouter.patch('/data-sources/:id', async (req: Request, res: Response) =
   const patch: Record<string, unknown> = { ...parsed.data };
   if (patch.crawl_depth !== undefined || patch.max_pages !== undefined) {
     const { limits } = await resolveAiAgentDataLimits(config, existing.workspace_id);
-    if (patch.crawl_depth !== undefined) patch.crawl_depth = Math.min(Number(patch.crawl_depth), limits.ai_kb_max_depth);
-    if (patch.max_pages !== undefined) patch.max_pages = Math.min(Number(patch.max_pages), limits.ai_kb_max_pages);
+    if (patch.crawl_depth !== undefined) patch.crawl_depth = underPlanLimit(Number(patch.crawl_depth), limits.ai_kb_max_depth);
+    if (patch.max_pages !== undefined) patch.max_pages = underPlanLimit(Number(patch.max_pages), limits.ai_kb_max_pages);
   }
   const { data, error } = await sb
     .from('ai_data_sources')
@@ -1504,6 +1510,7 @@ knowledgeRouter.get('/files/limits', async (req: Request, res: Response) => {
     .neq('status', 'deleted');
   return res.json({
     maxFiles: limits.maxFiles,
+    maxFilesUnlimited: limits.maxFilesUnlimited,
     maxFileSizeMB: limits.maxFileSizeMB,
     effectiveMaxFileSizeMB: limits.effectiveMaxFileSizeMB,
     storageProvider: limits.storageProvider,

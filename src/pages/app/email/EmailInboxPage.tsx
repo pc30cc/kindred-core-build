@@ -38,7 +38,7 @@ import {
 import { useAuth } from '@/features/auth/AuthContext';
 import { emailCacheScope, clearWorkspaceEmailCache } from '@/lib/emailCache';
 import { API_BASE } from '@/lib/apiBase';
-import { htmlToPlainText } from '@/lib/emailText';
+import { htmlToPlainText, mailTypedSince } from '@/lib/emailText';
 import { parseAddress, replyRecipients } from '@/lib/emailReply';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -364,6 +364,9 @@ function ReplyComposer({
   }, [isArt, open]);
 
   const plainText = useMemo(() => htmlToPlainText(html), [html]);
+  // What the box holds now, for a send that ends after more was written in it.
+  const written = useRef({ html, attachments });
+  useEffect(() => { written.current = { html, attachments }; }, [html, attachments]);
 
   const handleFiles = async (files: File[]) => {
     if (!files.length) return;
@@ -410,9 +413,13 @@ function ReplyComposer({
           })),
         ),
       });
-      setHtml('');
-      setAttachments([]);
-      setOpen(false);
+      // Only what went leaves the box: what was written or attached while it
+      // was on its way is the next reply.
+      const next = mailTypedSince(html, written.current.html);
+      const files = written.current.attachments.filter((a) => !attachments.includes(a));
+      setHtml(next);
+      setAttachments(files);
+      if (!next && !files.length) setOpen(false);
       requestIdRef.current = crypto.randomUUID();
       toast({ title: t('emailInbox.sent') });
     } catch (err) {
@@ -546,6 +553,10 @@ function bodyHtml(m: EmailMessageView, t: (k: string) => string): string {
   if (m.attachments.length) {
     parts.push('<div class="files">');
     for (const a of m.attachments) {
+      if (a.missing) {
+        parts.push(`<span class="file" dir="auto">📎 ${escapeHtml(a.filename)}</span>`);
+        continue;
+      }
       parts.push(`<a class="file" dir="auto" href="${escapeHtml(attachmentHref(a))}">📎 ${escapeHtml(a.filename || t('emailInbox.attach'))}</a>`);
     }
     parts.push('</div>');
@@ -917,6 +928,9 @@ function ComposeDialog({ workspaceId, scope, mailbox, open, onOpenChange }: { wo
 
   const plainText = useMemo(() => htmlToPlainText(html), [html]);
   const toList = useMemo(() => to.split(',').map((s) => s.trim()).filter(Boolean), [to]);
+  // What the dialog holds now, for a send that ends after more was written in it.
+  const written = useRef({ to, subject, html });
+  useEffect(() => { written.current = { to, subject, html }; }, [to, subject, html]);
 
   const handleSend = async () => {
     if (!toList.length || !plainText || sendEmailMutation.isPending) return;
@@ -929,8 +943,15 @@ function ComposeDialog({ workspaceId, scope, mailbox, open, onOpenChange }: { wo
         htmlBody: html,
       });
       requestIdRef.current = crypto.randomUUID();
-      setTo(''); setSubject(''); setHtml('');
-      onOpenChange(false);
+      // Only the mail that went leaves the dialog: what was written while it
+      // was on its way stays, with whom it is to.
+      const now = written.current;
+      const next = mailTypedSince(html, now.html);
+      setHtml(next);
+      if (!next && now.to === to && now.subject === subject) {
+        setTo(''); setSubject('');
+        onOpenChange(false);
+      }
       toast({ title: t('emailInbox.sent') });
     } catch (err) {
       toast({ title: t('emailInbox.sendFailed'), description: err instanceof Error ? err.message : undefined, variant: 'destructive' });

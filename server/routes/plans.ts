@@ -31,7 +31,7 @@ import { authorizeWorkspaceAccess, requirePlatformAdmin } from '../lib/workspace
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { entitlementsForEdition, isChannelAllowedInEdition, isCurrencyAllowedInEdition, type Edition } from '../../shared/edition.js';
 import { PLAN_RETENTION_DAYS } from '../../shared/simpleBillingAdmin.js';
-import { FALLBACK_CONVERSATION_BASIS, aiCreditOf, planAiAllowance } from '../../shared/planLimits.js';
+import { AI_CREDIT_LIMIT_KEY, AI_CREDIT_NOT_UNLIMITED, FALLBACK_CONVERSATION_BASIS, aiCreditOf, planAiAllowance } from '../../shared/planLimits.js';
 import { publicConversationBasis } from '../services/ai/conversationPricing.js';
 import { PLAN_COLUMNS_305, PRICING_GROUPS, pricingGroupOf } from '../../shared/pricingGroup.js';
 import {
@@ -1053,6 +1053,7 @@ plansRouter.post('/admin/overrides/limit', async (req, res) => {
   if (cap.workspaceOverridable === false) {
     return res.status(400).json({ error: `Limit '${limitKey}' is not workspace-overridable` });
   }
+  if (limitKey === AI_CREDIT_LIMIT_KEY && limitValue < 0) return res.status(400).json({ error: AI_CREDIT_NOT_UNLIMITED });
   // -1 means unlimited; otherwise must be >= 0.
   if (limitValue < -1) return res.status(400).json({ error: 'limitValue must be -1 (unlimited) or >= 0' });
 

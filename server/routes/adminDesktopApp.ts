@@ -17,6 +17,7 @@
 import { Router } from 'express';
 import type { Request } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
@@ -191,14 +192,13 @@ const localeMap = z
 export const campaignSchema = z.object({
   kind: z.enum(['ad', 'announcement']),
   name: optionalText(CAMPAIGN_LIMITS.name).transform((v) => v ?? ''),
-  placements: z.array(z.enum(DESKTOP_PLACEMENTS)).min(1, 'choose at least one placement'),
+  placements: boundedArray(z.enum(DESKTOP_PLACEMENTS), DESKTOP_PLACEMENTS.length)
+    .refine((v) => v.length > 0, 'choose at least one placement'),
   /// Which desktop apps show it; empty means both.
-  platforms: z
-    .array(z.enum(DESKTOP_PLATFORMS))
-    .max(DESKTOP_PLATFORMS.length)
+  platforms: boundedArray(z.enum(DESKTOP_PLATFORMS), DESKTOP_PLATFORMS.length)
     .default([])
     .transform((list) => [...new Set(list)]),
-  target_plans: z.array(z.string().trim().min(1).max(80)).max(50).default([]),
+  target_plans: boundedArray(z.string().trim().min(1).max(80), 50).default([]),
   text: localeMap,
   image_url: OPTIONAL_HTTPS.optional(),
   cta_url: OPTIONAL_HTTPS.optional(),
@@ -338,7 +338,7 @@ const broadcastSchema = z.object({
   severity: z.enum(CAMPAIGN_SEVERITIES).default('info'),
   url: OPTIONAL_HTTPS.optional(),
   /// Which desktop apps receive it; empty means both.
-  platforms: z.array(z.enum(DESKTOP_PLATFORMS)).max(DESKTOP_PLATFORMS.length).default([]),
+  platforms: boundedArray(z.enum(DESKTOP_PLATFORMS), DESKTOP_PLATFORMS.length).default([]),
 });
 
 adminDesktopAppRouter.post('/broadcasts', async (req, res) => {

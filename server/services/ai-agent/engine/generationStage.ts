@@ -34,7 +34,7 @@ import {
   createRealActionRunner, createConversationIdempotencyStore, readExecutedActionKeys,
   wantsBusinessHours, renderToolResults, businessHoursToolResult, BUSINESS_HOURS_DIRECTIVE, type GateContext,
 } from '../actions/index.js';
-import { resolveHandoffAckMessage, pickActionNotDone, pickHandoffAck, ownerFallbackMessage } from './helpers.js';
+import { resolveHandoffAckMessage, pickActionNotDone, pickHandoffAck, ownerFallbackMessage, undeliveredReplyOutcome } from './helpers.js';
 import { runCommerceToolStage } from '../commerce-tools/runner.js';
 import { runWhmcsToolStage, hasWhmcsData, intentForAccountData, type WhmcsStageResult } from '../commerce-tools/whmcsRunner.js';
 import { listWorkspaceConnections, selectConnection } from '../../commerce/connectionSelection.js';
@@ -800,17 +800,19 @@ export async function runGenerationStage(
   const freshPost = await checkFresh('post_generation');
   if (!freshPost.fresh) {
     decisionTimeline.push(`stale_${freshPost.reason}`);
+    const outcome = undeliveredReplyOutcome(freshPost.reason, {
+      modelHandedOff: actionHandoffExecuted, canAutoReply: decision.canAutoReply,
+    });
     const runId = await logRun(config, {
       workspaceId, conversationId, visitorMessageId,
-      runType: decision.canAutoReply ? 'auto_reply' : 'suggestion', mode: settings.mode, status: 'skipped',
+      ...outcome.row, mode: settings.mode,
       inputText: question, outputText: aiResult.text,
-      skipReason: `stale_${freshPost.reason || 'superseded'}`,
       provider: aiResult.provider, model: aiResult.model,
       kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
       confidence: strategy.confidence,
-      metadata: { ...baseRuntimeMeta(), ...vnextMeta, ...freshnessMeta(freshPost), locale, language: languageMeta },
+      metadata: { ...baseRuntimeMeta(), ...vnextMeta, ...freshnessMeta(freshPost), ...outcome.metadata, locale, language: languageMeta },
     });
-    return { terminal: { ran: false, action: 'skipped', reason: `stale_${freshPost.reason || 'superseded'}`, runId } };
+    return { terminal: { ...outcome.result, runId } };
   }
 
   // Clarifying questions can legitimately be short / "I'm not sure".

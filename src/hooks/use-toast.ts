@@ -1,6 +1,7 @@
 import * as React from "react";
 
 import type { ToastActionElement, ToastProps } from "@/components/ui/toast";
+import { errorToastWords } from "@/lib/errorText";
 
 const TOAST_LIMIT = 1;
 const TOAST_REMOVE_DELAY = 1000000;
@@ -134,20 +135,26 @@ function dispatch(action: Action) {
 
 type Toast = Omit<ToasterToast, "id">;
 
+/** An error toast never prints a code or a machine's words: src/lib/errorText.ts. */
+function inWords<T extends Partial<ToasterToast>>(props: T): T {
+  if (props.variant !== "destructive") return props;
+  return { ...props, ...errorToastWords(props.title, props.description) };
+}
+
 function toast({ ...props }: Toast) {
   const id = genId();
 
   const update = (props: ToasterToast) =>
     dispatch({
       type: "UPDATE_TOAST",
-      toast: { ...props, id },
+      toast: { ...inWords(props), id },
     });
   const dismiss = () => dispatch({ type: "DISMISS_TOAST", toastId: id });
 
   dispatch({
     type: "ADD_TOAST",
     toast: {
-      ...props,
+      ...inWords(props),
       id,
       open: true,
       onOpenChange: (open) => {

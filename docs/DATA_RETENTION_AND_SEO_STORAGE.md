@@ -44,7 +44,8 @@ product retention behaviour is defined.
   no blind `DELETE`;
 - idempotent: re-running after a failure simply continues from the remaining
   expired rows; a crashed run leaves a `running` row that the next pass closes;
-- `dryRun` counts via `data_retention_count_expired()` and deletes nothing;
+- `dryRun` counts via `data_retention_count_expired()`, for a policy that is off
+  too, and deletes nothing;
 - `archive_then_delete` without a registered archive adapter finishes `partial`
   with `archive_adapter_unavailable` and deletes nothing.
 

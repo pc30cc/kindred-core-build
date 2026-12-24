@@ -13,6 +13,7 @@ import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
 import { getCrawlPages, getCrawlLinks } from './canonicalRepository.js';
 import { resolveSeoLimits } from './limits.js';
 import { startSeoRun } from './startRun.js';
+import { readCountedPage } from '../../lib/pageParams.js';
 
 export const SEO_CRAWLER_USER_AGENT = process.env.SEO_CRAWLER_USER_AGENT || 'KindredSeoBot/1.0 (+self-hosted)';
 
@@ -135,13 +136,12 @@ export async function listCrawlsForSite(
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100);
   const offset = Math.max(opts.offset ?? 0, 0);
-  const { data, count, error } = await sb
+  const { data, count, error } = await readCountedPage(sb
     .from('seo_crawls')
     .select('*', { count: 'exact' })
     .eq('workspace_id', workspaceId)
     .eq('website_id', siteId)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
+    .order('created_at', { ascending: false }), offset, limit);
   if (error) throw new Error(`list_crawls_failed: ${error.message}`);
   return { crawls: (data || []) as SeoCrawlRow[], total: count || 0 };
 }
@@ -250,11 +250,10 @@ export async function getIssueAffectedUrls(config: ServerConfig, workspaceId: st
   const offset = Math.max(opts.offset ?? 0, 0);
   const { data: issue } = await sb.from('seo_issues').select('id').eq('id', issueId).eq('crawl_id', crawlId).eq('workspace_id', workspaceId).maybeSingle();
   if (!issue) return { urls: [], total: 0 };
-  const { data, count, error } = await sb
+  const { data, count, error } = await readCountedPage(sb
     .from('seo_issue_pages')
     .select('url, page_id', { count: 'exact' })
-    .eq('issue_id', issueId)
-    .range(offset, offset + limit - 1);
+    .eq('issue_id', issueId), offset, limit);
   if (error) throw new Error(`list_issue_pages_failed: ${error.message}`);
   return { urls: data || [], total: count || 0 };
 }

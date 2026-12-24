@@ -28,7 +28,7 @@ import { executeAICompletion, resolveAIConfig } from '../../server/services/ai/i
 import { logGateBypass } from '../../server/middleware/adminBypass.js';
 import { isAllowanceExhausted } from '../../server/services/ai-billing/errors.js';
 import { DbJobQueueProvider } from '../../server/services/ai-kb/queue.js';
-import type { AiKbJobRow } from '../../server/services/ai-kb/types.js';
+import type { AiKbJobRow, PlanSnapshot } from '../../server/services/ai-kb/types.js';
 import { envFlagEnabled, type ServerConfig } from '../../server/config.js';
 import { selfHostBillingUnlimited } from '../../server/lib/selfHostMode.js';
 import { aiKbFailure, type AiKbPublicErrorCode } from '../../server/services/ai-kb/dto.js';
@@ -40,6 +40,8 @@ import { intFromEnv } from '../../server/services/jobs/idleBackoff.js';
 import { normalizeHostname } from '../../shared/net/hostGuard.js';
 import { attributesOf, elements, removeElements, splitPage, startTags, stripTags } from '../../shared/markupScan.js';
 import { cutText } from '../../shared/cutText.js';
+import { limitOrCeiling } from '../../shared/planLimits.js';
+import { UNLIMITED_IS } from '../../server/services/billing/servicePlanLimits.js';
 
 const TIMEOUT_MS = parseInt(process.env.CRAWLER_TIMEOUT_MS || '15000', 10);
 const MAX_BYTES = parseInt(process.env.CRAWLER_MAX_BYTES || '2000000', 10); // 2 MB
@@ -169,7 +171,7 @@ export async function fetchPage(
     ok: true,
     status: result.status,
     html: result.html,
-    bytes: Buffer.byteLength(result.html, 'utf8'),
+    bytes: result.bytes,
     finalUrl: result.finalUrl,
   };
 }
@@ -491,7 +493,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     pluginSecretsMasterKey: process.env.PLUGIN_SECRETS_MASTER_KEY || undefined,
   };
   const jobQueue = new DbJobQueueProvider(sb);
-  const snap = job.plan_snapshot || {};
+  const snap: Partial<PlanSnapshot> = job.plan_snapshot || {};
   const root = String(job.source_domain).toLowerCase();
   const seedUrl = `https://${root}/`;
 
@@ -513,8 +515,9 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
   // BFS crawl
   const crawlQueue: Array<{ url: string; depth: number }> = [{ url: seedUrl, depth: 0 }];
   const fetched: Array<{ url: string; title: string; text: string }> = [];
-  const maxPages = Math.max(1, snap.maxPages || 3);
-  const maxDepth = Math.max(0, snap.maxDepth || 1);
+  // A job queued before the limits were resolved to numbers may still say -1 (unlimited).
+  const maxPages = Math.max(1, limitOrCeiling(snap.maxPages ?? 3, UNLIMITED_IS.ai_kb_max_pages));
+  const maxDepth = limitOrCeiling(snap.maxDepth ?? 1, UNLIMITED_IS.ai_kb_max_depth);
   /** Every page queued so far (pageKey), each once: never more than maxTries, so the scan ends. */
   const known = new Set<string>([pageKey(seedUrl)]);
   const maxTries = Math.max(CRAWL_MIN_TRIES, maxPages * CRAWL_TRIES_PER_PAGE);
@@ -600,7 +603,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
 
   // ── Crawl-only test job: maxArticles explicitly 0 → no generation. ──
   // Preserve explicit zero (Math.max(1, 0||3) was wrong).
-  const maxArticles = typeof snap.maxArticles === 'number' ? snap.maxArticles : 3;
+  const maxArticles = limitOrCeiling(typeof snap.maxArticles === 'number' ? snap.maxArticles : 3, UNLIMITED_IS.ai_kb_max_articles);
 
   if (maxArticles === 0) {
     await jobQueue.updateJob(job.id, {
@@ -828,7 +831,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     await jobQueue.updateJob(job.id, {
       articles_generated: articlesGenerated,
       credits_used: creditsUsed,
-      progress: Math.min(95, 55 + Math.floor((articlesGenerated / maxArticles) * 40)),
+      progress: Math.min(95, 55 + Math.floor((articlesGenerated / Math.min(maxArticles, fetched.length)) * 40)),
     });
     await sb.from('ai_kb_usage').insert({
       workspace_id: job.workspace_id, job_id: job.id, generated_article_id: ins?.id || null,

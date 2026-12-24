@@ -211,7 +211,7 @@ export default function KnowledgeFilesTab() {
       {limits && (
         <Card>
           <CardContent className="p-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
-            <div><span className="text-muted-foreground">{tr('stat.files', 'Files')}:</span> <strong>{limits.used}/{limits.maxFiles}</strong></div>
+            <div><span className="text-muted-foreground">{tr('stat.files', 'Files')}:</span> <strong>{limits.used}/{limits.maxFilesUnlimited ? t('aiAgent.kbBuilder.plan.unlimited') : limits.maxFiles}</strong></div>
             <div><span className="text-muted-foreground">{tr('stat.maxSize', 'Max size')}:</span> <strong>{limits.effectiveMaxFileSizeMB} MB</strong></div>
             <div><span className="text-muted-foreground">{tr('stat.storageProvider', 'Storage provider')}:</span> <strong>{limits.storageProvider || tr('stat.notConfigured', 'not configured')}</strong></div>
             {limits.storageReady

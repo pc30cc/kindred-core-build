@@ -98,7 +98,7 @@ const RECORDING_REASONS = [
 const RECORDING_ERRORS = [
   'recording_disabled', 'recording_consent_missing', 'provider_not_supported',
   'provider_not_configured', 'room_not_ready', 'recording_not_active',
-  'recording_finalizing', 'recording_count_limit_reached',
+  'recording_finalizing', 'call_permission_denied', 'recording_count_limit_reached',
   'recording_storage_limit_reached',
 ];
 

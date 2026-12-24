@@ -85,7 +85,7 @@ async function loadServerFrequencyState(
     const sb = getServiceClient(config);
     const since = new Date(Date.now() - 24 * 3600_000).toISOString();
     const { data: nudges, error } = await sb
-      .from('widget_ai_nudges' as any)
+      .from('widget_ai_nudges')
       .select('id, topic, status, created_at, shown_at, page_path')
       .eq('workspace_id', workspaceId)
       .eq('session_key', trustedSessionKey)
@@ -311,13 +311,13 @@ export async function evaluateAiProactiveNudge(
     try {
       const sb = getServiceClient(config);
       const { data: existing } = await sb
-        .from('widget_ai_nudges' as any)
+        .from('widget_ai_nudges')
         .select('id, message, topic, cta_label, cta_action, cta_url')
         .eq('workspace_id', workspaceId)
         .eq('evaluation_id', evaluationId)
         .maybeSingle();
       if (existing) {
-        const row = existing as any;
+        const row = existing;
         return {
           decision: 'show',
           nudgeId: row.id,
@@ -397,7 +397,7 @@ export async function evaluateAiProactiveNudge(
         candidates: routeEntriesOf(aiConfig).slice(1).map((e) => ({ provider: e.provider, model: e.model })),
       },
     });
-  } catch (err: any) {
+  } catch (err) {
     if (isAllowanceExhausted(err)) {
       emitMetric(config, { metric: 'ai_nudge.billing_denied', workspaceId, source: 'widget' });
     } else {
@@ -427,8 +427,8 @@ export async function evaluateAiProactiveNudge(
       runCtx ?? undefined,
     );
     raw = response.text || '';
-  } catch (err: any) {
-    const msg = String(err?.message || '');
+  } catch (err) {
+    const msg = String((err as Error)?.message || '');
     if (isAllowanceExhausted(err) || /allowance_exhausted|insufficient|budget/i.test(msg)) {
       emitMetric(config, { metric: 'ai_nudge.billing_denied', workspaceId, source: 'widget' });
     } else if (/runtime_not_configured|runtime_unreachable|no_provider_configured|provider_error/i.test(msg)) {
@@ -478,7 +478,7 @@ export async function evaluateAiProactiveNudge(
   try {
     const sb = getServiceClient(config);
     const { data: inserted, error: insertError } = await sb
-      .from('widget_ai_nudges' as any)
+      .from('widget_ai_nudges')
       .insert({
         workspace_id: workspaceId,
         visitor_id: input.visitorId,
@@ -504,15 +504,15 @@ export async function evaluateAiProactiveNudge(
       // top of the acquisition RPC's own guarantee). Treat it exactly like
       // a replay: fetch and return the row that actually won, never a
       // visitor-facing error, and never execute AI again for it.
-      if ((insertError as any).code === '23505') {
+      if (insertError.code === '23505') {
         const { data: existing } = await sb
-          .from('widget_ai_nudges' as any)
+          .from('widget_ai_nudges')
           .select('id, message, topic, cta_label, cta_action, cta_url')
           .eq('workspace_id', workspaceId)
           .eq('evaluation_id', evaluationId)
           .maybeSingle();
         if (existing) {
-          const row = existing as any;
+          const row = existing;
           return {
             decision: 'show',
             nudgeId: row.id,
@@ -525,9 +525,9 @@ export async function evaluateAiProactiveNudge(
       }
       throw insertError;
     }
-    nudgeId = (inserted as any)?.id;
-  } catch (err: any) {
-    console.error('[ai-nudge] failed to persist generated nudge:', err?.message || err);
+    nudgeId = inserted?.id;
+  } catch (err) {
+    console.error('[ai-nudge] failed to persist generated nudge:', (err as Error)?.message || err);
     return SUPPRESS;
   }
 

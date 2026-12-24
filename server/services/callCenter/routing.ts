@@ -21,6 +21,7 @@ import {
 } from './departments.js';
 import { answeringOperators } from './operators.js';
 import {
+  LIVE_CALL_STATES,
   UNANSWERED_CALL_STATES,
   isTerminalCallState,
   isUnansweredCall,
@@ -469,6 +470,68 @@ export async function assignCallToAgent(
 }
 
 /**
+ * A call of an operator who lost their place (calls/memberCalls.ts), who is out
+ * of its room by now: whoever may answer it hears about it.
+ *   - Theirs: it is the whole team's, as a call in progress handed to
+ *     everyone, or a new one in the line when nobody had answered it.
+ *   - Handed over by them and not answered yet: it stays with whoever it went
+ *     to, and rings again, because nobody is with the visitor now.
+ *   - Anyone else's: nothing changes.
+ * A colleague still on it (`operatorOnCall`) stays the one on it and is not
+ * rung. It is written only while it is held as it was read, so whoever took it
+ * in between keeps it.
+ */
+export async function releaseCallOfOperator(
+  config: ServerConfig,
+  args: { workspaceId: string; callSessionId: string; userId: string },
+): Promise<void> {
+  const { workspaceId, callSessionId, userId } = args;
+  const sb = getServiceClient(config);
+  const call = await getStandaloneCallCenterSession(config, workspaceId, callSessionId) as CallSessionRow | null;
+  if (!call || isTerminalCallState(call.state)) return;
+  const onCall = await operatorOnCall(config, workspaceId, call);
+  const theirs = call.assigned_agent_id === userId;
+  if (!theirs && onCall !== userId) return;
+  const agentId = theirs ? null : call.assigned_agent_id || null;
+  const stillOn = onCall === userId ? null : onCall;
+
+  const write = sb
+    .from('call_sessions')
+    .update({ assigned_agent_id: agentId, ...(isUnansweredCall(call) ? {} : { transfer_from_agent_id: stillOn }) })
+    .eq('id', callSessionId)
+    .eq('workspace_id', workspaceId)
+    .in('state', LIVE_CALL_STATES as unknown as string[]);
+  const held = call.assigned_agent_id
+    ? write.eq('assigned_agent_id', call.assigned_agent_id)
+    : write.is('assigned_agent_id', null);
+  const { data: released, error } = await (theirs ? held : held.eq('transfer_from_agent_id', userId))
+    .select('id').maybeSingle();
+  if (error) throw error;
+  if (!released) return;
+  if (theirs) {
+    await updateEntryOfCall(config, {
+      workspaceId, callSessionId, agentId: null, handedOver: changesHands(call, userId, null),
+    }, {});
+    await syncAgentActiveCallCount(config, workspaceId, userId);
+  }
+  await sb.from('call_events').insert({
+    call_session_id: callSessionId,
+    event_type: 'call_routed',
+    actor_type: 'internal',
+    actor_id: null,
+    payload: { agent_id: agentId, previous_agent_id: userId, reason: 'operator_gone' },
+  });
+  await publishQueueEvent(config, workspaceId, 'call_routed', { call_id: callSessionId });
+  void ringOperators(config, {
+    workspaceId,
+    callSessionId,
+    agentId,
+    exceptUserIds: [userId, stillOn].filter((id): id is string => !!id),
+    channel: call.call_type === 'video' ? 'video' : 'audio',
+  });
+}
+
+/**
  * Apply routing for a queued call. Picks an agent (or leaves unassigned for
  * broadcast) and updates queue + session rows. Channel-aware: validates the
  * department has the required cc_* channel enabled and falls back per
@@ -568,7 +631,7 @@ export async function routeIncomingCall(
   await sb.from('call_events').insert({
     call_session_id: args.callSessionId,
     event_type: 'call_routed',
-    actor_type: 'system',
+    actor_type: 'internal',
     actor_id: args.actorId || null,
     payload: {
       department_id: departmentId,
@@ -672,7 +735,7 @@ export async function passOnUnansweredPicks(config: ServerConfig, now: number = 
     await sb.from('call_events').insert({
       call_session_id: entry.call_session_id,
       event_type: 'call_routed',
-      actor_type: 'system',
+      actor_type: 'internal',
       actor_id: null,
       payload: { agent_id: null, previous_agent_id: entry.assigned_agent_id, reason: 'pick_unanswered' },
     });

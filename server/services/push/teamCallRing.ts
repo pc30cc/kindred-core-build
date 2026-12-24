@@ -54,6 +54,7 @@ import {
   type TeamCallCancelReason,
   type TeamCallChannel,
 } from '../calls/teamCall.js';
+import { cutText } from '../../../shared/cutText.js';
 
 /** An iPhone of the callee, rung over PushKit. */
 export interface TeamCallIosDevice {
@@ -118,9 +119,9 @@ export function teamCallVoipPayload(input: TeamCallRingInput): Record<string, un
     event: 'incoming',
     call_id: input.callId,
     workspace_id: input.workspaceId,
-    workspace_name: input.workspaceName ? input.workspaceName.slice(0, 120) : null,
+    workspace_name: input.workspaceName ? cutText(input.workspaceName, 120) : null,
     channel: input.channel,
-    caller_name: input.callerName.slice(0, 120),
+    caller_name: cutText(input.callerName, 120),
     caller_avatar_url: avatarFor(input.callerAvatarUrl),
     caller_user_id: input.callerUserId,
     expires_at: input.expiresAt,
@@ -134,11 +135,11 @@ export function teamCallAndroidRingData(input: TeamCallRingInput): Record<string
     callId: input.callId,
     workspaceId: input.workspaceId,
     channel: input.channel,
-    callerName: input.callerName.slice(0, 120),
+    callerName: cutText(input.callerName, 120),
     callerUserId: input.callerUserId,
     expiresAt: String(input.expiresAt),
   };
-  if (input.workspaceName) data.workspaceName = input.workspaceName.slice(0, 120);
+  if (input.workspaceName) data.workspaceName = cutText(input.workspaceName, 120);
   const avatar = avatarFor(input.callerAvatarUrl);
   if (avatar) data.callerAvatarUrl = avatar;
   return data;

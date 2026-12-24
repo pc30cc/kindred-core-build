@@ -3,7 +3,7 @@
  * the backend resolves the verification subject, so the client only supplies
  * the purpose plus workspace context.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   checkPhoneVerification,
   cancelPhoneVerification,
@@ -11,6 +11,7 @@ import {
   getPhoneVerificationStatus,
   resendPhoneVerification,
   startPhoneVerification,
+  type PhoneChallenge,
   type PhoneDeliveryChannel,
   type PhoneDeliveryState,
   type PhoneVerificationContext,
@@ -32,16 +33,39 @@ export function usePhoneVerificationStatus(ctx: PhoneVerificationContext, enable
   });
 }
 
+/**
+ * A code that was just sent is the status from now on: the cached answer says
+ * so at once, and one asked for before the send no longer lands over it.
+ */
+function rememberChallenge(qc: QueryClient, ctx: PhoneVerificationContext, sent: PhoneChallenge) {
+  const queryKey = phoneVerificationStatusKey(ctx);
+  void qc.cancelQueries({ queryKey });
+  qc.setQueryData<PhoneVerificationStatus>(queryKey, (status) => status && {
+    ...status,
+    phoneSet: true,
+    phoneMasked: sent.phoneMasked,
+    hasActiveChallenge: true,
+    activeChallengeId: sent.challengeId,
+    challengeExpiresInSeconds: sent.expiresInSeconds,
+    resendAfterSeconds: sent.resendAfterSeconds,
+    remainingAttempts: null,
+  });
+}
+
 export function useStartPhoneVerification(ctx: PhoneVerificationContext) {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: { phone: string; country: string }) =>
       startPhoneVerification({ ...ctx, ...input }),
+    onSuccess: (sent) => rememberChallenge(qc, ctx, sent),
   });
 }
 
 export function useResendPhoneVerification(ctx: PhoneVerificationContext) {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: (channel?: PhoneDeliveryChannel) => resendPhoneVerification(ctx, channel),
+    onSuccess: (sent) => rememberChallenge(qc, ctx, sent),
   });
 }
 
@@ -99,6 +123,12 @@ export function useCheckPhoneVerification(ctx: PhoneVerificationContext) {
       qc.invalidateQueries({ queryKey: phoneVerificationStatusKey(ctx) });
       qc.invalidateQueries({ queryKey: ['widget-settings'] });
       qc.invalidateQueries({ queryKey: ['workspace'] });
+    },
+    // A refused code: the attempts left, or that it is over, are the server's to say.
+    onError: (err: Error) => {
+      if (/^phone_(code|attempts|challenge)_/.test(err.message)) {
+        qc.invalidateQueries({ queryKey: phoneVerificationStatusKey(ctx) });
+      }
     },
   });
 }

@@ -1,7 +1,8 @@
 // @vitest-environment node
 /**
  * Deleting an account ends its colleague calls (DELETE /api/account →
- * endTeamCallsOfMember, server/services/calls/teamCallLifecycle.ts).
+ * takeMemberOutOfCalls → endTeamCallsOfMember,
+ * server/services/calls/teamCallLifecycle.ts).
  *
  * A member who deletes their account while a colleague call is ringing,
  * connecting or active must not leave the colleague's phones ringing to the
@@ -144,7 +145,8 @@ describe('deleting an account ends its colleague calls', () => {
 
     const service = readFileSync(join(process.cwd(), 'server/services/userDeletion/ownAccount.ts'), 'utf8');
     const deletion = service.slice(service.indexOf('export async function deleteOwnAccount('));
-    const end = deletion.indexOf('endTeamCallsOfMember(config, userId)');
+    // Their colleague calls, and their part of the visitors' (memberCalls.ts).
+    const end = deletion.indexOf('await takeMemberOutOfCalls(config, userId, null)');
     expect(end).toBeGreaterThan(-1);
     expect(deletion.indexOf("rpc('delete_own_account'")).toBeGreaterThan(end);
   });

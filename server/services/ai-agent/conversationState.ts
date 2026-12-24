@@ -7,6 +7,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { isHumanOperatorMessage, isAiAgentMessage } from './handoffState.js';
+import { isMenuTap } from './messageAuthor.js';
 import { unverifiedKey } from '../widget/claimedIdentity.js';
 
 export interface ConversationState {
@@ -182,7 +183,7 @@ export async function isFirstVisitorTurn(
   if (error) return false;
   type VisitorRow = { id: string; body?: string | null; metadata?: Record<string, unknown> | null };
   const hadTurn = (m: VisitorRow) => !!(m.body || '').trim()
-    && String(m.metadata?.channel_menu_event) !== 'true'
+    && !isMenuTap(m)
     && !args.stoodDown.includes(m.id);
   return ((data || []) as VisitorRow[]).find((m) => m.id === args.visitorMessageId || hadTurn(m))?.id === args.visitorMessageId;
 }

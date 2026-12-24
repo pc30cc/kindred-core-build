@@ -21,6 +21,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { chatHolder, markedAiManaged } from './conversationHold.js';
+import { isMenuTap } from './messageAuthor.js';
 import { maybeRunAiAssistantAfterVisitorMessage, type MaybeRunResult } from './engine.js';
 import {
   claimReplyNow, completeReplyNowClaim, failReplyNowClaim, readReplyNowClaim,
@@ -87,7 +88,8 @@ interface LatestVisitorMessage {
 
 /**
  * The message the AI must answer: the newest visitor-authored message in the
- * conversation. Returns null when the visitor has not said anything yet —
+ * conversation; a tap on a channel's menu only when they wrote nothing else
+ * lately. Returns null when the visitor has not said anything yet —
  * there is nothing to answer and the UI disables the action.
  */
 export async function findLatestVisitorMessage(
@@ -97,18 +99,19 @@ export async function findLatestVisitorMessage(
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('conversation_messages')
-    .select('id,body,sender_type,created_at')
+    .select('id,body,sender_type,created_at,metadata')
     .eq('conversation_id', conversationId)
     .in('sender_type', VISITOR_SENDER_TYPES)
     .order('created_at', { ascending: false })
-    .limit(1);
+    .limit(20);
   // A failed read is NOT "the visitor never wrote". Dropping this error is
   // exactly what let an invalid enum literal masquerade as
   // `no_visitor_message` on every call. The sole caller
   // (checkReplyNowEligibility) turns this into its own blocked reason, so the
   // rejection never reaches the Express 4 route, which would hang on it.
   if (error) throw new Error(`findLatestVisitorMessage failed: ${error.message}`);
-  const row = ((data || []) as Array<{ id: string; body: string | null }>)[0];
+  const rows = (data || []) as Array<{ id: string; body: string | null; metadata?: Record<string, unknown> | null }>;
+  const row = rows.find((m) => !isMenuTap(m)) ?? rows[0];
   if (!row?.id) return null;
   const body = String(row.body || '').trim();
   if (!body) return null;

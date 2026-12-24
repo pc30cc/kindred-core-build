@@ -161,10 +161,10 @@ export function renderCommandScreen(
 /**
  * The menu command a message is (a slash command, or the label of a reply
  * keyboard button), or null when it is content: one reading for the flow
- * below and for isTelegramMenuInput. Where no buttons are shown there is no
- * menu, and everything is content.
+ * below, for isTelegramMenuInput and for the message as it is stored. Where
+ * no buttons are shown there is no menu, and everything is content.
  */
-function menuCommandOf(settings: TelegramSettings, text: string, provider: string): TelegramCommandKey | null {
+export function menuCommandOf(settings: TelegramSettings, text: string, provider: string): TelegramCommandKey | null {
   if (!showsButtons(provider)) return null;
   return commandKeyFromText(text) ?? matchReplyKeyboardCommand(settings, text);
 }

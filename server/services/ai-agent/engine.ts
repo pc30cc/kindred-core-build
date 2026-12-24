@@ -76,7 +76,7 @@ export async function maybeRunAiAssistantAfterVisitorMessage(
   if (convId) {
     // Register the message BEFORE any awaiting, so a burst partner that is
     // already sleeping in its debounce window sees it and stands down.
-    if (asksSomething(input)) noteVisitorMessage(convId, input.visitorMessageId!);
+    if (asksSomething(input)) noteVisitorMessage(convId, input.visitorMessageId!, input.menuTap);
     const prior = inFlightByConversation.get(convId);
     if (prior) await prior.catch(() => {});
   }
@@ -108,6 +108,7 @@ async function runGuarded(
       const burst = await coalesceVisitorBurst({
         conversationId: input.conversationId,
         visitorMessageId: input.visitorMessageId!,
+        menuTap: input.menuTap,
       });
       if (!burst.proceed) {
         return { ran: false, action: 'skipped', reason: 'superseded_by_newer_message' };

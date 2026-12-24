@@ -34,6 +34,8 @@ const h = vi.hoisted(() => ({
   /** What the model says, and what happens in the chat while it does. */
   answer: 'Your order ships tomorrow.' as string,
   whileAnswering: null as null | (() => void | Promise<void>),
+  /** The model fails with this instead of answering. */
+  modelError: null as unknown,
   /** What happens in the chat right after the AI's message is stored. */
   afterDelivery: null as null | (() => void),
   sources: true,
@@ -63,6 +65,7 @@ vi.mock('../../../server/services/ai/index.js', () => ({
     h.modelCalls++;
     h.asked = req;
     await h.whileAnswering?.();
+    if (h.modelError) throw h.modelError;
     return makeAIResponse({ text: h.answer });
   },
   executeAICompletion: async () => makeAIResponse({ text: h.answer }),
@@ -171,7 +174,7 @@ beforeEach(() => {
   h.db = createFakeServiceDb();
   h.db.now = at;
   h.settings = makeSettings({ workspace_id: WS, max_replies_per_conversation: 10, max_replies_per_hour: 0, ai_intro_enabled: false });
-  Object.assign(h, { runtime: null, availability: 'online', runError: null, runsOpened: 0, modelCalls: 0, answer: 'Your order ships tomorrow.', whileAnswering: null, afterDelivery: null, sources: true, routed: [], whileRouting: null, events: [] });
+  Object.assign(h, { runtime: null, availability: 'online', runError: null, runsOpened: 0, modelCalls: 0, answer: 'Your order ships tomorrow.', whileAnswering: null, modelError: null, afterDelivery: null, sources: true, routed: [], whileRouting: null, events: [] });
   conv = { id: 'conv-1', workspace_id: WS, status: 'open', assigned_to: null, is_spam: false, contact_id: null, priority: 'normal', tags: [], metadata: { ai_state: 'ai_managed', managed_by_ai: true } };
   h.db.tables.conversations = [conv];
   h.db.tables.workspaces = [{ id: WS, name: 'Acme', default_locale: 'en', widget_locale: 'en' }];
@@ -612,6 +615,84 @@ describe('messages sent right after each other', () => {
     const photo = send(say('contact', null, { attachments: 1 }));
     expect(await question).toMatchObject({ action: 'replied' });
     expect(await photo).toMatchObject({ action: 'skipped', reason: 'empty_question' });
+    expect(aiLines()).toHaveLength(2);
+  });
+});
+
+describe('a tap on the bot\'s menu while a question is being answered', () => {
+  const TAP = { channel_menu_command: 'faq', channel_menu_event: 'true' };
+  const QUESTION = 'Where is my order?';
+  /** The question's turn, with something in the chat between it and its turn. */
+  const askThen = (then: () => void) => {
+    const row = say('contact', QUESTION);
+    then();
+    return maybeRunAiAssistantAfterVisitorMessage(CONFIG, { workspaceId: WS, conversationId: 'conv-1', visitorMessageId: String(row.id), question: QUESTION, locale: 'en' });
+  };
+  const STALE = { action: 'skipped', reason: 'stale_superseded_by_newer_visitor_message' };
+
+  /** One per stage that asks whether the turn still stands: what is set up, where the message comes, how the turn ends. */
+  const STAGES: Array<[string, () => void, 'before' | 'while answering', Row]> = [
+    ['before the model is asked', () => undefined, 'before', { action: 'replied' }],
+    ['while the model answers', () => undefined, 'while answering', { action: 'replied' }],
+    ['when no Run may be opened', () => { h.runError = new AiBillingError('ai_allowance_exhausted', 'refused', 403); }, 'before', { action: 'handoff', reason: 'no_credits' }],
+    ['when the model is refused', () => { h.modelError = new AiBillingError('ai_allowance_exhausted', 'refused', 403); }, 'while answering', { action: 'handoff', reason: 'no_credits' }],
+    ['when no source answers', () => { h.sources = false; h.runtime = { ...automations(), topics: [], messageTriggers: [], workflows: [], routingRules: [{ ...automations().routingRules[0], trigger_type: 'no_answer', conditions_json: {} }] }; }, 'before', { action: 'handoff' }],
+  ];
+  const run = ([, setUp, when]: (typeof STAGES)[number], message: () => void) => {
+    setUp();
+    if (when === 'before') return askThen(message);
+    h.whileAnswering = message;
+    return askThen(() => undefined);
+  };
+
+  it.each(STAGES)('%s: the answer, or its handover, still arrives', async (...stage) => {
+    expect(await run(stage, () => say('contact', '/faq', TAP))).toMatchObject(stage[3]);
+    expect(aiLines()).toHaveLength(1);
+  });
+
+  it.each(STAGES)('%s: words of the visitor take its place', async (...stage) => {
+    expect(await run(stage, () => say('contact', '/faq'))).toMatchObject(STALE);
+    expect(aiLines()).toEqual([]);
+  });
+
+  it('a chat that waits for the team, or was taken, still stops the answer', async () => {
+    h.whileAnswering = () => { say('contact', '/faq', TAP); setMeta({ ...WAITING, ai_handoff_at: h.db.now() }); };
+    expect(await visitor(QUESTION)).toMatchObject({ action: 'skipped', reason: 'stale_handoff_in_progress' });
+    expect(aiLines()).toEqual([]);
+  });
+
+  it('a greeting asked for from the menu (/start) comes after the answer, not in its place', async () => {
+    vi.stubEnv('AI_RESPONSE_DEBOUNCE_MS', '20');
+    const send = (row: Row, question: string, menuTap?: boolean) => maybeRunAiAssistantAfterVisitorMessage(CONFIG, { workspaceId: WS, conversationId: 'conv-1', visitorMessageId: String(row.id), question, locale: 'en', menuTap });
+    const answer = send(say('contact', QUESTION), QUESTION);
+    const greeting = send(say('contact', '/start', { ...TAP, channel_menu_command: 'start' }), 'Hello', true);
+    expect(await answer).toMatchObject({ action: 'replied' });
+    expect(await greeting).toMatchObject({ action: 'replied' });
+
+    // Words right behind the tap are the visitor's: one answer, to them.
+    const tap = send(say('contact', '/start', { ...TAP, channel_menu_command: 'start' }), 'Hello', true);
+    const words = send(say('contact', 'And the invoice?'), 'And the invoice?');
+    expect(await tap).toMatchObject({ reason: 'superseded_by_newer_message' });
+    expect(await words).toMatchObject({ action: 'replied' });
+    expect(aiLines()).toHaveLength(3);
+  });
+
+  it('/start tapped twice is greeted once', async () => {
+    const start = () => {
+      const row = say('contact', '/start', { ...TAP, channel_menu_command: 'start' });
+      return maybeRunAiAssistantAfterVisitorMessage(CONFIG, { workspaceId: WS, conversationId: 'conv-1', visitorMessageId: String(row.id), question: 'Hello', locale: 'en', menuTap: true });
+    };
+    vi.stubEnv('AI_RESPONSE_DEBOUNCE_MS', '20');
+    const [first, second] = await Promise.all([start(), start()]);
+    expect(first).toMatchObject({ reason: 'superseded_by_newer_message' });
+    expect(second).toMatchObject({ action: 'replied' });
+
+    // The second tap comes while the greeting is being written.
+    vi.stubEnv('AI_RESPONSE_DEBOUNCE_MS', '0');
+    let again: ReturnType<typeof start> | undefined;
+    h.whileAnswering = () => { h.whileAnswering = null; again = start(); };
+    expect(await start()).toMatchObject(STALE);
+    expect(await again).toMatchObject({ action: 'replied' });
     expect(aiLines()).toHaveLength(2);
   });
 });

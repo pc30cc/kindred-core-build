@@ -22,7 +22,7 @@ import { publishConversationEvent, buildMessageEnvelope } from '../realtime/publ
 import { notifyInboundMessage } from '../push/index.js';
 import { maybeRunAiAssistantAfterVisitorMessage } from '../ai-agent/engine.js';
 import { routeHumanBoundConversation } from '../chatRouting.js';
-import { handleTelegramInboundFlow, isTelegramMenuInput } from './telegram/runtime.js';
+import { handleTelegramInboundFlow, isTelegramMenuInput, menuCommandOf } from './telegram/runtime.js';
 import { insertContactWithVisitorCode } from '../widget/visitorCode.js';
 import { anonCodeFrom } from '../widget/anonymousContact.js';
 import { justClosedForInactivity, reopenAfterIdleCloseRace } from '../idleCloseRace.js';
@@ -264,33 +264,45 @@ async function ensureChannelConversation(
 }
 
 
+/** The marks of a tap on a bot's menu: what every reader of a thread knows it by. */
+function menuTapMarks(command: string | null): Record<string, unknown> {
+  return command ? { channel_menu_command: command, channel_menu_event: 'true' } : {};
+}
+
 /**
- * Whether the AI will own this thread from its very first message. Resolved
- * BEFORE the conversation row exists so a Telegram thread is born in the
- * Automated queue instead of flashing through the human Inbox for the second
- * or two the AI needs to answer.
+ * What the bot's settings say about the message before anything is stored:
+ *
+ *   - whether the AI will own this thread from its very first message.
+ *     Resolved BEFORE the conversation row exists so a Telegram thread is born
+ *     in the Automated queue instead of flashing through the human Inbox for
+ *     the second or two the AI needs to answer;
+ *   - which menu command it is, if any, so that a tap is stored as one and is
+ *     never read as something the customer wrote.
  */
-async function resolveInboundAiOwnership(
+async function readInboundBotSettings(
   config: ServerConfig,
   input: NormalizedInboundMessage,
-): Promise<boolean> {
-  if (!isBotProvider(input.provider)) return false;
+): Promise<{ aiOwnsThread: boolean; menuTap: string | null }> {
+  let menuTap: string | null = null;
+  const verdict = (aiOwnsThread: boolean) => ({ aiOwnsThread, menuTap });
+  if (!isBotProvider(input.provider)) return verdict(false);
   try {
     const [{ getInstallation }, { parseTelegramSettings, resolveTelegramHandlingMode }] = await Promise.all([
       import('../plugins/state.js'),
       import('./telegram/settings.js'),
     ]);
     const installation = await getInstallation(config, input.workspaceId, input.provider);
-    if (!installation) return false;
+    if (!installation) return verdict(false);
     const parsed = parseTelegramSettings(installation.settings);
+    menuTap = menuCommandOf(parsed, input.text, input.provider);
     const { mode } = await resolveTelegramHandlingMode(config, input.workspaceId, parsed.handlingMode, input.provider);
-    if (mode !== 'ai_first') return false;
+    if (mode !== 'ai_first') return verdict(false);
     const { resolveEffectiveAiMode } = await import('../ai-agent/effectiveMode.js');
     const effective = await resolveEffectiveAiMode(config, input.workspaceId);
-    return effective.visitorFacing === true;
+    return verdict(effective.visitorFacing === true);
   } catch (err) {
     console.warn('[channels] ai ownership pre-check failed:', err instanceof Error ? err.message : err);
-    return false;
+    return verdict(false);
   }
 }
 
@@ -432,7 +444,7 @@ export async function processInboundMessage(
         )
         .catch(() => undefined);
     }
-    const aiOwnsThread = await resolveInboundAiOwnership(config, input);
+    const { aiOwnsThread, menuTap } = await readInboundBotSettings(config, input);
     const conversation = await ensureChannelConversation(
       config,
       sb,
@@ -458,22 +470,27 @@ export async function processInboundMessage(
     // whether this was real content or a menu tap — see below.
 
 
+    // A menu tap is stored as one (and as seen), so an AI answer on its way to
+    // the question before it does not take it for a newer one while the menu's
+    // screen is being made. The provider flow's verdict below may correct it.
+    const metadata: Record<string, unknown> = {
+      source: input.provider,
+      channel: input.provider,
+      channel_chat_id: input.externalChatId,
+      channel_user_id: input.externalUserId,
+      channel_message_id: input.providerEventId,
+      // Guard for the outbound outbox trigger: never echo inbound back.
+      channel_inbound: 'true',
+      attachments: input.attachments?.length ? input.attachments : undefined,
+    };
     const { data: insertedRow, error: msgError } = await sb
       .from('conversation_messages')
       .insert({
         conversation_id: conversation.id,
         body: input.text,
         sender_type: 'contact',
-        metadata: {
-          source: input.provider,
-          channel: input.provider,
-          channel_chat_id: input.externalChatId,
-          channel_user_id: input.externalUserId,
-          channel_message_id: input.providerEventId,
-          // Guard for the outbound outbox trigger: never echo inbound back.
-          channel_inbound: 'true',
-          attachments: input.attachments?.length ? input.attachments : undefined,
-        },
+        metadata: { ...metadata, ...menuTapMarks(menuTap) },
+        ...(menuTap ? { seen_at: new Date().toISOString() } : {}),
       })
       .select('id, conversation_id, sender_type, body, created_at, metadata, seen_at')
       .single();
@@ -518,14 +535,10 @@ export async function processInboundMessage(
           messageId: insertedMsg.id,
           attachments: input.attachments,
         });
+        metadata.attachments = outcomes;
         await sb
           .from('conversation_messages')
-          .update({
-            metadata: {
-              ...insertedMsg.metadata,
-              attachments: outcomes,
-            },
-          })
+          .update({ metadata: { ...metadata, ...menuTapMarks(menuTap) } })
           .eq('id', insertedMsg.id);
       } catch (mediaErr) {
         console.warn('[channels] telegram media fetch enqueue error:', mediaErr?.message || mediaErr);
@@ -560,7 +573,20 @@ export async function processInboundMessage(
     // flagged (and pre-marked as seen) so they never raise an unread badge,
     // never re-float the thread, and never notify the operator — the Inbox
     // only renders them as a compact activity strip once the thread is open.
-    //
+    // The insert above marked what it could read; the flow has the last word.
+    // A tap the AI answers in the menu's place (its screen could not be sent)
+    // is the customer's words, like any question.
+    const answeredAsWords = aiOwnsThread && aiAllowed && !telegramCommandHandled && !aiPromptOverride;
+    const tap = answeredAsWords ? null : menuCommand;
+    if (tap !== menuTap) {
+      insertedMsg.metadata = { ...metadata, ...menuTapMarks(tap) };
+      insertedMsg.seen_at = menuCommand ? insertedMsg.seen_at ?? new Date().toISOString() : null;
+      await sb
+        .from('conversation_messages')
+        .update({ metadata: insertedMsg.metadata, seen_at: insertedMsg.seen_at })
+        .eq('id', insertedMsg.id);
+    }
+
     // Real content touches the thread's updated_at, and the touch returns the
     // status it found (as the widget's does), so the lifecycle below only
     // sends the transition that can apply. A message that landed in a
@@ -571,20 +597,7 @@ export async function processInboundMessage(
     // status, as if the close had not happened (migration 286). A menu tap
     // does no touch and brings nothing back.
     let touchedStatus: string | null = null;
-    if (menuCommand) {
-      const nextMeta = {
-        ...((insertedMsg.metadata as Record<string, unknown>) || {}),
-        channel_menu_command: menuCommand,
-        channel_menu_event: 'true',
-      };
-      const seenAt = new Date().toISOString();
-      insertedMsg.metadata = nextMeta;
-      insertedMsg.seen_at = seenAt;
-      await sb
-        .from('conversation_messages')
-        .update({ metadata: nextMeta, seen_at: seenAt })
-        .eq('id', insertedMsg.id);
-    } else {
+    if (!menuCommand) {
       const { data: touched } = await sb
         .from('conversations')
         .update({ updated_at: new Date().toISOString() })
@@ -662,6 +675,7 @@ export async function processInboundMessage(
         visitorMessageId: insertedMsg.id,
         question: aiPromptOverride || input.text,
         locale: replyLocale || undefined,
+        menuTap: Boolean(aiPromptOverride),
       })
         .then((r) => {
           if (isBotProvider(input.provider)) console.log(`[channels] ${input.provider} ai result`, r);

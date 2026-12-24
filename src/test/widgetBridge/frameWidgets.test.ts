@@ -33,7 +33,7 @@ describe('a message counts as sent only on the widget server’s word', () => {
 
 describe('first forms', () => {
   it.each([
-    ['gapify', 'شماره همراه', 'text', '09120000000'],
+    ['gapify', 'شماره همراه', 'text', '+989120000000'],
     ['muchat', '', 'tel', '9120000000'],
     ['muchat', 'نام', 'text', 'Test'],
     ['chatwoot', 'ایمیل', 'email', 'a@example.com'],

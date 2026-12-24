@@ -58,6 +58,8 @@ export function echoedMessage(provider: FrameWidgetProvider, payload: string, bo
 export function frameFieldValue(provider: FrameWidgetProvider, hint: string, type: string, identity: BridgeIdentity): string {
   const asked = goftinoFieldValue(`${hint} ${type}`.toLowerCase(), identity);
   if (provider === 'muchat' && type === 'tel') return (identity.phone || '').replace(/\D/g, '').replace(/^(0098|98|0)(?=9\d{9}$)/, '');
+  // Chatwoot takes a phone only with its country code (danava-ai.ir).
+  if ((provider === 'gapify' || provider === 'chatwoot') && asked && asked === identity.phone) return asked.replace(/[^\d+]/g, '').replace(/^(0098|98|0)(?=9\d{9}$)/, '+98');
   if (type === 'number') return asked === '' ? '' : (asked ?? '').replace(/\D/g, '') || '0';
   return asked ?? '-';
 }
@@ -78,6 +80,9 @@ const widgets: Record<FrameWidgetProvider, FrameWidget> = {
   smartsupp: { frame: localFrame, composer: 'textarea' },
 };
 const FIELDS = 'input:not([type="file"]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="search"]):not([type="submit"]):not([type="button"])';
+
+/** Tawk.to's home page has a help-center search box: not a form. */
+const NOT_SEARCH = ':not([placeholder*="جست"]):not([placeholder*="earch"])';
 
 /** Which of these widgets the page runs. In the page: arrow functions only. */
 export const detectFrameWidget = () => {
@@ -141,13 +146,14 @@ export class FrameWidgetAdapter implements BridgeAdapter {
     await this.identify(identity);
     let submitted = false;
     let formShown = false;
-    for (let i = 0; i < 50; i++) {
+    const until = Date.now() + 35000;
+    for (let i = 0; Date.now() < until; i++) {
       if (i % 8 === 0) await this.open();
       for (const frame of this.page.frames()) {
         if (frame === this.page.mainFrame() || !holds(frame)) continue;
-        const inputs = await this.visible(frame.locator(FIELDS));
+        const inputs = await this.visible(frame.locator(FIELDS).and(frame.locator(NOT_SEARCH)));
         // Chatwoot's first form may ask for the message only.
-        const areas = await this.visible(frame.locator('textarea'));
+        const areas = await this.visible(frame.locator('form textarea'));
         const box = await this.visible(frame.locator(composer));
         const asksMessage = areas.length > 0 && !box.length;
         formShown = inputs.length > 0 || asksMessage;
@@ -173,7 +179,7 @@ export class FrameWidgetAdapter implements BridgeAdapter {
       const start = close ?? (await this.visible(frame.locator('button:not(.chat-bubble)').filter({ hasText: /گفتگو|مکالمه|پیام|چت|شروع|conversation|chat|message/i })))[0];
       if (start) await pressCovered(start).catch(() => {});
     } else if (this.kind === 'tawk-to') {
-      const start = (await this.visible(frame.locator('button.tawk-button').filter({ hasText: /گفتگوی جدید|شروع گفتگو|new conversation|start chat|chat now/i })))[0];
+      const start = (await this.visible(frame.locator('button.tawk-button').filter({ hasText: /(گفتگو|مکالمه)ی? جدید|شروع گفتگو|new conversation|start chat|chat now/i })))[0];
       if (start) await pressCovered(start).catch(() => {});
     }
   }

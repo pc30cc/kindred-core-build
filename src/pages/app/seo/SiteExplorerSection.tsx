@@ -10,6 +10,7 @@
  * concurrency budget and a per-domain re-lookup cooldown.
  */
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Search, Globe2, Link2, TrendingUp, ArrowUpRight, RefreshCw, ExternalLink, Sparkles,
 } from 'lucide-react';
@@ -238,7 +239,7 @@ function ExplorerOverview({ workspaceId, domain }: { workspaceId: string; domain
             <CardTitle className="text-base">{t('seo.nav.item.backlinks')}</CardTitle>
             {backlinkScan?.status === 'completed' && (
               <Button asChild variant="ghost" size="sm" className="h-7 gap-1 text-xs text-muted-foreground">
-                <a href={wsPath('/seo/site-explorer/backlinks')}>{t('seo.gsc.overview.viewAll')}<ArrowUpRight className="h-3 w-3" /></a>
+                <Link to={wsPath('/seo/site-explorer/backlinks')}>{t('seo.gsc.overview.viewAll')}<ArrowUpRight className="h-3 w-3" /></Link>
               </Button>
             )}
           </CardHeader>
@@ -269,7 +270,7 @@ function ExplorerOverview({ workspaceId, domain }: { workspaceId: string; domain
             <CardTitle className="text-base">{t('seo.nav.item.organicKeywords')}</CardTitle>
             {keywordScan?.status === 'completed' && (
               <Button asChild variant="ghost" size="sm" className="h-7 gap-1 text-xs text-muted-foreground">
-                <a href={wsPath('/seo/site-explorer/organicKeywords')}>{t('seo.gsc.overview.viewAll')}<ArrowUpRight className="h-3 w-3" /></a>
+                <Link to={wsPath('/seo/site-explorer/organicKeywords')}>{t('seo.gsc.overview.viewAll')}<ArrowUpRight className="h-3 w-3" /></Link>
               </Button>
             )}
           </CardHeader>

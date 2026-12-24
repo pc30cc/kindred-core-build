@@ -192,7 +192,8 @@ export function listCrawlPages(workspaceId: string, crawlId: string, opts: { htt
 }
 
 export function listCrawlIssues(workspaceId: string, crawlId: string, opts: { severity?: string; category?: string; status?: string; limit?: number; offset?: number } = {}) {
-  return api<{ issues: SeoIssue[]; total: number }>(`/api/seo/${workspaceId}/crawls/${crawlId}/issues${qs(opts)}`);
+  /** `checks_total`: how many checks a crawl's report runs, one per kind of issue. */
+  return api<{ issues: SeoIssue[]; total: number; checks_total?: number }>(`/api/seo/${workspaceId}/crawls/${crawlId}/issues${qs(opts)}`);
 }
 
 export function listIssueAffectedUrls(workspaceId: string, crawlId: string, issueId: string, opts: { limit?: number; offset?: number } = {}) {

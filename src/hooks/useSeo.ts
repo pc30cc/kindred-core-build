@@ -75,6 +75,11 @@ export function useCrawlHistory(workspaceId?: string, siteId?: string, limit = 2
     queryKey: ['seo-crawl-history', workspaceId, siteId, limit, offset],
     queryFn: () => listCrawlHistory(workspaceId!, siteId!, { limit, offset }),
     enabled: !!workspaceId && !!siteId,
+    // The page stays on the list while a crawl runs: its row is read until it ends.
+    refetchInterval: (q) => {
+      const data = q.state.data as { crawls: SeoCrawl[] } | undefined;
+      return data?.crawls.some((c) => !TERMINAL_SEO_STATUSES.has(c.status)) ? 4000 : false;
+    },
   });
 }
 
@@ -96,6 +101,7 @@ export function useCancelCrawl(workspaceId: string) {
     onSuccess: (_data, crawlId) => {
       qc.invalidateQueries({ queryKey: ['seo-crawl', workspaceId, crawlId] });
       qc.invalidateQueries({ queryKey: ['seo-latest-crawl', workspaceId] });
+      qc.invalidateQueries({ queryKey: ['seo-crawl-history', workspaceId] });
     },
   });
 }

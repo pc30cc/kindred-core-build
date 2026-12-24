@@ -6,6 +6,7 @@ import { SEO_SECTIONS, findSection, firstLeafKey, findLeaf } from './seoNavTree'
 import { SeoSectionNav } from './SeoSectionNav';
 import { SeoRoadmapPlaceholder } from './SeoRoadmapPlaceholder';
 import { GscInsightsSection } from './GscInsightsSection';
+import { splitKeywords } from '@/lib/splitKeywords';
 import { SiteExplorerSection } from './SiteExplorerSection';
 import { BotAnalyticsSection } from './BotAnalyticsSection';
 import { BrandRadarSection } from './BrandRadarSection';
@@ -427,7 +428,9 @@ function SeoDashboard({
   const issues = issuesData?.issues || [];
   const critical = issues.filter((i) => i.severity === 'critical' || i.severity === 'high').reduce((n, i) => n + i.affected_count, 0);
   const warnings = issues.filter((i) => i.severity === 'medium' || i.severity === 'low').reduce((n, i) => n + i.affected_count, 0);
-  const passed = Math.max(0, crawl.pages_crawled - critical - warnings);
+  // Every kind of issue has one row and one check that looks for it.
+  const checks = issuesData?.checks_total;
+  const passed = checks === undefined ? '—' : Math.max(0, checks - new Set(issues.map((i) => i.issue_type)).size);
 
   return (
     <div className="space-y-6">
@@ -1557,7 +1560,7 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
   );
 
   const handleRun = () => {
-    const seeds = Array.from(new Set(seedInput.split(/[\n,]/).map((s) => s.trim()).filter(Boolean)));
+    const seeds = Array.from(new Set(splitKeywords(seedInput)));
     if (seeds.length === 0) return;
     startRun.mutate({ siteId, seedKeywords: seeds }, {
       onSuccess: () => { setShowForm(false); setSeedInput(''); },
@@ -2112,7 +2115,8 @@ function RankTrackingLandscapeTab({ workspaceId, siteId }: { workspaceId: string
     );
   }
 
-  const chartPoints = points.map((p) => ({ date: new Date(p.date).toLocaleDateString(), avgPosition: p.avgPosition, top10Count: p.top10Count }));
+  // A bare day (YYYY-MM-DD) is that day whatever the reader's zone.
+  const chartPoints = points.map((p) => ({ date: new Date(p.date).toLocaleDateString(undefined, { timeZone: 'UTC' }), avgPosition: p.avgPosition, top10Count: p.top10Count }));
   const tooltipStyle = {
     contentStyle: { background: 'hsl(var(--popover))', border: '1px solid hsl(var(--border))', borderRadius: 12, fontSize: 12, color: 'hsl(var(--popover-foreground))' },
     labelStyle: { color: 'hsl(var(--muted-foreground))' },

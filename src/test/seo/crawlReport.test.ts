@@ -24,6 +24,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeFakeSupabase, type FakeTables } from './testUtils/fakeSupabase.js';
+import { SEO_RULES } from '../../../server/services/seo/rules/checks.js';
 
 process.env.WORKER_ID = 'worker-1';
 
@@ -97,7 +98,10 @@ async function crawlTheSite() {
   expect(crawl?.status).toBe('completed');
 
   const { pages } = await listCrawlPages(config, WS, id, { limit: 200 });
-  const { issues } = await listCrawlIssues(config, WS, id, { limit: 200 });
+  const { issues, checks_total } = await listCrawlIssues(config, WS, id, { limit: 200 });
+  // One check per kind of issue: "Passed checks" is this less the kinds found.
+  expect(checks_total).toBe(SEO_RULES.length);
+  expect(new Set(issues.map((i) => i.issue_type)).size).toBe(issues.length);
   const { links: brokenLinks } = await listCrawlLinks(config, WS, id, { brokenOnly: true, limit: 200 });
   const path = (url: unknown) => String(url).replace(ORIGIN, '');
   return {

@@ -39,8 +39,16 @@ import {
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { INBOX_NOT_ALLOWED, mayUseInbox } from '../lib/inboxAccess.js';
 import { readRows } from '../lib/pagedRows.js';
-import { CONTACT_EMAIL, CONTACT_ROW_LIMITS } from '../../shared/contactRow.js';
-import { storedEmail, storedPhone, withoutKnownContacts } from '../services/contactIdentifiers.js';
+import type { Edition } from '../../shared/edition.js';
+import { CONTACT_EMAIL, CONTACT_ROW_LIMITS, isContactPhone } from '../../shared/contactRow.js';
+import {
+  editedPhone,
+  phoneHeldInOtherSpelling,
+  storedEmail,
+  storedPhone,
+  withoutKnownContacts,
+} from '../services/contactIdentifiers.js';
+import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import {
   IDENTIFIER_COLUMNS,
   isContactIdentityConflict,
@@ -146,9 +154,16 @@ async function contactsPlanAllows(
 type ContactRow = Record<string, unknown> & {
   id: string;
   workspace_id: string;
+  phone?: string | null;
   avatar_url?: string | null;
   avatar_storage_key?: string | null;
 };
+
+const phoneField = z.preprocess(
+  (v) => (typeof v === 'string' ? v.trim() || null : v),
+  z.string().max(CONTACT_ROW_LIMITS.phone).nullable().optional(),
+);
+const PHONE_REFUSED = 'Invalid phone';
 
 /**
  * NO MEDIA URL IS WRITABLE HERE.
@@ -164,9 +179,9 @@ type ContactRow = Record<string, unknown> & {
  * `.strict()` so the removal is visible: a client still sending
  * `avatar_url` gets a 400 naming the field, not a silent drop.
  *
- * Email and phone are read in the spelling they are stored in
- * (services/contactIdentifiers.ts); a blank one is none. The limits are the
- * import's too (shared/contactRow.ts).
+ * Email and phone are stored in one spelling (services/contactIdentifiers.ts;
+ * the phone's needs the edition, so the routes write it); a blank one is none.
+ * The limits are the import's too (shared/contactRow.ts).
  */
 const contactSchema = z.object({
   email: z.preprocess(
@@ -174,10 +189,7 @@ const contactSchema = z.object({
     z.string().regex(CONTACT_EMAIL, 'Invalid email').max(CONTACT_ROW_LIMITS.email).nullable().optional(),
   ),
   name: z.string().max(CONTACT_ROW_LIMITS.name).nullable().optional(),
-  phone: z.preprocess(
-    (v) => (typeof v === 'string' ? storedPhone(v) : v),
-    z.string().max(CONTACT_ROW_LIMITS.phone).nullable().optional(),
-  ),
+  phone: phoneField.refine((v) => !v || isContactPhone(v), PHONE_REFUSED),
   tags: boundedArray(z.string().max(CONTACT_ROW_LIMITS.tag), CONTACT_ROW_LIMITS.tags).optional(),
   notes: z.string().max(CONTACT_ROW_LIMITS.notes).nullable().optional(),
   metadata: z.record(z.unknown()).optional(),
@@ -209,17 +221,19 @@ async function authorizeWorkspaceMember(
  * Neither avatar column is set here: a contact created through the API has
  * no avatar until an ingest path stores one and writes its key.
  */
-function normalizeContactRow(c: z.infer<typeof contactSchema>, workspaceId: string) {
+function normalizeContactRow(c: z.infer<typeof contactSchema>, workspaceId: string, edition: Edition | null) {
   return {
     workspace_id: workspaceId,
     email: c.email ?? null,
     name: c.name ?? null,
-    phone: c.phone ?? null,
+    phone: c.phone ? storedPhone(c.phone, edition) : null,
     tags: c.tags ?? [],
     notes: c.notes ?? null,
     metadata: c.metadata ?? {},
   };
 }
+
+const PHONE_TAKEN = { error: 'contact_exists', field: 'phone' };
 
 /**
  * 409 when the write was refused because another contact of the workspace has
@@ -261,10 +275,13 @@ contactsRouter.post('/', async (req, res) => {
     const ok = await enforceMaxContactsCreate(req, res, parsed.data.workspace_id);
     if (!ok) return;
 
-    const made = await insertContactsWithinLimit<ContactRow>(
-      req, res, getServiceClient(config), parsed.data.workspace_id,
-      [normalizeContactRow(parsed.data, parsed.data.workspace_id)], 'single',
-    );
+    const sb = getServiceClient(config);
+    const edition = await getPlatformEditionOrNull(config);
+    const row = normalizeContactRow(parsed.data, parsed.data.workspace_id, edition);
+    if (await phoneHeldInOtherSpelling(sb, parsed.data.workspace_id, row.phone, edition)) {
+      return res.status(409).json(PHONE_TAKEN);
+    }
+    const made = await insertContactsWithinLimit<ContactRow>(req, res, sb, parsed.data.workspace_id, [row], 'single');
     if (!made) return;
     if (refuseTakenIdentity(res, made.error)) return;
     if (made.error) {
@@ -305,13 +322,14 @@ contactsRouter.post('/bulk', async (req, res) => {
     ]))) return;
 
     const workspaceId = parsed.data.workspace_id;
-    const rows = parsed.data.contacts.map((c) => normalizeContactRow(c, workspaceId));
+    const edition = await getPlatformEditionOrNull(config);
+    const rows = parsed.data.contacts.map((c) => normalizeContactRow(c, workspaceId, edition));
     const sb = getServiceClient(config);
     // One statement: a person who is already a contact would refuse the whole
     // file. A second round only when a contact was added in between.
     let inserted = 0;
     for (let round = 1; ; round++) {
-      const { fresh, error: readError } = await withoutKnownContacts(sb, workspaceId, rows);
+      const { fresh, error: readError } = await withoutKnownContacts(sb, workspaceId, rows, edition);
       if (readError) return res.status(500).json({ error: readError.message || 'read_failed', inserted: 0 });
 
       // All-or-nothing pre-check, on the contacts the import would add.
@@ -563,7 +581,8 @@ contactsRouter.get('/:id/conversations', async (req, res) => {
   }
 });
 
-const updateContactSchema = contactSchema.partial();
+/** The phone is checked beside the row's own (below): the panel sends every field, touched or not. */
+const updateContactSchema = contactSchema.extend({ phone: phoneField }).partial();
 
 contactsRouter.patch('/:id', async (req, res) => {
   try {
@@ -586,7 +605,23 @@ contactsRouter.patch('/:id', async (req, res) => {
     if (!(await contactsPlanAllows(req, res, config, loaded.contact.workspace_id, features))) return;
     if (await refuseLockedContact(res, config, loaded.contact)) return;
 
-    const { metadata: sentMetadata, ...fields } = parsed.data;
+    const { metadata: sentMetadata, phone: sentPhone, ...others } = parsed.data;
+    const fields: Omit<typeof parsed.data, 'metadata'> = others;
+    if (sentPhone !== undefined) {
+      const edition = await getPlatformEditionOrNull(config);
+      const phone = editedPhone(sentPhone, loaded.contact.phone ?? null, edition);
+      if (phone && !isContactPhone(phone)) {
+        return res.status(400).json({
+          error: 'Invalid payload',
+          details: { phone: [PHONE_REFUSED] },
+          issues: [{ path: 'phone', message: PHONE_REFUSED }],
+        });
+      }
+      if (await phoneHeldInOtherSpelling(sb, loaded.contact.workspace_id, phone, edition, req.params.id)) {
+        return res.status(409).json(PHONE_TAKEN);
+      }
+      if (phone !== undefined) fields.phone = phone;
+    }
     const emptied = IDENTIFIER_COLUMNS.filter((column) => column in fields && !fields[column]);
     const team = sentMetadata || emptied.length
       ? await metadataWithTeamPart(sb, req.params.id, sentMetadata, emptied)

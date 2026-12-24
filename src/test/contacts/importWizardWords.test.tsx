@@ -44,7 +44,7 @@ describe.each([['fa', fa, 'rtl'], ['tr', tr, 'ltr']])('ContactImportWizard in %s
     expect(screen.getByRole('dialog').getAttribute('dir')).toBe(dir);
     noEnglish();
 
-    const csv = `name,phone,other\n۱,0912,x\n,,x\n۲,${'9'.repeat(65)},x\n`;
+    const csv = `name,phone,other\n۱,09121234567,x\n,,x\n۲,${'9'.repeat(65)},x\n`;
     const file = new File([csv], 'list.csv', { type: 'text/csv' });
     fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } });
     await waitFor(() => expect(screen.getByText('list.csv')).toBeTruthy());

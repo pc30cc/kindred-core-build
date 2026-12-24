@@ -163,6 +163,60 @@ suite('contacts the team writes, visitors it watches (326, 327)', () => {
       const elsewhere = await request(app).post('/api/contacts').send({ workspace_id: await workspace(), name: 'Sara', email: 'sara@shop.com' });
       expect(elsewhere.status).toBe(200);
     });
+
+    it('a phone is one number in either spelling, also beside a contact stored before', async () => {
+      const { invalidatePlatformRegionCache } = await import('../../../server/services/platformRegion.js');
+      const region = async (mode: string) => {
+        await q(`UPDATE public.platform_settings SET region_mode = $1`, [mode]);
+        invalidatePlatformRegionCache();
+      };
+      const TAKEN = [409, { error: 'contact_exists', field: 'phone' }];
+      const phones = async (ws: string) => (await q(`SELECT phone FROM public.contacts WHERE workspace_id = $1 AND phone IS NOT NULL ORDER BY phone`, [ws])).map((r) => r.phone);
+      await region('iran');
+      try {
+        const ws = await workspace(); // max_contacts 4
+        const [old] = await q(`INSERT INTO public.contacts (workspace_id, name, phone) VALUES ($1, 'Before', '0912 345 6789') RETURNING id`, [ws]);
+        const add = async (phone: string) => request(app).post('/api/contacts').send({ workspace_id: ws, name: 'New', phone });
+        const edit = async (id: unknown, body: Row) => request(app).patch(`/api/contacts/${id}`).send(body);
+        const refused = await add('+98 912 345 6789');
+        expect([refused.status, refused.body]).toEqual(TAKEN);
+        const made = await add('0935 123 4567');
+        expect(made.body.contact.phone).toBe('+989351234567');
+        const twice = await add('۹۸۹۳۵۱۲۳۴۵۶۷');
+        expect([twice.status, twice.body]).toEqual(TAKEN);
+        const onEdit = await edit(made.body.contact.id, { phone: '+989123456789' });
+        expect([onEdit.status, onEdit.body]).toEqual(TAKEN);
+        const imported = await request(app).post('/api/contacts/bulk').send({
+          workspace_id: ws, contacts: [{ phone: '00989123456789' }, { phone: '09351234567' }, { phone: '021 8888 7777' }, { phone: '+982188887777' }],
+        });
+        expect(imported.body).toEqual({ ok: true, inserted: 1, skipped_duplicates: 3 });
+        // A save that leaves the number alone leaves its spelling alone; the contact's own number is not taken.
+        expect((await edit(old.id, { name: 'Still', phone: '0912 345 6789' })).status).toBe(200);
+        expect(await phones(ws)).toEqual(['+982188887777', '+989351234567', '0912 345 6789']);
+        expect((await edit(old.id, { phone: '09123456789' })).body.contact.phone).toBe('+989123456789');
+      } finally {
+        await region('multi');
+      }
+      const ws = await workspace();
+      await q(`INSERT INTO public.contacts (workspace_id, name, phone) VALUES ($1, 'Before', '00491701234567')`, [ws]);
+      const abroad = await request(app).post('/api/contacts').send({ workspace_id: ws, name: 'New', phone: '+49 170 1234567' });
+      expect([abroad.status, abroad.body]).toEqual(TAKEN);
+    });
+
+    it('a phone too short or too long is refused; a contact that has one is saved while it is not touched', async () => {
+      const ws = await workspace();
+      for (const phone of ['12', '0912 1', '1'.repeat(21), 'call me']) {
+        const res = await request(app).post('/api/contacts').send({ workspace_id: ws, name: 'New', phone });
+        expect([phone, res.status, Object.keys(res.body.details ?? {})]).toEqual([phone, 400, ['phone']]);
+      }
+      expect((await request(app).post('/api/contacts/bulk').send({ workspace_id: ws, contacts: [{ phone: '12' }] })).status).toBe(400);
+      const [old] = await q(`INSERT INTO public.contacts (workspace_id, name, phone) VALUES ($1, 'Before', '12') RETURNING id`, [ws]);
+      const edit = (body: Row) => request(app).patch(`/api/contacts/${old.id}`).send(body);
+      expect((await edit({ name: 'Renamed', phone: '12' })).body.contact).toMatchObject({ name: 'Renamed', phone: '12' });
+      const shorter = await edit({ phone: '13' });
+      expect([shorter.status, shorter.body.details]).toEqual([400, { phone: ['Invalid phone'] }]);
+      expect((await edit({ phone: '' })).body.contact.phone).toBeNull();
+    });
   });
 
   describe('a contact’s metadata', () => {

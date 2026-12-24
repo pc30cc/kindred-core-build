@@ -19,6 +19,23 @@ export const CONTACT_ROW_LIMITS = {
 /** The address check of zod's `.email()`, which the rest of the API uses. */
 export const CONTACT_EMAIL = /^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9-]*\.)+[A-Z]{2,}$/i;
 
+/** What people write between the digits of one number (and the marks that turn it left to right). */
+export const PHONE_SEPARATORS = /[\s().\-\u2010-\u2015\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+/** The digits a phone has: the widget's form asks for the same (`isValidPhone`, public/widget/runtime.js). */
+const PHONE_DIGITS = { min: 6, max: 20 };
+
+/**
+ * Whether what was typed can be a contact's phone, in any script's digits.
+ * More than one plain number (an extension, two numbers in one field) is
+ * kept as typed, so only its least length counts.
+ */
+export function isContactPhone(typed: string): boolean {
+  const digits = typed.match(/[0-9\u06F0-\u06F9\u0660-\u0669]/g)?.length ?? 0;
+  if (digits < PHONE_DIGITS.min) return false;
+  const one = typed.replace(PHONE_SEPARATORS, '').replace(/^\+/, '').length === digits;
+  return !one || digits <= PHONE_DIGITS.max;
+}
+
 export type ContactRowField = 'email' | 'name' | 'phone' | 'tags' | 'notes';
 
 /** The first field of an import row the server would refuse; null when it takes the row. */
@@ -27,6 +44,7 @@ export function refusedContactField(row: {
 }): ContactRowField | null {
   const email = row.email?.trim();
   if (email && (email.length > CONTACT_ROW_LIMITS.email || !CONTACT_EMAIL.test(email))) return 'email';
+  if (row.phone?.trim() && !isContactPhone(row.phone)) return 'phone';
   for (const field of ['name', 'phone', 'notes'] as const) {
     if ((row[field]?.length ?? 0) > CONTACT_ROW_LIMITS[field]) return field;
   }

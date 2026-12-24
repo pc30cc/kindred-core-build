@@ -147,6 +147,33 @@ export function normalizeOwnPhone(input: unknown, edition: Edition | null): Inte
   return normalizePhoneForEdition(input, edition, edition === 'international' ? undefined : countryOfE164(typed) ?? 'IR');
 }
 
+/** An Iranian fixed line with its area code: `02188887777`, `982188887777`, `+98 21 …`. */
+const IRAN_FIXED_LINE = /^(?:0|\+?98)([1-8]\d{9})$/;
+
+/**
+ * The number of a contact the team types or imports (digits, `+` or `00` in
+ * front), whole: `00…` is `+…`, and in the Iranian edition a mobile number or
+ * a fixed line without its country code is Iranian. Unlike the numbers a code
+ * is sent to, one that fits none of these is no error: it stays as it is.
+ */
+export function wholeContactPhone(number: string, edition: Edition | null): string {
+  const whole = number.replace(/^00(?=[1-9]\d{6,14}$)/, '+');
+  if (edition !== 'iran') return whole;
+  const mobile = normalizePhoneToE164(whole, 'IR');
+  if (mobile.ok === true) return mobile.e164;
+  const fixed = IRAN_FIXED_LINE.exec(whole);
+  return fixed ? `+98${fixed[1]}` : whole;
+}
+
+/** What `wholeContactPhone` reads as this number, itself first: how a contact stored before may hold it. */
+export function contactPhoneSpellings(number: string, edition: Edition | null): string[] {
+  if (!number.startsWith('+')) return [number];
+  const spellings = [number, `00${number.slice(1)}`];
+  const national = edition === 'iran' && number.startsWith('+98') ? number.slice(3) : '';
+  if (national) spellings.push(`98${national}`, `0${national}`, national);
+  return spellings.filter((s) => wholeContactPhone(s, edition) === number);
+}
+
 /** `+989121234567` → `+98912*****67`. Used everywhere a phone is displayed. */
 export function maskE164(phone: string | null | undefined): string | null {
   if (!phone) return null;

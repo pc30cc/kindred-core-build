@@ -20,6 +20,7 @@ import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ReadPending } from '@/components/common/ReadPending';
 import { toast } from '@/hooks/use-toast';
 import { Loader2, RefreshCw, Download, CheckCircle2, XCircle } from 'lucide-react';
 import { COMMERCE_PLUGIN_DOWNLOADS } from './pluginDownloads';
@@ -96,7 +97,7 @@ export function OpenCartConfigPanel({ workspaceId }: { workspaceId: string }) {
 
   // Loaded once per visit — never polled. The store is not contacted by
   // opening this page; only the owner's explicit "check" does that.
-  const { data, isLoading } = useQuery({
+  const connectionsRead = useQuery({
     queryKey: ['commerce-connections', workspaceId],
     queryFn: () => api<{ connections: Connection[] }>(`/api/workspaces/${workspaceId}/commerce/connections`),
     enabled: !!workspaceId,
@@ -104,6 +105,7 @@ export function OpenCartConfigPanel({ workspaceId }: { workspaceId: string }) {
     refetchOnWindowFocus: false,
     staleTime: 5 * 60_000,
   });
+  const { data } = connectionsRead;
 
   const { data: manifest } = useQuery({
     queryKey: ['opencart-manifest'],
@@ -141,22 +143,28 @@ export function OpenCartConfigPanel({ workspaceId }: { workspaceId: string }) {
   };
 
   const permissionMutation = useMutation({
-    mutationFn: ({ id, permissions }: { id: string; permissions: Record<string, boolean> }) =>
+    // Only the switch that was pressed: the server keeps the others as stored.
+    mutationFn: ({ id, changes }: { id: string; changes: Record<string, boolean> }) =>
       api(`/api/workspaces/${workspaceId}/commerce/connections/${id}/permissions`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(permissions),
+        body: JSON.stringify(changes),
       }),
     onSuccess: invalidate,
     onError: (err: Error) => toast({ title: t('plugins.opencart.toast.permissionFailedTitle'), description: err.message, variant: 'destructive' }),
   });
 
-  if (isLoading) {
+  if (!data) {
     return (
-      <div className="space-y-4">
-        <Skeleton className="h-32 rounded-xl" />
-        <Skeleton className="h-32 rounded-xl" />
-      </div>
+      <ReadPending
+        query={connectionsRead}
+        skeleton={(
+          <div className="space-y-4">
+            <Skeleton className="h-32 rounded-xl" />
+            <Skeleton className="h-32 rounded-xl" />
+          </div>
+        )}
+      />
     );
   }
 
@@ -259,14 +267,14 @@ export function OpenCartConfigPanel({ workspaceId }: { workspaceId: string }) {
                           checked={checked}
                           disabled={permissionMutation.isPending}
                           onCheckedChange={(value) => {
-                            const next: Record<string, boolean> = { ...connection.permissions, [key]: value };
+                            const changes: Record<string, boolean> = { [key]: value };
                             // One "orders" switch for the owner; the gateway's
                             // finer keys follow it.
                             if (key === 'orders') {
-                              next.order_status = value;
-                              next.customer_history = value;
+                              changes.order_status = value;
+                              changes.customer_history = value;
                             }
-                            permissionMutation.mutate({ id: connection.id, permissions: next });
+                            permissionMutation.mutate({ id: connection.id, changes });
                           }}
                         />
                       </label>

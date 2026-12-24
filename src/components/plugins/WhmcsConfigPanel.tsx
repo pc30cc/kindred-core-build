@@ -26,6 +26,7 @@ import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ReadPending } from '@/components/common/ReadPending';
 import { toast } from '@/hooks/use-toast';
 import { formatDateTime } from '@/lib/date';
 import { Loader2, RefreshCw, Download, ShieldCheck } from 'lucide-react';
@@ -111,12 +112,13 @@ export function WhmcsConfigPanel({ workspaceId }: { workspaceId: string }) {
     return () => clearTimeout(timer);
   }, [coolingDown]);
 
-  const { data, isLoading } = useQuery({
+  const connectionsRead = useQuery({
     // Same key as the WooCommerce panel: one request serves both.
     queryKey: ['commerce-connections', workspaceId],
     queryFn: () => api<{ connections: CommerceConnection[] }>(`/api/workspaces/${workspaceId}/commerce/connections`),
     enabled: !!workspaceId,
   });
+  const { data } = connectionsRead;
 
   const connection = data?.connections?.find((c) => c.provider_type === 'whmcs') ?? null;
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['commerce-connections', workspaceId] });
@@ -127,11 +129,12 @@ export function WhmcsConfigPanel({ workspaceId }: { workspaceId: string }) {
   }
 
   const permissionMutation = useMutation({
-    mutationFn: (next: Record<string, boolean>) =>
+    // Only the switch that was pressed: the server keeps the others as stored.
+    mutationFn: (changes: Record<string, boolean>) =>
       api(`/api/workspaces/${workspaceId}/commerce/connections/${connection?.id}/permissions`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(next),
+        body: JSON.stringify(changes),
       }),
     onSuccess: invalidate,
     onError: (err: Error) => toast({ title: t('plugins.whmcs.toast.permissionFailed'), description: err.message, variant: 'destructive' }),
@@ -171,12 +174,17 @@ export function WhmcsConfigPanel({ workspaceId }: { workspaceId: string }) {
     }
   };
 
-  if (isLoading) {
+  if (!data) {
     return (
-      <div className="space-y-4">
-        <Skeleton className="h-32 rounded-xl" />
-        <Skeleton className="h-32 rounded-xl" />
-      </div>
+      <ReadPending
+        query={connectionsRead}
+        skeleton={(
+          <div className="space-y-4">
+            <Skeleton className="h-32 rounded-xl" />
+            <Skeleton className="h-32 rounded-xl" />
+          </div>
+        )}
+      />
     );
   }
 
@@ -283,7 +291,7 @@ export function WhmcsConfigPanel({ workspaceId }: { workspaceId: string }) {
               <Switch
                 checked={permissions[key]}
                 disabled={permissionMutation.isPending}
-                onCheckedChange={(checked) => permissionMutation.mutate({ ...permissions, [key]: checked })}
+                onCheckedChange={(checked) => permissionMutation.mutate({ [key]: checked })}
               />
             </label>
           ))}

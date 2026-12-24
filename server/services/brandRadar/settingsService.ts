@@ -130,5 +130,5 @@ export async function createTopic(
 export async function deleteTopic(config: ServerConfig, workspaceId: string, topicId: string): Promise<void> {
   const sb = getServiceClient(config);
   const { error } = await sb.from('brand_radar_topics').delete().eq('workspace_id', workspaceId).eq('id', topicId);
-  if (error) throw new Error(`delete_topic_failed: ${error.message}`);
+  if (error) throw new Error(`delete_brand_radar_topic_failed: ${error.message}`);
 }

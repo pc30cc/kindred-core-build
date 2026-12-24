@@ -202,7 +202,7 @@ function EmailVerificationBar() {
 
         <button
           onClick={dismiss}
-          aria-label="dismiss"
+          aria-label={t('common.close')}
           data-notice-dismiss
           className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
         >

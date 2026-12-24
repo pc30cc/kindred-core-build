@@ -61,7 +61,7 @@ function SubNavGroup({ group, activeSubsectionKey }: { group: WebAnalyticsNavGro
 
 export function WebAnalyticsSectionNav({ activeSubsectionKey }: { activeSubsectionKey: string | undefined }) {
   return (
-    <div data-section-nav="analytics" className="flex h-full w-60 shrink-0 flex-col gap-0.5 overflow-y-auto border-e border-border/60 bg-card p-3">
+    <div data-section-nav="analytics" className="flex max-h-[30vh] w-full shrink-0 flex-col gap-0.5 overflow-y-auto border-b border-border/60 bg-card p-3 md:h-full md:max-h-none md:w-60 md:border-b-0 md:border-e">
 
 
       {WEB_ANALYTICS_NAV.map((item) => (

@@ -41,6 +41,8 @@ const MANY = 2_147_483_647;
 beforeEach(() => {
   for (const key of Object.keys(answers)) delete answers[key];
   answers.useFunnels = { funnels: [] };
+  // Read, and nothing saved yet.
+  answers.useBrandRadarSettings = { settings: null };
   answers.useBrandRadarTopics = { topics: [] };
 });
 

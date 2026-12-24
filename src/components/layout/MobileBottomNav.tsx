@@ -7,6 +7,8 @@ import { useColleagues } from '@/hooks/useTeamChat';
 import { useWorkspaceSections } from '@/hooks/useWorkspaceSections';
 import { teamChatPageVisible } from '@/lib/planAccess';
 import { cn } from '@/lib/utils';
+import { navItemActive } from '@/components/layout/navActive';
+import { artSubPath } from '@/themes/art/shell/layout';
 
 /**
  * Fixed bottom tab bar — the primary navigation surface on mobile web/PWA
@@ -29,11 +31,8 @@ export function MobileBottomNav({ onMenuClick }: { onMenuClick: () => void }) {
   // has read. Asked for once the role is known (staff without an Inbox get 403).
   const { data: inboxUnread } = useInboxUnread(sections.roleKnown && sections.visible('inbox') ? workspace?.id : undefined);
 
-  const isActive = (subPath: string) => {
-    const fullPath = wsPath(subPath);
-    if (subPath === '') return location.pathname === fullPath;
-    return location.pathname.includes(subPath);
-  };
+  const sub = artSubPath(location.pathname, wsPath(''));
+  const isActive = (subPath: string) => navItemActive(sub, subPath);
 
   const unreadChats = inboxUnread?.conversations ?? 0;
   // Staff have no Inbox; the team chat takes its tab.
@@ -65,8 +64,10 @@ export function MobileBottomNav({ onMenuClick }: { onMenuClick: () => void }) {
       // immune to that entirely. AppLayout reserves the equivalent height
       // with a plain spacer div so page content still ends above it instead
       // of being covered by it.
-      className="fixed inset-x-0 bottom-0 z-40 flex h-[60px] items-stretch border-t border-border/60 bg-background/95 backdrop-blur-xl supports-[backdrop-filter]:bg-background/80"
-      style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+      className="fixed inset-x-0 bottom-0 z-40 flex items-stretch border-t border-border/60 bg-background/95 backdrop-blur-xl supports-[backdrop-filter]:bg-background/80"
+      // 60px of tabs above the phone's home indicator: the padding is inside
+      // the height (border-box).
+      style={{ height: 'calc(60px + env(safe-area-inset-bottom))', paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
       {tabs.map((tab) => {
         const content = (

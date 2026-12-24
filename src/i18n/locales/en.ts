@@ -744,6 +744,8 @@ const en = {
   },
   common: {
     retry: 'Retry',
+    loadFailed: 'This could not be loaded.',
+    deleteFailed: 'Not deleted. Please try again.',
     serverUnreachable: "Can't reach the server",
     serverUnreachableHint: 'Check your internet connection. We keep trying.',
     loading: 'Loading...',
@@ -1016,7 +1018,6 @@ const en = {
     workspaceSettings: 'Workspace settings',
     inviteOperator: 'Invite an operator',
     getHelp: 'Get help',
-    whatsNew: "What's new?",
     search: 'Search',
   },
   public: {
@@ -12456,6 +12457,7 @@ const en = {
     title: 'Plugins',
     subtitle: 'Connect external channels and services to your workspace.',
     catalogEmpty: 'No plugins are available yet.',
+    confirmUninstall: 'Uninstall {{name}}? It is disconnected and its stored credentials are deleted; to use it again you connect it from the start. Your conversations are kept.',
     search: 'Search plugins…',
     noResults: 'No plugin matches your search.',
     filterAll: 'All',
@@ -12623,7 +12625,6 @@ const en = {
       actions: {
         test: 'Test connection',
         sync: 'Sync now',
-        rotate: 'Rotate credentials',
         disconnect: 'Disconnect',
         disconnectConfirm: 'Disconnect this store from {{brandPlugin}}?',
       },
@@ -12793,6 +12794,8 @@ const en = {
       accessToken: "Permanent access token",
       accessTokenHint: "A System User token with the whatsapp_business_messaging permission.",
       businessAccountId: "WhatsApp Business Account ID",
+      appSecret: 'App Secret',
+      appSecretHint: 'Optional. The App Secret of your Meta app (App settings > Basic). With it, incoming messages are accepted only when Meta signed them. Enter it again whenever you replace the token.',
       webhookSetupTitle: "Configure the webhook in the Meta dashboard",
       webhookSetupHint: "Paste this callback URL and verify token into your Meta app Webhooks section and subscribe to the messages event.",
       callbackUrl: "Callback URL",
@@ -12893,6 +12896,7 @@ const en = {
       applyBranding: 'Apply branding',
       brandingApplied: 'Bot branding updated.',
       brandingUnsupported: '{{provider}} has no bot-profile API: the display name and descriptions must be set in the {{provider}} BotFather. They are still saved here and used across this workspace.',
+      operationPending: 'The request was sent, but {{provider}} has not confirmed it yet. Keep this page open; the result will show here.',
       brandingFailed: 'Could not update the bot branding.',
       error: {
         duplicateBot: 'This bot is already connected to another workspace. Use a different bot.',
@@ -13371,9 +13375,29 @@ const en = {
       },
       errors: {
         limit_reached: 'You\'ve reached the maximum number of saved funnels on your plan.',
+        invalid_name: 'Give the funnel a name.',
+        invalid_steps: 'A funnel needs 2 to 10 steps, each with a page address or an event name.',
         generic: 'Could not load this report. Please try again.',
       },
       truncatedNotice: 'Showing a bounded sample — traffic volume in this range exceeds what a single report can display.',
+      truncatedLatest: 'There is more traffic in this range than one report counts: these figures are of its latest part.',
+      unknown: 'Unknown',
+      notSet: 'Not set',
+      channel: {
+        direct: 'Direct',
+        organic_search: 'Organic Search',
+        paid_search: 'Paid Search',
+        organic_social: 'Organic Social',
+        paid_social: 'Paid Social',
+        email: 'Email',
+        referral: 'Referral',
+        other: 'Other',
+      },
+      device: {
+        desktop: 'Desktop',
+        mobile: 'Mobile',
+        tablet: 'Tablet',
+      },
       column: {
         sessions: 'Sessions',
         pageviews: 'Pageviews',
@@ -13447,11 +13471,18 @@ const en = {
     botAnalytics: {
       dataSourceNote: 'Upload your site\'s web-server or CDN access log to see which search-engine and AI/LLM crawlers visited — most bots never run the widget\'s JavaScript, so this cannot be collected automatically.',
       errors: {
-        limit_reached: 'This log exceeds the maximum number of lines your plan can process.',
+        bot_import_not_in_plan: 'Your plan does not include uploading server logs.',
         bot_import_too_large: 'This file is too large. Please upload a smaller log (under 15MB).',
         bot_import_empty: 'This file is empty.',
         bot_import_no_bot_lines: 'No bot/crawler requests were found in this file. Check that it\'s a raw access log with a time and a User-Agent on every line.',
         generic: 'Could not process this request. Please try again.',
+      },
+      category: {
+        ai_assistant: 'AI Assistant / LLM',
+        search_engine: 'Search Engine',
+        seo_tool: 'SEO Tool',
+        social: 'Social / Link Preview',
+        other: 'Other Bot',
       },
       column: {
         visits: 'Visits',
@@ -13494,6 +13525,8 @@ const en = {
         upload: 'Upload & Process',
         uploading: 'Processing…',
         uploaded: 'Log processed — {{count}} bot request(s) found.',
+        cutAtLimit: 'Only the first {{count}} lines of the file were read: it is longer than one import can hold.',
+        unreadableLines: 'Lines that could not be read: {{count}}.',
         recentImports: 'Recent imports',
         noImports: 'No logs uploaded yet.',
         deleteConfirmTitle: 'Delete this import?',
@@ -13555,7 +13588,7 @@ const en = {
         noTopicsDescription: 'Add a few natural questions a buyer might ask an AI assistant (e.g. "best live chat software for small businesses") in Settings.',
         addTopics: 'Add Topics',
         runComplete: 'Checked {{count}} topic(s).',
-        runPartialErrors: '{{count}} topic(s) failed — see console for details.',
+        runPartialErrors: '{{count}} topic(s) failed: {{names}}',
       },
       webVisibility: {
         description: 'Where your own site ranks in real organic results when people search for your brand name or a tracked competitor\'s name, from the same rank-tracking provider Rank Tracker uses.',
@@ -13563,7 +13596,7 @@ const en = {
         notConfiguredTitle: 'Web ranking checks aren\'t available yet',
         notConfigured: 'This platform hasn\'t configured a rank-tracking provider yet. Please contact support to enable this.',
         runComplete: 'Checked {{count}} term(s).',
-        runPartialErrors: '{{count}} term(s) failed — see console for details.',
+        runPartialErrors: '{{count}} term(s) failed: {{names}}',
       },
       searchDemand: {
         description: 'Real Google Search Console clicks, impressions and position for queries containing your brand name or a tracked competitor.',

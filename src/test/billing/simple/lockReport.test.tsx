@@ -436,6 +436,25 @@ describe('the lock banner', () => {
     expect(api.lockReport).toHaveBeenCalledWith('ws-1');
   });
 
+  it('the report is read on every opening, and never another workspace\'s', async () => {
+    banner.locks = LOCKS;
+    api.lockReport.mockReset();
+    api.lockReport.mockResolvedValue(report());
+    const at = (id: string) => <MemoryRouter><LockedDataBanner workspaceId={id} /></MemoryRouter>;
+    const view = render(at('ws-1'));
+    fireEvent.click(screen.getByText('billing.locks.banner.details'));
+    await screen.findByTestId('lock-report');
+    fireEvent.click(screen.getByText('billing.locks.banner.details'));
+    fireEvent.click(screen.getByText('billing.locks.banner.details'));
+    await screen.findByTestId('lock-report');
+    expect(api.lockReport.mock.calls).toEqual([['ws-1'], ['ws-1']]);
+    view.rerender(at('ws-2'));
+    expect(screen.queryByTestId('lock-report')).toBeNull();
+    fireEvent.click(screen.getByText('billing.locks.banner.details'));
+    await screen.findByTestId('lock-report');
+    expect(api.lockReport).toHaveBeenLastCalledWith('ws-2');
+  });
+
   it('is not shown while locks are off, when nothing is locked, or to agents', () => {
     banner.locks = { ...LOCKS, enabled: false };
     const { unmount } = renderBanner();

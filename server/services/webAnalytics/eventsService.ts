@@ -14,10 +14,8 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { normalizePath, getSessionCount, readCapped } from './reportService.js';
+import { normalizePath, getSessionCount, readLatest, sincePartReadByAll } from './reportService.js';
 import { analyticsTimeZone, rangeBounds, type DateRange } from './days.js';
-
-const ROW_CAP = 20_000;
 
 // ─── Ingestion ──────────────────────────────────────────────────────────
 
@@ -83,9 +81,7 @@ interface EventRow {
 async function loadEvents(config: ServerConfig, workspaceId: string, range: DateRange, eventName?: string): Promise<{ events: EventRow[]; truncated: boolean }> {
   const sb = getServiceClient(config);
   const { startIso, endIso } = rangeBounds(range, await analyticsTimeZone(config));
-  // Paged up to ROW_CAP (+1 to know it was hit): the data layer caps a single
-  // read at DATABASE_MAX_ROWS (1000).
-  const { rows, truncated, error } = await readCapped<EventRow & { id: string }>((from, to) => {
+  const { rows, truncated, error } = await readLatest<EventRow & { id: string }>((from, to) => {
     let query = sb.from('web_analytics_events')
       .select('id, visitor_session_id, event_name, properties, created_at')
       .eq('workspace_id', workspaceId)
@@ -93,10 +89,10 @@ async function loadEvents(config: ServerConfig, workspaceId: string, range: Date
       .lte('created_at', endIso);
     if (eventName) query = query.eq('event_name', eventName);
     return query
-      .order('created_at', { ascending: true })
-      .order('id', { ascending: true })
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
       .range(from, to);
-  }, ROW_CAP);
+  });
   if (error) throw new Error(`web_analytics_events_query_failed: ${error.message}`);
   return { events: rows, truncated };
 }
@@ -110,10 +106,8 @@ export interface TrackedEventRow {
 }
 
 export async function getTrackedEvents(config: ServerConfig, workspaceId: string, range: DateRange): Promise<{ rows: TrackedEventRow[]; truncated: boolean }> {
-  const [{ events, truncated }, totalSessions] = await Promise.all([
-    loadEvents(config, workspaceId, range),
-    getSessionCount(config, workspaceId, range),
-  ]);
+  const { events, truncated } = await loadEvents(config, workspaceId, range);
+  const totalSessions = await getSessionCount(config, workspaceId, range, truncated ? events[0]?.created_at : undefined);
   const byName = new Map<string, { count: number; sessions: Set<string> }>();
   for (const e of events) {
     const bucket = byName.get(e.event_name) || { count: 0, sessions: new Set<string>() };
@@ -261,7 +255,7 @@ function pageStepMatcher(step: Extract<FunnelStep, { type: 'pageview' }>): (path
 
 export async function computeFunnel(
   config: ServerConfig, workspaceId: string, funnelId: string, range: DateRange,
-): Promise<{ funnel: FunnelRow; results: FunnelStepResult[] } | null> {
+): Promise<{ funnel: FunnelRow; results: FunnelStepResult[]; truncated: boolean } | null> {
   const sb = getServiceClient(config);
   const { data: funnelRow, error: funnelError } = await sb
     .from('web_analytics_funnels').select('*').eq('workspace_id', workspaceId).eq('id', funnelId).maybeSingle();
@@ -272,27 +266,32 @@ export async function computeFunnel(
 
   const { startIso, endIso } = rangeBounds(range, await analyticsTimeZone(config));
   const [pageViewsRes, eventsRes] = await Promise.all([
-    // Up to ROW_CAP rows each, page by page: the data layer caps a single
-    // read at DATABASE_MAX_ROWS (1000).
-    readCapped<{ visitor_session_id: string; url: string; viewed_at: string }>((from, to) => sb.from('visitor_page_views')
+    readLatest<{ visitor_session_id: string; url: string; viewed_at: string }>((from, to) => sb.from('visitor_page_views')
       .select('id, visitor_session_id, url, viewed_at').eq('workspace_id', workspaceId).gte('viewed_at', startIso).lte('viewed_at', endIso)
-      .order('viewed_at', { ascending: true }).order('id', { ascending: true }).range(from, to), ROW_CAP),
-    readCapped<{ visitor_session_id: string | null; event_name: string; created_at: string }>((from, to) => sb.from('web_analytics_events')
+      .order('viewed_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
+    readLatest<{ visitor_session_id: string | null; event_name: string; created_at: string }>((from, to) => sb.from('web_analytics_events')
       .select('id, visitor_session_id, event_name, created_at').eq('workspace_id', workspaceId).gte('created_at', startIso).lte('created_at', endIso)
-      .order('created_at', { ascending: true }).order('id', { ascending: true }).range(from, to), ROW_CAP),
+      .order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
   ]);
   if (pageViewsRes.error) throw new Error(`funnel_page_views_query_failed: ${pageViewsRes.error.message}`);
   if (eventsRes.error) throw new Error(`funnel_events_query_failed: ${eventsRes.error.message}`);
 
+  // Of the part of the range both reads cover: a page without the event that
+  // came before it would be a visit that never took that step.
+  const covered = sincePartReadByAll(
+    { truncated: pageViewsRes.truncated, firstAt: pageViewsRes.rows[0]?.viewed_at },
+    { truncated: eventsRes.truncated, firstAt: eventsRes.rows[0]?.created_at },
+  );
   type TimelineEntry = { type: 'pageview' | 'event'; value: string; at: string };
   const bySession = new Map<string, TimelineEntry[]>();
   for (const pv of pageViewsRes.rows) {
+    if (!covered(pv.viewed_at)) continue;
     const list = bySession.get(pv.visitor_session_id) || [];
     list.push({ type: 'pageview', value: readablePath(pv.url), at: pv.viewed_at });
     bySession.set(pv.visitor_session_id, list);
   }
   for (const e of eventsRes.rows) {
-    if (!e.visitor_session_id) continue;
+    if (!e.visitor_session_id || !covered(e.created_at)) continue;
     const list = bySession.get(e.visitor_session_id) || [];
     list.push({ type: 'event', value: e.event_name, at: e.created_at });
     bySession.set(e.visitor_session_id, list);
@@ -325,5 +324,5 @@ export async function computeFunnel(
     conversionFromStart: startCount > 0 ? Math.round((stepSessionCounts[i] / startCount) * 1000) / 10 : 0,
   }));
 
-  return { funnel, results };
+  return { funnel, results, truncated: pageViewsRes.truncated || eventsRes.truncated };
 }

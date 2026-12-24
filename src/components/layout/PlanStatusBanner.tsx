@@ -16,7 +16,8 @@
  *                pay the renewal (Multi Region).
  *  - free      → "you are on the free plan, upgrade to unlock everything".
  *
- * A paying workspace that renews sees nothing.
+ * A paying workspace that renews sees nothing, and neither does a member who
+ * cannot open the billing page: only the owner and admins are told.
  */
 import { Link } from 'react-router-dom';
 import { AlertTriangle, ArrowUpRight } from 'lucide-react';
@@ -24,6 +25,7 @@ import { useTranslation } from '@/i18n';
 import { formatDate } from '@/lib/date';
 import { useWorkspacePath } from '@/hooks/useWorkspace';
 import { useWorkspaceEffectiveEntitlements } from '@/hooks/useEntitlements';
+import { isWorkspaceAdmin, useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 
 const DAY_MS = 86_400_000;
 
@@ -31,6 +33,8 @@ export function PlanStatusBanner({ workspaceId }: { workspaceId: string | null |
   const { t, locale } = useTranslation();
   const wsPath = useWorkspacePath();
   const { data } = useWorkspaceEffectiveEntitlements(workspaceId || null);
+  const { data: role } = useWorkspaceRole(workspaceId || undefined);
+  if (!isWorkspaceAdmin(role)) return null;
 
   // No banner without a snapshot, or where no billing exists (self-host unlimited).
   if (!data || data.billing === 'unlimited') return null;

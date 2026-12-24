@@ -9,7 +9,7 @@
  *  - Search Demand reads the workspace's already-connected GSC property.
  * See database/migrations/147_brand_radar.sql's header comment.
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Sparkles, Search, Globe2, Users, Settings as SettingsIcon, Plus, Trash2, Play,
@@ -30,6 +30,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
 } from '@/components/ui/alert-dialog';
 import { SkeletonStats, SkeletonTable } from '@/components/common/Skeletons';
+import { ReadPending } from '@/components/common/ReadPending';
 import { PlanLockedOverlay } from '@/components/plan/PlanLockedOverlay';
 import { toast } from '@/lib/toast';
 import { useSeoSites } from '@/hooks/useSeo';
@@ -45,12 +46,10 @@ import { BrandRadarApiError } from '@/lib/brandRadar-api';
 import { limitLabel } from '@/lib/planLimitLabel';
 import { limitReached } from '../../../../shared/planLimits';
 import { GradientStatCard } from './SeoPage';
+import { useReportFormat } from './reportFormat';
 
 // ─── Formatting ───────────────────────────────────────────────────────
 
-function formatCompact(v: number): string {
-  return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(v);
-}
 function formatDateTime(iso: string): string {
   try { return new Date(iso).toLocaleString(); } catch { return iso; }
 }
@@ -58,10 +57,10 @@ function formatDateTime(iso: string): string {
 function brandRadarErrorMessage(err: unknown, t: (k: any, opts?: Record<string, unknown>) => string): string {
   if (err instanceof BrandRadarApiError) {
     if (err.code === 'frequency_limit') return t('seo.brandRadar.errors.frequency_limit' as any, { hours: err.retryAfterHours ?? 0 } as any);
-    if (err.upgradeRequired) return t('seo.brandRadar.errors.limit_reached' as any);
     const key = `seo.brandRadar.errors.${err.code}`;
     const translated = t(key as any);
     if (translated !== key) return translated;
+    if (err.upgradeRequired) return t('seo.brandRadar.errors.limit_reached' as any);
   }
   return t('seo.brandRadar.errors.generic' as any);
 }
@@ -80,8 +79,7 @@ function BrandRadarInner({ workspaceId, subsectionKey }: { workspaceId: string; 
   const { t } = useTranslation();
   const [preset, setPreset] = useState<RangePreset>('28d');
   const range = useAnalyticsRange(preset);
-  const { data: settingsData } = useBrandRadarSettings(workspaceId);
-  const hasSettings = !!settingsData?.settings;
+  const settingsQuery = useBrandRadarSettings(workspaceId);
 
   const needsRange = subsectionKey === 'overview' || subsectionKey === 'searchDemand' || subsectionKey === 'competitors';
 
@@ -101,7 +99,9 @@ function BrandRadarInner({ workspaceId, subsectionKey }: { workspaceId: string; 
         )}
       </div>
 
-      {!hasSettings && subsectionKey !== 'settings' ? (
+      {!settingsQuery.data ? (
+        <ReadPending query={settingsQuery} skeleton={<SkeletonStats count={4} />} />
+      ) : !settingsQuery.data.settings && subsectionKey !== 'settings' ? (
         <SetupRequiredEmptyState />
       ) : (
         <BrandRadarDataView workspaceId={workspaceId} subsectionKey={subsectionKey} range={range} />
@@ -123,6 +123,12 @@ function BrandRadarDataView({ workspaceId, subsectionKey, range }: { workspaceId
 }
 
 // ─── Shared ─────────────────────────────────────────────────────────────
+
+/** Until a report has its answer: a skeleton, or a retry when it could not be read. */
+function ReportPending({ query, skeleton }: { query: { isError: boolean; refetch: () => unknown }; skeleton: React.ReactNode }) {
+  const { t } = useTranslation();
+  return <ReadPending query={query} skeleton={skeleton} title={t('seo.webAnalytics.errors.generic')} />;
+}
 
 function SetupRequiredEmptyState() {
   const { t } = useTranslation();
@@ -162,40 +168,41 @@ function ReportCard({ title, description, children, action }: { title: string; d
 
 function OverviewView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const wsPath = useWorkspacePath();
-  const { data, isLoading } = useBrandRadarOverview(workspaceId, range);
+  const query = useBrandRadarOverview(workspaceId, range);
+  const { data } = query;
 
-  if (isLoading) return <SkeletonStats count={4} />;
-  if (!data) return null;
+  if (!data) return <ReportPending query={query} skeleton={<SkeletonStats count={4} />} />;
 
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <GradientStatCard icon={Sparkles} iconGradient="from-fuchsia-500 to-purple-500" blobColor="bg-fuchsia-500/15" value={data.aiVisibility.mentionRate !== null ? `${data.aiVisibility.mentionRate}%` : '—'} label={t('seo.brandRadar.stat.aiMentionRate' as any)} />
-        <GradientStatCard icon={Globe2} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={data.webVisibility.ownPosition ?? '—'} label={t('seo.brandRadar.stat.webPosition' as any)} />
-        <GradientStatCard icon={Search} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={formatCompact(data.searchDemand.clicks)} label={t('seo.brandRadar.stat.searchClicks' as any)} />
-        <GradientStatCard icon={Users} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={data.competitorCount} label={t('seo.brandRadar.stat.competitorsTracked' as any)} />
+        <GradientStatCard icon={Sparkles} iconGradient="from-fuchsia-500 to-purple-500" blobColor="bg-fuchsia-500/15" value={data.aiVisibility.mentionRate !== null ? f.percent(data.aiVisibility.mentionRate) : '—'} label={t('seo.brandRadar.stat.aiMentionRate' as any)} />
+        <GradientStatCard icon={Globe2} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={data.webVisibility.ownPosition !== null ? f.number(data.webVisibility.ownPosition) : '—'} label={t('seo.brandRadar.stat.webPosition' as any)} />
+        <GradientStatCard icon={Search} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={f.compact(data.searchDemand.clicks)} label={t('seo.brandRadar.stat.searchClicks' as any)} />
+        <GradientStatCard icon={Users} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={f.number(data.competitorCount)} label={t('seo.brandRadar.stat.competitorsTracked' as any)} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card>
           <CardHeader><CardTitle className="text-base">{t('seo.nav.item.aiVisibility' as any)}</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-2">
-            <p className="text-sm text-muted-foreground">{t('seo.brandRadar.overview.aiSummary' as any, { count: data.aiVisibility.totalChecks, topics: data.topicCount } as any)}</p>
+            <p className="text-sm text-muted-foreground">{t('seo.brandRadar.overview.aiSummary' as any, { count: f.number(data.aiVisibility.totalChecks), topics: f.number(data.topicCount) } as any)}</p>
             <Button asChild variant="outline" size="sm" className="self-start gap-1.5"><Link to={wsPath('/seo/brand-radar/aiVisibility')}>{t('seo.brandRadar.overview.viewDetails' as any)}<ChevronRight className="h-3.5 w-3.5" /></Link></Button>
           </CardContent>
         </Card>
         <Card>
           <CardHeader><CardTitle className="text-base">{t('seo.nav.item.webVisibility' as any)}</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-2">
-            <p className="text-sm text-muted-foreground">{data.webVisibility.available ? t('seo.brandRadar.overview.webSummary' as any, { position: data.webVisibility.ownPosition ?? '—' } as any) : t('seo.brandRadar.webVisibility.notConfigured' as any)}</p>
+            <p className="text-sm text-muted-foreground">{data.webVisibility.available ? t('seo.brandRadar.overview.webSummary' as any, { position: data.webVisibility.ownPosition !== null ? f.number(data.webVisibility.ownPosition) : '—' } as any) : t('seo.brandRadar.webVisibility.notConfigured' as any)}</p>
             <Button asChild variant="outline" size="sm" className="self-start gap-1.5"><Link to={wsPath('/seo/brand-radar/webVisibility')}>{t('seo.brandRadar.overview.viewDetails' as any)}<ChevronRight className="h-3.5 w-3.5" /></Link></Button>
           </CardContent>
         </Card>
         <Card>
           <CardHeader><CardTitle className="text-base">{t('seo.nav.item.searchDemand' as any)}</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-2">
-            <p className="text-sm text-muted-foreground">{data.searchDemand.available ? t('seo.brandRadar.overview.demandSummary' as any, { clicks: formatCompact(data.searchDemand.clicks), impressions: formatCompact(data.searchDemand.impressions) } as any) : t('seo.brandRadar.searchDemand.notConnected' as any)}</p>
+            <p className="text-sm text-muted-foreground">{data.searchDemand.available ? t('seo.brandRadar.overview.demandSummary' as any, { clicks: f.compact(data.searchDemand.clicks), impressions: f.compact(data.searchDemand.impressions) } as any) : t('seo.brandRadar.searchDemand.notConnected' as any)}</p>
             <Button asChild variant="outline" size="sm" className="self-start gap-1.5"><Link to={wsPath('/seo/brand-radar/searchDemand')}>{t('seo.brandRadar.overview.viewDetails' as any)}<ChevronRight className="h-3.5 w-3.5" /></Link></Button>
           </CardContent>
         </Card>
@@ -248,17 +255,19 @@ function AiVisibilityCard({ row }: { row: import('@/lib/brandRadar-api').AiVisib
 function AiVisibilityView({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
   const wsPath = useWorkspacePath();
-  const { data: topicsData } = useBrandRadarTopics(workspaceId);
-  const { data, isLoading } = useAiVisibility(workspaceId);
+  const topicsQuery = useBrandRadarTopics(workspaceId);
+  const query = useAiVisibility(workspaceId);
   const runNow = useRunAiVisibility(workspaceId);
-  const topics = topicsData?.topics || [];
-  const rows = data?.rows || [];
+  const topics = topicsQuery.data?.topics || [];
+  const rows = query.data?.rows || [];
 
   const handleRun = async () => {
     try {
       const result = await runNow.mutateAsync();
       toast.success(t('seo.brandRadar.aiVisibility.runComplete' as any, { count: result.results.length } as any));
-      if (result.errors.length > 0) toast.error(t('seo.brandRadar.aiVisibility.runPartialErrors' as any, { count: result.errors.length } as any));
+      if (result.errors.length > 0) toast.error(t('seo.brandRadar.aiVisibility.runPartialErrors' as any, {
+        count: result.errors.length, names: result.errors.map((e) => topics.find((topic) => topic.id === e.topicId)?.label ?? e.topicId).join(', '),
+      } as any));
     } catch (err) {
       toast.error(brandRadarErrorMessage(err, t));
     }
@@ -270,6 +279,7 @@ function AiVisibilityView({ workspaceId }: { workspaceId: string }) {
     </Button>
   );
 
+  if (!topicsQuery.data) return <ReadPending query={topicsQuery} skeleton={<SkeletonTable rows={4} columns={1} />} />;
   if (topics.length === 0) {
     return (
       <Card>
@@ -285,8 +295,8 @@ function AiVisibilityView({ workspaceId }: { workspaceId: string }) {
 
   return (
     <ReportCard title={t('seo.nav.item.aiVisibility' as any)} description={t('seo.brandRadar.aiVisibility.description' as any)} action={runButton}>
-      {isLoading ? (
-        <SkeletonTable rows={4} columns={1} />
+      {!query.data ? (
+        <ReportPending query={query} skeleton={<SkeletonTable rows={4} columns={1} />} />
       ) : rows.length === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.brandRadar.aiVisibility.empty' as any)}</p>
       ) : (
@@ -302,7 +312,9 @@ function AiVisibilityView({ workspaceId }: { workspaceId: string }) {
 
 function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useWebVisibility(workspaceId);
+  const f = useReportFormat();
+  const query = useWebVisibility(workspaceId);
+  const { data } = query;
   const runNow = useRunWebVisibility(workspaceId);
   const rows = data?.rows || [];
 
@@ -310,13 +322,15 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
     try {
       const result = await runNow.mutateAsync();
       toast.success(t('seo.brandRadar.webVisibility.runComplete' as any, { count: result.results.length } as any));
-      if (result.errors.length > 0) toast.error(t('seo.brandRadar.webVisibility.runPartialErrors' as any, { count: result.errors.length } as any));
+      if (result.errors.length > 0) toast.error(t('seo.brandRadar.webVisibility.runPartialErrors' as any, {
+        count: result.errors.length, names: result.errors.map((e) => e.term).join(', '),
+      } as any));
     } catch (err) {
       toast.error(brandRadarErrorMessage(err, t));
     }
   };
 
-  if (!isLoading && data && !data.available) {
+  if (data && !data.available) {
     return (
       <Card>
         <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
@@ -336,8 +350,8 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
 
   return (
     <ReportCard title={t('seo.nav.item.webVisibility' as any)} description={t('seo.brandRadar.webVisibility.description' as any)} action={runButton}>
-      {isLoading ? (
-        <SkeletonTable rows={4} columns={4} />
+      {!data ? (
+        <ReportPending query={query} skeleton={<SkeletonTable rows={4} columns={4} />} />
       ) : rows.length === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.brandRadar.webVisibility.empty' as any)}</p>
       ) : (
@@ -359,7 +373,7 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
                     {r.isOwnBrand && <Badge variant="outline" className="text-[10px]">{t('seo.brandRadar.ownBrand' as any)}</Badge>}
                   </span>
                 </TableCell>
-                <TableCell className="text-end tabular-nums">{r.position ?? '—'}</TableCell>
+                <TableCell className="text-end tabular-nums">{r.position !== null ? f.number(r.position) : '—'}</TableCell>
                 <TableCell className="max-w-[280px] truncate text-xs text-muted-foreground" title={r.rankingUrl || ''}>{r.rankingUrl || '—'}</TableCell>
                 <TableCell className="text-end text-xs text-muted-foreground">{formatDateTime(r.createdAt)}</TableCell>
               </TableRow>
@@ -375,10 +389,12 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
 
 function SearchDemandView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const wsPath = useWorkspacePath();
-  const { data, isLoading } = useSearchDemand(workspaceId, range);
+  const query = useSearchDemand(workspaceId, range);
+  const { data } = query;
 
-  if (!isLoading && data && !data.available) {
+  if (data && !data.available) {
     return (
       <Card>
         <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
@@ -393,8 +409,8 @@ function SearchDemandView({ workspaceId, range }: { workspaceId: string; range: 
 
   return (
     <ReportCard title={t('seo.nav.item.searchDemand' as any)} description={t('seo.brandRadar.searchDemand.description' as any)}>
-      {isLoading ? (
-        <SkeletonTable rows={4} columns={5} />
+      {!data ? (
+        <ReportPending query={query} skeleton={<SkeletonTable rows={4} columns={5} />} />
       ) : (
         <Table>
           <TableHeader>
@@ -407,7 +423,7 @@ function SearchDemandView({ workspaceId, range }: { workspaceId: string; range: 
             </TableRow>
           </TableHeader>
           <TableBody>
-            {(data?.rows || []).map((r) => (
+            {data.rows.map((r) => (
               <TableRow key={r.term}>
                 <TableCell className="font-medium">
                   <span className="flex items-center gap-2">
@@ -415,10 +431,10 @@ function SearchDemandView({ workspaceId, range }: { workspaceId: string; range: 
                     {r.isOwnBrand && <Badge variant="outline" className="text-[10px]">{t('seo.brandRadar.ownBrand' as any)}</Badge>}
                   </span>
                 </TableCell>
-                <TableCell className="text-end tabular-nums">{formatCompact(r.clicks)}</TableCell>
-                <TableCell className="text-end tabular-nums text-muted-foreground">{formatCompact(r.impressions)}</TableCell>
-                <TableCell className="text-end tabular-nums text-muted-foreground">{r.ctr}%</TableCell>
-                <TableCell className="text-end tabular-nums text-muted-foreground">{r.avgPosition || '—'}</TableCell>
+                <TableCell className="text-end tabular-nums">{f.compact(r.clicks)}</TableCell>
+                <TableCell className="text-end tabular-nums text-muted-foreground">{f.compact(r.impressions)}</TableCell>
+                <TableCell className="text-end tabular-nums text-muted-foreground">{f.percent(r.ctr)}</TableCell>
+                <TableCell className="text-end tabular-nums text-muted-foreground">{r.avgPosition ? f.number(r.avgPosition) : '—'}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -432,13 +448,15 @@ function SearchDemandView({ workspaceId, range }: { workspaceId: string; range: 
 
 function CompetitorsView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useBrandRadarCompetitors(workspaceId, range);
+  const f = useReportFormat();
+  const query = useBrandRadarCompetitors(workspaceId, range);
+  const { data } = query;
   const rows = data?.rows || [];
 
   return (
     <ReportCard title={t('seo.nav.item.competitors' as any)} description={t('seo.brandRadar.competitors.description' as any)}>
-      {isLoading ? (
-        <SkeletonTable rows={4} columns={4} />
+      {!data ? (
+        <ReportPending query={query} skeleton={<SkeletonTable rows={4} columns={4} />} />
       ) : rows.length <= 1 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.brandRadar.competitors.empty' as any)}</p>
       ) : (
@@ -460,9 +478,9 @@ function CompetitorsView({ workspaceId, range }: { workspaceId: string; range: {
                     {r.isOwnBrand && <Badge variant="outline" className="text-[10px]">{t('seo.brandRadar.ownBrand' as any)}</Badge>}
                   </span>
                 </TableCell>
-                <TableCell className="text-end tabular-nums">{r.aiMentionRate !== null ? `${r.aiMentionRate}%` : '—'}</TableCell>
-                <TableCell className="text-end tabular-nums">{r.webPosition ?? '—'}</TableCell>
-                <TableCell className="text-end tabular-nums text-muted-foreground">{r.searchClicks !== null ? formatCompact(r.searchClicks) : '—'}</TableCell>
+                <TableCell className="text-end tabular-nums">{r.aiMentionRate !== null ? f.percent(r.aiMentionRate) : '—'}</TableCell>
+                <TableCell className="text-end tabular-nums">{r.webPosition !== null ? f.number(r.webPosition) : '—'}</TableCell>
+                <TableCell className="text-end tabular-nums text-muted-foreground">{r.searchClicks !== null ? f.compact(r.searchClicks) : '—'}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -474,6 +492,7 @@ function CompetitorsView({ workspaceId, range }: { workspaceId: string; range: {
 
 // ─── Settings ───────────────────────────────────────────────────────────
 
+/** Shown once the saved settings are read (BrandRadarInner): a save replaces all of them. */
 function SettingsView({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
   const { data: settingsData } = useBrandRadarSettings(workspaceId);
@@ -489,15 +508,6 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
   const [competitorInput, setCompetitorInput] = useState('');
   const [competitorNames, setCompetitorNames] = useState<string[]>(settings?.competitorNames || []);
   const [siteId, setSiteId] = useState<string | undefined>(settings?.siteId || undefined);
-  const [initialized, setInitialized] = useState(false);
-
-  useEffect(() => {
-    if (initialized || !settings) return;
-    setBrandName(settings.brandName);
-    setCompetitorNames(settings.competitorNames);
-    setSiteId(settings.siteId || undefined);
-    setInitialized(true);
-  }, [initialized, settings]);
 
   const competitorsFull = limitReached(competitorNames.length, maxCompetitors);
   const addCompetitor = () => {
@@ -536,7 +546,7 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
               {competitorNames.map((c) => (
                 <Badge key={c} variant="outline" className="gap-1 pe-1">
                   {c}
-                  <button type="button" onClick={() => removeCompetitor(c)} className="ms-1 rounded-full p-0.5 hover:bg-muted"><Trash2 className="h-3 w-3" /></button>
+                  <button type="button" aria-label={`${t('common.delete')}: ${c}`} onClick={() => removeCompetitor(c)} className="ms-1 rounded-full p-0.5 hover:bg-muted"><Trash2 className="h-3 w-3" /></button>
                 </Badge>
               ))}
             </div>
@@ -579,9 +589,17 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
 
 function TopicsSettingsCard({ workspaceId, maxTopics, maxTopicsLabel }: { workspaceId: string; maxTopics: number; maxTopicsLabel: string | number }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useBrandRadarTopics(workspaceId);
+  const topicsQuery = useBrandRadarTopics(workspaceId);
   const deleteTopic = useDeleteTopic(workspaceId);
-  const topics = data?.topics || [];
+  const topics = topicsQuery.data?.topics || [];
+
+  const handleDelete = async (topicId: string) => {
+    try {
+      await deleteTopic.mutateAsync(topicId);
+    } catch {
+      toast.error(t('common.deleteFailed'));
+    }
+  };
 
   return (
     <Card>
@@ -590,11 +608,11 @@ function TopicsSettingsCard({ workspaceId, maxTopics, maxTopicsLabel }: { worksp
           <CardTitle className="text-base">{t('seo.brandRadar.settings.topicsTitle' as any)}</CardTitle>
           <CardDescription>{t('seo.brandRadar.settings.topicsDescription' as any, { current: topics.length, max: maxTopicsLabel } as any)}</CardDescription>
         </div>
-        <CreateTopicDialog workspaceId={workspaceId} disabled={limitReached(topics.length, maxTopics)} />
+        <CreateTopicDialog workspaceId={workspaceId} disabled={!topicsQuery.data || limitReached(topics.length, maxTopics)} />
       </CardHeader>
       <CardContent>
-        {isLoading ? (
-          <SkeletonTable rows={3} columns={2} />
+        {!topicsQuery.data ? (
+          <ReadPending query={topicsQuery} skeleton={<SkeletonTable rows={3} columns={2} />} />
         ) : topics.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">{t('seo.brandRadar.settings.noTopics' as any)}</p>
         ) : (
@@ -607,7 +625,7 @@ function TopicsSettingsCard({ workspaceId, maxTopics, maxTopicsLabel }: { worksp
                 </div>
                 <AlertDialog>
                   <AlertDialogTrigger asChild>
-                    <Button variant="ghost" size="sm" className="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></Button>
+                    <Button variant="ghost" size="sm" className="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-destructive" aria-label={t('common.delete')}><Trash2 className="h-3.5 w-3.5" /></Button>
                   </AlertDialogTrigger>
                   <AlertDialogContent>
                     <AlertDialogHeader>
@@ -616,7 +634,7 @@ function TopicsSettingsCard({ workspaceId, maxTopics, maxTopicsLabel }: { worksp
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                       <AlertDialogCancel>{t('seo.gsc.disconnectConfirm.cancel' as any)}</AlertDialogCancel>
-                      <AlertDialogAction onClick={() => deleteTopic.mutate(topic.id, { onError: (err) => toast.error(brandRadarErrorMessage(err, t)) })}>{t('seo.botAnalytics.import.delete' as any)}</AlertDialogAction>
+                      <AlertDialogAction onClick={() => { void handleDelete(topic.id); }}>{t('seo.botAnalytics.import.delete' as any)}</AlertDialogAction>
                     </AlertDialogFooter>
                   </AlertDialogContent>
                 </AlertDialog>

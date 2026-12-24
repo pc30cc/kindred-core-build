@@ -146,9 +146,9 @@ export function DesktopLiveTab({ platform }: { platform?: DesktopPlatform } = {}
         <FieldGrid>
           <TextField label={t('admin.desktopApp.campaigns.titleField')} value={draft.title} onChange={(title) => setDraft({ ...draft, title })} />
           <div className="grid gap-1.5">
-            <Label>{t('admin.desktopApp.campaigns.severityLabel')}</Label>
+            <Label htmlFor="live-severity">{t('admin.desktopApp.campaigns.severityLabel')}</Label>
             <Select value={draft.severity} onValueChange={(severity) => setDraft({ ...draft, severity: severity as CampaignSeverity })}>
-              <SelectTrigger>
+              <SelectTrigger id="live-severity">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

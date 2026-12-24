@@ -13,7 +13,7 @@ let usage: Record<string, number> = {};
 
 vi.mock('../../../server/services/billing/account/renewalNotice.js', () => ({ renewalDueNotice: async () => null }));
 vi.mock('../../../server/lib/workspaceAuth.js', () => ({
-  authorizeWorkspaceAccess: async () => ({ userId: 'u1' }),
+  authorizeWorkspaceAccess: async () => ({ userId: 'u1', role: 'owner' }),
   serverConfigOf: () => ({}),
 }));
 vi.mock('../../../server/middleware/featureGating.js', () => ({

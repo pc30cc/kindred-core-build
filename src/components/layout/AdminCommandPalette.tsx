@@ -12,6 +12,7 @@ import {
   CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList,
 } from '@/components/ui/command';
 import { DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { isSearchKey } from '@/lib/shortcuts';
 import { ADMIN_NAV, ADMIN_NAV_GROUPS, adminNavLabelKey } from './adminNav';
 
 /** The English name of a page, so "users" also finds «کاربران». */
@@ -26,7 +27,7 @@ export function AdminCommandPalette({ open, onOpenChange }: { open: boolean; onO
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && isSearchKey(e)) {
         e.preventDefault();
         onOpenChange(!open);
       }

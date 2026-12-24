@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ReadPending } from '@/components/common/ReadPending';
 import { Mail, ExternalLink } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { useWorkspacePath } from '@/hooks/useWorkspace';
@@ -21,19 +22,20 @@ import {
 export function GmailConfigPanel({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
   const wsPath = useWorkspacePath();
-  const { data, isLoading } = useGmailConnection(workspaceId);
+  const connection = useGmailConnection(workspaceId);
+  const { data } = connection;
   const startOAuth = useStartGmailOAuth(workspaceId);
   const disconnect = useDisconnectGmail(workspaceId);
 
-  if (isLoading) {
+  if (!data) {
     return (
       <Card className="p-6">
-        <Skeleton className="h-24 w-full" />
+        <ReadPending query={connection} skeleton={<Skeleton className="h-24 w-full" />} />
       </Card>
     );
   }
 
-  if (!data?.platformConfigured) {
+  if (!data.platformConfigured) {
     return (
       <Card className="p-6 text-sm text-muted-foreground">
         {t('plugins.gmail.notConfigured' as any)}

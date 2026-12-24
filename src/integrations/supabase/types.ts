@@ -5948,6 +5948,8 @@ export type Database = {
           id: string
           matched_bot_lines: number
           total_lines: number
+          truncated: boolean
+          unparsed_lines: number
           workspace_id: string
         }
         Insert: {
@@ -5960,6 +5962,8 @@ export type Database = {
           id?: string
           matched_bot_lines?: number
           total_lines?: number
+          truncated?: boolean
+          unparsed_lines?: number
           workspace_id: string
         }
         Update: {
@@ -5972,6 +5976,8 @@ export type Database = {
           id?: string
           matched_bot_lines?: number
           total_lines?: number
+          truncated?: boolean
+          unparsed_lines?: number
           workspace_id?: string
         }
         Relationships: [

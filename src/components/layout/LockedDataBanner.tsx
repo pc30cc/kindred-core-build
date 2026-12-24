@@ -38,7 +38,14 @@ function lockedSummaryText(
     .join(locale === 'fa' ? '، ' : ', ');
 }
 
-export function LockedDataBanner({ workspaceId }: { workspaceId: string | null | undefined }) {
+type BannerProps = { workspaceId: string | null | undefined };
+
+/** The shell stays mounted across workspaces; an open report belongs to one of them. */
+export function LockedDataBanner({ workspaceId }: BannerProps) {
+  return <WorkspaceLockedDataBanner key={workspaceId ?? ''} workspaceId={workspaceId} />;
+}
+
+function WorkspaceLockedDataBanner({ workspaceId }: BannerProps) {
   const { t, locale } = useTranslation();
   const wsPath = useWorkspacePath();
   const locks = useWorkspaceLocks(workspaceId);
@@ -55,9 +62,11 @@ export function LockedDataBanner({ workspaceId }: { workspaceId: string | null |
   const toggle = () => {
     const next = !open;
     setOpen(next);
-    if (!next || report || loading) return;
+    if (!next || loading) return;
+    // Read on every opening: what is locked changes with the plan and the data.
     setLoading(true);
     setFailed(false);
+    setReport(null);
     accountBillingApi
       .lockReport(workspaceId)
       .then(setReport, () => setFailed(true))

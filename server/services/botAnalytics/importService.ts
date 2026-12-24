@@ -29,6 +29,7 @@ export interface ImportSummary {
   id: string;
   filename: string;
   format: string;
+  /** Lines read: at most the plan's lines per import (`truncated` when the file had more). */
   totalLines: number;
   matchedBotLines: number;
   unparsedLines: number;
@@ -69,6 +70,8 @@ export async function createImport(
       format: 'auto',
       total_lines: parsed.totalLines,
       matched_bot_lines: botLines.length,
+      unparsed_lines: parsed.unparsedLines,
+      truncated: parsed.truncated,
       date_range_start: dateRangeStart,
       date_range_end: dateRangeEnd,
       created_by: args.userId,
@@ -128,8 +131,8 @@ export async function listImports(config: ServerConfig, workspaceId: string): Pr
     format: row.format,
     totalLines: row.total_lines,
     matchedBotLines: row.matched_bot_lines,
-    unparsedLines: 0,
-    truncated: false,
+    unparsedLines: row.unparsed_lines ?? 0,
+    truncated: row.truncated === true,
     dateRangeStart: row.date_range_start,
     dateRangeEnd: row.date_range_end,
     createdAt: row.created_at,
@@ -144,6 +147,7 @@ export async function deleteImport(config: ServerConfig, workspaceId: string, im
 
 export async function hasAnyImport(config: ServerConfig, workspaceId: string): Promise<boolean> {
   const sb = getServiceClient(config);
-  const { count } = await sb.from('bot_log_imports').select('id', { count: 'exact', head: true }).eq('workspace_id', workspaceId);
+  const { count, error } = await sb.from('bot_log_imports').select('id', { count: 'exact', head: true }).eq('workspace_id', workspaceId);
+  if (error) throw new Error(`count_bot_imports_failed: ${error.message}`);
   return (count || 0) > 0;
 }

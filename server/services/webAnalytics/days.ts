@@ -81,8 +81,9 @@ const MAX_FILLED_DAYS = 400;
  * A trend's days in order, the days nothing happened on at `zero` instead of
  * left out, so a chart spaces them as the calendar does and a quiet day shows.
  * A range without any row stays empty: the panel and the apps say "no data"
- * for it. With `truncated` the days after the last row read are left out,
- * since their rows are unread, not absent; so are the days still to come.
+ * for it. With `truncated` the days before the first row read are left out,
+ * since their rows are unread, not absent (a report cut at its bound is of the
+ * latest part of the range); so are the days still to come.
  */
 export function trendDays<T extends object>(
   byDay: Map<string, T>,
@@ -92,9 +93,10 @@ export function trendDays<T extends object>(
   const days = new Set(byDay.keys());
   if (days.size > 0) {
     const today = dayAt(opts.now ?? new Date(), opts.timeZone);
-    const end = opts.truncated ? [...days].sort().pop()! : range.endDate < today ? range.endDate : today;
-    const last = addDays(range.startDate, MAX_FILLED_DAYS - 1);
-    if (end <= last) for (let day = range.startDate; day <= end; day = addDays(day, 1)) days.add(day);
+    const start = opts.truncated ? [...days].sort()[0] : range.startDate;
+    const end = range.endDate < today ? range.endDate : today;
+    const last = addDays(start, MAX_FILLED_DAYS - 1);
+    if (end <= last) for (let day = start; day <= end; day = addDays(day, 1)) days.add(day);
   }
   return [...days].sort().map((date) => ({ date, ...(byDay.get(date) ?? opts.zero()) }));
 }

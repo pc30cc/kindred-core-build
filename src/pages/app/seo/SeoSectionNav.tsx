@@ -60,10 +60,10 @@ export function SeoSectionNav({
   const activeSection = findSection(activeSectionKey);
 
   return (
-    <div data-section-nav-wrap className="flex h-full shrink-0">
+    <div data-section-nav-wrap className="flex w-full shrink-0 flex-col md:h-full md:w-auto md:flex-row">
       {/* Tool switcher — icons + labels */}
       <TooltipProvider delayDuration={150}>
-        <nav data-section-nav="seo-tools" className="flex w-48 flex-col gap-1 border-e border-border/60 bg-muted/30 p-2 py-3">
+        <nav data-section-nav="seo-tools" className="flex gap-1 overflow-x-auto border-b border-border/60 bg-muted/30 p-2 md:w-48 md:flex-col md:overflow-x-visible md:border-b-0 md:border-e md:py-3">
           {SEO_SECTIONS.map((s) => {
             const active = s.key === activeSectionKey;
             const Icon = s.icon;
@@ -74,7 +74,7 @@ export function SeoSectionNav({
                 data-section-nav-item
                 data-active={active}
                 className={cn(
-                  'flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium transition-colors',
+                  'flex shrink-0 items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium transition-colors',
                   active ? 'bg-primary text-primary-foreground shadow-md' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
                 )}
               >
@@ -87,8 +87,8 @@ export function SeoSectionNav({
       </TooltipProvider>
 
       {/* Active tool's report list */}
-      <div data-section-nav="seo" className="flex w-56 flex-col gap-0.5 overflow-y-auto border-e border-border/60 bg-card p-3">
-        <h3 className="truncate px-2 pb-2 pt-1 text-sm font-semibold text-foreground">{t(activeSection.labelKey as TranslationKey)}</h3>
+      <div data-section-nav="seo" className="flex max-h-[25vh] flex-col gap-0.5 overflow-y-auto border-b border-border/60 bg-card p-3 md:max-h-none md:w-56 md:border-b-0 md:border-e">
+        <h3 className="shrink-0 truncate px-2 pb-2 pt-1 text-sm font-semibold text-foreground">{t(activeSection.labelKey as TranslationKey)}</h3>
 
 
         {activeSection.items.map((item) => (

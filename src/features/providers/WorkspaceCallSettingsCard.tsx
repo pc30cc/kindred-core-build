@@ -140,7 +140,7 @@ export function WorkspaceCallSettingsCard({ workspaceId }: { workspaceId: string
                   </Label>
                   <p className="text-xs text-muted-foreground">{t(`settings.providersPage.calls.rows.${row.key}.hint` as TranslationKey)}</p>
                 </div>
-                <Switch checked={wsValue && globalOn} disabled={disabled} onCheckedChange={(v) => void toggle(row, v)} />
+                <Switch aria-label={t(`settings.providersPage.calls.rows.${row.key}.label` as TranslationKey)} checked={wsValue && globalOn} disabled={disabled} onCheckedChange={(v) => void toggle(row, v)} />
               </div>
             );
           })}
@@ -149,7 +149,7 @@ export function WorkspaceCallSettingsCard({ workspaceId }: { workspaceId: string
 
           <div className="flex items-center justify-between gap-3 py-2">
             <div className="flex-1 min-w-0">
-              <Label className="text-sm">{t('settings.providersPage.calls.quality')}</Label>
+              <Label className="text-sm" htmlFor="call-video-quality">{t('settings.providersPage.calls.quality')}</Label>
               <p className="text-xs text-muted-foreground">
                 {t('settings.providersPage.calls.qualityHint')}
               </p>
@@ -169,7 +169,7 @@ export function WorkspaceCallSettingsCard({ workspaceId }: { workspaceId: string
                   .finally(() => setSaving(null));
               }}
             >
-              <SelectTrigger className="w-[140px]"><SelectValue /></SelectTrigger>
+              <SelectTrigger id="call-video-quality" className="w-[140px]"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="auto">{t('settings.providersPage.calls.qualities.auto')}</SelectItem>
                 <SelectItem value="low">{t('settings.providersPage.calls.qualities.low')}</SelectItem>

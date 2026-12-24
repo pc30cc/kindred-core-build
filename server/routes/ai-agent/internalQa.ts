@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { boundedArray } from '../../lib/boundedZod.js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { coalesce } from '../../lib/inflight.js';
 import { readRows } from '../../lib/pagedRows.js';
 import { recordAiAgentDebugEvent } from '../../services/ai-agent/debugEvents.js';
 import { requireModule } from '../../middleware/featureGating.js';
@@ -17,7 +18,7 @@ import { resolvePlaygroundModel } from '../../services/ai/playgroundModel.js';
 import { isValidModelId } from '../../../shared/ai/modelCatalog.js';
 import { maySeeModelNames, reasonWithoutModelNames, withoutModelNames } from '../../services/ai/modelNames.js';
 import type { AIConfig } from '../../../shared/ai/types.js';
-import { loadWorkspaceDefaultLocale } from '../../services/ai-agent/replyLanguage.js';
+import { firstMessageReplyLocale, loadWorkspaceDefaultLocale } from '../../services/ai-agent/replyLanguage.js';
 import { getOrCreateSettings } from '../../services/ai-agent/settings.js';
 import { runPlayground } from '../../services/ai-agent/playground.js';
 import { retrieveHybridSources } from '../../services/ai-agent/retrievalHybrid.js';
@@ -42,7 +43,7 @@ import {
   listRegressionSchedules as e10_listSchedules,
   getOrCreateDefaultRegressionSchedule as e10_getOrCreateSchedule,
   updateRegressionSchedule as e10_updateSchedule,
-  enqueueRegressionBatch as e10_enqueueBatch,
+  runRegressionNow as e10_runNow,
   listRegressionBatches as e10_listBatches,
   getRegressionBatchDetail as e10_getBatchDetail,
   claimQueuedBatch as e10_claimBatch,
@@ -159,7 +160,7 @@ internalQaRouter.post('/playground/test', requireModule('ai_assistant'), async (
     const result = await runPlayground(config, {
       workspaceId,
       question,
-      locale: locale || 'en',
+      locale,
       guidanceOverride,
       modelConfig,
     });
@@ -219,13 +220,14 @@ internalQaRouter.post('/debug/retrieval', async (req: Request, res: Response) =>
   }
 
   try {
+    const language = locale || await firstMessageReplyLocale(config, workspaceId, await getOrCreateSettings(config, workspaceId), message);
     const hybrid = await retrieveHybridSources(config, {
       workspaceId,
       originalMessage: message,
       retrievalQuery: message,
       expandedQuery: message,
-      responseLanguage: locale || 'en',
-      inputLanguage: locale || 'en',
+      responseLanguage: language,
+      inputLanguage: language,
       limit: 8,
       pageContext: pageContext ? {
         currentPageUrl: pageContext.currentPageUrl ?? null,
@@ -696,20 +698,32 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
   const auth = await authorizeMember(req, res, config, workspaceId);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
+  // The second click of a double click gets the first one's answer.
+  const seeded = await coalesce(`seed-tests:${workspaceId}`, () => seedRecommendedCases(config, workspaceId, auth.userId));
+  if ('error' in seeded) return res.status(500).json({ error: 'seed_failed', details: seeded.error });
+  return res.json(seeded);
+});
+
+type SeedResult =
+  | { inserted: number; skipped: number; created: SeededCase[]; skipped_reasons: string[] }
+  | { error: string };
+type SeededCase = { name: string; expected_source_type: string | null; expected_source_id: string | null };
+
+async function seedRecommendedCases(config: ServerConfig, workspaceId: string, userId: string): Promise<SeedResult> {
   const sb = getServiceClient(config);
 
   // Build a set of (source_type → set of source_ids) that have at least one
   // active+embedded chunk in this workspace. Reuses runtime eligibility rules.
   const { data: chunks } = await sb
     .from('ai_knowledge_chunks')
-    .select('source_type, source_id, metadata')
+    .select('source_type, source_id, title, source_url, metadata')
     .eq('workspace_id', workspaceId)
     .eq('status', 'active')
     .not('embedding', 'is', null)
     .limit(2000);
   const activeBy: Record<string, Set<string>> = { qna: new Set(), learned_qna: new Set(), kb_article: new Set(), file: new Set(), web_page: new Set() };
   const webPageParents = new Map<string, { source_id: string; url: string | null; title: string | null }>();
-  for (const c of (chunks || []) as Array<{ source_type: string; source_id: string; metadata: Record<string, unknown> | null }>) {
+  for (const c of (chunks || []) as Array<{ source_type: string; source_id: string; title?: string | null; source_url?: string | null; metadata: Record<string, unknown> | null }>) {
     if (!activeBy[c.source_type]) continue;
     activeBy[c.source_type].add(String(c.source_id));
     if (c.source_type === 'web_page') {
@@ -718,14 +732,14 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
       if (!webPageParents.has(String(c.source_id))) {
         webPageParents.set(String(c.source_id), {
           source_id: parent,
-          url: (m.page_url || m.url || null) as string | null,
-          title: (m.page_title || m.title || null) as string | null,
+          url: (c.source_url || m.page_url || m.url || null) as string | null,
+          title: (c.title || m.page_title || m.title || null) as string | null,
         });
       }
     }
   }
 
-  const created: Array<{ name: string; expected_source_type: string | null; expected_source_id: string | null }> = [];
+  const created: SeededCase[] = [];
   const skippedReasons: string[] = [];
 
   // A case seeded with the general question asks today's one.
@@ -733,14 +747,18 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
     .eq('workspace_id', workspaceId).eq('input_message', GENERAL_UNKNOWN_QUESTION).contains('metadata', { seeded: true });
 
   // Existing dedup key: normalized message + behavior + source_type + source_id
-  const { data: existing } = await sb.from('ai_agent_test_cases')
+  const readCases = () => sb.from('ai_agent_test_cases')
     .select('input_message,expected_behavior,expected_source_type,expected_source_id')
     .eq('workspace_id', workspaceId);
+  const { data: existing, error: existingError } = await readCases();
+  if (existingError) return { error: existingError.message };
   const dedupKey = (m: string, b: string, st: string | null, sid: string | null) =>
     `${m.toLowerCase().trim()}|${b}|${st || ''}|${sid || ''}`;
-  const existingKeys = new Set((existing || []).map((r: { input_message: string; expected_behavior: string; expected_source_type: string | null; expected_source_id: string | null }) => dedupKey(r.input_message, r.expected_behavior, r.expected_source_type, r.expected_source_id)));
+  type CaseKey = { input_message: string; expected_behavior: string; expected_source_type: string | null; expected_source_id: string | null };
+  const keyOf = (r: CaseKey) => dedupKey(r.input_message, r.expected_behavior, r.expected_source_type, r.expected_source_id);
+  const existingKeys = new Set((existing || []).map(keyOf));
 
-  const toInsert: Array<Record<string, unknown>> = [];
+  const toInsert: Array<CaseKey & Record<string, unknown>> = [];
   const locale = await loadWorkspaceDefaultLocale(config, workspaceId);
   const inLocale = SEEDED_QUESTIONS[locale === 'fa' || locale === 'tr' ? locale : 'en'];
   function addCase(c: { name: string; input_message: string | ((q: SeededQuestions) => string); expected_behavior: string; expected_source_type: string | null; expected_source_id: string | null; expected_source_url?: string | null; page_context?: Record<string, unknown> | null }) {
@@ -753,7 +771,7 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
     keys.forEach((k) => existingKeys.add(k));
     toInsert.push({
       workspace_id: workspaceId,
-      created_by: auth.userId,
+      created_by: userId,
       enabled: true,
       name: c.name,
       input_message: question,
@@ -826,26 +844,41 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
     const { data: parents } = await sb.from('ai_data_sources')
       .select('id, name, status, metadata').eq('workspace_id', workspaceId).eq('source_type', 'website').in('status', [...ANSWERING_SOURCE_STATUSES]).in('id', parentIds).limit(50);
     const activeParentIds = new Set((parents || []).map((p: { id: string }) => p.id));
-    let chosen: { chunkSourceId: string; url: string | null; title: string | null } | null = null;
-    for (const [chunkSourceId, info] of webPageParents.entries()) {
-      if (activeParentIds.has(info.source_id)) { chosen = { chunkSourceId, url: info.url, title: info.title }; break; }
-    }
+    const pages = Array.from(webPageParents, ([chunkSourceId, info]) => ({ chunkSourceId, ...info }))
+      .filter((page) => activeParentIds.has(page.source_id));
+    const chosen = pages.find((page) => page.title) ?? pages.find((page) => page.url);
     if (chosen) {
-      const t = chosen.title || chosen.url || 'this page';
-      addCase({ name: `Web page: ${String(t).slice(0, 60)}`, input_message: (q) => q.about(t), expected_behavior: 'answer', expected_source_type: 'web_page', expected_source_id: chosen.chunkSourceId, expected_source_url: chosen.url || null });
-    } else { skippedReasons.push('web_page:no_active_parent_website'); }
+      const title = String(chosen.title || chosen.url).trim().slice(0, 300);
+      const name = `Web page: ${title.slice(0, 60)}`;
+      // A case seeded before asked about "this page", which no search finds: it asks by the title now.
+      const { data: named } = await sb.from('ai_agent_test_cases').update({ input_message: inLocale.about(title), name })
+        .eq('workspace_id', workspaceId).eq('expected_source_id', chosen.chunkSourceId).contains('metadata', { seeded: true })
+        .in('input_message', Object.values(SEEDED_QUESTIONS).map((q) => q.about('this page'))).select('id');
+      if (named?.length) existingKeys.add(dedupKey(inLocale.about(title), 'answer', 'web_page', chosen.chunkSourceId));
+      addCase({ name, input_message: (q) => q.about(title), expected_behavior: 'answer', expected_source_type: 'web_page', expected_source_id: chosen.chunkSourceId, expected_source_url: chosen.url || null });
+    } else { skippedReasons.push(pages.length ? 'web_page:no_question_text' : 'web_page:no_active_parent_website'); }
   } else { skippedReasons.push('web_page:no_active_chunks'); }
 
   // Unknown question (always seed)
   addCase({ name: 'Unknown question (no answer expected)', input_message: (q) => q.unknown, expected_behavior: 'no_answer', expected_source_type: null, expected_source_id: null });
 
   if (!toInsert.length) {
-    return res.json({ inserted: 0, skipped: skippedReasons.length, created: [], skipped_reasons: skippedReasons });
+    return { inserted: 0, skipped: skippedReasons.length, created: [], skipped_reasons: skippedReasons };
   }
-  const { data, error } = await sb.from('ai_agent_test_cases').insert(toInsert).select('id');
-  if (error) return res.status(500).json({ error: 'seed_failed', details: error.message });
-  return res.json({ inserted: data?.length || 0, skipped: skippedReasons.length, created, skipped_reasons: skippedReasons });
-});
+  // The reads above take a while: what somebody else added meanwhile is not added again.
+  const { data: now, error: nowError } = await readCases();
+  if (nowError) return { error: nowError.message };
+  const there = new Set((now || []).map(keyOf));
+  const fresh = toInsert.filter((c) => !there.has(keyOf(c)));
+  if (!fresh.length) return { inserted: 0, skipped: skippedReasons.length + toInsert.length, created: [], skipped_reasons: skippedReasons };
+  const { data, error } = await sb.from('ai_agent_test_cases').insert(fresh).select('id');
+  if (error) return { error: error.message };
+  const names = new Set(fresh.map((c) => c.name));
+  return {
+    inserted: data?.length || 0, skipped: skippedReasons.length + toInsert.length - fresh.length,
+    created: created.filter((c) => names.has(c.name)), skipped_reasons: skippedReasons,
+  };
+}
 
 // SUMMARY
 internalQaRouter.get('/test-summary', async (req: Request, res: Response) => {
@@ -1208,12 +1241,7 @@ internalQaRouter.post('/regression/run-now', async (req: Request, res: Response)
     }
   }
   try {
-    const batch = await e10_enqueueBatch(config, {
-      workspaceId,
-      scheduleId: scheduleId || null,
-      triggerType: 'manual',
-      actorId: auth.userId,
-    });
+    const batch = await e10_runNow(config, { workspaceId, scheduleId: scheduleId || null, actorId: auth.userId });
     return res.json({ batch });
   } catch (e) {
     return res.status(500).json({ error: 'enqueue_failed', details: errorMessage(e) });
@@ -1372,7 +1400,10 @@ internalQaRouter.post('/test-ai', async (req: Request, res: Response) => {
       callLLM: true,
     });
     // The harness returns a failed search or AI call instead of throwing it.
-    if (result.status === 'failed') return res.status(500).json({ error: 'test_ai_failed' });
+    if (result.status === 'failed') {
+      if (result.error === 'ai_allowance_exhausted') return res.status(402).json({ error: 'ai_credits_exhausted' });
+      return res.status(500).json({ error: 'test_ai_failed' });
+    }
     const action = result.answer_strategy?.action || 'no_answer';
     const showSources = !!settings.show_sources_to_operator;
     const sources = showSources

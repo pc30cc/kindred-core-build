@@ -102,11 +102,11 @@ export default function RetrievalDebuggerPage() {
             placeholder={t('aiAgent.adv.retrievalDebug.form.messagePlaceholder')}
             rows={3}
           />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input dir="ltr" aria-label={localePlaceholder} value={locale} onChange={(e) => setLocale(e.target.value)} placeholder={localePlaceholder} />
             <Input dir="ltr" aria-label={t('aiAgent.adv.retrievalDebug.form.pageUrl')} value={pageUrl} onChange={(e) => setPageUrl(e.target.value)} placeholder={t('aiAgent.adv.retrievalDebug.form.pageUrl')} />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input dir="ltr" aria-label={t('aiAgent.adv.retrievalDebug.form.pagePath')} value={pagePath} onChange={(e) => setPagePath(e.target.value)} placeholder={t('aiAgent.adv.retrievalDebug.form.pagePath')} />
             <Input dir="auto" aria-label={t('aiAgent.adv.retrievalDebug.form.pageTitle')} value={pageTitle} onChange={(e) => setPageTitle(e.target.value)} placeholder={t('aiAgent.adv.retrievalDebug.form.pageTitle')} />
           </div>

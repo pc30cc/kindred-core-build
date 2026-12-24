@@ -23,6 +23,8 @@ import { decideStrategy, type StrategyDecision } from './answerStrategy.js';
 import { classifyClarifyingReply, resolveClarificationPolicy } from './clarification.js';
 import { saysNoInformation } from './policy.js';
 import { buildSystemPrompt, buildUserPrompt } from './prompt.js';
+import { detectLimitErrorReason } from './limitHandoff.js';
+import { firstMessageReplyLocale } from './replyLanguage.js';
 import { firstTurnSignals } from './previewTurn.js';
 import { loadPromptInputs } from './promptInputs.js';
 import { resolveAIConfig, executeAICompletion } from '../ai/index.js';
@@ -182,7 +184,8 @@ export async function runDryRunTest(
   const callLLM = input.callLLM !== false;
   const safetyNotes: string[] = [];
   const settings = await getOrCreateSettings(config, input.workspaceId);
-  const locale = input.locale || settings.allowed_locales?.[0] || 'en';
+  // Without a language of its own a test is answered as a visitor who writes the same is.
+  const locale = input.locale || await firstMessageReplyLocale(config, input.workspaceId, settings, input.message);
 
   let hybrid: HybridRetrievalResult;
   try {
@@ -371,6 +374,7 @@ export async function runDryRunTest(
       runtime_parity: RUNTIME_PARITY,
     };
   } catch (err: unknown) {
+    const failure = detectLimitErrorReason(err) === 'no_credits' ? 'ai_allowance_exhausted' : (err as Error)?.message || 'unknown';
     return {
       status: 'failed', output_text: null,
       confidence: strategy.confidence,
@@ -380,9 +384,9 @@ export async function runDryRunTest(
       page_context: redactDeep(hybrid.pageContextDebug),
       answer_strategy: answerStrategy,
       prompt_preview: promptPreview,
-      safety_notes: [`llm_error:${(err as Error)?.message || 'unknown'}`, ...safetyNotes],
+      safety_notes: [`llm_error:${failure}`, ...safetyNotes],
       provider: aiCfg.provider, model: aiCfg.model,
-      error: (err as Error)?.message || 'llm_call_failed',
+      error: failure === 'unknown' ? 'llm_call_failed' : failure,
       runtime: buildRuntime(true, 'unknown'),
       runtime_parity: RUNTIME_PARITY,
     };

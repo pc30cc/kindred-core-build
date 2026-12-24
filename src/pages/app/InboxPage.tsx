@@ -112,6 +112,7 @@ import { isArtFamilyTheme } from '../../../shared/panelThemes';
 import {
   systemMessageText, attachmentPreviewText,
   type SystemMessageMeta, type AttachmentPreviewKind,
+  erasedMessageText,
 } from '@/lib/systemMessageText';
 import { SystemNoticeRow } from '@/components/inbox/SystemNoticeRow';
 // English placeholder subjects ("New conversation", "Offline message") show
@@ -903,13 +904,13 @@ export default function InboxPage() {
   // (the visitor's, else the widget's), not the operator's panel (I-14).
   const replyLocale: CannedLocale = useMemo(() => conversationReplyLocale({
     visitorTexts: (rawMessages ?? [])
-      .filter((m) => m.sender_type === 'contact')
+      .filter((m) => m.sender_type === 'contact' && !erasedMessageText(m, t))
       .map((m) => m.body)
       .reverse(),
     widgetLocale: workspace?.widget_locale,
     workspaceLocale: workspace?.default_locale,
     operatorLocale,
-  }), [rawMessages, workspace?.widget_locale, workspace?.default_locale, operatorLocale]);
+  }), [t, rawMessages, workspace?.widget_locale, workspace?.default_locale, operatorLocale]);
 
   const trackUseMut = useTrackCannedResponseUse(workspace?.id);
 
@@ -1900,7 +1901,7 @@ export default function InboxPage() {
                         )}>
                           {(() => {
                             const last = conv?.last_message as
-                              | { body: string; missing_files?: MissingFile[] | null; sender_type: string; sender_id?: string | null; sender_name?: string | null; attachment_kind?: string | null; system_kind?: string | null; system_meta?: SystemMessageMeta | null }
+                              | { body: string; missing_files?: MissingFile[] | null; sender_type: string; sender_id?: string | null; sender_name?: string | null; attachment_kind?: string | null; system_kind?: string | null; system_meta?: SystemMessageMeta | null; erased?: boolean }
                               | null
                               | undefined;
                             // Every system notice is persisted in English and
@@ -1914,6 +1915,7 @@ export default function InboxPage() {
                               );
                               if (localized) return localized;
                             }
+                            if (last?.erased) return t('inbox.system.erased');
                             // Name the operator who actually wrote the last
                             // reply; only fall back to "You" when it was me.
                             const agentLabel = !last ? '' : previewOperatorLabel(
@@ -2234,9 +2236,9 @@ export default function InboxPage() {
         ) : (
           <>
             {/* ── Chat Header — Desktop ── */}
-            <div data-inbox="chat-header" className={cn(sideBySide ? 'flex' : 'hidden', 'flex-wrap gap-x-2 gap-y-1.5 px-4 py-2.5 border-b border-border items-center justify-between shrink-0 bg-card/50')}>
+            <div data-inbox="chat-header" className={cn(sideBySide ? 'flex' : 'hidden', 'flex-wrap gap-x-2 gap-y-1.5 px-4 py-2.5 [container-type:inline-size] border-b border-border items-center justify-between shrink-0 bg-card/50')}>
               {/* The name keeps its room: what does not fit beside it goes to a second line. */}
-              <div className="flex min-w-0 flex-[1_1_11rem] items-center gap-2.5">
+              <div className="flex min-w-0 flex-[1_1_14rem] items-center gap-2.5">
                 <div className="relative shrink-0">
                   <ContactAvatar
                     name={selected.contacts?.name}
@@ -2261,7 +2263,8 @@ export default function InboxPage() {
                   >
                     {conversationTitle(selected, t, locale)}
                   </button>
-                  <div className="text-[12px] text-muted-foreground flex items-center gap-1.5">
+                  {/* The address gives way first, down to a few letters; then a chip goes to the next line. */}
+                  <div className="text-[12px] text-muted-foreground flex flex-wrap items-center gap-x-1.5 gap-y-1">
                     {contactLocked && (
                       <span data-inbox="contact-locked" className="inline-flex items-center gap-1 text-warning" title={t('inbox.locked.contactHidden')}>
                         <Lock className="w-3 h-3" />{t('inbox.locked.contactName')}
@@ -2273,10 +2276,10 @@ export default function InboxPage() {
                       const app = resolveClientPlatform(selected?.metadata, selected?.contacts?.metadata);
                       return <ChannelBadge channel={ch} t={t} clientPlatform={app} size="xs" />;
                     })()}
-                    {selected.contacts?.email && <span dir="ltr" data-latin-digits="" className="truncate">{selected.contacts.email}</span>}
+                    {selected.contacts?.email && <span dir="ltr" data-latin-digits="" className="min-w-0 max-w-max flex-[1_1_4rem] truncate">{selected.contacts.email}</span>}
                     {/* What they typed themselves, where nothing confirmed is known. */}
                     {!selected.contacts?.email && (typedEmail || typedPhone) && (
-                      <span data-inbox="typed-address" className="flex min-w-0 items-center gap-1">
+                      <span data-inbox="typed-address" className="flex min-w-0 max-w-max flex-[1_1_10rem] items-center gap-1">
                         <bdi dir="ltr" data-latin-digits="" className="truncate">{typedEmail || typedPhone}</bdi>
                         <span className="shrink-0 whitespace-nowrap">({t('inbox.notConfirmed')})</span>
                       </span>
@@ -2303,8 +2306,10 @@ export default function InboxPage() {
               <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5 whitespace-nowrap">
                 {metaOf(selected).ai_state === 'ai_managed' && (
                   <>
-                    <Badge variant="secondary" className="text-[11px] gap-1">
-                      <Bot className="w-3.5 h-3.5" /> {t('inbox.aiManaged') || 'AI managed'}
+                    {/* A narrow header keeps the icon; the words stay its name and its tooltip. */}
+                    <Badge data-inbox="ai-managed" variant="secondary" className="text-[11px] gap-1" title={t('inbox.aiManaged')}>
+                      <Bot aria-hidden className="w-3.5 h-3.5 shrink-0" />
+                      <span className="sr-only [@container_(min-width:38rem)]:not-sr-only">{t('inbox.aiManaged')}</span>
                     </Badge>
                     <Button
                       size="sm"
@@ -2518,7 +2523,10 @@ export default function InboxPage() {
               {threadFailed && !rawMessages && (
                 <LoadFailed title={t('inbox.threadLoadFailed')} onRetry={readThreadAgain} />
               )}
-              {rawMessages?.map((msg, idx) => {
+              {rawMessages?.map((row, idx) => {
+                // Erased at the visitor's request: said in the reader's language wherever the text is used below.
+                const erased = erasedMessageText(row, t);
+                const msg = erased ? { ...row, body: erased } : row;
                 const isVisitor = msg.sender_type === 'contact';
                 const isAgent = !isVisitor;
                 const isAi = msg.sender_type === 'ai';

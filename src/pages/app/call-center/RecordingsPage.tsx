@@ -10,8 +10,10 @@ import { RecordingTimeline } from '@/components/recordings/RecordingTimeline';
 import { formatDateTime } from '@/lib/date';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { readableError } from '@/lib/errorText';
+import { ReadPending } from '@/components/common/ReadPending';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { isVideoRecording, recordingTypeLabel } from '@/features/calls/callLabels';
-import { LoadMoreRow } from '@/features/calls/callCenterUi';
+import { LoadMoreRow, PanelSkeleton } from '@/features/calls/callCenterUi';
 
 type WorkspaceRec = Awaited<
   ReturnType<typeof callCenterApi.listWorkspaceRecordings>
@@ -162,7 +164,8 @@ function RecordingRow({
 export default function RecordingsPage() {
   const { t } = useTranslation();
   const { workspace } = useActiveWorkspace();
-  const { data: caps } = useCallCenterCapabilities(workspace?.id);
+  const capabilities = useCallCenterCapabilities(workspace?.id);
+  const { data: caps } = capabilities;
   const [filter, setFilter] = useState<'all' | 'audio' | 'video'>('all');
 
   const recordingOn =
@@ -178,6 +181,9 @@ export default function RecordingsPage() {
     });
   }, [list.recordings, filter]);
 
+  if (!caps) {
+    return <ReadPending query={capabilities} skeleton={<PanelSkeleton rows={3} />} />;
+  }
   if (!recordingOn) {
     return (
       <Card className="p-6 flex items-start gap-3">
@@ -216,7 +222,10 @@ export default function RecordingsPage() {
       {list.isPending && (
         <p className="text-sm text-muted-foreground">{t('callCenter.calls.loadingRecordings')}</p>
       )}
-      {list.error && (
+      {list.error && !list.data && (
+        <LoadFailed title={t('callCenter.recordingsPage.loadFailed')} onRetry={list.refetch} />
+      )}
+      {list.error && list.data && (
         <Card className="p-3 text-sm text-destructive border-destructive/40 bg-destructive/5">
           {t('callCenter.recordingsPage.loadFailed')}: {readableError(list.error)}
         </Card>

@@ -231,7 +231,7 @@ export default function TrainPage({ embedded = false }: { embedded?: boolean }) 
             ) : (data.recentSyncLogs as unknown as SyncLogRow[]).slice(0, 8).map((l) => (
               <div key={l.id} className="flex items-start gap-2 text-xs py-1.5 border-b last:border-b-0">
                 <Badge variant="outline" className="text-[10px] shrink-0">{syncStatusText(t, l.status)}</Badge>
-                <span className="flex-1 truncate">
+                <span className="flex-1 min-w-0 break-words">
                   <bdi>{syncMessageText(t, l.message) || t('aiAgent.train.syncSummary', { pages: l.pages_found, chunks: l.chunks_created })}</bdi>
                 </span>
                 <span className="tabular-nums text-muted-foreground shrink-0">{new Date(l.created_at).toLocaleTimeString()}</span>

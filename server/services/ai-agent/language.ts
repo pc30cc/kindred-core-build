@@ -29,6 +29,11 @@ export interface LanguageDecision {
   mixedLanguageDetected: boolean;
 }
 
+/** Whether the text itself said the language it is answered in; otherwise the answer's language is a fallback. */
+export function saysLanguage(decision: Pick<LanguageDecision, 'source'>): boolean {
+  return decision.source === 'visitor_detected' || decision.source === 'other_language';
+}
+
 export interface DetectOptions {
   /**
    * The languages the workspace answers in. Persian and Arabic share most of

@@ -217,7 +217,7 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
 
   return (
     <div className="space-y-6" dir={dir}>
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         {embedded ? (
           <p className="text-sm text-muted-foreground max-w-2xl">{t('aiAgent.webPages.subtitle')}</p>
         ) : (
@@ -230,7 +230,7 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
             </p>
           </div>
         )}
-        <Button className="shrink-0" onClick={() => setOpen(true)} disabled={!primaryDomain}>
+        <Button className="shrink-0 self-start" onClick={() => setOpen(true)} disabled={!primaryDomain}>
           <Plus className="h-4 w-4 me-1.5" /> {t('aiAgent.webPages.addSource')}
         </Button>
       </div>
@@ -268,7 +268,7 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
               {limits.bypass && (
                 <Badge variant="outline" className="text-[10px] border-primary/40 text-primary">{t('aiAgent.webPages.adminBypassActive')}</Badge>
               )}
-              {limits.worker && (
+              {limits.bypass && limits.worker && (
                 <span>{t('aiAgent.webPages.worker')} <span className="text-foreground">{limits.worker.inProcess ? t('aiAgent.webPages.workerInProcess') : t('aiAgent.webPages.workerExternal')}{limits.worker.started ? ` · ${t('aiAgent.webPages.workerRunning')}` : ''}</span></span>
               )}
             </>

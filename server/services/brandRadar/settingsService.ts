@@ -4,6 +4,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { hasWord, wordKey } from '../../../shared/sameWord.js';
 
 const MAX_BRAND_NAME_LEN = 100;
 const MAX_COMPETITOR_NAME_LEN = 100;
@@ -11,7 +12,7 @@ const MAX_TOPIC_LABEL_LEN = 120;
 const MAX_TOPIC_PROMPT_LEN = 500;
 
 export class BrandRadarValidationError extends Error {
-  reason: 'brand_name_required' | 'too_many_competitors' | 'competitor_name_too_long' | 'invalid_site' | 'topic_limit_reached' | 'invalid_topic' | 'not_found';
+  reason: 'brand_name_required' | 'too_many_competitors' | 'duplicate_competitor' | 'competitor_name_too_long' | 'invalid_site' | 'topic_limit_reached' | 'invalid_topic' | 'duplicate_topic' | 'not_found';
   constructor(reason: BrandRadarValidationError['reason']) {
     super(reason);
     this.reason = reason;
@@ -74,6 +75,14 @@ export async function upsertSettings(
   if (competitorNames.length > args.maxCompetitors) throw new BrandRadarValidationError('too_many_competitors');
   if (competitorNames.some((c) => c.length > MAX_COMPETITOR_NAME_LEN)) throw new BrandRadarValidationError('competitor_name_too_long');
 
+  // One competitor under two spellings would be looked up twice. Names saved
+  // so before stay; a new one is refused.
+  if (new Set(competitorNames.map(wordKey)).size < competitorNames.length) {
+    const saved = (await getSettings(config, args.workspaceId))?.competitorNames ?? [];
+    const again = competitorNames.some((name, i) => !saved.includes(name) && hasWord(competitorNames.filter((_, j) => j !== i), name));
+    if (again) throw new BrandRadarValidationError('duplicate_competitor');
+  }
+
   if (args.siteId) {
     const sb = getServiceClient(config);
     const { data: site } = await sb.from('workspace_domains').select('id').eq('workspace_id', args.workspaceId).eq('id', args.siteId).maybeSingle();
@@ -131,6 +140,9 @@ export async function createTopic(
   const label = args.label.trim().slice(0, MAX_TOPIC_LABEL_LEN);
   const prompt = args.prompt.trim().slice(0, MAX_TOPIC_PROMPT_LEN);
   if (!label || !prompt) throw new BrandRadarValidationError('invalid_topic');
+  // A run asks the model every topic's question: the same one is asked once.
+  const saved = await listTopics(config, args.workspaceId);
+  if (hasWord(saved.map((topic) => topic.prompt), prompt)) throw new BrandRadarValidationError('duplicate_topic');
 
   const sb = getServiceClient(config);
   // Counted and written under the workspace's lock (migration 388), so topics

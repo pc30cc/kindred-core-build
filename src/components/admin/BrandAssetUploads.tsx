@@ -18,6 +18,7 @@ import { ImageUp, Loader2, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -87,7 +88,7 @@ interface Row {
 
 export function BrandAssetUploads({ background }: { background?: string | null }) {
   const { t } = useTranslation();
-  const { data: uploaded } = usePlatformBrandAssets();
+  const { data: uploaded, isError, refetch } = usePlatformBrandAssets();
   const { kit } = useBrandAssets();
   const upload = useUploadPlatformBrandAsset();
   const reset = useResetPlatformBrandAsset();
@@ -175,6 +176,9 @@ export function BrandAssetUploads({ background }: { background?: string | null }
       setBusy(null);
     }
   };
+
+  // What is uploaded is not known: the kit would read as "nothing uploaded".
+  if (uploaded === undefined && isError) return <LoadFailed onRetry={() => void refetch()} />;
 
   return (
     <div className="space-y-3" data-brand-assets>

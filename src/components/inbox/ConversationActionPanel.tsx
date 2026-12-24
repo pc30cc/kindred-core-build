@@ -28,6 +28,7 @@ import { Hash, X, Plus, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ConversationAssignee } from '@/components/inbox/ConversationAssignee';
 import { tagLabel } from '@/lib/conversationTags';
+import { typedTags } from '@/lib/typedTags';
 
 type Status = 'open' | 'pending' | 'resolved' | 'closed';
 type Priority = 'low' | 'normal' | 'high' | 'urgent';
@@ -75,10 +76,9 @@ export function ConversationActionPanel({
   const [tagInput, setTagInput] = useState('');
 
   const addTag = () => {
-    const v = tagInput.trim().toLowerCase();
-    if (!v) return;
-    if (tags.includes(v)) { setTagInput(''); return; }
-    onMutate({ tags: [...tags, v] });
+    const typed = typedTags(tagInput.toLowerCase());
+    const fresh = typed.filter((tag) => !tags.includes(tag));
+    if (fresh.length) onMutate({ tags: [...tags, ...fresh] });
     setTagInput('');
   };
 

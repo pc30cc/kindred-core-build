@@ -26,3 +26,16 @@ export function shouldRetryQuery(failureCount: number, error: unknown): boolean 
   if (status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429) return false;
   return failureCount < DEFAULT_RETRIES;
 }
+
+/**
+ * How a read that is tried again every few seconds went. Between two tries of
+ * one that never answered the library says "pending" again, and while the
+ * browser is offline it says nothing at all: both are still "could not be
+ * read", so what stands in its place does not blink. `ReadPending` takes it.
+ */
+export function pollState(query: {
+  data: unknown; isError: boolean; errorUpdateCount?: number; fetchStatus?: string; refetch: () => unknown;
+}): { isError: boolean; refetch: () => unknown } {
+  const neverAnswered = query.data === undefined && (query.errorUpdateCount ?? 0) > 0;
+  return { isError: query.isError || neverAnswered || query.fetchStatus === 'paused', refetch: query.refetch };
+}

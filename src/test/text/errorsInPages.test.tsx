@@ -44,6 +44,18 @@ describe('an error printed in the page', () => {
     expect(document.body.innerHTML).not.toMatch(/anonymize|does not exist/);
   });
 
+  it('names who asked, keeps a code as it is written, and its last column has its own heading', () => {
+    const [job] = failedJob('x');
+    show(<PrivacyJobsTable showActor jobs={[{ ...job, actor_name: 'مینا رضایی', subject_email_hash: '3d5358d5aabbccdd' }]} />);
+    expect(screen.getByRole('cell', { name: 'مینا رضایی' })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/user-000|subject:/);
+    const code = screen.getByText('3d5358d5…');
+    expect([code.dir, code.hasAttribute('data-latin-digits')]).toEqual(['ltr', true]);
+    const heads = screen.getAllByRole('columnheader').map((h) => h.textContent);
+    expect(new Set(heads).size).toBe(heads.length);
+    expect(screen.getAllByRole('cell')[0].textContent).toBe(`${fa.privacy.action.delete} (${fa.privacy.subjectType.visitor})`);
+  });
+
   it('says when a privacy request has to be made for the contact', () => {
     show(<PrivacyJobsTable jobs={failedJob('This visitor belongs to more than one contact: ask for the contact itself')} />);
     expect(screen.getByText(fa.privacy.requests.severalContacts)).toBeTruthy();

@@ -9,12 +9,14 @@
  * transferred (shared/callCenter/entrySources.ts), so it has no transfer.
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Mic, MicOff, Video, VideoOff, PhoneOff, Maximize2, Minimize2, PanelRightOpen, Loader2, GripHorizontal, Signal, UserMinus, Settings2, SwitchCamera, X, Phone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import type { CallVideoQuality } from '@/hooks/useLiveKitCall';
+import { callLayer } from './callLayer';
 import { useOperatorCall } from './OperatorCallContext';
 import { VideoCallStage, AudioCallStage, LocalVideoPiP } from './CallStage';
 import { useTranslation } from '@/i18n';
@@ -184,11 +186,11 @@ export function FloatingOperatorCallWindow() {
       : surface.terminalStatus === 'declined' ? safeT('inbox.callSurface.terminalDeclined', 'The visitor declined the call.')
       : surface.terminalStatus === 'cancelled' ? safeT('inbox.callSurface.terminalCancelled', 'Invitation cancelled.')
       : safeT('inbox.callSurface.terminalFailed', 'Could not connect.');
-    return (
+    return createPortal(
       <div
         role="status"
         data-call-surface=""
-        className="fixed bottom-4 end-4 z-[70] flex max-w-[min(92vw,390px)] items-center gap-2 rounded-full border border-border bg-card/95 py-2 pe-2 ps-4 text-foreground shadow-elevated ring-1 ring-foreground/10 backdrop-blur-xl max-md:bottom-20"
+        className="fixed bottom-4 end-4 z-20 flex max-w-[min(92vw,390px)] items-center gap-2 rounded-full border border-border bg-card/95 py-2 pe-2 ps-4 text-foreground shadow-elevated ring-1 ring-foreground/10 backdrop-blur-xl max-md:bottom-20"
       >
         <ChannelIcon className={cn('h-4 w-4 shrink-0 text-warning', waiting && 'animate-pulse')} aria-hidden="true" />
         <span className="min-w-0 truncate text-[13px] font-semibold">{text}</span>
@@ -202,19 +204,20 @@ export function FloatingOperatorCallWindow() {
             </Button>
           </>
         )}
-      </div>
+      </div>,
+      callLayer(),
     );
   }
 
   const isMinimized = effectiveMode === 'minimized';
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-label={safeT('inbox.callSurface.callDuration', 'Active call')}
       data-call-surface=""
       className={cn(
-        'fixed z-[70] flex overflow-hidden border border-border bg-card shadow-elevated ring-1 ring-foreground/10',
+        'fixed z-20 flex overflow-hidden border border-border bg-card shadow-elevated ring-1 ring-foreground/10',
         isMinimized
           ? 'bottom-4 right-4 h-16 w-[min(92vw,390px)] flex-row items-center gap-3 rounded-full bg-card/95 px-3 py-2 backdrop-blur-xl'
           : isPortraitStage
@@ -348,7 +351,7 @@ export function FloatingOperatorCallWindow() {
                 <Settings2 className="h-4 w-4" />
                 <span className="text-[12px] font-bold uppercase">{videoQuality}</span>
               </SelectTrigger>
-              <SelectContent align="end">
+              <SelectContent align="end" container={callLayer()}>
                 <SelectItem value="auto">{safeT('inbox.callSurface.qualityAuto', 'Auto')}</SelectItem>
                 <SelectItem value="low">{safeT('inbox.callSurface.qualityLow', 'Low (360p)')}</SelectItem>
                 <SelectItem value="medium">{safeT('inbox.callSurface.qualityMedium', 'Medium (540p)')}</SelectItem>
@@ -363,6 +366,7 @@ export function FloatingOperatorCallWindow() {
           </Button>
         </div>
       </div>
-    </div>
+    </div>,
+    callLayer(),
   );
 }

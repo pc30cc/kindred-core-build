@@ -19,8 +19,10 @@ const bare = (address: string) => address.trim().toLowerCase().replace(/^(?:http
 
 function plainLink(text: string, address: string): string {
   const words = text.trim();
-  if (!words || bare(words) === bare(address)) return address;
-  return /[:：]$/.test(words) ? `${words} ${address}` : `${words}: ${address}`;
+  // An e-mail address or a phone number is read, not opened: without its scheme and options.
+  const shown = /^(?:mailto|tel):/i.test(address) ? address.replace(/^[a-z]+:/i, '').replace(/[?;].*$/, '') : address;
+  if (!words || bare(words) === bare(shown)) return shown;
+  return /[:：]$/.test(words) ? `${words} ${shown}` : `${words}: ${shown}`;
 }
 
 export function plainAnswer(answer: string): string {

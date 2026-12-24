@@ -12,6 +12,7 @@
 import { Loader2, StickyNote } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { ReadPending } from '@/components/common/ReadPending';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation } from '@/i18n';
 import { useAddCallNote, useCallCenterCallNotes } from '@/hooks/useCallCenter';
@@ -35,7 +36,8 @@ export function CallNotesPanel({
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useNoteDraft(callId);
-  const { data, isLoading } = useCallCenterCallNotes(workspaceId, callId);
+  const list = useCallCenterCallNotes(workspaceId, callId);
+  const { data } = list;
   const add = useAddCallNote(workspaceId, callId);
   const notes = data?.notes || [];
 
@@ -90,8 +92,12 @@ export function CallNotesPanel({
         </div>
       </div>}
 
-      {isLoading ? (
-        <div className="h-12 rounded-md bg-muted/40 animate-pulse" />
+      {!data ? (
+        <ReadPending
+          query={list}
+          title={t('inbox.notesLoadFailed')}
+          skeleton={<div className="h-12 rounded-md bg-muted/40 animate-pulse" />}
+        />
       ) : notes.length === 0 ? (
         <p className="text-xs text-muted-foreground">{t('callCenter.notes.empty')}</p>
       ) : (

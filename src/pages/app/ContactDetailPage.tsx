@@ -496,7 +496,7 @@ export default function ContactDetailPage() {
                                   // rebuilt from metadata rather than shown raw.
                                   const preview = systemMessageText(
                                     conv.last_message_meta as SystemMessageMeta | null, t,
-                                  ) ?? (conv.last_message_missing_files?.length
+                                  ) ?? (conv.last_message_erased ? t('inbox.system.erased') : conv.last_message_missing_files?.length
                                     ? missingFilesText(conv.last_message_missing_files as MissingFile[], t, locale)
                                     : conv.last_message_body);
                                   return preview ? (

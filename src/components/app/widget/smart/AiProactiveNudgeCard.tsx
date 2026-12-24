@@ -290,6 +290,7 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
 function NumberField({ label, value, min, max, onSave }: {
   label: string; value: number; min: number; max: number; onSave: (value: number) => Promise<unknown>;
 }) {
+  const { t } = useTranslation();
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const within = (n: number) => Math.min(max, Math.max(min, Math.round(n)));
@@ -313,8 +314,10 @@ function NumberField({ label, value, min, max, onSave }: {
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+        aria-describedby={`${id}-range`}
         className="h-8 text-xs"
       />
+      <p id={`${id}-range`} className="text-[10px] text-muted-foreground">{t('widgetPage.smart.ai.range', { min: String(min), max: String(max) })}</p>
     </div>
   );
 }

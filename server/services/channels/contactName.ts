@@ -44,7 +44,8 @@ export function refreshedChannelName(input: {
 /**
  * What a profile lookup found, for a contact that has only the number for a
  * name; any other is left as it is. The check is recorded either way, so a
- * person who shows no name does not cost a lookup on every message.
+ * person who shows no name does not cost a lookup on every message. For a
+ * lookup that was answered only: one that failed found nothing out.
  * Never throws: a name must not cost the photo it came with.
  */
 export async function applyLookedUpName(

@@ -43,7 +43,7 @@ export default function TestAiPanel() {
     } catch (e: any) {
       const raw = String(e?.message || '');
       const code = (raw.match(/test_ai_rate_limited|test_ai_failed|invalid_params/) || [])[0];
-      const localized = code ? tt(`error.${code}`, '') : '';
+      const localized = raw.includes('ai_credits_exhausted') ? t('aiAgent.settings.creditsExhausted') : code ? tt(`error.${code}`, '') : '';
       setError(localized || tt('error.default', tt('failed', 'Test failed')));
     } finally {
       setLoading(false);

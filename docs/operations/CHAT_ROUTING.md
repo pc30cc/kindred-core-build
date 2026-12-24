@@ -135,7 +135,11 @@ visitor is asked the pre-chat form (the form they actually get: the Super
 Admin's policy, the plan and the workspace's own, timing not "never"; never
 on a channel), routing waits for it, once per conversation, and routes
 anyway two minutes later if the form never comes; a form sent, even empty,
-is never waited for again. An operator who takes the conversation during the
+is never waited for again. A visitor already answered in the conversation, by
+the AI (its greeting and its hand-over line are no answer) or by a person, is
+not held for the form either: when the team comes back in the middle of an AI
+chat, their next message is routed at once, whatever the form asks. An AI
+handoff still waits for the form it shows. An operator who takes the conversation during the
 wait ends it: the first reply's claim, the visitor outreach's and the Claim
 button clear `metadata.routing_pending` (`routing_pending_at` kept, so it is
 not held for the form again), and so does a routing run that finds it

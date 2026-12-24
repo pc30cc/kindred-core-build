@@ -104,6 +104,7 @@ import {
   createPerformanceAudit,
   getPerformanceAudit,
   getLatestPerformanceAuditForCrawl,
+  getSitePerformanceAudit,
   listPerformanceResults,
   requestPerformanceAuditCancel,
   PerformanceAuditLimitError,
@@ -660,9 +661,12 @@ seoRouter.get('/:workspaceId/crawls/:crawlId/performance-audits/latest', require
   const { workspaceId, crawlId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  if (!(await requireCrawlInWorkspace(req, res, workspaceId, crawlId))) return;
+  const crawl = await requireCrawlInWorkspace(req, res, workspaceId, crawlId);
+  if (!crawl) return;
   const { latest, completed } = await getLatestPerformanceAuditForCrawl(configOf(req), workspaceId, crawlId);
-  res.json({ audit: latest, completed });
+  // Its own field: a page that does not know it must not take it for this crawl's.
+  const ofAnotherCrawl = completed ? null : await getSitePerformanceAudit(configOf(req), workspaceId, crawl.website_id);
+  res.json({ audit: latest, completed, ofAnotherCrawl });
 });
 
 seoRouter.post('/:workspaceId/crawls/:crawlId/performance-audits', requireModule('seo_performance'), async (req, res) => {
@@ -1007,8 +1011,8 @@ seoRouter.get('/:workspaceId/explorer/backlink-scans/latest', requireModule('seo
   if (!auth) return;
   const domain = typeof req.query.domain === 'string' ? req.query.domain : '';
   if (!domain) return res.status(400).json({ error: 'missing_domain' });
-  const scan = await getLatestExplorerBacklinkScanForDomain(configOf(req), workspaceId, domain);
-  res.json({ scan });
+  const { latest, completed } = await getLatestExplorerBacklinkScanForDomain(configOf(req), workspaceId, domain);
+  res.json({ scan: latest, completed });
 });
 
 seoRouter.post('/:workspaceId/explorer/backlink-scans', requireModule('seo_site_explorer'), async (req, res) => {
@@ -1101,8 +1105,8 @@ seoRouter.get('/:workspaceId/explorer/keyword-scans/latest', requireModule('seo_
   if (!auth) return;
   const domain = typeof req.query.domain === 'string' ? req.query.domain : '';
   if (!domain) return res.status(400).json({ error: 'missing_domain' });
-  const scan = await getLatestExplorerKeywordScanForDomain(configOf(req), workspaceId, domain);
-  res.json({ scan });
+  const { latest, completed } = await getLatestExplorerKeywordScanForDomain(configOf(req), workspaceId, domain);
+  res.json({ scan: latest, completed });
 });
 
 seoRouter.post('/:workspaceId/explorer/keyword-scans', requireModule('seo_site_explorer'), async (req, res) => {
@@ -1163,8 +1167,8 @@ seoRouter.get('/:workspaceId/explorer/competitor-scans/latest', requireModule('s
   if (!auth) return;
   const domain = typeof req.query.domain === 'string' ? req.query.domain : '';
   if (!domain) return res.status(400).json({ error: 'missing_domain' });
-  const scan = await getLatestExplorerCompetitorScanForDomain(configOf(req), workspaceId, domain);
-  res.json({ scan });
+  const { latest, completed } = await getLatestExplorerCompetitorScanForDomain(configOf(req), workspaceId, domain);
+  res.json({ scan: latest, completed });
 });
 
 seoRouter.post('/:workspaceId/explorer/competitor-scans', requireModule('seo_site_explorer'), async (req, res) => {

@@ -16,6 +16,7 @@
  *  - Duplicates are prevented by `(workspace_id, source_type, source_id)` and
  *    by normalized `(input_message, expected_behavior)`.
  */
+import { coalesce } from '../../lib/inflight.js';
 import { redactString, redactDeep } from './testHarness.js';
 import type { getServiceClient } from '../../supabase.js';
 import { reasonWithoutModelNames } from '../ai/modelNames.js';
@@ -95,6 +96,7 @@ async function existsDuplicate(
       .eq('workspace_id', workspaceId)
       .eq('source_type', sourceType)
       .eq('source_id', sourceId)
+      .limit(1)
       .maybeSingle();
     if (data?.id) return data.id as string;
   }
@@ -157,7 +159,17 @@ export interface SuggestionResult {
  * Build a suggested regression test from a negative AI Operator Assist
  * feedback row. Only safe, redacted fields are persisted.
  */
-export async function suggestFromAssistFeedback(
+export function suggestFromAssistFeedback(
+  sb: ReturnType<typeof getServiceClient>,
+  workspaceId: string,
+  feedbackId: string,
+  createdBy: string | null,
+): Promise<SuggestionResult> {
+  // The second click of a double click gets the first one's suggestion.
+  return coalesce(`suggest-test:feedback:${feedbackId}`, () => buildFromAssistFeedback(sb, workspaceId, feedbackId, createdBy));
+}
+
+async function buildFromAssistFeedback(
   sb: ReturnType<typeof getServiceClient>,
   workspaceId: string,
   feedbackId: string,
@@ -240,7 +252,17 @@ export async function suggestFromAssistFeedback(
  * Build a suggested regression test from a failed/errored test run. If a
  * test_case exists, copy its expectations as the baseline; otherwise infer.
  */
-export async function suggestFromFailedTestRun(
+export function suggestFromFailedTestRun(
+  sb: ReturnType<typeof getServiceClient>,
+  workspaceId: string,
+  testRunId: string,
+  createdBy: string | null,
+): Promise<SuggestionResult> {
+  // The second click of a double click gets the first one's suggestion.
+  return coalesce(`suggest-test:test_run:${testRunId}`, () => buildFromTestRun(sb, workspaceId, testRunId, createdBy));
+}
+
+async function buildFromTestRun(
   sb: ReturnType<typeof getServiceClient>,
   workspaceId: string,
   testRunId: string,
@@ -416,17 +438,29 @@ export async function acceptSuggestedCase(
     }) || {},
     created_by: reviewerId,
   };
+  // Taken before the case is written: of two accepts one writes it.
+  const { data: taken, error: takeErr } = await sb
+    .from('ai_agent_suggested_test_cases')
+    .update({ status: 'converted', reviewed_by: reviewerId, reviewed_at: new Date().toISOString() })
+    .eq('id', s.id)
+    .neq('status', 'converted')
+    .select('id');
+  if (takeErr) return { ok: false, reason: 'load_failed' };
+  if (!taken?.length) return { ok: false, reason: 'already_converted' };
+
   const { data: tc, error: tcErr } = await sb
     .from('ai_agent_test_cases')
     .insert(tcInsert)
     .select('id')
     .single();
-  if (tcErr) return { ok: false, reason: `tc_insert_failed:${tcErr.message}` };
+  if (tcErr) {
+    await sb.from('ai_agent_suggested_test_cases')
+      .update({ status: s.status, reviewed_by: s.reviewed_by ?? null, reviewed_at: s.reviewed_at ?? null })
+      .eq('id', s.id);
+    return { ok: false, reason: `tc_insert_failed:${tcErr.message}` };
+  }
 
   await sb.from('ai_agent_suggested_test_cases').update({
-    status: 'converted',
-    reviewed_by: reviewerId,
-    reviewed_at: new Date().toISOString(),
     metadata: { ...(s.metadata || {}), converted_test_case_id: tc.id },
   }).eq('id', s.id);
 
@@ -448,12 +482,13 @@ export async function rejectSuggestedCase(
   if (!s) return { ok: false, reason: 'not_found' };
   if (s.status === 'converted') return { ok: false, reason: 'already_converted' };
   const meta = { ...(s.metadata || {}), rejection_reason: redactString(String(rejectionReason || '').slice(0, 500)) || null };
-  const { error: updErr } = await sb.from('ai_agent_suggested_test_cases').update({
+  const { data: rejected, error: updErr } = await sb.from('ai_agent_suggested_test_cases').update({
     status: 'rejected',
     reviewed_by: reviewerId,
     reviewed_at: new Date().toISOString(),
     metadata: meta,
-  }).eq('id', suggestionId);
+  }).eq('id', suggestionId).neq('status', 'converted').select('id');
   if (updErr) return { ok: false, reason: updErr.message };
+  if (!rejected?.length) return { ok: false, reason: 'already_converted' };
   return { ok: true };
 }

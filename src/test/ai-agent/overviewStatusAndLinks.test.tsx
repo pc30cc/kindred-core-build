@@ -152,6 +152,9 @@ describe('Right now: what the Activation page showed', () => {
     expect(card.textContent).toContain('Operators');
     expect(card.textContent).toContain('Offline');
     expect(card.textContent).toContain('0 of 4 online');
+    // The status people chose counts, not whether their panel is open.
+    expect(card.textContent).toContain('even while the panel is closed');
+    expect(within(card).getByRole('link', { name: 'Availability settings' }).getAttribute('href')).toMatch(/\/settings\/availability$/);
     expect(within(card).getByText('The assistant answers now')).toBeInTheDocument();
   });
 

@@ -13,10 +13,7 @@
  * `serverOwned` names the fields the page never edits: always as stored.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { hashKey } from '@tanstack/react-query';
-
-/** By value, whatever the order of an object's keys. */
-const same = (a: unknown, b: unknown) => hashKey([a]) === hashKey([b]);
+import { sameInput as same } from '@/features/unsaved/unsavedChanges';
 
 const keysOf = <T extends object>(value: T) => Object.keys(value) as Array<keyof T>;
 

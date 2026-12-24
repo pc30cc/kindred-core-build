@@ -6,6 +6,7 @@
  */
 import { useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { Link } from 'react-router-dom';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useTranslation } from '@/i18n';
@@ -97,6 +98,7 @@ export default function OperatorAssistAnalyticsPage() {
     website: t('aiAgent.codes.sourceType.website'),
   };
 
+  const { run: suggestOnce } = useOneAtATime();
   const suggestMut = useMutation({
     mutationFn: (feedbackId: string) => aiAgentApi.suggestTestCaseFromFeedback(feedbackId),
     onSuccess: () => toast({
@@ -379,7 +381,7 @@ export default function OperatorAssistAnalyticsPage() {
                                 variant="outline"
                                 className="h-7 text-xs"
                                 disabled={suggestMut.isPending}
-                                onClick={() => suggestMut.mutate(r.feedback_id!)}
+                                onClick={() => void suggestOnce(() => suggestMut.mutateAsync(r.feedback_id!)).catch(() => {})}
                               >
                                 {t('aiAgent.assistAnalytics.worstRuns.createSuggestedTest')}
                               </Button>

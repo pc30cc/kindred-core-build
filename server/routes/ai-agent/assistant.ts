@@ -416,7 +416,10 @@ assistantRouter.get('/diagnostics', async (req: Request, res: Response) => {
         .from('conversations')
         .select('id', { count: 'exact', head: true })
         .eq('workspace_id', workspaceId)
-        .eq('ai_state', s);
+        .eq('ai_state', s)
+        // "Right now": what is over, or spam, is with nobody.
+        .in('status', ['open', 'pending'])
+        .eq('is_spam', false);
       automatedCounts[s] = count ?? 0;
     }
     const { data: lastHandoff } = await sb

@@ -31,6 +31,7 @@ const RUN_REASON: Record<string, TranslationKey> = {
   no_ai_provider: 'aiAgent.codes.handoffReason.no_ai_provider',
   no_ai_provider_configured: 'aiAgent.codes.handoffReason.no_ai_provider',
   model_failed: 'aiAgent.codes.handoffReason.model_failed',
+  engine_error: 'aiAgent.codes.handoffReason.model_failed',
   no_credits: 'aiAgent.codes.handoffReason.no_credits',
   plan_limit_reached: 'aiAgent.codes.handoffReason.plan_limit_reached',
   ai_assistant_plan_required: 'aiAgent.codes.handoffReason.plan_without_ai',

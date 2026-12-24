@@ -15,6 +15,7 @@ import en from '@/i18n/locales/en';
 
 const h = vi.hoisted(() => ({
   call: {} as Record<string, unknown>,
+  events: [] as Record<string, unknown>[],
   get: null as unknown as ReturnType<typeof vi.fn>,
   accept: null as unknown as ReturnType<typeof vi.fn>,
   held: [] as { name: string }[],
@@ -57,7 +58,8 @@ const wasIn = () => localStorage.setItem(KEY, JSON.stringify({ workspaceId: 'ws-
 beforeEach(() => {
   vi.useFakeTimers();
   h.call = { id: 'a', state: 'active', assigned_agent_id: 'me', call_type: 'video', visitor_name: 'Sara Ahmadi' };
-  h.get = vi.fn(async () => ({ call: h.call }));
+  h.get = vi.fn(async () => ({ call: h.call, events: h.events }));
+  h.events = [];
   h.accept = vi.fn(async () => ({ token: 'tok', connect: { supported: true } }));
   h.held = [];
   vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { locks: {
@@ -107,6 +109,18 @@ describe('the way back to a call that is still on', () => {
     await settle(20_000);
     expect(button()).toBeNull();
     expect(h.get).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('handed over and still waiting for a colleague: offered until one takes it', async () => {
+    wasIn();
+    Object.assign(h.call, { assigned_agent_id: 'bob', transfer_from_agent_id: 'me' });
+    h.events = [{ event_type: 'call_accepted', actor_id: 'me' }, { event_type: 'call_transferred', actor_id: 'me' }];
+    await open();
+    expect(button()).not.toBeNull();
+    h.events = [...h.events, { event_type: 'call_accepted', actor_id: 'bob' }];
+    await settle(5_000);
+    expect(button()).toBeNull();
     expect(localStorage.getItem(KEY)).toBeNull();
   });
 

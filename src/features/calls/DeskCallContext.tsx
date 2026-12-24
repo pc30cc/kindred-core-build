@@ -25,6 +25,7 @@ import { Headphones, Maximize2, Minimize2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
+import { callLayer } from '@/features/calls/callLayer';
 import type { OperatorConnectInfo } from '@/components/call-center/OperatorMediaConsole';
 import { dropNoteDrafts, noteDraftOf } from '@/features/calls/callNoteDrafts';
 import { forgetLeftDeskCall, holdDeskCall, keepLeftDeskCall, leftDeskCall, onLeftDeskCall } from '@/features/calls/deskCallMemory';
@@ -197,7 +198,7 @@ export function DeskCallProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** The console away from the desk. Above the page, under every dialog. */
+/** The console away from the desk. Above the page and its dialogs (callLayer). */
 function DeskCallWindow({ call, hidden, small, onSize, bodyRef }: {
   call: DeskCall;
   hidden: boolean;
@@ -209,7 +210,7 @@ function DeskCallWindow({ call, hidden, small, onSize, bodyRef }: {
   const title = t('callCenter.desk.onCallWith', { name: call.visitorName || t('callCenter.common.anonymousVisitor') });
   const back = t('callCenter.desk.backToDesk');
   const size = small ? t('inbox.callSurface.expandAria') : t('inbox.callSurface.minimizeAria');
-  return (
+  return createPortal(
     <section
       hidden={hidden}
       aria-label={title}
@@ -217,7 +218,7 @@ function DeskCallWindow({ call, hidden, small, onSize, bodyRef }: {
       data-desk-call="window"
       className={cn(
         // Clear of the phone's navigation, of a minimized chat call and of a colleague's ring at the top.
-        'fixed bottom-24 end-4 z-[45] max-h-[60dvh] w-[min(92vw,380px)] flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-elevated ring-1 ring-foreground/10',
+        'fixed bottom-24 end-4 z-10 max-h-[60dvh] w-[min(92vw,380px)] flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-elevated ring-1 ring-foreground/10',
         // Made small on a phone it lies over the app's header: the foot of the page is where a reply is written.
         small && 'max-md:bottom-auto max-md:top-[calc(0.5rem+env(safe-area-inset-top))]',
         hidden ? 'hidden' : 'flex',
@@ -237,6 +238,7 @@ function DeskCallWindow({ call, hidden, small, onSize, bodyRef }: {
       </div>
       {/* Made small it is only out of sight: the call goes on in it. */}
       <div ref={bodyRef} className={cn('min-h-0 overflow-y-auto', small && 'hidden')} />
-    </section>
+    </section>,
+    callLayer(),
   );
 }

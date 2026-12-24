@@ -18,6 +18,8 @@ import EffectivePolicyPanel from '@/components/admin/observability/EffectivePoli
 import ReliabilityPanel from '@/components/admin/observability/ReliabilityPanel';
 import EnforcementPanel from '@/components/admin/observability/EnforcementPanel';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { ReadPending } from '@/components/common/ReadPending';
+import { pollState } from '@/lib/queryRetry';
 
 type Range = '1h' | '24h' | '7d';
 
@@ -96,11 +98,8 @@ export default function AdminObservabilityPage() {
               </Tabs>
             )}
           >
-            {summaryQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>}
-            {summaryQ.error && (
-              <p className="text-destructive text-sm">{t('admin.observability.metrics.loadFailed' as TranslationKey)}</p>
-            )}
-            {!summaryQ.isLoading && metricNames.length === 0 && (
+            {!summaryQ.data && <ReadPending query={pollState(summaryQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} />}
+            {summaryQ.data && metricNames.length === 0 && (
               <p className="text-muted-foreground text-sm">{t('admin.observability.metrics.emptyRange' as TranslationKey)}</p>
             )}
             <div className="grid gap-2 md:grid-cols-2">
@@ -176,7 +175,12 @@ export default function AdminObservabilityPage() {
                     </TableCell>
                   </TableRow>
                 ))}
-                {!eventsQ.isLoading && (eventsQ.data?.events.length ?? 0) === 0 && (
+                {!eventsQ.data && (
+                  <TableRow>
+                    <TableCell colSpan={5}><ReadPending query={pollState(eventsQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} /></TableCell>
+                  </TableRow>
+                )}
+                {eventsQ.data?.events.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={5} className="py-8 text-center text-muted-foreground text-sm">
                       {t('admin.observability.metrics.noEvents' as TranslationKey)}

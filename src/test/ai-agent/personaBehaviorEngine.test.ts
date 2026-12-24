@@ -203,6 +203,15 @@ describe('a message that does not say its language', () => {
     expect(answered()).toEqual(['tr', 'earlier_message']);
   });
 
+  it('goes on in English after German or French, where English is offered', async () => {
+    for (const earlier of [['Wo ist mein Paket'], ['Où est ma commande ?', 'SP-1234']]) {
+      logRunCalls.length = 0;
+      seedDb({ earlier });
+      await ask('ok', { shownLocale: 'tr' });
+      expect(answered()).toEqual(['en', 'earlier_message']);
+    }
+  });
+
   it("else follows the language the visitor's widget shows, before the workspace's", async () => {
     await ask('SP-1235', { shownLocale: 'tr' });
     expect(answered()).toEqual(['tr', 'shown_fallback']);

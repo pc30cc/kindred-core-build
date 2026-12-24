@@ -30,6 +30,7 @@ vi.mock('@/i18n', async () => {
 vi.mock('@/hooks/use-toast', () => ({ toast: h.toast }));
 vi.mock('@/components/app/widget/smart/SmartRulePreviewStudio', () => ({ SmartRulePreviewStudio: () => null }));
 
+import { hasUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import { SmartRuleEditor } from '@/components/app/widget/smart/SmartRuleEditor';
 import { SmartRulesTab } from '@/components/app/widget/smart/SmartRulesTab';
 import { SMART_VARIABLES, createEmptySmartRule, operatorForField, validateSmartRuleForPublish, type SmartRuleDraft } from '@/lib/widget/smartRules';
@@ -65,6 +66,23 @@ it('the days are listed from Monday, and stored by their number (0 = Sunday)', (
   fireEvent.click(days[0]);
   fireEvent.click(days[6]);
   expect(current.schedule_config.weekdays).toEqual([1, 0]);
+});
+
+it('what is written in a smart action is unsaved until it is as it was', () => {
+  function Editor() {
+    const [value, setValue] = useState(ready);
+    return <SmartRuleEditor value={value} locales={['en']} localeLabels={LOCALES} onChange={setValue} onCancel={() => {}} onSave={() => {}} />;
+  }
+  const { unmount } = render(<Editor />);
+  const name = screen.getByDisplayValue('Pricing help');
+  expect(hasUnsavedChanges()).toBe(false);
+  fireEvent.change(name, { target: { value: 'Pricing' } });
+  expect(hasUnsavedChanges()).toBe(true);
+  fireEvent.change(name, { target: { value: 'Pricing help' } });
+  expect(hasUnsavedChanges()).toBe(false);
+  fireEvent.change(name, { target: { value: 'Pricing' } });
+  unmount();
+  expect(hasUnsavedChanges()).toBe(false);
 });
 
 describe('the languages of a message', () => {

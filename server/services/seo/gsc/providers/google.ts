@@ -15,7 +15,7 @@
  * rather than throwing. Re-verify field names against a real response on
  * first live test.
  */
-import { GscError } from '../types.js';
+import { GscAccessTokenRefusedError, GscError } from '../types.js';
 
 export const GSC_TIMEOUT_MS = 20_000;
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -108,6 +108,7 @@ async function requestJson(
         && (/sufficient permission for site/i.test(reasonText) || (Array.isArray(reasons) && reasons[0]?.reason === 'forbidden'))) {
         throw new GscError('gsc_property_forbidden', undefined, detail);
       }
+      if (res.status === 401 && url !== GOOGLE_TOKEN_URL) throw new GscAccessTokenRefusedError(detail);
       throw new GscError('gsc_auth_failed', undefined, detail);
     }
     if (res.status === 429) throw new GscError('gsc_rate_limited');

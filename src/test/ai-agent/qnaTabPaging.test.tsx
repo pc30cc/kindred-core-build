@@ -12,6 +12,7 @@ const { api } = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/ai-agent-api', () => ({ aiAgentApi: api }));
 
+import { hasUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import KnowledgeQnaTab from '@/components/app/knowledge/KnowledgeQnaTab';
 
 const ENTRIES = Array.from({ length: 13 }, (_, n) => ({
@@ -66,5 +67,26 @@ describe('the Q&A tab', () => {
     await screen.findByText('Question 0');
     fireEvent.click(screen.getAllByRole('switch')[0]);
     expect(await screen.findByText('12')).toBeInTheDocument();
+  });
+
+  it('the Add button opens and closes the form, and what was typed waits in it as unsaved', async () => {
+    render(<KnowledgeQnaTab />);
+    await screen.findByText('Question 0');
+    const add = screen.getByRole('button', { name: 'Add' });
+    fireEvent.click(add);
+    expect(hasUnsavedChanges()).toBe(false);
+    fireEvent.change(screen.getByPlaceholderText('Question'), { target: { value: 'Do you ship?' } });
+    expect(hasUnsavedChanges()).toBe(true);
+    fireEvent.click(add);
+    expect(screen.queryByPlaceholderText('Question')).toBeNull();
+    fireEvent.click(add);
+    expect(screen.getByPlaceholderText('Question')).toHaveValue('Do you ship?');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(hasUnsavedChanges()).toBe(false);
+
+    fireEvent.click(screen.getAllByTitle('Edit')[0]);
+    expect(hasUnsavedChanges()).toBe(false);
+    fireEvent.change(screen.getByPlaceholderText('Question'), { target: { value: 'Question zero' } });
+    expect(hasUnsavedChanges()).toBe(true);
   });
 });

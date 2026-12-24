@@ -41,15 +41,12 @@ import { useArtCharts } from '@/themes/art/charts/useArtCharts';
 import { ArtTrend } from '@/themes/art/charts/ArtTrend';
 import { ArtBarList } from '@/themes/art/charts/ArtBarList';
 import { prettyUrl } from '@/lib/prettyUrl';
+import { useReportFormat } from './reportFormat';
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip,
 } from 'recharts';
 
 // ─── Formatting ─────────────────────────────────────────────────────────
-
-function formatCompact(v: number): string {
-  return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(v);
-}
 
 function formatDateTime(iso: string): string {
   try { return new Date(iso).toLocaleString(); } catch { return iso; }
@@ -163,6 +160,7 @@ type ChartTooltipProps = {
 
 function OverviewChartTooltip({ active, payload, label }: ChartTooltipProps) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   if (!active || !payload?.length) return null;
   return (
     <div className="rounded-lg border border-border/60 bg-popover px-3 py-2 shadow-lg">
@@ -170,7 +168,7 @@ function OverviewChartTooltip({ active, payload, label }: ChartTooltipProps) {
       <div className="flex items-center gap-2 text-xs">
         <span className="h-2 w-2 rounded-full" style={{ backgroundColor: payload[0]?.color }} />
         <span className="text-muted-foreground">{t('seo.botAnalytics.column.visits')}</span>
-        <span className="ms-auto font-semibold tabular-nums text-foreground">{formatCompact(payload[0]?.value ?? 0)}</span>
+        <span className="ms-auto font-semibold tabular-nums text-foreground">{f.compact(payload[0]?.value ?? 0)}</span>
       </div>
     </div>
   );
@@ -178,6 +176,7 @@ function OverviewChartTooltip({ active, payload, label }: ChartTooltipProps) {
 
 function OverviewView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t, locale } = useTranslation();
+  const f = useReportFormat();
   const { data, isLoading } = useBotOverview(workspaceId, range);
   // Art draws the trend and the two top lists with its chart kit (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
@@ -192,10 +191,10 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <GradientStatCard icon={Bot} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={formatCompact(data.totalVisits)} label={t('seo.botAnalytics.stat.totalVisits')} />
-        <GradientStatCard icon={Layers} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={formatCompact(data.uniqueBots)} label={t('seo.botAnalytics.stat.uniqueBots')} />
-        <GradientStatCard icon={Globe2} iconGradient="from-emerald-500 to-teal-500" blobColor="bg-emerald-500/15" value={formatCompact(data.uniquePaths)} label={t('seo.botAnalytics.stat.uniquePaths')} />
-        <GradientStatCard icon={Sparkles} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={`${aiShare}%`} label={t('seo.botAnalytics.stat.aiShare')} />
+        <GradientStatCard icon={Bot} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={f.compact(data.totalVisits)} label={t('seo.botAnalytics.stat.totalVisits')} />
+        <GradientStatCard icon={Layers} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={f.compact(data.uniqueBots)} label={t('seo.botAnalytics.stat.uniqueBots')} />
+        <GradientStatCard icon={Globe2} iconGradient="from-emerald-500 to-teal-500" blobColor="bg-emerald-500/15" value={f.compact(data.uniquePaths)} label={t('seo.botAnalytics.stat.uniquePaths')} />
+        <GradientStatCard icon={Sparkles} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={f.percent(aiShare)} label={t('seo.botAnalytics.stat.aiShare')} />
       </div>
 
       {data.totalVisits === 0 ? (
@@ -251,7 +250,7 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
                   {data.topBots.map((b) => (
                     <div key={b.key} className="flex items-center justify-between text-sm">
                       <span className="truncate text-foreground">{b.label}</span>
-                      <span className="tabular-nums text-muted-foreground">{formatCompact(b.visits)}</span>
+                      <span className="tabular-nums text-muted-foreground">{f.compact(b.visits)}</span>
                     </div>
                   ))}
                 </div>
@@ -269,7 +268,7 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
                       const Icon = CATEGORY_ICON[c.key] || HelpCircle;
                       return {
                         key: c.key,
-                        label: <span className="inline-flex items-center gap-2"><Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />{c.label}</span>,
+                        label: <span className="inline-flex items-center gap-2"><Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />{f.botCategory(c)}</span>,
                         value: c.visits,
                         display: art.compact(c.visits),
                       };
@@ -281,8 +280,8 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
                     const Icon = CATEGORY_ICON[c.key] || HelpCircle;
                     return (
                       <div key={c.key} className="flex items-center justify-between text-sm">
-                        <span className="flex items-center gap-2 truncate text-foreground"><Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />{c.label}</span>
-                        <span className="tabular-nums text-muted-foreground">{formatCompact(c.visits)}</span>
+                        <span className="flex items-center gap-2 truncate text-foreground"><Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />{f.botCategory(c)}</span>
+                        <span className="tabular-nums text-muted-foreground">{f.compact(c.visits)}</span>
                       </div>
                     );
                   })}
@@ -301,6 +300,7 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
 
 function CategoriesView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const { data: overview } = useBotOverview(workspaceId, range);
   const { data, isLoading } = useBotCategories(workspaceId, range);
 
@@ -326,9 +326,9 @@ function CategoriesView({ workspaceId, range }: { workspaceId: string; range: { 
               const Icon = CATEGORY_ICON[r.key] || HelpCircle;
               return (
                 <TableRow key={r.key}>
-                  <TableCell className="font-medium"><span className="flex items-center gap-2"><Icon className="h-3.5 w-3.5 text-muted-foreground" />{r.label}</span></TableCell>
-                  <TableCell className="text-end tabular-nums text-muted-foreground">{formatCompact(r.uniqueBots)}</TableCell>
-                  <TableCell className="text-end tabular-nums">{formatCompact(r.visits)}</TableCell>
+                  <TableCell className="font-medium"><span className="flex items-center gap-2"><Icon className="h-3.5 w-3.5 text-muted-foreground" />{f.botCategory(r)}</span></TableCell>
+                  <TableCell className="text-end tabular-nums text-muted-foreground">{f.compact(r.uniqueBots)}</TableCell>
+                  <TableCell className="text-end tabular-nums">{f.compact(r.visits)}</TableCell>
                 </TableRow>
               );
             })}
@@ -343,6 +343,7 @@ function CategoriesView({ workspaceId, range }: { workspaceId: string; range: { 
 
 function CrawledPagesView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const { data: overview } = useBotOverview(workspaceId, range);
   const { data, isLoading } = useCrawledPages(workspaceId, range);
 
@@ -369,8 +370,8 @@ function CrawledPagesView({ workspaceId, range }: { workspaceId: string; range: 
               <TableRow key={r.path}>
                 <TableCell className="max-w-[320px] truncate font-medium" dir="ltr" title={prettyUrl(r.path)}>{prettyUrl(r.path)}</TableCell>
                 <TableCell className="text-muted-foreground">{r.topBot}</TableCell>
-                <TableCell className="text-end tabular-nums text-muted-foreground">{formatCompact(r.uniqueBots)}</TableCell>
-                <TableCell className="text-end tabular-nums">{formatCompact(r.visits)}</TableCell>
+                <TableCell className="text-end tabular-nums text-muted-foreground">{f.compact(r.uniqueBots)}</TableCell>
+                <TableCell className="text-end tabular-nums">{f.compact(r.visits)}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -384,6 +385,7 @@ function CrawledPagesView({ workspaceId, range }: { workspaceId: string; range: 
 
 function AiBotsView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const { data: overview } = useBotOverview(workspaceId, range);
   const { data, isLoading } = useAiBots(workspaceId, range);
 
@@ -394,9 +396,9 @@ function AiBotsView({ workspaceId, range }: { workspaceId: string; range: { star
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-        <GradientStatCard icon={Sparkles} iconGradient="from-fuchsia-500 to-purple-500" blobColor="bg-fuchsia-500/15" value={formatCompact(data?.totalAiVisits || 0)} label={t('seo.botAnalytics.aiBots.totalAiVisits')} />
-        <GradientStatCard icon={Bot} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={data?.rows.length || 0} label={t('seo.botAnalytics.aiBots.distinctBots')} />
-        <GradientStatCard icon={Layers} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={`${share}%`} label={t('seo.botAnalytics.stat.aiShare')} />
+        <GradientStatCard icon={Sparkles} iconGradient="from-fuchsia-500 to-purple-500" blobColor="bg-fuchsia-500/15" value={f.compact(data?.totalAiVisits || 0)} label={t('seo.botAnalytics.aiBots.totalAiVisits')} />
+        <GradientStatCard icon={Bot} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={f.number(data?.rows.length || 0)} label={t('seo.botAnalytics.aiBots.distinctBots')} />
+        <GradientStatCard icon={Layers} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={f.percent(share)} label={t('seo.botAnalytics.stat.aiShare')} />
       </div>
 
       <ReportCard title={t('seo.nav.item.aiBots')} description={t('seo.botAnalytics.aiBots.description')} truncated={data?.truncated}>
@@ -418,8 +420,8 @@ function AiBotsView({ workspaceId, range }: { workspaceId: string; range: { star
               {(data?.rows || []).map((r) => (
                 <TableRow key={r.botName}>
                   <TableCell className="font-medium"><span className="flex items-center gap-2"><Sparkles className="h-3.5 w-3.5 text-fuchsia-500" />{r.botName}</span></TableCell>
-                  <TableCell className="text-end tabular-nums">{formatCompact(r.visits)}</TableCell>
-                  <TableCell className="text-end tabular-nums text-muted-foreground">{formatCompact(r.uniquePaths)}</TableCell>
+                  <TableCell className="text-end tabular-nums">{f.compact(r.visits)}</TableCell>
+                  <TableCell className="text-end tabular-nums text-muted-foreground">{f.compact(r.uniquePaths)}</TableCell>
                   <TableCell className="text-end text-xs text-muted-foreground">{formatDateTime(r.lastSeen)}</TableCell>
                 </TableRow>
               ))}
@@ -448,6 +450,7 @@ function readFileAsBase64(file: File): Promise<string> {
 
 function ImportLogButton({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const [open, setOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { data: limitsData } = useBotAnalyticsLimits(workspaceId);
@@ -464,7 +467,7 @@ function ImportLogButton({ workspaceId }: { workspaceId: string }) {
     try {
       const base64Data = await readFileAsBase64(selectedFile);
       const result = await uploadLog.mutateAsync({ filename: selectedFile.name, base64Data });
-      toast.success(t('seo.botAnalytics.import.uploaded', { count: result.import.matchedBotLines }));
+      toast.success(t('seo.botAnalytics.import.uploaded', { count: f.number(result.import.matchedBotLines) }));
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
     } catch (err) {
@@ -495,7 +498,7 @@ function ImportLogButton({ workspaceId }: { workspaceId: string }) {
               className="text-xs file:me-3 file:rounded-md file:border-0 file:bg-muted file:px-3 file:py-1.5 file:text-xs file:font-medium"
             />
             {maxLines > 0 && (
-              <p className="text-[11px] text-muted-foreground">{t('seo.botAnalytics.import.maxLinesNote', { count: maxLines })}</p>
+              <p className="text-[11px] text-muted-foreground">{t('seo.botAnalytics.import.maxLinesNote', { count: f.number(maxLines) })}</p>
             )}
           </div>
 
@@ -516,7 +519,7 @@ function ImportLogButton({ workspaceId }: { workspaceId: string }) {
                   <div key={imp.id} className="flex items-center gap-2 rounded-lg border border-border/60 px-2.5 py-1.5 text-xs">
                     <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate font-medium" title={imp.filename}>{imp.filename}</span>
-                    <span className="shrink-0 tabular-nums text-muted-foreground">{formatCompact(imp.matchedBotLines)}</span>
+                    <span className="shrink-0 tabular-nums text-muted-foreground">{f.compact(imp.matchedBotLines)}</span>
                     <AlertDialog>
                       <AlertDialogTrigger asChild>
                         <Button variant="ghost" size="sm" className="h-6 w-6 shrink-0 p-0 text-muted-foreground hover:text-destructive">

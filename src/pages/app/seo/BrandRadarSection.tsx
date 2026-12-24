@@ -43,12 +43,10 @@ import {
 import { useAnalyticsRange, type RangePreset } from '@/hooks/useAnalyticsRange';
 import { BrandRadarApiError } from '@/lib/brandRadar-api';
 import { GradientStatCard } from './SeoPage';
+import { useReportFormat } from './reportFormat';
 
 // ─── Formatting ───────────────────────────────────────────────────────
 
-function formatCompact(v: number): string {
-  return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(v);
-}
 function formatDateTime(iso: string): string {
   try { return new Date(iso).toLocaleString(); } catch { return iso; }
 }
@@ -160,6 +158,7 @@ function ReportCard({ title, description, children, action }: { title: string; d
 
 function OverviewView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const wsPath = useWorkspacePath();
   const { data, isLoading } = useBrandRadarOverview(workspaceId, range);
 
@@ -169,31 +168,31 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <GradientStatCard icon={Sparkles} iconGradient="from-fuchsia-500 to-purple-500" blobColor="bg-fuchsia-500/15" value={data.aiVisibility.mentionRate !== null ? `${data.aiVisibility.mentionRate}%` : '—'} label={t('seo.brandRadar.stat.aiMentionRate' as any)} />
-        <GradientStatCard icon={Globe2} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={data.webVisibility.ownPosition ?? '—'} label={t('seo.brandRadar.stat.webPosition' as any)} />
-        <GradientStatCard icon={Search} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={formatCompact(data.searchDemand.clicks)} label={t('seo.brandRadar.stat.searchClicks' as any)} />
-        <GradientStatCard icon={Users} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={data.competitorCount} label={t('seo.brandRadar.stat.competitorsTracked' as any)} />
+        <GradientStatCard icon={Sparkles} iconGradient="from-fuchsia-500 to-purple-500" blobColor="bg-fuchsia-500/15" value={data.aiVisibility.mentionRate !== null ? f.percent(data.aiVisibility.mentionRate) : '—'} label={t('seo.brandRadar.stat.aiMentionRate' as any)} />
+        <GradientStatCard icon={Globe2} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={data.webVisibility.ownPosition !== null ? f.number(data.webVisibility.ownPosition) : '—'} label={t('seo.brandRadar.stat.webPosition' as any)} />
+        <GradientStatCard icon={Search} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={f.compact(data.searchDemand.clicks)} label={t('seo.brandRadar.stat.searchClicks' as any)} />
+        <GradientStatCard icon={Users} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={f.number(data.competitorCount)} label={t('seo.brandRadar.stat.competitorsTracked' as any)} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card>
           <CardHeader><CardTitle className="text-base">{t('seo.nav.item.aiVisibility' as any)}</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-2">
-            <p className="text-sm text-muted-foreground">{t('seo.brandRadar.overview.aiSummary' as any, { count: data.aiVisibility.totalChecks, topics: data.topicCount } as any)}</p>
+            <p className="text-sm text-muted-foreground">{t('seo.brandRadar.overview.aiSummary' as any, { count: f.number(data.aiVisibility.totalChecks), topics: f.number(data.topicCount) } as any)}</p>
             <Button asChild variant="outline" size="sm" className="self-start gap-1.5"><Link to={wsPath('/seo/brand-radar/aiVisibility')}>{t('seo.brandRadar.overview.viewDetails' as any)}<ChevronRight className="h-3.5 w-3.5" /></Link></Button>
           </CardContent>
         </Card>
         <Card>
           <CardHeader><CardTitle className="text-base">{t('seo.nav.item.webVisibility' as any)}</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-2">
-            <p className="text-sm text-muted-foreground">{data.webVisibility.available ? t('seo.brandRadar.overview.webSummary' as any, { position: data.webVisibility.ownPosition ?? '—' } as any) : t('seo.brandRadar.webVisibility.notConfigured' as any)}</p>
+            <p className="text-sm text-muted-foreground">{data.webVisibility.available ? t('seo.brandRadar.overview.webSummary' as any, { position: data.webVisibility.ownPosition !== null ? f.number(data.webVisibility.ownPosition) : '—' } as any) : t('seo.brandRadar.webVisibility.notConfigured' as any)}</p>
             <Button asChild variant="outline" size="sm" className="self-start gap-1.5"><Link to={wsPath('/seo/brand-radar/webVisibility')}>{t('seo.brandRadar.overview.viewDetails' as any)}<ChevronRight className="h-3.5 w-3.5" /></Link></Button>
           </CardContent>
         </Card>
         <Card>
           <CardHeader><CardTitle className="text-base">{t('seo.nav.item.searchDemand' as any)}</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-2">
-            <p className="text-sm text-muted-foreground">{data.searchDemand.available ? t('seo.brandRadar.overview.demandSummary' as any, { clicks: formatCompact(data.searchDemand.clicks), impressions: formatCompact(data.searchDemand.impressions) } as any) : t('seo.brandRadar.searchDemand.notConnected' as any)}</p>
+            <p className="text-sm text-muted-foreground">{data.searchDemand.available ? t('seo.brandRadar.overview.demandSummary' as any, { clicks: f.compact(data.searchDemand.clicks), impressions: f.compact(data.searchDemand.impressions) } as any) : t('seo.brandRadar.searchDemand.notConnected' as any)}</p>
             <Button asChild variant="outline" size="sm" className="self-start gap-1.5"><Link to={wsPath('/seo/brand-radar/searchDemand')}>{t('seo.brandRadar.overview.viewDetails' as any)}<ChevronRight className="h-3.5 w-3.5" /></Link></Button>
           </CardContent>
         </Card>
@@ -300,6 +299,7 @@ function AiVisibilityView({ workspaceId }: { workspaceId: string }) {
 
 function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const { data, isLoading } = useWebVisibility(workspaceId);
   const runNow = useRunWebVisibility(workspaceId);
   const rows = data?.rows || [];
@@ -357,7 +357,7 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
                     {r.isOwnBrand && <Badge variant="outline" className="text-[10px]">{t('seo.brandRadar.ownBrand' as any)}</Badge>}
                   </span>
                 </TableCell>
-                <TableCell className="text-end tabular-nums">{r.position ?? '—'}</TableCell>
+                <TableCell className="text-end tabular-nums">{r.position !== null ? f.number(r.position) : '—'}</TableCell>
                 <TableCell className="max-w-[280px] truncate text-xs text-muted-foreground" title={r.rankingUrl || ''}>{r.rankingUrl || '—'}</TableCell>
                 <TableCell className="text-end text-xs text-muted-foreground">{formatDateTime(r.createdAt)}</TableCell>
               </TableRow>
@@ -373,6 +373,7 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
 
 function SearchDemandView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const wsPath = useWorkspacePath();
   const { data, isLoading } = useSearchDemand(workspaceId, range);
 
@@ -413,10 +414,10 @@ function SearchDemandView({ workspaceId, range }: { workspaceId: string; range: 
                     {r.isOwnBrand && <Badge variant="outline" className="text-[10px]">{t('seo.brandRadar.ownBrand' as any)}</Badge>}
                   </span>
                 </TableCell>
-                <TableCell className="text-end tabular-nums">{formatCompact(r.clicks)}</TableCell>
-                <TableCell className="text-end tabular-nums text-muted-foreground">{formatCompact(r.impressions)}</TableCell>
-                <TableCell className="text-end tabular-nums text-muted-foreground">{r.ctr}%</TableCell>
-                <TableCell className="text-end tabular-nums text-muted-foreground">{r.avgPosition || '—'}</TableCell>
+                <TableCell className="text-end tabular-nums">{f.compact(r.clicks)}</TableCell>
+                <TableCell className="text-end tabular-nums text-muted-foreground">{f.compact(r.impressions)}</TableCell>
+                <TableCell className="text-end tabular-nums text-muted-foreground">{f.percent(r.ctr)}</TableCell>
+                <TableCell className="text-end tabular-nums text-muted-foreground">{r.avgPosition ? f.number(r.avgPosition) : '—'}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -430,6 +431,7 @@ function SearchDemandView({ workspaceId, range }: { workspaceId: string; range: 
 
 function CompetitorsView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const { data, isLoading } = useBrandRadarCompetitors(workspaceId, range);
   const rows = data?.rows || [];
 
@@ -458,9 +460,9 @@ function CompetitorsView({ workspaceId, range }: { workspaceId: string; range: {
                     {r.isOwnBrand && <Badge variant="outline" className="text-[10px]">{t('seo.brandRadar.ownBrand' as any)}</Badge>}
                   </span>
                 </TableCell>
-                <TableCell className="text-end tabular-nums">{r.aiMentionRate !== null ? `${r.aiMentionRate}%` : '—'}</TableCell>
-                <TableCell className="text-end tabular-nums">{r.webPosition ?? '—'}</TableCell>
-                <TableCell className="text-end tabular-nums text-muted-foreground">{r.searchClicks !== null ? formatCompact(r.searchClicks) : '—'}</TableCell>
+                <TableCell className="text-end tabular-nums">{r.aiMentionRate !== null ? f.percent(r.aiMentionRate) : '—'}</TableCell>
+                <TableCell className="text-end tabular-nums">{r.webPosition !== null ? f.number(r.webPosition) : '—'}</TableCell>
+                <TableCell className="text-end tabular-nums text-muted-foreground">{r.searchClicks !== null ? f.compact(r.searchClicks) : '—'}</TableCell>
               </TableRow>
             ))}
           </TableBody>

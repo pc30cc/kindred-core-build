@@ -52,6 +52,7 @@ import {
   type TrafficSourceDimension, type GeographyDimension, type BrowsersSystemsDimension,
 } from '@/lib/webAnalytics-api';
 import { GradientStatCard } from './SeoPage';
+import { useReportFormat } from './reportFormat';
 import { useArtCharts } from '@/themes/art/charts/useArtCharts';
 import { ArtTrend } from '@/themes/art/charts/ArtTrend';
 import { ArtChartLegend } from '@/themes/art/charts/ArtChartLegend';
@@ -60,18 +61,6 @@ import {
 } from 'recharts';
 
 // ─── Formatting ─────────────────────────────────────────────────────────
-
-function formatCompact(v: number): string {
-  return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(v);
-}
-
-function formatDuration(totalSeconds: number): string {
-  const seconds = Math.max(0, Math.round(totalSeconds));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return `${minutes}m ${rest}s`;
-}
 
 /** Decode percent-encoded URLs/paths so non-Latin slugs read like the browser address bar. */
 function prettyUrl(value: string): string {
@@ -109,6 +98,7 @@ export function WebAnalyticsSection({ workspaceId, subsectionKey }: { workspaceI
 
 function LiveVisitorsBadge({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const { data } = useWebAnalyticsLiveVisitors(workspaceId);
   const count = data?.count ?? 0;
   return (
@@ -117,7 +107,7 @@ function LiveVisitorsBadge({ workspaceId }: { workspaceId: string }) {
         {count > 0 && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />}
         <span className={`relative inline-flex h-2 w-2 rounded-full ${count > 0 ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
       </span>
-      {t('seo.webAnalytics.liveVisitors', { count })}
+      {t('seo.webAnalytics.liveVisitors', { count: f.number(count) })}
     </span>
   );
 }
@@ -178,8 +168,10 @@ function WebAnalyticsDataView({ workspaceId, subsectionKey, range }: { workspace
 
 // ─── Shared: breakdown table (key/label + sessions + pageviews, bar chart) ─
 
-function BreakdownTable({ rows, isLoading, keyLabel, icon: Icon, limit }: { rows: BreakdownRow[]; isLoading: boolean; keyLabel: string; icon: React.ComponentType<{ className?: string }>; limit?: number }) {
+function BreakdownTable({ rows, isLoading, keyLabel, dimension, limit }: { rows: BreakdownRow[]; isLoading: boolean; keyLabel: string; dimension: string; limit?: number }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
+  const Icon = DIMENSION_ICON[dimension];
   if (isLoading) return <SkeletonTable rows={8} columns={3} />;
   if (rows.length === 0) return <p data-report-empty className="py-10 text-center text-sm text-muted-foreground">{t('seo.webAnalytics.empty.noData')}</p>;
   const visibleRows = limit ? rows.slice(0, limit) : rows;
@@ -199,14 +191,14 @@ function BreakdownTable({ rows, isLoading, keyLabel, icon: Icon, limit }: { rows
             <TableCell className="max-w-[280px]">
               <div className="flex items-center gap-2">
                 <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                <span className="truncate font-medium" title={r.label}>{r.label}</span>
+                <span className="truncate font-medium" title={f.rowLabel(dimension, r)}>{f.rowLabel(dimension, r)}</span>
               </div>
               <div data-chart-meter="" className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-muted">
                 <div data-chart-meter-fill="" data-zero={r.sessions > 0 ? undefined : ''} className="h-full rounded-full bg-primary" style={{ width: `${(r.sessions / max) * 100}%` }} />
               </div>
             </TableCell>
-            <TableCell className="text-end tabular-nums">{formatCompact(r.sessions)}</TableCell>
-            <TableCell className="text-end tabular-nums text-muted-foreground">{formatCompact(r.pageviews)}</TableCell>
+            <TableCell className="text-end tabular-nums">{f.compact(r.sessions)}</TableCell>
+            <TableCell className="text-end tabular-nums text-muted-foreground">{f.compact(r.pageviews)}</TableCell>
           </TableRow>
         ))}
       </TableBody>
@@ -239,6 +231,7 @@ type ChartTooltipProps = {
 
 function OverviewChartTooltip({ active, payload, label }: ChartTooltipProps) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   if (!active || !payload?.length) return null;
   return (
     <div className="rounded-lg border border-border/60 bg-popover px-3 py-2 shadow-lg">
@@ -247,7 +240,7 @@ function OverviewChartTooltip({ active, payload, label }: ChartTooltipProps) {
         <div key={p.dataKey} className="flex items-center gap-2 text-xs">
           <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p.color }} />
           <span className="text-muted-foreground">{p.dataKey === 'sessions' ? t('seo.webAnalytics.column.sessions') : t('seo.webAnalytics.column.pageviews')}</span>
-          <span className="ms-auto font-semibold tabular-nums text-foreground">{formatCompact(p.value)}</span>
+          <span className="ms-auto font-semibold tabular-nums text-foreground">{f.compact(p.value)}</span>
         </div>
       ))}
     </div>
@@ -256,6 +249,7 @@ function OverviewChartTooltip({ active, payload, label }: ChartTooltipProps) {
 
 function OverviewView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const { data, isLoading } = useWebAnalyticsOverview(workspaceId, range);
   // Art draws the trend with its chart kit (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
@@ -266,12 +260,12 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
   return (
     <div className="flex flex-col gap-4">
       <div data-figure-grid className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <GradientStatCard icon={Eye} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={formatCompact(data.pageviews)} label={t('seo.webAnalytics.stat.pageviews')} />
-        <GradientStatCard icon={TrendingUp} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={formatCompact(data.uniqueVisitors)} label={t('seo.webAnalytics.stat.uniqueVisitors')} />
-        <GradientStatCard icon={Users} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={formatCompact(data.sessions)} label={t('seo.webAnalytics.stat.sessions')} />
-        <GradientStatCard icon={Layers} iconGradient="from-emerald-500 to-teal-500" blobColor="bg-emerald-500/15" value={data.avgPagesPerSession} label={t('seo.webAnalytics.stat.avgPagesPerSession')} />
-        <GradientStatCard icon={MousePointerClick} iconGradient="from-rose-500 to-pink-500" blobColor="bg-rose-500/15" value={`${data.bounceRate}%`} label={t('seo.webAnalytics.stat.bounceRate')} />
-        <GradientStatCard icon={Clock} iconGradient="from-slate-500 to-slate-700" blobColor="bg-slate-500/15" value={formatDuration(data.avgVisitDurationSeconds)} label={t('seo.webAnalytics.stat.visitDuration')} />
+        <GradientStatCard icon={Eye} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={f.compact(data.pageviews)} label={t('seo.webAnalytics.stat.pageviews')} />
+        <GradientStatCard icon={TrendingUp} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={f.compact(data.uniqueVisitors)} label={t('seo.webAnalytics.stat.uniqueVisitors')} />
+        <GradientStatCard icon={Users} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={f.compact(data.sessions)} label={t('seo.webAnalytics.stat.sessions')} />
+        <GradientStatCard icon={Layers} iconGradient="from-emerald-500 to-teal-500" blobColor="bg-emerald-500/15" value={f.number(data.avgPagesPerSession)} label={t('seo.webAnalytics.stat.avgPagesPerSession')} />
+        <GradientStatCard icon={MousePointerClick} iconGradient="from-rose-500 to-pink-500" blobColor="bg-rose-500/15" value={f.percent(data.bounceRate)} label={t('seo.webAnalytics.stat.bounceRate')} />
+        <GradientStatCard icon={Clock} iconGradient="from-slate-500 to-slate-700" blobColor="bg-slate-500/15" value={f.duration(data.avgVisitDurationSeconds)} label={t('seo.webAnalytics.stat.visitDuration')} />
       </div>
 
       {art ? (
@@ -407,7 +401,7 @@ function OverviewTrafficSourcesCard({ workspaceId, range }: { workspaceId: strin
       onTabChange={(v) => setDimension(v as TrafficSourceDimension)}
       viewMoreHref={wsPath(`/analytics/${leafKey}`)}
     >
-      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(TRAFFIC_SOURCE_COLUMN_KEY[dimension] as TranslationKey)} icon={DIMENSION_ICON[dimension]} limit={OVERVIEW_MINI_ROW_LIMIT} />
+      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(TRAFFIC_SOURCE_COLUMN_KEY[dimension] as TranslationKey)} dimension={dimension} limit={OVERVIEW_MINI_ROW_LIMIT} />
     </OverviewMiniCard>
   );
 }
@@ -452,7 +446,7 @@ function OverviewGeographyCard({ workspaceId, range }: { workspaceId: string; ra
       onTabChange={(v) => setDimension(v as 'country' | 'language')}
       viewMoreHref={wsPath(`/analytics/${dimension === 'country' ? 'countries' : 'languages'}`)}
     >
-      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(labelKey as TranslationKey)} icon={DIMENSION_ICON[dimension]} limit={OVERVIEW_MINI_ROW_LIMIT} />
+      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(labelKey as TranslationKey)} dimension={dimension} limit={OVERVIEW_MINI_ROW_LIMIT} />
     </OverviewMiniCard>
   );
 }
@@ -476,7 +470,7 @@ function OverviewBrowsersSystemsCard({ workspaceId, range }: { workspaceId: stri
       onTabChange={(v) => setDimension(v as BrowsersSystemsDimension)}
       viewMoreHref={wsPath(`/analytics/${leafKey}`)}
     >
-      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(labelKey as TranslationKey)} icon={DIMENSION_ICON[dimension]} limit={OVERVIEW_MINI_ROW_LIMIT} />
+      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(labelKey as TranslationKey)} dimension={dimension} limit={OVERVIEW_MINI_ROW_LIMIT} />
     </OverviewMiniCard>
   );
 }
@@ -516,7 +510,7 @@ function TrafficSourceView({ workspaceId, range, dimension }: { workspaceId: str
   const { data, isLoading } = useWebAnalyticsTrafficSources(workspaceId, dimension, range);
   return (
     <ReportCard title={t(TRAFFIC_SOURCE_TITLE_KEY[dimension] as TranslationKey)} truncated={data?.truncated}>
-      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(TRAFFIC_SOURCE_COLUMN_KEY[dimension] as TranslationKey)} icon={DIMENSION_ICON[dimension]} />
+      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(TRAFFIC_SOURCE_COLUMN_KEY[dimension] as TranslationKey)} dimension={dimension} />
     </ReportCard>
   );
 }
@@ -527,7 +521,7 @@ function GeographyView({ workspaceId, range, dimension }: { workspaceId: string;
   const labelKey = `seo.webAnalytics.column.${dimension}`;
   return (
     <ReportCard title={t(labelKey as TranslationKey)} truncated={data?.truncated}>
-      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(labelKey as TranslationKey)} icon={DIMENSION_ICON[dimension]} />
+      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(labelKey as TranslationKey)} dimension={dimension} />
     </ReportCard>
   );
 }
@@ -538,7 +532,7 @@ function BrowsersSystemsView({ workspaceId, range, dimension }: { workspaceId: s
   const labelKey = dimension === 'browser' ? 'seo.webAnalytics.column.browser' : dimension === 'os' ? 'seo.webAnalytics.column.os' : 'seo.webAnalytics.column.device';
   return (
     <ReportCard title={t(labelKey as TranslationKey)} truncated={data?.truncated}>
-      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(labelKey as TranslationKey)} icon={DIMENSION_ICON[dimension]} />
+      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(labelKey as TranslationKey)} dimension={dimension} />
     </ReportCard>
   );
 }
@@ -547,6 +541,7 @@ function BrowsersSystemsView({ workspaceId, range, dimension }: { workspaceId: s
 
 function PagesTable({ rows, isLoading, icon: Icon, limit }: { rows: Array<{ path: string; views: number }>; isLoading: boolean; icon: React.ComponentType<{ className?: string }>; limit?: number }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   if (isLoading) return <SkeletonTable rows={8} columns={2} />;
   if (rows.length === 0) return <p data-report-empty className="py-10 text-center text-sm text-muted-foreground">{t('seo.webAnalytics.empty.noData')}</p>;
   const visibleRows = limit ? rows.slice(0, limit) : rows;
@@ -567,7 +562,7 @@ function PagesTable({ rows, isLoading, icon: Icon, limit }: { rows: Array<{ path
                 <span className="truncate font-medium" title={prettyUrl(r.path)}>{prettyUrl(r.path)}</span>
               </div>
             </TableCell>
-            <TableCell className="text-right tabular-nums">{formatCompact(r.views)}</TableCell>
+            <TableCell className="text-right tabular-nums">{f.compact(r.views)}</TableCell>
           </TableRow>
         ))}
       </TableBody>
@@ -592,6 +587,7 @@ function PagesView({ workspaceId, range, kind }: { workspaceId: string; range: {
 
 function ClonedPagesView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const { data, isLoading } = useWebAnalyticsClonedPages(workspaceId, range);
 
   return (
@@ -612,13 +608,13 @@ function ClonedPagesView({ workspaceId, range }: { workspaceId: string; range: {
                 <div dir="ltr" className="mb-2 flex items-center gap-2 text-left">
                   <Copy className="h-3.5 w-3.5 text-amber-500" />
                   <span className="font-medium">{prettyUrl(group.normalizedPath)}</span>
-                  <Badge variant="outline" className="ms-auto text-[10px]">{formatCompact(group.totalViews)} {t('seo.webAnalytics.column.views')}</Badge>
+                  <Badge variant="outline" className="ms-auto text-[10px]">{f.compact(group.totalViews)} {t('seo.webAnalytics.column.views')}</Badge>
                 </div>
                 <div className="space-y-1">
                   {group.variants.map((v) => (
                     <div key={v.url} dir="ltr" className="flex items-center justify-between gap-3 ps-5 text-left text-xs text-muted-foreground">
                       <span className="truncate font-mono">{prettyUrl(v.url)}</span>
-                      <span className="tabular-nums">{formatCompact(v.views)}</span>
+                      <span className="tabular-nums">{f.compact(v.views)}</span>
                     </div>
                   ))}
                 </div>
@@ -634,6 +630,7 @@ function ClonedPagesView({ workspaceId, range }: { workspaceId: string; range: {
 
 function Possible404View({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const { data, isLoading } = useWebAnalyticsPossible404s(workspaceId, range);
 
   if (isLoading) return <SkeletonTable rows={4} columns={2} />;
@@ -675,7 +672,7 @@ function Possible404View({ workspaceId, range }: { workspaceId: string; range: {
                 <TableRow key={r.path}>
                   <TableCell className="max-w-[360px] truncate text-left font-medium" title={prettyUrl(r.path)}>{prettyUrl(r.path)}</TableCell>
                   <TableCell className="text-right"><Badge variant="destructive" className="text-[10px]">{r.httpStatus}</Badge></TableCell>
-                  <TableCell className="text-right tabular-nums">{formatCompact(r.views)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{f.compact(r.views)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -687,6 +684,7 @@ function Possible404View({ workspaceId, range }: { workspaceId: string; range: {
 }
 
 function SiteStructureNodeRow({ node, depth }: { node: SiteStructureNode; depth: number }) {
+  const f = useReportFormat();
   const [open, setOpen] = useState(depth < 1);
   const hasChildren = node.children.length > 0;
   return (
@@ -701,7 +699,7 @@ function SiteStructureNodeRow({ node, depth }: { node: SiteStructureNode; depth:
         {hasChildren ? (open ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />) : <span className="w-3.5" />}
         <Network className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         <span className="truncate font-mono text-xs">{prettyUrl(node.segment)}</span>
-        <span className="ml-auto shrink-0 tabular-nums text-xs text-muted-foreground">{formatCompact(node.views)}</span>
+        <span className="ml-auto shrink-0 tabular-nums text-xs text-muted-foreground">{f.compact(node.views)}</span>
       </button>
       {hasChildren && open && (
         <div>
@@ -735,6 +733,7 @@ function SiteStructureView({ workspaceId, range }: { workspaceId: string; range:
 
 function TrackedEventsTable({ rows, isLoading, limit }: { rows: TrackedEventRow[]; isLoading: boolean; limit?: number }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   if (isLoading) return <SkeletonTable rows={6} columns={4} />;
   if (rows.length === 0) return <p data-report-empty className="py-10 text-center text-sm text-muted-foreground">{t('seo.webAnalytics.trackedEvents.empty')}</p>;
   const visibleRows = limit ? rows.slice(0, limit) : rows;
@@ -754,9 +753,9 @@ function TrackedEventsTable({ rows, isLoading, limit }: { rows: TrackedEventRow[
             <TableCell className="text-left font-medium">
               <span className="flex items-center gap-2"><Zap className="h-3.5 w-3.5 text-amber-500" />{r.eventName}</span>
             </TableCell>
-            <TableCell className="text-right tabular-nums text-muted-foreground">{formatCompact(r.uniqueSessions)}</TableCell>
-            <TableCell className="text-right tabular-nums text-muted-foreground">{formatCompact(r.count)}</TableCell>
-            <TableCell className="text-right tabular-nums">{Math.round(r.conversionRate * 1000) / 10}%</TableCell>
+            <TableCell className="text-right tabular-nums text-muted-foreground">{f.compact(r.uniqueSessions)}</TableCell>
+            <TableCell className="text-right tabular-nums text-muted-foreground">{f.compact(r.count)}</TableCell>
+            <TableCell className="text-right tabular-nums">{f.percent(r.conversionRate * 100)}</TableCell>
           </TableRow>
         ))}
       </TableBody>
@@ -777,6 +776,7 @@ function TrackedEventsView({ workspaceId, range }: { workspaceId: string; range:
 
 function EventPropertiesView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const { data: eventsData } = useWebAnalyticsTrackedEvents(workspaceId, range);
   const [eventName, setEventName] = useState<string | undefined>(undefined);
   const activeEvent = eventName || eventsData?.rows[0]?.eventName;
@@ -831,8 +831,8 @@ function EventPropertiesView({ workspaceId, range }: { workspaceId: string; rang
                 <TableBody>
                   {(breakdownData?.rows || []).map((r) => (
                     <TableRow key={r.value}>
-                      <TableCell className="text-left font-medium">{r.value}</TableCell>
-                      <TableCell className="text-right tabular-nums">{formatCompact(r.count)}</TableCell>
+                      <TableCell className="text-left font-medium">{f.propertyValue(r.value)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{f.compact(r.count)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -898,6 +898,7 @@ function FunnelsView({ workspaceId, range }: { workspaceId: string; range: { sta
 
 function FunnelResultsPanel({ workspaceId, funnelId, range }: { workspaceId: string; funnelId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const { data, isLoading } = useFunnelResults(workspaceId, funnelId, range);
   const deleteFunnel = useDeleteFunnel(workspaceId);
 
@@ -931,15 +932,15 @@ function FunnelResultsPanel({ workspaceId, funnelId, range }: { workspaceId: str
         {data.results.map((r, i) => (
           <div key={i} className="space-y-1">
             <div className="flex items-center justify-between text-sm">
-              <span className="font-medium">{i + 1}. {r.label}</span>
+              <span className="font-medium">{f.number(i + 1)}. {r.label}</span>
               <span className="tabular-nums text-muted-foreground">
-                {formatCompact(r.sessions)} · {r.conversionFromStart}%
+                {f.compact(r.sessions)} · {f.percent(r.conversionFromStart)}
               </span>
             </div>
             <div data-chart-meter="funnel" className="h-2 w-full overflow-hidden rounded-full bg-muted">
               <div data-chart-meter-fill="" data-zero={r.sessions > 0 ? undefined : ''} className="h-full rounded-full bg-primary transition-all" style={{ width: `${(r.sessions / max) * 100}%` }} />
             </div>
-            {i > 0 && <p className="text-[11px] text-muted-foreground">{t('seo.webAnalytics.funnels.conversionFromPrevious', { percent: r.conversionFromPrevious })}</p>}
+            {i > 0 && <p className="text-[11px] text-muted-foreground">{t('seo.webAnalytics.funnels.conversionFromPrevious', { percent: f.number(r.conversionFromPrevious) })}</p>}
           </div>
         ))}
       </CardContent>

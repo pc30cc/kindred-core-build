@@ -13308,6 +13308,23 @@ const en = {
         generic: 'Could not load this report. Please try again.',
       },
       truncatedNotice: 'Showing a bounded sample — traffic volume in this range exceeds what a single report can display.',
+      unknown: 'Unknown',
+      notSet: 'Not set',
+      channel: {
+        direct: 'Direct',
+        organic_search: 'Organic Search',
+        paid_search: 'Paid Search',
+        organic_social: 'Organic Social',
+        paid_social: 'Paid Social',
+        email: 'Email',
+        referral: 'Referral',
+        other: 'Other',
+      },
+      device: {
+        desktop: 'Desktop',
+        mobile: 'Mobile',
+        tablet: 'Tablet',
+      },
       column: {
         sessions: 'Sessions',
         pageviews: 'Pageviews',
@@ -13386,6 +13403,13 @@ const en = {
         bot_import_empty: 'This file is empty.',
         bot_import_no_bot_lines: 'No bot/crawler requests were found in this file. Check that it\'s a raw access log with a time and a User-Agent on every line.',
         generic: 'Could not process this request. Please try again.',
+      },
+      category: {
+        ai_assistant: 'AI Assistant / LLM',
+        search_engine: 'Search Engine',
+        seo_tool: 'SEO Tool',
+        social: 'Social / Link Preview',
+        other: 'Other Bot',
       },
       column: {
         visits: 'Visits',

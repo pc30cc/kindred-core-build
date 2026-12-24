@@ -13287,6 +13287,23 @@ const fa: TranslationKeys = {
         generic: 'این گزارش بارگذاری نشد. لطفاً دوباره تلاش کنید.',
       },
       truncatedNotice: 'نمایش یک نمونه محدود — حجم ترافیک در این بازه بیشتر از چیزی است که یک گزارش می‌تواند نمایش دهد.',
+      unknown: 'نامشخص',
+      notSet: 'بدون مقدار',
+      channel: {
+        direct: 'مستقیم',
+        organic_search: 'جستجوی ارگانیک',
+        paid_search: 'جستجوی پولی',
+        organic_social: 'شبکه‌های اجتماعی (ارگانیک)',
+        paid_social: 'شبکه‌های اجتماعی (تبلیغات)',
+        email: 'ایمیل',
+        referral: 'ارجاع از سایت‌های دیگر',
+        other: 'سایر',
+      },
+      device: {
+        desktop: 'دسکتاپ',
+        mobile: 'موبایل',
+        tablet: 'تبلت',
+      },
       column: {
         sessions: 'نشست‌ها',
         pageviews: 'بازدید صفحه',
@@ -13365,6 +13382,13 @@ const fa: TranslationKeys = {
         bot_import_empty: 'این فایل خالی است.',
         bot_import_no_bot_lines: 'هیچ درخواست ربات/خزنده‌ای در این فایل یافت نشد. بررسی کنید که یک لاگ دسترسی خام باشد و هر خط آن زمان و User-Agent داشته باشد.',
         generic: 'این درخواست پردازش نشد. لطفاً دوباره تلاش کنید.',
+      },
+      category: {
+        ai_assistant: 'دستیار هوش مصنوعی / LLM',
+        search_engine: 'موتور جستجو',
+        seo_tool: 'ابزار سئو',
+        social: 'شبکه اجتماعی / پیش‌نمایش لینک',
+        other: 'ربات‌های دیگر',
       },
       column: {
         visits: 'بازدیدها',

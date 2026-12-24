@@ -13289,6 +13289,23 @@ const tr: TranslationKeys = {
         generic: 'Bu rapor yüklenemedi. Lütfen tekrar deneyin.',
       },
       truncatedNotice: 'Sınırlı bir örnek gösteriliyor — bu aralıktaki trafik hacmi tek bir raporun gösterebileceğinden fazla.',
+      unknown: 'Bilinmiyor',
+      notSet: 'Belirtilmemiş',
+      channel: {
+        direct: 'Doğrudan',
+        organic_search: 'Organik Arama',
+        paid_search: 'Ücretli Arama',
+        organic_social: 'Organik Sosyal',
+        paid_social: 'Ücretli Sosyal',
+        email: 'E-posta',
+        referral: 'Yönlendirme',
+        other: 'Diğer',
+      },
+      device: {
+        desktop: 'Masaüstü',
+        mobile: 'Mobil',
+        tablet: 'Tablet',
+      },
       column: {
         sessions: 'Oturumlar',
         pageviews: 'Sayfa Görüntülemeleri',
@@ -13367,6 +13384,13 @@ const tr: TranslationKeys = {
         bot_import_empty: 'Bu dosya boş.',
         bot_import_no_bot_lines: 'Bu dosyada bot/crawler isteği bulunamadı. Her satırında zaman ve User-Agent bulunan ham bir erişim günlüğü olduğunu kontrol edin.',
         generic: 'Bu istek işlenemedi. Lütfen tekrar deneyin.',
+      },
+      category: {
+        ai_assistant: 'AI Asistanı / LLM',
+        search_engine: 'Arama Motoru',
+        seo_tool: 'SEO Aracı',
+        social: 'Sosyal / Bağlantı Önizleme',
+        other: 'Diğer Bot',
       },
       column: {
         visits: 'Ziyaretler',

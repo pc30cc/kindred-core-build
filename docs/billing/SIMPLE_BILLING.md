@@ -330,10 +330,14 @@ price, balance or period moved meanwhile the server answers 409
   active yet) does not count; every attempt, refused ones included, stops at
   200 an hour (a loop would get the merchant blocked for too many requests).
   Platform admins are not limited. A gateway's refusal answers 424
-  `CHECKOUT_PROVIDER_ERROR` with the gateway's reason, never 502: Cloudflare
-  replaces an origin's 502 or 504 with its own page, and the customer then
-  read "something went wrong" instead of the reason (the same holds for
-  `CARD_PROVIDER_ERROR` and the card-to-card receipt errors).
+  `CHECKOUT_PROVIDER_ERROR`, never 502: Cloudflare replaces an origin's 502
+  or 504 with its own page (the same holds for `CARD_PROVIDER_ERROR` and the
+  card-to-card receipt errors). The gateway's own words are in the log, on
+  the payment (`failure_reason`, `checkout_failed: …`: Super Admin → Finance)
+  and in the answer to a platform admin; a customer reads a plain sentence.
+  What the payer reads on the gateway's page is the brand's name and the
+  purpose in the workspace's language (`checkoutDescription.ts`), never an id;
+  a card setup names the plan, since Paddle names every renewal after it.
 - **AI credit**: each month of a period (and of a trial) gets the plan's
   monthly allowance once (`billing_account_grant_month`, cycle id
   `cycle:account:<month start>`, expiring at that month's end). The amount

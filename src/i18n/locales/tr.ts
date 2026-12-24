@@ -447,7 +447,7 @@ const tr: TranslationKeys = {
         TOPUP_AMOUNT_TOO_LARGE: 'Tutar üst sınırın üzerinde.',
         TOPUP_AMOUNT_INVALID: 'Geçerli bir tutar girin.',
         NO_PROVIDER_CONFIGURED: 'Şu anda kullanılabilir bir ödeme yöntemi yok.',
-        CHECKOUT_PROVIDER_ERROR: 'Ödeme sağlayıcısı ödeme sayfasını açmadı:',
+        CHECKOUT_PROVIDER_ERROR: 'Ödeme sayfası açılmadı ve ücret alınmadı. Birkaç dakika sonra yeniden deneyin veya başka bir ödeme yöntemi seçin.',
         CHECKOUT_REFERENCE_BINDING_FAILED: 'Ödeme sayfası hazırlanamadı. Lütfen tekrar deneyin.',
         INVALID_CALLBACK_URL: 'Bu adresten ödeme alınamaz.',
         INVALID_INVOICE_EMAIL: 'Makbuzlar için tek bir e-posta adresi girin, örneğin name@example.com.',

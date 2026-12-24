@@ -1,6 +1,6 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, WebhookEvent } from '../types.js';
 import { majorToMinor, minorToMajorString, normalizeCurrencyCode, requireSupportedCurrency } from './minorAmount.js';
-import { isSettingOn, missingSettings, providerFetch, readProviderJson, settingText } from './providerHttp.js';
+import { checkoutTitle, isSettingOn, missingSettings, providerFetch, readProviderJson, settingText } from './providerHttp.js';
 import crypto from 'crypto';
 
 // --- Local runtime narrowing for Craftgate JSON bodies (no shared helper, no casts) ---
@@ -114,7 +114,7 @@ export const craftgateProvider: BillingProviderHandler = {
       paymentGroup: 'LISTING_OR_SUBSCRIPTION',
       conversationId: orderId,
       callbackUrl: req.callbackUrl,
-      items: [{ name: `Plan ${req.planId}`, price: amount }],
+      items: [{ name: checkoutTitle(req), price: amount }],
     };
     const bodyStr = JSON.stringify(bodyObj);
 

@@ -30,7 +30,7 @@ export interface CheckoutRequest {
   intentId?: string;
   /** Billing Engine invoice the intent pays, echoed in provider metadata for support. */
   invoiceId?: string;
-  /** What the customer is buying, as shown on the provider's checkout page. */
+  /** What the customer is buying, as shown on the provider's checkout page (checkoutTitle in providers/providerHttp.ts). */
   description?: string;
   metadata?: Record<string, string>;
   /**

@@ -445,7 +445,7 @@ const en = {
         TOPUP_AMOUNT_TOO_LARGE: 'The amount is above the maximum.',
         TOPUP_AMOUNT_INVALID: 'Enter a valid amount.',
         NO_PROVIDER_CONFIGURED: 'No payment method is available right now.',
-        CHECKOUT_PROVIDER_ERROR: 'The payment gateway did not open the payment page:',
+        CHECKOUT_PROVIDER_ERROR: 'The payment page did not open and nothing was charged. Try again in a few minutes, or pay another way.',
         CHECKOUT_REFERENCE_BINDING_FAILED: 'The payment page could not be prepared. Please try again.',
         INVALID_CALLBACK_URL: 'This address cannot receive payments.',
         INVALID_INVOICE_EMAIL: 'Enter one email address for receipts, like name@example.com.',

@@ -447,7 +447,7 @@ const fa: TranslationKeys = {
         TOPUP_AMOUNT_TOO_LARGE: 'مبلغ بیشتر از حداکثر مجاز است.',
         TOPUP_AMOUNT_INVALID: 'یک مبلغ معتبر وارد کنید.',
         NO_PROVIDER_CONFIGURED: 'در حال حاضر هیچ درگاه پرداختی در دسترس نیست.',
-        CHECKOUT_PROVIDER_ERROR: 'درگاه پرداخت صفحه‌ی پرداخت را باز نکرد:',
+        CHECKOUT_PROVIDER_ERROR: 'صفحه‌ی پرداخت باز نشد و مبلغی کم نشد. چند دقیقه‌ی دیگر دوباره تلاش کنید یا روش پرداخت دیگری را انتخاب کنید.',
         CHECKOUT_REFERENCE_BINDING_FAILED: 'آماده‌سازی صفحه‌ی پرداخت انجام نشد. لطفاً دوباره تلاش کنید.',
         INVALID_CALLBACK_URL: 'از این نشانی نمی‌توان پرداخت انجام داد.',
         INVALID_INVOICE_EMAIL: 'برای رسید فقط یک ایمیل بنویسید، مثل name@example.com.',

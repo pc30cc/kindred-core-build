@@ -6,9 +6,11 @@
  *   - an attempt the gateway refused before opening its page (Zibal's 103
  *     while the gateway is not active yet) does not count, but every attempt
  *     stops at 200 an hour (a loop on a refusing gateway);
- *   - a refusal answers 424 with the gateway's reason: Cloudflare replaces an
- *     origin's 502 with its own page, and the owner read "something went
- *     wrong" instead of Zibal's 103.
+ *   - a refusal answers 424: Cloudflare replaces an origin's 502 with its own
+ *     page. The gateway's own words go to the log, the payment and a platform
+ *     admin; a customer's answer carries none of them.
+ * And what the gateway is told the payment is for: the brand and the purpose,
+ * in the workspace's language.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
@@ -26,6 +28,7 @@ const h = vi.hoisted(() => ({
   paymentsRead: 0,
   createCheckoutSession: vi.fn(),
   failed: [] as Array<{ id: string; reason: string }>,
+  locale: 'fa',
 }));
 
 vi.mock('../../../../server/lib/workspaceAuth.js', () => ({
@@ -37,10 +40,11 @@ vi.mock('../../../../server/supabase.js', () => ({
     from: (table: string) => {
       const b: Record<string, unknown> = {};
       for (const m of ['select', 'eq', 'gte', 'limit']) b[m] = () => b;
-      b.maybeSingle = async () => ({ data: null, error: null });
+      b.maybeSingle = async () => ({ data: table === 'workspaces' ? { default_locale: h.locale } : null, error: null });
       b.then = (resolve: (v: unknown) => unknown) => {
         if (table === 'billing_account_payments') h.paymentsRead += 1;
-        return resolve({ data: table === 'billing_account_payments' ? h.attempts : null, error: null });
+        const names = [{ locale: 'en', platform_name: 'Brand' }, { locale: 'fa', platform_name: 'برند' }];
+        return resolve({ data: table === 'billing_account_payments' ? h.attempts : table === 'platform_branding_localized' ? names : null, error: null });
       };
       return b;
     },
@@ -114,6 +118,7 @@ const refused = (n: number) => Array.from({ length: n }, () => ({ status: 'faile
 
 beforeEach(() => {
   h.isAdmin = false;
+  h.locale = 'fa';
   h.attempts = [];
   h.paymentsRead = 0;
   h.failed = [];
@@ -121,11 +126,17 @@ beforeEach(() => {
 });
 
 describe('the gateway refused the checkout', () => {
-  it('answers 424 (never 502, which Cloudflare replaces) with the gateway\'s own reason, and ends the attempt', async () => {
+  it('answers 424 (never 502, which Cloudflare replaces) and ends the attempt; the gateway\'s own words stay with the platform', async () => {
     h.createCheckoutSession.mockRejectedValue(new Error(ZIBAL_103));
     const res = await topup();
     expect(res.status).toBe(424);
-    expect(res.json).toMatchObject({ error: 'CHECKOUT_PROVIDER_ERROR', details: { provider: 'zibal', providerMessage: ZIBAL_103 } });
+    expect(res.json).toEqual({ error: 'CHECKOUT_PROVIDER_ERROR', message: 'checkout failed', details: { provider: 'zibal', providerMessage: '' } });
+    expect(h.failed).toEqual([{ id: PAY, reason: `checkout_failed: ${ZIBAL_103}` }]);
+
+    // A platform admin trying the gateway reads them at once.
+    h.isAdmin = true;
+    h.failed = [];
+    expect((await topup()).json).toMatchObject({ error: 'CHECKOUT_PROVIDER_ERROR', details: { provider: 'zibal', providerMessage: ZIBAL_103 } });
     expect(h.failed).toEqual([{ id: PAY, reason: `checkout_failed: ${ZIBAL_103}` }]);
   });
 
@@ -133,6 +144,21 @@ describe('the gateway refused the checkout', () => {
     h.createCheckoutSession.mockResolvedValue({ paymentUrl: 'https://gateway.zibal.ir/start/' });
     const res = await topup();
     expect(res).toEqual({ status: 424, json: { error: 'CHECKOUT_REFERENCE_BINDING_FAILED' } });
+  });
+});
+
+describe('what the payer reads on the gateway\'s page', () => {
+  it.each([
+    ['fa', 'برند: افزایش اعتبار حساب'],
+    ['tr-TR', 'Brand: Hesap bakiyesi'],
+    // No language of the workspace: the edition's.
+    ['', 'برند: افزایش اعتبار حساب'],
+  ])('is the brand and the purpose, in the workspace\'s language (%s)', async (locale, says) => {
+    h.locale = locale;
+    expect((await topup()).status).toBe(200);
+    const sent = h.createCheckoutSession.mock.calls[0][1] as { description: string };
+    expect(sent.description).toBe(says);
+    expect(sent.description).not.toContain(WS);
   });
 });
 

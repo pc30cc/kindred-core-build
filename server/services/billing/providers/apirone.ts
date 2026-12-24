@@ -6,7 +6,7 @@ import type {
   PaymentVerification,
   WebhookEvent,
 } from '../types.js';
-import { asRecord, errorText, providerFetch, readProviderJson, settingText } from './providerHttp.js';
+import { asRecord, checkoutTitle, errorText, providerFetch, readProviderJson, settingText } from './providerHttp.js';
 import { requireSupportedCurrency } from './minorAmount.js';
 
 // Apirone (apirone.com, API v2): crypto invoices, here USDT on TRON only
@@ -228,7 +228,7 @@ export const apironeProvider: BillingProviderHandler = {
     const fee = apironeFeePercent(config) ?? APIRONE_DEFAULT_FEE_PERCENT;
     const subtotal = BigInt(cents) * MICRO_PER_CENT;
     const amount = apironeInvoiceAmount(cents, fee);
-    const title = (req.description || 'Payment').slice(0, 100);
+    const title = checkoutTitle(req);
     const merchant = settingText(config.merchant_name);
     const res = await providerFetch('Apirone', `${APIRONE_API}/accounts/${apironeAccountId(config)}/invoices`, {
       method: 'POST',

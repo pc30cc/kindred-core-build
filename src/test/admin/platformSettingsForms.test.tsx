@@ -94,7 +94,7 @@ describe('a first read that failed', () => {
     srv.down.clear();
     retry();
     await screen.findByTestId('timezone-trigger');
-    fireEvent.click(screen.getAllByRole('switch')[0]);
+    fireEvent.change(screen.getAllByTestId('select')[1], { target: { value: 'single_language' } }); // the language switcher
     fireEvent.click(screen.getByRole('button', { name: /common\.save/ }));
     await waitFor(() => expect(srv.puts).toHaveLength(1));
     expect(srv.puts[0]).toMatchObject({ region_mode: 'iran', active_locales: ['fa'], timezone: 'Asia/Tehran' });

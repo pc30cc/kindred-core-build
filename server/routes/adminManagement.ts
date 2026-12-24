@@ -977,9 +977,6 @@ const platformSettingsSchema = z.object({
   site_mode: z.string().min(1).max(50).optional(),
   region_mode: z.string().min(1).max(50).optional(),
   region_currency: z.string().max(20).nullable().optional(),
-  maintenance_mode: z.boolean().optional(),
-  maintenance_message: z.string().max(2000).nullable().optional(),
-  locale_billing_providers: z.record(z.string()).optional(),
   // Signup verification policy — see server/services/auth/signupPolicy.ts.
   signup_verification_method: z.enum(['link', 'otp']).optional(),
   signup_verification_gate: z.enum(['before', 'after']).optional(),

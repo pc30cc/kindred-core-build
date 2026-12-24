@@ -9,10 +9,8 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Separator } from '@/components/ui/separator';
 import { Badge } from '@/components/ui/badge';
-import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter,
 } from '@/components/ui/dialog';
@@ -48,9 +46,6 @@ import { UI_ACCENT_SWATCH, UI_FONT_SIZE_PX, type UiAccent, type UiFontSize } fro
  */
 interface PlatformSettingsRow {
   region_mode?: string | null;
-  maintenance_mode?: boolean | null;
-  maintenance_message?: string | null;
-  locale_billing_providers?: Record<string, string> | null;
   [key: string]: unknown;
 }
 
@@ -349,30 +344,6 @@ const ALL_LOCALES = [
   { code: 'ku', labelKey: 'ku', flag: '🏳️' },
 ];
 
-const BILLING_PROVIDERS = [
-  { value: 'none', label: '' },
-  { value: 'stripe', label: 'Stripe' },
-  { value: 'paypal', label: 'PayPal' },
-  { value: 'paddle', label: 'Paddle' },
-  { value: 'paddle_sandbox', label: 'Paddle — Sandbox (test)' },
-  { value: 'internal_test', label: 'Internal Test Gateway (Simulator)' },
-  { value: 'zarinpal', label: 'ZarinPal' },
-  { value: 'zarinpal_test', label: 'ZarinPal-Test (Sandbox)' },
-  { value: 'iranpardakht_sandbox', label: 'IranPardakht-Sandbox' },
-  { value: 'payping', label: 'PayPing' },
-  { value: 'nextpay', label: 'NextPay' },
-  { value: 'idpay', label: 'IDPay' },
-  { value: 'idpay_test', label: 'IDPay-Test (Sandbox)' },
-  { value: 'sep', label: 'SEP (Saman)' },
-  { value: 'zibal', label: 'Zibal' },
-  { value: 'iyzico', label: 'iyzico' },
-  { value: 'paytr', label: 'PayTR' },
-  { value: 'craftgate', label: 'Craftgate' },
-  { value: 'sipay', label: 'Sipay' },
-  { value: 'paratika', label: 'Paratika' },
-  { value: 'lemonsqueezy', label: 'Lemon Squeezy' },
-];
-
 const LOCALIZED_FIELDS: { key: keyof PlatformBrandingLocalized; hasDescription?: boolean }[] = [
   { key: 'platform_name', hasDescription: true },
   { key: 'meta_title', hasDescription: true },
@@ -389,10 +360,13 @@ const LOCALIZED_FIELDS: { key: keyof PlatformBrandingLocalized; hasDescription?:
 // support_label). Nothing drew them: the chat widget's header shows the
 // workspace's own name (Widget → Appearance), the knowledge base its own
 // title. The save no longer accepts them (server/routes/adminManagement.ts).
+// Nor the platform's "Maintenance mode" with its message and a payment
+// gateway per language (maintenance_mode, maintenance_message,
+// locale_billing_providers): nothing holds traffic, and a payment's gateways
+// come from Finance → Gateways and the account's currency.
 
-import { Globe, Wrench, CreditCard, Languages, Flag } from 'lucide-react';
+import { Globe, Wrench, Languages, Flag } from 'lucide-react';
 import { REGION_MODES, REGION_LOCALES, REGION_CURRENCY, isRegionMode, setCachedRegionMode, type RegionMode } from '@/lib/region';
-import { isProviderAllowedInEdition, resolveEdition } from '../../../shared/edition';
 import { PANEL_LOCALES, isPanelLocale, panelLanguagesFor } from '../../../shared/panelLanguages';
 import { PLATFORM_PUBLIC_CONFIG_QUERY_KEY } from '@/lib/platformPublicConfig';
 import { TimeZoneSelect } from '@/components/common/TimeZoneSelect';
@@ -417,6 +391,8 @@ const REGION_META: Record<RegionMode, { flag: string; languages: string }> = {
   },
 };
 
+const SETTINGS_TABS = ['general', 'region', 'languages', 'localized'];
+
 function SettingsSection() {
   const { t } = useTranslation();
   const { locale: uiLocale, setLocale } = useI18n();
@@ -434,7 +410,7 @@ function SettingsSection() {
   const [activeLocale, setActiveLocale] = useState('en');
   const [forms, setForms] = useState<Record<string, Partial<PlatformBrandingLocalized>>>({});
   const [dirtyLocales, setDirtyLocales] = useState<Set<string>>(new Set());
-  const [settingsTab, setSettingsTab] = useSessionTab('branding-settings-tab', 'general');
+  const [settingsTab, setSettingsTab] = useSessionTab('branding-settings-tab', 'general', SETTINGS_TABS);
 
   // Settings form state
   const [defaultLocale, setDefaultLocale] = useState('en');
@@ -445,9 +421,6 @@ function SettingsSection() {
   const [timezone, setTimezone] = useState('UTC');
   const [siteMode, setSiteMode] = useState('multi_language');
   const [regionMode, setRegionMode] = useState<RegionMode>('multi');
-  const [maintenanceMode, setMaintenanceMode] = useState(false);
-  const [maintenanceMessage, setMaintenanceMessage] = useState('');
-  const [localeBillingProviders, setLocaleBillingProviders] = useState<Record<string, string>>({});
   // Signup verification (method/gate) now lives in Super Admin →
   // Verification & OTP (SignupDeliveryCard) — never written from here, so
   // saving general settings can't overwrite it with a stale value.
@@ -478,9 +451,6 @@ function SettingsSection() {
       setTimezone((settings.timezone as string) || 'UTC');
       setSiteMode((settings.site_mode as string) || 'multi_language');
       setRegionMode(isRegionMode(settings.region_mode) ? (settings.region_mode as RegionMode) : 'multi');
-      setMaintenanceMode(settings.maintenance_mode ?? false);
-      setMaintenanceMessage(settings.maintenance_message ?? '');
-      setLocaleBillingProviders(settings.locale_billing_providers ?? {});
     }
   }, [settings]);
 
@@ -517,18 +487,6 @@ function SettingsSection() {
     });
   };
 
-  // The edition follows the region chosen here: outside `iran` (the
-  // International edition) no Iranian gateway can be picked for any language,
-  // Persian included, and a stored one is dropped on the next save.
-  const edition = resolveEdition(regionMode);
-  const billingProviders = BILLING_PROVIDERS.filter(
-    (p) => p.value === 'none' || isProviderAllowedInEdition(p.value, edition),
-  );
-  const shownBillingProvider = (code: string) => {
-    const v = localeBillingProviders[code];
-    return v && isProviderAllowedInEdition(v, edition) ? v : 'none';
-  };
-
   const handleSaveSettings = async () => {
     const payload = {
       default_locale: defaultLocale,
@@ -537,14 +495,6 @@ function SettingsSection() {
       site_mode: siteMode,
       region_mode: regionMode,
       region_currency: REGION_CURRENCY[regionMode],
-      maintenance_mode: maintenanceMode,
-      maintenance_message: maintenanceMessage || null,
-      locale_billing_providers:
-        edition === 'iran'
-          ? localeBillingProviders
-          : Object.fromEntries(
-              Object.entries(localeBillingProviders).filter(([, v]) => isProviderAllowedInEdition(v, edition)),
-            ),
     };
 
     try {
@@ -674,7 +624,6 @@ function SettingsSection() {
           <AdminTabsTrigger value="general"><Wrench className="h-4 w-4" />{t('admin.brandingPage.settings.tabs.general')}</AdminTabsTrigger>
           <AdminTabsTrigger value="region"><Flag className="h-4 w-4" />{t('admin.brandingPage.settings.tabs.region')}</AdminTabsTrigger>
           <AdminTabsTrigger value="languages"><Languages className="h-4 w-4" />{t('admin.brandingPage.settings.tabs.languages')}</AdminTabsTrigger>
-          <AdminTabsTrigger value="billing"><CreditCard className="h-4 w-4" />{t('admin.brandingPage.settings.tabs.billing')}</AdminTabsTrigger>
           <AdminTabsTrigger value="localized"><Globe className="h-4 w-4" />{t('admin.brandingPage.settings.tabs.localized')}</AdminTabsTrigger>
         </AdminTabsList>
 
@@ -731,26 +680,6 @@ function SettingsSection() {
                     </SelectContent>
                   </Select>
                 </div>
-              </div>
-
-              <Separator />
-
-
-
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label className="text-sm font-medium">{t('admin.brandingPage.settings.general.maintenanceMode')}</Label>
-                    <p className="text-xs text-muted-foreground">{t('admin.brandingPage.settings.general.maintenanceModeHint')}</p>
-                  </div>
-                  <Switch checked={maintenanceMode} onCheckedChange={(v) => { setMaintenanceMode(v); setSettingsDirty(true); }} />
-                </div>
-                {maintenanceMode && (
-                  <div className="grid gap-1.5">
-                    <Label>{t('admin.brandingPage.settings.general.maintenanceMessage')}</Label>
-                    <Textarea value={maintenanceMessage} onChange={e => { setMaintenanceMessage(e.target.value); setSettingsDirty(true); }} placeholder={t('admin.brandingPage.settings.general.maintenancePlaceholder')} className="min-h-[80px]" />
-                  </div>
-                )}
               </div>
             </div>
           </AdminPanel>
@@ -859,61 +788,6 @@ function SettingsSection() {
                   );
                 })}
               </div>
-            </div>
-          </AdminPanel>
-        </TabsContent>
-
-        {/* ── Payment Gateways per Locale ── */}
-        <TabsContent value="billing" className="mt-4">
-          <AdminPanel
-            icon={CreditCard}
-            tone="warning"
-            title={t('admin.brandingPage.settings.billing.title')}
-            description={t('admin.brandingPage.settings.billing.description')}
-            action=<Button size="sm" onClick={handleSaveSettings} disabled={!settingsDirty}>
-                  <Save className="h-4 w-4 me-1" />{t('admin.brandingPage.common.save')}
-                </Button>
-          >
-          <div>
-              <Table className="admin-table-cards">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t('admin.brandingPage.settings.billing.language')}</TableHead>
-                    <TableHead>{t('admin.brandingPage.settings.billing.gateway')}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {activeLocales.map(code => {
-                    const l = ALL_LOCALES.find(x => x.code === code);
-                    return (
-                      <TableRow key={code}>
-                        <TableCell className="font-medium" data-primary data-label={t('admin.brandingPage.settings.billing.language')}>
-                          <span className="inline-flex items-center gap-2">
-                            <span>{l?.flag}</span>{l ? localeLabel(l.code) : code}
-                            {code === defaultLocale && <Badge variant="outline" className="text-[10px]">{t('admin.brandingPage.common.default')}</Badge>}
-                          </span>
-                        </TableCell>
-                        <TableCell data-label={t('admin.brandingPage.settings.billing.gateway')}>
-                          <Select
-                            value={shownBillingProvider(code)}
-                            onValueChange={(v) => {
-                              setLocaleBillingProviders(prev => ({ ...prev, [code]: v }));
-                              setSettingsDirty(true);
-                            }}
-                          >
-                            <SelectTrigger className="w-52 max-w-full"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                              {billingProviders.map(p => (
-                                <SelectItem key={p.value} value={p.value}>{p.value === 'none' ? t('admin.brandingPage.settings.billing.none') : p.label}</SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
             </div>
           </AdminPanel>
         </TabsContent>
@@ -1040,12 +914,14 @@ function DomainUrlsSection() {
  * A tab kept for this browser tab's session: switching the dashboard's
  * language re-mounts the app while the new messages load (src/i18n), and the
  * page should come back where it was (a new default saved under Settings →
- * General switches it).
+ * General switches it). A kept name that is none of the page's tabs opens
+ * the first one.
  */
-function useSessionTab(key: string, initial: string): [string, (next: string) => void] {
+function useSessionTab(key: string, initial: string, tabs: readonly string[]): [string, (next: string) => void] {
   const [value, setValue] = useState(() => {
     try {
-      return window.sessionStorage.getItem(key) || initial;
+      const kept = window.sessionStorage.getItem(key);
+      return kept && tabs.includes(kept) ? kept : initial;
     } catch {
       return initial;
     }
@@ -1073,9 +949,11 @@ function LoadingCard() {
 }
 
 // ── Main Page ──
+const PAGE_TABS = ['identity', 'settings', 'email-templates', 'ui-defaults', 'domains'];
+
 export default function AdminBrandingPage() {
   const { t } = useTranslation();
-  const [tab, setTab] = useSessionTab('branding-tab', 'identity');
+  const [tab, setTab] = useSessionTab('branding-tab', 'identity', PAGE_TABS);
   // Another tab unmounts the email templates' editor, edits and all: leaving
   // it with unsaved changes asks first.
   const [emailTemplatesDirty, setEmailTemplatesDirty] = useState(false);

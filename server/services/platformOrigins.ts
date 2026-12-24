@@ -42,11 +42,14 @@ function toOrigin(raw: unknown): string | null {
 async function refresh(config: ServerConfig): Promise<void> {
   try {
     const sb = getServiceClient(config);
-    const { data } = await sb
+    const { data, error } = await sb
       .from('platform_domains')
       .select('app_base_url, api_base_url, public_base_url')
       .limit(1)
       .maybeSingle();
+    // A failed query is answered, not thrown: no row then means "unknown",
+    // never "no origins".
+    if (error) throw new Error(error.message);
 
     const next = [data?.app_base_url, data?.api_base_url, data?.public_base_url]
       .map(toOrigin)

@@ -159,7 +159,7 @@ export function VisitorMap({ config, markers, selectedId, onSelect }: Props) {
         // Patch in place: swap icon for status/selection changes, reposition
         // when realtime moves the visitor.
         existing.setIcon(buildVisitorIcon(m.status, isSelected));
-        existing.setTooltipContent(buildTooltipHtml(m, locale));
+        existing.setTooltipContent(buildTooltipHtml(m, locale, t));
         const ll = existing.getLatLng();
         if (ll.lat !== m.lat || ll.lng !== m.lng) existing.setLatLng([m.lat, m.lng]);
       } else {
@@ -170,7 +170,7 @@ export function VisitorMap({ config, markers, selectedId, onSelect }: Props) {
         });
         const id = m.id;
         marker.on('click', () => onSelectRef.current?.(id));
-        marker.bindTooltip(buildTooltipHtml(m, locale), {
+        marker.bindTooltip(buildTooltipHtml(m, locale, t), {
           direction: 'top',
           offset: [0, -4],
           opacity: 1,

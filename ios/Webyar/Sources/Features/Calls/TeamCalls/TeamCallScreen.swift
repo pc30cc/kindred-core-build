@@ -87,14 +87,9 @@ struct TeamCallScreen: View {
         .animation(.easeInOut(duration: 0.3), value: isRingingHere)
         .coordinateSpace(.named(CallScreenFrames.space))
         .statusBarHidden(isFullScreenVideo && !chromeVisible)
-        // A video call is watched, not touched: left to Auto-Lock the screen
-        // locks and iOS stops the camera. A voice call has the proximity
-        // sensor (`CallManager`) instead.
-        .onChange(of: keepsScreenAwake, initial: true) { _, awake in
-            CallScreenAwake.set(.colleagueCall, awake: awake)
-        }
-        .onDisappear { CallScreenAwake.set(.colleagueCall, awake: false) }
-        .onChange(of: isFullScreenVideo) { _, _ in revealChrome() }
+        // From the first frame too: a call opened again from its floating
+        // view, or answered before the app had drawn, is already live.
+        .onChange(of: isFullScreenVideo, initial: true) { _, _ in revealChrome() }
     }
 
     private var isFullScreenVideo: Bool {
@@ -103,10 +98,6 @@ struct TeamCallScreen: View {
 
     private var isRingingHere: Bool {
         call.direction == .incoming && call.phase == .ringing
-    }
-
-    private var keepsScreenAwake: Bool {
-        call.channel == .video && !call.phase.isOver
     }
 
     /// The call can go to its floating view: it is on, and not ringing here

@@ -112,6 +112,14 @@ struct Conversation: Codable, Hashable, Sendable, Identifiable {
     /// the iOS app and the web read it, then the column.
     var aiStateValue: String? { metadata?["ai_state"]?.string ?? aiState }
 
+    /// Another AI state, with everything else the metadata says (its channel) as it was.
+    mutating func setAiState(_ state: String?) {
+        aiState = state
+        guard var values = metadata?.object else { return }
+        for key in ["ai_state", "aiState"] { values[key] = nil }
+        metadata = .object(values)
+    }
+
     /// The AI is answering this visitor: the operator steers it instead of writing directly.
     var isAiManaged: Bool { aiStateValue == "ai_managed" }
 
@@ -275,8 +283,21 @@ struct WorkspaceMember: Codable, Hashable, Sendable, Identifiable {
     var userId: String
     var role: String?
     var suspendedAt: Date?
+    /// The plan has paused this seat.
+    var seatLocked: Bool?
     var profile: MemberProfile?
     var departmentNames: [String]?
+
+    /// The roles a conversation can be handed to by hand: the owner and the team, never staff
+    /// (`ROUTABLE_CHAT_ROLES` in shared/chatRoles.ts).
+    static let chatRoles: Set<String> = ["owner", "agent", "team_lead", "support_agent", "sales_agent"]
+
+    /// Whether the server accepts this member as a conversation's assignee: not suspended, the seat not
+    /// paused, and in a chat role or the signed-in operator, who may take a chat in any role with an Inbox.
+    func takesConversations(me: String?) -> Bool {
+        guard suspendedAt == nil, seatLocked != true else { return false }
+        return userId == me || role.map { Self.chatRoles.contains($0) } ?? true
+    }
 
     var displayName: String {
         if let n = profile?.fullName, !n.isEmpty { return n }

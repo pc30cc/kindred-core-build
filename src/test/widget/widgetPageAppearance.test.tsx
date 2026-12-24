@@ -267,6 +267,16 @@ describe('small truths (W-13, W-15)', () => {
     expect(state.pickerProps!.widgetLocale).toBe('en');
   });
 
+  it('without the Appearance editor the preview wears what visitors get, not what is stored', () => {
+    Object.assign(state.row, { primary_color: '#0EA5E9', position: 'bottom-left', brand_name: 'My shop' });
+    mount();
+    expect(state.previewProps!.settings).toMatchObject({ primary_color: '#0EA5E9', position: 'bottom-left', brand_name: 'My shop' });
+    cleanup();
+    state.denied = new Set(['widget_appearance']);
+    mount();
+    expect(state.previewProps!.settings).toMatchObject({ primary_color: null, position: 'bottom-right', brand_name: null });
+  });
+
   it('the team photos hint describes the template visitors wear', () => {
     state.row.widget_template_id = 't2';
     const view = mount();

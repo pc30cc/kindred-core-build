@@ -34,6 +34,7 @@ never the Iranian brand, calendar, currency, gateways or time zone.
 | Money | simple billing: a prepaid account in Toman (stored IRR), Iranian gateways, AI credit packs; for now, a dashboard not in Persian pays in USD with Apirone (USDT on TRON; see below) (billing v2's Rial wallet and AI top-up were retired in phase 7; their records are in `billing_v2_archive`) | simple billing in USD (TRY on a Turkish-only site), international gateways only; billing v2's cloned Rial records were never converted | phases 1–3, `shared/edition.ts`, `docs/billing/SIMPLE_BILLING.md` |
 | AI models and prices (Super Admin → Providers → AI) | each brand's own providers and encrypted keys, catalog, prices, routing and health in its own database; customer prices in Toman (stored IRR), never Rial | the same in RESPOK's database; customer prices in USD (TRY in a Turkish region) through `billing_ai_wallet_rate`, never Rial or Toman; the IRR wallet is only an internal scale | `docs/operations/AI_MODELS.md`, `src/features/aiModels`, migration 307 |
 | Calendar / time zone | Jalali, Asia/Tehran | Gregorian (Persian digits kept), the viewer's zone or UTC | `src/lib/date.ts`, server formatters |
+| Web and bot analytics' days (ranges, trends) | midnight to midnight in Tehran | in UTC | `server/services/webAnalytics/days.ts`, `src/hooks/useAnalyticsRange.ts`, the native apps' `AnalyticsRange` |
 | Phone / SMS / Bale | +98, Iranian SMS vendors, Bale | no national default, no SMS verification, no Bale | phase 3 |
 | Brand kit (logos, favicon, PWA icons, launch loader) | WebYar's official kit (`public/brand/webyar`, `WEBYAR_BRAND`; see below) | RESPOK's (`public/brand/intl`, `INTL_BRAND`) | `shared/webyarBrand.ts`, `shared/internationalMode.ts`, `index.html`, `BrandLogo`, `BrandLoader`, `PlatformBrandingGate`, `server/routes/manifest.ts` |
 | The platform's own logo and symbol (Super Admin → Branding → Visual identity) | an upload wins over WebYar's kit everywhere the logo shows; without one, the kit as before | an upload wins over RESPOK's kit the same way; without one, the kit as before | see "The platform's own logo" below |
@@ -128,7 +129,9 @@ them from the panel:
   language; the delivery failure the inviter reads stays in theirs
   (`server/services/invitations/worker.ts`).
 - The installed web app's manifest follows the dashboard's languages
-  (`server/routes/manifest.ts`), like the dashboard itself.
+  (`server/routes/manifest.ts`), like the dashboard itself. While the
+  branding cannot be read it answers 503, so a browser keeps the manifest it
+  has.
 
 The phone country stays Iran (+98) in the Iranian edition whatever the
 dashboard's language (`src/lib/phone-countries.ts`, `EDITION_PROFILE`).
@@ -223,7 +226,8 @@ creates its row. Every server read and write names the edition
 (`server/services/editionSettings.ts`): the apps' loaders serve the defaults
 without a read while the edition cannot be told, and Super Admin answers 503
 (`EDITION_UNAVAILABLE`) rather than show or write a guessed edition's row.
-Caches are kept per edition. 257 put the rows that existed in the edition the
+Caches are kept per edition; when the row itself cannot be read, the one last
+read stays in force and is read again after 5 seconds. 257 put the rows that existed in the edition the
 deployment ran when it was applied; `public.platform_edition()` (the same
 rule as `resolveEdition`) is the column's default, for code that does not name
 the edition. The App Review demo account is one per database: its status
@@ -530,7 +534,11 @@ Migration `275_widget_template_catalog.sql`; the rules are
   template is enabled again. The `PATCH` refuses an id that is not enabled
   (400 `template_not_available`) and answers 409 `migration_required` before
   275; a plan without the Appearance editor gets 403 `plan_upgrade_required`
-  (the card is shown disabled with the upgrade hint).
+  (the card is shown disabled with the upgrade hint). The widget's
+  colour, position, display name and language follow the same key: without
+  it visitors get the defaults (the brand's colour, bottom right, the
+  workspace's name, the visitor's language) and the `PATCH` takes only
+  those; the stored values are kept and come back with the plan.
 - **Template options** (`widget_settings.widget_template_options`, one flat
   object; unknown keys dropped, invalid values refused): Template 1 reads
   `navStyle` (`vb` default, `va`, `vc`, `vd`), `navMode` (`active` default,

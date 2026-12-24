@@ -109,6 +109,9 @@ final class EmailInboxModel {
     @ObservationIgnored private let api: any EmailAPI
     @ObservationIgnored private var workspaceID: String?
     @ObservationIgnored private var tracked: String?
+    /// The workspace whose mailboxes were listed and were none; the thread
+    /// list answers that with an empty page.
+    @ObservationIgnored private var withoutMailbox: String?
     @ObservationIgnored private var loaded: [EmailThreadSummary] = []
     @ObservationIgnored private var nextBefore: String?
     @ObservationIgnored private var cursor: String?
@@ -151,7 +154,7 @@ final class EmailInboxModel {
             self.workspaceID = workspaceID
             query = ""
             // The last workspace's setup state and cached mail are not this one's.
-            notConnected = false
+            notConnected = withoutMailbox == workspaceID
             bodies = [:]
             bodyOrder = []
         }
@@ -179,6 +182,9 @@ final class EmailInboxModel {
     func selectFilter(_ filter: EmailListFilter) async {
         guard self.filter != filter else { return }
         self.filter = filter
+        // The rows of the last view are not this one's, nor is their next page.
+        loaded = []
+        nextBefore = nil
         await load()
     }
 
@@ -223,8 +229,17 @@ final class EmailInboxModel {
             guard mine == mailboxGeneration, tracked == workspace else { return }
             mailboxes = list
             unread = list.reduce(0) { $0 + ($1.unread ?? 0) }
+            withoutMailbox = list.isEmpty ? workspace : nil
             if workspaceID == workspace {
-                if provider == nil, let first = list.first {
+                if list.isEmpty {
+                    showNotConnected()
+                } else if notConnected, provider == nil || list.contains(where: { $0.provider == provider }) {
+                    // Connected since the set-up step was shown: its mail takes its place.
+                    provider = provider ?? list.first?.provider
+                    async let threads: Void = load(showSkeleton: false)
+                    async let menu: Void = refreshFolders()
+                    _ = await (threads, menu)
+                } else if provider == nil, let first = list.first {
                     // Nil was the server's default, which is the first of
                     // these; its menu is read again under its own name.
                     provider = first.provider
@@ -307,22 +322,15 @@ final class EmailInboxModel {
             loaded = page.threads + tail
             if tail.isEmpty { nextBefore = page.nextBefore }
             if (filter == .all && box == EmailMailFolder.inbox) || cursor == nil { cursor = page.historyId ?? cursor }
-            notConnected = false
+            notConnected = withoutMailbox == workspace && page.threads.isEmpty
             publish()
         } catch {
             guard mine == generation else { return }
             if isUnauthorized(error) {
                 await onUnauthorized?()
             } else if isNotConnected(error) {
-                // The mailbox has never been connected, or no longer is. Not
-                // a failure — a setup step; nothing read from it stays here.
-                notConnected = true
-                loaded = []
-                nextBefore = nil
-                cursor = nil
-                bodies = [:]
-                bodyOrder = []
-                publish()
+                // The mailbox has never been connected, or no longer is.
+                showNotConnected()
             } else if showSkeleton || loaded.isEmpty {
                 state = .failed(emailErrorText(error, language: language))
             }
@@ -330,6 +338,22 @@ final class EmailInboxModel {
         guard mine == generation else { return }
         refreshing = false
         syncing = false
+    }
+
+    /// No mailbox is connected. Not a failure but a setup step, and nothing
+    /// read from one that was stays here: an answer still on its way is not
+    /// waited for.
+    private func showNotConnected() {
+        generation += 1
+        refreshing = false
+        syncing = false
+        notConnected = true
+        loaded = []
+        nextBefore = nil
+        cursor = nil
+        bodies = [:]
+        bodyOrder = []
+        publish()
     }
 
     // MARK: Rows
@@ -484,11 +508,14 @@ final class EmailInboxModel {
         markStale([threadID])
     }
 
-    /// A mail went: the thread it answered is read again when it is back on
-    /// screen, and the list too.
+    /// A mail went: the thread it answered is read again, and the list too.
+    /// The thread is told here, since the composer is a sheet over it: it
+    /// never left the screen, and the list read below moves the change cursor
+    /// past the reply, so no later signal would name it.
     func noteSent(answering threadID: String?) async {
         sentCount += 1
         noteChanged(threadID)
+        if let threadID { threadChange = ThreadChange(id: threadChange.id + 1, threads: [threadID]) }
         await refresh()
     }
 
@@ -603,6 +630,10 @@ final class EmailThreadModel {
     @ObservationIgnored private var provider: String?
     @ObservationIgnored private var folder: String?
     @ObservationIgnored private var remember: (@MainActor (EmailThreadResponse) -> Void)?
+    /// Taps on the star the server has not answered yet, and the star as it
+    /// was before them or as the last one it took left it.
+    @ObservationIgnored private var starsUnderway = 0
+    @ObservationIgnored private var savedStar = false
 
     init(api: any EmailAPI = Backend.current) {
         self.api = api
@@ -684,14 +715,26 @@ final class EmailThreadModel {
         }
     }
 
-    /// Starred, optimistically: the star flips under the thumb and the
-    /// request follows.
-    func toggleStar() async {
-        guard let workspace = workspaceID, var current = thread else { return }
-        let next = current.isStarred != true
-        current.isStarred = next
-        thread = current
-        try? await api.setEmailThreadStarred(workspaceID: workspace, threadID: current.id, starred: next, mailbox: provider)
+    /// Starred, optimistically: the star flips under the thumb, the request
+    /// follows, and a star the server did not take goes back to what it was.
+    /// False when it did not take it; `isStarred` is then what the row shows too.
+    @discardableResult
+    func toggleStar() async -> Bool {
+        guard let workspace = workspaceID, let id = thread?.id else { return false }
+        let next = !isStarred
+        if starsUnderway == 0 { savedStar = !next }
+        starsUnderway += 1
+        defer { starsUnderway -= 1 }
+        thread?.isStarred = next
+        do {
+            try await api.setEmailThreadStarred(workspaceID: workspace, threadID: id, starred: next, mailbox: provider)
+            savedStar = next
+            return true
+        } catch {
+            // Tapped again since: the later tap says what it is.
+            if thread?.id == id, isStarred == next { thread?.isStarred = savedStar }
+            return false
+        }
     }
 }
 
@@ -772,6 +815,8 @@ final class EmailComposeModel {
     @ObservationIgnored private var threadID: String?
     @ObservationIgnored private var provider: String?
     @ObservationIgnored private var started = false
+    /// The mail as it was last sent, with the id it went under; see `identified`.
+    @ObservationIgnored private var lastAttempt: EmailDraft?
     @ObservationIgnored private let makeID: () -> String
 
     init(api: any EmailAPI = Backend.current, makeID: @escaping () -> String = { UUID().uuidString }) {
@@ -780,8 +825,11 @@ final class EmailComposeModel {
     }
 
     /// `mailbox` is the workspace's own address (left out of a reply's To
-    /// and Cc); `provider` the mailbox the mail goes from.
-    func start(workspaceID: String, sourceThreadID: String?, mode: EmailReplyMode?, mailbox: String?, provider: String?) async {
+    /// and Cc); `provider` the mailbox the mail goes from; `folder` where the
+    /// thread was opened, since the server looks for it in no other.
+    func start(
+        workspaceID: String, sourceThreadID: String?, mode: EmailReplyMode?, mailbox: String?, provider: String?, folder: String?
+    ) async {
         guard !started else { return }
         started = true
         self.workspaceID = workspaceID
@@ -794,8 +842,12 @@ final class EmailComposeModel {
         // read: it must not go out as a new conversation because of a failed read.
         if mode != .forward { threadID = sourceThreadID }
         do {
-            let response = try await api.emailThread(workspaceID: workspaceID, threadID: sourceThreadID, mailbox: provider, folder: nil)
-            let prefill = Self.prefill(mode, thread: response.thread, messages: response.messages, mailbox: mailbox, language: language)
+            let response = try await api.emailThread(workspaceID: workspaceID, threadID: sourceThreadID, mailbox: provider, folder: folder)
+            // A forward sets the whole mail out as text, and a mail can be
+            // very long: off the main thread, so the screen keeps moving.
+            let prefill = await Task.detached(priority: .userInitiated) { [language] in
+                Self.prefill(mode, thread: response.thread, messages: response.messages, mailbox: mailbox, language: language)
+            }.value
             threadID = prefill.threadID
             fields = ComposeFields(
                 to: prefill.to.joined(separator: ", "),
@@ -865,31 +917,41 @@ final class EmailComposeModel {
         error = nil
         defer { sending = false }
         let body = fields.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let draft = identified(EmailDraft(
+            threadID: threadID,
+            to: EmailAddressing.list(fields.to),
+            cc: EmailAddressing.list(fields.cc),
+            bcc: EmailAddressing.list(fields.bcc),
+            subject: fields.subject.trimmingCharacters(in: .whitespacesAndNewlines),
+            // The server needs a body; a mail of attachments alone still says something.
+            body: body.isEmpty ? " " : body,
+            attachments: attachments.compactMap(\.staged)
+        ))
         do {
-            try await api.sendEmailDraft(
-                workspaceID: workspace,
-                draft: EmailDraft(
-                    threadID: threadID,
-                    to: EmailAddressing.list(fields.to),
-                    cc: EmailAddressing.list(fields.cc),
-                    bcc: EmailAddressing.list(fields.bcc),
-                    subject: fields.subject.trimmingCharacters(in: .whitespacesAndNewlines),
-                    // The server needs a body; a mail of attachments alone still says something.
-                    body: body.isEmpty ? " " : body,
-                    attachments: attachments.compactMap(\.staged)
-                ),
-                mailbox: provider
-            )
+            try await api.sendEmailDraft(workspaceID: workspace, draft: draft, mailbox: provider)
             sent = true
         } catch {
             self.error = emailErrorText(error, language: language)
         }
     }
 
-    private static let re = try! NSRegularExpression(pattern: "^(re|پاسخ|ynt|yanıt)\\s*:", options: .caseInsensitive)
-    private static let fwd = try! NSRegularExpression(pattern: "^(fwd?|ارسال|ilt)\\s*:", options: .caseInsensitive)
+    /// `draft` with its id: the last attempt's when it is the same mail, a new
+    /// one once anything in it changed. A send whose answer was lost may have
+    /// gone out, and the server knows it only by its id; but it may answer a
+    /// repeated id with the mail it already has, so a corrected mail must not
+    /// carry the old one.
+    private func identified(_ draft: EmailDraft) -> EmailDraft {
+        var named = draft
+        named.requestID = lastAttempt?.requestID
+        if named != lastAttempt { named.requestID = makeID() }
+        lastAttempt = named
+        return named
+    }
 
-    private static func starts(_ pattern: NSRegularExpression, _ text: String) -> Bool {
+    nonisolated private static let re = try! NSRegularExpression(pattern: "^(re|پاسخ|ynt|yanıt)\\s*:", options: .caseInsensitive)
+    nonisolated private static let fwd = try! NSRegularExpression(pattern: "^(fwd?|ارسال|ilt)\\s*:", options: .caseInsensitive)
+
+    nonisolated private static func starts(_ pattern: NSRegularExpression, _ text: String) -> Bool {
         pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
@@ -898,7 +960,7 @@ final class EmailComposeModel {
     /// Reply is the last person who wrote in; Reply all adds everyone else on
     /// that mail, less the mailbox itself; Forward starts a new thread
     /// addressed to nobody, with the mail it forwards set out underneath.
-    static func prefill(
+    nonisolated static func prefill(
         _ mode: EmailReplyMode,
         thread: EmailThreadSummary,
         messages: [EmailMessageView],
@@ -907,14 +969,24 @@ final class EmailComposeModel {
     ) -> EmailPrefill {
         func isMailbox(_ address: String) -> Bool { mailbox.map { EmailAddressing.same(address, $0) } ?? false }
         let subject = (thread.subject ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let last = messages.last
-        let lastInbound = messages.last { !$0.isOutbound }
+        // Opened from Drafts, a thread ends with the unsent draft: what is
+        // answered or forwarded is the last mail that was sent or received.
+        let mails = messages.filter { $0.deliveryStatus != "draft" }
+        let written = mails.isEmpty ? messages : mails
+        let last = written.last
+        let lastInbound = written.last { !$0.isOutbound }
 
         let sender = lastInbound?.fromAddress.map(EmailAddressing.address).flatMap { $0.isEmpty ? nil : $0 }
         let fallback = (thread.participants ?? [])
             .map { EmailAddressing.address($0.email) }
             .filter { !$0.isEmpty && !isMailbox($0) }
-        let replyTo = sender.map { [$0] } ?? Array(fallback.prefix(1))
+        // In a thread only ever sent to, whoever the last mail went to: the
+        // server names only the sender of such a thread, which is the mailbox.
+        var named = Set<String>()
+        let sentTo = lastInbound != nil ? [] : (last?.toAddresses ?? [])
+            .map { EmailAddressing.address($0.email) }
+            .filter { !$0.isEmpty && !isMailbox($0) && named.insert($0.lowercased()).inserted }
+        let replyTo = sender.map { [$0] } ?? (sentTo.isEmpty ? Array(fallback.prefix(1)) : sentTo)
         let reSubject = starts(re, subject) ? subject : "Re: \(subject)".trimmingCharacters(in: .whitespaces)
 
         switch mode {
@@ -934,7 +1006,8 @@ final class EmailComposeModel {
                 body += "\n\n" + EmailStr.forwardedHeader(language) + "\n"
                 body += "\(EmailStr.from(language)): \(original.fromAddress ?? "")\n"
                 if let at = original.sentAt {
-                    body += "\(EmailStr.date(language)): \(Format.dayHeader(at, locale: language.locale)) "
+                    // In full: it is read by somebody else, on another day.
+                    body += "\(EmailStr.date(language)): \(Format.fullDate(at, locale: language.locale)) "
                         + "\(Format.bubbleTime(at, locale: language.locale))\n"
                 }
                 body += "\(EmailStr.subject(language)): \(subject)\n"

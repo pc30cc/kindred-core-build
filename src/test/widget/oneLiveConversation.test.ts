@@ -261,7 +261,11 @@ function message(conversationId: unknown, senderType: string, fields: Row = {}):
 const messagesOf = (id: unknown) => (state.db.tables.conversation_messages || []).filter((m) => m.conversation_id === id);
 const created = () => state.db.rpcs.filter((r) => r.fn === 'ensure_active_conversation');
 
-/** ensure_active_conversation (072): thread key, then session, then contact (live statuses), else insert. */
+/**
+ * ensure_active_conversation (072, 334): thread key, then session, then the contact's
+ * widget conversations (live statuses), else insert. The SQL's own channel rule is
+ * pinned in src/test/integration/widgetContactMatchChannel.pg.test.ts.
+ */
 function ensureActiveConversation(args: Record<string, unknown>) {
   const live = (c: Row) => c.workspace_id === args.p_workspace_id && ['open', 'pending', 'resolved'].includes(String(c.status));
   const rows = (state.db.tables.conversations ||= []);
@@ -269,7 +273,8 @@ function ensureActiveConversation(args: Record<string, unknown>) {
   if (byKey) return { data: [{ id: byKey.id, created: false, matched_by: 'thread_key' }], error: null };
   const bySession = args.p_match_session_id ? rows.find((c) => live(c) && c.visitor_session_id === args.p_match_session_id) : null;
   if (bySession) return { data: [{ id: bySession.id, created: false, matched_by: 'session' }], error: null };
-  const byContact = args.p_match_contact_id ? rows.find((c) => live(c) && c.contact_id === args.p_match_contact_id) : null;
+  const widgets = (c: Row) => ['', 'widget'].includes(String((c.metadata as Row)?.channel ?? '').trim().toLowerCase());
+  const byContact = args.p_match_contact_id ? rows.find((c) => live(c) && widgets(c) && c.contact_id === args.p_match_contact_id) : null;
   if (byContact) return { data: [{ id: byContact.id, created: false, matched_by: 'contact' }], error: null };
   const row = conversation({
     contact_id: args.p_contact_id ?? null, visitor_session_id: args.p_visitor_session_id ?? null,
@@ -571,6 +576,38 @@ describe('a body or query visitor_id / session_id proves no conversation theirs 
   });
 });
 
+describe('another channel\'s conversation of the visitor\'s contact is never the widget\'s', () => {
+  for (const channel of ['platform_support', 'telegram']) {
+    it(`${channel}: a message of theirs starts a widget conversation, that one is untouched`, async () => {
+      const other = conversation({ metadata: { channel }, visitor_session_id: null, updated_at: ago(1) });
+      const res = await send({ message: 'سلام', client_message_id: `cmid-other-${channel}` });
+      expect(res.status).toBe(200);
+      expect(res.body.conversation_id).not.toBe(other.id);
+      expect(messagesOf(other.id)).toHaveLength(0);
+      expect(messagesOf(res.body.conversation_id)).toHaveLength(1);
+      // The next one continues the widget's own.
+      const next = await send({ message: 'دو', client_message_id: `cmid-other2-${channel}` });
+      expect(next.body.conversation_id).toBe(res.body.conversation_id);
+    });
+
+    it(`${channel}: naming it proves nothing (the real ownership check): not written into, not read, not marked as read`, async () => {
+      state.realOwnership = true;
+      const other = conversation({ metadata: { channel }, visitor_session_id: null, updated_at: ago(1) });
+      message(other.id, 'agent', { body: 'secret' });
+      const res = await send({ conversation_id: other.id, message: 'سلام', client_message_id: `cmid-named-${channel}` });
+      expect(res.body.conversation_id).not.toBe(other.id);
+      expect(messagesOf(other.id)).toHaveLength(1);
+      const query = `workspace_id=${WS}&conversation_id=${other.id}`;
+      expect((await call('GET', `/api/widget/history?${query}`)).status).toBe(403);
+      const poll = await call('GET', `/api/widget/poll?${query}`);
+      expect(poll.body.conversation_id).not.toBe(other.id);
+      expect(JSON.stringify(poll.body)).not.toContain('secret');
+      expect((await call('POST', `/api/widget/conversations/${other.id}/read`, {})).status).toBe(404);
+      expect(state.db.tables.widget_conversation_reads ?? []).toHaveLength(0);
+    });
+  }
+});
+
 describe('POST /message: reply_to_message_id that is no message id is dropped, never a 400', () => {
   it('the local id of a greeting not yet stored', async () => {
     const res = await send({ message: 'همین', reply_to_message_id: 'ai-intro-local-1729760000000', client_message_id: 'cmid-reply-001' });
@@ -748,6 +785,19 @@ describe('POST /offline-messages: the away thread\'s first message while one is 
     expect(state.lifecycle[0]).toMatchObject({ conversationId: live.id, knownStatus: 'resolved' });
     expect(state.pushes).toEqual([expect.objectContaining({ conversationId: live.id, messageId: rows[0].id })]);
     expect(state.routed).toEqual([expect.objectContaining({ conversationId: live.id, reopened: true })]);
+  });
+
+  it('the department the visitor picked is on the message, as for POST /message', async () => {
+    const SUPPORT = 'aaaaaaaa-0000-4000-8000-000000000002';
+    state.db.tables.workspace_departments = [{ id: SUPPORT, workspace_id: WS, name: 'پشتیبانی', enabled: true, chat_enabled: true, audio_enabled: false, video_enabled: false, sort_order: 0 }];
+    invalidateDepartmentCache(WS);
+    try {
+      const live = conversation({ status: 'open' });
+      expect((await away({ department_id: SUPPORT })).body).toMatchObject({ conversation_id: live.id, continued: true });
+      expect(messagesOf(live.id)[0].metadata).toMatchObject({ client_message_id: 'cmid-away-0001', department_id: SUPPORT });
+    } finally {
+      invalidateDepartmentCache(WS);
+    }
   });
 
   it('an AI that answers the live conversation answers it: the engine runs, routing (for real) leaves it to the AI', async () => {

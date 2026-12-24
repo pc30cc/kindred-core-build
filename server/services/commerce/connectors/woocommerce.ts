@@ -39,9 +39,12 @@ import { commerceHttpRequest } from '../httpClient.js';
 import { buildSignedHeaders } from '../signing.js';
 import { dialectForProtocol, headerName, type PluginDialect } from '../pluginDialect.js';
 import { sanitizeCommerceText, sanitizeUrl, boundedArray } from '../sanitize.js';
+import { wooStoreBase } from '../storeAddress.js';
 
 export interface WooCommerceTransport {
   origin: string;
+  /** The connection's recorded address (../storeAddress.ts); the origin when absent. */
+  baseUrl?: string | null;
   installationId: string;
   secret: string;
   /**
@@ -78,6 +81,14 @@ function str(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
+const MAX_ORDER_NUMBER = 32; // as long as the order card draws
+
+/** The order's `number`, for a plugin build that sends one; no key otherwise. */
+function orderNumber(raw: unknown): { number?: string } {
+  const number = sanitizeCommerceText(typeof raw === 'number' ? String(raw) : raw, MAX_ORDER_NUMBER);
+  return number ? { number } : {};
+}
+
 /**
  * Accepts BOTH shapes the plugin actually sends.
  *
@@ -109,6 +120,19 @@ function toMoney(raw: unknown, currency: string): Money | null {
 
 function toStockState(raw: unknown): StockState {
   return raw === 'in_stock' || raw === 'out_of_stock' || raw === 'backorder' ? raw : 'unknown';
+}
+
+const MAX_STOCK_QUANTITY = 2_147_483_647; // the index keeps an integer
+
+/**
+ * Stock in whole units, rounded down: a shop that sells by the metre or the
+ * kilo sends 2.5, and the index counts pieces. Less than one is still
+ * something, so it is an unknown quantity (the stock state says the rest),
+ * never none.
+ */
+function toStockQuantity(raw: unknown): number | null {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || (raw > 0 && raw < 1)) return null;
+  return Math.min(Math.max(Math.floor(raw), -MAX_STOCK_QUANTITY), MAX_STOCK_QUANTITY);
 }
 
 function normalizeTaxonomy(value: unknown): CommerceTaxonomy | null {
@@ -150,7 +174,7 @@ function normalizeVariant(value: unknown, currency: string): CommerceVariant | n
     salePrice: toMoney(raw.salePrice, currency),
     effectivePrice: toMoney(raw.effectivePrice, currency),
     stockState: toStockState(raw.stockState),
-    stockQuantity: typeof raw.stockQuantity === 'number' ? raw.stockQuantity : null,
+    stockQuantity: toStockQuantity(raw.stockQuantity),
     imageUrl: sanitizeUrl(raw.imageUrl),
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date(0).toISOString(),
   };
@@ -177,7 +201,7 @@ export function normalizeWooCommerceProduct(value: unknown): CommerceProduct | n
     salePrice: toMoney(raw.salePrice, currency),
     effectivePrice: toMoney(raw.effectivePrice, currency),
     stockState: toStockState(raw.stockState),
-    stockQuantity: typeof raw.stockQuantity === 'number' ? raw.stockQuantity : null,
+    stockQuantity: toStockQuantity(raw.stockQuantity),
     categories: wireList(raw.categories, 20).map(normalizeTaxonomy).filter((v): v is CommerceTaxonomy => !!v),
     tags: wireList(raw.tags, 20).map(normalizeTaxonomy).filter((v): v is CommerceTaxonomy => !!v),
     attributes: wireList(raw.attributes, 20).map(normalizeAttribute).filter((v): v is CommerceAttribute => !!v),
@@ -194,16 +218,18 @@ export class WooCommerceConnector implements CommerceConnector {
   readonly providerType = 'woocommerce';
 
   private readonly dialect: Readonly<PluginDialect>;
+  private readonly base: string;
 
   constructor(private readonly transport: WooCommerceTransport) {
     this.dialect = dialectForProtocol(transport.protocolVersion);
+    this.base = wooStoreBase(transport.origin, transport.baseUrl);
   }
 
   /** `route` is relative to the plugin's REST base (e.g. `/health`). */
   private async call(ctx: CommerceConnectorContext, method: 'GET' | 'POST', route: string, body?: unknown): Promise<Wire | null> {
     const path = `${wooRestBase(this.dialect)}${route}`;
     const bodyStr = body !== undefined ? JSON.stringify(body) : '';
-    const url = `${this.transport.origin}${path}`;
+    const url = `${this.base}${path}`;
     const headers = buildSignedHeaders(this.transport.secret, this.transport.installationId, method, path, bodyStr, this.dialect);
     headers[headerName(this.dialect, 'Correlation')] = ctx.correlationId;
 
@@ -216,12 +242,20 @@ export class WooCommerceConnector implements CommerceConnector {
       headers,
       body: bodyStr || undefined,
       retryable: method === 'GET',
+      timeoutMs: remaining,
     });
 
     if (res.status === 401 || res.status === 403) {
       throw new CommerceError('commerce_permission_denied', `plugin rejected request: ${res.status}`);
     }
-    if (res.status === 404) throw new CommerceError('product_not_found', 'not found');
+    if (res.status === 404) {
+      // The plugin's own "not there" is handed on: only the caller knows what
+      // was asked for (an order, a variation, a product). Any other 404 is a
+      // store without this route, which says nothing about either.
+      const body = wire(res.json);
+      if (body.found === false) return body;
+      throw new CommerceError('commerce_live_unavailable', 'plugin route not found');
+    }
     if (res.status >= 500) throw new CommerceError('commerce_live_unavailable', `plugin error: ${res.status}`);
     if (res.status >= 400) throw new CommerceError('commerce_invalid_response', `plugin rejected request: ${res.status}`);
 
@@ -233,7 +267,7 @@ export class WooCommerceConnector implements CommerceConnector {
     return {
       name: sanitizeCommerceText(data?.store_name, 200) ?? 'Store',
       currency: typeof data?.currency === 'string' ? data.currency : 'USD',
-      url: sanitizeUrl(data?.store_url) ?? this.transport.origin,
+      url: sanitizeUrl(data?.store_url) ?? this.base,
       catalogReady: data?.catalog_ready === true,
       productCount: typeof data?.product_count === 'number' ? data.product_count : null,
     };
@@ -276,7 +310,11 @@ export class WooCommerceConnector implements CommerceConnector {
       product_id: input.productExternalId,
       variant_id: input.variantExternalId ?? null,
     });
-    if (!data || data.found === false) throw new CommerceError('variation_not_available', 'variation not found');
+    if (!data || data.found === false) {
+      throw input.variantExternalId
+        ? new CommerceError('variation_not_available', 'variation not found')
+        : new CommerceError('product_not_found', 'product not found');
+    }
     return {
       productExternalId: input.productExternalId,
       variantExternalId: input.variantExternalId ?? null,
@@ -327,7 +365,9 @@ export class WooCommerceConnector implements CommerceConnector {
     if (!data || data.found === false) throw new CommerceError('order_not_found', 'order not found');
     const currency = typeof data.currency === 'string' ? data.currency : 'USD';
     return {
-      externalId: input.externalOrderId,
+      // Asked for by the number the customer gave, the order has an id of its own.
+      externalId: str(data.external_id) || input.externalOrderId,
+      ...orderNumber(data.number),
       // The plugin maps WooCommerce statuses onto OrderStatus (OrderReader::map_status).
       status: (str(data.status) ?? 'unknown') as OrderStatus,
       currency,
@@ -392,6 +432,7 @@ export class WooCommerceConnector implements CommerceConnector {
       const itemCount = Number(o.item_count);
       return {
         externalId: String(o.external_id ?? o.id ?? ''),
+        ...orderNumber(o.number),
         status: (str(o.status) ?? 'unknown') as OrderStatus,
         total: toMoney(o.total, currency) ?? { amountMinor: '0', currency },
         createdAt: str(o.created_at) ?? new Date(0).toISOString(),

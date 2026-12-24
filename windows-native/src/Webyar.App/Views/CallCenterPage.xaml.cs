@@ -10,6 +10,7 @@ using Webyar.App.Helpers;
 using Webyar.App.Services;
 using Webyar.App.ViewModels;
 using Webyar.Core.Api;
+using Webyar.Core.Calls;
 using Webyar.Core.Inbox;
 using Webyar.Core.Localization;
 using VirtualKey = Windows.System.VirtualKey;
@@ -42,7 +43,7 @@ public sealed partial class CallCenterPage : Page
     private CallSession? _selectedCall;
     private IReadOnlyList<CallSession> _recent = [];
     private string? _onCallId;
-    /// <summary>The desk call whose media window this page opened, to notice it ended while the page was away.</summary>
+    /// <summary>The desk call under way that this page answered or showed, to notice it ended while the page was away.</summary>
     private string? _mediaCallId;
     private string _availability = "offline";
     private bool _queueShown;
@@ -88,11 +89,13 @@ public sealed partial class CallCenterPage : Page
             q.Kick();
         }
         LiveCall.DeskCallEnded += OnDeskCallEnded;
+        LiveCall.Changed += OnCallChanged;
         Host.Callers.Changed += OnCallerProfiles;
         // Call-center state has no realtime feed to the app, so poll at the web desk's pace always.
         _overview = new Poller("call overview", LoadOverviewAsync, () => TimeSpan.FromSeconds(5));
         _overview.Start();
         _clock.Start();
+        OnCallChanged();
         ShowQueue();
         // Back on the page: the call picked is shown and followed again.
         if (_selectedId is { } id)
@@ -121,6 +124,7 @@ public sealed partial class CallCenterPage : Page
         _visible = false;
         if (Host.CallQueue is { } q) q.Changed -= ShowQueue;
         LiveCall.DeskCallEnded -= OnDeskCallEnded;
+        LiveCall.Changed -= OnCallChanged;
         Host.Callers.Changed -= OnCallerProfiles;
         _overview?.Dispose();
         _overview = null;
@@ -504,6 +508,7 @@ public sealed partial class CallCenterPage : Page
             // The call this operator is on: long gone from the line, still the one to show.
             if (LiveCall.DeskCallId == callId)
             {
+                _mediaCallId = callId;
                 if (_selectedId != callId) Open(callId, LiveCall.DeskSession ?? new CallSession(callId), waiting: false);
                 ShowDetail();
                 return true;
@@ -639,7 +644,7 @@ public sealed partial class CallCenterPage : Page
         ToolTipService.SetToolTip(SpamButton, s[c.IsSpam ? "notSpam" : "callMarkSpamTip"]);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SpamButton, s[c.IsSpam ? "notSpam" : "markSpam"]);
         SpamButton.IsEnabled = !_markingSpam;
-        var onCall = _onCallId == c.Id || (c.State is "active" && c.AssignedAgentId is { } agent && agent == Host.User?.Id);
+        var onCall = DeskRules.MayEnd(c, Host.User?.Id, _onCallId, LiveCall.HandedOn(c.Id) is not null);
         // Answered here and the line not caught up yet: End only, never Accept a second time.
         var canAnswer = waiting && _onCallId != c.Id;
         AcceptButton.Visibility = canAnswer ? Visibility.Visible : Visibility.Collapsed;
@@ -764,18 +769,31 @@ public sealed partial class CallCenterPage : Page
         PreviousRows.Children.Add(SkeletonLines(2));
         try
         {
-            if (_recent.Count == 0) _recent = await Host.Api.CallHistoryAsync(ws.Id, 100);
+            // Read again for every call picked: the visitor may have called since the last read.
+            // The log on show is kept fresh by its own poll, and is used as it is.
+            var log = _recent;
+            var fresh = _showHistory && log.Count > 0;
+            if (!fresh)
+            {
+                try
+                {
+                    log = await Host.Api.CallHistoryAsync(ws.Id, 100);
+                    fresh = true;
+                    if (!_showHistory) _recent = log;
+                }
+                catch (Exception e)
+                {
+                    Log.Error("previous calls", e);
+                }
+            }
             // Another call was picked meanwhile: its own load draws the list.
             if (_selectedId != call.Id) return;
             PreviousRows.Children.Clear();
-            var earlier = _recent.Where(c => c.Id != call.Id &&
-                    ((call.VisitorSessionId is { } v && c.VisitorSessionId == v) ||
-                     (call.VisitorEmail is { Length: > 0 } e && string.Equals(c.VisitorEmail, e, StringComparison.OrdinalIgnoreCase)) ||
-                     (call.VisitorPhone is { Length: > 0 } p && c.VisitorPhone == p)))
-                .Take(8).ToList();
+            var earlier = DeskRules.EarlierCalls(call, log);
             if (earlier.Count == 0)
             {
-                PreviousRows.Children.Add(Muted(s["ccFirstCall"]));
+                // An older copy can still show calls, but never says that this is the first one.
+                PreviousRows.Children.Add(Muted(fresh ? s["ccFirstCall"] : "—"));
                 return;
             }
             foreach (var c in earlier)
@@ -947,6 +965,12 @@ public sealed partial class CallCenterPage : Page
     private async void OnEnd(object sender, RoutedEventArgs e)
     {
         if (_selectedId is not { } id || Host.Workspace is not { } ws || _ending) return;
+        // Handed on a moment ago: ending it would end it for the colleague too.
+        if (LiveCall.HandedOn(id) is { } handed)
+        {
+            handed.HangUpOrLeave();
+            return;
+        }
         _ending = true;
         EndButton.IsEnabled = false;
         try
@@ -1003,6 +1027,29 @@ public sealed partial class CallCenterPage : Page
         }
     }
 
+    /// <summary>The call under way was handed to a colleague: it is theirs from now on, and the card shows no End.</summary>
+    private void OnCallChanged()
+    {
+        if (LiveCall.DeskCallId is not { } id || LiveCall.HandedOn(id) is null) return;
+        if (_onCallId == id) _onCallId = null;
+        if (EndButton.Visibility == Visibility.Visible) ShowReassigned(id);
+    }
+
+    /// <summary>
+    /// Out of a call, or it was handed on: the card's copy may still name this
+    /// operator, so it names nobody until the call is read again.
+    /// </summary>
+    private void ShowReassigned(string callId)
+    {
+        if (callId != _selectedId) return;
+        if (_selectedCall is { } c && c.Id == callId)
+        {
+            _selectedCall = c with { AssignedAgentId = null };
+            if (!_byId.ContainsKey(callId)) ShowCall(_selectedCall, waiting: false);
+        }
+        _detailPoller?.Kick();
+    }
+
     /// <summary>
     /// After the media window closes: wrap-up. The page stays where it is — the
     /// caller and the details in view — and the strip offers the notes box;
@@ -1026,7 +1073,7 @@ public sealed partial class CallCenterPage : Page
         DeskError.Message = s["ccWrapUpHint"];
         DeskError.ActionButton = addNote;
         DeskError.IsOpen = true;
-        _detailPoller?.Kick();
+        ShowReassigned(callId);
     }
 
     /// <summary>Add is there only for a note with something in it.</summary>
@@ -1155,7 +1202,7 @@ public sealed partial class CallCenterPage : Page
 
     private async void OnAddNote(object sender, RoutedEventArgs e)
     {
-        var text = NoteBox.Text.Trim();
+        var text = TypedText.Clean(NoteBox.Text);
         if (text.Length == 0 || _addingNote || _selectedId is not { } id || Host.Workspace is not { } ws) return;
         _addingNote = true;
         AddNoteButton.IsEnabled = false;

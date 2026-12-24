@@ -247,22 +247,55 @@ server/index.ts (Backend API process)
   (`POST /:workspaceId/tracked-keywords/:keywordId/check`), a synchronous
   vendor call: it is throttled to one check per keyword per hour, counted
   from the keyword's last check, and one at a time (429 `frequency_limit`
-  with `retryAfterSeconds`; audit 2026-11-04).
+  with `retryAfterSeconds`; audit 2026-11-04). A website also asks for no
+  more keywords by hand within an hour than its plan tracks.
+- **The clock is the keyword's, not its row's** (migration 390c). When a
+  keyword was last asked for is kept per workspace, host, keyword and device
+  in `seo_rank_check_times`, so a keyword (or its website) removed and added
+  again waits for the rest of the hour by hand and for the rest of the plan's
+  interval on the schedule.
+- **Only what the plan in force covers is checked.** Before each vendor call
+  the workspace's `seo` and `seo_rank_tracking` modules and its
+  `seo_rank_tracking_max_keywords` are read: without them nothing is asked,
+  and of a list longer than the plan's number the oldest keywords are checked.
+  The rest stay on the list and are looked at again a day later, so tracking
+  resumes with the plan. A plan that cannot be read is tried again an hour
+  later, without a vendor call.
+- **Market.** A keyword in Persian or Arabic script is checked for Iran in
+  Persian, any other for the United States in English.
 
 ### Cooldowns (enforced since 2026-11-04)
 
 The plan cooldowns are checked when a run is started, before any job is
 queued, and a run inside one is refused with 429 `frequency_limit` and
-`retryAfterSeconds` (`server/services/seo/cooldown.ts`). Each counts from the
-last run of its kind started for the same subject, whatever its outcome:
+`retryAfterSeconds`. The plan's number of open runs, the cooldown, the job and
+the run's row are one step in the database, one start at a time per workspace
+(`seo_run_start()`, migration 390c, called by `server/services/seo/startRun.ts`),
+so requests sent together start no more runs than one after another. Each
+cooldown counts from the last run of its kind started for the same subject,
+whatever its outcome (a website is its host: removed and added again it keeps
+the clock of its last run):
 `seo_crawl_frequency_hours` (a site's audits), `seo_backlinks_scan_frequency_hours`
 (a site's backlink scans), `seo_keywords_lookup_frequency_hours` (a site's
 keyword lookups), `seo_performance_audit_frequency_hours` (a crawl's
 performance audits), `seo_explorer_scan_frequency_hours` (a domain's last
 completed Site Explorer lookup) and `brand_radar_check_frequency_hours` (a workspace's AI
 and Web Brand Radar runs, each on its own; Brand Radar also never runs twice
-at once). A value of 0 or -1 waits for nothing. Until then only Site
-Explorer's was checked.
+at once). A value of 0 or -1 waits for nothing. Site Explorer's holds for its
+three lookups (backlinks, keywords, competing domains), each with its own
+clock per domain.
+
+### What the vendor's figures cover
+
+- Keyword lookups, Site Explorer's organic keywords and its competing domains
+  ask DataForSEO about Google in the United States in English
+  (`server/services/seo/keywords/providers/dataforseo.ts`), whatever the
+  keyword's language; the pages say so.
+- A backlink scan stores at most the plan's number of links. Only the total is
+  over every link the vendor knows; referring domains, dofollow and new links
+  are counted over the stored ones, and the pages say so when the two differ.
+- Only live links are asked for, so there is no figure for lost ones
+  (`lost_backlinks` stays empty).
 
 ## Known V1 limitations
 

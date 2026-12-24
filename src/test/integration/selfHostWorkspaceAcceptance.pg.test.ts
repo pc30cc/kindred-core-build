@@ -19,7 +19,7 @@
  * Proves, end to end: signup creates zero auth.users rows; the account/
  * workspace runtime contract that 039 ported to the self-host chain
  * actually works (provision-account, a second workspace via
- * create_workspace_atomic, GET /account no longer shadowed by
+ * create_workspace_within_limit, GET /account no longer shadowed by
  * GET /:workspaceId); and cross-user isolation holds throughout.
  *
  * Driven by TEST_DATABASE_URL (or the legacy CLEAN_INSTALL_DATABASE_URL) —
@@ -211,10 +211,10 @@ function makePgServiceClient(pg: PgTestClient) {
         await pg.query(`SELECT public.provision_account_on_signup($1)`, [args._user_id]);
         return { data: null, error: null };
       }
-      if (name === 'create_workspace_atomic') {
+      if (name === 'create_workspace_within_limit') {
         const r = await pg.query(
-          `SELECT public.create_workspace_atomic($1, $2, $3, $4) AS result`,
-          [args._account_id, args._name, args._slug, args._user_id],
+          `SELECT public.create_workspace_within_limit($1, $2, $3, $4) AS result`,
+          [args._account_id, args._name, args._user_id, args._max_workspaces],
         );
         return { data: r.rows[0].result, error: null };
       }
@@ -456,7 +456,7 @@ suite('Fresh self-host acceptance: signup -> verify -> session -> workspace boot
     expect(wsRes.status).toBe(200);
     expect(wsRes.json.workspaces?.map((w) => w.id)).toEqual([workspaceId]);
 
-    // 9. POST /api/workspaces creates a SECOND workspace via create_workspace_atomic
+    // 9. POST /api/workspaces creates a SECOND workspace via create_workspace_within_limit
     const secondRes = await call('POST', '/api/workspaces', {
       cookie,
       body: { accountId, name: 'Second Workspace' },
@@ -488,7 +488,7 @@ suite('Fresh self-host acceptance: signup -> verify -> session -> workspace boot
     expect(accRes.status).toBe(404);
 
     // Cannot create a workspace inside the owner's account —
-    // create_workspace_atomic's own is_account_member check rejects it.
+    // create_workspace_within_limit's own is_account_member check rejects it.
     const createRes = await call('POST', '/api/workspaces', {
       cookie: stranger.cookie,
       body: { accountId: ownerAccountId, name: 'Hostile Workspace' },

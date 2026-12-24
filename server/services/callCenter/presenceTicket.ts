@@ -8,14 +8,14 @@
  * had changed: the session and presence rows are written at most once a
  * minute anyway (SESSION_TOUCH_MS in services/widget/crossWidgetIdentity.ts).
  * After a full pass the response carries this ticket; while it is valid —
- * same workspace, same visitor cookie, same network, under 60 s old — the
+ * same workspace, same visitor, same network, under 60 s old — the
  * next bootstrap answers from it with no visitor query at all (one primary-key
  * read of the contact for an identified visitor's pre-fill).
  *
  * Stateless (HMAC), so it holds across processes and regions. It grants
  * nothing: it only lets the server skip work it would have found unchanged.
- * A browser without third-party cookies never sends it (and gets a new
- * visitor each page view anyway).
+ * A browser without third-party cookies never sends it: its visitor (the
+ * visitor credential, services/widget/visitorIdentity.ts) gets the full pass.
  */
 import crypto from 'crypto';
 import type { Request, Response } from 'express';

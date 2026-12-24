@@ -11,7 +11,7 @@ import { emitInvitationChanged } from '@/lib/call-invitations-events';
 import { emitCallEnded } from '@/lib/call-end-events';
 import { useGeoEnrichmentRealtime } from '@/hooks/useGeoEnrichmentRealtime';
 import { useVisitorPresenceForConversation } from '@/hooks/useVisitorPresence';
-import { conversationsApi, newClientMessageId } from '@/lib/conversations-api';
+import { conversationsApi, isAttachmentUnavailable, newClientMessageId } from '@/lib/conversations-api';
 import { useQueryClient } from '@tanstack/react-query';
 import { useIsGlobalAdmin } from '@/hooks/useAdmin';
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
@@ -472,7 +472,17 @@ export default function InboxPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deepLinkConvId]);
 
-  const { data: listedConversations, isLoading: isLoadingConvos, isPlaceholderData: isStaleConvos, isFetching: isFetchingConvos, isError: listFailed, refetch: readListAgain } = useConversations(
+  const {
+    data: listedConversations,
+    isLoading: isLoadingConvos,
+    isPlaceholderData: isStaleConvos,
+    isFetching: isFetchingConvos,
+    isError: listFailed,
+    refetch: readListAgain,
+    hasOlder: listHasOlder,
+    loadingOlder: listLoadingOlder,
+    loadOlder: loadOlderConversations,
+  } = useConversations(
     workspace?.id,
     filter === 'all' ? undefined : filter === 'resolved' ? 'resolved,closed' : filter,
     queue,
@@ -485,6 +495,8 @@ export default function InboxPage() {
       : { scope },
   );
   const conversations = listedConversations as InboxConversation[] | undefined;
+  // How many are listed; "+" while the list goes on past the pages read.
+  const listedCount = `${conversations?.length || 0}${listHasOlder ? '+' : ''}`;
   const linkHeld = !!linkedId && linkedId === selectedId;
   const { data: linkedRows, isPending: isLinkPending } = useLinkedConversation(workspace?.id, linkHeld ? linkedId : null);
   const rawSelected = conversations?.find((c) => c.id === selectedId)
@@ -1088,8 +1100,9 @@ export default function InboxPage() {
         // really exists — a failed send leaves the status untouched.
         postSendAction: action,
       });
+      const res = sent as { attachment_unavailable?: boolean; post_send?: { changed?: boolean; blocked?: string | null } } | null;
+      if (res?.attachment_unavailable) toast({ title: t('inbox.attachNotSent'), variant: 'destructive' });
       if (action === 'none') return;
-      const res = sent as { post_send?: { changed?: boolean; blocked?: string | null } } | null;
       // Status buckets changed → refresh tab counters immediately, and
       // tell the operator when the server refused the transition
       // (a newer customer message, or a failed provider delivery).
@@ -1108,7 +1121,10 @@ export default function InboxPage() {
         });
       }
     } catch (err) {
-      toastSendFailed(t, err, { lostFile: draft.restore() });
+      // The file is back ready to go again, or to be uploaded again when the
+      // server can no longer send it.
+      const lostFile = draft.restore(isAttachmentUnavailable(err) ? t('inbox.attachNotSent') : undefined);
+      toastSendFailed(t, err, { lostFile });
     }
   };
 
@@ -1492,7 +1508,7 @@ export default function InboxPage() {
               <Inbox data-inbox="list-icon" className="w-[18px] h-[18px] text-primary" />
               <h2 className="text-[15px] font-bold text-foreground">{t('inbox.title') || 'Inbox'}</h2>
               <span data-inbox="list-count" className="text-[11px] bg-primary/15 text-primary px-1.5 py-0.5 rounded-full font-semibold tabular-nums">
-                {conversations?.length || 0}
+                {listedCount}
               </span>
               {totalUnread > 0 && (
                 <span
@@ -1620,7 +1636,7 @@ export default function InboxPage() {
                 </>
               )}
               <span className="ms-auto text-[11px] bg-secondary text-foreground/70 px-1.5 py-0.5 rounded-full font-bold tabular-nums">
-                {conversations?.length || 0}
+                {listedCount}
               </span>
             </div>
           )}
@@ -2029,6 +2045,21 @@ export default function InboxPage() {
                 </div>
               );
             })
+          )}
+          {/* The list's further pages. Also under a search or a filter that
+              matches nothing yet: it looks through the rows read so far. */}
+          {listHasOlder && (
+            <div className="flex justify-center py-3" data-inbox="list-load-older">
+              <button
+                type="button"
+                className="rounded-full border border-border/60 bg-card px-3 py-1 text-xs text-muted-foreground hover:bg-secondary/60 disabled:opacity-60"
+                disabled={listLoadingOlder}
+                onClick={() => { void loadOlderConversations(); }}
+              >
+                {listLoadingOlder ? <Loader2 className="inline h-3 w-3 animate-spin" aria-hidden /> : null}
+                <span className={listLoadingOlder ? 'ms-1.5' : undefined}>{t('inbox.loadOlderConversations')}</span>
+              </button>
+            </div>
           )}
         </ScrollArea>
 

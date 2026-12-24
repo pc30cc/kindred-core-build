@@ -171,7 +171,7 @@ async function resolveBrand(id) {
     // correcting it, so a support link written once outlived the domain it
     // pointed at. It also appended `/contact` — a route this app has never
     // served. The server resolves the whole URL now (help centre if one is
-    // set, otherwise `<public>/help`, which is a real route), so there is one
+    // set, otherwise the panel's `/help`, a real route), so there is one
     // answer and no client invents its own path.
     const resolvedSupport = asLink(answer?.supportUrl);
     if (resolvedSupport && !allowed(resolvedSupport)) {

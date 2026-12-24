@@ -322,7 +322,9 @@ export function buildEventEnvelope(payload: OperatorEventPayload): ConversationE
  */
 export const WIDGET_EVENT_FIELDS: Readonly<Record<string, readonly string[]>> = {
   // handleServerCallEnded (public/widget/runtime.js): closes the call surface
-  // and writes "operator ended the call · 02:15" into the thread.
+  // of that call. Who ended it, when and after how long are for a page still
+  // running an older runtime.js, which wrote its own line from them; now the
+  // thread's line is the call_ended message.
   'call:ended': ['kind', 'call_session_id', 'ended_by', 'duration_seconds', 'ended_at'],
   // The reaction badge (runtime-late.js, Template 2): the message's new
   // counts `[{emoji, count, visitor}]` and the moment they were read (`at`,

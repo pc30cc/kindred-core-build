@@ -206,14 +206,17 @@ fun PrioritySheet(
 /**
  * Who the conversation goes to.
  *
- * A suspended member is SHOWN and refused rather than hidden: the operator
- * knows their colleague exists, and a list that quietly omits them reads as a
- * bug in the list rather than as a fact about the colleague.
+ * A colleague who is suspended, or whose seat the plan paused, is SHOWN and
+ * refused rather than hidden: the operator knows they exist, and a list that
+ * quietly omits them reads as a bug in the list rather than as a fact about the
+ * colleague. Staff are left out: chats are never theirs to receive.
  */
 @Composable
 fun TransferSheet(
     language: Language,
     members: List<WorkspaceMember>,
+    /** The signed-in operator, who may take the chat in any role. */
+    me: String?,
     currentAssignee: String?,
     onPick: (Assignee) -> Unit,
     onDismiss: () -> Unit,
@@ -227,7 +230,7 @@ fun TransferSheet(
                     onClick = { onPick(Assignee.Nobody); onDismiss() },
                 )
             }
-            items(members, key = { it.id }) { member ->
+            items(members.filter { it.answersChats(me) }, key = { it.id }) { member ->
                 val usable = member.canReceiveWork
                 Row(
                     Modifier

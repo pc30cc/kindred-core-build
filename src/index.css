@@ -522,13 +522,10 @@ html[lang="en"] * {
 }
 
 /* ─────────────────────────────────────────────────────────────────────
-   Call video orientation. Match the chat widget call stage correction:
-   both local and remote streams are flipped once so camera output is
-   displayed in the expected direction across visitor/operator surfaces.
+   Call video orientation. In the panel both local and remote streams are
+   flipped once at presentation. The visitor's widgets flip only the
+   visitor's own picture, never the operator's.
    ───────────────────────────────────────────────────────────────────── */
-/* Camera streams match the production chat widget correction: every camera
-   video is flipped once at presentation so the captured image appears real
-   across both visitor and operator call surfaces. */
 .call-video-remote,
 [data-remote-video],
 [data-remote-video] video {

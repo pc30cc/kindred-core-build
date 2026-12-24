@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   planModules: { call_center: true } as Record<string, boolean>,
   planReady: true,
   patches: [] as Array<Record<string, unknown>>,
+  toasts: [] as string[],
 }));
 
 vi.mock('@/hooks/useWorkspace', () => ({
@@ -52,9 +53,9 @@ vi.mock('@/hooks/useEntitlements', () => ({
   }),
 }));
 vi.mock('@/lib/call-center-api', () => ({
-  callCenterApi: { getAgentStatus: async () => ({ agents: [] }), updateAgentStatus: async () => ({}) },
+  callCenterApi: { getAgentStatus: async () => ({ agents: [] }), updateAgentStatus: async () => { throw new Error('forbidden'); } },
 }));
-vi.mock('@/hooks/use-toast', () => ({ toast: () => {} }));
+vi.mock('@/hooks/use-toast', () => ({ toast: (t: { title: string }) => { state.toasts.push(t.title); } }));
 // The plan gate around the module is tested with the gate; here the plan allows it.
 vi.mock('@/components/plan/PlanLockedOverlay', () => ({ PlanLockedOverlay: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 
@@ -86,6 +87,7 @@ afterEach(() => {
   state.planModules = { call_center: true };
   state.planReady = true;
   state.patches = [];
+  state.toasts = [];
 });
 
 describe('the call center switch in the masthead', () => {
@@ -130,6 +132,15 @@ describe('the call center switch in the masthead', () => {
     state.caps = { ...state.caps, platform_enabled: false };
     mount();
     expect(masterSwitch()).toBeDisabled();
+  });
+});
+
+describe('the operator\'s own status in the masthead', () => {
+  it('says so when the server refuses the change', async () => {
+    mount();
+    fireEvent.keyDown(screen.getByRole('button', { name: fa.callCenter.layout.presence.setAvailable }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: fa.callCenter.layout.presence.available }));
+    await waitFor(() => expect(state.toasts).toEqual([fa.callCenter.layout.presence.failed]));
   });
 });
 

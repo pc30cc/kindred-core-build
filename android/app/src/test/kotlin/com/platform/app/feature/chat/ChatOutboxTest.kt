@@ -1,7 +1,10 @@
 package com.platform.app.feature.chat
 
+import com.platform.app.core.Diag
+import com.platform.app.core.cache.CacheRetention
 import com.platform.app.core.cache.CacheScope
 import com.platform.app.core.cache.MemoryCacheStore
+import com.platform.app.core.model.InboxFilter
 import com.platform.app.core.model.Message
 import com.platform.app.core.model.SenderType
 import com.platform.app.core.net.ApiError
@@ -59,6 +62,23 @@ class ChatOutboxTest {
         chat.open("c-1", "ws-1")
         testScheduler.advanceUntilIdle()
 
+        assertEquals(3, messages(chat).size)
+    }
+
+    /** A notification tap: the chat is opened before the cache has its row. */
+    @Test
+    fun `a chat opened before its row was cached keeps its transcript through the daily cleanup`() = runTest(dispatcher) {
+        api.seed("c-1", 3)
+        api.put(InboxFilter.OPEN, api.row("c-1"))
+        val chat = model()
+        chat.open("c-1", "ws-1")
+        testScheduler.advanceUntilIdle()
+        assertEquals(3, messages(chat).size)
+
+        CacheRetention(store, clock = { api.now }, diag = Diag.Silent).run()
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(api.now, store.threadWeights().single().openedAt)
         assertEquals(3, messages(chat).size)
     }
 

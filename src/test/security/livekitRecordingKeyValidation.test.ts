@@ -64,7 +64,7 @@ vi.mock('../../../server/supabase.js', () => ({
 
 vi.mock('../../../server/services/recordings/recordingRetention.js', () => ({
   resolveEffectiveRecordingRetentionDays: async () => ({ days: 30, source: 'platform_default' }),
-  computeRetentionExpiresAt: (createdAtIso: string) => new Date(new Date(createdAtIso).getTime() + 30 * 86400_000).toISOString(),
+  retentionStamp: (createdAtIso: string) => ({ retention_policy: '30d', retention_expires_at: new Date(new Date(createdAtIso).getTime() + 30 * 86400_000).toISOString() }),
 }));
 vi.mock('../../../server/services/storage/index.js', () => ({
   resolveStorageConfig: async () => ({ provider: 'local' }),

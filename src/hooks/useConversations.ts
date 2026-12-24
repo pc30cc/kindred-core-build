@@ -44,17 +44,124 @@ export interface InboxExtraFilter {
   scope?: 'mine' | 'all';
 }
 
+export type InboxListRow = Conversation & {
+  contacts: {
+    name: string | null;
+    email: string | null;
+    avatar_url: string | null;
+    visitor_code: string | null;
+    metadata: Record<string, unknown> | null;
+    /**
+     * Over the plan's contact limit (phase 4, D4): the server sent it
+     * redacted. The chat stays usable; the contact's details and its
+     * page are not offered.
+     */
+    locked?: boolean;
+  } | null;
+  /**
+   * Older than the plan's chat retention (phase 4): listed without its
+   * content; it cannot be opened, answered or changed. A message from
+   * the visitor reopens it.
+   */
+  locked_by_retention?: boolean;
+  /** The plan's data_retention_days, on a locked row. */
+  retention_days?: number | null;
+  last_visitor_message?: { body: string; created_at: string; seen_at: string | null } | null;
+  last_message?: { body: string; created_at: string; sender_type: string } | null;
+  unread_count?: number;
+  visitor_os?: string | null;
+  visitor_device?: string | null;
+  visitor_country_code?: string | null;
+  visitor_country_name?: string | null;
+  visitor_network?: VisitorNetworkProfile | null;
+};
+
+/** Where the list's next page starts, as GET /api/conversations gave it (null: the end). */
+export type InboxListCursor = { before: string; before_id: string };
+
+interface InboxListArgs {
+  workspaceId: string;
+  queue: InboxQueue;
+  status?: string;
+  needsHuman: boolean;
+  assignedToMe: string | null;
+  scope: 'mine' | 'all';
+}
+
+/** One page of the list with its visitors' network profiles, newest activity first. */
+async function readListPage(a: InboxListArgs, before: InboxListCursor | null): Promise<{ rows: InboxListRow[]; older: InboxListCursor | null }> {
+  // List + queue filtering + message enrichment (last message, last visitor
+  // message, unread count) + the "unanswered AI-intro thread" exclusion are
+  // all computed server-side: GET /api/conversations in
+  // server/routes/conversations.ts.
+  const page = await conversationsApi.list({
+    workspace_id: a.workspaceId,
+    queue: a.queue,
+    status: a.status,
+    needsHuman: a.needsHuman,
+    assignedToMe: a.assignedToMe,
+    scope: a.scope,
+    ...(before ? { before } : {}),
+  });
+  const convos = page.conversations as InboxListRow[];
+
+  // Enrich with the visitor's network profile (geo + IP + device).
+  //
+  // This goes through the canonical server resolver
+  // (services/visitors/networkProfile.ts) in ONE batched request — the
+  // browser no longer reads `visitor_sessions` directly, so the IP
+  // privacy / entitlement decision is never made client-side, and Inbox
+  // can't disagree with Visitors or the Call Center.
+  //
+  // The server keys each conversation off its OWN `visitor_session_id`
+  // (the contact's newest session is only a legacy fallback), so a
+  // returning visitor no longer makes older threads show the newest
+  // visit's country.
+  await addVisitorNetwork(a.workspaceId, convos);
+
+  // An older server sends no `older`: what it answers is the list.
+  return { rows: convos, older: page.older ?? null };
+}
+
+/** The pages held: how many were read, and where the next one starts. */
+interface InboxListPages { pages: number; older: InboxListCursor | null }
+
+/** Next to the list ('conversations' entries hold its rows, a flat array). */
+export const inboxListPagesKey = (listKey: readonly unknown[]) => ['conversations-pages', ...listKey.slice(1)];
+
+/**
+ * A further page after the rows held, one row per id: the page's copy is the
+ * newer read. Newest activity first, as the server orders the list (a row a
+ * push added past the end of the pages held keeps its place).
+ */
+export function appendListPage<T extends { id: string; updated_at?: string | null }>(held: T[], page: T[]): T[] {
+  const inPage = new Set(page.map((r) => r.id));
+  const at = new Map<string, number>();
+  const rows = [...held.filter((r) => !inPage.has(r.id)), ...page];
+  for (const r of rows) at.set(r.id, Date.parse(String(r.updated_at ?? '')) || 0);
+  return rows.sort((x, y) => at.get(y.id)! - at.get(x.id)!);
+}
+
+/**
+ * The Inbox list. The server answers it a page at a time (its cap on one
+ * read, 1000 rows): `loadOlder()` adds the next page while `hasOlder`, and
+ * every later read of the list reads as many pages as were loaded, so a
+ * refetch never takes them away again.
+ */
 export function useConversations(
   workspaceId: string | undefined,
   status?: string,
   queue: InboxQueue = 'main',
   extra: InboxExtraFilter = {},
 ) {
+  const qc = useQueryClient();
   const needsHuman = !!extra.needsHuman;
   const assignedToMe = extra.assignedToMe || null;
   const scope = extra.scope ?? 'mine';
   const queryKey = ['conversations', workspaceId, queue, status, needsHuman, assignedToMe, scope];
-  return useQuery({
+  const pagesKey = inboxListPagesKey(queryKey);
+  const args: InboxListArgs = { workspaceId: workspaceId!, queue, status, needsHuman, assignedToMe, scope };
+  const { data, isLoading, isPending, isPlaceholderData, isFetching, isError, error, refetch } = useQuery({
     queryKey,
     // Tab switching must feel instant: keep showing the previous tab's rows
     // while the new one loads instead of flashing the skeleton, and treat
@@ -65,70 +172,72 @@ export function useConversations(
     gcTime: 5 * 60_000,
     refetchOnWindowFocus: false,
     queryFn: async () => {
-      // List + queue filtering + message enrichment (last message, last
-      // visitor message, unread count) + the "unanswered AI-intro thread"
-      // exclusion are all computed server-side now — see GET
-      // /api/conversations in server/routes/conversations.ts. Direct
-      // supabase.from('conversations') relied on RLS scoped to auth.uid(),
-      // which is NULL without a Supabase Auth session.
-      const { conversations } = await conversationsApi.list({
-        workspace_id: workspaceId!,
-        queue,
-        status,
-        needsHuman,
-        assignedToMe,
-        scope,
-      });
-      const convos = conversations as (Conversation & {
-        contacts: {
-          name: string | null;
-          email: string | null;
-          avatar_url: string | null;
-          visitor_code: string | null;
-          metadata: Record<string, unknown> | null;
-          /**
-           * Over the plan's contact limit (phase 4, D4): the server sent it
-           * redacted. The chat stays usable; the contact's details and its
-           * page are not offered.
-           */
-          locked?: boolean;
-        } | null;
-        /**
-         * Older than the plan's chat retention (phase 4): listed without its
-         * content; it cannot be opened, answered or changed. A message from
-         * the visitor reopens it.
-         */
-        locked_by_retention?: boolean;
-        /** The plan's data_retention_days, on a locked row. */
-        retention_days?: number | null;
-        last_visitor_message?: { body: string; created_at: string; seen_at: string | null } | null;
-        last_message?: { body: string; created_at: string; sender_type: string } | null;
-        unread_count?: number;
-        visitor_os?: string | null;
-        visitor_device?: string | null;
-        visitor_country_code?: string | null;
-        visitor_country_name?: string | null;
-        visitor_network?: VisitorNetworkProfile | null;
-      })[];
-
-      // Enrich with the visitor's network profile (geo + IP + device).
-      //
-      // This goes through the canonical server resolver
-      // (services/visitors/networkProfile.ts) in ONE batched request — the
-      // browser no longer reads `visitor_sessions` directly, so the IP
-      // privacy / entitlement decision is never made client-side, and Inbox
-      // can't disagree with Visitors or the Call Center.
-      //
-      // The server keys each conversation off its OWN `visitor_session_id`
-      // (the contact's newest session is only a legacy fallback), so a
-      // returning visitor no longer makes older threads show the newest
-      // visit's country.
-      await addVisitorNetwork(workspaceId!, convos);
-
-      return convos;
+      const asked = qc.getQueryData<InboxListPages>(pagesKey);
+      let { rows, older } = await readListPage(args, null);
+      let pages = 1;
+      while (older && pages < (asked?.pages ?? 1)) {
+        const next = await readListPage(args, older);
+        rows = appendListPage(rows, next.rows);
+        older = next.older;
+        pages += 1;
+      }
+      // A page added meanwhile (loadOlder below) stopped this read: its rows
+      // are dropped, and so is what it says about the pages.
+      if (qc.getQueryData<InboxListPages>(pagesKey) === asked) qc.setQueryData<InboxListPages>(pagesKey, { pages, older });
+      return rows;
     },
     enabled: !!workspaceId,
   });
+  // Observed, so it lives as long as the list does.
+  const { data: held } = useQuery<InboxListPages | null>({
+    queryKey: pagesKey,
+    queryFn: () => qc.getQueryData<InboxListPages>(pagesKey) ?? null,
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: 5 * 60_000,
+  });
+  // Per list: a page still loading for the tab left behind never blocks this one.
+  const listId = JSON.stringify(queryKey);
+  const [loadingFor, setLoadingFor] = useState<string | null>(null);
+  const busy = useRef(new Set<string>());
+  const loadOlder = async (): Promise<void> => {
+    if (!workspaceId || busy.current.has(listId)) return;
+    busy.current.add(listId);
+    setLoadingFor(listId);
+    try {
+      // A page can hold nothing this list shows (the server leaves some rows
+      // out after reading them): it is read past, a few pages at most.
+      for (let hop = 0; hop < 5; hop++) {
+        const from = qc.getQueryData<InboxListPages>(pagesKey);
+        if (!from?.older) return;
+        const page = await readListPage(args, from.older);
+        // A refresh still out was asked for the pages held before this one
+        // and would take it away: it is stopped, and asked again after.
+        const refreshing = qc.isFetching({ queryKey, exact: true }) > 0;
+        if (refreshing) await qc.cancelQueries({ queryKey, exact: true });
+        const now = qc.getQueryData<InboxListPages>(pagesKey);
+        // The list was read again meanwhile and ends elsewhere now: this page
+        // no longer follows it, the one after its new end is read instead.
+        const follows = now?.older?.before === from.older.before && now?.older?.before_id === from.older.before_id;
+        if (follows) {
+          qc.setQueryData<InboxListRow[]>(queryKey, (rows) => appendListPage(rows ?? [], page.rows));
+          qc.setQueryData<InboxListPages>(pagesKey, { pages: now.pages + 1, older: page.older });
+        }
+        if (refreshing) void qc.invalidateQueries({ queryKey, exact: true });
+        if (follows && page.rows.length > 0) return;
+      }
+    } catch (err) {
+      console.warn('[conversations] further page failed', err);
+    } finally {
+      busy.current.delete(listId);
+      setLoadingFor((now) => (now === listId ? null : now));
+    }
+  };
+  return {
+    data, isLoading, isPending, isPlaceholderData, isFetching, isError, error, refetch,
+    // Only next to its own rows, not under another tab's still on screen.
+    hasOlder: !!held?.older && !!data && !isPlaceholderData, loadingOlder: loadingFor === listId, loadOlder,
+  };
 }
 
 /**

@@ -118,6 +118,8 @@ describe('what the visitor channel may carry is what the widget reads', () => {
     const reads = new Set([...body.matchAll(/payload\.([a-z_]+)/g)].map((m) => m[1]));
     // `call_id` is an older name of call_session_id the handler still accepts; nothing publishes it.
     reads.delete('call_id');
+    // Read by a runtime.js from before the call's line was the server's message alone (a page still open on it).
+    for (const older of ['ended_by', 'duration_seconds', 'ended_at']) reads.add(older);
     expect(new Set(WIDGET_EVENT_FIELDS['call:ended'].filter((f) => f !== 'kind'))).toEqual(reads);
   });
 

@@ -45,7 +45,7 @@ final class PresenceService {
 
     func kick() { team?.kick() }
 
-    /// A key, a click or the window coming forward: the operator is at the desk.
+    /// A key, a click, the pointer or the app coming forward: the operator is at the desk.
     func noteInteraction() { interacted = true }
 
     func setInvisible(_ invisible: Bool) async throws {
@@ -103,10 +103,8 @@ final class PresenceService {
 final class CallQueueWatcher {
     @ObservationIgnored private unowned let app: AppModel
     @ObservationIgnored private let workspaceId: String
-    @ObservationIgnored private var known = Set<String>()
+    @ObservationIgnored private var rules = CallLineRules()
     @ObservationIgnored private var poller: Poller?
-    @ObservationIgnored private var primed = false
-    @ObservationIgnored private var disabled = false
     @ObservationIgnored private var polls = 0
 
     /// The waiting line, newest poll; the call center page reads it too.
@@ -133,13 +131,12 @@ final class CallQueueWatcher {
     func kick() { poller?.kick() }
 
     private func poll() async throws {
-        guard !disabled else { return }
+        guard rules.mayAsk() else { return }
         // The desk is off (the plan still loading, or the platform switched calls off):
         // nothing waits, and whatever is waiting when it comes back is learnt, not rung.
         guard app.plan.callCenter else {
             if !queue.isEmpty { queue = [] }
-            known = []
-            primed = false
+            rules.reset()
             // A call ringing when the desk went away rings no more.
             app.syncRinging()
             return
@@ -148,9 +145,9 @@ final class CallQueueWatcher {
         do {
             list = try await app.api.callQueue(workspaceId: workspaceId)
         } catch let e as ApiError where e.status == 403 || e.status == 404 {
-            // No call center on this plan or for this role: stop asking.
-            Log.write("[calls] queue unavailable (\(e.status ?? 0)), watcher off")
-            disabled = true
+            // Not for this member now: asked again in a minute, not every 4 seconds.
+            Log.write("[calls] queue unavailable (\(e.status ?? 0)), paused")
+            rules.refused()
             queue = []
             app.syncRinging()
             return
@@ -169,21 +166,18 @@ final class CallQueueWatcher {
         }
         // Stopped while the line was being read: no ringing for a workspace that is gone.
         guard !Task.isCancelled, app.workspace?.id == workspaceId else { return }
-        let fresh = list.filter { !known.contains($0.callSessionId) }
-        known = Set(list.map(\.callSessionId))
+        let first = rules.isFirstLook
+        let ringing = Set(rules.fresh(list.map(\.callSessionId)))
+        let fresh = list.filter { ringing.contains($0.callSessionId) }
         queue = list
         app.syncRinging()
         // The first poll only learns what is already waiting, as the web desk does.
-        if primed {
-            for f in fresh {
-                Log.write("[calls] ringing \(f.callSessionId)")
-                onRinging?(f)
-            }
-            if let first = fresh.first { announce(first) }
-        } else {
-            Log.write("[calls] watching queue, \(list.count) waiting")
+        if first { Log.write("[calls] watching queue, \(list.count) waiting") }
+        for f in fresh {
+            Log.write("[calls] ringing \(f.callSessionId)")
+            onRinging?(f)
         }
-        primed = true
+        if let next = fresh.first { announce(next) }
     }
 
     private func announce(_ entry: QueueEntry) {
@@ -246,6 +240,10 @@ final class BackgroundNotifier {
     func kick() { poller?.kick() }
 
     private func tick() async throws {
+        guard app.plan.canUseInbox else {
+            onUnread?(0)
+            return
+        }
         // The inbox reads the same queue: asked at about the same time, one request serves both.
         guard let lists = app.lists, lists.workspaceId == workspaceId else { return }
         let open = try await lists.fetch(.open)

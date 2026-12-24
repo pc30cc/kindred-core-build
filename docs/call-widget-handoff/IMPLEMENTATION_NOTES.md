@@ -424,11 +424,50 @@ below are ones the shipped clients already handle):
   minted: of two operators accepting at once, one gets it, the other `409 call_already_accepted`. `/assign` and
   `/transfer` of a call another operator holds need an elevated role, as a takeover does.
 - `/api/calls/:id/*` on a call-centre call follows the console's rule (`services/callCenter/callOwnership.ts`): an
-  operator role, and the call held by the caller (or offered to them, or an elevated role). `/token` is always the
-  caller's own: `participant_id` is ignored, `participant_type: 'visitor'` is refused (`403 visitor_token_not_allowed`),
-  and a call that is over answers `409 call_not_active`. `/recording/stop` stops only an egress of that call.
+  operator role, and the call held by the caller (or offered to them, or handed over by them and not taken yet, or an
+  elevated role). `/token` is always the caller's own: `participant_id` is ignored, `participant_type: 'visitor'` is
+  refused (`403 visitor_token_not_allowed`), and a call that is over answers `409 call_not_active`. `/recording/stop`
+  stops only an egress of that call.
 - `call_center_agent_presence.active_call_count` is set from the call-centre calls the operator holds (ringing,
   connecting, active) on every accept, end, reject, cancel, transfer and `room_finished`, instead of counted up and down.
+- Round robin takes turns in the order of the operators' priority, then id. A department's last pick is in
+  `cc_routing_state`; for a call without a department it is on the newest queue entry the rotation picked for
+  (`metadata.round_robin_pick`). The turn goes on after the last one picked even when they went away since.
+- A call routed to one operator (round robin, least busy, `/assign`) and not answered yet only rings for them: any
+  operator may answer it (recorded as `call_assigned_on_accept`), and past the offer time
+  (`queue_offer_timeout_seconds`, 25 s by default) the queue ticker makes it everyone's and rings every other available
+  phone (`routing.ts passOnUnansweredPicks`; the event is `call_routed` with `reason: pick_unanswered`). An answered call
+  is its operator's: only an elevated role takes it over.
+- A call in progress handed over (`/transfer`, or `/assign` to someone) goes back in the line for whoever it went to:
+  its queue entry is `offered` (one operator) or `queued` (the whole team), with `accepted_at` kept, which tells it from
+  a new call: the ticker neither offers it, nor passes it on, nor misses it, and it counts among the active calls, not
+  the waiting ones. `GET /queue` answers it in the additive `handed_over` for the operator it was given to by name, and
+  in `queue` for everyone but the one who handed it over when it went to a department nobody was picked in; then every
+  other available phone rings too. A department's pick is never the operator handing the call over. Answering it is an
+  ordinary accept. Until someone does, the operator who handed it to the team may still end it. The end of a call, by
+  whatever way, takes its entry out of the line (`callStateGuards.ts closeQueueEntryOfEndedCall`), and `GET /queue`
+  never lists a call that is over.
+- The callback actions (`/callbacks/:id/assign`, `complete`, `cancel`) are compare-and-sets too: assign from `requested`
+  or `scheduled`, complete and cancel from any open state. A colleague who got there first is `409
+  callback_already_handled` (with the `status` it is in now), an unknown id 404, a save that failed 500; the same action
+  again by the same operator is `ok`.
+- The overview's "today" and "missed today" count from midnight in the workspace's zone: the one of its call hours
+  (`business_hours.timezone`), else the edition's default (Tehran, UTC) (`services/callCenter/callDay.ts`).
+- `/reject` (Decline) is for a call nobody has answered (`pending`, `ringing`); one in progress goes on and answers
+  `409 call_already_accepted`. A declined call's room closes with it.
+- Recording (`services/callCenter/recording.ts`) follows every switch above it: the platform's and the workspace's
+  call center switch, the plan (`voice_video` and `call_recording`), and the Voice & Video recording switches (Super
+  Admin's and the workspace's). Starting and stopping one follow the call's ownership, as joining its room does.
+- A call has one recording at a time (`services/calls/recordingStart.ts`): a start claims it, and one that finds it
+  `pending` or `recording` answers 200 with `idempotent: true` and starts nothing (`recording_id_masked` is null until
+  the id is known); `finalizing` is `409 recording_finalizing`. A stop that failed (`502 recording_stop_failed`) leaves
+  the state as it was, so it can be asked again.
+- Who answers calls is `services/callCenter/operators.ts`: an operator role, not suspended, seat not paused by the plan.
+  Routing, the phones' ring, assign, transfer (`404 agent_not_found`), the desk's list and `bootstrap.presence` follow
+  it; suspending a member also sets their call center status to `offline`. A call can be handed by name to any of them,
+  whatever department it is in; only a request naming both an operator and a department asks for one who takes its calls.
+- Two members hidden from each other (`services/teamVisibility.ts`) are left out of each other's desk lists, and
+  neither can hand the other a call by name (`404 agent_not_found`). `agent_status_changed` names nobody.
 
 ## Sites the call widget runs on (owner, 2026-11-28)
 

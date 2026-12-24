@@ -87,9 +87,10 @@ export function useCreateContact(workspaceId: string | undefined) {
       // self-hosted server enforces max_contacts via requireLimit.
       return await contactsApi.create({
         workspace_id: workspaceId!,
-        email: contact.email ?? null,
-        name: contact.name ?? null,
-        phone: contact.phone ?? null,
+        // A field left empty is no value: the server refuses '' as an e-mail.
+        email: contact.email?.trim() || null,
+        name: contact.name?.trim() || null,
+        phone: contact.phone?.trim() || null,
         // No avatar field: a contact avatar is only ever stored by an
         // ingest path, which writes its canonical storage key.
         tags: contact.tags ?? [],
@@ -105,9 +106,10 @@ export function useBulkCreateContacts(workspaceId: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (contacts: Partial<Contact>[]) => {
-      if (!contacts.length) return { inserted: 0 };
+      if (!contacts.length) return { inserted: 0, duplicates: 0 };
       // Canonical TS-first chokepoint: POST /api/contacts/bulk
-      // enforces max_contacts as all-or-nothing per batch.
+      // enforces max_contacts as all-or-nothing per batch, and leaves out
+      // the people the workspace already has.
       const result = await contactsApi.bulkCreate(
         workspaceId!,
         contacts.map((c) => ({
@@ -119,7 +121,7 @@ export function useBulkCreateContacts(workspaceId: string | undefined) {
           metadata: c.metadata ?? {},
         })),
       );
-      return { inserted: result.inserted };
+      return { inserted: result.inserted, duplicates: result.skipped_duplicates };
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['contacts', workspaceId] }),
   });
@@ -144,10 +146,21 @@ export function useDeleteContact() {
   });
 }
 
+/** The most ids POST /api/contacts/bulk-delete takes in one call. */
+const BULK_DELETE_MAX = 1000;
+
 export function useBulkDeleteContacts() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (ids: string[]) => contactsApi.bulkDelete(ids),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['contacts'] }),
+    mutationFn: async (ids: string[]) => {
+      let deleted = 0;
+      for (let i = 0; i < ids.length; i += BULK_DELETE_MAX) {
+        deleted += (await contactsApi.bulkDelete(ids.slice(i, i + BULK_DELETE_MAX))).deleted;
+      }
+      return { deleted };
+    },
+    // Also after a failure: groups before it may be gone, and a contact a
+    // colleague deleted meanwhile leaves the list (and with it the selection).
+    onSettled: () => qc.invalidateQueries({ queryKey: ['contacts'] }),
   });
 }

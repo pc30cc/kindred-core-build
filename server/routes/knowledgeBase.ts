@@ -270,6 +270,13 @@ export function countArticleFeedback(
   return counts;
 }
 
+/** Articles of one page of the list. */
+const ARTICLES_PAGE = 500;
+
+/**
+ * One page of the articles, the last edited first, from `offset` (0) on.
+ * `has_more` says whether older ones follow.
+ */
 knowledgeBaseRouter.get('/articles', async (req: Request, res: Response) => {
   const g = await guard(req, res, workspaceIdOf(req));
   if (!g) return;
@@ -279,13 +286,16 @@ knowledgeBaseRouter.get('/articles', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'invalid_status' });
   }
   const search = typeof req.query.search === 'string' ? req.query.search.slice(0, 200) : undefined;
+  const offset = /^\d{1,9}$/.test(String(req.query.offset ?? '')) ? Number(req.query.offset) : 0;
 
   let q = getServiceClient(g.config)
     .from('knowledge_base_articles')
     .select('*, knowledge_base_categories(name, slug)')
     .eq('workspace_id', g.workspaceId)
     .order('updated_at', { ascending: false })
-    .limit(500);
+    .order('id', { ascending: false })
+    // One more than the page: whether another follows.
+    .range(offset, offset + ARTICLES_PAGE);
   if (locale) q = q.eq('locale', locale);
   if (status && status !== 'all') q = q.eq('status', status);
   if (search) q = q.ilike('title', `%${search}%`);
@@ -298,7 +308,8 @@ knowledgeBaseRouter.get('/articles', async (req: Request, res: Response) => {
     locked?: boolean;
     feedback?: ArticleFeedbackCounts;
   };
-  const articles = (data ?? []) as ListedArticle[];
+  const rows = (data ?? []) as ListedArticle[];
+  const articles = rows.slice(0, ARTICLES_PAGE);
 
   // Simple billing phase 4: an article over the plan's max_kb_articles is
   // listed (the owner still sees, exports and can delete it) but marked
@@ -328,7 +339,28 @@ knowledgeBaseRouter.get('/articles', async (req: Request, res: Response) => {
     }
   }
 
-  return res.json({ articles });
+  return res.json({ articles, has_more: rows.length > ARTICLES_PAGE });
+});
+
+/** One article, for the editor: whatever its place in the list. */
+knowledgeBaseRouter.get('/articles/:articleId', async (req: Request, res: Response) => {
+  const g = await guard(req, res, workspaceIdOf(req));
+  if (!g) return;
+  const articleId = String(req.params.articleId);
+  if (!UUID_RE.test(articleId)) return res.status(400).json({ error: 'invalid_id' });
+  const [{ data, error }, kbLock] = await Promise.all([
+    getServiceClient(g.config)
+      .from('knowledge_base_articles')
+      .select('*, knowledge_base_categories(name, slug)')
+      .eq('id', articleId)
+      .eq('workspace_id', g.workspaceId)
+      .maybeSingle(),
+    resolveKbLock(g.config, g.workspaceId),
+  ]);
+  if (error) return res.status(500).json({ error: 'query_failed' });
+  if (!data) return res.status(404).json({ error: 'not_found' });
+  const article = data as { id: string; created_at: string | null };
+  return res.json({ article: { ...article, locked: isKbArticleLocked(kbLock, article) } });
 });
 
 knowledgeBaseRouter.post('/articles', async (req: Request, res: Response) => {

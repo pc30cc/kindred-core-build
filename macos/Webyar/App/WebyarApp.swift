@@ -46,6 +46,7 @@ extension View {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let app: AppModel
+    private var activity: Any?
 
     override init() {
         // The columns start at their designed widths each launch: a width
@@ -65,10 +66,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if LoginItem.launchedAtLogin && app.showsMenuBarItem {
             NSApp.windows.forEach { $0.orderOut(nil) }
         }
+        watchActivity()
         #if DEBUG
         DebugTools.start(app: app)
         #endif
         Task { await app.start() }
+    }
+
+    /// A key, a click, a scroll or the pointer in any of the app's windows (a call's own and Settings
+    /// included) says the operator is at the desk. Each event goes on its way untouched.
+    private func watchActivity() {
+        let app = self.app
+        let events: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .mouseMoved]
+        activity = NSEvent.addLocalMonitorForEvents(matching: events) { event in
+            MainActor.assumeIsolated { app.noteInteraction() }
+            return event
+        }
     }
 
     /// Without a menu bar item to live in, closing the window quits.
@@ -132,7 +145,7 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button(app.strings["menuOpenInbox"]) {
                 openWindow(id: "main")
-                app.route = .inbox(.open)
+                app.route = Route.home(app.plan)
             }
             .keyboardShortcut("0", modifiers: .command)
         }
@@ -142,9 +155,9 @@ struct AppCommands: Commands {
             }
         }
         CommandMenu(app.strings["tabInbox"]) {
-            Button(app.strings["navInboxOpen"]) { app.route = .inbox(.open) }.keyboardShortcut("1", modifiers: .command)
-            Button(app.strings["navInboxPending"]) { app.route = .inbox(.pending) }.keyboardShortcut("2", modifiers: .command)
-            Button(app.strings["navInboxResolved"]) { app.route = .inbox(.resolved) }.keyboardShortcut("3", modifiers: .command)
+            Button(app.strings["navInboxOpen"]) { app.route = .inbox(.open) }.keyboardShortcut("1", modifiers: .command).disabled(!app.plan.canUseInbox)
+            Button(app.strings["navInboxPending"]) { app.route = .inbox(.pending) }.keyboardShortcut("2", modifiers: .command).disabled(!app.plan.canUseInbox)
+            Button(app.strings["navInboxResolved"]) { app.route = .inbox(.resolved) }.keyboardShortcut("3", modifiers: .command).disabled(!app.plan.canUseInbox)
             Divider()
             Button(app.strings["tabContacts"]) { app.route = .contacts }.keyboardShortcut("4", modifiers: .command).disabled(!app.plan.contacts)
             Button(app.strings["navVisitors"]) { app.route = .visitors }.keyboardShortcut("5", modifiers: .command).disabled(!app.plan.visitors)

@@ -34,6 +34,7 @@ import { sendApnsAlert, isApnsConfigured, nativeBundleId } from './apns.js';
 import { listActiveDevices, disableToken, type PushDeviceRow } from './devices.js';
 import { resolveRecipients, unreadBadgeCount, type PushEventType, type Recipient } from './recipients.js';
 import { contactDisplayName, type NamedContact } from './contactName.js';
+import { cutText } from '../../../shared/cutText.js';
 import {
   DEFAULT_CATEGORIES,
   loadPushPlatformSettings,
@@ -63,6 +64,7 @@ export interface InboundPushInput {
   channel?: string | null;
   eventType?: PushEventType;
   actorId?: string | null;
+  /** Who an internal note names (services/noteMentions.ts). */
   mentionedUserIds?: string[];
   attachmentCount?: number;
   /** The workspace's name, for templates that use `{{workspace}}`. */
@@ -386,14 +388,19 @@ export async function notifyInboundMessage(
       const badge = policy.badge_enabled
         ? await unreadBadgeCount(config, recipient.userId, input.workspaceId)
         : undefined;
+      // The colleague a note names reads that they were mentioned; everyone
+      // else it reaches reads that there is a note.
+      const told: PushEventType = eventType === 'internal_note' && input.mentionedUserIds?.includes(recipient.userId)
+        ? 'mention'
+        : eventType;
       const { title, body } = renderContent(
         { ...content, senderName: senderFor(recipient.locale) },
-        eventType,
+        told,
         recipient.preview,
         policy,
         recipient.locale,
       );
-      const apns = apnsDeliveryFor(policy, eventType, input);
+      const apns = apnsDeliveryFor(policy, told, input);
 
       const collapseId = policy.collapse_enabled ? `conv-${input.conversationId}` : undefined;
 
@@ -1401,5 +1408,5 @@ function apnsDeliveryFor(
 }
 
 function truncate(value: string, max = 180): string {
-  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+  return value.length > max ? `${cutText(value, max - 1)}…` : value;
 }

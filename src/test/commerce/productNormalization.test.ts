@@ -59,6 +59,24 @@ describe('WooCommerce product normalization', () => {
     expect(size43!.stockState).not.toBe(product!.stockState); // must NOT inherit parent stock
   });
 
+  it('counts stock in whole units, rounded down, for a product and for a variant', () => {
+    const stock = (stockQuantity: unknown) => {
+      const p = normalizeWooCommerceProduct({ externalId: '1', title: 'Fabric', currency: 'IRR', stockState: 'in_stock', stockQuantity, variants: [{ externalId: '2', stockQuantity }] });
+      expect(p!.variants[0].stockQuantity).toBe(p!.stockQuantity);
+      return p!.stockQuantity;
+    };
+    expect(stock(12)).toBe(12);
+    expect(stock(0)).toBe(0);
+    expect(stock(-3)).toBe(-3); // sold on backorder
+    expect(stock(2.5)).toBe(2); // a shop that sells by the metre
+    expect(stock(-0.5)).toBe(-1);
+    expect(stock(0.5)).toBeNull(); // some is left, but not a whole one: never "none"
+    expect(stock(3_000_000_000)).toBe(2_147_483_647); // what the index can hold
+    expect(stock(Number.NaN)).toBeNull();
+    expect(stock('2.5')).toBeNull();
+    expect(stock(null)).toBeNull();
+  });
+
   it('drops a product with no title or externalId rather than emitting a broken record', () => {
     expect(normalizeWooCommerceProduct({ externalId: '1', currency: 'USD' })).toBeNull();
     expect(normalizeWooCommerceProduct({ title: 'X', currency: 'USD' })).toBeNull();

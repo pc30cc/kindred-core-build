@@ -8,13 +8,16 @@
  *     and marketing never do.
  *   - A call assigned to another operator is theirs: only an elevated role
  *     (owner, admin, team lead) may take it over, end it, transfer it or
- *     join it.
+ *     join it. While nobody has answered it, it only rings for them: any
+ *     operator may answer it (`accept`), with an operator's own role.
  *   - An unassigned call may be accepted (or assigned, or transferred) by any
- *     operator; rejected, ended or joined only by an elevated role or by the
- *     operator the queue is offering it to.
+ *     operator; rejected, ended or joined only by an elevated role, by the
+ *     operator the queue is offering it to, or, in progress, by the operator
+ *     who handed it over while nobody has taken it yet.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { isUnansweredCall } from '../calls/callStateGuards.js';
 
 /** Roles allowed to operate calls (accept/reject/end/availability). */
 export const OPERATOR_ROLES = new Set([
@@ -77,9 +80,14 @@ export async function canOperateCall(
   config: ServerConfig,
   workspaceId: string,
   userId: string,
-  call: { assigned_agent_id?: string | null } | null | undefined,
+  call: {
+    assigned_agent_id?: string | null;
+    transfer_from_agent_id?: string | null;
+    state?: string | null;
+    connected_at?: string | null;
+  } | null | undefined,
   action: CallAction,
-  queueRow?: { offered_to_user_id?: string | null } | null,
+  queueRow?: { offered_to_user_id?: string | null; assigned_agent_id?: string | null } | null,
   opts: { role?: string | null; globalAdmin?: boolean } = {},
 ): Promise<OwnershipDecision> {
   const role = opts.role !== undefined ? opts.role : await getWorkspaceRole(config, workspaceId, userId);
@@ -88,6 +96,11 @@ export async function canOperateCall(
   const isAssignedToMe = !!assigned && assigned === userId;
 
   if (assigned && assigned !== userId) {
+    // The queue entry names whom an unanswered call rings for; when the call
+    // names someone else, that operator is answering it at this moment.
+    if (action === 'accept' && isUnansweredCall(call) && queueRow?.assigned_agent_id === assigned) {
+      return { role, isElevated, isAssignedToMe: false, isTakeover: false };
+    }
     if (!isElevated) {
       throw makeHttpStatusError('call_assigned_to_another_operator', 403);
     }
@@ -96,7 +109,8 @@ export async function canOperateCall(
 
   if (!assigned && !OPEN_WHEN_UNASSIGNED.has(action)) {
     const offeredToMe = !!queueRow && queueRow.offered_to_user_id === userId;
-    if (!isElevated && !offeredToMe) {
+    const handedOverByMe = call?.transfer_from_agent_id === userId && !isUnansweredCall(call);
+    if (!isElevated && !offeredToMe && !handedOverByMe) {
       throw makeHttpStatusError('operator_permission_required', 403);
     }
   }

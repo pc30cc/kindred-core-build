@@ -433,7 +433,7 @@ export async function logBillingEvent(
 export type BillingEventClaim =
   | { claimed: true; eventRowId: string }
   | { claimed: false; duplicate: true }
-  /** Another delivery holds the claim right now (`received`, not yet stale). */
+  /** Another delivery holds the claim right now (`received`, not yet stale), or has only just failed. */
   | { claimed: false; inFlight: true };
 
 /**
@@ -471,7 +471,8 @@ export interface BillingWebhookClaimInput {
  * `{ claimed: false, inFlight: true }` while another delivery is processing
  * it. A row whose processing failed, or that sat in `received` for longer
  * than STALE_WEBHOOK_CLAIM_MS, is taken over by the provider's retry. Any
- * other database failure REJECTS — the caller must abort without side effects.
+ * other database failure, on that retry too, REJECTS — the caller must abort
+ * without side effects and must not acknowledge the event.
  *
  * `created_at` of a row is the time of its latest claim: a take-over moves it
  * (compare-and-set on the value read), so exactly one retry wins and the new
@@ -519,8 +520,10 @@ export async function claimBillingWebhookEvent(
         .eq('status', 'failed')
         .select('id')
         .maybeSingle();
+      // Not known whether the row was taken back: never answered as a duplicate.
+      if (retakeError) throw new Error('billing event claim failed');
       const retakenId = (retaken as { id?: unknown } | null)?.id;
-      if (!retakeError && typeof retakenId === 'string' && retakenId.length > 0) {
+      if (typeof retakenId === 'string' && retakenId.length > 0) {
         return { claimed: true, eventRowId: retakenId };
       }
 
@@ -533,7 +536,11 @@ export async function claimBillingWebhookEvent(
         .eq('provider_event_id', input.providerEventId)
         .maybeSingle();
       const row = current as { id?: unknown; status?: unknown; created_at?: unknown } | null;
-      if (readError || !row || row.status !== 'received') return { claimed: false, duplicate: true };
+      if (readError) throw new Error('billing event claim failed');
+      // Failed (the other delivery ended between the two statements) or gone:
+      // not processed, so the provider's next retry takes it.
+      if (!row || row.status === 'failed') return { claimed: false, inFlight: true };
+      if (row.status !== 'received') return { claimed: false, duplicate: true };
       const claimedBefore = typeof row.created_at === 'string' ? Date.parse(row.created_at) : Number.NaN;
       if (!Number.isFinite(claimedBefore) || Date.now() - claimedBefore < STALE_WEBHOOK_CLAIM_MS) {
         return { claimed: false, inFlight: true };

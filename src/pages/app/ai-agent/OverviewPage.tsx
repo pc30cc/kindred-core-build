@@ -17,6 +17,7 @@ import {
   Headset, Radio,
 } from 'lucide-react';
 import TestAiPanel from './TestAiPanel';
+import { rebuildResultToast } from './rebuildToast';
 import { AiPageHeader } from '@/components/ai-agent/AiPageHeader';
 import { kbTabPath } from '@/components/app/knowledge/knowledgeBaseTabs';
 import { useKnowledgeAiTabs } from '@/components/app/knowledge/useKnowledgeAiTabs';
@@ -126,7 +127,7 @@ export default function OverviewPage() {
   // control the agent.
   const rebuild = useMutation({
     mutationFn: () => aiAgentApi.rebuildKnowledgeIndex(wsId!),
-    onSuccess: () => { toast({ title: tr('toast.rebuilt', 'Knowledge index rebuilt') }); qc.invalidateQueries({ queryKey: ['ai-overview', wsId] }); },
+    onSuccess: (r) => { toast(rebuildResultToast(t, r)); qc.invalidateQueries({ queryKey: ['ai-overview', wsId] }); },
     onError: (e: unknown) => toast({ title: tr('toast.failed', 'Rebuild failed'), description: e instanceof Error ? e.message : undefined, variant: 'destructive' }),
   });
 

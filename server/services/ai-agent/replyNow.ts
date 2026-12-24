@@ -20,6 +20,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { chatHolder, markedAiManaged } from './conversationHold.js';
 import { maybeRunAiAssistantAfterVisitorMessage, type MaybeRunResult } from './engine.js';
 import {
   claimReplyNow, completeReplyNowClaim, failReplyNowClaim, readReplyNowClaim,
@@ -107,7 +108,7 @@ export async function findLatestVisitorMessage(
   // (checkReplyNowEligibility) turns this into its own blocked reason, so the
   // rejection never reaches the Express 4 route, which would hang on it.
   if (error) throw new Error(`findLatestVisitorMessage failed: ${error.message}`);
-  const row = (data || [])[0] as any;
+  const row = ((data || []) as Array<{ id: string; body: string | null }>)[0];
   if (!row?.id) return null;
   const body = String(row.body || '').trim();
   if (!body) return null;
@@ -130,29 +131,17 @@ export function checkAiOwnership(
   const meta = (metadata || {}) as Record<string, unknown>;
   const state = typeof meta.ai_state === 'string' ? meta.ai_state : null;
 
-  if (state === 'human_active' || meta.human_takeover_at) {
-    return { owned: false, reason: 'human_active' };
-  }
-  if (state === 'human_assigned') {
-    return { owned: false, reason: 'human_active' };
-  }
-  if (state === 'needs_human') {
-    return { owned: false, reason: 'handoff_in_progress' };
-  }
-  // An active (unresolved) handoff request, whatever the mirrored state is.
-  if (meta.ai_handoff_requested === true) {
-    return { owned: false, reason: 'handoff_in_progress' };
-  }
+  // Who holds it is the one rule (conversationHold.ts), without the owner's
+  // switches: an operator asked, so the strict reading applies.
+  const holder = chatHolder({ assignedTo: null, metadata: meta, personHasWritten: false });
+  if (holder === 'person') return { owned: false, reason: 'human_active' };
+  if (holder === 'waiting') return { owned: false, reason: 'handoff_in_progress' };
   if (state === 'closed') {
     return { owned: false, reason: 'conversation_closed' };
   }
   // Only the canonical AI-owned state qualifies. Conversations that were
   // never AI-managed are not a Human Guidance surface.
-  const aiOwned =
-    state === 'ai_managed' ||
-    meta.managed_by_ai === true ||
-    meta.ai_managed_by_ai === true;
-  if (!aiOwned) return { owned: false, reason: 'not_ai_managed' };
+  if (!markedAiManaged(meta)) return { owned: false, reason: 'not_ai_managed' };
   return { owned: true, reason: null };
 }
 
@@ -179,11 +168,11 @@ export async function checkReplyNowEligibility(
     .eq('workspace_id', args.workspaceId)
     .maybeSingle();
   if (!conv) return { eligible: false, reason: 'conversation_not_found', visitorMessage: null };
-  if (String((conv as any).status || '') === 'closed') {
+  const { status, metadata } = conv as { status: string | null; metadata: Record<string, unknown> | null };
+  if (status === 'closed') {
     return { eligible: false, reason: 'conversation_closed', visitorMessage: null };
   }
-  const meta = (((conv as any).metadata || {}) as Record<string, unknown>);
-  const ownership = checkAiOwnership(meta);
+  const ownership = checkAiOwnership(metadata || {});
   if (!ownership.owned) {
     return { eligible: false, reason: ownership.reason, visitorMessage: null };
   }
@@ -337,6 +326,7 @@ async function runReplyNow(
     visitorMessageId: eligibility.visitorMessage.id,
     question: eligibility.visitorMessage.body,
     operatorReplyNow: true,
+    operatorRequestId: input.idempotencyKey ?? null,
     operatorId: input.operatorId,
   });
 

@@ -12,6 +12,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { readRows } from '../../lib/pagedRows.js';
+import { csvFile } from '../../../shared/csv.js';
 import { recordAiAgentDebugEvent } from './debugEvents.js';
 import {
   runDryRunTest,
@@ -993,12 +994,10 @@ function sanitizeValue(v: unknown): unknown {
   }
   return v;
 }
-function csvEscape(v: unknown): string {
+/** A CSV cell's value (`shared/csv.ts`), without anything secret; a list in one cell. */
+function csvValue(v: unknown): unknown {
   const sv = sanitizeValue(v);
-  if (sv === null || sv === undefined) return '';
-  const s = typeof sv === 'string' ? sv : Array.isArray(sv) ? sv.map((x) => (typeof x === 'string' ? x : String(x))).join('|') : String(sv);
-  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
+  return Array.isArray(sv) ? sv.map((x) => (typeof x === 'string' ? x : String(x))).join('|') : sv;
 }
 
 /** ai_agent_test_runs columns (and the joined test case) the CSV export reads. */
@@ -1031,27 +1030,27 @@ export async function exportRegressionBatchCsv(
     'test_case_id', 'test_name', 'status', 'expected_behavior', 'actual_status',
     'confidence', 'failure_reasons', 'selected_source_types', 'selected_source_titles', 'created_at',
   ];
-  const lines: string[] = [header.join(',')];
+  const rows: unknown[][] = [header];
   for (const r of (runs || []) as CsvRunRow[]) {
     const tc = r.test_case || {};
     const types = Array.from(new Set((r.selected_sources || []).map((s: SelectedSourceRef | null) => s?.source_type).filter(Boolean)));
     const titles = (r.selected_sources || []).map((s: SelectedSourceRef | null) => s?.title).filter(Boolean).slice(0, 8);
-    lines.push([
-      csvEscape(r.test_case_id),
-      csvEscape(tc.name || ''),
-      csvEscape(r.status),
-      csvEscape(tc.expected_behavior || ''),
-      csvEscape(r.actual_status),
-      csvEscape(r.confidence ?? ''),
-      csvEscape(r.failure_reasons || []),
-      csvEscape(types),
-      csvEscape(titles),
-      csvEscape(r.created_at),
-    ].join(','));
+    rows.push([
+      csvValue(r.test_case_id),
+      csvValue(tc.name || ''),
+      csvValue(r.status),
+      csvValue(tc.expected_behavior || ''),
+      csvValue(r.actual_status),
+      csvValue(r.confidence ?? ''),
+      csvValue(r.failure_reasons || []),
+      csvValue(types),
+      csvValue(titles),
+      csvValue(r.created_at),
+    ]);
   }
   return {
     workspaceId: batch.workspace_id as string,
     filename: `regression-batch-${batchId.slice(0, 8)}.csv`,
-    csv: lines.join('\n'),
+    csv: csvFile(rows),
   };
 }

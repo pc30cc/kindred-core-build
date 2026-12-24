@@ -7,6 +7,9 @@
  * under the operator's hands. Now the Inbox takes it over first, as the
  * header's Take over does: it lands with the operator and stays selected.
  *
+ * Also here, on the same page: the list's next page, and a reply whose file
+ * was not sent (the composer keeps it).
+ *
  * The list is a fake of the server's filter (server/routes/conversations.ts,
  * queue main): AI-managed rows only when the status asked for is `closed`.
  *
@@ -30,6 +33,13 @@ const db = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   calls: [] as string[],
   takeOverFails: false,
+  /** The list goes on past the rows it holds; the pages asked for. */
+  hasOlder: false,
+  pagesAsked: 0,
+  /** What POST /send-message answers (a value) or refuses with (an Error). */
+  sends: [] as Array<Record<string, unknown> | Error>,
+  sent: [] as Array<{ body: string; attachmentId: string | null; clientMessageId: string }>,
+  uploads: 0,
 }));
 function changed() {
   db.version += 1;
@@ -107,10 +117,18 @@ vi.mock('@/hooks/useConversations', () => ({
       .map((r) => ({ ...r })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [version, status]);
-    return { data, isLoading: false, isPlaceholderData: false };
+    return { data, isLoading: false, isPlaceholderData: false, hasOlder: db.hasOlder, loadingOlder: false, loadOlder: async () => { db.pagesAsked += 1; } };
   },
   useConversationMessages: () => ({ data: [] }),
-  useSendMessage: () => ({ mutate: () => undefined, isPending: false }),
+  useSendMessage: () => ({
+    isPending: false,
+    mutateAsync: async (vars: (typeof db.sent)[number]) => {
+      db.sent.push(vars);
+      const answer = db.sends.shift();
+      if (answer instanceof Error) throw answer;
+      return answer ?? { ok: true };
+    },
+  }),
   // PATCH status: a move out of closed takes over only when someone has it.
   useUpdateConversation: () => ({
     mutate: () => undefined,
@@ -131,7 +149,21 @@ vi.mock('@/hooks/useConversations', () => ({
   useMessageReaction: () => ({ mutate: () => undefined }),
 }));
 
+vi.mock('@/lib/conversations-api', async (orig) => {
+  const real = await orig<typeof import('@/lib/conversations-api')>();
+  return {
+    ...real,
+    conversationsApi: {
+      ...real.conversationsApi,
+      initAttachment: async () => ({ attachment_id: `att-${++db.uploads}` }),
+      uploadAttachment: async () => undefined,
+      sendTyping: async () => undefined,
+    },
+  };
+});
+
 const { default: InboxPage } = await import('@/pages/app/InboxPage');
+const { clearComposerDrafts } = await import('@/lib/composerDrafts');
 
 function row(id: string, over: Partial<Row>): Row {
   return {
@@ -148,11 +180,11 @@ function Where() {
   return null;
 }
 
-function mount() {
+function mount(status = 'closed') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={['/shop/inbox?status=closed']}>
+      <MemoryRouter initialEntries={[`/shop/inbox?status=${status}`]}>
         <Routes><Route path="/:slug/inbox" element={<><InboxPage /><Where /></>} /></Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -171,9 +203,15 @@ async function selectAndReopen(container: HTMLElement, id: string) {
 
 afterEach(() => {
   cleanup();
+  clearComposerDrafts();
   db.rows = [];
   db.calls = [];
   db.takeOverFails = false;
+  db.hasOlder = false;
+  db.pagesAsked = 0;
+  db.sends = [];
+  db.sent = [];
+  db.uploads = 0;
   toastSpy.mockClear();
 });
 
@@ -219,5 +257,82 @@ describe('Inbox Reopen on a closed conversation the AI held with nobody on it', 
     await act(async () => { fireEvent.click(container.querySelector('button[aria-label="inbox.reopen"]') as HTMLButtonElement); });
     await waitFor(() => expect(db.calls).toEqual(['patch c-mine open', 'patch c-plain open']));
     expect(container.querySelector('[data-conv-id="c-plain"][data-state="selected"]')).toBeTruthy();
+  });
+});
+
+describe('the Inbox list past the rows it holds', () => {
+  it('offers the next page under the rows, and under a search that matches none of them', async () => {
+    db.rows = [row('c-1', {})];
+    db.hasOlder = true;
+    const { container } = mount();
+    const more = () => container.querySelector('[data-inbox="list-load-older"] button') as HTMLButtonElement | null;
+    expect(more()).toBeTruthy();
+    expect(container.querySelector('[data-inbox="list-count"]')!.textContent).toBe('1+');
+    fireEvent.click(more()!);
+    expect(db.pagesAsked).toBe(1);
+
+    fireEvent.change(container.querySelector('[data-inbox="search"] input') as HTMLInputElement, { target: { value: 'nobody by this name' } });
+    await waitFor(() => expect(container.querySelector('[data-conv-id]')).toBeNull());
+    expect(more()).toBeTruthy();
+  });
+
+  it('offers nothing at the end of the list', () => {
+    db.rows = [row('c-1', {})];
+    const { container } = mount();
+    expect(container.querySelector('[data-inbox="list-load-older"]')).toBeNull();
+    expect(container.querySelector('[data-inbox="list-count"]')!.textContent).toBe('1');
+  });
+});
+
+describe('a reply with a file', () => {
+  const send = (container: HTMLElement) => container.querySelector('[data-inbox="send"]') as HTMLButtonElement;
+  const composer = (container: HTMLElement) => container.querySelector('[data-inbox="composer"]') as HTMLElement;
+  /** Opens `id` and attaches a file to the draft. */
+  async function openWithFile(container: HTMLElement, id: string) {
+    fireEvent.click(container.querySelector(`[data-conv-id="${id}"]`) as HTMLElement);
+    await waitFor(() => expect(container.querySelector(`[data-conv-id="${id}"][data-state="selected"]`)).toBeTruthy());
+    const file = new File(['pdf'], 'invoice.pdf', { type: 'application/pdf' });
+    await act(async () => { fireEvent.change(composer(container).querySelector('input[type="file"]')!, { target: { files: [file] } }); });
+    await waitFor(() => expect(composer(container).textContent).toContain('inbox.attachReady'));
+  }
+  const unavailable = () => Object.assign(new Error('This file can no longer be sent. Attach it again.'), { code: 'attachment_unavailable' });
+
+  it('whose file can no longer be sent keeps the file, says so, and sends it once uploaded again', async () => {
+    db.rows = [row('c-1', { assigned_to: 'me', status: 'open' })];
+    db.sends = [unavailable()];
+    const { container } = mount('all');
+    await openWithFile(container, 'c-1');
+    fireEvent.click(send(container));
+    await waitFor(() => expect(composer(container).textContent).toContain('inbox.attachNotSent'));
+    expect(composer(container).textContent).toContain('invoice.pdf');
+    expect(send(container).disabled).toBe(true);
+
+    const retry = [...composer(container).querySelectorAll('button')].find((b) => b.textContent === 'inbox.attachRetry')!;
+    await act(async () => { fireEvent.click(retry); });
+    await waitFor(() => expect(composer(container).textContent).toContain('inbox.attachReady'));
+    fireEvent.click(send(container));
+    expect(db.sent.map((s) => s.attachmentId)).toEqual(['att-1', 'att-2']);
+    expect(composer(container).textContent).not.toContain('invoice.pdf');
+  });
+
+  it('that failed for another reason keeps the file ready, under the same key', async () => {
+    db.rows = [row('c-1', { assigned_to: 'me', status: 'open' })];
+    db.sends = [new Error('Failed to fetch')];
+    const { container } = mount('all');
+    await openWithFile(container, 'c-1');
+    fireEvent.click(send(container));
+    await waitFor(() => expect(composer(container).textContent).toContain('inbox.attachReady'));
+    fireEvent.click(send(container));
+    expect(db.sent.map((s) => s.attachmentId)).toEqual(['att-1', 'att-1']);
+    expect(new Set(db.sent.map((s) => s.clientMessageId)).size).toBe(1);
+  });
+
+  it('whose text went without the file: the operator is told', async () => {
+    db.rows = [row('c-1', { assigned_to: 'me', status: 'open' })];
+    db.sends = [{ ok: true, attachment_unavailable: true }];
+    const { container } = mount('all');
+    await openWithFile(container, 'c-1');
+    fireEvent.click(send(container));
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith({ title: 'inbox.attachNotSent', variant: 'destructive' }));
   });
 });

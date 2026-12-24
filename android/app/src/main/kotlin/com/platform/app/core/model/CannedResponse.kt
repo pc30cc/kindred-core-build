@@ -33,14 +33,16 @@ data class CannedResponsesResponse(val items: List<CannedResponse> = emptyList()
 /**
  * Fills in a canned response's placeholders.
  *
- * The six names and the rule for a name that cannot be filled are the web's,
- * from `src/components/canned-responses/interpolation.ts`: an unknown
- * placeholder, or one whose value is empty, is **left exactly as written**.
+ * The six names and the rules are the web's, from
+ * `src/components/canned-responses/interpolation.ts`:
  *
- * That is deliberate and worth keeping. A greeting that silently becomes
- * "Hello ," is worse than one that visibly still says "Hello
- * {{contact.name}}", because only the second is something the operator will
- * notice before they send it.
+ * - `{{contact.name|default:"there"}}` takes its default when the name is not
+ *   known, which for a visitor is the ordinary case;
+ * - without a default the placeholder is left out with the space it stood in:
+ *   "Hi {{contact.name}}, thanks" reads "Hi, thanks";
+ * - an unknown name (a typo such as `{{contact.nmae}}`) stays as written, so
+ *   the operator sees it, and the chat does not send a message that still
+ *   holds one ([unresolved]).
  */
 object CannedText {
 
@@ -57,7 +59,9 @@ object CannedText {
 
         fun value(name: String): String? {
             val resolved = when (name) {
-                "contact.name" -> contactName
+                // Older anonymous contacts carry the literal "Visitor" as a name
+                // (the server's ANON_CONTACT_NAME): no name, as on the web.
+                "contact.name" -> contactName?.takeUnless { it.trim().equals("visitor", ignoreCase = true) }
                 "contact.email" -> contactEmail
                 "workspace.name" -> workspaceName
                 "agent.name" -> agentName
@@ -65,19 +69,65 @@ object CannedText {
                 "agent.email" -> agentEmail
                 else -> return null
             }
-            return resolved?.takeIf { it.isNotBlank() }
+            return resolved?.trim()?.takeIf { it.isNotEmpty() }
         }
     }
 
-    /**
-     * The same pattern the web uses: a dotted lower-case name, with optional
-     * spaces inside the braces.
-     */
-    private val PATTERN = Regex("""\{\{\s*([a-z_]+\.[a-z_]+)\s*}}""")
+    /** The names that can be filled in, `CANNED_VARIABLES` on the web. */
+    private val NAMES = setOf(
+        "contact.name", "contact.email", "workspace.name",
+        "agent.name", "agent.first_name", "agent.email",
+    )
 
-    fun interpolate(body: String, context: Context): String =
-        PATTERN.replace(body) { match ->
-            // A name with no value keeps its braces, so the operator sees it.
-            context.value(match.groupValues[1]) ?: match.value
+    /**
+     * The web's `VAR_RE`: a dotted name in any case, then an optional
+     * `| default: "…"` (or `fallback`, or single quotes). Group 1 is the
+     * name, 2 and 3 the default.
+     */
+    private val PATTERN = Regex(
+        """\{\{\s*([a-z_]+\.[a-z_]+)\s*(?:\|\s*(?:default|fallback)\s*:\s*(?:"([^"]*)"|'([^']*)')\s*)?\}\}""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** The web's `ANY_PLACEHOLDER_RE`: anything in our three namespaces, whether or not it can be filled. */
+    private val ANY_PATTERN = Regex(
+        """\{\{\s*(?:contact|workspace|agent)\.[^}]*\}\}""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * Stands for a placeholder that was left out while the text around it is
+     * tidied. No saved reply can hold one: Postgres text has no NUL.
+     */
+    private const val GAP = "\u0000"
+
+    /**
+     * The web's `closeGaps`, in its order: before a comma or a full stop (the
+     * Persian ones too), between two words, at a line's start, at its end.
+     */
+    private val GAP_RULES = listOf(
+        Regex("""[ \t]*\x00+[ \t]*(?=[,.!?;:\u060C\u061B\u061F)\]])""") to "",
+        Regex("""[ \t]+\x00+[ \t]+""") to " ",
+        Regex("""^[ \t]*\x00+[ \t]*""", RegexOption.MULTILINE) to "",
+        Regex("""[ \t]*\x00+[ \t]*$""", RegexOption.MULTILINE) to "",
+    )
+
+    fun interpolate(body: String, context: Context): String {
+        val filled = PATTERN.replace(body) { match ->
+            val name = match.groupValues[1].lowercase()
+            if (name !in NAMES) return@replace match.value
+            context.value(name)
+                ?: (match.groupValues[2] + match.groupValues[3]).takeIf { it.isNotBlank() }
+                ?: GAP
         }
+        if (GAP !in filled) return filled
+        return GAP_RULES.fold(filled) { text, (pattern, by) -> pattern.replace(text, by) }.replace(GAP, "")
+    }
+
+    /**
+     * The placeholders still in an outgoing message: a typo, an unknown name,
+     * or one typed by hand. Empty when it can go as it is.
+     */
+    fun unresolved(text: String): List<String> =
+        ANY_PATTERN.findAll(text).map { it.value }.distinct().toList()
 }

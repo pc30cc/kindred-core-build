@@ -627,10 +627,13 @@ export async function afterPlanChange(
     const plans = await planNamesFor(config, [result.plan_id as string, result.previous_plan_id as string]);
     const planName = (locale: string) => localizedPlanName(plans.get(String(result.plan_id ?? '')), locale);
     if (action === 'purchase' || action === 'upgraded') {
+      // All the upgrade took, as its quote showed it: its cost, and what a
+      // prepaid next period costs more on the new plan (reprice_minor).
+      const taken = Number(result.amount_minor ?? 0) + Math.max(Number(result.reprice_minor ?? 0), 0);
       await sendBillingEmail(config, workspaceId, 'billing_plan_activated', (ctx) => ({
         plan_name: planName(ctx.locale),
         period_end: ctx.date(result.period_end as string),
-        amount: ctx.money(Number(result.amount_minor ?? 0), currency),
+        amount: ctx.money(taken, currency),
         balance: ctx.money(Number(result.balance_minor ?? 0), currency),
       }), {
         queue: true,

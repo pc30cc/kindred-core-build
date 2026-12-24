@@ -266,7 +266,9 @@ adminWidgetBridgeRouter.get('/live', handle(async (_req, res) => {
     step: row?.step ?? null, capturedAt: row?.captured_at ?? null,
     image: row?.frame ? `data:image/jpeg;base64,${Buffer.from(row.frame).toString('base64')}` : null,
   };
-  // The active campaign and why it is, or is not, moving on.
+  // The active campaign and why it is, or is not, moving on. Its last result is
+  // the site before the next one: a later site that was turned off meanwhile
+  // has its result early.
   const campaign = await bridgePool().query<BridgeLiveCampaign>(`SELECT b.id,b.status,b.review_version,b.next_send_at,
     jsonb_array_length(b.sites) AS total,
     (SELECT count(*)::int FROM widget_bridge_messages m WHERE m.batch_id=b.id AND m.delivery NOT IN ('queued','preparing','dispatching')) AS done,
@@ -276,14 +278,16 @@ adminWidgetBridgeRouter.get('/live', handle(async (_req, res) => {
     CASE WHEN b.status='running' THEN CASE WHEN b.next_send_at>now() THEN 'wait' ELSE 'next' END
       WHEN l.delivery='uncertain' THEN 'uncertain'
       WHEN (SELECT count(*) FILTER (WHERE t.delivery='failed') FROM (SELECT m.delivery FROM widget_bridge_messages m
-        WHERE m.batch_id=b.id AND m.delivery IN ('sent','uncertain','failed') ORDER BY m.batch_position DESC LIMIT 5) t)>=5 THEN 'failures'
+        WHERE m.batch_id=b.id AND m.delivery IN ('sent','uncertain','failed') AND m.batch_position>b.brake_from
+          AND (n.batch_position IS NULL OR m.batch_position<n.batch_position) ORDER BY m.batch_position DESC LIMIT 5) t)>=5 THEN 'failures'
       WHEN n.batch_position>b.approved_through THEN 'round'
       ELSE 'stopped' END AS state
     FROM widget_bridge_batches b
     LEFT JOIN LATERAL (SELECT m.batch_position,c.url FROM widget_bridge_messages m JOIN widget_bridge_contacts c ON c.id=m.contact_id
       WHERE m.batch_id=b.id AND m.delivery IN ('queued','preparing','dispatching') ORDER BY m.batch_position LIMIT 1) n ON true
     LEFT JOIN LATERAL (SELECT m.delivery,m.error,c.url FROM widget_bridge_messages m JOIN widget_bridge_contacts c ON c.id=m.contact_id
-      WHERE m.batch_id=b.id AND m.delivery IN ('sent','uncertain','failed') ORDER BY m.batch_position DESC LIMIT 1) l ON true
+      WHERE m.batch_id=b.id AND m.delivery IN ('sent','uncertain','failed') AND (n.batch_position IS NULL OR m.batch_position<n.batch_position)
+      ORDER BY m.batch_position DESC LIMIT 1) l ON true
     WHERE b.app_id=$1 AND b.owner_id=$2 AND b.workspace_id=$3 AND b.status IN ('running','paused')
     ORDER BY b.created_at DESC LIMIT 1`, params(res));
   res.setHeader('Cache-Control', 'no-store');
@@ -411,9 +415,10 @@ adminWidgetBridgeRouter.delete('/contacts/:id', handle(async (req, res) => {
 
 // Replies are read on demand: opening a conversation asks the worker to visit
 // that site once and read its widget's message list. A request within 30 s of
-// the last finished check, or while one is pending, adds nothing.
+// the last finished check, or while one is pending, adds nothing. A site that
+// was turned off is not visited: its check waits until it is on again.
 const checkColumns = `check_requested_at,checked_at,
-  (check_requested_at IS NOT NULL AND (checked_at IS NULL OR checked_at<check_requested_at)) AS checking`;
+  (enabled AND check_requested_at IS NOT NULL AND (checked_at IS NULL OR checked_at<check_requested_at)) AS checking`;
 adminWidgetBridgeRouter.post('/contacts/:id/check', handle(async (req, res) => {
   const id = uuid.safeParse(req.params.id);
   if (!id.success) { res.status(400).json({ error: 'invalid_contact' }); return; }
@@ -465,7 +470,8 @@ adminWidgetBridgeRouter.post('/contacts/:id/messages', handle(async (req, res) =
       WHERE widget_bridge_messages.body=EXCLUDED.body RETURNING id,delivery`,
     [...params(res), id.data, body, clientMessageId]);
   if (!rows.length) { res.status(409).json({ error: 'bridge_disabled_or_queue_full' }); return; }
-  await bridgePool().query('UPDATE widget_bridge_contacts SET next_poll_at=now() WHERE id=$1', [id.data]);
+  // A new message is a new try: a failed earlier visit does not hold it back.
+  await bridgePool().query('UPDATE widget_bridge_contacts SET next_poll_at=now(),last_error=NULL WHERE id=$1', [id.data]);
   res.status(202).json({ message: rows[0] });
 }));
 
@@ -538,7 +544,11 @@ adminWidgetBridgeRouter.post('/batches/:id/continue', handle(async (req, res) =>
   if (!id.success || !body.success) { res.status(400).json({ error: 'invalid_batch' }); return; }
   // Versioned approvals cannot accidentally approve another round on retry.
   // auto: the rest of the list becomes one round, with no approval between sites.
+  // brake_from: every result so far was reviewed, so failures in a row are
+  // counted anew from the next site.
   const { rows } = await bridgePool().query(`UPDATE widget_bridge_batches b SET status='running',
+    brake_from=COALESCE((SELECT min(m.batch_position) FROM widget_bridge_messages m WHERE m.batch_id=b.id
+      AND m.delivery IN ('queued','preparing','dispatching')),jsonb_array_length(b.sites)+1)-1,
     round_size=CASE WHEN $6 THEN jsonb_array_length(b.sites) ELSE b.round_size END,
     auto=b.auto OR $6,
     approved_through=CASE WHEN $6 THEN jsonb_array_length(b.sites) WHEN EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.batch_id=b.id

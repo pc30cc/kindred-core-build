@@ -24,9 +24,10 @@ import { API_BASE } from '@/lib/apiBase';
 import { toast } from '@/lib/toast';
 import { useAuth } from '@/features/auth/AuthContext';
 import { invitationErrorKey } from '@/features/invitations/errors';
+import { VerifyEmailStep } from '@/features/invitations/VerifyEmailStep';
 import { formatDateTime } from '@/lib/date';
 import { useRequestIdBook } from '@/features/invitations/requestIds';
-import { Loader2, CheckCircle2, XCircle, ShieldAlert, LogIn, Clock } from 'lucide-react';
+import { Loader2, CheckCircle2, XCircle, ShieldAlert, LogIn, Clock, MailCheck } from 'lucide-react';
 import { WorkspaceGlyph } from '@/components/ui/avatar-glyphs';
 
 type Purpose = 'email_claim' | 'manual_handoff';
@@ -41,6 +42,7 @@ type FlowState =
   | 'seat_limit_reached'
   | 'entitlement_unavailable'
   | 'wrong_account'
+  | 'email_verification_required'
   | 'session_failed_login_required'
   | 'accepted';
 
@@ -222,6 +224,7 @@ export default function InvitePage() {
       const code = String(data?.error || 'INVITATION_NOT_FOUND');
       setErrorCode(code);
       if (code === 'WRONG_ACCOUNT') setState('wrong_account');
+      else if (code === 'email_verification_required') setState('email_verification_required');
       else if (code === 'SEAT_LIMIT_REACHED') setState('seat_limit_reached');
       else if (code === 'ENTITLEMENT_UNAVAILABLE') setState('entitlement_unavailable');
       else if (code === 'SESSION_REQUIRED') setState('account_exists_login_required');
@@ -458,6 +461,16 @@ export default function InvitePage() {
           {t('invite.signOutAndSwitch')}
         </Button>
       </div>);
+  }
+
+  if (state === 'email_verification_required') {
+    return card(<MailCheck className="h-8 w-8 text-primary" />,
+      t('invite.verifyEmailTitle'),
+      t('invite.verifyEmailBody'),
+      <VerifyEmailStep
+        email={user?.email ?? null}
+        onContinue={() => { setErrorCode(null); setState('ready'); }}
+      />);
   }
 
   if (state === 'session_failed_login_required') {

@@ -32,7 +32,8 @@ import {
 } from '../services/calls/recordingPlaybackToken.js';
 import {
   resolveEffectiveRecordingRetentionDays,
-  computeRetentionExpiresAt,
+  isRetentionUnmanaged,
+  retentionStamp,
 } from '../services/recordings/recordingRetention.js';
 import {
   loadAgoraConfig,
@@ -720,11 +721,14 @@ adminCallsRouter.post('/recordings/:id/legal-hold', async (req, res) => {
 
   // Toggle ONLY `legal_hold`. retention_expires_at is never touched
   // here — this surface cannot delete or shorten retention.
-  const { error: updErr } = await sb
+  const { data: updated, error: updErr } = await sb
     .from('call_recordings')
     .update({ legal_hold: parsed.data.enabled })
-    .eq('id', id);
+    .eq('id', id)
+    .select('id');
   if (updErr) return res.status(500).json({ error: updErr.message });
+  // Deleted by the janitor since it was read: no hold to report.
+  if (!updated?.length) return res.status(404).json({ error: 'not_found' });
 
   const wsId = priorRow.call_sessions?.workspace_id ?? '00000000-0000-0000-0000-000000000000';
   await insertAuditLogRows(config, sb, {
@@ -1003,14 +1007,17 @@ adminCallsRouter.post('/recordings/:id/retention-override', async (req, res) => 
     nextPolicy = `override:${parsed.data.days}d`;
   }
 
-  const { error: updErr } = await sb
+  const { data: updated, error: updErr } = await sb
     .from('call_recordings')
     .update({
       retention_expires_at: nextExpiresAt,
       retention_policy: nextPolicy,
     })
-    .eq('id', id);
+    .eq('id', id)
+    .select('id');
   if (updErr) return res.status(500).json({ error: updErr.message });
+  // Deleted by the janitor since it was read: nothing was extended.
+  if (!updated?.length) return res.status(404).json({ error: 'not_found' });
 
   const wsId = priorRow.call_sessions?.workspace_id ?? '00000000-0000-0000-0000-000000000000';
   await sb
@@ -1054,7 +1061,7 @@ adminCallsRouter.post('/recordings/:id/retention-override', async (req, res) => 
 // Restore policy (locked):
 //   • Eligible ONLY for rows whose current `retention_policy` starts with
 //     `override:`. Already-inherited rows (`Nd` / `unlimited`) and legacy
-//     unmanaged rows (NULL policy) return 409 — restoring those would
+//     unmanaged rows (policy `default`) return 409 — restoring those would
 //     either be a no-op pretending to do work or an implicit legacy
 //     backfill, both of which this pass forbids.
 //   • "Inherited" is defined as: the SAME computation `stampRetention`
@@ -1113,17 +1120,19 @@ adminCallsRouter.post('/recordings/:id/retention-restore', async (req, res) => {
   }
 
   const eff = await resolveEffectiveRecordingRetentionDays(config, wsId);
-  const nextPolicy = eff.days < 0 ? 'unlimited' : `${eff.days}d`;
-  const nextExpiresAt = computeRetentionExpiresAt(createdAt, eff.days);
+  if (!eff) return res.status(503).json({ error: 'plan_unavailable' });
+  const { retention_policy: nextPolicy, retention_expires_at: nextExpiresAt } = retentionStamp(createdAt, eff);
 
-  const { error: updErr } = await sb
+  const { data: updated, error: updErr } = await sb
     .from('call_recordings')
     .update({
       retention_expires_at: nextExpiresAt,
       retention_policy: nextPolicy,
     })
-    .eq('id', id);
+    .eq('id', id)
+    .select('id');
   if (updErr) return res.status(500).json({ error: updErr.message });
+  if (!updated?.length) return res.status(404).json({ error: 'not_found' });
 
   await sb
     .from('audit_logs')
@@ -1165,16 +1174,17 @@ adminCallsRouter.post('/recordings/:id/retention-restore', async (req, res) => {
 //
 // Adoption policy (locked, intentionally narrow):
 //   • Eligible ONLY for rows that are currently legacy/unmanaged, defined
-//     as `retention_expires_at IS NULL` AND `retention_policy IS NULL`.
-//     Already-managed rows (any non-null policy, including `unlimited`
-//     and `override:*`) return 409. There is no implicit backfill, no
+//     as `retention_expires_at IS NULL` AND `retention_policy` still the
+//     column's default (`default`; the column is NOT NULL).
+//     Already-managed rows (any other policy, including `unlimited`,
+//     `pending` and `override:*`) return 409. There is no implicit backfill, no
 //     bulk adoption, and no scheduled adoption — every adopted row is
 //     the result of one explicit super-admin click.
 //   • "Adopted" means the SAME computation `stampRetention` / the
 //     restore-to-inherited route would perform today for this row's
 //     workspace, anchored at the row's own `created_at`. Reuses the
 //     single canonical helper (`resolveEffectiveRecordingRetentionDays`
-//     + `computeRetentionExpiresAt`) — no second retention engine.
+//     + `retentionStamp`) — no second retention engine.
 //   • Writes `retention_policy = '<N>d' | 'unlimited'` and
 //     `retention_expires_at = created_at + Nd` (NULL for unlimited),
 //     matching the live janitor contract exactly.
@@ -1210,13 +1220,12 @@ adminCallsRouter.post('/recordings/:id/retention-adopt', async (req, res) => {
   const priorRow = prior as unknown as CallRecordingRow;
 
   const currentPolicy: string | null = priorRow.retention_policy ?? null;
-  const currentExpiry: string | null = priorRow.retention_expires_at ?? null;
-  if (currentPolicy !== null || currentExpiry !== null) {
+  if (!isRetentionUnmanaged(currentPolicy, priorRow.retention_expires_at)) {
     return res.status(409).json({
       error: 'not_legacy',
       detail:
         'Only legacy/unmanaged rows (retention_expires_at IS NULL and ' +
-        'retention_policy IS NULL) can be adopted. Use retention-override ' +
+        'retention_policy still the default) can be adopted. Use retention-override ' +
         'or retention-restore for already-managed rows.',
     });
   }
@@ -1228,17 +1237,19 @@ adminCallsRouter.post('/recordings/:id/retention-adopt', async (req, res) => {
   }
 
   const eff = await resolveEffectiveRecordingRetentionDays(config, wsId);
-  const nextPolicy = eff.days < 0 ? 'unlimited' : `${eff.days}d`;
-  const nextExpiresAt = computeRetentionExpiresAt(createdAt, eff.days);
+  if (!eff) return res.status(503).json({ error: 'plan_unavailable' });
+  const { retention_policy: nextPolicy, retention_expires_at: nextExpiresAt } = retentionStamp(createdAt, eff);
 
-  const { error: updErr } = await sb
+  const { data: updated, error: updErr } = await sb
     .from('call_recordings')
     .update({
       retention_expires_at: nextExpiresAt,
       retention_policy: nextPolicy,
     })
-    .eq('id', id);
+    .eq('id', id)
+    .select('id');
   if (updErr) return res.status(500).json({ error: updErr.message });
+  if (!updated?.length) return res.status(404).json({ error: 'not_found' });
 
   await sb
     .from('audit_logs')
@@ -1249,7 +1260,7 @@ adminCallsRouter.post('/recordings/:id/retention-adopt', async (req, res) => {
       user_id: (req as unknown as AdminRequest).adminUser?.id ?? null,
       workspace_id: wsId,
       old_value: {
-        retention_policy: null,
+        retention_policy: currentPolicy,
         retention_expires_at: null,
       },
       new_value: {

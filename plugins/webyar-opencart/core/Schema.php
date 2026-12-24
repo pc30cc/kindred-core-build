@@ -3,7 +3,8 @@ namespace WebYar\OpenCart;
 
 /**
  * Installs the extension's own table and records which optional columns this
- * OpenCart build has, ONCE at install/upgrade time — never per request.
+ * OpenCart build has: at install/upgrade time, and once more when a call finds
+ * that the shop has changed its OpenCart version since — never per request.
  *
  * Within 4.1.x alone the product SKU moved from `product.sku` (4.1.0.0) to
  * the `product_code` table (4.1.0.3+), and 3.0.x keeps specials in their own
@@ -11,6 +12,9 @@ namespace WebYar\OpenCart;
  * The flags recorded here are what the read services branch on.
  */
 final class Schema {
+	/** Flags read outside the install steps are read again after this long. */
+	private const RECHECK_SECONDS = 600;
+
 	private Db $db;
 	private string $database;
 
@@ -46,6 +50,27 @@ final class Schema {
 			'order_method_json'  => version_compare($version, '4.0.0.0', '>='),
 			'return_table'       => $this->hasTable('return'),
 		];
+	}
+
+	/**
+	 * The flags for the OpenCart version that is running: the stored ones, or
+	 * read again when they were recorded on another version. An upgrade puts
+	 * its files in place before it changes the tables, so flags read here hold
+	 * for a while only; the install steps (`connector` set) settle them on the
+	 * next visit to the settings page.
+	 *
+	 * @param array<string,mixed> $stored
+	 * @return array<string,mixed>
+	 */
+	public function current(array $stored, string $version, Settings $settings): array {
+		if (($stored['version'] ?? '') === $version && (isset($stored['connector']) || (int)($stored['detected_at'] ?? 0) > time() - self::RECHECK_SECONDS)) {
+			return $stored;
+		}
+
+		$flags = $this->detect($version) + ['detected_at' => time()];
+		$settings->set(0, 'schema', $flags);
+
+		return $flags;
 	}
 
 	private function hasTable(string $table): bool {

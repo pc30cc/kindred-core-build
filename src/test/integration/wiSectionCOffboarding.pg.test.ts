@@ -162,6 +162,19 @@ suite('Workspace Invitations v5.1 §C.3/C.4 — department/consent atomicity and
     expect(await h.countOf('SELECT count(*)::int AS n FROM public.workspace_department_members WHERE workspace_id = $1', [owner.workspaceId])).toBe(1);
   }, 300_000);
 
+  // ── C.3d ────────────────────────────────────────────────────────────────
+  it('C.3d — routing knows the departments of a member who has just joined', async () => {
+    const { resolveDepartmentMembers } = await import('../../../server/services/calls/departments.js');
+    h.freshAddr();
+    const owner = await h.makeOwner(`c3d.owner.${Date.now()}@example.test`);
+    const [deptId] = await makeDepartments(owner.workspaceId, ['Sales']);
+    expect(await resolveDepartmentMembers(h.workerConfig, deptId)).toEqual([]);
+    const member = await onboardMember(owner, {
+      memberType: 'customer_facing', role: 'support_agent', departmentIds: [deptId],
+    });
+    expect(await resolveDepartmentMembers(h.workerConfig, deptId)).toEqual([member.userId]);
+  }, 300_000);
+
   // ── C.4a ────────────────────────────────────────────────────────────────
   it('C.4a — a lost DELETE response replayed with the same requestId offboards exactly once', async () => {
     h.freshAddr();
@@ -325,5 +338,106 @@ suite('Workspace Invitations v5.1 §C.3/C.4 — department/consent atomicity and
         WHERE workspace_id = $1 AND operation = 'offboard'`,
       [owner.workspaceId],
     )).toBe(0);
+  }, 300_000);
+
+  // ── C.4j ────────────────────────────────────────────────────────────────
+  it('C.4j — an admin removes members but no admin, and is told why; the owner removes both', async () => {
+    h.freshAddr();
+    const owner = await h.makeOwner(`c4j.owner.${Date.now()}@example.test`);
+    const actor = await onboardMember(owner, { role: 'admin' });
+    const otherAdmin = await onboardMember(owner, { role: 'admin' });
+    const viewer = await onboardMember(owner);
+    const login = await h.call('POST', '/api/auth/login', { body: { email: actor.email, password: 'CorrectHorseBattery1' } });
+    expect(login.status, JSON.stringify(login.json)).toBe(200);
+    const adminCookie = h.cookieOf(login, 'gs_session')!;
+    const remove = (memberId: string, cookie: string, body: Record<string, unknown>) =>
+      h.call('DELETE', `/api/workspace-members/${memberId}?workspaceId=${owner.workspaceId}`, { cookie, body });
+
+    // With and without a requestId: the two paths of the route.
+    for (const body of [{ requestId: h.rid() }, {}]) {
+      const refused = await remove(otherAdmin.memberId, adminCookie, body);
+      expect(refused.status, JSON.stringify(refused.json)).toBe(403);
+      expect(refused.json.error).toBe('FORBIDDEN_ROLE_ESCALATION');
+    }
+    // A role change first does not open the way.
+    const demoted = await h.call('PATCH', `/api/workspace-members/${otherAdmin.memberId}?workspaceId=${owner.workspaceId}`, {
+      cookie: adminCookie, body: { role: 'viewer' },
+    });
+    expect(demoted.status).toBe(403);
+    expect((await h.one('SELECT role FROM public.workspace_members WHERE id = $1', [otherAdmin.memberId]))!.role).toBe('admin');
+
+    expect((await remove(viewer.memberId, adminCookie, { requestId: h.rid() })).status).toBe(200);
+    expect((await remove(otherAdmin.memberId, owner.cookie, { requestId: h.rid() })).status).toBe(200);
+  }, 300_000);
+
+  // ── C.4k ────────────────────────────────────────────────────────────────
+  const invitationCount = (id: string) => h.countOf(
+    'SELECT count(*)::int AS n FROM public.workspace_invitations WHERE id = $1', [id]);
+  const consentsOf = (workspaceId: string, userId: string) => h.rows(
+    `SELECT invitation_id, acceptance_method, terms_version_id, privacy_version_id, accepted_at
+       FROM public.workspace_invitation_consents WHERE workspace_id = $1 AND user_id = $2`, [workspaceId, userId]);
+
+  it('C.4k — removing a member clears the invitation that seated them and keeps their consent record', async () => {
+    h.freshAddr();
+    const owner = await h.makeOwner(`c4k.owner.${Date.now()}@example.test`);
+    // Both paths of the route: with a requestId and without one.
+    for (const body of [{ requestId: h.rid() }, {}]) {
+      const member = await onboardMember(owner);
+      const [before] = await consentsOf(owner.workspaceId, member.userId);
+      expect(before.invitation_id).toBe(member.invitationId);
+
+      const removed = await h.call('DELETE', `/api/workspace-members/${member.memberId}?workspaceId=${owner.workspaceId}`, {
+        cookie: owner.cookie, body,
+      });
+      expect(removed.status, JSON.stringify(removed.json)).toBe(200);
+      expect(await invitationCount(member.invitationId)).toBe(0);
+      expect(await consentsOf(owner.workspaceId, member.userId)).toEqual([{ ...before, invitation_id: null }]);
+    }
+  }, 300_000);
+
+  // ── C.4l ────────────────────────────────────────────────────────────────
+  it('C.4l — an accepted invitation is deleted by hand only once its member is gone', async () => {
+    h.freshAddr();
+    const owner = await h.makeOwner(`c4l.owner.${Date.now()}@example.test`);
+    const member = await onboardMember(owner);
+    const remove = () => h.call('DELETE', `/api/workspace-invitations/${member.invitationId}`, { cookie: owner.cookie, body: {} });
+
+    const refused = await remove();
+    expect(refused.status).toBe(409);
+    expect(refused.json.error).toBe('INVITATION_ALREADY_ACCEPTED');
+
+    // A member removed while the invitation could not be cleared with them.
+    await h.db.query('SELECT public.offboard_workspace_member($1, $2, $3)', [owner.workspaceId, member.userId, owner.userId]);
+    expect(await invitationCount(member.invitationId)).toBe(1);
+    const deleted = await remove();
+    expect(deleted.status, JSON.stringify(deleted.json)).toBe(200);
+    expect(await invitationCount(member.invitationId)).toBe(0);
+    expect((await consentsOf(owner.workspaceId, member.userId)).map((c) => c.invitation_id)).toEqual([null]);
+  }, 300_000);
+
+  // ── C.4m ────────────────────────────────────────────────────────────────
+  it('C.4m — an invitation that could not be cleared is logged, and the member is removed all the same', async () => {
+    h.freshAddr();
+    const owner = await h.makeOwner(`c4m.owner.${Date.now()}@example.test`);
+    const member = await onboardMember(owner);
+    await h.db.query(`
+      CREATE FUNCTION public.test_keep_invitation() RETURNS trigger LANGUAGE plpgsql AS
+        $f$ BEGIN RAISE EXCEPTION 'kept for the test'; END $f$;
+      CREATE TRIGGER test_keep_invitation BEFORE DELETE ON public.workspace_invitations
+        FOR EACH ROW EXECUTE FUNCTION public.test_keep_invitation()`);
+    const logged = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const removed = await h.call('DELETE', `/api/workspace-members/${member.memberId}?workspaceId=${owner.workspaceId}`, {
+        cookie: owner.cookie, body: { requestId: h.rid() },
+      });
+      expect(removed.status, JSON.stringify(removed.json)).toBe(200);
+      const lines = logged.mock.calls.map((c) => c.join(' ')).filter((l) => l.includes('kept for the test'));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(owner.workspaceId);
+      expect(lines[0]).not.toContain(member.email);
+    } finally {
+      logged.mockRestore();
+      await h.db.query('DROP TRIGGER test_keep_invitation ON public.workspace_invitations; DROP FUNCTION public.test_keep_invitation()');
+    }
   }, 300_000);
 });

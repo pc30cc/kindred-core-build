@@ -17,6 +17,10 @@ extension APIError {
     /// here. Nothing is lost: the server's sentence is still in the response
     /// for anyone reading a log.
     ///
+    /// Several routes answer with a code instead of words (`seat_locked`,
+    /// `email_provider_error`). A code is never shown: it reads as its status,
+    /// in English as in every other language.
+    ///
     /// `unauthorized` means different things in different places — on the
     /// login screen it is a wrong password, everywhere else it is a session
     /// that has gone — so the caller names it.
@@ -32,18 +36,25 @@ extension APIError {
             return Str.errorUnreadableAnswer(language)
 
         case .server(let status, let message):
-            if language == .en, let message, !message.isEmpty { return message }
+            if language == .en, let message, !message.isEmpty, !Self.isMachineCode(message) { return message }
             switch status {
             case 400, 422: return Str.errorInvalidInput(language)
             case 404: return Str.errorNotFound(language)
             case 409: return Str.errorConflict(language)
             case 429: return Str.errorTooManyRequests(language)
-            // 401 and 403 never arrive here — `APIClient` turns both into
-            // `.unauthorized` — but any other refusal is still the caller's
+            // 401 never arrives here — `APIClient` turns it into
+            // `.unauthorized`. A 403 does: the session is fine, this one
+            // thing is not allowed. Any other refusal is still the caller's
             // fault rather than the server's, and reads better as one.
             case 400...499: return Str.errorNotAllowed(language)
             default: return Str.errorServerProblem(language)
             }
         }
+    }
+
+    /// Lower case with no spaces is an identifier, never a sentence. The same
+    /// pattern as `MACHINE_CODE` in the Android app's `ApiErrorText.kt`.
+    static func isMachineCode(_ message: String) -> Bool {
+        message.range(of: "^[a-z][a-z0-9]*(?:[_.-][a-z0-9]+)*$", options: .regularExpression) != nil
     }
 }

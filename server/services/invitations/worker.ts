@@ -48,7 +48,7 @@ import {
 import { IdleBackoff, IntervalGate } from '../jobs/idleBackoff.js';
 import { onProcessShutdown } from '../jobs/processShutdown.js';
 import { clampLocaleToPlatformRegion, getPlatformEditionOrNull } from '../platformRegion.js';
-import { EDITION_PROFILE } from '../../../shared/edition.js';
+import { EDITION_PROFILE, editionDefaultTimeZone } from '../../../shared/edition.js';
 
 const WORKER_ID = `invitations-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
 const POLL_MS = 5_000;
@@ -217,7 +217,6 @@ interface PreparedInvitationJob {
   role?: string | null;
   locale?: string | null;
   expires_at?: string | null;
-  time_zone?: string | null;
 }
 
 /** What `wi_otp_job_sendable` returns. */
@@ -395,7 +394,8 @@ async function processJob(config: ServerConfig, job: InvitationJobRow): Promise<
     }
 
     const terminalOutcome = terminalEmailOutcome(result);
-    const terminal = terminalOutcome !== null || job.attempt_count + 1 >= (job.max_attempts ?? 3);
+    // attempt_count includes this attempt (claim_invitation_jobs counts it).
+    const terminal = terminalOutcome !== null || job.attempt_count >= (job.max_attempts ?? 3);
     if (terminal) {
       // No human can receive this code: revoking it and recording the terminal
       // delivery state happen in ONE claim-guarded transaction, so a crash can
@@ -437,14 +437,18 @@ async function processJob(config: ServerConfig, job: InvitationJobRow): Promise<
     const appBase = await resolveAppBaseUrl(config);
     const link = buildInviteUrl(appBase, emailToken as string, 'email_claim');
     const mailLocale = inviteeLocale;
-    // Jalali in the Iranian edition (and while unknown, as before), Gregorian elsewhere.
-    const calendar = EDITION_PROFILE[(await getPlatformEditionOrNull(config)) ?? 'iran'].calendar;
+    // The Iranian edition (and while unknown, as before) tells the end in the
+    // Jalali calendar on Tehran's clock, the International one in the
+    // Gregorian calendar in UTC, which the text names.
+    const edition = (await getPlatformEditionOrNull(config)) ?? 'iran';
+    const calendar = EDITION_PROFILE[edition].calendar;
+    const timeZone = editionDefaultTimeZone(edition);
     const mail = renderInviteEmail(mailLocale, {
       firstName: payload.first_name,
       workspaceName: payload.workspace_name,
       link,
       expiresAt: payload.expires_at ?? null,
-      timeZone: payload.time_zone ?? null,
+      timeZone,
       calendar,
     });
     // Each value as typed: the email core gives the subject and the text part
@@ -462,7 +466,7 @@ async function processJob(config: ServerConfig, job: InvitationJobRow): Promise<
     const role = oneLine(payload.role, 40);
     const inLocale = (lc: string) => ({
       role: renderRoleLabel(lc, role),
-      expiry: renderInviteExpiry(lc, payload.expires_at ?? null, payload.time_zone ?? null, calendar),
+      expiry: renderInviteExpiry(lc, payload.expires_at ?? null, timeZone, calendar),
       ...(ownInviter ? {} : { inviter: renderInviterFallback(lc) }),
     });
     const result = await sendEmail(config, {
@@ -564,6 +568,8 @@ export async function drainInvitationJobs(
   if (opts.runMaintenance !== false) {
     await sb.rpc('reclaim_expired_invitation_jobs');
     await sb.rpc('expire_invitations_v2', { _limit: 200 });
+    // Results older than their day are not replayed any more (migration 318).
+    await sb.rpc('wi_purge_expired_idempotency', { _limit: 1000 });
   }
 
   const deadline = Date.now() + TICK_BUDGET_MS;

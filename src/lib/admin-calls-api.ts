@@ -706,7 +706,8 @@ export async function restoreAdminRecordingRetention(
 //   POST /api/admin/calls/recordings/:id/retention-adopt
 //
 // Eligible ONLY for rows that are currently legacy/unmanaged
-// (`retention_expires_at IS NULL` AND `retention_policy IS NULL`).
+// (`retention_expires_at IS NULL` AND `retention_policy` still the column's
+// default, `default`).
 // Server returns 409 for already-managed rows so the UI never silently
 // mutates them. Never touches `legal_hold`. Never deletes. Janitor
 // remains the sole deletion path. No bulk / implicit backfill.

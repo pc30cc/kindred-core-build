@@ -341,6 +341,27 @@ export function computeEffectiveCallCenterCaps(
   };
 }
 
+/**
+ * Whether the workspace has used up the platform's ceiling of callback
+ * requests in one UTC month (Super Admin → Call Center), whichever widget
+ * they came from.
+ */
+export async function callbackMonthFull(
+  config: ServerConfig,
+  platform: PlatformCallCenterSettings,
+  workspaceId: string,
+  nowMs = Date.now(),
+): Promise<boolean> {
+  if (typeof platform.max_callback_requests_per_month !== 'number') return false;
+  const month = new Date(nowMs);
+  const { count } = await getServiceClient(config)
+    .from('callback_requests')
+    .select('id', { count: 'exact', head: true })
+    .eq('workspace_id', workspaceId)
+    .gte('created_at', new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth(), 1)).toISOString());
+  return (count ?? 0) >= platform.max_callback_requests_per_month;
+}
+
 export function originAllowed(
   workspace: WorkspaceCallCenterSettings,
   origin: string | null,

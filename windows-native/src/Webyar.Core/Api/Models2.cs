@@ -14,8 +14,20 @@ public sealed record WorkspaceMember(
     string? Role = null,
     DateTimeOffset? SuspendedAt = null,
     MemberProfile? Profile = null,
-    IReadOnlyList<string>? DepartmentNames = null)
+    IReadOnlyList<string>? DepartmentNames = null,
+    bool? SeatLocked = null)
 {
+    /// <summary>
+    /// Whether the server accepts this member as a conversation's assignee, as on
+    /// the Mac: not suspended, the seat not paused by the plan, and in a chat role
+    /// (the owner and the team, never staff: ROUTABLE_CHAT_ROLES in
+    /// shared/chatRoles.ts) or the signed-in operator, who may take a chat in any
+    /// role with an Inbox.
+    /// </summary>
+    public bool TakesConversations(string? me) =>
+        SuspendedAt is null && SeatLocked is not true
+        && (UserId == me || Role is null or "owner" or "agent" or "team_lead" or "support_agent" or "sales_agent");
+
     public string DisplayName => Profile?.FullName is { Length: > 0 } n ? n : Profile?.Email ?? UserId;
 }
 
@@ -150,10 +162,10 @@ public sealed record EmailThreadDetail(
     [property: JsonPropertyName("thread")] EmailThreadSummary? Thread = null,
     [property: JsonPropertyName("messages")] IReadOnlyList<EmailMessageView>? Messages = null);
 
-public sealed record GmailConnection(
-    [property: JsonPropertyName("connected")] bool? Connected = null,
-    [property: JsonPropertyName("emailAddress")] string? EmailAddress = null,
-    [property: JsonPropertyName("status")] string? Status = null);
+/// <summary>A connected mailbox of the workspace, whoever its provider is (Gmail, Yahoo).</summary>
+public sealed record EmailMailbox(
+    [property: JsonPropertyName("provider")] string? Provider = null,
+    [property: JsonPropertyName("address")] string? Address = null);
 
 public sealed record CallInvitation(
     string Id,

@@ -13,7 +13,7 @@
  * continuity cookie, so this module centralizes the resolution chain:
  *
  *   1. `visitor_sessions.contact_id` for this visitor
- *   2. `contacts.metadata->>visitor_id` (row written by mergeVisitorIdentity)
+ *   2. `contacts.metadata.visitor_id` (row written by mergeVisitorIdentity)
  *   3. the signed continuity cookie (survives cookie partitioning / rotation)
  *
  * Whatever path resolves, the contact is re-pinned on the visitor's sessions
@@ -251,40 +251,56 @@ export async function ensureVisitorSessionRow(
   return sessionId;
 }
 
-/** Keep a widget visitor visible in the Online Visitors list. Best effort. */
+/**
+ * Keep a widget visitor visible in the Online Visitors list. Best effort.
+ *
+ * A session has ONE presence row (unique index, migration 326). Two widgets
+ * of one page may start it at the same moment: the one that comes second
+ * finds its insert refused and updates the row the other one made.
+ */
 export async function upsertVisitorPresence(
   sb: SupabaseClient,
   workspaceId: string,
   sessionId: string,
   pageUrl: string | null,
-  /** Leave an existing row's current_page as it is (see pageUrlOnlyOnCreate). */
-  options: { keepExistingPage?: boolean } = {},
+  options: {
+    /** Leave an existing row's current_page as it is (see pageUrlOnlyOnCreate). */
+    keepExistingPage?: boolean;
+    /** The session was made by this very request: insert without looking first. */
+    newSession?: boolean;
+  } = {},
 ): Promise<void> {
+  // By session, never by row id: it is one row, whoever made it.
+  const markOnline = () => sb.from('visitor_presence').update({
+    status: 'online',
+    ...(options.keepExistingPage ? {} : { current_page: pageUrl }),
+    updated_at: new Date().toISOString(),
+  }).eq('visitor_session_id', sessionId);
   try {
-    const { data: existingPresence } = await sb
-      .from('visitor_presence')
-      .select('id, status, current_page, updated_at')
-      .eq('visitor_session_id', sessionId)
-      .maybeSingle();
-    if (existingPresence?.id) {
-      const lastTouchMs = Date.parse(existingPresence.updated_at || '');
-      if (existingPresence.status !== 'online' ||
-          !Number.isFinite(lastTouchMs) || Date.now() - lastTouchMs >= 60_000 ||
-          (!options.keepExistingPage && existingPresence.current_page !== pageUrl)) {
-        await sb.from('visitor_presence').update({
-          status: 'online',
-          ...(options.keepExistingPage ? {} : { current_page: pageUrl }),
-          updated_at: new Date().toISOString(),
-        }).eq('id', existingPresence.id);
+    if (!options.newSession) {
+      const { data: existing, error: readError } = await sb
+        .from('visitor_presence')
+        .select('id, status, current_page, updated_at')
+        .eq('visitor_session_id', sessionId)
+        .maybeSingle();
+      // A failed read is not "no row": it must not add one.
+      if (existing?.id || readError) {
+        const lastTouchMs = Date.parse(existing?.updated_at || '');
+        if (existing?.status !== 'online' ||
+            !Number.isFinite(lastTouchMs) || Date.now() - lastTouchMs >= 60_000 ||
+            (!options.keepExistingPage && existing.current_page !== pageUrl)) {
+          await markOnline();
+        }
+        return;
       }
-    } else {
-      await sb.from('visitor_presence').insert({
-        workspace_id: workspaceId,
-        visitor_session_id: sessionId,
-        status: 'online',
-        current_page: pageUrl,
-      });
     }
+    const { error: insertError } = await sb.from('visitor_presence').insert({
+      workspace_id: workspaceId,
+      visitor_session_id: sessionId,
+      status: 'online',
+      current_page: pageUrl,
+    });
+    if (insertError?.code === '23505' && !options.keepExistingPage) await markOnline();
   } catch { /* best effort */ }
 }
 
@@ -326,12 +342,13 @@ export async function findContactForVisitor(
   }
   // Fallback: the contact row itself remembers the visitor that created it,
   // which covers the case where the pre-chat merge ran before any session
-  // row existed for this visitor.
+  // row existed for this visitor. Asked as `@>`, the form the index serves
+  // (migration 321b).
   const { data: byMeta } = await sb
     .from('contacts')
     .select('id, name, email, phone, avatar_url, avatar_storage_key')
     .eq('workspace_id', workspaceId)
-    .eq('metadata->>visitor_id', visitorId)
+    .contains('metadata', { visitor_id: visitorId })
     .order('updated_at', { ascending: false })
     .limit(1)
     .maybeSingle();

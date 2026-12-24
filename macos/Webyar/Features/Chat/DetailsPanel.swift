@@ -82,10 +82,10 @@ struct DetailsPanel: View {
 
     private static let nobody = "__nobody__"
 
-    /// Nobody, then you, then the rest of the team with their photos.
+    /// Nobody, then you, then the rest of the team a chat can go to, with their photos.
     private func assigneeChoices(_ s: Strings) -> [Choice] {
         let me = app.user?.id
-        let active = members.filter { $0.suspendedAt == nil }
+        let active = members.filter { $0.takesConversations(me: me) }
         var list = [Choice(id: Self.nobody, title: s["unassigned"], systemImage: "person.crop.circle.badge.xmark", tint: Palette.text3)]
         if let me, let mine = active.first(where: { $0.userId == me }) {
             list.append(Choice(id: me, title: "\(mine.displayName) (\(s["you"]))", person: (mine.displayName, app.account?.avatarUrl ?? mine.profile?.avatarUrl)))

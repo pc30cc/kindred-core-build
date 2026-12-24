@@ -46,6 +46,34 @@ public class InboxTests
     }
 
     [Fact]
+    public void Chats_outside_the_scope_or_on_screen_do_not_use_up_the_three_notifications()
+    {
+        var now = DateTimeOffset.UtcNow;
+        Conversation[] fresh =
+        [
+            Conv("a", now, assigned: "someone"), Conv("b", now), Conv("c", now, assigned: "someone"),
+            Conv("open", now, assigned: "me"), Conv("m1", now, assigned: "me"), Conv("m2", now, assigned: "me"),
+            Conv("m3", now, assigned: "me"), Conv("m4", now, assigned: "me"),
+        ];
+        var assignedOnly = new NotificationPrefs(PushScope: "assigned");
+        Assert.Equal(["m1", "m2", "m3"], NotificationRules.ToAnnounce(fresh, assignedOnly, "me", onScreen: "open").Select(c => c.Id));
+        Assert.Equal(["a", "b", "c"], NotificationRules.ToAnnounce(fresh, new NotificationPrefs(), "me", onScreen: null).Select(c => c.Id));
+    }
+
+    [Fact]
+    public void A_message_that_could_not_be_decided_is_new_again_at_the_next_look()
+    {
+        var t0 = DateTimeOffset.UtcNow;
+        var rules = new NotificationRules();
+        rules.Fresh([Conv("a", t0), Conv("b", t0)]);
+        var later = new[] { Conv("a", t0.AddSeconds(5)), Conv("b", t0.AddSeconds(5)) };
+        rules.Defer(rules.Fresh(later));
+        // "b" was read elsewhere in the meantime.
+        Assert.Equal(["a"], rules.Fresh([later[0], later[1] with { UnreadCount = 0 }]).Select(c => c.Id));
+        Assert.Empty(rules.Fresh(later));
+    }
+
+    [Fact]
     public void Quiet_hours_wrap_past_midnight()
     {
         var p = new NotificationPrefs(QuietHoursEnabled: true, QuietHoursStart: "22:00", QuietHoursEnd: "07:00", QuietHoursTimezone: "UTC");
@@ -67,6 +95,31 @@ public class InboxTests
         Assert.Equal("You sent a photo", Display.Preview(new MessagePreview("", SenderType: SenderTypes.Agent, AttachmentKind: "image"), En));
         Assert.Equal("Sara sent a photo", Display.Preview(new MessagePreview(null, SenderType: SenderTypes.Contact, SenderName: "Sara", AttachmentKind: "image"), En));
         Assert.Equal("a b", Display.Preview(new MessagePreview("a\n b"), En));
+    }
+
+    [Fact]
+    public void A_place_takes_the_comma_of_the_language()
+    {
+        Assert.Equal("Berlin, Germany", Display.Place(En, ["Berlin", null, "Germany"]));
+        Assert.Equal("Berlin, Almanya", Display.Place(new Strings(Language.Tr), ["Berlin", " ", "Almanya"]));
+        Assert.Equal("تهران، ایران", Display.Place(Fa, ["تهران", "ایران"]));
+        Assert.Equal("Germany", Display.Place(En, [null, "Germany"]));
+        Assert.Equal(string.Empty, Display.Place(En, [null, ""]));
+    }
+
+    /// <summary>What a visitor pasted is always text a toast can hold.</summary>
+    [Fact]
+    public void Toast_text_is_valid_xml()
+    {
+        static string Shown(string text) =>
+            System.Xml.Linq.XElement.Parse($"<text>{ToastText.Escape(text)}</text>", System.Xml.Linq.LoadOptions.PreserveWhitespace).Value;
+
+        Assert.Equal("a b", Shown("a\u000Bb"));
+        Assert.Equal("a  b", Shown("a\u0000\u001Fb"));
+        Assert.Equal("cut ", Shown("cut \uD83D"));
+        Assert.Equal(" cut", Shown("\uDE00 cut\uFFFE"));
+        const string plain = "سلام 😀 <b>\"x\" & 'y'</b>\n\t.";
+        Assert.Equal(plain, Shown(plain));
     }
 
     [Fact]
@@ -94,7 +147,15 @@ public class InboxTests
         // A refused file type or size is said as such, not as "you don't have access".
         Assert.Equal(Fa["fileTypeNotAllowed"], ErrorText.For(new ApiException(ApiFailure.Server, 415, "File type not allowed"), Fa));
         Assert.Equal(Fa["fileTooLarge"], ErrorText.For(new ApiException(ApiFailure.Server, 413, "too big"), Fa));
-        Assert.Equal("nope", ErrorText.For(new ApiException(ApiFailure.Server, 404, "nope"), En));
+        Assert.Equal("No such conversation", ErrorText.For(new ApiException(ApiFailure.Server, 404, "No such conversation"), En));
+        // A code is not words: it reads as its status, in English too.
+        Assert.Equal(En["errorNotAllowed"], ErrorText.For(new ApiException(ApiFailure.Server, 403, "seat_locked"), En));
+        Assert.Equal(En["errorServerProblem"], ErrorText.For(new ApiException(ApiFailure.Server, 500, "email_provider_error"), En));
+        // The AI let the conversation go: said in words, in every language.
+        var released = new ApiException(ApiFailure.Server, 409, "not_ai_managed");
+        Assert.Equal(Fa["sayNowNotAiManaged"], ErrorText.For(released, Fa));
+        Assert.Equal(En["sayNowNotAiManaged"], ErrorText.For(released, En));
+        Assert.True(En.Has("sayNowNotAiManaged") && Fa.Has("sayNowNotAiManaged") && new Strings(Language.Tr).Has("sayNowNotAiManaged"));
         Assert.Equal(Fa["errorNotAllowed"], ErrorText.For(new ApiException(ApiFailure.Server, 403), Fa));
     }
 }
@@ -112,6 +173,22 @@ public class SystemTextTests
         Assert.Null(Webyar.Core.Inbox.SystemText.For(null, en));
         Assert.Contains("01:05", Webyar.Core.Inbox.SystemText.For(Meta("""{"kind":"call_ended","duration_seconds":65,"ended_by":"visitor"}"""), en));
         Assert.Equal(en["callEndedNotConnected"], Webyar.Core.Inbox.SystemText.For(Meta("""{"kind":"call_ended","duration_seconds":"0"}"""), en));
+    }
+
+    [Theory]
+    [InlineData(Webyar.Core.Localization.Language.Fa, "به این گفتگو ۴ از ۵ امتیاز داد")]
+    [InlineData(Webyar.Core.Localization.Language.En, "Rated the conversation 4/5")]
+    [InlineData(Webyar.Core.Localization.Language.Tr, "Sohbete 5 üzerinden 4 puan verdi")]
+    public void A_ratings_score_is_in_the_readers_digits(Webyar.Core.Localization.Language language, string expected)
+    {
+        Assert.Equal(expected, Webyar.Core.Inbox.SystemText.For(Meta("""{"kind":"support_rating","score":4}"""), new Webyar.Core.Localization.Strings(language)));
+    }
+
+    [Fact]
+    public void ASupportRatingIsInTheOperatorsDigits()
+    {
+        var fa = new Webyar.Core.Localization.Strings(Webyar.Core.Localization.Language.Fa);
+        Assert.Equal("به این گفتگو ۴ از ۵ امتیاز داد", Webyar.Core.Inbox.SystemText.For(Meta("""{"kind":"support_rating","score":4}"""), fa));
     }
 
     [Fact]

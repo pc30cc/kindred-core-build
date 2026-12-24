@@ -410,12 +410,13 @@ actor LocalStore {
         FileSize.ofDirectory(root ?? defaultRoot)
     }
 
-    /// Deletes every store file except `keep` (emptied with `reset()` instead).
-    static func removeAll(except keep: URL?, root: URL? = nil) {
-        let dir = root ?? defaultRoot
-        guard let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil) else { return }
-        let keepPaths = keep.map { k in Set(["", "-wal", "-shm", "-journal"].map { k.path + $0 }) } ?? []
-        for case let file as URL in e where file.lastPathComponent.contains(".sqlite") {
+    /// Deletes every store file except the ones in `keep`: every store that is
+    /// open, which is emptied with `reset()` instead. A file deleted under an
+    /// open connection stays readable through it, and what is saved from then
+    /// on is in no file.
+    static func removeAll(except keep: [URL], root: URL? = nil) {
+        let keepPaths = Set(keep.flatMap { k in ["", "-wal", "-shm", "-journal"].map { k.path + $0 } })
+        for file in FolderContents.of(root ?? defaultRoot) where file.lastPathComponent.contains(".sqlite") {
             if !keepPaths.contains(file.path) { try? FileManager.default.removeItem(at: file) }
         }
     }
@@ -789,6 +790,18 @@ enum FileProtection {
     #else
     static let writingOptions: Data.WritingOptions = [.atomic]
     #endif
+}
+
+/// What is in a folder and everything under it.
+enum FolderContents {
+    /// Each URL is `folder`'s own path with the rest added, so it can be
+    /// compared with one built the same way. An enumerator asked for URLs may
+    /// answer with the resolved path instead: on a phone the caches folder is
+    /// under `/var`, which is a link to `/private/var`.
+    static func of(_ folder: URL) -> [URL] {
+        guard let e = FileManager.default.enumerator(atPath: folder.path) else { return [] }
+        return e.compactMap { ($0 as? String).map { folder.appendingPathComponent($0, isDirectory: false) } }
+    }
 }
 
 enum FileSize {

@@ -112,17 +112,19 @@ export async function checkMaxConversationsAllowance(
  * `workspaceId` MUST be the caller's already-authorized workspace (widget
  * token / membership). The cap is evaluated on it alone — never on raw
  * `req.body` fields, which a caller could pad with a different workspace.
+ * `visitor: true` from the widget's routes (gateWorkspace.ts).
  */
 export async function enforceMaxConversationsLimit(
   req: Request,
   res: Response,
   workspaceId: string,
+  opts: { visitor?: boolean } = {},
 ): Promise<boolean> {
   if (!workspaceId) {
     res.status(400).json({ error: 'Missing workspaceId for limit check' });
     return false;
   }
-  setTrustedGateWorkspaceId(req, workspaceId);
+  setTrustedGateWorkspaceId(req, workspaceId, opts);
   let proceeded = false;
   await conversationLimitMiddleware(req, res, () => {
     proceeded = true;

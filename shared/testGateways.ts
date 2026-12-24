@@ -35,12 +35,13 @@ export function isTestPaymentProvider(name: unknown): boolean {
 /**
  * Gateways that are a test gateway whatever Finance → Gateways says: their
  * `is_test` marker is always on, so the customer always sees that the
- * payment is a test. (The older Iranian test gateways keep the marker their
- * row was seeded with; `zibal_test` has no seeded row.)
+ * payment is a test. These have no seeded row to carry it. (`zarinpal_test`
+ * and `internal_test` keep the marker their row was seeded with.)
  */
+const ALWAYS_TEST = new Set<string>([PADDLE_SANDBOX_PROVIDER, 'zibal_test', 'idpay_test', 'iranpardakht_sandbox']);
+
 export function isAlwaysTestGateway(name: unknown): boolean {
-  const k = key(name);
-  return k === PADDLE_SANDBOX_PROVIDER || k === 'zibal_test';
+  return ALWAYS_TEST.has(key(name));
 }
 
 /** Paddle Billing, live or sandbox: opened in the browser by Paddle.js. */

@@ -255,7 +255,24 @@ function noteSuccess(ctx: WhmcsTurnContext): void {
   });
 }
 
-function noteFailure(ctx: WhmcsTurnContext, err: CommerceError): void {
+/**
+ * What a failed call says about the installation. Unreachable (or a 5xx) is
+ * an outage; any other answer of the addon, a refusal included, is one from
+ * a WHMCS that is up. Neither (an unreadable answer, or no request sent)
+ * says nothing while the breaker is closed, but a PROBE that ended so has to
+ * settle it: an unreadable answer is not a recovery, so it waits again; a
+ * call that never went out leaves the probe to the next one.
+ */
+function settleBreaker(ctx: WhmcsTurnContext, err: CommerceError, probe: boolean): 'opened' | null {
+  const key = ctx.connection.installation_id;
+  if (err.code === 'commerce_live_unavailable' || err.code === 'commerce_timeout') return breaker.onFailure(key);
+  if (err instanceof WhmcsHttpError) breaker.onSuccess(key);
+  else if (probe && err.code === 'commerce_invalid_response') breaker.onFailure(key);
+  else if (probe) breaker.release(key);
+  return null;
+}
+
+function noteFailure(ctx: WhmcsTurnContext, err: CommerceError, opened: boolean): void {
   const iso = new Date().toISOString();
   if (err instanceof WhmcsHttpError && err.status === 401 && ctx.connection.health !== 'authentication_error') {
     // The addon refused OUR signature: a credential problem, surfaced once.
@@ -263,11 +280,7 @@ function noteFailure(ctx: WhmcsTurnContext, err: CommerceError): void {
     void writeHealth(ctx, { health: 'authentication_error', last_error_code: err.code, last_error_at: iso });
     return;
   }
-  if (err.code === 'commerce_live_unavailable' || err.code === 'commerce_timeout') {
-    if (breaker.onFailure(ctx.connection.installation_id) === 'opened') {
-      void writeHealth(ctx, { health: 'offline', last_error_code: err.code, last_error_at: iso });
-    }
-  }
+  if (opened) void writeHealth(ctx, { health: 'offline', last_error_code: err.code, last_error_at: iso });
 }
 
 // ── The call ──────────────────────────────────────────────────────────────
@@ -283,15 +296,21 @@ async function liveCall(
   const installKey = ctx.connection.installation_id;
   const identityKey = grant ? `${installKey}:${grant.grantId}` : null;
   if (!breaker.allow(installKey)) throw new CommerceError('commerce_live_unavailable', 'WHMCS temporarily unavailable (circuit open)');
+  // A half-open breaker let this call through as its one probe.
+  const probe = breaker.state(installKey) === 'half_open';
+  const refused = (message: string) => {
+    if (probe) breaker.release(installKey);
+    return new CommerceError('rate_limited', message);
+  };
   if (!installationRate.take(installKey) || (identityKey && !identityRate.take(identityKey))) {
-    throw new CommerceError('rate_limited', 'WHMCS request rate limit');
+    throw refused('WHMCS request rate limit');
   }
   const releaseInstall = installationConcurrency.acquire(installKey);
-  if (!releaseInstall) throw new CommerceError('rate_limited', 'WHMCS concurrency limit');
+  if (!releaseInstall) throw refused('WHMCS concurrency limit');
   const releaseIdentity = identityKey ? identityConcurrency.acquire(identityKey) : () => {};
   if (!releaseIdentity) {
     releaseInstall();
-    throw new CommerceError('rate_limited', 'WHMCS concurrency limit');
+    throw refused('WHMCS concurrency limit');
   }
 
   try {
@@ -314,8 +333,8 @@ async function liveCall(
     return result.data;
   } catch (err) {
     const safe = err instanceof CommerceError ? err : new CommerceError('commerce_invalid_response', 'WHMCS call failed');
-    if (!op.startsWith('content.')) noteFailure(ctx, safe);
-    else if (safe.code === 'commerce_live_unavailable' || safe.code === 'commerce_timeout') breaker.onFailure(ctx.connection.installation_id);
+    const opened = settleBreaker(ctx, safe, probe) === 'opened';
+    if (!op.startsWith('content.')) noteFailure(ctx, safe, opened);
     throw safe;
   } finally {
     releaseIdentity();

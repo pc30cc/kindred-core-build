@@ -70,7 +70,9 @@ final class ConnectionController {
 			return;
 		}
 
-		$settings = get_option( 'webyar_wc_settings', array() );
+		// The first save of a new shop: the widget starts as the settings page
+		// has shown it all along (WidgetLoader and SettingsPage read the same).
+		$settings = get_option( 'webyar_wc_settings', array( 'auto_widget' => true ) );
 		if ( ! is_array( $settings ) ) {
 			$settings = array();
 		}
@@ -115,7 +117,7 @@ final class ConnectionController {
 					'protocol_version'    => $result['protocolVersion'],
 					'installation_secret' => $result['installationSecret'],
 					'capabilities'        => Capabilities::declared(),
-					'approved_origin'     => home_url(),
+					'approved_origin'     => CredentialStore::site_address(),
 					'created_at'          => time(),
 					'rotated_at'          => null,
 				)
@@ -132,6 +134,8 @@ final class ConnectionController {
 		$this->require_connect_capability();
 		check_admin_referer( 'webyar_wc_disconnect' );
 
+		// On a copy of the connected shop this is null: the shop itself stays
+		// connected, only this site forgets it.
 		$credential = CredentialStore::get();
 		if ( $credential ) {
 			$this->notify_disconnect( $credential );
@@ -219,15 +223,18 @@ final class ConnectionController {
 
 		$status = wp_remote_retrieve_response_code( $response );
 		if ( $status >= 200 && $status < 300 ) {
+			EventDelivery::clear_auth_error(); // it believed this store's signature
 			$this->redirect_with_notice( 'success', $success_message );
 			return;
 		}
 
 		Logger::error( 'connection action rejected', array( 'action' => $action, 'status' => $status ) );
-		if ( 401 === $status || 403 === $status ) {
-			// The signature was rejected or the connection was revoked — the
-			// same condition the event queue surfaces, so mark it the same way.
-			update_option( \WebYar\WooCommerce\Events\EventDelivery::AUTH_ERROR_OPTION, array( 'status' => $status, 'at' => gmdate( 'c' ) ), false );
+		$refusal = EventDelivery::refusal( $response ); // judged as the event queue does
+		if ( EventDelivery::REFUSED_CLOCK === $refusal ) {
+			$this->redirect_with_notice( 'error', EventDelivery::clock_message() );
+			return;
+		}
+		if ( EventDelivery::REFUSED_CREDENTIAL === $refusal ) {
 			$this->redirect_with_notice(
 				'error',
 				__( 'WebYar rejected this store’s credentials. Disconnect and reconnect the store.', 'webyar-woocommerce' )

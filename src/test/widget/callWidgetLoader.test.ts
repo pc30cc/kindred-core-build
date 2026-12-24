@@ -25,6 +25,9 @@
  *    view downloads nothing until the bootstrap says the widget is on.
  *  - A rate limit, a server error or no answer is asked again once, after
  *    Retry-After (at most 10 s) plus jitter; then the loader gives up quietly.
+ *  - A browser that keeps no cookie of ours stays one visitor: the credential
+ *    the bootstrap answers with is kept under the chat widget's key and sent
+ *    with the next page's bootstrap.
  *  - The media SDK by the chat widget's hashed name, the fixed name if that
  *    fails; concurrent requests share one load.
  *
@@ -81,16 +84,16 @@ function page(opts: { loading?: boolean } = {}) {
   const timers: Array<{ fn: () => void; ms: number }> = [];
   (win as unknown as { setTimeout: unknown }).setTimeout = (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; };
   /** Runs a loader as the customer's snippet would, from ASSETS. */
-  const run = (code: string) => {
+  const run = (code: string, embed: [string, string] = ['workspace-id', WS]) => {
     (win as unknown as Record<string, unknown>).__CC_WIDGET_LOADED__ = undefined;
     const tag = win.document.createElement('script');
     tag.setAttribute('src', `${ASSETS}/call-widget/l.js`);
-    tag.setAttribute('workspace-id', WS);
+    tag.setAttribute(...embed);
     tag.setAttribute('api-base', API);
     win.document.head.appendChild(tag);
     win.eval(code);
   };
-  const scripts = () => [...win.document.head.querySelectorAll('script:not([workspace-id])')] as ScriptEl[];
+  const scripts = () => [...win.document.head.querySelectorAll('script:not([workspace-id]):not([public-key])')] as ScriptEl[];
   const stylesheets = () => [...win.document.head.querySelectorAll('link[rel="stylesheet"]')] as HTMLLinkElement[];
   /** The runtime's global, as runtime.js would define it once it ran. */
   const runtime = () => {
@@ -246,6 +249,65 @@ describe('the built l.js', () => {
     p.win.sessionStorage.setItem(`ccw_active_call_session:${WS}:${API}`, 'call-token');
     p.run(build.loader);
     expect((p.fetches[0].init.headers as Record<string, string>)['x-cc-active-call']).toBe('call-token');
+  });
+
+  describe('who the visitor is, in a browser that keeps no cookie', () => {
+    const KEY = `gs:vc:${WS}`;
+    const sent = (f: { init: RequestInit }) => (f.init.headers as Record<string, string>)['x-widget-visitor'];
+    /** One page view that starts with `kept` in the browser; what it sent, and what it leaves. */
+    async function view(kept: string | null, answer: Record<string, unknown>, during?: (win: Win) => void) {
+      const p = page();
+      if (kept) p.win.localStorage.setItem(KEY, kept);
+      p.run(build.loader);
+      during?.(p.win);
+      await p.respond(200, bootstrap({ workspace_id: WS, ...answer }));
+      return { sent: sent(p.fetches[0]), kept: p.win.localStorage.getItem(KEY) };
+    }
+
+    it('keeps the credential the bootstrap answers with and sends it with the next page\'s', async () => {
+      expect(await view(null, { visitor_credential: 'A', visitor_cookie: false })).toEqual({ sent: undefined, kept: 'A' });
+      // A renewed one (the same visitor, a later date) replaces it.
+      expect(await view('A', { visitor_credential: 'A2', visitor_cookie: false })).toEqual({ sent: 'A', kept: 'A2' });
+    });
+
+    it('drops it once the cookie arrives, and leaves it alone when an older API names none', async () => {
+      expect(await view('A', { visitor_credential: '', visitor_cookie: true })).toEqual({ sent: 'A', kept: null });
+      expect(await view('A', {})).toEqual({ sent: 'A', kept: 'A' });
+    });
+
+    it('never replaces the visitor the chat widget kept meanwhile', async () => {
+      expect(await view(null, { visitor_credential: 'B', visitor_cookie: false }, (win) => win.localStorage.setItem(KEY, 'chat')))
+        .toEqual({ sent: undefined, kept: 'chat' });
+    });
+
+    it('an embed by public key learns its workspace first, then does the same', async () => {
+      const p = page();
+      p.run(build.loader, ['public-key', 'cck_x']);
+      await p.respond(200, bootstrap({ workspace_id: WS, visitor_credential: 'A', visitor_cookie: false }));
+      expect(p.win.localStorage.getItem(KEY)).toBe('A');
+      p.run(build.loader, ['public-key', 'cck_x']);
+      expect(p.fetches[1].url).toBe(`${API}/api/call-widget/bootstrap?publicKey=cck_x`);
+      expect(sent(p.fetches[1])).toBe('A');
+    });
+
+    it('no answer at all: the second request goes without it (an API that refuses the header), and the kept one stays', async () => {
+      const p = page();
+      p.win.localStorage.setItem(KEY, 'A');
+      p.run(build.loader);
+      expect(sent(p.fetches[0])).toBe('A');
+      await p.networkError();
+      p.timers[0].fn();
+      expect(sent(p.fetches[1])).toBeUndefined();
+      await p.respond(200, bootstrap({ workspace_id: WS, visitor_credential: 'B', visitor_cookie: false }));
+      expect(p.win.localStorage.getItem(KEY)).toBe('A');
+      // A refusal is an answer: asked again as the same visitor.
+      const q = page();
+      q.win.localStorage.setItem(KEY, 'A');
+      q.run(build.loader);
+      await q.respond(503, { error: 'unavailable' });
+      q.timers[0].fn();
+      expect(sent(q.fetches[1])).toBe('A');
+    });
   });
 
   it('remembers "off" and then downloads nothing until the bootstrap says on', async () => {

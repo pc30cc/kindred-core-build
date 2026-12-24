@@ -76,6 +76,15 @@ public sealed record Conversation(
     [JsonIgnore]
     public bool IsAiManaged => AiStateValue == "ai_managed";
 
+    /// <summary>This conversation with another AI state and everything else its metadata says (its channel) as it was.</summary>
+    public Conversation WithAiState(string? state)
+    {
+        var metadata = Metadata;
+        if (metadata is { ValueKind: JsonValueKind.Object } m && m.TryGetProperty("ai_state", out _))
+            metadata = JsonSerializer.SerializeToElement(m.EnumerateObject().Where(p => p.Name != "ai_state").ToDictionary(p => p.Name, p => p.Value));
+        return this with { AiState = state, Metadata = metadata };
+    }
+
     private static readonly string[] Channels = ["telegram", "bale", "whatsapp", "instagram", "x", "email", "phone", "widget", "platform_support"];
 
     /// <summary>

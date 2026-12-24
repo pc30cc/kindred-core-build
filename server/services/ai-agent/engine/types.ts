@@ -38,6 +38,12 @@ export interface MaybeRunInput {
    * exist to stop the AI from speaking *unasked*.
    */
   operatorReplyNow?: boolean;
+  /**
+   * The operator's request this forced turn answers (the reply-now
+   * idempotencyKey). Each request is one billable operation; without it every
+   * forced turn counts as a new one.
+   */
+  operatorRequestId?: string | null;
   /** Operator who requested the forced turn (telemetry only). */
   operatorId?: string | null;
   /**

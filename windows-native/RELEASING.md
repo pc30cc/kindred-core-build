@@ -18,7 +18,8 @@
 
 - اپ ویندوز از یک کد دو برنامه‌ی جدا می‌سازد: **وب‌یار** (پیش‌فرض، دقیقاً مثل قبل) و **RESPOK** (`-p:Brand=Respok`).
 - هر کدام نام، آیکون، فایل اجرایی (`Webyar.exe` / `Respok.exe`)، پوشه‌ی نصب و داده (`WebyarWindows` / `RespokWindows`)، سرور (`api.webyar.ai` / `api.respok.app`) و فید آپدیت خودش را دارد؛ هر دو روی یک کامپیوتر کنار هم نصب می‌شوند.
-- متن‌ها مشترک‌اند؛ هر خطی که نام محصول را دارد، برای RESPOK در `src/Webyar.Core/Localization/strings.respok.json` آمده است (تست‌ها اجازه نمی‌دهند خطی با نام وب‌یار در RESPOK بماند). متن جدیدی که نام محصول را دارد، نسخه‌ی RESPOK اش را هم در همان فایل بگذارید.
+- متن‌ها مشترک‌اند؛ هر خطی که نام محصول را دارد، برای RESPOK در `src/Webyar.Core/Localization/strings.respok.json` آمده است (تست‌ها اجازه نمی‌دهند خطی با نام وب‌یار در RESPOK بماند). متن جدیدی که نام محصول را دارد، نسخه‌ی RESPOK اش را هم در همان فایل بگذارید؛ همین‌طور متنی که کانالی را نام می‌برد که RESPOK ندارد (بله).
+- `strings.json` ساخته‌ی `scripts/export-strings.mjs` است: متن جدید یا تغییر متن را در `scripts/native-strings.json` بنویسید و اسکریپت را اجرا کنید (`node windows-native/scripts/export-strings.mjs`).
 - آیکون‌ها: `src/Webyar.App/Assets/Brand/<Brand>/` (`icon.png`، `app.ico`، `app-calls.ico`)؛ آیکون‌های RESPOK از کیت برند (Thread / Signal)، همان که سایت respok.app دارد.
 - هر اپ فقط به فید برند خودش اعتماد می‌کند. سوپر ادمین هر سایت فید همان برند را نشان می‌دهد؛ اگر در دیتابیس RESPOK هنوز فید وب‌یار باشد، سرور آن را به فید RESPOK تبدیل می‌کند (`shared/nativeAppBrands.ts`).
 
@@ -99,6 +100,7 @@
 | مرحله‌ی «Test Core» شکست خورد | باگ را رفع و مرج کنید؛ مرج بعدی با شماره‌ی بعدی منتشر می‌شود. |
 | هشدار «built but not published» (توکن یک برند تنظیم نیست) یا خطای دسترسی | توکن را بسازید یا تمدید کنید (بخش ۲). بعد Actions → **Windows app (native)** → «Run workflow» روی `main` با تیک `publish_now` (شماره‌ی تازه می‌گیرد و هر دو برند را منتشر می‌کند)، یا در صفحه‌ی همان اجرا فقط job همان برند را دوباره اجرا کنید («Re-run this job»). «Re-run all jobs» نزنید: شماره همان می‌ماند و برندی که منتشر شده شکست می‌خورد. |
 | ریلیز در `webyar-desktop-releases` به‌صورت **Draft** مانده (آدرسش `untagged-…` است)، یا مرحله‌ی «Publish release» با `The release is still a draft` متوقف شد | مخزن ریلیزها commit ندارد. یک `README.md` به آن اضافه کنید (الان دارد). بعد یا draft را باز کنید و «Publish release» را بزنید، یا در Actions → **Windows app (native)** → «Run workflow» در فیلد `publish_tag` تگ را بنویسید (مثلاً `v2.5.1`) تا بدون build دوباره منتشرش کند. نسخه و تگ جدید لازم نیست. |
+| مرحله‌ی «Publish release» با `vpk upload failed` یا `Uploading … failed` متوقف شد | فایل‌ها کامل آپلود نشدند و ریلیز draft مانده است؛ سایت و اپ‌های نصب‌شده آن را نمی‌بینند. اگر آن draft در مخزن ریلیزهای همان برند هست پاکش کنید، بعد در صفحه‌ی همان اجرا فقط job همان برند را دوباره اجرا کنید («Re-run this job»). |
 | jobها در چند ثانیه fail شدند و runner نگرفتند | مشکل GitHub است؛ یک بار «Re-run» بزنید. |
 | اپ آپدیت نمی‌شود | ۱) نسخه‌ی منتشرشده از نسخه‌ی نصب‌شده بزرگ‌تر باشد؛ ۲) در سوپر ادمین آپدیت خودکار روشن و فید درست باشد؛ ۳) اپ با `Webyar-Setup.exe` نصب شده باشد، نه کپی دستی یا portable. |
 

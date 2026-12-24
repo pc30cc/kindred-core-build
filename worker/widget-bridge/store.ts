@@ -64,8 +64,10 @@ const autoBatch = (b: string) => `${b}.auto`;
 
 // The inbox asked for this site's replies and the worker has not been there since.
 const checkPending = `(c.check_requested_at IS NOT NULL AND (c.checked_at IS NULL OR c.checked_at<c.check_requested_at))`;
-// A message the admin wrote in the inbox, waiting to be sent.
-const manualQueued = `EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.contact_id=c.id AND m.batch_id IS NULL AND m.delivery='queued')`;
+// A message the admin wrote in the inbox, waiting to be sent or left half way
+// by a visit that never ended (recover() settles it on the next one).
+const manualQueued = `EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.contact_id=c.id AND m.batch_id IS NULL
+  AND m.delivery IN ('queued','preparing','dispatching'))`;
 /**
  * A site is visited only for work: a campaign message that is due, a message
  * written in the inbox, a reply check the inbox asked for, or a site just
@@ -75,6 +77,18 @@ const manualQueued = `EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.cont
 // A site added by hand is visited once to connect (fill in the details).
 const newSite = `(c.session_envelope IS NULL AND c.last_error IS NULL AND NOT EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.contact_id=c.id))`;
 const hasWork = `(${checkPending} OR (c.next_poll_at<=now() AND (${readyBatch} OR ${manualQueued} OR ${newSite})))`;
+/**
+ * Whose turn it is. A reply check goes first, then what a person did in the
+ * panel (a message written in the inbox, a site added by hand: the only other
+ * reasons to be here), then the next campaign site: a campaign without waits
+ * always has one due and runs for days. A site whose last visit failed keeps
+ * its message and is tried again, but the campaign goes first for ten minutes,
+ * so a dead site never takes every other visit.
+ * One expression, so `readyBatch` is planned once here: with a whole list
+ * queued a second copy makes every claim seconds slower.
+ */
+const turn = `CASE WHEN ${checkPending} THEN 3 WHEN ${readyBatch} THEN 1
+  WHEN c.last_error IS NULL OR c.next_poll_at<=now()-interval '10 minutes' THEN 2 ELSE 0 END`;
 
 export class BridgeStore {
   constructor(private readonly db: Queryable, readonly appId: string, readonly workerId: string) {}
@@ -88,7 +102,7 @@ export class BridgeStore {
       WHERE c.app_id=$1 AND c.enabled AND s.enabled AND NOT c.deleting
         AND (s.egress_route='auto' OR (s.egress_route='iran' AND $3) OR (s.egress_route='mac' AND $4))
         AND (c.lease_until IS NULL OR c.lease_until<now()) AND ${hasWork}
-      ORDER BY ${checkPending} DESC,${readyBatch} DESC,c.next_poll_at,c.created_at FOR UPDATE OF c SKIP LOCKED LIMIT 1
+      ORDER BY ${turn} DESC,c.next_poll_at,c.created_at FOR UPDATE OF c SKIP LOCKED LIMIT 1
     ) UPDATE widget_bridge_contacts c SET lease_owner=$2,lease_until=now()+interval '45 seconds',
       status='connecting',last_error=NULL FROM candidate,widget_bridge_settings s
       WHERE c.id=candidate.id AND s.app_id=c.app_id AND s.owner_id=c.owner_id AND s.workspace_id=c.workspace_id
@@ -196,40 +210,56 @@ export class BridgeStore {
       [JSON.stringify(envelope), contact.id, this.appId, this.workerId, contact.generation]);
     if (!rows.length) throw new Error('connection_stopped');
   }
-  async release(contact: LeasedContact, error: string | null) {
+  /**
+   * Ends this worker's visit. Its reply check is done when the replies were
+   * read or the site failed; `checkDone` false (the visit was cut short, no
+   * fault of the site) keeps it asked for, as does a check asked for only
+   * after the visit had started, or one whose visit a settings change ended.
+   */
+  async release(contact: LeasedContact, error: string | null, checkDone = true) {
     const needsAttention = error !== null && ['unsupported_widget','widget_not_found','ambiguous_widget',
       'identity_required','composer_unavailable','provider_not_allowed','provider_site_blocked'].includes(error);
     // Even if configuration changed, release OUR lease. Never erase a newer
     // worker's lease or revive a deleted/disabled session.
+    // A campaign message fails with the visit only in its turn (or when the
+    // site is turned off, so it never gets one): a reply check that failed
+    // leaves it queued. An inbox message waits for the next visit.
     await this.db.query(`WITH released AS (UPDATE widget_bridge_contacts SET lease_owner=NULL,lease_until=NULL,
       enabled=CASE WHEN generation=$4 AND $7 THEN false ELSE enabled END,
       next_poll_at=now()+CASE WHEN $6 IN ('unsupported_widget','identity_required','ambiguous_widget','widget_offline','widget_disabled','verification_required') THEN interval '5 minutes' ELSE interval '30 seconds' END,
       status=CASE WHEN generation=$4 THEN $5 ELSE status END,
-      checked_at=CASE WHEN check_requested_at IS NOT NULL AND (checked_at IS NULL OR checked_at<check_requested_at) THEN now() ELSE checked_at END,
+      checked_at=CASE WHEN generation=$4 AND $8 THEN now() ELSE checked_at END,
       last_error=CASE WHEN generation=$4 THEN $6 ELSE last_error END
       WHERE id=$1 AND app_id=$2 AND lease_owner=$3 RETURNING id,generation
-    ), failed AS (UPDATE widget_bridge_messages SET delivery=CASE WHEN delivery='dispatching' THEN 'uncertain' ELSE 'failed' END,error=$6
-      WHERE contact_id IN (SELECT id FROM released WHERE generation=$4) AND batch_id IS NOT NULL AND $6::text IS NOT NULL
-      AND delivery IN ('queued','preparing','dispatching') RETURNING batch_id,delivery
+    ), failed AS (UPDATE widget_bridge_messages m SET delivery=CASE WHEN m.delivery='dispatching' THEN 'uncertain' ELSE 'failed' END,error=$6
+      WHERE m.contact_id IN (SELECT id FROM released WHERE generation=$4) AND $6::text IS NOT NULL
+      AND (m.delivery='dispatching' OR (m.batch_id IS NOT NULL AND (m.delivery='preparing' OR (m.delivery='queued' AND ($7 OR ${batchEligible})))))
+      RETURNING m.batch_id,m.delivery
     ) UPDATE widget_bridge_batches SET
       status=CASE WHEN id IN (SELECT batch_id FROM failed WHERE delivery='uncertain') AND NOT ${autoBatch('widget_bridge_batches')} THEN 'paused' ELSE status END,
       review_version=review_version+CASE WHEN id IN (SELECT batch_id FROM failed WHERE delivery='uncertain') AND NOT ${autoBatch('widget_bridge_batches')} THEN 1 ELSE 0 END,
       next_send_at=now()+interval_seconds*interval '1 second'
       WHERE status='running' AND id IN (SELECT batch_id FROM failed)`,
-      [contact.id, this.appId, this.workerId, contact.generation, error ? 'error' : 'idle', error, needsAttention]);
+      [contact.id, this.appId, this.workerId, contact.generation, error ? 'error' : 'idle', error, needsAttention,
+        checkDone && replyCheckPending(contact)]);
     if (error) await this.brakeFailingBatches();
   }
   /**
    * A site where nothing was sent (dead, offline, no widget) no longer stops a
    * batch: the next site follows. Only a run of failures in a row, which
-   * points at the worker or its network rather than the sites, pauses it.
+   * points at the worker or its network rather than the sites, pauses it. The
+   * run is counted over the sites before the next one, from where a person last
+   * continued the campaign (`brake_from`).
    */
   async brakeFailingBatches() {
     await this.db.query(`UPDATE widget_bridge_batches b SET status='paused',review_version=review_version+1
-      FROM (SELECT b2.id,CASE WHEN ${autoBatch('b2')} THEN $3::int ELSE $2::int END AS brake
+      FROM (SELECT b2.id,CASE WHEN ${autoBatch('b2')} THEN $3::int ELSE $2::int END AS brake,
+          (SELECT min(p.batch_position) FROM widget_bridge_messages p WHERE p.batch_id=b2.id
+            AND p.delivery IN ('queued','preparing','dispatching')) AS next_position
         FROM widget_bridge_batches b2 WHERE b2.app_id=$1 AND b2.status='running') r
       WHERE b.id=r.id AND (SELECT count(*) FILTER (WHERE t.delivery='failed') FROM (
         SELECT m.delivery FROM widget_bridge_messages m WHERE m.batch_id=b.id AND m.delivery IN ('sent','uncertain','failed')
+          AND m.batch_position>b.brake_from AND (r.next_position IS NULL OR m.batch_position<r.next_position)
         ORDER BY m.batch_position DESC LIMIT r.brake) t)>=r.brake`, [this.appId, BATCH_FAILURE_BRAKE, AUTO_BATCH_FAILURE_BRAKE]);
   }
   /** Whether a Super Admin of this contact's inbox is watching the live view now. */

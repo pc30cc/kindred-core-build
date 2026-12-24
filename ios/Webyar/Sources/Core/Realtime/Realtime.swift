@@ -233,6 +233,10 @@ enum CentrifugoProtocol {
 /// leaves the inbox connected, and team chat and a ringing call on their
 /// polling.
 ///
+/// A member whose role has no Inbox is refused the inbox channel (403) and
+/// joins their own alone: team chat and colleague calls have no role rule.
+/// `isConnected` is about the inbox channel and stays false for them.
+///
 /// Deliberately not joined: `ws:<workspace>:operators`. Membership there is
 /// what marks an operator "connected" for routing and for who gets pushed;
 /// the phone has never claimed that, and a phone opened for a glance should
@@ -254,6 +258,9 @@ final class InboxRealtime {
     private var seen: [String] = []
     /// The socket is being closed on purpose, to renew its tokens.
     private var refreshing = false
+    /// The inbox channel was refused (a role without an Inbox): not asked for
+    /// again before then, however often the socket comes and goes.
+    private var inboxRefusedUntil = Date.distantPast
     /// `stop()` has run. The URL session is invalidated there — a session is
     /// never usable again once invalidated — so a stopped connection is
     /// finished for good, and the coordinator makes a fresh one to restart.
@@ -368,19 +375,21 @@ final class InboxRealtime {
         else {
             return Outcome(subscribed: false, refresh: false, retry: Self.policyRetry)
         }
-        let subscription = try await api.realtimeInboxSubscribe(workspaceID: workspaceID)
-        guard subscription.vendor == "centrifugo", let channel = subscription.channel,
-              let subscriptionToken = subscription.token,
-              channel == "ws:\(workspaceID):inbox"
-        else {
+        let inbox = try await inboxSubscription()
+        if let inbox,
+           inbox.vendor != "centrifugo" || inbox.token == nil || inbox.channel != "ws:\(workspaceID):inbox" {
             return Outcome(subscribed: false, refresh: false, retry: Self.policyRetry)
         }
-        // The team channel is extra: an older server answers 404, a platform
-        // without it answers another vendor, and either way the inbox carries on.
-        let team = await teamSubscription()
+        // Beside an inbox the team channel is extra: an older server answers
+        // 404, a platform without it answers another vendor, and either way
+        // the inbox carries on. Without an inbox it is all there is.
+        let team = try await teamSubscription(needed: inbox == nil)
         try Task.checkCancellation()
+        guard inbox != nil || team != nil else {
+            return Outcome(subscribed: false, refresh: false, retry: Self.policyRetry)
+        }
 
-        let expiresAt = min(connection.expiresAt ?? .max, subscription.expiresAt ?? .max, team?.expiresAt ?? .max)
+        let expiresAt = min(connection.expiresAt ?? .max, inbox?.expiresAt ?? .max, team?.expiresAt ?? .max)
         let refreshAt: Date? = expiresAt == .max
             ? nil
             : Date(timeIntervalSince1970: Double(expiresAt) / 1000).addingTimeInterval(-Self.refreshLead)
@@ -391,6 +400,10 @@ final class InboxRealtime {
         defer { task.cancel(with: .normalClosure, reason: nil) }
         try await task.send(.string(CentrifugoProtocol.connect(id: 1, token: token, name: AppBrand.realtimeName)))
 
+        let teamSubscribe = team.flatMap { team -> String? in
+            guard let channel = team.channel, let token = team.token else { return nil }
+            return CentrifugoProtocol.subscribe(id: Self.teamCommand, channel: channel, token: token)
+        }
         var subscribed = false
         // Renew the tokens shortly before they expire: closing the socket
         // makes the loop come round with intent "refresh".
@@ -427,19 +440,23 @@ final class InboxRealtime {
                 case .reply(Self.teamCommand, let error):
                     // Refused or joined, the inbox subscription stands.
                     setTeamConnected(error == nil)
+                    if inbox == nil {
+                        guard error == nil else { return Outcome(subscribed: subscribed, refresh: false, retry: nil) }
+                        subscribed = true
+                    }
                 case .reply(_, let error?):
                     _ = error
                     return Outcome(subscribed: subscribed, refresh: false, retry: nil)
                 case .reply(1, nil):
-                    try await task.send(.string(CentrifugoProtocol.subscribe(id: 2, channel: channel, token: subscriptionToken)))
+                    if let channel = inbox?.channel, let inboxToken = inbox?.token {
+                        try await task.send(.string(CentrifugoProtocol.subscribe(id: 2, channel: channel, token: inboxToken)))
+                    } else if let teamSubscribe {
+                        try await task.send(.string(teamSubscribe))
+                    }
                 case .reply(2, nil):
                     subscribed = true
                     setConnected(true)
-                    if let team, let teamChannel = team.channel, let teamToken = team.token {
-                        try await task.send(.string(
-                            CentrifugoProtocol.subscribe(id: Self.teamCommand, channel: teamChannel, token: teamToken)
-                        ))
-                    }
+                    if let teamSubscribe { try await task.send(.string(teamSubscribe)) }
                 case .disconnect:
                     return Outcome(subscribed: subscribed, refresh: false, retry: nil)
                 case .publication(let fromChannel, let data):
@@ -454,7 +471,7 @@ final class InboxRealtime {
                         break
                     }
                     // Only the channel asked for; anything else is not this workspace's.
-                    guard fromChannel == nil || fromChannel == channel, let event = CentrifugoProtocol.event(data) else { break }
+                    guard fromChannel == nil || fromChannel == inbox?.channel, let event = CentrifugoProtocol.event(data) else { break }
                     if event.isMessage, let id = event.messageID {
                         if seen.contains(id) { break }
                         seen.append(id)
@@ -469,11 +486,33 @@ final class InboxRealtime {
         throw CancellationError()
     }
 
+    /// The inbox channel's token, or nil for a member whose role has no Inbox.
+    private func inboxSubscription() async throws -> RealtimeSubscribe? {
+        guard Date() >= inboxRefusedUntil else { return nil }
+        do {
+            return try await api.realtimeInboxSubscribe(workspaceID: workspaceID)
+        } catch APIError.server(status: 403, message: _) {
+            inboxRefusedUntil = Date().addingTimeInterval(Self.policyRetry)
+            return nil
+        }
+    }
+
     /// The token for this operator's own channel, if the server offers one —
-    /// and only if it names a channel of this workspace's shape.
-    private func teamSubscription() async -> RealtimeSubscribe? {
-        guard let team = try? await api.realtimeUserSubscribe(workspaceID: workspaceID),
-              team.vendor == "centrifugo", let channel = team.channel, team.token != nil,
+    /// and only if it names a channel of this workspace's shape. Any failure
+    /// is no token, unless the channel is `needed` (there is no inbox channel):
+    /// then only the server's own "no" is, and a request that failed is thrown
+    /// for the loop to try again soon.
+    private func teamSubscription(needed: Bool) async throws -> RealtimeSubscribe? {
+        let team: RealtimeSubscribe
+        do {
+            team = try await api.realtimeUserSubscribe(workspaceID: workspaceID)
+        } catch APIError.server(status: 403, message: _), APIError.server(status: 404, message: _) {
+            return nil
+        } catch {
+            if needed { throw error }
+            return nil
+        }
+        guard team.vendor == "centrifugo", let channel = team.channel, team.token != nil,
               channel.hasPrefix("ws:\(workspaceID):user:")
         else { return nil }
         return team

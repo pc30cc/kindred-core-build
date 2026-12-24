@@ -456,6 +456,7 @@ var __gs_smart_engine_module = (() => {
     return false;
   }
   function computeAiProactiveScore(ctx, journey) {
+    var _a;
     let score = 0;
     if (ctx.visitor.isReturning) score += 15;
     if (ctx.signals.elapsedMs >= 45e3) score += 15;
@@ -470,7 +471,7 @@ var __gs_smart_engine_module = (() => {
     if (distinctPaths.size >= 3) score += 20;
     const topic = normalizeTopicFromPath(journey.current.path);
     const prev = journey.previousNudge;
-    if (prev && prev.topic === topic && prev.dismissed) score -= 50;
+    if (prev && ((_a = prev.bucket) != null ? _a : prev.topic) === topic && prev.dismissed) score -= 50;
     return score;
   }
   function computeAiProactiveFingerprint(journey) {
@@ -512,8 +513,7 @@ var __gs_smart_engine_module = (() => {
       return fail(isExcluded ? "AI_PATH_EXCLUDED" : "AI_PATH_NOT_INCLUDED");
     }
     const fs = freqState || {};
-    const dismissedTopics = fs.dismissedTopics || [];
-    if (config.stopAfterDismiss !== false && dismissedTopics.indexOf(topicBucket) !== -1) {
+    if (config.stopAfterDismiss !== false && (fs.dismissedTopics || []).length > 0) {
       return fail("AI_TOPIC_DISMISSED");
     }
     if ((fs.shownInSession || 0) >= Math.max(0, config.maxPerSession)) return fail("AI_MAX_PER_SESSION");
@@ -877,7 +877,7 @@ window.__gs_smart_start = function (host, config) {
       mode: aiCfg.mode,
       maxPerSession: 5,
       cooldownSeconds: 30,
-      stopAfterDismiss: true,
+      stopAfterDismiss: false, // the workspace may allow another one: the server decides
       stopAfterWidgetOpen: true,
       stopAfterConversation: true,
       mobileEnabled: true,

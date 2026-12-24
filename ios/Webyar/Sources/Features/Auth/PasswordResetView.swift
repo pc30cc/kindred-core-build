@@ -177,12 +177,12 @@ struct PasswordResetView: View {
 
     /// Asks for the link.
     ///
-    /// The confirmation is shown whether or not the request succeeded at the
-    /// application level, because the endpoint answers identically for an
-    /// address that has an account and one that does not — reporting a
-    /// difference here would turn this screen into a way to test which
-    /// addresses are registered. A transport failure is still reported: that
-    /// one says nothing about the address, only that we never asked.
+    /// The confirmation is shown for the server's success alone. The endpoint
+    /// answers that identically for an address that has an account and one
+    /// that does not, before it looks the address up, so every failure —
+    /// offline, too many requests, a server that is restarting — says nothing
+    /// about the address, only that no link was asked for. It is said, so
+    /// nobody waits for a mail that will not come.
     private func send() {
         emailFocused = false
         isSending = true
@@ -198,10 +198,10 @@ struct PasswordResetView: View {
                 )
                 sentTo = address
                 Haptics.success()
-            } catch APIError.transport {
-                withAnimation(Theme.Motion.standard) { errorMessage = Str.offlineBody(language) }
+            } catch let error as APIError {
+                withAnimation(Theme.Motion.standard) { errorMessage = error.text(language) }
             } catch {
-                sentTo = address
+                withAnimation(Theme.Motion.standard) { errorMessage = Str.offlineBody(language) }
             }
             isSending = false
         }

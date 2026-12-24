@@ -47,7 +47,7 @@ public sealed partial class ColleagueItem : ObservableObject
         var last = c.LastMessage;
         var body = Display.OneLine(last?.Body);
         if (body.Length == 0 && last?.AttachmentKind is { } kind) body = Display.AttachmentPreview(kind, last.Outgoing == true, c.DisplayName, s);
-        Preview = body.Length == 0 ? (c.Role ?? c.Email ?? string.Empty) : (last?.Outgoing == true ? $"{s["you"]}: {body}" : body);
+        Preview = body.Length == 0 ? (Display.RoleLabel(c.Role, s) is { Length: > 0 } role ? role : c.Email ?? string.Empty) : (last?.Outgoing == true ? $"{s["you"]}: {body}" : body);
         Stamp = last?.CreatedAt is { } at ? Display.ListStamp(at, DateTimeOffset.Now, s) : string.Empty;
         var n = Math.Max(0, c.Unread ?? 0);
         UnreadText = Digits.Localize(n.ToString(System.Globalization.CultureInfo.InvariantCulture), s.Language);
@@ -74,8 +74,7 @@ public sealed class ContactItem(Contact c, VisitorProfile? profile, Strings s)
     public string Subtitle => Contact.Email ?? Contact.Phone ?? Contact.Company ?? string.Empty;
 
     /// <summary>"Tehran, Iran" — the web's location column.</summary>
-    public string Location { get; } = string.Join(s.IsRightToLeft ? "، " : ", ",
-        new[] { profile?.Geo?.City, profile?.Geo?.Country }.Where(x => !string.IsNullOrWhiteSpace(x)));
+    public string Location { get; } = Display.Place(s, [profile?.Geo?.City, profile?.Geo?.Country]);
 
     public Visibility LocationVisibility => Location.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -213,6 +212,8 @@ public sealed partial class TeamMessageItem : ObservableObject
     public string ReplyTip { get; private set; } = string.Empty;
     public string CopyLabel { get; private set; } = string.Empty;
     public string CopyTip { get; private set; } = string.Empty;
+    public string RetryLabel { get; private set; } = string.Empty;
+    public string DiscardLabel { get; private set; } = string.Empty;
 
     private void SetActionText(Strings s)
     {
@@ -220,6 +221,29 @@ public sealed partial class TeamMessageItem : ObservableObject
         ReplyTip = s["replyToMessage"];
         CopyLabel = s["copy"];
         CopyTip = s["copyMessage"];
+        RetryLabel = s["retry"];
+        DiscardLabel = s["callNoteDiscard"];
+    }
+
+    /// <summary>Not sent; it stays where it was written until a retry gets through or it is discarded.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FailedVisibility))]
+    private bool _failed;
+
+    public Visibility FailedVisibility => Failed ? Visibility.Visible : Visibility.Collapsed;
+
+    public void ShowSending(Strings s)
+    {
+        Failed = false;
+        Meta = s["sending"];
+        Opacity = 0.6;
+    }
+
+    public void ShowFailed(Strings s)
+    {
+        Failed = true;
+        Meta = s["supportNotSent"];
+        Opacity = 1;
     }
 
     /// <summary>Reply is offered once the message exists on the server.</summary>

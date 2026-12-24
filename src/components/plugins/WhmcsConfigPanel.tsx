@@ -129,11 +129,12 @@ export function WhmcsConfigPanel({ workspaceId }: { workspaceId: string }) {
   }
 
   const permissionMutation = useMutation({
-    mutationFn: (next: Record<string, boolean>) =>
+    // Only the switch that was pressed: the server keeps the others as stored.
+    mutationFn: (changes: Record<string, boolean>) =>
       api(`/api/workspaces/${workspaceId}/commerce/connections/${connection?.id}/permissions`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(next),
+        body: JSON.stringify(changes),
       }),
     onSuccess: invalidate,
     onError: (err: Error) => toast({ title: t('plugins.whmcs.toast.permissionFailed'), description: err.message, variant: 'destructive' }),
@@ -290,7 +291,7 @@ export function WhmcsConfigPanel({ workspaceId }: { workspaceId: string }) {
               <Switch
                 checked={permissions[key]}
                 disabled={permissionMutation.isPending}
-                onCheckedChange={(checked) => permissionMutation.mutate({ ...permissions, [key]: checked })}
+                onCheckedChange={(checked) => permissionMutation.mutate({ [key]: checked })}
               />
             </label>
           ))}

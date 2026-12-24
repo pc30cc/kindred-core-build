@@ -99,7 +99,8 @@ export function createCountingSupabase(seed: Record<string, Row[]> = {}) {
       upsert(p: Row | Row[]) { mode = 'insert'; payload = p; return builder; },
       update(p: Row) { mode = 'update'; payload = p; return builder; },
       delete() { mode = 'delete'; return builder; },
-      eq(c: string, v: unknown) { filters.push((r) => r[c] === v); return builder; },
+      // A jsonb column is compared with the document in the filter's text.
+      eq(c: string, v: unknown) { filters.push((r) => (r[c] && typeof r[c] === 'object' ? JSON.stringify(r[c]) : r[c]) === v); return builder; },
       neq(c: string, v: unknown) { filters.push((r) => r[c] !== v); return builder; },
       is(c: string, v: unknown) { filters.push((r) => (r[c] ?? null) === v); return builder; },
       in(c: string, vs: unknown[]) { filters.push((r) => vs.includes(r[c])); return builder; },

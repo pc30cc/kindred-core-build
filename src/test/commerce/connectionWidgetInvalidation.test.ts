@@ -93,6 +93,16 @@ describe('lifecycle', () => {
     expect(published).toEqual([[`widget:${WS}`]]);
   });
 
+  it('a permission change leaves the other permissions as they are stored', async () => {
+    fake.db.commerce_connections = [connection({ permissions: { orders: true, tracking: true, customer_history: true } })];
+    // Two switches at once: each request read the set before the other wrote it.
+    await Promise.all([
+      updateConnectionPermissions(CONFIG, WS, 'conn-1', 'user-1', { orders: false }),
+      updateConnectionPermissions(CONFIG, WS, 'conn-1', 'user-2', { customer_history: false }),
+    ]);
+    expect(fake.db.commerce_connections[0].permissions).toEqual({ orders: false, tracking: true, customer_history: false });
+  });
+
   it('nothing to disconnect: nothing published', async () => {
     await disconnectConnection(CONFIG, WS, 'conn-unknown', 'user-1');
     expect(published).toEqual([]);

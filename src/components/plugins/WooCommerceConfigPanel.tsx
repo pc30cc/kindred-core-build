@@ -128,11 +128,12 @@ export function WooCommerceConfigPanel({ workspaceId }: { workspaceId: string })
   };
 
   const permissionMutation = useMutation({
-    mutationFn: (permissions: Record<string, boolean>) =>
+    // Only the switch that was pressed: the server keeps the others as stored.
+    mutationFn: (changes: Record<string, boolean>) =>
       api(`/api/workspaces/${workspaceId}/commerce/connections/${connection?.id}/permissions`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(permissions),
+        body: JSON.stringify(changes),
       }),
     onSuccess: invalidate,
     onError: (err: Error) => toast({ title: t('plugins.woocommerce.toast.permissionFailedTitle'), description: err.message, variant: 'destructive' }),
@@ -265,7 +266,8 @@ export function WooCommerceConfigPanel({ workspaceId }: { workspaceId: string })
               {t(`plugins.woocommerce.permissions.${key}` as never)}
               <Switch
                 checked={!!connection.permissions?.[key]}
-                onCheckedChange={(checked) => permissionMutation.mutate({ ...connection.permissions, [key]: checked })}
+                disabled={permissionMutation.isPending}
+                onCheckedChange={(checked) => permissionMutation.mutate({ [key]: checked })}
               />
             </label>
           ))}

@@ -212,6 +212,20 @@ class EmailTest {
     }
 
     @Test
+    fun `words typed while a reply is on its way are the next one`() = runTest(dispatcher) {
+        val api = SampleApi()
+        val model = thread(api)
+        model.open("ws-1", "t-1", api.emailThreads("ws-1").first())
+        testScheduler.advanceUntilIdle()
+
+        model.setDraft("Done")
+        model.send(mailbox = "support@example.org")
+        model.setDraft("Done, and Friday?")
+        testScheduler.advanceUntilIdle()
+        assertEquals(", and Friday?", model.draft.value)
+    }
+
+    @Test
     fun `sending clears the draft`() = runTest(dispatcher) {
         val api = SampleApi()
         val model = thread(api)

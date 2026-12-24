@@ -18,6 +18,7 @@ import com.platform.app.core.sync.TeamSignal
 import com.platform.app.core.sync.UnsentFile
 import com.platform.app.core.sync.UnsentStore
 import com.platform.app.core.sync.UnsentText
+import com.platform.app.core.sync.newMessageId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -97,6 +98,16 @@ class TeamThreadViewModel(
 
     /** Moves at every [open], and when this model goes: what a send was made in is still on screen only while it has not. */
     private var opening = 0
+
+    /** A message as it was last sent, and the id it went under. */
+    private class Attempt(val thread: String, val body: String, val clientMessageId: String)
+
+    /**
+     * The message still without an answer: it may have arrived with only its
+     * answer lost, so sent again unchanged it is the same one. Once its words
+     * are gone from the box, the same words written anew are another message.
+     */
+    private var attempt: Attempt? = null
     private var unsentJob: Job? = null
 
     private var workspaceId: String? = null
@@ -120,6 +131,7 @@ class TeamThreadViewModel(
         this.peerId = peerId
         _state.value = TeamThreadState.Loading
         _draft.value = ""
+        attempt = null
         opening++
         followUnsent(UnsentStore.team(workspaceId, peerId))
         load()
@@ -140,6 +152,7 @@ class TeamThreadViewModel(
             launch { unsent.files.collect { _unsentFile.value = it[thread]?.firstOrNull() } }
             unsent.texts.collect {
                 val text = unsent.takeText(thread) ?: return@collect
+                attempt = Attempt(thread, text.body, text.clientMessageId)
                 _draft.update { typed -> if (typed.isBlank()) text.body else text.body + "\n" + typed }
                 failed(text.error)
             }
@@ -148,6 +161,7 @@ class TeamThreadViewModel(
 
     fun setDraft(value: String) {
         _draft.value = value
+        if (value.isBlank()) attempt = null
     }
 
     fun dismissSendError() {
@@ -280,10 +294,15 @@ class TeamThreadViewModel(
 
         val session = unsent.session
         val madeIn = opening
+        val thread = UnsentStore.team(workspace, peer)
+        val message = attempt?.takeIf { it.thread == thread && it.body == body }
+            ?: Attempt(thread, body, newMessageId())
+        attempt = message
         inTurn(
             session,
-            send = { api.sendTeamMessage(workspace, peer, body, attachmentId = null) },
+            send = { api.sendTeamMessage(workspace, peer, body, message.clientMessageId) },
             sent = {
+                if (attempt === message) attempt = null
                 // Only what went: the composer stays live during the send,
                 // and words typed while it was on its way are the next
                 // message, not this one.
@@ -292,7 +311,7 @@ class TeamThreadViewModel(
             notSent = { error ->
                 // On screen, the words are still in the box.
                 if (madeIn == opening) failed(error)
-                else unsent.keep(session, UnsentStore.team(workspace, peer), UnsentText(body, error))
+                else unsent.keep(session, thread, UnsentText(body, error, message.clientMessageId))
             },
         )
     }
@@ -384,7 +403,9 @@ class TeamThreadViewModel(
                     bytes = file.bytes,
                 )
                 file.attachmentId = attachmentId
-                if (unsent.session == session) api.sendTeamMessage(workspace, peer, body = "", attachmentId = attachmentId)
+                if (unsent.session == session) {
+                    api.sendTeamMessage(workspace, peer, body = "", file.clientMessageId, attachmentId)
+                }
             },
             sent = {},
             notSent = { error ->

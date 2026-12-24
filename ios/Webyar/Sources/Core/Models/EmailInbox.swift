@@ -432,7 +432,18 @@ enum EmailBody {
     private static let notWords: Set<String> = ["script", "style", "head"]
 
     static func plainText(from html: String) -> String {
-        var text = withoutTags(html)
+        var text = withoutEntities(withoutTags(html))
+        // Runs of blank lines are an artefact of the markup, not of what
+        // anybody wrote.
+        text = text.replacingOccurrences(of: "[ \\t]+", with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `escaped` with its entities as the characters they stand for; what is
+    /// in angle brackets stays.
+    static func withoutEntities(_ escaped: String) -> String {
+        var text = escaped
         for (entity, character) in entities {
             text = text.replacingOccurrences(of: entity, with: character, options: .caseInsensitive)
         }
@@ -456,12 +467,7 @@ enum EmailBody {
         // LAST: a mail that wants to show the text "&mdash;" writes
         // "&amp;mdash;", and decoding the ampersand first would turn it into
         // an em dash — quietly changing what somebody wrote.
-        text = text.replacingOccurrences(of: "&amp;", with: "&", options: .caseInsensitive)
-        // Runs of blank lines are an artefact of the markup, not of what
-        // anybody wrote.
-        text = text.replacingOccurrences(of: "[ \\t]+", with: " ", options: .regularExpression)
-        text = text.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.replacingOccurrences(of: "&amp;", with: "&", options: .caseInsensitive)
     }
 
     /// The mail without its tags, and without what is inside a script, a

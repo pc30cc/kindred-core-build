@@ -14,6 +14,7 @@ import { useTranslation } from '@/i18n';
 import { contactDisplayName } from '@/lib/contact-display';
 import { formatDateTime, formatRelative } from '@/lib/date';
 import { OsAvatar } from '@/components/visitors/OsIcon';
+import { copyText } from '@/lib/clipboard';
 import { httpStatusOf } from '@/lib/queryRetry';
 import { conversationsApi } from '@/lib/conversations-api';
 import type { VisitorIntelItem } from '@/lib/visitors-api';
@@ -42,9 +43,9 @@ export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
   // at a visitor, not start or open a conversation with them.
   const inboxAllowed = useWorkspaceSections().visible('inbox');
 
-  const copy = (label: string, value: string) => {
-    navigator.clipboard.writeText(value);
-    toast({ title: t('visitors.copied'), description: label });
+  const copy = async (label: string, value: string) => {
+    if (await copyText(value)) toast({ title: t('visitors.copied'), description: label });
+    else toast({ title: t('common.copyFailed'), variant: 'destructive' });
   };
 
   /**

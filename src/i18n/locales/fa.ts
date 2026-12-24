@@ -2065,7 +2065,6 @@ const fa: TranslationKeys = {
     warmGeoCta: 'گرم‌سازی کش جغرافیایی',
     warmGeoRunning: 'در حال اجرا…',
     warmGeoCooldown: 'لطفاً قبل از تلاش مجدد کمی صبر کنید.',
-    warmGeoNoop: 'کاری برای انجام نیست — وضعیت ارائه‌دهنده: {{state}}.',
     warmGeoDone: 'انجام شد · {{enriched}} غنی، {{cached}} کش، {{centroid}} مرکزی، {{skipped}} رد شده',
   },
   knowledgeBase: {
@@ -13597,6 +13596,7 @@ const fa: TranslationKeys = {
         brandNameLabel: 'نام برند شما',
         brandNamePlaceholder: 'مثلاً: چت آکمی',
         competitorsLabel: 'رقبای ردیابی‌شده ({{current}}/{{max}})',
+        limitsUnread: 'سقف‌های پلن شما خوانده نشد.',
         competitorPlaceholder: 'یک نام رقیب اضافه کنید…',
         siteLabel: 'سایت (برای دیده‌پذیری وب)',
         sitePlaceholder: 'یک سایت ثبت‌شده انتخاب کنید',

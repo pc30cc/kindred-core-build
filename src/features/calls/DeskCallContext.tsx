@@ -79,7 +79,12 @@ export function DeskCallSlot({ className }: { className?: string }) {
   // A layout effect: its cleanup runs before the page's elements are taken
   // out of the document, so the console is moved and never removed (a
   // removed audio or video element stops).
-  useLayoutEffect(() => dock(ref.current!), [dock]);
+  useLayoutEffect(() => {
+    const undock = dock(ref.current!);
+    // On a narrow screen its place may be out of view, above or below.
+    ref.current!.scrollIntoView?.({ block: 'nearest' });
+    return undock;
+  }, [dock]);
   return <div ref={ref} className={className} data-desk-call="docked" />;
 }
 

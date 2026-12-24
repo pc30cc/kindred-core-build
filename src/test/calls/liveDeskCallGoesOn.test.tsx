@@ -134,7 +134,13 @@ beforeEach(() => {
   h.accept = vi.fn(async (_ws: string, id: string) => ({ ok: true, token: `tok-${id}`, connect: { supported: true, provider: 'livekit' } }));
   h.end = vi.fn(async () => ({ ok: true }));
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+const ownScroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  if (ownScroll) Object.defineProperty(Element.prototype, 'scrollIntoView', ownScroll);
+  else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+});
 
 describe('while a call is on', () => {
   it('a click on a waiting caller\'s row leaves the call and its details where they are', async () => {
@@ -190,9 +196,13 @@ describe('while a call is on', () => {
     fireEvent.click(within(theWindow()!).getByRole('button', { name: 'Minimize call window' }));
     expect(el.isConnected).toBe(true);
 
+    // The desk brings its place into view (jsdom has no scrolling of its own).
+    const shown: Element[] = [];
+    Element.prototype.scrollIntoView = function scrolled(this: Element) { shown.push(this); };
     fireEvent.click(back);
     await screen.findAllByText('Reza Karimi');
     expect(docked()).toBe(true);
+    expect(shown.some((place) => place.contains(el))).toBe(true);
     expect(theWindow()?.hidden).toBe(true);
     expect(screen.getByTestId('console')).toBe(el);
     expect(removed.length).toBeGreaterThan(0);

@@ -2792,6 +2792,11 @@
       sendTyping: sendTyping,
       loadHistory: loadHistory,
       loadConversationHistory: loadConversationHistory,
+      // The visitor does not wait for the live connection ("Try again" on a
+      // waiting message): polling takes over now, not after CONNECT_WAIT_MS.
+      pollNow: function () {
+        if (rtDriver && rtFallback && browserOnline && fallbackPolicy === 'lenient' && fsm && !fsm.isSendable() && !fsm.isOffline()) rtFallback('visitor_retry');
+      },
 
       on: on,
       getDriverName: function () { return capabilities.driver; },
@@ -5637,7 +5642,13 @@
         if (cs.messages[i].localId === localId) { msg = cs.messages[i]; break; }
       }
       if (!msg || msg.status !== 'failed') return;
-      if (!canSendNow()) return;
+      if (!canSendNow()) {
+        // It goes in its turn with the others that wait (flushQueued), as
+        // soon as polling is up; the visitor's own retry starts its count over.
+        updateMessageByLocalId(localId, { autoTries: 0 }, onChange);
+        if (transport.pollNow) transport.pollNow();
+        return;
+      }
       clearAutoResend(localId);
       // The visitor's own retry starts the automatic ones over.
       updateMessageByLocalId(localId, { status: 'sending', autoTries: 0 }, onChange);

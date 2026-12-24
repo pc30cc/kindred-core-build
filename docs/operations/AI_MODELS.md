@@ -236,6 +236,12 @@ recorded at all: it says nothing about the platform's health.
   When no model of the route is priced the call fails with
   `billing_rate_not_configured` before any provider call.
 
+- **Cached input.** The part of a prompt the provider served from its cache
+  (`AIResponse.cachedInputTokens`, read from OpenAI-compatible and Gemini
+  usage) is its own component, `CACHED_INPUT_TOKENS`, at the card's cached
+  price; a card without one prices it as input. Gemini's thinking tokens are
+  output, as Gemini bills them.
+
 ## AI Runtime contract additions (contract still `'1'`)
 
 - Error payload: optional `providerStatus`, `providerCode`, `errorClass`. An old
@@ -262,6 +268,9 @@ recorded at all: it says nothing about the platform's health.
   `temperature`. When OpenAI still answers 400 `unsupported_parameter` /
   `unsupported_value` naming `max_tokens`, `temperature` or
   `reasoning_effort`, the runtime re-shapes **once** inside the same call.
+- **Room for hidden reasoning**: those models and Gemini's thinking ones (2.5
+  and later) spend the output cap on reasoning first, so the caller's cap is
+  the visible answer's and 2,048 tokens are added (2,500 at least).
 
 ## Rollout
 

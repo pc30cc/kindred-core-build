@@ -468,6 +468,15 @@ describe('billing of attempts (recorded through the run context)', () => {
     expect(billing.usage[0].usage.requestedModel).toBe('claude-x');
   });
 
+  it('the cached part of the prompt is recorded as cached input', async () => {
+    extra = { promptTokens: 3000, completionTokens: 100, totalTokens: 3100, cachedInputTokens: 2560 };
+    const ctx: any = { runId: 'r1', mode: 'METER_ONLY', stepSeq: 0, entryPoint: 'agent_turn' };
+    await executeAICompletionWithConfig(CONFIG, routed([{ provider: 'openai', model: 'a' }]), { workspaceId: WS, prompt: 'hi' }, ctx);
+    expect(billing.usage[0].usage.components.map((c: any) => [c.componentType, c.quantity])).toEqual([
+      ['INPUT_TOKENS', '440'], ['CACHED_INPUT_TOKENS', '2560'], ['OUTPUT_TOKENS', '100'],
+    ]);
+  });
+
   it('ENFORCED: an unpriced model is skipped before any provider call and does not burn the provider', async () => {
     const cfg = routed([{ provider: 'openai', model: 'unpriced' }, { provider: 'openai', model: 'priced' }]);
     billing.unpriced.add('openai/unpriced');

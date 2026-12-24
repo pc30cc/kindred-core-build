@@ -412,6 +412,7 @@ async function runOneCompletion(
     promptTokens: response.promptTokens,
     completionTokens: response.completionTokens,
     totalTokens: response.totalTokens,
+    cachedInputTokens: response.cachedInputTokens,
     latencyMs: response.latencyMs,
     kind: 'completion',
     raw: { finishReason: response.finishReason },

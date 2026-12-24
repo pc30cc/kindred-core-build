@@ -267,6 +267,14 @@ export function reasoningCompletionTokens(maxTokens: number): number {
   return Math.max(REASONING_MIN_COMPLETION_TOKENS, (maxTokens || 0) + REASONING_TOKEN_HEADROOM);
 }
 
+/**
+ * Gemini models that think before they answer (2.5, every later generation
+ * and the "-latest" aliases): `maxOutputTokens` holds the thinking too, so
+ * they get the same headroom.
+ */
+export function usesThinkingBudget(model: string): boolean {
+  return /(^|\/)gemini-(2\.5|[3-9]|[1-9]\d|(flash|pro)\b.*-latest)/i.test(String(model || '').trim());
+}
 
 /**
  * Chat body for an OpenAI-compatible model. 'classic' sends max_tokens and
@@ -369,9 +377,7 @@ async function callOpenAI(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetc
     ...(providerModel ? { providerModel } : {}),
     ...(parsed.toolCalls ? { toolCalls: parsed.toolCalls } : {}),
     ...(parsed.finishReason ? { finishReason: parsed.finishReason } : {}),
-    promptTokens: parsed.usage.promptTokens,
-    completionTokens: parsed.usage.completionTokens,
-    totalTokens: parsed.usage.totalTokens,
+    ...parsed.usage,
     latencyMs,
   };
 }
@@ -424,9 +430,7 @@ async function callAnthropic(config: AIConfig, req: AIRequest, fetchImpl?: HttpF
     ...(providerModel ? { providerModel } : {}),
     ...(parsed.toolCalls ? { toolCalls: parsed.toolCalls } : {}),
     ...(parsed.finishReason ? { finishReason: parsed.finishReason } : {}),
-    promptTokens: parsed.usage.promptTokens,
-    completionTokens: parsed.usage.completionTokens,
-    totalTokens: parsed.usage.totalTokens,
+    ...parsed.usage,
     latencyMs,
   };
 }
@@ -436,6 +440,7 @@ async function callAnthropic(config: AIConfig, req: AIRequest, fetchImpl?: HttpF
 async function callGemini(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetch, limits: CallLimits = REALTIME_LIMITS): Promise<AIResponse> {
   const start = Date.now();
   const model = req.model || config.model || 'gemini-2.5-flash';
+  const maxTokens = req.maxTokens || config.maxTokens || 4096;
 
   const body: JsonBody = {
     contents: [
@@ -446,7 +451,7 @@ async function callGemini(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetc
       { role: 'user', parts: [{ text: req.prompt }] },
     ],
     generationConfig: {
-      maxOutputTokens: req.maxTokens || config.maxTokens || 4096,
+      maxOutputTokens: usesThinkingBudget(model) ? reasoningCompletionTokens(maxTokens) : maxTokens,
       temperature: req.temperature ?? config.temperature ?? 0.7,
       ...(req.jsonMode ? { responseMimeType: 'application/json' } : {}),
     },
@@ -484,9 +489,7 @@ async function callGemini(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetc
     ...(providerModel ? { providerModel } : {}),
     ...(parsed.toolCalls ? { toolCalls: parsed.toolCalls } : {}),
     ...(parsed.finishReason ? { finishReason: parsed.finishReason } : {}),
-    promptTokens: parsed.usage.promptTokens,
-    completionTokens: parsed.usage.completionTokens,
-    totalTokens: parsed.usage.totalTokens,
+    ...parsed.usage,
     latencyMs,
   };
 }

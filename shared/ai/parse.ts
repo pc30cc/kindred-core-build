@@ -92,9 +92,18 @@ export function normalizeFinishReason(raw: unknown, hasToolCalls = false): Parse
 }
 
 interface ProviderUsage {
+  /** The whole prompt, its cached part included. */
   promptTokens: number;
+  /** Everything billed as output, hidden reasoning included. */
   completionTokens: number;
   totalTokens: number;
+  /** Of promptTokens, those the provider served from its cache (priced apart); absent when none. */
+  cachedInputTokens?: number;
+}
+
+function cachedPart(value: unknown): Pick<ProviderUsage, 'cachedInputTokens'> {
+  const cached = asNumber(value) || 0;
+  return cached > 0 ? { cachedInputTokens: cached } : {};
 }
 
 /** OpenAI (and OpenAI-compatible) `POST /chat/completions` success body. */
@@ -132,6 +141,8 @@ export function parseOpenAIChatCompletion(value: unknown): OpenAIChatCompletion 
       promptTokens: asNumber(usage?.prompt_tokens) || 0,
       completionTokens: asNumber(usage?.completion_tokens) || 0,
       totalTokens: asNumber(usage?.total_tokens) || 0,
+      // DeepSeek names it on its own (hit + miss = prompt_tokens).
+      ...cachedPart(asRecord(usage?.prompt_tokens_details)?.cached_tokens ?? usage?.prompt_cache_hit_tokens),
     },
   };
 }
@@ -207,8 +218,10 @@ export function parseGeminiGenerateContent(value: unknown): GeminiGenerateConten
     finishReason: normalizeFinishReason(candidate?.finishReason, toolCalls.length > 0),
     usage: {
       promptTokens: asNumber(meta?.promptTokenCount) || 0,
-      completionTokens: asNumber(meta?.candidatesTokenCount) || 0,
+      // Gemini counts thinking apart from the answer and bills both as output.
+      completionTokens: (asNumber(meta?.candidatesTokenCount) || 0) + (asNumber(meta?.thoughtsTokenCount) || 0),
       totalTokens: asNumber(meta?.totalTokenCount) || 0,
+      ...cachedPart(meta?.cachedContentTokenCount),
     },
   };
 }

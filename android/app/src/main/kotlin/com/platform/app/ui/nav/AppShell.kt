@@ -224,7 +224,14 @@ fun AppShell(
     // badge matters most when the Inbox is not the tab on screen. The inbox
     // model is bound here too, not only by the inbox, so a workspace switched
     // from another tab counts the new workspace's Open queue at once.
-    LaunchedEffect(workspace?.id) { workspace?.id?.let(conversations::bind) }
+    //
+    // Removed from the last workspace they had, the operator is left with
+    // none: its rows leave the screen, and what was opened from them with it.
+    LaunchedEffect(workspace?.id) {
+        val id = workspace?.id
+        if (id != null) conversations.bind(id)
+        else if (conversations.unbind()) AppTab.entries.forEach(navigator::popToRoot)
+    }
     val openUnread by conversations.openUnread.collectAsStateWithLifecycle()
     val plan by appState.entitlements.collectAsStateWithLifecycle()
     val teamChatAllowed = plan.value?.featureEnabled("inbox_team_chat") == true

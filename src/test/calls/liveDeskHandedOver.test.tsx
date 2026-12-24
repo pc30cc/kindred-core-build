@@ -103,7 +103,7 @@ describe('a call in progress handed over', { timeout: 30_000 }, () => {
 
     fireEvent.click(answers()[0]);
     await screen.findByTestId('console');
-    expect(state.accept).toHaveBeenCalledWith('ws-1', 'c1');
+    expect(state.accept).toHaveBeenCalledWith('ws-1', 'c1', false); // an answer, not a way back
   });
 
   it('refused: off this operator\'s desk at once and while it is everyone\'s, until it is handed over again', async () => {

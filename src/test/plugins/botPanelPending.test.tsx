@@ -106,3 +106,13 @@ describe('a request the provider has not confirmed', () => {
     expect(posts[0].body).not.toHaveProperty('commands');
   });
 });
+
+it('diagnostics while the channel worker is away: says so in the panel\'s words', async () => {
+  hasToken = true;
+  open('connection');
+  const run = await screen.findByRole('button', { name: en.plugins.action.runDiagnostics });
+  await waitFor(() => expect(run).toBeEnabled());
+  vi.stubGlobal('fetch', vi.fn(async () => answer(503, { error: 'channels_worker_offline' })));
+  fireEvent.click(run);
+  await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: en.plugins.telegram.workerOffline })));
+});

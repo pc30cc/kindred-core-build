@@ -48,6 +48,7 @@ import { callsPutAway, keepCallsPutAway } from '@/features/calls/deskCallMemory'
 import { DeskCallConsole } from '@/features/calls/DeskCallConsole';
 import { DeskCallSlot, useDeskCall } from '@/features/calls/DeskCallContext';
 import { useAuth } from '@/features/auth/AuthContext';
+import { isWorkspaceAdmin, useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 import { useTranslation } from '@/i18n';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { contactDisplayName } from '@/lib/contact-display';
@@ -263,6 +264,7 @@ export default function LiveQueuePage() {
   // older backend says nothing, and refuses what it must.
   const { data: caps } = useCallCenterCapabilities(workspace?.id);
   const mayOperate = caps?.viewer_may_operate !== false;
+  const { data: role } = useWorkspaceRole(workspace?.id);
   const mayDeclineForAll = caps?.viewer_may_decline_for_all !== false;
   const { call: deskCall, wrapUp, start: startCall, closeWrapUp, leaveWrapUp } = useDeskCall();
   const accepted = deskCall?.workspaceId === workspace?.id ? deskCall : null;
@@ -514,6 +516,8 @@ export default function LiveQueuePage() {
   const callMeta = (detail?.call as { metadata?: Record<string, unknown> } | undefined)?.metadata || {};
   const preCall = (callMeta.pre_call_form || callMeta.preCallForm) as Record<string, unknown> | null;
   const recordingMeta = callMeta.recording as { state?: string } | undefined;
+  // A colleague's call in progress: only the elevated roles move or end it (callOwnership.ts).
+  const colleagues = !!detail?.call.assigned_agent_id && detail.call.assigned_agent_id !== user?.id && !mayDeclineForAll;
   const isActive = !!detail && ['active', 'ringing', 'connecting'].includes(detail.call.state);
 
   /** The selected call is in progress and was handed over: this operator may take it. */
@@ -699,7 +703,7 @@ export default function LiveQueuePage() {
                 icon={Headphones}
                 title={t('callCenter.queue.noCallsWaiting')}
                 hint={t('callCenter.queue.noCallsHint')}
-                action={
+                action={isWorkspaceAdmin(role) ? (
                   <>
                     <Button asChild size="sm" variant="outline">
                       <Link to={`${base}/install`}>{t('callCenter.queue.installWidget')}</Link>
@@ -708,7 +712,7 @@ export default function LiveQueuePage() {
                       <Link to={`${base}/settings`}>{t('callCenter.queue.openSettings')}</Link>
                     </Button>
                   </>
-                }
+                ) : undefined}
               />
             )}
             {!isLoading && queue.length === 0 && rawQueue.length > 0 && (
@@ -954,7 +958,7 @@ export default function LiveQueuePage() {
                         </Button>
                       </>
                     )}
-                    {mayOperate && isActive && !handedOverToMe && !(accepted && accepted.callId === detail.call.id) && (
+                    {mayOperate && !colleagues && isActive && !handedOverToMe && !(accepted && accepted.callId === detail.call.id) && (
                       <>
                         <TransferCallDialog
                           workspaceId={workspace?.id}
@@ -1133,7 +1137,7 @@ export default function LiveQueuePage() {
                 </TabsContent>
 
                 <TabsContent value="notes" className="m-0">
-                  <CallNotesPanel workspaceId={workspace?.id} callId={detail.call.id} />
+                  <CallNotesPanel workspaceId={workspace?.id} callId={detail.call.id} readOnly={!mayOperate} />
                 </TabsContent>
               </div>
             </Tabs>

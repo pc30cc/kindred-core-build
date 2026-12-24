@@ -1,5 +1,5 @@
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
-import { useCallCenterCallbacks } from '@/hooks/useCallCenter';
+import { useCallCenterCallbacks, useCallCenterCapabilities } from '@/hooks/useCallCenter';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -96,6 +96,7 @@ function KpiCard({ label, value, accent, icon: Icon }: { label: string; value: n
 
 function CallbackRow({
   c,
+  mayOperate,
   onAction,
   onComplete,
   onCancel,
@@ -104,6 +105,8 @@ function CallbackRow({
   profile,
 }: {
   c: CallbackRequest;
+  /** Taking, completing and cancelling are the operator roles' (the server refuses the others). */
+  mayOperate: boolean;
   onAction: (id: string, fn: 'assignCallback') => void;
   onComplete: (c: CallbackRequest) => void;
   onCancel: (c: CallbackRequest) => void;
@@ -250,17 +253,17 @@ function CallbackRow({
               <a href={`mailto:${c.contact_email}`}><Mail className="h-3.5 w-3.5 me-1" />{t('callCenter.callbacks.emailBtn')}</a>
             </Button>
           )}
-          {c.status === 'requested' && (
+          {mayOperate && c.status === 'requested' && (
             <Button size="sm" variant="secondary" onClick={() => onAction(c.id, 'assignCallback')}>
               <UserPlus className="h-3.5 w-3.5 me-1" />{t('callCenter.callbacks.assignMe')}
             </Button>
           )}
-          {isOpen && (
+          {mayOperate && isOpen && (
             <Button size="sm" onClick={() => onComplete(c)}>
               <CheckCircle2 className="h-3.5 w-3.5 me-1" />{t('callCenter.callbacks.complete')}
             </Button>
           )}
-          {isOpen && (
+          {mayOperate && isOpen && (
             <Button size="sm" variant="ghost" onClick={() => onCancel(c)}>
               <XCircle className="h-3.5 w-3.5 me-1" />{t('callCenter.callbacks.cancel')}
             </Button>
@@ -284,6 +287,7 @@ export default function CallbacksPage() {
   ];
   const { workspace } = useActiveWorkspace();
   const { data, isFetching, refetch, dataUpdatedAt } = useCallCenterCallbacks(workspace?.id);
+  const { data: caps } = useCallCenterCapabilities(workspace?.id);
   const qc = useQueryClient();
   const [tab, setTab] = useState<string>('requested');
   const [q, setQ] = useState('');
@@ -472,6 +476,7 @@ export default function CallbacksPage() {
                 <CallbackRow
                   key={c.id}
                   c={c}
+                  mayOperate={caps?.viewer_may_operate !== false}
                   onAction={act}
                   onCancel={setCancelTarget}
                   onComplete={(cb) => { setCompleteTarget(cb); setCompleteNote(''); }}

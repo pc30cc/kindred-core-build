@@ -18,6 +18,7 @@ vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace:
 vi.mock('@/hooks/useCallCenter', () => ({
   useCallCenterCallLog: () => ({ calls: [call('known'), call('new')], isLoading: false }),
   useCallCenterCall: () => ({ data: undefined }),
+  useCallCenterCapabilities: () => ({ data: undefined }),
 }));
 vi.mock('@/hooks/useVisitorNetwork', () => ({ useVisitorNetworkBatchBySession: () => h.batch }));
 vi.mock('@/hooks/useGeoEnrichmentRealtime', () => ({ useGeoEnrichmentRealtime: () => undefined }));

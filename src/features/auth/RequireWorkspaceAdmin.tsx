@@ -18,8 +18,10 @@ export function RequireWorkspaceAdmin({ children }: { children: React.ReactNode 
   if (!workspace?.id || isPending) return <div className="h-full w-full" />;
   if (!isWorkspaceAdmin(role)) {
     // Stay inside Settings (personal section) when the blocked page is a
-    // settings page — operators keep their own account settings.
-    const fallback = /\/settings(\/|$)/.test(location.pathname) ? '/settings/profile' : '/';
+    // settings page — operators keep their own account settings. The call
+    // center's own Settings and Install lead to its overview.
+    const fallback = /\/call-center\//.test(location.pathname) ? '/call-center'
+      : /\/settings(\/|$)/.test(location.pathname) ? '/settings/profile' : '/';
     return <Navigate to={wsPath(fallback)} replace />;
   }
   return <>{children}</>;

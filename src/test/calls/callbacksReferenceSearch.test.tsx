@@ -24,6 +24,7 @@ const CALLBACKS = [
 
 vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace: { id: 'ws-1' }, notFound: false }) }));
 vi.mock('@/hooks/useCallCenter', () => ({
+  useCallCenterCapabilities: () => ({ data: undefined }),
   useCallCenterCallbacks: () => ({ data: { callbacks: CALLBACKS }, isFetching: false, refetch: vi.fn(), dataUpdatedAt: 0 }),
 }));
 vi.mock('@/hooks/useVisitorNetwork', () => ({ useVisitorNetworkBatchBySession: () => ({ data: undefined }) }));

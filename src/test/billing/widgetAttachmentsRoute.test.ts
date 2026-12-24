@@ -24,9 +24,10 @@ const sbMock = {
         return { data: null, error: null };
       },
       update: (patch: any) => ({
-        eq: async () => {
+        eq: () => {
           state.updates.push({ table, patch });
-          return { data: null, error: null };
+          const answer = { data: [state.attachmentRow], error: null };
+          return Object.assign(Promise.resolve(answer), { select: async () => answer });
         },
       }),
     };

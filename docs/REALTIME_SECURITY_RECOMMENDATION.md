@@ -61,7 +61,7 @@ topic is readable until its key rotates.
 
 A suspended, removed or blocked member's calls end too
 (`server/services/calls/memberCalls.ts`): colleague calls are hung up, and the
-member is taken out of the visitor calls they answer.
+member is taken out of the visitor calls they answer or have joined.
 
 ## Finding (original, pre-fix)
 

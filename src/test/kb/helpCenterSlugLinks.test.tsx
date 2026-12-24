@@ -20,6 +20,11 @@ vi.mock('@/lib/kb-api', () => ({
     { id: 'cat-0', name: 'Category', slug: 'cat' },
     ...state.slugs.map((slug, i) => ({ id: `cat-${i + 1}`, name: `Category ${i + 1}`, slug })),
   ],
+  fetchKbIndex: async () => ({
+    categories: state.slugs.map((slug, i) => ({ id: `cat-${i + 1}`, name: `Category ${i + 1}`, slug })),
+    articles: state.slugs.map((slug, i) => ({ id: `art-${i + 1}`, title: `Loose ${i + 1}`, slug })),
+    nextOffset: null, total: state.slugs.length,
+  }),
   fetchKbCategoryArticles: async () => state.slugs.map((slug, i) => ({ title: `Article ${i}`, slug })),
   searchKbArticles: async () => state.slugs.map((slug, i) => ({ title: `Result ${i}`, slug })),
 }));
@@ -72,11 +77,11 @@ function mount(entry: string) {
 }
 
 /** The links drawn for the given slugs, in their order. */
-async function linksFor(page: 'category' | 'search' | 'index', slugs: string[]): Promise<HTMLAnchorElement[]> {
+async function linksFor(page: 'category' | 'search' | 'index' | 'index articles', slugs: string[]): Promise<HTMLAnchorElement[]> {
   state.slugs = slugs;
   const entry = page === 'category' ? '/help/en/c/cat' : page === 'search' ? '/help/en/search?q=help' : '/help/en';
   mount(entry);
-  const name = page === 'category' ? /^Article \d+$/ : page === 'search' ? /^Result \d+$/ : /^Category \d+$/;
+  const name = page === 'category' ? /^Article \d+$/ : page === 'search' ? /^Result \d+$/ : page === 'index' ? /^Category \d+$/ : /^Loose \d+$/;
   const texts = await screen.findAllByText(name);
   expect(texts).toHaveLength(slugs.length);
   return texts.map((t) => t.closest('a') as HTMLAnchorElement);
@@ -90,6 +95,7 @@ describe.each([
   ['category', 'a', '/help/en/a/'],
   ['search', 'a', '/help/en/a/'],
   ['index', 'c', '/help/en/c/'],
+  ['index articles', 'a', '/help/en/a/'],
 ] as const)('the help center %s page', (page, kind, prefix) => {
   it('written in as they are, the escapes would leave the site (the check sees it)', () => {
     const { container } = render(

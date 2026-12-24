@@ -307,8 +307,9 @@ describe('the chat runtime and a call', () => {
     surface.callSurface({ phase: 'connected', channel: 'audio', callId: 'call-1', micEnabled: true, connectedAt: Date.now() - 5_000 });
     await flush(5);
     const clock = () => h.q('[data-call-host] [data-call-timer]')?.textContent;
-    expect(clock()).toBe('00:05');
+    // In the page's own digits (this widget is Persian).
+    expect(clock()).toBe('۰۰:۰۵');
     await new Promise((r) => setTimeout(r, 2_100));
-    expect(clock()).toMatch(/^00:0[6-8]$/);
+    expect(clock()).toMatch(/^۰۰:۰[۶-۸]$/);
   });
 });

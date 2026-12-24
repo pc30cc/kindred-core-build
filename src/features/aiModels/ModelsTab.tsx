@@ -26,6 +26,7 @@ import { useI18n } from '@/i18n';
 import { formatDate } from '@/lib/date';
 import { aiModelsApi, type AiModelRow, type AiModelsOverview } from '@/lib/aiModelsApi';
 import { conversationCostIrr } from '../../../shared/ai/conversationCost';
+import { decimalText } from '@/lib/asciiDigits';
 import { MODEL_CATALOG_AS_OF } from '../../../shared/ai/modelCatalog';
 import { formatCount, formatCustomer, formatUsd } from './format';
 import { Latin, TLatin } from './shared';
@@ -67,15 +68,17 @@ function PriceDialog({ row, overview, onClose }: { row: AiModelRow; overview: Ai
   const [cached, setCached] = useState(row.price?.cachedInput ?? '');
   const [emb, setEmb] = useState(row.price?.embedding ?? '');
   const s = row.suggestedPrice;
+  /** What the fields say, as the API reads it: the preview and the publish are of the same figures. */
+  const typed = { input: decimalText(input), output: decimalText(output), cachedInput: decimalText(cached), embedding: decimalText(emb) };
 
   const previewIrr = embedding ? null : conversationCostIrr({
-    price: { input, output }, fxUsdToIrr: overview.fxUsdToIrr, multiplier: overview.multiplier, profile: overview.profile,
+    price: { input: typed.input, output: typed.output }, fxUsdToIrr: overview.fxUsdToIrr, multiplier: overview.multiplier, profile: overview.profile,
   });
 
   const publish = useMutation({
     mutationFn: () => aiModelsApi.publishPrice(row.provider, row.model, embedding
-      ? { embedding: emb.trim() }
-      : { input: input.trim(), output: output.trim(), ...(cached.trim() ? { cachedInput: cached.trim() } : {}) }),
+      ? { embedding: typed.embedding }
+      : { input: typed.input, output: typed.output, ...(typed.cachedInput ? { cachedInput: typed.cachedInput } : {}) }),
     onSuccess: async () => {
       await refresh();
       toast({ title: t('adminAiModels.price.published') });

@@ -32,28 +32,33 @@ vi.mock('../../../server/lib/pluginCrypto.js', async (importOriginal) => ({
 const provider = vi.hoisted(() => ({
   texts: [] as Array<Record<string, any>>,
   media: [] as Array<Record<string, any>>,
-  mediaFailures: [] as Array<boolean>,
-  textFailures: [] as Array<boolean>,
+  mediaFailures: [] as Array<boolean | Error>,
+  textFailures: [] as Array<boolean | Error>,
+  /** The integration's status, as the worker reads it. */
+  integration: 'connected',
   nextId: 100,
 }));
 vi.mock('../../../worker/channels/botApi.js', () => ({
   botApiFor: () => ({
     sendChatAction: async () => undefined,
     sendMessage: async (_token: unknown, input: Record<string, any>) => {
-      if (provider.textFailures.shift()) throw new Error('provider hiccup');
+      const failure = provider.textFailures.shift();
+      if (failure) throw failure instanceof Error ? failure : new Error('provider hiccup');
       provider.texts.push(input);
       return { message_id: ++provider.nextId };
     },
     sendMedia: async (_token: unknown, input: Record<string, any>) => {
-      if (provider.mediaFailures.shift()) throw new Error('provider hiccup');
+      const failure = provider.mediaFailures.shift();
+      if (failure) throw failure instanceof Error ? failure : new Error('provider hiccup');
       provider.media.push(input);
       return { message_id: ++provider.nextId };
     },
   }),
 }));
 
-const { __channelsWorkerTesting, OUTBOUND_SENT, OUTBOUND_MEDIA_NEXT, pollCheckpoint, isTransientCoreFailure } =
+const { __channelsWorkerTesting, OUTBOUND_SENT, OUTBOUND_MEDIA_NEXT, pollCheckpoint, isTransientCoreFailure, MAX_IDLE_POLL_MS } =
   await import('../../../worker/channels/index.js');
+const { TelegramApiError } = await import('../../../channels/providers/telegram/client.js');
 
 const SECRET = 'internal-secret-value';
 const INTEGRATION_ID = '0d2c6f0e-8a4b-4c9d-9e1f-2a3b4c5d6e7f';
@@ -106,7 +111,7 @@ function fakeDb() {
   const builder = (table: string) => {
     const state: { op: string; values?: any; filters: Array<[string, unknown]>; returning: boolean } = { op: 'select', filters: [], returning: false };
     const run = async (single: boolean) => {
-      if (table === 'channel_integrations') return { data: { installation_id: 'inst', status: 'connected' }, error: null };
+      if (table === 'channel_integrations') return { data: { installation_id: 'inst', status: provider.integration }, error: null };
       if (table === 'plugin_secrets') return { data: { algorithm: 'aes', nonce: 'n', ciphertext: 'c', auth_tag: 't' }, error: null };
       if (table !== 'channel_jobs' || state.op !== 'update') return { data: single ? null : [], error: null };
       const matched = [...jobs.values()].filter((row) => state.filters.every(([col, value]) => row[col] === value));
@@ -194,6 +199,7 @@ describe('chat replies reach the customer once', () => {
     provider.mediaFailures = [];
     provider.textFailures = [];
     provider.nextId = 100;
+    provider.integration = 'connected';
     __channelsWorkerTesting.configure({ sb: db.client, coreBaseUrl: server.url, coreSecret: SECRET });
   });
 
@@ -319,6 +325,47 @@ describe('chat replies reach the customer once', () => {
     expect(db.jobs.get('job-11')).toMatchObject({ status: 'succeeded' });
   });
 
+  describe('a reply that will not go out says why', () => {
+    const codeOf = async (job: JobRow) => {
+      db.add({ ...job, max_attempts: 1 });
+      await __channelsWorkerTesting.processBatch();
+      expect(db.jobs.get(job.id)).toMatchObject({ status: 'failed' });
+      const codes = new Set(reports().map((r) => (r.outcome === 'failed' ? r.error_code : r.outcome)));
+      expect(codes.size).toBe(1);
+      return [...codes][0];
+    };
+    const refused = (message: string, status: number, code: number | null = null) => new TelegramApiError(message, status, code, null, false);
+
+    it('the channel was disconnected', async () => {
+      provider.integration = 'disconnected';
+      expect(await codeOf(textJob('job-20'))).toBe('telegram_disconnected');
+      expect(provider.texts).toEqual([]);
+    });
+
+    it.each([
+      ['telegram', refused('Forbidden: bot was blocked by the user', 403), 'telegram_403'],
+      ['whatsapp', refused('Re-engagement message', 400, 131047), 'whatsapp_window_closed'],
+      ['instagram', refused('(#10) This message is sent outside of allowed window.', 400, 10), 'instagram_window_closed'],
+      ['instagram', refused("(#551) This person isn't available right now.", 400, 551), 'instagram_blocked'],
+      ['instagram', refused('Error validating access token', 400, 190), 'instagram_401'],
+      ['x', refused('X dm failed [403]: You do not have permission to DM one or more participants.', 403), 'x_blocked'],
+      ['telegram', refused('Bad Request: message is too long', 400), 'telegram_400'],
+      ['telegram', new Error('socket hang up'), 'telegram_retries_exhausted'],
+    ])('%s: %s', async (channel, failure, code) => {
+      provider.textFailures = [failure];
+      expect(await codeOf({ ...textJob('job-21'), provider: channel, job_type: `${channel}_outbound_message` })).toBe(code);
+    });
+
+    it('the file was not taken; one whose files went and whose text did not is another matter', async () => {
+      provider.mediaFailures = [false, refused('Unsupported media', 400)];
+      expect(await codeOf(mediaJob('job-22'))).toBe('whatsapp_file');
+
+      core.calls = [];
+      provider.textFailures = [new Error('hiccup')];
+      expect(await codeOf({ ...mediaJob('job-23'), payload: { ...mediaJob('job-23').payload, text: 'x'.repeat(1025) } })).toBe('whatsapp_retries_exhausted');
+    });
+  });
+
   it('a provider operation that no longer exists fails instead of looping', async () => {
     db.add({ id: 'job-7', provider: 'telegram', job_type: 'provider_operation', workspace_id: WORKSPACE_ID, integration_id: INTEGRATION_ID, payload: { operation_id: 'op-gone' } });
     await __channelsWorkerTesting.processBatch();
@@ -333,6 +380,12 @@ describe('chat replies reach the customer once', () => {
     expect(db.jobs.get('job-8')).toMatchObject({ status: 'pending', attempt_count: 0, claim_token: null });
     expect(db.jobs.get('job-9')).toMatchObject({ status: 'pending', attempt_count: 0, claim_token: null });
     expect(provider.texts).toHaveLength(0);
+  });
+});
+
+describe('a quiet queue', () => {
+  it('is still looked at every few seconds: people wait at both ends of it', () => {
+    expect(MAX_IDLE_POLL_MS).toBeLessThanOrEqual(4000);
   });
 });
 

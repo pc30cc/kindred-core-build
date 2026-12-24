@@ -23,6 +23,7 @@ import { routeParam } from '../lib/routeParams.js';
 import { wholeNumberIn } from '../lib/pageParams.js';
 import { isWorkspaceOriginAllowed } from '../services/widget/public.js';
 import { listVisitorIntelligence, getVisitorIntelligence, visitorStatus } from '../services/visitors/intelligence.js';
+import { getVisitsToday } from '../services/webAnalytics/visitsToday.js';
 import { resolveMapTilesConfig } from '../services/maptiles/index.js';
 import { publishVisitorEvent } from '../services/realtime/publish.js';
 import { getClientIp, hashIp, getClientCountry } from '../utils/clientIp.js';
@@ -493,6 +494,28 @@ visitorsAdminRouter.get('/live', async (req: Request, res: Response) => {
     res.json({ items });
   } catch (err) {
     console.error('[visitors.live] failed:', err);
+    res.status(500).json({ error: 'Internal error' });
+  }
+});
+
+/**
+ * GET /api/visitor-intel/today?workspace_id=...
+ *
+ * How many visits began today (the dashboard's number). The live list above
+ * holds only who was here in the last half hour. 200 { visits }.
+ */
+visitorsAdminRouter.get('/today', async (req: Request, res: Response) => {
+  const config = serverConfigOf(req);
+  const workspaceId = (req.query.workspace_id as string) || '';
+  if (!workspaceId) return res.status(400).json({ error: 'workspace_id required' });
+
+  const auth = await authorizeWorkspaceMember(req, res, config, workspaceId);
+  if (!auth) return;
+
+  try {
+    res.json({ visits: await getVisitsToday(config, workspaceId) });
+  } catch (err) {
+    console.error('[visitors.today] failed:', err);
     res.status(500).json({ error: 'Internal error' });
   }
 });

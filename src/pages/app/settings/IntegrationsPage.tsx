@@ -48,6 +48,7 @@ import { BrandIcon } from '@/components/integrations/BrandIcon';
 import { PluginLogo } from '@/components/plugins/PluginLogo';
 import { useEdition } from '@/hooks/useEdition';
 import { pluginsApi } from '@/lib/plugins-api';
+import { pluginName } from '@/lib/pluginName';
 import { isChannelAllowedInEdition } from '../../../../shared/edition';
 
 /* ---------- Channel catalog ----------------------------------------- */
@@ -108,7 +109,7 @@ export default function SettingsIntegrationsPage() {
       const soon = item?.status === 'coming_soon' || item?.rolloutStatus === 'coming_soon';
       return [{
         id,
-        name: t(`plugins.${id}.name` as never),
+        name: pluginName(t, id),
         status: soon ? 'soon' : 'available',
         soonReason,
         href: wsPath(`/plugins/${id}`),
@@ -257,8 +258,8 @@ export default function SettingsIntegrationsPage() {
       description: t('integrationsPage.groups.messagingDesc'),
       channels: [
         ...pluginChannels(['telegram', 'bale', 'whatsapp', 'instagram', 'x'], t('integrationsPage.soon.messaging')),
-        { id: 'messenger', name: 'Messenger', status: 'soon', soonReason: t('integrationsPage.soon.messaging') },
-        { id: 'slack',     name: 'Slack',     status: 'soon', soonReason: t('integrationsPage.soon.messaging') },
+        { id: 'messenger', name: pluginName(t, 'messenger'), status: 'soon', soonReason: t('integrationsPage.soon.messaging') },
+        { id: 'slack',     name: pluginName(t, 'slack'), status: 'soon', soonReason: t('integrationsPage.soon.messaging') },
       ],
     },
     {

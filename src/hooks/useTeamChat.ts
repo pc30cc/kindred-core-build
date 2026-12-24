@@ -62,17 +62,31 @@ export interface TeamMessage {
   created_at: string;
 }
 
+export const colleaguesQuery = (workspaceId: string | undefined) => ({
+  queryKey: ['team-chat', 'colleagues', workspaceId],
+  queryFn: () =>
+    api<{ colleagues: Colleague[]; total_unread: number; me: string }>(
+      `/api/team-chat/colleagues?workspace_id=${encodeURIComponent(workspaceId!)}`,
+    ),
+});
+
 export function useColleagues(workspaceId: string | undefined) {
   return useQuery({
-    queryKey: ['team-chat', 'colleagues', workspaceId],
-    queryFn: () =>
-      api<{ colleagues: Colleague[]; total_unread: number; me: string }>(
-        `/api/team-chat/colleagues?workspace_id=${encodeURIComponent(workspaceId!)}`,
-      ),
+    ...colleaguesQuery(workspaceId),
     enabled: !!workspaceId,
     staleTime: 10_000,
     refetchInterval: 20_000,
   });
+}
+
+/**
+ * Whether colleagues wrote something this member has not read, for the mark
+ * on the Inbox's menu entry. Read once, then with each `team_message` the
+ * member's own channel brings (TeamCallContext): no interval of its own.
+ */
+export function useTeamNews(workspaceId: string | undefined): boolean {
+  const { data } = useQuery({ ...colleaguesQuery(workspaceId), enabled: !!workspaceId, staleTime: 10_000 });
+  return (data?.total_unread ?? 0) > 0;
 }
 
 interface TeamThread {

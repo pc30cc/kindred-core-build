@@ -15,7 +15,10 @@ vi.mock('@/hooks/use-toast', async (importOriginal) => ({ ...(await importOrigin
 
 const { ContactImportWizard } = await import('@/features/contacts/ContactImportWizard');
 const { contactSaveError } = await import('@/features/contacts/utils');
+const { contactColumn } = await import('@/features/contacts/importFile');
 const { default: en } = await import('@/i18n/locales/en');
+const { default: fa } = await import('@/i18n/locales/fa');
+const { default: tr } = await import('@/i18n/locales/tr');
 const { I18nProvider } = await import('@/i18n');
 
 const text = (template: string, count: number) => template.replace('{{count}}', String(count));
@@ -35,7 +38,6 @@ async function importFile(csv: string, firstStatus: number, firstAnswer: unknown
     </QueryClientProvider>,
   );
   const file = new File([csv], 'contacts.csv', { type: 'text/csv' });
-  Object.defineProperty(file, 'text', { value: async () => csv });
   fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } });
   fireEvent.click(await screen.findByRole('button', { name: /preview|next/i }));
   fireEvent.click(await screen.findByRole('button', { name: /^import/i }));
@@ -106,10 +108,71 @@ describe('the contacts import', () => {
     })));
   });
 
+  it('a plan with no room for the contacts is said with where to upgrade it, never the server\'s own text', async () => {
+    const says = en.planRefusal.limits.max_contacts;
+    await importFile(csv, 403, { error: 'limit_exceeded', feature: 'max_contacts', limit: 100, used: 99, requested: 2, inserted: 0, upgrade_required: true });
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: en.contacts.importFailed, description: says })));
+    const one = Object.assign(new Error('Limit reached: max_contacts'), { status: 403, body: { error: 'Limit reached: max_contacts', feature: 'max_contacts', upgrade_required: true } });
+    expect(contactSaveError(one, ((k: string) => k) as never)).toBe(says);
+  });
+
   it('never shows the server’s own words', () => {
     const t = (key: string) => `t:${key}`;
     expect(contactSaveError(new Error('contact_exists'), t as never)).toBe('t:contacts.alreadyExists');
     expect(contactSaveError(new Error('Plan limit reached'), t as never)).toBe('t:settings.errors.generic');
     expect(contactSaveError('?', t as never)).toBe('t:settings.errors.generic');
   });
+});
+
+describe('a file from Excel', () => {
+  // Excel on a Persian (or Turkish) Windows writes `;` between the cells, in the letters of that Windows.
+  const bytes = (hex: string) => new Uint8Array(hex.split(' ').map((b) => parseInt(b, 16)));
+  // \u0646\u0627\u0645;\u062A\u0644\u0641\u0646 / \u0639\u0644\u064A;0912, in Windows-1256.
+  const PERSIAN = bytes('e4 c7 e3 3b ca e1 dd e4 0d 0a da e1 ed 3b 30 39 31 32');
+  // Müşteri;Şehir / Işık;İzmir, in Windows-1254.
+  const TURKISH = bytes('4d fc fe 74 65 72 69 3b de 65 68 69 72 0d 0a 49 fe fd 6b 3b dd 7a 6d 69 72');
+  const pick = (locale: 'fa' | 'tr' | 'en', dict: typeof en, content: BlobPart) => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <I18nProvider initialLocale={locale} initialTranslations={dict}><ContactImportWizard open onOpenChange={() => undefined} workspaceId="ws" /></I18nProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File([content], 'c.csv')] } });
+  };
+
+  it.each([['fa', PERSIAN, 'windows-1256', '\u0639\u0644\u06CC'], ['tr', TURKISH, 'windows-1254', 'I\u015F\u0131k']] as const)('in the %s panel is read in its letters, and says so before the import', async (locale, content, encoding, name) => {
+    const dict = locale === 'fa' ? fa : tr;
+    const w = dict.contacts.importWizard;
+    pick(locale, dict as typeof en, content);
+    expect(await screen.findByText(w.readAs.replace('{{encoding}}', encoding))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: w.stepPreview }));
+    expect(screen.getByRole('cell', { name })).toBeTruthy();
+    expect(screen.getByText(w.readAs.replace('{{encoding}}', encoding))).toBeTruthy();
+  });
+
+  it('saved as Unicode Text (UTF-16, tabs) is read as it is', async () => {
+    const text = '\uFEFFName\tE-mail\r\nZoë\tzoe@x.test';
+    pick('en', en, new Uint8Array(new Uint16Array([...text].map((c) => c.charCodeAt(0))).buffer));
+    fireEvent.click(await screen.findByRole('button', { name: en.contacts.importWizard.stepPreview }));
+    expect(screen.getByRole('cell', { name: 'Zoë' })).toBeTruthy();
+    expect(screen.getByRole('cell', { name: 'zoe@x.test' })).toBeTruthy();
+  });
+
+  it('without a heading it knows: says what to choose, and why the button is off', async () => {
+    pick('en', en, 'A,B\n1,2');
+    const next = await screen.findByRole('button', { name: en.contacts.importWizard.stepPreview });
+    expect(next).toBeDisabled();
+    expect(next).toHaveAccessibleDescription(en.contacts.importWizard.chooseColumns);
+  });
+});
+
+it('knows its own words for the columns in every language, and the usual others', () => {
+  for (const { contacts: c } of [en, fa, tr]) {
+    expect([c.colName, c.email, c.phone, c.tags, c.company, c.notes].map(contactColumn)).toEqual(['name', 'email', 'phone', 'tags', 'company', 'notes']);
+  }
+  const headings = {
+    'نام و نام خانوادگی': 'name', 'شماره‌تلفن': 'phone', 'شماره موبايل': 'phone', 'شركت': 'company', 'برچسب‌ها': 'tags', 'توضیحات': 'notes', 'پست الکترونیکی': 'email',
+    'E-Mail': 'email', 'Full_Name': 'name', 'AD SOYAD': 'name', 'İsim': 'name', 'E-POSTA': 'email', 'Telefon Numarası': 'phone', 'ŞİRKET': 'company', 'Şehir': null, 'کد ملی': null,
+  };
+  expect(Object.fromEntries(Object.keys(headings).map((h) => [h, contactColumn(h)]))).toEqual(headings);
 });

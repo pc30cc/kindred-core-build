@@ -1,6 +1,6 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, WebhookEvent } from '../types.js';
 import { majorToMinor, minorToMajorString, normalizeCurrencyCode, requireSupportedCurrency } from './minorAmount.js';
-import { missingSettings, providerFetch, readProviderJson, settingText } from './providerHttp.js';
+import { checkoutTitle, missingSettings, providerFetch, readProviderJson, settingText } from './providerHttp.js';
 import crypto from 'crypto';
 
 // ─── Local response parsers (checkout/create path only) ───────────
@@ -95,7 +95,7 @@ export const sipayProvider: BillingProviderHandler = {
         bill_email: req.customerEmail,
         bill_fname: req.customerName || 'User',
         bill_lname: 'User',
-        items: JSON.stringify([{ name: `Plan ${req.planId}`, price: amount, quantity: 1 }]),
+        items: JSON.stringify([{ name: checkoutTitle(req), price: amount, quantity: 1 }]),
       }),
     });
     const data = await readProviderJson('Sipay', res, 'create checkout');

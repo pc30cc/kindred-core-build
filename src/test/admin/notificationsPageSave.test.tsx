@@ -22,6 +22,7 @@ vi.mock('@/components/admin/notifications/NotificationStatusTab', () => ({
     <>
       <button onClick={() => set({ push_enabled: !draft.push_enabled })}>toggle push</button>
       <button onClick={() => set({ categories: draft.categories.map((c) => ({ ...c, eventTypes: [...c.eventTypes, 'handoff'] })) })}>edit categories</button>
+      <button onClick={() => set({ default_quiet_hours_timezone: 'Mars/Olympus' })}>unknown zone</button>
     </>
   ),
 }));
@@ -64,5 +65,20 @@ describe('Super Admin → Notifications, Save', () => {
     await waitFor(() => expect(state.saved).toEqual([
       { categories: [{ id: 'WEBYAR_MESSAGE', eventTypes: ['new_message', 'assignment', 'handoff'], actions: [] }] },
     ]));
+  });
+
+  it('a time zone that does not exist is named on its field, and not sent', async () => {
+    page();
+    press('unknown zone');
+    press(en.admin.notifications.common.save);
+    const unknown = en.admin.notifications.policy.quietTimezoneUnknown;
+    expect(await screen.findByText(unknown)).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Mars/Olympus')).toBeInTheDocument();
+    expect(state.saved).toEqual([]);
+
+    fireEvent.change(screen.getByDisplayValue('Mars/Olympus'), { target: { value: 'Europe/Istanbul' } });
+    expect(screen.queryByText(unknown)).toBeNull();
+    press(en.admin.notifications.common.save);
+    await waitFor(() => expect(state.saved).toEqual([{ default_quiet_hours_timezone: 'Europe/Istanbul' }]));
   });
 });

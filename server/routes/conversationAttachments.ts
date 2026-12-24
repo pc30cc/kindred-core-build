@@ -54,7 +54,8 @@ export const conversationAttachmentsRouter = Router();
 //
 // ONLY used so messaging providers (Telegram / Bale / WhatsApp / Instagram)
 // can fetch an operator-sent file by URL: they cannot present our session
-// cookie. The signature is scoped to one attachment id and expires, so this
+// cookie; and for the customer, on a channel that is sent the link itself (X).
+// The signature is scoped to one attachment id and expires, so this
 // is not a general public bucket.
 // ═══════════════════════════════════════════════════════════════════
 conversationAttachmentsRouter.get('/:id/public', async (req, res) => {

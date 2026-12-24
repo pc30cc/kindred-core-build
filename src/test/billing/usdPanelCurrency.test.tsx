@@ -352,7 +352,7 @@ describe('back from Apirone', () => {
       api.payment.mockResolvedValue({ id: 'pay9', status: 'pending', purpose: 'plan', currency: 'USD', amount_minor: 2900, net_minor: 2900, tax_minor: 0, ledger_id: null, failure_reason: null });
       renderAt('/acme/billing?payment=pay9&provider=apirone');
       await waitFor(() => expect(api.verify).toHaveBeenCalledWith('ws-1', 'pay9', 'apirone', {}));
-      expect(await screen.findByTestId('payment-checking')).toHaveTextContent('billing.account.result.cryptoPending');
+      await waitFor(() => expect(screen.getByTestId('payment-checking')).toHaveTextContent('billing.account.result.cryptoPending'));
 
       // Not every 3 s, as for a bank: every 15 s.
       await vi.advanceTimersByTimeAsync(3000);
@@ -371,6 +371,32 @@ describe('back from Apirone', () => {
       api.payment.mockResolvedValue({ id: 'pay9', status: 'succeeded', purpose: 'plan', currency: 'USD', amount_minor: 2900, net_minor: 2900, tax_minor: 0, ledger_id: 'l3', failure_reason: null });
       fireEvent.click(screen.getByText('billing.account.result.checkAgain'));
       await waitFor(() => expect(screen.getByTestId('payment-result')).toHaveTextContent('billing.account.result.purposeDone.plan'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('back without paying: no payment is seen yet, with the invoice to open again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const url = 'https://apirone.com/invoice?id=inv0001';
+      api.view.mockResolvedValue({ ...DOLLAR_OPEN, currency_choice: { options: ['IRR', 'USD'], switchable: false } });
+      api.verify.mockResolvedValue({ status: 'pending', reason: 'not_paid_yet', paymentUrl: url });
+      api.payment.mockResolvedValue({ id: 'pay12', status: 'pending', purpose: 'plan', currency: 'USD', amount_minor: 2900, net_minor: 2900, tax_minor: 0, ledger_id: null, failure_reason: null });
+      renderAt('/acme/billing?payment=pay12&provider=apirone');
+      await waitFor(() => expect(screen.getByTestId('payment-checking')).toHaveTextContent('billing.account.result.cryptoUnpaid'));
+      expect(screen.getByRole('link', { name: 'billing.account.result.openInvoice' })).toHaveAttribute('href', url);
+
+      // The checks in between, which only read the payment, do not change it.
+      for (let i = 0; i < 20; i += 1) await vi.advanceTimersByTimeAsync(15_000);
+      await waitFor(() => expect(screen.getByTestId('payment-result')).toHaveTextContent('billing.account.result.cryptoUnpaid'));
+      expect(screen.getByRole('link', { name: 'billing.account.result.openInvoice' })).toHaveAttribute('href', url);
+
+      // Sent after all: from then on the network confirms it.
+      api.verify.mockResolvedValue({ status: 'pending' });
+      fireEvent.click(screen.getByText('billing.account.result.checkAgain'));
+      await waitFor(() => expect(screen.getByTestId('payment-checking')).toHaveTextContent('billing.account.result.cryptoPending'));
+      expect(screen.queryByText('billing.account.result.openInvoice')).toBeNull();
     } finally {
       vi.useRealTimers();
     }

@@ -27,6 +27,7 @@ import { clearLockStateCache, parseCutoffRow } from '../services/billing/locks/s
 import { enqueueKnowledgeBaseCatchup } from '../services/ai-agent/knowledgeIndex/kbEvents.js';
 import { clearPlanStopCache } from '../services/billing/planStops.js';
 import { parseSqlLockReport } from '../services/billing/locks/report.js';
+import { recordAdminChange } from '../services/auditLog.js';
 import type { ServerConfig } from '../config.js';
 
 export const adminBillingLocksRouter = Router();
@@ -88,6 +89,14 @@ adminBillingLocksRouter.put('/', async (req, res) => {
       { onConflict: 'edition' },
     );
     if (error) throw new Error(error.message || 'billing settings write failed');
+    await recordAdminChange(cfg, getServiceClient(cfg), {
+      actorId: adminId,
+      ip: req.ip,
+      action: 'admin.billing_locks.updated',
+      entityType: 'billing_settings',
+      before: { locks_enabled: was },
+      after: { locks_enabled: parsed.data.enabled },
+    });
     // Every workspace's lock state follows the switch at once — on every
     // backend process (the widget's quota_full included).
     clearLockStateCache();

@@ -29,6 +29,8 @@ interface ActivityRun {
   status?: string | null;
   run_type?: string | null;
   input_text?: string | null;
+  /** Why the run ended without an answer (LimitReason and others, server/services/ai-agent). */
+  skip_reason?: string | null;
   created_at?: string | null;
 }
 
@@ -42,11 +44,12 @@ function describeKey(run: ActivityRun): { key: 'suggested' | 'handoff' | 'no_ans
   return { key: 'unknown', tone: 'bg-muted text-muted-foreground border-border' };
 }
 
-const RunRow = memo(function RunRow({ run, label }: { run: ActivityRun; label: string }) {
+const RunRow = memo(function RunRow({ run, label, reason }: { run: ActivityRun; label: string; reason?: string }) {
   const d = describeKey(run);
   return (
     <div className="flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-md border-b border-border/40 last:border-b-0 hover:bg-accent/30 transition-colors">
       <Badge variant="outline" className={`text-[10px] shrink-0 ${d.tone}`}>{label}</Badge>
+      {reason && <span className="text-xs shrink-0 text-foreground/80">{reason}</span>}
       <span className="text-sm flex-1 truncate text-muted-foreground">{run.input_text || ''}</span>
       <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
         {run.created_at ? formatDateTime(run.created_at) : ''}
@@ -199,7 +202,12 @@ export default function ActivityPage() {
           ) : (
             <div className={cn('space-y-1 transition-opacity', runs.isFetching && 'opacity-60')}>
               {items.map((r: ActivityRun) => (
-                <RunRow key={r.id} run={r} label={labels[describeKey(r).key]} />
+                <RunRow
+                  key={r.id}
+                  run={r}
+                  label={labels[describeKey(r).key]}
+                  reason={r.skip_reason === 'no_credits' ? t('aiAgent.activity.reason.no_credits') : undefined}
+                />
               ))}
             </div>
           )}

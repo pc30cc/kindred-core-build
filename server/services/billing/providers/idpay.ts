@@ -1,5 +1,5 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, PaymentVerification, WebhookEvent } from '../types.js';
-import { errorText, missingSettings, probeCallbackUrl, providerFetch, readProviderJson, settingText } from './providerHttp.js';
+import { checkoutTitle, errorText, missingSettings, probeCallbackUrl, providerFetch, readProviderJson, settingText } from './providerHttp.js';
 
 // IDPay (api.idpay.ir, web service v1.1). Amounts are Rial.
 //
@@ -130,7 +130,7 @@ export function idpayHandler(name: string, sandbox: boolean): BillingProviderHan
         order_id: req.intentId || `${req.workspaceId}_${req.planId}_${Date.now()}`,
         amount,
         callback: req.callbackUrl,
-        desc: `Plan ${req.planId}`,
+        desc: checkoutTitle(req),
         ...(req.customerEmail ? { mail: req.customerEmail } : {}),
         ...(req.customerName ? { name: req.customerName } : {}),
       });

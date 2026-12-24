@@ -15,6 +15,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
 import { adminPluginsApi, type AdminPluginItem, type PluginRolloutStatus } from '@/lib/plugins-api';
+import { pluginName } from '@/lib/pluginName';
 import { ChannelsRuntimePanel } from '@/components/plugins/ChannelsRuntimePanel';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -67,6 +68,7 @@ export default function AdminPluginsPage() {
       <div className="flex min-h-9 items-center justify-between gap-3">
         <Label className="text-sm font-normal text-foreground/80">{label}</Label>
         <Switch
+          aria-label={`${pluginName(t, item.id)}: ${label}`}
           checked={!!current}
           disabled={update.isPending}
           onCheckedChange={(v) => update.mutate({ pluginId: item.id, patch: { [field]: v } })}
@@ -108,7 +110,7 @@ export default function AdminPluginsPage() {
                     <Plug className="h-5 w-5" />
                   </span>
                   <div className="min-w-0">
-                    <div className="truncate font-semibold capitalize">{item.id}</div>
+                    <div className="truncate font-semibold">{pluginName(t, item.id)}</div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                       <Badge variant="outline" className="h-5 px-1.5 text-[10px]"><bdi>v{item.version}</bdi></Badge>
                       <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">{categoryLabel(item.category)}</Badge>
@@ -137,7 +139,7 @@ export default function AdminPluginsPage() {
                     update.mutate({ pluginId: item.id, patch: { rollout_status: v as PluginRolloutStatus } })
                   }
                 >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger aria-label={`${pluginName(t, item.id)}: ${t('plugins.admin.rolloutStatus')}`}><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {ROLLOUT_OPTIONS.map((opt) => (
                       <SelectItem key={opt} value={opt}>{rolloutLabel(opt)}</SelectItem>

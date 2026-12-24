@@ -380,6 +380,8 @@ export interface VerifyOutcome {
   /** A payment for a plan, renewal or upgrade: what spending it did ({ action } or { error }). */
   purpose?: string;
   purposeResult?: Record<string, unknown> | null;
+  /** With the reason `not_paid_yet`: the gateway's own page, where the payment can still be made. */
+  paymentUrl?: string;
 }
 
 export interface PaymentStatus {

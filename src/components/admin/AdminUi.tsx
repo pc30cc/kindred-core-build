@@ -207,12 +207,14 @@ export function PlanFigure({ label, value }: { label: string; value: ReactNode }
 }
 
 export function ConfirmDialog({
-  open, onOpenChange, title, description, destructive, onConfirm,
+  open, onOpenChange, title, description, warnings = [], destructive, onConfirm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   description: string;
+  /** What is missing or would go wrong, each on its own line under the description. */
+  warnings?: string[];
   destructive?: boolean;
   onConfirm: () => void;
 }) {
@@ -224,6 +226,11 @@ export function ConfirmDialog({
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
+        {warnings.length > 0 && (
+          <ul className="space-y-1 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+            {warnings.map((warning) => <li key={warning}>{warning}</li>)}
+          </ul>
+        )}
         <AlertDialogFooter className={dir === 'rtl' ? 'sm:flex-row-reverse sm:justify-start' : undefined}>
           <AlertDialogCancel>{t('admin.users.cancelAction')}</AlertDialogCancel>
           <AlertDialogAction

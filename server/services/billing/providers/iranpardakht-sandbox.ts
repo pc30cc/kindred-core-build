@@ -1,5 +1,5 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, WebhookEvent } from '../types.js';
-import { providerFetch } from './providerHttp.js';
+import { checkoutTitle, providerFetch } from './providerHttp.js';
 
 // ─────────────────────────────────────────────────────────────────────
 // IranPardakht — IranDargah REST sandbox
@@ -89,7 +89,7 @@ export const iranPardakhtSandboxProvider: BillingProviderHandler = {
         amount,
         callbackURL: req.callbackUrl,
         orderId,
-        description: `Plan ${req.planId} - workspace ${req.workspaceId}`.slice(0, 255),
+        description: checkoutTitle(req),
         ...(req.metadata?.phone ? { mobile: req.metadata.phone } : {}),
       }),
     });

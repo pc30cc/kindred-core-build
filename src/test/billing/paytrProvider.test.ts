@@ -24,6 +24,7 @@ const req = {
   interval: 'monthly' as const,
   currency: 'TRY',
   callbackUrl: 'https://app.example.com/billing/callback',
+  description: 'Brand: Plan renewal',
   customerEmail: 'buyer@example.com',
   customerName: 'Buyer Name',
   metadata: { amount: '19900', ip: '10.0.0.1', phone: '5550000000' },
@@ -91,7 +92,7 @@ describe('paytr createCheckoutSession (success)', () => {
     const p = init.body as URLSearchParams;
     // PayTR order ids are alphanumeric only.
     const orderId = 'ws11700000000000';
-    const expectedBasket = Buffer.from(JSON.stringify([['Plan plan-pro', '199.00', 1]])).toString('base64');
+    const expectedBasket = Buffer.from(JSON.stringify([['Brand: Plan renewal', '199.00', 1]])).toString('base64');
     // iFrame API: merchant_id + user_ip + merchant_oid + email + payment_amount +
     // user_basket + no_installment + max_installment + currency + test_mode, then
     // merchant_salt. (It used to hash 'subscription' / 'TRY' / '0' in the wrong

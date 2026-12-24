@@ -35,6 +35,8 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { PreviewWords } from '@/components/inbox/PreviewWords';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
+import { searchable, textMatcher } from '@/lib/searchText';
+import { setOpenTeamThread } from '@/features/notifications/teamChatAlert';
 import { useTeamPresence, presenceMap } from '@/hooks/useTeamPresence';
 import { PRESENCE_DOT_CLASS, presenceHintKey, presenceLabelKey, presenceLabelOf, presenceStateOf } from '@/lib/presenceState';
 import {
@@ -65,12 +67,16 @@ function clock(sec: number): string {
   return `${m}:${s < 10 ? '0' : ''}${s}`;
 }
 
-export default function TeamChatPanel() {
+export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
+  /** The thread a notice leads to; `onPeerOpened` says it is open. */
+  openPeerId?: string | null;
+  onPeerOpened?: () => void;
+} = {}) {
   const { t, dir, locale } = useTranslation();
   const { user } = useAuth();
   const workspace = useCurrentWorkspace();
   const [search, setSearch] = useState('');
-  const [peerId, setPeerId] = useState<string | null>(null);
+  const [peerId, setPeerId] = useState<string | null>(openPeerId ?? null);
   // The thread's rows, and the box they scroll in (the ScrollArea's own).
   const rowsRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLElement | null>(null);
@@ -101,6 +107,18 @@ export default function TeamChatPanel() {
   const { text: draft, setText: setDraft, attachment: att } = composer;
 
   const roleLabel = useRoleLabel();
+  useEffect(() => {
+    if (!openPeerId) return;
+    setPeerId(openPeerId);
+    onPeerOpened?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openPeerId]);
+  // No notice for the thread in front of the member.
+  useEffect(() => {
+    setOpenTeamThread(peerId);
+    return () => setOpenTeamThread(null);
+  }, [peerId]);
+
   const colleagues = dirData?.colleagues ?? [];
   const peer: Colleague | undefined = colleagues.find(c => c.user_id === peerId);
   // The kinds of colleague call the plan offers with this colleague (never oneself).
@@ -121,10 +139,9 @@ export default function TeamChatPanel() {
   const messages = threadData?.messages ?? [];
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return colleagues;
-    return colleagues.filter(c =>
-      (c.full_name || '').toLowerCase().includes(q) || (c.email || '').toLowerCase().includes(q));
+    if (!search.trim()) return colleagues;
+    const inText = textMatcher(search);
+    return colleagues.filter(c => [c.full_name, c.email].some(v => !!v && inText(searchable(v))));
   }, [colleagues, search]);
 
   useEffect(() => {

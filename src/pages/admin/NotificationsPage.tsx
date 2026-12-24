@@ -19,6 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { AdminPageHeader, AdminTabsList, AdminTabsTrigger, StatTile, StatusPill } from '@/components/admin/AdminUi';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { isValidTimeZone } from '@/lib/timeZones';
 import {
   useNotificationSettings,
   useSaveNotificationSettings,
@@ -78,6 +79,16 @@ export default function AdminNotificationsPage() {
 
   const onSave = async () => {
     if (!dirty) return;
+    const zone = changes.default_quiet_hours_timezone?.trim();
+    if (zone && !isValidTimeZone(zone)) {
+      setTab('policy');
+      toast({
+        title: t('admin.notifications.common.saveFailed'),
+        description: t('admin.notifications.policy.quietTimezoneUnknown'),
+        variant: 'destructive',
+      });
+      return;
+    }
     try {
       await save.mutateAsync(changes);
       toast({ title: t('admin.notifications.common.saved') });

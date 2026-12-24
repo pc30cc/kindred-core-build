@@ -51,6 +51,8 @@ import {
 import { QueryClientContext } from '@tanstack/react-query';
 import { keepSubscribed } from '@/realtime/keepSubscribed';
 import { usePlanAccess } from '@/hooks/useEntitlements';
+import { colleaguesQueueVisible } from '@/lib/planAccess';
+import { TEAM_MESSAGE_EVENT } from '@/features/notifications/teamChatAlert';
 import { toast } from '@/lib/toast';
 import { useTranslation } from '@/i18n';
 import { beforeSignOut } from '@/features/auth/beforeSignOut';
@@ -148,10 +150,11 @@ export function TeamCallProvider({
   const { t } = useTranslation();
   // Read without useQueryClient: a shell without a query client still rings.
   const queryClient = useContext(QueryClientContext);
-  // Nothing can ring a member of a workspace whose plan has no colleague
-  // calls, so its tabs do not listen (a call already on is followed by its
-  // own reads, whatever the plan says now).
-  const listen = usePlanAccess(workspaceId).feature('team_calls');
+  // The member's own channel carries the calls and the team chat: a tab of a
+  // workspace whose plan has neither does not listen (a call already on is
+  // followed by its own reads, whatever the plan says now).
+  const plan = usePlanAccess(workspaceId);
+  const listen = plan.feature('team_calls') || colleaguesQueueVisible(plan);
   const [session, setSessionState] = useState<TeamCallSession | null>(null);
   const sessionRef = useRef<TeamCallSession | null>(null);
   /** Calls this tab has finished with (declined, hung up, another tab's own call): their events change nothing. */
@@ -356,9 +359,11 @@ export function TeamCallProvider({
     if (payload?.kind === 'team_message') {
       // The team chat changed for this member (a call's line included): its
       // list and threads (useTeamChat.ts) read again now.
-      if (!workspaceId || payload.workspace_id !== workspaceId || !queryClient) return;
-      void queryClient.invalidateQueries({ queryKey: ['team-chat', 'colleagues', workspaceId] });
-      void queryClient.invalidateQueries({ queryKey: ['team-chat', 'thread', workspaceId] });
+      if (!workspaceId || payload.workspace_id !== workspaceId) return;
+      void queryClient?.invalidateQueries({ queryKey: ['team-chat', 'colleagues', workspaceId] });
+      void queryClient?.invalidateQueries({ queryKey: ['team-chat', 'thread', workspaceId] });
+      // Who wrote is told on every page (features/notifications/teamChatAlert.ts).
+      window.dispatchEvent(new CustomEvent(TEAM_MESSAGE_EVENT, { detail: payload }));
       return;
     }
     if (!payload || payload.kind !== 'team_call') return;
@@ -395,10 +400,20 @@ export function TeamCallProvider({
     const channel = `ws:${workspaceId}:user:${userId}`;
     // Polling / disabled: nothing to listen to; a call this member places is
     // still followed by its own reads.
+    let wasDown = false;
     return keepSubscribed(workspaceId, channel, {
       onEvent: (payload) => onEventRef.current(payload as unknown as TeamCallEvent),
+      onStatus: (status) => {
+        if (status === 'closed' || status === 'error') {
+          wasDown = true;
+        } else if (status === 'open' && wasDown) {
+          // What colleagues wrote while the connection was down.
+          wasDown = false;
+          void queryClient?.invalidateQueries({ queryKey: ['team-chat', 'colleagues', workspaceId] });
+        }
+      },
     }, { vendors: ['centrifugo', 'supabase'] });
-  }, [workspaceId, userId, listen]);
+  }, [workspaceId, userId, listen, queryClient]);
 
   // ─── Reads while a call rings or is on ───
   const phase = session?.phase;

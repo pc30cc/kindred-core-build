@@ -46,6 +46,7 @@ import {
 import { pushBrandTokens } from '../services/push/dispatch.js';
 import { getPlatformEdition } from '../services/platformRegion.js';
 import { readEditionSettingsRow, respondEditionUnavailable, saveEditionSettingsRow } from '../services/editionSettings.js';
+import { isValidTimeZone } from '../../shared/callbackSlots.js';
 
 export const adminNotificationsRouter = Router();
 
@@ -89,7 +90,9 @@ const settingsSchema = z.object({
   default_quiet_hours_enabled: z.boolean().optional(),
   default_quiet_hours_start: HHMM.optional(),
   default_quiet_hours_end: HHMM.optional(),
-  default_quiet_hours_timezone: z.string().trim().max(100).nullable().optional(),
+  default_quiet_hours_timezone: z.string().trim().max(100)
+    // Quiet hours in a zone nobody can read would never mute anyone.
+    .refine((zone) => zone === '' || isValidTimeZone(zone), 'Unknown time zone').nullable().optional(),
   mention_bypasses_quiet_hours: z.boolean().optional(),
 
   apns_priority: z.union([z.literal(1), z.literal(5), z.literal(10)]).optional(),

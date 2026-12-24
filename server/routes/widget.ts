@@ -2454,7 +2454,6 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
       // line or an AI nudge (the widget greets under neither); the gates are
       // the intro's own (resolveIntroGreeting).
       const wantsGreeting = !!data.ai_intro && !platformAiOff && !data.smart_rule && !data.nudge_context;
-      let contactMade = false;
       const [contactId, greeting] = await Promise.all([
         ensureVisitorContact(supabase, {
           workspaceId,
@@ -2463,7 +2462,6 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
           name: body.visitor_name || null,
           email: body.visitor_email || null,
           phone: body.visitor_phone || null,
-          onCreated: () => { contactMade = true; },
         }),
         wantsGreeting
           ? resolveIntroGreeting(config, workspaceId, data.ai_intro?.locale).catch((err) => {
@@ -2605,6 +2603,15 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
           const given = !!(body.visitor_name || body.visitor_email || body.visitor_phone);
           void (async () => {
             if (!given && !(await contactSaysWho(supabase, workspaceId, contactId))) return;
+            // Back again only with a conversation before this one: the form
+            // the visitor just filled made their contact ahead of it.
+            const { data: earlier } = await supabase
+              .from('conversations')
+              .select('id')
+              .eq('workspace_id', workspaceId)
+              .eq('contact_id', contactId)
+              .neq('id', convId!)
+              .limit(1);
             await recordConversationEvent(config, {
               workspaceId,
               conversationId: convId!,
@@ -2614,7 +2621,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
               payload: {
                 contact_id: contactId,
                 method: body.visitor_email ? 'email' : (body.visitor_phone ? 'phone' : 'visitor_id'),
-                is_new_contact: contactMade,
+                is_new_contact: !earlier?.length,
               },
             });
           })().catch((err) => console.warn('[widget-message] identified event skipped:', err?.message || err));

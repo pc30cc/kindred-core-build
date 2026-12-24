@@ -24,7 +24,7 @@ import { z } from 'zod';
 import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { isAiRoutingProtectedKey } from '../../shared/ai/modelRouting.js';
-import { insertAuditLogRows } from '../services/auditLog.js';
+import { insertAuditLogRows, recordAdminChange } from '../services/auditLog.js';
 import { getServiceClient } from '../supabase.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
@@ -989,14 +989,15 @@ const platformSettingsSchema = z.object({
 
 
 adminManagementRouter.put('/platform-settings', async (req, res) => {
-  if (!(await requirePlatformAdmin(req, res))) return;
+  const actorId = await requirePlatformAdmin(req, res);
+  if (!actorId) return;
   const parsed = platformSettingsSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
   const sb = getServiceClient(serverConfigOf(req));
   const payload = { ...parsed.data, updated_at: new Date().toISOString() };
   const { data: existing, error: lookupError } = await sb
     .from('platform_settings')
-    .select('id')
+    .select('*')
     .order('created_at', { ascending: true })
     .limit(1)
     .maybeSingle();
@@ -1016,6 +1017,16 @@ adminManagementRouter.put('/platform-settings', async (req, res) => {
   // International: currency, gateways) — the next money request must see it.
   invalidatePlatformRegionCache();
   publishCacheInvalidation(['platform']);
+  // The plan a new workspace starts on: a trial or the free one.
+  const signupPlan = (row: unknown) => ({ signup_default_plan_mode: (row as Record<string, unknown> | null)?.signup_default_plan_mode });
+  await recordAdminChange(serverConfigOf(req), sb, {
+    actorId,
+    ip: req.ip,
+    action: 'admin.signup_plan.updated',
+    entityType: 'platform_settings',
+    before: signupPlan(existing),
+    after: signupPlan(savedSettings),
+  });
   return res.json({ success: true, settings: savedSettings });
 });
 

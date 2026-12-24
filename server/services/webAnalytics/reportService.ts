@@ -178,6 +178,8 @@ export function normalizePath(url: string): string {
 export interface BreakdownRow {
   key: string;
   label: string;
+  /** A country's ISO code, for its name in the reader's language. */
+  code?: string;
   sessions: number;
   pageviews: number;
 }
@@ -395,6 +397,13 @@ export async function getGeography(
     );
   } else if (dimension === 'country') {
     rows = buildBreakdown(sessions, pvBySession, (s) => resolveCountryName(s));
+    const codes = new Map<string, string>();
+    for (const s of sessions) {
+      const name = resolveCountryName(s);
+      const code = resolveCountryCode(s);
+      if (name && code && /^[a-z]{2}$/i.test(code) && !codes.has(name)) codes.set(name, code.toUpperCase());
+    }
+    rows = rows.map((row) => (codes.has(row.key) ? { ...row, code: codes.get(row.key) } : row));
   } else if (dimension === 'city') {
     rows = buildBreakdown(sessions, pvBySession, (s) => resolveCity(s));
   } else {
@@ -413,7 +422,9 @@ export async function getBrowsersSystems(
 ): Promise<{ rows: BreakdownRow[]; truncated: boolean }> {
   const { sessions, pageViews, truncated } = await loadRangeData(config, workspaceId, range);
   const pvBySession = pageviewCountBySession(pageViews);
-  const keyOf = dimension === 'browser' ? (s: SessionRow) => s.browser : dimension === 'os' ? (s: SessionRow) => s.os : (s: SessionRow) => s.device;
+  const keyOf = dimension === 'browser' ? (s: SessionRow) => s.browser : dimension === 'os' ? (s: SessionRow) => s.os
+    // A device is one row however it was written (Mobile, mobile).
+    : (s: SessionRow) => (s.device || '').trim().toLowerCase() || null;
   const rows = buildBreakdown(sessions, pvBySession, keyOf);
   return { rows, truncated };
 }

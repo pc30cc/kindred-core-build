@@ -319,6 +319,13 @@ describe('the timeline of a new conversation says "identified" only of a visitor
     expect(await identified()).toEqual([{ contact_id: CONTACT, method: 'visitor_id', is_new_contact: false }]);
   });
 
+  it('of a first-time visitor whose contact the form just made: new, not returning', async () => {
+    Object.assign(contact(), { name: 'Sam' });
+    db.tables.conversations = [];
+    await postMessage(VISITOR, { message: 'hello' });
+    expect(await identified()).toEqual([{ contact_id: CONTACT, method: 'visitor_id', is_new_contact: true }]);
+  });
+
   it('of one whose details came with the message, on a new contact or their own', async () => {
     const res = await postMessage(NEW_VISITOR, { message: 'hello', visitor_email: 'kim@example.com' });
     const conv = db.rows('conversations').find((c) => c.id === res.body.conversation_id) as Row;

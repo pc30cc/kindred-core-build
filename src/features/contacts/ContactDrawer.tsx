@@ -166,7 +166,7 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
                 <div className="flex-1 min-w-0">
                   <SheetTitle className="text-base text-start">{displayName}</SheetTitle>
                   {contact.email && (
-                    <p className="text-xs text-muted-foreground truncate text-start" data-latin-digits="">{contact.email}</p>
+                    <p dir="ltr" className="text-xs text-muted-foreground truncate rtl:text-right" data-latin-digits="">{contact.email}</p>
                   )}
                   <div className="flex flex-wrap gap-1 mt-2">
                     {resolveChannelKey(contactMetadata) !== 'widget' && (

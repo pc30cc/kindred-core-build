@@ -25,6 +25,7 @@ import { toast } from '@/hooks/use-toast';
 import { Loader2, RefreshCw, Download, CheckCircle2, XCircle } from 'lucide-react';
 import { COMMERCE_PLUGIN_DOWNLOADS } from './pluginDownloads';
 import { PreviousPluginNotice } from './PreviousPluginNotice';
+import { capabilityLabel, shopCheckText, type ShopCheck } from './shopWords';
 
 /** This build's edition of the extension (./pluginDownloads.ts). */
 const OPENCART_MANIFEST_PATH = COMMERCE_PLUGIN_DOWNLOADS.openCartManifest;
@@ -127,8 +128,19 @@ export function OpenCartConfigPanel({ workspaceId }: { workspaceId: string }) {
   const runAction = async (connection: Connection, action: 'test' | 'disconnect') => {
     setBusy(`${connection.id}:${action}`);
     try {
-      await api(`/api/workspaces/${workspaceId}/commerce/connections/${connection.id}/${action}`, { method: 'POST' });
-      toast({ title: t('plugins.opencart.toast.doneTitle'), description: t(action === 'test' ? 'plugins.opencart.toast.checked' : 'plugins.opencart.toast.disconnected') });
+      const answer = await api<Partial<ShopCheck>>(`/api/workspaces/${workspaceId}/commerce/connections/${connection.id}/${action}`, { method: 'POST' });
+      if (action === 'disconnect') {
+        toast({ title: t('plugins.opencart.toast.doneTitle'), description: t('plugins.opencart.toast.disconnected') });
+      } else if (answer.ok) {
+        toast({ title: t('plugins.shop.checkPassed') });
+      } else {
+        // The check ran; what it found is no success.
+        toast({
+          title: t('plugins.shop.checkFailed'),
+          description: shopCheckText(t, { health: answer.health ?? '', lastErrorCode: answer.lastErrorCode ?? null }),
+          variant: 'destructive',
+        });
+      }
       invalidate();
     } catch (err) {
       const rateLimited = err instanceof ApiError && err.status === 429;
@@ -235,19 +247,21 @@ export function OpenCartConfigPanel({ workspaceId }: { workspaceId: string }) {
               </div>
               <p className="text-xs text-muted-foreground">{t('plugins.opencart.connection.directNote')}</p>
               {connection.health === 'stale_origin' && <p className="text-destructive">{t('plugins.opencart.connection.staleOrigin')}</p>}
-              {connection.last_error_code && (
-                <p className="text-destructive">{t('plugins.opencart.connection.lastError', { code: connection.last_error_code })}</p>
+              {connection.last_error_code && connection.health !== 'stale_origin' && (
+                <p className="text-destructive" title={connection.last_error_code}>
+                  {t('plugins.opencart.connection.lastError', { code: shopCheckText(t, { health: connection.health, lastErrorCode: connection.last_error_code }) })}
+                </p>
               )}
 
               <div>
                 <h4 className="font-medium mb-2">{t('plugins.opencart.capabilitiesTitle')}</h4>
                 <div className="grid grid-cols-2 gap-2">
-                  {['products.read', 'reviews.read', 'orders.read', 'tracking.read', 'returns.read', 'customer_context'].map((cap) => (
-                    <div key={cap} className="flex items-center gap-2" dir="ltr">
+                  {(['products.read', 'reviews.read', 'orders.read', 'tracking.read', 'returns.read', 'customer_context'] as const).map((cap) => (
+                    <div key={cap} className="flex items-center gap-2">
                       {connection.capabilities.includes(cap)
                         ? <CheckCircle2 className="h-4 w-4 text-green-600" />
                         : <XCircle className="h-4 w-4 text-muted-foreground" />}
-                      {cap}
+                      {capabilityLabel(t, cap)}
                     </div>
                   ))}
                 </div>

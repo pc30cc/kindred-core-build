@@ -43,7 +43,9 @@ export type BillingEmailSlug =
   // 30 and 7 days before (phase 4, migration 265, locks/retention.ts).
   | 'billing_locked_data_deletion'
   // An AI credit pack was bought (phase 5, migration 264), every edition.
-  | 'billing_ai_pack_purchased';
+  | 'billing_ai_pack_purchased'
+  // A card-to-card transfer was refused (migration 440), Iranian edition only.
+  | 'billing_transfer_rejected';
 
 function escapeHtml(value: string): string {
   return String(value)
@@ -149,6 +151,22 @@ export async function billingRecipient(config: ServerConfig, workspaceId: string
   return { email, locale: locale.toLowerCase().split('-')[0], workspaceName: String(workspace.name || '') };
 }
 
+/** `recipient`, but the given person's own address and language when their account has an address. */
+async function personOr(config: ServerConfig, userId: string, recipient: BillingRecipient | null, workspaceId: string): Promise<BillingRecipient | null> {
+  const sb = getServiceClient(config);
+  const { data } = await sb.from('profiles').select('email, preferred_locale').eq('id', userId).maybeSingle();
+  const profile = (data ?? {}) as { email?: string | null; preferred_locale?: string | null };
+  const email = parseEmailAddress(typeof profile.email === 'string' ? profile.email.trim() : '');
+  if (!email) return recipient;
+  const own = typeof profile.preferred_locale === 'string' ? profile.preferred_locale.toLowerCase().split('-')[0] : '';
+  let workspaceName = recipient?.workspaceName;
+  if (workspaceName === undefined) {
+    const { data: ws } = await sb.from('workspaces').select('name').eq('id', workspaceId).maybeSingle();
+    workspaceName = String((ws as { name?: string | null } | null)?.name || '');
+  }
+  return { email, locale: own || recipient?.locale || 'en', workspaceName };
+}
+
 export interface BillingEmailContext {
   edition: Edition | null;
   locale: string;
@@ -167,6 +185,12 @@ export interface BillingEmailOptions {
   queue?: boolean;
   /** With `queue`: one mail per key (see billingMailKey). */
   dedupeKey?: string;
+  /**
+   * Mail this person, in their language, instead of the workspace's billing
+   * recipient: for what they did themselves (a transfer they sent). The
+   * billing recipient stands in when the account has no address.
+   */
+  toUserId?: string | null;
 }
 
 /**
@@ -195,7 +219,8 @@ export async function sendBillingEmail(
   options: BillingEmailOptions = {},
 ): Promise<{ sent: boolean; queued?: boolean; error?: string }> {
   try {
-    const recipient = await billingRecipient(config, workspaceId);
+    const billing = await billingRecipient(config, workspaceId);
+    const recipient = options.toUserId ? await personOr(config, options.toUserId, billing, workspaceId) : billing;
     if (!recipient) return { sent: false, error: 'no_recipient' };
     const edition = await getPlatformEditionOrNull(config);
     // The language the template will be sent in (sendEmail clamps it the

@@ -109,7 +109,7 @@ function ToggleRow({ label, description, checked, disabled, onChange }: ToggleRo
           </div>
         )}
       </div>
-      <Switch checked={checked} disabled={disabled} onCheckedChange={onChange} />
+      <Switch aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onChange} />
     </div>
   );
 }

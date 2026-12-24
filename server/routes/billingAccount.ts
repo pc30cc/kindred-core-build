@@ -101,6 +101,7 @@ import {
   type CardView,
 } from '../services/billing/account/card.js';
 import { aiPackNeed } from '../services/billing/account/aiPacks.js';
+import { checkoutDescription } from '../services/billing/account/checkoutDescription.js';
 import {
   chooseAccountCurrency,
   currencyChoiceFor,
@@ -434,7 +435,8 @@ billingAccountRouter.get('/account/:workspaceId/payments/:paymentId', async (req
       net_minor: payment.net_minor,
       tax_minor: payment.tax_minor,
       ledger_id: payment.ledger_id,
-      failure_reason: payment.failure_reason,
+      // A gateway's own words stay with the platform, as at the checkout below.
+      failure_reason: auth.isAdmin ? payment.failure_reason : payment.failure_reason?.replace(/^checkout_failed:.*$/s, 'checkout_failed') ?? null,
       purpose_result: payment.purpose_result,
     });
   } catch (e) {
@@ -534,7 +536,8 @@ async function startAccountCheckout(
     callbackUrl: string;
     purpose: 'topup' | 'plan' | 'renewal' | 'upgrade' | 'ai_pack';
     purposeDetail?: Record<string, unknown>;
-    description: string;
+    /** What the payer reads on the gateway's page; the brand and the purpose when left out. */
+    description?: string;
     cardSetup?: { purpose: 'plan' | 'renewal'; planId: string; interval: 'monthly' | 'yearly' };
   },
 ) {
@@ -616,9 +619,8 @@ async function startAccountCheckout(
         // Card gateways carry it in their signed custom metadata; the webhook
         // settles exactly this payment (billing.ts webhook route).
         intentId: payment.id,
-        ...(cardGateway
-          ? { description: input.description, customerEmail: await customerEmailOf(cfg, auth.userId) }
-          : {}),
+        description: input.description ?? await checkoutDescription(cfg, workspaceId, input.purpose),
+        ...(cardGateway ? { customerEmail: await customerEmailOf(cfg, auth.userId) } : {}),
         // A card setup: the price recurs (Paddle then creates the subscription),
         // carrying what each renewal is for; an earlier card's Paddle customer
         // is reused.
@@ -636,10 +638,14 @@ async function startAccountCheckout(
       const message = (providerError instanceof Error ? providerError.message : String(providerError || '')).trim().slice(0, 300) || 'checkout failed';
       console.warn(`[billing-account] provider=${resolved.provider.name} refused: ${message}`);
       await failAccountPayment(cfg, payment.id, 'failed', `checkout_failed: ${message}`).catch(() => undefined);
+      // The gateway's own words are for whoever runs the platform: the log,
+      // the payment's failure_reason (Super Admin → Finance) and a platform
+      // admin at this checkout. A customer reads the panel's plain sentence.
+      const said = auth.isAdmin ? message : '';
       return res.status(UPSTREAM_FAILURE_STATUS).json({
         error: 'CHECKOUT_PROVIDER_ERROR',
-        message,
-        details: { provider: resolved.provider.name, providerMessage: message },
+        message: said || 'checkout failed',
+        details: { provider: resolved.provider.name, providerMessage: said },
       });
     }
 
@@ -703,7 +709,6 @@ billingAccountRouter.post('/account/:workspaceId/topup', async (req, res) => {
       providerName: parsed.data.providerName,
       callbackUrl: parsed.data.callbackUrl,
       purpose: 'topup',
-      description: 'Account credit',
     });
   } catch (e) {
     fail(res, e);
@@ -982,7 +987,6 @@ billingAccountRouter.post('/account/:workspaceId/checkout', async (req, res) => 
         callbackUrl: parsed.data.callbackUrl,
         purpose: 'ai_pack',
         purposeDetail: pack.detail,
-        description: 'AI credit',
       });
     }
     const need = await amountNeededFor(cfg, req.params.workspaceId, {
@@ -1042,7 +1046,6 @@ billingAccountRouter.post('/account/:workspaceId/checkout', async (req, res) => 
       callbackUrl: parsed.data.callbackUrl,
       purpose: parsed.data.purpose,
       purposeDetail: need.detail,
-      description: parsed.data.purpose === 'renewal' ? 'Plan renewal' : parsed.data.purpose === 'upgrade' ? 'Plan upgrade' : 'Plan',
     });
   } catch (e) {
     fail(res, e);

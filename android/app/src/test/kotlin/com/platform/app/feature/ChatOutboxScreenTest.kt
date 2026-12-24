@@ -1,6 +1,8 @@
 package com.platform.app.feature
 
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -13,6 +15,7 @@ import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
 import com.platform.app.i18n.StrAndroid
 import com.platform.app.ui.A11y
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -75,5 +78,16 @@ class ChatOutboxScreenTest {
         }
         compose.onNodeWithTag(A11y.messageRow("s")).assertIsDisplayed()
         compose.onNodeWithText(StrAndroid.messageSending(Language.EN)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a sent reply the customer's channel did not take says why, with nothing to tap`() {
+        val refused = mine("s", Message.Delivery.SENT).copy(
+            metadata = Json.parseToJsonElement("""{"channel_delivery":"failed","channel_delivery_error":"telegram_403"}"""),
+        )
+        compose.setContent { ChatScreen(ChatState.Loaded(listOf(refused)), Language.EN, {}) }
+        compose.onNodeWithTag(A11y.messageStatus("s"))
+            .assertTextEquals("Not delivered: the customer has blocked this channel")
+            .assertHasNoClickAction()
     }
 }

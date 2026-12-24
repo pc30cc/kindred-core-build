@@ -11,6 +11,7 @@ import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useWorkspaceEffectiveEntitlements } from '@/hooks/useEntitlements';
 import { ArtWorkspaceSwitcher } from './ArtWorkspaceSwitcher';
 import { ArtLanguageMenu, ArtThemeToggle } from './ArtPreferences';
+import { TeamNewsMark } from '@/components/layout/TeamNewsMark';
 import type { ArtNav, ArtNavItem, ArtQueueItem } from './useArtNav';
 import { artCount, artIconButton } from './styles';
 import { commandPaletteShortcut, openCommandPalette } from './commandPalette';
@@ -133,8 +134,10 @@ function SideItem({
 }) {
   const Icon = item.icon;
   const count = showCount ? (item.badge ?? 0) : 0;
+  const teamNews = showCount ? item.teamNews : undefined;
+  const label = teamNews ? `${item.label} · ${teamNews}` : item.label;
   return (
-    <Tip label={item.label} count={count} side={tipSide} enabled={collapsed}>
+    <Tip label={label} count={count} side={tipSide} enabled={collapsed}>
       <Link
         to={item.to}
         data-nav-item
@@ -143,7 +146,7 @@ function SideItem({
         data-state={state}
         data-active={state === 'page'}
         aria-current={state === 'page' ? 'page' : undefined}
-        aria-label={collapsed ? (count > 0 ? `${item.label} (${countText(count)})` : item.label) : undefined}
+        aria-label={collapsed ? (count > 0 ? `${label} (${countText(count)})` : label) : undefined}
         className={cn(
           'group relative flex h-[var(--side-row)] shrink-0 items-center gap-3 rounded-full text-sm font-medium transition-colors',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50',
@@ -163,6 +166,16 @@ function SideItem({
           strokeWidth={2}
         />
         {!collapsed && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
+        {teamNews &&
+          (collapsed ? (
+            <span
+              aria-hidden
+              data-team-news
+              className="pointer-events-none absolute bottom-1 end-1 h-2 w-2 rounded-full bg-success ring-2 ring-[hsl(var(--art-side))]"
+            />
+          ) : (
+            <TeamNewsMark label={teamNews} />
+          ))}
         {count > 0 &&
           (collapsed ? (
             <span

@@ -22,7 +22,17 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/adminSimpleBillingApi', () => ({ adminSimpleBillingApi: api }));
 
+// The Finance page's other tabs are not what is looked at here.
+vi.mock('@/pages/admin/AiBillingPage', () => ({ default: () => null }));
+vi.mock('@/pages/admin/AuditLogsPage', () => ({ default: () => null }));
+vi.mock('@/pages/admin/finance/RevenueTab', () => ({ default: () => null }));
+vi.mock('@/pages/admin/finance/AccountsTab', () => ({ default: () => null }));
+vi.mock('@/pages/admin/finance/FinanceConfigTabs', () => ({ GatewaysTab: () => null }));
+
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import CardTransfersTab from '@/pages/admin/finance/CardTransfersTab';
+import AdminFinancePage from '@/pages/admin/FinancePage';
 
 const text = en.admin.simpleBilling;
 const row = (id: string, status = 'pending') => ({
@@ -107,5 +117,31 @@ describe('card transfers: the bank account', () => {
     fireEvent.click(screen.getByRole('button', { name: text.common.retry }));
     await waitFor(() => expect((screen.getByTestId('ct-admin-holder') as HTMLInputElement).value).toBe('Sample Shop'));
     expect((screen.getByTestId('ct-admin-save') as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe('card transfers: how many wait, on the Finance page\'s tab', () => {
+  const page = (at: string) => render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[at]}><AdminFinancePage /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  it('shows on every tab of the page, and nothing when none waits', async () => {
+    const { unmount } = page('/admin/finance?tab=revenue');
+    expect(await screen.findByTestId('finance-pending-transfers')).toHaveTextContent('2');
+    unmount();
+    api.listCardTransfers.mockResolvedValue({ items: [], pending: 0 });
+    page('/admin/finance?tab=revenue');
+    await waitFor(() => expect(api.listCardTransfers).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('finance-pending-transfers')).toBeNull();
+  });
+
+  it('follows what the open list reads', async () => {
+    page('/admin/finance?tab=cardTransfers');
+    expect(await screen.findByTestId('finance-pending-transfers')).toHaveTextContent('2');
+    api.listCardTransfers.mockResolvedValue({ items: [row('ok', 'approved')], pending: 1 });
+    fireEvent.click(screen.getByRole('button', { name: text.cardTransfer.f_approved }));
+    await waitFor(() => expect(screen.getByTestId('finance-pending-transfers')).toHaveTextContent('1'));
   });
 });

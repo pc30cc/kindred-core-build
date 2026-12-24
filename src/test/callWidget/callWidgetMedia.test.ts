@@ -206,7 +206,8 @@ describe('the media client arrives late', () => {
     s.state = 'active';
     await next();
     expect(c.connectStatus).toBe('loading_media_client');
-    expect(waiting).toHaveLength(1);
+    // One waits to connect (the others only had the client come early, and take no answer).
+    expect(waiting.filter((cb) => cb.length)).toHaveLength(1);
     await arrive();
     expect(m.lk!.rooms).toHaveLength(1);
     expect(c.connectStatus).toBe('waiting_for_operator');

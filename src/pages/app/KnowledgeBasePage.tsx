@@ -16,6 +16,7 @@ import KnowledgeQnaTab from '@/components/app/knowledge/KnowledgeQnaTab';
 import KnowledgeFilesTab from '@/components/app/knowledge/KnowledgeFilesTab';
 import { useKnowledgeAiTabs } from '@/components/app/knowledge/useKnowledgeAiTabs';
 import { isKbAiTab, kbTabFromParam, type KbTab } from '@/components/app/knowledge/knowledgeBaseTabs';
+import { searchable, textMatcher } from '@/lib/searchText';
 import {
   Plus, Trash2, BookOpen, Search, Eye, ThumbsUp, Globe,
   FileText, Edit, BookMarked, MessageCircleQuestion, Sparkles, Lock,
@@ -80,7 +81,9 @@ export default function KnowledgeBasePage() {
   // article on a now-Persian-only platform still exists and still needs to
   // be visible/editable/deletable.
   const listLocale = canSwitchLanguage ? locale : undefined;
-  const { data: articles, isLoading, refetch: refetchArticles } = useKBArticles(workspace?.id, listLocale, statusFilter);
+  // Every status at once: the counts on top are of all of them, whatever the
+  // list below is narrowed to.
+  const { data: articles, isLoading, refetch: refetchArticles } = useKBArticles(workspace?.id, listLocale);
 
   const setActiveTab = (value: string) => {
     const next = new URLSearchParams(params);
@@ -110,8 +113,11 @@ export default function KnowledgeBasePage() {
     });
   };
 
+  const query = searchQuery.trim();
+  const inTitle = textMatcher(query);
   const filtered = articles?.filter((a) =>
-    !searchQuery || a.title.toLowerCase().includes(searchQuery.toLowerCase())
+    (statusFilter === 'all' || a.status === statusFilter)
+    && (!query || inTitle(searchable(a.title)))
   );
 
   // Visitors' votes from the widget and the help center, on the articles listed.
@@ -263,10 +269,14 @@ export default function KnowledgeBasePage() {
                 ))}
               </div>
             ) : !filtered?.length ? (
-              <div className="py-16 text-center">
+              <div className="py-16 px-4 text-center">
                 <BookOpen className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
-                <p className="text-sm font-medium text-foreground mb-1">{t('knowledgeBase.noArticles')}</p>
-                {may.manage && <p className="text-xs text-muted-foreground">{t('knowledgeBase.noArticlesHint')}</p>}
+                <p className="text-sm font-medium text-foreground mb-1 [overflow-wrap:anywhere]">
+                  {!articles?.length
+                    ? t('knowledgeBase.noArticles')
+                    : query ? t('knowledgeBase.noMatch', { query }) : t('knowledgeBase.noneInStatus')}
+                </p>
+                {!articles?.length && may.manage && <p className="text-xs text-muted-foreground">{t('knowledgeBase.noArticlesHint')}</p>}
               </div>
             ) : (
               <div className="divide-y divide-border/50">

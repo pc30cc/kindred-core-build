@@ -7,6 +7,7 @@
  * by its field.
  */
 import type { TranslationKey } from '@/i18n';
+import { planRefusalText } from './planRefusal';
 
 type Translate = (key: TranslationKey, params?: Record<string, string | number>) => string;
 
@@ -120,6 +121,8 @@ export function isDomainRefusal(err: unknown): boolean {
 /** `fallback` takes the general sentence's place where a page has a closer one. */
 export function settingsErrorMessage(err: unknown, t: Translate, fallback?: string): string {
   if (err instanceof TypeError) return t('settings.errors.network');
+  const plan = planRefusalText(err);
+  if (plan) return plan;
   const code = codeOf(err);
   const status = Number(refusalOf(err).status) || 0;
   const field = refusedField(err);

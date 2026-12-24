@@ -15,6 +15,7 @@ let fakeSb: ReturnType<typeof makeFakeSupabase>;
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeSb }));
 
 const { exportContactsToCSV, parseCSV } = await import('@/features/contacts/utils');
+const { contactColumn } = await import('@/features/contacts/importFile');
 const { exportSummaryCsv, exportDetailedCsv, exportOperatorCsv } = await import('@/lib/operator-activity-export');
 const { exportRegressionBatchCsv } = await import('../../../server/services/ai-agent/regressionRunner.js');
 const { contactsCsv } = await import('../../../server/services/billing/locks/exportWorker.js');
@@ -54,15 +55,18 @@ describe('a cell', () => {
 
 describe('the contacts export', () => {
   it('writes a visitor\'s name, tag and company as text, with a BOM', () => {
-    const csv = exportContactsToCSV([contact({ name: FORMULA, phone: '+989120000000', tags: ['@a', 'b'], metadata: { company: '-x' } })]);
-    expect(csv.startsWith(`${BOM}name,email,phone,tags,company,created_at,updated_at\r\n`)).toBe(true);
-    expect(csv.split('\r\n')[1]).toBe(`${FORMULA_CELL},,+989120000000,'@a|b,'-x,2026-01-01,2026-01-02`);
+    const csv = exportContactsToCSV([contact({ name: FORMULA, phone: '+989120000000', tags: ['@a', 'b'], metadata: { company: '-x' }, notes: '=1+1' })]);
+    expect(csv.startsWith(`${BOM}name,email,phone,tags,company,notes,created_at,updated_at\r\n`)).toBe(true);
+    expect(csv.split('\r\n')[1]).toBe(`${FORMULA_CELL},,+989120000000,'@a|b,'-x,'=1+1,2026-01-01,2026-01-02`);
   });
 
   it('the import reads an exported file back as it was', () => {
     const phone = '+98 912 000 0000';
     const parsed = parseCSV(exportContactsToCSV([contact({ name: FORMULA, phone })]).slice(1));
     expect(parsed.rows[0].slice(0, 3)).toEqual([FORMULA, '', phone]);
+    const noted = parseCSV(exportContactsToCSV([contact({ notes: 'called twice,\nsays "later"' })]).slice(1));
+    const notes = noted.headers.findIndex((h) => contactColumn(h) === 'notes');
+    expect(noted.rows[0][notes]).toBe('called twice,\nsays "later"');
     // An apostrophe that is part of the text stays.
     expect(parseCSV("name\n'Abd al-Rahman").rows[0]).toEqual(["'Abd al-Rahman"]);
   });

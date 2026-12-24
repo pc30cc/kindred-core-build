@@ -20,7 +20,10 @@
  *    the reply-to address); every mail to a member carries its one-click
  *    unsubscribe link (type offline_messages) and the line under its text,
  *    the reply-to address neither;
- *  - each summary is ranked by its count, so the outbox sends the highest.
+ *  - each summary is ranked by its count, so the outbox sends the highest;
+ *  - an address or number the visitor gave that is not in their contact's own
+ *    field is named, marked not confirmed in the mail's language, and a
+ *    summary lists how to reach the visitors of its window.
  *
  * The data layer is fakeServiceDb.ts (its rpc answers nothing, so the quota
  * counts in memory, as without migration 289d); the outbox and sendEmail
@@ -71,6 +74,7 @@ vi.mock('../../../server/services/widget/availability.js', () => ({
 vi.mock('../../../server/services/billing/locks/state.js', () => ({ resolveLockState: async () => ({ enabled: true }) }));
 vi.mock('../../../server/services/billing/locks/predicates.js', () => ({
   isMemberLocked: (_s: unknown, userId: string) => state.locked.has(userId),
+  isRowLocked: (_s: unknown, _kind: string, row: { id: string }) => state.locked.has(row.id),
 }));
 vi.mock('../../../server/services/auth-email.js', () => ({
   resolveWorkspaceAppUrl: async (_c: unknown, _ws: string, path: string) => `https://app.test/acme${path}`,
@@ -263,6 +267,73 @@ describe('one window, one notice and one summary', () => {
     state.db.tables.workspace_members.push({ workspace_id: other, user_id: 'u-en', role: 'owner', suspended_at: null });
     expect(await notifyOfflineCapture(CONFIG, WS, capture())).toBe('immediate');
     expect(await notifyOfflineCapture(CONFIG, other, capture())).toBe('immediate');
+  });
+});
+
+describe('how to reach the visitor', () => {
+  /** A conversation with one captured message and its contact. */
+  const seed = (id: string, contact: Record<string, unknown> | null, at = Date.now()) => {
+    const t = state.db.tables;
+    const when = new Date(at).toISOString();
+    if (contact) (t.contacts ||= []).push({ id: `k-${id}`, workspace_id: WS, email: null, phone: null, metadata: {}, created_at: when, ...contact });
+    (t.conversations ||= []).push({ id, workspace_id: WS, contact_id: contact ? `k-${id}` : null, updated_at: when });
+    (t.conversation_messages ||= []).push({ id: `msg-${id}`, conversation_id: id, sender_type: 'contact', metadata: { source: 'offline_capture' }, created_at: when });
+    return capture({ conversationId: id, email: null, phone: null });
+  };
+
+  it('the first mail names what the visitor typed when another contact holds it, marked not confirmed in the mail\'s language', async () => {
+    // Nothing typed with this message: the form before it left the claim on the contact.
+    const c = seed('c-claim', { metadata: { unverified_email: 'reza@example.com', unverified_phone: '+989120000000' } });
+    await notifyOfflineCapture(CONFIG, WS, c);
+    const [fa, en] = queued().map((q) => q.request);
+    expect(fa.htmlData.contact_email).toBe('<span dir="ltr">reza@example.com</span> (تأییدنشده)');
+    expect(fa.htmlData.contact_phone).toBe('<span dir="ltr">+989120000000</span> (تأییدنشده)');
+    expect(en.htmlData.contact_email).toBe('<span dir="ltr">reza@example.com</span> (not confirmed)');
+    expect(en.text).toContain('reza@example.com (not confirmed)');
+    // Still nothing of it for the subject or the template's text part.
+    expect(en.templateData).toMatchObject({ contact_email: '', contact_phone: '' });
+  });
+
+  it('plain when it is the contact\'s own (typed with the message or before it), marked when it is not; a contact past the plan\'s limit adds nothing', async () => {
+    const own = { ...seed('c-own', { email: 'Ali@Example.com', metadata: { other_email: 'old@example.com' } }), email: 'ali@example.com' };
+    await notifyOfflineCapture(CONFIG, WS, own);
+    expect(queued()[1].request.htmlData.contact_email).toBe('ali@example.com');
+    vi.setSystemTime(NOW + 20 * MIN);
+    const taken = { ...seed('c-taken', { metadata: { unverified_email: 'reza@example.com' } }), email: 'reza@example.com' };
+    await notifyOfflineCapture(CONFIG, WS, taken);
+    expect(queued()[3].request.htmlData.contact_email).toBe('<span dir="ltr">reza@example.com</span> (not confirmed)');
+    vi.setSystemTime(NOW + 40 * MIN);
+    state.locked.add('k-c-locked');
+    await notifyOfflineCapture(CONFIG, WS, seed('c-locked', { metadata: { unverified_email: 'hidden@example.com' } }));
+    expect(queued()[5].request.htmlData.contact_email).toBe('');
+    // Given in the form before the message, and the contact's own since.
+    vi.setSystemTime(NOW + 60 * MIN);
+    await notifyOfflineCapture(CONFIG, WS, seed('c-form', { email: 'sara@shop.test', phone: '+989121111111' }));
+    expect(queued()[7].request.htmlData).toMatchObject({ contact_email: 'sara@shop.test', contact_phone: '+989121111111' });
+  });
+
+  it('a summary lists the addresses and numbers its visitors left, and never their names or words', async () => {
+    await notifyOfflineCapture(CONFIG, WS, seed('c-1', { email: 'first@example.com' }, NOW - 1000));
+    vi.setSystemTime(NOW + MIN);
+    await notifyOfflineCapture(CONFIG, WS, seed('c-2', { name: 'Mallory', metadata: { unverified_email: 'reza@example.com' } }));
+    vi.setSystemTime(NOW + 2 * MIN);
+    await notifyOfflineCapture(CONFIG, WS, seed('c-3', { email: 'sara@shop.test', phone: '+989121111111' }));
+    const [fa, en] = queued().slice(-2).map((q) => q.request as Mail & { addendum: { html: string; text: string } });
+    expect(en.addendum.text).toBe('The contact details they left:\n- reza@example.com (not confirmed)\n- sara@shop.test · +989121111111');
+    expect(fa.addendum.html).toBe('<div dir="rtl"><p>راه‌های تماسی که گذاشته‌اند:</p><ul>'
+      + '<li><span dir="ltr">reza@example.com</span> (تأییدنشده)</li><li><span dir="ltr">sara@shop.test</span> · <span dir="ltr">+989121111111</span></li></ul></div>');
+    // The window's first message had its own mail.
+    expect(JSON.stringify([fa, en])).not.toMatch(/first@example|Mallory|call me/);
+  });
+
+  it('a summary names ten visitors at most', async () => {
+    await notifyOfflineCapture(CONFIG, WS, seed('c-0', null, NOW - 1000));
+    for (let i = 1; i <= 12; i += 1) {
+      vi.setSystemTime(NOW + i * 1000);
+      await notifyOfflineCapture(CONFIG, WS, seed(`c-${i}`, { phone: `+98912000000${i}` }));
+    }
+    const last = queued().at(-1)?.request as Mail & { addendum: { text: string } };
+    expect(last.addendum.text.split('\n')).toHaveLength(1 + notice.SUMMARY_CONTACTS);
   });
 });
 

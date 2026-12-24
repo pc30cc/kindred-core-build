@@ -6298,8 +6298,11 @@
 
       // Core owns state + data (and sanitization); the active template owns
       // every byte of markup below this line.
+      // Help offers the chat only while it has one to offer.
+      var noChat = !!(deps.noChat && deps.noChat());
       var vm = {
         rtl: isRtl(),
+        hideChatCta: noChat,
         state: (view === 'article' && currentArticle) ? 'article' : view,
         query: currentQuery,
         article: currentArticle
@@ -6315,7 +6318,7 @@
         // while an article is open; the rating shown is the one this
         // visitor actually submitted in this session.
         feedback: (view === 'article' && currentArticle)
-          ? { enabled: true, rating: articleRatings[currentArticle.slug] || null }
+          ? { enabled: true, rating: articleRatings[currentArticle.slug] || null, noChat: noChat }
           : { enabled: false, rating: null },
         results: (s.searchResults || []).map(function (a) {
           return { slug: a.slug, title: a.title, excerpt: a.excerpt };
@@ -8179,6 +8182,7 @@
       t: t,
       kbStore: kbStore,
       helpShown: function () { return shellStore.get().activeTab === 'help'; },
+      noChat: function () { return !!noChatToOffer(); },
       onSwitchToChat: function () {
         if (!chatEnabled) return;
         // One conversation: help's "chat with us" is that one (or a fresh thread).
@@ -10000,7 +10004,8 @@
         '</button>';
       }
       html += '</div></div>';
-      body.innerHTML = html;
+      // On a page as the others: the shop's name and the way back home.
+      body.innerHTML = Presentation.pageHtml ? Presentation.pageHtml(html) : html;
       var btns = body.querySelectorAll('[data-dept-id]');
       Array.prototype.forEach.call(btns, function (btn) {
         btn.addEventListener('click', function () {
@@ -11111,6 +11116,25 @@
 
     // Same contract as renderConversationList() above: pure render of
     // current store state, never itself a loadConversations() call site.
+    /**
+     * The team away with "show only the offline message", nobody (the AI
+     * neither) to answer: a new conversation cannot start, so nothing offers
+     * one. The words to show in its place; '' otherwise. A full monthly quota
+     * has its own form (deriveChatTabState).
+     */
+    function offlineNotice() {
+      var p = presenceStore.get();
+      var ai = config.aiAgent;
+      if ((p.status !== 'offline' && p.status !== 'unavailable') || p.offlineMode !== 'show_offline_message'
+          || (ai && ai.suppressGreeting === true) || ctx.__quotaFull === true
+          || (config.availability && config.availability.quota_full === true)) return '';
+      return offlineMessageOf(config) || t('offlineNotice');
+    }
+    /** The same, for a visitor with no conversation to go on with. */
+    function noChatToOffer() {
+      return (oneChat() ? currentConversation() : ((conversationsStore.get() || {}).items || []).length) ? '' : offlineNotice();
+    }
+
     function renderHome() {
       // A renderer feature may hold a repaint back (a field mid-composition).
       if (!body || ext('hold')) return;
@@ -11141,6 +11165,10 @@
         homeVm.pastCount = pastConversations().length;
         homeVm.pastUnread = pastUnread();
       }
+      // The offline message in the place of the start button (`default`'s
+      // home says it as its welcome; t1 and t2 draw `notice`).
+      var notice = chatEnabled && noChatToOffer();
+      if (notice) { homeVm.chatEnabled = false; homeVm.notice = homeVm.welcomeMessage = notice; }
       body.innerHTML = Presentation.homeHtml(homeVm);
       bindViewHooks(body);
       Array.prototype.forEach.call(body.querySelectorAll('[data-home-action="chat"]'), function (ctaBtn) {
@@ -11448,6 +11476,8 @@
               current: !!currentConversation(),
               online: pp.status === 'online' && pp.liveChatEnabled !== false,
             }));
+            var on = noChatToOffer() && inputBar.parentNode.querySelector('[data-chat-current]');
+            if (on) on.hidden = true;
           }
           chatUI.renderChat(mountChatFrame() || body);
           return;

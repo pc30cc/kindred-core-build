@@ -305,6 +305,20 @@ describe('V-13: the department picker', () => {
     });
   }
 
+  for (const renderer of ['default', 't1', 't2'] as const) {
+    it(`${renderer}: a page as the others: the shop's name, and a way back to the home`, async () => {
+      const h = boot({ renderer, api });
+      await flush(40);
+      h.runtime.setTab('chat');
+      await flush(20);
+      expect(h.q('.wy-view .wy-head')!.textContent).toContain('فروشگاه نیلوفر');
+      click(h.q('.wy-view .wy-head [data-view-back="home"]'));
+      await flush(20);
+      expect(h.q('.dept-picker')).toBeNull();
+      expect(h.q('.home-root')).not.toBeNull();
+    });
+  }
+
   it('never in front of an open thread (a new tab of an open conversation)', async () => {
     const h = await inThread({ api, conversations: [{ id: 'c1', status: 'open' }] });
     h.runtime.setTab('chat');

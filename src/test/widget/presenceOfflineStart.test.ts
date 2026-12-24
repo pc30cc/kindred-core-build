@@ -218,6 +218,42 @@ describe('default, the team away at load', () => {
     expect(composer(h).disabled).toBe(false);
   });
 
+  // "Show only the offline message": nothing offers a conversation or says an answer comes.
+  const NOTICE = { ...AWAY, offline_mode: 'show_offline_message', offline_message: 'امروز تعطیل هستیم.' };
+  const DOORS = '[data-home-action="chat"], [data-home-ask], [data-kb-action="switch-chat"], [data-home-action="track-order"]';
+  const PROMISE = /پاسخ(?!\u200cها)|پیام خود را|پیام بگذارید|شروع گفتگو/;
+  it.each(['default', 't1', 't2'] as const)('%s, show_offline_message: the home, the help and the chat say the message, no button and no promise', async (renderer) => {
+    const h = boot({ renderer, config: { availability: NOTICE, commerce: { trackOrder: true } }, kb: { articles: [] } });
+    await flush(30);
+    expect(h.q('.home-root')!.textContent).toContain('امروز تعطیل هستیم.');
+    expect(h.q('.home-root')!.textContent).not.toMatch(PROMISE);
+    expect(h.q(DOORS)).toBeNull();
+    h.runtime.setTab('help');
+    await flush(30);
+    expect(h.lastCall('kbHtml')).toBeTruthy();
+    expect(h.q(DOORS)).toBeNull();
+    h.runtime.setTab('chat');
+    await flush(30);
+    expect(h.q('[data-chat-messages]')!.textContent).toContain('امروز تعطیل هستیم.');
+    // Both lines are in the markup of `default` and t1; the stylesheet shows the away one.
+    h.panel.querySelectorAll('.wy-head-sub:not(.wy-sub-off), .wel .on').forEach((el) => el.remove());
+    expect(h.q('[data-chat-header]')!.textContent).not.toMatch(PROMISE);
+    expect(h.q('[data-chat-messages]')!.textContent).not.toMatch(PROMISE);
+    expect(inputBar(h).style.display).toBe('none');
+  });
+
+  it.each(['default', 't1', 't2'] as const)('%s, show_offline_message: a conversation under way, or the AI answering, keeps its entry', async (renderer) => {
+    const going = boot({ renderer, config: { availability: NOTICE }, conversations: [{ id: 'c1', status: 'open' }] });
+    await flush(30);
+    going.runtime.setTab('home');
+    await flush(10);
+    expect(going.q('[data-conversation-open="c1"]')).not.toBeNull();
+    resetWindow();
+    const ai = boot({ renderer, config: { availability: NOTICE, aiAgent: { suppressGreeting: true } } });
+    await flush(30);
+    expect(ai.q('[data-home-action="chat"]')).not.toBeNull();
+  });
+
   // The label lives in the chat frame, which Core builds detached and
   // mounts later: it was looked up in the panel, found nothing and stayed
   // empty (issue #340: "the presence label stays empty").

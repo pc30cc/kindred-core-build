@@ -101,6 +101,7 @@ import { fileURLToPath } from 'url';
 import { serverConfigOf } from '../lib/workspaceAuth.js';
 import { cancelRing } from '../services/push/callRing.js';
 import { notifyCallbackRequest } from '../services/push/index.js';
+import { toAsciiDigits } from '../services/phoneVerification/phone.js';
 
 export const callWidgetRouter = Router();
 
@@ -2005,7 +2006,8 @@ callWidgetRouter.post('/callbacks/request', async (req, res) => {
     status: 'requested',
     contact_id: cbIdentity?.contactId ?? null,
     visitor_session_id: cbIdentity?.visitorSessionId ?? null,
-    contact_phone: parsed.data.phone || null,
+    // Typed on a Persian keyboard too: stored as it is dialled, like the contact's.
+    contact_phone: parsed.data.phone ? toAsciiDigits(parsed.data.phone) : null,
     contact_email: parsed.data.email || null,
     notes: parsed.data.message || parsed.data.subject || null,
     scheduled_for: scheduledFor,

@@ -36,6 +36,7 @@ import { keyPage, readRowsByKey } from '../../lib/pagedRows.js';
 import { scrubPii } from './scrub.js';
 import type { PrivacyJobRow, ResolvedSubject } from './types.js';
 import { publishCacheInvalidation } from '../../lib/cacheBus.js';
+import { disconnectMember } from '../realtime/memberConnections.js';
 import {
   SUBJECT_UPLOADER_TYPES,
   UUID_RE,
@@ -570,6 +571,7 @@ export async function runAnonymize(
     // Soft-revoke active sessions
     const revoked = await sb.from('auth_sessions').update({ revoked_at: new Date().toISOString() }).eq('user_id', userId).is('revoked_at', null);
     check('revoking sessions', revoked.error);
+    void disconnectMember(config, userId);
 
     // Avatar is a user-owned storage object (docs/STORAGE_ARCHITECTURE_AUDIT.md
     // §4/§9) — anonymizing PII means actually deleting the image, not just

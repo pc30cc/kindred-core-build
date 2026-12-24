@@ -29,6 +29,7 @@ import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { isPlainObject, keepStoredRuntimeSecrets, redactRuntimeConfigValue } from '../lib/secretRedaction.js';
 import { invalidateGlobalAdminCache } from '../lib/globalAdminCache.js';
+import { disconnectMember } from '../services/realtime/memberConnections.js';
 import { parseWorkspaceDomainInput, type DomainInputResult } from '../utils/workspaceDomainInput.js';
 import { invalidateOriginHostCache, invalidateWorkspaceOriginCache } from '../services/widget/public.js';
 import { invalidatePlatformHosts, isPlatformHost, isPlatformWorkspace } from '../services/platformHosts.js';
@@ -185,6 +186,8 @@ adminManagementRouter.delete('/users/:userId/roles/:role', async (req, res) => {
     .eq('user_id', req.params.userId)
     .eq('role', req.params.role);
   if (error) return res.status(500).json({ error: error.message });
+  // Their open connections were joined with this role's rights.
+  void disconnectMember(config, req.params.userId);
   return res.json({ success: true });
 });
 

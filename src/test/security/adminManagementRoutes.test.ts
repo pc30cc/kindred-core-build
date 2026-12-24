@@ -200,6 +200,11 @@ vi.mock('../../../server/middleware/adminBypass.js', () => ({
     (db.user_roles || []).some((r) => r.user_id === userId && r.role === 'admin'),
 }));
 
+const disconnected = vi.hoisted(() => [] as string[]);
+vi.mock('../../../server/services/realtime/memberConnections.js', () => ({
+  disconnectMember: async (_c: unknown, userId: string) => { disconnected.push(userId); return true; },
+}));
+
 vi.mock('../../../server/services/auth/sessions.js', () => ({
   SESSION_COOKIE_NAME: 'gs_session',
   validateSessionToken: async (_config: unknown, token: string | undefined) => {
@@ -395,10 +400,13 @@ describe('platform admin management routes — authorization', () => {
     const grant = await call('POST', `/api/admin/management/users/${ORDINARY_USER}/roles`, 'admin-token', { role: 'moderator' });
     expect(grant.status).toBe(200);
     expect((db.user_roles || []).some((r) => r.user_id === ORDINARY_USER && r.role === 'moderator')).toBe(true);
+    expect(disconnected).toEqual([]);
 
     const revoke = await call('DELETE', `/api/admin/management/users/${ORDINARY_USER}/roles/moderator`, 'admin-token');
     expect(revoke.status).toBe(200);
     expect((db.user_roles || []).some((r) => r.user_id === ORDINARY_USER && r.role === 'moderator')).toBe(false);
+    // What they joined with that role ends with it.
+    expect(disconnected).toEqual([ORDINARY_USER]);
   });
 
   it('the RPC layer receives the real session-verified actor id, not a client-suppliable one', async () => {

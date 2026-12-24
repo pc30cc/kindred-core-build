@@ -169,7 +169,6 @@ describe('current backend', () => {
   it.each([
     ['400 MISSING_WORKSPACE', response({ error: 'x', code: 'MISSING_WORKSPACE', protocol: 3 }, 400)],
     ['403 ORIGIN_DENIED', response({ error: 'Origin not authorized', code: 'ORIGIN_DENIED', protocol: 3 }, 403)],
-    ['404 workspace not found', response({ disabled: true, error: 'Workspace not found', protocol: 3 }, 404)],
     ['500', response({ error: 'Bootstrap failed', protocol: 3 }, 500)],
   ])('%s from the current handler (it carries `protocol`) is final: one request to /boot, no GET /config, launcher in error mode', async (_label, answer) => {
     await boot([answer]);
@@ -195,6 +194,30 @@ describe('current backend', () => {
     expect(bootstrapInits()).toHaveLength(1);
     expect(configCalls()).toHaveLength(0);
     expect(document.querySelector('gs-widget')).toBeNull();
+  });
+
+  it('a workspace that does not exist (404 disabled) shows no button, on either path', async () => {
+    const gone = () => response({ disabled: true, error: 'Workspace not found', protocol: 3 }, 404);
+    await boot([gone()]);
+    expect(bootstrapInits()).toHaveLength(1);
+    expect(document.querySelector('gs-widget')).toBeNull();
+    // What an earlier visit left in this browser brings none back.
+    window.localStorage.setItem('gs:vc:ws-test', 'kept');
+    window.sessionStorage.setItem('gs:view:ws-test', 'open');
+    await boot([new TypeError('Failed to fetch'), gone()]);
+    expect(bootstrapInits()).toHaveLength(2);
+    expect(document.querySelector('gs-widget')).toBeNull();
+    expect(configCalls()).toHaveLength(0);
+    expect(readyFired).toBe(0);
+  });
+
+  it('an answer that never comes, or a 404 that does not say so, keeps the button', async () => {
+    for (const answer of [new TypeError('Failed to fetch'), response({ error: 'Not found' }, 404)]) {
+      await boot([answer]);
+      await new Promise((r) => setTimeout(r, 1200));
+      await flush();
+      expect(document.querySelector('gs-widget')).not.toBeNull();
+    }
   });
 
   it('5xx is retried as before (still CORS-simple)', async () => {

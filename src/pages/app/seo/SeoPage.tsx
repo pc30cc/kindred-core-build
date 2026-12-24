@@ -1989,7 +1989,7 @@ function RankHistoryChart({ workspaceId, keywordId }: { workspaceId: string; key
             contentStyle={{ background: 'hsl(var(--popover))', border: '1px solid hsl(var(--border))', borderRadius: 12, fontSize: 12, color: 'hsl(var(--popover-foreground))' }}
             labelStyle={{ color: 'hsl(var(--muted-foreground))' }}
           />
-          <Line type="monotone" dataKey="position" stroke="rgb(var(--palette-indigo-500))" strokeWidth={2.5} dot={{ r: 3 }} connectNulls />
+          <Line type="monotone" dataKey="position" name={t('seo.rankTracking.columnPosition')} stroke="rgb(var(--palette-indigo-500))" strokeWidth={2.5} dot={{ r: 3 }} connectNulls />
         </ReLineChart>
       </ResponsiveContainer>
     </div>
@@ -2360,7 +2360,7 @@ function RankTrackingLandscapeTab({ workspaceId, siteId }: { workspaceId: string
                 <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickLine={false} axisLine={false} />
                 <YAxis reversed allowDecimals={false} tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickLine={false} axisLine={false} width={32} />
                 <ReTooltip {...tooltipStyle} />
-                <Line type="monotone" dataKey="avgPosition" stroke="rgb(var(--palette-indigo-500))" strokeWidth={2.5} dot={false} connectNulls />
+                <Line type="monotone" dataKey="avgPosition" name={t('seo.rankTracking.avgPosition')} stroke="rgb(var(--palette-indigo-500))" strokeWidth={2.5} dot={false} connectNulls />
               </ReLineChart>
             </ResponsiveContainer>
           </div>
@@ -2382,7 +2382,7 @@ function RankTrackingLandscapeTab({ workspaceId, siteId }: { workspaceId: string
                 <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickLine={false} axisLine={false} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickLine={false} axisLine={false} width={28} />
                 <ReTooltip {...tooltipStyle} />
-                <Bar dataKey="top10Count" fill="rgb(var(--palette-emerald-500))" radius={[4, 4, 0, 0]} maxBarSize={24} />
+                <Bar dataKey="top10Count" name={t('seo.rankTracking.inTop10')} fill="rgb(var(--palette-emerald-500))" radius={[4, 4, 0, 0]} maxBarSize={24} />
               </BarChart>
             </ResponsiveContainer>
           </div>

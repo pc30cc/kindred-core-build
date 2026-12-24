@@ -1535,7 +1535,8 @@
   // DROPPED and the same body is sent once more as application/json to
   // /bootstrap; that answer is used, and 401/403/404 and a disabled widget
   // are final there, as they always were. An error from the current handler
-  // (it carries `protocol`) is final at once, and so is a 429 on /boot (both
+  // (it carries `protocol`) is final at once (its 404 `disabled`: no such
+  // workspace, so no button, as for a disabled widget), and so is a 429 on /boot (both
   // paths share the bootstrap budget; fetchWithRetry already waited once).
   // 5xx are retried by fetchWithRetry as before.
   function requestBootstrap(apiBase, payload) {
@@ -1544,8 +1545,12 @@
       if (r.status === 401 || r.status === 403) {
         throw new Error("unauthorized");
       }
-      if (!r.ok) throw new Error("bootstrap_failed_" + r.status);
-      return r.json();
+      if (!r.ok && r.status !== 404) throw new Error("bootstrap_failed_" + r.status);
+      return r.json().then(function (j) { return r.ok ? j : gone(j); });
+    }
+    function gone(j) {
+      if (j && j.disabled === true) return j;
+      throw new Error("bootstrap_failed_404");
     }
     function asJson() {
       return fetchWithRetry(apiBase + bootstrapPath(true), {
@@ -1560,7 +1565,7 @@
         if (r.status === 429) return parse(r);
         if (!r.ok) {
           return r.json().then(function (j) {
-            return isFinalBootstrapError(j) ? parse(r) : asJson();
+            return isFinalBootstrapError(j) ? (r.status === 404 ? gone(j) : parse(r)) : asJson();
           }, asJson);
         }
         return r.json().then(function (data) {

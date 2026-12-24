@@ -627,8 +627,8 @@ const App = ({ initialLocale, initialTranslations }: AppProps) => (
                   <Route path="recordings" element={<PlanLockedOverlay featureKey="call_recording"><CallCenterRecordingsPage /></PlanLockedOverlay>} />
                   {/* Legacy URL — redirect to canonical Team & Departments. */}
                   <Route path="departments" element={<Navigate to="../../settings/team-departments" replace />} />
-                  <Route path="install" element={<CallCenterInstallPage />} />
-                  <Route path="settings" element={<CallCenterSettingsPage />} />
+                  <Route path="install" element={<RequireWorkspaceAdmin><CallCenterInstallPage /></RequireWorkspaceAdmin>} />
+                  <Route path="settings" element={<RequireWorkspaceAdmin><CallCenterSettingsPage /></RequireWorkspaceAdmin>} />
                 </Route>
                 <Route path="settings" element={<SettingsLayout />}>
                   <Route index element={<Navigate to="general" replace />} />

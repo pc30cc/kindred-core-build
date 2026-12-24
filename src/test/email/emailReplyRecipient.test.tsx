@@ -26,8 +26,8 @@ vi.mock('@/hooks/useWorkspace', () => ({
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
 vi.mock('@/themes/usePanelTheme', () => ({ usePanelTheme: () => ({ theme: 'classic' }) }));
 vi.mock('@/components/app/knowledge/RichTextEditor', () => ({
-  default: ({ value, onChange }: { value: string; onChange: (html: string) => void }) => (
-    <textarea aria-label="editor" value={value} onChange={(e) => onChange(e.target.value)} />
+  default: ({ value, onChange, dir }: { value: string; onChange: (html: string) => void; dir?: string }) => (
+    <textarea aria-label="editor" dir={dir} value={value} onChange={(e) => onChange(e.target.value)} />
   ),
 }));
 vi.mock('@/hooks/useEmailInbox', () => ({
@@ -125,7 +125,7 @@ describe('Email Inbox: the text part of a reply', () => {
     openThread([mail({})], []);
     const sent = await reply('<p>Tom &amp; Jerry</p><p>second line</p>');
     expect(sent.textBody).toBe('Tom & Jerry\n\nsecond line');
-    expect(sent.htmlBody).toBe('<p>Tom &amp; Jerry</p><p>second line</p>');
+    expect(sent.htmlBody).toBe('<div dir="auto"><p>Tom &amp; Jerry</p><p>second line</p></div>');
   });
 });
 

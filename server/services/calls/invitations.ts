@@ -26,6 +26,7 @@ import {
 import { isBotProvider } from '../../../shared/channels/botProviders.js';
 import { recordConversationEvent } from '../conversationEvents.js';
 import { reopenForOperator } from '../conversationReopen.js';
+import { conversationLockedBody, conversationLockedNow } from '../contactChatLocks.js';
 
 export type InvitationChannel = 'audio' | 'video';
 export type InvitationStatus =
@@ -114,11 +115,13 @@ async function loadConversationContext(
   provider: string | null;
   status: string | null;
   spam: boolean;
+  created_at: string | null;
+  updated_at: string | null;
 } | null> {
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('conversations')
-    .select('id, workspace_id, contact_id, visitor_session_id, metadata, status, is_spam')
+    .select('id, workspace_id, contact_id, visitor_session_id, metadata, status, is_spam, created_at, updated_at')
     .eq('id', conversationId)
     .maybeSingle();
   if (error || !data) return null;
@@ -129,6 +132,8 @@ async function loadConversationContext(
     provider: String((data.metadata as Record<string, unknown> | null)?.channel ?? '') || null,
     status: (data.status as string | null) ?? null,
     spam: data.is_spam === true,
+    created_at: (data.created_at as string | null) ?? null,
+    updated_at: (data.updated_at as string | null) ?? null,
   };
 }
 
@@ -177,7 +182,7 @@ export async function createInvitation(
   },
 ): Promise<
   | { ok: true; invitation: CallInvitationRow }
-  | { ok: false; reason: string }
+  | { ok: false; reason: string; locked?: ReturnType<typeof conversationLockedBody> }
 > {
   const sb = getServiceClient(config);
 
@@ -189,6 +194,10 @@ export async function createInvitation(
   // The invitation is a card in the website's chat. Someone who writes from
   // Telegram, WhatsApp, … would never see it.
   if (ctx.provider && isBotProvider(ctx.provider)) return { ok: false, reason: 'channel_has_no_calls' };
+  // A chat the plan's data_retention_days locks takes no invitation, as it
+  // takes no reply: reopened, it would be out of the lock.
+  const lock = await conversationLockedNow(config, input.workspaceId, ctx);
+  if (lock.locked) return { ok: false, reason: 'conversation_locked', locked: conversationLockedBody(lock.state) };
   // Calling the visitor continues a finished conversation, as a reply into
   // it does: it is open again before the card is in it.
   if (conversationEnded(ctx)) {

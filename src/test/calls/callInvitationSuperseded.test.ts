@@ -2,8 +2,9 @@
  * One waiting call invitation in a chat: a newer one cancels the earlier,
  * and its card, the visitor's page and the operator who waits on it are told,
  * as for every other end of an invitation. The conversation's own end takes
- * it along, and inviting continues a conversation that has ended. A read of it that fails is not
- * taken for an invitation that is gone.
+ * it along, and inviting continues a conversation that has ended, unless the
+ * plan locks it. A read of it that fails is not taken for an invitation that
+ * is gone.
  *
  * The real service over ../callWidget/fakeDb.ts; realtime is recorded.
  */
@@ -16,6 +17,14 @@ const told = vi.hoisted(() => [] as Array<{ to: 'visitor' | 'operators'; invitat
 
 const failingRead = { from: () => failingRead, select: () => failingRead, eq: () => failingRead, maybeSingle: async () => ({ data: null, error: reads.fail }) };
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => (reads.fail ? failingRead : fakeClient) }));
+const plan = vi.hoisted(() => ({ lockedBefore: null as string | null }));
+vi.mock('../../../server/services/contactChatLocks.js', async (original) => ({
+  ...(await original<object>()),
+  conversationLockedNow: async (_c: unknown, _ws: string, row: { updated_at?: string | null }) => ({
+    locked: !!plan.lockedBefore && String(row.updated_at) < plan.lockedBefore,
+    state: { enabled: true, conversation: { limit: 30 } },
+  }),
+}));
 vi.mock('../../../server/services/realtime/publish.js', () => ({
   buildMessageEnvelope: (m: unknown) => m,
   publishConversationEvent: async (_c: unknown, _ws: string, _conv: string, m: { metadata: Row }) => {
@@ -40,6 +49,7 @@ const cardOf = (invitationId: string) => db.conversation_messages
 
 beforeEach(() => {
   reads.fail = null;
+  plan.lockedBefore = null;
   told.length = 0;
   db.conversations = ['conv-1', 'conv-2'].map((id) => ({ id, workspace_id: 'ws-1', contact_id: null, visitor_session_id: null }));
   db.profiles = [];
@@ -145,6 +155,15 @@ describe('the end of a conversation', () => {
       Object.assign(db.conversations[0], { status: 'open', is_spam: false });
       expect(await validateInvitationForJoin(config, id)).toEqual({ ok: false, reason: 'cancelled' });
     }
+  });
+
+  it('one the plan locks takes no invitation and stays as it is', async () => {
+    plan.lockedBefore = '2026-06-01';
+    Object.assign(db.conversations[0], { status: 'closed', updated_at: '2026-01-01T00:00:00.000Z' });
+    expect(await createInvitation(config, { workspaceId: 'ws-1', conversationId: 'conv-1', operatorUserId: 'op-1', channel: 'audio' }))
+      .toMatchObject({ ok: false, reason: 'conversation_locked', locked: { error: 'conversation_locked', retention_days: 30 } });
+    expect(db.conversations[0]).toMatchObject({ status: 'closed', updated_at: '2026-01-01T00:00:00.000Z' });
+    expect(db.call_invitations).toEqual([]);
   });
 
   it('inviting the visitor continues a resolved or closed one; a spam one takes none', async () => {

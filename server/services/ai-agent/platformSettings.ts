@@ -52,6 +52,8 @@ export interface PlatformAiAgentSettings {
   ai_proactive_max_per_session_ceiling: number;
   ai_proactive_min_cooldown_seconds_ceiling: number;
   ai_proactive_max_evaluations_per_session_ceiling: number;
+  /** Paid evaluations of one workspace in 24 hours, over all its visitors. */
+  ai_proactive_max_evaluations_per_day_ceiling: number;
   ai_proactive_max_message_length: number;
   ai_proactive_min_confidence_floor: number;
 }
@@ -78,6 +80,7 @@ const DEFAULTS: Omit<PlatformAiAgentSettings, 'id' | 'created_at' | 'updated_at'
   ai_proactive_max_per_session_ceiling: 3,
   ai_proactive_min_cooldown_seconds_ceiling: 60,
   ai_proactive_max_evaluations_per_session_ceiling: 20,
+  ai_proactive_max_evaluations_per_day_ceiling: 2000,
   ai_proactive_max_message_length: 220,
   ai_proactive_min_confidence_floor: 0.55,
 };
@@ -104,6 +107,7 @@ const PATCHABLE_KEYS = new Set<keyof PlatformAiAgentSettings>([
   'ai_proactive_max_per_session_ceiling',
   'ai_proactive_min_cooldown_seconds_ceiling',
   'ai_proactive_max_evaluations_per_session_ceiling',
+  'ai_proactive_max_evaluations_per_day_ceiling',
   'ai_proactive_max_message_length',
   'ai_proactive_min_confidence_floor',
 ]);

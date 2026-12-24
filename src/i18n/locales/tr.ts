@@ -7041,6 +7041,7 @@ const tr: TranslationKeys = {
         maxPerSessionCeiling: 'Oturum başına sıkı maksimum mesaj',
         minCooldownCeiling: 'Sıkı minimum bekleme (saniye)',
         maxEvalsPerSessionCeiling: 'Oturum başına sıkı maksimum yapay zeka değerlendirmesi',
+        maxEvalsPerDayCeiling: 'Çalışma alanı başına günlük sıkı maksimum yapay zeka değerlendirmesi',
         maxMessageLength: 'Maksimum mesaj uzunluğu',
         minConfidenceFloor: 'Minimum güven eşiği',
         analytics: 'Platform analitiği',

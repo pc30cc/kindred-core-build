@@ -25,7 +25,7 @@ import { executeAICompletion, resolveAIConfig, routeEntriesOf } from '../../ai/i
 import { beginAiRunGuarded, settleAiRun, failAiRun, type AiRunContext } from '../../ai-billing/runContext.js';
 import { isAllowanceExhausted } from '../../ai-billing/errors.js';
 import { resolveEffectiveAiNudgePolicy } from './policy.js';
-import { acquireAiNudgeEvaluation } from './sessionState.js';
+import { acquireAiNudgeEvaluation, countAiNudgeEvaluationOfTheDay } from './sessionState.js';
 import { parseAiNudgeDecision, type AiNudgeDecision } from './contract.js';
 import {
   evaluateAiProactiveEligibility,
@@ -335,6 +335,13 @@ export async function evaluateAiProactiveNudge(
     // dedup window has fully lapsed — be handed a genuinely NEW
     // evaluationId by the RPC, per the existing ceiling/dedup policy.
     emitMetric(config, { metric: 'ai_nudge.suppressed', workspaceId, source: 'widget', tags: { reason: 'evaluation_pending' } });
+    return SUPPRESS;
+  }
+
+  // One visitor's ceiling is above; this one is the workspace's for a day,
+  // before anything that costs its AI credit.
+  if (!(await countAiNudgeEvaluationOfTheDay(config, workspaceId, evaluationId, policy.maxEvaluationsPerDay))) {
+    emitMetric(config, { metric: 'ai_nudge.suppressed', workspaceId, source: 'widget', tags: { reason: 'workspace_day_ceiling_reached' } });
     return SUPPRESS;
   }
 

@@ -59,6 +59,7 @@ const settingsPatchSchema = z.object({
   ai_proactive_max_per_session_ceiling: count,
   ai_proactive_min_cooldown_seconds_ceiling: count,
   ai_proactive_max_evaluations_per_session_ceiling: count,
+  ai_proactive_max_evaluations_per_day_ceiling: count,
   ai_proactive_max_message_length: count,
   ai_proactive_min_confidence_floor: z.number().min(0).max(1),
 }).partial();

@@ -25,6 +25,7 @@ vi.mock('../../../server/supabase.js', () => ({ getServiceClient: vi.fn() }));
 vi.mock('../../../server/services/widget/aiNudge/policy.js', () => ({ resolveEffectiveAiNudgePolicy: vi.fn() }));
 vi.mock('../../../server/services/widget/aiNudge/sessionState.js', () => ({
   acquireAiNudgeEvaluation: vi.fn(),
+  countAiNudgeEvaluationOfTheDay: vi.fn(async () => true),
 }));
 vi.mock('../../../server/services/ai-agent/settings.js', () => ({ getOrCreateSettings: vi.fn().mockResolvedValue({ agent_name: 'Bot' }) }));
 vi.mock('../../../server/services/ai-agent/retrieval.js', () => ({ retrieveSources: vi.fn().mockResolvedValue([]) }));
@@ -82,6 +83,7 @@ const BASE_POLICY = {
   stopAfterConversation: true,
   mobileEnabled: true,
   maxEvaluationsPerSession: 5,
+  maxEvaluationsPerDay: 2000,
   maxMessageLength: 220,
   minConfidenceFloor: 0.5,
 };
@@ -267,6 +269,28 @@ describe('evaluate.ts — full orchestration hardening', () => {
     expect(result).toEqual({ decision: 'suppress' });
     const { executeAICompletion } = await import('../../../server/services/ai/index.js');
     expect(executeAICompletion).not.toHaveBeenCalled();
+  });
+
+  it('the workspace\'s ceiling for the day: nothing is read or paid for once it is used up; a replay does not count', async () => {
+    const { evaluateAiProactiveNudge } = await wireHappyPath();
+    const { acquireAiNudgeEvaluation, countAiNudgeEvaluationOfTheDay } = await import('../../../server/services/widget/aiNudge/sessionState.js');
+    const { executeAICompletion } = await import('../../../server/services/ai/index.js');
+    const { retrieveSources } = await import('../../../server/services/ai-agent/retrieval.js');
+    const ask = () => evaluateAiProactiveNudge({} as never, {
+      workspaceId: 'ws-1', trustedSessionKey: 'trusted-abc', visitorId: null, sessionId: 's1',
+      locale: 'en', device: 'desktop', ctx: baseCtx() as never, journey: baseJourney() as never,
+    });
+    vi.mocked(countAiNudgeEvaluationOfTheDay).mockResolvedValueOnce(false);
+    expect(await ask()).toEqual({ decision: 'suppress' });
+    expect(countAiNudgeEvaluationOfTheDay).toHaveBeenCalledWith(expect.anything(), 'ws-1', 'eval-1', 2000);
+    expect(retrieveSources).not.toHaveBeenCalled();
+    expect(executeAICompletion).not.toHaveBeenCalled();
+
+    vi.mocked(countAiNudgeEvaluationOfTheDay).mockClear();
+    vi.mocked(acquireAiNudgeEvaluation).mockResolvedValue({ evaluationId: 'eval-1', evaluationCount: 1, isNew: false });
+    await ask();
+    expect(countAiNudgeEvaluationOfTheDay).not.toHaveBeenCalled();
+    expect((await wireHappyPath()) && (await ask()).decision).toBe('show');
   });
 
   it('session-id rotation attack: evaluation identity is acquired on trustedSessionKey, never the client session_id (blocker 4 test D)', async () => {

@@ -81,6 +81,8 @@ export interface EffectiveAiNudgePolicy {
   stopAfterConversation: boolean;
   mobileEnabled: boolean;
   maxEvaluationsPerSession: number;
+  /** Paid evaluations of the whole workspace in 24 hours. */
+  maxEvaluationsPerDay: number;
   maxMessageLength: number;
   minConfidenceFloor: number;
 }
@@ -104,6 +106,7 @@ const SAFE_DISABLED: EffectiveAiNudgePolicy = {
   stopAfterConversation: true,
   mobileEnabled: false,
   maxEvaluationsPerSession: 0,
+  maxEvaluationsPerDay: 0,
   maxMessageLength: 200,
   minConfidenceFloor: 1,
 };
@@ -199,6 +202,7 @@ export async function resolveEffectiveAiNudgePolicy(
       stopAfterConversation: row.stop_after_conversation !== false,
       mobileEnabled: row.mobile_enabled !== false,
       maxEvaluationsPerSession: platform.ai_proactive_max_evaluations_per_session_ceiling,
+      maxEvaluationsPerDay: platform.ai_proactive_max_evaluations_per_day_ceiling,
       maxMessageLength,
       minConfidenceFloor,
     };

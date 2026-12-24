@@ -30,6 +30,8 @@ import { getServiceClient } from '../../../supabase.js';
 
 const SESSION_STATE_TTL_SECONDS = 24 * 3600;
 const DEFAULT_DEDUP_WINDOW_SECONDS = 60;
+/** The whole workspace's own row beside its visitors': their keys are sha256 hashes (session.ts), so none can be this one. */
+const WORKSPACE_DAY_KEY = 'workspace-day';
 
 export interface AiNudgeEvaluationAcquisition {
   evaluationId: string;
@@ -74,4 +76,18 @@ export async function acquireAiNudgeEvaluation(
   } catch {
     return null;
   }
+}
+
+/**
+ * Counts one new evaluation for the whole workspace, whoever the visitor is:
+ * at most `maxPerDay` in the 24 hours from the first one. False when they are
+ * used up, or when it could not be counted: then nothing is evaluated.
+ */
+export async function countAiNudgeEvaluationOfTheDay(
+  config: ServerConfig,
+  workspaceId: string,
+  evaluationId: string,
+  maxPerDay: number,
+): Promise<boolean> {
+  return (await acquireAiNudgeEvaluation(config, workspaceId, WORKSPACE_DAY_KEY, evaluationId, maxPerDay)) !== null;
 }

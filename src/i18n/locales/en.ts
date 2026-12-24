@@ -7054,6 +7054,7 @@ const en = {
         maxPerSessionCeiling: 'Hard max nudges per session',
         minCooldownCeiling: 'Hard min cooldown (seconds)',
         maxEvalsPerSessionCeiling: 'Hard max AI evaluations per session',
+        maxEvalsPerDayCeiling: 'Hard max AI evaluations per workspace per day',
         maxMessageLength: 'Max message length',
         minConfidenceFloor: 'Min confidence threshold',
         analytics: 'Platform analytics',

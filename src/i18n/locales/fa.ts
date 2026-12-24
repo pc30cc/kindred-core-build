@@ -7038,6 +7038,7 @@ const fa: TranslationKeys = {
         maxPerSessionCeiling: 'حداکثر سخت پیام در هر نشست',
         minCooldownCeiling: 'حداقل سخت فاصله زمانی (ثانیه)',
         maxEvalsPerSessionCeiling: 'حداکثر سخت ارزیابی هوش مصنوعی در هر نشست',
+        maxEvalsPerDayCeiling: 'حداکثر سخت ارزیابی هوش مصنوعی هر فضای کاری در شبانه‌روز',
         maxMessageLength: 'حداکثر طول پیام',
         minConfidenceFloor: 'حداقل آستانه اطمینان',
         analytics: 'آمار پلتفرم',

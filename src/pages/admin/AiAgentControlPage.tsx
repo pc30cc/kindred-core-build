@@ -281,6 +281,14 @@ export default function AiAgentControlPage() {
               disabled={!merged.ai_proactive_nudge_enabled}
             />
           </NumberField>
+          <NumberField label={t('admin.aiAgentControl.proactive.maxEvalsPerDayCeiling')}>
+            <NumberInput
+              min={0}
+              value={merged.ai_proactive_max_evaluations_per_day_ceiling}
+              onNumber={(n) => set('ai_proactive_max_evaluations_per_day_ceiling', n)}
+              disabled={!merged.ai_proactive_nudge_enabled}
+            />
+          </NumberField>
           <NumberField label={t('admin.aiAgentControl.proactive.maxMessageLength')}>
             <NumberInput
               min={40} max={600}

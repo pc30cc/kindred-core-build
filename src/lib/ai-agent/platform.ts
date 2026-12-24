@@ -35,6 +35,7 @@ export interface PlatformAiAgentSettings {
   ai_proactive_max_per_session_ceiling: number;
   ai_proactive_min_cooldown_seconds_ceiling: number;
   ai_proactive_max_evaluations_per_session_ceiling: number;
+  ai_proactive_max_evaluations_per_day_ceiling: number;
   ai_proactive_max_message_length: number;
   ai_proactive_min_confidence_floor: number;
 }

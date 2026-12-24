@@ -11,11 +11,12 @@
  *      every mutation audited, gated by router-level middleware.
  */
 
-import { Router, type Response } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
+import { readForRecord, recordAdminChange } from '../services/auditLog.js';
 import { readRows, readRowsByKey, keyPage } from '../lib/pagedRows.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
 import * as D from '../services/ai-billing/decimal.js';
@@ -57,6 +58,24 @@ function cfg(req: object): ServerConfig {
 function adminIdOf(req: object): string | undefined {
   return (req as AdminRequestContext).adminId;
 }
+
+/** A change of the AI billing (its mode, the rate, the multiplier), for the change trail on Finance. */
+function recordAiBillingChange(
+  req: Request,
+  action: string,
+  change: { before: unknown; after: unknown; about?: Record<string, unknown>; workspaceId?: string | null },
+): Promise<void> {
+  return recordAdminChange(cfg(req), getServiceClient(cfg(req)), {
+    actorId: adminIdOf(req),
+    ip: req.ip,
+    action: `admin.ai_billing.${action}`,
+    entityType: 'ai_billing',
+    ...change,
+  });
+}
+
+/** A stored NUMERIC as a record shows it: 2, not "2.000000". */
+const plainNumber = (value: unknown) => (value === null || value === undefined ? undefined : Number(value));
 
 /**
  * A typed amount, rate or multiplier as its column stores it: a positive
@@ -501,6 +520,8 @@ aiBillingRouter.post('/admin/pricing/exchange-rates', async (req, res) => {
     return res.status(answer?.status ?? 500).json(answer?.body ?? { error: 'edition_read_failed' });
   }
   const sb = getServiceClient(cfg(req));
+  const open = await readForRecord(() => sb.from('ai_exchange_rates').select('rate')
+    .eq('from_currency', parsed.data.from).eq('to_currency', parsed.data.to).is('effective_to', null).maybeSingle());
   const { data, error } = await sb.rpc('ai_publish_exchange_rate', {
     p_from: parsed.data.from,
     p_to: parsed.data.to,
@@ -509,6 +530,11 @@ aiBillingRouter.post('/admin/pricing/exchange-rates', async (req, res) => {
   });
   if (error) return res.status(500).json({ error: error.message });
   resetRateCache();
+  await recordAiBillingChange(req, 'exchange_rate_changed', {
+    before: { rate: plainNumber(open?.data?.rate) },
+    after: { rate: plainNumber(rate) },
+    about: { from: parsed.data.from, to: parsed.data.to },
+  });
   res.json({ id: data });
 });
 
@@ -527,15 +553,25 @@ aiBillingRouter.post('/admin/pricing/sell-policies', async (req, res) => {
   const multiplier = positiveDecimal(parsed.data.multiplier, 6, D.toStoredIrr); // NUMERIC(12,6)
   if (!multiplier) return res.status(400).json({ error: 'invalid_multiplier' });
   const sb = getServiceClient(cfg(req));
+  const workspaceId = parsed.data.scope === 'WORKSPACE' ? parsed.data.workspaceId ?? null : null;
+  const open = await readForRecord(() => {
+    const policies = sb.from('ai_sell_policies').select('multiplier, overage_policy').eq('scope', parsed.data.scope).is('effective_to', null);
+    return (workspaceId ? policies.eq('workspace_id', workspaceId) : policies).maybeSingle();
+  });
   const { data, error } = await sb.rpc('ai_publish_sell_policy', {
     p_scope: parsed.data.scope,
-    p_workspace_id: parsed.data.scope === 'WORKSPACE' ? parsed.data.workspaceId : null,
+    p_workspace_id: workspaceId,
     p_multiplier: multiplier,
     p_overage_policy: parsed.data.overagePolicy,
     p_actor: adminIdOf(req),
   });
   if (error) return res.status(500).json({ error: error.message });
   resetRateCache();
+  await recordAiBillingChange(req, 'multiplier_changed', {
+    workspaceId,
+    before: { multiplier: plainNumber(open?.data?.multiplier), overage_policy: open?.data?.overage_policy },
+    after: { multiplier: plainNumber(multiplier), overage_policy: parsed.data.overagePolicy },
+  });
   res.json({ id: data });
 });
 
@@ -716,17 +752,23 @@ aiBillingRouter.post('/admin/mode', async (req, res) => {
   const schema = z.object({ mode: z.enum(['METER_ONLY', 'ENFORCED']) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_mode' });
+  const sb = getServiceClient(cfg(req));
+  // The stored one, not this process's copy of it.
+  const stored = await readForRecord(() => sb.from('app_runtime_config').select('value').eq('key', 'ai_billing_mode').maybeSingle());
   try {
     await setBillingMode(cfg(req), parsed.data.mode);
   } catch (err) {
     const e = err as ThrownErrorShape;
     return res.status(e?.httpStatus || 500).json({ error: e?.code || 'billing_internal_error' });
   }
-  const sb = getServiceClient(cfg(req));
   await sb.from('ai_billing_audit_log').insert({
     actor_id: adminIdOf(req),
     action: 'set_billing_mode',
     details: { mode: parsed.data.mode },
+  });
+  await recordAiBillingChange(req, 'mode_changed', {
+    before: { mode: (stored?.data?.value as { mode?: unknown } | null | undefined)?.mode },
+    after: { mode: parsed.data.mode },
   });
   res.json({ mode: parsed.data.mode });
 });

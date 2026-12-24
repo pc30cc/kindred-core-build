@@ -300,7 +300,9 @@ describe('Super Admin: billing locks', () => {
     expect((await call('GET', '/api/admin/billing/locks')).json).toEqual({ edition: 'international', locks_enabled: true });
     const res = await call('PUT', '/api/admin/billing/locks', { enabled: false });
     expect(res.json).toEqual({ edition: 'international', locks_enabled: false });
-    expect(h.writes).toHaveLength(1);
+    // The switch, and the row of the change trail that names it.
+    expect(h.writes.map((w) => w.table)).toEqual(['billing_settings', 'audit_logs']);
+    expect(h.writes[1].row).toMatchObject({ user_id: 'admin-1', old_value: { locks_enabled: true }, new_value: { locks_enabled: false } });
     const { row, opts } = h.writes[0] as { row: Record<string, unknown>; opts: unknown };
     expect(Object.keys(row).sort()).toEqual(['edition', 'locks_enabled', 'updated_at', 'updated_by']);
     expect(row).toMatchObject({ edition: 'international', locks_enabled: false, updated_by: 'admin-1' });

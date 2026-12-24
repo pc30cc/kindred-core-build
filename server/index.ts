@@ -836,7 +836,9 @@ const httpServer = app.listen(config.port, () => {
   // The simple billing's hourly job (renewals, AI credit, reminders, trials),
   // its 5-minute due step and, next to it, the saved cards' 5-minute step
   // (runSimpleBillingCard: Paddle subscriptions kept in sync, card checkouts
-  // and charges resolved, cards cancelled). SIMPLE_BILLING_JOB=off stops all.
+  // and charges resolved, cards cancelled) and the open checkouts' one
+  // (runSimpleBillingRecheck: a gateway that did not answer is asked again).
+  // SIMPLE_BILLING_JOB=off stops all.
   if (process.env.SIMPLE_BILLING_JOB !== 'off') startSimpleBillingJob(config);
   // The owner's locked-data exports (phase 4): built in-process, one job at
   // a time, like the privacy exports. Its files expire in the privacy sweep.

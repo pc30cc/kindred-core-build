@@ -40,7 +40,7 @@ On the terminal in ZarinPal's panel:
 
 - **Website / domain:** `app.webyar.ai`. The gateway sends the customer back to `https://app.webyar.ai/<workspace>/billing?payment=<id>&provider=zarinpal&Authority=…&Status=OK|NOK`. Because the app is https, no API hop is used. If ZarinPal also asks for the API domain, add `api.webyar.ai`; the fallback hop `https://api.webyar.ai/api/billing/account-return` is used only for a non-https app address.
 - **IP restriction:** if the terminal has an IP whitelist, add the production server's address **5.39.70.213** (since 2026-10-28; it was 192.99.68.134, the address ZarinPal answered from in the 2026-10-12 probe, so an IP registered before the move must be replaced). It is outside Iran. Without it, ZarinPal answers -10.
-- **Webhook:** none. ZarinPal is confirmed by the server calling `verify.json` when the customer returns. Nothing needs registering.
+- **Webhook:** none. ZarinPal is confirmed by the server calling `verify.json` when the customer returns, and by the job after that (see "What else to know"). Nothing needs registering.
 
 RESPOK (International edition) never offers ZarinPal, so there is no RESPOK URL for it.
 
@@ -67,7 +67,7 @@ RESPOK (International edition) never offers ZarinPal, so there is no RESPOK URL 
 
 What else to know:
 
-- **The customer must come back to the billing page.** ZarinPal reverses an unverified payment to the payer by itself.
+- **The customer's return confirms the payment; the job asks when it could not.** The return page asks ZarinPal at once. If ZarinPal did not answer then, or the customer never came back, the backend asks by itself: every 5 minutes from 15 minutes to 1 hour after the checkout, then about once an hour until 24 hours (`simple_billing_recheck`, `server/services/billing/account/recheck.ts`; ZarinPal, Zibal, NextPay and IDPay). A confirmation is booked exactly as on the return (balance, receipt mail, plan); any other answer changes nothing. ZarinPal reverses an unverified payment to the payer by itself.
 - **A verify that took the money but whose answer was lost settles on the next try.** This can happen on a restart or a network cut. ZarinPal answers 101 ("already verified") for that payment's own authority, and the server accepts it once. Each ZarinPal call times out after 20 s.
 - **Refunds are manual.** ZarinPal has no refund API here. Refund in the ZarinPal panel, then book a debit in Super Admin → Finance → Accounts → the account → Adjust.
 
@@ -98,7 +98,7 @@ On the gateway in Zibal's panel:
 
 - **Website:** `app.webyar.ai`. The callback must be on that domain (else the request answers 106), and the `Referer` of the redirect to `/start/…` must match it (else Zibal does not open its payment page). The app sends the customer there with a normal browser redirect under `Referrer-Policy: strict-origin-when-cross-origin`, so the Referer is `https://app.webyar.ai/`.
 - **IP list:** if the gateway has one, add **5.39.70.213**. Otherwise Zibal answers 115.
-- **Webhook:** none. Zibal is confirmed by the server calling `/v1/verify` when the customer returns.
+- **Webhook:** none. Zibal is confirmed by the server calling `/v1/verify` when the customer returns, and by the job after that.
 
 ### Order of steps
 
@@ -119,7 +119,7 @@ On the gateway in Zibal's panel:
 
 What else to know:
 
-- **The customer must come back to the billing page**, as with ZarinPal: the server verifies on that return.
+- **The customer's return confirms the payment; the job asks when it could not**, as with ZarinPal.
 - **Refunds are manual.** Refund in Zibal's panel, then book a debit in Super Admin → Finance → Accounts → the account → Adjust.
 
 ---
@@ -220,6 +220,8 @@ The app's billing page cannot receive a POST. So SEP, IDPay and PayPing send the
 ### "Already verified"
 
 Zibal, NextPay, IDPay and PayPing verify by the reference stored on the payment, like ZarinPal. If a verify takes the money but its answer is lost (a restart, a network cut, the 20 s timeout), the next try gets "already verified": Zibal 201, NextPay -49, IDPay 101 or 200, PayPing 409 with code 110. That answer settles the pending payment once, under the same amount and unique-reference checks. Zibal's 201 carries no amount, so the amount is read from Zibal's `/v1/inquiry`. If no amount can be read, the payment stays pending and is logged `REVIEW`; it is not failed. SEP verifies by a second, unbound reference (`RefNum`), so its "already verified" (ResultCode 2) still settles nothing on its own (logged `REVIEW`). That is why SEP's verify waits 120 s instead of 20 s. If a `REVIEW ... gateway says already verified` line still appears for SEP, the customer has paid: check the payment in SEP's panel and settle it by hand (Finance → the account → credit the amount, category `correction`, the RefNum in the reason).
+
+The next try is the customer's return page or, for ZarinPal, Zibal, NextPay and IDPay, the backend's own 5-minute step, up to 24 hours after the checkout (section 1, "What else to know"). PayPing is not asked without the customer: its verify needs the payment reference that only the return carries. Nor is SEP: its "already verified" settles nothing.
 
 ---
 

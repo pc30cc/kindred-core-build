@@ -138,8 +138,9 @@ Fixed packs bought with one click from the balance.
 
 ## Background work
 
-One job: due periods every 5 minutes; reminders, AI credit, trials,
-retention deletion and pruning of stale payment attempts hourly. Replaces
+One job: due periods, saved cards and open checkouts every 5 minutes;
+reminders, AI credit, trials, retention deletion and pruning of stale payment
+attempts hourly. Replaces
 billing v2's 5-minute ticker (see "The hourly job" below).
 
 ## Phases
@@ -357,8 +358,19 @@ price, balance or period moved meanwhile the server answers 409
 
 Due periods every 5 minutes (`simple_billing_due` lease), so a workspace
 moves to Free within minutes of its due moment. Beside it, every 5 minutes,
-the saved cards' step (`simple_billing_card` lease, 3b below). The rest once an hour
-(first two minutes after start), under the `simple_billing` ticker lease:
+the saved cards' step (`simple_billing_card` lease, 3b below) and the open
+checkouts (`simple_billing_recheck` lease, `recheck.ts`): a pending checkout
+of ZarinPal, Zibal, NextPay or IDPay that has a stored reference is asked
+about again, so a payment the gateway took while it did not answer the
+customer's return is booked without them. From 15 minutes to 1 hour after
+the checkout on every pass, then about once an hour until 24 hours; at most
+50 a pass, one after the other, and a gateway that does not answer is left
+alone for the rest of that pass. Only a confirmation has an effect, the same
+as on the return (`verifyAccountPayment`); "not paid" or silence changes
+nothing. A confirmation that is recorded but not booked yet is booked too,
+whatever its gateway. Never asked: SEP, PayPing, the card gateways, Apirone.
+The rest once an hour (first two minutes after start), under the
+`simple_billing` ticker lease:
 due periods again, the
 month's AI credit, renewal reminders (7, 3, 1 days before; not sent when
 auto-renew will pay or the next period is paid), trial reminders (3 and 1
@@ -369,7 +381,7 @@ only while the edition's billing locks are on, at most 200 workspaces an
 hour, a quarter of them kept for workspaces without an open clock). A
 reminder is recorded in `billing_accounts.notices_sent` before it is sent
 and taken back if the mail fails, so it goes out once. `SIMPLE_BILLING_JOB=off`
-stops both on that process (renewals, the move to Free, AI credit and
+stops all of it on that process (renewals, the move to Free, AI credit and
 reminders then wait for another process; only a workspace whose billing
 page is opened has its own ended period processed): for a second replica
 of a test install, never production.

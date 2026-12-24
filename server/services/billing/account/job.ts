@@ -21,7 +21,9 @@
  * runSimpleBillingCard → card.ts runCardJob): cards whose Paddle
  * subscription must follow a change, card checkouts whose card was never
  * registered, upgrade charges still pending, cards still to cancel at Paddle,
- * and renewals Paddle charged whose event never came.
+ * and renewals Paddle charged whose event never came. Also every 5 minutes,
+ * the open checkouts (runSimpleBillingRecheck → recheck.ts): a gateway that
+ * did not answer when the customer came back is asked again.
  *
  * Every step is idempotent in SQL (and each mail is recorded before it is
  * sent), so a second replica or a rerun does no harm; the ticker lease only
@@ -35,11 +37,13 @@ import { SHORT_LIVED_CHECKOUT_PROVIDERS } from './index.js';
 import { billingIntervalLabel, billingMailKey, localizedPlanName, planNamesFor, sendBillingEmail } from './notify.js';
 import { afterPlanChange, processDue } from './plans.js';
 import { runCardJob, type CardJobReport } from './card.js';
+import { recheckOpenCheckouts, RECHECK_TICK_MS, type RecheckReport } from './recheck.js';
 import { runLockRetention, type LockRetentionReport } from '../locks/retention.js';
 
 const LEASE_NAME = 'simple_billing';
 const DUE_LEASE_NAME = 'simple_billing_due';
 const CARD_LEASE_NAME = 'simple_billing_card';
+const RECHECK_LEASE_NAME = 'simple_billing_recheck';
 const TICK_MS = 60 * 60 * 1000;
 const DUE_TICK_MS = 5 * 60 * 1000;
 /** Late enough that the app is serving before it starts. */
@@ -49,10 +53,12 @@ const DAY_MS = 86_400_000;
 let timer: ReturnType<typeof setInterval> | null = null;
 let dueTimer: ReturnType<typeof setInterval> | null = null;
 let cardTimer: ReturnType<typeof setInterval> | null = null;
+let recheckTimer: ReturnType<typeof setInterval> | null = null;
 let first: ReturnType<typeof setTimeout> | null = null;
 let running = false;
 let dueRunning = false;
 let cardRunning = false;
+let recheckRunning = false;
 
 export function startSimpleBillingJob(config: ServerConfig): void {
   if (timer) return;
@@ -60,7 +66,8 @@ export function startSimpleBillingJob(config: ServerConfig): void {
   timer = setInterval(() => void runSimpleBillingJob(config), TICK_MS);
   dueTimer = setInterval(() => void runSimpleBillingDue(config), DUE_TICK_MS);
   cardTimer = setInterval(() => void runSimpleBillingCard(config), DUE_TICK_MS);
-  for (const t of [first, timer, dueTimer, cardTimer] as Array<{ unref?: () => void } | null>) t?.unref?.();
+  recheckTimer = setInterval(() => void runSimpleBillingRecheck(config), RECHECK_TICK_MS);
+  for (const t of [first, timer, dueTimer, cardTimer, recheckTimer] as Array<{ unref?: () => void } | null>) t?.unref?.();
 }
 
 export function stopSimpleBillingJob(): void {
@@ -68,10 +75,12 @@ export function stopSimpleBillingJob(): void {
   if (timer) clearInterval(timer);
   if (dueTimer) clearInterval(dueTimer);
   if (cardTimer) clearInterval(cardTimer);
+  if (recheckTimer) clearInterval(recheckTimer);
   first = null;
   timer = null;
   dueTimer = null;
   cardTimer = null;
+  recheckTimer = null;
 }
 
 export interface SimpleBillingJobReport {
@@ -180,6 +189,37 @@ export async function runSimpleBillingCard(config: ServerConfig): Promise<CardJo
   } finally {
     cardRunning = false;
     await releaseTickerLease(config, CARD_LEASE_NAME).catch(() => {});
+  }
+}
+
+/**
+ * Open checkouts whose gateway is asked again (every 5 minutes, under its own
+ * lease): recheck.ts. Booking a payment is idempotent; the lease only saves a
+ * second replica the gateway calls.
+ */
+export async function runSimpleBillingRecheck(config: ServerConfig): Promise<RecheckReport & { skipped?: boolean }> {
+  const empty: RecheckReport = { asked: 0, settled: 0, errors: [] };
+  if (recheckRunning) return { ...empty, skipped: true };
+  let leased = false;
+  try {
+    leased = await acquireTickerLease(config, RECHECK_LEASE_NAME);
+  } catch {
+    return { ...empty, skipped: true };
+  }
+  if (!leased) return { ...empty, skipped: true };
+  recheckRunning = true;
+  try {
+    const report = await recheckOpenCheckouts(config);
+    if (report.errors.length) console.error('[simple-billing] recheck step', report.errors.slice(0, 5).join('; '));
+    if (report.settled) console.log('[simple-billing] recheck', JSON.stringify({ ...report, errors: report.errors.length }));
+    return report;
+  } catch (e) {
+    const message = `recheck: ${e instanceof Error ? e.message : String(e)}`;
+    console.error('[simple-billing] recheck step failed', message);
+    return { ...empty, errors: [message] };
+  } finally {
+    recheckRunning = false;
+    await releaseTickerLease(config, RECHECK_LEASE_NAME).catch(() => {});
   }
 }
 

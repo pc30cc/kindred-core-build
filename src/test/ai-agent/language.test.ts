@@ -8,6 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { detectInputLanguage, decideResponseLanguage } from '../../../server/services/ai-agent/language.js';
+import type { ServerConfig } from '../../../server/config.js';
 
 describe('C14 — detectInputLanguage (script-based heuristic)', () => {
   it('detects Persian via Persian-only letters', () => {
@@ -239,7 +240,8 @@ import {
 
 let settingsFixture = makeSettings();
 let platformAllowedLocalesFixture = ['en', 'tr', 'fa'];
-const logRunCalls: any[] = [];
+interface LoggedRun { runType?: string; metadata: { locale?: string } }
+const logRunCalls: LoggedRun[] = [];
 let fakeSb: ReturnType<typeof makeFakeSupabase>;
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeSb }));
@@ -255,12 +257,12 @@ vi.mock('../../../server/services/ai-agent/retrievalHybrid.js', () => ({
   retrieveHybridSources: async () => makeHybridResult({ sources: [makeHybridSource()] }),
 }));
 vi.mock('../../../server/services/ai-agent/answerStrategy.js', async (importOriginal) => {
-  const actual = await importOriginal<any>();
+  const actual = await importOriginal<object>();
   return { ...actual, countClarificationAttempts: async () => 0 };
 });
 vi.mock('../../../server/services/ai-agent/logs.js', () => ({
   finalizeRun: async () => ({ ok: true as const, attempts: 1 }),
-  logRun: async (_config: any, input: any) => {
+  logRun: async (_config: unknown, input: LoggedRun) => {
     logRunCalls.push(input);
     return `run-${logRunCalls.length}`;
   },
@@ -272,7 +274,7 @@ vi.mock('../../../server/services/ai-agent/conversationState.js', () => ({
 vi.mock('../../../server/services/ai-agent/availability.js', () => ({ getOperatorAvailability: async () => makeAvailability() }));
 vi.mock('../../../server/services/ai-agent/responder.js', () => ({
   insertAiMessage: async () => ({ id: 'msg-1' }),
-  deriveAgentDisplay: (settings: any) => ({ agentName: settings.agent_name || 'AI Assistant', agentLogoUrl: null }),
+  deriveAgentDisplay: (settings: { agent_name?: string | null }) => ({ agentName: settings.agent_name || 'AI Assistant', agentLogoUrl: null }),
 }));
 vi.mock('../../../server/services/ai-agent/handoffState.js', () => ({ markAiManaged: vi.fn(async () => {}), markNeedsHuman: vi.fn(async () => {}), commitNeedsHuman: vi.fn(async () => ({ ok: true, routingDeferred: false })), routeAfterHandoff: vi.fn(async () => {}) }));
 vi.mock('../../../server/services/ai-agent/spamGuard.js', () => ({ isConversationSpam: async () => false }));
@@ -286,7 +288,7 @@ vi.mock('../../../server/services/ai-agent/runtime/conversationState.js', () => 
 
 const { maybeRunAiAssistantAfterVisitorMessage } = await import('../../../server/services/ai-agent/engine.js');
 
-const CONFIG = { supabaseUrl: 'x', supabaseAnonKey: 'y', supabaseServiceRoleKey: 'z' } as any;
+const CONFIG = { supabaseUrl: 'x', supabaseAnonKey: 'y', supabaseServiceRoleKey: 'z' } as unknown as ServerConfig;
 
 beforeEach(() => {
   settingsFixture = makeSettings({ mode: 'auto_reply_always' });

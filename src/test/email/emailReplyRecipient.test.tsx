@@ -39,11 +39,14 @@ vi.mock('@/hooks/useEmailInbox', () => ({
   useGmailConnection: () => ({ data: { connection: { connected: true, emailAddress: 'team@shop.example', status: 'connected' } }, isLoading: false }),
   useYahooConnection: () => ({ data: { connection: { connected: false } }, isLoading: false }),
   useStartGmailOAuth: () => ({ mutate: vi.fn(), isPending: false }),
+  useStartYahooOAuth: () => ({ mutate: vi.fn(), isPending: false }),
+  useForgetOnRevoked: () => () => {},
   useEmailMailboxSync: () => {},
   threadBodyVersion: () => '1',
 }));
 
 const { default: EmailInboxPage } = await import('@/pages/app/email/EmailInboxPage');
+const { clearComposerDrafts } = await import('@/lib/composerDrafts');
 
 function mail(over: Partial<EmailMessageView>): EmailMessageView {
   return {
@@ -78,8 +81,12 @@ async function reply(html = '<p>ok</p>'): Promise<{ to: string[]; textBody: stri
   return state.send.mock.calls[0][0] as { to: string[]; textBody: string; htmlBody: string };
 }
 
-beforeEach(() => state.send.mockClear());
-afterEach(cleanup);
+beforeEach(() => {
+  state.send.mockClear();
+  // The list and the mail side by side.
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.startsWith('(min-width'), media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+});
+afterEach(() => { cleanup(); clearComposerDrafts(); vi.unstubAllGlobals(); });
 
 describe('Email Inbox: whom a reply goes to', () => {
   it('the sender of the last received mail', async () => {

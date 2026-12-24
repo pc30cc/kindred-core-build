@@ -76,7 +76,7 @@ export function YahooConfigPanel({ workspaceId }: { workspaceId: string }) {
           </div>
           {connected ? (
             <p className="text-sm text-muted-foreground">
-              {t('plugins.yahoomail.connectedAs')} <span className="font-medium text-foreground">{data.connection.emailAddress}</span>
+              {t('plugins.yahoomail.connectedAs')} <span dir="ltr" className="font-medium text-foreground [overflow-wrap:anywhere]">{data.connection.emailAddress}</span>
             </p>
           ) : (
             <p className="text-sm text-muted-foreground">{t('plugins.yahoomail.connectDescription')}</p>

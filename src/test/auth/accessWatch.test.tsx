@@ -17,7 +17,7 @@ vi.mock('@/hooks/useEntitlements', () => ({
   refreshEffectiveEntitlements: vi.fn(async () => undefined), clearEffectiveEntitlementsCache: vi.fn(),
 }));
 
-import { doubtAccess, noticeAnswer, onAccessDoubt } from '@/lib/accessWatch';
+import { doubtAccess, installAccessWatch, noticeAnswer, onAccessDoubt } from '@/lib/accessWatch';
 import { AuthContextProvider, useAuth } from '@/features/auth/AuthContext';
 import { IdentityCacheBoundary } from '@/features/auth/IdentityCacheBoundary';
 import { useWorkspaceAccess } from '@/hooks/useWorkspaceAccess';
@@ -69,6 +69,27 @@ describe('what an answer says about access', () => {
     expect(rights).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(60_000);
     expect(rights).toHaveBeenCalledTimes(2);
+    off();
+  });
+});
+
+describe('the page\'s own fetch', () => {
+  it('hands each caller its answer or failure unchanged, and its answers are looked at', async () => {
+    const answer = json(401, { error: 'x' });
+    const failed = new TypeError('Failed to fetch');
+    const real = vi.fn(async (url: string) => { if (url === '/api/down') throw failed; return answer; });
+    vi.stubGlobal('fetch', real);
+    installAccessWatch();
+    const session = vi.fn();
+    const off = onAccessDoubt('session', session);
+    await expect(window.fetch('/api/down')).rejects.toBe(failed);
+    expect(session).not.toHaveBeenCalled();
+    const init = { method: 'POST' };
+    const got = await window.fetch('/api/contacts', init);
+    expect(got).toBe(answer);
+    expect(await got.json()).toEqual({ error: 'x' });
+    expect(real).toHaveBeenLastCalledWith('/api/contacts', init);
+    expect(session).toHaveBeenCalledTimes(1);
     off();
   });
 });

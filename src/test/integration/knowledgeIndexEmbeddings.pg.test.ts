@@ -13,7 +13,12 @@
  *   · a changed title, address or language reaches every chunk;
  *   · a save whose embedding failed leaves an event for the worker's next pass;
  *   · a rebuild reads every Q&A, and retires a business profile that was
- *     cleared.
+ *     cleared;
+ *   · text saved while the AI credit is used up waits for its vector and gets
+ *     it once there is credit; the wait costs no attempt;
+ *   · a text the provider refuses for good keeps neither its neighbours nor
+ *     the rest of the rebuild waiting, and what was deleted leaves the index
+ *     whatever becomes of the vectors.
  *
  * Driven by TEST_DATABASE_URL; skipped without it. Needs pgvector, as CI's
  * integration job has.
@@ -30,6 +35,14 @@ type Row = Record<string, unknown>;
 const embed = vi.hoisted(() => ({
   /** What the provider refuses: everything, or the texts that match. */
   refuses: null as null | RegExp,
+  /** How it refuses: down (try again later), or the provider's own final answer. */
+  refusal: null as null | { status: number; errorClass: string },
+  /** Whose key it is: the workspace's own, or the platform's. */
+  scope: 'platform' as 'platform' | 'workspace',
+  /** The length of the vectors it answers with. */
+  size: 1536,
+  /** The AI credit is used up. */
+  noCredit: false,
   calls: 0,
   texts: [] as string[],
   /** A direction of its own for each text. */
@@ -45,14 +58,30 @@ vi.mock('../../../server/services/ai-agent/embeddings/index.js', async (orig) =>
     name: 'fake',
     model: 'fake-1536',
     dimensions: 1536,
+    scope: embed.scope,
     embedTexts: async (texts: string[]) => {
       embed.calls += 1;
-      if (texts.some((t) => embed.refuses?.test(t))) throw new Error('provider_unavailable');
+      if (texts.some((t) => embed.refuses?.test(t))) {
+        if (!embed.refusal) throw new Error('provider_unavailable');
+        const { AiRuntimeError } = await import('../../../server/services/ai/runtimeClient.js');
+        throw new AiRuntimeError('provider_error', 'refused', { providerStatus: embed.refusal.status, errorClass: embed.refusal.errorClass });
+      }
       embed.texts.push(...texts);
-      return texts.map((t) => Array.from({ length: 1536 }, (_, i) => (i === embed.axis(t) ? 1 : 0)));
+      return texts.map((t) => Array.from({ length: embed.size }, (_, i) => (i === embed.axis(t) ? 1 : 0)));
     },
   }),
 }));
+vi.mock('../../../server/services/ai-billing/runContext.js', async (orig) => {
+  const actual = await orig<typeof import('../../../server/services/ai-billing/runContext.js')>();
+  const { AiBillingError } = await import('../../../server/services/ai-billing/errors.js');
+  return {
+    ...actual,
+    beginAiRunGuarded: async (...args: Parameters<typeof actual.beginAiRunGuarded>) => {
+      if (embed.noCredit) throw new AiBillingError('ai_allowance_exhausted', 'AI balance exhausted for this workspace', 403);
+      return actual.beginAiRunGuarded(...args);
+    },
+  };
+});
 
 // The first call loads the billing and embedding modules, which takes a while on a busy machine.
 suite('the knowledge index keeps the vector of the text it holds', { timeout: 120_000 }, () => {
@@ -106,7 +135,7 @@ suite('the knowledge index keeps the vector of the text it holds', { timeout: 12
 
   beforeEach((ctx) => {
     if (!hasVector) ctx.skip();
-    Object.assign(embed, { refuses: null, calls: 0, texts: [] });
+    Object.assign(embed, { refuses: null, refusal: null, scope: 'platform', size: 1536, noCredit: false, calls: 0, texts: [] });
   });
 
   afterAll(async () => {
@@ -247,5 +276,103 @@ suite('the knowledge index keeps the vector of the text it holds', { timeout: 12
     const out = await rebuildWorkspaceIndex(config, ws);
     expect(out).toMatchObject({ ok: false, terminalState: 'deferred_provider_unavailable', embeddingFailures: 3, embeddingsPending: 3 });
     expect(embed.calls).toBe(3);
+  });
+
+  /** A workspace of its own, so that a rebuild sees only what the test wrote. */
+  const workspace = async (): Promise<string> => {
+    const id = randomUUID();
+    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Shop', $2, $3)`, [id, `ws-${id.slice(0, 8)}`, owner]);
+    return id;
+  };
+  const article = async (w: string, title: string): Promise<string> => {
+    const id = randomUUID();
+    await q(`INSERT INTO public.knowledge_base_articles (id, workspace_id, slug, locale, title, content, status, used_by_ai)
+             VALUES ($1, $2, $3, 'en', $4, 'Text.', 'published', true)`, [id, w, `a-${id.slice(0, 8)}`, title]);
+    return id;
+  };
+  const chunksOf = async (w: string) => (await q(
+    `SELECT title, status, embedding IS NOT NULL AS embedded FROM public.ai_knowledge_chunks WHERE workspace_id = $1 ORDER BY title`, [w],
+  )).map((r) => [r.title, r.status, r.embedded]);
+
+  it('a Q&A saved while the AI credit is used up asks for a pass, which waits without spending an attempt and embeds it once there is credit', async () => {
+    const { syncKnowledgeSource } = await sync();
+    const { drainKnowledgeBaseChangeEvents } = await import('../../../server/services/ai-agent/knowledgeIndex/kbEvents.js');
+    const w = await workspace();
+    await q(`UPDATE public.knowledge_base_change_events SET processed_at = now() WHERE processed_at IS NULL`);
+    await q(`INSERT INTO public.workspace_module_overrides (workspace_id, module_key, enabled) VALUES ($1, 'ai_assistant', true)`, [w]);
+    const id = randomUUID();
+    await q(`INSERT INTO public.ai_agent_qna (id, workspace_id, question, answer, locale, enabled) VALUES ($1, $2, 'no credit?', 'yes', 'en', true)`, [id, w]);
+    embed.noCredit = true;
+    await syncKnowledgeSource(config, { workspaceId: w, sourceType: 'qna', sourceId: id });
+    const event = async () => (await q(
+      `SELECT event_type, attempts, last_error_code, dead_lettered_at, processed_at IS NOT NULL AS done,
+              round(extract(epoch FROM next_attempt_at - now()) / 3600) AS hours
+         FROM public.knowledge_base_change_events WHERE workspace_id = $1`, [w]));
+    expect(await event()).toMatchObject([{ event_type: 'catchup', attempts: 0, done: false }]);
+    await drainKnowledgeBaseChangeEvents(config, { workerId: 'w' });
+    expect(await event()).toEqual([expect.objectContaining({ attempts: 0, last_error_code: 'ai_credit_exhausted', dead_lettered_at: null, done: false, hours: '6' })]);
+    expect(await chunksOf(w)).toEqual([['no credit?', 'active', false]]);
+
+    embed.noCredit = false;
+    const { enqueueKnowledgeBaseCatchup } = await import('../../../server/services/ai-agent/knowledgeIndex/kbEvents.js');
+    await enqueueKnowledgeBaseCatchup(config, w);
+    await drainKnowledgeBaseChangeEvents(config, { workerId: 'w' });
+    expect(await event()).toMatchObject([{ attempts: 0, done: true }]);
+    expect(await chunksOf(w)).toEqual([['no credit?', 'active', true]]);
+    expect(embed.texts).toEqual(['Q: no credit?\nA: yes']);
+  });
+
+  it('what was deleted leaves the index while the credit is used up or the provider is down', async () => {
+    const { rebuildWorkspaceIndex } = await sync();
+    for (const state of [{ noCredit: true }, { refuses: /New/ }]) {
+      const w = await workspace();
+      const gone = await article(w, 'Old');
+      await rebuildWorkspaceIndex(config, w);
+      await q(`DELETE FROM public.knowledge_base_articles WHERE id = $1`, [gone]);
+      await article(w, 'New');
+      Object.assign(embed, state);
+      const out = await rebuildWorkspaceIndex(config, w);
+      expect(out).toMatchObject({ ok: false, staleSourcesReconciled: 1 });
+      expect(await chunksOf(w)).toEqual([['New', 'active', false], ['Old', 'deleted', true]]);
+      Object.assign(embed, { noCredit: false, refuses: null });
+    }
+  });
+
+  it('a text the provider refuses for good is alone in it: its neighbours have their vectors, and the rebuild is complete', async () => {
+    const id = randomUUID();
+    Object.assign(embed, { refuses: /part 7$/, refusal: { status: 400, errorClass: 'bad_request' } });
+    const texts = Array.from({ length: 34 }, (_, i) => `refused file, part ${i + 1}`);
+    expect(await index(id, texts)).toMatchObject({ ok: true, embeddingsGenerated: 33, embeddingsRefused: 1, embeddingFailures: 0, embeddingsPending: 0 });
+    expect((await stored(id)).filter((r) => !r.vectorOf).map((r) => r.content)).toEqual(['refused file, part 7']);
+    expect(new Set(embed.texts).size).toBe(embed.texts.length);
+
+    const { rebuildWorkspaceIndex } = await sync();
+    const w = await workspace();
+    await article(w, 'Fine');
+    await article(w, 'Refused');
+    embed.refuses = /Refused/;
+    for (const embeddingsGenerated of [1, 0]) {
+      expect(await rebuildWorkspaceIndex(config, w)).toMatchObject({ ok: true, terminalState: 'completed', embeddingsGenerated, embeddingsRefused: 1, embeddingFailures: 0 });
+    }
+  });
+
+  it("a workspace's own provider that has no such model, or makes other vectors, is asked once a pass and holds nothing up; the platform's is asked again later", async () => {
+    const { rebuildWorkspaceIndex } = await sync();
+    const cases = [
+      { refuses: /./, refusal: { status: 404, errorClass: 'model_unavailable' } },
+      { size: 1024 },
+    ];
+    for (const over of cases) {
+      const w = await workspace();
+      for (let i = 0; i < 4; i++) await article(w, `Article ${i}`);
+      Object.assign(embed, { scope: 'workspace', calls: 0, ...over });
+      expect(await rebuildWorkspaceIndex(config, w)).toMatchObject({
+        ok: true, terminalState: 'completed', embeddingsGenerated: 0, embeddingsRefused: 4, embeddingFailures: 0, embeddingsPending: 0,
+      });
+      expect(embed.calls).toBe(1);
+      embed.scope = 'platform';
+      expect(await rebuildWorkspaceIndex(config, w)).toMatchObject({ ok: false, terminalState: 'deferred_provider_unavailable' });
+      Object.assign(embed, { refuses: null, refusal: null, size: 1536 });
+    }
   });
 });

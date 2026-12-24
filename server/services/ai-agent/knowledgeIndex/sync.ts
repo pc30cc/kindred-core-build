@@ -7,8 +7,10 @@
  *
  * Cost control: per-rebuild embedding budget capped by plan tier (sane
  * defaults if no plan limits are configured). What one pass leaves without a
- * vector (the budget, a provider that failed) a later one embeds; the worker
- * plans it (kbEvents.ts).
+ * vector (the budget, the AI credit, a provider that failed) a later one
+ * embeds; the worker plans it (kbEvents.ts). What the provider refuses for
+ * good (a text of its own, a model the workspace's vendor does not have) is
+ * found by its words, and no pass waits for it.
  */
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
@@ -18,6 +20,7 @@ import {
   indexSource, getEmbedderForWorkspace, type IndexSourceInput, type IndexSourceResult, type SourceType,
 } from './indexer.js';
 import { isUsableEmbeddingProvider, type EmbeddingProvider } from '../embeddings/index.js';
+import { isAllowanceExhausted } from '../../ai-billing/errors.js';
 import { getOrCreateSettings } from '../settings.js';
 import { isKbArticleLocked, resolveKbLock } from '../../knowledge-base/locks.js';
 import { readRows, readRowsByKey, keyPage } from '../../../lib/pagedRows.js';
@@ -79,6 +82,9 @@ const RETIRE_BATCH = 500;
 /** Sources in a row whose embedding failed: the provider is down, so a rebuild stops asking it. */
 const FAILED_SOURCES_IN_A_ROW = 3;
 
+/** Why billing refused the embedding: the AI credit is used up, or billing itself could not answer (a price, a read). */
+type BillingDenial = 'credit' | 'billing';
+
 /**
  * indexSource, whatever the billing says: a denial under ENFORCED (exhausted
  * wallet, missing rate card) is one of the vector, not of the text, so the
@@ -89,12 +95,15 @@ async function indexWithOrWithoutVector(
   input: IndexSourceInput,
   embedder: EmbeddingProvider,
   opts?: { remainingEmbedBudget?: number },
-): Promise<{ result: IndexSourceResult; denied: boolean }> {
+): Promise<{ result: IndexSourceResult; denied: BillingDenial | null }> {
   try {
-    return { result: await indexSource(config, input, embedder, opts), denied: false };
+    return { result: await indexSource(config, input, embedder, opts), denied: null };
   } catch (err) {
     console.warn(`[ai-agent.knowledgeIndex.sync] ${input.sourceType} billing denial:`, errorMessage(err));
-    return { result: await indexSource(config, input, embedder, { remainingEmbedBudget: 0 }), denied: true };
+    return {
+      result: await indexSource(config, input, embedder, { remainingEmbedBudget: 0 }),
+      denied: isAllowanceExhausted(err) ? 'credit' : 'billing',
+    };
   }
 }
 
@@ -116,8 +125,8 @@ export async function syncKnowledgeSource(
     const sb = getServiceClient(config);
     const embedder = await getEmbedderForWorkspace(config, input.workspaceId);
     const index = async (source: Pick<IndexSourceInput, 'chunks'> & Partial<IndexSourceInput>) => {
-      const { result } = await indexWithOrWithoutVector(config, { ...input, ...source }, embedder);
-      if (!result.ok || result.embeddingFailures > 0) {
+      const { result, denied } = await indexWithOrWithoutVector(config, { ...input, ...source }, embedder);
+      if (!result.ok || denied || result.embeddingFailures > 0) {
         const { enqueueKnowledgeBaseCatchup } = await import('./kbEvents.js');
         await enqueueKnowledgeBaseCatchup(config, input.workspaceId);
       }
@@ -194,7 +203,7 @@ export interface RebuildSummary {
    * Authoritative outcome for the outbox worker. `ok === false` NEVER means
    * "nothing to do" — the caller must defer or fail the event accordingly.
    */
-  terminalState: 'completed' | 'deferred_provider_unavailable' | 'failed';
+  terminalState: 'completed' | 'deferred_provider_unavailable' | 'deferred_ai_credit' | 'failed';
   /** Sanitized failure classification. Never contains raw database text. */
   errorCode?: RebuildErrorCode;
   chunksCreated: number;
@@ -210,6 +219,8 @@ export interface RebuildSummary {
   reconciliationSkipped?: boolean;
   embeddingsGenerated: number;
   embeddingFailures: number;
+  /** Chunks the provider will not embed as they are: found by their words, and nothing waits for them. */
+  embeddingsRefused: number;
   /** Chunks without a vector this pass did not come to (its budget, or a provider that is down). */
   embeddingsPending: number;
   embeddingProvider: string;
@@ -238,6 +249,7 @@ export async function rebuildWorkspaceIndex(
     staleSourcesReconciled: 0,
     embeddingsGenerated: 0,
     embeddingFailures: 0,
+    embeddingsRefused: 0,
     embeddingsPending: 0,
     embeddingProvider: embedder.name,
     embeddingModel: embedder.model,
@@ -258,13 +270,17 @@ export async function rebuildWorkspaceIndex(
    * Phase 6-S5-R7 — the SINGLE canonical predicate for "everything this
    * rebuild depends on is verified". It starts true and can only ever go
    * false: every prerequisite failure (article query, Q&A query, business
-   * profile lookup, chunk read/write/delete, embedding rejection) clears it,
-   * and the destructive sweep reads this one flag instead of re-deriving a
-   * partial condition per call site.
+   * profile lookup, chunk read/write/delete) clears it, and the destructive
+   * sweep reads this one flag instead of re-deriving a partial condition per
+   * call site. A missing vector is not one of them: it says nothing about
+   * which articles there are.
    */
   let rebuildTrustworthy = true;
   const distrust = (): void => { rebuildTrustworthy = false; };
   let failedInARow = 0;
+  let billingDenial: BillingDenial | null = null;
+  /** The workspace's own provider cannot make these vectors at all. */
+  let providerRefuses = false;
   const applyIndexResult = (r: Awaited<ReturnType<typeof indexSource>>): void => {
     summary.chunksCreated += r.chunksCreated;
     summary.chunksUpdated += r.chunksUpdated;
@@ -272,6 +288,7 @@ export async function rebuildWorkspaceIndex(
     summary.chunksDeleted += r.chunksDeleted;
     summary.embeddingsGenerated += r.embeddingsGenerated;
     summary.embeddingFailures += r.embeddingFailures;
+    summary.embeddingsRefused += r.embeddingsRefused;
     summary.embeddingsPending += r.embeddingsPending;
     remainingBudget = Math.max(0, remainingBudget - r.embeddingsGenerated - r.embeddingFailures);
     if (!r.ok) {
@@ -285,10 +302,10 @@ export async function rebuildWorkspaceIndex(
             : 'chunk_write_failed',
       );
     }
-    // An embedding that failed or was rejected as invalid leaves a chunk
-    // without a usable vector. The index is therefore incomplete and must
-    // not be used as the basis for retiring anything.
-    if (r.embeddingFailures > 0) distrust();
+    if (r.providerRefuses) {
+      providerRefuses = true;
+      remainingBudget = 0;
+    }
     if (r.embeddingsGenerated > 0) failedInARow = 0;
     else if (r.embeddingFailures > 0) failedInARow += 1;
     if (failedInARow >= FAILED_SOURCES_IN_A_ROW) remainingBudget = 0;
@@ -301,8 +318,7 @@ export async function rebuildWorkspaceIndex(
     if (denied) {
       // Not a transient per-item error: every further embedding of this
       // rebuild would be refused the same way, so none is asked for.
-      distrust();
-      fail('embedding_failed');
+      billingDenial = denied;
       remainingBudget = 0;
     }
     applyIndexResult(result);
@@ -408,7 +424,9 @@ export async function rebuildWorkspaceIndex(
   // The sweep is DESTRUCTIVE, so Phase 6-S5-R7 gates it on the single
   // canonical `rebuildTrustworthy` predicate: ANY prerequisite failure
   // anywhere above (article query, Q&A query, business-profile lookup, chunk
-  // read/write/delete, or a failed/invalid embedding) blocks it entirely.
+  // read/write/delete) blocks it entirely. Embeddings are not one: what was
+  // deleted leaves the index while the provider is down or the AI credit is
+  // used up, too.
   // A blocked sweep is reported as non-terminal so the outbox event is
   // retried rather than marked processed on unverified data.
   const reconciliationAllowed =
@@ -464,19 +482,17 @@ export async function rebuildWorkspaceIndex(
   }
   if (reconciliationBlocked || reconciliationFailed) {
     summary.reconciliationSkipped = true;
-    if (reconciliationFailed) {
-      fail('chunk_reconciliation_failed');
-    } else if (summary.embeddingFailures === 0 || summary.terminalState === 'failed') {
-      // A block caused by a real prerequisite failure. `fail` keeps the FIRST
-      // code, so the precise upstream classification is preserved; a block
-      // with no earlier cause is attributed to the skip itself.
-      fail('reconciliation_skipped_untrusted');
-    }
-    // Otherwise the ONLY cause is incomplete embeddings, which the strict
-    // policy below turns into a retryable deferral rather than a hard failure.
+    // `fail` keeps the FIRST code, so the precise upstream classification is
+    // preserved; a block with no earlier cause is attributed to the skip itself.
+    fail(reconciliationFailed ? 'chunk_reconciliation_failed' : 'reconciliation_skipped_untrusted');
   }
 
   summary.embeddingBudgetUsed = budget - remainingBudget;
+  if (providerRefuses) {
+    // Nor would it make the rest: no later pass is waited for.
+    summary.embeddingsRefused += summary.embeddingsPending;
+    summary.embeddingsPending = 0;
+  }
 
   // Phase 6-S5-R6 — STRICT partial-embedding policy.
   //
@@ -485,7 +501,14 @@ export async function rebuildWorkspaceIndex(
   // event is marked processed. Deployments with NO usable provider run a
   // documented keyword-only index and still complete normally. One that only
   // came to the end of its budget is complete for what it did, and says how
-  // much is left (`embeddingsPending`).
+  // much is left (`embeddingsPending`). So is one whose rest the provider
+  // refuses for good (`embeddingsRefused`): waiting changes nothing there.
+  // A billing denial is a wait too, never an error of the event's own.
+  if (summary.terminalState === 'completed' && billingDenial) {
+    summary.ok = false;
+    summary.terminalState = billingDenial === 'credit' ? 'deferred_ai_credit' : 'deferred_provider_unavailable';
+    summary.errorCode = 'embedding_failed';
+  }
   if (
     summary.terminalState === 'completed' &&
     isUsableEmbeddingProvider(embedder) &&

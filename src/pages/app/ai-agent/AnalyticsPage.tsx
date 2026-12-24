@@ -16,6 +16,22 @@ function humanizeCode(code: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+/** What this page reads of an `ai_agent_runs` row. */
+interface AnalyticsRun {
+  id: string;
+  run_type: string;
+  status: string;
+  input_text: string | null;
+  output_text: string | null;
+  skip_reason: string | null;
+  confidence: number | null;
+  metadata: {
+    topics?: { detectedTopics?: Array<{ name?: string; slug?: string }> };
+    handoffReason?: string;
+  } | null;
+  created_at: string;
+}
+
 export default function AnalyticsPage() {
   const { workspace } = useActiveWorkspace();
   const { t, dir } = useTranslation();
@@ -41,7 +57,7 @@ export default function AnalyticsPage() {
     return <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => Promise.all(failed.map((q) => q.refetch()))} />;
   }
 
-  const runs = runsData?.runs || [];
+  const runs: AnalyticsRun[] = runsData?.runs || [];
   const s = stats || { total: 0, replies: 0, handoffs: 0, no_answer: 0 };
   const c = overview.data?.counts;
 
@@ -49,8 +65,8 @@ export default function AnalyticsPage() {
   const handoffReasons: Record<string, number> = {};
   const noAnswerInputs: string[] = [];
   const lowConfidence: Array<{ q: string; conf: number }> = [];
-  for (const r of runs as any[]) {
-    const meta = (r.metadata || {}) as any;
+  for (const r of runs) {
+    const meta = r.metadata || {};
     const topics = meta?.topics?.detectedTopics;
     for (const topic of Array.isArray(topics) ? topics : []) {
       const label = topic?.name || topic?.slug;
@@ -222,7 +238,7 @@ export default function AnalyticsPage() {
             <p className="text-sm text-muted-foreground py-6 text-center">{t('aiAgent.analytics.recentRuns.empty')}</p>
           ) : (
             <div className="divide-y">
-              {runs.slice(0, 30).map((r: any) => (
+              {runs.slice(0, 30).map((r) => (
                 <div key={r.id} className="py-2.5 flex items-start gap-3 text-sm">
                   <Badge variant="outline" className="shrink-0">{runTypeLabels[r.run_type] || humanizeCode(r.run_type)}</Badge>
                   <Badge variant="secondary" className="shrink-0">{statusLabels[r.status] || humanizeCode(r.status)}</Badge>

@@ -24,7 +24,7 @@ function EnvRow({ label, hint, ok }: { label: string; hint: string; ok: boolean 
         <div className="flex flex-wrap items-center gap-2">
           <code className="text-xs font-medium text-foreground">{label}</code>
           <Badge variant={ok ? 'default' : 'outline'} className="text-[10px]">
-            {ok ? t('plugins.admin.yahooSetup.configured' as any) : t('plugins.admin.yahooSetup.missing' as any)}
+            {ok ? t('plugins.admin.yahooSetup.configured') : t('plugins.admin.yahooSetup.missing')}
           </Badge>
         </div>
         <p className="text-xs text-muted-foreground">{hint}</p>
@@ -44,8 +44,8 @@ export function YahooAdminSetupCard() {
   return (
     <Card className="space-y-1 p-4">
       <div>
-        <h3 className="text-sm font-semibold text-foreground">{t('plugins.admin.yahooSetup.title' as any)}</h3>
-        <p className="mt-1 text-xs text-muted-foreground">{t('plugins.admin.yahooSetup.intro' as any)}</p>
+        <h3 className="text-sm font-semibold text-foreground">{t('plugins.admin.yahooSetup.title')}</h3>
+        <p className="mt-1 text-xs text-muted-foreground">{t('plugins.admin.yahooSetup.intro')}</p>
       </div>
 
       {!data ? (
@@ -62,13 +62,13 @@ export function YahooAdminSetupCard() {
         <>
           <div className="pt-2">
             <EnvRow
-              label={t('plugins.admin.yahooSetup.yahooOAuthClient.label' as any)}
-              hint={t('plugins.admin.yahooSetup.yahooOAuthClient.hint' as any)}
+              label={t('plugins.admin.yahooSetup.yahooOAuthClient.label')}
+              hint={t('plugins.admin.yahooSetup.yahooOAuthClient.hint')}
               ok={data.yahooOAuthClientConfigured}
             />
             <EnvRow
-              label={t('plugins.admin.yahooSetup.yahooRedirectUri.label' as any)}
-              hint={t('plugins.admin.yahooSetup.yahooRedirectUri.hint' as any)}
+              label={t('plugins.admin.yahooSetup.yahooRedirectUri.label')}
+              hint={t('plugins.admin.yahooSetup.yahooRedirectUri.hint')}
               ok={data.yahooRedirectUriConfigured}
             />
           </div>
@@ -76,10 +76,10 @@ export function YahooAdminSetupCard() {
           <div className="border-t border-border pt-3 text-xs">
             <p className={data.fullyConfigured ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
               {data.fullyConfigured
-                ? t('plugins.admin.yahooSetup.allConfigured' as any)
-                : t('plugins.admin.yahooSetup.someMissing' as any)}
+                ? t('plugins.admin.yahooSetup.allConfigured')
+                : t('plugins.admin.yahooSetup.someMissing')}
             </p>
-            <p className="mt-1 text-muted-foreground">{t('plugins.admin.yahooSetup.guideNote' as any)}</p>
+            <p className="mt-1 text-muted-foreground">{t('plugins.admin.yahooSetup.guideNote')}</p>
           </div>
         </>
       )}

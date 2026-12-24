@@ -261,8 +261,8 @@ export function TelegramConfigPanel({
     setHandlingMode(s.handlingMode);
     setLocales(s.locales);
     setCommands(s.commands);
-    if (s.commandLocales) setCommandLocales(s.commandLocales as any);
-    if ((s as any).menu) setMenuSettings((prev) => ({ ...prev, ...(s as any).menu }));
+    if (s.commandLocales) setCommandLocales(s.commandLocales);
+    if (s.menu) setMenuSettings((prev) => ({ ...prev, ...s.menu }));
     setBotName((prev) => prev || s.profile.name);
     setShortDescription((prev) => prev || s.profile.shortDescription);
     setDescription((prev) => prev || s.profile.description);
@@ -386,7 +386,7 @@ export function TelegramConfigPanel({
   const runDiagnostics = useMutation({
     mutationFn: () => pluginsApi.telegramDiagnostics(workspaceId, provider),
     onSuccess: (data) => setDiagnostics(data),
-    onError: (err: any) =>
+    onError: (err: BotError) =>
       toast({ variant: 'destructive', title: t('plugins.error.generic'), description: failureDescription(err) }),
   });
 
@@ -413,7 +413,7 @@ export function TelegramConfigPanel({
       setDiagnostics(null);
       refresh();
     },
-    onError: (err: any) =>
+    onError: (err: BotError) =>
       toast({ variant: 'destructive', title: t('plugins.error.generic'), description: err?.message }),
   });
 
@@ -432,7 +432,7 @@ export function TelegramConfigPanel({
         menu: menuSettings,
         handlingMode,
       }),
-    onSuccess: (data: any) => {
+    onSuccess: (data) => {
       // The server may downgrade ai_first when the entitlement is gone —
       // reflect the effective mode instead of the requested one.
       const effective = data?.settings?.handlingMode;
@@ -440,7 +440,7 @@ export function TelegramConfigPanel({
       toast({ title: t('plugins.telegram.settingsSaved', { provider: providerLabel }) });
       refresh();
     },
-    onError: (err: any) =>
+    onError: (err: BotError) =>
       toast({ variant: 'destructive', title: t('plugins.error.generic'), description: err?.message }),
   });
 

@@ -345,8 +345,9 @@ export const pluginsApi = {
       `/api/plugins/logs?workspace_id=${encodeURIComponent(workspaceId)}&plugin_id=${encodeURIComponent(pluginId)}`,
     ),
 
+  /** `settings`: what was stored, answered for the bot providers only. */
   updateSettings: (workspaceId: string, pluginId: string, settings: Record<string, unknown>) =>
-    jsonFetch<{ ok: true }>('/api/plugins/settings', {
+    jsonFetch<{ ok: true; settings?: TelegramSettings }>('/api/plugins/settings', {
       method: 'PUT',
       body: JSON.stringify({ workspace_id: workspaceId, plugin_id: pluginId, settings }),
     }),

@@ -76,6 +76,9 @@ export interface DataSource {
   metadata: Record<string, unknown>;
   created_at: string;
   updated_at: string;
+  pages_found: number;
+  chunks_created: number;
+  embedded_chunks: number;
 }
 
 
@@ -154,6 +157,19 @@ export interface KnowledgeIndexRebuildResult {
 }
 
 
+/** An `ai_agent_qna` row. */
+export interface QnaEntry {
+  id: string;
+  workspace_id: string;
+  question: string;
+  answer: string;
+  locale: string;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+
 export const knowledgeApi = {
   knowledgeCustomerSummary: (workspaceId: string) =>
     jsonFetch(`/api/ai-agent/knowledge/customer-summary?workspaceId=${workspaceId}`) as Promise<{
@@ -164,11 +180,11 @@ export const knowledgeApi = {
     const query = new URLSearchParams({ workspaceId });
     for (const [name, value] of Object.entries(page)) if (value) query.set(name, String(value));
     // An older server answers `items` only, its newest 500.
-    return jsonFetch(`/api/ai-agent/qna?${query}`) as Promise<{ items: any[]; total?: number; counts?: { all: number; enabled: number } }>;
+    return jsonFetch(`/api/ai-agent/qna?${query}`) as Promise<{ items: QnaEntry[]; total?: number; counts?: { all: number; enabled: number } }>;
   },
   createQna: (workspaceId: string, q: { question: string; answer: string; locale?: string; enabled?: boolean }) =>
     jsonFetch(`/api/ai-agent/qna`, { method: 'POST', body: JSON.stringify({ workspaceId, ...q }) }),
-  updateQna: (id: string, patch: any) =>
+  updateQna: (id: string, patch: Partial<Pick<QnaEntry, 'question' | 'answer' | 'locale' | 'enabled'>>) =>
     jsonFetch(`/api/ai-agent/qna/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteQna: (id: string) =>
     jsonFetch(`/api/ai-agent/qna/${id}`, { method: 'DELETE' }),
@@ -227,7 +243,7 @@ export const knowledgeApi = {
   bulkCreateQna: (workspaceId: string, items: Array<{ question: string; answer: string; locale?: string; enabled?: boolean }>) =>
     jsonFetch(`/api/ai-agent/qna/bulk`, {
       method: 'POST', body: JSON.stringify({ workspaceId, items }),
-    }) as Promise<{ created: number; skipped: number; errors: number; details: any }>,
+    }) as Promise<{ created: number; skipped: number; errors: number; details: { skipped: Array<{ question: string; reason: string }>; errors: Array<{ question: string; error: string }> } }>,
   reindexQna: (id: string) =>
     jsonFetch(`/api/ai-agent/qna/${id}/reindex`, { method: 'POST' }) as Promise<{ ok: boolean }>,
   getLearningCandidateStats: (workspaceId: string) =>
@@ -282,7 +298,7 @@ export const knowledgeApi = {
     let bin = '';
     const chunk = 0x8000;
     for (let i = 0; i < buf.length; i += chunk) {
-      bin += String.fromCharCode.apply(null, Array.from(buf.subarray(i, i + chunk)) as any);
+      bin += String.fromCharCode.apply(null, Array.from(buf.subarray(i, i + chunk)));
     }
     const dataBase64 = btoa(bin);
     return jsonFetch(`/api/ai-agent/files/upload`, {

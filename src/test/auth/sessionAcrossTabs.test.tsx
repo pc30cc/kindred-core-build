@@ -38,8 +38,8 @@ function provider(userId: string | null): AuthProvider {
   } as unknown as AuthProvider;
 }
 function Shown() {
-  const { user, sessionEnded, signOut } = useAuth();
-  return <><p>{user?.id ?? 'nobody'}</p>{sessionEnded && <p>ended</p>}<button onClick={() => void signOut()}>out</button></>;
+  const { user, sessionEnded, signOut, refreshSession } = useAuth();
+  return <><p>{user?.id ?? 'nobody'}</p>{sessionEnded && <p>ended</p>}<button onClick={() => void signOut()}>out</button><button onClick={() => void refreshSession()}>refresh</button></>;
 }
 async function tab(userId: string | null) {
   render(<AuthContextProvider provider={provider(userId)}><Shown /></AuthContextProvider>);
@@ -101,6 +101,21 @@ describe('a session shared by every tab', () => {
     await tab('ann');
     await hear(null);
     expect(screen.getByText('ended')).toBeTruthy();
+  });
+
+  it('a tab that reads its session once more keeps the mark of a sign-out on its way', async () => {
+    let answered!: (r: { error: null }) => void;
+    const leaving = provider('ann');
+    leaving.signOut = vi.fn(() => new Promise<{ error: null }>((resolve) => { answered = resolve; }));
+    render(<AuthContextProvider provider={leaving}><Shown /></AuthContextProvider>);
+    await tab('ann');
+    await act(async () => { screen.getAllByText('out')[0].click(); await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { screen.getAllByText('refresh')[1].click(); await vi.advanceTimersByTimeAsync(0); });
+    onServer = null;
+    await act(async () => { answered({ error: null }); await vi.advanceTimersByTimeAsync(0); });
+    await hear(null);
+    expect(screen.getAllByText('nobody')).toHaveLength(2);
+    expect(screen.queryByText('ended')).toBeNull();
   });
 
   it('a sign-out that failed leaves no mark', async () => {

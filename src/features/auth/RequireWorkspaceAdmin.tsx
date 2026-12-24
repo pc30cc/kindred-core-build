@@ -20,7 +20,7 @@ export function RequireWorkspaceAdmin({ children }: { children: React.ReactNode 
     // Stay inside Settings (personal section) when the blocked page is a
     // settings page — operators keep their own account settings. The call
     // center's own Settings and Install lead to its overview.
-    const fallback = /\/call-center\//.test(location.pathname) ? '/call-center'
+    const fallback = /^\/[^/]+\/call-center\//.test(location.pathname) ? '/call-center'
       : /\/settings(\/|$)/.test(location.pathname) ? '/settings/profile' : '/';
     return <Navigate to={wsPath(fallback)} replace />;
   }

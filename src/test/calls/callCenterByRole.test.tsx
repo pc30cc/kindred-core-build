@@ -99,6 +99,7 @@ function mount(path: string, role: string, operates = true, elevated = false) {
                 <Route path="install" element={only('install page')} />
                 <Route path="settings" element={only('settings page')} />
               </Route>
+              <Route path="/:slug/settings/general" element={only('general page')} />
               <Route path="/:slug/settings/profile" element={<p>profile</p>} />
             </Routes>
           </DeskCallProvider>
@@ -139,6 +140,11 @@ describe('Settings and Install of the call center', { timeout: 30_000 }, () => {
     mount(`/acme/call-center/${page}`, 'agent');
     expect(screen.queryByText(`${page} page`)).toBeNull();
     expect(screen.getByTestId('at').textContent).toBe('/acme/call-center');
+  });
+
+  it('a workspace whose own address is "call-center" keeps its settings\' way back', () => {
+    mount('/call-center/settings/general', 'agent');
+    expect(screen.getByText('profile')).toBeTruthy();
   });
 
   it('the app\'s own routes carry the guard', () => {

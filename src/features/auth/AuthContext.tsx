@@ -57,7 +57,9 @@ export function AuthContextProvider({
     const before = shown.current;
     shown.current = s?.user.id ?? null;
     if (s) {
-      clearSignedOut();
+      // A tab that asks once more for the person it shows leaves the mark of a
+      // sign-out on its way in another tab.
+      if (s.user.id !== before) clearSignedOut();
       setSessionEnded(false);
     } else if (before) {
       setSessionEnded(!signedOutByHand(before));

@@ -97,19 +97,17 @@ export async function discoverAndFetchSitemaps(args: DiscoverSitemapsArgs): Prom
 
   const found: DiscoveredSitemaps = { sitemaps: [], bytesRead: 0, truncatedBy: null };
   const asked = new Set<string>();
-  let fetchCount = 0;
   // More sitemaps, or more addresses in one, than are read. The others are
   // read all the same, so it is said at the end.
   let more = false;
 
-  /** Reads one sitemap, then the ones it names when it is an index. */
+  /** Reads one sitemap, then the ones it names when it is an index; each once, whoever names it. */
   const visit = async (url: string, via: SitemapDiscoveredVia, out: SitemapResult[]): Promise<void> => {
-    if (found.truncatedBy) return;
-    if (fetchCount >= MAX_SITEMAPS) {
-      if (via !== 'default_path' && !asked.has(url)) more = true;
+    if (found.truncatedBy || asked.has(url)) return;
+    if (asked.size >= MAX_SITEMAPS) {
+      if (via !== 'default_path') more = true;
       return;
     }
-    fetchCount++;
     asked.add(url);
     const read = await readSitemap(url, via, args, found);
     if (!read) return;

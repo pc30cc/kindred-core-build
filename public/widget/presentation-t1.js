@@ -595,7 +595,7 @@
         var waitLine = wait === 1 ? t('ciWaitOneMinute') : wait > 1 ? String(t('ciWaitMinutes')).replace('{m}', digits(wait)) : '';
         body = '<div class="ci-body"><div>' + esc(t(video ? 'ciBodyVideo' : 'ciBodyAudio')) + '</div>' +
             (waitLine ? '<div class="ci-wait">' + esc(waitLine) + '</div>' : '') + '</div>' +
-          '<div class="ci-meta" aria-live="polite"><span class="ci-pulse" aria-hidden="true"></span>' +
+          '<div class="ci-meta"><span class="ci-pulse" aria-hidden="true"></span>' +
             esc(fmtInvitationRemaining(meta.expires_at)) + '</div>';
       } else {
         // A string or nothing: a status such as 'toString' must not print Object.prototype.

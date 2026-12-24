@@ -4257,8 +4257,51 @@
       return Presentation.routingOutcomeRowHtml(msg);
     }
 
+    // `expires_at` is the server's time, and a renderer counts on the device's
+    // clock: it is handed the same moment on that one.
+    function onDeviceClock(at) {
+      var bus = window.__gs_token;
+      var ahead = bus && bus.now ? bus.now() - Date.now() : 0;
+      var ms = new Date(at).getTime() - ahead;
+      return ahead && isFinite(ms) ? new Date(ms).toISOString() : at;
+    }
+
     function renderCallInvitationCard(msg) {
       return Presentation.callInvitationCardHtml(msg);
+    }
+
+    // An open invitation counts down while its card is on screen: one timer
+    // for every template, writing only the time (nothing is drawn again, and
+    // the line is no live region, so a screen reader is not told each second).
+    // At zero the card says what an expired invitation says.
+    var inviteTimer = null;
+    function countInvitations(body) {
+      if (inviteTimer || !body.querySelector('[data-ci-card].ci-status-pending')) return;
+      inviteTimer = setInterval(function () {
+        var cards = body.isConnected ? body.querySelectorAll('[data-ci-card].ci-status-pending') : [];
+        if (!cards.length) { clearInterval(inviteTimer); inviteTimer = null; return; }
+        if (!(callBridge.chatInView && callBridge.chatInView())) return;
+        var metas = {};
+        chatStore.get().messages.forEach(function (m) {
+          if (m.metadata && m.metadata.kind === 'call_invitation') metas[m.metadata.invitation_id] = m.metadata;
+        });
+        var over = [];
+        Array.prototype.forEach.call(cards, function (card) {
+          var id = card.getAttribute('data-ci-card');
+          var at = metas[id] && metas[id].expires_at;
+          // One being joined or declined right now is the answer's to change.
+          if (!at || card.querySelector('[aria-busy]')) return;
+          at = onDeviceClock(at);
+          if (new Date(at).getTime() <= Date.now()) { over.push(id); return; }
+          var line = card.querySelector('.ci-meta');
+          var left = fmtInvitationRemaining(at);
+          if (line && line.lastChild && line.lastChild.textContent !== left) line.lastChild.textContent = left;
+        });
+        over.forEach(function (id) { patchInvitationStatusLocally(id, 'expired'); });
+        if (!over.length) return;
+        if (callBridge.stopRingtone) callBridge.stopRingtone();
+        renderBody();
+      }, 1000);
     }
 
     function callInvitationContext() {
@@ -4904,7 +4947,12 @@
     function buildMessagesHtml(s, extraRowHtml) {
       var visitorHasReplied = s.messages.some(function (m) { return m.sender === 'visitor'; });
       if (!visitorHasReplied) loadQnaSuggestions();
-      return Presentation.messagesHtml(s, extraRowHtml, {
+      // (An open invitation's end, on the clock its template counts by.)
+      return Presentation.messagesHtml(Object.assign({}, s, { messages: s.messages.map(function (m) {
+        var meta = m.metadata;
+        if (!meta || meta.kind !== 'call_invitation' || (meta.status || 'pending') !== 'pending') return m;
+        return Object.assign({}, m, { metadata: Object.assign({}, meta, { expires_at: onDeviceClock(meta.expires_at) }) });
+      }) }), extraRowHtml, {
         typewriter: typewriter,
         qna: {
           questions: qnaState.questions,
@@ -4936,6 +4984,7 @@
       for (var ci = 0; ci < ciButtons.length; ci++) {
         ciButtons[ci].addEventListener('click', handleCallInvitationClick);
       }
+      countInvitations(body);
       // Inline media (image thumbnails, audio players) needs an authenticated
       // fetch — the proxy route requires a header a plain src= can't send.
       var mediaEls = body.querySelectorAll('[data-att-media-src]');
@@ -8264,6 +8313,7 @@
         threadMissed: function (rows) { countIncoming(rows); },
         // A plain thread on screen (not a pre-chat, a form or another view):
         // the rating's answers repaint it, and nothing else.
+        chatInView: function () { return readInView(); },
         threadShown: function () {
           var st = deriveChatTabState().name;
           var sh = shellStore.get();

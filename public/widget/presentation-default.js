@@ -465,7 +465,7 @@
         }
         bodyBlock = '<div class="ci-body"><div>' + esc(bodyText) + '</div>' +
           (waitLine ? '<div class="ci-wait">' + esc(waitLine) + '</div>' : '') + '</div>';
-        statusBlock = '<div class="ci-meta ci-countdown" aria-live="polite">' +
+        statusBlock = '<div class="ci-meta ci-countdown">' +
           '<span class="ci-pulse" aria-hidden="true"></span>' + esc(fmtInvitationRemaining(meta.expires_at)) + '</div>';
         var joinLabel = channel === 'video' ? (t('ciJoinVideo') || 'Join video call') : (t('ciJoinAudio') || 'Join call');
         var joinAria = channel === 'video' ? (t('ciAriaJoinVideo') || 'Join the video call now') : (t('ciAriaJoinAudio') || 'Join the audio call now');

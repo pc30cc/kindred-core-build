@@ -524,7 +524,7 @@ All share `div.msg-row.system > div.msg-system-pill > svg(12px) + span` (PD:358-
 ```
 div.msg-row.system > div.ci-card.ci-channel-(audio or video).ci-status-<status>[data-ci-card=<invitation_id>][role=group][aria-label]
   div.ci-row > span.ci-icon + div.ci-text > div.ci-title
-     pending:  div.ci-body > div + [div.ci-wait]  ;  div.ci-meta.ci-countdown[aria-live=polite] > span.ci-pulse + "{time} left"
+     pending:  div.ci-body > div + [div.ci-wait]  ;  div.ci-meta.ci-countdown (Core rewrites its text each second; no live region) > span.ci-pulse + "{time} left"
      other:    div.ci-meta.ci-status.ci-status-<joined, expired, cancelled or declined>
   pending: div.ci-actions > button.ci-btn.ci-btn-primary[data-ci-action=join][data-ci-id][data-ci-channel] + button.ci-btn.ci-btn-ghost[data-ci-action=decline][data-ci-id]
 ```
@@ -945,7 +945,7 @@ Every PD hook is bound by **Core** (`runtime.js`, not provided), so no handler l
      - `.connection-banner` and the trailing announcer (both Core);
      - `[data-presence]` and `[data-typing-row]`;
      - `[data-rec-sr]` and `[data-rec-timer][role=timer]`;
-     - `.msg-att-loading`, `.ci-countdown` and `[data-fb-status]`;
+     - `.msg-att-loading` and `[data-fb-status]`;
      - `.prechat-error[role=alert]`.
    - Dialogs and groups: `.att-lightbox[role=dialog][aria-modal]`, `.ci-card[role=group]`, `.hc-card[role=group]`.
    - State attributes: `.emoji-btn[aria-expanded]`, `.kb-rate[aria-pressed]`, inputs' `aria-required`, `aria-invalid` and `aria-describedby` (CSS keys on `aria-invalid` and `aria-expanded`).

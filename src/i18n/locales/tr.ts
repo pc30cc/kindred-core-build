@@ -2236,7 +2236,6 @@ const tr: TranslationKeys = {
       permissionDenied: 'Makale yayınlama izniniz yok.',
       manageDenied: 'Makale oluşturma veya düzenleme izniniz yok.',
       view: 'Makaleyi görüntüle',
-      quotaReached: 'Planınızın makale limitine ulaşıldı.',
     },
   },
   widget: {
@@ -2402,6 +2401,17 @@ const tr: TranslationKeys = {
     rateApp: 'Uygulamayı değerlendir',
     help: 'Yardıma mı ihtiyacınız var?',
     helpHint: 'Destek ekibimizle iletişime geçin',
+  },
+  planRefusal: {
+    limit: 'Bu, planınızın izin verdiğinden fazla. Plan Faturalandırma bölümünden yükseltilebilir.',
+    feature: 'Planınız bunu içermiyor. Plan Faturalandırma bölümünden yükseltilebilir.',
+    limits: {
+      max_contacts: 'Bu, planınızın izin verdiğinden fazla kişi. Plan Faturalandırma bölümünden yükseltilebilir.',
+      storage_mb: 'Planınızın depolama alanı dolu. Plan Faturalandırma bölümünden yükseltilebilir.',
+      max_agents: 'Planınızda yeni üye için boş yer yok. Plan Faturalandırma bölümünden yükseltilebilir.',
+      max_kb_articles: 'Planınızın makale sınırına ulaşıldı. Plan Faturalandırma bölümünden yükseltilebilir.',
+      max_conversations: 'Planınızın bu ayki sohbetleri tükendi. Plan Faturalandırma bölümünden yükseltilebilir.',
+    },
   },
   settings: {
     title: 'Ayarlar',

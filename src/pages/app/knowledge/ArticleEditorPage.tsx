@@ -7,6 +7,7 @@ import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useKBArticle, useCreateKBArticle, useUpdateKBArticle, useKBLockedText, useKBPermissions, isKBArticleLocked } from '@/hooks/useKnowledgeBase';
 import { KnowledgeBaseApiError } from '@/lib/knowledge-base-api';
+import { planRefusalText } from '@/lib/planRefusal';
 import { kbArticleSlug, kbSlugHasName } from '../../../../shared/kbArticleSlug';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -192,7 +193,7 @@ export default function ArticleEditorPage() {
           : err?.code === 'article_changed'
             ? t('knowledgeBase.editor.articleChanged')
           : err?.upgradeRequired
-            ? t('knowledgeBase.editor.quotaReached')
+            ? planRefusalText(err) ?? t('planRefusal.limit')
             : undefined;
       toast({ title: t('knowledgeBase.editor.saveFailed'), description, variant: 'destructive' });
     }

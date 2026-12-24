@@ -2246,7 +2246,6 @@ const en = {
       permissionDenied: 'You do not have permission to publish articles.',
       manageDenied: 'You do not have permission to create or edit articles.',
       view: 'View article',
-      quotaReached: 'Article limit reached for your plan.',
     },
   },
   widget: {
@@ -2412,6 +2411,18 @@ const en = {
     rateApp: 'Rate the app',
     help: 'Need help?',
     helpHint: 'Contact our support team',
+  },
+  // What the plan refused, with where it is upgraded (src/lib/planRefusal.ts); limits by their key.
+  planRefusal: {
+    limit: 'This is more than your plan allows. The plan can be upgraded in Billing.',
+    feature: 'Your plan does not include this. The plan can be upgraded in Billing.',
+    limits: {
+      max_contacts: 'This is more contacts than your plan allows. The plan can be upgraded in Billing.',
+      storage_mb: 'Your plan’s storage is full. The plan can be upgraded in Billing.',
+      max_agents: 'Your plan has no free seat for another member. The plan can be upgraded in Billing.',
+      max_kb_articles: 'Your plan’s article limit is reached. The plan can be upgraded in Billing.',
+      max_conversations: 'Your plan’s conversations for this month are used up. The plan can be upgraded in Billing.',
+    },
   },
   settings: {
     title: 'Settings',

@@ -6,7 +6,9 @@
  * the status of an answer ("Request failed: 500"), a JSON body, or what the
  * browser, the JSON parser or the database said ("Failed to fetch"). Those
  * give way to one general sentence, or to the one about the connection when
- * the server was not reached. Sentences written for people stay as they are.
+ * the server was not reached. Sentences written for people stay as they are,
+ * and a plan's refusal says what is full and where the plan is upgraded
+ * (src/lib/planRefusal.ts).
  *
  * Toasts go through this on their own (src/lib/toast.ts and
  * src/hooks/use-toast.ts). A page that prints an error in the page itself
@@ -14,6 +16,7 @@
  * means (settingsErrorMessage and its neighbours); this is for the rest.
  */
 import { messagesNow } from '@/i18n/messagesNow';
+import { planRefusalText } from './planRefusal';
 
 /** The server was not reached, in the words of the browsers and of our own clients. */
 const NOT_REACHED = [
@@ -83,6 +86,8 @@ export function generalErrorText(text: unknown): string {
  * that failed always says so.
  */
 export function readableError(error: unknown, fallback?: string): string {
+  const plan = planRefusalText(error);
+  if (plan) return plan;
   const message = typeof error === 'string' ? error : (error as { message?: unknown } | null | undefined)?.message;
   const text = typeof message === 'string' ? message.trim() : '';
   if (text && !isMachineText(text)) return text;
@@ -95,6 +100,9 @@ export function readableError(error: unknown, fallback?: string): string {
  * machine's words are kept, as the description under the general sentence.
  */
 export function errorToastWords<T, D>(title: T, description: D): { title: T | string; description: D | string | undefined } {
+  const planTitle = typeof title === 'string' ? planRefusalText(title) : null;
+  const planDescription = typeof description === 'string' ? planRefusalText(description) : null;
+  if (planTitle || planDescription) return { title: planTitle ?? title, description: planDescription ?? description };
   const raw = isMachineText(title) ? title : null;
   const words = raw === null ? title : generalErrorText(raw);
   if (onSuperAdminPage()) return { title: words, description: raw !== null && !description ? raw : description };

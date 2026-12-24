@@ -39,7 +39,7 @@ const h = vi.hoisted(() => ({
   /** The call as the server has it. */
   callState: vi.fn(),
   /** What this side was last told to send. */
-  sends: {} as { publishMic?: boolean; publishCamera?: boolean },
+  sends: {} as { publishMic?: boolean; publishCamera?: boolean; onRemoteTrackSubscribed?: (track: { identity: string; kind: string; trackSid: string }) => void },
   micEnabled: true,
 }));
 
@@ -542,6 +542,27 @@ describe('a reload during the call', () => {
     // Another reload offers it again.
     await reload();
     expect(back()).not.toBeNull();
+  });
+
+  it('its time goes on from when the server had it connected, on this computer\'s clock', async () => {
+    await joined();
+    const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+    // A server whose clock is 10 minutes ahead; 30 s into the call.
+    h.callState.mockImplementation(async () => ({
+      session: { id: 'call-1', state: 'active', connected_at: at(600_000 - 30_000) }, server_time: at(600_000),
+    }));
+    h.end.mockReturnValue(new Promise(() => {}));
+    await reload();
+    await act(async () => { fireEvent.click(back()!); });
+    await settle(3_000);
+    act(() => h.sends.onRemoteTrackSubscribed!({ identity: 'visitor:1', kind: 'audio', trackSid: 'TR_a' }));
+    // The visitor leaves: the closing card has the whole call's time.
+    h.visitorIn = false;
+    await act(async () => { api.setFloatingMode('minimized'); });
+    await settle();
+    expect(api.surface).toMatchObject({ phase: 'terminal', terminalStatus: 'remote_ended' });
+    expect(api.lastEnded?.duration_seconds).toBeGreaterThanOrEqual(33);
+    expect(api.lastEnded?.duration_seconds).toBeLessThan(40);
   });
 
   it('goes away once the call is over, or is put away, for good', async () => {

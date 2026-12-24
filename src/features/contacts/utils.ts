@@ -157,7 +157,7 @@ export function matchContacts(query: string): (contact: Contact) => boolean {
 
 /** The contacts as a CSV file (`shared/csv.ts`), ready for `downloadCsvText`. */
 export function exportContactsToCSV(contacts: Contact[], columns?: string[]): string {
-  const cols = columns ?? ['name', 'email', 'phone', 'tags', 'company', 'created_at', 'updated_at'];
+  const cols = columns ?? ['name', 'email', 'phone', 'tags', 'company', 'notes', 'created_at', 'updated_at'];
   return csvFile([
     cols,
     ...contacts.map((c) => cols.map((col) => {
@@ -166,6 +166,19 @@ export function exportContactsToCSV(contacts: Contact[], columns?: string[]): st
       return (c as unknown as Record<string, unknown>)[col];
     })),
   ]);
+}
+
+/** What stands between the cells: what the first line has most of (Excel writes `;` where a comma is the decimal mark). */
+function cellSeparator(src: string): string {
+  const seen = { ',': 0, ';': 0, '\t': 0 };
+  let inQ = false;
+  for (const ch of src.trimStart()) {
+    if (ch === '"') inQ = !inQ;
+    else if (inQ) continue;
+    else if (ch === '\n') break;
+    else if (ch in seen) seen[ch as keyof typeof seen] += 1;
+  }
+  return (Object.keys(seen) as Array<keyof typeof seen>).reduce((most, ch) => (seen[ch] > seen[most] ? ch : most), ',');
 }
 
 /** One pass over the whole text: a line break ends a row only outside quotes. */
@@ -185,6 +198,7 @@ export function parseCSV(text: string): { headers: string[]; rows: string[][] } 
     row = [];
   };
   const src = text.replace(/\r\n?/g, '\n');
+  const separator = cellSeparator(src);
   for (let i = 0; i < src.length; i++) {
     const ch = src[i];
     if (inQ) {
@@ -197,7 +211,7 @@ export function parseCSV(text: string): { headers: string[]; rows: string[][] } 
       // Only the start of a cell opens a quoted one; later it is a character.
       cur = '';
       inQ = true;
-    } else if (ch === ',') endCell();
+    } else if (ch === separator) endCell();
     else if (ch === '\n') endRow();
     else cur += ch;
   }

@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { contactSaveError, parseCSV, CONTACT_FIELDS } from './utils';
+import { contactColumn, readCsvFile } from './importFile';
 import { useBulkCreateContacts } from '@/hooks/useContacts';
 import { refusedContactField, type ContactRowField } from '../../../shared/contactRow';
 
@@ -42,12 +43,14 @@ const FIELD_LABELS: Record<ContactRowField, TranslationKey> = {
 const SHOWN_ROWS = 50;
 
 export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) {
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
   const [step, setStep] = useState<Step>('upload');
   const [file, setFile] = useState<File | null>(null);
   const [headers, setHeaders] = useState<string[]>([]);
   const [rows, setRows] = useState<string[][]>([]);
   const [mapping, setMapping] = useState<Record<string, string>>({});
+  // What a file that is not Unicode was read as.
+  const [encoding, setEncoding] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<{ inserted: number; duplicates: number; skipped: number; refused: number; failed: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -59,6 +62,7 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
     setHeaders([]);
     setRows([]);
     setMapping({});
+    setEncoding(null);
     setResult(null);
   };
 
@@ -70,22 +74,15 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
   const autoMap = (hdrs: string[]) => {
     const m: Record<string, string> = {};
     hdrs.forEach((h) => {
-      const norm = h.toLowerCase().trim().replace(/[\s_-]/g, '');
-      if (['name', 'fullname', 'contact'].includes(norm)) m[h] = 'name';
-      else if (['email', 'emailaddress', 'mail'].includes(norm)) m[h] = 'email';
-      else if (['phone', 'tel', 'telephone', 'mobile'].includes(norm)) m[h] = 'phone';
-      else if (['tags', 'tag', 'segments'].includes(norm)) m[h] = 'tags';
-      else if (['company', 'org', 'organization'].includes(norm)) m[h] = 'company';
-      else if (['notes', 'note', 'comment'].includes(norm)) m[h] = 'notes';
-      else m[h] = '__skip__';
+      m[h] = contactColumn(h) ?? '__skip__';
     });
     return m;
   };
 
   const handleFile = async (f: File) => {
     setFile(f);
-    const text = await f.text();
-    const parsed = parseCSV(text);
+    const read = await readCsvFile(f, locale).catch(() => ({ text: '', encoding: null }));
+    const parsed = parseCSV(read.text);
     if (!parsed.headers.length) {
       toast({ title: t('contacts.importWizard.emptyFile'), description: t('contacts.importWizard.emptyFileDesc'), variant: 'destructive' });
       return;
@@ -93,6 +90,7 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
     setHeaders(parsed.headers);
     setRows(parsed.rows);
     setMapping(autoMap(parsed.headers));
+    setEncoding(read.encoding);
     setStep('map');
   };
 
@@ -145,6 +143,16 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
 
   const stepIndex = STEPS.findIndex((s) => s.key === step);
   const previewBuild = step === 'preview' ? buildContacts() : null;
+  // A contact is a name, an e-mail or a phone: without one of them no row goes in.
+  const identified = headers.some((h) => ['name', 'email', 'phone'].includes(mapping[h]));
+  const whyOff = step === 'map' && !identified ? t('contacts.importWizard.chooseColumns')
+    : previewBuild && !previewBuild.contacts.length ? t('contacts.importWizard.nothingToImport') : null;
+  const readAs = encoding && (
+    <p data-latin-digits="" className="flex items-start gap-1.5 rounded-md border border-warning/30 bg-warning/5 p-2.5 text-xs text-foreground">
+      <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-warning" />
+      {t('contacts.importWizard.readAs', { encoding })}
+    </p>
+  );
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
@@ -202,7 +210,10 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
               }}
             />
             <p className="text-[11px] text-muted-foreground mt-4">
-              {t('contacts.importWizard.supported')} <code dir="ltr" className="text-foreground">name, email, phone, tags, company, notes</code>
+              {t('contacts.importWizard.supported')}{' '}
+              <span className="text-foreground">
+                {CONTACT_FIELDS.map((f) => t(f.key === 'tags' ? 'contacts.tags' : f.label)).join(dir === 'rtl' ? '، ' : ', ')}
+              </span>
             </p>
           </div>
         )}
@@ -214,6 +225,7 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
               <span className="truncate flex-1" dir="auto">{file?.name}</span>
               <span className="text-xs">{t('contacts.importWizard.rows', { count: rows.length })}</span>
             </div>
+            {readAs}
             <ScrollArea className="max-h-[300px] pe-3">
               <div className="space-y-2">
                 {headers.map((h) => (
@@ -251,6 +263,7 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
                 )}
               </div>
             </div>
+            {readAs}
             {previewBuild.refused.length > 0 && (
               <div className="rounded-md border border-destructive/30 bg-destructive/5 p-2.5 text-xs">
                 <p className="flex items-start gap-1.5 text-foreground">
@@ -336,6 +349,7 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
           </div>
         )}
 
+        {whyOff && <p id="import-why-off" role="status" className="text-xs text-muted-foreground text-end">{whyOff}</p>}
         <div className="flex justify-between pt-2">
           {step !== 'upload' && step !== 'done' && (
             <Button variant="outline" onClick={() => setStep(step === 'preview' ? 'map' : 'upload')}>
@@ -344,12 +358,12 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
           )}
           <div className="flex-1" />
           {step === 'map' && (
-            <Button onClick={() => setStep('preview')}>
+            <Button onClick={() => setStep('preview')} disabled={!identified} aria-describedby={whyOff ? 'import-why-off' : undefined}>
               {t('contacts.importWizard.stepPreview')} <ChevronRight className="w-4 h-4 ms-1 rtl:rotate-180" />
             </Button>
           )}
           {step === 'preview' && (
-            <Button onClick={handleImport} disabled={importing || !previewBuild?.contacts.length}>
+            <Button onClick={handleImport} disabled={importing || !previewBuild?.contacts.length} aria-describedby={whyOff ? 'import-why-off' : undefined}>
               {importing ? <><Loader2 className="w-4 h-4 me-1.5 animate-spin" />{t('contacts.importWizard.importing')}</> : t('contacts.importWizard.importCount', { count: previewBuild?.contacts.length ?? 0 })}
             </Button>
           )}

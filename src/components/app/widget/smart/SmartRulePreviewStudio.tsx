@@ -43,6 +43,8 @@ export interface SmartRulePreviewStudioProps {
   brandName: string;
   /** The team visitors see (previewTeam.ts): the launcher's agent face and the stack, as the Appearance preview's. */
   teamMembers?: WidgetLivePreviewProps['teamMembers'];
+  /** The platform's credit as visitors see it (null: none), as the Appearance preview's. */
+  poweredBy?: WidgetLivePreviewProps['poweredBy'];
   locale: string;
   locales: string[];
   localeLabels: Record<string, string>;
@@ -59,7 +61,7 @@ const TIMELINE: SmartPreviewPhase[] = [
 ];
 
 export function SmartRulePreviewStudio({
-  draft, settings, brandName, teamMembers, locale, locales, localeLabels, kbArticles, kbCategories,
+  draft, settings, brandName, teamMembers, poweredBy, locale, locales, localeLabels, kbArticles, kbCategories,
 }: SmartRulePreviewStudioProps) {
   const { t, dir } = useTranslation();
 
@@ -514,6 +516,7 @@ export function SmartRulePreviewStudio({
             settings={previewSettings}
             workspaceName={brandName}
             platformName={brandName}
+            poweredBy={poweredBy}
             teamMembers={teamMembers}
             view={mode === 'chat_message' ? 'chat' : 'home'}
             kbArticles={kbArticles}

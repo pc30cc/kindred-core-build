@@ -172,7 +172,7 @@ import { locksEnabled } from '../services/billing/locks/state.js';
 import { enforceMaxVisitorsLimitIfNewThisMonth } from '../services/billing/visitorLimit.js';
 import { recordVisitorPageView } from '../services/webAnalytics/pageViews.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
-import { workspaceChatTemplate } from '../services/widget/configSnapshot.js';
+import { visitorWidgetLocale, workspaceChatTemplate } from '../services/widget/configSnapshot.js';
 import { widgetPlanDenied, WIDGET_PLAN_CHAT } from '../services/widget/planGate.js';
 import { smartRuleOpening } from '../services/widget/smartOpening.js';
 import { trackedLabel, trackedPage, trackedReferrer, trackedVisitorId, trackingAllowed, trackingPrivacyOf } from '../services/widget/trackingPrivacy.js';
@@ -2079,7 +2079,7 @@ function runAiAfterVisitorMessage(
     conversationId: string;
     visitorMessageId: string;
     question: string;
-    locale?: string;
+    shownLocale?: string | null;
     pageContext?: Parameters<typeof maybeRunAiAssistantAfterVisitorMessage>[1]['pageContext'];
     nudgeContext?: Parameters<typeof maybeRunAiAssistantAfterVisitorMessage>[1]['nudgeContext'];
     logTag: string;
@@ -2090,7 +2090,7 @@ function runAiAfterVisitorMessage(
     conversationId: input.conversationId,
     visitorMessageId: input.visitorMessageId,
     question: input.question,
-    locale: input.locale,
+    shownLocale: input.shownLocale,
     pageContext: input.pageContext,
     nudgeContext: input.nudgeContext,
   })
@@ -3024,7 +3024,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
         conversationId: convId,
         visitorMessageId: insertedMsg.id,
         question: messageBody,
-        locale: (req.body && (req.body.locale as string)) || undefined,
+        shownLocale: await visitorWidgetLocale(config, workspaceId, req.headers['accept-language']),
         pageContext: pageContext || undefined,
         nudgeContext: nudgeContext || undefined,
         logTag: 'widget-message',
@@ -4355,7 +4355,7 @@ async function priorOfflineCapture(
 async function appendAwayMessage(
   config: ServerConfig,
   supabase: ReturnType<typeof getServiceClient>,
-  input: { workspaceId: string; conversationId: string; message: string; clientMessageId: string; visitorId: string; name: string | null; email: string | null; phone: string | null; departmentId: string | null; locale?: string },
+  input: { workspaceId: string; conversationId: string; message: string; clientMessageId: string; visitorId: string; name: string | null; email: string | null; phone: string | null; departmentId: string | null; shownLocale: string | null },
 ): Promise<{ messageId: string } | null> {
   const findPrior = async () => {
     const { data } = await supabase
@@ -4441,7 +4441,7 @@ async function appendAwayMessage(
       conversationId: input.conversationId,
       visitorMessageId: row.id as string,
       question: input.message,
-      locale: input.locale,
+      shownLocale: input.shownLocale,
       logTag: 'offline-messages',
     });
   }
@@ -4548,7 +4548,7 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
         email: email ? email.trim().toLowerCase() : null,
         phone: normalizeVisitorPhone(phone),
         departmentId,
-        locale: locale || undefined,
+        shownLocale: locale || await visitorWidgetLocale(config, workspace_id, req.headers['accept-language']),
       });
       if (!appended) return res.status(500).json({ error: 'capture_failed' });
       return res.json({

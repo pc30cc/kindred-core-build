@@ -41,7 +41,7 @@ vi.mock('../../../server/supabase.js', () => ({
   }),
 }));
 
-const { operatorFallbackLocale, operatorLocales, operatorLocale, operatorLocaleFrom, __resetOperatorLocaleCache } = await import(
+const { operatorFallbackLocale, operatorLocales, operatorLocale, operatorLocaleFrom, operatorLocaleOf, __resetOperatorLocaleCache } = await import(
   '../../../server/services/operatorLocale.js'
 );
 const { __resetPlatformRegionCache } = await import('../../../server/services/platformRegion.js');
@@ -183,6 +183,24 @@ describe('a language the platform does not offer is not the operator\'s', () => 
       { id: 'u-fa', preferred_locale: 'fa-IR' },
     ];
     expect(Object.fromEntries(await operatorLocales(CONFIG, ['u-en', 'u-fa']))).toEqual({ 'u-en': 'tr', 'u-fa': 'fa' });
+  });
+
+  it('a person who chose nothing reads the language they signed up in; a choice wins, and only an offered one counts', async () => {
+    platform({ region_mode: 'multi', active_locales: ['en', 'tr'], default_locale: 'en' });
+    db.profiles = [
+      { id: 'u-signup', preferred_locale: null, signup_locale: 'tr' },
+      { id: 'u-chose', preferred_locale: 'en', signup_locale: 'tr' },
+      { id: 'u-old', preferred_locale: 'fa', signup_locale: 'tr-TR' },
+      { id: 'u-none', preferred_locale: null, signup_locale: 'fa' },
+    ];
+    expect(Object.fromEntries(await operatorLocales(CONFIG, db.profiles.map((p) => String(p.id))))).toEqual({
+      'u-signup': 'tr', 'u-chose': 'en', 'u-old': 'tr', 'u-none': 'en',
+    });
+    expect(await operatorLocaleOf(CONFIG, { preferred_locale: null, signup_locale: 'tr' })).toBe('tr');
+    __resetOperatorLocaleCache();
+    __resetPlatformRegionCache();
+    platform({ region_mode: 'iran', active_locales: null, default_locale: 'fa' });
+    expect(await operatorLocaleOf(CONFIG, { preferred_locale: null, signup_locale: 'tr' })).toBe('fa');
   });
 
   it('operatorLocaleFrom: the same rule for a reader that has the profile already (push, the email dispatcher)', async () => {

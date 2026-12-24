@@ -35,13 +35,14 @@ export interface SmartRulesTabProps {
   brandName?: string;
   /** The team visitors see (previewTeam.ts), for the studio's launcher and stack. */
   teamMembers?: SmartRulePreviewStudioProps['teamMembers'];
+  poweredBy?: SmartRulePreviewStudioProps['poweredBy'];
   studioKbArticles?: { title: string; excerpt?: string | null; content?: string | null }[];
   studioKbCategories?: { name: string; description?: string | null }[];
 }
 
 export function SmartRulesTab({
   workspaceId, masterEnabled, onToggleMaster, locale, locales, localeLabels,
-  kbArticles, previewSettings, brandName, teamMembers,
+  kbArticles, previewSettings, brandName, teamMembers, poweredBy,
   studioKbArticles, studioKbCategories,
 }: SmartRulesTabProps) {
   const { t, dir } = useTranslation();
@@ -100,6 +101,7 @@ export function SmartRulesTab({
               settings={previewSettings}
               brandName={brandName || ''}
               teamMembers={teamMembers}
+              poweredBy={poweredBy}
               locale={locale}
               locales={locales}
               localeLabels={localeLabels}

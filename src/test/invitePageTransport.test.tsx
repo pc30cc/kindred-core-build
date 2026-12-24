@@ -26,12 +26,16 @@ vi.mock('react-router-dom', () => ({ useNavigate: () => navigate }));
 // The page was localized after this file was written, so `t: (k) => k` left
 // the buttons labelled "invite.sendCode" and the queries below — which look
 // for the words a user reads — found nothing.
+const { suggestLocale } = vi.hoisted(() => ({ suggestLocale: () => {} }));
+// Its rule needs the platform's settings; src/test/invitePageLanguage.test.tsx covers it.
+vi.mock('@/components/auth/LanguageSelector', () => ({ LanguageSelector: () => null }));
 vi.mock('@/i18n', async () => {
   const en = (await import('@/i18n/locales/en')).default as Record<string, unknown>;
   const at = (path: string) =>
     path.split('.').reduce<any>((acc, part) => (acc == null ? undefined : acc[part]), en);
   return {
-    useTranslation: () => ({
+    useI18n: () => ({
+      suggestLocale,
       locale: 'en' as const,
       dir: 'ltr' as const,
       setLocale: () => {},

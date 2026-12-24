@@ -184,6 +184,10 @@ describe('chat header design contract', () => {
 
   it('locks the design header box', () => {
     expect(PRES_CSS).toMatch(/\.wy-head-chat\s*\{[^}]*padding:\s*16px/);
+    // The close button (12px from the end, 40px wide) has its own room; a longer language takes two lines.
+    expect(PRES_CSS).toMatch(/\.wy-head-chat\s*\{[^}]*padding-inline-end:\s*60px/);
+    expect(PRES_CSS).toMatch(/\.wy-head-article\s*\{[^}]*padding-inline-end:\s*60px/);
+    expect(PRES_CSS).toMatch(/\.wy-head-chat \.wy-head-sub\s*\{[^}]*white-space:\s*normal/);
     expect(PRES_CSS).not.toMatch(/\.wy-head-chat\s*\{[^}]*height:\s*68px/);
     expect(PRES_CSS).not.toMatch(/\.wy-head-chat\s*\{[^}]*border-bottom/);
     expect(PRES_CSS).toMatch(/\.wy-head-chat \.wy-back\s*\{[^}]*padding:\s*4px/);

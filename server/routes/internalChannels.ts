@@ -265,10 +265,6 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
       });
     }
 
-    if (updates.length) {
-      await updateIntegration(config, integration.id, { last_inbound_at: new Date().toISOString() });
-    }
-
     // The customer's messages are safe by now. A receipt the database did not
     // take is not: answered with an error, Meta sends the body again. What was
     // saved is left as it is then (a known message, a repeated receipt).
@@ -1723,7 +1719,7 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
       case 'media_fetch': {
         const messageId = String(operation.request.message_id ?? '');
         if (messageId && Array.isArray(payload.outcomes)) {
-          await recordMediaOutcomes(config, messageId, payload.outcomes as TelegramMediaOutcome[]);
+          await recordMediaOutcomes(config, messageId, payload.outcomes as TelegramMediaOutcome[], operation.workspace_id);
         }
         await completeOperation(config, operation.id, { status: 'succeeded', result: {} });
         return res.json({ ok: true });
@@ -1789,7 +1785,7 @@ async function applyOperationFailure(
             status: 'failed' as const,
             error: failure.errorCode,
           };
-        })).catch((err: Error) => {
+        }), operation.workspace_id).catch((err: Error) => {
           // The job is over and says so once: its operation is closed anyway.
           console.error('[internal-channels]', err.message);
         });

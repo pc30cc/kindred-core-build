@@ -18,6 +18,7 @@ import { decideStrategy, type StrategyDecision } from './answerStrategy.js';
 import { decideHandoff, resolveHandoffPolicy, resolveMaxAssistAttempts } from './handoffPolicy.js';
 import { isHumanRequest } from './runtimePolicy.js';
 import { detectInputLanguage } from './language.js';
+import { getPlatformAllowedLocales } from '../platformRegion.js';
 import { detectTopics, expandQuery } from './queryExpansion.js';
 import { decideKnowledgeRetrieval, isBusinessEvidenceReason } from './retrievalDecision.js';
 import { isPlainSmallTalk } from './smallTalk.js';
@@ -42,7 +43,7 @@ export async function loadPreviewSources(
     retrievalQuery: expanded,
     expandedQuery: expanded,
     responseLanguage: input.locale,
-    inputLanguage: detectInputLanguage(input.question),
+    inputLanguage: detectInputLanguage(input.question, { allowedLocales: await getPlatformAllowedLocales(config) }),
     limit: 5,
     pageContext: input.pageUrl ? { currentPageUrl: input.pageUrl } : null,
   });

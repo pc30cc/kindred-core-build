@@ -422,6 +422,19 @@ export async function getAccountView(config: ServerConfig, workspaceId: string):
   };
 }
 
+/** Puts the name (and its translations) of the plan `planOf` says beside each row that has one. */
+async function namePlans(config: ServerConfig, rows: LedgerRow[], planOf: (row: LedgerRow) => string | null): Promise<void> {
+  const planIds = [...new Set(rows.map(planOf).filter((id): id is string => Boolean(id)))];
+  if (!planIds.length) return;
+  const { data: plans } = await getServiceClient(config).from('billing_plans').select('id, name, localized').in('id', planIds);
+  const byId = new Map(((plans as Record<string, unknown>[] | null) ?? []).map((p) => [String(p.id), p]));
+  for (const row of rows) {
+    const plan = byId.get(planOf(row) ?? '');
+    row.plan_name = plan ? String(plan.name ?? '') : null;
+    row.plan_localized = plan ? asRecord(plan.localized) : null;
+  }
+}
+
 /** The account's history with who acted and what they wrote: for the Super Admin only. */
 export async function listFullLedger(
   config: ServerConfig,
@@ -448,16 +461,7 @@ export async function listFullLedger(
   if (error) dbError(error, 'ledger read failed');
   const items = ((data as Record<string, unknown>[] | null) ?? []).map(toLedger);
   // The plan each row paid for, by name, so the history says what it was.
-  const planIds = [...new Set(items.map((i) => i.plan_id).filter((id): id is string => Boolean(id)))];
-  if (planIds.length) {
-    const { data: plans } = await getServiceClient(config).from('billing_plans').select('id, name, localized').in('id', planIds);
-    const byId = new Map(((plans as Record<string, unknown>[] | null) ?? []).map((p) => [String(p.id), p]));
-    for (const item of items) {
-      const plan = item.plan_id ? byId.get(item.plan_id) : undefined;
-      item.plan_name = plan ? String(plan.name ?? '') : null;
-      item.plan_localized = plan ? asRecord(plan.localized) : null;
-    }
-  }
+  await namePlans(config, items, (item) => item.plan_id);
   return {
     items,
     total: count ?? 0,
@@ -493,7 +497,11 @@ export async function getFullReceipt(config: ServerConfig, workspaceId: string, 
   if (error) dbError(error, 'receipt read failed');
   if (!data) return null;
   const row = toLedger(data as Record<string, unknown>);
-  return row.receipt_number ? row : null;
+  if (!row.receipt_number) return null;
+  // A payment made for a plan is booked as money in; the plan is what it was opened for.
+  const paidFor = row.description.plan_id;
+  await namePlans(config, [row], () => row.plan_id ?? (typeof paidFor === 'string' ? paidFor : null));
+  return row;
 }
 
 // ─── Gateway attempts ──────────────────────────────────────────────────────

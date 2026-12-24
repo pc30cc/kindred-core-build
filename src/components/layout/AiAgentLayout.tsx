@@ -189,7 +189,7 @@ export function AiAgentLayout() {
                     </span>
                     <span className="min-w-0">
                       <span className="block truncate">{t(section.label)}</span>
-                      <span data-section-nav-desc className="hidden truncate text-[11px] font-normal text-muted-foreground lg:block">
+                      <span data-section-nav-desc className="hidden text-[11px] font-normal leading-snug text-muted-foreground lg:line-clamp-2">
                         {t(section.desc)}
                       </span>
                     </span>

@@ -44,7 +44,7 @@ export interface PlatformAiAgentSettings {
 export interface PlatformAiProactiveStats {
   workspacesUsing: number;
   counters: { shown: number; dismissed: number; cta_clicked: number; widget_opened: number; conversation_started: number };
-  aiUsage: { costUsd: number; chargeIrr: number; runs: number };
+  aiUsage: { costUsd: number; chargeIrr: number; chargeUsd?: number | null; runs: number };
   last24h: {
     evaluated: number; suppressed: number; shown: number;
     timeout: number; invalid_response: number; billing_denied: number; provider_unavailable: number;

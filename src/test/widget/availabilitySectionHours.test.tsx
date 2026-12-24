@@ -210,11 +210,11 @@ describe('the chat business hours editor', () => {
     const { view } = mount({ enabled: false, timezone: 'UTC', schedule: [] });
     expect(view.container.querySelectorAll('[data-hours-day] input[type="time"]').length).toBe(0);
     for (const b of within(view.container).getAllByRole('button', { name: /Add interval/ })) expect((b as HTMLButtonElement).disabled).toBe(true);
-    expect(view.container.querySelector('[data-hours-timezone]')!.textContent).toContain('(UTC+3:30)');
+    expect(view.container.querySelector('[data-hours-timezone]')!.textContent).toContain('UTC+03:30');
     cleanup();
     // Hours on (or a schedule) and no zone stored: what the server uses, UTC.
     const legacy = mount({ enabled: true, weekly: { mon: [{ from: '09:00', to: '17:00' }] } });
-    expect(legacy.view.container.querySelector('[data-hours-timezone]')!.textContent).toContain('(UTC)');
+    expect(legacy.view.container.querySelector('[data-hours-timezone]')!.textContent).toMatch(/UTC$/);
   });
 
   it('turning the hours on with no interval starts the edition\'s working week (Iran: Saturday to Wednesday, Tehran), saved at once', () => {

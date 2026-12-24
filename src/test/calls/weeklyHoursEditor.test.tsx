@@ -64,21 +64,28 @@ describe('WeeklyHoursEditor', () => {
     }
   });
 
-  it('a zone outside the short list is shown and offered', async () => {
+  it('offers every zone, found by its city, the browser\'s first, and no two rows read the same', async () => {
     const { view } = mount();
-    const trigger = view.container.querySelector<HTMLElement>('[data-hours-timezone]')!;
-    // Its name in the page's language and its offset (Brazil keeps UTC-3 all year).
-    expect(trigger.textContent).toContain('(UTC-3)');
-    fireEvent.keyDown(trigger, { key: 'Enter' });
+    const trigger = within(view.container.querySelector<HTMLElement>('[data-hours-timezone]')!).getByRole('button');
+    // Its name in the page's language, its id and its offset (Brazil keeps UTC-3 all year).
+    expect(trigger.textContent).toMatch(/Brasilia.*America\/Sao_Paulo.*UTC-03:00/);
+    fireEvent.click(trigger);
+    const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const options = await screen.findAllByRole('option');
-    expect(options).toHaveLength(14);
-    expect(options[13].textContent).toContain('(UTC-3)');
+    expect(options[0].textContent).toContain(own);
+    const all = options.filter((o) => (o.getAttribute('data-value') || '').startsWith('a-')).map((o) => o.textContent);
+    expect(all.length).toBeGreaterThan(300);
+    expect(new Set(all).size).toBe(all.length);
+    for (const city of ['Toronto', 'Cairo', 'Paris']) {
+      fireEvent.change(screen.getByTestId('timezone-search'), { target: { value: city } });
+      expect(screen.getAllByRole('option')[0].textContent).toContain(city);
+    }
   });
 
   it('choosing a zone writes it', async () => {
     const { onChange, view } = mount();
-    fireEvent.keyDown(view.container.querySelector<HTMLElement>('[data-hours-timezone]')!, { key: 'Enter' });
-    fireEvent.click((await screen.findAllByRole('option')).find((o) => (o.textContent || '').includes('UTC+3:30'))!);
+    fireEvent.click(within(view.container.querySelector<HTMLElement>('[data-hours-timezone]')!).getByRole('button'));
+    fireEvent.click((await screen.findAllByRole('option')).find((o) => (o.textContent || '').includes('UTC+03:30'))!);
     expect(onChange).toHaveBeenCalledWith({ ...HOURS, timezone: 'Asia/Tehran' });
   });
 

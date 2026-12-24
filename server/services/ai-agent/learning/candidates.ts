@@ -17,7 +17,8 @@ import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { isConversationSpam } from '../spamGuard.js';
 import { isAiAgentMessage, isHumanOperatorMessage } from '../handoffState.js';
-import { detectInputLanguageDetailed } from '../language.js';
+import { detectInputLanguage } from '../language.js';
+import { getPlatformAllowedLocales } from '../../platformRegion.js';
 import { normalizeQuestion } from './normalize.js';
 import { isAnswerLearnable, isQuestionLearnable } from './safety.js';
 import { cutText } from '../../../../shared/cutText.js';
@@ -124,7 +125,7 @@ export async function maybeCreateLearningCandidateFromOperatorReply(
     if (!aiSignalled) return { created: false, reason: 'no_ai_failure_signal' };
 
     // 6. Locale & dedupe.
-    const detected = detectInputLanguageDetailed(visitorBody).language;
+    const detected = detectInputLanguage(visitorBody, { allowedLocales: await getPlatformAllowedLocales(config) });
     const locale = detected !== 'unknown' ? detected : null;
     const normalized = normalizeQuestion(visitorBody);
     if (!normalized) return { created: false, reason: 'normalize_empty' };

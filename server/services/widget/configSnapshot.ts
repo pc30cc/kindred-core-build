@@ -975,6 +975,40 @@ export function preferredPlatformLocale(header: unknown, platformLocales: readon
   return '';
 }
 
+/** A visitor's language, never past the platform's: its base tag when offered, else the platform's first. */
+const clampToPlatform = (loc: string | null | undefined, platformLocales: readonly string[]): string => {
+  const base = String(loc || '').toLowerCase().split('-')[0];
+  return base && platformLocales.includes(base) ? base : platformLocales[0] || 'en';
+};
+
+/**
+ * The language a visitor's widget speaks: the workspace's own choice, else
+ * ('auto', the default) the visitor's browser language when the platform
+ * offers it, else the workspace's.
+ */
+export function widgetLocaleFor(
+  ws: { widget_language?: string | null; locale?: string | null },
+  acceptLanguage: unknown,
+  platformLocales: readonly string[],
+): string {
+  const auto = !ws.widget_language || ws.widget_language === 'auto';
+  return clampToPlatform(auto ? preferredPlatformLocale(acceptLanguage, platformLocales) || ws.locale : ws.widget_language, platformLocales);
+}
+
+/** widgetLocaleFor a request of the widget, from the cached snapshot; null when the settings cannot be read. */
+export async function visitorWidgetLocale(
+  config: ServerConfig, workspaceId: string, acceptLanguage: unknown,
+): Promise<string | null> {
+  try {
+    const [snap, platformLocales] = await Promise.all([
+      getWorkspaceWidgetSnapshot(config, workspaceId), getPlatformAllowedLocales(config),
+    ]);
+    return snap.settings ? widgetLocaleFor(snap.settings, acceptLanguage, platformLocales) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * resolveEffectiveChatTemplate for a workspace, from the cached snapshots (no
  * query on a hit): what the server reads before serving or writing anything
@@ -1234,19 +1268,10 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   const preChat = buildPreChatConfig(platform.preChatPolicy, snap.preChatFlags || []);
   // Platform region lock — a single-language deployment must serve the
   // widget only in that language, whatever the workspace row still holds.
-  const clampLoc = (loc: string | null | undefined, fallbackToFirst = true) => {
-    const base = String(loc || '').toLowerCase().split('-')[0];
-    if (base && platformLocales.includes(base)) return base;
-    return fallbackToFirst ? (platformLocales[0] || 'en') : '';
-  };
-  // 'auto' (the default): the visitor's browser language when the platform
-  // offers it, else the workspace's language. Every server-side text of the
-  // payload (availability labels, the welcome, the team's names) follows it.
-  const autoLanguage = !ws.widget_language || ws.widget_language === 'auto';
-  const browserLocale = autoLanguage ? preferredPlatformLocale(req?.headers?.['accept-language'], platformLocales) : '';
-  const effectiveLocale = clampLoc(
-    !autoLanguage ? ws.widget_language : browserLocale || ws.locale,
-  );
+  // Every server-side text of the payload (availability labels, the welcome,
+  // the team's names) follows it, and so does the AI when a message does not
+  // say its language (visitorWidgetLocale).
+  const effectiveLocale = widgetLocaleFor(ws, req?.headers?.['accept-language'], platformLocales);
   // Online operators first so the stack leads with available staff; a member
   // without a name of their own is the widget's word for an operator, in
   // the language the widget speaks (`locale`; a `widgetLanguage` that names
@@ -1260,7 +1285,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     platformLocales.length === 1
       ? platformLocales[0]
       : ws.widget_language && ws.widget_language !== 'auto'
-        ? clampLoc(ws.widget_language)
+        ? effectiveLocale
         : 'auto';
   // A content-hashed name is its own version (no query); an unhashed
   // fallback name keeps ?v=<loaderVersion> (see widgetAssetUrl).

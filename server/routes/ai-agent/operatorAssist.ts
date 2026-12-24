@@ -328,7 +328,7 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
     responseLocale = requested;
   } else {
     const visitorTexts = trimmed.filter((m) => e7_isVisitorMessage(m)).map((m) => m.body);
-    responseLocale = (await visitorReplyLocale(config, workspaceId, visitorTexts, allowed)).locale;
+    responseLocale = (await visitorReplyLocale(config, workspaceId, visitorTexts, allowed, conversationId)).locale;
   }
 
   const safetyNotes: string[] = [];

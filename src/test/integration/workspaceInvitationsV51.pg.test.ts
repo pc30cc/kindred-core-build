@@ -494,7 +494,7 @@ suite('Workspace Invitations v5.1 — canonical API on real PostgreSQL', () => {
 
   it('CASE 4 — a token in the query string is refused, and preview requires the right purpose', async () => {
     const owner = await makeOwner(`owner4.${Date.now()}@example.test`);
-    const created = await call('POST', '/api/workspace-invitations', { cookie: owner.cookie, body: invitePayload(owner.workspaceId) });
+    const created = await call('POST', '/api/workspace-invitations', { cookie: owner.cookie, body: { ...invitePayload(owner.workspaceId), locale: 'tr' } });
     const token = tokenFromManualLink(created.json.manualLink);
 
     const inUrl = await call('POST', `/api/workspace-invitations/preview?token=${token}`, { body: { requestId: rid(), token, purpose: 'manual_handoff' } });
@@ -506,6 +506,8 @@ suite('Workspace Invitations v5.1 — canonical API on real PostgreSQL', () => {
     const ok = await call('POST', '/api/workspace-invitations/preview', { body: { requestId: rid(), token, purpose: 'manual_handoff' } });
     expect(ok.status).toBe(200);
     expect(ok.json.preview.workspace_id).toBe(owner.workspaceId);
+    // The language it was written in, for the page it opens.
+    expect(ok.json.locale).toBe('tr');
     expect(JSON.stringify(ok.json.preview)).not.toContain(token);
   }, 60_000);
 

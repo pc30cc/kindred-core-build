@@ -141,13 +141,13 @@ function WebAnalyticsInner({ workspaceId, subsectionKey }: { workspaceId: string
 
   return (
     <div className="flex flex-col gap-4">
-      <div data-page-toolbar className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+      <div data-page-toolbar className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <p className="text-xs text-muted-foreground">{t('seo.webAnalytics.dataSourceNote')}</p>
           <LiveVisitorsBadge workspaceId={workspaceId} />
         </div>
         <Select value={preset} onValueChange={(v) => setPreset(v as RangePreset)}>
-          <SelectTrigger className="h-8 w-[160px] text-xs"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="h-8 w-[160px] shrink-0 text-xs"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="7d">{t('seo.webAnalytics.range.last7')}</SelectItem>
             <SelectItem value="28d">{t('seo.webAnalytics.range.last28')}</SelectItem>

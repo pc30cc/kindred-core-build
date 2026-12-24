@@ -255,10 +255,16 @@ suite('331, 331b, 412 — Super Admin → Database (the whole chain, the real ro
     await db.query(`UPDATE platform_support_settings SET enabled = true, workspace_id = $1`, [wsB]);
     await db.query(`UPDATE billing_gateways SET is_active = true, config = '{"merchant":"m"}' WHERE provider_name = 'zarinpal'`);
     await db.query(`UPDATE widget_platform_settings SET alert_webhook_url = 'https://hooks.test', alert_webhook_secret = 's'`);
+    // What an AI price is counted with: the rate card, the exchange rate, the multiplier.
+    await db.query(`UPDATE ai_exchange_rates SET effective_to = now() + interval '1 second' WHERE effective_to IS NULL AND from_currency = 'USD' AND to_currency = 'IRR'`);
+    await db.query(`INSERT INTO ai_exchange_rates (from_currency, to_currency, rate, version, effective_from) VALUES ('USD', 'IRR', 987654, 90, now() + interval '1 second')`);
+    await db.query(`UPDATE ai_sell_policies SET effective_to = now() + interval '1 second' WHERE effective_to IS NULL AND scope = 'GLOBAL'`);
+    await db.query(`INSERT INTO ai_sell_policies (multiplier, version, effective_from) VALUES (3.5, 90, now() + interval '1 second')`);
+    await db.query(`INSERT INTO ai_sell_policies (scope, workspace_id, multiplier) VALUES ('WORKSPACE', $1, 2)`, [wsA]);
     const { rows: [{ r }] } = await db.query(`SELECT public.admin_purge_database($1, 'full') AS r`, [admin]);
     expect(r).toMatchObject({ scope: 'full', rows_deleted: { workspaces: 2, billing_account_payments: 1 } });
     const after = await contents(db);
-    for (const t of [...shipped.filter((x) => before[x] && !['platform_settings', 'billing_gateways', 'widget_platform_settings'].includes(x)),
+    for (const t of [...shipped.filter((x) => before[x] && !['platform_settings', 'billing_gateways', 'widget_platform_settings', 'ai_exchange_rates', 'ai_sell_policies'].includes(x)),
       'profiles', 'user_roles', 'user_email_notification_prefs', '_schema_migrations', 'backup_runs',
       'observability_ticker_lease', 'ai_billing_recovery_lease', 'realtime_failover_state']) {
       expect(after[t], t).toBe(before[t]);
@@ -270,6 +276,9 @@ suite('331, 331b, 412 — Super Admin → Database (the whole chain, the real ro
     expect((await counts(db)).billing_gateways).toBe(Number(before.billing_gateways.split(' ')[0]));
     expect((await db.query(`SELECT alert_webhook_url, alert_webhook_secret FROM widget_platform_settings`)).rows)
       .toEqual([{ alert_webhook_url: null, alert_webhook_secret: null }]);
+    expect((await db.query(`SELECT rate::float8 AS rate FROM ai_exchange_rates WHERE effective_to IS NULL AND from_currency = 'USD' AND to_currency = 'IRR'`)).rows).toEqual([{ rate: 987654 }]);
+    expect((await db.query(`SELECT multiplier::float8 AS multiplier FROM ai_sell_policies WHERE effective_to IS NULL AND scope = 'GLOBAL'`)).rows).toEqual([{ multiplier: 3.5 }]);
+    expect((await db.query(`SELECT 1 FROM ai_sell_policies WHERE scope = 'WORKSPACE'`)).rows).toEqual([]);
     // Nothing else is left.
     expect(Object.keys(after).filter((t) => !shipped.includes(t)).sort()).toEqual([
       '_schema_migrations', 'ai_billing_recovery_lease', 'backup_runs', 'billing_account_cards', 'billing_ledger_archive',

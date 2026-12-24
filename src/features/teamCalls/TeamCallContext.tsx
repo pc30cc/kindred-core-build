@@ -400,10 +400,20 @@ export function TeamCallProvider({
     const channel = `ws:${workspaceId}:user:${userId}`;
     // Polling / disabled: nothing to listen to; a call this member places is
     // still followed by its own reads.
+    let wasDown = false;
     return keepSubscribed(workspaceId, channel, {
       onEvent: (payload) => onEventRef.current(payload as unknown as TeamCallEvent),
+      onStatus: (status) => {
+        if (status === 'closed' || status === 'error') {
+          wasDown = true;
+        } else if (status === 'open' && wasDown) {
+          // What colleagues wrote while the connection was down.
+          wasDown = false;
+          void queryClient?.invalidateQueries({ queryKey: ['team-chat', 'colleagues', workspaceId] });
+        }
+      },
     }, { vendors: ['centrifugo', 'supabase'] });
-  }, [workspaceId, userId, listen]);
+  }, [workspaceId, userId, listen, queryClient]);
 
   // ─── Reads while a call rings or is on ───
   const phase = session?.phase;

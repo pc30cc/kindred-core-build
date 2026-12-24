@@ -1008,6 +1008,12 @@ describe('the team chat on the member\'s channel', () => {
     // Nothing rings or is read from the calls API for it.
     expect(h.requests).toHaveLength(0);
     expect(sound.startRingtone).not.toHaveBeenCalled();
+    // What was written while the connection was down is read when it is back.
+    invalidate.mockClear();
+    act(() => { h.channels.get(CHANNEL)!.onStatus?.('open'); });
+    expect(invalidate).not.toHaveBeenCalled();
+    act(() => { h.channels.get(CHANNEL)!.onStatus?.('error'); h.channels.get(CHANNEL)!.onStatus?.('open'); });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['team-chat', 'colleagues', 'ws-1'] });
   });
 
   it('is harmless in a shell without a query client', async () => {

@@ -10,10 +10,11 @@
  * It rings the chime and shows the sender's name with "Open" (a browser
  * notification while the tab is not being looked at, as an assignment does,
  * operatorAssignmentAlert.ts), never the words of the message. Nothing for
- * the person's own messages, for the thread this tab has open, for a message
- * already read elsewhere, or for a colleague call's line (the call has its
- * own notices). The preferences decide as for an assignment: "disable all",
- * quiet hours, the team chat's switch and, for the sound, "play a sound".
+ * the person's own messages, for the thread they are looking at, for a
+ * message already read elsewhere, or for a colleague call's line (the call has
+ * its own notices). A thread left open in a tab nobody looks at still rings.
+ * The preferences decide as for an assignment: "disable all", quiet hours, the
+ * team chat's switch and, for the sound, "play a sound".
  */
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -39,6 +40,8 @@ export function setOpenTeamThread(peerId: string | null): void {
   openPeer = peerId;
 }
 
+const isLookedAt = (peerId: string) => peerId === openPeer && isBeingWatched();
+
 export function useTeamChatAlerts(options: {
   workspaceId: string | undefined;
   viewerId: string | undefined;
@@ -56,14 +59,14 @@ export function useTeamChatAlerts(options: {
       const { workspace_id, sender_id: senderId, recipient_id: recipientId } = (evt as CustomEvent<TeamMessageEventDetail>).detail ?? {};
       const { workspaceId, viewerId } = latest.current;
       if (!workspaceId || !viewerId || workspace_id !== workspaceId) return;
-      if (!senderId || senderId === viewerId || recipientId !== viewerId || senderId === openPeer) return;
+      if (!senderId || senderId === viewerId || recipientId !== viewerId || isLookedAt(senderId)) return;
       const prefs = qc.getQueryData<{ prefs: NotificationPrefs }>(['notification-prefs'])?.prefs ?? null;
       if (!assignmentAlertAllowed(prefs, new Date(), 'push_team_chat')) return;
 
       // The same read the menu's mark is waiting for.
       const directory = await qc.fetchQuery(colleaguesQuery(workspaceId)).catch(() => null);
       const sender = directory?.colleagues.find((c) => c.user_id === senderId);
-      if (!sender || !sender.unread || sender.last_message?.call || senderId === openPeer) return;
+      if (!sender || !sender.unread || sender.last_message?.call || isLookedAt(senderId)) return;
       // Another workspace was opened meanwhile.
       if (latest.current.workspaceId !== workspaceId) return;
 
@@ -82,6 +85,8 @@ export function useTeamChatAlerts(options: {
           // Fall through to the toast: some browsers throw instead of no-op.
         }
       }
+      // The open thread shows the message itself.
+      if (senderId === openPeer) return;
       toast(name, { id: `team-${senderId}`, description: body, action: { label: openLabel, onClick: open }, duration: 10_000 });
     };
     const listener = (evt: Event) => { void onMessage(evt); };

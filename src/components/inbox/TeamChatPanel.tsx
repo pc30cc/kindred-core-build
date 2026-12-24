@@ -34,6 +34,7 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { PreviewWords } from '@/components/inbox/PreviewWords';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
+import { searchable, textMatcher } from '@/lib/searchText';
 import { setOpenTeamThread } from '@/features/notifications/teamChatAlert';
 import { useTeamPresence, presenceMap } from '@/hooks/useTeamPresence';
 import { PRESENCE_DOT_CLASS, presenceHintKey, presenceLabelKey, presenceLabelOf, presenceStateOf } from '@/lib/presenceState';
@@ -136,10 +137,9 @@ export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
   const messages = threadData?.messages ?? [];
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return colleagues;
-    return colleagues.filter(c =>
-      (c.full_name || '').toLowerCase().includes(q) || (c.email || '').toLowerCase().includes(q));
+    if (!search.trim()) return colleagues;
+    const inText = textMatcher(search);
+    return colleagues.filter(c => [c.full_name, c.email].some(v => !!v && inText(searchable(v))));
   }, [colleagues, search]);
 
   useEffect(() => {

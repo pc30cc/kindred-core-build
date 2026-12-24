@@ -88,6 +88,14 @@ describe('a colleague\'s message', () => {
     expect(spies.chime).not.toHaveBeenCalled();
   });
 
+  it('the open thread rings while nobody looks at the tab, without a notice over it', async () => {
+    setOpenTeamThread('sara');
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    await hear();
+    expect(spies.chime).toHaveBeenCalledTimes(1);
+    expect(spies.toast).not.toHaveBeenCalled();
+  });
+
   it('follows the notification settings: all off, the team chat off, no sound', async () => {
     const prefs = (p: Record<string, unknown>) => qc.setQueryData(['notification-prefs'], { prefs: p });
     prefs({ disable_all: true });

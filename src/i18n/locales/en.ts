@@ -1447,6 +1447,7 @@ const en = {
     'timeline.method.member_removed': 'The operator left the team',
     'timeline.method.member_suspended': 'The operator was suspended',
     'timeline.method.member_role_changed': 'The operator\'s new role does not receive conversations',
+    'timeline.method.seat_locked': 'The operator\'s seat is paused by the plan',
     'timeline.source.widget': 'Website chat',
     'timeline.source.telegram': 'Telegram',
     'timeline.source.bale': 'Bale',

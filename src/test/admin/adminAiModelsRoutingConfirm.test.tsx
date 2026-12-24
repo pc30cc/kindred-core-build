@@ -3,8 +3,9 @@
  * first, showing the old and the new model's price per 1M tokens and per
  * conversation, and the conversations each Human + AI plan's monthly credit
  * pays for, before and after (design §2.10). Cancel saves nothing; Save
- * sends the new chain. Keeping the default saves without asking. Also the
- * dashboard banner (owner decision 8).
+ * sends the new chain. Keeping the default saves without asking. A save that
+ * left the legacy row behind says so and can be repeated. Also the dashboard
+ * banner (owner decision 8).
  *
  * Radix's Select cannot open in jsdom, so it is replaced by native selects
  * (the same stand-in as brandingDefaultLanguage.test.tsx).
@@ -34,6 +35,7 @@ vi.mock('@/components/ui/select', () => ({
   SelectItem: ({ value }: { value: string }) => <option value={value}>{value}</option>,
 }));
 
+const { toast } = await import('@/hooks/use-toast');
 const { RoutingTab } = await import('@/features/aiModels/RoutingTab');
 const { AiHealthBanner } = await import('@/features/aiModels/AiHealthBanner');
 
@@ -67,13 +69,16 @@ const overview: AiModelsOverview = {
 
 const requests: Array<{ url: string; method: string; body: unknown }> = [];
 let alerts: unknown[] = [];
+let legacyMirror = 'updated';
 
 beforeEach(() => {
   requests.length = 0;
   alerts = [];
+  legacyMirror = 'updated';
+  vi.mocked(toast).mockClear();
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     requests.push({ url, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null });
-    const body = url.endsWith('/alerts') ? { alerts } : { success: true, routing: overview.routing, legacyMirror: 'updated' };
+    const body = url.endsWith('/alerts') ? { alerts } : { success: true, routing: overview.routing, legacyMirror };
     return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
   }));
 });
@@ -140,6 +145,31 @@ describe('changing the default model', () => {
     fireEvent.click(screen.getByRole('button', { name: R.save }));
     await waitFor(() => expect(requests.some((r) => r.method === 'PUT')).toBe(true));
     expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('a save that left the legacy row behind says so, and Save stays open until it went through', async () => {
+    const wide: AiModelsOverview = { ...overview, routing: { ...overview.routing!, failover: { ...overview.routing!.failover, max_attempts: 2 } } };
+    const save = () => screen.getByRole('button', { name: R.save }) as HTMLButtonElement;
+    const puts = () => requests.filter((r) => r.method === 'PUT').length;
+    const { rerender } = wrap(<RoutingTab overview={overview} />);
+    const stored = (value: AiModelsOverview) => rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter><I18nProvider initialLocale="en" initialTranslations={en}><RoutingTab overview={value} /></I18nProvider></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    legacyMirror = 'failed';
+    fireEvent.change(screen.getByLabelText(R.maxAttempts), { target: { value: '2' } });
+    fireEvent.click(save());
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: R.savedNotMirrored, variant: 'destructive' }));
+    stored(wide); // what the panel reads after the save: nothing is unsaved
+    expect(screen.queryByText(R.unsaved)).toBeNull();
+    expect(save().disabled).toBe(false);
+
+    legacyMirror = 'updated';
+    fireEvent.click(save());
+    await waitFor(() => expect(toast).toHaveBeenLastCalledWith({ title: R.saved }));
+    expect(puts()).toBe(2);
+    await waitFor(() => expect(save().disabled).toBe(true));
   });
 
   it('in Persian the plan reads its Persian name and the price Toman', async () => {

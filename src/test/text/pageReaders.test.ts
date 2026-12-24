@@ -31,10 +31,10 @@ describe('ordinary pages', () => {
       h2Count: 2,
       lang: 'fa-ir',
       charset: 'utf-8',
-      wordCount: 39,
+      wordCount: 35, // the comment's four are none
       links: [
         { href: 'https://shop.example.ir/', anchorText: 'خانه', rel: null },
-        { href: 'https://shop.example.ir/shoes?page=2&amp;sort=new', anchorText: 'کفش‌ها', rel: null },
+        { href: 'https://shop.example.ir/shoes?page=2&sort=new', anchorText: 'کفش‌ها', rel: null },
         { href: 'https://shop.example.ir/sale', anchorText: 'حراج ویژه', rel: 'nofollow' },
         { href: 'https://shop.example.ir/contact', anchorText: 'تماس', rel: null },
       ],
@@ -60,7 +60,6 @@ describe('ordinary pages', () => {
       wordCount: 26,
       links: [
         { href: 'https://shop.example.ir/size%20guide', anchorText: 'Size guide', rel: 'noopener nofollow' },
-        { href: 'https://shop.example.ir/hidden', anchorText: 'Hidden', rel: null },
       ],
       images: [],
       hasOpenGraph: false,
@@ -77,7 +76,7 @@ describe('ordinary pages', () => {
       text: '<!DOCTYPE html> کفش ورزشی مردانه & زنانه <!-- منوی بالا --> کفش ورزشی ویژگی‌ها وزن کم و زیره‌ی نرم؛ قیمت < ۲ میلیون تومان. ارسال یک دو',
       locale: 'fa-ir',
       links: [
-        'https://shop.example.ir/', 'https://shop.example.ir/shoes?page=2&amp;sort=new',
+        'https://shop.example.ir/', 'https://shop.example.ir/shoes?page=2&sort=new',
         'https://shop.example.ir/sale', 'https://shop.example.ir/contact',
       ],
     });
@@ -86,14 +85,14 @@ describe('ordinary pages', () => {
       title: 'Running shoes',
       text: 'Running shoes All running shoes Sizes 5 < 12, and 3 <> 4. "Quoted" & it\'s fine. Two lines Size guide No Empty Bad',
       locale: 'en-gb',
-      links: ['https://shop.example.ir/size%20guide', 'https://shop.example.ir/hidden'],
+      links: ['https://shop.example.ir/size%20guide'],
     });
   });
 
   it('the knowledge base builder reads the same page', () => {
     const page = pageText(ENGLISH_PAGE);
     expect(page.title).toBe('Running  shoes');
-    expect(page.links).toEqual(['/size guide', 'javascript:void(0)', 'http://[bad', '/hidden']);
+    expect(page.links).toEqual(['/size guide', 'javascript:void(0)', 'http://[bad']);
     expect(page.text).toBe('Running shoes All running shoes Sizes 5 4. "Quoted" &amp; it&#39;s fine. Two lines Size guide No Empty Bad Hidden Aside text');
   });
 
@@ -108,14 +107,29 @@ describe('ordinary pages', () => {
     expect(pageText(page)).toEqual({ title: '', text: 'یک متن', links: ['/one'] });
   });
 
+  it('a page a minifier took the quotes from', () => {
+    const page = '<html lang=tr><!-- <title>Eski</title> <a href=/old>x</a> --><title>Bir</title><script>x = \'<a href="/s">\'</script><a data-href="/no" href=/one/?a=1&amp;b=2>x</a><a href=/two>y</a>';
+    expect(extractFromHtml(page, URL_OF_PAGE)).toMatchObject({
+      title: 'Bir', locale: 'tr', links: ['https://shop.example.ir/one/?a=1&b=2', 'https://shop.example.ir/two'],
+    });
+    expect(pageText(page)).toMatchObject({ title: 'Bir', links: ['/one/?a=1&b=2', '/two'] });
+  });
+
   it('a sitemap', () => {
     expect(extractLocs(`<?xml version="1.0"?><urlset>
       <url><loc>https://example.ir/</loc><lastmod>2026-01-01</lastmod></url>
       <url><LOC>
         https://example.ir/a?b=1&amp;c=2
       </LOC></url>
-      <url><loc> </loc></url><url><loc></loc></url><url><loc><![CDATA[https://example.ir/c]]></loc></url>
-    </urlset>`)).toEqual(['https://example.ir/', 'https://example.ir/a?b=1&amp;c=2']);
+      <url><loc> </loc></url><url><loc></loc></url><url><loc><![CDATA[https://example.ir/c?d=1&e=2]]></loc></url>
+      <url><loc>
+        <![CDATA[ https://example.ir/d ]]>
+      </loc></url><url><loc><![CDATA[]]></loc></url>
+      <!-- <url><loc>https://example.ir/old</loc></url> -->
+      <url><loc>https://example.ir/%DA%A9?q=&#1705;</loc></url>
+    </urlset>`)).toEqual([
+      'https://example.ir/', 'https://example.ir/a?b=1&c=2', 'https://example.ir/c?d=1&e=2', 'https://example.ir/d', 'https://example.ir/%DA%A9?q=ک',
+    ]);
     expect(extractLocs('<url><loc>https://example.ir/a</loc></url>'.repeat(20_001))).toHaveLength(20_000);
   });
 });
@@ -124,7 +138,7 @@ describe('a page of the largest size, whatever it holds', () => {
   const PIECES = [
     '<a ', '<a>', '<script', '<meta ', '<h1>', "<a title='>'",
     '<', '<script ', '<script type="application/ld+json"', '<a href=', '<a href="/x">', '<a title="', '<h1', '<img ', '<img>',
-    '<meta charset', '<title>', '<html ', '<link ', '<svg>', '<b', '<!--', 'href="', '&nbsp;',
+    '<meta charset', '<title>', '<html ', '<link ', '<svg>', '<b', '<!--', '<!-->', '<base ', '<template>', '<template shadowrootmode>', 'href="', '&nbsp;', '&',
   ];
   const MB = 1_000_000;
   const READERS: [string, number, (page: string) => unknown][] = [
@@ -150,14 +164,14 @@ describe('a page of the largest size, whatever it holds', () => {
   }, 120_000);
 
   it('one tag as long as the page', async () => {
-    for (const piece of ['href="', 'href=', 'href  ', ' ', 'charset=', 'http-equiv="content-type"']) {
+    for (const piece of ['href="', "href='", 'href=', 'href  ', 'a', ' ', '&#1', 'charset=', 'http-equiv="content-type"']) {
       const page = (part: number) => full(piece, part, '<html><body><meta ', `><a ${piece.repeat(1000)}>x</a>`);
       await expectQuickUpTo(4 * MB, page, (html) => parseHtml(html, URL_OF_PAGE), piece);
     }
   }, 60_000);
 
   it('a sitemap of 20 MB', async () => {
-    for (const piece of [' ', '<loc>', '<loc>a', '<loc> ', '<loc>x</loc>']) {
+    for (const piece of [' ', '<loc>', '<loc>a', '<loc> ', '<loc>x</loc>', '<loc><![CDATA[', '<!--']) {
       await expectQuickUpTo(20 * MB, (part) => full(piece, part, '<urlset><loc>a'), extractLocs, piece);
     }
   }, 60_000);

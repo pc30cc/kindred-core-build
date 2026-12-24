@@ -199,6 +199,21 @@ If signaling works but no media:
 - UDP `50000-50100` blocked on the cloud firewall
 - Both clients on networks blocking UDP **and** TCP 7881 → enable TURN/TLS later
 
+### 5.4 What LiveKit's own TURN relays to
+
+LiveKit's own TURN (§6) exists to reach LiveKit, so it should relay to this node's media address and to nothing else, as WebYar's relay in Iran does (its `denied-peer-ip` rules). The LiveKit version decides that; no setting of the `turn:` block does. Check it before `LIVEKIT_TURN_DOMAIN` is set and after every change of `LIVEKIT_IMAGE_TAG`:
+
+1. Join a call and take the TURN `username` and `credential` from `getConfiguration().iceServers` of the page's `RTCPeerConnection`. Put the credential in a file of its own (`chmod 600`).
+2. Run the relay probe with them, naming the node's public IPv4 as the peer to reach and, as peers to refuse, a public address, the loopback and the gateway of the container's Docker network:
+
+   ```sh
+   TURN_USERNAME='<username>' TURN_PASSWORD_FILE=./credential PEER_IP=<node ip> \
+   DENIED_PEER=1.1.1.1,127.0.0.1,<gateway ip> \
+   python3 deploy/iran-relay/turn_probe.py <LIVEKIT_TURN_DOMAIN> 3478 udp
+   ```
+
+Every denied peer must read `REFUSED` (exit status 0). If one reads `ACCEPTED`, move `LIVEKIT_IMAGE_TAG` to a version that refuses it (a restart drops the calls in progress), or keep LiveKit's TURN off until then.
+
 ---
 
 ## 6. Operational notes
@@ -208,7 +223,7 @@ If signaling works but no media:
 - **`LIVEKIT_LOG_LEVEL`** defaults to `info` if unset. The bootstrap log line echoes the resolved value (e.g. `log_level=info`) so a misconfigured env var is obvious from container logs.
 - **Egress / recording** is a separate LiveKit service. Add later when needed.
 - **Scaling**: set `LIVEKIT_REDIS_ADDRESS`, add a Redis service, replicate this compose service.
-- **TURN**: LiveKit's own is on when `LIVEKIT_TURN_DOMAIN` is set: the startup wrapper renders the `turn:` block (UDP `LIVEKIT_TURN_UDP_PORT`, 3478; TLS `LIVEKIT_TURN_TLS_PORT`) and LiveKit hands each participant its credentials over signalling (`docs/call-center-livekit.md` §7). It never goes in Super Admin's RTC endpoints; a TURN server elsewhere does, like WebYar's relay in Iran (`deploy/iran-relay/README.md`).
+- **TURN**: LiveKit's own is on when `LIVEKIT_TURN_DOMAIN` is set: the startup wrapper renders the `turn:` block (UDP `LIVEKIT_TURN_UDP_PORT`, 3478; TLS `LIVEKIT_TURN_TLS_PORT`) and LiveKit hands each participant its credentials over signalling (`docs/call-center-livekit.md` §7). Check first what it relays to (§5.4). It never goes in Super Admin's RTC endpoints; a TURN server elsewhere does, like WebYar's relay in Iran (`deploy/iran-relay/README.md`).
 - **Restart semantics**: a LiveKit restart drops in-flight rooms. The backend treats `CallProviderNotReadyError` as "fall through", so a brief outage during deploy surfaces as an error to clients but does not poison subsequent calls.
 
 ---

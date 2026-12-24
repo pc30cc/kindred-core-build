@@ -925,7 +925,11 @@ widgetSettingsRouter.get('/platform/public', async (req, res) => {
     )
     .limit(1)
     .maybeSingle();
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) {
+    // Read without an account: the reason is for the log.
+    console.error('[widget-settings/platform/public]', error.message);
+    return res.status(500).json({ error: 'platform_settings_unavailable' });
+  }
   return res.json({ settings: data ?? null });
 });
 

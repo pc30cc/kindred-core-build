@@ -196,6 +196,15 @@ describe('R-03 an operator who may not hold it any more loses it at the visitor\
     }
   });
 
+  it('routing itself finds the holder\'s seat paused: the same timeline event, saying so', async () => {
+    state.presence.set(BAHAR, here());
+    state.lockedMembers = ['u-paused'];
+    const c = conversation({}, { assigned_to: 'u-paused' });
+    expect(await routing.routeConversationToOperator(config, { workspaceId: WS, conversationId: c.id as string })).toMatchObject({ assignedTo: BAHAR });
+    expect(releasedEvents()).toEqual([expect.objectContaining({ actorType: 'system', payload: { from: 'u-paused', to: null, method: 'seat_locked' } })]);
+    expect(state.operatorEvents).toContainEqual(expect.objectContaining({ reason: 'seat_locked', changes: { assigned_to: { from: 'u-paused', to: null } } }));
+  });
+
   it('a member who may hold it keeps it, here or not (only a reopened thread asks more)', async () => {
     for (const holder of [ALI, OWNER]) {
       const c = conversation({}, { assigned_to: holder });

@@ -21,7 +21,7 @@ import { selfHostBillingUnlimited } from '../services/billing/selfHostMode.js';
 import { SELF_HOST_UNLIMITED_PLAN, UNLIMITED } from '../../shared/planLimits.js';
 import { invalidateLocal, onInvalidate } from '../lib/cacheBus.js';
 
-interface EntitlementResult {
+export interface EntitlementResult {
   allowed: boolean;
   limit?: number;
   plan?: string;

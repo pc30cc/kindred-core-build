@@ -43,7 +43,7 @@ function event(event_type: string, payload: Record<string, unknown> = {}): Timel
 const ASSIGNED_METHODS = ['auto', 'round_robin', 'last_agent', 'owner_fallback', 'timeout_reassign', 'take_over', 'manual', 'first_reply'];
 const UNASSIGNED_METHODS = [
   'manual', 'timeout_release', 'transfer_department', 'reopen_release', 'assignee_unavailable',
-  'member_removed', 'member_suspended', 'member_role_changed',
+  'member_removed', 'member_suspended', 'member_role_changed', 'seat_locked',
 ];
 
 const EVENTS: TimelineEvent[] = [

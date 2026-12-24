@@ -517,10 +517,10 @@ each scoped to its own knob, each documented above.
   upgrade_required: true }`.
 - Plan ceiling denial (plan missing key — should not happen post-seed):
   `403 { error: 'plan_forbidden', capability: 'max_concurrent_calls', … }`.
-- Plan ceiling denial (the plan or the count could not be read): `503
-  { error: 'usage_unavailable', capability: 'max_concurrent_calls', … }` —
-  fail-closed, to try again, `upgrade_required: false` (`403` at the visitor
-  widget boundary).
+- Plan ceiling denial (the plan or the count could not be read):
+  `503 { error: 'usage_unavailable', capability: 'max_concurrent_calls',
+  retryable: true, … }` — fail-closed, and never `upgrade_required`
+  (403 until 2026-12-23).
 - Both fired in the same request: the first ceiling to deny wins
   (widget knob is checked first at the visitor widget boundary, so
   its `limit_reached` shape takes precedence there).
@@ -848,7 +848,7 @@ Unchanged from the prior audit: blocked on missing janitor / retention worker ar
 ```
 HTTP 429 { error: 'plan_limit_reached', capability: 'max_call_minutes_per_month', limit, used, plan, upgrade_required: true }
 HTTP 403 { error: 'plan_forbidden',     capability: 'max_call_minutes_per_month', plan, upgrade_required: true }
-HTTP 503 { error: 'usage_unavailable',  capability: 'max_call_minutes_per_month', ... }   // fail-closed: the plan or the count could not be read (403 at the visitor widget boundary)
+HTTP 503 { error: 'usage_unavailable',  capability: 'max_call_minutes_per_month', retryable: true, ... }   // fail-closed: plan or count unreadable
 ```
 
 **Near-threshold behavior:** gate is `used >= limit` at create time. In-flight calls that settle after their own create-gate may push the total slightly past the cap; the next create attempt is then denied. No mid-call termination.

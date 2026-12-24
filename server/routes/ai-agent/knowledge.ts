@@ -34,7 +34,8 @@ import { SUPPORTED_MIMES, isSupportedMime } from '../../services/ai-agent/files/
 import { authorizeMember, authorizeOwnerOrAdmin, isOwnerOrAdmin, requireWorkspace } from './shared.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 import { errorMessage } from '../../lib/errorMessage.js';
-import { resolveKbArticleQuota, isKbQuotaDenied } from '../../services/billing/kbArticleQuota.js';
+import { resolveKbArticleQuota, isKbQuotaDenied, kbArticleLimitReached } from '../../services/billing/kbArticleQuota.js';
+import { insertWithinPlanLimit } from '../../services/billing/planLimitedInsert.js';
 import { kbSearchText } from '../../services/knowledge-base/widgetSearch.js';
 
 export const knowledgeRouter: Router = express.Router();
@@ -858,11 +859,17 @@ async function convertCandidateToKb(
   const quota = await resolveKbArticleQuota(config, cand.workspace_id);
   if (isKbQuotaDenied(quota)) return { status: quota.status, payload: quota.body };
   const slug = await generateUniqueKbSlug(config, cand.workspace_id, locale, title);
-  const { data: art, error: aErr } = await sb
-    .from('knowledge_base_articles')
-    .insert({ workspace_id: cand.workspace_id, title, content, locale, slug, status: publish ? 'published' : 'draft' })
-    .select('id').single();
-  if (aErr) return { status: 500, payload: { error: aErr.message } };
+  const made = await insertWithinPlanLimit<{ id: string }>(sb, 'kb_article', cand.workspace_id, [
+    { workspace_id: cand.workspace_id, title, content, locale, slug, status: publish ? 'published' : 'draft' },
+  ], quota.limit);
+  if (made.verdict === 'limit_reached') {
+    const denied = kbArticleLimitReached(quota, made.used);
+    return { status: denied.status, payload: denied.body };
+  }
+  if (made.verdict === 'error' || !made.row) {
+    return { status: 500, payload: { error: made.verdict === 'error' ? made.error.message : 'insert_failed' } };
+  }
+  const art = made.row;
   const saved = await updateCandidate(config, cand.id, {
     status: 'converted_to_kb',
     reviewed_by: auth.userId,

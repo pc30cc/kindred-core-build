@@ -5,7 +5,8 @@
  * `agent_name`; the apps put the name inside their own sentence
  * («a colleague به گفتگو پیوست»), so such a name is no name and the app uses
  * its localized team word, as every other reader does
- * (shared/systemMessages.ts visitorDisplayName).
+ * (shared/systemMessages.ts visitorDisplayName). A reply's sender follows the
+ * same rule.
  *
  * supportHistory runs for real on an in-memory data layer.
  */
@@ -31,6 +32,10 @@ vi.mock('../../../server/supabase.js', () => ({
       return api;
     },
   }),
+}));
+vi.mock('../../../server/services/storage/urlResolver.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  createStorageUrlResolver: () => ({ user: async () => null }),
 }));
 vi.mock('../../../server/services/platformSupport/settings.js', () => ({
   loadPlatformSupportSettings: async () => ({ enabled: true, workspaceId: 'support-ws' }),
@@ -64,5 +69,21 @@ describe('a join in the requester\'s support chat', () => {
     joins('Sara');
     const history = await supportHistory(CONFIG, 'u1');
     expect(history.items.map((i) => i.senderName)).toEqual(['Sara']);
+  });
+});
+
+describe('a team member\'s reply in the requester\'s support chat', () => {
+  it('is under their own name; an e-mail address typed as the name is none, and the app writes its team word', async () => {
+    joins();
+    db.tables.profiles = [
+      { id: 'p1', full_name: ' Sara ', avatar_storage_key: null },
+      { id: 'p2', full_name: 'reza@team.example', avatar_storage_key: null },
+      { id: 'p3', full_name: null, avatar_storage_key: null },
+    ];
+    db.tables.conversation_messages = ['p1', 'p2', 'p3'].map((sender_id, i) => ({
+      id: `r${i}`, conversation_id: 'c1', sender_type: 'agent', sender_id, body: 'hello', created_at: `2026-10-18T09:0${i}:00Z`, metadata: {},
+    }));
+    const history = await supportHistory(CONFIG, 'u1');
+    expect(Object.fromEntries(history.items.map((i) => [i.id, i.senderName]))).toEqual({ r0: 'Sara', r1: null, r2: null });
   });
 });

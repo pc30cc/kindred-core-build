@@ -27,6 +27,7 @@ import { getServiceClient } from '../supabase.js';
 import {
   enforceMaxContactsCreate,
   assertContactsBatchFits,
+  insertContactsWithinLimit,
 } from '../services/billing/contactsLimit.js';
 import { clearEntitlementCache } from '../middleware/featureGating.js';
 import { checkEntitlementFromDB, enforceModule } from '../middleware/featureGating.js';
@@ -246,16 +247,16 @@ contactsRouter.post('/', async (req, res) => {
     const ok = await enforceMaxContactsCreate(req, res, parsed.data.workspace_id);
     if (!ok) return;
 
-    const sb = getServiceClient(config);
-    const { data, error } = await sb
-      .from('contacts')
-      .insert(normalizeContactRow(parsed.data, parsed.data.workspace_id))
-      .select()
-      .single();
-    if (refuseTakenIdentity(res, error)) return;
-    if (error) {
-      return res.status(500).json({ error: error.message });
+    const made = await insertContactsWithinLimit<ContactRow>(
+      req, res, getServiceClient(config), parsed.data.workspace_id,
+      [normalizeContactRow(parsed.data, parsed.data.workspace_id)], 'single',
+    );
+    if (!made) return;
+    if (refuseTakenIdentity(res, made.error)) return;
+    if (made.error) {
+      return res.status(500).json({ error: made.error.message });
     }
+    const data = made.row;
     // Invalidate cached entitlement so a subsequent at-cap check sees the
     // new occupancy on the next request (cache TTL is 60s otherwise).
     clearEntitlementCache(parsed.data.workspace_id);
@@ -303,11 +304,12 @@ contactsRouter.post('/bulk', async (req, res) => {
       if (!(await assertContactsBatchFits(req, res, workspaceId, fresh.length))) return;
       if (fresh.length === 0) break;
 
-      const { error } = await sb.from('contacts').insert(fresh).select('id');
-      if (error && round < 3 && isContactIdentityConflict(error)) continue;
-      if (refuseTakenIdentity(res, error)) return;
-      if (error) return res.status(500).json({ error: error.message, inserted: 0 });
-      inserted = fresh.length;
+      const made = await insertContactsWithinLimit(req, res, sb, workspaceId, fresh, 'bulk');
+      if (!made) return;
+      if (made.error && round < 3 && isContactIdentityConflict(made.error)) continue;
+      if (refuseTakenIdentity(res, made.error)) return;
+      if (made.error) return res.status(500).json({ error: made.error.message, inserted: 0 });
+      inserted = made.count;
       break;
     }
     clearEntitlementCache(workspaceId);

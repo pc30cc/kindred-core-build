@@ -88,6 +88,7 @@ const MODEL_GONE_CODES = new Set([
 const INCOMPATIBLE_CODES = new Set(['unsupported_parameter', 'unsupported_value']);
 const AUTH_CODES = new Set([
   'invalid_api_key',
+  'api_key_invalid',
   'authentication_error',
   'permission_error',
   'permission_denied',
@@ -104,15 +105,21 @@ const MODEL_GONE_RE =
 const MODEL_GONE_RE_2 =
   /\b(the model|model)\s+[`'"]?[\w.:/-]+[`'"]?\s+(is not available|does not exist|not found|has been deprecated|was decommissioned)|\bdoes not have access to (the )?model\b/i;
 const INCOMPATIBLE_RE = /\bunsupported (parameter|value)\b/i;
-const AUTH_RE = /\b(incorrect api key|invalid api key|invalid x-api-key|invalid_api_key|api key not valid|authentication|unauthorized)\b/i;
+const AUTH_RE = /\b(incorrect api key|invalid api key|invalid x-api-key|invalid_api_key|api key not valid|api key expired|api key not found|authentication|unauthorized)\b/i;
 const QUOTA_RE =
   /\b(insufficient_quota|insufficient credits?|exceeded your current quota|credit balance is too low|billing hard limit|payment required)\b/i;
+// Gemini's RESOURCE_EXHAUSTED is every limit, and its message speaks of the
+// "current quota" for one per minute too: only these are used up.
+const GEMINI_SPENT_RE = /\bper[ _]?day\b|\bcredits are depleted\b|\bspending cap\b/i;
+// The id of a Gemini limit per day (shared/ai/parse.ts): "GenerateRequestsPerDayPerProject…".
+const DAILY_QUOTA_ID_RE = /per_?day/;
 const RATE_RE = /\b(rate limit|rate_limit|too many requests)\b/i;
 const OVERLOAD_RE = /\b(overloaded|bad gateway|service unavailable|internal server error|gateway timeout|temporarily unavailable)\b/i;
 const TIMEOUT_RE = /\b(exceeded the \d+ms total budget|timed out|timeout)\b/i;
 const NETWORK_RE = /\b(ai network error|fetch failed|econnreset|econnrefused|enotfound|eai_again|socket hang up)\b/i;
 const CONTEXT_RE = /\b(context length|context_length_exceeded|maximum context|too many tokens)\b/i;
-const FILTER_RE = /\b(content filter|content_filter|content policy|safety (block|system)|blocked due to safety)\b/i;
+// "Your input was flagged": OpenRouter's 403 for one message its moderation refuses.
+const FILTER_RE = /\b(content filter|content_filter|content policy|safety (block|system)|blocked due to safety|input was flagged)\b/i;
 
 function lower(value: unknown): string {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -134,22 +141,23 @@ export function classifyProviderFailure(input: {
 
   if (FILTER_CODES.has(code) || FILTER_RE.test(message)) return 'content_filter';
   if (INCOMPATIBLE_CODES.has(code) || (status === 400 && INCOMPATIBLE_RE.test(message))) return 'model_incompatible';
-  if (QUOTA_CODES.has(code) || status === 402 || (status === 429 && QUOTA_RE.test(message))) return 'provider_quota';
+  if (code === 'resource_exhausted') return GEMINI_SPENT_RE.test(message) ? 'provider_quota' : 'rate_limited';
+  if (DAILY_QUOTA_ID_RE.test(code) || QUOTA_CODES.has(code) || status === 402 || (status === 429 && QUOTA_RE.test(message))) return 'provider_quota';
   if (MODEL_GONE_CODES.has(code) || status === 404 || status === 410) return 'model_unavailable';
   if ((status === 400 || status === 403) && (MODEL_GONE_RE.test(message) || MODEL_GONE_RE_2.test(message))) {
     return 'model_unavailable';
   }
   if (AUTH_CODES.has(code) || status === 401 || status === 403) return 'auth';
-  if (status === 429 || code === 'rate_limit_exceeded' || code === 'rate_limit_error' || code === 'resource_exhausted') {
+  if (status === 429 || code === 'rate_limit_exceeded' || code === 'rate_limit_error') {
     return 'rate_limited';
   }
   if (status === 408) return 'timeout';
   if (OVERLOAD_CODES.has(code) || status === 529 || (status >= 500 && status <= 599)) return 'overloaded';
   // Vendors that answer a key or billing problem with a plain 400:
   // Anthropic's "Your credit balance is too low…" (invalid_request_error) and
-  // Gemini's INVALID_ARGUMENT "API key not valid" (reason API_KEY_INVALID).
+  // Gemini's INVALID_ARGUMENT "API key not valid / expired / not found".
   if ((status === 400 || status === 403) && QUOTA_RE.test(message)) return 'provider_quota';
-  if ((status === 400 || status === 403) && (AUTH_RE.test(message) || /api_key_invalid/i.test(code) || /API_KEY_INVALID/.test(message))) {
+  if ((status === 400 || status === 403) && (AUTH_RE.test(message) || /API_KEY_INVALID/.test(message))) {
     return 'auth';
   }
   if (code === 'context_length_exceeded' || CONTEXT_RE.test(message)) return 'bad_request';

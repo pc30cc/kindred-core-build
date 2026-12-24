@@ -179,6 +179,16 @@ describe('a page that redirects', () => {
     expect(job).toMatchObject({ status: 'completed', pages_crawled: 3, pages_failed: 0, articles_generated: 3 });
   });
 
+  it('its links start from its <base href>, and are read as they are meant', async () => {
+    site.redirects = { [HOME]: 'https://acme.test/en/home' };
+    site.pages = {
+      'https://acme.test/en/home': '<base href=/shop/><!-- <a href="old">x</a> --><a href=list?a=1&amp;b=2>a</a>',
+      'https://acme.test/shop/list?a=1&b=2': 'the list',
+    };
+    await runJob();
+    expect(site.asked).toEqual([HOME, 'https://acme.test/shop/list?a=1&b=2']);
+  });
+
   it('two addresses of one page make one draft', async () => {
     site.redirects = { 'https://acme.test/old': ABOUT };
     site.pages = { [HOME]: '<a href="/about">a</a> <a href="/old">b</a>', [ABOUT]: 'about us' };

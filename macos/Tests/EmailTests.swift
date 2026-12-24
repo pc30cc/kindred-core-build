@@ -35,6 +35,12 @@ final class EmailTests: XCTestCase {
 
     // MARK: Reader
 
+    func testTextOfAMailIsNeverMarkupWhateverStandsBesideIt() {
+        // An Arabic number sign joins what follows it into one character.
+        XCTAssertEqual(EmailHTML.escape("\u{0600}<b>\u{0301}&\u{0600}\""), "\u{0600}&lt;b&gt;\u{0301}&amp;\u{0600}&quot;")
+        XCTAssertEqual(EmailHTML.escape("a < b & \"c\""), "a &lt; b &amp; &quot;c&quot;")
+    }
+
     func testOnlyAttachmentsShownInPlaceLoseTheirChip() throws {
         let json = #"""
         {"thread":{"id":"t"},"messages":[{"id":"m","html_body":"<p><img src=\"cid:img1\"><img src=\"cid:img2\"></p>","attachments":[

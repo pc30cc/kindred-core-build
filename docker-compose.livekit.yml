@@ -92,6 +92,10 @@ services:
     # wants a token. Raising the default is a media-server upgrade across
     # five minor versions and belongs to whoever owns the deployment, so it
     # is left where it was with the truth written down.
+    #
+    # The version also decides which peers LiveKit's own TURN (below) relays
+    # to: check that with deploy/livekit/README.md §5.4 before turning it on
+    # and after every change of this tag.
     image: livekit/livekit-server:${LIVEKIT_IMAGE_TAG:-v1.8.4}
     restart: unless-stopped
 
@@ -293,6 +297,14 @@ services:
       LIVEKIT_LOG_LEVEL: ${LIVEKIT_LOG_LEVEL:-info}
       # `auto` (the default) finds the host's public IPv4 on every start.
       LIVEKIT_NODE_IP: ${LIVEKIT_NODE_IP:-auto}
+
+      # --- Optional: ramp-up tuning (.env.livekit.example says what each is)
+      LIVEKIT_SEND_SIDE_BWE: ${LIVEKIT_SEND_SIDE_BWE:-true}
+      LIVEKIT_ALLOW_PAUSE: ${LIVEKIT_ALLOW_PAUSE:-false}
+      LIVEKIT_PLI_LOW: ${LIVEKIT_PLI_LOW:-200ms}
+      LIVEKIT_PLI_MID: ${LIVEKIT_PLI_MID:-500ms}
+      LIVEKIT_PLI_HIGH: ${LIVEKIT_PLI_HIGH:-500ms}
+      LIVEKIT_PACKET_BUFFER_VIDEO: ${LIVEKIT_PACKET_BUFFER_VIDEO:-1000}
 
       # --- Optional: webhooks to the backend (off when the URL is empty) --
       LIVEKIT_WEBHOOK_URL: ${LIVEKIT_WEBHOOK_URL:-}

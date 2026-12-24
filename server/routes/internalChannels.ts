@@ -697,7 +697,7 @@ internalChannelsRouter.post(
       if (!bytes.byteLength) return res.status(400).json({ error: 'empty_body' });
 
       const fileKey = emailAttachmentKey({ workspaceId: message.workspace_id, fileName: filename });
-      const uploadResult = await uploadFile(config, { workspaceId: message.workspace_id, fileKey, data: bytes, contentType });
+      const uploadResult = await uploadFile(config, { workspaceId: message.workspace_id, fileKey, data: bytes, contentType, anyFileType: true });
       if (!uploadResult.success || !uploadResult.fileKey) {
         return res.status(502).json({ error: 'attachment_upload_failed', details: uploadResult.error });
       }
@@ -1238,7 +1238,7 @@ internalChannelsRouter.post(
       }
 
       const fileKey = emailAttachmentKey({ workspaceId: message.workspace_id, fileName: filename });
-      const uploadResult = await uploadFile(config, { workspaceId: message.workspace_id, fileKey, data: bytes, contentType });
+      const uploadResult = await uploadFile(config, { workspaceId: message.workspace_id, fileKey, data: bytes, contentType, anyFileType: true });
       if (!uploadResult.success || !uploadResult.fileKey) {
         return res.status(502).json({ error: 'attachment_upload_failed', details: uploadResult.error });
       }

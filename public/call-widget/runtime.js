@@ -211,12 +211,12 @@
     try {
       var u = new URL(String(location.href));
       u.hash = '';
-      var drop = [];
-      u.searchParams.forEach(function (_v, k) {
-        var n = String(k).toLowerCase();
-        if ((SENSITIVE_QS.indexOf(n) !== -1 || SENSITIVE_QS_TAIL.test(n)) && drop.indexOf(k) === -1) drop.push(k);
+      var query = u.searchParams, drop = [];
+      query.forEach(function (_v, k) {
+        // `resetToken` ends in a word as `reset_token` does.
+        if (SENSITIVE_QS.indexOf(k.toLowerCase()) !== -1 || SENSITIVE_QS_TAIL.test(k.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase())) drop.push(k);
       });
-      for (var i = 0; i < drop.length; i++) u.searchParams.delete(drop[i]);
+      drop.forEach(function (k) { query.delete(k); });
       return u.toString();
     } catch (_) { return null; }
   }

@@ -11,6 +11,7 @@ type Translate = (key: TranslationKey, params?: Record<string, string | number>)
 const BY_CODE: Record<string, TranslationKey> = {
   file_too_large: 'settings.errors.fileTooLarge',
   'icon must be smaller than 5 mb': 'settings.errors.fileTooLarge',
+  'avatar must be smaller than 10 mb': 'settings.errors.fileTooLarge',
   unsupported_image_type: 'settings.errors.fileType',
   invalid_data: 'settings.errors.fileType',
   empty_file: 'settings.errors.fileEmpty',

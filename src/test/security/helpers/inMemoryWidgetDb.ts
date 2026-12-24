@@ -3,7 +3,7 @@
  * the calls the widget identity paths make (contacts, visitor_sessions,
  * conversations, conversation_messages, contact_verifications, ...), plus the
  * two RPCs they rely on with their real SQL semantics:
- *   - merge_visitor_into_contact (migration 20260418170914)
+ *   - merge_visitor_into_contact (migration 415)
  *   - ensure_active_conversation (simplified: thread key → session → the contact's
  *     widget conversations)
  *   - contact_identifier_holders (migration 321)
@@ -212,8 +212,7 @@ export function createInMemoryWidgetDb(): InMemoryWidgetDb {
       const sessionIds = new Set(sessions.map((s) => s.id));
       let merged = 0;
       for (const c of t('conversations')) {
-        if (c.workspace_id === args._workspace_id && sessionIds.has(c.visitor_session_id)
-          && (c.contact_id == null || c.contact_id === args._contact_id)) {
+        if (c.workspace_id === args._workspace_id && sessionIds.has(c.visitor_session_id) && c.contact_id == null) {
           c.contact_id = args._contact_id;
           merged++;
         }

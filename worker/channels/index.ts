@@ -1097,8 +1097,9 @@ async function handleJob(job: ChannelJob): Promise<void> {
         });
       };
 
-      // The bytes go as octet-stream whatever they are: the file's own type is
-      // in the query, and a header cannot hold every type a mail may state.
+      // The bytes travel as bytes, the file's own type in the query: Core
+      // would parse a body labelled JSON, and a header cannot carry every
+      // type a mail names.
       const sendFile = (messageId: string, att: YahooAttachmentRef, bytes: Uint8Array, extra: Record<string, string> = {}) => {
         const qs = new URLSearchParams({
           message_id: messageId,

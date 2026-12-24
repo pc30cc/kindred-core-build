@@ -343,10 +343,11 @@ countries; never write `call_rtc_endpoints` by hand. The countries are `IR`
 carry none), so callers elsewhere keep LiveKit's own TURN: a client handed
 TURN URLs uses them instead of LiveKit's ICE servers. Never list
 LiveKit's own TURN (`turn.webyar.ai`) in those URLs, and `ws_url` stays
-`wss://rt.webyar.ai`. Each token gets its own credential (a random username,
-valid 6 h, the page's lifetime). Rotate the secret on the relay and in Super
-Admin together, at a quiet hour. Runbook (server, firewall, probe, changes):
-`deploy/iran-relay/README.md`.
+`wss://rt.webyar.ai`. Each token gets its own credential (valid 6 h, the
+page's lifetime) under its caller's name for the day, an opaque hash: the
+relay's quota counts by that name, so it stays the same on every token.
+Rotate the secret on the relay and in Super Admin together, at a quiet hour.
+Runbook (server, firewall, probe, changes): `deploy/iran-relay/README.md`.
 
 ## The mobile apps as a plan feature (owner, 2026-11-02)
 

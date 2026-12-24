@@ -30,6 +30,7 @@ import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { isPlainObject, keepStoredRuntimeSecrets, redactRuntimeConfigValue } from '../lib/secretRedaction.js';
 import { invalidateGlobalAdminCache } from '../lib/globalAdminCache.js';
+import { disconnectMember } from '../services/realtime/memberConnections.js';
 import { parseWorkspaceDomainInput, type DomainInputResult } from '../utils/workspaceDomainInput.js';
 import { invalidateOriginHostCache, invalidateWorkspaceOriginCache } from '../services/widget/public.js';
 import { invalidatePlatformHosts, isPlatformHost, isPlatformWorkspace } from '../services/platformHosts.js';
@@ -187,6 +188,8 @@ adminManagementRouter.delete('/users/:userId/roles/:role', async (req, res) => {
     .eq('user_id', req.params.userId)
     .eq('role', req.params.role);
   if (error) return res.status(500).json({ error: error.message });
+  // Their open connections were joined with this role's rights.
+  void disconnectMember(config, req.params.userId);
   return res.json({ success: true });
 });
 
@@ -1156,19 +1159,12 @@ adminManagementRouter.put('/platform-branding-localized', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
   const sb = getServiceClient(serverConfigOf(req));
   const payload = { ...parsed.data, updated_at: new Date().toISOString() };
-  const { data: existing } = await sb
+  // One row per language: two first saves of one at once both land.
+  const { data, error } = await sb
     .from('platform_branding_localized')
-    .select('id')
-    .eq('locale', parsed.data.locale)
+    .upsert(payload, { onConflict: 'locale' })
+    .select()
     .maybeSingle();
-  const { data, error } = existing
-    ? await sb
-        .from('platform_branding_localized')
-        .update(payload)
-        .eq('id', (existing as { id: string }).id)
-        .select()
-        .maybeSingle()
-    : await sb.from('platform_branding_localized').insert(payload).select().maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
   // platform_name is the widget's powered-by brand and platform_display_name.
   invalidatePlatformPublicConfig();

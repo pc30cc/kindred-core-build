@@ -106,6 +106,8 @@ export interface RealtimeProviderConfig {
   fallback_policy: FallbackPolicy;            // 'lenient' (default) | 'strict'
   fallback_vendor: 'polling_builtin' | null;
   centrifugo?: Partial<CentrifugoConfig>;
+  /** When it was saved (epoch ms), as read from the row; never written into it. */
+  saved_at?: number;
 }
 
 /** Effective deployment mode of a (possibly legacy) config. Never throws. */

@@ -83,9 +83,20 @@ export function toWireConfig(aiConfig: AIConfig): AIConfig {
 export interface RuntimeCallOptions {
   /**
    * Per-call wall clock (the failover loop's per-attempt timeout), capped at
-   * AI_RUNTIME_TIMEOUT_MS. Core-side only: nothing changes on the wire.
+   * AI_RUNTIME_TIMEOUT_MS. Core-side only, unless `longRequest` is set.
    */
   timeoutMs?: number;
+  /**
+   * One provider request may take that whole wall clock (background calls,
+   * which write long texts): it is sent along. Unset, the runtime keeps its
+   * realtime limits (12 s a request, 28 s in all), which leave an
+   * interactive call time for the next model.
+   */
+  longRequest?: boolean;
+}
+
+function wallClock(options: RuntimeCallOptions): number {
+  return options.timeoutMs && options.timeoutMs > 0 ? Math.min(Math.trunc(options.timeoutMs), RUNTIME_TIMEOUT_MS) : RUNTIME_TIMEOUT_MS;
 }
 
 type RuntimePayload = {
@@ -121,8 +132,7 @@ async function callRuntime<T>(
   options: RuntimeCallOptions = {},
 ): Promise<T> {
   const { baseUrl, secret } = runtimeTarget(config);
-  const timeoutMs =
-    options.timeoutMs && options.timeoutMs > 0 ? Math.min(Math.trunc(options.timeoutMs), RUNTIME_TIMEOUT_MS) : RUNTIME_TIMEOUT_MS;
+  const timeoutMs = wallClock(options);
   const ctrl = new AbortController();
   // The deadline covers the whole call, the body included: a runtime that
   // sends its headers and then stalls must not hold the request forever
@@ -215,7 +225,8 @@ export async function runtimeComplete(
   const payload = await callRuntime<{ response: AIResponse }>(
     config,
     AI_RUNTIME_ROUTES.complete,
-    { config: toWireConfig(aiConfig), request },
+    // An older runtime ignores timeoutMs.
+    { config: toWireConfig(aiConfig), request, ...(options.longRequest ? { timeoutMs: wallClock(options) } : {}) },
     options,
   );
   const { response } = payload;

@@ -13511,7 +13511,7 @@ const en = {
         upload: 'Upload & Process',
         uploading: 'Processing…',
         uploaded: 'Log processed — {{count}} bot request(s) found.',
-        cutAtLimit: 'Only the first {{count}} lines of the file were read: it is longer than your plan allows per import.',
+        cutAtLimit: 'Only the first {{count}} lines of the file were read: it is longer than one import can hold.',
         unreadableLines: 'Lines that could not be read: {{count}}.',
         recentImports: 'Recent imports',
         noImports: 'No logs uploaded yet.',

@@ -47,7 +47,7 @@ const upload = async (result: object) => {
   fireEvent.click(within(dialog).getByRole('button', { name: /Upload & Process/ }));
 };
 
-const CUT = 'Only the first 2,000 lines of the file were read: it is longer than your plan allows per import.';
+const CUT = 'Only the first 2,000 lines of the file were read: it is longer than one import can hold.';
 
 beforeEach(() => {
   vi.clearAllMocks();

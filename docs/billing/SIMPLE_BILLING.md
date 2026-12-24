@@ -288,7 +288,7 @@ price, balance or period moved meanwhile the server answers 409
   left / 12, at least one (`billing_account_upgrade_cost`). The month's AI credit
   difference is granted under its own source (after the month of the old
   plan, so it is never added on top of the new plan's full allowance). Since
-  310 this also holds when the old plan has no AI credit: the upgrade gives
+  311 this also holds when the old plan has no AI credit: the upgrade gives
   the month the new plan's whole credit and the hourly job adds nothing to
   it, and however many upgrades a month sees, its credit adds up to the last
   plan's at most (or to what it already had). A window longer than one

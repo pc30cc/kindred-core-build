@@ -57,9 +57,14 @@ async function pageLocale(config: ServerConfig, userId: string | null): Promise<
 }
 
 /** A whole page, in `locale`: one message, and a button or a link. */
-function page(locale: OperatorLocale, message: string, action: { kind: 'form'; label: string } | { kind: 'link'; label: string; href: string } | null): string {
+export function unsubscribePage(
+  locale: OperatorLocale,
+  message: string,
+  action: { kind: 'form'; label: string } | { kind: 'link'; label: string; href: string } | null,
+  heading: string = unsubscribeText(locale, 'emailUnsubscribeTitle'),
+): string {
   const dir = locale === 'fa' ? 'rtl' : 'ltr';
-  const title = escapeHtml(unsubscribeText(locale, 'emailUnsubscribeTitle'));
+  const title = escapeHtml(heading);
   const button = !action
     ? ''
     : action.kind === 'form'
@@ -85,7 +90,7 @@ a{color:#0f172a}
 </html>`;
 }
 
-function send(res: Response, status: number, html: string): void {
+export function sendUnsubscribePage(res: Response, status: number, html: string): void {
   res.status(status).set({ 'Cache-Control': 'no-store', 'Content-Type': 'text/html; charset=utf-8' }).send(html);
 }
 
@@ -96,7 +101,7 @@ async function settingsLink(config: ServerConfig): Promise<string | null> {
 async function invalid(config: ServerConfig, res: Response): Promise<void> {
   const locale = await pageLocale(config, null).catch(() => 'en' as OperatorLocale);
   const href = await settingsLink(config);
-  send(res, 400, page(
+  sendUnsubscribePage(res, 400, unsubscribePage(
     locale,
     unsubscribeText(locale, 'emailUnsubscribeInvalid'),
     href ? { kind: 'link', label: unsubscribeText(locale, 'emailFooterSettings'), href } : null,
@@ -110,14 +115,14 @@ notificationEmailUnsubscribeRouter.get('/:token', async (req, res) => {
     const check = verifyUnsubscribeToken(req.params.token);
     if (!check.ok) return await invalid(config, res);
     const locale = await pageLocale(config, check.userId);
-    send(res, 200, page(
+    sendUnsubscribePage(res, 200, unsubscribePage(
       locale,
       unsubscribeText(locale, 'emailUnsubscribeQuestion', check.type),
       { kind: 'form', label: unsubscribeText(locale, 'emailUnsubscribeConfirm') },
     ));
   } catch (err) {
     console.error('[notification-email] unsubscribe page failed', { message: err instanceof Error ? err.message : String(err) });
-    send(res, 500, page('en', unsubscribeText('en', 'emailUnsubscribeFailed'), null));
+    sendUnsubscribePage(res, 500, unsubscribePage('en', unsubscribeText('en', 'emailUnsubscribeFailed'), null));
   }
 });
 
@@ -130,18 +135,18 @@ notificationEmailUnsubscribeRouter.post('/:token', async (req, res) => {
     const locale = await pageLocale(config, check.userId);
     const turnedOff = await turnOff(config, check.userId, check.type);
     if (!turnedOff) {
-      send(res, 503, page(locale, unsubscribeText(locale, 'emailUnsubscribeFailed'), null));
+      sendUnsubscribePage(res, 503, unsubscribePage(locale, unsubscribeText(locale, 'emailUnsubscribeFailed'), null));
       return;
     }
     const href = await settingsLink(config);
-    send(res, 200, page(
+    sendUnsubscribePage(res, 200, unsubscribePage(
       locale,
       unsubscribeText(locale, 'emailUnsubscribeDone', check.type),
       href ? { kind: 'link', label: unsubscribeText(locale, 'emailFooterSettings'), href } : null,
     ));
   } catch (err) {
     console.error('[notification-email] unsubscribe failed', { message: err instanceof Error ? err.message : String(err) });
-    send(res, 500, page('en', unsubscribeText('en', 'emailUnsubscribeFailed'), null));
+    sendUnsubscribePage(res, 500, unsubscribePage('en', unsubscribeText('en', 'emailUnsubscribeFailed'), null));
   }
 });
 

@@ -191,6 +191,12 @@ describe('WidgetPage: plan-locked tabs', () => {
     fireEvent.change(input, { target: { value: '12' } });
     fireEvent.blur(input);
     await waitFor(() => expect(patches).toEqual([{ inactivity_close_hours: 12 }]));
+    // The visitor's reply email is on by default and never plan-gated either.
+    const replyEmail = view.container.querySelector<HTMLElement>('[data-visitor-reply-email] [role="switch"]')!;
+    expect(replyEmail.closest('fieldset[disabled]')).toBeNull();
+    expect(replyEmail.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(replyEmail);
+    await waitFor(() => expect(patches).toEqual([{ inactivity_close_hours: 12 }, { visitor_reply_email: false }]));
   });
 
   it('a plan with the Behaviour tab: the inactivity close sits in Conversation assignment, once', () => {

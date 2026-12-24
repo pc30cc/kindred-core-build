@@ -1,4 +1,4 @@
--- 310b — a full catalogue sync's sweep spares what was indexed while it ran.
+-- 312 — a full catalogue sync's sweep spares what was indexed while it ran.
 --
 -- commerce_sweep_absent_products(connection, epoch) removes, at the end of a
 -- full sync, the products the walk of the store's catalogue did not meet:
@@ -39,7 +39,7 @@ BEGIN
     DELETE FROM public.commerce_products
      WHERE connection_id = p_connection_id
        AND (last_seen_at IS NULL OR last_seen_at < p_sweep_epoch)
-       -- (310b) indexed before the sync began; a newer row is not absent.
+       -- (312) indexed before the sync began; a newer row is not absent.
        AND created_at < p_sweep_epoch
     RETURNING external_id
   ), recorded AS (

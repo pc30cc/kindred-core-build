@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * 310 — a month's AI credit never adds up to more than the plan's own, across
+ * 311 — a month's AI credit never adds up to more than the plan's own, across
  * upgrades, against real PostgreSQL built by the whole migration chain
  * (docs/billing/SIMPLE_BILLING.md, "AI credit").
  *
@@ -13,7 +13,7 @@
  *   U5 in a yearly period only the month of the upgrade is affected: the next
  *      month gets the new plan's credit in full;
  *   A  only service_role reaches the function, its search_path is pinned, and
- *      310 runs twice.
+ *      311 runs twice.
  *
  * Its own database (CREATE DATABASE on the TEST_DATABASE_URL server); skipped
  * without TEST_DATABASE_URL; REQUIRE_BILLING_DB=1 makes that a failure.
@@ -27,7 +27,7 @@ import { applyMigrationSql } from './pgMigrationChain';
 
 const DSN = process.env.TEST_DATABASE_URL;
 if (process.env.REQUIRE_BILLING_DB === '1' && !DSN) {
-  throw new Error('REQUIRE_BILLING_DB=1 but TEST_DATABASE_URL is not set — the 310 AI credit SQL tests are mandatory.');
+  throw new Error('REQUIRE_BILLING_DB=1 but TEST_DATABASE_URL is not set — the 311 AI credit SQL tests are mandatory.');
 }
 const suite = DSN ? describe : describe.skip;
 
@@ -81,7 +81,7 @@ const availableOf = async (ws: string): Promise<number> => Number((await one(
   `SELECT coalesce(sum(remaining_amount - reserved_amount), 0) AS n FROM public.workspace_ai_balance_lots
     WHERE workspace_id = $1 AND state = 'ACTIVE'`, [ws])).n);
 
-suite('310 — one AI credit per month (real PostgreSQL, whole chain)', () => {
+suite('311 — one AI credit per month (real PostgreSQL, whole chain)', () => {
   beforeAll(async () => {
     const adminUrl = new URL(DSN!);
     adminUrl.pathname = '/postgres';

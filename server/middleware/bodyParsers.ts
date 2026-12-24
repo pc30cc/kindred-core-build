@@ -100,6 +100,7 @@ export const PUBLIC_JSON_PREFIXES = [
   '/api/auth-email',
   '/api/phone-verification',
   '/api/notifications/email/unsubscribe',
+  '/api/visitor-email/unsubscribe',
   '/api/platform/public',
 ] as const;
 

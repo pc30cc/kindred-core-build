@@ -51,8 +51,11 @@
  * on iPhone and iPad also when it is hidden), sends a beacon to /leave with
  * the same id. That ends this tab's part of the lease at once (migration
  * 282b): routing stops picking an operator who just closed their last tab,
- * instead of for up to 5 minutes, while their other tabs, the desktop app
- * and the phone (beats without an id) keep them here.
+ * instead of for up to 5 minutes, while their other tabs and their apps keep
+ * them here. The Android app beats and leaves the same way, under an id of its
+ * own (`app-<uuid>`); the Mac and Windows apps beat without an id and never
+ * leave, so their part expires. The iPhone app, and Android versions from
+ * before that, send neither: they are seen by their realtime connection.
  *
  * ─── ROUTES ────────────────────────────────────────────────────────
  *   POST /api/operator-activity/heartbeat  { workspace_id, interacted?, source_id? }

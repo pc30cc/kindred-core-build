@@ -18,7 +18,7 @@ import { getServiceClient } from '../../../supabase.js';
 import { getConversationState } from '../conversationState.js';
 import { getOperatorAvailability } from '../availability.js';
 import { decideResponseLanguage } from '../language.js';
-import { detectTopics } from '../topics/detector.js';
+import { detectTopics, topicEvidence } from '../topics/detector.js';
 import type { DetectedTopic, TopicAction } from '../topics/types.js';
 import { buildRoutingMetadata } from '../runtime/routingRuntime.js';
 import { buildTriggerMetadata } from '../runtime/triggerRuntime.js';
@@ -60,7 +60,7 @@ export interface PageContextMeta {
 
 /** The turn's topics for the run log and the automations; `topTopic` is absent when none were looked for. */
 export interface DetectedTopicsMeta {
-  detectedTopics: Array<Pick<DetectedTopic, 'slug' | 'name' | 'confidence' | 'matchedKeywords' | 'matchedExamples' | 'action'>>;
+  detectedTopics: Array<Pick<DetectedTopic, 'slug' | 'name' | 'confidence' | 'matchedKeywords' | 'matchedExamples' | 'action' | 'oneSign'>>;
   topTopic?: Pick<DetectedTopic, 'slug' | 'name' | 'confidence'> | null;
   language?: string;
 }
@@ -195,7 +195,7 @@ export async function runContextStage(
     try {
       const det = detectTopics(question, runtimeCfg.topics, allowList);
       const top = det.detectedTopics[0] || null;
-      topTopicSlug = top?.slug || null;
+      topTopicSlug = topicEvidence(det.detectedTopics)[0]?.slug || null;
       topTopicAction = top?.action || null;
       humanRequestFromTopics = top?.slug === 'human-request';
       detectedTopicsMeta = {
@@ -206,6 +206,7 @@ export async function runContextStage(
           matchedKeywords: t.matchedKeywords,
           matchedExamples: t.matchedExamples,
           action: t.action,
+          ...(t.oneSign ? { oneSign: true } : {}),
         })),
         topTopic: top ? { slug: top.slug, name: top.name, confidence: top.confidence } : null,
         language: det.language,

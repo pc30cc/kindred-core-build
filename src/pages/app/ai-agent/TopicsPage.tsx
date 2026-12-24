@@ -85,7 +85,7 @@ export default function TopicDetectionPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2.5">
             <Tags className="h-5 w-5 text-primary" /> {t('aiAgent.topics.title')}
@@ -94,8 +94,8 @@ export default function TopicDetectionPage() {
             {t('aiAgent.topics.subtitle')}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Badge variant="outline" className="text-[10px]">{t('aiAgent.topics.badgeActive')}</Badge>
+        <div className="flex shrink-0 items-center gap-2">
+          <Badge variant="outline" className="whitespace-nowrap text-[10px]">{t('aiAgent.topics.badgeActive')}</Badge>
           <Button onClick={() => { setEditing(null); setDialogOpen(true); }}>
             <Plus className="h-4 w-4 mr-1.5" /> {t('aiAgent.topics.addTopic')}
           </Button>
@@ -118,7 +118,7 @@ export default function TopicDetectionPage() {
                     {t('aiAgent.topics.empty.description')}
                   </p>
                 </div>
-                <div className="flex justify-center gap-2 pt-2">
+                <div className="flex flex-wrap justify-center gap-2 pt-2">
                   <Button variant="outline" onClick={() => runSeed(seed)} disabled={seeding}>
                     <Sparkles className="h-4 w-4 mr-1.5" /> {t('aiAgent.topics.empty.addDefault')}
                   </Button>

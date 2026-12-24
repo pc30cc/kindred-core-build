@@ -28,6 +28,7 @@ import { checkGenerationFreshness, freshnessMeta } from '../freshness.js';
 import { updateRuntimeFlags } from '../runtime/conversationState.js';
 import { pickTemplate } from '../runtime/templates.js';
 import { runSemanticOffTopicGuard } from '../topics/semanticGuard.js';
+import { needsOffTopicCheck } from '../topics/detector.js';
 import {
   evaluateRoutingRulesForTriggerTypes, applyStrictKbApplicability, rewriteKeepAiToSkip,
   buildRoutingMetadata, mergeRoutingMetadata, POST_STRATEGY_ROUTING_TRIGGER_TYPES,
@@ -201,13 +202,14 @@ export async function runAnswerStage(
 
   // Layer 2 — semantic guard (./topics/semanticGuard.ts), one small
   // temperature-0 classifier call. Only runs when layer 1 found NO topic
-  // at all for this turn (a message that already matched some other
-  // configured topic, e.g. pricing/support, is clearly on-topic — spending
-  // a second provider call on it would be pure waste) AND the workspace
+  // for this turn by more than one plain sign (a message that clearly is
+  // about some other configured topic, e.g. pricing/support, is on-topic —
+  // spending a second provider call on it would be pure waste; one word,
+  // "card" or "plan", is no such proof) AND the workspace
   // has at least one 'decline' topic configured (nothing to enforce
   // otherwise). Paraphrases and multi-turn drift that the keyword layer
   // cannot see are exactly what this layer exists to catch.
-  if (decision.canAutoReply && !ctxStage.topTopicSlug) {
+  if (decision.canAutoReply && needsOffTopicCheck(detectedTopicsMeta.detectedTopics)) {
     const declineTopics = (runtimeCfg?.topics || [])
       .filter((t) => t.enabled && t.action === 'decline')
       .map((t) => ({ name: t.name, description: t.description }));

@@ -13,6 +13,7 @@
  */
 import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { Link } from 'react-router-dom';
 import { aiAgentApi, type SuggestedTestCase, type SuggestedTestCaseStatus } from '@/lib/ai-agent-api';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
@@ -175,6 +176,7 @@ export default function SuggestedTestsPage() {
     },
     onError: (e: unknown) => toast({ title: t('aiAgent.adv.suggested.toast.acceptFailed'), description: errorText(e), variant: 'destructive' }),
   });
+  const { run: acceptOnce } = useOneAtATime();
   const rejectMut = useMutation({
     mutationFn: ({ id, reason }: { id: string; reason: string }) => aiAgentApi.rejectSuggestedTestCase(id, reason),
     onSuccess: () => { invalidate(); toast({ title: t('aiAgent.adv.suggested.toast.rejected') }); },
@@ -351,7 +353,8 @@ export default function SuggestedTestsPage() {
                   expected_not_contains: form.expected_not_contains.split('\n').map((s) => s.trim()).filter(Boolean),
                   min_confidence: minConfidence,
                 };
-                acceptMut.mutate({ id: form.id, overrides });
+                // A refusal is said by the mutation's onError.
+                void acceptOnce(() => acceptMut.mutateAsync({ id: form.id, overrides })).catch(() => {});
               }}
             >
               {acceptMut.isPending ? t('aiAgent.adv.suggested.dialog.saving') : t('aiAgent.adv.suggested.dialog.save')}

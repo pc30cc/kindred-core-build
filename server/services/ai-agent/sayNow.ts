@@ -42,6 +42,7 @@ import {
   type AiRunContext,
 } from '../ai-billing/runContext.js';
 import { AiBillingError } from '../ai-billing/errors.js';
+import { detectLimitErrorReason } from './limitHandoff.js';
 import { finalizeRun, logRun } from './logs.js';
 import { plainAnswer } from './plainAnswer.js';
 
@@ -60,6 +61,7 @@ export type SayNowBlockedReason =
   | 'not_ai_managed'
   | 'empty_body'
   | 'ai_provider_not_configured'
+  | 'ai_allowance_exhausted'
   | 'empty_completion'
   | 'message_insert_failed'
   | 'context_read_failed'
@@ -105,6 +107,8 @@ function aiHasTheChat(hold: ConversationHold): boolean {
   return hold.found && !hold.holder && !hold.assignedTo && !hold.closed && markedAiManaged(hold.metadata);
 }
 
+/** The workspace's AI credit is used up: the code every operator tool answers with. */
+const NO_CREDIT = { ok: false, reason: 'ai_allowance_exhausted', httpStatus: 403 } as const;
 const NOT_AI_MANAGED = { ok: false, reason: 'not_ai_managed', httpStatus: 409 } as const;
 
 /** The message this very request delivered before, when it is a repeat. */
@@ -260,6 +264,7 @@ async function writeAndDeliver(
       },
     });
   } catch (err) {
+    if (detectLimitErrorReason(err) === 'no_credits') return NO_CREDIT;
     if (err instanceof AiBillingError) {
       return { ok: false, reason: 'llm_failed', detail: err.code, httpStatus: err.httpStatus };
     }
@@ -309,6 +314,7 @@ async function writeAndDeliver(
       model: aiCfg.model,
       metadata: { source: 'operator_say_now', operator_id: input.operatorId, attribution },
     }).catch(() => {});
+    if (detectLimitErrorReason(caught) === 'no_credits') return NO_CREDIT;
     return { ok: false, reason: 'llm_failed', detail: err?.message, httpStatus: 502 };
   }
 

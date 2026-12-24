@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { aiAgentApi, type RegressionSchedule, type RegressionBatch, type TestRun } from '@/lib/ai-agent-api';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useWorkspaceRole, isWorkspaceAdmin } from '@/hooks/useWorkspaceRole';
@@ -176,6 +177,9 @@ export default function RegressionRunsPage() {
     onError: (e: unknown) => toast({ title: t('aiAgent.adv.regression.toast.enqueueFailed'), description: errorText(e), variant: 'destructive' }),
   });
 
+  // Every run is billed: a double click starts one (a refusal is said by the mutation's onError).
+  const { run: runOnce } = useOneAtATime();
+
   const batches = batchesQ.data?.items || [];
   const overview = overviewQ.data;
   const schedules = schedulesQ.data?.items || [];
@@ -217,7 +221,7 @@ export default function RegressionRunsPage() {
               canEdit={isOwnerOrAdmin}
               saving={updateMut.isPending}
               onSave={(p) => updateMut.mutate(p)}
-              onRunNow={() => runNowMut.mutate()}
+              onRunNow={() => void runOnce(() => runNowMut.mutateAsync()).catch(() => {})}
               runningNow={runNowMut.isPending}
               words={words}
             />
@@ -619,6 +623,8 @@ function BatchDetailDialog({
       variant: 'destructive',
     }),
   });
+  const { run: retryOnce } = useOneAtATime();
+  const { run: suggestOnce } = useOneAtATime();
   const suggestMut = useMutation({
     mutationFn: (runId: string) => aiAgentApi.suggestTestCaseFromTestRun(runId),
     onSuccess: () => toast({ title: t('aiAgent.adv.regression.toast.suggestedTitle'), description: t('aiAgent.adv.regression.toast.suggestedDesc') }),
@@ -682,7 +688,7 @@ function BatchDetailDialog({
               )}
               {hasFailures && canManage && (
                 <Button size="sm" variant="outline" disabled={retryMut.isPending}
-                  onClick={() => retryMut.mutate()}>
+                  onClick={() => void retryOnce(() => retryMut.mutateAsync()).catch(() => {})}>
                   {retryMut.isPending ? t('aiAgent.adv.regression.batch.retrying') : t('aiAgent.adv.regression.batch.retry')}
                 </Button>
               )}
@@ -767,7 +773,7 @@ function BatchDetailDialog({
                           )}
                           {canSuggest && canManage && (
                             <Button size="sm" variant="outline" disabled={suggestMut.isPending}
-                              onClick={() => suggestMut.mutate(r.id)}>
+                              onClick={() => void suggestOnce(() => suggestMut.mutateAsync(r.id)).catch(() => {})}>
                               {t('aiAgent.adv.regression.batch.suggest')}
                             </Button>
                           )}

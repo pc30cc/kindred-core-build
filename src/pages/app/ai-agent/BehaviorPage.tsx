@@ -171,6 +171,7 @@ function PersonaEditor({
             diag={diag}
             creditUsedUp={creditUsedUp}
             knowledgeBaseHref={wsPath('/knowledge-base')}
+            availabilityHref={wsPath('/settings/availability')}
             primary={primary}
             multiLanguage={multiLanguage}
           />

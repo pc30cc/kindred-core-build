@@ -68,6 +68,17 @@ describe('website sources: a sync the plan does not allow', () => {
   });
 });
 
+describe('website sources: which process reads the sites', () => {
+  const limits = { limits: {}, jobs_used_this_month: 0, worker: { inProcess: false, started: true } };
+
+  it.each([[false, 0], [true, 1]])('platform admin %s: told %i times', async (bypass, times) => {
+    api.getDataSourceLimits.mockResolvedValue({ ...limits, bypass });
+    render(<WebPagesPage embedded />);
+    expect(await screen.findByText('aiAgent.webPages.syncJobsThisMonth')).toBeInTheDocument();
+    expect(screen.queryAllByText('aiAgent.webPages.worker')).toHaveLength(times);
+  });
+});
+
 describe('website sources: the refresh interval', () => {
   beforeAll(() => { Element.prototype.scrollIntoView = () => {}; }); // jsdom has none; the select's list calls it
   const picker = () => screen.findByRole('combobox', { name: 'aiAgent.webPages.dialog.refresh' });

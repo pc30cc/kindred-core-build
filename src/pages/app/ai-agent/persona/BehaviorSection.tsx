@@ -58,13 +58,15 @@ function CheckRow({ state, label, hint, children }: {
  * `handoff_policy`, as one choice).
  */
 export function BehaviorSection({
-  form, diag, creditUsedUp = false, knowledgeBaseHref, primary, multiLanguage,
+  form, diag, creditUsedUp = false, knowledgeBaseHref, availabilityHref, primary, multiLanguage,
 }: {
   form: PersonaForm;
   diag: DiagnosticsResponse | undefined;
   /** Without AI credit the assistant answers nobody. */
   creditUsedUp?: boolean;
   knowledgeBaseHref: string;
+  /** Where a person sets their own status and working hours. */
+  availabilityHref: string;
   primary: string;
   multiLanguage: boolean;
 }) {
@@ -116,6 +118,9 @@ export function BehaviorSection({
             {availabilityStatus === 'offline' && !creditUsedUp && (
               <Badge variant="secondary">{t('aiAgent.persona.behavior.answersNow')}</Badge>
             )}
+            <Link to={availabilityHref} className="font-medium text-primary underline-offset-4 hover:underline">
+              {t('nav.availability')}
+            </Link>
           </div>
         )}
 

@@ -49,6 +49,9 @@ export interface RecentKeywordRunRow {
   finished_at: string | null;
 }
 
+/** The row as it is read, its workspace embedded. */
+type KeywordRunRead = Omit<RecentKeywordRunRow, 'workspace_name'> & { workspaces: { name: string } | null };
+
 export async function listRecentKeywordRunsAcrossWorkspaces(config: ServerConfig, limit = 20): Promise<RecentKeywordRunRow[]> {
   const sb = getServiceClient(config);
   const { data, error } = await sb
@@ -57,7 +60,7 @@ export async function listRecentKeywordRunsAcrossWorkspaces(config: ServerConfig
     .order('created_at', { ascending: false })
     .limit(Math.min(Math.max(limit, 1), 100));
   if (error) throw new Error(`list_recent_keyword_runs_failed: ${error.message}`);
-  return ((data || []) as any[]).map((row) => ({
+  return ((data || []) as unknown as KeywordRunRead[]).map((row) => ({
     id: row.id,
     workspace_id: row.workspace_id,
     workspace_name: row.workspaces?.name ?? null,

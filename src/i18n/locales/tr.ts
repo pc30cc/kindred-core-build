@@ -9488,6 +9488,7 @@ const tr: TranslationKeys = {
       stateOn: 'Açık, ziyaretçilere yanıt veriyor',
       stateSuggest: 'Yalnızca operatörlere öneri',
       stateOff: 'Kapalı',
+      stateNoCredit: 'Kredi bitti, yanıt vermiyor',
     },
     activation: {
       title: 'Etkinleştirme',
@@ -9721,6 +9722,9 @@ const tr: TranslationKeys = {
       statusNotReady: 'Hazır değil',
       statusReadyHint: 'AI Asistanı yayında ve yanıt veriyor.',
       statusNotReadyHint: 'Yayına almak için bilgi ekleyin veya asistanı etkinleştirin.',
+      statusNoCredit: 'Kredi bitti',
+      statusNoCreditHint: 'Yapay zekâ kredisi bittiği için asistan yanıt vermiyor; sohbetler ekibinize yönlendiriliyor.',
+      addCredit: 'Kredi ekle',
       sectionStatus: 'Durum ve yapılandırma',
       sectionKnowledge: 'Bilgi ve otomasyon',
       sectionActivity: 'Son 24 saat',
@@ -10287,6 +10291,7 @@ const tr: TranslationKeys = {
         answered: 'AI ziyaretçiye yanıt verdi',
         unknown: 'AI etkinliği',
       },
+      reason: { no_credits: 'Yapay zekâ kredisi bitmişti' },
     },
     settings: {
       texts: {
@@ -11335,6 +11340,14 @@ const tr: TranslationKeys = {
       card_payment_failed: {
         title: 'Kart ödemesi başarısız oldu',
         desc: 'Plan yenilemesi için kayıtlı kartınızdan ödeme alınamadı. {{days}} gün içinde kartı güncelleyip ödeyin ya da bakiyenizden yenileyin; aksi halde çalışma alanı Ücretsiz plana geçer.',
+      },
+      ai_credit_empty: {
+        title: 'Yapay zekâ krediniz bitti',
+        desc: 'Asistan artık yanıt vermiyor, sohbetler ekibinize yönlendiriliyor. Faturalandırma sayfasından kredi ekleyin.',
+      },
+      ai_credit_low: {
+        title: 'Yapay zekâ krediniz azalıyor',
+        desc: 'Kredi bittiğinde asistan yanıt vermeyi bırakır ve sohbetler ekibinize yönlendirilir. Faturalandırma sayfasından kredi ekleyin.',
       },
       subscription_past_due: {
         title: 'Abonelik ödemesi gecikti',

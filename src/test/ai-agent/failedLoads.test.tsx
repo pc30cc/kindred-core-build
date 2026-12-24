@@ -119,6 +119,23 @@ describe('a read that failed', () => {
   });
 });
 
+describe('a run the assistant could not answer', () => {
+  it('ActivityPage says when the AI credit was used up', async () => {
+    const run = { status: 'handoff', run_type: 'handoff', created_at: TIMES.created_at };
+    api.answers.getRunsPaged = () => ({
+      runs: [
+        { ...run, id: 'r1', input_text: 'How much is it?', skip_reason: 'no_credits' },
+        { ...run, id: 'r2', input_text: 'A person please', skip_reason: 'human_request' },
+      ],
+      total: 2, totalPages: 1, page: 1, pageSize: 20,
+    });
+    await open('ActivityPage');
+    const row = (await screen.findByText('How much is it?')).parentElement;
+    expect(row?.textContent).toContain('The AI credit was used up');
+    expect(screen.getByText('A person please').parentElement?.textContent).not.toContain('credit');
+  });
+});
+
 describe('an action the server refused', () => {
   const refused = (title: string) => waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title, variant: 'destructive' })));
   const click = async (name: string | RegExp) => { fireEvent.click(await screen.findByRole('button', { name })); };

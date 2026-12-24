@@ -9505,6 +9505,7 @@ const en = {
       stateOn: 'On, answering visitors',
       stateSuggest: 'Suggestions to operators only',
       stateOff: 'Off',
+      stateNoCredit: 'Out of credit, not answering',
     },
     activation: {
       title: 'Activation',
@@ -9738,6 +9739,9 @@ const en = {
       statusNotReady: 'Not ready',
       statusReadyHint: 'Your AI Agent is live and answering.',
       statusNotReadyHint: 'Add knowledge or enable the agent to go live.',
+      statusNoCredit: 'Out of credit',
+      statusNoCreditHint: 'The assistant is not answering because the AI credit is used up. Conversations go to your team.',
+      addCredit: 'Add credit',
       sectionStatus: 'Status & configuration',
       sectionKnowledge: 'Knowledge & automations',
       sectionActivity: 'Last 24 hours',
@@ -10304,6 +10308,7 @@ const en = {
         answered: 'AI answered visitor',
         unknown: 'AI activity',
       },
+      reason: { no_credits: 'The AI credit was used up' },
     },
     settings: {
       texts: {
@@ -11352,6 +11357,14 @@ const en = {
       card_payment_failed: {
         title: 'Card payment failed',
         desc: 'Your saved card could not be charged for the plan\u2019s renewal. Update the card and pay, or renew from your balance, within {{days}} day(s), or the workspace moves to the Free plan.',
+      },
+      ai_credit_empty: {
+        title: 'AI credit is used up',
+        desc: 'The assistant no longer answers and conversations go to your team. Add credit on the billing page.',
+      },
+      ai_credit_low: {
+        title: 'AI credit is running low',
+        desc: 'When it runs out, the assistant stops answering and conversations go to your team. Add credit on the billing page.',
       },
       subscription_past_due: {
         title: 'Subscription payment overdue',

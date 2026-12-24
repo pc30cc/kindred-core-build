@@ -811,6 +811,13 @@ spent first.
 - **The old Rial top-up** (`/api/ai-billing/.../topup/config|preview|checkout`)
   and its verify callback were removed in phase 7A (404); 267 credited what
   an old intent had paid. Super Admin's manual AI credit stays.
+- **When it runs out.** While AI billing is `ENFORCED` and the assistant is on
+  (and the plan and the platform allow it), the owner and the admins get an
+  alert in the bell: critical when nothing is left, a warning when less than a
+  tenth of the last monthly credit or pack is left
+  (`server/services/billing/account/aiCreditLevel.ts`, the billing page's own
+  wallet, kept 30 s). The AI section says that the assistant is not answering,
+  and Activity names the reason of such a run. No e-mail is sent for it.
 - **Not in this phase.** The plan's monthly AI credit per currency
   (`billing_plans.ai_allowance.USD`) is still read as IRR; phase 6's plan
   screens take it up.

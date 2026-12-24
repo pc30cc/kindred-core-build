@@ -2875,6 +2875,14 @@ const tr: TranslationKeys = {
     },
   },
 
+  workspaceAccess: {
+    suspendedTitle: 'Bu çalışma alanına erişiminiz askıya alındı',
+    suspendedDesc: 'Erişiminizin geri verilmesi için çalışma alanının sahibine başvurun.',
+    removedTitle: 'Artık bu çalışma alanının üyesi değilsiniz',
+    removedDesc: 'Bir yanlışlık olduğunu düşünüyorsanız çalışma alanının sahibine başvurun.',
+    others: 'Diğer çalışma alanlarınız',
+  },
+
   workspaceNotFound: {
     title: 'Çalışma alanı bulunamadı',
     description: 'Bu çalışma alanı yok veya erişim izniniz yok. Adresi kontrol edin ya da çalışma alanlarınıza dönün.',

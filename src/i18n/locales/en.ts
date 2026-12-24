@@ -2885,6 +2885,14 @@ const en = {
     },
   },
 
+  workspaceAccess: {
+    suspendedTitle: 'Your access to this workspace is suspended',
+    suspendedDesc: 'Ask the owner of this workspace to restore it.',
+    removedTitle: 'You are no longer a member of this workspace',
+    removedDesc: 'If you think this is a mistake, ask the owner of the workspace.',
+    others: 'Your other workspaces',
+  },
+
   workspaceNotFound: {
     title: 'Workspace not found',
     description: "This workspace doesn't exist or you don't have access to it. Check the address or go back to your workspaces.",

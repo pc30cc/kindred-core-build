@@ -10,6 +10,8 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { useI18n } from '@/i18n';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { WorkspaceNotFound } from '@/features/workspace/WorkspaceNotFound';
+import { WorkspaceAccessNotice } from '@/features/workspace/WorkspaceAccessNotice';
+import { useWorkspaceAccess } from '@/hooks/useWorkspaceAccess';
 import { WorkspaceRedirect } from '@/features/workspace/WorkspaceRedirect';
 import { useAuth } from '@/features/auth/AuthContext';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -294,8 +296,10 @@ export function AppLayout() {
 function AppShell() {
   const { t, dir } = useI18n();
   const { user } = useAuth();
-  const { workspace, notFound, isLoading } = useActiveWorkspace();
+  const { workspace, workspaces, notFound, isLoading } = useActiveWorkspace();
   const { slug: routeSlug } = useParams<{ slug: string }>();
+  // Suspended here, or no member any more: said in place of the page.
+  const access = useWorkspaceAccess({ workspace, workspaces, notFound, slug: routeSlug });
   // Boot gate: user + workspace + plan only. See useAppShellReady.
   const shellReady = useAppShellReady(workspace?.id, isLoading);
   // The panel theme the Super Admin chose (or this tab is previewing), with
@@ -341,6 +345,16 @@ function AppShell() {
     window.addEventListener('pointermove', onMove, { passive: true });
     return () => window.removeEventListener('pointermove', onMove);
   }, []);
+
+  if (access.lost) {
+    return (
+      <WorkspaceAccessNotice
+        lost={access.lost}
+        name={access.name}
+        others={workspaces.filter((w) => w.id !== workspace?.id)}
+      />
+    );
+  }
 
   if (!isLoading && notFound) {
     // `/app/<page>` (OAuth callbacks, payment returns) outranks `/app/*` as

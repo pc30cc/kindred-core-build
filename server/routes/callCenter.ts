@@ -66,6 +66,7 @@ import {
 import {
   assignCallToAgent, transferCall, RoutingException,
 } from '../services/callCenter/routing.js';
+import { refuseHandOver } from '../services/callCenter/handOvers.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { callActionRefusal } from '../services/calls/permissions.js';
 import type { CallActionKey } from '../../shared/callPermissions.js';
@@ -1076,10 +1077,10 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
       if (!claimed) {
         return res.status(409).json({ error: 'call_already_accepted' });
       }
-    } else if (unanswered) {
+    } else {
       // It rings for this operator, who is answering: their time to answer
       // starts again, so the call is not passed on to everyone meanwhile
-      // (routing.ts passOnUnansweredPicks).
+      // (routing.ts passOnUnansweredPicks, handOvers.ts).
       await sb.from('call_queue_entries')
         .update({ last_routing_at: new Date().toISOString() })
         .eq('call_session_id', req.params.id).eq('workspace_id', wid);
@@ -1303,8 +1304,13 @@ callCenterRouter.post('/calls/:id/reject', async (req, res) => {
     }
     // Decline is for a call nobody has answered. One in progress goes on
     // (a queue page or a ringing banner may show it a moment longer): it is
-    // ended with /end, which counts its minutes and closes its room.
+    // ended with /end, which counts its minutes and closes its room. The one a
+    // colleague hands to them is refused: it is the others' from then on.
     if (!isUnansweredCall(existing)) {
+      if (existing.assigned_agent_id === ctx.userId
+        && await refuseHandOver(ctx.config, { workspaceId: wid, callSessionId: req.params.id, userId: ctx.userId })) {
+        return res.json({ ok: true });
+      }
       return res.status(409).json({ error: 'call_already_accepted' });
     }
     const removed = await removeCallFromQueue(ctx.config, wid, req.params.id, ctx.userId, {

@@ -95,8 +95,12 @@ export interface OperatorMediaConsoleProps {
   onEnd: () => Promise<void>;
   /** Re-call accept; return new token + connect, or throw. */
   onReconnect?: () => Promise<{ token: string; connect: OperatorConnectInfo } | null>;
-  /** External signal: backend reports the call has ended/cancelled/failed. */
-  externalEndedReason?: 'ended_by_visitor' | 'ended_by_operator' | 'cancelled' | 'failed' | null;
+  /**
+   * External signal: backend reports the call has ended/cancelled/failed, or
+   * (`handed_over`) that a colleague took it: the console leaves the room once
+   * that colleague is in it.
+   */
+  externalEndedReason?: 'ended_by_visitor' | 'ended_by_operator' | 'cancelled' | 'failed' | 'handed_over' | null;
   /**
    * Called when the console has finished showing the post-end UX and is safe
    * to unmount. `goesOn`: only this console is over, the operator has the
@@ -131,6 +135,8 @@ type Phase =
   | 'visitor_disconnected'
   /** This operator opened the call in another tab, or on their phone: it goes on there. */
   | 'elsewhere'
+  /** A colleague this call was handed to is in it: it goes on with them. */
+  | 'handed_over'
   | 'reconnecting'
   | 'reconnect_failed'
   | 'ending'
@@ -299,13 +305,15 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
     if (!externalEndedReason) return;
     if (phase === 'ended_by_operator' || phase === 'backend_end_failed') return;
     const r = externalEndedReason;
+    if (r === 'handed_over' && !remoteIdentities.some(isTeamIdentity)) return;
     try { roomRef.current?.disconnect(); } catch { /* noop */ }
     if (r !== 'failed') setErrorCode(null);
     if (r === 'ended_by_visitor') setPhase('ended_by_visitor');
     else if (r === 'ended_by_operator') setPhase('ended_by_operator');
     else if (r === 'cancelled') setPhase('ended_by_visitor');
+    else if (r === 'handed_over') setPhase('handed_over');
     else if (r === 'failed') { setPhase('error'); setErrorCode('room_disconnected'); }
-  }, [externalEndedReason, phase]);
+  }, [externalEndedReason, phase, remoteIdentities]);
 
   // Tick for call timer
   useEffect(() => {
@@ -569,7 +577,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           const lost = reason === undefined;
           const next: Phase = lost ? 'reconnect_failed' : reason === DUPLICATE_IDENTITY ? 'elsewhere' : 'visitor_disconnected';
           const over = (cur: Phase) =>
-            cur === 'ending' || cur === 'ended_by_operator' || cur === 'ended_by_visitor' || cur === 'backend_end_failed' || cur === 'error';
+            cur === 'ending' || cur === 'ended_by_operator' || cur === 'ended_by_visitor' || cur === 'backend_end_failed' || cur === 'handed_over' || cur === 'error';
           if (lost) setErrorCode((cur) => cur ?? 'reconnect_failed');
           setPhase((cur) => (over(cur) ? cur : next));
         }
@@ -830,6 +838,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       phase === 'token_expired' ||
       phase === 'visitor_disconnected' ||
       phase === 'elsewhere' ||
+      phase === 'handed_over' ||
       phase === 'error';
     // Joining again: the console stays until that is answered.
     if (!terminal || reconnecting) return;
@@ -839,7 +848,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       phase === 'backend_end_failed' ? 6000
       : phase === 'reconnect_failed' || phase === 'token_expired' ? RECONNECT_OFFER_MS
       : phase === 'visitor_disconnected' ? 2500
-      : phase === 'error' || phase === 'elsewhere' ? 4000
+      : phase === 'error' || phase === 'elsewhere' || phase === 'handed_over' ? 4000
       : 1600;
     const t = setTimeout(() => {
       firedEndedRef.current = true;
@@ -854,7 +863,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   const showEndedOverlay =
     phase === 'ended_by_operator' || phase === 'ended_by_visitor' ||
     phase === 'backend_end_failed' || phase === 'token_expired' ||
-    phase === 'reconnect_failed' || phase === 'visitor_disconnected' || phase === 'elsewhere';
+    phase === 'reconnect_failed' || phase === 'visitor_disconnected' || phase === 'elsewhere' || phase === 'handed_over';
 
   const visitorIn = phase === 'visitor_connected';
   const visitorMuted = useDeviceOff(visitorIn ? visitorDevices.mic : 'unknown');
@@ -1032,8 +1041,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
               <AlertTriangle className={cn('h-5 w-5 mx-auto',
                 phase === 'backend_end_failed' || phase === 'reconnect_failed' || phase === 'token_expired' ? 'text-warning' : 'text-call-stage-foreground/80')} />
               <div className="text-sm font-medium">{phaseLabel}</div>
-              {phase === 'elsewhere'
-                ? <div className="text-xs text-call-stage-foreground/80">{t('callCenter.console.elsewhere')}</div>
+              {phase === 'elsewhere' || phase === 'handed_over'
+                ? <div className="text-xs text-call-stage-foreground/80">{t(`callCenter.console.${phase === 'elsewhere' ? 'elsewhere' : 'handedOver'}`)}</div>
                 : errorCode && <div className="text-xs text-call-stage-foreground/80">{humanError(errorCode)}</div>}
               <div className="flex flex-wrap justify-center gap-2">
                 {phase === 'backend_end_failed' && (

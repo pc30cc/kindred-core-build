@@ -14,6 +14,7 @@ such calls; those with a lease run on one replica at a time (`tickerLease.ts`).
 | `queue.ts` `missLeftCalls` (in the queue's pass) | call-centre `pending` whose visitor closed the page | 150 s without the page asking for its status (`call_queue_entries.visitor_seen_at`, migration 439; no note, no end) | `missed` | nothing |
 | `queue.ts` `sweepStalePendingCalls` (in the queue's pass) | call-centre `pending` nobody answered | 1 h since created | `missed` | nothing |
 | `staleConnectingSweep.ts` (lease `call_stale_connecting`, every minute) | `connecting`, no `connected_at` | 2 h since created | `failed` (`end_reason` `failed`) | nothing |
+| `callCenter/handOvers.ts` (queue ticker, every 10 s) | a call-centre call in progress handed over that no colleague took | 45 s offered to one colleague, then 60 s to everyone, and by then no member of the workspace in its room (the operator still in it keeps the call instead) | `ended` (`ended_by` `system`, `metadata.call_center_reason` `transfer_unanswered`), `missed` in the widget's status | up to the pass |
 | `visitorAloneSweep.ts` (lease `call_visitor_alone`, every 15 s) | a chat's call the visitor is alone in | 45 s without a member of the workspace in it, by `call_participants` and the room's list | `ended` (`ended_by` `system`) | up to the pass |
 | `staleActiveSweep.ts` (lease `call_stale_active`, every minute) | `active` | 10 min with no sign of life | `ended` (`ended_by` `system`, `end_reason` `system_ended`) | up to the last leave |
 

@@ -114,6 +114,17 @@ describe('call status: the operator\'s privacy', () => {
   });
 });
 
+describe('call status: a call no colleague took after a hand-over', () => {
+  it('is missed for the visitor, whose widget offers a callback; any other end is an end', async () => {
+    Object.assign(db.call_sessions[0], { state: 'ended', end_reason: 'system_ended', metadata: { call_center_reason: 'transfer_unanswered' } });
+    Object.assign(db.call_sessions[1], { state: 'ended', end_reason: 'operator_ended', metadata: {} });
+    const { body, text } = await status(CALL_A);
+    expect(body.call.state).toBe('missed');
+    expect(text).not.toContain('transfer_unanswered');
+    expect((await status(CALL_B)).body.call.state).toBe('ended');
+  });
+});
+
 describe('call status: the server\'s time', () => {
   it('comes with every answer', async () => {
     const before = Date.now();

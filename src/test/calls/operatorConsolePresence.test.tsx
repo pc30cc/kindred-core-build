@@ -92,16 +92,18 @@ const phaseShown = (label: string) => screen.queryAllByText(label).length > 0;
 
 let callType = 'audio';
 let ending: () => Promise<void> = async () => {};
+const consoleOf = (externalEndedReason: 'handed_over' | null) => (
+  <I18nProvider initialLocale="en" initialTranslations={en}>
+    <OperatorMediaConsole
+      callId="call-1" callType={callType} connect={connect} token="token-1" visitorName="Visitor"
+      onEnd={() => ending()} onReconnect={onReconnect} onEndedConfirmed={closed} onElsewhere={moved} onAttention={asks} externalEndedReason={externalEndedReason}
+    />
+  </I18nProvider>
+);
+let view: ReturnType<typeof render>;
 async function call(...inRoom: string[]) {
   lk.already = inRoom;
-  render(
-    <I18nProvider initialLocale="en" initialTranslations={en}>
-      <OperatorMediaConsole
-        callId="call-1" callType={callType} connect={connect} token="token-1" visitorName="Visitor"
-        onEnd={() => ending()} onReconnect={onReconnect} onEndedConfirmed={closed} onElsewhere={moved} onAttention={asks}
-      />
-    </I18nProvider>,
-  );
+  view = render(consoleOf(null));
   await wait(0);
 }
 
@@ -144,6 +146,19 @@ describe('operator console: who is in the room', () => {
     expect(phaseShown(PHASE.visitor_connected)).toBe(true);
     await wait(120_000);
     expect(closed).not.toHaveBeenCalled();
+  });
+
+  it('a call handed over is left once the colleague who took it is in the room', async () => {
+    await call(VISITOR);
+    view.rerender(consoleOf('handed_over'));
+    await wait(20_000);
+    expect(phaseShown(PHASE.visitor_connected)).toBe(true);
+    await joins(COLLEAGUE);
+    expect(phaseShown(PHASE.handed_over)).toBe(true);
+    expect(screen.getByText(en.callCenter.console.handedOver)).toBeTruthy();
+    await wait(5_000);
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(closed).toHaveBeenCalledWith(false);
   });
 
   it('a colleague in the room is not the visitor', async () => {

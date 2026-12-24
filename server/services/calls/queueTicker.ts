@@ -6,6 +6,8 @@
  *   • reapStaleOffers     — offered too long → re-queue or 'missed'
  *   • passOnUnansweredPicks — a call-centre call routed to one operator who
  *     did not answer in time → everyone's (callCenter/routing.ts)
+ *   • moveOnHandedOverCalls — a call in progress handed over that nobody took:
+ *     everyone's, then the first operator's again or over (callCenter/handOvers.ts)
  *   • autoAssignQueued    — find an eligible operator for the oldest
  *     'queued' entry per workspace+channel and offer it.
  *
@@ -17,6 +19,7 @@ import { getServiceClient } from '../../supabase.js';
 import { expireStaleEntries, missLeftCalls, reapStaleOffers, offerEntry, sweepStalePendingCalls, VISITOR_LEFT_MS, type QueueEntry } from './queue.js';
 import { pickOperatorForOffer } from './routing.js';
 import { passOnUnansweredPicks } from '../callCenter/routing.js';
+import { moveOnHandedOverCalls } from '../callCenter/handOvers.js';
 
 const INTERVAL_MS = 10_000;
 
@@ -162,6 +165,9 @@ export function startCallQueueTicker(config: ServerConfig): void {
       }
       try { await passOnUnansweredPicks(config); } catch (err) {
         console.warn('[callQueue] unanswered picks not passed on:', err?.message || err);
+      }
+      try { await moveOnHandedOverCalls(config); } catch (err) {
+        console.warn('[callQueue] calls handed over not moved on:', err?.message || err);
       }
       try { await autoAssignAllWorkspaces(config); } catch (err) {
         console.warn('[callQueue] auto-assign failed:', err?.message || err);

@@ -278,7 +278,8 @@ export default function LiveQueuePage() {
   /**
    * Every call this operator may answer: the calls in progress a colleague
    * handed to them first, then the line. A row with `accepted_at` is a call
-   * in progress: it is answered (the operator joins its room), never declined.
+   * in progress: it is answered (the operator joins its room); only one
+   * handed to them by name is declined, which gives it to the others.
    */
   const wholeQueue = useMemo(() => [...(data?.handed_over || []), ...(data?.queue || [])], [data]);
   // Waiting calls this operator declined, where a Decline is theirs alone
@@ -291,6 +292,9 @@ export default function LiveQueuePage() {
   );
   const awayCount = wholeQueue.length - rawQueue.length;
   const putCallsAway = (ids: string[]) => { keepCallsPutAway(ids); setPutAway(ids); };
+
+  /** A call in progress a colleague handed to this operator by name: answered or refused, by them alone. */
+  const offeredToMe = (callId: string) => !!data?.handed_over?.some((q) => q.call_session_id === callId);
 
   // Operator-side new-call notification sound. Plays a short chime whenever
   // a fresh entry appears in the queue, a call handed over included
@@ -470,7 +474,9 @@ export default function LiveQueuePage() {
 
   async function reject(callId: string) {
     if (!workspace) return;
-    if (!mayDeclineForAll) {
+    // A call a colleague hands to this operator is theirs to refuse, whatever
+    // their role: it goes to the others.
+    if (!mayDeclineForAll && !offeredToMe(callId)) {
       putCallsAway([...putAway, callId]);
       toast({ title: t('callCenter.desk.putAway'), description: t('callCenter.desk.putAwayHint') });
       return;
@@ -819,7 +825,7 @@ export default function LiveQueuePage() {
                     <ToneBar className="mt-2.5" tone={tone} value={slaPct} />
 
                     {mayOperate && <div className="mt-2.5 flex gap-1.5">
-                      {!q.accepted_at && (
+                      {(!q.accepted_at || offeredToMe(q.call_session_id)) && (
                         <Button
                           variant="outline" size="sm" className="h-7 flex-1 text-xs max-md:h-11"
                           onClick={(e) => { e.stopPropagation(); reject(q.call_session_id); }}
@@ -932,7 +938,7 @@ export default function LiveQueuePage() {
                   <div className="ms-auto flex flex-wrap gap-2">
                     {canAnswer && (
                       <>
-                        {!handedOverToMe && (
+                        {(!handedOverToMe || offeredToMe(detail.call.id)) && (
                           <Button variant="outline" className="max-md:h-11" onClick={() => reject(detail.call.id)}>
                             {t('callCenter.desk.decline')}
                           </Button>

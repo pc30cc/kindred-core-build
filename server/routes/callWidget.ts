@@ -22,6 +22,7 @@ import {
   type WorkspaceCallCenterSettings,
 } from '../services/callCenter/settings.js';
 import { signWidgetSession, verifyWidgetSession } from '../services/callCenter/widgetSession.js';
+import { isUnansweredHandOver } from '../services/callCenter/handOvers.js';
 import { memoCallWidgetBootstrap } from '../services/callCenter/bootstrapCache.js';
 import { loadPublicCallPresence, operatorOwnName } from '../services/callCenter/publicPresence.js';
 import { issuePresenceTicket, readPresenceTicket } from '../services/callCenter/presenceTicket.js';
@@ -1624,7 +1625,7 @@ callWidgetRouter.get('/calls/:id/status', async (req, res) => {
   // What the visitor's widget reads, and nothing more: not the provider nor
   // its room (the join token names them, to this visitor only).
   const { data: call } = await sb.from('call_sessions')
-    .select('id,state,ended_at,end_reason,call_type,recording_enabled,recording_state,assigned_agent_id,started_at,duration_seconds')
+    .select('id,state,ended_at,end_reason,call_type,recording_enabled,recording_state,assigned_agent_id,started_at,duration_seconds,metadata')
     .eq('id', req.params.id).maybeSingle();
   if (!call) return res.status(404).json({ error: 'not_found' });
   // The operator's own name, or null: never their e-mail or any part of it
@@ -1676,7 +1677,8 @@ callWidgetRouter.get('/calls/:id/status', async (req, res) => {
   res.json({
     call: {
       id: call.id,
-      state: call.state,
+      // Handed over, and no colleague took it: missed, so the widget offers its callback.
+      state: isUnansweredHandOver(call) ? 'missed' : call.state,
       ended_at: call.ended_at,
       end_reason: call.end_reason,
       call_type: call.call_type,

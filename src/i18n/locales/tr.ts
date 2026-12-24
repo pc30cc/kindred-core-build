@@ -14344,6 +14344,7 @@ const tr: TranslationKeys = {
       newAudit: 'Yeni Denetim',
       resultsTitle: 'Performans Denetimi',
       lastAudited: 'Son denetim',
+      ofAnotherAudit: 'Bu değerler {{date}} tarihli site denetimi için ölçüldü. Bu denetimin sayfaları henüz ölçülmedi.',
       avgPerformance: 'Ort. Performans',
       avgAccessibility: 'Ort. Erişilebilirlik',
       avgBestPractices: 'Ort. En İyi Uygulamalar',

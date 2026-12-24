@@ -104,6 +104,7 @@ import {
   createPerformanceAudit,
   getPerformanceAudit,
   getLatestPerformanceAuditForCrawl,
+  getSitePerformanceAudit,
   listPerformanceResults,
   requestPerformanceAuditCancel,
   PerformanceAuditLimitError,
@@ -660,9 +661,12 @@ seoRouter.get('/:workspaceId/crawls/:crawlId/performance-audits/latest', require
   const { workspaceId, crawlId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  if (!(await requireCrawlInWorkspace(req, res, workspaceId, crawlId))) return;
+  const crawl = await requireCrawlInWorkspace(req, res, workspaceId, crawlId);
+  if (!crawl) return;
   const { latest, completed } = await getLatestPerformanceAuditForCrawl(configOf(req), workspaceId, crawlId);
-  res.json({ audit: latest, completed });
+  // Its own field: a page that does not know it must not take it for this crawl's.
+  const ofAnotherCrawl = completed ? null : await getSitePerformanceAudit(configOf(req), workspaceId, crawl.website_id);
+  res.json({ audit: latest, completed, ofAnotherCrawl });
 });
 
 seoRouter.post('/:workspaceId/crawls/:crawlId/performance-audits', requireModule('seo_performance'), async (req, res) => {

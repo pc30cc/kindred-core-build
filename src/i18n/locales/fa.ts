@@ -14342,6 +14342,7 @@ const fa: TranslationKeys = {
       newAudit: 'بررسی جدید',
       resultsTitle: 'بررسی عملکرد',
       lastAudited: 'آخرین بررسی',
+      ofAnotherAudit: 'این ارقام برای بررسی سایت در {{date}} اندازه‌گیری شده‌اند. صفحه‌های این بررسی هنوز اندازه‌گیری نشده‌اند.',
       avgPerformance: 'میانگین عملکرد',
       avgAccessibility: 'میانگین دسترس‌پذیری',
       avgBestPractices: 'میانگین بهترین شیوه‌ها',

@@ -1048,10 +1048,13 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
   const startAudit = useStartPerformanceAudit(workspaceId);
   const audit = latestData?.audit || null;
   // The last audit that completed stays on the page while a newer one runs, or after one that failed.
-  const shown = audit?.status === 'completed' ? audit : latestData?.completed ?? null;
+  const own = audit?.status === 'completed' ? audit : latestData?.completed ?? null;
+  // A crawl that was not measured yet shows the site's last figures, under a line that says whose they are.
+  const ofAnotherCrawl = own ? null : latestData?.ofAnotherCrawl ?? null;
+  const shown = own ?? ofAnotherCrawl;
   const isRunning = !!audit && !TERMINAL_SEO_STATUSES.has(audit.status);
-  const { data: resultsData } = usePerformanceResults(workspaceId, shown?.id);
-  const results = (resultsData?.results || []).filter((r) => r.status === 'completed');
+  const resultsRead = usePerformanceResults(workspaceId, shown?.id);
+  const results = (resultsRead.data?.results || []).filter((r) => r.status === 'completed');
 
   const maxPages = limitsData?.limits.seo_performance_max_pages_per_audit ?? 0;
   const moduleAvailable = maxPages !== 0;
@@ -1102,7 +1105,7 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
     );
   }
 
-  if (!audit) {
+  if (!audit && !shown) {
     return (
       <BacklinksEmptyState
         icon={Gauge} iconGradient="from-indigo-500 to-violet-500"
@@ -1148,7 +1151,13 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
 
   return (
     <div className="mt-4 space-y-4">
-      {audit.id !== shown.id && (
+      {ofAnotherCrawl && (
+        <p role="note" className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+          {t('seo.performance.ofAnotherAudit', { date: new Date(ofAnotherCrawl.crawl_created_at).toLocaleString() })}
+        </p>
+      )}
+      {audit && audit.id !== shown.id && (
         <NewerRunNote run={audit} runningTitle={t('seo.performance.empty.runningTitle')} failedTitle={t('seo.performance.empty.failedTitle')} />
       )}
       {/* Header */}

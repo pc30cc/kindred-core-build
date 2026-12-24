@@ -23,6 +23,7 @@ type Run = Record<string, unknown> | null;
 const h = vi.hoisted(() => ({
   locale: 'en' as 'en' | 'fa' | 'tr',
   latest: {} as Record<'crawl' | 'scan' | 'run' | 'audit', { newest: Run; completed: Run }>,
+  ofAnotherCrawl: null as Run,
   history: [] as Record<string, unknown>[],
   explore: vi.fn(),
 }));
@@ -53,7 +54,7 @@ vi.mock('@/lib/seo-api', async (importOriginal) => ({
   getLatestCrawl: latest('crawl'),
   getLatestBacklinkScan: latest('scan'),
   getLatestKeywordRun: latest('run'),
-  getLatestPerformanceAudit: latest('audit'),
+  getLatestPerformanceAudit: async () => ({ ...(await latest('audit')()), ofAnotherCrawl: h.ofAnotherCrawl }),
   getLatestExplorerBacklinkScan: async () => ({ scan: h.latest.scan.newest, completed: h.latest.scan.completed }),
   getLatestExplorerKeywordScan: async () => ({ scan: h.latest.run.newest, completed: h.latest.run.completed }),
   getLatestExplorerCompetitorScan: async () => ({ scan: h.latest.audit.newest, completed: h.latest.audit.completed }),
@@ -89,6 +90,7 @@ beforeEach(() => {
   h.locale = 'en';
   h.latest = { crawl: none, scan: none, run: none, audit: none };
   h.history = [];
+  h.ofAnotherCrawl = null;
 });
 afterEach(cleanup);
 
@@ -124,6 +126,21 @@ describe.each(['en', 'fa', 'tr'] as const)('the Site Audit pages while the newes
       expect(await screen.findByText(result), tab).toBeInTheDocument();
       expect(screen.getByRole('status'), tab).toHaveTextContent(title);
       expect(screen.getByRole('status'), tab).toHaveTextContent(`${why} ${words.empty.lastResult}`);
+      cleanup();
+    }
+  });
+
+  it("shows the site's last page speed for an audit not measured yet, and says whose it is", async () => {
+    h.latest.crawl = { newest: done, completed: done };
+    h.ofAnotherCrawl = run('older-audit', 'completed', { crawl_created_at: '2026-11-05T10:00:00Z' });
+    const date = new Date('2026-11-05T10:00:00Z').toLocaleString();
+    for (const newest of [null, run('new', 'running'), run('new', 'failed')]) {
+      h.latest.audit = { newest, completed: null };
+      open('performance');
+      expect(await screen.findByText(/older-audit/)).toBeInTheDocument();
+      expect(screen.getByRole('note')).toHaveTextContent(words.performance.ofAnotherAudit.replace('{{date}}', date));
+      expect(screen.queryAllByRole('status')).toHaveLength(newest ? 1 : 0);
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: words.performance.newAudit }).disabled).toBe(newest?.status === 'running');
       cleanup();
     }
   });

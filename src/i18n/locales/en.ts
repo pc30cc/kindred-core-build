@@ -14364,6 +14364,7 @@ const en = {
       newAudit: 'New Audit',
       resultsTitle: 'Performance Audit',
       lastAudited: 'Last audited',
+      ofAnotherAudit: 'These figures were measured for the site audit of {{date}}. The pages of this audit have not been measured yet.',
       avgPerformance: 'Avg. Performance',
       avgAccessibility: 'Avg. Accessibility',
       avgBestPractices: 'Avg. Best Practices',

@@ -536,7 +536,8 @@ export function getPerformanceLimits(workspaceId: string) {
 }
 
 export function getLatestPerformanceAudit(workspaceId: string, crawlId: string) {
-  return api<LatestRun<'audit', SeoPerformanceAudit>>(`/api/seo/${workspaceId}/crawls/${crawlId}/performance-audits/latest`);
+  // `ofAnotherCrawl`: this crawl was not measured yet; the site's last completed audit and when the crawl it measured began.
+  return api<LatestRun<'audit', SeoPerformanceAudit> & { ofAnotherCrawl?: (SeoPerformanceAudit & { crawl_created_at: string }) | null }>(`/api/seo/${workspaceId}/crawls/${crawlId}/performance-audits/latest`);
 }
 
 export function startPerformanceAudit(workspaceId: string, crawlId: string) {

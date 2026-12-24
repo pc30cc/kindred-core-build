@@ -102,7 +102,12 @@ async function mount() {
 }
 const thread = () => container.querySelector('[data-inbox="thread"]') as HTMLElement;
 async function openA() {
-  fireEvent.click(container.querySelector('[data-conv-id="A"]') as HTMLElement);
+  fireEvent.click(await waitFor(() => {
+    const row = container.querySelector<HTMLElement>('[data-conv-id="A"]');
+    if (!row) throw new Error('A is not listed yet');
+    return row;
+  }));
+  await waitFor(() => expect(container.querySelector('[data-conv-id="A"][data-state="selected"]')).toBeTruthy());
   await settle();
 }
 
@@ -127,8 +132,8 @@ describe('a change the server refused', () => {
     await mount();
     await openA();
     await press(button());
+    await waitFor(() => expect(toastSpy.mock.calls).toEqual([[refused]]));
     expect(net.patches).toEqual([expect.objectContaining({ conversation_id: 'A', ...change })]);
-    expect(toastSpy.mock.calls).toEqual([[refused]]);
   });
 
   it('with the reason when the plan is one', async () => {
@@ -136,7 +141,7 @@ describe('a change the server refused', () => {
     await mount();
     await openA();
     await press(screen.getByText('inbox.resolve'));
-    expect(toastSpy.mock.calls).toEqual([[{ ...refused, description: 'billing.locks.errors.conversation_locked' }]]);
+    await waitFor(() => expect(toastSpy.mock.calls).toEqual([[{ ...refused, description: 'billing.locks.errors.conversation_locked' }]]));
   });
 
   it('and one that was accepted says nothing', async () => {

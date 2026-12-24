@@ -128,11 +128,11 @@ describe('a link opens its conversation', () => {
 
     await visit('/shop/inbox?c=NEW');
     expect(container.querySelector('[data-conv-id="NEW"]')).toBeNull();
-    expect(openThread()).toContain('Visitor NEW');
+    await waitFor(() => expect(openThread()).toContain('Visitor NEW'));
 
     release();
     await waitFor(() => expect(container.querySelector('[data-conv-id="NEW"][data-state="selected"]')).toBeTruthy());
-    expect(openThread()).toContain('Visitor NEW');
+    await waitFor(() => expect(openThread()).toContain('Visitor NEW'));
   });
 
   it.each([
@@ -142,11 +142,11 @@ describe('a link opens its conversation', () => {
   ])('%s conversation, which this list never holds', async (_name, over) => {
     net.byId.ELSEWHERE = row('ELSEWHERE', over);
     await visit('/shop/inbox?c=ELSEWHERE');
-    expect(openThread()).toContain('Visitor ELSEWHERE');
+    await waitFor(() => expect(openThread()).toContain('Visitor ELSEWHERE'));
     // A list read again does not take it away.
     await act(async () => { await qc.invalidateQueries({ queryKey: ['conversations', 'ws-1'] }); });
     await settle();
-    expect(openThread()).toContain('Visitor ELSEWHERE');
+    await waitFor(() => expect(openThread()).toContain('Visitor ELSEWHERE'));
   });
 
   it('and a change to the conversation is seen in it', async () => {
@@ -166,21 +166,21 @@ describe('and lets go of it', () => {
     await visit('/shop/inbox?c=ELSEWHERE');
     fireEvent.click(screen.getByRole('tab', { name: /Open/ }));
     await settle();
-    expect(openThread()).toBeNull();
+    await waitFor(() => expect(openThread()).toBeNull());
   });
 
   it('when there is no such conversation', async () => {
     await visit('/shop/inbox?c=GONE');
-    expect(openThread()).toBeNull();
+    await waitFor(() => expect(openThread()).toBeNull());
     expect(container.querySelector('[data-conv-id="A"]')).toBeTruthy();
   });
 
   it('once the list holds it: then it is a row like any other', async () => {
     await visit('/shop/inbox?c=A');
-    expect(openThread()).toContain('Visitor A');
+    await waitFor(() => expect(openThread()).toContain('Visitor A'));
     net.listed = [row('B')];
     await act(async () => { await qc.invalidateQueries({ queryKey: ['conversations', 'ws-1'] }); });
     await settle();
-    expect(openThread()).toBeNull();
+    await waitFor(() => expect(openThread()).toBeNull());
   });
 });

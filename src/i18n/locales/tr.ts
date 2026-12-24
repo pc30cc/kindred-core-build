@@ -6853,6 +6853,7 @@ const tr: TranslationKeys = {
         quietEnd: 'Bitiş',
         quietTimezone: 'Varsayılan saat dilimi',
         quietTimezoneHint: 'Europe/Istanbul gibi bir IANA adı. Boşsa her operatörün kendi saat dilimi kullanılır.',
+        quietTimezoneUnknown: 'Böyle bir saat dilimi yok. Europe/Istanbul gibi bir IANA adı yazın ya da boş bırakın.',
         mentionBypass: 'Bahsetme sessiz saatleri deler',
         mentionBypassHint: 'Doğrudan hitap edilmek, operatörlerin geçmesini beklediği tek durumdur.',
         quietWrapNote: 'Gece yarısını geçen bir aralık yazıldığı gibi çalışır — 22:00’den 08:00’e geceyi susturur, gündüzü değil. Kullanılamayan bir aralık veya saat dilimi hiç kimseyi susturmaz.',

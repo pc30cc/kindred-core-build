@@ -6866,6 +6866,7 @@ const en = {
         quietEnd: 'Until',
         quietTimezone: 'Default timezone',
         quietTimezoneHint: 'An IANA name such as Europe/Istanbul. Empty means each operator’s own timezone.',
+        quietTimezoneUnknown: 'This time zone does not exist. Use an IANA name such as Europe/Istanbul, or leave it empty.',
         mentionBypass: 'A mention breaks quiet hours',
         mentionBypassHint: 'Being personally addressed is the one case operators expect to get through.',
         quietWrapNote: 'A window that crosses midnight works as written — 22:00 to 08:00 mutes the night, not the day. An unusable window or timezone never mutes anyone.',

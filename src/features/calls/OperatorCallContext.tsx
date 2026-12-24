@@ -821,6 +821,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
           title: t('inbox.callInvite.sendFailed'),
           description: code === 'call_permission_denied'
             ? t('inbox.callInvite.notAllowed')
+            : code === 'conversation_ended' ? t('inbox.timeline.reason.conversation_ended')
             : code === 'channel_has_no_calls' ? t('inbox.callInvite.channelHasNoCalls') : err?.message || String(e),
           variant: 'destructive',
         });

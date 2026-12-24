@@ -29,6 +29,7 @@ import { getServiceClient } from '../supabase.js';
 import { recordAuditAndEvent } from './conversationEvents.js';
 import { publishOperatorEvent } from './realtime/publish.js';
 import { endConversationThread } from './conversationLifecycle.js';
+import { withdrawInvitationsOfConversations } from './calls/invitations.js';
 import { queueTranscript } from './notificationEmail/producers.js';
 import { onSupportConversationChanged } from './platformSupport/changes.js';
 
@@ -140,6 +141,7 @@ export async function applyPostSendAction(
     // 2026-10-24; services/conversationClosedNotice.ts).
     if (action === 'resolve') {
       await endConversationThread(config, { workspaceId, conversationId });
+      void withdrawInvitationsOfConversations(config, workspaceId, [conversationId]);
       // As for a resolve from the Inbox (conversations.ts, PATCH): the
       // transcript, when the platform sends it.
       void queueTranscript(config, { conversationId, workspaceId, actorId }).catch((err: unknown) => {

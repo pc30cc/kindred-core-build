@@ -1,7 +1,8 @@
 /**
  * One waiting call invitation in a chat: a newer one cancels the earlier,
  * and its card, the visitor's page and the operator who waits on it are told,
- * as for every other end of an invitation. A read of it that fails is not
+ * as for every other end of an invitation. The conversation's own end takes
+ * it along, and inviting continues a conversation that has ended. A read of it that fails is not
  * taken for an invitation that is gone.
  *
  * The real service over ../callWidget/fakeDb.ts; realtime is recorded.
@@ -25,7 +26,9 @@ vi.mock('../../../server/services/realtime/publish.js', () => ({
   },
 }));
 
-const { createInvitation, getInvitationById } = await import('../../../server/services/calls/invitations.js');
+const { createInvitation, getInvitationById, validateInvitationForJoin, withdrawInvitationsOfConversations } =
+  await import('../../../server/services/calls/invitations.js');
+const { markSpam } = await import('../../../server/services/spam/state.js');
 
 const invite = async (operatorUserId: string, conversationId = 'conv-1') => {
   const r = await createInvitation({} as never, { workspaceId: 'ws-1', conversationId, operatorUserId, channel: 'audio' });
@@ -89,6 +92,71 @@ describe('a second invitation while one waits', () => {
     await invite('op-2');
     expect(cardOf(first.id).status).toBe('declined');
     expect(told.map((t) => t.status)).toEqual(['pending', 'pending']);
+  });
+});
+
+describe('the end of a conversation', () => {
+  const config = {} as never;
+  const cancelled = (id: string) => vi.waitFor(() => expect(cardOf(id).status).toBe('cancelled'));
+
+  it('withdraws its open invitation and tells both sides; a joined one and another chat\'s stay', async () => {
+    const open = await invite('op-1');
+    const elsewhere = await invite('op-1', 'conv-2');
+    db.call_invitations.push({ ...open, id: 'joined', status: 'joined', call_session_id: 'call-1' });
+    told.length = 0;
+    await withdrawInvitationsOfConversations(config, 'ws-1', ['conv-1']);
+    expect(await getInvitationById(config, open.id)).toMatchObject({ status: 'cancelled', cancel_reason: 'conversation_ended' });
+    expect(cardOf(open.id).status).toBe('cancelled');
+    expect(told).toEqual([
+      { to: 'visitor', invitation: open.id, status: 'cancelled' },
+      { to: 'operators', invitation: open.id, status: 'cancelled' },
+    ]);
+    expect(await getInvitationById(config, 'joined')).toMatchObject({ status: 'joined' });
+    expect(cardOf(elsewhere.id).status).toBe('pending');
+    // Another workspace's id reaches nothing here.
+    await withdrawInvitationsOfConversations(config, 'ws-2', ['conv-2']);
+    expect(cardOf(elsewhere.id).status).toBe('pending');
+  });
+
+  it('never fails on a withdrawal that could not be made', async () => {
+    await invite('op-1');
+    reads.fail = { message: 'timeout' };
+    await expect(withdrawInvitationsOfConversations(config, 'ws-1', ['conv-1'])).resolves.toBeUndefined();
+  });
+
+  it('spam ends it too, in every conversation of that contact', async () => {
+    db.contacts = [{ id: 'k-1', workspace_id: 'ws-1' }];
+    for (const c of db.conversations) c.contact_id = 'k-1';
+    const [first, second] = [await invite('op-1'), await invite('op-1', 'conv-2')];
+    await markSpam(config, { workspaceId: 'ws-1', conversationId: 'conv-1', operatorId: 'op-1' } as never);
+    await cancelled(first.id);
+    await cancelled(second.id);
+  });
+
+  it('an invitation that outlived it cannot be joined, as one that was cancelled', async () => {
+    for (const end of [{ status: 'closed' }, { status: 'resolved' }, { status: 'open', is_spam: true }]) {
+      Object.assign(db.conversations[0], { status: 'open', is_spam: false });
+      const { id } = await invite('op-1');
+      expect(await validateInvitationForJoin(config, id)).toMatchObject({ ok: true });
+      Object.assign(db.conversations[0], end);
+      expect(await validateInvitationForJoin(config, id)).toEqual({ ok: false, reason: 'cancelled' });
+      expect(cardOf(id).status).toBe('cancelled');
+      // Open again later: what was withdrawn stays so.
+      Object.assign(db.conversations[0], { status: 'open', is_spam: false });
+      expect(await validateInvitationForJoin(config, id)).toEqual({ ok: false, reason: 'cancelled' });
+    }
+  });
+
+  it('inviting the visitor continues a resolved or closed one; a spam one takes none', async () => {
+    for (const status of ['resolved', 'closed']) {
+      db.conversations[0].status = status;
+      const { id } = await invite('op-1');
+      expect(db.conversations[0].status).toBe('open');
+      expect(await validateInvitationForJoin(config, id)).toMatchObject({ ok: true });
+    }
+    Object.assign(db.conversations[0], { is_spam: true });
+    expect(await createInvitation(config, { workspaceId: 'ws-1', conversationId: 'conv-1', operatorUserId: 'op-1', channel: 'audio' }))
+      .toEqual({ ok: false, reason: 'conversation_ended' });
   });
 });
 

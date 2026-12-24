@@ -30,6 +30,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { keyPage, readRowsByKey } from '../../lib/pagedRows.js';
+import { withdrawInvitationsOfConversations } from '../calls/invitations.js';
 
 export interface MarkSpamInput {
   workspaceId: string;
@@ -101,7 +102,9 @@ export async function flagContactAsSpam(
     .eq('contact_id', input.contactId);
   mustDb("flagging the contact's conversations", flagError);
 
-  return siblings.map((s) => s.id);
+  const flagged = siblings.map((s) => s.id);
+  void withdrawInvitationsOfConversations(config, input.workspaceId, flagged);
+  return flagged;
 }
 
 /**
@@ -156,6 +159,7 @@ export async function markSpam(
       .eq('id', input.conversationId)
       .eq('workspace_id', input.workspaceId);
     mustDb('flagging the conversation', error);
+    void withdrawInvitationsOfConversations(config, input.workspaceId, [input.conversationId]);
   }
 
   return { ok: true, conversation_ids: Array.from(touched), contact_id: contactId };

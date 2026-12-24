@@ -149,6 +149,7 @@ export async function retrieveKnowledgeForRuntime(
       source_type: s.source_type,
       source_url: s.source_type === 'file' ? null : (s.source_url ?? null),
       url_boost: s.url_boost,
+      page_share: s.page_share,
     } as any));
     if (!sources.length && (vectorUsed || keywordUsed)) {
       // Fall through to legacy retriever only if hybrid produced nothing AND

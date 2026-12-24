@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Minimal in-memory stand-in for the service-role Supabase client used by the
  * channels services.
@@ -180,6 +181,7 @@ export class FakeChannelsDb {
   }
 
   client(): any {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the builders below are plain functions.
     const db = this;
 
     const selectBuilder = (table: string, columns?: string) => {

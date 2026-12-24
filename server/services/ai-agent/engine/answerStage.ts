@@ -254,6 +254,7 @@ export async function runAnswerStage(
     // Semantic evidence only — a retrieval ATTEMPT never makes a turn
     // business-specific (page context alone must not force strict-KB).
     businessSignalDetected: retrieval.businessSignalDetected,
+    openSearch: retrieval.retrievalDecisionReason === 'open_question',
     answeredBySettings: answersBusinessHoursFromSettings(availability, question),
   });
   console.log('[ai-agent] strategy decision', {
@@ -446,12 +447,26 @@ export async function runAnswerStage(
     buildRoutingMetadata(postRoutingResult, 'post_strategy'),
   );
 
+  // A workflow for "the AI has no answer" that writes to the visitor and stops
+  // the AI (a question) is this turn's reply, as in runtimeDecisionStage.ts:
+  // what the visitor answers opens the next turn.
+  const endWithWorkflowReply = async (messageId: string | null): Promise<{ terminal: MaybeRunResult }> => {
+    const runId = await logRun(config, {
+      workspaceId, conversationId, visitorMessageId,
+      runType: 'auto_reply', mode: settings.mode, status: 'replied',
+      inputText: question, outputText: '[workflow]',
+      kbArticleIds: [], confidence: strategy.confidence,
+      metadata: { ...baseRuntimeMeta(), answer_strategy: strategyMeta, locale, language: languageMeta, retrieval: queryMeta, workflow_only: true },
+    });
+    return { terminal: { ran: true, action: 'replied', runId, messageId } };
+  };
+
   // ─── Decisions that don't require an LLM call ─────────────────────────
   if (strategy.decisionType === 'no_answer_silent') {
     const stale = decision.canAutoReply ? await standDownIfStale(config, input, pre, ctxStage) : null;
     if (stale) return stale;
     // C2B — evaluate ai_no_answer triggers/workflows/tools.
-    await evaluateNoAnswerHooks({
+    const hooks = await evaluateNoAnswerHooks({
       config, workspaceId, conversationId, locale, settings,
       buildEvalCtx, runtimeCfg, decisionTimeline,
       strategyMeta: { action: 'no_answer', confidence: strategy.confidence, reason: strategy.reason },
@@ -459,6 +474,7 @@ export async function runAnswerStage(
       workflowMetaRef: { get: () => workflowMeta, set: (v) => { workflowMeta = v; } },
       toolMetaRef: { get: () => toolMeta, set: (v) => { toolMeta = v; } },
     });
+    if (hooks.workflowStoppedAi) return endWithWorkflowReply(hooks.lastMessageId);
     const runId = await logRun(config, {
       workspaceId,
       conversationId,
@@ -500,6 +516,8 @@ export async function runAnswerStage(
       workflowMetaRef: { get: () => workflowMeta, set: (v) => { workflowMeta = v; } },
       toolMetaRef: { get: () => toolMeta, set: (v) => { toolMeta = v; } },
     });
+    // The owner's own rule for "no answer: hand off" stays above the question.
+    if (noAnsResult.workflowStoppedAi && !postHardHandoff) return endWithWorkflowReply(noAnsResult.lastMessageId);
     const runId = await logRun(config, {
       workspaceId,
       conversationId,

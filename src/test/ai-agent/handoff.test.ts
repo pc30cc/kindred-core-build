@@ -160,7 +160,8 @@ vi.mock('../../../server/services/ai-agent/platformGuards.js', () => ({
   isAutoAnswerAllowedForWorkspace: async () => ({ allowed: true }),
 }));
 
-vi.mock('../../../server/services/platformRegion.js', () => ({
+vi.mock('../../../server/services/platformRegion.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/services/platformRegion.js')>()),
   getPlatformAllowedLocales: async () => ['en'],
 }));
 

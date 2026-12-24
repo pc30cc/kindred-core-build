@@ -8,7 +8,7 @@ import type { ServerConfig } from '../../config.js';
 import { keyPage } from '../../lib/pagedRows.js';
 import { getServiceClient } from '../../supabase.js';
 import { readEveryRow } from './everyRow.js';
-import { requestJobCancel, cancelQueuedJob, getJob } from '../jobs/queue.js';
+import { requestJobCancel, cancelQueuedJob, getJob, hasJobEnded } from '../jobs/queue.js';
 import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
 import { getCrawlPages, getCrawlLinks } from './canonicalRepository.js';
 import { resolveSeoLimits } from './limits.js';
@@ -155,7 +155,7 @@ export async function requestCrawlCancel(config: ServerConfig, workspaceId: stri
   await requestJobCancel(config, crawl.job_id);
   await cancelQueuedJob(config, crawl.job_id);
   const job = await getJob(config, crawl.job_id);
-  if (job && job.status === 'cancelled') {
+  if (job && hasJobEnded(job)) {
     await sb
       .from('seo_crawls')
       .update({ status: 'cancelled', finished_at: new Date().toISOString() })

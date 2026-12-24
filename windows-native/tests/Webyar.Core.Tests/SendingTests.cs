@@ -151,6 +151,18 @@ public class SendingTests
     }
 
     [Fact]
+    public void A_mail_kept_for_later_can_keep_its_id_longer()
+    {
+        var clock = new HandClock();
+        var ids = new SendIds(clock, TimeSpan.FromDays(1));
+        var first = ids.For("w1", "hello");
+        clock.Advance(TimeSpan.FromHours(23));
+        Assert.Equal(first, ids.For("w1", "hello"));
+        clock.Advance(TimeSpan.FromHours(25));
+        Assert.NotEqual(first, ids.For("w1", "hello"));
+    }
+
+    [Fact]
     public void Another_AI_state_leaves_the_channel_alone()
     {
         var c = new Conversation("c1", "w1", "open", Metadata: JsonSerializer.SerializeToElement(new { ai_state = "ai_managed", channel = "telegram" }));

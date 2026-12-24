@@ -403,7 +403,7 @@ function ConversationRow({ conversation: c, selected, me, onOpen }: { conversati
           <span className="flex-1" />
           <span className={cx('shrink-0 text-[11.5px]', unread ? 'font-semibold text-brand' : 'text-fg-3')}>{listTimestamp(c.last_message?.created_at ?? c.updated_at, language)}</span>
         </div>
-        <div className={cx('mt-0.5 line-clamp-2 text-[13px] leading-snug', unread ? 'text-fg' : 'text-fg-2')}><bdi>{conversationPreview(c, language)}</bdi></div>
+        <div className={cx('mt-0.5 line-clamp-2 text-[13px] leading-snug', unread ? 'text-fg' : 'text-fg-2')}><bdi>{conversationPreview(c, language, me)}</bdi></div>
         {(unread > 0 || resolved || c.priority === 'high' || c.priority === 'urgent' || isMine || (c.tags?.length ?? 0) > 0) && (
           <div className="mt-1.5 flex items-center gap-1.5">
             {(c.priority === 'urgent' || c.priority === 'high') && (

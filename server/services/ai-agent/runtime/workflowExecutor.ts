@@ -33,6 +33,7 @@ import { readConversationHold } from '../conversationHold.js';
 import { pickHandoffAckMessage } from './templates.js';
 import { addConversationTag } from './conversationTags.js';
 import { patchConversationMetadata } from '../../conversationMetadata.js';
+import { textMatchesLocale } from '../../platformRegion.js';
 
 export interface WorkflowExecutorContext {
   config: ServerConfig;
@@ -104,6 +105,9 @@ async function executeSendMessage(
 ): Promise<{ messageId: string | null; stopAi: boolean; reason: string }> {
   const body = pickStepMessage(step.payload, ctx.responseLanguage, ctx.inputLanguage || undefined);
   if (!body) return { messageId: null, stopAi: false, reason: 'empty_message' };
+  // A text in one language only is not sent to a visitor who reads another,
+  // the rule a trigger's message follows (triggerRuntime.ts).
+  if (!textMatchesLocale(body, ctx.responseLanguage)) return { messageId: null, stopAi: false, reason: 'language_mismatch' };
   const display = deriveAgentDisplay(ctx.settings);
   // ask_question defaults stopAi=true; send_message defaults stopAi=false.
   const continueAi = step.payload.continue_ai === true ? true
@@ -299,7 +303,7 @@ export async function executeMatchedWorkflows(
           if (r.messageId) out.insertedMessageIds.push(r.messageId);
           base.messageId = r.messageId;
           base.reason = r.reason;
-          // Not sent (no text, or it could not be saved): the AI answers as usual.
+          // Not sent (no text for this visitor, or it could not be saved): the AI answers as usual.
           if (!r.messageId) {
             base.capability = 'skipped';
             out.skippedActions.push(base);

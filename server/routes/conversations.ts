@@ -438,7 +438,7 @@ conversationsRouter.post('/typing', async (req, res) => {
     // Phase 5C.1 — server-side typing suppression while the
     // disable_typing_temporarily auto-action is active. Drop without
     // touching the realtime publisher. Message send is unaffected.
-    if (isActionActive('disable_typing_temporarily')) {
+    if (isActionActive('disable_typing_temporarily', parsed.data.workspace_id)) {
       emitLog(config, 'info', 'auto_action_effect_applied', {
         action_type: 'disable_typing_temporarily',
         workspace_id: parsed.data.workspace_id,

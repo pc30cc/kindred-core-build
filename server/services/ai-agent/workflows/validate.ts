@@ -141,7 +141,7 @@ function evalCondition(c: any, ctx: NonNullable<PreviewInput['sampleContext']>):
     case 'topic_equals': return !!c.value && ctx.detectedTopicSlug === c.value;
     case 'language_equals': return !!c.value && ctx.language === c.value;
     case 'page_url_contains': return !!c.value && pageAddressContains(ctx.pageUrl, String(c.value));
-    case 'visitor_email_exists': return !!ctx.visitorEmail;
+    case 'visitor_email_exists': return !!ctx.visitorEmail === (c.value === undefined || c.value === null ? true : !!c.value);
     case 'ai_confidence_below':
       return typeof c.value === 'number' && (ctx.aiConfidence ?? 1) < c.value;
     // The runtime cannot tell these yet, and stops there (workflowRuntime.ts).

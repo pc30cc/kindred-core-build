@@ -6,32 +6,33 @@
  * which treated "اسمت چیه؟" and "چه کارهایی می‌تونی انجام بدی؟" as business
  * questions purely because of punctuation / length.
  *
- * This module answers ONE conceptual question:
+ * This module answers TWO questions, and keeps them apart:
  *
- *   "Does answering this message plausibly require trusted,
- *    business-specific information?"
+ *   1. "Is the workspace's knowledge searched?" — for every message but plain
+ *      small talk (smallTalk.ts). No list of words knows what a business
+ *      writes about ("آدرس مغازه کجاست؟", "Do you ship to Canada?"), and an
+ *      answer that is there must be found.
+ *   2. "Is this turn about the business?" — only the signals the pipeline
+ *      already produced say so (BUSINESS_EVIDENCE_REASONS), never the search
+ *      itself:
  *
- * It owns NO phrase list, NO greeting list, NO identity patterns and NO
- * intent taxonomy. It only REUSES signals the pipeline already produced
- * before this point:
- *
- *   - domainTopics        — query-expansion topic groups (existing signal)
- *   - addedTerms          — synonym expansion actually fired (existing)
  *   - workspaceTopicSlugs — OWNER-configured ai_agent_topics detections
- *   - pageContextPresent  — visitor is asking in the context of a real page
+ *   - pageContextReferenced — the visitor asks about the page they are on
  *   - follow-up signals   — queryBuilder's deterministic referential /
  *                           clarification detection, combined with whether
  *                           the PREVIOUS turn was itself business-grounded
  *
- * Everything else (greetings, thanks, identity, capability questions,
- * conversational follow-ups) produces none of these signals and therefore
- * skips retrieval entirely — the LLM answers from assistant config + history.
+ * A message with none of them ("اسمت چیه؟", but also a real question no topic
+ * covers) is an 'open_question': what the search finds counts when it answers
+ * the question, and a distant neighbour, which a search by meaning always
+ * has, is no evidence (answerStrategy.ts, `openSearch`).
  *
- * This is a COST gate, never an answer gate: skipping retrieval never
- * changes WHETHER the model answers.
+ * Neither changes WHETHER the model answers.
  */
 
 export interface RetrievalDecisionSignals {
+  /** The message is a greeting, thanks, a goodbye, a yes or a no, and nothing else (smallTalk.ts). */
+  smallTalk: boolean;
   /** Query-expansion topic groups matched on the current message. */
   domainTopics: string[];
   /** Synonym terms the expansion added (non-empty ⇒ domain vocabulary hit). */
@@ -63,12 +64,14 @@ export type RetrievalDecisionReason =
   | 'workspace_topic_match'
   | 'domain_vocabulary_match'
   | 'business_follow_up'
+  | 'open_question'
   | 'no_business_signal';
 
 /**
  * Reasons that constitute SEMANTIC evidence the turn is about the business.
- * `no_business_signal` is obviously excluded; note that "retrieval ran" is
- * NOT a member of this set by construction — only the reason is.
+ * `no_business_signal` and `open_question` are obviously excluded; note that
+ * "retrieval ran" is NOT a member of this set by construction — only the
+ * reason is.
  *
  * `domain_vocabulary_match` is deliberately NOT a member either. That reason
  * comes from a STATIC multilingual synonym map (./queryExpansion.ts) and is a
@@ -105,12 +108,7 @@ export function decideKnowledgeRetrieval(
   //    /pricing) never turns a greeting into a business question.
   if (signals.pageContextReferenced) return done(true, 'page_context_referenced');
 
-  // 2. Owner-configured topic matched → owner data says this is their domain.
-  if ((signals.workspaceTopicSlugs || []).filter(Boolean).length > 0) {
-    return done(true, 'workspace_topic_match');
-  }
-
-  // 3. Follow-ups are classified from CONVERSATION CONTEXT, not from the
+  // 2. Follow-ups are classified from CONVERSATION CONTEXT, not from the
   //    text of the last message: "اون آخری رو بیشتر توضیح بده" retrieves only
   //    when the turn it refers back to was itself business knowledge.
   //    Checked BEFORE static vocabulary so that a genuinely semantic signal
@@ -121,13 +119,22 @@ export function decideKnowledgeRetrieval(
     return done(true, 'business_follow_up');
   }
 
-  // 4. Domain vocabulary of the current message (pricing/billing/features/…).
+  // 3. Small talk that continues nothing: no search. Before the topics, one of
+  //    which is the greeting itself (topics/defaults.ts).
+  if (signals.smallTalk) return done(false, 'no_business_signal');
+
+  // 4. Owner-configured topic matched → owner data says this is their domain.
+  if ((signals.workspaceTopicSlugs || []).filter(Boolean).length > 0) {
+    return done(true, 'workspace_topic_match');
+  }
+
+  // 5. Domain vocabulary of the current message (pricing/billing/features/…).
   //    RETRIEVAL OPTIMIZATION ONLY — never semantic business evidence.
   if ((signals.domainTopics || []).filter(Boolean).length > 0
       || (signals.addedTerms || []).length > 0) {
     return done(true, 'domain_vocabulary_match');
   }
 
-  // 5. No business signal anywhere → conversational turn, no vector search.
-  return done(false, 'no_business_signal');
+  // 6. Anything else may well be in what the business wrote.
+  return done(true, 'open_question');
 }

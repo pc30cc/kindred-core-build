@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * P0 — ACTUAL loader.js public-API behavioral tests.
  *
@@ -113,7 +114,7 @@ async function bootLoader(config: Record<string, unknown> = {}): Promise<void> {
     return Promise.resolve(jsonResponse({}));
   });
 
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+   
   new Function(LOADER_SRC).call(window);
   await flush();
 }
@@ -326,7 +327,7 @@ describe('loader.js public API — window.__gs queue + widgetApi', () => {
 
     // Second injection: loader.js re-executed (e.g. a second <script> tag,
     // or an SPA re-mounting it). window.__gs_loaded guards this.
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+     
     new Function(LOADER_SRC).call(window);
     await flush();
 

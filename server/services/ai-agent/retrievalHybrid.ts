@@ -72,6 +72,8 @@ export interface HybridSource {
   final_score: number;
   topic_boost: number;
   url_boost: number;
+  /** What the page the visitor is on adds to `final_score`. */
+  page_share?: number;
   locale_bonus: number;
   source_priority: number;
   metadata?: Record<string, unknown>;
@@ -170,6 +172,8 @@ const SITE_ROWS = 200;
 /** The weights of the words and of the meaning in the final score. */
 const KEYWORD_WEIGHT = 0.32;
 const VECTOR_WEIGHT = 0.40;
+/** An exact match with the page the visitor is on dominates the ranking. */
+const PAGE_WEIGHT = 0.55;
 
 /** Canonicalize a URL for page-aware match: strip hash, strip sensitive
  *  query params, drop trailing slash, lowercase host, normalize www. */
@@ -296,6 +300,7 @@ interface Aggregated {
   finalScore?: number;
   topicBoost?: number;
   urlBoost?: number;
+  pageShare?: number;
   localeBonus?: number;
   sourcePriority?: number;
 }
@@ -746,9 +751,10 @@ export async function retrieveHybridSources(
       + (lb * 0.05)
       + (boosts.topic * 0.08)
       + (boosts.url * 0.05)
-      // E2C — page-aware URL boost. Exact page match dominates the ranking.
-      + (pageBoost * 0.55);
+      // E2C — page-aware URL boost.
+      + (pageBoost * PAGE_WEIGHT);
     m.finalScore = final;
+    m.pageShare = pageBoost * PAGE_WEIGHT;
     m.topicBoost = boosts.topic;
     m.urlBoost = Math.max(boosts.url, pageBoost);
     m.localeBonus = lb;
@@ -794,6 +800,7 @@ export async function retrieveHybridSources(
       final_score: Number(m.finalScore.toFixed(4)),
       topic_boost: Number((m.topicBoost || 0).toFixed(4)),
       url_boost: Number((m.urlBoost || 0).toFixed(4)),
+      page_share: Number((m.pageShare || 0).toFixed(4)),
       locale_bonus: Number((m.localeBonus || 0).toFixed(4)),
       source_priority: Number((m.sourcePriority || 0).toFixed(4)),
       metadata: sanitizeChunkMetadata(m.metadata),

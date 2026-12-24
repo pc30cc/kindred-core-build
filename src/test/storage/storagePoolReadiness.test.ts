@@ -220,6 +220,16 @@ describe('a failed mirrored write invalidates promotion readiness', () => {
     expect(promoted.statusCode).toBe(200);
   });
 
+  it('copies every stored file, whatever size the mirror lets people upload', async () => {
+    const pool = runtimeConfig.get(POOL_KEY) as { providers: { s3: { config: Record<string, unknown> } } };
+    pool.providers.s3.config.max_file_size = 1;
+    const key = `workspace/${WS}/exports/privacy/big.zip`;
+    fs.mkdirSync(path.join(primaryDir, path.dirname(key)), { recursive: true });
+    fs.writeFileSync(path.join(primaryDir, key), Buffer.alloc(1024 * 1024 + 1));
+    expect((await fullSync('s3')).report).toMatchObject({ total: { copied: 1, failed: 0 }, markedSynchronized: true });
+    expect([...mirrorObjects.keys()]).toEqual([key]);
+  });
+
   it('a gap recorded DURING a walk stops that walk from claiming readiness', async () => {
     fs.mkdirSync(path.join(primaryDir, `workspace/${WS}/attachments`), { recursive: true });
     for (let i = 0; i < 4; i++) {

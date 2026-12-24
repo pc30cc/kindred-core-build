@@ -205,6 +205,8 @@ vi.mock('../../../server/routes/widgetAttachments.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/routes/widgetAttachments.js')>()),
   widgetAttachmentsRouter: express.Router(),
   attachUploadedFileToMessage: async () => true,
+  // The message's file is a stand-in here: sendable, as its bind above answers.
+  visitorFileSendable: async () => true,
   enrichMessagesWithAttachments: async (_c: unknown, _w: string, m: unknown[]) => m,
   enrichMessagesWithReplyTo: async (_c: unknown, _id: string, m: unknown[]) => m,
 }));

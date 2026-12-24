@@ -168,6 +168,8 @@ export function useUpdateContact() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['contacts'] });
       qc.invalidateQueries({ queryKey: ['contact'] });
+      // The Inbox shows the contact's name and address with each conversation.
+      qc.invalidateQueries({ queryKey: ['conversations'] });
     },
   });
 }

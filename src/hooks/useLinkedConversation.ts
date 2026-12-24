@@ -25,10 +25,10 @@ export function useLinkedConversation(workspaceId: string | undefined, conversat
     queryFn: async (): Promise<LinkedRow[]> => {
       const conversation = await conversationsApi.getConversation(workspaceId!, conversationId!).then(
         (res) => res.conversation,
-        // Deleted: a list of none, so the page lets go of it. Any other
-        // failure keeps the row it had.
+        // Deleted, or no conversation's id at all: a list of none, so the page
+        // lets go of it. Any other failure keeps the row it had.
         (err: unknown) => {
-          if (err instanceof Error && err.message === 'conversation_not_found') return null;
+          if (err instanceof Error && (err.message === 'conversation_not_found' || (err as { status?: number }).status === 404)) return null;
           throw err;
         },
       );

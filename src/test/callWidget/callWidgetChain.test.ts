@@ -752,7 +752,7 @@ function expectPrivate(statuses: Dict[]) {
     const call = body.call as Dict;
     // What RT and the presentation read, nothing more (no provider, room, workspace or entry source).
     for (const key of Object.keys(call)) {
-      expect(['assigned_agent_id', 'call_type', 'duration_seconds', 'end_reason', 'ended_at', 'id', 'recording_enabled', 'recording_state', 'started_at', 'state']).toContain(key);
+      expect(['assigned_agent_id', 'call_type', 'connected_at', 'duration_seconds', 'end_reason', 'ended_at', 'id', 'recording_enabled', 'recording_state', 'started_at', 'state']).toContain(key);
     }
     expect(call.assigned_agent_id === null || /^[0-9a-f]{16}$/.test(String(call.assigned_agent_id))).toBe(true);
   }

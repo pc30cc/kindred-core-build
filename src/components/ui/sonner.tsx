@@ -4,6 +4,9 @@ import { useI18n } from "@/i18n";
 
 type ToasterProps = React.ComponentProps<typeof Sonner>;
 
+/** The panel's header (60px, Art's 64px) and a little air. */
+const TOP_OFFSET = { top: "72px" };
+
 const Toaster = ({ ...props }: ToasterProps) => {
   const { theme = "system" } = useTheme();
   const { dir } = useI18n();
@@ -13,7 +16,11 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={theme as ToasterProps["theme"]}
       dir={dir}
-      position={isRtl ? "bottom-left" : "bottom-right"}
+      // At the top, below the panel's header: the bottom edge is where the
+      // composer's Send button and the phone's bar are.
+      position={isRtl ? "top-left" : "top-right"}
+      offset={TOP_OFFSET}
+      mobileOffset={{ top: `calc(env(safe-area-inset-top, 0px) + ${TOP_OFFSET.top})` }}
       className="toaster group"
       toastOptions={{
         classNames: {

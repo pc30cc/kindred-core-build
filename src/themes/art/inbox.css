@@ -373,6 +373,28 @@
   padding: 0;
 }
 
+/* The usual width, a phone's too: the department filter is its icon (tinted
+   while one is chosen; its menu and tooltip name it), so one line holds
+   them all. What still does not fit goes to a second line, never off the
+   edge. */
+@container (max-width: 28rem) {
+  :root[data-panel-family="art"] [data-inbox="list-header"] [data-inbox="department-filter"] {
+    width: 1.75rem;
+    height: 1.75rem;
+    flex-shrink: 0;
+    justify-content: center;
+    padding: 0;
+  }
+
+  :root[data-panel-family="art"] [data-inbox="list-header"] [data-inbox="department-filter"] > span {
+    display: none;
+  }
+
+  :root[data-panel-family="art"] [data-inbox="list-header"] > div:first-child > div:last-child {
+    gap: 0.125rem;
+  }
+}
+
 @container (max-width: 21rem) {
   :root[data-panel-family="art"] [data-inbox="list-header"]:has([data-inbox="list-all"]) [data-inbox="list-count"] {
     display: none;
@@ -448,7 +470,7 @@
   font-weight: 600;
 }
 
-/* The status dot on the avatar sits on the row's own colour. */
+/* The presence dot on a colleague's avatar sits on the row's own colour. */
 :root[data-panel-family="art"] [data-inbox="row"] .border-card {
   border-color: hsl(var(--card));
 }
@@ -501,12 +523,6 @@
     /* !important: index.css lifts every text-[10px] to 12px with !important. */
     font-size: 0 !important;
   }
-}
-
-/* A preview in the other script reads in its own direction ("Merhaba, …?"
-   in a Persian list keeps its question mark at the end). */
-:root[data-panel-family="art"] [data-inbox="preview"] {
-  unicode-bidi: plaintext;
 }
 
 :root[data-panel-family="art"] [data-inbox="list-empty"] {

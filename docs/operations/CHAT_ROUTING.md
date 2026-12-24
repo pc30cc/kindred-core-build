@@ -14,7 +14,8 @@ Code: `server/services/chatRouting.ts` (the decisions),
 inactivity close's bounds and markers). The SQL is in migrations 278, 278b
 and 280b (`chat_route_claim` and its helpers) and 284 (the inactivity close;
 285 the App Review workspace, 286 every chat channel, 287 a pre-chat wait
-only while unassigned).
+only while unassigned). 438 gives the Manual queue out once the workspace
+assigns automatically.
 
 ## How it works
 
@@ -59,6 +60,13 @@ only while unassigned).
   busy conversation used to blank the others). `needs_reply` is the newest
   turn's (`needsReply.ts`: a customer who writes again after an answer is
   owed), `waiting_since` the first customer turn after the last answer.
+  The last message is never a queue line (`routing_in_queue`,
+  `routing_no_agent_available`; only when there is nothing else), and not a
+  line about who has the chat (joined, transferred, unassigned) while the
+  visitor wrote last; closed, call and rating lines are, as they come. The
+  window and the function keep the same rule (migration 438b). A channel
+  message that is only a file names its kind from `metadata.attachments`,
+  also before the file is stored.
 - The list answers a page at a time, newest activity first (`updated_at`,
   ties by `id`): 1000 conversations (fewer when `DATABASE_MAX_ROWS` is
   lower), or `?limit=1…1000`, with `older: { before, before_id }` while the
@@ -356,6 +364,16 @@ tickers) and asks `chat_routing_due()` for up to 100 due rows of each kind:
   visitor's next message routes it again), as released chats are;
 - `timeout`: an assignee missed the first-response timeout: reassign, unless
   they have answered by the time it is their turn (406).
+
+A chat that waits in Manual mode has no due row: it is the team's to take.
+Before each pass the ticker looks for such chats in workspaces that assign
+automatically now (`chat_routing_manual_waits`, migration 438: the mode was
+moved to Auto or Round robin, or the plan began to include it; the mode in
+force decides) and turns them into ordinary waits, due in that same pass
+(`chat_routing_release_manual_queue`): the longest in the queue first, never
+past a member's maximum, the visitor told nothing new. One nobody can take
+yet has the outcome `all_agents_busy`, no place number any more, and is
+retried, forgotten and closed for quiet like any other wait.
 
 Every step is idempotent (the assignment is `chat_route_claim`'s
 compare-and-set; due rows are handed out under `SKIP LOCKED`), so the lease

@@ -302,6 +302,13 @@ Done 2026-10-30, with PR #375:
   289g): the highest rank under a key is the one sent. The offline-message
   summary is ranked by its count, so of a burst's summaries the one with the
   most messages goes, whichever reached the queue last.
+- The offline-message mails name how to reach the visitor. An address or
+  number that is not in the contact's own field (another contact holds it) is
+  marked "not confirmed" in the mail's language, as the contact page marks it.
+  The summary lists them for at most ten visitors of its window
+  (`EmailRequest.addendum`: words added in code at the end of the content, so
+  the stored templates need no new placeholder), never a name or a message,
+  and never a contact past the plan's limit.
 - `enqueueEmail`: the mail is queued and sent in the background. Receipts,
   plan mails, the trial's end and AI packs use it, each with a dedupe key (the
   ledger row), so the same mail is never sent twice.

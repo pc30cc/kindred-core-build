@@ -168,6 +168,13 @@ export interface EmailRequest {
    * puts in it; `text` goes at the end of the text part.
    */
   footer?: { html: string; text: string };
+  /**
+   * Words of this one mail that its template has no place for, added in code
+   * at the end of the content (the offline summary's contact details), in the
+   * mail's language. The caller escapes what it puts in `html`; `text` goes
+   * at the end of a text part the row has of its own.
+   */
+  addendum?: { html: string; text: string };
 }
 
 /**
@@ -294,9 +301,10 @@ function listUnsubscribeHeaders(value: EmailRequest['listUnsubscribe']): Record<
 }
 
 /**
- * The caller's closing line (EmailRequest.footer) under the text of a row
- * that is a whole document of its own (the layout gives it a place in its
- * footer instead). A mail with no HTML part gets none from it: its text part
+ * The caller's words (EmailRequest.addendum) at the end of a mail's own, and
+ * its closing line (EmailRequest.footer) under the text of a row that is a
+ * whole document of its own (the layout gives it a place in its footer
+ * instead). A mail with no HTML part gets none from it: its text part
  * carries the line.
  */
 function withFooter(html: string, text: string, footer: EmailRequest['footer']): { html: string; text: string } {
@@ -815,9 +823,9 @@ function logContentProblems(message: PreparedMessage, content: string, brand: Em
 async function composeMessage(
   config: ServerConfig,
   message: PreparedMessage,
-  opts: { category: EmailCategory; footer?: EmailRequest['footer']; scheme?: 'auto' | 'light' | 'dark'; check?: boolean },
+  opts: { category: EmailCategory; footer?: EmailRequest['footer']; addendum?: EmailRequest['addendum']; scheme?: 'auto' | 'light' | 'dark'; check?: boolean },
 ): Promise<{ html: string; text: string }> {
-  const { html, text } = message;
+  const { html, text } = withFooter(message.html, message.text, opts.addendum);
   if (message.fromRow && isWholeDocument(html)) {
     const out = withFooter(sendableDocument(html), text, opts.footer);
     return { html: out.html, text: out.text.trim() ? out.text : htmlToText(out.html) };
@@ -986,6 +994,7 @@ async function deliver(
     category: EmailCategory;
     listUnsubscribe?: EmailRequest['listUnsubscribe'];
     footer?: EmailRequest['footer'];
+    addendum?: EmailRequest['addendum'];
     providerConfigKey?: string;
   },
 ): Promise<Delivery> {
@@ -1072,7 +1081,7 @@ async function deliver(
   // edited, or one language's row) is not checked here: its problems would
   // be logged under the stored row's name, and use up that row's one line
   // until a restart. The Super Admin sees them in the preview.
-  const { html, text } = await composeMessage(config, ready, { category: input.category, footer: input.footer, check: !input.template });
+  const { html, text } = await composeMessage(config, ready, { category: input.category, footer: input.footer, addendum: input.addendum, check: !input.template });
   const replyTo = parseEmailAddress(effective.config.reply_to);
   const message: OutboundMessage = {
     from: resolveFromAddress(effective, ready.basics.name),
@@ -1162,6 +1171,7 @@ export async function sendEmail(
     category,
     listUnsubscribe: request.listUnsubscribe,
     footer: request.footer,
+    addendum: request.addendum,
     providerConfigKey: request.providerConfigKey,
   });
 

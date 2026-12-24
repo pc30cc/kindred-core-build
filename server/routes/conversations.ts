@@ -123,6 +123,7 @@ import { recordOperatorActivity } from '../services/widget/operatorActivity.js';
 import { isLoginAsUserRequest } from '../services/auth/requestSession.js';
 import { queueTranscript } from '../services/notificationEmail/producers.js';
 import { operatorLocale } from '../services/operatorLocale.js';
+import { attachmentPreviewKind } from '../services/attachmentPreviewKind.js';
 import { readListSummaries } from '../services/conversationListSummaries.js';
 import { operatorSystemText, withOperatorSystemBody, withoutPlaceholderNames } from '../services/operatorSystemText.js';
 import { coalesce } from '../lib/inflight.js';
@@ -2064,8 +2065,8 @@ async function listConversationRows(
     }
     if (c.contacts) {
       const contact = contactRowForPanel(locks, c.contacts);
-      // Read only to judge the lock: the list never carried them.
-      delete contact.phone;
+      // Read only to judge the lock: the list never carried them. The phone
+      // stays, for the Inbox's search (a locked contact has none here).
       delete contact.is_spam;
       delete contact.created_at;
       c.contacts = contact;
@@ -2127,14 +2128,8 @@ async function listConversationRows(
       );
       for (const last of Object.values(lastByConv)) {
         if (!last.attachment_id) continue;
-        const mime = mimeById.get(last.attachment_id) || '';
-        last.attachment_kind = mime.startsWith('image/')
-          ? 'image'
-          : mime.startsWith('audio/')
-            ? 'audio'
-            : mime.startsWith('video/')
-              ? 'video'
-              : 'file';
+        const mime = mimeById.get(last.attachment_id);
+        last.attachment_kind = mime ? attachmentPreviewKind(mime) : last.attachment_kind ?? 'file';
       }
     }
 

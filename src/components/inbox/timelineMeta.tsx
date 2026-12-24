@@ -137,6 +137,7 @@ function priorityLabel(p: string | undefined, t: (k: string) => string): string 
 interface TimelinePayload {
   source?: string;
   method?: string;
+  is_new_contact?: boolean;
   reason?: string;
   channel?: string;
   call_type?: string;
@@ -179,8 +180,12 @@ export function describeEvent(
       return { primary: L('created', 'Conversation created'), secondary: codeLabel(t, 'source', p?.source) };
     case 'conversation_started':
       return { primary: L('conversationStarted', 'Operator started the conversation') };
+    // Known by their visitor id alone: back again, or here for the first time.
     case 'identified':
-      return { primary: L('identified', 'Visitor identified'), secondary: codeLabel(t, 'method', p?.method) };
+      return {
+        primary: L('identified', 'Visitor identified'),
+        secondary: codeLabel(t, 'method', p?.method === 'visitor_id' && p?.is_new_contact === true ? 'new_visitor' : p?.method),
+      };
     // How it was given or taken away (chat routing's methods: auto, round
     // robin, last agent, timeout, take over, a member leaving…), and for a
     // hand-made one where it came from (a transfer, an operator's outreach).

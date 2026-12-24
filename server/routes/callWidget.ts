@@ -596,17 +596,20 @@ async function joinCallQueue(
   if ((error as { code?: string }).code !== '23505' || !entry.visitor_session_id) {
     return { joined: false, heldBy: null, error: error.message };
   }
-  const { data: holder } = await sb.from('call_queue_entries')
+  const { data: holder, error: holderError } = await sb.from('call_queue_entries')
     .select('id, call_session_id')
     .eq('workspace_id', entry.workspace_id)
     .eq('visitor_session_id', entry.visitor_session_id)
     .eq('channel', entry.channel)
     .in('state', ['queued', 'offered'])
     .maybeSingle();
+  if (holderError) return { joined: false, heldBy: null, error: holderError.message };
   if (holder?.call_session_id) {
-    const { data: held } = await sb.from('call_sessions').select('id, state')
+    const { data: held, error: heldError } = await sb.from('call_sessions').select('id, state')
       .eq('id', holder.call_session_id).eq('workspace_id', entry.workspace_id).eq('entry_source', 'call_widget')
       .maybeSingle();
+    // Unknown whether that call still waits: its place is not taken away.
+    if (heldError) return { joined: false, heldBy: null, error: heldError.message };
     if (held && isLiveCallState(held.state)) return { joined: false, heldBy: String(held.id), error: null };
   }
   if (holder) await cancelEntry(config, String(holder.id), 'superseded', { workspaceId: entry.workspace_id }).catch(() => null);

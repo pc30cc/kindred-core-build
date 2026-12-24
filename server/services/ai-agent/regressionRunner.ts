@@ -438,6 +438,32 @@ export async function claimQueuedBatch(
   return (data as RegressionBatch) || null;
 }
 
+/**
+ * How long a running batch may write nothing. It writes its progress every
+ * five cases (updated_at moves with each write), minutes apart at the most.
+ */
+const ABANDONED_AFTER_MS = 60 * 60_000;
+
+/**
+ * Ends the batches whose worker went without closing them (killed, or the
+ * machine lost): nothing else takes a `running` batch up again. A worker that
+ * was only slow finds its batch ended, stops, and writes nothing over it.
+ */
+export async function failAbandonedBatches(sb: SupabaseClient, now = Date.now()): Promise<string[]> {
+  const { data, error } = await sb
+    .from('ai_agent_regression_batches')
+    .update({
+      status: 'failed',
+      finished_at: new Date(now).toISOString(),
+      last_error: 'worker_lost: the worker running this batch stopped without finishing it',
+    })
+    .eq('status', 'running')
+    .lte('updated_at', new Date(now - ABANDONED_AFTER_MS).toISOString())
+    .select('id');
+  if (error) throw new Error(error.message);
+  return ((data || []) as Array<{ id: string }>).map((row) => row.id);
+}
+
 export async function findDueScheduleIds(sb: SupabaseClient, limit = 5): Promise<string[]> {
   const nowIso = new Date().toISOString();
   const { data } = await sb
@@ -596,12 +622,13 @@ export async function runRegressionBatch(
   let cancelled = false;
   for (let i = 0; i < list.length; i++) {
     const tc = list[i];
-    // Cooperative cancellation: re-check status before each case.
+    // Asked before each case: a batch that was cancelled, or ended as failed
+    // meanwhile, runs no further case.
     const { data: cur } = await sb
       .from('ai_agent_regression_batches')
       .select('status')
       .eq('id', batchId).maybeSingle();
-    if (cur?.status === 'cancelled') { cancelled = true; break; }
+    if (cur?.status === 'cancelled' || cur?.status === 'failed') { cancelled = true; break; }
     try {
       let result: DryRunResult;
       try {

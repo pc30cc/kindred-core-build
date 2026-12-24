@@ -11,6 +11,7 @@ import {
   claimDueSchedule,
   claimQueuedBatch,
   enqueueRegressionBatch,
+  failAbandonedBatches,
   findDueScheduleIds,
   findQueuedBatchIds,
   runRegressionBatch,
@@ -69,8 +70,9 @@ async function runClaimedBatch(
     const r = await runRegressionBatch(config, batchId);
     log(`${kind} batch finished`, { batchId, ...r });
   } catch (e) {
-    // A batch that threw stays `running` forever otherwise: nothing reclaims
-    // one, and the schedule has already moved on to its next run.
+    // A batch that threw stays `running` for an hour otherwise
+    // (failAbandonedBatches), and the schedule has already moved on to its
+    // next run.
     log(`${kind} batch error`, { id: batchId, error: e?.message });
     await failClaimedBatch(sb, batchId, String(e?.message || 'unknown')).catch(() => {});
   } finally {
@@ -80,6 +82,12 @@ async function runClaimedBatch(
 
 /** One poll of schedules and batches. Resolves true when anything was claimed. */
 async function tick(sb: SupabaseClient): Promise<boolean> {
+  try {
+    const abandoned = await failAbandonedBatches(sb);
+    if (abandoned.length) log('abandoned batches failed', { batchIds: abandoned });
+  } catch (e) {
+    log('abandoned batches sweep error', { error: e?.message });
+  }
   // Every slot busy: leave the queue alone (it counts as work, so the poll
   // does not back off while batches run).
   if (inFlight.full) return true;
@@ -166,8 +174,8 @@ export function startRegressionWorker() {
   run();
   timer = setInterval(run, POLL_INTERVAL_MS);
 
-  // A batch still running dies with the process and nothing reclaims a
-  // `running` batch, so it is failed here instead of left running forever.
+  // A batch still running dies with the process, so it is failed here instead
+  // of left running until failAbandonedBatches finds it.
   let shuttingDown = false;
   const shutdown = async (sig: string) => {
     if (shuttingDown) return;

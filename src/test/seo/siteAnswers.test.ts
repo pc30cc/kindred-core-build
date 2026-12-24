@@ -298,17 +298,19 @@ describe('what a page says to search engines', () => {
 
   it('`none` is noindex and nofollow, in the page and in its header', async () => {
     network = {
-      [at('/')]: page('Home', '/meta', '/header', '/one-crawler', '/file', '/preview', '/open'),
+      [at('/')]: page('Home', '/meta', '/header', '/one-crawler', '/file', '/preview', '/open', '/two-tags'),
       [at('/meta')]: robotsMeta('/meta', 'None, noarchive'),
       [at('/header')]: { ...page('Header'), headers: { 'x-robots-tag': 'none' } },
       [at('/one-crawler')]: { ...page('One crawler'), headers: { 'x-robots-tag': 'googlebot: none' } },
       [at('/file')]: { type: 'application/pdf', body: '%PDF', headers: { 'x-robots-tag': 'none' } },
       // No picture in the results, and that is all it says.
       [at('/preview')]: robotsMeta('/preview', 'max-image-preview: none'),
+      // The theme's tag and a plugin's: the strictest counts.
+      [at('/two-tags')]: { body: '<html><head><title>Two</title><meta name="robots" content="index, follow"><meta name="robots" content="noindex"></head><body><h1>Two</h1></body></html>' },
       [at('/open')]: robotsMeta('/open', 'index, follow, max-image-preview:none'),
     };
     const report = await audit();
-    expect(await report.affected('noindex_pages')).toEqual(['/file', '/header', '/meta', '/one-crawler'].map(at));
+    expect(await report.affected('noindex_pages')).toEqual(['/file', '/header', '/meta', '/one-crawler', '/two-tags'].map(at));
     const closed = Object.fromEntries(Object.entries(report.pages).map(([url, p]) => [new URL(url).pathname, [p.is_indexable, p.is_nofollow]]));
     expect(closed).toMatchObject({ '/meta': [false, true], '/header': [false, true], '/one-crawler': [false, true], '/preview': [true, false], '/open': [true, false] });
   });

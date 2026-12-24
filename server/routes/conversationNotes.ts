@@ -49,6 +49,7 @@
 
 import { Router } from 'express';
 import { z } from 'zod';
+import { cutText } from '../../shared/cutText.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { recordConversationEvent } from '../services/conversationEvents.js';
@@ -219,7 +220,7 @@ conversationNotesRouter.post('/:id/notes', async (req, res) => {
       actorId: auth.userId,
       payload: {
         note_id: inserted.id,
-        preview: parsed.data.body.slice(0, 140),
+        preview: cutText(parsed.data.body, 140),
       },
       skipRealtimeEcho: true,
     });

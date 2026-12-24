@@ -27,7 +27,7 @@ vi.mock('../../../server/services/ai-agent/testHarness.js', async (importOrigina
   },
 }));
 
-const { cancelRegressionBatch, runRegressionBatch } = await import('../../../server/services/ai-agent/regressionRunner.js');
+const { cancelRegressionBatch, failAbandonedBatches, runRegressionBatch } = await import('../../../server/services/ai-agent/regressionRunner.js');
 
 const WS = '11111111-1111-4111-8111-111111111111';
 const CONFIG = {} as never;
@@ -111,4 +111,42 @@ it('a cancel that comes too late says how the batch ended', async () => {
     get: () => { reads += 1; return reads === 1 ? real : done.status; },
   });
   expect(await cancel()).toEqual({ ok: true, status: 'completed', idempotent: true });
+});
+
+describe('a batch whose worker is gone', () => {
+  const HOUR = 3_600_000;
+  const quietFor = (ms: number, status = 'running') => {
+    given(1, status);
+    Object.assign(batch(), { updated_at: new Date(Date.now() - ms).toISOString(), last_error: null });
+  };
+
+  it('is failed, with the reason, once it has not moved for an hour', async () => {
+    quietFor(HOUR + 60_000);
+    expect(await failAbandonedBatches(fakeServiceClient(h.db) as never)).toEqual(['batch-1']);
+    expect(batch()).toMatchObject({ status: 'failed', last_error: expect.stringMatching(/^worker_lost/), finished_at: expect.any(String) });
+  });
+
+  it.each([
+    ['one that still moves', HOUR - 60_000, 'running'],
+    ['a queued one, however old', 48 * HOUR, 'queued'],
+    ['one that has ended', 48 * HOUR, 'completed'],
+  ])('%s is left alone', async (_what, quiet, status) => {
+    quietFor(quiet, status);
+    expect(await failAbandonedBatches(fakeServiceClient(h.db) as never)).toEqual([]);
+    expect(batch()).toMatchObject({ status, last_error: null });
+  });
+
+  it('that was only slow stops at its next case and leaves the end that was written', async () => {
+    given(3);
+    h.onRun = () => { Object.assign(batch(), { status: 'failed', last_error: 'worker_lost: gone' }); };
+    expect(await runRegressionBatch(CONFIG, 'batch-1')).toMatchObject({ total: 1 });
+    expect(h.runs).toBe(1);
+    expect(batch()).toMatchObject({ status: 'failed', last_error: 'worker_lost: gone' });
+    expect(h.alerts).toEqual([]);
+  });
+
+  it('a failed sweep says so', async () => {
+    h.db.failing.add('ai_agent_regression_batches');
+    await expect(failAbandonedBatches(fakeServiceClient(h.db) as never)).rejects.toThrow('unavailable');
+  });
 });

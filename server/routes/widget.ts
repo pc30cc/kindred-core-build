@@ -4803,8 +4803,8 @@ widgetRouter.post('/call-queue/enqueue', widgetRateLimit('message'), async (req:
     conversation_id: z.string().uuid().optional(),
     /** Phase 8E — optional page context for the operator preview card. */
     // Cut to length: a long address never costs the visitor their call.
-    page_url: z.string().transform((s) => s.slice(0, 2048)).optional(),
-    page_title: z.string().transform((s) => s.slice(0, 512)).optional(),
+    page_url: z.string().transform((s) => cutText(s, 2048)).optional(),
+    page_title: z.string().transform((s) => cutText(s, 512)).optional(),
     /** Phase 8H — optional department selected by widget. */
     department_id: z.string().uuid().optional(),
   }).safeParse(req.body || {});

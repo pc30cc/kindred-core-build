@@ -500,9 +500,11 @@ describe('widgetapi-10 — the widget’s call queue', () => {
 
   it('a long page address or title is cut, never a refused call', async () => {
     const page_url = `https://shop.example.com/?q=${'a'.repeat(4000)}`;
-    const made = await call('POST', '/api/widget/call-queue/enqueue', { channel: 'audio', page_url, page_title: 't'.repeat(900) });
+    // Between characters: half an emoji is text the database refuses.
+    const page_title = `${'t'.repeat(511)}\u{1F600}${'t'.repeat(400)}`;
+    const made = await call('POST', '/api/widget/call-queue/enqueue', { channel: 'audio', page_url, page_title });
     expect(made.status).toBe(200);
-    expect(state.queue[0]).toMatchObject({ metadata: { page_url: page_url.slice(0, 2048), page_title: 't'.repeat(512) } });
+    expect(state.queue[0]).toMatchObject({ metadata: { page_url: page_url.slice(0, 2048), page_title: 't'.repeat(511) } });
   });
 
   it('cancel: only the visitor whose entry it is', async () => {

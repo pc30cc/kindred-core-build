@@ -20,7 +20,7 @@ export function ConfirmRemoveDialog({ open, onOpenChange, title, description, on
   const { t } = useI18n();
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="admin-scope bg-card border-border text-foreground">
+      <AlertDialogContent className="bg-card border-border text-foreground">
         <AlertDialogHeader>
           <AlertDialogTitle className="text-foreground">{title}</AlertDialogTitle>
           <AlertDialogDescription className="text-muted-foreground">{description}</AlertDialogDescription>

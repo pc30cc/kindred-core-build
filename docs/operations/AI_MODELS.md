@@ -439,9 +439,10 @@ attempt of the event):
 - the plan's embedding budget is used: an hour later;
 - the AI credit is used up (`ai_credit_exhausted`): at once when a pack is
   bought or a plan period starts, else every 6 hours;
-- the provider refuses the text itself, or a workspace's own vendor has no such
-  model or makes other vectors: nothing waits. The next change of the knowledge
-  or "Rebuild index" asks again.
+- the provider refuses the text itself (it takes a plain word), or a workspace's
+  own vendor takes no text, has no such model or makes other vectors: nothing
+  waits. The next change of the knowledge or "Rebuild index" asks again. The
+  platform's provider counts as down in those three cases.
 
 None of these keeps a deleted or unpublished article in the index.
 

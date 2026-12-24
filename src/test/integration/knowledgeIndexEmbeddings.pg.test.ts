@@ -356,22 +356,24 @@ suite('the knowledge index keeps the vector of the text it holds', { timeout: 12
     }
   });
 
-  it("a workspace's own provider that has no such model, or makes other vectors, is asked once a pass and holds nothing up; the platform's is asked again later", async () => {
+  it("a workspace's own provider that has no such model, refuses a plain word too, or makes other vectors, is not asked for the rest and holds nothing up; the platform's is asked again later", async () => {
     const { rebuildWorkspaceIndex } = await sync();
     const cases = [
-      { refuses: /./, refusal: { status: 404, errorClass: 'model_unavailable' } },
-      { size: 1024 },
+      { calls: 1, over: { refuses: /./, refusal: { status: 404, errorClass: 'model_unavailable' } } },
+      { calls: 2, over: { refuses: /./, refusal: { status: 400, errorClass: 'bad_request' } } },
+      { calls: 1, over: { size: 1024 } },
     ];
-    for (const over of cases) {
+    for (const { calls, over } of cases) {
       const w = await workspace();
       for (let i = 0; i < 4; i++) await article(w, `Article ${i}`);
       Object.assign(embed, { scope: 'workspace', calls: 0, ...over });
       expect(await rebuildWorkspaceIndex(config, w)).toMatchObject({
         ok: true, terminalState: 'completed', embeddingsGenerated: 0, embeddingsRefused: 4, embeddingFailures: 0, embeddingsPending: 0,
       });
-      expect(embed.calls).toBe(1);
-      embed.scope = 'platform';
-      expect(await rebuildWorkspaceIndex(config, w)).toMatchObject({ ok: false, terminalState: 'deferred_provider_unavailable' });
+      expect(embed.calls).toBe(calls);
+      Object.assign(embed, { scope: 'platform', calls: 0 });
+      expect(await rebuildWorkspaceIndex(config, w)).toMatchObject({ ok: false, terminalState: 'deferred_provider_unavailable', embeddingsRefused: 0 });
+      expect(embed.calls).toBe(3 * calls);
       Object.assign(embed, { refuses: null, refusal: null, size: 1536 });
     }
   });

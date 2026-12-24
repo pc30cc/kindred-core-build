@@ -82,6 +82,8 @@ const TEXT_REFUSED: ReadonlySet<AiFailureClass> = new Set(['bad_request', 'conte
  * Admin, so there it is a failure like any other.
  */
 const MODEL_REFUSED: ReadonlySet<AiFailureClass> = new Set(['model_unavailable', 'model_incompatible', 'unsupported_provider']);
+/** Nothing in it to refuse: a provider that will not embed this one refuses the request, not the text. */
+const PLAIN_TEXT = 'Hello';
 
 /**
  * AI billing — background KB indexing is billable provider work. When the
@@ -229,6 +231,7 @@ export async function indexSource(
       const expected = embedder.dimensions;
       const ownProvider = embedder.scope === 'workspace';
       let refused = 0;
+      let takesTexts = false;
       const embedBatch = async (batch: typeof slice): Promise<void> => {
         let out: number[][];
         try {
@@ -238,6 +241,15 @@ export async function indexSource(
           // One text of the batch is refused, and the whole batch with it:
           // nothing was made or billed. Halved until that text is alone.
           if (batch.length === 1) {
+            if (!takesTexts) {
+              // It took no text of this source so far: is it the text, or any
+              // text? A question of ours, so it is on no run of the workspace.
+              await embedder.embedTexts([PLAIN_TEXT], { runCtx: null }).catch((plainErr: unknown) => {
+                if (ownProvider && TEXT_REFUSED.has(classifyAttemptError(plainErr).cls)) result.providerRefuses = true;
+                throw plainErr;
+              });
+              takesTexts = true;
+            }
             refused += 1;
             console.warn('[knowledgeIndex.indexer] the provider refuses a text:', JSON.stringify({ source: input.sourceId, chunk: batch[0].i }), (err as Error | null)?.message);
             return;
@@ -247,6 +259,7 @@ export async function indexSource(
           await embedBatch(batch.slice(half));
           return;
         }
+        takesTexts = true;
         let usable = 0;
         batch.forEach((t, idx) => {
           const v = Array.isArray(out) ? out[idx] : undefined;

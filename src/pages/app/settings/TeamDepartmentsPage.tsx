@@ -363,13 +363,14 @@ export default function TeamDepartmentsPage() {
           ) : (
             <div className="divide-y divide-border/60">
               {departments.map((d) => (
-                <div key={d.id} className="p-4 flex items-center gap-4 hover:bg-muted/30 transition-colors">
-                  <div className="flex-1 min-w-0">
+                <div key={d.id} data-department-row className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4 hover:bg-muted/30 transition-colors sm:flex-nowrap">
+                  {/* A phone: the name and its channels take the first line alone, the buttons the next. */}
+                  <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
                     <div className="flex items-center gap-2">
                       <span className="font-medium text-foreground truncate">{d.name}</span>
                       {!d.enabled && <Badge variant="outline" className="text-[10px]">{t('teamDept.disabledBadge')}</Badge>}
                     </div>
-                    <div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-muted-foreground">
                       {d.chat_enabled && <span className="flex items-center gap-1"><MessageSquare className="h-3 w-3" /> {t('teamDept.chLiveChat')}</span>}
                       {d.tickets_enabled && <span className="flex items-center gap-1"><MessageSquare className="h-3 w-3" /> {t('teamDept.chTickets')}</span>}
                       {d.audio_enabled && <span className="flex items-center gap-1"><Phone className="h-3 w-3" /> {t('teamDept.chWidgetVoice')}</span>}

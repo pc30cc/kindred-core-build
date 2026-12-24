@@ -212,3 +212,15 @@ describe('a refusal, in words', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('settings.errors.forbidden'));
   });
 });
+
+describe('a department on a phone', () => {
+  it('its name and channels take a line of their own, the buttons the next', async () => {
+    await mount();
+    const row = document.querySelector('[data-department-row]')!;
+    expect(row.className).toMatch(/(?:^|\s)flex-wrap(?:\s|$)/);
+    expect(row.className).toMatch(/(?:^|\s)sm:flex-nowrap(?:\s|$)/);
+    expect(row.firstElementChild!.textContent).toContain('Sales');
+    expect(row.firstElementChild!.className).toMatch(/(?:^|\s)basis-full(?:\s|$)/);
+    expect(row.firstElementChild!.lastElementChild!.className).toMatch(/(?:^|\s)flex-wrap(?:\s|$)/);
+  });
+});

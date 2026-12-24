@@ -74,7 +74,7 @@ export type CannedVariable = (typeof CANNED_VARIABLES)[number];
 
 async function parse<T>(res: Response, fallback: string): Promise<T> {
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error((json as any)?.error || `${fallback}: ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error((json as { error?: string } | null)?.error || `${fallback}: ${res.status}`), { status: res.status });
   return json as T;
 }
 

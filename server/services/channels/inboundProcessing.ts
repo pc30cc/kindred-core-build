@@ -674,8 +674,9 @@ export async function processInboundMessage(
     // answer (AI off or suggest-only, Telegram's human-only handling, or
     // auto-reply-when-offline while the team is online), gets an operator
     // now — the same rule as the widget. Menu taps and answered commands are
-    // navigation, not a request for a person.
-    if (!menuCommand && !telegramCommandHandled) {
+    // navigation, not a request for a person. A message answered by the away
+    // screen is one: the chat waits, and the ticker hands it out.
+    if (!menuCommand) {
       void routeHumanBoundConversation(config, {
         workspaceId: input.workspaceId,
         conversationId: conversation.id,

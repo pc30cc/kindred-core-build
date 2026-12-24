@@ -13,6 +13,8 @@
  *         is on it;
  *   V-26  the shell (launcher, bubbles, panel) carries the widget's `lang`;
  *         A page that hides the launcher hides the bubble with it;
+ *         A workspace with the AI nudge and no rule of its own still gets
+ *         Smart Engagement; one with neither downloads nothing of it;
  *   V-07  a conversation going on in this browser (`gs_active`) boots the
  *         runtime silently on the next page, and so does a publication on
  *         the visitor's presence channel (an operator wrote to them).
@@ -52,6 +54,7 @@ function configFor(mode: Mode | null, over: Record<string, unknown> = {}) {
         rules: [{ id: RULE, version: 1, priority: 1, presentation_config: { mode, dismissible: true }, behavior_config: { auto_hide_seconds: 1 } }],
       },
     } : {}),
+    ...(over.smart ? { smart: over.smart } : {}),
   };
 }
 
@@ -253,6 +256,20 @@ describe('the loader on a page where the widget is closed', () => {
     // already have put the next one up.
     expect(bubble!.isConnected && !bubble!.classList.contains('leaving')).toBe(false);
   }, 15_000);
+
+  const noRules = (ai: { enabled: boolean; mode: string }) => ({
+    smart: { enabled: true, engineUrl: 'https://cdn.test/widget/smart-engine.0123abcd.js', rules: [], aiProactive: ai },
+  });
+
+  it('the AI nudge runs in a workspace that has no active rule', async () => {
+    await bootLoader(null, noRules({ enabled: true, mode: 'balanced' }));
+    expect(document.querySelectorAll('script[data-gs-smart]')).toHaveLength(1);
+  });
+
+  it('without an active rule and without the AI nudge, nothing of Smart Engagement is downloaded', async () => {
+    await bootLoader(null, noRules({ enabled: false, mode: 'off' }));
+    expect(document.querySelector('script[data-gs-smart]')).toBeNull();
+  });
 
   it('V-26: the shell carries the widget\'s language', async () => {
     const root = await bootLoader(null, { locale: 'tr' });

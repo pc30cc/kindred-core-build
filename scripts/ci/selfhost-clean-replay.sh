@@ -4,8 +4,9 @@
 # Applies database/migrations/*.sql in documented numeric order against a
 # BRAND-NEW empty PostgreSQL database with ON_ERROR_STOP=1, recording the
 # exit code and duration of every migration. Cutover files (080/081) are NOT
-# part of this chain — they are applied separately at their documented
-# cutover stages by scripts/ci/selfhost-cutover-replay.sh.
+# part of this chain — they are applied by hand at their documented cutover
+# stages (DEPLOYMENT.md) and run in
+# src/test/integration/databaseUpkeep411.pg.test.ts.
 set -euo pipefail
 
 DB="${1:?usage: selfhost-clean-replay.sh <dbname>}"

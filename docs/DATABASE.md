@@ -210,6 +210,22 @@ compose file does exactly that. A dedicated role is the safer choice.
    the schema is already there; see §5.
 3. Set `DATABASE_URL` and `PLATFORM_SIGNING_SECRET` on the backend and workers.
    `SUPABASE_URL` and `SUPABASE_*_KEY` are then optional (§7).
+4. **Close the project's own API.** The server reaches the database through
+   `DATABASE_URL` as `service_role` and needs none of it, and access rules live
+   in the server, not in row level security. In the dashboard: turn off the
+   **Data API**, turn off new sign-ups and the sign-in providers, and disable
+   the legacy `anon` and `service_role` keys. (`PLATFORM_SIGNING_SECRET` keeps
+   its value.) An install that uses Supabase Realtime (§7) needs its URL and
+   key; it keeps those and closes the tables instead, as `postgres`:
+
+   ```sql
+   REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+   REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+   REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated;
+   ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+   ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+   ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
+   ```
 
 ---
 
@@ -476,7 +492,8 @@ project's connection string. A brand-new, empty project is the simple case,
 since the script builds its schema. An existing project that was built from
 `supabase/migrations` must first have its ledger baselined with
 `scripts/db/baseline-verify.sh` (§5). Otherwise the script would replay the
-whole chain on it.
+whole chain on it. Close the project's own API (§3c, step 4) before any data
+arrives.
 
 ### Moving the file storage
 
@@ -516,6 +533,9 @@ Inspected read-only. Nothing has been deleted.
   target depends on it. Remove it there only once the project is retired.
 - **Storage** buckets are empty. Files live in the providers configured in
   Super Admin.
+- **Its own API** has no caller left. Plan: close it as in §3c, step 4. That is
+  a dashboard setting and leaves the data, which stays as the fallback, as it
+  is.
 
 ## 8. Environment reference
 

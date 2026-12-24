@@ -2,12 +2,13 @@
  * Simple billing phase 4 — how the dashboard shows an article over the plan's
  * max_kb_articles (the server marks it `locked: true`):
  *   - the list: a lock badge with the "upgrade or delete older articles"
- *     tooltip, the row opens read-only, delete stays available;
+ *     tooltip, the row opens read-only, delete stays available (asked first,
+ *     as for every article, and a refusal says why);
  *   - the editor: a notice, every field disabled, Save disabled;
  *   - an unlocked article is unchanged (no badge, Save enabled).
  * Texts come from the `kb.locked.*` keys of the real locale files.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 
 const h = vi.hoisted(() => ({
@@ -17,6 +18,7 @@ const h = vi.hoisted(() => ({
   deleteMutate: vi.fn(),
   updateMutate: vi.fn(),
   params: {} as { id?: string },
+  toast: vi.fn(),
 }));
 
 vi.mock('@/i18n', async () => {
@@ -24,8 +26,9 @@ vi.mock('@/i18n', async () => {
     en: (await import('@/i18n/locales/en')).default,
     fa: (await import('@/i18n/locales/fa')).default,
   };
-  // `kb.locked.*` from the locale files; every other key comes back as is.
-  const t = (k: string) => {
+  // `kb.locked.*` and the delete texts from the locale files; every other key comes back as is.
+  const t = (k: string, vars?: Record<string, string>) => {
+    if (/^knowledgeBase\.delete/.test(k)) return String((dicts[h.locale] as { knowledgeBase: Record<string, string> }).knowledgeBase[k.split('.')[1]]).replace('{{title}}', vars?.title ?? '');
     if (!k.startsWith('kb.locked.')) return k;
     const v = k.split('.').reduce<unknown>((o, part) => (o as Record<string, unknown> | undefined)?.[part], dicts[h.locale]);
     return typeof v === 'string' ? v : k;
@@ -53,7 +56,7 @@ vi.mock('@/components/app/knowledge/useKnowledgeAiTabs', () => ({
 vi.mock('@/components/app/knowledge/RichTextEditor', () => ({
   default: ({ value }: { value: string }) => <div data-testid="rte">{value}</div>,
 }));
-vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn() }));
+vi.mock('@/hooks/use-toast', () => ({ toast: h.toast }));
 // The editor's author select (its own test: kbArticleAuthorUi.test.tsx).
 vi.mock('@/hooks/useWorkspaceMembers', () => ({ useWorkspaceMembers: () => ({ data: [] }) }));
 vi.mock('@/hooks/useKnowledgeBase', async (importOriginal) => ({
@@ -67,6 +70,7 @@ vi.mock('@/hooks/useKnowledgeBase', async (importOriginal) => ({
 
 import KnowledgeBasePage from '@/pages/app/KnowledgeBasePage';
 import ArticleEditorPage from '@/pages/app/knowledge/ArticleEditorPage';
+import { KnowledgeBaseApiError } from '@/lib/knowledge-base-api';
 
 function article(id: string, title: string, locked?: boolean) {
   return {
@@ -81,7 +85,38 @@ beforeEach(() => {
   h.navigate.mockReset();
   h.deleteMutate.mockReset();
   h.updateMutate.mockReset();
+  h.toast.mockReset();
   h.articles = [article('a-1', 'Open article', false), article('a-2', 'Locked article', true)];
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('KnowledgeBasePage — deleting an article', () => {
+  const bin = (container: HTMLElement) => container.querySelectorAll('[data-kb-delete]')[0];
+
+  it('is asked first, by the article\'s title; a no deletes nothing', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { container } = render(<KnowledgeBasePage />);
+    fireEvent.click(bin(container));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('"Open article"'));
+    expect(h.deleteMutate).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    fireEvent.click(bin(container));
+    expect(h.deleteMutate.mock.calls.map(([id]) => id)).toEqual(['a-1']);
+  });
+
+  it('says when it was refused, and why when that is the member\'s permission', () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const { container } = render(<KnowledgeBasePage />);
+    fireEvent.click(bin(container));
+    const { onError } = h.deleteMutate.mock.calls[0][1];
+    onError(new KnowledgeBaseApiError(403, { error: 'knowledge_base_permission_denied' }));
+    onError(new TypeError('Failed to fetch'));
+    expect(h.toast.mock.calls.map(([x]) => x)).toEqual([
+      { variant: 'destructive', title: 'The article could not be deleted.', description: 'You do not have permission to change the Knowledge Base.' },
+      { variant: 'destructive', title: 'The article could not be deleted.', description: undefined },
+    ]);
+  });
 });
 
 describe('KnowledgeBasePage — locked articles', () => {
@@ -102,8 +137,9 @@ describe('KnowledgeBasePage — locked articles', () => {
     const buttons = row.querySelectorAll('button');
     fireEvent.click(buttons[0]);
     expect(h.navigate).toHaveBeenCalledWith('/knowledge-base/articles/a-2');
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
     fireEvent.click(buttons[1]);
-    expect(h.deleteMutate).toHaveBeenCalledWith('a-2');
+    expect(h.deleteMutate.mock.calls.map(([id]) => id)).toEqual(['a-2']);
   });
 
   it('Persian text uses Persian letters', () => {
@@ -133,5 +169,18 @@ describe('ArticleEditorPage — locked article', () => {
     expect(container.querySelector('[data-kb-locked-notice]')).toBeNull();
     expect(container.querySelector('fieldset')?.disabled).toBe(false);
     expect(screen.getByText('knowledgeBase.editor.publishAction').closest('button')!.disabled).toBe(false);
+  });
+});
+
+describe('KnowledgeBasePage — the figures over the list', () => {
+  it('count what is recorded: the articles, visitors\' helpful votes and the published ones', () => {
+    h.articles = [
+      { ...article('a-1', 'One'), feedback: { helpful: 4, neutral: 1, notHelpful: 2 } },
+      { ...article('a-2', 'Two'), feedback: { helpful: 3, neutral: 0, notHelpful: 0 } },
+      { ...article('a-3', 'Three'), status: 'draft' },
+    ];
+    const { container } = render(<KnowledgeBasePage />);
+    const cards = [...container.querySelectorAll('[data-kb-stats] .stat-card')].map((c) => c.textContent);
+    expect(cards).toEqual(['3knowledgeBase.stats.articles', '7knowledgeBase.stats.helpful', '2knowledgeBase.published']);
   });
 });

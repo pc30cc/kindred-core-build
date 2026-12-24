@@ -5,7 +5,7 @@
  * ES5 with no build step of its own: scripts/build-smart-engine.mjs appends
  * it to public/widget/smart-engine.js, after the engine, so it arrives with
  * the engine in the same request, and only on a site whose workspace has
- * active rules (public/widget/loader.js, startSmart). It used to live in the
+ * active rules or the AI nudge (public/widget/loader.js, startSmart). It used to live in the
  * loader, which every page view of every site downloads.
  *
  * It reads the loader's state through `host` (loader.js startSmart): plain
@@ -169,7 +169,8 @@ window.__gs_smart_start = function (host, config) {
     };
   }
   var sessionStore = storage("sessionStorage"), localStore = storage("localStorage");
-  function dayKey() { return new Date().toISOString().slice(0, 10); }
+  // The visitor's own day, for a daily cap: the same clock as the week's.
+  function dayKey() { var d = new Date(); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
   function weekKey() { return isoWeekKey(new Date()); }
   function ruleVersion(rule) { return rule.version || 1; }
 
@@ -616,8 +617,10 @@ window.__gs_smart_start = function (host, config) {
     try {
       var occurrence = nextOccurrence(rule, type);
       var token = (window.__gs_token && window.__gs_token.get()) || host.sessionToken();
+      // keepalive: a rule's button may open the next page in this tab.
       fetch(apiBase + "/api/widget/smart/event", {
         method: "POST",
+        keepalive: true,
         credentials: "include",
         headers: vh({ "Content-Type": "application/json", "X-Widget-Token": token }),
         body: JSON.stringify({

@@ -21,6 +21,25 @@ export interface RobotsInfo {
 const ROBOTS_TIMEOUT_MS = 8000;
 const ROBOTS_MAX_BYTES = 200_000;
 
+/** The host answered, or its address is one we refuse to open: another host would not change that. */
+const HOST_IS_THERE = new Set(['blocked_host', 'redirect_blocked', 'too_many_redirects']);
+
+/**
+ * The address a site is read from, and its robots.txt: the registered host,
+ * which has no www, or its www form when nothing answers there (no DNS record,
+ * no valid certificate) and something does on www. robots.txt is the first
+ * request of a crawl, so it also tells which of the two it is.
+ */
+export async function locateSite(canonicalUrl: string, userAgent: string): Promise<{ url: string; robots: RobotsInfo }> {
+  const robots = await fetchRobotsInfo(canonicalUrl, userAgent);
+  const registered = { url: canonicalUrl, robots };
+  const www = new URL(canonicalUrl);
+  if (robots.fetchStatus !== null || HOST_IS_THERE.has(robots.fetchError ?? '') || www.hostname.startsWith('www.')) return registered;
+  www.hostname = `www.${www.hostname}`;
+  const there = await fetchRobotsInfo(www.toString(), userAgent);
+  return there.fetchStatus !== null ? { url: www.toString(), robots: there } : registered;
+}
+
 export async function fetchRobotsInfo(canonicalUrl: string, userAgent: string): Promise<RobotsInfo> {
   const root = new URL(canonicalUrl);
   const robotsUrl = `${root.origin}/robots.txt`;

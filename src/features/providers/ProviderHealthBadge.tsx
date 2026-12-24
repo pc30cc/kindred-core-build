@@ -4,8 +4,8 @@ import { CheckCircle, AlertTriangle, XCircle, HelpCircle, Clock } from 'lucide-r
 import type { ProviderHealth } from '@/providers';
 
 const config: Record<ProviderHealth, { icon: typeof CheckCircle; label: string; colors: string }> = {
-  healthy: { icon: CheckCircle, label: 'Healthy', colors: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' },
-  degraded: { icon: AlertTriangle, label: 'Degraded', colors: 'bg-amber-500/15 text-amber-400 border-amber-500/30' },
+  healthy: { icon: CheckCircle, label: 'Healthy', colors: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30' },
+  degraded: { icon: AlertTriangle, label: 'Degraded', colors: 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30' },
   down: { icon: XCircle, label: 'Down', colors: 'bg-destructive/15 text-destructive border-destructive/30' },
   unknown: { icon: HelpCircle, label: 'Unknown', colors: 'bg-muted text-muted-foreground border-border' },
 };

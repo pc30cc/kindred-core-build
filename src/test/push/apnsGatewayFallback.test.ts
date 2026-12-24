@@ -85,6 +85,19 @@ describe('APNs gateway fallback', () => {
     expect(await performApnsRequest(request('cc33'))).toMatchObject({ ok: false, unregistered: true, reason: 'BadDeviceToken' });
   });
 
+  it.each([[503, 'ServiceUnavailable'], [429, 'TooManyRequests']] as const)(
+    'keeps the phone on when the other gateway did not judge the token (%s %s)', async (status, reason) => {
+      answer(PROD, 'ee55', 400, 'BadDeviceToken');
+      answer(SANDBOX, 'ee55', status, reason);
+      expect(await performApnsRequest(request('ee55'))).toMatchObject({ ok: false, unregistered: false });
+    });
+
+  it('gives it up when this key cannot reach the other gateway at all', async () => {
+    answer(PROD, 'ff66', 400, 'BadDeviceToken');
+    answer(SANDBOX, 'ff66', 403, 'BadEnvironmentKeyInToken');
+    expect(await performApnsRequest(request('ff66'))).toMatchObject({ ok: false, unregistered: true });
+  });
+
   it('does not retry a token Apple says is gone (410)', async () => {
     answer(PROD, 'dd44', 410, 'Unregistered');
     expect(await performApnsRequest(request('dd44'))).toMatchObject({ ok: false, unregistered: true });

@@ -11,6 +11,9 @@
  *     entitlement gate, canonical row lifecycle, and redacted failures.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { instagramToBotUpdates } from '../../../server/services/channels/instagram/toBotUpdate.js';
+import { normalizeTelegramUpdate } from '../../../server/services/channels/telegram/normalize.js';
+import { whatsappToBotUpdates } from '../../../server/services/channels/whatsapp/toBotUpdate.js';
 
 type Row = Record<string, unknown>;
 interface MockQueryBuilder {
@@ -265,5 +268,83 @@ describe('persistInboundAttachment (Core owns validation + storage)', () => {
 
     const dump = JSON.stringify({ outcome, rows: state.attachmentRows });
     expect(dump).not.toContain(TOKEN);
+  });
+});
+
+describe('the type of a file a customer sent', () => {
+  const file = (head: string | number[], size = 64) => {
+    const start = typeof head === 'string' ? Buffer.from(head, 'latin1') : Buffer.from(head);
+    return Buffer.concat([start, Buffer.alloc(size)]);
+  };
+  const MP4 = file('\0\0\0\x18ftypmp42');
+  const M4A = file('\0\0\0\x18ftypM4A ');
+  const PNG = file([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+  /** One attachment of a webhook body, read as the pipeline reads it and stored with the bytes the worker fetched. */
+  const store = (updates: Record<string, unknown>[], provider: string, content: Buffer, filePath?: string) => {
+    const attachment = normalizeTelegramUpdate(updates[0], { workspaceId: 'w', integrationId: 'i', provider })!.attachments![0];
+    return persistInboundAttachment(CONFIG, {
+      ...baseInput,
+      fileId: attachment.fileId,
+      kind: attachment.kind,
+      fileName: attachment.fileName,
+      mimeType: attachment.mimeType,
+      filePath: filePath ?? attachment.fileId,
+      bytes: content,
+    });
+  };
+  const whatsapp = (type: string, media: Record<string, unknown>) => whatsappToBotUpdates({
+    entry: [{ changes: [{ value: { messages: [{ id: 'wamid.1', from: '491700000001', timestamp: '1760000000', type, [type]: { id: '99', ...media } }] } }] }],
+  });
+  const instagram = (type: string) => instagramToBotUpdates({
+    entry: [{ messaging: [{
+      sender: { id: '778' }, timestamp: 1_760_000_000_000,
+      message: { mid: 'mid.1', attachments: [{ type, payload: { url: 'https://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=12&signature=Ab.Cd' } }] },
+    }] }],
+  });
+
+  it('a WhatsApp voice note is stored: the type is read without its parameters', async () => {
+    const outcome = await store(whatsapp('audio', { mime_type: 'audio/ogg; codecs=opus', voice: true }), 'whatsapp', file('OggS'), 'https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1&ext=2&hash=Ab.Cd');
+    expect(outcome).toMatchObject({ status: 'stored', mimeType: 'audio/ogg', fileName: 'audio.ogg' });
+    expect(state.attachmentRows[0]).toMatchObject({ mime_type: 'audio/ogg', status: 'uploaded' });
+  });
+
+  it.each([
+    ['video', MP4, 'video/mp4', 'video.mp4'],
+    ['audio', MP4, 'audio/mp4', 'audio.m4a'],
+    ['audio', M4A, 'audio/mp4', 'audio.m4a'],
+    ['file', file('%PDF-1.7'), 'application/pdf', 'document.pdf'],
+    ['image', file([0xff, 0xd8, 0xff, 0xe0]), 'image/jpeg', 'photo.jpg'],
+    ['image', PNG, 'image/png', 'photo.png'],
+    // Bytes that name no type: what Instagram called it decides.
+    ['video', file('????'), 'video/mp4', 'video.mp4'],
+    ['audio', file('????'), 'audio/mp4', 'audio.m4a'],
+  ])('an Instagram %s, which comes with an address only, is what its bytes are', async (type, content, mimeType, fileName) => {
+    expect(await store(instagram(type), 'instagram', content)).toMatchObject({ status: 'stored', mimeType, fileName });
+  });
+
+  it('a file named by its address keeps that name, without the query', async () => {
+    const outcome = await persistInboundAttachment(CONFIG, {
+      ...baseInput, fileId: 'x', kind: 'video', filePath: 'https://video.twimg.com/dm_video/1/vid/clip-7.mp4?tag=12', bytes: file('????'),
+    });
+    expect(outcome).toMatchObject({ status: 'stored', mimeType: 'video/mp4', fileName: 'clip-7.mp4' });
+  });
+
+  it.each([
+    ['an unknown document', { kind: 'document', bytes: file('????') }],
+    ['a program sent as a plain file', { kind: 'document', mimeType: 'application/octet-stream', fileName: 'setup.exe', bytes: file('MZ') }],
+    ['a WebM video', { kind: 'video', bytes: file([0x1a, 0x45, 0xdf, 0xa3]) }],
+  ])('%s is still refused', async (_name, input) => {
+    const outcome = await persistInboundAttachment(CONFIG, { ...baseInput, fileId: 'x', ...input });
+    expect(outcome.status).toBe('failed');
+    expect(outcome.error).toContain('mime_type_not_allowed');
+    expect(uploadFileMock).not.toHaveBeenCalled();
+  });
+
+  it('a PDF its sender called a plain file is a PDF', async () => {
+    const outcome = await persistInboundAttachment(CONFIG, {
+      ...baseInput, fileId: 'x', kind: 'document', mimeType: 'application/octet-stream', fileName: 'invoice', bytes: file('%PDF-1.4'),
+    });
+    expect(outcome).toMatchObject({ status: 'stored', mimeType: 'application/pdf', fileName: 'invoice.pdf' });
   });
 });

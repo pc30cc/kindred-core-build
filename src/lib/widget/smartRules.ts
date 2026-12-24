@@ -40,19 +40,35 @@ export const SMART_CONDITION_FIELDS = [
 export const SMART_OPERATORS = [
   'equals', 'not_equals', 'contains', 'not_contains', 'starts_with', 'ends_with', 'gt', 'lt',
 ] as const;
+/** Fields that are a number: the only ones "greater than" and "less than" fit. */
+const NUMBER_FIELDS: ReadonlySet<string> = new Set<(typeof SMART_CONDITION_FIELDS)[number]>(['session_page_count']);
+export function operatorFitsField(field: string, operator: string): boolean {
+  return NUMBER_FIELDS.has(field) || (operator !== 'gt' && operator !== 'lt');
+}
+/** The operator a condition keeps when its field changes: its own, while it fits. */
+export function operatorForField(
+  field: (typeof SMART_CONDITION_FIELDS)[number], operator: (typeof SMART_OPERATORS)[number],
+): (typeof SMART_OPERATORS)[number] {
+  return operatorFitsField(field, operator) ? operator : 'equals';
+}
 export const SMART_FREQUENCY_MODES = [
   'always', 'once_per_session', 'once_per_visitor', 'max_per_day', 'max_per_week', 'cooldown_hours',
 ] as const;
 
-/** Personalization variables that are actually resolvable at runtime. */
-export const SMART_VARIABLES = [
-  'visitor.name', 'visitor.first_name', 'workspace.name', 'page.title', 'page.path',
-] as const;
+/**
+ * The variables the editor offers: the ones the visitor's page fills
+ * (smartClient.js). It does not know the visitor's name.
+ */
+export const SMART_VARIABLES = ['workspace.name', 'page.title', 'page.path'] as const;
 
 const conditionSchema = z.object({
   field: z.enum(SMART_CONDITION_FIELDS),
   operator: z.enum(SMART_OPERATORS),
   value: z.string().max(300),
+}).superRefine((value, ctx) => {
+  if (!operatorFitsField(value.field, value.operator)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['operator'], message: 'number_field_only' });
+  }
 });
 
 const leafGroupSchema = z.object({
@@ -157,6 +173,8 @@ export type SmartRuleRow = z.infer<typeof smartRuleSchema> & {
   created_at?: string;
   updated_at?: string;
   published_at?: string | null;
+  /** In the list: what is written differs from what visitors get, or nothing was published yet. */
+  unpublished_changes?: boolean;
   /**
    * Published snapshot columns. Editing a live rule only mutates the draft
    * columns above; the visitor payload is always built from these.
@@ -212,6 +230,19 @@ export function draftToSmartRule(draft: SmartRuleDraft): SmartRule {
     behavior_config: (draft.behavior_config || {}) as SmartRule['behavior_config'],
   };
   return rule;
+}
+
+type SmartRuleContent = SmartRuleDraft['content_config'];
+
+/**
+ * A message without the languages nothing is written in (the visitor then
+ * reads the default one). The default language stays, written in or not: it
+ * is the one a rule needs.
+ */
+export function withoutEmptyLanguages(content: SmartRuleContent): SmartRuleContent {
+  const written = Object.entries(content.locales || {}).filter(([locale, text]) =>
+    locale === content.default_locale || [text?.title, text?.body, text?.cta_label].some((part) => part?.trim()));
+  return { ...content, locales: Object.fromEntries(written) };
 }
 
 export function createEmptySmartRule(locale: string, timezone: string | null): SmartRuleDraft {

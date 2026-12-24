@@ -354,3 +354,20 @@ describe('PUT /api/admin/management/platform-settings — time zone', () => {
     expect(res.status).toBe(200);
   });
 });
+
+describe('PUT /api/admin/management/platform-branding: the interface defaults', () => {
+  const PATH = '/api/admin/management/platform-branding';
+
+  it('saves the four defaults', async () => {
+    const defaults = { default_ui_font_size: 'lg', default_ui_accent: 'rose', default_ui_chroma: 'mono', default_ui_skin: 'graphite' };
+    const res = await put('admin-token', defaults, PATH);
+    expect(res.status).toBe(200);
+    expect(state.branding[0]).toMatchObject(defaults);
+  });
+
+  it('refuses a value the panel does not have', async () => {
+    const res = await put('admin-token', { default_ui_accent: 'pink' }, PATH);
+    expect(res.status).toBe(400);
+    expect(state.patches).toEqual([]);
+  });
+});

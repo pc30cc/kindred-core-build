@@ -20,11 +20,15 @@
  * `ln -s` links of its RUN lines, and checks that each lands on the file it
  * lands on in the repository. A Dockerfile that copies the whole build
  * context (`COPY . .`) cannot leave a module out and is not checked.
- * Packages (node_modules), wildcard COPY sources and .dockerignore are out of
- * scope here.
+ * The packages those modules load (an import, or a CommonJS SDK's
+ * `nodeRequire('name')`, or one in a `*.child.mjs` it forks) are the ones the
+ * image installs without development packages: each is in the lockfile beside
+ * the package.json its Dockerfile copies. Wildcard COPY sources and
+ * .dockerignore are out of scope here.
  */
 import { describe, it, expect } from 'vitest';
 import { buildSync } from 'esbuild';
+import { isBuiltin } from 'node:module';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
@@ -51,11 +55,13 @@ interface Image {
   links: [string, string][];
   /** The .ts file the CMD runs, as an image path. */
   entry: string | null;
+  /** The repository's package.json whose lockfile it installs from. */
+  manifest: string | null;
   wholeContext: boolean;
 }
 
 function parseDockerfile(text: string): Image {
-  const image: Image = { copies: [], links: [], entry: null, wholeContext: false };
+  const image: Image = { copies: [], links: [], entry: null, manifest: null, wholeContext: false };
   let workdir = '/';
   const lines = text
     .split(/\r?\n/)
@@ -77,6 +83,7 @@ function parseDockerfile(text: string): Image {
         const dest = paths.pop()!;
         const sources = paths.map((p) => posix.normalize(p).replace(/\/$/, ''));
         if (sources.includes('.')) image.wholeContext = true;
+        image.manifest ??= sources.find((s) => posix.basename(s) === 'package.json') ?? null;
         image.copies.push({
           sources,
           dest: posix.resolve(workdir, dest),
@@ -143,11 +150,32 @@ function imageTarget(at: string, spec: string, written: string, resolved: string
   return stem(resolved) === stem(written) ? stem(path) + posix.extname(resolved) : path;
 }
 
+/** The package a bare specifier names: `pkg/sub` is of `pkg`, `@scope/pkg/sub` of `@scope/pkg`. */
+const packageOf = (spec: string) => spec.split('/').slice(0, spec.startsWith('@') ? 2 : 1).join('/');
+
+/** The packages a module loads in ways esbuild does not follow: createRequire, and a child script it forks. */
+function packagesLoadedAside(file: string): string[] {
+  const text = readFileSync(join(ROOT, file), 'utf8');
+  const required = [...text.matchAll(/\bnodeRequire\(\s*['"]([^'"]+)['"]\s*\)/g)].map(([, spec]) => spec);
+  const forked = [...text.matchAll(/['"]([\w.-]+\.child\.mjs)['"]/g)].flatMap(([, child]) =>
+    [...readFileSync(join(ROOT, posix.dirname(file), child), 'utf8').matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'".][^'"]*)['"]/g)]
+      .map(([, spec]) => spec));
+  return [...required, ...forked];
+}
+
 /** The imports of `name`'s entry that the image does not carry, and the exemptions used. */
 function missingModules(name: string, image: Image): { missing: string[]; exempted: string[] } {
   const exemptions = NOT_IN_IMAGE[name] ?? [];
   const missing: string[] = [];
   const exempted = new Set<string>();
+  const lock = posix.join(posix.dirname(image.manifest ?? ''), 'package-lock.json');
+  const locked: Record<string, { dev?: boolean }> = JSON.parse(readFileSync(join(ROOT, lock), 'utf8')).packages;
+  const checkPackage = (file: string, spec: string) => {
+    // A relative import esbuild leaves out is one of types only.
+    if (spec.startsWith('.') || isBuiltin(spec)) return;
+    const entry = locked[`node_modules/${packageOf(spec)}`];
+    if (!entry || entry.dev) missing.push(`${file} -> ${spec}: ${lock} does not install it`);
+  };
   if (!image.entry) return { missing: ['its CMD runs no .ts entry'], exempted: [] };
   const start = realPath(image, image.entry);
   const entry = sourceAt(image, start);
@@ -167,8 +195,12 @@ function missingModules(name: string, image: Image): { missing: string[]; exempt
   const queue: [at: string, file: string][] = [[start, entry]];
   while (queue.length) {
     const [at, file] = queue.shift()!;
+    for (const spec of packagesLoadedAside(file)) checkPackage(file, spec);
     for (const imp of metafile.inputs[file].imports) {
-      if (imp.external) continue;
+      if (imp.external) {
+        checkPackage(file, imp.path);
+        continue;
+      }
       const spec = imp.original ?? imp.path;
       const edge = `${file} -> ${spec}`;
       if (exemptions.includes(edge)) {

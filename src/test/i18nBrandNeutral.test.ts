@@ -25,6 +25,20 @@ function* strings(value: unknown, path: string[] = []): Generator<[string, strin
 const LOCALES = { en, fa, tr } as const;
 const brandHits = (text: string) => IRAN_BRAND_PATTERNS.some((re: RegExp) => re.test(text));
 
+/**
+ * Bale is a messenger of the Iranian edition only: the shared locales name it
+ * where it is itself the subject (its plugin, its label), never in a sentence
+ * both editions show.
+ */
+describe('Bale is named only where it is the subject', () => {
+  it.each(Object.keys(LOCALES) as Array<keyof typeof LOCALES>)('%s: not among a sentence\'s channels', (locale) => {
+    const listed = [...strings(LOCALES[locale])]
+      .filter(([, text]) => /Telegram, Bale|Bale, WhatsApp|تلگرام، بله|بله، واتس/.test(text))
+      .map(([key]) => key);
+    expect(listed).toEqual([]);
+  });
+});
+
 describe('locale texts never name the Iran brand', () => {
   it.each(Object.keys(LOCALES) as Array<keyof typeof LOCALES>)('%s: raw values', (locale) => {
     const offenders = [...strings(LOCALES[locale])]

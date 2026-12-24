@@ -61,7 +61,7 @@ describe('the visitor side, started with a host', () => {
   const doms: JSDOM[] = [];
   afterEach(() => { while (doms.length) doms.pop()!.window.close(); });
 
-  function page(opts: { tracking?: boolean; engine?: unknown; ai?: boolean } = {}) {
+  function page(opts: { tracking?: boolean; engine?: unknown; ai?: boolean; aiConfig?: Dict } = {}) {
     const dom = new JSDOM('<!doctype html><title>Shoes</title><body></body>', { url: 'https://shop.example/shoes', runScripts: 'outside-only' });
     doms.push(dom);
     const win = dom.window as unknown as SmartWin;
@@ -93,7 +93,7 @@ describe('the visitor side, started with a host', () => {
     const config = {
       smart: {
         rules: [{ id: 'r1', version: 1, presentation_config: { mode: 'launcher_nudge', dismissible: true } }],
-        ...(opts.ai ? { aiProactive: { enabled: true, mode: 'active' } } : {}),
+        ...(opts.ai ? { aiProactive: { enabled: true, mode: 'active', ...opts.aiConfig } } : {}),
       },
     };
     return { win, shell, posts, warn, host, start: () => win.__gs_smart_start(host, config) };
@@ -197,10 +197,15 @@ describe('the visitor side, started with a host', () => {
     }
   });
 
-  it('after a dismissed AI nudge the page leaves "stop after a dismissal" to the server, which knows the workspace\'s choice', () => {
+  it.each([
+    ['the workspace\'s own limits, when the server sends them', { maxPerSession: 2, cooldownSeconds: 120, stopAfterDismiss: true }, { maxPerSession: 2, cooldownSeconds: 120, stopAfterDismiss: true }],
+    ['a limit of none, and "stop after a dismissal" off', { maxPerSession: 0, cooldownSeconds: 0, stopAfterDismiss: false }, { maxPerSession: 0, cooldownSeconds: 0, stopAfterDismiss: false }],
+    ['an older server sends none: loose ones, the server decides', {}, { maxPerSession: 5, cooldownSeconds: 30, stopAfterDismiss: false }],
+  ])('before asking for an AI nudge the page checks %s', (_name, sent, used) => {
     const seen: Array<{ config: Dict; freq: Dict }> = [];
     const { win, start } = page({
       ai: true,
+      aiConfig: sent,
       engine: {
         evaluateSmartRule: () => ({ outcome: 'not_matched', reasons: [] }),
         evaluateAiProactiveEligibility: (config: Dict, _ctx: Dict, _journey: Dict, freq: Dict) => {
@@ -215,7 +220,7 @@ describe('the visitor side, started with a host', () => {
     start();
     expect(seen.length).toBeGreaterThan(0);
     expect(seen[0].freq.dismissedTopics).toEqual(['shoe-size-help']);
-    expect(seen[0].config.stopAfterDismiss).toBe(false);
+    expect(seen[0].config).toMatchObject(used);
   });
 
   it('stores its session state only while the page tracks (consent)', () => {

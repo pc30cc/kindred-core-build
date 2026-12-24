@@ -92,7 +92,7 @@ import {
 import { verifyVisitorPresenceLease } from '../services/visitors/presenceLease.js';
 
 
-import { resolveTrustedNudgeSessionKey } from '../services/widget/aiNudge/session.js';
+import { resolveNudgeVisitKey } from '../services/widget/aiNudge/session.js';
 import { transitionNudgeStatus } from '../services/widget/aiNudge/lifecycle.js';
 import { AI_JOURNEY_MAX_PAGES, type AiJourneyContext, type SmartEvalContext } from '../../src/lib/widget/smartEngine.js';
 import {
@@ -791,21 +791,18 @@ widgetRouter.post('/nudge/evaluate', widgetRateLimit('nudge'), async (req: Reque
   const parsed = nudgeEvaluateSchema.safeParse(req.body || {});
   if (!parsed.success) return res.json({ decision: 'suppress' }); // fail closed, never surface schema errors to the page
 
-  // Trusted session lineage — derived from the verified widget token's
-  // nonce (enforceWidgetToken, mounted above), never from client-supplied
-  // session_id/visitor_id. This is the ONLY identity that may gate AI
-  // evaluation quota, cooldown, dedup, or AI billing identity for this
-  // feature — see server/services/widget/aiNudge/session.ts.
-  const trustedSessionKey = resolveTrustedNudgeSessionKey(req);
-  if (!trustedSessionKey) return res.json({ decision: 'suppress' }); // fail closed — no verified token context
-
   try {
     const d = parsed.data;
     // Visitor identity: the signed HttpOnly cookie is authoritative, same
-    // precedence as every other widget route. A client-supplied visitor_id
-    // is stored ONLY as a display/analytics column — never used for
-    // enforcement (frequency, dedup, billing all key on trustedSessionKey).
+    // precedence as every other widget route; a client-supplied visitor_id
+    // is never used.
     const visitorId = readVisitorCookie(req as Request, workspaceId)?.v || null;
+    // The visitor's visit, as the server knows it, never client-supplied
+    // session_id/visitor_id. This is the ONLY identity that may gate AI
+    // evaluation quota, cooldown, dedup, or AI billing identity for this
+    // feature — see server/services/widget/aiNudge/session.ts.
+    const trustedSessionKey = await resolveNudgeVisitKey(config, req, workspaceId, visitorId);
+    if (!trustedSessionKey) return res.json({ decision: 'suppress' }); // fail closed — no verified context
     const journey: AiJourneyContext = {
       current: { path: sanitizeNudgePath(d.current.path), title: d.current.title || undefined, ts: Date.now() },
       recentPages: d.recent_pages.map((p) => ({ path: sanitizeNudgePath(p.path), title: p.title || undefined, ts: p.ts })),

@@ -366,6 +366,10 @@ export interface TeamProfile {
 interface PublicAiProactive {
   enabled: boolean;
   mode: string;
+  /** The limits of a visit, sent while it is on (the server keeps them itself: aiNudge/evaluate.ts). */
+  maxPerSession?: number;
+  cooldownSeconds?: number;
+  stopAfterDismiss?: boolean;
   /** Sent only when the workspace turned "stop once a conversation starts" off. */
   duringConversation?: true;
 }
@@ -723,8 +727,10 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
     forConfig
       ? loadPublishedSmartRules(sb, workspaceId, smartOn)
       : Promise.resolve({ enabled: false, rules: [] as PublicSmartRule[], error: false }),
-    // AI Proactive Nudge — only PublicAiProactive ever reaches the browser.
-    // Guidance text, path targeting and platform ceilings stay server-side;
+    // AI Proactive Nudge — only PublicAiProactive ever reaches the browser:
+    // the limits in use, so that a page stops asking when the server would
+    // refuse. Guidance text, path targeting and platform ceilings stay
+    // server-side;
     // POST /api/widget/nudge/evaluate re-resolves the full policy itself on
     // every call, so a stale/forged client value here can only ever waste
     // one harmless round-trip, never bypass a limit.
@@ -737,6 +743,11 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
           return {
             enabled: policy.available,
             mode: policy.mode as string,
+            ...(policy.available ? {
+              maxPerSession: policy.maxPerSession,
+              cooldownSeconds: policy.cooldownSeconds,
+              stopAfterDismiss: policy.stopAfterDismiss,
+            } : {}),
             ...(policy.available && !policy.stopAfterConversation ? { duringConversation: true as const } : {}),
           };
         },
@@ -1532,7 +1543,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
         ? assetUrl(smartEngineName)
         : null,
       rules: smartPayload.rules,
-      // AI Proactive Nudge — {enabled, mode} only, see resolveEffectiveAiNudgePolicy.
+      // AI Proactive Nudge — PublicAiProactive only, see resolveEffectiveAiNudgePolicy.
       aiProactive: aiProactiveSnapshot,
     },
     // Phase 4 — AI Agent snapshot. Used by the widget runtime to decide

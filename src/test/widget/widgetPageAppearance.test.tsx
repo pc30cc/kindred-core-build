@@ -304,6 +304,17 @@ describe('legacy columns shown (W-16)', () => {
   });
 });
 
+describe('Widget page on a phone', () => {
+  it('every tab has its name on every screen', () => {
+    mount();
+    for (const name of Object.values(en.widgetPage.tabs)) {
+      const label = screen.getByRole('tab', { name: new RegExp(name) }).querySelector('span')!;
+      expect(label.textContent, name).toBe(name);
+      expect(label.className, name).not.toContain('hidden');
+    }
+  });
+});
+
 describe('Widget → Domains says which sites may show the widget (W-03)', () => {
   it('an empty list: any site; a list: its sites and, read-only, the verified domains', () => {
     state.domains = [

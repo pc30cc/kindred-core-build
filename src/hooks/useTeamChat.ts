@@ -150,7 +150,8 @@ export function useTeamThread(workspaceId: string | undefined, peerId: string | 
 export function useSendTeamMessage(workspaceId: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (vars: { recipient_id: string; body: string; attachment_id?: string | null }) =>
+    /** `client_message_id`: one per message, the same when it is sent again; the server stores it once. */
+    mutationFn: (vars: { recipient_id: string; body: string; attachment_id?: string | null; client_message_id?: string }) =>
       api<{ message: TeamMessage }>('/api/team-chat/messages', {
         method: 'POST',
         body: JSON.stringify({ workspace_id: workspaceId, ...vars }),

@@ -142,6 +142,14 @@ describe('the team chat composer', () => {
     expect(box().value).toBe('see this');
     expect(screen.getByText('plan.png')).toBeTruthy();
     expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'inbox.sendFailed', variant: 'destructive' }));
+    // Sent again as it is, it is the same message for the server; the next one is not.
+    await enter();
+    type('and this');
+    await enter();
+    const [first, again, next] = net.sends.map(({ args }) => args.client_message_id);
+    expect(first).toBeTruthy();
+    expect(again).toBe(first);
+    expect(next).not.toBe(first);
   });
 
   it('a file that is uploading, or did not upload, holds the message', async () => {

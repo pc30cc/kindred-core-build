@@ -190,7 +190,9 @@ export default function TeamChatPanel() {
     const taken = composer.take();
     if (!taken) return;
     try {
-      await send.mutateAsync({ recipient_id: peerId, body: taken.text.trim(), attachment_id: taken.attachmentId });
+      await send.mutateAsync({
+        recipient_id: peerId, body: taken.text.trim(), attachment_id: taken.attachmentId, client_message_id: taken.clientMessageId,
+      });
     } catch (err) {
       toastSendFailed(t, err, { lostFile: taken.restore() });
     }

@@ -35,6 +35,7 @@ vi.mock('@/lib/ai-agent-api', () => ({
     getReplyNowEligibility: (id: string) => hold('eligibility', id, null),
     createConversationGuidance: (id: string, a: unknown) => hold('save', id, a),
     aiReplyNow: (id: string, a: unknown) => hold('replyNow', id, a),
+    aiSayNow: (id: string, a: unknown) => hold('sayNow', id, a),
   },
 }));
 vi.mock('@/hooks/useConversationNotes', async () => {
@@ -210,6 +211,36 @@ describe('the private guidance of an AI conversation', () => {
     expect(button().disabled).toBe(true);
     await answer(calls('eligibility', 'A')[0], { eligible: true });
     expect(button().disabled).toBe(true);
+  });
+
+  it('an AI reply being written is waited for on return, not asked for twice', async () => {
+    await mount(true);
+    const button = () => screen.getByRole('button', { name: /inbox\.guidance\.(replyNow|generating)/ }) as HTMLButtonElement;
+    await answer(calls('eligibility', 'A')[0], { eligible: true });
+    fireEvent.click(button());
+    await open('B');
+    await answer(calls('eligibility', 'B')[0], { eligible: true });
+    expect(button().disabled).toBe(false);
+    await open('A');
+    await answer(calls('eligibility', 'A')[1], { eligible: true });
+    expect(button().disabled).toBe(true);
+    await answer(calls('replyNow', 'A')[0], { ok: true, action: 'replied' });
+    expect(button().disabled).toBe(false);
+    expect(calls('replyNow', 'A')).toHaveLength(1);
+  });
+
+  it('a message the AI is to say, sent again unchanged, is the same message', async () => {
+    await mount(true);
+    fireEvent.click(screen.getByRole('button', { name: 'inbox.guidance.modeSayNow' }));
+    write('inbox.guidance.sayNowPlaceholder', 'It ships tomorrow');
+    const say = () => fireEvent.click(screen.getByRole('button', { name: 'inbox.guidance.sayNowAction' }));
+    say();
+    await act(async () => { calls('sayNow', 'A')[0].fail('x'); });
+    await settle();
+    say();
+    const ids = calls('sayNow', 'A').map((c) => (c.args as { client_message_id?: string }).client_message_id);
+    expect(ids[0]).toBeTruthy();
+    expect(ids).toEqual([ids[0], ids[0]]);
   });
 
   it('a text not saved, or refused, is there again on return', async () => {

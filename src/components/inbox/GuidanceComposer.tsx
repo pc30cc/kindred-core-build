@@ -52,6 +52,9 @@ function randomKey(): string {
   }
 }
 
+/** The AI's reply being written now, by conversation: left and opened again, its composer still waits for it. */
+const replying = new Map<string, Promise<unknown>>();
+
 export function GuidanceComposer({
   workspaceId,
   conversationId,
@@ -67,7 +70,7 @@ export function GuidanceComposer({
   // vNext default for the composer: steer only the very next reply.
   const [scope, setScope] = useState<GuidanceScope>('next_turn');
   const [saving, setSaving] = useState(false);
-  const [generating, setGenerating] = useState(false);
+  const [generating, setGenerating] = useState(() => replying.has(conversationId));
   /** 'guide' = private steering, 'say' = AI delivers the operator's dictation now. */
   const [mode, setMode] = useState<'guide' | 'say'>('guide');
   const [attribution, setAttribution] = useState<SayNowAttribution>('specialist');
@@ -100,6 +103,10 @@ export function GuidanceComposer({
     };
   }, [loadEligibility]);
 
+  useEffect(() => {
+    void replying.get(conversationId)?.catch(() => undefined).then(() => setGenerating(false));
+  }, [conversationId]);
+
   const blockedReason = useMemo(() => {
     if (!eligibility || eligibility.eligible) return null;
     switch (eligibility.reason) {
@@ -122,7 +129,7 @@ export function GuidanceComposer({
     const taken = take();
     setSending(true);
     try {
-      await aiAgentApi.aiSayNow(conversationId, { body: text, attribution });
+      await aiAgentApi.aiSayNow(conversationId, { body: text, attribution, client_message_id: taken?.clientMessageId });
       toast({ title: t('inbox.guidance.sayNowSent') });
       onChanged?.();
     } catch (e: any) {
@@ -170,13 +177,15 @@ export function GuidanceComposer({
     const text = body.trim();
     const taken = take();
     try {
-      const res = await aiAgentApi.aiReplyNow(conversationId, {
+      const reply = aiAgentApi.aiReplyNow(conversationId, {
         ...(text ? { body: text } : {}),
         kind,
         scope,
         ...(answeringRequestId ? { requestId: answeringRequestId } : {}),
         idempotencyKey: idempotencyRef.current,
       });
+      replying.set(conversationId, reply);
+      const res = await reply;
       idempotencyRef.current = randomKey();
       onClearAnsweringRequest?.();
       onChanged?.();
@@ -200,6 +209,7 @@ export function GuidanceComposer({
       });
       void loadEligibility();
     } finally {
+      replying.delete(conversationId);
       setGenerating(false);
     }
   };

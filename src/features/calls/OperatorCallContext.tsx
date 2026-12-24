@@ -54,6 +54,7 @@ import { useLocalMediaPreview, type LocalPreviewState } from '@/hooks/useLocalMe
 import { rtDebug } from '@/realtime/debug';
 import { toast } from '@/hooks/use-toast';
 import { useAuth } from '@/features/auth/AuthContext';
+import { beforeSignOut } from '@/features/auth/beforeSignOut';
 import { useTranslation } from '@/i18n';
 import { startRingback, stopRingback } from './callSound';
 
@@ -1215,6 +1216,13 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     }, VISITOR_JOIN_MS);
     return () => clearTimeout(timer);
   }, [waitingForVisitor, seesTheRoom]);
+
+  // Signing out hangs up first, while the session still may (beforeSignOut.ts).
+  const hangupRef = useRef(hangup);
+  hangupRef.current = hangup;
+  useEffect(() => beforeSignOut(async () => {
+    if (activeCallSessionIdRef.current) await hangupRef.current();
+  }), []);
 
   // Hard cleanup ONLY on full provider unmount (sign-out / shutdown).
   useEffect(() => {

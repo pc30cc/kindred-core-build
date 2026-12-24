@@ -5,6 +5,7 @@
  *  - the call is always on screen somewhere: docked in its own
  *    conversation's card, else in the window, whatever is opened meanwhile;
  *  - a hang-up is over in seconds even when the server does not answer;
+ *  - signing out hangs up first;
  *  - a call this side cannot join is ended for the visitor too;
  *  - a call is on once the visitor is in it, and over when they do not come;
  *  - a waiting invitation is followed wherever the operator is, over a
@@ -76,6 +77,7 @@ vi.mock('@/lib/entitlements-api', () => ({ fetchLimitUsage: async () => ({ usage
 import { OperatorCallProvider, useOperatorCall, type OperatorCallContextValue } from '@/features/calls/OperatorCallContext';
 import { FloatingOperatorCallWindow } from '@/features/calls/FloatingOperatorCallWindow';
 import { SidebarCallCard } from '@/components/inbox/SidebarCallCard';
+import { runBeforeSignOut } from '@/features/auth/beforeSignOut';
 import { emitInvitationChanged } from '@/lib/call-invitations-events';
 
 const SUMMARY = { ended_by: 'operator', end_reason: 'operator_ended', duration_seconds: 5, ended_at: '2026-12-01T00:00:00Z' };
@@ -217,6 +219,17 @@ describe('a hang-up', () => {
     expect(h.end).toHaveBeenCalledWith('call-1', 'operator_ended');
     expect(h.token).not.toHaveBeenCalled();
     expect(h.connect).not.toHaveBeenCalled();
+  });
+});
+
+describe('signing out during the call', () => {
+  it('hangs up first, while the session still may; nothing is ended once it is over', async () => {
+    await joined();
+    await act(async () => { await runBeforeSignOut(); });
+    expect(h.end.mock.calls).toEqual([['call-1', 'operator_ended']]);
+    expect(api.surface.phase).toBe('idle');
+    await act(async () => { await runBeforeSignOut(); });
+    expect(h.end).toHaveBeenCalledTimes(1);
   });
 });
 

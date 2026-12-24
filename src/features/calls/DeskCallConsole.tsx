@@ -9,6 +9,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import OperatorMediaConsole, { type OperatorConnectInfo } from '@/components/call-center/OperatorMediaConsole';
 import { useCallCenterCall, useCallCenterSettings } from '@/hooks/useCallCenter';
 import { callCenterApi } from '@/lib/call-center-api';
+import { beforeSignOut } from '@/features/auth/beforeSignOut';
 import {
   RecordingStatusStrip, RecordingToolbarButton, useOperatorRecording,
 } from '@/features/calls/OperatorRecordingControls';
@@ -60,6 +61,13 @@ export function DeskCallConsole({ call, onToken, onOver, onAttention }: DeskCall
     void qc.invalidateQueries({ queryKey: ['call-center'] });
     // The console says the call is over for a moment, then calls `onOver`.
   }, [workspaceId, callId, free, qc]);
+
+  // Signing out ends this operator's own call first, while the session still
+  // may (beforeSignOut.ts). One a colleague has, or handed to the team, goes on.
+  useEffect(
+    () => beforeSignOut(async () => { await callCenterApi.endCall(workspaceId, callId, true); }),
+    [workspaceId, callId],
+  );
 
   const reconnect = useCallback(async () => {
     // Back into this operator's own call, never out of a colleague's hands.

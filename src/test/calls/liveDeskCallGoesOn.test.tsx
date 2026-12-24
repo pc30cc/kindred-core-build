@@ -71,6 +71,7 @@ vi.mock('@/components/call-center/OperatorMediaConsole', () => ({
   },
 }));
 
+const { runBeforeSignOut } = await import('@/features/auth/beforeSignOut');
 const { setNoteDraft, noteDraftOf } = await import('@/features/calls/callNoteDrafts');
 const { DeskCallProvider } = await import('@/features/calls/DeskCallContext');
 const LiveQueuePage = (await import('@/pages/app/call-center/LiveQueuePage')).default;
@@ -279,6 +280,26 @@ describe('the call opened in another tab of this operator', () => {
     act(() => setNoteDraft('a', 'Call back on Monday'));
     act(() => (h.console as ConsoleProps).onEndedConfirmed(true));
     expect(screen.getByText(en.callCenter.desk.wrapUp)).toBeTruthy();
+  });
+});
+
+describe('signing out during the call', () => {
+  it('ends it first, while the session still may; nothing is ended once it is over', async () => {
+    await onCallA();
+    await act(async () => { await runBeforeSignOut(); });
+    expect(h.end.mock.calls).toEqual([['ws-acme', 'a', true]]);
+    act(() => (h.console as ConsoleProps).onEndedConfirmed());
+    await runBeforeSignOut();
+    expect(h.end).toHaveBeenCalledTimes(1);
+  });
+
+  it('a call handed to the team waits for the team', async () => {
+    await onCallA();
+    h.calls.a = { ...h.calls.a, assigned_agent_id: null };
+    act(() => update());
+    h.end.mockRejectedValue(Object.assign(new Error('call_not_yours'), { code: 'call_not_yours' }));
+    await act(async () => { await runBeforeSignOut(); });
+    expect(h.end.mock.calls).toEqual([['ws-acme', 'a', true]]);
   });
 });
 

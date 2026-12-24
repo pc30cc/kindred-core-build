@@ -48,7 +48,7 @@ function conditionsMatch(trigger: MessageTrigger, ctx: RuntimeEvaluationContext)
   matched: boolean;
   unsupported: string[];
 } {
-  const cond = (trigger.conditions_json as any) || {};
+  const cond = trigger.conditions_json || {};
   const keys = Object.keys(cond);
   const unsupported: string[] = [];
   if (keys.length === 0) return { matched: true, unsupported };
@@ -66,7 +66,7 @@ function conditionsMatch(trigger: MessageTrigger, ctx: RuntimeEvaluationContext)
         if (!want) break;
         const top = ctx.topTopic?.slug?.toLowerCase();
         const any = (ctx.detectedTopics || []).some(
-          (t) => t.slug?.toLowerCase() === want || (t as any).name?.toLowerCase?.() === want,
+          (t) => t.slug?.toLowerCase() === want || t.name?.toLowerCase?.() === want,
         );
         if (top !== want && !any) return { matched: false, unsupported };
         break;
@@ -141,7 +141,7 @@ export function evaluateMessageTriggers(
   const triggers = ctx.runtimeConfig?.messageTriggers || [];
   if (!triggers.length) return out;
 
-  const flags = readRuntimeFlags((ctx.conversationState as any)?._metadata);
+  const flags = readRuntimeFlags(ctx.conversationState?._metadata);
 
   for (const trig of triggers) {
     if (!trig.enabled) continue;
@@ -157,7 +157,7 @@ export function evaluateMessageTriggers(
     out.matchedTriggerNames.push(trig.name);
     console.log('[ai-agent.runtime.trigger] matched', { id: trig.id, name: trig.name, event: eventType });
 
-    const payload = (trig.action_json as any) || {};
+    const payload = trig.action_json || {};
     const runOncePerConversation = payload.run_once_per_conversation !== false;
     const dedupePlanned = payload.dedupe_planned === true;
 
@@ -289,7 +289,7 @@ export function buildTriggerMetadata(result: TriggerEvaluationResult) {
     })),
     executed: result.executed.map((a) => ({
       id: a.sourceId, name: a.sourceName, action_type: actionTypeOf(a),
-      messageId: (a.payload as any)?.messageId || null,
+      messageId: a.payload?.messageId || null,
     })),
     planned: result.planned.map((a) => ({
       id: a.sourceId, name: a.sourceName, action_type: actionTypeOf(a),

@@ -15,7 +15,7 @@
  * follow-up detection, and previous-clarification metadata are untouched.
  */
 import type { ServerConfig } from '../../../config.js';
-import { retrieveKnowledgeForRuntime } from '../runtimeRetrieval.js';
+import { retrieveKnowledgeForRuntime, type RuntimeRetrievalResult } from '../runtimeRetrieval.js';
 import { buildRetrievalQuery } from '../queryBuilder.js';
 import { decideKnowledgeRetrieval, isBusinessEvidenceReason } from '../retrievalDecision.js';
 import { isPlainSmallTalk } from '../smallTalk.js';
@@ -23,6 +23,13 @@ import { detectTopics } from '../queryExpansion.js';
 import type { MaybeRunInput } from './types.js';
 import type { PreflightResult } from './preflightStage.js';
 import type { ContextStageResult } from './contextStage.js';
+
+/** What this stage reads of the metadata an earlier AI reply was stored with. */
+interface PriorReplyMeta {
+  kb_article_ids?: string[];
+  qna_ids?: string[];
+  answer_strategy?: { requires_business_knowledge?: boolean };
+}
 
 export interface RetrievalStageResult {
   built: Awaited<ReturnType<typeof buildRetrievalQuery>>;
@@ -34,9 +41,9 @@ export interface RetrievalStageResult {
   embeddingModelName: string | null;
   fallbackReason: string | null;
   selectedSourcesMeta: Array<Record<string, unknown>>;
-  pageContextDebug: any;
-  retrievalDebug: any;
-  excludedSummary: any;
+  pageContextDebug: RuntimeRetrievalResult['pageContextDebug'];
+  retrievalDebug: RuntimeRetrievalResult['retrievalDebug'];
+  excludedSummary: RuntimeRetrievalResult['excludedSummary'];
   queryMeta: Record<string, unknown>;
   retrievalAttempted: boolean;
   retrievalDecisionReason: string;
@@ -71,14 +78,14 @@ export async function runRetrievalStage(
   // business follow-up), never from message shape (question mark / digits /
   // word count). See ../retrievalDecision.ts.
   const lastAssistantTurn = [...(built.contextTurns || [])]
-    .reverse().find((t: any) => t?.role === 'assistant');
-  const lastAssistantMeta: any = lastAssistantTurn?.metadata || {};
+    .reverse().find((t) => t?.role === 'assistant');
+  const lastAssistantMeta: PriorReplyMeta = lastAssistantTurn?.metadata || {};
   // A reply carries the sources its turn found, also those that answered nothing.
   const priorTurnUsedBusinessKnowledge =
     ((lastAssistantMeta.kb_article_ids || []).length + (lastAssistantMeta.qna_ids || []).length) > 0
     && lastAssistantMeta.answer_strategy?.requires_business_knowledge !== false;
   const priorVisitorTurn = [...(built.contextTurns || [])]
-    .reverse().find((t: any) => t?.role === 'visitor' && (t?.text || '') !== built.originalMessage);
+    .reverse().find((t) => t?.role === 'visitor' && (t?.text || '') !== built.originalMessage);
   const priorIntentText = built.clarification?.originalIntent || priorVisitorTurn?.text || '';
 
   const retrievalDecision = decideKnowledgeRetrieval({
@@ -90,8 +97,8 @@ export async function runRetrievalStage(
       ? built.topics
       : detectTopics(question)) as string[],
     addedTerms: built.addedTerms || [],
-    workspaceTopicSlugs: ((ctxStage.detectedTopicsMeta as any)?.detectedTopics || [])
-      .map((t: any) => t?.slug).filter(Boolean),
+    workspaceTopicSlugs: (ctxStage.detectedTopicsMeta?.detectedTopics || [])
+      .map((t) => t?.slug).filter(Boolean),
     // Ambient availability vs. the visitor actually referring to the page.
     pageContextAvailable: !!pageContext?.currentPageUrl,
     pageContextReferenced: !!pre.isPageIntent && !!pageContext?.currentPageUrl,
@@ -100,8 +107,8 @@ export async function runRetrievalStage(
     priorTurnUsedBusinessKnowledge,
   });
   const knowledgeLookupNeeded = retrievalDecision.retrieve;
-  const emptyRetrieval = {
-    sources: [] as any[], hybridUsed: false, vectorUsed: false, keywordUsed: false,
+  const emptyRetrieval: RuntimeRetrievalResult = {
+    sources: [], hybridUsed: false, vectorUsed: false, keywordUsed: false,
     embeddingProviderName: null, embeddingModelName: null,
     fallbackReason: `retrieval_skipped_${retrievalDecision.reason}`, selectedSourcesMeta: [],
     pageContextDebug: null, retrievalDebug: null, excludedSummary: null,
@@ -120,7 +127,7 @@ export async function runRetrievalStage(
     inputLanguage,
     limit: 5,
     pageContext,
-  }) : (emptyRetrieval as any);
+  }) : emptyRetrieval;
 
   const queryMeta = {
     original_message: built.originalMessage,

@@ -21,6 +21,7 @@ import { isGlobalAdmin } from '../middleware/adminBypass.js';
 import { keepFailureTexts } from '../middleware/failureAnswers.js';
 import * as sessions from '../services/auth/sessions.js';
 import { verifyOriginForMutation, validateSessionToken } from '../services/auth/sessions.js';
+import { rememberRequestSession } from '../services/auth/requestSession.js';
 import { readSessionToken } from './sessionTransport.js';
 import { coalesce } from './inflight.js';
 import { mutationOrigins } from '../services/platformOrigins.js';
@@ -148,6 +149,7 @@ export async function requireUser(req: AuthRequest, res: AuthResponse): Promise<
     res.status(403).json({ error: 'Origin not allowed' });
     return null;
   }
+  rememberRequestSession(req, session.sessionId);
   return session.userId;
 }
 

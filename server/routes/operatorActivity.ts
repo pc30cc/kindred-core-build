@@ -57,6 +57,10 @@
  * leave, so their part expires. The iPhone app, and Android versions from
  * before that, send neither.
  *
+ * SIGNING OUT ends every part written under that session, however it ends
+ * (migration 437): the lease keeps each source with its session. A session a
+ * Super Admin opened as somebody else ("Login as user") beats for nobody.
+ *
  * ─── ROUTES ────────────────────────────────────────────────────────
  *   POST /api/operator-activity/heartbeat  { workspace_id, interacted?, source_id? }
  *   POST /api/operator-activity/leave      { workspace_id, source_id }  (a beacon: text/plain JSON)
@@ -74,11 +78,13 @@ import {
 import {
   computeOperatorState,
   endOperatorPresenceSource,
+  leaseSourceOf,
   LEGACY_PRESENCE_SOURCE,
   presenceSourceOf,
   readRoutingPresence,
   recordOperatorPresenceBeat,
 } from '../services/widget/operatorPresence.js';
+import { isLoginAsUserRequest, requestSessionId } from '../services/auth/requestSession.js';
 import { readGlobalAvailabilityPrefs } from '../services/widget/customerAvailability.js';
 import { shouldWriteFallbackPresence } from '../services/widget/operatorPresenceSource.js';
 import { recordOperatorActivity } from '../services/widget/operatorActivity.js';
@@ -158,13 +164,17 @@ operatorActivityRouter.post('/heartbeat', async (req, res) => {
       .safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ error: 'workspace_id required' });
     const workspaceId = parsed.data.workspace_id;
-    // A panel tab names itself; anything else (the apps) is the legacy source.
-    const source = presenceSourceOf((req.body as { source_id?: unknown } | undefined)?.source_id) ?? LEGACY_PRESENCE_SOURCE;
-
     const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
     if (!auth) return;
 
     const config = serverConfigOf(req);
+    // A Super Admin looking at this person's panel is not this person here.
+    if (await isLoginAsUserRequest(config, req)) return res.json({ ok: true, state: 'skipped' });
+    // A panel tab names itself; anything else (the desktop apps) is the legacy source.
+    const source = leaseSourceOf(
+      presenceSourceOf((req.body as { source_id?: unknown } | undefined)?.source_id) ?? LEGACY_PRESENCE_SOURCE,
+      requestSessionId(req),
+    );
     const sb = getServiceClient(config);
 
     const now = new Date();
@@ -247,8 +257,9 @@ operatorActivityRouter.post('/leave', beaconText, async (req, res) => {
     }
     const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
     if (!auth) return;
-    lastLeaseWriteAt.delete(`${workspaceId}:${auth.userId}:${source}`);
-    await endOperatorPresenceSource(serverConfigOf(req), workspaceId, auth.userId, source);
+    const leaseSource = leaseSourceOf(source, requestSessionId(req));
+    lastLeaseWriteAt.delete(`${workspaceId}:${auth.userId}:${leaseSource}`);
+    await endOperatorPresenceSource(serverConfigOf(req), workspaceId, auth.userId, leaseSource);
     return res.status(204).end();
   } catch (err) {
     return res.status(500).json({ error: err?.message || 'Leave failed' });

@@ -178,7 +178,10 @@ nobody holds waits for the ticker.
    chats they hold, and does not make the widget online. "Open" ends as soon
    as the operator closes their last panel tab (the tab's beacon, 282b), not
    up to 5 minutes later; their other tabs, the desktop app and the phone
-   keep them here.
+   keep them here. Signing out (or any other end of the session) ends what
+   that session's tabs and apps held at once (437), while another device
+   still signed in keeps them online. A session a Super Admin opened as
+   somebody ("Login as user") never makes that person online.
 5. **Owner fallback**: when nobody above can take it, the owner gets it if the
    Super Admin's global advanced-routing policy allows the owner fallback for
    chats (the same policy calls use) and the owner receives chats and is

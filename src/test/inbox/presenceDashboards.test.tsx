@@ -303,6 +303,14 @@ describe('the Overview\'s conversation pills', () => {
     (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
   });
 
+  it('the seats of the plan are the team\'s members, not who is online', () => {
+    state.role = 'owner';
+    mountWith(<OverviewPage />);
+    // The figure on top is who is online; the row with the plan's limit counts members.
+    expect(screen.getAllByText(en.dashboard.statTeamOnline)).toHaveLength(1);
+    expect(screen.getByText(en.dashboard.usageMembers).parentElement).toHaveTextContent(`${en.dashboard.usageMembers}${state.presence.length} / ∞`);
+  });
+
   it('an automatic close of an open or pending conversation is no resolve; it has its own pill', async () => {
     state.role = 'agent';
     state.conversations = [

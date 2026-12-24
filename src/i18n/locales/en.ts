@@ -1068,6 +1068,7 @@ const en = {
     dataUsage: 'Data & storage',
     storageUsed: 'Storage used',
     usageConversations: 'Conversations',
+    usageMembers: 'Team members',
     usageMessages: 'Messages',
     usageAiCredits: 'AI credits',
     currentPlan: 'Current plan',

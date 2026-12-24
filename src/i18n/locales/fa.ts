@@ -1070,6 +1070,7 @@ const fa: TranslationKeys = {
     dataUsage: 'داده و ذخیره‌سازی',
     storageUsed: 'فضای مصرف‌شده',
     usageConversations: 'گفتگوها',
+    usageMembers: 'اعضای تیم',
     usageMessages: 'پیام‌ها',
     usageAiCredits: 'اعتبار هوش مصنوعی',
     currentPlan: 'پلن فعلی',

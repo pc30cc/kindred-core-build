@@ -1070,6 +1070,7 @@ const tr: TranslationKeys = {
     dataUsage: 'Veri ve depolama',
     storageUsed: 'Kullanılan depolama',
     usageConversations: 'Sohbetler',
+    usageMembers: 'Ekip üyeleri',
     usageMessages: 'Mesajlar',
     usageAiCredits: 'AI kredisi',
     currentPlan: 'Mevcut plan',

@@ -101,9 +101,6 @@ export function PhoneVerificationGate({
         </CardHeader>
         <CardContent className="pb-8">
           <PhoneVerificationFlow
-            /* Remount on challenge identity change so a resumed challenge
-               rehydrates its countdown from the server, not stale state. */
-            key={data?.activeChallengeId ?? 'new'}
             context={ctx}
             initialPhoneMasked={data?.phoneMasked ?? null}
             initialResendAfterSeconds={data?.resendAfterSeconds ?? 0}

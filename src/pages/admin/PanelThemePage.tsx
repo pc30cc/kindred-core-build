@@ -18,6 +18,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as RadioGroupPrimitive from '@radix-ui/react-radio-group';
 import { AlertTriangle, Brush, Check, Eye, Info, Loader2, Moon, RotateCcw, Sun } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { adminFetch } from '@/hooks/useAdmin';
 import { API_BASE } from '@/lib/api';
 import { toast } from '@/hooks/use-toast';
@@ -118,12 +119,14 @@ export default function PanelThemePage() {
   // neither listed nor shown, and a stored one reads as clay here too.
   const international = useInternationalMode();
 
-  const { data: branding, isLoading } = useQuery({
+  const { data: branding, isError, refetch } = useQuery({
     queryKey: BRANDING_QUERY_KEY,
     queryFn: async () =>
       (await adminFetch<{ branding: Branding }>('/api/admin/management/platform-branding')).branding,
   });
-  const active = isLoading ? undefined : resolvePanelTheme(branding?.workspace_panel_theme);
+  // The theme in use is known only from an answer, and nothing is saved over what was not read.
+  const unread = branding === undefined;
+  const active = unread ? undefined : resolvePanelTheme(branding?.workspace_panel_theme);
   const storedOptions = asObject(branding?.[OPTIONS_COLUMN]);
   // A branding row without the column: migration 254 is not applied yet, so
   // options can be previewed but not saved (the server answers 409).
@@ -261,6 +264,7 @@ export default function PanelThemePage() {
         }
       />
 
+      {unread && isError ? <LoadFailed onRetry={() => void refetch()} /> : (
       <div className="grid items-start gap-6 lg:grid-cols-2">
         {panelThemes.map((theme) => {
           const isActive = active === theme.id;
@@ -275,7 +279,7 @@ export default function PanelThemePage() {
               mode={mode}
               art={isArt ? artShown : undefined}
               vivid={isVivid ? vivid : undefined}
-              loading={isLoading}
+              loading={unread}
               active={isActive}
               // A theme's options can be saved while it is the active theme.
               changed={isActive && dirty && optionsSaveable}
@@ -319,6 +323,7 @@ export default function PanelThemePage() {
           );
         })}
       </div>
+      )}
 
       <AdminPanel icon={Info} tone="neutral" title={tk('admin.panelThemes.howTitle')}>
         <ul className="space-y-1.5 text-sm text-muted-foreground">

@@ -41,7 +41,8 @@ export function SummaryCard({
   label: string;
   icon: ElementType;
   tone: Tone;
-  value: number | undefined;
+  /** `null`: it could not be read, which is no zero. */
+  value: number | null | undefined;
   share: number | null;
   selected: boolean;
   onSelect: () => void;
@@ -69,7 +70,7 @@ export function SummaryCard({
       <div className="flex items-end justify-between gap-2">
         {value === undefined
           ? <Skeleton className="h-7 w-16" />
-          : <span className="text-2xl font-bold tabular-nums tracking-tight">{value.toLocaleString()}</span>}
+          : <span className="text-2xl font-bold tabular-nums tracking-tight">{value === null ? '—' : value.toLocaleString()}</span>}
         {pct != null && <span className="text-xs font-medium tabular-nums text-muted-foreground">{pct}%</span>}
       </div>
       <div className="h-1 w-full overflow-hidden rounded-full bg-muted">

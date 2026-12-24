@@ -35,6 +35,7 @@ import { PHONE_STATUS_CLASS, PHONE_STATUS_LABEL_KEY, WHOLE_NUMBER, phoneSaveErro
 import { AdminPhoneField } from './AdminPhoneField';
 import { countryFromE164, defaultPhoneCountry } from '@/lib/phone-countries';
 import { useEdition } from '@/hooks/useEdition';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 
 const REASON_MIN = 5;
 const REASON_MAX = 500;
@@ -77,7 +78,7 @@ export function AdminPhoneVerificationCard({
   const [phoneDraft, setPhoneDraft] = useState('');
   const [countryDraft, setCountryDraft] = useState(defaultPhoneCountry(uiLocale, edition));
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['admin-phone-verification', userId],
     queryFn: () => adminGetUserPhoneVerification(userId),
     enabled: !!userId,
@@ -190,6 +191,7 @@ export function AdminPhoneVerificationCard({
         {note && <p className="text-xs text-muted-foreground">{note}</p>}
 
         {isLoading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+        {isError && !data && <LoadFailed onRetry={() => void refetch()} />}
 
         {data && (
           <>

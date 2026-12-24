@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, StatTile, StatusPill, type TileTone } from '@/components/admin/AdminUi';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { cn } from '@/lib/utils';
 import {
   Shield, AlertTriangle, Ban, Activity, Eye, Lock,
@@ -30,9 +31,9 @@ const severityTone: Record<string, 'info' | 'warning' | 'danger'> = {
 
 export default function AdminSecurityPage() {
   const { t } = useTranslation();
-  const { data: stats, isLoading: statsLoading } = useSecurityStats();
-  const { data: events, isLoading: eventsLoading } = useSecurityEvents(200);
-  const { data: blockedIPs } = useBlockedIPs();
+  const { data: stats, isLoading: statsLoading, isError: statsFailed } = useSecurityStats();
+  const { data: events, isError: eventsFailed, refetch: readEvents } = useSecurityEvents(200);
+  const { data: blockedIPs, isError: blockedFailed, refetch: readBlocked } = useBlockedIPs();
   const blockIP = useBlockIP();
   const unblockIP = useUnblockIP();
   const resolveEvent = useResolveSecurityEvent();
@@ -121,7 +122,8 @@ export default function AdminSecurityPage() {
         icon={Shield}
         title={t('admin.security.title')}
         description={t('admin.security.subtitle')}
-        actions={<StatusPill tone="success" icon={Activity}>{t('admin.security.liveMonitoring')}</StatusPill>}
+        // Said only while the readings do arrive.
+        actions={eventsFailed || statsFailed ? undefined : <StatusPill tone="success" icon={Activity}>{t('admin.security.liveMonitoring')}</StatusPill>}
       />
 
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -148,12 +150,13 @@ export default function AdminSecurityPage() {
       <Tabs defaultValue="events" className="space-y-4">
         <AdminTabsList>
           <AdminTabsTrigger value="events"><Activity className="h-4 w-4" />{t('admin.security.tabs.events')}</AdminTabsTrigger>
-          <AdminTabsTrigger value="blocked"><Ban className="h-4 w-4" />{t('admin.security.tabs.blocked', { count: blockedIPs?.length || 0 })}</AdminTabsTrigger>
+          <AdminTabsTrigger value="blocked"><Ban className="h-4 w-4" />{blockedIPs ? t('admin.security.tabs.blocked', { count: blockedIPs.length }) : t('admin.security.stats.blockedIps')}</AdminTabsTrigger>
           <AdminTabsTrigger value="config"><Lock className="h-4 w-4" />{t('admin.security.tabs.config')}</AdminTabsTrigger>
         </AdminTabsList>
 
         <TabsContent value="events" className="mt-0">
           <AdminPanel flush icon={Activity} title={t('admin.security.tabs.events')} description={t('adminPages.securityVerify.eventsHint')}>
+            {eventsFailed && !events ? <div className="p-4"><LoadFailed onRetry={() => void readEvents()} /></div> : (
             <Table className="admin-table-cards">
               <TableHeader>
                 <TableRow>
@@ -168,10 +171,10 @@ export default function AdminSecurityPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {eventsLoading && (
+                {!events && (
                   <TableRow><TableCell colSpan={8} className="py-8 text-center text-muted-foreground">{t('admin.common.loading')}</TableCell></TableRow>
                 )}
-                {!eventsLoading && (!events || events.length === 0) && (
+                {events?.length === 0 && (
                   <TableRow><TableCell colSpan={8} className="py-10 text-center text-muted-foreground">
                     <Shield className="mx-auto mb-2 h-8 w-8 opacity-50" />
                     {t('admin.security.emptyEvents')}
@@ -214,6 +217,7 @@ export default function AdminSecurityPage() {
                 ))}
               </TableBody>
             </Table>
+            )}
           </AdminPanel>
         </TabsContent>
 
@@ -246,6 +250,7 @@ export default function AdminSecurityPage() {
               </Button>
             </div>
 
+            {blockedFailed && !blockedIPs ? <div className="p-4"><LoadFailed onRetry={() => void readBlocked()} /></div> : (
             <Table className="admin-table-cards">
               <TableHeader>
                 <TableRow>
@@ -257,7 +262,10 @@ export default function AdminSecurityPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {(!blockedIPs || blockedIPs.length === 0) && (
+                {!blockedIPs && (
+                  <TableRow><TableCell colSpan={5} className="py-8 text-center text-muted-foreground">{t('admin.common.loading')}</TableCell></TableRow>
+                )}
+                {blockedIPs?.length === 0 && (
                   <TableRow><TableCell colSpan={5} className="py-10 text-center text-muted-foreground">
                     <ShieldCheck className="mx-auto mb-2 h-8 w-8 opacity-50" />
                     {t('admin.security.blocklist.empty')}
@@ -284,6 +292,7 @@ export default function AdminSecurityPage() {
                 ))}
               </TableBody>
             </Table>
+            )}
           </AdminPanel>
         </TabsContent>
 

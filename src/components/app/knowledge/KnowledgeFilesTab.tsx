@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { lastSyncFailure } from '@/pages/app/ai-agent/syncErrorText';
+import { planLimitText } from '../../../../shared/planLimits';
 import { FileText, Loader2, RefreshCw, Pause, Play, Trash2, Upload, AlertTriangle, Eye, ScrollText, Search } from 'lucide-react';
 
 const ACCEPT = '.txt,.md,.markdown,.csv,.pdf,text/plain,text/markdown,text/csv,application/pdf';
@@ -211,7 +212,7 @@ export default function KnowledgeFilesTab() {
       {limits && (
         <Card>
           <CardContent className="p-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
-            <div><span className="text-muted-foreground">{tr('stat.files', 'Files')}:</span> <strong>{limits.used}/{limits.maxFiles}</strong></div>
+            <div><span className="text-muted-foreground">{tr('stat.files', 'Files')}:</span> <strong>{limits.used}/{planLimitText(limits.maxFiles)}</strong></div>
             <div><span className="text-muted-foreground">{tr('stat.maxSize', 'Max size')}:</span> <strong>{limits.effectiveMaxFileSizeMB} MB</strong></div>
             <div><span className="text-muted-foreground">{tr('stat.storageProvider', 'Storage provider')}:</span> <strong>{limits.storageProvider || tr('stat.notConfigured', 'not configured')}</strong></div>
             {limits.storageReady

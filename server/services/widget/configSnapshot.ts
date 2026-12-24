@@ -338,6 +338,14 @@ export interface TeamProfile {
   avatar: string | null;
 }
 
+/** What a page knows of the AI proactive nudge. */
+interface PublicAiProactive {
+  enabled: boolean;
+  mode: string;
+  /** Sent only when the workspace turned "stop once a conversation starts" off. */
+  duringConversation?: true;
+}
+
 export interface WorkspaceWidgetSnapshot {
   builtAt: number;
   /** A read failed or an entitlement was unreadable: kept 5 s only. */
@@ -360,7 +368,7 @@ export interface WorkspaceWidgetSnapshot {
   preChatFlags: Array<{ key: string; enabled: boolean | null }>;
   /** Published + active, sanitized; the end_at filter runs per request. */
   smart: { enabled: boolean; rules: PublicSmartRule[] };
-  aiProactive: { enabled: boolean; mode: string };
+  aiProactive: PublicAiProactive;
   aiAgent: WidgetAiAgentInfo;
   availabilityPrefs: WorkspaceAvailabilityPrefs;
   /** Lower-cased member ids, for `user:<id>` invalidation. */
@@ -691,7 +699,7 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
     forConfig
       ? loadPublishedSmartRules(sb, workspaceId, smartOn)
       : Promise.resolve({ enabled: false, rules: [] as PublicSmartRule[], error: false }),
-    // AI Proactive Nudge — only {enabled, mode} ever reach the browser.
+    // AI Proactive Nudge — only PublicAiProactive ever reaches the browser.
     // Guidance text, path targeting and platform ceilings stay server-side;
     // POST /api/widget/nudge/evaluate re-resolves the full policy itself on
     // every call, so a stale/forged client value here can only ever waste
@@ -702,7 +710,11 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
           // An unresolved policy (a failed lookup) is off, and kept briefly.
           const reason = policy.unavailableReason || '';
           if (reason === 'unresolved' || reason.endsWith(PLATFORM_STATUS_UNAVAILABLE)) degraded = true;
-          return { enabled: policy.available, mode: policy.mode as string };
+          return {
+            enabled: policy.available,
+            mode: policy.mode as string,
+            ...(policy.available && !policy.stopAfterConversation ? { duringConversation: true } : {}),
+          };
         },
         () => ({ enabled: false, mode: 'off' }),
       )
@@ -1110,7 +1122,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
 
   // The platform switches are read per request (15 s cache): the snapshot
   // may be minutes old, a kill switch must not wait for it.
-  const aiProactiveSnapshot: { enabled: boolean; mode: string } = aiPlatform?.ai_proactive_nudge_enabled !== true
+  const aiProactiveSnapshot: PublicAiProactive = aiPlatform?.ai_proactive_nudge_enabled !== true
     ? { enabled: false, mode: 'off' }
     : { ...snap.aiProactive };
   const platformDisabled = !!aiPlatform && aiPlatform.ai_agent_enabled === false;

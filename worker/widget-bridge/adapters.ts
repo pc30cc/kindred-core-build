@@ -191,7 +191,28 @@ export class CrispAdapter implements BridgeAdapter {
   acknowledge(count: number) { this.messages.splice(0, count); }
 }
 
+/**
+ * What a Raychat form field gets, from its label and type. A question we have
+ * no answer for («استان», «مقصد سفر») gets a dash: Raychat takes no message
+ * until every field of a forced form has a value.
+ */
+export function raychatFieldValue(hint: string, identity: BridgeIdentity, type = 'text'): string {
+  const value = goftinoFieldValue(hint.toLowerCase(), identity);
+  // A number field takes digits only («کد سفارش», chenaarmarket.ir): "-"
+  // cannot be typed there, and the whole site failed on it.
+  if (type === 'number') return value === '' ? '' : (value ?? '').replace(/\D/g, '') || '0';
+  return value ?? '-';
+}
+
 /** Current Raychat visitor SDK; never use its display-only offline method. */
+/**
+ * The site's own elements can lie over the widget and take the click
+ * (retopi.com, 2026-12-23): then press the button itself. A click that timed
+ * out was never made, so nothing is pressed twice.
+ */
+const pressCovered = (button: Locator) => button.click({ timeout: 1500 })
+  .catch(() => button.dispatchEvent('click', undefined, { timeout: 1500 }));
+
 export class RaychatAdapter implements BridgeAdapter {
   private messages: RemoteMessage[] = [];
   private sent = new Map<string, number>();
@@ -222,6 +243,61 @@ export class RaychatAdapter implements BridgeAdapter {
       const sdk = (globalThis as unknown as { Raychat: { setUser(identity: unknown): void; openWidget(): void } }).Raychat;
       sdk.setUser({ ...identity, updateOnce: false }); sdk.openWidget();
     }, identity);
+    await this.passForm(identity);
+  }
+  /**
+   * A site can put a form before the chat. Raychat skips it when setUser()
+   * already answers it (name, phone, e-mail); a form with any other question
+   * stays, hides the message box, and the server refuses every message
+   * («required form fields», 71040.ir, 2026-12-23). Fill it like a visitor.
+   * An open message box means there is nothing to fill.
+   */
+  private async passForm(identity: BridgeIdentity) {
+    // Raychat's own frame only, never a form of the site.
+    const frame = this.page.frameLocator('iframe#raychat_widget').first();
+    const form = frame.locator('form').filter({ has: this.page.locator('button[type="submit"]') }).first();
+    // The start button carries no type attribute; every other home button says "button".
+    const start = frame.locator('button:not([type="button"])').first();
+    let starts = 0;
+    let submitted = false;
+    for (let i = 0; i < 20; i++) {
+      if (await form.isVisible().catch(() => false)) {
+        if (!submitted) { await this.fillForm(form, identity); submitted = true; }
+      } else if (await frame.locator('textarea').first().isVisible().catch(() => false)) return;
+      // The home page: its start button opens the chat. A click during
+      // the opening animation is lost, so it is tried again while still there.
+      else if (!submitted && starts < 3 && i % 4 === 1 && await start.isVisible().catch(() => false)) {
+        starts++;
+        await pressCovered(start).catch(() => {});
+      }
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    // No message box: a message would be lost, so say so before sending.
+    if (submitted) {
+      if (await form.isVisible().catch(() => false)) throw new Error('identity_required');
+      // The form was accepted and no box followed: the site closes its chat
+      // outside its office hours (aminansar.ir, glorimi.ir, 2026-12-23).
+      throw new Error('widget_offline');
+    }
+    if (starts) throw new Error('composer_unavailable');
+  }
+  private async fillForm(form: Locator, identity: BridgeIdentity) {
+    const fields = form.locator('input, textarea');
+    const values: { field: Locator; value: string }[] = [];
+    for (let i = 0, count = await fields.count(); i < count; i++) {
+      const field = fields.nth(i);
+      if (!await field.isVisible().catch(() => false)) continue;
+      const hint = await field.evaluate(node => {
+        const input = node as unknown as { type: string; placeholder: string; labels?: ArrayLike<{ textContent: string | null }> | null };
+        return [...Array.from(input.labels ?? []).map(label => label.textContent ?? ''), input.placeholder, input.type].join(' ');
+      });
+      const value = raychatFieldValue(hint, identity, await field.getAttribute('type') ?? 'text');
+      if (!value) throw new Error('identity_required');
+      values.push({ field, value });
+    }
+    for (const { field, value } of values) await field.fill(value, { timeout: 5000 });
+    await pickDepartments(form);
+    await pressCovered(form.locator('button[type="submit"]').first());
   }
   async send(body: string) {
     const before = this.sent.get(body) || 0;

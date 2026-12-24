@@ -19,7 +19,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ServerConfig } from '../../config.js';
 import { mergeVisitorIdentity, type PreChatIdentityInput } from '../widget/identityMerge.js';
 import {
-  isClaimOnly, normalizeEmail, normalizePhone, otherKey, resolveProvenIdentifiers, sameIdentifier, unverifiedKey,
+  isClaimOnly, isRemovedByTeam, normalizeEmail, normalizePhone, otherKey, resolveProvenIdentifiers, sameIdentifier, unverifiedKey,
   type IdentifierColumn,
 } from '../widget/claimedIdentity.js';
 import { findVisitorContact } from '../widget/visitorContact.js';
@@ -135,11 +135,17 @@ export async function syncStoreContact(
     else if (holder) contact = { name: null, email: null, phone: null, metadata: null, ...holder } as StoreContactRow;
   }
 
-  if (contact && contact.id === linked?.id && markedFor(contact) && isSettled(contact, { name, email, phone }, emailVerified)) return;
+  // What the team took off the contact stays off; only a proof puts it back.
+  const given = {
+    name,
+    email: !emailVerified && isRemovedByTeam(contact, 'email', email) ? null : email,
+    phone: isRemovedByTeam(contact, 'phone', phone) ? null : phone,
+  };
+  if (contact && contact.id === linked?.id && markedFor(contact) && isSettled(contact, given, emailVerified)) return;
 
   if (linked && former) await leaveContact(sb, workspaceId, visitorId, linked, former.id ? { [key]: former.id } : {});
   await mergeVisitorIdentity(config, sb, {
-    workspaceId, visitorId, identity: { name, email, phone }, method: 'token',
+    workspaceId, visitorId, identity: given, method: 'token',
     storeCustomer: {
       contactId: contact?.id ?? null,
       metadata: { [key]: customer.customerId },

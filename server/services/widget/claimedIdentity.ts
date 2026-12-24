@@ -29,6 +29,10 @@
  *    WHMCS says it has confirmed) for an identifier releases it from a contact
  *    that only claimed it instead of adopting that contact.
  *  - Only proven identifiers resolve to an existing contact.
+ *  - What the team takes off a contact is gone from its metadata too, and
+ *    what a site or a store sends with every page or message does not bring it
+ *    back (`removed_email` / `removed_phone`, fingerprints only). The visitor
+ *    who types it again does, and so does a proof.
  *  - The e-mail and phone of a signed-in store customer's profile are claims
  *    too: the store signs which customer is here, not that the address is
  *    theirs. Such a customer is found by the store's own id
@@ -39,12 +43,13 @@
  * digits and "+" (contact_identifier_holders, migration 321). A contact may
  * have been typed or imported in any spelling.
  */
+import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { toAsciiDigits } from '../phoneVerification/phone.js';
 
 export type IdentifierColumn = 'email' | 'phone';
 
-const IDENTIFIER_COLUMNS: readonly IdentifierColumn[] = ['email', 'phone'];
+export const IDENTIFIER_COLUMNS: readonly IdentifierColumn[] = ['email', 'phone'];
 
 /** Metadata key recording that the column value is only a visitor claim. */
 export function unverifiedKey(column: IdentifierColumn): 'unverified_email' | 'unverified_phone' {
@@ -54,6 +59,11 @@ export function unverifiedKey(column: IdentifierColumn): 'unverified_email' | 'u
 /** Metadata key of an address or number this contact also gave, kept beside the column's. */
 export function otherKey(column: IdentifierColumn): 'other_email' | 'other_phone' {
   return column === 'email' ? 'other_email' : 'other_phone';
+}
+
+/** Metadata key: fingerprints of what the team took off the column, never the values. */
+function removedKey(column: IdentifierColumn): 'removed_email' | 'removed_phone' {
+  return column === 'email' ? 'removed_email' : 'removed_phone';
 }
 
 export function normalizeEmail(v?: string | null): string | null {
@@ -69,11 +79,15 @@ export function normalizePhone(v?: string | null): string | null {
   return s.length >= 4 ? s : null;
 }
 
+/** An address or number as the unique indexes compare it; empty when there is none. */
+function compared(column: IdentifierColumn, value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return column === 'email' ? value.trim().toLowerCase() : value.replace(/[^0-9+]/g, '');
+}
+
 /** Whether two spellings are one address or number, as the unique indexes compare them. */
 export function sameIdentifier(column: IdentifierColumn, a: unknown, b: unknown): boolean {
-  if (typeof a !== 'string' || typeof b !== 'string') return false;
-  const norm = (v: string) => (column === 'email' ? v.trim().toLowerCase() : v.replace(/[^0-9+]/g, ''));
-  return norm(a) !== '' && norm(a) === norm(b);
+  return compared(column, a) !== '' && compared(column, a) === compared(column, b);
 }
 
 export interface HolderRow {
@@ -113,7 +127,7 @@ async function findExactHolder(
 }
 
 /** The contacts of this workspace that hold the email / the phone, in whatever spelling. */
-async function findHolders(
+export async function findHolders(
   sb: SupabaseClient,
   workspaceId: string,
   email: string | null,
@@ -148,6 +162,36 @@ export function isClaimOnly(
 ): boolean {
   const marker = (row.metadata || {})[unverifiedKey(column)];
   return typeof marker === 'string' && marker !== '';
+}
+
+const fingerprint = (column: IdentifierColumn, value: unknown): string | null => {
+  const text = compared(column, value);
+  return text ? createHash('sha256').update(text).digest('hex') : null;
+};
+
+/** The metadata of a contact whose e-mail or phone the team emptied: what stood there, and the claim that spoke for it, are gone. */
+export function metadataWithoutRemoved(
+  existing: OwnContactIdentifiers,
+  metadata: Record<string, unknown>,
+  column: IdentifierColumn,
+): Record<string, unknown> {
+  const { [unverifiedKey(column)]: claimed, ...next } = metadata;
+  const before = Array.isArray(next[removedKey(column)]) ? next[removedKey(column)] as unknown[] : [];
+  const removed = new Set([...before, fingerprint(column, claimed), fingerprint(column, existing[column])]);
+  removed.delete(null);
+  if (removed.has(fingerprint(column, next[otherKey(column)]))) delete next[otherKey(column)];
+  return { ...next, [removedKey(column)]: [...removed].slice(-10) };
+}
+
+/** Whether the team took this address or number off the contact. */
+export function isRemovedByTeam(
+  row: { metadata?: Record<string, unknown> | null } | null | undefined,
+  column: IdentifierColumn,
+  value: unknown,
+): boolean {
+  const removed = row?.metadata?.[removedKey(column)];
+  const print = fingerprint(column, value);
+  return !!print && Array.isArray(removed) && removed.includes(print);
 }
 
 export interface ProvenIdentifierResolution {

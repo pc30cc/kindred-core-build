@@ -738,6 +738,8 @@ const fa: TranslationKeys = {
   },
   common: {
     retry: 'تلاش دوباره',
+    serverUnreachable: 'ارتباط با سرور برقرار نشد',
+    serverUnreachableHint: 'اتصال اینترنت خود را بررسی کنید. دوباره تلاش می‌کنیم.',
     loading: 'در حال بارگذاری...',
     error: 'خطایی رخ داد',
     save: 'ذخیره',

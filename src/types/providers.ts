@@ -39,6 +39,7 @@ export interface AuthProvider {
   signUp(params: SignUpParams): Promise<{ user: AuthUser | null; error: Error | null }>;
   signIn(params: SignInParams): Promise<{ session: AuthSession | null; error: Error | null }>;
   signOut(): Promise<{ error: Error | null }>;
+  /** Null: nobody is signed in. Rejects when the check itself failed. */
   getSession(): Promise<AuthSession | null>;
   resetPasswordRequest(email: string, redirectTo?: string): Promise<{ error: Error | null }>;
   updatePassword(newPassword: string): Promise<{ error: Error | null }>;

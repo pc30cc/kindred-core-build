@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import type { AuthProvider, AuthSession, AuthUser } from '@/types/providers';
 import { selfHostedAuthProvider } from '@/providers/selfHosted/auth';
 import { unregisterNativePush } from '@/lib/push/nativePush';
@@ -9,6 +9,10 @@ interface AuthContextValue {
   user: AuthUser | null;
   session: AuthSession | null;
   isLoading: boolean;
+  /** The session check keeps failing: still loading, and asked again on its own. */
+  sessionUnreachable: boolean;
+  /** Asks for the session again now. */
+  retrySession: () => void;
   signUp: AuthProvider['signUp'];
   signIn: AuthProvider['signIn'];
   signOut: () => Promise<void>;
@@ -17,6 +21,11 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+/** The waits between session checks that failed; the last one repeats. */
+const SESSION_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
+/** This many failures in a row, and the screen says the server cannot be reached. */
+const UNREACHABLE_AFTER = 4;
 
 // Default to the first-party backend — can be swapped via props
 export function AuthContextProvider({
@@ -28,20 +37,48 @@ export function AuthContextProvider({
 }) {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [sessionUnreachable, setSessionUnreachable] = useState(false);
+  const retryNow = useRef<() => void>(() => {});
 
+  // Signed out is what the server answers, never a check that failed: that
+  // one is asked again, while the page the person opened waits.
   useEffect(() => {
-    const unsubscribe = provider.onAuthStateChange((s) => {
+    let settled = false;
+    let failures = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settle = (s: AuthSession | null) => {
+      settled = true;
+      clearTimeout(timer);
       setSession(s);
       setIsLoading(false);
-    });
+      setSessionUnreachable(false);
+    };
+    const check = () => {
+      clearTimeout(timer);
+      provider.getSession().then(
+        (s) => { if (!settled) settle(s); },
+        () => {
+          if (settled) return;
+          failures += 1;
+          if (failures >= UNREACHABLE_AFTER) setSessionUnreachable(true);
+          clearTimeout(timer);
+          timer = setTimeout(check, SESSION_RETRY_MS[Math.min(failures, SESSION_RETRY_MS.length) - 1]);
+        },
+      );
+    };
+    retryNow.current = () => { if (!settled) check(); };
 
-    provider.getSession().then((s) => {
-      setSession(s);
-      setIsLoading(false);
-    });
+    const unsubscribe = provider.onAuthStateChange(settle);
+    check();
 
-    return unsubscribe;
+    return () => {
+      settled = true;
+      clearTimeout(timer);
+      unsubscribe();
+    };
   }, [provider]);
+
+  const retrySession = useCallback(() => retryNow.current(), []);
 
   const handleSignOut = useCallback(async () => {
     // Native only: retire THIS device's push token first, while the session
@@ -69,6 +106,8 @@ export function AuthContextProvider({
         user: session?.user ?? null,
         session,
         isLoading,
+        sessionUnreachable,
+        retrySession,
         signUp: provider.signUp.bind(provider),
         signIn: provider.signIn.bind(provider),
         signOut: handleSignOut,
@@ -87,7 +126,7 @@ export function useAuth() {
     // During HMR, context can briefly be null — return safe loading defaults
     const noop = async () => ({ error: null }) as never;
     return {
-      user: null, session: null, isLoading: true,
+      user: null, session: null, isLoading: true, sessionUnreachable: false, retrySession: () => {},
       signUp: noop, signIn: noop, signOut: async () => {},
       resetPasswordRequest: noop, updatePassword: noop,
     } as unknown as AuthContextValue;

@@ -736,6 +736,8 @@ const en = {
   },
   common: {
     retry: 'Retry',
+    serverUnreachable: "Can't reach the server",
+    serverUnreachableHint: 'Check your internet connection. We keep trying.',
     loading: 'Loading...',
     error: 'Something went wrong',
     save: 'Save',

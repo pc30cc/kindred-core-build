@@ -738,6 +738,8 @@ const tr: TranslationKeys = {
   },
   common: {
     retry: 'Tekrar dene',
+    serverUnreachable: 'Sunucuya ulaşılamıyor',
+    serverUnreachableHint: 'İnternet bağlantınızı kontrol edin. Denemeye devam ediyoruz.',
     loading: 'Yükleniyor...',
     error: 'Bir hata oluştu',
     save: 'Kaydet',

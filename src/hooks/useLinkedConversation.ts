@@ -23,7 +23,15 @@ export function useLinkedConversation(workspaceId: string | undefined, conversat
     enabled: on,
     gcTime: 0,
     queryFn: async (): Promise<LinkedRow[]> => {
-      const { conversation } = await conversationsApi.getConversation(workspaceId!, conversationId!);
+      const conversation = await conversationsApi.getConversation(workspaceId!, conversationId!).then(
+        (res) => res.conversation,
+        // Deleted: a list of none, so the page lets go of it. Any other
+        // failure keeps the row it had.
+        (err: unknown) => {
+          if (err instanceof Error && err.message === 'conversation_not_found') return null;
+          throw err;
+        },
+      );
       const rows = conversation ? [conversation as unknown as LinkedRow] : [];
       await addVisitorNetwork(workspaceId!, rows);
       return rows;

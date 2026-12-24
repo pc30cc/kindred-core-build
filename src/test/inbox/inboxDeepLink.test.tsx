@@ -17,6 +17,7 @@ const net = vi.hoisted(() => ({
   listed: [] as Array<Record<string, unknown>>,
   /** What a read by id finds, in any queue. */
   byId: {} as Record<string, Record<string, unknown>>,
+  byIdFails: false,
   /** Holds list answers back until released. */
   gate: null as Promise<void> | null,
 }));
@@ -29,6 +30,7 @@ vi.mock('@/lib/conversations-api', async (orig) => {
       ...actual.conversationsApi,
       list: async () => { const rows = net.listed.slice(); if (net.gate) await net.gate; return { conversations: rows }; },
       getConversation: async (_ws: string, id: string) => {
+        if (net.byIdFails) throw new Error('Internal error');
         if (!net.byId[id]) throw new Error('conversation_not_found');
         return { conversation: { ...net.byId[id] } };
       },
@@ -113,7 +115,7 @@ async function visit(url: string) {
 }
 
 beforeEach(() => {
-  Object.assign(net, { listed: [row('A')], byId: { A: row('A') }, gate: null });
+  Object.assign(net, { listed: [row('A')], byId: { A: row('A') }, byIdFails: false, gate: null });
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 });
 afterEach(() => cleanup());
@@ -173,6 +175,22 @@ describe('and lets go of it', () => {
     await visit('/shop/inbox?c=GONE');
     await waitFor(() => expect(openThread()).toBeNull());
     expect(container.querySelector('[data-conv-id="A"]')).toBeTruthy();
+  });
+
+  it('when it is deleted, and not when it could not be read again', async () => {
+    net.byId.ELSEWHERE = row('ELSEWHERE', { assigned_to: 'someone-else' });
+    await visit('/shop/inbox?c=ELSEWHERE');
+    await waitFor(() => expect(openThread()).toContain('Visitor ELSEWHERE'));
+    const readAgain = async () => {
+      await act(async () => { await qc.invalidateQueries({ queryKey: ['conversations', 'ws-1'] }); });
+      await settle();
+    };
+    net.byIdFails = true;
+    await readAgain();
+    expect(openThread()).toContain('Visitor ELSEWHERE');
+    Object.assign(net, { byId: {}, byIdFails: false });
+    await readAgain();
+    await waitFor(() => expect(openThread()).toBeNull());
   });
 
   it('once the list holds it: then it is a row like any other', async () => {

@@ -432,6 +432,8 @@ const widgetSettingsPatchSchema = z.object({
   // without an exchange before the system closes it, or null for the
   // platform's default. Not plan gated (every workspace has it; no off).
   inactivity_close_hours: z.number().int().min(INACTIVITY_CLOSE_MIN_HOURS).max(INACTIVITY_CLOSE_MAX_HOURS).nullable().optional(),
+  // The visitor's "your message has a reply" email (migration 310; every plan).
+  visitor_reply_email: z.boolean().optional(),
   offline_mode: z.enum(['hide_widget', 'show_offline_message', 'capture_message']).optional(),
   // The panel's fields carry the same caps (maxLength), so a save is never
   // refused for a length the field allowed.
@@ -518,6 +520,10 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
     // Before migration 284 there is no inactivity_close_hours column.
     if ('inactivity_close_hours' in patch && isInactivityColumnMissing(error)) {
       return res.status(409).json(INACTIVITY_CLOSE_MIGRATION_REQUIRED);
+    }
+    // Before migration 310 there is no visitor_reply_email column.
+    if ('visitor_reply_email' in patch && ['42703', 'PGRST204'].includes(String(error.code)) && /visitor_reply_email/.test(error.message)) {
+      return res.status(409).json({ error: 'visitor_reply_email_migration_required' });
     }
     return res.status(500).json({ error: error.message });
   }

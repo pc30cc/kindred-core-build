@@ -101,6 +101,7 @@ import { createStorageUrlResolver, hydrateUserAvatars, hydrateContactAvatars } f
 import { publicOperatorIdentity } from '../services/widget/senderIdentity.js';
 import { publishVisitorSeen } from '../services/widget/visitorSeen.js';
 import { isChannelMenuEvent, loadInboxUnread, publishConversationSeen } from '../services/inboxUnread.js';
+import { noteReplyForVisitor } from '../services/visitorReplyEmail.js';
 import { wakeVisitorWidget } from '../services/widget/visitorWake.js';
 import {
   changedAfter,
@@ -769,6 +770,15 @@ conversationsRouter.post('/send-message', async (req, res) => {
     // A visitor whose widget is not listening yet (another page, or never
     // opened: Visitors → Start chat) hears of it through the loader.
     if (!duplicate) void wakeVisitorWidget(config, parsed.data.workspace_id, parsed.data.conversation_id);
+    // One who has left the site is mailed that there is a reply, if they have
+    // not seen it five minutes from now (services/visitorReplyEmail.ts).
+    if (!duplicate) {
+      void noteReplyForVisitor(config, {
+        workspaceId: parsed.data.workspace_id,
+        conversationId: parsed.data.conversation_id,
+        channel: (conv as { channel?: string | null }).channel ?? null,
+      });
+    }
 
 
     // Platform support: when this conversation is an operator's support

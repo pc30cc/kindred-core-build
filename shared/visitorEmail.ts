@@ -22,9 +22,13 @@
  *
  * Turning it on brings the transcript and the away email step back (the
  * code is kept; the widget learns it from `config.visitorEmail`). Their copy
- * no longer promises that the reply is mailed (the step says the address is
- * saved): nothing mails an operator's reply to a visitor yet, so that mail
- * has to be built before any copy promises it again.
+ * does not promise that the reply is mailed (the step says the address is
+ * saved).
+ *
+ * One mail to a visitor is outside this switch (owner, 2026-12-24): "your
+ * message has a reply", for a visitor who left before the team answered. Its
+ * switch is the workspace's (widget_settings.visitor_reply_email) and its
+ * rules are server/services/visitorReplyEmail.ts.
  */
 export const VISITOR_EMAIL_FEATURES_ENABLED: boolean = false;
 

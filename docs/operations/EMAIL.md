@@ -427,6 +427,46 @@ reads Postfix's log instead. Mail Postfix defers (4.x.x) is retried by Postfix
 for 5 days; the platform learns nothing of it, and only the watcher's optional
 Telegram alert says so.
 
+## The visitor's reply notice (owner, 2026-12-24)
+
+A visitor who left the site before the team answered is mailed that there is a
+reply, with a link to the site (`server/services/visitorReplyEmail.ts`,
+template `visitor_reply_notice`, migration 310). An operator's reply in a
+widget conversation notes the conversation in `visitor_reply_notices`; five
+minutes later the backend's ticker (every 30 s, each due row claimed once)
+mails the visitor only when:
+
+- the workspace's switch is on (Widget → Behavior,
+  `widget_settings.visitor_reply_email`; on by default, on every plan);
+- the visitor wrote in that conversation, and a person's reply (never the
+  AI's) is newer than all they read or wrote in it;
+- they were not mailed about it since they were last there, unless a day has
+  passed: a run of replies is one mail;
+- the contact has an address (not a reserved one such as `example.com`) that
+  has not pressed "stop" for this workspace (`visitor_email_optouts`, the
+  address's SHA-256);
+- the workspace has a site: its verified domains or the widget's allowed
+  domains. The page the visitor was on only picks which of them is named;
+- fewer than 5 such mails went to the address in a day (over the platform)
+  and fewer than 300 from the workspace.
+
+A visitor's address is not verified, so the mail holds nothing the visitor or
+the operator typed: the workspace's name, the site and its address. It is in
+the widget's fixed language, else the visitor's, else the workspace's, as far
+as the edition offers it. "Stop these emails" and the mailbox's one-click
+button open `/api/visitor-email/unsubscribe/:token` (GET asks, POST does it).
+The thread is tied to the visitor's browser: opened on another device, the
+site does not show it, which the mail says.
+
+`VISITOR_EMAIL_FEATURES_ENABLED` (`shared/visitorEmail.ts`) stays off and is
+unrelated: the transcript by email and the away thread's email step.
+
+**Rollout.** Apply 310 by hand on WebYar before the merge (RESPOK: its
+migrator). Before it the backend notes nothing and saving the switch answers
+409. Only replies written after both are live are mailed. To stop it for one
+workspace use the switch; for all,
+`UPDATE widget_settings SET visitor_reply_email = false`.
+
 ## Headers and unsubscribe
 
 Every message carries `Auto-Submitted: auto-generated` (an auto-responder must

@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
   down: new Set<string>(),
   /** Runs once, when a member is taken out of a room. */
   onRevoke: null as (() => void) | null,
+  /** Runs once, after a call-centre call was read and before it is written. */
+  onCallRead: null as (() => void) | null,
 }));
 
 /** Reads as the real client gives them: copies, not the rows the next write changes. */
@@ -41,7 +43,13 @@ function reading(table: string): FakeQuery {
   const one = async () => {
     if (h.down.has(table)) return failed;
     const r = await maybeSingle();
-    return { ...r, data: r.data && { ...r.data } };
+    const read = { ...r, data: r.data && { ...r.data } };
+    if (table === 'call_sessions') {
+      const hook = h.onCallRead;
+      h.onCallRead = null;
+      hook?.();
+    }
+    return read;
   };
   return Object.assign(q, {
     maybeSingle: one,
@@ -154,7 +162,7 @@ const roomsOf = (...calls: string[]) => calls.map((id) => `room-${id}`).sort();
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
-  Object.assign(h, { out: [], closed: [], rung: [], inCall: [], onRevoke: null });
+  Object.assign(h, { out: [], closed: [], rung: [], inCall: [], onRevoke: null, onCallRead: null });
   h.down.clear();
   db.workspace_members = [ANN, BOB, CAN].map((user_id) => ({ workspace_id: WS, user_id, role: 'agent', suspended_at: null }));
   db.user_roles = [{ user_id: PLATFORM_ADMIN, role: 'admin' }];
@@ -300,6 +308,20 @@ describe('a call-centre call', () => {
     await takeMemberOutOfCalls(CONFIG, BOB, WS);
     expect([listened, answered, taken].map((id) => [callRow(id).assigned_agent_id, entryOf(id).state]))
       .toEqual([[ANN, 'accepted'], [ANN, 'accepted'], [CAN, 'accepted']]);
+    expect(h.rung).toEqual([]);
+  });
+
+  it('they handed over and a colleague answers at this moment: it is that colleague\'s', async () => {
+    for (const to of [null, ANN]) {
+      const id = widgetCall(to, { transfer_from_agent_id: BOB }, { state: to ? 'offered' : 'queued' });
+      h.onCallRead = () => {
+        callRow(id).assigned_agent_id = CAN;
+        Object.assign(entryOf(id), { state: 'accepted', assigned_agent_id: CAN, offered_to_user_id: CAN });
+      };
+      await takeMemberOutOfCalls(CONFIG, BOB, WS);
+      expect(callRow(id).assigned_agent_id, String(to)).toBe(CAN);
+      expect(entryOf(id)).toMatchObject({ state: 'accepted', assigned_agent_id: CAN });
+    }
     expect(h.rung).toEqual([]);
   });
 });

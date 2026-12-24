@@ -478,8 +478,8 @@ export async function assignCallToAgent(
  *     to, and rings again, because nobody is with the visitor now.
  *   - Anyone else's: nothing changes.
  * A colleague still on it (`operatorOnCall`) stays the one on it and is not
- * rung. It is written only while it is held as it was read, so a takeover in
- * between wins.
+ * rung. It is written only while it is held as it was read, so whoever took it
+ * in between keeps it.
  */
 export async function releaseCallOfOperator(
   config: ServerConfig,
@@ -501,9 +501,11 @@ export async function releaseCallOfOperator(
     .eq('id', callSessionId)
     .eq('workspace_id', workspaceId)
     .in('state', LIVE_CALL_STATES as unknown as string[]);
-  const { data: released, error } = await (theirs
-    ? write.eq('assigned_agent_id', userId)
-    : write.eq('transfer_from_agent_id', userId)).select('id').maybeSingle();
+  const held = call.assigned_agent_id
+    ? write.eq('assigned_agent_id', call.assigned_agent_id)
+    : write.is('assigned_agent_id', null);
+  const { data: released, error } = await (theirs ? held : held.eq('transfer_from_agent_id', userId))
+    .select('id').maybeSingle();
   if (error) throw error;
   if (!released) return;
   if (theirs) {

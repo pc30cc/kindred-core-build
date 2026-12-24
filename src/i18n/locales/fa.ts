@@ -2231,6 +2231,8 @@ const fa: TranslationKeys = {
       publishedSuccess: 'مقاله منتشر شد',
       saveFailed: 'ذخیره مقاله ممکن نشد. لطفاً دوباره تلاش کنید.',
       permissionDenied: 'شما اجازه انتشار مقالات را ندارید.',
+      manageDenied: 'شما اجازهٔ ساختن یا ویرایش مقاله‌ها را ندارید.',
+      view: 'دیدن مقاله',
       quotaReached: 'سقف تعداد مقالات پلن شما پر شده است.',
     },
   },

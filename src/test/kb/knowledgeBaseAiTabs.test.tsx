@@ -61,6 +61,7 @@ vi.mock('@/hooks/usePlatformRegion', () => ({
 vi.mock('@/hooks/useKnowledgeBase', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useKnowledgeBase')>()),
   useKBArticles: () => ({ data: [], isLoading: false, refetch: h.refetchArticles }),
+  useKBPermissions: () => ({ manage: true, publish: true, sources: true }),
   useDeleteKBArticle: () => ({ mutate: vi.fn() }),
 }));
 

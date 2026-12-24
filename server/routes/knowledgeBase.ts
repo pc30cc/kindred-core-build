@@ -22,6 +22,7 @@ import { readRows } from '../lib/pagedRows.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import {
   checkKnowledgeBasePermission,
+  checkKnowledgeBasePermissionDetailed,
   type KnowledgeBasePermission,
 } from '../services/knowledge-base/access.js';
 import {
@@ -302,6 +303,30 @@ export function countArticleFeedback(
   }
   return counts;
 }
+
+/**
+ * What the caller may do here, by the checks the writes below make: `manage`
+ * (articles and categories), `publish`, and `sources` (the Q&A and the files:
+ * owner and admin, server/routes/ai-agent/knowledge.ts). The panel shows its
+ * buttons by it. A permission that could not be read is a 503, never a "no".
+ */
+knowledgeBaseRouter.get('/permissions', async (req: Request, res: Response) => {
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceIdOf(req));
+  if (!auth) return;
+  if (auth.isAdmin) return res.json({ manage: true, publish: true, sources: true });
+  const [manage, publish] = await Promise.all(
+    (['can_manage_knowledge_base', 'can_publish_knowledge_base'] as const).map((permission) =>
+      checkKnowledgeBasePermissionDetailed(serverConfigOf(req), workspaceIdOf(req) as string, auth.userId, permission)),
+  );
+  if (manage === 'unavailable' || publish === 'unavailable') {
+    return res.status(503).json({ error: 'permission_check_unavailable', retryable: true });
+  }
+  return res.json({
+    manage: manage === 'granted',
+    publish: publish === 'granted',
+    sources: auth.role === 'owner' || auth.role === 'admin',
+  });
+});
 
 /** Articles of one page of the list. */
 const ARTICLES_PAGE = 500;

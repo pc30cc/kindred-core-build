@@ -2235,6 +2235,8 @@ const tr: TranslationKeys = {
       publishedSuccess: 'Makale yayınlandı',
       saveFailed: 'Makale kaydedilemedi. Lütfen tekrar deneyin.',
       permissionDenied: 'Makale yayınlama izniniz yok.',
+      manageDenied: 'Makale oluşturma veya düzenleme izniniz yok.',
+      view: 'Makaleyi görüntüle',
       quotaReached: 'Planınızın makale limitine ulaşıldı.',
     },
   },

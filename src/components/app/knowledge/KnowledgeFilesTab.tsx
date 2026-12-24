@@ -52,7 +52,7 @@ function fmtBytes(n?: number | null) {
  * data and `/api/ai-agent/files/*` endpoints previously exposed at the
  * standalone /ai-agent/files page.
  */
-export default function KnowledgeFilesTab() {
+export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boolean }) {
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id;
   const { t, dir } = useTranslation();
@@ -203,7 +203,7 @@ export default function KnowledgeFilesTab() {
         <p className="text-sm text-muted-foreground max-w-2xl">
           {tr('subtitle', 'Upload TXT, Markdown, CSV, or PDF files to train the AI. Files are stored in your active storage provider under this workspace.')}
         </p>
-        <div className="flex items-center gap-2">
+        {!readOnly && <div className="flex items-center gap-2">
           <input
             ref={fileInputRef}
             type="file"
@@ -216,7 +216,7 @@ export default function KnowledgeFilesTab() {
             {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
             {tr('uploadFile', 'Upload file')}
           </Button>
-        </div>
+        </div>}
       </div>
 
       {limits && (
@@ -247,7 +247,7 @@ export default function KnowledgeFilesTab() {
         </Card>
       )}
 
-      <Card
+      {!readOnly && <Card
         className={`border-dashed transition-colors ${storageReady ? 'cursor-pointer hover:border-primary/60' : 'opacity-60 cursor-not-allowed'}`}
         onClick={() => storageReady && fileInputRef.current?.click()}
         onDragOver={(e) => { e.preventDefault(); }}
@@ -268,7 +268,7 @@ export default function KnowledgeFilesTab() {
             <Badge variant="outline">.pdf</Badge>
           </div>
         </CardContent>
-      </Card>
+      </Card>}
 
       {loading ? (
         <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
@@ -342,6 +342,7 @@ export default function KnowledgeFilesTab() {
                     <Button variant="ghost" size="icon" onClick={() => openLogs(s)} title={tr('logs', 'Logs')}>
                       <ScrollText className="h-4 w-4" />
                     </Button>
+                    {!readOnly && <>
                     <Button variant="ghost" size="icon" disabled={busyId === s.id} onClick={() => reindex(s)} title={tr('reindex', 'Reindex')}>
                       {busyId === s.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
                     </Button>
@@ -351,6 +352,7 @@ export default function KnowledgeFilesTab() {
                     <Button variant="ghost" size="icon" disabled={busyId === s.id} onClick={() => remove(s)} title={tr('delete', 'Delete')}>
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
+                    </>}
                   </div>
                 </CardContent>
               </Card>

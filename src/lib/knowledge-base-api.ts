@@ -38,6 +38,8 @@ export class KnowledgeBaseApiError extends Error {
   readonly code: string;
   readonly upgradeRequired: boolean;
   readonly plan: string | null;
+  /** The permission a 403 knowledge_base_permission_denied names. */
+  readonly permission: string | null;
 
   constructor(status: number, body: Record<string, unknown>) {
     const code = typeof body.error === 'string' ? body.error : 'knowledge_base_request_failed';
@@ -47,6 +49,7 @@ export class KnowledgeBaseApiError extends Error {
     this.code = code;
     this.upgradeRequired = body.upgrade_required === true;
     this.plan = typeof body.plan === 'string' ? body.plan : null;
+    this.permission = typeof body.permission === 'string' ? body.permission : null;
   }
 }
 
@@ -76,7 +79,19 @@ function qs(params: Record<string, string | undefined>): string {
 /** `locked` (billing phase 4): over the plan's max_kb_articles, read-only. */
 type ListedArticle = KnowledgeBaseArticleWithCategory & { locked?: boolean };
 
+/** What the signed-in member may do in the Knowledge Base (GET /permissions). */
+export interface KnowledgeBasePermissions {
+  /** Create, edit and delete articles. */
+  manage: boolean;
+  publish: boolean;
+  /** Add, edit and delete the Q&A and the files. */
+  sources: boolean;
+}
+
 export const knowledgeBaseApi = {
+  async permissions(workspaceId: string) {
+    return request<KnowledgeBasePermissions>(`/permissions${qs({ workspaceId })}`);
+  },
   /** Every article, read page by page: the dashboard searches and counts them all. */
   async listArticles(workspaceId: string, locale?: string, status?: string) {
     const all = new Map<string, ListedArticle>();

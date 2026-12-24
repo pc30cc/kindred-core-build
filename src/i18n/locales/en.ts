@@ -2245,6 +2245,8 @@ const en = {
       publishedSuccess: 'Article published',
       saveFailed: 'Could not save the article. Please try again.',
       permissionDenied: 'You do not have permission to publish articles.',
+      manageDenied: 'You do not have permission to create or edit articles.',
+      view: 'View article',
       quotaReached: 'Article limit reached for your plan.',
     },
   },

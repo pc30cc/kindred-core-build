@@ -325,7 +325,7 @@ function PaymentRow({ p }: { p: AdminPaymentRow }) {
                 </Badge>
               )}
             </div>
-            {p.failure_reason && <div className="text-xs text-muted-foreground" dir="ltr">{p.failure_reason}</div>}
+            {p.failure_reason && <div className="text-xs text-muted-foreground" dir="ltr" data-latin-digits>{p.failure_reason}</div>}
           </div>
         </TableCell>
         <TableCell className="text-end font-semibold tabular-nums" data-label={col('gross')}>{m(p.amount_minor)}</TableCell>

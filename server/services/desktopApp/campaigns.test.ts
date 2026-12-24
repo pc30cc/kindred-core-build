@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { isLive, targetsPlan, toClient, type CampaignRow } from './campaigns.js';
+import { isLive, pickLocale, targetsPlan, toClient, type CampaignRow } from './campaigns.js';
 import { addBroadcast, broadcastsAfter, heartbeat, summary, __resetLive } from './live.js';
 import { campaignPatchSchema, campaignSchema, invalidInput } from '../../routes/adminDesktopApp.js';
 
@@ -47,6 +47,18 @@ describe('desktop campaigns', () => {
     expect(insecure?.ctaUrl).toBeNull();
     expect(insecure?.ctaLabel).toBeNull();
     expect(toClient(row({ text: {} }), 'fa')).toBeNull();
+  });
+
+  it('leads with the edition\'s own language: English abroad, Persian in Iran', () => {
+    const abroad = (text: CampaignRow['text']) => row({ edition: 'international', text });
+    const all = { fa: { title: 'سلام' }, en: { title: 'Hi' }, tr: { title: 'Selam' } };
+    expect(toClient(abroad(all), 'tr')?.title).toBe('Selam');
+    expect(toClient(abroad({ fa: all.fa, en: all.en }), 'tr')?.title).toBe('Hi');
+    expect(toClient(abroad({ fa: all.fa, tr: all.tr }), 'en')?.title).toBe('Selam');
+    expect(toClient(abroad({ fa: all.fa }), 'en')?.title).toBe('سلام');
+    expect(toClient(row({ edition: 'iran', text: all }), 'fa')?.title).toBe('سلام');
+    expect([pickLocale('de', 'international'), pickLocale(undefined, 'international')]).toEqual(['en', 'en']);
+    expect([pickLocale('de', 'iran'), pickLocale('tr', 'iran')]).toEqual(['fa', 'tr']);
   });
 
   it('validates admin input', () => {

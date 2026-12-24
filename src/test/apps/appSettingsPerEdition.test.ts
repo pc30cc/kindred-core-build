@@ -34,6 +34,8 @@ const state = vi.hoisted(() => ({
   /** Every query: the table, the operation and its filters. */
   log: [] as Array<{ table: string; op: string; filters: Array<[string, unknown]> }>,
   seq: 0,
+  /** A table whose reads fail. */
+  unreadable: null as string | null,
   shipped: {
     iran: { versionName: '1.4.0', versionCode: 14, sha256: 'a'.repeat(64), sizeBytes: 10, releasedAt: null },
     international: null,
@@ -50,6 +52,7 @@ vi.mock('../../../server/supabase.js', () => ({
       let limit = Number.POSITIVE_INFINITY;
       const run = () => {
         state.log.push({ table, op, filters: [...filters] });
+        if (op === 'select' && table === state.unreadable) return { data: null, count: null, error: { message: 'unreadable' } };
         const rows = (state.tables[table] ??= []);
         const match = (r: Record<string, unknown>) => filters.every(([c, v]) => r[c] === v);
         let result: Array<Record<string, unknown>>;
@@ -166,6 +169,7 @@ function resetCaches() {
 beforeEach(() => {
   state.edition = 'iran';
   state.log = [];
+  state.unreadable = null;
   state.seq = 0;
   state.tables = {
     desktop_app_settings: [
@@ -516,6 +520,19 @@ describe('push policy (Super Admin → Notifications)', () => {
     state.log = [];
     expect(await push.loadPushPlatformSettings(CONFIG)).toEqual(push.PUSH_PLATFORM_DEFAULTS);
     expect(readsOf('push_platform_settings')).toEqual([]);
+  });
+
+  it('counts that cannot be read are a failed read, and do not turn a finished cleanup into one', async () => {
+    state.unreadable = 'push_dispatch_log';
+    expect((await request(app()).get('/api/admin/notifications/log/stats?days=30')).status).toBe(500);
+    const purge = await request(app()).post('/api/admin/notifications/log/purge').send({ days: 30 });
+    expect(purge.status).toBe(200);
+    expect(purge.body).toMatchObject({ success: true, removed: 0, days: 30, stats: null });
+  });
+
+  it('each push transport is reported by itself', async () => {
+    const { transport } = (await request(app()).get('/api/admin/notifications/settings')).body;
+    expect(transport).toMatchObject({ configured: false, apns: { configured: false } });
   });
 
   it('the log cleanup goes by the running edition’s retention, and records the run on its row', async () => {

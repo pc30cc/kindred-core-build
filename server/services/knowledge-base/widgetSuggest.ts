@@ -25,6 +25,7 @@
  * invalidated: an edit shows within a minute.
  */
 import type { ServerConfig } from '../../config.js';
+import { lowerCaseText } from '../../lib/lowerCase.js';
 import { MemoCache } from '../../lib/memoCache.js';
 import { getServiceClient } from '../../supabase.js';
 import { stripAngles } from '../../../shared/markupScan.js';
@@ -76,7 +77,7 @@ export const KB_SUGGEST_STOPWORDS: ReadonlySet<string> = new Set([
  * original's.
  */
 export function kbSuggestFold(text: string): string {
-  return text.toLowerCase().replace(/i\u0307/g, 'i');
+  return lowerCaseText(text);
 }
 
 /** Arabic-keyboard letters, «ۀ», and Persian / Arabic-Indic digits, and what they fold to. */

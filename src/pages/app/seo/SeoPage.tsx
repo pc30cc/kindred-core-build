@@ -120,6 +120,15 @@ export function startCrawlErrorMessage(t: (key: string, opts?: Record<string, un
   return t('seo.errors.startFailed');
 }
 
+/** Why no page of the site could be read, in words; any other failure is one on our side, whose message is an internal one. */
+function crawlFailureText(t: (key: string, opts?: Record<string, unknown>) => string, crawl: SeoCrawl): string {
+  const reason = /^site_unreadable: (.*)$/.exec(crawl.error_message || '')?.[1];
+  if (reason === undefined) return t('seo.empty.failedReason.internal');
+  const key = `seo.empty.failedReason.${crawl.error_category}`;
+  const text = t(key, { status: reason.replace('http_', '') });
+  return text === key ? t('seo.empty.failedReason.other') : text;
+}
+
 function ScoreRing({ score }: { score: number | null }) {
   if (score === null) return <div className="text-3xl font-semibold text-muted-foreground">—</div>;
   const color = score >= 80 ? 'text-emerald-500' : score >= 50 ? 'text-amber-500' : 'text-destructive';
@@ -343,7 +352,7 @@ function SiteAuditSection({ workspaceId, siteId, subsectionKey }: { workspaceId:
         <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
           <XCircle className="h-10 w-10 text-destructive" />
           <h3 className="text-lg font-semibold">{t('seo.empty.failedTitle')}</h3>
-          {crawl.error_message && <p className="max-w-md text-sm text-muted-foreground">{crawl.error_message}</p>}
+          <p className="max-w-md text-sm text-muted-foreground">{crawlFailureText(t, crawl)}</p>
           <Button onClick={handleStart} disabled={startCrawl.isPending} className="gap-2">
             <RefreshCw className="h-4 w-4" /> {t('seo.empty.failedCta')}
           </Button>
@@ -434,6 +443,11 @@ function SeoDashboard({
           <RefreshCw className="h-4 w-4" /> {t('seo.runAgain')}
         </Button>
       </div>
+      {crawl.truncated_by && (
+        <p role="note" className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" /> {t(`seo.partial.${crawl.truncated_by}`)}
+        </p>
+      )}
 
       {subsectionKey === 'overview' && <OverviewTab crawl={crawl} issues={issues} />}
       {subsectionKey === 'issues' && <IssuesTab workspaceId={workspaceId} crawlId={crawl.id} />}
@@ -538,7 +552,7 @@ function OverviewTab({ crawl, issues }: { crawl: SeoCrawl; issues: SeoIssue[] })
         <CardHeader><CardTitle className="text-sm">{t('seo.overview.technicalOverview')}</CardTitle></CardHeader>
         <CardContent className="space-y-2 text-sm">
           <TechRow label={t('seo.overview.robotsStatus')} ok={!!crawl.robots_summary?.exists} />
-          <TechRow label={t('seo.overview.sitemapStatus')} ok={(crawl.sitemap_summary?.sitemapCount || 0) > 0} />
+          <TechRow label={t('seo.overview.sitemapStatus')} ok={(crawl.sitemap_summary?.validSitemapCount || 0) > 0} />
           <TechRow label={t('seo.overview.brokenLinksSummary')} ok={!issues.some((i) => i.issue_type === 'broken_internal_links')} />
           <TechRow label={t('seo.overview.metadataHealth')} ok={!issues.some((i) => i.issue_type === 'missing_title' || i.issue_type === 'missing_meta_description')} />
         </CardContent>
@@ -789,7 +803,7 @@ function PagesTab({ workspaceId, crawlId }: { workspaceId: string; crawlId: stri
                   <TableCell>{p.http_status ?? '—'}</TableCell>
                   <TableCell>{p.is_indexable ? t('seo.pages.indexable') : t('seo.pages.nonIndexable')}</TableCell>
                   <TableCell className="max-w-xs truncate">{p.title || '—'}</TableCell>
-                  <TableCell>{p.depth}</TableCell>
+                  <TableCell>{p.depth ?? '—'}</TableCell>
                   <TableCell>{p.response_time_ms ? `${p.response_time_ms}ms` : '—'}</TableCell>
                 </TableRow>
               ))}

@@ -51,11 +51,16 @@ export function useCallCenterQueue(workspaceId?: string | null) {
     refetchInterval: 5000,
   });
 }
-export function useCallCenterCalls(workspaceId?: string | null, filters?: CallLogFilters & { limit?: number }) {
+export function useCallCenterCalls(
+  workspaceId?: string | null,
+  filters?: CallLogFilters & { limit?: number },
+  options: { refetchInterval?: number } = {},
+) {
   return useQuery({
     queryKey: ['call-center', 'calls', workspaceId, filters],
     enabled: !!workspaceId,
     queryFn: () => callCenterApi.listCalls(workspaceId!, filters),
+    ...options,
   });
 }
 /** Rows a page of the call log and of the recordings asks for. */
@@ -126,7 +131,8 @@ export function useUpdateCallCenterAdminPlatform() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (patch: Partial<CallCenterPlatformSettings>) => callCenterAdminApi.updatePlatform(patch),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['call-center', 'admin'] }),
+    // Not waited for: the page notes what it saved before the settings are read again.
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['call-center', 'admin'] }); },
   });
 }
 export function useCallCenterAdminWorkspaces() {

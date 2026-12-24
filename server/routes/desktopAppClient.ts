@@ -45,7 +45,7 @@ desktopAppClientRouter.get('/campaigns', async (req, res) => {
     } catch {
       planSlug = null;
     }
-    const locale = pickLocale(req.query.locale);
+    const locale = pickLocale(req.query.locale, rows[0].edition);
     const platform = platformOf(req.query.platform, null);
     const campaigns = rows
       .filter((r) => targetsPlatform(r, platform) && targetsPlan(r, planSlug))

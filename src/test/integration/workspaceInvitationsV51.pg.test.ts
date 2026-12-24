@@ -536,7 +536,9 @@ suite('Workspace Invitations v5.1 — canonical API on real PostgreSQL', () => {
     expect(wrongCode.status).toBe(400);
     expect(wrongCode.json.error).toBe('OTP_INVALID');
 
-    const verify = await call('POST', '/api/workspace-invitations/otp/verify', { body: { requestId: rid(), token, purpose: 'manual_handoff', code } });
+    // The right code, as an Arabic keyboard types it.
+    const typed = code.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+    const verify = await call('POST', '/api/workspace-invitations/otp/verify', { body: { requestId: rid(), token, purpose: 'manual_handoff', code: typed } });
     expect(verify.status).toBe(200);
     const proofHeader = verify.setCookie.find((c) => c.startsWith('wi_proof='))!;
     expect(proofHeader).toMatch(/HttpOnly/i);

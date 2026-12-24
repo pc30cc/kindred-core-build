@@ -123,9 +123,9 @@ function SlotStatus({ slot, state }: { slot: EmailProviderSlot; state: EmailProv
   const slotState = state.slots[slot];
   const provider = slotState.provider_name;
   const tone = slotState.readiness === 'configured'
-    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
+    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
     : slotState.readiness === 'invalid'
-      ? 'border-amber-500/30 bg-amber-500/10 text-amber-400'
+      ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400'
       : 'border-border bg-muted text-muted-foreground';
   const change = slotState.lastChange;
   return (
@@ -155,7 +155,7 @@ function SlotStatus({ slot, state }: { slot: EmailProviderSlot; state: EmailProv
       {provider && isEmailProviderAdapter(provider) && slotState.problems.length > 0 && (
         <ul className="space-y-0.5">
           {slotState.problems.map((p) => (
-            <li key={`${p.field}:${p.problem}`} className="flex items-start gap-1.5 text-xs text-amber-400">
+            <li key={`${p.field}:${p.problem}`} className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
               <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
               {t(`adminProviders.email.problem.${p.problem}` as never, { field: fieldLabel(t, p.field) } as never)}
             </li>
@@ -340,14 +340,14 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
               <p className="text-xs text-muted-foreground py-6 text-center">{t('adminProviders.panel.noVendorMatch')}</p>
             ) : vendor.comingSoon ? (
               <div className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 p-3" data-not-available>
-                <AlertTriangle className="h-4 w-4 text-amber-400 mt-0.5 shrink-0" />
+                <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-400 mt-0.5 shrink-0" />
                 <p className="text-xs text-muted-foreground leading-relaxed">{t('adminProviders.email.notAvailableDesc')}</p>
               </div>
             ) : (
               <>
                 <p className="flex items-start gap-1.5 text-[11px] text-muted-foreground leading-relaxed">
                   {isConfigured
-                    ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 mt-0.5 shrink-0" />
+                    ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400 mt-0.5 shrink-0" />
                     : <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />}
                   {isConfigured ? t('adminProviders.email.activeNote') : t('adminProviders.email.inactiveNote')}
                 </p>
@@ -422,7 +422,7 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
                     )}
                   >
                     {outcome.ok
-                      ? <CheckCircle2 className="h-4 w-4 text-emerald-400 mt-0.5 shrink-0" />
+                      ? <CheckCircle2 className="h-4 w-4 text-emerald-700 dark:text-emerald-400 mt-0.5 shrink-0" />
                       : <XCircle className="h-4 w-4 text-destructive mt-0.5 shrink-0" />}
                     <div className="min-w-0 space-y-0.5">
                       <p className="text-xs font-medium text-foreground">{outcome.title}</p>
@@ -439,7 +439,7 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
       </CardContent>
 
       <AlertDialog open={removeOpen} onOpenChange={setRemoveOpen}>
-        <AlertDialogContent className="admin-scope bg-card border-border text-foreground">
+        <AlertDialogContent className="bg-card border-border text-foreground">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-foreground">{t('adminProviders.email.removeTitle')}</AlertDialogTitle>
             <AlertDialogDescription className="text-muted-foreground">
@@ -517,7 +517,7 @@ function EmailProviderHistoryCard({ history }: { history: EmailProviderChange[] 
 
 export function AdminEmailProvidersPanel() {
   const { t } = useI18n();
-  const { data, isLoading, isError, refetch } = useQuery({
+  const { data, isLoading, refetch } = useQuery({
     queryKey: EMAIL_PROVIDERS_QUERY_KEY,
     queryFn: fetchEmailProviders,
   });
@@ -531,7 +531,9 @@ export function AdminEmailProvidersPanel() {
       </Card>
     );
   }
-  if (isError || !data) {
+  // A failed refresh keeps the settings that are on screen, and what is being
+  // typed into them; only a first load that failed has nothing to show.
+  if (!data) {
     return (
       <Card className="border-destructive/30">
         <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -549,7 +551,7 @@ export function AdminEmailProvidersPanel() {
     <div className="space-y-4" data-email-providers>
       {!data.encryptionAvailable && (
         <p className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 text-xs text-muted-foreground leading-relaxed">
-          <AlertTriangle className="h-4 w-4 text-amber-400 mt-0.5 shrink-0" />
+          <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-400 mt-0.5 shrink-0" />
           {t('adminProviders.email.encryptionUnavailable')}
         </p>
       )}

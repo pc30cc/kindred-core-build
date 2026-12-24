@@ -20,7 +20,9 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { inAppRedirect } from '@/lib/inAppRedirect';
+import { canonicalPassword } from '@/lib/latinKeyboard';
 import { API_BASE } from '@/lib/apiBase';
+import { toAsciiDigits } from '@/lib/asciiDigits';
 import { toast } from '@/lib/toast';
 import { useAuth } from '@/features/auth/AuthContext';
 import { invitationErrorKey } from '@/features/invitations/errors';
@@ -34,6 +36,7 @@ type Purpose = 'email_claim' | 'manual_handoff';
 
 type FlowState =
   | 'loading'
+  | 'unavailable'
   | 'invalid'
   | 'otp_required'
   | 'ready'
@@ -95,8 +98,10 @@ interface InviteApiBody {
 /**
  * Phase 0.4 — no invitation mutation may leave the UI stuck. A rejected fetch,
  * an aborted request, a non-JSON body or a 5xx all resolve to a normal result
- * with `transportUnknown = true`, so the caller can re-enable its button and
- * RETRY WITH THE SAME requestId (the server may already have committed).
+ * with `notYet = true`, so the caller can re-enable its button and RETRY WITH
+ * THE SAME requestId (the server may already have committed). So do the two
+ * refusals that pass by themselves: too many requests, and the same request
+ * still running. None of them says anything about the invitation or the code.
  */
 async function postJson(path: string, body: unknown, timeoutMs = 30_000) {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -111,10 +116,11 @@ async function postJson(path: string, body: unknown, timeoutMs = 30_000) {
     });
     let data: InviteApiBody = {};
     try { data = (await res.json()) as InviteApiBody; } catch { data = {}; }
-    return { ok: res.ok, status: res.status, data, transportUnknown: res.status >= 500 } as const;
+    const notYet = res.status >= 500 || res.status === 429 || data?.error === 'IDEMPOTENCY_IN_PROGRESS';
+    return { ok: res.ok, status: res.status, data, notYet } as const;
   } catch {
     // Network rejection / abort / timeout: outcome genuinely unknown.
-    return { ok: false, status: 0, data: {} as InviteApiBody, transportUnknown: true } as const;
+    return { ok: false, status: 0, data: {} as InviteApiBody, notYet: true } as const;
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -171,8 +177,8 @@ export default function InvitePage() {
   const loadPreview = useCallback(async () => {
     const token = tokenRef.current;
     if (!token) {
-      const { ok, data } = await postJson('/api/workspace-invitations/context-preview', { locale });
-      if (!ok || !data?.preview) { setState('invalid'); return; }
+      const { ok, data, notYet } = await postJson('/api/workspace-invitations/context-preview', { locale });
+      if (!ok || !data?.preview) { setState(notYet ? 'unavailable' : 'invalid'); return; }
       setPreview(data.preview as Preview);
       setPolicies(data.policies || { terms: null, privacy: null });
       setExistingContinuation(true);
@@ -180,12 +186,12 @@ export default function InvitePage() {
       return;
     }
 
-    const { ok, data } = await postJson('/api/workspace-invitations/preview', {
+    const { ok, data, notYet } = await postJson('/api/workspace-invitations/preview', {
       token,
       purpose: purposeRef.current,
       locale,
     });
-    if (!ok || !data?.preview) { setState('invalid'); return; }
+    if (!ok || !data?.preview) { setState(notYet ? 'unavailable' : 'invalid'); return; }
 
     setPreview(data.preview as Preview);
     setPolicies(data.policies || { terms: null, privacy: null });
@@ -205,10 +211,12 @@ export default function InvitePage() {
     void loadPreview();
   }, [loadPreview, authLoading]);
 
+  const notYetText = (status: number) => t(status === 429 ? 'invite.otpRateLimited' : 'invite.networkError');
+
   const acceptExisting = async () => {
     if (!policies.terms || !policies.privacy) return;
     setState('accepting');
-    const { ok, data, transportUnknown } = await postJson('/api/workspace-invitations/accept-existing', {
+    const { ok, status, data, notYet } = await postJson('/api/workspace-invitations/accept-existing', {
       requestId: requestIds.get('accept_existing', `${policies.terms.id}|${policies.privacy.id}|${locale}`),
       consent: true,
       termsVersionId: policies.terms.id,
@@ -216,9 +224,9 @@ export default function InvitePage() {
       locale,
     });
     if (!ok) {
-      if (transportUnknown) {
+      if (notYet) {
         setState(user ? 'ready' : 'account_exists_login_required');
-        toast.error(t('invite.networkError'));
+        toast.error(notYetText(status));
         return;
       }
       const code = String(data?.error || 'INVITATION_NOT_FOUND');
@@ -244,9 +252,9 @@ export default function InvitePage() {
       requestIds.reset('otp_request');
       otpDeliveredRef.current = false;
     }
-    let ok = false; let status = 0; let transportUnknown = false;
+    let ok = false; let status = 0; let notYet = false;
     try {
-      ({ ok, status, transportUnknown } = await postJson('/api/workspace-invitations/otp/request', {
+      ({ ok, status, notYet } = await postJson('/api/workspace-invitations/otp/request', {
         requestId: requestIds.get('otp_request'),
         token: tokenRef.current,
         purpose: purposeRef.current,
@@ -256,14 +264,8 @@ export default function InvitePage() {
       setOtpSending(false);
     }
     if (!ok) {
-      if (transportUnknown) {
-        // Outcome unknown: keep the SAME requestId so the retry is a replay.
-        toast.error(t('invite.networkError'));
-        return;
-      }
-      toast.error(status === 429
-        ? t('invite.otpRateLimited')
-        : t('invite.otpFailed'));
+      // Outcome unknown: keep the SAME requestId so the retry is a replay.
+      toast.error(notYet ? notYetText(status) : t('invite.otpFailed'));
       return;
     }
     otpDeliveredRef.current = true;
@@ -272,20 +274,14 @@ export default function InvitePage() {
 
   const verifyOtp = async () => {
     if (!tokenRef.current) return;
-    const { ok, status, transportUnknown } = await postJson('/api/workspace-invitations/otp/verify', {
+    const { ok, status, notYet } = await postJson('/api/workspace-invitations/otp/verify', {
       requestId: requestIds.get('otp_verify', `code-rev:${rev('otp_verify')}`),
       token: tokenRef.current,
       purpose: purposeRef.current,
       code: otpCode,
     });
     if (!ok) {
-      if (transportUnknown) {
-        toast.error(t('invite.networkError'));
-        return;
-      }
-      toast.error(status === 429
-        ? t('invite.otpRateLimited')
-        : t('invite.otpInvalid'));
+      toast.error(notYet ? notYetText(status) : t('invite.otpInvalid'));
       return;
     }
     setOtpCode('');
@@ -293,17 +289,22 @@ export default function InvitePage() {
   };
 
   const goToLogin = async () => {
-    if (!tokenRef.current) return;
+    if (!tokenRef.current) {
+      // Exchanged already (the page was reloaded, or reached with Back): the
+      // context cookie holds the invitation.
+      navigate('/auth/login?invited=1');
+      return;
+    }
     // The token is exchanged for a short-lived HttpOnly context cookie; the
     // redirect URL below carries no invitation secret at all.
-    const { ok, data, transportUnknown } = await postJson('/api/workspace-invitations/login-context', {
+    const { ok, status, data, notYet } = await postJson('/api/workspace-invitations/login-context', {
       requestId: requestIds.get('login_context'),
       token: tokenRef.current,
       purpose: purposeRef.current,
     });
     if (!ok) {
-      if (transportUnknown) {
-        toast.error(t('invite.networkError'));
+      if (notYet) {
+        toast.error(notYetText(status));
         return; // token kept: the same logical action may be retried
       }
       tokenRef.current = null;
@@ -321,7 +322,7 @@ export default function InvitePage() {
       return;
     }
     setState('accepting');
-    const { ok, data, transportUnknown } = await postJson('/api/workspace-invitations/accept-new', {
+    const { ok, status, data, notYet } = await postJson('/api/workspace-invitations/accept-new', {
       requestId: requestIds.get(
         'accept_new',
         // Intent = NON-SECRET revision + consent versions + purpose. Changing
@@ -338,10 +339,10 @@ export default function InvitePage() {
       locale,
     });
     if (!ok) {
-      if (transportUnknown) {
+      if (notYet) {
         // Unknown outcome: stay retryable and KEEP the same requestId.
         setState('ready');
-        toast.error(t('invite.networkError'));
+        toast.error(notYetText(status));
         return;
       }
       setPassword('');
@@ -416,6 +417,15 @@ export default function InvitePage() {
   if (state === 'loading') {
     return card(<Loader2 className="h-8 w-8 animate-spin text-primary" />,
       t('invite.loading'), '');
+  }
+
+  if (state === 'unavailable') {
+    // The token is still held here (the address bar no longer has it), so
+    // trying again has to happen on this page.
+    return card(<ShieldAlert className="h-8 w-8 text-muted-foreground" />,
+      t('invite.unavailableTitle'),
+      t('invite.unavailableBody'),
+      <Button className="w-full" onClick={() => { setState('loading'); void loadPreview(); }}>{t('invite.tryAgain')}</Button>);
   }
 
   if (state === 'invalid') {
@@ -538,7 +548,7 @@ export default function InvitePage() {
             <div className="space-y-2">
               <Label htmlFor="otp">{t('invite.code')}</Label>
               <Input id="otp" inputMode="numeric" maxLength={6} value={otpCode}
-                     onChange={(e) => { bumpRev('otp_verify'); setOtpCode(e.target.value.replace(/\D/g, '')); }} />
+                     onChange={(e) => { bumpRev('otp_verify'); setOtpCode(toAsciiDigits(e.target.value).replace(/\D/g, '')); }} />
             </div>
             <Button className="w-full" disabled={otpCode.length !== 6} onClick={verifyOtp}>
               {t('invite.verify')}
@@ -558,12 +568,12 @@ export default function InvitePage() {
           {!existingContinuation ? <><div className="space-y-2">
             <Label htmlFor="pw">{t('invite.password')}</Label>
             <Input id="pw" type="password" value={password} autoComplete="new-password"
-                   onChange={(e) => { bumpRev('accept_new'); setPassword(e.target.value); }} />
+                   onChange={(e) => { bumpRev('accept_new'); setPassword(canonicalPassword(e.target.value)); }} />
           </div>
           <div className="space-y-2">
             <Label htmlFor="pw2">{t('invite.confirmPassword')}</Label>
             <Input id="pw2" type="password" value={confirm} autoComplete="new-password"
-                   onChange={(e) => { bumpRev('accept_new'); setConfirm(e.target.value); }} />
+                   onChange={(e) => { bumpRev('accept_new'); setConfirm(canonicalPassword(e.target.value)); }} />
           </div></> : null}
 
           <div className="flex items-start gap-2">

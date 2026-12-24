@@ -53,6 +53,11 @@ export interface StorageConfig {
    * network and hand the body back to the caller.
    */
   untrustedEndpoint?: boolean;
+  /**
+   * What is stored here is only ever read through the backend (privacy
+   * exports), never linked to: the local disk needs no public_url for it.
+   */
+  privateOnly?: boolean;
 }
 
 /** The bytes a provider handler actually needs — never carries ownership context. */
@@ -673,6 +678,16 @@ function s3GetUrl(config: StorageConfig, fileKey: string): string {
   return `${s3BucketBase(config)}/${fileKey}`;
 }
 
+/**
+ * R2's S3 host answers signed requests only, whatever the bucket's settings: a
+ * link exists only over the bucket's own public address. Without one there is
+ * no URL, which also keeps such an entry out of the primary slot
+ * (describeUrlCapability).
+ */
+function r2GetUrl(config: StorageConfig, fileKey: string): string | null {
+  return config.cdnUrl ? s3GetUrl(config, fileKey) : null;
+}
+
 /** Minimal ListObjectsV2 XML extraction — no XML parser dependency in this project, and the response shape is fixed/well-known enough for a targeted regex to be reliable. The values hold no "<" (XML writes it `&lt;`), so a tag that never closes is read once. */
 function extractXmlTags(xml: string, tag: string): string[] {
   const re = new RegExp(`<${tag}>([^<]*)</${tag}>`, 'g');
@@ -711,6 +726,7 @@ async function localUpload(config: StorageConfig, req: ProviderUploadRequest): P
   ensureLocalDir(path.dirname(filePath));
   fs.writeFileSync(filePath, req.data);
   const base = (config.publicUrl || '').trim().replace(/\/+$/, '');
+  if (!base && config.privateOnly) return { success: true, fileKey: req.fileKey };
   if (!base) {
     // Fail loud rather than silently link visitors to localhost on a
     // production deploy. The local provider must be configured with a
@@ -1045,11 +1061,11 @@ const listHandlers: Record<string, (config: StorageConfig, prefix: string, curso
   local: localList,
 };
 
-const urlHandlers: Record<string, (config: StorageConfig, key: string) => string> = {
+const urlHandlers: Record<string, (config: StorageConfig, key: string) => string | null> = {
   bunny_storage: bunnyGetUrl,
   s3: s3GetUrl,
   arvan_storage: s3GetUrl,
-  cloudflare_r2: s3GetUrl,
+  cloudflare_r2: r2GetUrl,
   minio: s3GetUrl,
   do_spaces: s3GetUrl,
   local: localGetUrl,
@@ -1174,6 +1190,22 @@ function arvanEndpoint(region?: string): string {
   return `https://s3.${region?.trim() || ARVAN_DEFAULT_REGION}.arvanstorage.ir`;
 }
 
+/** A name that is safe as one label of a host: an R2 account id, a Spaces region. */
+const HOST_LABEL = /^[a-z0-9][a-z0-9-]*$/i;
+
+/**
+ * The S3 host of a vendor whose form asks for the account or the region, not
+ * for an address: R2 has one host per account, Spaces one per region. Without
+ * this both would fall through to Amazon's own host.
+ */
+function derivedS3Endpoint(provider: string, accountId?: string, region?: string): string | undefined {
+  const account = accountId?.trim() ?? '';
+  const place = region?.trim() ?? '';
+  if (provider === 'cloudflare_r2' && HOST_LABEL.test(account)) return `https://${account}.r2.cloudflarestorage.com`;
+  if (provider === 'do_spaces' && HOST_LABEL.test(place)) return `https://${place}.digitaloceanspaces.com`;
+  return undefined;
+}
+
 /**
  * `app_runtime_config.value` is untyped jsonb — normalizes it into a
  * provider name + config object, whether the row stores
@@ -1200,7 +1232,11 @@ function mapDBConfigToStorage(provider: string, c: Record<string, unknown>): Sto
   const region = asString(c.region);
   // Arvan's endpoint is fully determined by the region; an explicit endpoint
   // is only an escape hatch for a datacenter this build predates.
-  const endpoint = isArvan ? (asString(c.endpoint)?.trim() || arvanEndpoint(region)) : bunnyEndpoint;
+  const endpoint = isArvan
+    ? (asString(c.endpoint)?.trim() || arvanEndpoint(region))
+    : bunnyEndpoint || (derivedS3Endpoint(provider, asString(c.account_id), region) ?? bunnyEndpoint);
+  // R2 signs for the region `auto`.
+  const defaultS3Region = isArvan ? ARVAN_DEFAULT_REGION : provider === 'cloudflare_r2' ? 'auto' : undefined;
   return {
     provider,
     apiKey: bunnyApiKey,
@@ -1210,7 +1246,7 @@ function mapDBConfigToStorage(provider: string, c: Record<string, unknown>): Sto
     accessKeyId: asString(c.access_key_id) ?? asString(c.access_key),
     secretAccessKey: asString(c.secret_access_key) ?? asString(c.secret_key),
     bucket: asString(c.bucket) ?? asString(c.container),
-    s3Region: isArvan ? (region || ARVAN_DEFAULT_REGION) : region,
+    s3Region: region || (defaultS3Region ?? region),
     endpoint,
     localPath: asString(c.local_path) ?? asString(c.path),
     publicUrl: asString(c.public_url) ?? asString(c.publicUrl),

@@ -301,7 +301,7 @@ export function mergeInstructions(next: unknown, stored: unknown): unknown {
  * says whether a request for a person is acted on at all, and every consumer
  * reads it (runtimePolicy.decideRuntime, engine/contextStage.ts,
  * engine/runtimeDecisionStage.ts, answerStrategy.decideStrategy,
- * policy.decide); handoff_policy says how (handoffPolicy.ts). Each of the
+ * previewTurn.decidePreview); handoff_policy says how (handoffPolicy.ts). Each of the
  * three policies acts on the request (at once, or after one assist attempt),
  * so a write that picks a policy and says nothing about the switch turns the
  * switch on: otherwise a workspace whose switch was off would keep ignoring

@@ -21,3 +21,11 @@ export function canonicalWorkspaceId(value: unknown): string | null {
   if (!/^[0-9a-f]{32}$/.test(s)) return null;
   return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20)}`;
 }
+
+/**
+ * The key a member's in-memory test limits are counted under: one per
+ * workspace and person, however the request spells the workspace's id.
+ */
+export function memberLimitKey(workspaceId: string, userId: string): string {
+  return `${canonicalWorkspaceId(workspaceId) ?? workspaceId}:${userId}`;
+}

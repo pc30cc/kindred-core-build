@@ -32,7 +32,7 @@ import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n';
 import {
   useProviderSummary, useRegisteredProviders, providerRegistry,
-  getGlobalDefaultProvider, setGlobalDefaultProvider, removeGlobalDefaultProvider,
+  getGlobalDefaultProvider, getBillingGatewayConfig, setGlobalDefaultProvider, removeGlobalDefaultProvider,
   testProviderConnection, getFallbackLog,
   type ProviderTypeKey, type ProviderHealth,
 } from '@/providers';
@@ -42,6 +42,7 @@ import { ProviderConfigForm } from './ProviderConfigForm';
 import { ProviderHealthBadge, ProviderHealthDot } from './ProviderHealthBadge';
 import { ProviderIcon } from './ProviderIcon';
 import { ProviderVendorRail, type VendorState } from './ProviderVendorRail';
+import { SettingsUnread } from './SettingsUnread';
 
 type Section = 'overview' | 'vendors' | 'runtime';
 type HealthMap = Record<string, { health: ProviderHealth; checkedAt: number }>;
@@ -53,9 +54,9 @@ const LOCALE_GROUPS: { key: 'en' | 'fa' | 'tr'; flag: string }[] = [
 ];
 
 const DEPLOYMENT_TONE: Record<string, string> = {
-  selfhosted: 'border-sky-500/30 bg-sky-500/10 text-sky-400',
-  external: 'border-violet-500/30 bg-violet-500/10 text-violet-400',
-  builtin: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400',
+  selfhosted: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-400',
+  external: 'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-400',
+  builtin: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
   disabled: 'border-border bg-muted text-muted-foreground',
 };
 
@@ -192,7 +193,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
   const activeName = summary[type]?.active ?? null;
   const effectiveName = summary[type]?.effective ?? null;
 
-  const { data: globalConfig, isLoading: configLoading } = useQuery({
+  const { data: globalConfig, isError: configFailed, isFetching: configFetching, refetch: readConfigAgain } = useQuery({
     queryKey: ['global-provider', type],
     queryFn: () => getGlobalDefaultProvider(type),
   });
@@ -215,6 +216,22 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
   // saved, never filled in (they never reach the browser).
   const savedSecretKeys = useMemo(() => new Set(globalConfig?.secretKeysSet ?? []), [globalConfig]);
 
+  // Several billing gateways are active at once and each keeps its own saved
+  // settings, so the form shows the selected gateway's, never a blank one: a
+  // save replaces every setting that is not a credential. Nothing is kept
+  // between two openings (gcTime), so the form never starts from an old copy.
+  // Every other type stores one vendor only: the configured one, above.
+  const isBilling = type === 'billing';
+  const gateway = useQuery({
+    queryKey: ['billing-gateway', selectedVendor],
+    queryFn: () => getBillingGatewayConfig(selectedVendor),
+    enabled: isBilling && !!selectedVendor,
+    gcTime: 0,
+  });
+  const formSource = isBilling
+    ? gateway.data
+    : configuredVendor === selectedVendor ? globalConfig : undefined;
+
   const saveConfig = useMutation({
     mutationFn: async ({ vendor, config }: { vendor: string; config: Record<string, string> }) => {
       const result = await setGlobalDefaultProvider(type, vendor, config);
@@ -226,6 +243,8 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
         description: t('adminProviders.panel.savedDesc', { vendor: vars.vendor }),
       });
       qc.invalidateQueries({ queryKey: ['global-provider', type] });
+      // Reset, not only refetched: the form opens on what was just saved.
+      if (isBilling) void qc.resetQueries({ queryKey: ['billing-gateway', vars.vendor] });
       setSection('overview');
     },
     onError: (err: Error) => {
@@ -313,16 +332,32 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
   const fallbackEvents = getFallbackLog().filter((e) => e.type === type).slice().reverse();
 
   const initialValues = useMemo(() => {
-    if (!configuredVendor || configuredVendor !== selectedVendor) return {};
-    const raw = (globalConfig?.config ?? {}) as Record<string, unknown>;
+    const raw = (formSource?.config ?? {}) as Record<string, unknown>;
     const mapped: Record<string, string> = {};
     for (const [k, v] of Object.entries(raw)) {
       mapped[k] = typeof v === 'boolean' ? String(v) : String(v ?? '');
     }
     return mapped;
-  }, [configuredVendor, selectedVendor, globalConfig]);
+  }, [formSource]);
 
   if (!schema) return null;
+
+  const readAgain = () => {
+    void readConfigAgain();
+    if (gateway.isError) void gateway.refetch();
+  };
+
+  // Nothing below is true before the saved settings were read (null: none).
+  if (globalConfig === undefined) {
+    return (
+      <Card className="border-border/60">
+        <CardContent className="p-4 space-y-4">
+          <ProviderPanelHeader type={type} />
+          <SettingsUnread failed={configFailed} retrying={configFetching} onRetry={readAgain} />
+        </CardContent>
+      </Card>
+    );
+  }
 
   const openVendor = (name: string) => {
     setSelectedVendor(name);
@@ -370,13 +405,9 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
             />
             <StatCell
               icon={ShieldCheck}
-              tone={configuredVendor ? 'text-emerald-400' : 'text-muted-foreground'}
+              tone={configuredVendor ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}
               label={t('adminProviders.panel.globalDefault')}
-              value={
-                configLoading
-                  ? '…'
-                  : configuredVendorSchema?.label ?? configuredVendor ?? t('adminProviders.panel.usingFallback')
-              }
+              value={configuredVendorSchema?.label ?? configuredVendor ?? t('adminProviders.panel.usingFallback')}
             />
             <StatCell
               icon={Server}
@@ -424,7 +455,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                      <CheckCircle2 className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                       <span className="text-sm font-semibold text-foreground">{configuredVendorSchema.label}</span>
                       <Badge variant="outline" className="text-[10px] h-5 font-mono border-border text-muted-foreground">
                         {configuredVendorSchema.name}
@@ -607,7 +638,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                         </Badge>
                         <VendorBadges vendor={activeVendorSchema} />
                         {activeVendorSchema.name === configuredVendor && (
-                          <Badge className="h-5 text-[10px] bg-emerald-500/15 text-emerald-400 border-emerald-500/30">
+                          <Badge className="h-5 text-[10px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30">
                             {t('adminProviders.panel.vendorActive')}
                           </Badge>
                         )}
@@ -642,7 +673,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                       )}
                     >
                       {activeVendorSchema.name === configuredVendor
-                        ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 mt-0.5 shrink-0" />
+                        ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400 mt-0.5 shrink-0" />
                         : <Info className="h-3.5 w-3.5 text-muted-foreground mt-0.5 shrink-0" />}
                       <p className="text-[11px] text-muted-foreground leading-relaxed">
                         {activeVendorSchema.name === configuredVendor
@@ -653,17 +684,19 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
 
                     {activeVendorSchema.comingSoon ? (
                       <div className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 p-3">
-                        <AlertTriangle className="h-4 w-4 text-amber-400 mt-0.5 shrink-0" />
+                        <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-400 mt-0.5 shrink-0" />
                         <p className="text-xs text-muted-foreground leading-relaxed">
                           {t('adminProviders.panel.comingSoonDesc')}
                         </p>
                       </div>
+                    ) : isBilling && !gateway.data ? (
+                      <SettingsUnread failed={gateway.isError} retrying={gateway.isFetching} onRetry={() => void gateway.refetch()} />
                     ) : (
                       <ProviderConfigForm
                         key={`${type}:${activeVendorSchema.name}:${configuredVendor ?? ''}`}
                         vendor={activeVendorSchema}
                         initialValues={initialValues}
-                        savedSecretKeys={activeVendorSchema.name === configuredVendor ? [...savedSecretKeys] : undefined}
+                        savedSecretKeys={formSource?.secretKeysSet}
                         dense
                         hideVendorHeader
                         isPending={saveConfig.isPending}
@@ -868,7 +901,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
       </Tabs>
 
       <AlertDialog open={removeOpen} onOpenChange={setRemoveOpen}>
-        <AlertDialogContent className="admin-scope bg-card border-border text-foreground">
+        <AlertDialogContent className="bg-card border-border text-foreground">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-foreground">
               {t('adminProviders.panel.removeTitle')}

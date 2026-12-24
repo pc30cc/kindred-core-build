@@ -32,6 +32,7 @@ import {
   type CentrifugoDeploymentMode,
   type CentrifugoNodeRow,
 } from '@/lib/realtime-admin-api';
+import { ConfirmRemoveDialog } from './ConfirmRemoveDialog';
 
 const MODES: CentrifugoDeploymentMode[] = ['single_memory', 'app_routed_redis', 'load_balanced_redis'];
 
@@ -57,11 +58,12 @@ export function RealtimeTopologyTab({
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<CentrifugoNodeRow | null>(null);
   const [draft, setDraft] = useState({ name: '', node_name: '', ws_url: '', api_url: '', weight: 100 });
 
   const showNodes = mode !== 'single_memory';
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ['admin-realtime-nodes'],
     queryFn: () => realtimeAdminApi.listNodes(),
     enabled: showNodes,
@@ -132,6 +134,10 @@ export function RealtimeTopologyTab({
               <Skeleton className="h-12 w-full" />
               <Skeleton className="h-12 w-full" />
             </div>
+          ) : isError && !data ? (
+            <p className="text-[11px] text-destructive rounded-md border border-destructive/30 p-3">
+              {t('adminProviders.panel.settingsLoadFailed')}
+            </p>
           ) : nodes.length === 0 ? (
             <p className="text-[11px] text-muted-foreground rounded-md border border-border p-3">
               {t('admin.realtimeTopology.noNodes')}
@@ -175,7 +181,8 @@ export function RealtimeTopologyTab({
                       <Button
                         variant="ghost" size="sm" className="h-6 px-2 text-destructive"
                         disabled={busy === `del-${n.id}`}
-                        onClick={() => run(`del-${n.id}`, () => realtimeAdminApi.removeNode(n.id))}
+                        aria-label={t('adminProviders.confirmRemove.action')}
+                        onClick={() => setRemoving(n)}
                       >
                         <Trash2 className="h-3 w-3" />
                       </Button>
@@ -277,6 +284,16 @@ export function RealtimeTopologyTab({
           <p className="text-[10px] text-muted-foreground">{t('admin.realtimeTopology.drainHint')}</p>
         </div>
       )}
+
+      <ConfirmRemoveDialog
+        open={!!removing}
+        onOpenChange={(open) => { if (!open) setRemoving(null); }}
+        title={t('adminProviders.confirmRemove.title', { name: removing?.name ?? '' })}
+        description={t('adminProviders.confirmRemove.node')}
+        onConfirm={() => {
+          if (removing) void run(`del-${removing.id}`, () => realtimeAdminApi.removeNode(removing.id), t('adminProviders.confirmRemove.done'));
+        }}
+      />
     </div>
   );
 }

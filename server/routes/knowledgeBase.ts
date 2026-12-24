@@ -13,6 +13,7 @@
  * or the indexing pipeline. Indexing happens asynchronously from a neutral
  * database event (see the knowledge_base_change_events outbox).
  */
+import { randomBytes } from 'node:crypto';
 import express, { type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
@@ -29,6 +30,7 @@ import {
   kbArticleLockedBody,
   resolveKbLock,
 } from '../services/knowledge-base/locks.js';
+import { kbArticleSlug, kbSlugHasName } from '../../shared/kbArticleSlug.js';
 
 export const knowledgeBaseRouter: Router = express.Router();
 
@@ -39,7 +41,8 @@ export const KB_ARTICLE_STATUSES = ['draft', 'published', 'archived'] as const;
 
 const articleInputSchema = z.object({
   title: z.string().trim().min(1).max(300),
-  slug: z.string().trim().min(1).max(300),
+  // Empty or absent: made from the title (withFreeSlug).
+  slug: z.string().trim().max(300).default(''),
   content: z.string().max(500_000).default(''),
   excerpt: z.string().max(2_000).default(''),
   locale: z.string().trim().min(2).max(10),
@@ -50,7 +53,11 @@ const articleInputSchema = z.object({
   // Absent on create: its creator; null: no author shown.
   author_user_id: z.string().uuid().nullable().optional(),
 });
-const articlePatchSchema = articleInputSchema.partial();
+const articlePatchSchema = articleInputSchema.partial().extend({
+  // The `updated_at` of the version the edit was made on: saved since by
+  // someone else, 409 article_changed. Absent (an older panel): not checked.
+  expected_updated_at: z.string().datetime({ offset: true }).optional(),
+});
 
 const categoryInputSchema = z.object({
   name: z.string().trim().min(1).max(200),
@@ -242,6 +249,28 @@ function isMissingAuthorColumn(error: { code?: string; message?: string } | null
   return error.code === '42703' || (error.code === 'PGRST204' && /author_user_id/.test(String(error.message || '')));
 }
 
+/** A row's unique value is another row's: here, the slug in its language. */
+const isTaken = (error: { code?: string } | null | undefined): boolean => error?.code === '23505';
+
+/**
+ * Writes an article under the slug of its title: the slug itself, else with a
+ * number, else with a tail of its own. A title without a letter or digit
+ * gets `article-<tail>`.
+ */
+async function withFreeSlug<R extends { error: { code?: string } | null }>(
+  title: string,
+  write: (slug: string) => Promise<R>,
+): Promise<R> {
+  const tail = () => randomBytes(4).toString('hex');
+  const base = kbArticleSlug(title);
+  if (!base) return write(`article-${tail()}`);
+  for (const slug of [base, `${base}-2`, `${base}-3`]) {
+    const result = await write(slug);
+    if (!isTaken(result.error)) return result;
+  }
+  return write(`${base}-${tail()}`);
+}
+
 // ─── Articles ───
 
 
@@ -380,14 +409,22 @@ knowledgeBaseRouter.post('/articles', async (req: Request, res: Response) => {
   const author = await resolveArticleAuthor(g, parsed.data.author_user_id, true, res);
   if (!author) return;
   const { author_user_id: _requested, ...fields } = parsed.data;
-  const insert = (row: Record<string, unknown>) => getServiceClient(g.config)
+  const insertRow = (row: Record<string, unknown>) => getServiceClient(g.config)
     .from('knowledge_base_articles')
     .insert(row)
     .select()
     .single();
-  let { data, error } = await insert({ ...fields, workspace_id: g.workspaceId, author_user_id: author.author ?? null });
-  // Before migration 276: the article without its author.
-  if (isMissingAuthorColumn(error)) ({ data, error } = await insert({ ...fields, workspace_id: g.workspaceId }));
+  const insert = async (slug: string) => {
+    const row = { ...fields, slug, workspace_id: g.workspaceId };
+    const result = await insertRow({ ...row, author_user_id: author.author ?? null });
+    // Before migration 276: the article without its author.
+    return isMissingAuthorColumn(result.error) ? insertRow(row) : result;
+  };
+  // Hyphens alone are what a panel opened before this one made of a Persian title.
+  const { data, error } = kbSlugHasName(fields.slug)
+    ? await insert(fields.slug)
+    : await withFreeSlug(fields.title, insert);
+  if (isTaken(error)) return res.status(409).json({ error: 'slug_taken' });
   if (error) return res.status(500).json({ error: 'insert_failed' });
   return res.status(201).json({ article: data });
 });
@@ -412,19 +449,46 @@ knowledgeBaseRouter.patch('/articles/:articleId', async (req: Request, res: Resp
   }
   const author = await resolveArticleAuthor(g, parsed.data.author_user_id, false, res);
   if (!author) return;
-  const { author_user_id: _requested, ...fields } = parsed.data;
-  const update = (row: Record<string, unknown>) => getServiceClient(g.config)
-    .from('knowledge_base_articles')
-    .update(row)
-    .eq('id', articleId)
-    .eq('workspace_id', g.workspaceId)
-    .select()
-    .single();
-  const row = { ...fields, updated_at: new Date().toISOString() };
-  let { data, error } = await update(author.author === undefined ? row : { ...row, author_user_id: author.author });
-  // Before migration 276: the rest of the edit, without the author.
-  if (author.author !== undefined && isMissingAuthorColumn(error)) ({ data, error } = await update(row));
+  const { author_user_id: _requested, expected_updated_at: expected, ...fields } = parsed.data;
+  const updateRow = (row: Record<string, unknown>) => {
+    const q = getServiceClient(g.config)
+      .from('knowledge_base_articles')
+      .update(row)
+      .eq('id', articleId)
+      .eq('workspace_id', g.workspaceId);
+    return (expected ? q.eq('updated_at', expected) : q).select().maybeSingle();
+  };
+  const update = async (slug?: string) => {
+    const row = { ...fields, ...(slug === undefined ? {} : { slug }), updated_at: new Date().toISOString() };
+    if (author.author === undefined) return updateRow(row);
+    const result = await updateRow({ ...row, author_user_id: author.author });
+    // Before migration 276: the rest of the edit, without the author.
+    return isMissingAuthorColumn(result.error) ? updateRow(row) : result;
+  };
+  let result: Awaited<ReturnType<typeof update>>;
+  if (fields.slug === '') {
+    // Emptied: made from the title again, the edit's or the article's own.
+    let title = fields.title;
+    if (title === undefined) {
+      const { data: current, error: readError } = await getServiceClient(g.config)
+        .from('knowledge_base_articles')
+        .select('title')
+        .eq('id', articleId)
+        .eq('workspace_id', g.workspaceId)
+        .maybeSingle();
+      if (readError) return res.status(500).json({ error: 'update_failed' });
+      if (!current) return res.status(404).json({ error: 'not_found' });
+      title = (current as { title: string }).title;
+    }
+    result = await withFreeSlug(title, update);
+  } else {
+    result = await update();
+  }
+  const { data, error } = result;
+  if (isTaken(error)) return res.status(409).json({ error: 'slug_taken' });
   if (error) return res.status(500).json({ error: 'update_failed' });
+  // Nothing matched: saved by someone else since `expected`, or deleted meanwhile.
+  if (!data) return expected ? res.status(409).json({ error: 'article_changed' }) : res.status(404).json({ error: 'not_found' });
   return res.json({ article: data });
 });
 
@@ -473,6 +537,7 @@ knowledgeBaseRouter.post('/categories', async (req: Request, res: Response) => {
     .insert({ ...parsed.data, workspace_id: g.workspaceId })
     .select()
     .single();
+  if (isTaken(error)) return res.status(409).json({ error: 'slug_taken' });
   if (error) return res.status(500).json({ error: 'insert_failed' });
   return res.status(201).json({ category: data });
 });
@@ -491,6 +556,7 @@ knowledgeBaseRouter.patch('/categories/:categoryId', async (req: Request, res: R
     .eq('workspace_id', g.workspaceId)
     .select()
     .single();
+  if (isTaken(error)) return res.status(409).json({ error: 'slug_taken' });
   if (error) return res.status(500).json({ error: 'update_failed' });
   return res.json({ category: data });
 });

@@ -24,6 +24,7 @@ import { requestProviderOperation, type ProviderOperation } from '../operations.
 import { uploadFile, resolveStorageConfig } from '../../storage/index.js';
 import { chatAttachmentKey } from '../../storage/keys.js';
 import { attachmentDisplayName, attachmentKeyName } from '../../attachmentFileName.js';
+import { fileNameOfPath, inboundMediaType } from '../mediaType.js';
 import { requireLimit } from '../../../middleware/featureGating.js';
 import { usageFnForLimit } from '../../billing/usageResolvers.js';
 
@@ -156,23 +157,6 @@ export async function requestTelegramMediaFetch(
   }
 }
 
-export function resolveInboundMimeType(
-  declaredMime: string | null | undefined,
-  kind: string,
-  filePath: string,
-): string {
-  if (declaredMime) return declaredMime.toLowerCase();
-  if (kind === 'photo') return 'image/jpeg';
-  const ext = (filePath.split('.').pop() || '').toLowerCase();
-  const byExt: Record<string, string> = {
-    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
-    pdf: 'application/pdf', txt: 'text/plain',
-    ogg: 'audio/ogg', oga: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav',
-    mp4: 'video/mp4',
-  };
-  return byExt[ext] || 'application/octet-stream';
-}
-
 /**
  * Persists ONE attachment delivered by the worker. Never throws: the caller
  * gets an outcome it can safely write into message metadata.
@@ -195,17 +179,14 @@ export async function persistInboundAttachment(
   try {
     if (input.bytes.byteLength > HARD_MAX_BYTES) throw new Error('file_too_large');
 
-    const mimeType = resolveInboundMimeType(input.mimeType, input.kind, input.filePath || input.fileName || '');
+    const mimeType = inboundMediaType({ ...input, declared: input.mimeType });
     if (!ALLOWED_MIMES.has(mimeType)) throw new Error(`mime_type_not_allowed:${mimeType}`);
 
     // Same storage_mb entitlement gate as the HTTP upload routes.
     const quota = await checkStorageQuota(config, input.workspaceId);
     if (!quota.allowed) throw new Error(quota.reason || 'storage_mb_limit_reached');
 
-    const fileName = attachmentDisplayName(
-      input.fileName || (input.filePath || '').split('/').pop() || `telegram-${input.kind}`,
-      mimeType,
-    );
+    const fileName = attachmentDisplayName(input.fileName || fileNameOfPath(input.filePath) || input.kind, mimeType);
     const storagePath = buildStoragePath(input.workspaceId, fileName, mimeType);
 
     const storageConfig = await resolveStorageConfig(config, input.workspaceId);

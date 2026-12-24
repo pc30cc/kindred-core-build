@@ -28,6 +28,7 @@
  *
  * Deterministic, no LLM, no IO.
  */
+import { lowerCaseText } from '../../lib/lowerCase.js';
 import { cutText } from '../../../shared/cutText.js';
 
 export type HumanRequestReason =
@@ -66,11 +67,9 @@ export const NO_HUMAN_REQUEST: HumanRequestSignal = {
  * patterns below know the joined form only.
  */
 export function normalizeForIntent(text: string): string {
-  return String(text || '')
-    .toLowerCase()
+  return lowerCaseText(text)
     .replace(/\u200c/g, ' ')
-    // The dot JavaScript leaves behind when it lowers the Turkish «İ».
-    .replace(/[\u064B-\u0652\u0307]/g, '')
+    .replace(/[\u064B-\u0652]/g, '')
     .replace(/ي/g, 'ی')
     .replace(/ك/g, 'ک')
     .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))

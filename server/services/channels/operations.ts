@@ -15,7 +15,8 @@
  *  - Operations are durable and idempotent: a crashed worker re-claims the
  *    job, and a duplicate completion is ignored (status is only advanced
  *    from pending/running).
- *  - Every operation ends. One of a kind may be open per integration, so an
+ *  - Every operation ends. One of a kind may be open per integration (a
+ *    contact's photo: per contact; a message's files: any number, 401), so an
  *    open one that nothing can finish would refuse all later ones: the worker
  *    reports a job that failed for good, an operation whose job could not be
  *    queued is closed at once, and one whose job is over or gone makes way
@@ -93,7 +94,7 @@ export async function requestProviderOperation(
 ): Promise<ProviderOperation> {
   const sb = getServiceClient(config);
 
-  // The partial unique index guarantees a single in-flight operation of a
+  // A partial unique index guarantees a single in-flight operation of a
   // kind per integration — a double click is a no-op, never a double
   // provider mutation.
   let operation = await insertOperation(config, input);
@@ -168,10 +169,12 @@ const ABANDONED_AFTER_MS = 60_000;
  */
 async function closeAbandonedOperation(
   config: ServerConfig,
-  input: { integrationId: string | null; operation: ProviderOperationKind },
+  input: Pick<ProviderOperationRequest, 'integrationId' | 'operation' | 'request'>,
 ): Promise<boolean> {
   if (!input.integrationId) return false;
-  const operation = await getOpenOperation(config, input.integrationId, input.operation);
+  // Several photo lookups may be open; the one in the way is this contact's.
+  const contactId = input.operation === 'avatar_fetch' ? String(input.request?.contact_id ?? '') : undefined;
+  const operation = await getOpenOperation(config, input.integrationId, input.operation, contactId);
   // It ended between the refused insert and this read.
   if (!operation) return true;
 
@@ -221,19 +224,21 @@ export async function getOperation(
   return (data as ProviderOperation | null) ?? null;
 }
 
-/** The operation of this kind that is still to be finished for the integration, if any. */
+/** The operation of this kind that is still to be finished for the integration (with `contactId`, for that contact), if any. */
 export async function getOpenOperation(
   config: ServerConfig,
   integrationId: string,
   operation: ProviderOperationKind,
+  contactId?: string,
 ): Promise<ProviderOperation | null> {
-  const { data, error } = await getServiceClient(config)
+  let open = getServiceClient(config)
     .from('channel_provider_operations')
     .select('*')
     .eq('integration_id', integrationId)
     .eq('operation', operation)
-    .in('status', ['pending', 'running'])
-    .maybeSingle();
+    .in('status', ['pending', 'running']);
+  if (contactId !== undefined) open = open.eq('request->>contact_id', contactId);
+  const { data, error } = await open.maybeSingle();
   if (error) throw new Error(`provider operation read failed: ${error.message}`);
   return (data as ProviderOperation | null) ?? null;
 }

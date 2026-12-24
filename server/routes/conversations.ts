@@ -120,6 +120,7 @@ import { operatorLocale } from '../services/operatorLocale.js';
 import { readListSummaries } from '../services/conversationListSummaries.js';
 import { operatorSystemText, withOperatorSystemBody, withoutPlaceholderNames } from '../services/operatorSystemText.js';
 import { coalesce } from '../lib/inflight.js';
+import { beforeRow, parseThreadBefore } from '../lib/threadCursor.js';
 import { onSupportConversationChanged, onTeamReply } from '../services/platformSupport/service.js';
 import {
   CONTACT_LOCK_COLUMNS,
@@ -1354,7 +1355,7 @@ conversationsRouter.patch('/:id', async (req, res) => {
       // The timeline, the new operator's phone, the AI letting go of a
       // thread it held (R-06), the thread's notice, and — handed back to
       // nobody — routing again in every mode (R-20; the queue in manual).
-      void announceManualAssignment(config, {
+      await announceManualAssignment(config, {
         workspaceId: parsed.data.workspace_id,
         conversationId,
         actorId: auth.userId,
@@ -1614,11 +1615,6 @@ conversationsRouter.post('/:id/transfer', async (req, res) => {
       const moved = await compareAndAssign(config, { workspaceId, conversationId, from: heldBy, to });
       if ('conflict' in moved) return res.status(409).json({ error: 'assignment_changed', assigned_to: moved.assignedTo });
       if ('error' in moved) return res.status(500).json({ error: moved.error });
-      // A person now, whoever they are: an earlier transfer's "this
-      // department only" no longer holds.
-      if ((before.metadata as Record<string, unknown> | null)?.routing_department_only === true) {
-        await patchConversationMetadata(config, conversationId, { routing_department_only: null }, workspaceId);
-      }
       await announceManualAssignment(config, {
         workspaceId, conversationId, actorId: auth.userId, from: heldBy, to,
         aiState: (before as { ai_state?: string | null }).ai_state ?? null,
@@ -2459,20 +2455,7 @@ interface MessageRow {
 /** Messages per full read of a thread (under the default DATABASE_MAX_ROWS). */
 export const THREAD_PAGE = 1000;
 
-const THREAD_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}(:?\d{2})?)$/;
-const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/**
- * `?before=<created_at>&before_id=<id>`: the oldest message a client holds,
- * exactly as the thread gave it (`older`). Null without one, 'invalid' when
- * malformed. The text is kept as sent (a Date would drop the microseconds).
- */
-export function parseThreadBefore(rawBefore: unknown, rawId: unknown): { createdAt: string; id: string } | null | 'invalid' {
-  if (rawBefore === undefined && rawId === undefined) return null;
-  if (typeof rawBefore !== 'string' || typeof rawId !== 'string') return 'invalid';
-  if (!THREAD_TS.test(rawBefore) || !Number.isFinite(Date.parse(rawBefore)) || !THREAD_ID.test(rawId)) return 'invalid';
-  return { createdAt: rawBefore, id: rawId };
-}
+export { parseThreadBefore };
 
 /**
  * `?limit=<n>`: messages per page of a full or an older read, 1 to
@@ -2485,21 +2468,6 @@ export function parseThreadLimit(raw: unknown): number | null | 'invalid' {
   if (typeof raw !== 'string' || !/^\d{1,4}$/.test(raw)) return 'invalid';
   const n = Number(raw);
   return n >= 1 && n <= THREAD_PAGE ? n : 'invalid';
-}
-
-/** The rows before (created_at, id) in thread order, as a PostgREST `or`. */
-function olderThan(createdAt: string, id: string): string {
-  return `created_at.lt."${createdAt}",and(created_at.eq."${createdAt}",id.lt.${id})`;
-}
-
-/**
- * A thread read narrowed to the rows before (created_at, id): the plain
- * `created_at <= before` bound lets Postgres range-scan the thread-order
- * index (migration 304) from that row back, the `or` keeps the exact
- * keyset. The text is the client's own, microseconds kept.
- */
-function beforeRow<Q extends { lte(column: string, value: string): Q; or(filters: string): Q }>(query: Q, createdAt: string, id: string): Q {
-  return query.lte('created_at', createdAt).or(olderThan(createdAt, id));
 }
 
 conversationsRouter.get('/:id/messages', async (req, res) => {
@@ -2921,34 +2889,50 @@ conversationsRouter.delete('/', async (req, res) => {
 
     let deleted = 0;
     let filesLeft = 0;
-    for (;;) {
-      const { data: batch, error: fetchErr } = await sb
-        .from('conversations')
-        .select('id')
-        .eq('workspace_id', workspaceId)
-        .order('id', { ascending: true })
-        .limit(DELETE_ALL_BATCH);
-      if (fetchErr) return res.status(500).json({ error: fetchErr.message, deleted });
-      const ids = (batch ?? []).map((c) => c.id as string);
-      if (ids.length === 0) break;
+    try {
+      for (;;) {
+        const { data: batch, error: fetchErr } = await sb
+          .from('conversations')
+          .select('id')
+          .eq('workspace_id', workspaceId)
+          .order('id', { ascending: true })
+          .limit(DELETE_ALL_BATCH);
+        if (fetchErr) return res.status(500).json({ error: fetchErr.message, deleted });
+        const ids = (batch ?? []).map((c) => c.id as string);
+        if (ids.length === 0) break;
 
-      for (const table of ['conversation_notes', 'conversation_events'] as const) {
-        const { error } = await sb.from(table).delete().eq('workspace_id', workspaceId).in('conversation_id', ids);
-        if (error) return res.status(500).json({ error: error.message, deleted });
+        for (const table of ['conversation_notes', 'conversation_events'] as const) {
+          const { error } = await sb.from(table).delete().eq('workspace_id', workspaceId).in('conversation_id', ids);
+          if (error) return res.status(500).json({ error: error.message, deleted });
+        }
+        const files = [...(await chatAttachmentPaths(sb, workspaceId, ids)).values()].flat();
+        // Messages and the rest go by cascade.
+        const { error: convErr, count } = await sb
+          .from('conversations')
+          .delete({ count: 'exact' })
+          .eq('workspace_id', workspaceId)
+          .in('id', ids);
+        if (convErr) return res.status(500).json({ error: convErr.message, deleted });
+        // Never loop on a batch that will not go.
+        if (count === 0) return res.status(500).json({ error: 'delete_made_no_progress', deleted });
+        deleted += count ?? ids.length;
+        const cleared = await eachLimited(files, (path) => deleteFile(config, workspaceId, path));
+        filesLeft += cleared.filter((r) => !r.success).length;
       }
-      const files = [...(await chatAttachmentPaths(sb, workspaceId, ids)).values()].flat();
-      // Messages and the rest go by cascade.
-      const { error: convErr, count } = await sb
-        .from('conversations')
-        .delete({ count: 'exact' })
-        .eq('workspace_id', workspaceId)
-        .in('id', ids);
-      if (convErr) return res.status(500).json({ error: convErr.message, deleted });
-      // Never loop on a batch that will not go.
-      if (count === 0) return res.status(500).json({ error: 'delete_made_no_progress', deleted });
-      deleted += count ?? ids.length;
-      const cleared = await eachLimited(files, (path) => deleteFile(config, workspaceId, path));
-      filesLeft += cleared.filter((r) => !r.success).length;
+    } finally {
+      // Every open panel and app reads its lists again, also when it stopped
+      // part way. It names no conversation: the iPhone and the Windows app
+      // read that as "all of them"; Android catches up on its next sync.
+      // `at` makes two of these two events.
+      if (deleted > 0) {
+        void publishOperatorEvent(config, {
+          kind: 'conversations_deleted',
+          workspace_id: workspaceId,
+          conversation_id: null,
+          actor_id: auth.userId,
+          at: Date.now(),
+        }, { skipConversationChannel: true }).catch(() => undefined);
+      }
     }
     if (filesLeft) console.warn(`[conversations delete-all] ${filesLeft} file(s) of deleted conversations of ${workspaceId} could not be deleted`);
     return res.json({ deleted });

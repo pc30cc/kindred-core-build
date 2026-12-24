@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
+import en from '@/i18n/locales/en';
 
 vi.mock('@/hooks/use-toast', () => ({ toast: () => {}, useToast: () => ({ toasts: [], toast: () => {} }) }));
 
@@ -22,10 +23,13 @@ import { PrechatSection } from '@/components/app/widget/PrechatSection';
 const WS = '55555555-5555-4555-8555-555555555555';
 let platform: Record<string, unknown> | null;
 let stored: Record<string, unknown> | null;
+/** How many reads of the form the server refuses first. */
+let failReads = 0;
 const requests: Array<{ url: string; method: string; body: unknown }> = [];
 
 beforeEach(() => {
   requests.length = 0;
+  failReads = 0;
   platform = { id: 'p1', prechat_name_policy: 'default_on', prechat_email_policy: 'default_on', prechat_phone_policy: 'default_off' };
   stored = { workspace_id: WS, ask_name: true, ask_email: true, ask_phone: false, require_name: true, require_email: true, require_phone: false, verify_email: false, verify_phone: false, prechat_timing: 'after_handoff', history_continue_window_hours: 24 };
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -36,6 +40,7 @@ beforeEach(() => {
     if (String(url).endsWith('/platform/public')) return json({ settings: platform });
     if (String(url).endsWith(`/${WS}/prechat`)) {
       if (method === 'PUT') { stored = { ...stored, ...(JSON.parse(String(init!.body)) as Record<string, unknown>) }; return json({ settings: stored }); }
+      if (failReads > 0) { failReads -= 1; return json({ error: 'busy' }, 500); }
       return json({ settings: stored });
     }
     return json({}, 404);
@@ -85,6 +90,61 @@ describe('PrechatSection', () => {
     expect(askSwitch('Name').disabled).toBe(false);
     expect(requests.some((r) => r.url.endsWith('/platform/public'))).toBe(true);
     expect(requests.some((r) => r.url.endsWith('/platform/config'))).toBe(false);
+  });
+});
+
+/**
+ * The timing card says what visitors get (shared/prechatPolicy.ts
+ * effectivePrechat), the Super Admin's locks counted, not only what is stored.
+ */
+describe('PrechatSection: the timing card counts the platform locks', () => {
+  const P = en.widgetPage.prechat;
+  const none = { ask_name: false, ask_email: false, ask_phone: false, require_name: false, require_email: false };
+  const text = () => document.body.textContent;
+
+  it('no field of its own but one forced on: the form does appear', async () => {
+    stored = { ...stored, ...none };
+    platform = { ...platform, prechat_phone_policy: 'force_on' };
+    await mount();
+    await waitFor(() => expect(askSwitch('Phone').disabled).toBe(true));
+    expect(text()).not.toContain(P.timingNoFields);
+    expect(text()).not.toContain(P.timingForced);
+  });
+
+  it('"never" with a field forced on: says the form is shown after handoff all the same', async () => {
+    stored = { ...stored, prechat_timing: 'never' };
+    await mount();
+    expect(text()).not.toContain(P.timingForced);
+    cleanup();
+    platform = { ...platform, prechat_phone_policy: 'force_on' };
+    await mount();
+    await waitFor(() => expect(text()).toContain(P.timingForced));
+  });
+
+  it('its only field forced off: the form never appears, and it says so', async () => {
+    stored = { ...stored, ...none, ask_phone: true };
+    await mount();
+    await waitFor(() => expect(requests.some((r) => r.url.endsWith('/platform/public'))).toBe(true));
+    expect(text()).not.toContain(P.timingNoFields);
+    cleanup();
+    platform = { ...platform, prechat_phone_policy: 'force_off' };
+    await mount();
+    await waitFor(() => expect(text()).toContain(P.timingNoFields));
+  });
+});
+
+describe('PrechatSection: a form that could not be read', () => {
+  it('is said, with a retry, never drawn as the default form', async () => {
+    failReads = 1;
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <I18nProvider initialLocale="en"><PrechatSection workspaceId={WS} /></I18nProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(document.body.textContent).toContain(en.widgetPage.loadFailed.title));
+    expect(document.querySelectorAll('[role="switch"]')).toHaveLength(0);
+    fireEvent.click([...document.querySelectorAll('button')].find((b) => b.textContent === en.widgetPage.loadFailed.retry)!);
+    await waitFor(() => expect(document.querySelectorAll('[role="switch"]').length).toBeGreaterThan(0));
   });
 });
 

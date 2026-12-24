@@ -24,7 +24,7 @@ const fake = vi.hoisted(() => ({
   unreachable: new Set<string>(),
   closed: [] as string[],
   operatorEvents: [] as Array<{ payload: Record<string, unknown>; opts?: { skipConversationChannel?: boolean } }>,
-  callCenterEvents: [] as Array<{ callId: string; type: string }>,
+  callCenterEvents: [] as Array<{ callId: unknown; type: string }>,
 }));
 
 vi.mock('../../../server/services/calls/providerResolver.js', async (orig) => ({
@@ -49,7 +49,7 @@ vi.mock('../../../server/services/realtime/publish.js', async (orig) => ({
 }));
 vi.mock('../../../server/services/callCenter/realtime.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/callCenter/realtime.js')>()),
-  publishCallEvent: async (_config: unknown, _ws: string, callId: string, type: string) => { fake.callCenterEvents.push({ callId, type }); },
+  publishQueueEvent: async (_config: unknown, _ws: string, type: string, payload: { call_id?: string }) => { fake.callCenterEvents.push({ callId: payload.call_id, type }); },
 }));
 
 suite('stale connecting calls (staleConnectingSweep.ts)', () => {

@@ -392,6 +392,30 @@ describe('a call in progress handed over', () => {
     expect((await desk(BOB)).handed).toEqual([id]);
   });
 
+  it('to a department whose least busy operator is the one handing it over: a colleague gets it', async () => {
+    db.workspace_departments[0].cc_routing_mode = 'least_busy';
+    const id = await heldByAnn();
+    const busy = { [ANN]: 1, [BOB]: 3, [CAN]: 2 } as Record<string, number>;
+    for (const p of db.call_center_agent_presence) p.active_call_count = busy[p.user_id as string] ?? 0;
+    const r = await transfer(ANN, id, { to_department_id: DEPT });
+    expect(r.body.assigned_agent_id).toBe(CAN);
+    await settle();
+    expect(rungUsers()).toEqual([CAN]);
+  });
+
+  for (const mode of ['least_busy', 'round_robin']) {
+    it(`to a department where nobody else is available (${mode}): it is everyone's, never back to the operator who handed it over`, async () => {
+      db.workspace_departments[0].cc_routing_mode = mode;
+      const id = await heldByAnn();
+      for (const user of [BOB, CAN]) setStatus(user, 'away');
+      const r = await transfer(ANN, id, { to_department_id: DEPT });
+      expect(r.status).toBe(200);
+      expect(r.body.assigned_agent_id).toBeNull();
+      setStatus(BOB, 'available');
+      expect((await desk(BOB)).queue).toEqual([id]);
+    });
+  }
+
   it('is not a new call in the line: not counted as waiting, and no offer time runs on it', async () => {
     const id = await heldByAnn();
     await transfer(ANN, id, { to_agent_id: BOB });

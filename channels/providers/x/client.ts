@@ -129,7 +129,7 @@ export function buildOAuth1Header(
 }
 
 /** The error fields of an X API v2 response body, as far as they are read here. */
-type XApiErrorBody = { errors?: unknown; title?: unknown } | null;
+type XApiErrorBody = { errors?: unknown; title?: unknown; data?: unknown } | null;
 
 /** `data` of an X API v2 response, as far as it is read here. */
 type XDataResult<D> = { data?: D } | null;
@@ -191,7 +191,9 @@ async function apiV2<T = unknown>(
     /* handled below */
   }
 
-  if (!response.ok || parsed?.errors) {
+  // An answer can hold its data and, beside it, errors about parts X could
+  // not add (a suspended sender's name): the data counts.
+  if (!response.ok || (parsed?.errors && !parsed.data)) {
     const firstError = (Array.isArray(parsed?.errors) ? parsed.errors[0] : parsed?.errors) as
       | { message?: unknown }
       | null
@@ -233,29 +235,72 @@ export async function getWebhookInfo() {
 
 // ── inbound polling ──────────────────────────────────────────────────
 
+/** X event ids are numbers of growing length, too long for a JavaScript one. */
+const olderFirst = (a: string, b: string) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+
+const DM_PAGE_SIZE = 50;
+/** The most pages one poll reads: the worker runs one job at a time, for every workspace. */
+const DM_MAX_PAGES = 5;
+
 /**
- * Fetches the most recent DM events across every conversation the connected
- * account can see, resolving `sender_id`/`attachments.media_keys`
- * expansions inline so the caller never has to.
+ * Fetches the DM events across every conversation the connected account can
+ * see, resolving `sender_id`/`attachments.media_keys` expansions inline so
+ * the caller never has to. Oldest first, though X answers newest first.
  *
- * There is no `since_id` filter on this endpoint, so the caller is expected
- * to de-duplicate (Core already does — every inbound event is deduped on
- * `(integration_id, external_event_id)` before it becomes a conversation
- * message, so re-polling the same page is always safe, just wasteful).
+ * There is no `since_id` filter on this endpoint, so the newest page is read
+ * every time (Core de-duplicates on `(integration_id, external_event_id)`),
+ * and older pages only until one reaches what was read before: `lastEventId`,
+ * or `since`, the moment the account was connected. Events from before
+ * `since` are left out. With neither, only the newest page is read.
+ *
+ * `cutShort` says an older page could not be read now, so there is more
+ * between `lastEventId` and what came back.
  */
-export async function pollDmEvents(credential: BotCredential, maxResults = 50): Promise<XDmEvent[]> {
+export async function pollDmEvents(
+  credential: BotCredential,
+  from: { lastEventId?: string | null; since?: string | null } = {},
+): Promise<{ newest: XDmEvent[]; older: XDmEvent[]; cutShort: boolean }> {
   const cred = parseXCredential(credential);
+  const since = from.since ? Date.parse(from.since) : null;
+  const tooOld = (event: XDmEvent) => since !== null && event.createdAt !== null && Date.parse(event.createdAt) < since;
+  const readBefore = (event: XDmEvent) => tooOld(event) || (!!from.lastEventId && olderFirst(event.id, from.lastEventId) <= 0);
+  const wanted = (events: XDmEvent[]) => events.filter((event) => !tooOld(event)).sort((a, b) => olderFirst(a.id, b.id));
+
+  const first = await readDmPage(cred, null);
+  const older: XDmEvent[] = [];
+  let page = first;
+  let cutShort = false;
+  for (let pages = 1; page.nextToken && (from.lastEventId || since !== null) && !page.events.some(readBefore); pages++) {
+    if (pages === DM_MAX_PAGES) {
+      console.warn(`[x] more than ${DM_MAX_PAGES} pages of messages since the last poll; the oldest were not read`);
+      break;
+    }
+    try {
+      page = await readDmPage(cred, page.nextToken);
+    } catch (err) {
+      console.error('[x] an older page of messages could not be read:', redactXToken((err as Error).message));
+      cutShort = true;
+      break;
+    }
+    older.push(...page.events);
+  }
+  return { newest: wanted(first.events), older: wanted(older), cutShort };
+}
+
+async function readDmPage(cred: XCredential, token: string | null): Promise<{ events: XDmEvent[]; nextToken: string | null }> {
   const result = await apiV2<{
     data?: unknown;
     includes?: { users?: XUserRaw[]; media?: XMediaRaw[] };
+    meta?: { next_token?: unknown };
   } | null>(cred, 'GET', 'dm_events', {
     query: {
-      max_results: String(Math.min(Math.max(maxResults, 1), 100)),
+      max_results: String(DM_PAGE_SIZE),
       event_types: 'MessageCreate',
       'dm_event.fields': 'id,text,event_type,created_at,dm_conversation_id,sender_id,attachments',
       expansions: 'sender_id,attachments.media_keys',
       'media.fields': 'url,type,preview_image_url',
       'user.fields': 'username',
+      ...(token ? { pagination_token: token } : {}),
     },
   });
 
@@ -266,8 +311,8 @@ export async function pollDmEvents(credential: BotCredential, maxResults = 50): 
     (result?.includes?.media ?? []).map((m): [string, XMediaRaw] => [String(m.media_key), m]),
   );
 
-  const events: XDmEventRaw[] = Array.isArray(result?.data) ? result.data : [];
-  return events
+  const raw: XDmEventRaw[] = Array.isArray(result?.data) ? result.data : [];
+  const events = raw
     .filter((event) => event?.event_type === 'MessageCreate')
     .map((event): XDmEvent => {
       const senderId = String(event?.sender_id ?? '');
@@ -294,6 +339,7 @@ export async function pollDmEvents(credential: BotCredential, maxResults = 50): 
         mediaUrls,
       };
     });
+  return { events, nextToken: result?.meta?.next_token ? String(result.meta.next_token) : null };
 }
 
 // ── messaging ─────────────────────────────────────────────────────────

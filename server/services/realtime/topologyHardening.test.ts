@@ -18,14 +18,16 @@ import {
 } from './nodeHealth.js';
 import { assignRealtimeEndpoint } from './assignment.js';
 
+import type { ServerConfig } from '../../config.js';
 import { nextRefreshDelay } from './healthRefresher.js';
 import { normalizeNodes, type CentrifugoNode } from './types.js';
 import { isMissingRpcError } from '../widget/visitorLiveness.js';
 
 // The realtime config store is the only I/O `assignRealtimeEndpoint` performs.
-let storedConfig: any = null;
+let storedConfig: unknown = null;
 vi.mock('./store.js', () => ({
   loadRealtimeConfig: async () => storedConfig,
+  readRealtimeConfig: async () => storedConfig,
   saveRealtimeConfig: async () => {},
   invalidateRealtimeCache: () => {},
 }));
@@ -46,7 +48,7 @@ function infoReply(nodes: Array<{ name: string; num_clients: number }>) {
   return {
     ok: true,
     json: async () => ({ result: { nodes: nodes.map((n) => ({ ...n, uid: `${n.name}-uid` })) } }),
-  } as any;
+  } as Response;
 }
 
 const CLUSTER = [
@@ -115,7 +117,7 @@ describe('node health cache: per-node counts', () => {
 });
 
 describe('assignment path is network-free', () => {
-  const config = {} as any;
+  const config = {} as ServerConfig;
 
   beforeEach(() => {
     invalidateNodeHealth();
@@ -123,7 +125,7 @@ describe('assignment path is network-free', () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  async function withConfig(centrifugo: any) {
+  async function withConfig(centrifugo: unknown) {
     storedConfig = {
       vendor: 'centrifugo',
       enabled: true,
@@ -144,7 +146,7 @@ describe('assignment path is network-free', () => {
       nodes,
     });
     // Prove the nodes are down in the cache.
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 502, json: async () => ({}) }) as any));
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 502, json: async () => ({}) }) as Response));
     await getClusterHealth(nodes, 'key', { force: true });
 
     const a = await assignRealtimeEndpoint(config);

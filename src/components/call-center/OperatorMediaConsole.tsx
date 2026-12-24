@@ -87,6 +87,8 @@ export interface OperatorMediaConsoleProps {
   /** Called when the console has finished showing the post-end UX and is safe to unmount. */
   onEndedConfirmed?: () => void;
   onError?: (error: string) => void;
+  /** Something here waits for the operator: an offer to join or end again, or why the call could not be joined. */
+  onAttention?: () => void;
   /**
    * Extra controls rendered inside the console's own control bar, between the
    * camera and end-call buttons — recording and transfer live here so an
@@ -157,7 +159,7 @@ function cameraNotice(e: unknown): string {
 export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   const {
     callId, callType, connect, token, visitorName,
-    onEnd, onReconnect, externalEndedReason, onEndedConfirmed, onError,
+    onEnd, onReconnect, externalEndedReason, onEndedConfirmed, onError, onAttention,
     toolbarSlot, statusSlot,
   } = props;
   const { t } = useTranslation();
@@ -227,6 +229,16 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
     setPhase('error');
     onError?.(code);
   }, [onError]);
+
+  const needsOperator = phase === 'error' || phase === 'reconnect_failed' || phase === 'token_expired' || phase === 'backend_end_failed';
+  useEffect(() => { if (needsOperator) onAttention?.(); }, [needsOperator, onAttention]);
+
+  // The call's time runs from when the visitor is in it, over reconnects.
+  useEffect(() => {
+    if (phase !== 'visitor_connected') return;
+    setNow(Date.now());
+    setStartedAt((cur) => cur ?? Date.now());
+  }, [phase]);
 
   // External end signal
   useEffect(() => {
@@ -389,6 +401,9 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
 
       const room = new LK.Room(callRoomOptions());
       roomRef.current = room;
+      // End pressed, or the console gone, while this is still on its way: no
+      // device opens after that.
+      const left = () => cancelled || roomRef.current !== room;
       // Open the devices while the room connects: one prompt, and the
       // handshake no longer waits for it. Untaken tracks are stopped below.
       const precaptured = precaptureLocalMedia(room, {
@@ -513,7 +528,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
         await room.connect(activeConnect.server_url!, activeToken!, relayConnectOptions(activeConnect));
       } catch (e: unknown) {
         precaptured.dispose();
-        if (cancelled) return;
+        if (left()) return;
         const msg = String(thrown(e).message || '').toLowerCase();
         if (msg.includes('expired') || msg.includes('invalid token') || msg.includes('unauthorized')) {
           setPhase('token_expired');
@@ -523,14 +538,17 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
         }
         return;
       }
-      if (cancelled) { precaptured.dispose(); try { room.disconnect(); } catch { /* noop */ } return; }
+      // The browser's question about the devices may still be open: what it
+      // opens after End is closed again.
+      await precaptured.ready;
+      if (left()) { precaptured.dispose(); try { room.disconnect(); } catch { /* noop */ } return; }
 
       // Mic and camera publish together. A device the early capture could not
       // open falls back to the original call, which fails the way it always did.
       const micStep = async (): Promise<boolean> => {
         try {
           const pub = await publishPrecaptured(room, precaptured, 'audio', LK.Track.Source.Microphone);
-          if (!pub) await room.localParticipant.setMicrophoneEnabled(true, selectedMic ? { deviceId: selectedMic } : undefined);
+          if (!pub && !left()) await room.localParticipant.setMicrophoneEnabled(true, selectedMic ? { deviceId: selectedMic } : undefined);
           setMicOn(true);
           meterMic(room);
         } catch (e: unknown) {
@@ -545,7 +563,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       const camStep = async (): Promise<void> => {
         try {
           const pub = await publishPrecaptured(room, precaptured, 'video', LK.Track.Source.Camera);
-          if (!pub) await room.localParticipant.setCameraEnabled(true, selectedCam ? { deviceId: selectedCam } : undefined);
+          if (!pub && !left()) await room.localParticipant.setCameraEnabled(true, selectedCam ? { deviceId: selectedCam } : undefined);
           const vpub = Array.from(room.localParticipant.videoTrackPublications?.values?.() || [])[0];
           const t = vpub?.track || vpub?.videoTrack;
           if (t && localVideoRef.current) t.attach(localVideoRef.current);
@@ -557,19 +575,17 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       };
       const [micOk] = await Promise.all([micStep(), wantVideo ? camStep() : Promise.resolve()]);
       precaptured.dispose();
+      if (left()) return;
       if (!micOk) { fail('microphone_permission_denied'); try { room.disconnect(); } catch { /* noop */ } return; }
 
       // Refresh device labels now that permissions exist
       refreshDevices();
-
-      if (cancelled) return;
 
       // Determine initial post-connect phase based on existing remotes
       const existingRemotes: SdkParticipant[] = Array.from(room.remoteParticipants?.values?.() || []);
       existingRemotes.forEach((p) => handleParticipantTracks(p));
       setRemoteIdentities(existingRemotes.map((p) => p.identity).filter(Boolean));
       setPhase(phaseByVisitor());
-      setStartedAt(Date.now());
     })();
 
     return () => {
@@ -736,7 +752,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   }, [phase, reconnecting]);
 
   // ── Derived UI bits ───────────────────────────────────────
-  const duration = startedAt ? Math.floor((now - startedAt) / 1000) : 0;
+  const duration = startedAt ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0;
   const isLive = phase === 'visitor_connected' || phase === 'visitor_away' || phase === 'waiting_for_visitor' || phase === 'reconnecting';
   const showEndedOverlay =
     phase === 'ended_by_operator' || phase === 'ended_by_visitor' ||
@@ -758,21 +774,21 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   return (
     <div className="rounded-lg overflow-hidden border bg-call-stage text-call-stage-foreground shadow-md" data-call-surface="">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-2 bg-call-stage/90 border-b border-call-stage-foreground/10">
-        <div className="flex items-center gap-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2 bg-call-stage/90 border-b border-call-stage-foreground/10">
+        <div className="flex min-w-0 items-center gap-2 text-xs">
           {phase === 'visitor_connected' ? <Wifi className="h-3.5 w-3.5 text-success" />
             : phase === 'reconnecting' || phase === 'connecting' || phase === 'loading_sdk'
               ? <Loader2 className="h-3.5 w-3.5 animate-spin text-warning" />
             : phase === 'waiting_for_visitor' || phase === 'visitor_away' ? <Wifi className="h-3.5 w-3.5 text-warning/80" />
             : <WifiOff className="h-3.5 w-3.5 text-destructive" />}
           <span className="font-medium uppercase tracking-wide">{phaseLabel}</span>
-          {isLive && <span className="ms-2 tabular-nums text-call-stage-foreground/80">{fmtDur(duration)}</span>}
+          {isLive && startedAt && <span className="ms-2 tabular-nums text-call-stage-foreground/80">{fmtDur(duration)}</span>}
           <span className={cn('ms-2 inline-flex items-center gap-1', qualityColor)}>
             <ShieldCheck className="h-3 w-3" />
             <span className="text-[10px] uppercase">{t('callCenter.console.secure')}</span>
           </span>
         </div>
-        <div className="text-[10px] text-call-stage-foreground/60 flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-[10px] text-call-stage-foreground/60">
           {visitorName && <span className="truncate max-w-[140px]" title={visitorName}>{visitorName}</span>}
           {visitorName && <span>·</span>}
           <span>{wantVideo ? t('callCenter.console.video') : t('callCenter.console.voice')}</span>
@@ -871,8 +887,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
                   : phase === 'reconnecting' ? t('callCenter.console.reconnecting')
                   : (phase === 'connecting' || phase === 'loading_sdk') ? t('callCenter.console.establishing')
                   : phaseLabel}</span>
-                {isLive && <span className="text-call-stage-foreground/35">·</span>}
-                {isLive && <span className="tabular-nums font-mono text-call-stage-foreground/80">{fmtDur(duration)}</span>}
+                {isLive && startedAt && <span className="text-call-stage-foreground/35">·</span>}
+                {isLive && startedAt && <span className="tabular-nums font-mono text-call-stage-foreground/80">{fmtDur(duration)}</span>}
               </div>
               {/* Visitor speaking indicator bars */}
               <div className="mt-3 flex items-end gap-1 h-6">
@@ -976,6 +992,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           <span className="ms-1.5">{micOn ? t('callCenter.console.mute') : t('callCenter.console.unmute')}</span>
         </Button>
         <Button type="button" variant={camOn ? 'secondary' : 'outline'} size="sm"
+          // The outline is a light button: here it is read on the dark stage.
+          className={cn(!camOn && 'border-call-stage-foreground/30 bg-transparent text-call-stage-foreground hover:bg-call-stage-foreground/10 hover:text-call-stage-foreground')}
           onClick={toggleCam} disabled={!wantVideo || !isLive}
           title={wantVideo
             ? (camOn ? t('callCenter.console.cameraOffTitle') : t('callCenter.console.cameraOnTitle'))

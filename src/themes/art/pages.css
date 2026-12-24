@@ -1812,9 +1812,22 @@
   :root[data-panel-family="art"] [data-page="contacts"] [data-col="score"] {
     display: none;
   }
+}
 
+/* What still does not fit scrolls sideways, and a box that scrolls one way
+   is the captions' own page: between a phone's cards and a laptop's whole
+   table the list fills the rest of the page and scrolls inside it, with its
+   captions at its top edge. */
+@media (min-width: 768px) and (max-width: 1279px) {
   :root[data-panel-family="art"] [data-page="contacts"] > [data-page-scroller] {
-    overflow-x: auto;
+    flex: 1 1 0;
+    min-height: 20rem;
+    overflow: auto;
+  }
+
+  :root[data-panel-family="art"] [data-page="contacts"] thead.sticky {
+    top: 0;
+    animation-range: 0 2rem;
   }
 }
 

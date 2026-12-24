@@ -79,7 +79,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
   const wsPath = useWorkspacePath();
 
   const {
-    surface, creating, loading, live, preview,
+    surface, waitingForVisitor, creating, loading, live, preview,
     floatingMode, setFloatingMode, registerDock,
     latestForConversation, sendInvite, cancelInvite, hangup, closeTerminal, refreshLatest, lastEnded,
   } = useOperatorCall();
@@ -189,12 +189,14 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
       setDialogChannel(null);
       if (!result.ok) {
         // POST /api/call-invitations refuses at the plan's concurrent call
-        // limit (429), as /api/calls/create does: say so, with the panel's
-        // own words for that limit, and re-read the usage so the buttons
-        // show it too.
+        // limit and at its monthly minutes (429), as /api/calls/create does:
+        // say which, with the panel's own words for that limit, and re-read
+        // the usage so the buttons show it too.
         if (result.code === 'plan_limit_reached') {
           toast({
-            title: t('inbox.sidebarCall.limitConcurrent') || 'Concurrent call limit reached on your plan',
+            title: result.capability === 'max_call_minutes_per_month'
+              ? (t('inbox.sidebarCall.limitMinutes') || 'Monthly call minutes exhausted')
+              : (t('inbox.sidebarCall.limitConcurrent') || 'Concurrent call limit reached on your plan'),
             variant: 'destructive',
           });
           void queryClient.invalidateQueries({ queryKey: ['limit-usage', workspaceId, 'calls'] });
@@ -242,7 +244,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
   const accentRing = isVideo ? 'ring-violet-500/30' : 'ring-warning/30';
 
   const surfaceTitle =
-    surface.phase === 'waiting'
+    surface.phase === 'waiting' || waitingForVisitor
       ? (isVideo
           ? (t('inbox.callSurface.waitingVideoTitle') || 'Waiting for visitor — video')
           : (t('inbox.callSurface.waitingAudioTitle') || 'Waiting for visitor — audio'))

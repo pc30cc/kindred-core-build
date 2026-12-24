@@ -45,7 +45,8 @@ together with the code.
   screen says that nothing is sent to it): the call is placed all the same,
   their open web panel rings, and with none open the caller stays on
   "Calling…".
-- Either side hangs up → `ended` for both. A participant whose app dies is
+- Either side hangs up → `ended` for both, also when the caller's hang-up
+  (`/hangup`) meets the callee's answer on its way. A participant whose app dies is
   ended by the LiveKit webhook when it leaves the room, or by the ticker's
   room check when that webhook is lost.
 
@@ -134,7 +135,8 @@ for a `team_call` row.
 
 Other answers: `401` without a session, `403 forbidden` for the wrong side
 (the caller calling accept), `404 not_found`, `503
-entitlement_status_unavailable` when the plan cannot be read. The `403
+entitlement_status_unavailable` when the plan (`team_calls`, voice, video)
+or the Voice & Video switches cannot be read. The `403
 upgrade_required` adds `capability` and `reason` (`plan` | `runtime`); the
 `422` adds `reason`, `max`, `used`. The apps show each of these as a failed
 call.

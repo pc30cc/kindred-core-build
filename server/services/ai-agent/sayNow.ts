@@ -196,7 +196,7 @@ async function writeAndDeliver(
     const visitorTexts = ordered.filter(fromVisitor).map((m) => String(m.body || ''));
     // Nothing written yet (attachments only): the dictation's own language.
     const visitor = await visitorReplyLocale(
-      config, input.workspaceId, visitorTexts.some((t) => t.trim()) ? visitorTexts : [dictation], allowed,
+      config, input.workspaceId, visitorTexts.some((t) => t.trim()) ? visitorTexts : [dictation], allowed, input.conversationId,
     );
     const hinted = !visitor.sure && requested && (allowed.length === 0 || allowed.includes(requested));
     responseLocale = hinted ? requested : visitor.locale;

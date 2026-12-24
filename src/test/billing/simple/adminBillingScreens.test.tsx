@@ -580,6 +580,12 @@ describe('Revenue tab', () => {
 // ─── Receipt document ──────────────────────────────────────────────────────
 
 describe('ReceiptDocument', () => {
+  it('names the plan the payment was for, in the reader\'s language', () => {
+    const receipt = { ...TOPUP_ROW, plan_name: 'Pro', plan_localized: { en: { name: 'Professional' } }, description: { purpose: 'plan' } };
+    render(<ReceiptDocument receipt={receipt as never} locale="en" dir="ltr" />);
+    expect(screen.getByText(/ · Professional$/)).toBeInTheDocument();
+  });
+
   it('prints seller, buyer, the item and the total from the frozen row', () => {
     render(<ReceiptDocument receipt={{ ...TOPUP_ROW, net_minor: 1000, tax_minor: 100, tax_percent: 10 } as never} locale="en" dir="ltr" />);
     expect(screen.getByText('RS2026-000042')).toBeInTheDocument();

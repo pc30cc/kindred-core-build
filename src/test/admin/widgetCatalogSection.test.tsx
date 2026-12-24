@@ -91,12 +91,12 @@ afterEach(() => {
 
 let qc: QueryClient;
 
-async function mount() {
+async function mount(props: { poweredByBrand?: string } = {}) {
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
       <I18nProvider>
-        <WidgetCatalogSection />
+        <WidgetCatalogSection {...props} />
       </I18nProvider>
     </QueryClientProvider>,
   );
@@ -265,6 +265,18 @@ describe('WidgetCatalogSection', () => {
     expect(p.config.templateOptions).toEqual({
       navStyle: 'vb', navMode: 'active', topics: [{ label: 'Shipping', icon: 'truck' }], prechatMode: 'card', csat: true, transcriptEmail: true,
     });
+  });
+
+  it('the preview credits the platform, never a stand-in name', async () => {
+    const t1 = await mount({ poweredByBrand: 'Acme Platform' });
+    fireEvent.click(within(t1()).getByRole('button', { name: 'Preview' }));
+    const frame = await waitFor(() => {
+      const el = document.querySelector('iframe');
+      if (!el) throw new Error('no preview frame');
+      return el;
+    });
+    const m = /var GS_PREVIEW = (\{.*\});\n/.exec(frame.getAttribute('srcdoc') || '');
+    expect(JSON.parse(m![1]).config).toMatchObject({ platformName: 'Acme Platform', showPoweredBy: true, poweredBy: { brand: 'Acme Platform' } });
   });
 
   it('the preview speaks a visitors\' language: Persian on WebYar while the dashboard is English', async () => {

@@ -1831,6 +1831,11 @@
   }
 }
 
+/* Art's phone cards draw the address from its own cell. */
+:root[data-panel-family="art"] [data-page="contacts"] [data-phone-email] {
+  display: none;
+}
+
 @media (max-width: 1023px) {
   :root[data-panel-family="art"] [data-page="contacts"] [data-col="source"],
   :root[data-panel-family="art"] [data-page="contacts"] [data-col="company"] {

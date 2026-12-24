@@ -135,8 +135,7 @@ describe('PersonalAvailabilityPanel — R-07', () => {
     prefs = { ...prefs, timezone };
     await mount();
     await screen.findByText('Show me as available to visitors');
-    const field = screen.getAllByRole('combobox').map((el) => el.textContent || '');
-    expect(field.join('')).toContain(timezone === 'UTC' ? 'Coordinated Universal Time' : 'Azerbaijan');
+    expect(screen.getByTestId('timezone-trigger').textContent).toContain(timezone === 'UTC' ? 'Coordinated Universal Time' : 'Azerbaijan');
   });
 
   it('in Persian', async () => {

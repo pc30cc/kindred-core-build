@@ -82,7 +82,8 @@ Between runs:
 - **The setup checklist** (owner and admins, after their first run): a card
   in the bottom corner on the end side (left in Persian, right in English),
   folded into a pill when the person wants (remembered per workspace on this
-  browser). One item per section the person has: put the widget on the site
+  browser); on a phone it starts folded, and following one of its steps folds
+  it. One item per section the person has: put the widget on the site
   (it opens the widget's Install tab, `/widget?tab=install`), connect a
   messenger (only when the plan has one), publish an article, turn on the AI,
   invite a colleague. Each item has its way there. Never drawn over a

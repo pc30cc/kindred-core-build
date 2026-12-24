@@ -321,6 +321,31 @@ describe('plan form: retention days and monthly AI credit', () => {
     expect(body.ai_allowance).toEqual({ IRR: 8_000_000, USD: 500 });
   });
 
+  it.each([
+    // Typed and put back: the stored amount, not 3.85 dollars of today.
+    [['5', '3.85'], 5_000_000],
+    [[], 5_000_000],
+    [['5'], 6_500_000],
+  ])('international with a published rate: the credit is typed in dollars and moves only when it was edited (%j)', async (typed, stored) => {
+    localStorage.setItem('wy-edition', 'international');
+    settingsAnswer = { ...SETTINGS, edition: 'international', vat_currencies: ['USD', 'TRY'], ai_currencies: ['USD', 'TRY'], ai_packs: { USD: [], TRY: [] }, ai_usd_rate: { rate: 1_300_000, since: '2026-12-01T00:00:00Z' } };
+    plansData.list = [{ ...PLAN, ai_allowance: { IRR: 5_000_000 } }];
+    renderAt(<AdminPlansPage />, '/admin/plans');
+    // The plan's card.
+    await waitFor(() => expect(document.body.textContent).toContain('$3.85'));
+    const edit = [...document.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]')].find((b) => !b.textContent?.trim());
+    fireEvent.click(edit!);
+    const dialog = await screen.findByRole('dialog');
+    section(dialog, en.admin.plans.form.sections.limits);
+    const field = await within(dialog).findByLabelText<HTMLInputElement>(/\(USD\)$/);
+    expect(field.value).toBe('3.85');
+    for (const value of typed) fireEvent.change(field, { target: { value } });
+    save(dialog);
+    await waitFor(() => expect(updatePlan).toHaveBeenCalledTimes(1));
+    expect(updatePlan.mock.calls[0][0].ai_allowance).toEqual({ IRR: stored });
+    expect(updatePlan.mock.calls[0][0].limits.included_ai_allowance_irr).toBe(stored);
+  });
+
   it("lists the server's 400 issues under the form", async () => {
     updatePlan.mockRejectedValue(
       Object.assign(new Error('INVALID_REQUEST'), {

@@ -13,6 +13,8 @@ import { getServiceClient } from '../../supabase.js';
 import type { AgentSettings } from './settings.js';
 import type { BuildSystemPromptOptions } from './prompt.js';
 import { detectInputLanguage } from './language.js';
+import { visitorAllowList } from './replyLanguage.js';
+import { getPlatformAllowedLocales } from '../platformRegion.js';
 import { loadAiAgentRuntimeConfig, type ExtendedInstructions, type GuidanceRule } from './runtimeConfig.js';
 import { detectTopics } from './topics/detector.js';
 import { loadWorkspaceContext, type WorkspaceContext } from './workspaceContext.js';
@@ -64,15 +66,17 @@ export async function loadPromptInputs(
     const { data } = await getServiceClient(config).from('workspaces').select('name').eq('id', workspaceId).maybeSingle();
     return ((data as { name?: string | null } | null)?.name || '').trim() || null;
   };
-  const [runtime, name, pages] = await Promise.all([
+  const [runtime, name, pages, platformLocales] = await Promise.all([
     loadAiAgentRuntimeConfig(config, workspaceId).catch(() => null),
     readName().catch(() => null),
     loadWorkspaceContext(config, workspaceId).catch(() => null),
+    getPlatformAllowedLocales(config),
   ]);
   const topics = detectTopics(message, runtime?.topics || []).detectedTopics;
   return {
     promptOptions: workspacePromptOptions({
-      settings, locale, inputLanguage: detectInputLanguage(message), name, pages, runtime, topicSlug: topics[0]?.slug || null,
+      settings, locale, name, pages, runtime, topicSlug: topics[0]?.slug || null,
+      inputLanguage: detectInputLanguage(message, { allowedLocales: visitorAllowList(settings.allowed_locales, platformLocales) }),
     }),
     topicMatched: topics.length > 0,
   };

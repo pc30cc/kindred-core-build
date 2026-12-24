@@ -3,7 +3,8 @@
  * «برچسب‌های ریال هم درست کن در سوپر ادمین»), rendered for real: AI Agent
  * Control's proactive charge tile and the Plans → Effective console's monthly
  * AI credit. The Iranian edition shows Toman (÷10) and takes Toman (×10 on
- * save); the International edition shows Rial as plain IRR, never Toman.
+ * save); the International edition shows and takes US dollars at the published
+ * rate, and plain IRR, named so, only without one: never Toman.
  */
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -24,7 +25,7 @@ const mocks = vi.hoisted(() => ({
   stats: {
     workspacesUsing: 1,
     counters: { shown: 0, cta_clicked: 0, conversation_started: 0 },
-    aiUsage: { costUsd: 1, chargeIrr: 12_345 },
+    aiUsage: { costUsd: 1, chargeIrr: 12_345 } as { costUsd: number; chargeIrr: number; chargeUsd?: number | null },
     last24h: { evaluated: 0, suppressed: 0 },
   },
 }));
@@ -103,6 +104,8 @@ vi.mock('@/components/ui/select', () => ({
 import AiAgentControlPage from '@/pages/admin/AiAgentControlPage';
 import AdminPlansPage from '@/pages/admin/PlansPage';
 import { __resetEditionForTests } from '@/lib/edition';
+import { adminSimpleBillingApi, type SimpleBillingSettings } from '@/lib/adminSimpleBillingApi';
+import { formatDate } from '@/lib/date';
 
 function wrap(node: ReactNode, locale: 'en' | 'fa' = 'en', path = '/') {
   return render(
@@ -135,7 +138,15 @@ describe('AI Agent Control: the proactive charge tile', () => {
     expect(document.body.textContent).not.toMatch(/ریال/);
   });
 
-  it('International edition: the Rial sum stays plain IRR, never Toman', async () => {
+  it('International edition: the charge in dollars, as the cost beside it', async () => {
+    localStorage.setItem('wy-edition', 'international');
+    mocks.stats.aiUsage.chargeUsd = 3.456;
+    wrap(<AiAgentControlPage />);
+    expect(await tileValue(en.admin.aiAgentControl.proactive.stats.charge)).toBe('$3.46');
+  });
+
+  it('International edition without a published rate: the Rial sum stays plain IRR, never Toman', async () => {
+    mocks.stats.aiUsage.chargeUsd = null;
     localStorage.setItem('wy-edition', 'international');
     wrap(<AiAgentControlPage />);
     expect(await tileValue(en.admin.aiAgentControl.proactive.stats.charge)).toBe('12,345 IRR');
@@ -171,5 +182,40 @@ describe('Plans → Effective console: the monthly AI credit (Iranian edition)',
     fireEvent.keyDown(field, { key: 'Enter' });
     await waitFor(() => expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(en.admin.plans.form.creditNotUnlimited));
     expect(mocks.setLimit).not.toHaveBeenCalled();
+  });
+});
+
+describe('Plans → Effective console: the monthly AI credit (International edition)', () => {
+  const settings = (ai_usd_rate: SimpleBillingSettings['ai_usd_rate']): SimpleBillingSettings => ({
+    edition: 'international', seller: {}, vat_percent: {}, receipt_prefix: 'R', vat_currencies: [], ai_currencies: [], ai_packs: {}, ai_usd_rate,
+  });
+  async function openConsole(rate: SimpleBillingSettings['ai_usd_rate']) {
+    localStorage.setItem('wy-edition', 'international');
+    vi.spyOn(adminSimpleBillingApi, 'getSettings').mockResolvedValue(settings(rate));
+    wrap(<AdminPlansPage />, 'en', '/?tab=effective');
+    fireEvent.change(await screen.findByTestId('select'), { target: { value: WORKSPACE_ID } });
+    return screen.findByTestId(`console-limit-${AI_KEY}`);
+  }
+
+  it('is shown and taken in dollars at the published rate, whose date it names', async () => {
+    const shown = await openConsole({ rate: 1_000_001, since: '2026-12-01T00:00:00Z' });
+    await waitFor(() => expect(shown.textContent).toBe('$5.00'));
+    expect(document.body.textContent).toContain(en.admin.plans.form.creditUsd.replace('{{date}}', formatDate('2026-12-01T00:00:00Z', undefined, 'en')));
+    const field = screen.getByLabelText(/\(USD\)$/) as HTMLInputElement;
+    expect(field.placeholder).toBe('5');
+    fireEvent.change(field, { target: { value: '7.50' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(mocks.setLimit).toHaveBeenCalledTimes(1));
+    expect(mocks.setLimit.mock.calls[0][0]).toMatchObject({ limitKey: AI_KEY, limitValue: 7_500_008 });
+  });
+
+  it('stays in Rial, and says so, without a published rate', async () => {
+    const shown = await openConsole(null);
+    expect(await screen.findByText((text) => text.includes(en.admin.plans.form.creditNoRate))).toBeInTheDocument();
+    expect(shown.textContent).toBe('5,000,005 IRR');
+    const field = screen.getByLabelText(/\(IRR\)$/) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: '6000000' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(mocks.setLimit.mock.calls[0]?.[0]).toMatchObject({ limitValue: 6_000_000 }));
   });
 });

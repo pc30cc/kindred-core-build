@@ -135,9 +135,8 @@ describe('P8 — Persian colloquial chat-widget replies (must be fa)', () => {
 });
 
 describe('P9 — Turkish / English regression (no change expected)', () => {
-  it('Turkish diacritic text still resolves tr/en as before', () => {
-    const d = detect('Merhaba nasılsın');
-    expect(['tr', 'en']).toContain(d.language);
+  it('Turkish text resolves tr', () => {
+    expect(detect('Merhaba nasılsın').language).toBe('tr');
   });
   it('English plain text still resolves en', () => {
     expect(detectInputLanguage('Hello how are you')).toBe('en');

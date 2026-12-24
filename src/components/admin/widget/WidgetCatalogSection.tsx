@@ -17,6 +17,7 @@ import { AlertTriangle, ArrowDown, ArrowUp, Eye, LayoutTemplate, Loader2, Rotate
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { toast } from '@/hooks/use-toast';
+import { useBrandingContext } from '@/features/branding/BrandingContext';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { contentLocaleFor } from '@/lib/region';
 import { Badge } from '@/components/ui/badge';
@@ -100,7 +101,11 @@ function draftOf(data: AdminWidgetCatalog): Draft {
 
 const PREVIEW_VIEWS: PreviewView[] = ['home', 'list', 'chat', 'kb'];
 
-export function WidgetCatalogSection() {
+export function WidgetCatalogSection({ poweredByBrand }: {
+  /** The brand label of the "Powered by" tab, when one is set. */
+  poweredByBrand?: string | null;
+} = {}) {
+  const { platformName } = useBrandingContext();
   const { t, locale } = useTranslation();
   const tk = (key: string, params?: Record<string, string | number>) => t(key as TranslationKey, params);
   const uiLocale: ChatTemplateLocale = (CHAT_TEMPLATE_LOCALES as readonly string[]).includes(locale) ? (locale as ChatTemplateLocale) : 'en';
@@ -116,6 +121,9 @@ export function WidgetCatalogSection() {
   // be English or Turkish on WebYar while its widget stays Persian
   // (shared/panelLanguages.ts). Names above stay in the dashboard's language.
   const { allowedLocales } = usePlatformRegion();
+  const creditBrand = poweredByBrand?.trim() || platformName?.trim() || t('widgetPage.preview.brandFallback');
+  // As visitors see it: the platform's name, never this preview's stand-in for a workspace.
+  const credit = useMemo(() => ({ text: '', brand: creditBrand, url: null }), [creditBrand]);
   const previewLocale = contentLocaleFor(uiLocale, allowedLocales) as ChatTemplateLocale;
   // Stable, so the preview frame is not rebuilt on every render of the page.
   const previewSettings = useMemo(() => ({ locale: previewLocale, widget_language: previewLocale }), [previewLocale]);
@@ -421,7 +429,8 @@ export function WidgetCatalogSection() {
                 <WidgetLivePreview
                   settings={previewSettings}
                   workspaceName={t('widgetPage.preview.brandFallback')}
-                  platformName={t('widgetPage.preview.brandFallback')}
+                  platformName={creditBrand}
+                  poweredBy={credit}
                   view={previewView}
                   onViewChange={setPreviewView}
                   templateId={previewed.id}

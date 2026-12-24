@@ -6,7 +6,8 @@
  * data (server/routes/onboarding.ts), never from a click here.
  *
  * It folds into a pill ("Setup · 2 of 4"), remembered per workspace on this
- * browser. It is never drawn over a conversation screen (the Inbox, email,
+ * browser: it starts as the pill on a phone, and folds when one of its steps is
+ * followed, so it never lies over the page it led to. It is never drawn over a conversation screen (the Inbox, email,
  * team chat, visitors: OnboardingExperience), where the corner is the
  * composer's, and it stands above the panel's own bars at the bottom (the
  * e-mail and phone verification notices, a page's save bar marked
@@ -37,6 +38,8 @@ const BOTTOM_BARS = '[data-shell="notice"], [data-bottom-bar]';
 /** A bar this close to the bottom (or closer) is along it (a phone's bars sit above its bottom menu). */
 const BOTTOM_REACH = 160;
 const GAP_ABOVE_BARS = 12;
+/** Under this width (the shell's phone layout) the open card covers most of the page. */
+const NARROW = 768;
 
 /** How far from the window's bottom the highest of those bars reaches (0: none shows). */
 function barsHeight(): number {
@@ -105,7 +108,7 @@ export function SetupChecklist({
 }) {
   const { t, locale } = useTranslation();
   const navigate = useNavigate();
-  const [folded, setFolded] = useState<boolean>(() => readFolded(workspaceId) ?? false);
+  const [folded, setFolded] = useState<boolean>(() => readFolded(workspaceId) ?? window.innerWidth < NARROW);
   const done = items.filter((i) => steps[i]).length;
   const total = items.length;
   const allDone = total > 0 && done === total;
@@ -247,7 +250,10 @@ export function SetupChecklist({
                       type="button"
                       size="sm"
                       className="mt-2.5 h-8 rounded-lg"
-                      onClick={() => navigate(wsPath(ITEM_PATH[item]))}
+                      onClick={() => {
+                        fold(true);
+                        navigate(wsPath(ITEM_PATH[item]));
+                      }}
                       data-onboarding-action={`checklist-${item}`}
                     >
                       {t(`onboarding.checklist.items.${item}.cta`)}

@@ -21,7 +21,8 @@ import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { isConversationSpam } from '../spamGuard.js';
 import { isAiAgentMessage, isHumanOperatorMessage } from '../handoffState.js';
-import { detectInputLanguageDetailed } from '../language.js';
+import { detectInputLanguage } from '../language.js';
+import { getPlatformAllowedLocales } from '../../platformRegion.js';
 import { normalizeQuestion } from './normalize.js';
 import { isAnswerLearnable, isQuestionLearnable } from './safety.js';
 import { cutText } from '../../../../shared/cutText.js';
@@ -176,7 +177,7 @@ export async function generatePendingCandidates(
       }
     }
 
-    const detected = detectInputLanguageDetailed(question).language;
+    const detected = detectInputLanguage(question, { allowedLocales: await getPlatformAllowedLocales(config) });
     const locale = detected !== 'unknown' ? detected : null;
     const pageCtx = run?.metadata?.page_context || null;
     const selectedSources = run?.metadata?.retrieval?.selected_sources

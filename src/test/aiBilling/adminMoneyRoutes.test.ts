@@ -14,6 +14,7 @@ import express from 'express';
 type Row = Record<string, any>;
 let tables: Record<string, Row[]> = {};
 let rpcError = '';
+let edition = 'iran';
 const rpc = vi.fn(async (_fn: string, _args: Row) => (rpcError ? { data: null, error: { message: rpcError } } : { data: 'id-1', error: null }));
 
 function from(table: string) {
@@ -47,7 +48,7 @@ vi.mock('../../../server/lib/workspaceAuth.js', async (original) => ({
 }));
 vi.mock('../../../server/services/billing/edition.js', async (original) => ({
   ...(await original<Record<string, unknown>>()),
-  getPlatformEdition: async () => 'iran',
+  getPlatformEdition: async () => edition,
 }));
 
 let server: http.Server;
@@ -62,6 +63,7 @@ afterAll(() => new Promise((r) => server.close(r)));
 beforeEach(() => {
   tables = {};
   rpcError = '';
+  edition = 'iran';
   rpc.mockClear();
 });
 
@@ -133,6 +135,15 @@ describe('a typed price', () => {
     expect(rpc).not.toHaveBeenCalled();
     expect((await call('/pricing/exchange-rates', { from: 'IRR', to: 'USD', rate: 0.0000005 })).status).toBe(200);
     expect(rpc.mock.calls.at(-1)?.[1]).toMatchObject({ p_rate: '0.0000005' });
+  });
+
+  it('the international edition publishes USD→IRR too, the AI credit\'s own scale, and no other rate in Rial', async () => {
+    edition = 'international';
+    expect((await call('/pricing/exchange-rates', { from: 'USD', to: 'IRR', rate: '1300000' })).status).toBe(200);
+    expect(rpc.mock.calls.at(-1)?.[1]).toMatchObject({ p_from: 'USD', p_to: 'IRR', p_rate: '1300000' });
+    rpc.mockClear();
+    expect(await call('/pricing/exchange-rates', { from: 'IRR', to: 'USD', rate: 1 })).toEqual({ status: 400, body: { error: 'CURRENCY_NOT_AVAILABLE_IN_EDITION' } });
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it('a multiplier is a positive number, else 400', async () => {

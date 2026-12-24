@@ -28,6 +28,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { toast } from '@/hooks/use-toast';
 import { Check, Trash2, X, FlaskConical } from 'lucide-react';
 import { isolate, useTestRunLabels, type TestRunLabels } from './testRunLabels';
+import { parseMinConfidence } from './minConfidence';
 import { pickErrorText } from './apiErrorCode';
 import { regressionFailureReason, splitFailureReasons } from './regressionReasons';
 
@@ -336,6 +337,11 @@ export default function SuggestedTestsPage() {
               disabled={!form?.name || !form?.input_message || acceptMut.isPending}
               onClick={() => {
                 if (!form) return;
+                const minConfidence = parseMinConfidence(form.min_confidence);
+                if (minConfidence === undefined) {
+                  toast({ title: t('aiAgent.routing.toast.invalidConfidence'), description: t('aiAgent.routing.toast.invalidConfidenceHint'), variant: 'destructive' });
+                  return;
+                }
                 const overrides: Partial<SuggestedTestCase> = {
                   name: form.name,
                   input_message: form.input_message,
@@ -343,7 +349,7 @@ export default function SuggestedTestsPage() {
                   expected_source_type: form.expected_source_type || null,
                   expected_contains: form.expected_contains.split('\n').map((s) => s.trim()).filter(Boolean),
                   expected_not_contains: form.expected_not_contains.split('\n').map((s) => s.trim()).filter(Boolean),
-                  min_confidence: form.min_confidence ? Number(form.min_confidence) : null,
+                  min_confidence: minConfidence,
                 };
                 acceptMut.mutate({ id: form.id, overrides });
               }}

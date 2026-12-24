@@ -46,6 +46,11 @@ const AUTH: Record<string, TranslationKey> = {
 const LAST_ERROR: Record<string, TranslationKey> = {
   validation_failed: 'aiAgent.integrations.lastError.validation_failed',
 };
+// The checks of a server's test (POST /api/ai-agent/tool-servers/:id/test), as what to do when one fails.
+const CHECK: Record<string, TranslationKey> = {
+  endpoint_url: 'aiAgent.integrations.check.endpoint_url',
+  auth_config: 'aiAgent.integrations.check.auth_config',
+};
 const ERROR: Record<string, TranslationKey> = {
   owner_or_admin_required: 'aiAgent.integrations.error.owner_or_admin_required',
   high_risk_confirmation_required: 'aiAgent.integrations.error.high_risk_confirmation_required',
@@ -309,14 +314,14 @@ function ToolRow({ tool, defaultDescription, onToggle, onDelete }: { tool: ToolR
   );
 }
 
+/** Adds a server without authentication only: there is no place yet to give and keep a server's key. */
 function NewServerForm({ onCreate }: { onCreate: (input: NewServerInput) => Promise<unknown> }) {
   const { t } = useTranslation();
   const { busy, submit } = useAddForm();
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
-  const [auth, setAuth] = useState<'none' | 'bearer' | 'api_key'>('none');
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-[1fr_2fr_140px_auto] gap-2 items-end">
+    <div className="grid grid-cols-1 sm:grid-cols-[1fr_2fr_auto] gap-2 items-end">
       <div>
         <Label className="text-xs">{t('aiAgent.integrations.form.name')}</Label>
         <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('aiAgent.integrations.form.namePlaceholder')} />
@@ -325,18 +330,7 @@ function NewServerForm({ onCreate }: { onCreate: (input: NewServerInput) => Prom
         <Label className="text-xs">{t('aiAgent.integrations.form.endpoint')}</Label>
         <Input dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://mcp.example.com" />
       </div>
-      <div>
-        <Label className="text-xs">{t('aiAgent.integrations.form.auth')}</Label>
-        <Select value={auth} onValueChange={(v) => setAuth(v as typeof auth)}>
-          <SelectTrigger><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="none">{t('aiAgent.integrations.form.authNone')}</SelectItem>
-            <SelectItem value="bearer">{t('aiAgent.integrations.form.authBearer')}</SelectItem>
-            <SelectItem value="api_key">{t('aiAgent.integrations.form.authApiKey')}</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-      <Button disabled={!name || !url || busy} onClick={() => submit(() => onCreate({ name, endpoint_url: url, auth_type: auth }), () => { setName(''); setUrl(''); setAuth('none'); })}>{t('aiAgent.integrations.form.add')}</Button>
+      <Button disabled={!name || !url || busy} onClick={() => submit(() => onCreate({ name, endpoint_url: url, auth_type: 'none' }), () => { setName(''); setUrl(''); })}>{t('aiAgent.integrations.form.add')}</Button>
     </div>
   );
 }
@@ -349,10 +343,12 @@ function ServerRow({ server, onChange }: { server: ToolServerRecord; onChange: (
     setTesting(true);
     try {
       const r = await aiAgentApi.testToolServer(server.id);
+      const failed = (r.validations ?? []).filter((v) => !v.ok).map((v) => codeLabel(t, CHECK, v.key));
       toast({
         title: r.ok ? t('aiAgent.integrations.server.testPassed') : t('aiAgent.integrations.server.testFailed'),
-        // The server's note while tools cannot run, in the panel's language.
-        description: r.runtimeExecutionEnabled ? r.message : t('aiAgent.integrations.server.runtimeOff'),
+        // What failed; else the server's note while tools cannot run, in the panel's language.
+        description: failed.length > 0 ? failed.join(' ')
+          : r.runtimeExecutionEnabled ? r.message : t('aiAgent.integrations.server.runtimeOff'),
         variant: r.ok ? 'default' : 'destructive',
       });
       onChange();

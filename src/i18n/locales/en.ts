@@ -9082,7 +9082,7 @@ const en = {
       },
       mcp: {
         title: 'MCP servers',
-        desc: 'Register external Model Context Protocol servers. Validation only — no execution.',
+        desc: 'Register external Model Context Protocol servers. Validation only — no execution. Servers that need a key cannot be added yet.',
         empty: 'No MCP servers configured.',
       },
       webhook: {
@@ -9106,10 +9106,6 @@ const en = {
         name: 'Name',
         namePlaceholder: 'My MCP server',
         endpoint: 'Endpoint URL',
-        auth: 'Auth',
-        authNone: 'None',
-        authBearer: 'Bearer',
-        authApiKey: 'API key',
         add: 'Add',
         toolName: 'Tool name',
         webhookUrl: 'Webhook URL',
@@ -9148,6 +9144,10 @@ const en = {
         basic: 'basic',
         api_key: 'api_key',
         oauth: 'oauth',
+      },
+      check: {
+        endpoint_url: 'Enter a full address, e.g. https://mcp.example.com.',
+        auth_config: 'This server needs a key, and keys cannot be saved yet. Remove it, or add it again without authentication.',
       },
       lastError: {
         validation_failed: 'validation_failed',
@@ -10040,6 +10040,7 @@ const en = {
       retrySync: 'Retry sync',
       recentSyncLogs: 'Recent sync logs',
       noLogsYet: 'No logs yet.',
+      logsFailed: 'Could not load the sync logs.',
       pagesFound: 'pages {{n}}',
       chunksCreated: 'chunks {{n}}',
       errorsCount: 'errors {{n}}',

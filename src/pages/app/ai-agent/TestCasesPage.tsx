@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/hooks/use-toast';
 import { Play, Plus, Trash2, Pencil, Sparkles, ChevronDown, ChevronRight } from 'lucide-react';
+import { parseMinConfidence } from './minConfidence';
 import { isolate, useTestRunLabels, type TestRunLabels } from './testRunLabels';
 
 const BEHAVIORS = ['answer','no_answer','handoff','clarification'] as const;
@@ -74,7 +75,7 @@ function formFromCase(c: TestCase): FormState {
   };
 }
 
-function formToPayload(f: FormState): Partial<TestCase> {
+function formToPayload(f: FormState, minConfidence: number | null): Partial<TestCase> {
   const splitLines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
   const pc: Record<string, string> = {};
   if (f.page_currentPageUrl) pc.currentPageUrl = f.page_currentPageUrl;
@@ -91,7 +92,7 @@ function formToPayload(f: FormState): Partial<TestCase> {
     expected_source_id: f.expected_source_id || null,
     expected_contains: splitLines(f.expected_contains),
     expected_not_contains: splitLines(f.expected_not_contains),
-    min_confidence: f.min_confidence ? Number(f.min_confidence) : null,
+    min_confidence: minConfidence,
     enabled: f.enabled,
   };
 }
@@ -147,13 +148,21 @@ export default function TestCasesPage() {
   };
 
   const saveMut = useMutation({
-    mutationFn: async (f: FormState) => {
-      if (f.id) return aiAgentApi.updateTestCase(f.id, formToPayload(f));
-      return aiAgentApi.createTestCase(wsId!, formToPayload(f));
+    mutationFn: async ({ id, payload }: { id?: string; payload: Partial<TestCase> }) => {
+      if (id) return aiAgentApi.updateTestCase(id, payload);
+      return aiAgentApi.createTestCase(wsId!, payload);
     },
     onSuccess: () => { setForm(null); invalidateAll(); toast({ title: t('aiAgent.adv.testCases.toast.saved') }); },
     onError: (e: unknown) => toast({ title: t('aiAgent.adv.testCases.toast.saveFailed'), description: labels.error(e), variant: 'destructive' }),
   });
+  const save = (f: FormState) => {
+    const minConfidence = parseMinConfidence(f.min_confidence);
+    if (minConfidence === undefined) {
+      toast({ title: t('aiAgent.routing.toast.invalidConfidence'), description: t('aiAgent.routing.toast.invalidConfidenceHint'), variant: 'destructive' });
+      return;
+    }
+    saveMut.mutate({ id: f.id, payload: formToPayload(f, minConfidence) });
+  };
   const deleteMut = useMutation({
     mutationFn: (id: string) => aiAgentApi.deleteTestCase(id),
     onSuccess: () => { invalidateAll(); toast({ title: t('aiAgent.adv.testCases.toast.deleted') }); },
@@ -429,7 +438,7 @@ export default function TestCasesPage() {
           )}
           <DialogFooter>
             <Button variant="ghost" onClick={() => setForm(null)}>{t('aiAgent.adv.testCases.form.cancel')}</Button>
-            <Button onClick={() => form && saveMut.mutate(form)} disabled={!form?.name || !form?.input_message || saveMut.isPending}>
+            <Button onClick={() => form && save(form)} disabled={!form?.name || !form?.input_message || saveMut.isPending}>
               {saveMut.isPending ? t('aiAgent.adv.testCases.form.saving') : t('aiAgent.adv.testCases.form.save')}
             </Button>
           </DialogFooter>

@@ -2,7 +2,8 @@
  * The AI section's pages: a list or a setting that could not be read is said
  * and read again on request, never drawn as an empty one, as zeros or as the
  * defaults; and an action the server refused says so. Also what the pages read
- * and send: run topics, a cancelled reason, the days of a filter.
+ * and send: run topics, a cancelled reason, the days of a filter, topic
+ * keywords and a minimum confidence as they are typed.
  */
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -188,6 +189,25 @@ describe('an action the server refused', () => {
       await refused(A.integrations.toast.failed);
     });
 
+    it('a server is added without a key, and a test that failed says what to do', async () => {
+      tools();
+      api.answers.createToolServer = () => ({ item: {} });
+      api.answers.testToolServer = () => ({
+        ok: false, runtimeExecutionEnabled: false, message: '',
+        validations: [{ key: 'name', ok: true }, { key: 'endpoint_url', ok: true }, { key: 'auth_config', ok: false }],
+      });
+      await open('IntegrationsPage');
+      await screen.findByText('My MCP');
+      expect(screen.getAllByRole('combobox')).toHaveLength(1); // the webhook's risk; no choice of a key nobody can give
+      fireEvent.change(screen.getByPlaceholderText(A.integrations.form.namePlaceholder), { target: { value: 'mine' } });
+      fireEvent.change(screen.getByPlaceholderText('https://mcp.example.com'), { target: { value: 'https://a.example' } });
+      fireEvent.click(screen.getAllByRole('button', { name: A.integrations.form.add })[0]);
+      await waitFor(() => expect(api.sent.find((c) => c.name === 'createToolServer')?.args[0]).toMatchObject({ auth_type: 'none' }));
+      await click(A.integrations.server.test.replace('{{name}}', 'My MCP'));
+      await refused(A.integrations.server.testFailed);
+      expect(toastSpy.mock.calls.at(-1)?.[0].description).toBe(A.integrations.check.auth_config);
+    });
+
     it('the default tools: how many were added and how many were not', async () => {
       const tool = (name: string) => ({ name, description: name, risk_level: 'low' });
       tools({ defaultInternalTools: [tool('a'), tool('b'), tool('c')] });
@@ -236,6 +256,38 @@ describe('what a page reads and sends', () => {
     await open('AnalyticsPage');
     expect((await screen.findByText('Billing')).parentElement!.textContent).toBe('Billing2');
     expect(screen.getByText('Refund').parentElement!.textContent).toBe('Refund1');
+  });
+
+  it("a topic's keywords are set apart by the Persian comma too", async () => {
+    api.answers.listTopics = () => ({ items: [] });
+    api.answers.createTopic = () => ({ item: {} });
+    await open('TopicsPage');
+    fireEvent.click((await screen.findAllByRole('button', { name: A.topics.addTopic }))[0]);
+    fireEvent.change(await screen.findByPlaceholderText(A.topics.dialog.namePlaceholder), { target: { value: 'قیمت' } });
+    fireEvent.change(screen.getByPlaceholderText(A.topics.dialog.keywordsPlaceholder), { target: { value: 'قیمت، هزینه؛ price' } });
+    fireEvent.click(screen.getByRole('button', { name: A.topics.dialog.createTopic }));
+    await waitFor(() => expect(api.sent.find((c) => c.name === 'createTopic')?.args[0]).toMatchObject({ keywords: ['قیمت', 'هزینه', 'price'] }));
+  });
+
+  it.each<[string, string, string, string, string, () => void]>([
+    ['TestCasesPage', A.adv.testCases.actions.edit, 'tc-min-confidence', A.adv.testCases.form.save, 'updateTestCase',
+      () => { api.answers.listTestCases = () => ({ items: [CASE] }); }],
+    ['SuggestedTestsPage', A.adv.suggested.actions.accept, 'suggested-min-confidence', A.adv.suggested.dialog.save, 'acceptSuggestedTestCase',
+      () => { api.answers.listSuggestedTestCases = () => ({ items: [SUGGESTION], counts: null }); }],
+  ])('%s: a minimum confidence is kept as typed in any digits, and never dropped', async (name, edit, field, save, call, answer) => {
+    answer();
+    await open(name);
+    fireEvent.click(await screen.findByRole('button', { name: edit }));
+    const type = (value: string) => {
+      fireEvent.change(document.getElementById(field)!, { target: { value } });
+      fireEvent.click(screen.getByRole('button', { name: save }));
+    };
+    await waitFor(() => expect(document.getElementById(field)).not.toBeNull());
+    type('60');
+    expect(toastSpy).toHaveBeenLastCalledWith(expect.objectContaining({ title: A.routing.toast.invalidConfidence, variant: 'destructive' }));
+    expect(api.calls).not.toContain(call);
+    type('۰٫۶');
+    await waitFor(() => expect(JSON.stringify(api.sent.find((c) => c.name === call)?.args)).toContain('"min_confidence":0.6'));
   });
 
   it('Cancel in the reason prompt rejects nothing', async () => {

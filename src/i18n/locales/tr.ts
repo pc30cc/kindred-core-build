@@ -9065,7 +9065,7 @@ const tr: TranslationKeys = {
       },
       mcp: {
         title: 'MCP sunucuları',
-        desc: 'Harici hizmetleri MCP standardıyla asistana bağlayın. Şimdilik yalnızca ayarlar doğrulanır, hiçbir şey çalıştırılmaz.',
+        desc: 'Harici hizmetleri MCP standardıyla asistana bağlayın. Şimdilik yalnızca ayarlar doğrulanır, hiçbir şey çalıştırılmaz. Anahtar isteyen sunucular henüz eklenemez.',
         empty: 'Henüz MCP sunucusu eklenmedi.',
       },
       webhook: {
@@ -9089,10 +9089,6 @@ const tr: TranslationKeys = {
         name: 'Ad',
         namePlaceholder: 'MCP sunucum',
         endpoint: 'Sunucu adresi',
-        auth: 'Kimlik doğrulama',
-        authNone: 'Yok',
-        authBearer: 'Bearer belirteci',
-        authApiKey: 'API anahtarı',
         add: 'Ekle',
         toolName: 'Araç adı',
         webhookUrl: 'Webhook adresi',
@@ -9131,6 +9127,10 @@ const tr: TranslationKeys = {
         basic: 'Kullanıcı adı ve parola',
         api_key: 'API anahtarı',
         oauth: 'OAuth',
+      },
+      check: {
+        endpoint_url: 'Adresi tam yazın, ör. https://mcp.example.com.',
+        auth_config: 'Bu sunucu bir anahtar istiyor ve anahtarlar henüz kaydedilemiyor. Sunucuyu kaldırın ya da kimlik doğrulaması olmadan yeniden ekleyin.',
       },
       lastError: {
         validation_failed: 'Son kontrol başarısız oldu; adresi ve kimlik doğrulamayı kontrol edin.',
@@ -10023,6 +10023,7 @@ const tr: TranslationKeys = {
       retrySync: 'Senkronizasyonu yeniden dene',
       recentSyncLogs: 'Son senkronizasyon günlükleri',
       noLogsYet: 'Henüz günlük yok.',
+      logsFailed: 'Senkronizasyon günlükleri yüklenemedi.',
       pagesFound: 'sayfa {{n}}',
       chunksCreated: 'parça {{n}}',
       errorsCount: 'hata {{n}}',

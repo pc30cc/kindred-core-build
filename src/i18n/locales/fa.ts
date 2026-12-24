@@ -9063,7 +9063,7 @@ const fa: TranslationKeys = {
       },
       mcp: {
         title: 'سرورهای MCP',
-        desc: 'سرویس‌های بیرونی را با استاندارد MCP به دستیار هوشمند وصل کنید. فعلاً فقط درستی تنظیمات بررسی می‌شود و چیزی اجرا نمی‌شود.',
+        desc: 'سرویس‌های بیرونی را با استاندارد MCP به دستیار هوشمند وصل کنید. فعلاً فقط درستی تنظیمات بررسی می‌شود و چیزی اجرا نمی‌شود. سروری که کلید می‌خواهد هنوز قابل افزودن نیست.',
         empty: 'هنوز هیچ سرور MCP اضافه نکرده‌اید.',
       },
       webhook: {
@@ -9087,10 +9087,6 @@ const fa: TranslationKeys = {
         name: 'نام',
         namePlaceholder: 'سرور MCP من',
         endpoint: 'آدرس سرور',
-        auth: 'احراز هویت',
-        authNone: 'ندارد',
-        authBearer: 'توکن دسترسی',
-        authApiKey: 'کلید API',
         add: 'افزودن',
         toolName: 'نام ابزار',
         webhookUrl: 'آدرس وب‌هوک',
@@ -9129,6 +9125,10 @@ const fa: TranslationKeys = {
         basic: 'نام کاربری و رمز عبور',
         api_key: 'کلید API',
         oauth: 'ورود با OAuth',
+      },
+      check: {
+        endpoint_url: 'آدرس را کامل بنویسید، مثلاً https://mcp.example.com.',
+        auth_config: 'این سرور کلید می‌خواهد و فعلاً نمی‌شود کلیدی ذخیره کرد. آن را حذف کنید یا بدون احراز هویت دوباره اضافه کنید.',
       },
       lastError: {
         validation_failed: 'آخرین بررسی ناموفق بود؛ آدرس و احراز هویت را بررسی کنید.',
@@ -10021,6 +10021,7 @@ const fa: TranslationKeys = {
       retrySync: 'تلاش مجدد',
       recentSyncLogs: 'گزارش‌های اخیر همگام‌سازی',
       noLogsYet: 'هنوز گزارشی وجود ندارد.',
+      logsFailed: 'گزارش‌های همگام‌سازی بارگذاری نشد.',
       pagesFound: 'صفحه {{n}}',
       chunksCreated: 'تکه {{n}}',
       errorsCount: 'خطا {{n}}',

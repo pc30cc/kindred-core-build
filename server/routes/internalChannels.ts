@@ -22,6 +22,7 @@ import { serverConfigOf } from '../lib/workspaceAuth.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import {
+  correctRoundedAccountId,
   getIntegrationById,
   getIntegrationByPublicId,
   updateIntegration,
@@ -68,6 +69,7 @@ import {
   verifyMetaSignature,
   warnUnverifiedMetaWebhook,
 } from '../services/channels/metaSignature.js';
+import { ownMetaWebhook, warnSkippedMetaAccount } from '../services/channels/metaAccount.js';
 import { botProvider } from '../../shared/channels/botProviders.js';
 import { handleTelegramCallbackQuery } from '../services/channels/telegram/runtime.js';
 import { getPlatformAllowedLocales } from '../services/platformRegion.js';
@@ -78,6 +80,7 @@ import { notifyEmailMessage } from '../services/push/index.js';
 import { scheduleYahooMailboxChanged } from '../services/email/yahooChangeNotifier.js';
 import { isComposeAttachmentKey, isOwnLegacyEmailAttachmentKey } from '../services/email/inbox.js';
 import { checkStorageUpload, isProviderStopped } from '../services/billing/planStops.js';
+import { cutText } from '../../shared/cutText.js';
 
 export const internalChannelsRouter = Router();
 
@@ -203,6 +206,14 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
       return res.status(200).json({ accepted: false, reason: 'plan_locked' });
     }
 
+    // Every number of a Meta app posts to its one callback URL: only what is
+    // addressed to the connected one is this channel's.
+    if (isMetaSignedDialect(dialect)) {
+      const own = ownMetaWebhook(dialect, body, integration.external_account_id);
+      if (own.skipped) warnSkippedMetaAccount(integration.id, parsed.data.provider);
+      body = own.body;
+    }
+
     // Protocol translation happens ONCE, here: WhatsApp Cloud batches several
     // messages (plus non-conversational delivery statuses) into one webhook
     // body, so it expands into zero or more bot-shaped updates. Every other
@@ -219,6 +230,7 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
     // receipts, not customer content: they must never enter the inbound job
     // pipeline (no conversation resume, no unread, no AI routing). Handled
     // inline because Core owns the write and no provider call is needed.
+    let receiptsNotSaved: unknown = null;
     if (dialect === 'whatsapp-cloud') {
       const statuses = extractWhatsAppDeliveryStatuses(body);
       if (statuses.length) {
@@ -227,7 +239,7 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
           workspaceId: integration.workspace_id,
           integrationId: integration.id,
           statuses,
-        });
+        }).catch((err: unknown) => { receiptsNotSaved = err ?? new Error('delivery receipts not saved'); });
       }
     }
 
@@ -247,6 +259,11 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
     if (updates.length) {
       await updateIntegration(config, integration.id, { last_inbound_at: new Date().toISOString() });
     }
+
+    // The customer's messages are safe by now. A receipt the database did not
+    // take is not: answered with an error, Meta sends the body again. What was
+    // saved is left as it is then (a known message, a repeated receipt).
+    if (receiptsNotSaved) throw receiptsNotSaved;
 
     res.status(202).json({ status: 'queued' });
 
@@ -347,6 +364,7 @@ internalChannelsRouter.post('/x/reschedule-poll', async (req: Request, res) => {
       },
       availableAt: new Date(Date.now() + (parsed.data.delay_ms ?? 60_000)),
     });
+    await correctRoundedAccountId(config, parsed.data.integration_id, parsed.data.self_user_id);
     res.json({ ok: true, ...(enqueued ? {} : { already_scheduled: true }) });
   } catch (err) {
     console.error('[internal-channels] x reschedule-poll failed:', err instanceof Error ? err.message : err);
@@ -512,7 +530,7 @@ function notifyNewEmail(
     messageId,
     from: data.message.from_address ?? null,
     subject: data.subject ?? null,
-    snippet: data.message.snippet ?? data.message.text_body?.slice(0, 300) ?? null,
+    snippet: data.message.snippet ?? (data.message.text_body ? cutText(data.message.text_body, 300) : null),
     provider,
   });
 }
@@ -919,6 +937,7 @@ const yahooUpsertSchema = z.object({
     in_reply_to: z.string().nullable().optional(),
     references: z.array(z.string()).optional(),
     from_address: z.string().min(1),
+    reply_to_addresses: z.array(z.string()).optional(),
     to_addresses: z.array(z.string()).optional(),
     cc_addresses: z.array(z.string()).optional(),
     bcc_addresses: z.array(z.string()).optional(),
@@ -1014,7 +1033,8 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
         .eq('id', threadId);
     }
 
-    const { data: inserted, error: insertError } = await sb
+    const replyTo = (data.message.reply_to_addresses ?? []).map((email) => ({ email }));
+    const insertMessage = (extra: { reply_to_addresses?: Array<{ email: string }> }) => sb
       .from('email_messages')
       .insert({
         thread_id: threadId,
@@ -1024,6 +1044,7 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
         message_references: data.message.references ?? [],
         direction: 'inbound',
         from_address: data.message.from_address,
+        ...extra,
         to_addresses: (data.message.to_addresses ?? []).map((email) => ({ email })),
         cc_addresses: (data.message.cc_addresses ?? []).map((email) => ({ email })),
         bcc_addresses: (data.message.bcc_addresses ?? []).map((email) => ({ email })),
@@ -1036,6 +1057,11 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
       })
       .select('id')
       .single();
+    let { data: inserted, error: insertError } = await insertMessage(replyTo.length ? { reply_to_addresses: replyTo } : {});
+    // A database without migration 383 keeps the mail, without its Reply-To.
+    if (insertError && insertError.code !== '23505' && /reply_to_addresses/.test(insertError.message ?? '')) {
+      ({ data: inserted, error: insertError } = await insertMessage({}));
+    }
 
     if (insertError) {
       if (insertError.code === '23505') {
@@ -1158,6 +1184,37 @@ internalChannelsRouter.post('/yahoo/poll-checkpoint', async (req: Request, res) 
   } catch (err) {
     console.error('[internal-channels] yahoo poll-checkpoint failed:', err);
     res.status(500).json({ error: 'yahoo_checkpoint_failed' });
+  }
+});
+
+/**
+ * POST /yahoo/grant-revoked — Yahoo no longer honours the mailbox's grant (the
+ * member took it back, or changed the password). The mailbox is marked
+ * errored, as Gmail's is, so the panel asks for a reconnect, which seeds a new
+ * poll loop; the Worker ends the old one. Optional for the Worker: with a Core
+ * that does not have it, polling goes on.
+ */
+const yahooGrantRevokedSchema = z.object({ integration_id: z.string().uuid(), workspace_id: z.string().uuid() });
+internalChannelsRouter.post('/yahoo/grant-revoked', async (req: Request, res) => {
+  const parsed = yahooGrantRevokedSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'invalid_payload' });
+  try {
+    const config = serverConfigOf(req);
+    const integration = await getIntegrationById(config, parsed.data.integration_id);
+    if (!integration || integration.workspace_id !== parsed.data.workspace_id || integration.provider !== 'yahoo') {
+      return res.status(404).json({ error: 'unknown_integration' });
+    }
+    if (integration.status !== 'disconnected') {
+      await updateIntegration(config, integration.id, {
+        status: 'error',
+        last_error_code: 'yahoo_token_revoked',
+        last_error_at: new Date().toISOString(),
+      });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[internal-channels] yahoo grant-revoked failed:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'yahoo_grant_revoked_failed' });
   }
 });
 
@@ -1370,7 +1427,12 @@ internalChannelsRouter.post('/connect-preflight', async (req: Request, res) => {
       operationId: parsed.data.operation_id,
       botId: String(parsed.data.bot_id),
     });
-    res.json({ webhook_url: result.webhookUrl, secret_token: result.secretToken, has_previous_token: result.hasPreviousToken });
+    res.json({
+      webhook_url: result.webhookUrl,
+      secret_token: result.secretToken,
+      has_previous_token: result.hasPreviousToken,
+      open_disconnect_id: result.openDisconnectId,
+    });
   } catch (err) {
     if (err instanceof TelegramConnectError) {
       const conflict = err.code === 'duplicate_bot' || err.code === 'different_bot_requires_disconnect';
@@ -1471,14 +1533,14 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
       await applyOperationFailure(config, operation, {
         errorCode: parsed.data.error_code || 'provider_operation_failed',
         errorMessage: parsed.data.error_message,
-      });
+      }, Array.isArray(payload.outcomes) ? payload.outcomes as TelegramMediaOutcome[] : []);
       return res.json({ ok: true });
     }
 
     switch (operation.operation) {
       case 'connect': {
         const outcome = await applyConnectSuccess(config, operation, {
-          botId: Number(payload.bot_id),
+          botId: String(payload.bot_id ?? ''),
           username: payload.username ?? null,
           firstName: payload.first_name ?? null,
           webhookUrl: String(payload.webhook_url ?? ''),
@@ -1549,6 +1611,7 @@ async function applyOperationFailure(
   config: ServerConfig,
   operation: ProviderOperation,
   failure: { errorCode: string; errorMessage?: string },
+  settledFiles: TelegramMediaOutcome[],
 ): Promise<void> {
   switch (operation.operation) {
     case 'connect':
@@ -1570,13 +1633,34 @@ async function applyOperationFailure(
         errorMessage: failure.errorMessage ?? null,
       });
       return;
+    case 'media_fetch': {
+      // The message says how each file ended, not "on the way": the ones an
+      // earlier attempt settled as they are, the others as never fetched.
+      const messageId = String(operation.request.message_id ?? '');
+      const attachments = Array.isArray(operation.request.attachments)
+        ? (operation.request.attachments as Array<{ file_id?: unknown; kind?: unknown }>)
+        : [];
+      if (messageId && attachments.length) {
+        const settled = new Map(settledFiles.map((outcome) => [outcome?.fileId, outcome]));
+        await recordMediaOutcomes(config, messageId, attachments.map((attachment) => {
+          const fileId = String(attachment.file_id ?? '');
+          return settled.get(fileId) ?? {
+            fileId,
+            kind: String(attachment.kind ?? 'document'),
+            status: 'failed' as const,
+            error: failure.errorCode,
+          };
+        }));
+      }
+      break;
+    }
     default:
-      await completeOperation(config, operation.id, {
-        status: 'failed',
-        errorCode: failure.errorCode,
-        errorMessage: failure.errorMessage,
-      });
   }
+  await completeOperation(config, operation.id, {
+    status: 'failed',
+    errorCode: failure.errorCode,
+    errorMessage: failure.errorMessage,
+  });
 }
 
 /**

@@ -54,6 +54,7 @@ import com.platform.app.core.sync.MessageRepository
 import com.platform.app.core.sync.OutgoingSender
 import com.platform.app.core.sync.SyncCoordinator
 import com.platform.app.core.sync.SyncGraph
+import com.platform.app.core.sync.UnsentStore
 import com.platform.app.i18n.Language
 import com.platform.app.ui.SessionHooks
 import com.platform.app.ui.components.AttachmentCache
@@ -117,6 +118,9 @@ class AppGraph(private val app: Application) {
         appScope = appScope,
         diag = diag,
     )
+
+    /** Files and team messages that could not be sent, for their threads to offer again. */
+    val unsent = UnsentStore()
 
     private val retention = CacheRetention(cache, diag = diag)
 
@@ -334,6 +338,10 @@ class AppGraph(private val app: Application) {
             session.lockedWorkspaces = workspaceIds
         }
 
+        override fun avatarChanged(url: String?) {
+            session.avatarUrl = url
+        }
+
         override fun languageChanged(language: Language) {
             session.language = language
             Notifications.ensureChannels(app, language)
@@ -350,6 +358,10 @@ class AppGraph(private val app: Application) {
         }
 
         override suspend fun beforeSignOut(user: User) {
+            // A call still on goes on in its small window while the rest of
+            // the app is used, this included. Ended while the session can
+            // still say so to the server.
+            activeCalls.endAll()
             push.beforeSignOut()
         }
 
@@ -358,6 +370,9 @@ class AppGraph(private val app: Application) {
         }
 
         override suspend fun signedOut(accountId: String?) {
+            // First: a send still on its way is no longer this phone's to
+            // keep, nor to make under the next session.
+            unsent.clear()
             session.workspaceId = null
             session.appLocked = false
             session.lockedWorkspaces = null
@@ -399,10 +414,6 @@ class AppGraph(private val app: Application) {
         }
     }
 
-    fun setAvatar(url: String?) {
-        session.avatarUrl = url
-    }
-
     // MARK: - Lifecycle
 
     private var started = false
@@ -421,6 +432,7 @@ class AppGraph(private val app: Application) {
             override fun onStop(owner: LifecycleOwner) = setForeground(false)
         })
         watchNetwork()
+        appScope.launch { activeCalls.keepOneMicrophone() }
         CacheMaintenanceWorker.schedule(app)
     }
 

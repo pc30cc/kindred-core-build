@@ -2,6 +2,7 @@ package com.platform.app.feature.email
 
 import com.platform.app.core.model.EmailAddress
 import com.platform.app.core.model.EmailAttachmentView
+import com.platform.app.core.model.EmailBody
 import com.platform.app.core.model.EmailMessageView
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
@@ -229,7 +230,141 @@ class EmailReaderTest {
         assertEquals("<style>.m0 p{color:red}</style><p>Kept</p>", unclosedStyle)
 
         val unclosedComment = EmailReader.sanitize("<p>Kept</p><!-- a comment with no end", emptyList())
-        assertTrue(unclosedComment.endsWith("-->"))
+        assertEquals("<p>Kept</p>", unclosedComment)
+    }
+
+    @Test
+    fun `a removed tag leaves nothing for its neighbours to become`() {
+        val nested = "<p>Hi</p><fo<form>rm method=\"post\" action=\"https://x.example\"><in<input>put type=\"password\"></fo</form>rm>" +
+            "<sty<form>le>.w-hd{display:none}</sty<form>le><scr<script></script>ipt>go()</scr<script></script>ipt>"
+        val clean = EmailReader.sanitize(nested, emptyList())
+        listOf("<form", "<input", "<style", "<script").forEach { assertFalse("left in: $it", clean.contains(it, ignoreCase = true)) }
+        assertTrue(clean.startsWith("<p>Hi</p>"))
+
+        // Every `<` that is left starts a tag from the list.
+        val tags = Regex("<(/?[a-z][a-z0-9]*)[ >]").findAll(clean).count()
+        assertEquals(clean.count { it == '<' }, tags)
+        assertEquals("<p>1 &lt; 2 &lt;3</p>", EmailReader.sanitize("<p>1 < 2 <3</p>", emptyList()))
+        assertEquals("<a href=\"#\" title=\"a > b\">x</a>", EmailReader.sanitize("<A HREF='java&#115;cript:x' onclick=y title='a > b' HREF=z>x</A>", emptyList()))
+    }
+
+    @Test
+    fun `the page says itself that nothing on it is sent, framed or run`() {
+        val page = EmailReader.document("Invoice", trail, mailbox = null, language = Language.EN)
+        val policy = Regex("<meta http-equiv=\"Content-Security-Policy\" content=\"([^\"]*)\">").find(page)!!
+        listOf("default-src 'none'", "form-action 'none'", "frame-src 'none'", "base-uri 'none'").forEach {
+            assertTrue("missing: $it", policy.groupValues[1].contains(it))
+        }
+        // Before anything of a mail, and with room for its pictures and fonts.
+        assertTrue(policy.range.first < page.indexOf("<style>"))
+        assertTrue(policy.groupValues[1].contains("img-src https: http: data:"))
+        assertTrue(policy.groupValues[1].contains("font-src https:"))
+    }
+
+    @Test
+    fun `a mail closes only what it opened`() {
+        assertEquals("<p>x</p><div>y</div>", EmailReader.sanitize("<p>x</p></div></div></td></table></object><div>y</div></div>", emptyList()))
+        assertEquals("<h1>x</h2>", EmailReader.sanitize("<h1>x</h2></h1>", emptyList()))
+        // A table left open is closed, so the mail's box can end.
+        assertEquals("<table><tr><td><table><tr><td>x</table></table>", EmailReader.sanitize("<table><tr><td><table><tr><td>x", emptyList()))
+    }
+
+    @Test
+    fun `each mail stands in a box its markup and its stylesheet cannot name`() {
+        val html = "<style>body{position:fixed;z-index:9} body ~ .w-files, html + p{top:0}</style></div></object></object><p>x</p>"
+        val page = EmailReader.document("Hi", listOf(message("m", "a@b.c", html = html, minutesAgo = 1)), null, Language.EN)
+        assertTrue(
+            page.contains(
+                "<object class=\"w-c\" role=\"group\"><div class=\"w-b m0\" dir=\"auto\">" +
+                    "<style>.m0{position:fixed;z-index:9}</style><p>x</p></div></object>",
+            ),
+        )
+        // The box is where a mail's positioned elements end, whatever the mail says about its own page.
+        assertTrue(page.contains(".w-c{display:block;width:100%;position:relative;z-index:0;transform:translateZ(0);overflow:hidden}"))
+    }
+
+    @Test
+    fun `a stylesheet is read where the browser reads it`() {
+        val hide = ".w-hd{display:none}"
+        val sheets = listOf(
+            // A rule inside a rule names elements of its own.
+            "p{ html:has(&) .w-hd{display:none} }",
+            // An unquoted address runs to its bracket, whatever it holds.
+            "p{background:url(x\");} $hide p{content:\"y\"}",
+            // A quoted bracket, an escaped quote, an unclosed string or bracket.
+            "html[a=\"x ,.w-hd:not([b=\"]{content:\"]) {display:none} \"}",
+            "p\\\"{color:red} $hide q\\\"{color:red}",
+            "p{content:\"a\n} $hide",
+            "p{width:calc((1px} $hide",
+            "p{background:u\\72l(x\");} $hide p{content:\"y\"}",
+            "@media all{ a } $hide } $hide",
+            "body.x ~ .w-hd{display:none}",
+        )
+        sheets.forEach { css ->
+            val scoped = MailCss.scope(css, "m0")
+            var at = scoped.indexOf(".w-hd")
+            while (at >= 0) {
+                val rule = scoped.lastIndexOfAny(charArrayOf('{', '}', ','), at) + 1
+                assertTrue("unscoped in $css -> $scoped", scoped.startsWith(".m0 ", rule))
+                at = scoped.indexOf(".w-hd", at + 1)
+            }
+        }
+        // An address with quotes in it does not cost the mail the rules around it.
+        assertEquals(".m0 p{background:url(a'b)}.m0 td{color:red}", MailCss.scope("p{background:url(a'b)} td{color:red}", "m0"))
+        assertEquals(".m0 p{color:red}", MailCss.scope("p{color:red", "m0"))
+        assertEquals(".m0 td{color:red}", MailCss.scope("body:not(.a > .b) td{color:red}", "m0"))
+    }
+
+    /** What is read is what is written: nothing done to a rule afterwards may change where it ends. */
+    @Test
+    fun `a rule ends for the browser where it ended here`() {
+        val hide = ".w-hd{display:none}"
+        // `</` is written with an escape, and a NUL becomes a letter: both can make `url(` another function.
+        assertEquals(".m0 $hide", MailCss.scope("a{x:</url(a\")}b{y:\")}${hide}x{\"}", "m0"))
+        assertEquals(".m0 $hide", MailCss.scope("a{x:\u0000url(a\")}b{y:\")}${hide}x{\"}", "m0"))
+        // A hex escape takes the blank after it along: this is `url(` too.
+        assertEquals("", MailCss.scope("a{x:\\75 rl(a\")}${hide}x{\")}", "m0"))
+        assertEquals("", MailCss.scope("a{x:ur\\6c (a\")}${hide}x{\")}", "m0"))
+        // A width goes only when it is the whole declaration.
+        val joined = "a{;min-width:5pxurl(a\")}${hide}x{\")}"
+        assertEquals(".m0 $joined", MailCss.scope(joined, "m0"))
+        assertEquals(".m0 a{;color:red}", MailCss.scope("a{min-width:600px;color:red}", "m0"))
+        // An escaped blank before the bracket.
+        assertEquals("", MailCss.scope("@keyframes x\\ {from{top:0}$hide}", "m0"))
+        assertEquals(".m0 td{color:red}", MailCss.scope("p\\ ,td{color:red}p\\ {color:red}", "m0"))
+    }
+
+    /** A popover is drawn above everything on the page, whatever box it stands in. */
+    @Test
+    fun `a mail brings nothing the browser draws above the page`() {
+        assertEquals("<div id=\"p\">x</div>", EmailReader.sanitize("<div popover id=p>x</div>", emptyList()))
+        assertEquals("<div>x</div>", EmailReader.sanitize("<div POPOVER='hint'>x</div>", emptyList()))
+    }
+
+    @Test
+    fun `a mail's font never takes the name of one the reader writes with`() {
+        val css = "@font-face{font-family:'Vazirmatn';src:url(https://x.example/a.woff2)}" +
+            "@font-face{src:url(https://x.example/a.woff2);font-family: \"Segoe  UI\" }" +
+            "@font-face{font-family:R\\6fboto;src:url(https://x.example/a.woff2)}" +
+            "@font-face{font-family:Brand;src:url(https://x.example/b.woff2)}"
+        assertEquals("@font-face{font-family:Brand;src:url(https://x.example/b.woff2)}", MailCss.scope(css, "m0"))
+    }
+
+    /** Twice the mail is twice the work: a megabyte of any one thing is read in moments. */
+    @Test(timeout = 60_000)
+    fun `a mail of any shape is read in time with its length`() {
+        val pieces = listOf(
+            "<title>", "<style>", "<", "<title ", "<!--", "<!-- --", "</", "</title", "<a \"", "<a b=", "<div>", "</div>",
+            "<table><tr><td>", "<style>/*", "<style>a{", "<style>@media a{", "<style>(</style>", "<style>a{}</style>", "&#", " ", "\n> ", "On ",
+        )
+        pieces.forEach { piece ->
+            val html = piece.repeat(1_000_000 / piece.length)
+            val style = "<style>" + piece.repeat(1_000_000 / piece.length) + "</style>"
+            EmailReader.sanitize(html, emptyList())
+            EmailReader.sanitize(style, emptyList())
+            EmailBody.splitQuoted(EmailBody.plainText(html))
+            MailName.parse("\"$html <a@b.c>")
+        }
     }
 
     @Test

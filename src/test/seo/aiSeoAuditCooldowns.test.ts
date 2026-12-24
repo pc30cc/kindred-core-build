@@ -4,7 +4,8 @@
  * "most recent run" helpers existed, but no create path called them:
  *   - an audit (crawl), a backlink scan, a keyword lookup and a performance
  *     audit started inside the plan's cooldown are refused with
- *     `frequency_limit` and retryAfterSeconds, before any job is queued;
+ *     `frequency_limit` and retryAfterSeconds, before any job is queued (the
+ *     count and the clock are the database's: seoRunStart.pg.test.ts);
  *   - a manual rank check (a synchronous paid SERP call) is throttled to one
  *     per keyword per hour;
  *   - both Brand Radar "run checks now" triggers honour
@@ -14,6 +15,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
+import { fakeSeoRunStart } from './testUtils/seoRunStart.js';
 
 const WS = '11111111-1111-4111-8111-111111111111';
 const SITE = '22222222-2222-4222-8222-222222222222';
@@ -25,9 +27,20 @@ const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
 type Row = Record<string, unknown>;
 let TABLES: Record<string, Row[]> = {};
+const enqueued: string[] = [];
 
 function fakeClient() {
   return {
+    rpc: async (fn: string, args: Row) => {
+      if (fn !== 'seo_run_start') throw new Error(`unexpected ${fn}`);
+      return {
+        error: null,
+        data: fakeSeoRunStart(TABLES, args, (table, row) => {
+          if (table === 'background_jobs') enqueued.push(String(row.job_type));
+          return { id: `new-${table}`, ...row };
+        }),
+      };
+    },
     from(table: string) {
       const filters: Array<(r: Row) => boolean> = [];
       let ordered = false;
@@ -62,12 +75,7 @@ function fakeClient() {
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient() }));
 
-const enqueued: string[] = [];
 vi.mock('../../../server/services/jobs/queue.js', () => ({
-  enqueueJob: async (_c: unknown, args: { jobType: string }) => {
-    enqueued.push(args.jobType);
-    throw new Error('ENQUEUED');
-  },
   requestJobCancel: async () => {},
   cancelQueuedJob: async () => {},
   getJob: async () => null,
@@ -83,18 +91,14 @@ const limitsOf = () => ({ limits: { ...LIMITS }, planSlug: 'pro', planName: 'Pro
 vi.mock('../../../server/services/seo/limits.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/seo/limits.js')>()),
   resolveSeoLimits: async () => limitsOf(),
-  countActiveWorkspaceCrawls: async () => 0,
-  countActiveSiteCrawls: async () => 0,
 }));
 vi.mock('../../../server/services/seo/backlinksLimits.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/seo/backlinksLimits.js')>()),
   resolveBacklinksLimits: async () => limitsOf(),
-  countActiveWorkspaceBacklinkScans: async () => 0,
 }));
 vi.mock('../../../server/services/seo/keywordsLimits.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/seo/keywordsLimits.js')>()),
   resolveKeywordsLimits: async () => limitsOf(),
-  countActiveWorkspaceKeywordRuns: async () => 0,
 }));
 vi.mock('../../../server/services/seo/performanceLimits.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/seo/performanceLimits.js')>()),
@@ -107,11 +111,13 @@ vi.mock('../../../server/services/seo/canonicalRepository.js', () => ({
 
 const rankChecks: string[] = [];
 let releaseRankCheck: (() => void) | null = null;
+let rankOutcome: Record<string, unknown> = { outcome: 'checked' };
 vi.mock('../../../server/services/seo/rankTrackingTicker.js', () => ({
+  MANUAL_RANK_CHECK_COOLDOWN_HOURS: 1,
   checkOneKeyword: async (_c: unknown, row: { id: string }) => {
     rankChecks.push(row.id);
-    if (releaseRankCheck === null) return;
-    await new Promise<void>((resolve) => { releaseRankCheck = resolve; });
+    if (releaseRankCheck !== null) await new Promise<void>((resolve) => { releaseRankCheck = resolve; });
+    return rankOutcome;
   },
 }));
 
@@ -168,6 +174,7 @@ beforeEach(() => {
   rankChecks.length = 0;
   radarRuns.length = 0;
   releaseRankCheck = null;
+  rankOutcome = { outcome: 'checked' };
   holdRadar = null;
   LIMITS = {
     seo_workspace_concurrent_jobs: 5,
@@ -235,7 +242,7 @@ describe('the SEO runs honour their plan cooldowns', () => {
 
   it.each(cases)('%s with no cooldown on the plan (-1) goes ahead', async (_label, run, key) => {
     LIMITS[key] = -1;
-    await expect(run()).rejects.toThrow('ENQUEUED');
+    await expect(run()).resolves.toMatchObject({ workspace_id: WS, job_id: 'new-background_jobs' });
     expect(enqueued).toHaveLength(1);
   });
 
@@ -259,6 +266,16 @@ describe('a manual rank check is throttled', () => {
     releaseRankCheck!();
     await first;
     expect(rankChecks).toEqual([KEYWORD]);
+  });
+
+  it('a check the plan or the keyword\'s own clock refuses is an error, not a check', async () => {
+    TABLES.seo_tracked_keywords[0].last_checked_at = null;
+    rankOutcome = { outcome: 'checked_recently', retryAfterSeconds: 1200 };
+    await expect(checkTrackedKeywordNow(CONFIG, WS, KEYWORD)).rejects.toMatchObject({ reason: 'frequency_limit', retryAfterSeconds: 1200 });
+    for (const reason of ['module_not_available', 'max_keywords_reached']) {
+      rankOutcome = { outcome: reason };
+      await expect(checkTrackedKeywordNow(CONFIG, WS, KEYWORD)).rejects.toMatchObject({ reason });
+    }
   });
 
   it('an unknown keyword is not found, not a duplicate', async () => {

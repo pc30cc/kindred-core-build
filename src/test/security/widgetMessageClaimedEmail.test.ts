@@ -243,10 +243,15 @@ describe('a customer the store signed in on a second device', () => {
   const owns = async (visitor: string, conversationId: string) => (await realOwnership(
     {} as never, conversationId, WS, null, null, { headers: { 'x-test-visitor': visitor } } as unknown as Request,
   )).valid;
-  const VICTIM = { name: 'Victoria', email: VICTIM_EMAIL };
+  // The shop knows them as customer 10, and their contact carries that id.
+  const CUSTOMER = { connectionId: 'conn', installationId: 'inst', customerId: '10', linkedCustomerId: null, freshVisitorOnSwitch: false };
+  beforeEach(() => {
+    const contact = db.rows('contacts').find((c) => c.id === VICTIM_CONTACT) as Row;
+    contact.metadata = { ...(contact.metadata as Row), 'store_customer:inst': '10' };
+  });
   async function signInOnSecondDevice(): Promise<void> {
     db.rows('visitor_sessions').push({ id: '88888888-8888-4888-8888-888888888888', workspace_id: WS, visitor_id: 'second-device', contact_id: null, last_seen_at: new Date().toISOString() });
-    await syncStoreContact({} as never, db.client as never, WS, 'second-device', VICTIM);
+    await syncStoreContact({} as never, db.client as never, WS, 'second-device', { name: 'Victoria', email: VICTIM_EMAIL }, CUSTOMER);
   }
 
   it('writes as that customer: no new anonymous contact, and the live thread goes on', async () => {
@@ -278,10 +283,13 @@ describe('a customer the store signed in on a second device', () => {
     expect(await owns('second-device', '99999999-9999-4999-8999-999999999999')).toBe(false);
   });
 
-  it('can mark that thread read', async () => {
-    const read = () => postMessage('second-device', {}, `/api/widget/conversations/${VICTIM_CONV}/read`);
+  it('can mark that thread read, and none of another channel', async () => {
+    const telegram = '99999999-9999-4999-8999-999999999999';
+    db.rows('conversations').push({ id: telegram, workspace_id: WS, contact_id: VICTIM_CONTACT, visitor_session_id: null, status: 'open', metadata: { channel: 'telegram' }, updated_at: new Date().toISOString() });
+    const read = (id = VICTIM_CONV) => postMessage('second-device', {}, `/api/widget/conversations/${id}/read`);
     expect((await read()).status).toBe(404);
     await signInOnSecondDevice();
     expect((await read()).status).toBe(200);
+    expect((await read(telegram)).status).toBe(404);
   });
 });

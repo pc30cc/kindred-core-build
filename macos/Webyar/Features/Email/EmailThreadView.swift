@@ -30,11 +30,13 @@ struct EmailDetail: View {
         let s = app.strings
         return ZStack {
             if let d = model.detail {
-                MailWebView(html: EmailHTML.page(d, dark: scheme == .dark, s: s)) { id in
-                    if let a = (d.messages ?? []).flatMap({ $0.attachments ?? [] }).first(where: { $0.id == id }) {
-                        model.openAttachment(a)
-                    }
-                }
+                let files = (d.messages ?? []).flatMap { $0.attachments ?? [] }
+                MailWebView(html: EmailHTML.page(d, dark: scheme == .dark, s: s), picture: { id in
+                    guard let a = files.first(where: { $0.id == id }) else { return nil }
+                    return await model.inlinePicture(a)
+                }, onAttachment: { id in
+                    if let a = files.first(where: { $0.id == id }) { model.openAttachment(a) }
+                })
             } else if let error = model.detailError {
                 EmptyState(systemImage: "exclamationmark.triangle", title: error, tint: Palette.warning)
             } else {
@@ -127,9 +129,6 @@ struct EmailHeader: View {
 struct EmailReplyBox: View {
     let model: EmailModel
     @Environment(AppModel.self) private var app
-    @State private var to = ""
-    @State private var cc = ""
-    @State private var bcc = ""
     @State private var showCopies = false
     @State private var picking = false
     @FocusState private var focused: Bool
@@ -152,10 +151,10 @@ struct EmailReplyBox: View {
                     .buttonStyle(.link)
                     .appFont(12)
             }
-            addressRow(s["emailTo"], $to)
+            addressRow(s["emailTo"], $model.replyAddresses.to)
             if showCopies {
-                addressRow("Cc", $cc)
-                addressRow("Bcc", $bcc)
+                addressRow("Cc", $model.replyAddresses.cc)
+                addressRow("Bcc", $model.replyAddresses.bcc)
             }
             Divider()
             TextField(model.replyMode == .forward ? s["emailForwardPlaceholder"] : s["emailReplyPlaceholder"], text: $model.replyText, axis: .vertical)
@@ -205,9 +204,12 @@ struct EmailReplyBox: View {
             }
             return true
         }
-        .onAppear(perform: fill)
-        .onChange(of: model.replyMode) { _, _ in fill() }
-        .onChange(of: model.detail?.messages?.count) { _, _ in fill() }
+        .onAppear {
+            if !model.replyAddresses.cc.isEmpty || !model.replyAddresses.bcc.isEmpty { showCopies = true }
+        }
+        .onChange(of: model.replyAddresses.cc) { _, cc in
+            if !cc.isEmpty { showCopies = true }
+        }
     }
 
     private func addressRow(_ label: String, _ text: Binding<String>) -> some View {
@@ -236,17 +238,9 @@ struct EmailReplyBox: View {
         }
     }
 
-    /// Recipients follow the mode, as every mail app does.
-    private func fill() {
-        let r = model.replyRecipients(model.replyMode)
-        to = r.to.map(\.email).joined(separator: ", ")
-        cc = r.cc.map(\.email).joined(separator: ", ")
-        bcc = ""
-        if !r.cc.isEmpty { showCopies = true }
-    }
-
     private var recipients: (to: [EmailAddress], cc: [EmailAddress], bcc: [EmailAddress]) {
-        (EmailAddress.parse(to), EmailAddress.parse(cc), EmailAddress.parse(bcc))
+        let a = model.replyAddresses
+        return (EmailAddress.parse(a.to), EmailAddress.parse(a.cc), EmailAddress.parse(a.bcc))
     }
 
     private var canSend: Bool {
@@ -409,7 +403,7 @@ struct EmailComposeSheet: View {
     }
 
     private func stage(_ url: URL) {
-        model.stage(url) { item, replacing in
+        model.stage(url, refused: { error = $0 }) { item, replacing in
             guard let item else { return }
             if let replacing, let i = files.firstIndex(where: { $0.id == replacing }) { files[i] = item } else if replacing == nil { files.append(item) }
         }

@@ -60,6 +60,7 @@ class CallPictureInPictureHostTest {
                 room = null,
                 toggleMute = {},
                 hangUp = {},
+                endAndTellServer = {},
             ),
         )
         val window = Window(inWindow = true)
@@ -83,6 +84,7 @@ class CallPictureInPictureHostTest {
                 room = null,
                 toggleMute = {},
                 hangUp = {},
+                endAndTellServer = {},
             ),
         )
         val window = Window(inWindow = true)

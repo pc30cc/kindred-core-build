@@ -52,18 +52,42 @@ class NotificationsViewModel(
     val state: StateFlow<NotificationsState> = _state.asStateFlow()
 
     /**
-     * Every request that answers with the whole row, numbered in the order
-     * it was sent. Only the newest one's answer replaces the row.
+     * Requests numbered as they are sent, and the newest one whose answer —
+     * the whole row — is in [answer].
      *
      * Two switches flipped in quick succession are two requests, and their
-     * answers can come back in either order. The first one's answer is a
-     * snapshot from before the second change reached the server; taking it
-     * after the second's would flip the second switch back on screen while
-     * the server has it right. An older answer is dropped: the switches
-     * already show what was asked for, and the newest answer brings the rest.
+     * answers can come back in either order. An answer older than the one in
+     * hand is dropped: it is a snapshot from before the newer change.
      * Touched only on the main thread, like the state itself.
      */
-    private var latestRequest = 0
+    private var sent = 0
+    private var answered = 0
+    private var answer: NotificationPrefs? = null
+
+    /** One change of the row, as [set] was given it. */
+    private class Change(val apply: (NotificationPrefs) -> NotificationPrefs)
+
+    /**
+     * What was changed since nothing was last on its way, in the order it was
+     * asked for; a refused change leaves the list.
+     *
+     * The screen is always [answer] with these on top. An answer that left
+     * the server before an older change reached it does not carry that
+     * change, so the ones already saved stay here too until the last request
+     * is back. And a refused change simply goes: what it covered — the saved
+     * value, or a newer change of the same setting — is what shows again.
+     */
+    private val changes = mutableListOf<Change>()
+
+    private fun shown(): NotificationPrefs? =
+        answer?.let { changes.fold(it) { row, change -> change.apply(row) } }
+
+    /** The whole row from the server, as the answer to request [number]. */
+    private fun accept(number: Int, row: NotificationPrefs) {
+        if (number < answered) return
+        answered = number
+        answer = row
+    }
 
     init {
         load()
@@ -71,13 +95,14 @@ class NotificationsViewModel(
 
     fun load() {
         _state.update { it.copy(loading = true, loadError = null) }
-        val mine = ++latestRequest
+        val mine = ++sent
         viewModelScope.launch {
             runCatching { api.notificationPrefs() }
                 .onSuccess { prefs ->
+                    accept(mine, prefs)
                     _state.update {
                         it.copy(
-                            prefs = if (mine == latestRequest || it.prefs == null) prefs else it.prefs,
+                            prefs = shown(),
                             loading = false,
                             loadError = null,
                         )
@@ -116,74 +141,43 @@ class NotificationsViewModel(
         val after = apply(before)
         if (after == before) return
 
+        val change = Change(apply)
+        changes += change
         _state.update { it.copy(prefs = after, saving = it.saving + 1, saveError = null) }
-        val mine = ++latestRequest
+        val mine = ++sent
         viewModelScope.launch {
             runCatching { api.updateNotificationPrefs(field) }
+                // The server's answer wins: it carries any field this build
+                // does not know about, and any value it decided to normalise.
                 .onSuccess { fresh ->
-                    _state.update {
-                        it.copy(
-                            // The server's answer wins: it carries any field
-                            // this build does not know about, and any value
-                            // it decided to normalise. The newest answer,
-                            // that is — see [latestRequest].
-                            prefs = if (mine == latestRequest) fresh else it.prefs,
-                            saving = (it.saving - 1).coerceAtLeast(0),
-                            saveError = null,
-                        )
-                    }
+                    accept(mine, fresh)
+                    // The only change in play: its own answer has it already.
+                    if (answered == mine && changes.size == 1) changes.clear()
+                    settle(saveError = null)
                 }
+                // Put it back. A switch left where the operator moved it,
+                // after the change was refused, is a lie the app tells every
+                // time they look at it.
                 .onFailure { error ->
-                    _state.update { current ->
-                        current.copy(
-                            // Put it back. A switch left where the operator
-                            // moved it, after the change was refused, is a
-                            // lie the app tells every time they look at it.
-                            //
-                            // Only the fields this change touched go back: a
-                            // second switch may have been answered while this
-                            // one was in flight, and restoring the whole
-                            // snapshot would silently undo it.
-                            prefs = current.prefs?.let { revert(it, before, after) },
-                            saving = (current.saving - 1).coerceAtLeast(0),
-                            saveError = error.displayText(language()),
-                        )
-                    }
+                    changes -= change
+                    settle(saveError = error.displayText(language()))
                 }
         }
     }
 
-    fun dismissSaveError() {
-        _state.update { it.copy(saveError = null) }
+    /** One change came back, saved or refused. */
+    private fun settle(saveError: String?) {
+        val row = shown()
+        val saving = (_state.value.saving - 1).coerceAtLeast(0)
+        if (saving == 0) {
+            // Nothing on its way any more: this is what the server holds.
+            answer = row
+            changes.clear()
+        }
+        _state.update { it.copy(prefs = row, saving = saving, saveError = saveError) }
     }
 
-    private companion object {
-        /**
-         * `current` with every field that [attempted] changed put back to
-         * [before]. Written field by field because a data class cannot be
-         * merged generically without reflection, and reflection in a release
-         * build is a proguard rule waiting to be forgotten.
-         */
-        fun revert(
-            current: NotificationPrefs,
-            before: NotificationPrefs,
-            attempted: NotificationPrefs,
-        ): NotificationPrefs = current.copy(
-            disableAll = pick(current.disableAll, before.disableAll, attempted.disableAll),
-            pushScope = pick(current.pushScope, before.pushScope, attempted.pushScope),
-            pushPreview = pick(current.pushPreview, before.pushPreview, attempted.pushPreview),
-            pushInternalNotes = pick(current.pushInternalNotes, before.pushInternalNotes, attempted.pushInternalNotes),
-            pushWhenOnline = pick(current.pushWhenOnline, before.pushWhenOnline, attempted.pushWhenOnline),
-            pushWhenOffline = pick(current.pushWhenOffline, before.pushWhenOffline, attempted.pushWhenOffline),
-            playSound = pick(current.playSound, before.playSound, attempted.playSound),
-            quietHoursEnabled = pick(current.quietHoursEnabled, before.quietHoursEnabled, attempted.quietHoursEnabled),
-            quietHoursStart = pick(current.quietHoursStart, before.quietHoursStart, attempted.quietHoursStart),
-            quietHoursEnd = pick(current.quietHoursEnd, before.quietHoursEnd, attempted.quietHoursEnd),
-            quietHoursTimezone = pick(current.quietHoursTimezone, before.quietHoursTimezone, attempted.quietHoursTimezone),
-        )
-
-        /** [before] where this change touched the field, [current] otherwise. */
-        fun <T> pick(current: T, before: T, attempted: T): T =
-            if (before == attempted) current else before
+    fun dismissSaveError() {
+        _state.update { it.copy(saveError = null) }
     }
 }

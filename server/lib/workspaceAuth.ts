@@ -58,6 +58,9 @@ export function serverConfigOf(req: object): ServerConfig {
  * session, all indistinguishable to the caller (no information about
  * *why* auth failed is ever leaked here).
  *
+ * A session read that FAILS is a 503, never a 401: the apps keep their
+ * session on a 5xx and drop it on a 401.
+ *
  * CSRF: for state-changing methods, also requires `verifyOriginForMutation`
  * to pass. This is the single choke point essentially every authenticated
  * dashboard route already goes through (directly, or via
@@ -82,11 +85,13 @@ export function serverConfigOf(req: object): ServerConfig {
  *   - POST /api/auth/login independently checks `identity.status ===
  *     'disabled'` before ever minting a session, so a disabled account
  *     cannot acquire a NEW valid session through the normal login path.
- *   - The one session-creation path that bypasses login — admin
- *     impersonation (GET /api/auth/impersonate) — is separately gated: it
- *     rejects a disabled target before calling createSession() (see that
- *     route's own comment).
- * Given those three, the only remaining gap is a session minted by some
+ *   - Admin impersonation (GET /api/auth/impersonate), which creates a
+ *     session without a login, is separately gated: it rejects a disabled
+ *     target before calling createSession() (see that route's own comment).
+ *   - The session an accepted invitation opens (POST
+ *     /api/workspace-invitations/accept-new) reads the status first too
+ *     (issueSessionFor there).
+ * Given those, the only remaining gap is a session minted by some
  * FUTURE code path that neither goes through login nor gets swept by a
  * block — and closing that hypothetical by joining user_credentials.status
  * into this function would add a query to literally every authenticated
@@ -106,7 +111,14 @@ export async function requireUser(req: AuthRequest, res: AuthResponse): Promise<
     res.status(401).json({ error: 'Not authenticated' });
     return null;
   }
-  const session = await validateSessionToken(config, token);
+  let session: Awaited<ReturnType<typeof validateSessionToken>>;
+  try {
+    session = await validateSessionToken(config, token);
+  } catch (err) {
+    console.error('[auth] session lookup failed:', err instanceof Error ? err.message : err);
+    res.status(503).json({ error: 'Service temporarily unavailable', retryable: true });
+    return null;
+  }
   if (!session) {
     res.status(401).json({ error: 'Not authenticated' });
     return null;

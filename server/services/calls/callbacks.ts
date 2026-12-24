@@ -52,6 +52,17 @@ export interface CreateCallbackInput {
   scheduledFor?: string | null;
 }
 
+/**
+ * A callback request as a member may read it: `metadata.ip_hash`, which the
+ * per-address limit counts on, stays on the server.
+ */
+export function callbackForPanel<T extends { metadata?: unknown }>(row: T): T {
+  const metadata = row.metadata;
+  if (!metadata || typeof metadata !== 'object' || !('ip_hash' in metadata)) return row;
+  const { ip_hash: _ipHash, ...rest } = metadata as Record<string, unknown>;
+  return { ...row, metadata: rest };
+}
+
 function channelName(workspaceId: string): string {
   return `ws:${workspaceId}:queue`;
 }
@@ -141,7 +152,7 @@ export async function listCallbacks(
   if (status === 'open') q = q.in('status', ['requested', 'scheduled', 'in_progress']);
   else if (status) q = q.eq('status', status);
   const { data } = await q;
-  return (data ?? []) as CallbackRequestRow[];
+  return ((data ?? []) as CallbackRequestRow[]).map(callbackForPanel);
 }
 
 export async function updateCallbackStatus(
@@ -174,7 +185,7 @@ export async function updateCallbackStatus(
     callback_id: callbackId,
     status: next,
   });
-  return data as CallbackRequestRow;
+  return callbackForPanel(data as CallbackRequestRow);
 }
 
 export async function getCallbackCounts(

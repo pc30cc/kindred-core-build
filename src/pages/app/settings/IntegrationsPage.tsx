@@ -12,9 +12,12 @@
  *    and WHMCS — each opens a dialog with the embed snippet and a
  *    plain-language step-by-step guide for that platform.
  *
+ *  - Messengers and mailboxes that are plugins (Telegram, Bale, WhatsApp,
+ *    Instagram, X, Gmail, Yahoo Mail): each links to its page under Plugins,
+ *    where it is connected. The plugin catalog decides which are listed.
+ *
  * Not yet operational (clearly marked "Coming soon"):
- *  - Email channels (Gmail / Outlook / IMAP) — require inbound email infra.
- *  - Messaging plugins (Instagram, Messenger, Slack, Telegram, X, WhatsApp).
+ *  - Outlook and IMAP mailboxes, Messenger, Slack.
  *  - Native App SDKs (iOS / Android / React Native).
  *
  * NOTE: We never fabricate IDs or fake addresses. The Workspace ID shown
@@ -24,6 +27,7 @@
  */
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useWidgetPlatformPublicSettings } from '@/hooks/useWidgetPlatformSettings';
@@ -40,6 +44,10 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { BrandIcon } from '@/components/integrations/BrandIcon';
+import { PluginLogo } from '@/components/plugins/PluginLogo';
+import { useEdition } from '@/hooks/useEdition';
+import { pluginsApi } from '@/lib/plugins-api';
+import { isChannelAllowedInEdition } from '../../../../shared/edition';
 
 /* ---------- Channel catalog ----------------------------------------- */
 
@@ -58,6 +66,8 @@ interface Channel {
   status: ChannelStatus;
   /** When 'available' + cms is set, opens an install dialog with that guide. */
   cms?: CmsGuide;
+  /** A plugin: the card opens its page, where it is connected. */
+  href?: string;
   /** When the channel is 'soon', this short note is shown in the tooltip. */
   soonReason?: string;
 }
@@ -81,6 +91,28 @@ export default function SettingsIntegrationsPage() {
   const [copied, setCopied] = useState<string | null>(null);
   const [openChannel, setOpenChannel] = useState<Channel | null>(null);
 
+  // The same catalog as the Plugins page. Until it is read (or when it cannot
+  // be), the plugins this edition ships are listed as available.
+  const { edition } = useEdition();
+  const { data: catalog } = useQuery({
+    queryKey: ['plugins', 'catalog', workspace?.id],
+    queryFn: () => pluginsApi.catalog(workspace!.id),
+    enabled: !!workspace,
+  });
+  const pluginChannels = (ids: readonly string[], soonReason: string): Channel[] =>
+    ids.flatMap((id): Channel[] => {
+      const item = catalog?.items.find((i) => i.id === id);
+      if (catalog ? !item : !isChannelAllowedInEdition(id, edition)) return [];
+      const soon = item?.status === 'coming_soon' || item?.rolloutStatus === 'coming_soon';
+      return [{
+        id,
+        name: t(`plugins.${id}.name` as never),
+        status: soon ? 'soon' : 'available',
+        soonReason,
+        href: wsPath(`/plugins/${id}`),
+      }];
+    });
+
   const urls = useMemo(
     () => resolveWidgetUrls(platformWidget, typeof window !== 'undefined' ? window.location.origin : undefined),
     [platformWidget],
@@ -97,8 +129,13 @@ export default function SettingsIntegrationsPage() {
     [urls, workspace?.id, platformWidget?.embed_header_comment, platformWidget?.embed_footer_comment],
   );
 
-  const handleCopy = (key: string, value: string) => {
-    void navigator.clipboard.writeText(value);
+  const handleCopy = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      toast({ title: t('common.copyFailed'), variant: 'destructive' });
+      return;
+    }
     setCopied(key);
     toast({ title: t('common.copied') });
     window.setTimeout(() => setCopied(c => (c === key ? null : c)), 1800);
@@ -207,7 +244,7 @@ export default function SettingsIntegrationsPage() {
       title: t('integrationsPage.groups.email'),
       description: t('integrationsPage.groups.emailDesc'),
       channels: [
-        { id: 'gmail',   name: 'Gmail',        status: 'soon', soonReason: t('integrationsPage.soon.email') },
+        ...pluginChannels(['gmail', 'yahoomail'], t('integrationsPage.soon.email')),
         { id: 'outlook', name: 'Outlook',      status: 'soon', soonReason: t('integrationsPage.soon.email') },
         { id: 'email',   name: 'Email (IMAP)', status: 'soon', soonReason: t('integrationsPage.soon.email') },
       ],
@@ -217,12 +254,9 @@ export default function SettingsIntegrationsPage() {
       title: t('integrationsPage.groups.messaging'),
       description: t('integrationsPage.groups.messagingDesc'),
       channels: [
-        { id: 'instagram', name: 'Instagram',   status: 'soon', soonReason: t('integrationsPage.soon.oauth') },
-        { id: 'messenger', name: 'Messenger',   status: 'soon', soonReason: t('integrationsPage.soon.oauth') },
-        { id: 'slack',     name: 'Slack',       status: 'soon', soonReason: t('integrationsPage.soon.oauth') },
-        { id: 'telegram',  name: 'Telegram',    status: 'soon', soonReason: t('integrationsPage.soon.oauth') },
-        { id: 'twitter',   name: 'X (Twitter)', status: 'soon', soonReason: t('integrationsPage.soon.oauth') },
-        { id: 'whatsapp',  name: 'WhatsApp',    status: 'soon', soonReason: t('integrationsPage.soon.oauth') },
+        ...pluginChannels(['telegram', 'bale', 'whatsapp', 'instagram', 'x'], t('integrationsPage.soon.messaging')),
+        { id: 'messenger', name: 'Messenger', status: 'soon', soonReason: t('integrationsPage.soon.messaging') },
+        { id: 'slack',     name: 'Slack',     status: 'soon', soonReason: t('integrationsPage.soon.messaging') },
       ],
     },
     {
@@ -259,7 +293,7 @@ export default function SettingsIntegrationsPage() {
           />
           <Button
             type="button"
-            onClick={() => handleCopy('wsid', workspace.id)}
+            onClick={() => void handleCopy('wsid', workspace.id)}
             variant="default"
             className="shrink-0 gap-1.5"
           >
@@ -375,7 +409,7 @@ export default function SettingsIntegrationsPage() {
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => handleCopy(`snippet-${openChannel.id}`, embedSnippet)}
+                    onClick={() => void handleCopy(`snippet-${openChannel.id}`, embedSnippet)}
                     className="h-7 gap-1.5 text-xs"
                   >
                     {copied === `snippet-${openChannel.id}` ? (
@@ -423,20 +457,15 @@ function ChannelCard({
   soonLabel: string;
 }) {
   const isSoon = channel.status === 'soon';
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={isSoon}
-      title={isSoon ? channel.soonReason : undefined}
-      className={cn(
-        'group flex items-center gap-3 rounded-xl border border-border/60 bg-card px-3.5 py-3 text-start transition-all',
-        isSoon
-          ? 'opacity-60 cursor-not-allowed'
-          : 'hover:border-primary/40 hover:bg-accent/40 hover:shadow-sm',
-      )}
-    >
-      <BrandIcon id={channel.id} />
+  const className = cn(
+    'group flex items-center gap-3 rounded-xl border border-border/60 bg-card px-3.5 py-3 text-start transition-all',
+    isSoon
+      ? 'opacity-60 cursor-not-allowed'
+      : 'hover:border-primary/40 hover:bg-accent/40 hover:shadow-sm',
+  );
+  const content = (
+    <>
+      {channel.href ? <PluginLogo id={channel.id} size="sm" /> : <BrandIcon id={channel.id} />}
       <span className="flex-1 text-sm font-medium text-foreground">
         {channel.name}
       </span>
@@ -445,8 +474,22 @@ function ChannelCard({
           {soonLabel}
         </Badge>
       ) : (
-        <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+        <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 rtl:rotate-180 rtl:group-hover:-translate-x-0.5" />
       )}
+    </>
+  );
+  if (channel.href && !isSoon) {
+    return <Link to={channel.href} className={className}>{content}</Link>;
+  }
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={isSoon}
+      title={isSoon ? channel.soonReason : undefined}
+      className={className}
+    >
+      {content}
     </button>
   );
 }

@@ -37,11 +37,26 @@ struct PushResponse: Sendable, Equatable {
     /// The notification's own identifier: a reply's idempotency key is
     /// derived from it, so the same reply replayed is the same message.
     let notificationID: String
+}
 
+extension PushResponse {
     init(_ response: UNNotificationResponse) {
         arrival = PushArrival(response.notification.request.content)
         actionIdentifier = response.actionIdentifier
         typedText = (response as? UNTextInputNotificationResponse)?.userText
         notificationID = response.notification.request.identifier
     }
+}
+
+/// A reply typed on a banner whose send failed: its words, kept until the
+/// thread it was for takes them into its composer.
+struct UnsentReply: Equatable, Sendable {
+    /// The thread it was typed for, and the only one it is ever handed to.
+    let target: PushTarget
+    let body: String
+    /// The key it went out with. The first try may have reached the server
+    /// although its answer never came back, so sending the same words again
+    /// uses it again.
+    let clientID: String
+    let error: APIError
 }

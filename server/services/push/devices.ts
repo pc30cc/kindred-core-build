@@ -8,15 +8,22 @@
  * Lifecycle rules that matter in production:
  *  • Token rotation UPSERTS on (user_id, device_id) — the stable install
  *    identity — so a rotating FCM token never creates endless rows.
+ *  • A token that reappears under another device id of the SAME user is the
+ *    same phone with a new id: its old row is deleted, so a phone never has
+ *    two rows and the new one is not refused by the unique addresses.
  *  • A token that reappears under a DIFFERENT user (shared phone, logout →
  *    login) is re-owned: any other row holding that exact token is deleted
  *    first, so a customer's operator can never receive another operator's
  *    notifications.
- *  • Logout disables ONLY the calling device. Push device lifecycle is
- *    intentionally NOT the auth session lifecycle.
+ *  • Logout disables ONLY the calling device.
+ *  • A device lives as long as the session it registered with (`session_id`,
+ *    migration 317): the database turns it off when that session is revoked
+ *    or its row removed, whichever way that happens, so a phone signed out
+ *    from elsewhere stops showing customers' messages.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { isMissingColumnError } from '../../lib/missingColumn.js';
 
 export type PushPlatform = 'ios' | 'android';
 
@@ -32,6 +39,8 @@ export type PushTransport = 'fcm' | 'apns';
 
 export interface RegisterDeviceInput {
   userId: string;
+  /** The session this registration came with; null when it is not known. */
+  sessionId?: string | null;
   workspaceId?: string | null;
   platform: PushPlatform;
   /** The notification address. Null on an install that only registered for calls. */
@@ -82,6 +91,22 @@ export async function registerDevice(
       .neq('user_id', input.userId);
   }
 
+  // The same phone under an id it had before (a reinstall, a phone set up
+  // from another one's backup, an app that renewed its id): an address is
+  // unique, so the old row goes, or the phone could never register again.
+  for (const [column, address] of [
+    ['push_token', input.pushToken],
+    ['voip_token', input.voipToken],
+  ] as const) {
+    if (!address) continue;
+    await sb
+      .from('mobile_push_devices')
+      .delete()
+      .eq(column, address)
+      .eq('user_id', input.userId)
+      .neq('device_id', input.deviceId);
+  }
+
   // Each address is written only by the registration that carries it. The
   // alert token and the VoIP token arrive from different system callbacks,
   // at different times: writing the absent one as null meant an alert-token
@@ -89,6 +114,9 @@ export async function registerDevice(
   // its alert address) until the other callback happened to fire again.
   const row: Record<string, unknown> = {
     user_id: input.userId,
+    // Always written, null included: a row must never keep standing on the
+    // session of an earlier sign-in.
+    session_id: input.sessionId ?? null,
     workspace_id: input.workspaceId ?? null,
     platform: input.platform,
     device_id: input.deviceId,
@@ -109,11 +137,17 @@ export async function registerDevice(
     row.voip_token_updated_at = now;
   }
 
-  const { data, error } = await sb
+  const save = () => sb
     .from('mobile_push_devices')
     .upsert(row, { onConflict: 'user_id,device_id' })
     .select('id')
     .maybeSingle();
+  let { data, error } = await save();
+  if (error && isMissingColumnError(error, ['session_id'])) {
+    // A database migration 317 has not reached yet.
+    delete row.session_id;
+    ({ data, error } = await save());
+  }
 
   if (error) {
     console.error('[push] device registration failed', { code: error.code, message: error.message });
@@ -142,6 +176,8 @@ export async function disableDevice(
  * about anything too. Every enabled registration of the user's except
  * `keepDeviceId` — the phone that asked — is turned off; a phone that signs
  * in again registers again and is turned back on (`registerDevice`).
+ * The database has already turned off those whose session ended
+ * (`session_id`); this also covers a registration from before that link.
  *
  * Only for a caller that names its own device: without it there is no
  * telling which registration is the one still signed in.

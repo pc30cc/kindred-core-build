@@ -8,8 +8,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 
 /**
@@ -77,6 +88,10 @@ class ActiveCall(
     val room: LiveKitRoom?,
     val toggleMute: () -> Unit,
     val hangUp: () -> Unit,
+    /** Ends the call, whatever it is doing, and returns once the server has been told. */
+    val endAndTellServer: suspend () -> Unit,
+    /** It rang this phone, rather than being placed from it. */
+    val incoming: Boolean = false,
 ) {
     /** Kept up to date by the call's screen while it is composed; the last name it showed stays. */
     val identity: MutableStateFlow<ActiveCallIdentity> = MutableStateFlow(ActiveCallIdentity())
@@ -123,8 +138,64 @@ class ActiveCalls {
         return call
     }
 
+    /** Where the call of [screen] stands now; null while its session has not published it. */
+    fun stageOf(screen: NavKey): ActiveCallStage? =
+        _calls.value.lastOrNull { it.screen == screen }?.state?.value?.stage
+
+    /**
+     * One open microphone at a time. A ring answered during a call leaves
+     * the first call on, and its caller must not hear what is said to the
+     * second. The call the member turned to last — answered here, placed
+     * during the other, or unmuted — keeps its microphone and the others are
+     * muted; a call placed earlier that is taken while another is spoken on
+     * joins muted. Each says so on its own screen, and is unmuted there —
+     * but a call muted for one that never connected (somebody else took it
+     * first) has its microphone back at once. Runs for as long as the app
+     * does ([com.platform.app.AppGraph]).
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    suspend fun keepOneMicrophone() {
+        var on = emptyList<ActiveCall>()
+        var open = emptyList<ActiveCall>()
+        var spokenOn: ActiveCall? = null
+        // The call muted, and the one still connecting that it was muted for.
+        var lent: Pair<ActiveCall, ActiveCall>? = null
+        calls.flatMapLatest { list ->
+            if (list.isEmpty()) flowOf(emptyList()) else combine(list.map { call -> call.state.map { call to it } }) { it.toList() }
+        }.collect { states ->
+            val live = states.filter { it.second.stage == ActiveCallStage.LIVE }.map { it.first }
+            val joined = states.filter { it.second.stage == ActiveCallStage.CONNECTING || it.first in live }
+            val unmuted = joined.filterNot { it.second.muted }.map { it.first }
+            val order = states.map { it.first }
+            val before = spokenOn
+            spokenOn = unmuted.lastOrNull { it !in open && (it.incoming || it in on || order.indexOf(it) > order.indexOf(before)) }
+                ?: before?.takeIf { it in unmuted }
+                ?: unmuted.lastOrNull()
+            on = joined.map { it.first }
+            open = unmuted
+            val back = lent?.takeIf { (_, other) -> other !in on }?.first?.takeIf { it in on && unmuted.isEmpty() }
+            lent = lent?.takeIf { (call, other) -> call in on && call !in unmuted && other in on && other !in live }
+            unmuted.filter { it !== spokenOn && !it.state.value.muted }.forEach { call ->
+                spokenOn?.takeIf { it !in live }?.let { lent = call to it }
+                call.toggleMute()
+            }
+            back?.toggleMute?.invoke()
+        }
+    }
+
     fun withdraw(owner: ViewModel) {
         _calls.update { list -> list.filterNot { it.owner === owner } }
+    }
+
+    /**
+     * Ends every call this phone has on, with the server told of each while
+     * there is still a session to tell it with: a sign-out's first step.
+     * Bounded, so a server that does not answer cannot hold the sign-out.
+     */
+    suspend fun endAll() {
+        withTimeoutOrNull(END_ALL_WAIT_MILLIS) {
+            coroutineScope { _calls.value.forEach { call -> launch { call.endAndTellServer() } } }
+        }
     }
 
     private val _showRequests = MutableSharedFlow<NavKey>(extraBufferCapacity = 4)
@@ -140,6 +211,8 @@ class ActiveCalls {
     }
 
     companion object {
+        private const val END_ALL_WAIT_MILLIS = 5_000L
+
         /**
          * The call a small window is for: the newest one that can be in one
          * ([ActiveCallStage.minimisable]) — never a ring, never a call over.
@@ -148,3 +221,6 @@ class ActiveCalls {
             calls.lastOrNull { it.second.stage.minimisable }
     }
 }
+
+/** Waits for what is still being told to the room and the server in this scope. */
+internal suspend fun CoroutineScope.settle() = coroutineContext.job.children.toList().joinAll()

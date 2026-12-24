@@ -7,7 +7,8 @@
  *       fetch of its own: none is recorded as failed because another file of
  *       the channel is on its way;
  *   C2  a photo is looked up once per contact at a time, for as many contacts
- *       as write;
+ *       as write, and a lookup nothing will finish makes way for that contact's
+ *       next one alone;
  *   C3  the operations that change a bot are still one at a time per
  *       integration, and a second run of 401 changes nothing.
  *
@@ -109,6 +110,16 @@ suite('several customer files at once on one channel (migration 401)', () => {
       });
     }
     expect((await open('avatar_fetch')).map((row) => (row.request as Row).contact_id)).toEqual([first, second]);
+
+    // The first one's job ended without a word of it, a while ago.
+    await q(`UPDATE public.channel_provider_operations SET created_at = now() - interval '1 hour' WHERE workspace_id = $1`, [ws]);
+    await q(`DELETE FROM public.channel_jobs WHERE payload->>'operation_id' = (SELECT id::text FROM public.channel_provider_operations WHERE request->>'contact_id' = $1)`, [first]);
+    for (const contactId of [first, second]) {
+      await avatars.syncTelegramContactAvatar(config, {
+        provider: 'telegram', workspaceId: ws, integrationId: integration, contactId, telegramUserId: '42',
+      });
+    }
+    expect((await open('avatar_fetch')).map((row) => [(row.request as Row).contact_id, row.job])).toEqual([[second, 'pending'], [first, 'pending']]);
   });
 
   it('C3: a bot is changed by one operation at a time, also after a second run', async () => {

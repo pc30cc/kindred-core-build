@@ -44,6 +44,7 @@ import { sanitizeKbArticleHtml } from '../services/knowledge-base/articleHtml.js
 import { kbFoldedSearch } from '../services/knowledge-base/foldedSearch.js';
 import { resolveKbLock, type KbLock } from '../services/knowledge-base/locks.js';
 import { publicArticles } from '../services/knowledge-base/publicArticles.js';
+import { withKbSearchSlot } from '../services/knowledge-base/searchSlots.js';
 import {
   kbSearchOrFilter,
   kbSearchPhrase,
@@ -53,6 +54,8 @@ import {
   rankKbSearchRows,
 } from '../services/knowledge-base/widgetSearch.js';
 import { kbMatchedWords, kbSnippet } from '../services/knowledge-base/widgetSuggest.js';
+import { MemoCache } from '../lib/memoCache.js';
+import { publicKbGlobalCeiling, publicKbRateLimiter } from '../middleware/security.js';
 
 const SUPPORTED_LOCALES = ['en', 'fa', 'tr'] as const;
 type Locale = (typeof SUPPORTED_LOCALES)[number];
@@ -166,24 +169,30 @@ const KB_COUNT_PAGE = 1_000;
 const KB_LIST_COLUMNS = 'id, title, slug, excerpt, category_id, sort_order, locale';
 
 /**
- * The category of every published article a visitor may read (pages of
- * KB_COUNT_PAGE, at most KB_COUNT_CAP). Null when a read fails.
+ * `columns` of every published article a visitor may read, at most `cap` of
+ * them, read in pages of KB_COUNT_PAGE. Null when a read fails.
  */
-async function publishedCategoryIds(config: ServerConfig, workspaceId: string, kbLock: KbLock): Promise<Array<string | null> | null> {
-  const out: Array<string | null> = [];
+async function allPublished(config: ServerConfig, workspaceId: string, columns: string, kbLock: KbLock, cap: number): Promise<KbArticleRow[] | null> {
+  const out: KbArticleRow[] = [];
   try {
-    for (let from = 0; from < KB_COUNT_CAP; from += KB_COUNT_PAGE) {
-      const { data, error } = await publicArticles(config, workspaceId, 'id, category_id', kbLock)
+    for (let from = 0; from < cap; from += KB_COUNT_PAGE) {
+      const { data, error } = await publicArticles(config, workspaceId, columns, kbLock)
         .order('id', { ascending: true })
-        .range(from, from + KB_COUNT_PAGE - 1);
+        .range(from, Math.min(from + KB_COUNT_PAGE, cap) - 1);
       if (error || !data) return null;
-      for (const row of data as KbArticleRow[]) out.push(row.category_id ?? null);
+      out.push(...(data as KbArticleRow[]));
       if (data.length < KB_COUNT_PAGE) break;
     }
   } catch {
     return null;
   }
   return out;
+}
+
+/** The category of every published article (at most KB_COUNT_CAP). Null when a read fails. */
+async function publishedCategoryIds(config: ServerConfig, workspaceId: string, kbLock: KbLock): Promise<Array<string | null> | null> {
+  const rows = await allPublished(config, workspaceId, 'id, category_id', kbLock, KB_COUNT_CAP);
+  return rows && rows.map((row) => row.category_id ?? null);
 }
 
 /**
@@ -388,6 +397,8 @@ const searchSchema = z.object({
 
 /** A help result's snippet length (instant answers keep theirs shorter). */
 const KB_SEARCH_SNIPPET = 160;
+/** When too many searches run at once: how soon to ask again. */
+const KB_SEARCH_RETRY_SECONDS = 3;
 
 widgetKbRouter.get('/search', async (req: Request, res: Response) => {
   const config = configOf(req);
@@ -416,11 +427,21 @@ widgetKbRouter.get('/search', async (req: Request, res: Response) => {
   // as typed.
   const columns = 'id, title, slug, excerpt, locale';
   const readLimit = byWord ? kbSearchWindow(limit) : limit;
-  const folded = await kbFoldedSearch(config, workspace_id, columns, kbLock, byWord ? words : [kbSearchText(q)], { content: true }, readLimit);
-  const articles = publicArticles(config, workspace_id, columns, kbLock);
-  const { data: rows, error } = folded ?? (byWord
-    ? await articles.or(kbSearchOrFilter([...new Set([...words, ...kbSearchWords(q, false)])])).order('updated_at', { ascending: false }).limit(readLimit)
-    : await articles.or(`title.ilike.${like},excerpt.ilike.${like},content.ilike.${like}`).limit(limit));
+  const search = async () => {
+    const folded = await kbFoldedSearch(config, workspace_id, columns, kbLock, byWord ? words : [kbSearchText(q)], { content: true }, readLimit);
+    if (folded) return folded;
+    const articles = publicArticles(config, workspace_id, columns, kbLock);
+    return byWord
+      ? await articles.or(kbSearchOrFilter([...new Set([...words, ...kbSearchWords(q, false)])])).order('updated_at', { ascending: false }).limit(readLimit)
+      : await articles.or(`title.ilike.${like},excerpt.ilike.${like},content.ilike.${like}`).limit(limit);
+  };
+  const found = await withKbSearchSlot(workspace_id, search);
+  if (!found) {
+    // Too many at once: not an empty answer, the visitor may ask again.
+    res.setHeader('Retry-After', String(KB_SEARCH_RETRY_SECONDS));
+    return res.status(503).json({ error: 'unavailable', retry_after: KB_SEARCH_RETRY_SECONDS });
+  }
+  const { data: rows, error } = found;
 
   if (error) {
     console.error('[kb-search] failed:', error.message);
@@ -618,23 +639,30 @@ publicKbRouter.get('/help/robots.txt', (_req: Request, res: Response) => {
   );
 });
 
+/** What the sitemap protocol lets one file hold. */
+const SITEMAP_MAX_URLS = 50_000;
+const EMPTY_SITEMAP = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>';
+/** Up to fifty reads: requests for one help center's sitemap at one time share them. Nothing is kept. */
+const sitemapArticles = new MemoCache<KbArticleRow[] | null>({ name: 'kb-sitemap', ttlMs: () => 0, max: () => 1 });
+
 publicKbRouter.get('/help/sitemap.xml', async (req: Request, res: Response) => {
   const config = configOf(req);
   const workspaceId = await resolveWorkspaceForHost(config, req);
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
   if (!workspaceId) {
-    return res.status(404).send(
-      '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>',
-    );
+    return res.status(404).send(EMPTY_SITEMAP);
   }
 
   const supabase = getServiceClient(config);
-  const { data: cats } = await supabase
+  const { data: cats, error: catsError } = await supabase
     .from('knowledge_base_categories')
     .select('locale, slug')
     .eq('workspace_id', workspaceId);
   const kbLock = await resolveKbLock(config, workspaceId);
-  const { data: arts } = await publicArticles(config, workspaceId, 'locale, slug, updated_at', kbLock);
+  const arts = catsError ? null : await sitemapArticles.get(workspaceId, () =>
+    allPublished(config, workspaceId, 'locale, slug, updated_at', kbLock, SITEMAP_MAX_URLS));
+  // Part of the list would tell search engines the rest is gone.
+  if (!arts) return res.status(503).setHeader('Retry-After', '60').send(EMPTY_SITEMAP);
 
   const base = getRequestHostUrl(req);
   const urls: string[] = [];
@@ -645,7 +673,7 @@ publicKbRouter.get('/help/sitemap.xml', async (req: Request, res: Response) => {
     const loc = `${base}/help/${c.locale}/c/${c.slug}`;
     urls.push(`<url><loc>${escapeHtml(loc)}</loc></url>`);
   }
-  for (const a of (arts || []) as KbArticleRow[]) {
+  for (const a of arts.slice(0, SITEMAP_MAX_URLS - urls.length)) {
     const loc = `${base}/help/${a.locale}/a/${a.slug}`;
     const lastmod = a.updated_at ? `<lastmod>${escapeHtml(String(a.updated_at))}</lastmod>` : '';
     urls.push(`<url><loc>${escapeHtml(loc)}</loc>${lastmod}</url>`);
@@ -916,7 +944,9 @@ publicKbRouter.get('/help/:locale/a/:slug', async (req: Request, res: Response) 
   }));
 });
 
-publicKbRouter.get('/help/:locale/search', async (req: Request, res: Response) => {
+// The one help page that reads every article's text: under the widget
+// search's limits (the other pages have none, search engines read them).
+publicKbRouter.get('/help/:locale/search', publicKbGlobalCeiling, publicKbRateLimiter, async (req: Request, res: Response) => {
   const config = configOf(req);
   const rawLocale = paramStr(req.params.locale);
   const locale = await helpLocaleOf(config, rawLocale);
@@ -931,6 +961,7 @@ publicKbRouter.get('/help/:locale/search', async (req: Request, res: Response) =
   // A control character is a space (a NUL failed the database read).
   const q = typeof req.query.q === 'string' ? kbSearchText(req.query.q).trim().slice(0, 200) : '';
   let results: KbArticleRow[] = [];
+  let busy = false;
   // One phrase, as the help center always searched (the word search is the
   // t1/t2 widget's, `match=words` on /api/widget/kb/search).
   const like = kbSearchPhrase(q);
@@ -938,11 +969,14 @@ publicKbRouter.get('/help/:locale/search', async (req: Request, res: Response) =
     const kbLock = await resolveKbLock(config, workspaceId);
     const columns = 'id, title, slug, excerpt, locale';
     // Folded on both sides (V-30), as the widget searches.
-    const folded = await kbFoldedSearch<KbArticleRow>(config, workspaceId, columns, kbLock, [q], { content: true }, 20);
-    const { data } = folded ?? await publicArticles(config, workspaceId, columns, kbLock)
-      .or(`title.ilike.${like},excerpt.ilike.${like},content.ilike.${like}`)
-      .limit(20);
-    results = (data as KbArticleRow[] | null) || [];
+    const found = await withKbSearchSlot(workspaceId, async () => {
+      const folded = await kbFoldedSearch<KbArticleRow>(config, workspaceId, columns, kbLock, [q], { content: true }, 20);
+      return folded ?? await publicArticles(config, workspaceId, columns, kbLock)
+        .or(`title.ilike.${like},excerpt.ilike.${like},content.ilike.${like}`)
+        .limit(20);
+    });
+    busy = !found;
+    results = (found?.data as KbArticleRow[] | null | undefined) || [];
   }
 
 
@@ -950,7 +984,9 @@ publicKbRouter.get('/help/:locale/search', async (req: Request, res: Response) =
   const canonical = `${base}/help/${locale}/search${q ? `?q=${encodeURIComponent(q)}` : ''}`;
   const placeholder = locale === 'fa' ? 'جست‌وجو در مقالات…' : locale === 'tr' ? 'Makalelerde ara…' : 'Search articles…';
   const heading = locale === 'fa' ? 'نتایج جست‌وجو' : locale === 'tr' ? 'Arama sonuçları' : 'Search results';
-  const empty = locale === 'fa' ? 'نتیجه‌ای یافت نشد.' : locale === 'tr' ? 'Sonuç bulunamadı.' : 'No results.';
+  const empty = busy
+    ? (locale === 'fa' ? 'جست‌وجو الان شلوغ است. چند ثانیهٔ دیگر دوباره امتحان کنید.' : locale === 'tr' ? 'Arama şu anda yoğun. Birkaç saniye sonra yeniden deneyin.' : 'Search is busy right now. Please try again in a few seconds.')
+    : locale === 'fa' ? 'نتیجه‌ای یافت نشد.' : locale === 'tr' ? 'Sonuç bulunamadı.' : 'No results.';
   const cards = results
     .map((r) =>
       `<a class="kb-card" href="/help/${locale}/a/${escapeAttr(r.slug)}">
@@ -971,7 +1007,8 @@ publicKbRouter.get('/help/:locale/search', async (req: Request, res: Response) =
     ${cards || `<p class="kb-empty">${escapeHtml(empty)}</p>`}
   `;
 
-  return res.status(200).send(renderShell({
+  if (busy) res.setHeader('Retry-After', String(KB_SEARCH_RETRY_SECONDS));
+  return res.status(busy ? 503 : 200).send(renderShell({
     title: q ? `${heading}: ${q}` : heading,
     description: heading,
     canonical,

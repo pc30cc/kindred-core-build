@@ -177,10 +177,9 @@ actor AttachmentDiskCache {
     func trim(toBytes target: Int64? = nil) {
         let goal = target ?? Int64(Double(limit) * CachePolicy.attachmentDiskTrimRatio)
         let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
-        guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys) else { return }
         var files: [(url: URL, size: Int64, used: Date)] = []
         var total: Int64 = 0
-        for case let file as URL in e {
+        for file in FolderContents.of(root) {
             guard let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
             let size = Int64(values.fileSize ?? 0)
             total += size
@@ -200,8 +199,7 @@ actor AttachmentDiskCache {
 
     /// Clear Cache: every file of every account, except any open right now.
     func removeAll() {
-        guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey]) else { return }
-        for case let file as URL in e {
+        for file in FolderContents.of(root) {
             guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
             if pinned[file.path] != nil { continue }
             try? FileManager.default.removeItem(at: file)
@@ -213,6 +211,12 @@ actor AttachmentDiskCache {
     func removeUser(_ userID: String) {
         let folder = root.appendingPathComponent("u-" + LocalStore.hashedName(userID), isDirectory: true)
         try? FileManager.default.removeItem(at: folder)
+        knownBytes = nil
+    }
+
+    /// A workspace the account is no longer in: its files leave the phone.
+    func removeWorkspace(_ scope: LocalStore.Scope) {
+        try? FileManager.default.removeItem(at: folder(for: scope))
         knownBytes = nil
     }
 

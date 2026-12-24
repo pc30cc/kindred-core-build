@@ -187,4 +187,16 @@ suite('chat files go with their rows', () => {
     expect((await upload(id)).status).toBe(200);
     expect([onDisk(key), await used()]).toEqual([false, 0]);
   });
+
+  it('a file a message carries stays, whatever the composer still shows', async () => {
+    const cid = await conversation();
+    const { id, key } = await reserve(cid);
+    expect((await upload(id)).status).toBe(200);
+    expect((await request(app).post('/api/conversations/send-message').set(as(agent)).send({ workspace_id: ws, conversation_id: cid, attachment_id: id })).status).toBe(200);
+
+    const res = await remove(id);
+    expect([res.status, res.body.error]).toEqual([409, 'attachment_in_use']);
+    expect([onDisk(key), await used()]).toEqual([true, 6]);
+    expect(await q(`SELECT status FROM public.conversation_attachments WHERE id = $1`, [id])).toEqual([{ status: 'attached' }]);
+  });
 });

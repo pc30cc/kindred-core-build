@@ -34,6 +34,7 @@ import { sendApnsAlert, isApnsConfigured, nativeBundleId } from './apns.js';
 import { listActiveDevices, disableToken, type PushDeviceRow } from './devices.js';
 import { resolveRecipients, unreadBadgeCount, type PushEventType, type Recipient } from './recipients.js';
 import { contactDisplayName, type NamedContact } from './contactName.js';
+import { cutText } from '../../../shared/cutText.js';
 import {
   DEFAULT_CATEGORIES,
   loadPushPlatformSettings,
@@ -1407,5 +1408,5 @@ function apnsDeliveryFor(
 }
 
 function truncate(value: string, max = 180): string {
-  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+  return value.length > max ? `${cutText(value, max - 1)}…` : value;
 }

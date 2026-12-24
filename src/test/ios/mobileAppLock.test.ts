@@ -232,7 +232,7 @@ describe('while the app is locked', () => {
     // A remembered lock is asked again; only an explicit false stops the tap.
     expect(mayAct).toContain('MobileAppLock.recheck(workspaceID: target.workspaceID, api: api)');
     expect(mayAct).toContain('stillLocked != true && !appLocked');
-    expect(push).toMatch(/var appLocked = false \{\s*didSet \{\s*guard appLocked else \{ return \}\s*pendingOpen = nil\s*if !oldValue \{ applyBadge\(0\) \}/);
+    expect(push).toMatch(/var appLocked = false \{\s*didSet \{\s*guard appLocked else \{ return \}\s*pendingOpen = nil\s*unsentReplies = \[\]\s*if !oldValue \{ applyBadge\(0\) \}/);
   });
 
   it('never lets a stale memory swallow a notification shown in the app', () => {
@@ -261,7 +261,7 @@ describe('while the app is locked', () => {
     // A ring ended for a remembered lock asks that plan again, so the next one rings once it is back on.
     expect(ended.slice(0, ended.indexOf('clearEnded()'))).toContain('MobileAppLock.recheck(workspaceID: workspaceID, api: api)');
     const rule = source('Core/Models/MobileAppLock.swift');
-    expect(rule).toMatch(/func mayRing\([^)]*\) -> Bool \{\s*!isExpired\(now: now\) && !holdsAudio && signedIn && !workspaceLocked/);
+    expect(rule).toMatch(/func mayRing\([^)]*\) -> Bool \{\s*!holdsAudio && signedIn && !workspaceLocked/);
   });
 
   it('never cuts a call already on', () => {

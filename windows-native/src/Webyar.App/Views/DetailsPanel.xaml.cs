@@ -33,6 +33,12 @@ public sealed partial class DetailsPanel : UserControl
 
     public void Show(Conversation c, bool reload)
     {
+        if (_conversation?.Id != c.Id)
+        {
+            // A note half written stays with the conversation it is about, a tag is just typed again.
+            NoteInput.Text = Unsent.NoteDrafts.Of(c.Id);
+            TagInput.Text = string.Empty;
+        }
         _conversation = c;
         var s = Host.Strings;
         var name = Display.ConversationName(c, s);
@@ -73,10 +79,30 @@ public sealed partial class DetailsPanel : UserControl
         }
     }
 
+    /// <summary>The conversation was left: nothing of it stays for the next one to stand beside.</summary>
     public void Close()
     {
         _conversation = null;
         _loadedFor = null;
+        ContactAvatar.DisplayName = null;
+        ContactAvatar.Email = null;
+        ContactAvatar.Os = null;
+        ContactAvatar.CountryCode = null;
+        ContactAvatar.ImageUrl = null;
+        ContactName.Text = string.Empty;
+        ContactEmail.Text = string.Empty;
+        CodeText.Text = string.Empty;
+        LocationText.Text = string.Empty;
+        DeviceText.Text = string.Empty;
+        CodeRow.Visibility = Visibility.Collapsed;
+        LocationRow.Visibility = Visibility.Collapsed;
+        DeviceRow.Visibility = Visibility.Collapsed;
+        StatusValue.Text = PriorityValue.Text = AssigneeValue.Text = StartedValue.Text = string.Empty;
+        TagsPanel.Children.Clear();
+        NotesList.Children.Clear();
+        NoTags.Visibility = Visibility.Collapsed;
+        NoNotes.Visibility = Visibility.Collapsed;
+        Error.IsOpen = false;
     }
 
     private void ApplyLanguage()
@@ -105,7 +131,7 @@ public sealed partial class DetailsPanel : UserControl
         if (Host.Workspace is not { } ws) return;
         var p = await Host.Api.VisitorProfileAsync(ws.Id, conversationId);
         if (conversationId != _loadedFor || p is null) return;
-        var place = string.Join("، ", new[] { p.Geo?.City, p.Geo?.Country }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        var place = Display.Place(Host.Strings, [p.Geo?.City, p.Geo?.Country]);
         LocationText.Text = place;
         LocationRow.Visibility = place.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var device = string.Join(" · ", new[] { p.Device?.Os, p.Device?.Browser, p.Device?.Device }.Where(x => !string.IsNullOrWhiteSpace(x)));
@@ -169,8 +195,12 @@ public sealed partial class DetailsPanel : UserControl
         try
         {
             await Host.Api.SetTagsAsync(c.Id, ws.Id, tags);
-            _conversation = c with { Tags = tags };
-            ShowTags(tags);
+            // Another conversation may be open by now: the panel stays on that one.
+            if (_conversation is { } now && now.Id == c.Id)
+            {
+                _conversation = now with { Tags = tags };
+                ShowTags(tags);
+            }
             Changed?.Invoke();
         }
         catch (Exception e)
@@ -242,15 +272,25 @@ public sealed partial class DetailsPanel : UserControl
         NoNotes.Visibility = notes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    private void OnNoteChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_conversation is { } c) Unsent.NoteDrafts.Keep(c.Id, NoteInput.Text);
+    }
+
     private async void OnAddNote(object sender, RoutedEventArgs e)
     {
-        var body = NoteInput.Text.Trim();
+        var body = TypedText.Clean(NoteInput.Text);
         if (body.Length == 0 || _conversation is not { } c || Host.Workspace is not { } ws) return;
         AddNoteButton.IsEnabled = false;
         try
         {
             await Host.Api.AddNoteAsync(c.Id, ws.Id, body);
-            NoteInput.Text = string.Empty;
+            // Only the note that was added: what was typed meanwhile, here or about another conversation, stays.
+            if (TypedText.Clean(Unsent.NoteDrafts.Of(c.Id)) == body)
+            {
+                Unsent.NoteDrafts.Keep(c.Id, string.Empty);
+                if (_conversation?.Id == c.Id) NoteInput.Text = string.Empty;
+            }
             await LoadNotesAsync(c.Id);
         }
         catch (Exception ex)

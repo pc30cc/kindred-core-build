@@ -27,6 +27,8 @@ type Row = Record<string, unknown>;
 const state = vi.hoisted(() => ({
   published: [] as Array<{ cid: string; type: string }>,
   pushes: [] as Array<Record<string, unknown>>,
+  /** Conversations the plan has locked. */
+  locked: new Set<string>(),
 }));
 
 vi.mock('../../../server/services/realtime/publish.js', async (orig) => ({
@@ -43,6 +45,15 @@ vi.mock('../../../server/services/push/index.js', async (orig) => ({
   notifyHandoff: async () => undefined,
   notifyAssignment: async () => undefined,
 }));
+vi.mock('../../../server/services/contactChatLocks.js', async (orig) => {
+  const real = await orig<typeof import('../../../server/services/contactChatLocks.js')>();
+  return {
+    ...real,
+    conversationLockedNow: async (...args: Parameters<typeof real.conversationLockedNow>) => (state.locked.has(String(args[2]?.id ?? ''))
+      ? { locked: true, state: { enabled: true, kb: null, contact: null, member: null, conversation: { limit: 30 } } as never }
+      : real.conversationLockedNow(...args)),
+  };
+});
 
 suite('operator replies, outreach, timeline and notes', () => {
   let chain: FullChainDatabase;
@@ -223,6 +234,40 @@ suite('operator replies, outreach, timeline and notes', () => {
       await client.end();
     }
     expect(await q(`SELECT id, assigned_to FROM public.conversations WHERE visitor_session_id = $1`, [session])).toEqual([{ id: widgets, assigned_to: ali }]);
+  });
+
+  it('reaching out twice at once past a chat the plan locked: one new conversation in its place, the locked one untouched', async () => {
+    const visitor = `v-${randomUUID().slice(0, 8)}`;
+    const session = await visitorSession(visitor);
+    const old = await conversation({ status: 'resolved' });
+    await q(`UPDATE public.conversations SET visitor_session_id = $2 WHERE id = $1`, [old, session]);
+    const before = await one(`SELECT status::text, assigned_to, updated_at FROM public.conversations WHERE id = $1`, [old]);
+    state.locked.add(old);
+    // Both have read that nothing can be continued before either creates.
+    const client = new pg.Client({ connectionString: chain.url });
+    await client.connect();
+    try {
+      await client.query(`SELECT pg_advisory_lock(hashtextextended($1, 0))`, [`${ws}|visitor:${visitor}`]);
+      const both = Promise.all([ali, bahar].map((user) => reachOut(user, session)));
+      const waiting = `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'`;
+      for (let i = 0; i < 400 && (await q(waiting)).length < 2; i++) await new Promise((r) => setTimeout(r, 25));
+      expect(await q(waiting)).toHaveLength(2);
+      await client.query(`SELECT pg_advisory_unlock_all()`);
+      const results = await both;
+      expect(results.map((r) => r.status)).toEqual([200, 200]);
+      expect(results.filter((r) => r.body.created === true)).toHaveLength(1);
+      expect(new Set(results.map((r) => r.body.conversation_id)).size).toBe(1);
+      expect(results[0].body.conversation_id).not.toBe(old);
+      // Once closed, that one has ended too: the next outreach starts afresh.
+      await q(`UPDATE public.conversations SET status = 'closed' WHERE id = $1`, [results[0].body.conversation_id]);
+      const later = await reachOut(ali, session);
+      expect(later.body.created).toBe(true);
+      expect([old, results[0].body.conversation_id]).not.toContain(later.body.conversation_id);
+    } finally {
+      state.locked.clear();
+      await client.end();
+    }
+    expect(await one(`SELECT status::text, assigned_to, updated_at FROM public.conversations WHERE id = $1`, [old])).toEqual(before);
   });
 
   // ─── Timeline ──────────────────────────────────────────────────────────

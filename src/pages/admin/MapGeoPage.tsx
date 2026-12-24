@@ -310,6 +310,9 @@ export default function MapGeoPage() {
     );
   }
 
+  // Saving a period removes the raw IPs older than it: an emptied field is not 0.
+  const retentionDays = draft.geo.raw_ip_retention_days;
+  const retentionDaysValid = retentionDays !== null && Number.isInteger(retentionDays) && retentionDays >= 0 && retentionDays <= 365;
   const tilesUnconfigured = !settings.tiles.url_template;
   const currentPreset = TILE_PRESETS.find((p) => p.url === settings.tiles.url_template);
   const tilesHealthLabel = (status: string) => (
@@ -320,7 +323,7 @@ export default function MapGeoPage() {
   );
 
   /** Footer with Save / Reset for one or more sections of the draft. */
-  const SectionFooter = ({ sections }: { sections: (keyof MapGeoSettings)[] }) => {
+  const SectionFooter = ({ sections, valid = true }: { sections: (keyof MapGeoSettings)[]; valid?: boolean }) => {
     const dirty = sections.some((s) => isDirty(s));
     return (
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t pt-4">
@@ -331,7 +334,7 @@ export default function MapGeoPage() {
           <Button variant="ghost" size="sm" onClick={() => sections.forEach(resetSection)} disabled={!dirty || saving}>
             <Undo2 className="h-4 w-4 me-2" />{t('admin.mapGeo.actions.reset')}
           </Button>
-          <Button size="sm" onClick={() => saveSections(sections)} disabled={!dirty || saving}>
+          <Button size="sm" onClick={() => saveSections(sections)} disabled={!dirty || !valid || saving}>
             {saving ? <Loader2 className="h-4 w-4 me-2 animate-spin" /> : <Save className="h-4 w-4 me-2" />}
             {t('admin.mapGeo.actions.save')}
           </Button>
@@ -360,7 +363,7 @@ export default function MapGeoPage() {
           tone={settings.geo.enabled ? 'success' : 'neutral'}
           label={t('adminPages.aiMapSeo.map.tileGeo')}
           value={settings.geo.enabled ? t('admin.mapGeo.runtime.enabledLabel') : t('admin.mapGeo.runtime.disabledLabel')}
-          hint={t(`admin.mapGeo.geo.precision.${settings.geo.preferred_precision}` as TranslationKey)}
+          hint={settings.geo.default_provider === 'none' ? t('admin.mapGeo.geo.providers.none') : 'MaxMind Local'}
         />
         <StatTile
           icon={Database}
@@ -409,32 +412,28 @@ export default function MapGeoPage() {
         <TabsContent value="geo" className="mt-4">
           <AdminPanel icon={Globe2} tone="success" title={t('admin.mapGeo.tabs.geo')}>
             <div className="space-y-5">
-              <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.geo.enabled')}</Label>
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0"><Label>{t('admin.mapGeo.geo.enabled')}</Label><p className="text-xs text-muted-foreground">{t('admin.mapGeo.geo.enabledHint')}</p></div>
                 <Switch checked={draft.geo.enabled} onCheckedChange={(v) => setField('geo', { enabled: v })} /></div>
               <div className="space-y-2"><Label>{t('admin.mapGeo.geo.defaultProvider')}</Label>
                 <Select value={draft.geo.default_provider} onValueChange={(v) => setField('geo', { default_provider: v })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent><SelectItem value="maxmind_local">MaxMind Local</SelectItem><SelectItem value="none">{t('admin.mapGeo.geo.providers.none')}</SelectItem></SelectContent>
                 </Select></div>
-              <div className="space-y-2"><Label>{t('admin.mapGeo.geo.preferredPrecision')}</Label>
-                <Select value={draft.geo.preferred_precision} onValueChange={(v) => setField('geo', { preferred_precision: v as MapGeoSettings['geo']['preferred_precision'] })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent><SelectItem value="country">{t('admin.mapGeo.geo.precision.country')}</SelectItem><SelectItem value="region">{t('admin.mapGeo.geo.precision.region')}</SelectItem><SelectItem value="city">{t('admin.mapGeo.geo.precision.city')}</SelectItem></SelectContent>
-                </Select></div>
               <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.geo.allowCentroidFallback')}</Label>
                 <Switch checked={draft.geo.allow_centroid_fallback} onCheckedChange={(v) => setField('geo', { allow_centroid_fallback: v })} /></div>
+              <div className="space-y-2"><Label htmlFor="raw-ip-retention-days">{t('admin.mapGeo.geo.rawIpRetentionDays')}</Label>
+                <Input id="raw-ip-retention-days" type="number" min={0} max={365} value={draft.geo.raw_ip_retention_days ?? ''}
+                  aria-invalid={!retentionDaysValid}
+                  onChange={(e) => setField('geo', { raw_ip_retention_days: e.target.value === '' ? null : Number(e.target.value) })} />
+                <p className="text-xs text-muted-foreground">{t('admin.mapGeo.geo.rawIpRetentionHint')}</p></div>
               <div className="flex items-center justify-between gap-4">
-                <div className="min-w-0"><Label>{t('admin.mapGeo.geo.storeRawIp')}</Label><p className="text-xs text-muted-foreground">{t('admin.mapGeo.geo.storeRawIpHint')}</p></div>
-                <Switch checked={draft.geo.store_raw_ip} onCheckedChange={(v) => setField('geo', { store_raw_ip: v })} /></div>
-              <div className="space-y-2"><Label>{t('admin.mapGeo.geo.rawIpRetentionDays')}</Label>
-                <Input type="number" value={draft.geo.raw_ip_retention_days}
-                  onChange={(e) => setField('geo', { raw_ip_retention_days: Number(e.target.value) })} /></div>
-              <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.geo.autoEnrich')}</Label>
+                <div className="min-w-0"><Label>{t('admin.mapGeo.geo.autoEnrich')}</Label><p className="text-xs text-muted-foreground">{t('admin.mapGeo.geo.autoEnrichHint')}</p></div>
                 <Switch checked={draft.geo.auto_enrich_on_session_create} onCheckedChange={(v) => setField('geo', { auto_enrich_on_session_create: v })} /></div>
               <div className="space-y-2"><Label>{t('admin.mapGeo.geo.cacheTtlSeconds')}</Label>
                 <Input type="number" value={draft.geo.cache_ttl_seconds}
                   onChange={(e) => setField('geo', { cache_ttl_seconds: Number(e.target.value) })} /></div>
-              <SectionFooter sections={['geo']} />
+              <SectionFooter sections={['geo']} valid={retentionDaysValid} />
             </div>
           </AdminPanel>
         </TabsContent>
@@ -662,14 +661,6 @@ export default function MapGeoPage() {
         <TabsContent value="behavior" className="mt-4">
           <AdminPanel icon={SlidersHorizontal} tone="warning" title={t('admin.mapGeo.tabs.behavior')}>
             <div className="space-y-5">
-              <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.behavior.showOnlyValidCoords')}</Label>
-                <Switch checked={draft.behavior.show_only_valid_coords} onCheckedChange={(v) => setField('behavior', { show_only_valid_coords: v })} /></div>
-              <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.behavior.ignoreFallbackOnly')}</Label>
-                <Switch checked={draft.behavior.ignore_fallback_only} onCheckedChange={(v) => setField('behavior', { ignore_fallback_only: v })} /></div>
-              <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.behavior.includeGeoLabels')}</Label>
-                <Switch checked={draft.behavior.include_geo_labels} onCheckedChange={(v) => setField('behavior', { include_geo_labels: v })} /></div>
-              <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.behavior.debugMetadata')}</Label>
-                <Switch checked={draft.behavior.debug_metadata} onCheckedChange={(v) => setField('behavior', { debug_metadata: v })} /></div>
               <div className="space-y-2"><Label>{t('admin.mapGeo.behavior.defaultZoom')}</Label>
                 <Input type="number" value={draft.behavior.default_zoom}
                   onChange={(e) => setField('behavior', { default_zoom: Number(e.target.value) })} /></div>

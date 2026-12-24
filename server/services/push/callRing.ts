@@ -36,6 +36,9 @@
  *    as before. Its stops go only while a ring sent just before the plan
  *    changed may still be ringing (mobileAppRingMayBeLive): a stop for a
  *    ring nobody got would wake every operator's locked app on every call.
+ *  • An operator who paused all notifications on the phone has no phone
+ *    rung; the console rings as before. Its stops still go, for a ring sent
+ *    just before the pause: the app ignores the stop of a call it never rang.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
@@ -48,6 +51,7 @@ import { teamCallVoipPayload } from './teamCallRing.js';
 import { contactOwnName } from './contactName.js';
 import { mobileAppAllowed, mobileAppRingMayBeLive } from '../mobileApp/planGate.js';
 import { answeringOperators, CALL_OPERATOR_ROLES } from '../callCenter/operators.js';
+import { operatorsWithPhonesPaused } from './recipients.js';
 
 /** How long a ring is worth delivering. Past this it is a missed call. */
 const RING_TTL_SECONDS = 45;
@@ -135,7 +139,9 @@ export async function ringOperators(
   // The plan has the mobile app off: no phone of this workspace rings.
   if (!(await mobileAppAllowed(config, input.workspaceId))) return { sent: 0, devices: 0 };
   try {
-    const userIds = await resolveRingRecipients(config, input);
+    const offered = await resolveRingRecipients(config, input);
+    const paused = await operatorsWithPhonesPaused(config, offered);
+    const userIds = offered.filter((id) => !paused.has(id));
     if (!userIds.length) return { sent: 0, devices: 0 };
 
     const androids = await androidDevicesFor(config, userIds);

@@ -10,6 +10,9 @@
  *     whether the socket outlived the gap or not, and the thread on screen is
  *     read again for what it missed;
  *   - a chat opened without a network leaves its first state all the same;
+ *   - polling that stands in for realtime is not for the rest of the visit:
+ *     realtime is tried again, one try at a time, and takes over once it is
+ *     live; until then the loop and every send go on;
  *   - a history that did not come is no sign of a working connection;
  *   - a driver that was replaced has no more say in the connection's state.
  *
@@ -34,6 +37,8 @@ class FakeSocket {
   onerror: (() => void) | null = null;
   /** The close handshake gets no answer (a dead path): `onclose` waits for finishClose(). */
   hangs = false;
+  /** The channels it is subscribed to. */
+  channels: string[] = [];
   constructor() {
     FakeSocket.all.push(this);
     setTimeout(() => {
@@ -47,6 +52,9 @@ class FakeSocket {
     const f = JSON.parse(data) as Dict & { id?: number };
     if (!f.id) return;
     const reply = f.connect ? { connect: { client: 'c' } } : f.subscribe ? { subscribe: {} } : {};
+    const channelOf = (c: unknown) => String((c as { channel?: string }).channel);
+    if (f.subscribe) this.channels.push(channelOf(f.subscribe));
+    if (f.unsubscribe) this.channels = this.channels.filter((c) => c !== channelOf(f.unsubscribe));
     setTimeout(() => { if (this.readyState === 1) this.onmessage?.({ data: JSON.stringify({ id: f.id, ...reply }) }); }, 5);
   }
   close() {
@@ -68,6 +76,8 @@ const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 interface Net {
   vendor?: string;
+  /** What the negotiation answers now, in place of `vendor` (null: as usual). */
+  connect?: () => ApiAnswer | null;
   /** The platform's fallback policy (default: lenient). */
   policy?: 'strict';
   /** Answers POST /api/realtime/subscribe (default: a token). */
@@ -75,6 +85,8 @@ interface Net {
   history?: () => Array<Dict>;
   /** The server answers 503 to everything but the negotiation. */
   down?: () => boolean;
+  /** GET /history and /poll get no answer. */
+  silent?: () => boolean;
 }
 
 /** A visitor on thread c1; every request fails while the browser is offline. */
@@ -88,11 +100,13 @@ function start(net: Net = {}) {
       realFetches.push(url);
       if (!online) return Promise.reject(new TypeError('Failed to fetch'));
       if (url.includes('/api/realtime/connect')) {
-        return { body: net.vendor === 'polling_builtin' || net.vendor === 'disabled'
+        const own = net.connect ? net.connect() : null;
+        return own || { body: net.vendor === 'polling_builtin' || net.vendor === 'disabled'
           ? { vendor: net.vendor }
           : { vendor: 'centrifugo', token: 'ct', ws_url: 'wss://rt.test', expires_at: Date.now() + 1_800_000, fallback_policy: net.policy } };
       }
       if (net.down && net.down() && !/identity\/me|conversations/.test(url)) return { status: 503 };
+      if (net.silent && net.silent() && /widget\/(history|poll)/.test(url)) return new Promise<ApiAnswer>(() => {});
       if (url.includes('/api/realtime/subscribe')) {
         return net.subscribe ? net.subscribe() : { body: { vendor: 'centrifugo', token: 'st', channel: `ws:ws-test:conv:${CID}` } };
       }
@@ -218,6 +232,224 @@ describe('a realtime server that cannot be reached', () => {
     await wait(60_000);
     expect(FakeSocket.all.filter((w) => w.readyState === 1)).toHaveLength(1);
     expect(s.count('/api/widget/poll')).toBe(0);
+  });
+});
+
+describe('polling stands in for realtime', () => {
+  const live = () => FakeSocket.all.filter((w) => w.readyState === 1).length;
+  /** The visitor leaves the tab (false) or comes back to it (true). */
+  const tab = (visible: boolean) => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(!visible);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(visible ? 'visible' : 'hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  /** A chat that was live, lost realtime and polls, its state "connected" again. */
+  async function fallen(net: Net = {}) {
+    const s = start(net);
+    await wait(500);
+    FakeSocket.up = false;
+    FakeSocket.all[0].drop();
+    await wait(60_000);
+    expect(s.count('/api/widget/poll')).toBeGreaterThan(0);
+    expect(live()).toBe(0);
+    return s;
+  }
+  const polls = async (s: ReturnType<typeof start>, ms = 60_000) => {
+    const before = s.count('/api/widget/poll');
+    await wait(ms);
+    return s.count('/api/widget/poll') - before;
+  };
+
+  it('the visitor comes back to the tab: realtime takes over, the thread is read for what came between, and nothing polls', async () => {
+    const history: Dict[] = [];
+    const s = await fallen({ history: () => history });
+    await wait(60_000);
+    FakeSocket.up = true;
+    tab(false);
+    tab(true);
+    history.push({ id: 'm2', role: 'agent', sender_type: 'agent', text: 'came in between', time: '2026-01-01T00:01:00Z' });
+    await wait(1_000);
+    expect(live()).toBe(1);
+    expect(s.h.body.textContent).toContain('came in between');
+    expect(await polls(s)).toBe(0);
+    s.send('hello');
+    await wait(500);
+    expect(s.sent()).toEqual(['hello']);
+  });
+
+  it('the tab stays open: it is tried again by itself, later each time, and takes over', async () => {
+    const s = await fallen();
+    const asked: number[] = [];
+    for (let min = 1; min <= 90; min++) {
+      const before = s.count('/api/realtime/connect');
+      await wait(60_000);
+      if (s.count('/api/realtime/connect') > before) asked.push(min);
+    }
+    expect(asked.length).toBeGreaterThanOrEqual(3);
+    expect(asked.length).toBeLessThanOrEqual(6);
+    expect(asked[0]).toBeGreaterThanOrEqual(2);
+    expect(asked[0]).toBeLessThanOrEqual(6);
+    FakeSocket.up = true;
+    await wait(40 * 60_000);
+    expect(live()).toBe(1);
+    expect(await polls(s)).toBe(0);
+  });
+
+  it('while it is tried, the loop goes on and what is written goes at once', async () => {
+    let answer: ((a: ApiAnswer) => void) | null = null;
+    let hold = false;
+    const s = await fallen({
+      subscribe: () => (hold ? new Promise<ApiAnswer>((r) => { answer = r; })
+        : { body: { vendor: 'centrifugo', token: 'st', channel: `ws:ws-test:conv:${CID}` } }),
+    });
+    await wait(60_000);
+    FakeSocket.up = true;
+    hold = true;
+    tab(true);
+    await wait(500);
+    expect(answer).not.toBeNull();
+    s.send('during the try');
+    await wait(500);
+    expect(s.sent()).toEqual(['during the try']);
+    expect(await polls(s, 20_000)).toBeGreaterThan(0);
+    answer!({ body: { vendor: 'centrifugo', token: 'st', channel: `ws:ws-test:conv:${CID}` } });
+    await wait(500);
+    expect(live()).toBe(1);
+    expect(await polls(s)).toBe(0);
+  });
+
+  it('a try that does not get there is let go: one at a time, one socket each, and polling goes on', async () => {
+    const s = await fallen();
+    await wait(60_000);
+    const [asked, sockets] = [s.count('/api/realtime/connect'), FakeSocket.all.length];
+    for (let i = 0; i < 5; i++) { tab(false); tab(true); await wait(200); }
+    await wait(50_000);
+    expect(s.count('/api/realtime/connect')).toBe(asked + 1);
+    expect(FakeSocket.all).toHaveLength(sockets + 1);
+    expect(await polls(s, 20_000)).toBeGreaterThan(0);
+    s.send('still here');
+    await wait(500);
+    expect(s.sent()).toEqual(['still here']);
+  });
+
+  it('a subscription that never answers is let go too: its socket does not stay', async () => {
+    let hold = false;
+    const s = await fallen({
+      subscribe: () => (hold ? new Promise<ApiAnswer>(() => {}) : { body: { vendor: 'centrifugo', token: 'st', channel: `ws:ws-test:conv:${CID}` } }),
+    });
+    await wait(60_000);
+    FakeSocket.up = true;
+    hold = true;
+    tab(true);
+    await wait(500);
+    expect(live()).toBe(1);
+    await wait(60_000);
+    expect(live()).toBe(0);
+    expect(await polls(s, 20_000)).toBeGreaterThan(0);
+  });
+
+  it('another conversation is opened during the try: it is the one that goes live', async () => {
+    let answer: ((a: ApiAnswer) => void) | null = null;
+    let hold = false;
+    const s = await fallen({
+      subscribe: () => {
+        const ok = { body: { vendor: 'centrifugo', token: 'st' } };
+        if (!hold) return ok;
+        hold = false;
+        return new Promise<ApiAnswer>((r) => { answer = () => r(ok); });
+      },
+    });
+    await wait(60_000);
+    FakeSocket.up = true;
+    hold = true;
+    tab(true);
+    await wait(500);
+    s.h.runtime.__test.openConversation('c2');
+    await wait(500);
+    answer!({});
+    await wait(1_000);
+    const sock = FakeSocket.all[FakeSocket.all.length - 1];
+    expect(sock.readyState).toBe(1);
+    expect(sock.channels).toEqual(['ws:ws-test:conv:c2']);
+    expect(await polls(s)).toBe(0);
+  });
+
+  it('a new conversation is started during the try: the one left behind is not subscribed', async () => {
+    const s = await fallen();
+    await wait(60_000);
+    FakeSocket.up = true;
+    const sockets = FakeSocket.all.length;
+    tab(true);
+    for (let ms = 0; ms < 500 && FakeSocket.all.length === sockets; ms++) await wait(1);
+    s.h.runtime.__test.startNew();
+    await wait(1_000);
+    const sock = FakeSocket.all[FakeSocket.all.length - 1];
+    expect(sock.readyState).toBe(1);
+    expect(sock.channels).toEqual([]);
+    expect(await polls(s)).toBe(0);
+    s.send('something else');
+    await wait(500);
+    expect(s.sent()).toEqual(['something else']);
+  });
+
+  it('nothing but the negotiation has answered yet: live is live, and what is written goes', async () => {
+    let away = true;
+    const s = start({ connect: () => (away ? { body: { vendor: 'polling_builtin', source: 'fallback' } } : null), silent: () => away });
+    tab(false);
+    await wait(70_000);
+    away = false;
+    tab(true);
+    await wait(1_000);
+    expect(live()).toBe(1);
+    s.send('hello');
+    await wait(500);
+    expect(s.sent()).toEqual(['hello']);
+  });
+
+  it.each<[string, ApiAnswer]>([
+    ['says realtime is away', { body: { vendor: 'polling_builtin', source: 'fallback' } }],
+    ['cannot say what to use', { status: 500, body: { error: 'Internal error' } }],
+  ])('the server %s when the page opens: the same', async (_what, answer) => {
+    let away = true;
+    const s = start({ connect: () => (away ? answer : null) });
+    await wait(120_000);
+    expect(s.count('/api/widget/poll')).toBeGreaterThan(0);
+    const asked = s.count('/api/realtime/connect');
+    tab(true);
+    await wait(500);
+    expect(s.count('/api/realtime/connect')).toBe(asked + 1);
+    expect(live()).toBe(0);
+    away = false;
+    await wait(20 * 60_000);
+    expect(live()).toBe(1);
+    expect(await polls(s)).toBe(0);
+  });
+
+  it.each(['polling_builtin', 'disabled'])('%s, the platform\'s own choice, is not asked about again', async (vendor) => {
+    const s = start({ vendor });
+    await wait(120_000);
+    tab(false);
+    tab(true);
+    await wait(1_000);
+    const asked = s.count('/api/realtime/connect');
+    // (The return to a tab without any connection starts over, as ever.)
+    expect(asked).toBe(vendor === 'disabled' ? 2 : 1);
+    await wait(60 * 60_000);
+    expect(s.count('/api/realtime/connect')).toBe(asked);
+    expect(FakeSocket.all).toHaveLength(0);
+  });
+
+  it('a hidden tab waits for its visitor', async () => {
+    const s = await fallen();
+    tab(false);
+    const asked = s.count('/api/realtime/connect');
+    FakeSocket.up = true;
+    await wait(60 * 60_000);
+    expect(s.count('/api/realtime/connect')).toBe(asked);
+    tab(true);
+    await wait(1_000);
+    expect(live()).toBe(1);
+    expect(await polls(s)).toBe(0);
   });
 });
 

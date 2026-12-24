@@ -180,7 +180,7 @@ These are refused on save, with a message saying why:
 3. The page returns to `…/billing?…&_ptxn=txn_…` and shows **succeeded** with a receipt.
 4. Server log (backend app 32 for RESPOK): `transaction.paid` arrives with no `[billing-webhook] rejected provider=paddle`.
 5. **Card renewal:** buy a plan with "Save my card" ticked. The account shows the saved card, and Paddle shows an active subscription.
-6. **Refund:** in Paddle, refund the top-up transaction. Once Paddle approves it, the `adjustment.updated` event records the refund once, and the balance goes down.
+6. **Refund:** in Paddle, refund the top-up transaction. Once Paddle approves it, the `adjustment.updated` event records the refund once, and the balance goes down. (A refund of a payment that is not settled here yet is answered 500, and Paddle sends it again until it is.)
 7. Optional: in Paddle, cancel the test subscription, or turn auto-renew off on the account. The card is cancelled at Paddle.
 
 ---
@@ -202,7 +202,7 @@ What every one of them now has, the same as ZarinPal and Paddle:
 - **Settings check.** Each gateway's required credentials are checked (`gatewaySettingsProblem`, `server/services/billing/account/gateways.ts`). An active gateway with an empty or wrong field is not offered to customers. The readiness card shows **Settings incomplete** and names the field.
 - **Test mode is admins-only.** A Stripe test key (`sk_test_…`) or a sandbox switch (PayPal, iyzico, PayTR, Craftgate, Lemon Squeezy Test Mode) puts the gateway in its provider's test mode. Customers are not offered it; Super Admins are, so they can try it.
 - **Switches are read strictly.** The Providers screen stores toggles as strings, and the string `'false'` used to read as on. That is the defect that sent live ZarinPal to its sandbox. Now only `true`, `'true'`, `'1'`, `'on'` and `'yes'` are on, for every gateway.
-- **Timeouts.** Every call to a gateway gives up after **20 s**, except SEP's verify, which waits up to **120 s**: SEP does not undo a verify, and a retry only gets "already verified" (ResultCode 2), which settles nothing on its own. Checkout then fails with "<gateway> gateway unreachable: no answer within 20 s" instead of holding the customer's page. A non-JSON answer (an HTML error page, a firewall) is reported with the gateway's name and HTTP status.
+- **Timeouts.** Every call to a gateway gives up when its whole answer (not only the headers) has not arrived after **20 s** (Paddle's subscription calls: 15 s), except SEP's verify, which waits up to **120 s**: SEP does not undo a verify, and a retry only gets "already verified" (ResultCode 2), which settles nothing on its own. Checkout then fails with "<gateway> gateway unreachable: no answer within 20 s" instead of holding the customer's page. A non-JSON answer (an HTML error page, a firewall) is reported with the gateway's name and HTTP status.
 - **A real Test button.** **Test** in Providers makes a real call: a payment request that is never paid, a token request, or a signed lookup. It shows success only when the gateway accepts it; otherwise it shows the gateway's own code and message. Before, several of them reported success for almost any answer, and Sipay's never called Sipay at all.
 - **Readiness notes.** The card shows a caveat under some gateways (IDPay, SEP, PayPing, and the gateways that cannot take account payments).
 

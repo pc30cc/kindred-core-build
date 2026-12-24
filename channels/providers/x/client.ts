@@ -69,6 +69,15 @@ export function parseXCredential(credential: BotCredential): XCredential {
   return { apiKey, apiSecret, accessToken, accessTokenSecret };
 }
 
+/**
+ * The account a credential belongs to: an OAuth 1.0a user token starts with
+ * the id of the user it was issued for (`<user id>-<secret part>`). Null when
+ * the token does not have that shape.
+ */
+export function xAccountId(credential: BotCredential): string | null {
+  return /^(\d+)-/.exec(parseXCredential(credential).accessToken)?.[1] ?? null;
+}
+
 // ── OAuth 1.0a signing (pure, exported for tests) ───────────────────────
 
 /** RFC 3986 percent-encoding — stricter than `encodeURIComponent`. */

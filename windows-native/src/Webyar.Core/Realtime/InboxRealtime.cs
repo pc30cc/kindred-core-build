@@ -63,6 +63,11 @@ public sealed class ClientRealtimeSocket : IRealtimeSocket
 /// connected the app's pollers can relax to a slow safety net. When the
 /// server runs without realtime this simply never connects and the pollers
 /// carry on alone.
+///
+/// It also joins `ws:&lt;workspace&gt;:operators` (what makes this operator
+/// "connected" for teammates) and the operator's own channel (team chat and
+/// platform support). A member whose role has no Inbox gets those without the
+/// inbox channel: <see cref="IsConnected"/> then stays false.
 /// </summary>
 public sealed class InboxRealtime : IAsyncDisposable
 {
@@ -81,6 +86,8 @@ public sealed class InboxRealtime : IAsyncDisposable
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private bool _connected;
+    /// <summary>The inbox channel was refused (403, a role without an Inbox): not asked for again before then.</summary>
+    private DateTimeOffset _inboxRefusedUntil;
 
     public InboxRealtime(WebyarApi api, string workspaceId, Func<IRealtimeSocket>? socketFactory = null, Func<bool>? allowed = null)
     {
@@ -99,6 +106,7 @@ public sealed class InboxRealtime : IAsyncDisposable
     /// <summary>One line per state change, for the app's log file.</summary>
     public event Action<string>? Log;
 
+    /// <summary>The inbox channel is joined.</summary>
     public bool IsConnected => _connected;
 
     public void Start()
@@ -155,29 +163,56 @@ public sealed class InboxRealtime : IAsyncDisposable
 
     private readonly record struct Outcome(bool Subscribed, bool Refresh, TimeSpan? Retry);
 
+    /// <summary>The inbox list's channel, or null for a member whose role has no Inbox.</summary>
+    private async Task<RealtimeSubscribe?> InboxChannelAsync(CancellationToken ct)
+    {
+        if (DateTimeOffset.UtcNow < _inboxRefusedUntil) return null;
+        try
+        {
+            return await _api.RealtimeInboxSubscribeAsync(_workspaceId, ct).ConfigureAwait(false);
+        }
+        catch (ApiException e) when (e.Status == 403)
+        {
+            Log?.Invoke("[realtime] no inbox channel for this member");
+            _inboxRefusedUntil = DateTimeOffset.UtcNow + PolicyRetry;
+            return null;
+        }
+    }
+
+    /// <summary>A channel the inbox works without: null when it is not to be had.</summary>
+    private async Task<RealtimeSubscribe?> OptionalChannelAsync(string name, Task<RealtimeSubscribe> token)
+    {
+        try
+        {
+            var sub = await token.ConfigureAwait(false);
+            return Usable(sub) ? sub : null;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            Log?.Invoke($"[realtime] {name} token: {e.GetType().Name}");
+            return null;
+        }
+    }
+
+    private static bool Usable(RealtimeSubscribe sub) => sub is { Vendor: "centrifugo", Channel: not null, Token: not null };
+
     private async Task<Outcome> ConnectOnceAsync(string intent, CancellationToken ct)
     {
         if (!_allowed()) return new Outcome(false, false, PolicyRetry);
         var conn = await _api.RealtimeConnectAsync(_workspaceId, intent, ct).ConfigureAwait(false);
         if (conn.Vendor != "centrifugo" || conn.WsUrl is null || conn.Token is null) return new Outcome(false, false, PolicyRetry);
-        var sub = await _api.RealtimeInboxSubscribeAsync(_workspaceId, ct).ConfigureAwait(false);
-        if (sub.Vendor != "centrifugo" || sub.Channel is null || sub.Token is null) return new Outcome(false, false, PolicyRetry);
+        var inbox = await InboxChannelAsync(ct).ConfigureAwait(false);
+        if (inbox is not null && !Usable(inbox)) return new Outcome(false, false, PolicyRetry);
 
         // Joining the operators channel is what makes this operator "connected"
-        // for teammates, as in the web console. Optional: the inbox works without it.
-        RealtimeSubscribe? presence = null;
-        try
-        {
-            presence = await _api.RealtimePresenceSubscribeAsync(_workspaceId, ct).ConfigureAwait(false);
-            if (presence.Vendor != "centrifugo" || presence.Channel is null || presence.Token is null) presence = null;
-        }
-        catch (Exception e) when (e is not OperationCanceledException)
-        {
-            Log?.Invoke($"[realtime] presence token: {e.GetType().Name}");
-        }
+        // for teammates, as in the web console; team chat and support arrive on
+        // the operator's own channel.
+        var presence = await OptionalChannelAsync("presence", _api.RealtimePresenceSubscribeAsync(_workspaceId, ct)).ConfigureAwait(false);
+        var own = await OptionalChannelAsync("own channel", _api.RealtimeUserSubscribeAsync(_workspaceId, ct)).ConfigureAwait(false);
+        // No channel at all: nothing to hold a socket open for.
+        if (inbox is null && presence is null && own is null) return new Outcome(false, false, PolicyRetry);
 
-        var expiresAt = Math.Min(conn.ExpiresAt ?? long.MaxValue, sub.ExpiresAt ?? long.MaxValue);
-        if (presence?.ExpiresAt is { } pe) expiresAt = Math.Min(expiresAt, pe);
+        var expiresAt = new[] { conn.ExpiresAt, inbox?.ExpiresAt, presence?.ExpiresAt, own?.ExpiresAt }.Min() ?? long.MaxValue;
         var refreshAt = expiresAt == long.MaxValue
             ? DateTimeOffset.MaxValue
             : DateTimeOffset.FromUnixTimeMilliseconds(expiresAt) - RefreshLead;
@@ -189,6 +224,18 @@ public sealed class InboxRealtime : IAsyncDisposable
             await socket.ConnectAsync(new Uri(conn.WsUrl), connectCts.Token).ConfigureAwait(false);
         }
         await socket.SendAsync(CentrifugoProtocol.Connect(1, conn.Token, "webyar-windows"), ct).ConfigureAwait(false);
+
+        async Task JoinAsync(int id, RealtimeSubscribe? channel)
+        {
+            if (channel is { Channel: { } name, Token: { } token })
+                await socket.SendAsync(CentrifugoProtocol.Subscribe(id, name, token), ct).ConfigureAwait(false);
+        }
+
+        async Task JoinOthersAsync()
+        {
+            await JoinAsync(3, presence).ConfigureAwait(false);
+            await JoinAsync(4, own).ConfigureAwait(false);
+        }
 
         var subscribed = false;
         using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -218,21 +265,29 @@ public sealed class InboxRealtime : IAsyncDisposable
                             Log?.Invoke($"[realtime] presence error {presenceError}");
                             break;
                         case CentrifugoFrame.Reply { Id: 3 }:
+                            subscribed = true;
                             Log?.Invoke($"[realtime] joined {presence?.Channel}");
                             PresenceJoined?.Invoke();
+                            break;
+                        case CentrifugoFrame.Reply { Id: 4, Error: { } ownError }:
+                            Log?.Invoke($"[realtime] own channel error {ownError}");
+                            break;
+                        case CentrifugoFrame.Reply { Id: 4 }:
+                            subscribed = true;
+                            Log?.Invoke("[realtime] joined own channel");
                             break;
                         case CentrifugoFrame.Reply { Error: { } error }:
                             Log?.Invoke($"[realtime] error {error}");
                             return new Outcome(subscribed, false, null);
                         case CentrifugoFrame.Reply { Id: 1 }:
-                            await socket.SendAsync(CentrifugoProtocol.Subscribe(2, sub.Channel, sub.Token), ct).ConfigureAwait(false);
+                            if (inbox is not null) await JoinAsync(2, inbox).ConfigureAwait(false);
+                            else await JoinOthersAsync().ConfigureAwait(false);
                             break;
                         case CentrifugoFrame.Reply { Id: 2 }:
                             subscribed = true;
                             SetConnected(true);
-                            Log?.Invoke($"[realtime] subscribed {sub.Channel}");
-                            if (presence is { Channel: { } pc, Token: { } pt })
-                                await socket.SendAsync(CentrifugoProtocol.Subscribe(3, pc, pt), ct).ConfigureAwait(false);
+                            Log?.Invoke($"[realtime] subscribed {inbox?.Channel}");
+                            await JoinOthersAsync().ConfigureAwait(false);
                             break;
                         case CentrifugoFrame.Disconnect:
                             Log?.Invoke("[realtime] server disconnect");

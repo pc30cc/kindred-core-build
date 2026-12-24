@@ -14,8 +14,12 @@ export interface TestServer {
   get<T = Record<string, unknown>>(path: string, headers?: Record<string, string>): Promise<HttpResult<T>>;
   post<T = Record<string, unknown>>(path: string, body: unknown, headers?: Record<string, string>): Promise<HttpResult<T>>;
   put<T = Record<string, unknown>>(path: string, body: unknown, headers?: Record<string, string>): Promise<HttpResult<T>>;
+  /** The request headers an OPTIONS preflight allows. */
+  preflight(path: string): Promise<string[]>;
   /** Forget every cookie (a new browser). */
   clearCookies(): void;
+  /** Forget one cookie (its answer never arrived, or the browser let it go). */
+  dropCookie(name: string): void;
   close(): void;
 }
 
@@ -48,7 +52,8 @@ export function startTestServer(
         h['content-type'] = 'application/json';
         h['content-length'] = String(Buffer.byteLength(payload));
       }
-      const req = http.request({ host: '127.0.0.1', port: (server.address() as AddressInfo).port, path, method, headers: h }, (res) => {
+      // Its own connection: a kept one may be closed by the server after five idle seconds, just as it is reused.
+      const req = http.request({ agent: false, host: '127.0.0.1', port: (server.address() as AddressInfo).port, path, method, headers: h }, (res) => {
         let text = '';
         res.on('data', (c) => (text += c));
         res.on('end', () => {
@@ -74,7 +79,14 @@ export function startTestServer(
     get: (path, headers) => send('GET', path, undefined, headers),
     post: (path, body, headers) => send('POST', path, body, headers),
     put: (path, body, headers) => send('PUT', path, body, headers),
+    preflight: (path) => new Promise((resolve, reject) => {
+      http.request({ host: '127.0.0.1', port: (server.address() as AddressInfo).port, path, method: 'OPTIONS', headers: opts.origin ? { origin: opts.origin } : {} }, (res) => {
+        res.resume();
+        resolve(String(res.headers['access-control-allow-headers'] ?? '').split(',').map((h) => h.trim()));
+      }).on('error', reject).end();
+    }),
     clearCookies: () => { jar = {}; },
+    dropCookie: (name) => { delete jar[name]; },
     close: () => { server.close(); },
   };
 }

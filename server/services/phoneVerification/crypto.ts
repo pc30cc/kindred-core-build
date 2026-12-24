@@ -10,6 +10,7 @@
  */
 
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import { collapseIpForRateLimit } from '../verification/crypto.js';
 
 export class PhoneVerificationPepperMissing extends Error {
   constructor() {
@@ -62,9 +63,13 @@ export function digestsMatch(a: string, b: string): boolean {
   return timingSafeEqual(left, right);
 }
 
-/** Irreversible IP fingerprint for rate limiting — the raw IP is never stored. */
+/**
+ * Irreversible IP fingerprint for rate limiting — the raw IP is never stored.
+ * An IPv6 address counts as its /64, as in the verification core: one
+ * connection holds the whole network.
+ */
 export function hashIpForRateLimit(ip: string | null, env: NodeJS.ProcessEnv = process.env): string | null {
   if (!ip) return null;
   const pepper = getPepper(env);
-  return createHmac('sha256', pepper).update(`ip:${ip}`).digest('hex').slice(0, 32);
+  return createHmac('sha256', pepper).update(`ip:${collapseIpForRateLimit(ip)}`).digest('hex').slice(0, 32);
 }

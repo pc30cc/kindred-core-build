@@ -65,7 +65,7 @@ class CallForegroundTest {
         override suspend fun setCamera(enabled: Boolean) = true
         override fun setSpeaker(on: Boolean) {}
         override suspend fun switchCamera(front: Boolean) = true
-        override val hasRemoteParticipant = false
+        override val hasRemoteParticipant = true
         override suspend fun disconnect() {}
         override fun release() {}
     }
@@ -94,7 +94,7 @@ class CallForegroundTest {
         }
 
         override suspend fun hangUp(callSessionId: String) { hungUp = callSessionId }
-        override suspend fun cancelInvitation(id: String) {}
+        override suspend fun cancelInvitation(id: String) = CallInvitation(id = id, status = "cancelled")
         override suspend fun acceptCenterCall(workspaceId: String, callSessionId: String) {
             acceptFailure?.let { throw it }
         }

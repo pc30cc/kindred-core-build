@@ -48,8 +48,7 @@ export default function AiKbBuilderTab() {
   // (usePlatformRegion().allowedLocales; Iran: Persian only): the dashboard's
   // own when visitors have it (RESPOK: en and tr, as before), else the first.
   // The dashboard may be English or Turkish on WebYar while its visitors stay
-  // Persian (shared/panelLanguages.ts), and the worker's duplicate check is
-  // keyed on the job's language.
+  // Persian (shared/panelLanguages.ts).
   const { allowedLocales } = usePlatformRegion();
   const contentLocale = contentLocaleFor(locale, allowedLocales) as 'en' | 'fa' | 'tr';
   const { data: aiWallet } = useAiWalletSummary(workspace?.id);
@@ -74,6 +73,8 @@ export default function AiKbBuilderTab() {
   const [activeJob, setActiveJob] = useState<AiKbJobDto | null>(null);
   const [generated, setGenerated] = useState<AiKbGeneratedDto[]>([]);
   const [jobEvents, setJobEvents] = useState<AiKbJobEventDto[]>([]);
+  /** Pages of the latest scan an earlier scan had already made a draft of. */
+  const [skippedPages, setSkippedPages] = useState(0);
   const [busy, setBusy] = useState(false);
   const [stuckQueued, setStuckQueued] = useState(false);
   const [viewingId, setViewingId] = useState<string | null>(null);
@@ -136,7 +137,7 @@ export default function AiKbBuilderTab() {
 
     if ((planBlocked || source.upgrade_required === true) && !isAdmin) {
       setState({ kind: 'upgrade_required', source });
-      setActiveJob(null); setGenerated([]); setJobEvents([]);
+      setActiveJob(null); setGenerated([]); setJobEvents([]); setSkippedPages(0);
       return;
     }
 
@@ -150,8 +151,9 @@ export default function AiKbBuilderTab() {
         setActiveJob(detail.job);
         setGenerated(detail.generated || []);
         setJobEvents(detail.events || []);
+        setSkippedPages((detail.pages || []).filter((p) => p.status === 'skipped').length);
       } else {
-        setActiveJob(null); setGenerated([]); setJobEvents([]);
+        setActiveJob(null); setGenerated([]); setJobEvents([]); setSkippedPages(0);
       }
     } catch (e) {
       if (e instanceof AiKbApiError && e.retryable) {
@@ -167,12 +169,15 @@ export default function AiKbBuilderTab() {
 
   const src = state.kind === 'ready' || state.kind === 'upgrade_required' ? state.source : null;
 
+  /** A scan is waiting or under way (its progress shows below): another one now would only find the same pages. */
+  const scanning = !!activeJob && !['completed','partial','failed','canceled'].includes(activeJob.status);
+
   // Poll while a job is running.
   useEffect(() => {
-    if (!activeJob || ['completed','partial','failed','canceled'].includes(activeJob.status)) return;
+    if (!scanning) return;
     const id = setInterval(refresh, 4000);
     return () => clearInterval(id);
-  }, [activeJob, refresh]);
+  }, [activeJob, scanning, refresh]);
 
   const startScan = async () => {
     if (!workspace?.id) return;
@@ -266,9 +271,22 @@ export default function AiKbBuilderTab() {
     }
   };
 
+  /**
+   * Once a draft has an article, the article's status is the one that counts:
+   * it is edited, published, taken back or archived in the editor, and the
+   * draft's own row knows nothing of it.
+   */
+  const draftStatus = (g: AiKbGeneratedDto): string =>
+    g.kb_article_id && g.kb_article_status
+      ? (g.kb_article_status === 'draft' ? 'accepted' : g.kb_article_status)
+      : g.status;
+  /** What "Publish all" still has to put in the widget (the server's own rule: an archived article stays archived). */
+  const awaitsPublish = (g: AiKbGeneratedDto): boolean =>
+    [g.status, draftStatus(g)].every((s) => s === 'pending' || s === 'accepted');
+
   const publishAll = async () => {
     if (!activeJob?.id) return;
-    const eligible = generated.filter((g) => g.status === 'pending' || g.status === 'accepted').length;
+    const eligible = generated.filter(awaitsPublish).length;
     if (!eligible) { toast.info(tr('drafts.none', 'No drafts to publish')); return; }
     if (!window.confirm(tr('drafts.confirmPublishAll', `Publish ${eligible} draft(s)?`, { count: String(eligible) }))) return;
     try {
@@ -288,6 +306,7 @@ export default function AiKbBuilderTab() {
     if (status === 'accepted') return <Badge className="bg-amber-500/10 text-amber-600 border-amber-500/20 text-[10px]">{tr('drafts.status.accepted', 'Saved as KB draft · not in widget')}</Badge>;
     if (status === 'published') return <Badge className="bg-success/10 text-success border-success/20 text-[10px]">{tr('drafts.status.published', 'Published in Help Center')}</Badge>;
     if (status === 'rejected') return <Badge variant="outline" className="text-[10px]">{tr('drafts.status.rejected', 'Rejected')}</Badge>;
+    if (status === 'archived') return <Badge variant="outline" className="text-[10px]">{tr('drafts.status.archived', 'Archived · not in widget')}</Badge>;
     return <Badge variant="outline" className="text-[10px]">{tr(`drafts.status.${status}`, status)}</Badge>;
   };
 
@@ -436,7 +455,7 @@ export default function AiKbBuilderTab() {
         )}
         <Button
           onClick={startScan}
-          disabled={busy || blocked || noDomain || limitReached}
+          disabled={busy || scanning || blocked || noDomain || limitReached}
           className="gap-2"
           title={disabledReason || undefined}
         >
@@ -461,6 +480,7 @@ export default function AiKbBuilderTab() {
             {tr('job.pagesCrawled', 'Pages crawled')}: {activeJob.processed_pages ?? 0}
             {typeof activeJob.total_pages === 'number' ? ` / ${activeJob.total_pages}` : ''}
             {' · '}{tr('job.draftsGenerated', 'Drafts generated')}: {activeJob.generated_articles ?? 0}
+            {skippedPages > 0 ? ` · ${tr('job.pagesSkipped', 'Pages drafted before')}: ${skippedPages}` : ''}
             {(activeJob.failed_pages ?? 0) > 0 ? ` · ${tr('job.pagesFailed', 'Pages failed')}: ${activeJob.failed_pages}` : ''}
           </div>
           {activeJob.error_code && (
@@ -478,9 +498,11 @@ export default function AiKbBuilderTab() {
           )}
           {activeJob.status === 'completed' && (activeJob.generated_articles || 0) === 0 && (
             <div className="text-xs text-warning">
-              {tr('job.noArticles', 'No articles were generated.')} {src?.plan.limits.maxArticles === 0
-                ? tr('job.noArticlesPlan', 'Your plan does not include AI-generated drafts.')
-                : tr('job.noArticlesSeeEvents', 'See the job events below for details.')}
+              {skippedPages > 0
+                ? tr('job.noNewPages', 'Earlier scans had already made drafts of these pages, so nothing new was written and nothing was charged.')
+                : <>{tr('job.noArticles', 'No articles were generated.')} {src?.plan.limits.maxArticles === 0
+                  ? tr('job.noArticlesPlan', 'Your plan does not include AI-generated drafts.')
+                  : tr('job.noArticlesSeeEvents', 'See the job events below for details.')}</>}
             </div>
           )}
           {stuckQueued && (
@@ -524,7 +546,7 @@ export default function AiKbBuilderTab() {
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-foreground">{tr('drafts.title', 'Generated drafts')}</h3>
-            {generated.some((g) => g.status === 'pending' || g.status === 'accepted') && (
+            {generated.some(awaitsPublish) && (
               <Button size="sm" onClick={publishAll} className="gap-1">
                 <Rocket className="w-3.5 h-3.5" /> {tr('drafts.publishAll', 'Publish all to widget')}
               </Button>
@@ -546,7 +568,7 @@ export default function AiKbBuilderTab() {
                     <div className="flex items-center gap-2">
                       <FileText className="w-4 h-4 text-primary shrink-0" />
                       <div className="text-sm font-semibold text-foreground truncate">{g.title}</div>
-                      {statusBadge(g.status)}
+                      {statusBadge(draftStatus(g))}
                     </div>
                     {g.excerpt && <div className="text-xs text-muted-foreground mt-1 line-clamp-2">{g.excerpt}</div>}
                     {g.public_path && (
@@ -564,12 +586,12 @@ export default function AiKbBuilderTab() {
                         </Button>
                       </>
                     )}
-                    {g.status === 'accepted' && (
+                    {['accepted', 'archived'].includes(draftStatus(g)) && (
                       <Button size="sm" onClick={() => viewAndPublish(g)} disabled={viewingId === g.id} className="gap-1">
                         <Eye className="w-3.5 h-3.5" /> {viewingId === g.id ? tr('drafts.opening', 'Opening…') : tr('drafts.viewAndPublish', 'View and publish')}
                       </Button>
                     )}
-                    {g.status === 'published' && publicHelpUrl(g) && (
+                    {draftStatus(g) === 'published' && publicHelpUrl(g) && (
                       <a
                         href={publicHelpUrl(g)!}
                         target="_blank"

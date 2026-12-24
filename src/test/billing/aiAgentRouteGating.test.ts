@@ -29,6 +29,12 @@ vi.mock("@supabase/supabase-js", () => ({
   }),
 }));
 
+// The caller is a member: requireModule asks that first
+// (src/test/security/moduleGateCaller.test.ts).
+vi.mock("../../../server/lib/workspaceAuth.js", () => ({
+  authorizeWorkspaceAccess: async () => ({ userId: "member", isAdmin: false, role: "owner" }),
+}));
+
 import { requireModule, clearEntitlementCache } from "../../../server/middleware/featureGating";
 
 function makeReqRes(body: any = {}) {

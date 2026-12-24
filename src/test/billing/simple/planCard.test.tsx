@@ -390,6 +390,24 @@ describe('choosing a plan', () => {
     expect(await within(quote).findByText(/billing\.account\.picker\.upgradeMonths/)).toHaveTextContent('"months":"3"');
   });
 
+  it('a yearly upgrade names the whole months it pays for, and the last month as one month', async () => {
+    const yearly = { kind: 'upgrade' as const, plan_id: 'biz', billing_interval: 'yearly' as const };
+    api.view.mockResolvedValue({ ...PAID, paid_period: { ...PAID.paid_period, billing_interval: 'yearly' } });
+    api.plans.mockResolvedValue({ currency: 'USD', plans: PLANS.map((p) => (p.id === 'biz' ? { ...p, price_yearly_minor: 99000 } : p)) });
+    api.quote.mockResolvedValue(quoteOf({ ...yearly, amount_minor: 52500, upgrade_cost_minor: 52500, months_left: 9 }));
+    const page = renderPage();
+    fireEvent.click(await screen.findByText('billing.account.plan.change'));
+    fireEvent.click(await screen.findByTestId('plan-option-biz'));
+    expect(await within(await screen.findByTestId('plan-quote')).findByText(/billing\.account\.picker\.upgradeYearly\b/)).toHaveTextContent('"months":"9"');
+    page.unmount();
+
+    api.quote.mockResolvedValue(quoteOf({ ...yearly, amount_minor: 5833, upgrade_cost_minor: 5833, months_left: 1 }));
+    renderPage();
+    fireEvent.click(await screen.findByText('billing.account.plan.change'));
+    fireEvent.click(await screen.findByTestId('plan-option-biz'));
+    expect(await within(await screen.findByTestId('plan-quote')).findByText(/billing\.account\.picker\.upgradeYearlyMonth/)).toHaveTextContent('$58.33');
+  });
+
   it('cancelling a change of a yearly plan stays yearly, even when nothing is sold yearly any more', async () => {
     api.view.mockResolvedValue({
       ...PAID,

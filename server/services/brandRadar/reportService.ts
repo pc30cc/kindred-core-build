@@ -51,8 +51,8 @@ export async function getOverview(
   }
 
   const [aiChecks, webChecks, webAvailable, searchDemand] = await Promise.all([
-    getLatestAiChecksByTopic(config, args.workspaceId),
-    getLatestWebChecks(config, args.workspaceId),
+    getLatestAiChecksByTopic(config, args.workspaceId, args.settings),
+    getLatestWebChecks(config, args.workspaceId, args.settings),
     isWebVisibilityAvailable(config),
     getSearchDemand(config, {
       workspaceId: args.workspaceId,
@@ -86,7 +86,9 @@ export interface CompetitorRow {
   name: string;
   isOwnBrand: boolean;
   aiMentionRate: number | null;
+  /** Where the workspace's own site ranks in a search for `name`: a competitor's own site is not known. */
   webPosition: number | null;
+  /** The clicks the workspace's own site got from searches naming `name`. */
   searchClicks: number | null;
 }
 
@@ -95,8 +97,8 @@ export async function getCompetitors(
   args: { workspaceId: string; settings: BrandRadarSettings; startDate: string; endDate: string },
 ): Promise<{ rows: CompetitorRow[]; webAvailable: boolean; searchDemand: SearchDemandResult }> {
   const [aiChecks, webChecks, webAvailable, searchDemand] = await Promise.all([
-    getLatestAiChecksByTopic(config, args.workspaceId),
-    getLatestWebChecks(config, args.workspaceId),
+    getLatestAiChecksByTopic(config, args.workspaceId, args.settings),
+    getLatestWebChecks(config, args.workspaceId, args.settings),
     isWebVisibilityAvailable(config),
     getSearchDemand(config, {
       workspaceId: args.workspaceId,
@@ -114,7 +116,7 @@ export async function getCompetitors(
 
   const rows: CompetitorRow[] = names.map(({ name, isOwnBrand }) => {
     const aiMentionRate = aiChecks.length > 0
-      ? Math.round((aiChecks.filter((c: AiVisibilityCheckResult) => (isOwnBrand ? c.brandMentioned : textMentionsName(c.responseText, name))).length / aiChecks.length) * 1000) / 10
+      ? Math.round((aiChecks.filter((c: AiVisibilityCheckResult) => textMentionsName(c.responseText, name)).length / aiChecks.length) * 1000) / 10
       : null;
     const webCheck = webChecks.find((c: WebVisibilityCheckResult) => c.term.toLowerCase() === name.toLowerCase());
     const demandRow = searchDemand.rows.find((r) => r.term.toLowerCase() === name.toLowerCase());

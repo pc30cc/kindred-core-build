@@ -171,7 +171,7 @@ brandRadarRouter.get('/:workspaceId/ai-visibility', requireModule('brand_radar')
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const rows = await getLatestAiChecksByTopic(configOf(req), workspaceId);
+  const rows = await getLatestAiChecksByTopic(configOf(req), workspaceId, await getSettings(configOf(req), workspaceId));
   res.json({ rows });
 });
 
@@ -218,7 +218,8 @@ brandRadarRouter.get('/:workspaceId/web-visibility', requireModule('brand_radar'
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const [rows, available] = await Promise.all([getLatestWebChecks(configOf(req), workspaceId), isWebVisibilityAvailable(configOf(req))]);
+  const settings = await getSettings(configOf(req), workspaceId);
+  const [rows, available] = await Promise.all([getLatestWebChecks(configOf(req), workspaceId, settings), isWebVisibilityAvailable(configOf(req))]);
   res.json({ available, rows });
 });
 

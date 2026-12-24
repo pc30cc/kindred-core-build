@@ -94,12 +94,12 @@ export interface BacklinkResultItem {
 
 export interface BacklinksFetchResult {
   items: BacklinkResultItem[];
+  /** Every live link the vendor knows; the counts below are over `items` only. */
   totalCount: number;
   referringDomains: number;
   dofollowCount: number;
   nofollowCount: number;
   newCount: number;
-  lostCount: number;
 }
 
 /** Redacted view of the stored config. NEVER carries the credential. */

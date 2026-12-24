@@ -325,6 +325,7 @@ export async function resolveRecipients(
     if (ctx.eventType === 'support_reply' && !isMentioned) continue;
     if (ctx.eventType === 'internal_note') {
       if (!p.push_internal_notes && !isMentioned) continue;
+      if (p.push_scope === 'mentions' && !isMentioned) continue;
       // A note is about the conversation, so it reaches whoever the
       // conversation's customer messages would: the assignee of an assigned
       // one, everyone who follows all conversations on an unassigned one.
@@ -387,6 +388,34 @@ async function readPrefs(
   if (!full.error) return (full.data ?? []) as unknown as PrefsRow[];
   const legacy = await query(PREF_COLUMNS);
   return (legacy.data ?? []) as unknown as PrefsRow[];
+}
+
+/**
+ * Which of these operators turned on "Pause all notifications" for their
+ * phones. A ring asks this before it goes out: it is not an alert and does
+ * not pass through [resolveRecipients], and the screen says that nothing at
+ * all is sent while the switch is on. Settings that cannot be read pause
+ * nobody: a call that rings is better than one nobody hears.
+ */
+export async function operatorsWithPhonesPaused(
+  config: ServerConfig,
+  userIds: string[],
+): Promise<Set<string>> {
+  if (!userIds.length) return new Set();
+  try {
+    const { data, error } = await getServiceClient(config)
+      .from('user_notification_prefs')
+      .select('user_id')
+      .in('user_id', userIds)
+      .eq('platform', SURFACE)
+      .is('workspace_id', null)
+      .eq('disable_all', true);
+    if (error) throw new Error(error.message);
+    return new Set(((data ?? []) as Array<{ user_id: string }>).map((row) => String(row.user_id)));
+  } catch (err) {
+    console.warn('[push] pause lookup failed; ringing anyway:', err instanceof Error ? err.message : err);
+    return new Set();
+  }
 }
 
 /**

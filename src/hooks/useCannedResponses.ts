@@ -59,7 +59,7 @@ export interface UseCannedResponsesArgs {
   locale: CannedLocale | undefined;
   /** Slash-trigger / settings search. Empty string = list mode. */
   q?: string;
-  /** Max items to return; server clamps to 1..50. */
+  /** Max items to return; server clamps to 1..50 (1..500 with includeInactive). */
   limit?: number;
   /** List the replies that are switched off too (settings page only). */
   includeInactive?: boolean;

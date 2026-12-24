@@ -32,13 +32,9 @@ final class ShortcutTests: UITestCase {
         )
     }
 
-    /// A name with nothing behind it keeps its braces.
-    ///
-    /// This is the web's rule and it is the right one: a greeting that
-    /// silently becomes "Hello ," has lost the operator's chance to notice,
-    /// while one that still reads "Hello {{contact.name}}" cannot be sent by
-    /// accident without being seen.
-    func testAPlaceholderWithNoValueIsLeftAsWritten() {
+    /// A name with nothing behind it is left out, with the space it stood in:
+    /// "Hello {{contact.name}}, thanks" reads "Hello, thanks", as on the web.
+    func testAPlaceholderWithNoValueIsLeftOut() {
         // A visitor who never gave a name, so `{{contact.name}}` has nothing
         // to resolve to. This is the ordinary case, not a contrived one: most
         // threads start from somebody anonymous.
@@ -55,8 +51,8 @@ final class ShortcutTests: UITestCase {
 
         let draft = composer.value as? String ?? ""
         XCTAssertTrue(
-            draft.contains("{{contact.name}}"),
-            "an unresolvable placeholder was swallowed — draft was \(draft)"
+            draft.hasPrefix("Hello, thanks"),
+            "the placeholder was not left out — draft was \(draft)"
         )
         XCTAssertTrue(
             draft.contains("Sample Workspace"),

@@ -153,6 +153,14 @@ code sends only a message, so message heuristics are the last resort.
   first (`ai_allowance_exhausted` → `no_credits`). A provider's own
   "insufficient credits" text is the platform's vendor account running dry
   (`provider_quota`), never the workspace's credit.
+- **A turn that is refused before it starts.** Under ENFORCED the credit and
+  the price are checked when the turn's Run is opened, before any AI work. A
+  refusal is never silence (`runTurnWithoutAi`, `ai-agent/engine.ts`): what
+  needs no AI still runs (the owner's automations, a request for a person, the
+  fixed reply to a declined topic), and a turn that would have answered goes to
+  the team once, `no_credits` for a used-up credit and `no_ai_provider` for a
+  missing provider or price. A suggestion turn only logs the failed run, and
+  "AI reply now" answers its operator with the refusal.
 
 ## Health memory
 
@@ -215,9 +223,10 @@ recorded at all: it says nothing about the platform's health.
   front) the reservation is topped up to that model's worst case
   (`ensureBudgetForAttempt`), and a denial ends the loop with
   `ai_allowance_exhausted` (the limit handoff), never a failover. Only an
-  ACTIVE reservation is topped up: a resumed run whose reservation is already
-  settled or released proceeds without a top-up, so no balance is locked
-  that nothing would release.
+  ACTIVE reservation is topped up: one that was closed during the run (it
+  expired) is not, so no balance is locked that nothing would release. A run
+  that is already finished, or has nothing reserved, is never resumed: the
+  work gets a run of its own (`docs/AI_BILLING_ARCHITECTURE.md`, invariant 1).
   When no model of the route is priced the call fails with
   `billing_rate_not_configured` before any provider call.
 
@@ -578,8 +587,9 @@ The workspace AI card is gone (it wrote `workspace_provider_settings`, which
 the resolver never read). `GET /api/workspace-integrations/:ws/providers` and
 the PUT's answer carry `secretSet` (the names of the stored secrets), never
 `secrets`; the PUT keeps a stored secret sent blank or left out (`null`
-removes it), so the webhook card sends only a new signing key. Nothing on the
-server reads the AI row's or the webhook row's secrets.
+removes it). The webhook card is gone too (2026-12-23), and the PUT refuses
+`webhook`: no code ever sent an event to a workspace's own address. Nothing on
+the server reads the AI row's or an old webhook row's secrets.
 
 ### Rollout
 

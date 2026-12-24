@@ -76,6 +76,7 @@ export async function assertContactsBatchFits(
     config.supabaseServiceRoleKey,
     workspaceId,
     'max_contacts',
+    { selfHostBillingUnlimited: config.selfHostBillingUnlimited === true },
   );
   if (!ent.allowed) {
     res.status(403).json({

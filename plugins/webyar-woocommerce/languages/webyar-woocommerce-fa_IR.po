@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: WebYar for WooCommerce 1.2.4\n"
-"PO-Revision-Date: 2026-09-25 08:00+0000\n"
+"Project-Id-Version: WebYar for WooCommerce 1.2.7\n"
+"PO-Revision-Date: 2026-12-23 08:00+0000\n"
 "Last-Translator: WebYar\n"
 "Language-Team: Persian\n"
 "MIME-Version: 1.0\n"
@@ -15,6 +15,12 @@ msgstr "آدرس API"
 
 msgid "Advanced settings"
 msgstr "تنظیمات پیشرفته"
+
+msgid "An update was refused because it is older than the installed version"
+msgstr "به‌روزرسانی رد شد چون از نسخه‌ی نصب‌شده قدیمی‌تر بود"
+
+msgid "An update was refused because its signature or checksum did not verify"
+msgstr "به‌روزرسانی رد شد چون امضا یا چک‌سام آن تأیید نشد"
 
 msgid "Chat widget"
 msgstr "ویجت گفتگو"
@@ -34,6 +40,9 @@ msgstr "اتصال فروشگاه"
 msgid "Connect your store to WebYar to answer customers using your products, prices, stock, and orders."
 msgstr "فروشگاه را متصل کنید تا دستیار بر اساس محصول، قیمت، موجودی و سفارش پاسخ دهد."
 
+msgid "Connected at another address"
+msgstr "اتصال به نشانی دیگری تعلق دارد"
+
 msgid "Connected at"
 msgstr "زمان اتصال"
 
@@ -45,6 +54,9 @@ msgstr "اعتبارنامه پذیرفته نمی‌شود"
 
 msgid "Connection test requested."
 msgstr "درخواست تست اتصال ارسال شد."
+
+msgid "Could not check for updates; will retry"
+msgstr "بررسی به‌روزرسانی انجام نشد؛ دوباره تلاش می‌شود"
 
 msgid "Could not connect to %1$s: %2$s"
 msgstr "اتصال به %1$s برقرار نشد: %2$s"
@@ -64,11 +76,11 @@ msgstr "اتصال این فروشگاه به وب‌یار قطع شود؟"
 msgid "Disconnected from WebYar."
 msgstr "اتصال به وب‌یار قطع شد."
 
-msgid "Enter a valid API URL or leave the field empty."
-msgstr "آدرس API معتبر نیست. یا یک آدرس درست وارد کنید یا خالی بگذارید."
+msgid "Enter a valid https API URL or leave the field empty."
+msgstr "یک آدرس معتبر API با https وارد کنید یا این قسمت را خالی بگذارید."
 
-msgid "Enter a valid WebYar URL before connecting (for example, https://app.webyar.ai)."
-msgstr "پیش از اتصال، یک آدرس معتبر وب‌یار وارد کنید (مثلاً https://app.webyar.ai)."
+msgid "Enter a valid https WebYar URL before connecting (for example, https://app.webyar.ai)."
+msgstr "پیش از اتصال، آدرس معتبر وب‌یار را با https وارد کنید (مثلاً https://app.webyar.ai)."
 
 msgid "Enter the WebYar URL before connecting."
 msgstr "پیش از اتصال، آدرس وب‌یار را در پایین وارد کنید."
@@ -79,6 +91,9 @@ msgstr "فقط اگر API وب‌یار روی دامنه‌ی جداگانه‌
 msgid "Failed events (latest 50)"
 msgstr "رویدادهای ناموفق (۵۰ مورد اخیر)"
 
+msgid "If your store moved to this address, connect it again below. If this site is a copy (for testing), press Disconnect: only this site forgets the connection, and your store stays connected. Connecting a copy to the same workspace would replace your store there."
+msgstr "اگر فروشگاه شما به این نشانی منتقل شده، آن را از بخش پایین دوباره متصل کنید. اگر این سایت یک نسخه‌ی کپی (برای آزمایش) است، «قطع اتصال» را بزنید: فقط همین سایت اتصال را فراموش می‌کند و فروشگاه اصلی متصل می‌ماند. اتصال نسخه‌ی کپی به همان ورک‌اسپیس، جای فروشگاه اصلی را می‌گیرد."
+
 msgid "Invalid connection callback."
 msgstr "بازگشت نامعتبر از فرآیند اتصال."
 
@@ -87,6 +102,9 @@ msgstr "کاتالوگ محصولات، قیمت‌گذاری، موجودی، �
 
 msgid "Not available"
 msgstr "نامشخص"
+
+msgid "Only a site administrator can connect or disconnect WebYar."
+msgstr "اتصال و قطع اتصال وب‌یار فقط برای مدیر سایت ممکن است."
 
 msgid "Plugin version"
 msgstr "نسخه‌ی افزونه"
@@ -99,6 +117,9 @@ msgstr "نسخه‌ی پروتکل"
 
 msgid "Reason"
 msgstr "دلیل"
+
+msgid "Release signature verified"
+msgstr "امضای نسخه تأیید شد"
 
 msgid "Same as dashboard"
 msgstr "همان داشبورد"
@@ -133,20 +154,53 @@ msgstr "تست اتصال"
 msgid "The URL you use to sign in to WebYar."
 msgstr "همان آدرسی که با آن وارد حساب وب‌یار خود می‌شوید."
 
+msgid "The WebYar URL must start with https://."
+msgstr "آدرس وب‌یار باید با https:// شروع شود."
+
 msgid "The connection request did not match. Please try again."
 msgstr "عدم تطابق در فرآیند اتصال: لطفاً دوباره تلاش کنید."
 
 msgid "The connection request expired. Please try again."
 msgstr "زمان درخواست اتصال به پایان رسید: لطفاً دوباره تلاش کنید."
 
+msgid "The published release is not signed yet; no update is offered"
+msgstr "نسخه‌ی منتشرشده هنوز امضا نشده است؛ فعلاً به‌روزرسانی پیشنهاد نمی‌شود"
+
+msgid "The store is not connected to WebYar. Ask a site administrator to connect it."
+msgstr "فروشگاه به وب‌یار متصل نیست. از مدیر سایت بخواهید آن را متصل کند."
+
 msgid "The store is not connected to WebYar."
 msgstr "فروشگاه به وب‌یار متصل نیست."
+
+msgid "This connection belongs to %1$s, but this site is %2$s. Nothing is sent from here to WebYar."
+msgstr "این اتصال متعلق به %1$s است، اما نشانی این سایت %2$s است. از اینجا چیزی به وب‌یار فرستاده نمی‌شود."
+
+msgid "This server’s clock is wrong"
+msgstr "ساعت این سرور درست نیست"
 
 msgid "Time"
 msgstr "زمان"
 
 msgid "Type"
 msgstr "نوع"
+
+msgid "Updates need an https WebYar URL"
+msgstr "برای به‌روزرسانی، آدرس وب‌یار باید https باشد"
+
+msgid "Updates need the PHP sodium functions"
+msgstr "برای به‌روزرسانی، توابع sodium در PHP لازم است"
+
+msgid "Updates"
+msgstr "به‌روزرسانی‌ها"
+
+msgid "WebYar cannot read the store while its permalinks are set to “Plain”. Choose another structure in Settings → Permalinks, then connect again."
+msgstr "وب‌یار فروشگاهی را که پیوندهای یکتای آن روی «ساده» (Plain) است نمی‌تواند بخواند. در «تنظیمات ← پیوندهای یکتا» ساختار دیگری انتخاب کنید و دوباره وصل شوید."
+
+msgid "WebYar did not accept the last request because this server’s clock is off: it says %s (UTC). Ask your hosting provider to correct it. The store stays connected; there is no need to connect it again."
+msgstr "وب‌یار آخرین درخواست را نپذیرفت، چون ساعت این سرور درست نیست: ساعت سرور %s (به وقت UTC) است. از شرکت هاستینگ بخواهید آن را درست کند. فروشگاه وصل می‌ماند و لازم نیست دوباره آن را وصل کنید."
+
+msgid "WebYar for WooCommerce refused an update that did not match the WebYar release signature (%s). The installed version was kept. If this repeats, check the WebYar URL in the plugin settings and contact WebYar."
+msgstr "افزونه‌ی وب‌یار برای ووکامرس یک به‌روزرسانی را که با امضای رسمی وب‌یار نمی‌خواند رد کرد (%s). نسخه‌ی نصب‌شده باقی ماند. اگر این پیام تکرار شد، آدرس وب‌یار را در تنظیمات افزونه بررسی کنید و با پشتیبانی وب‌یار تماس بگیرید."
 
 msgid "WebYar"
 msgstr "وب‌یار"
@@ -180,6 +234,9 @@ msgstr "وب‌یار این درخواست را رد کرد (کد %d)."
 
 msgid "WebYar rejected this store’s credentials. Disconnect and reconnect the store."
 msgstr "وب‌یار اعتبارنامه‌ی این فروشگاه را نپذیرفت. یک بار «قطع اتصال» و دوباره «اتصال به وب‌یار» را بزنید."
+
+msgid "WebYar: the update was not installed because it could not be verified (%s)."
+msgstr "وب‌یار: به‌روزرسانی نصب نشد چون درستی آن تأیید نشد (%s)."
 
 msgid "You cannot access this page."
 msgstr "شما اجازه‌ی دسترسی به این صفحه را ندارید."

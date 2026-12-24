@@ -27,6 +27,7 @@ import {
 } from '@/hooks/useCallCenter';
 import { useAuth } from '@/features/auth/AuthContext';
 import type { CallCenterAgentPresence, CallCenterPresenceStatus } from '@/lib/call-center-api';
+import { callLayer } from '@/features/calls/callLayer';
 import { agentLabel } from '@/features/calls/handOver';
 import { TONE_DOT, type Tone } from '@/features/calls/callCenterUi';
 
@@ -132,7 +133,7 @@ export function TransferCallDialog({
           <span className="ms-1.5">{t('callCenter.transfer.button')}</span>
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-[440px]">
+      <DialogContent className="sm:max-w-[440px]" container={callLayer()}>
         <DialogHeader>
           <DialogTitle>{t('callCenter.transfer.title')}</DialogTitle>
           <DialogDescription>{t('callCenter.transfer.description')}</DialogDescription>

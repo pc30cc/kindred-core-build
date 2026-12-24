@@ -302,7 +302,7 @@ function ImageAttachment({ att }: { att: { id: string; file_name: string } }) {
       {open &&
         createPortal(
           <div
-            className="fixed inset-0 z-[200] flex items-center justify-center bg-black/80 backdrop-blur-sm p-6 animate-in fade-in duration-150"
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 backdrop-blur-sm p-6 animate-in fade-in duration-150"
             onClick={() => setOpen(false)}
             role="dialog"
             aria-modal="true"

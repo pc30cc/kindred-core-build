@@ -1,6 +1,6 @@
 /**
  * The screens of a colleague call in the web panel (TEAM_CALLS.md, "Web
- * panel"), drawn above everything by TeamCallProvider from its session and
+ * panel"), drawn above everything (callLayer) by TeamCallProvider from its session and
  * downloaded the first time a call rings or is placed:
  *
  *  - the ringing card (an incoming call): the colleague's photo or the
@@ -16,6 +16,7 @@
  * profile name, POST /api/team-calls/:id/token): nothing here names a user.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronDown,
   ChevronUp,
@@ -33,6 +34,7 @@ import { OperatorAvatarFallback } from '@/components/ui/operator-avatar-fallback
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { useLiveKitCall } from '@/hooks/useLiveKitCall';
+import { callLayer } from '@/features/calls/callLayer';
 import { AudioCallStage, LocalVideoPiP, VideoCallStage } from '@/features/calls/CallStage';
 import { teamCallsApi } from '@/lib/team-calls-api';
 import { peerDisplayName, useTeamCall, type TeamCallContextValue, type TeamCallSession } from './teamCallState';
@@ -74,8 +76,7 @@ function IncomingCard({ session, ctx }: { session: TeamCallSession; ctx: TeamCal
       aria-describedby="team-call-ring-kind"
       data-team-call="ringing"
       data-call-surface=""
-      // Over the toasts too (sonner's 999999999): on a phone both are at the top.
-      className="fixed inset-x-0 top-4 z-[1000000000] mx-auto w-[min(92vw,380px)] rounded-2xl border border-border bg-card p-4 text-card-foreground shadow-elevated ring-1 ring-foreground/10 animate-in fade-in slide-in-from-top-2"
+      className="fixed inset-x-0 top-4 mx-auto w-[min(92vw,380px)] rounded-2xl border border-border bg-card p-4 text-card-foreground shadow-elevated ring-1 ring-foreground/10 animate-in fade-in slide-in-from-top-2"
     >
       <div className="flex items-center gap-3">
         <div className="relative shrink-0">
@@ -304,7 +305,7 @@ function CallWindow({ session, ctx }: { session: TeamCallSession; ctx: TeamCallC
       data-call-surface=""
       data-team-call-phase={session.phase}
       className={cn(
-        'fixed bottom-4 end-4 z-[190] flex flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-elevated ring-1 ring-foreground/10',
+        'fixed bottom-4 end-4 z-30 flex flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-elevated ring-1 ring-foreground/10',
         showVideoStage ? 'w-[min(92vw,520px)]' : 'w-[min(92vw,340px)]',
       )}
     >
@@ -420,6 +421,6 @@ export default function TeamCallOverlay() {
   const ctx = useTeamCall();
   const session = ctx?.session;
   if (!ctx || !session) return null;
-  if (session.phase === 'incoming') return <IncomingCard session={session} ctx={ctx} />;
-  return <CallWindow session={session} ctx={ctx} />;
+  if (session.phase === 'incoming') return createPortal(<IncomingCard session={session} ctx={ctx} />, callLayer('ring'));
+  return createPortal(<CallWindow session={session} ctx={ctx} />, callLayer());
 }

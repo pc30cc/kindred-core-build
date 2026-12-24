@@ -64,6 +64,8 @@ class Query implements PromiseLike<Answer> {
   private where(keep: (row: Row) => boolean) { this.filters.push(keep); return this; }
   eq(column: string, value: unknown) { return this.where((r) => r[column] === value); }
   neq(column: string, value: unknown) { return this.where((r) => r[column] !== value); }
+  /** Never true of a row without the column, as of a NULL. */
+  lt(column: string, value: string) { return this.where((r) => r[column] != null && String(r[column]) < value); }
   in(column: string, values: unknown[]) { return this.where((r) => values.includes(r[column])); }
   gt(column: string, value: string) { return this.where((r) => String(r[column]) > value); }
   gte(column: string, value: string) { return this.where((r) => String(r[column]) >= value); }

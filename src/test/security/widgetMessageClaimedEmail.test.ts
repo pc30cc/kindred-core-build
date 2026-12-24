@@ -28,8 +28,10 @@ const continuityCookies: string[] = [];
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => db.client }));
 
 // The real ownership rule, for the request that asks it (`owns` below).
-vi.mock('../../../server/services/widget/security.js', async (importOriginal) => ({
-  realOwnership: (await importOriginal<typeof import('../../../server/services/widget/security.js')>()).verifyConversationOwnership,
+vi.mock('../../../server/services/widget/security.js', async (importOriginal) => {
+  const realOwnership = (await importOriginal<typeof import('../../../server/services/widget/security.js')>()).verifyConversationOwnership;
+  return {
+  realOwnership,
   createSessionToken: () => 'wss_test',
   verifySessionToken: () => ({ valid: true, workspaceId: WS }),
   verifyTokenForRefresh: () => ({ valid: true, workspaceId: WS }),
@@ -37,10 +39,14 @@ vi.mock('../../../server/services/widget/security.js', async (importOriginal) =>
   enforceOrigin: (_req: Request, _res: Response, next: NextFunction) => next(),
   widgetRateLimit: () => (_req: Request, _res: Response, next: NextFunction) => next(),
   resolveWorkspaceId: (_req: Request, _res: Response, bodyWsId?: string) => bodyWsId || WS,
-  verifyConversationOwnership: async () => ({ valid: false, conversation: null }),
+  // The read marker asks the real rule too; a message names no conversation here.
+  verifyConversationOwnership: async (...args: Parameters<typeof realOwnership>) => (args[5]?.path?.endsWith('/read')
+    ? realOwnership(...args)
+    : { valid: false, conversation: null }),
   getClientIp: () => '127.0.0.1',
   getRequestOrigin: () => 'https://example.com',
-}));
+  };
+});
 
 vi.mock('../../../server/services/widget/visitorIdentity.js', () => ({
   readVisitorCookie: (req: Request) => ({ v: String(req.headers['x-test-visitor'] || 'anon'), w: WS, exp: Math.floor(Date.now() / 1000) + 3600 }),

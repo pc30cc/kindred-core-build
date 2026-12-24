@@ -53,6 +53,8 @@ export interface TeamCallContextValue {
   markJoined(): void;
   /** The call window: the room could not be joined; ends the call. */
   failJoin(err: unknown): Promise<void>;
+  /** The call window: the server took this member out of the room; the call is over for them. */
+  removedFromRoom(): void;
   /** Closes an ended window now. */
   dismiss(): void;
   /** The ringing card: it is on screen for [callId] (sends `rang` once per call). */

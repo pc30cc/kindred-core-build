@@ -15,6 +15,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  DisconnectReason,
   Room,
   RoomEvent,
   Track,
@@ -159,6 +160,8 @@ export interface UseLiveKitCallOptions {
   onRemoteParticipantSeen?: (info: { identity: string; source: 'participant_connected' | 'track_subscribed' | 'snapshot' }) => void;
   onRemoteParticipantDisconnected?: (info: { identity: string }) => void;
   onRemoteTrackSubscribed?: (info: { identity: string; kind: string; trackSid?: string }) => void;
+  /** The server took this person out of the room (not a lost connection, nor the room closing). Stable: read once, when connecting. */
+  onRemoved?: () => void;
 }
 
 export interface UseLiveKitCallApi {
@@ -204,7 +207,7 @@ export interface UseLiveKitCallApi {
 }
 
 export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCallApi {
-  const { publishMic = true, publishCamera = false, cameraOptional = false, onRemoteParticipantSeen, onRemoteParticipantDisconnected, onRemoteTrackSubscribed } = opts;
+  const { publishMic = true, publishCamera = false, cameraOptional = false, onRemoteParticipantSeen, onRemoteParticipantDisconnected, onRemoteTrackSubscribed, onRemoved } = opts;
   const roomRef = useRef<Room | null>(null);
   // Re-entrancy guard. While a connect attempt is in flight OR a room is
   // already active, a second connect() call must NOT spin up a second Room
@@ -361,8 +364,9 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
     room.on(RoomEvent.Disconnected, (reason?: unknown) => {
       // eslint-disable-next-line no-console
       console.warn('[livekit] room emitted Disconnected', { reason });
+      if (onRemoved && reason === DisconnectReason.PARTICIPANT_REMOVED) onRemoved();
     });
-  }, [refreshRemotes, refreshLocalVideo, onRemoteParticipantSeen, onRemoteParticipantDisconnected, onRemoteTrackSubscribed]);
+  }, [refreshRemotes, refreshLocalVideo, onRemoteParticipantSeen, onRemoteParticipantDisconnected, onRemoteTrackSubscribed, onRemoved]);
 
   const connect = useCallback(async (input: {
     wsUrl: string;

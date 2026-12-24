@@ -660,6 +660,22 @@ describe('answer and decline', () => {
     await waitFor(() => expect(sent('POST', '/api/team-calls/c1/hangup')).toHaveLength(1));
   });
 
+  it('a member taken out of the room sees the call over at once, with nothing read or sent', async () => {
+    h.route = (r) => (r.path.endsWith('/token')
+      ? { status: 200, body: TOKEN }
+      : { status: 200, body: { call: r.path.endsWith('/accept') || live.connect.mock.calls.length ? call({ state: 'active' }) : call() } });
+    mount();
+    await emit('ringing');
+    fireEvent.click(await screen.findByRole('button', { name: 'Answer' }));
+    const card = () => document.querySelector('[data-team-call="window"]');
+    await waitFor(() => expect(card()).toHaveAttribute('data-team-call-phase', 'active'));
+    const before = h.requests.length;
+    act(() => { (live.opts as { onRemoved(): void }).onRemoved(); });
+    expect(card()).toHaveAttribute('data-team-call-phase', 'ended');
+    expect(card()).toHaveTextContent('Call ended');
+    expect(h.requests).toHaveLength(before);
+  });
+
   it('Decline declines and stops the ring', async () => {
     h.route = (r) => (r.path.endsWith('/decline')
       ? { status: 200, body: { call: call({ state: 'ended', outcome: 'declined' }) } }

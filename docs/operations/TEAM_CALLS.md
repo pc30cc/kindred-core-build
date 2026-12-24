@@ -428,7 +428,9 @@ uncounted time.
   hang-up needs the session. A ring here is left to the member's other tabs
   and phones.
 - Ending follows the apps' rule: the caller hangs up (`/hangup`); the callee
-  declines while it rings and hangs up once its answer went through.
+  declines while it rings and hangs up once its answer went through. A member
+  the server takes out of the room (suspended or removed during the call) sees
+  the call over at once, from the room itself (`onRemoved`).
 - Missed: one toast across the member's open tabs (the push is the phones'):
   the tabs claim the call over a BroadcastChannel (`team-call-missed:<user>`,
   keyed by call id, each claim saying whether its tab is visible;

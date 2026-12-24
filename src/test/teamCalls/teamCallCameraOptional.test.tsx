@@ -18,7 +18,7 @@ import { act, renderHook } from '@testing-library/react';
 const lk = vi.hoisted(() => ({
   cameraError: null as unknown,
   micError: null as unknown,
-  rooms: [] as Array<{ disconnect: ReturnType<typeof vi.fn> }>,
+  rooms: [] as Array<{ disconnect: ReturnType<typeof vi.fn>; emit: (event: string, arg?: unknown) => void }>,
 }));
 
 vi.mock('livekit-client', () => {
@@ -37,10 +37,13 @@ vi.mock('livekit-client', () => {
     connect = vi.fn(async () => undefined);
     disconnect = vi.fn(async () => undefined);
     constructor() { lk.rooms.push(this); }
-    on() { return this; }
+    handlers: Array<[string, (arg?: unknown) => void]> = [];
+    on(event: string, fn: (arg?: unknown) => void) { this.handlers.push([event, fn]); return this; }
+    emit(event: string, arg?: unknown) { for (const [e, fn] of this.handlers) if (e === event) fn(arg); }
   }
   return {
     Room: FakeRoom,
+    DisconnectReason: { DUPLICATE_IDENTITY: 2, PARTICIPANT_REMOVED: 4, ROOM_DELETED: 5 },
     RoomEvent: new Proxy({}, { get: (_t, key) => String(key) }),
     Track: { Kind: { Audio: 'audio', Video: 'video' }, Source: { Camera: 'camera', Microphone: 'microphone' } },
     VideoPresets: { h360: {}, h540: {}, h720: { resolution: { width: 1280, height: 720 } }, h1080: {} },
@@ -92,5 +95,20 @@ describe('a video call whose camera cannot open', () => {
     });
     expect(result.current.state).toBe('failed');
     expect(lk.rooms[0].disconnect).toHaveBeenCalled();
+  });
+});
+
+describe('taken out of the room by the server', () => {
+  it('is told apart from a lost connection, a second tab and a closed room', async () => {
+    lk.cameraError = null;
+    lk.micError = null;
+    lk.rooms = [];
+    const onRemoved = vi.fn();
+    const { result } = renderHook(() => useLiveKitCall({ publishMic: true, onRemoved }));
+    await act(async () => { await result.current.connect(INPUT); });
+    for (const reason of [undefined, 2, 5]) act(() => lk.rooms[0].emit('Disconnected', reason));
+    expect(onRemoved).not.toHaveBeenCalled();
+    act(() => lk.rooms[0].emit('Disconnected', 4));
+    expect(onRemoved).toHaveBeenCalledTimes(1);
   });
 });

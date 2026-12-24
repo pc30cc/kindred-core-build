@@ -211,7 +211,7 @@ function CallWindow({ session, ctx }: { session: TeamCallSession; ctx: TeamCallC
   // A video call whose camera cannot open (none here, in use, refused) goes
   // on as a voice call: a connect that failed would leave the room and so
   // end the call for both.
-  const live = useLiveKitCall({ publishMic: true, publishCamera: session.withCamera, cameraOptional: true });
+  const live = useLiveKitCall({ publishMic: true, publishCamera: session.withCamera, cameraOptional: true, onRemoved: ctx.removedFromRoom });
   const [expanded, setExpanded] = useState(video);
   const [outputId, setOutputId] = useState('');
   const phaseRef = useRef(session.phase);

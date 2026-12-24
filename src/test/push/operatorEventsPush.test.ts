@@ -9,7 +9,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 type Row = Record<string, unknown>;
-type Result = { data: unknown; error: { code: string; message: string } | null };
+type Result = { data: unknown; count?: number; error: { code: string; message: string } | null };
 interface Builder {
   select(cols?: string): Builder;
   eq(col: string, val: unknown): Builder;
@@ -66,14 +66,14 @@ vi.mock('../../../server/supabase.js', () => ({
             const clash = rows.some((r) =>
               r.workspace_id === row.workspace_id && r.user_id === row.user_id && r.dedupe_key === row.dedupe_key);
             if (clash) return resolve({ data: null, error: { code: '23505', message: 'duplicate key' } });
-            rows.push({ ...row });
+            rows.push({ created_at: new Date().toISOString(), ...row });
             return resolve({ data: null, error: null });
           }
           if (updating) {
             for (const match of matching()) Object.assign(match, updating);
             return resolve({ data: null, error: null });
           }
-          return resolve({ data: matching(), error: null });
+          return resolve({ data: matching(), count: matching().length, error: null });
         },
       };
       return builder;
@@ -389,6 +389,56 @@ describe('a call-centre call on an Android phone', () => {
     db.mobile_push_devices = [];
     await ringOperators(CONFIG, { workspaceId: WS, callSessionId: 'call-1', agentId: ME, channel: 'audio' });
     expect(sent.data).toHaveLength(0);
+  });
+});
+
+describe('the ceiling of notifications a minute', () => {
+  const say = (conversationId: string, messageId: string) =>
+    dispatch.notifyInboundMessage(CONFIG, { workspaceId: WS, conversationId, messageId, text: 'Hello', channel: 'widget' });
+  const colleagueSays = (messageId: string) =>
+    dispatch.notifyTeamMessage(CONFIG, { workspaceId: WS, senderId: COLLEAGUE, recipientId: ME, messageId, text: 'Hi', hasAttachment: false });
+  const mine = () => sent.fcm.filter((m) => m.token === `token-${ME}`).map((m) => m.data.messageId ?? m.data.type);
+
+  beforeEach(() => {
+    policy.overrides = { throttle_per_user_per_minute: 2 };
+    db.conversations.push({ ...db.conversations[0], id: 'conv-2' });
+    for (const c of db.conversations) c.assigned_to = ME;
+  });
+
+  it('holds back a talkative conversation, never the first message of another', async () => {
+    for (const id of ['m-1', 'm-2', 'm-3']) await say('conv-1', id);
+    await say('conv-2', 'n-1');
+    await say('conv-2', 'n-2');
+    expect(mine()).toEqual(['m-1', 'm-2', 'n-1']);
+  });
+
+  it('holds back neither a chat just assigned nor a missed caller', async () => {
+    for (const id of ['m-1', 'm-2', 'm-3']) await say('conv-1', id);
+    await dispatch.notifyAssignment(CONFIG, { workspaceId: WS, conversationId: 'conv-1', assigneeId: ME, actorId: null, stamp: 't1' });
+    for (const callId of ['tc-1', 'tc-2']) {
+      await dispatch.notifyTeamCallMissed(CONFIG, { workspaceId: WS, callId, callerId: COLLEAGUE, calleeId: ME, channel: 'audio' });
+    }
+    expect(sent.fcm.filter((m) => m.token === `token-${ME}`).slice(2).map((m) => m.data.type))
+      .toEqual(['assignment', 'team_call_missed', 'team_call_missed']);
+  });
+
+  it("lets a colleague's first word through a busy minute, and holds the ones after it", async () => {
+    for (const id of ['m-1', 'm-2', 'm-3']) await say('conv-1', id);
+    await colleagueSays('tm-1');
+    await colleagueSays('tm-2');
+    expect(mine()).toEqual(['m-1', 'm-2', 'tm-1']);
+  });
+
+  it('does not count what never reached a phone', async () => {
+    const at = new Date().toISOString();
+    for (const status of ['failed', 'failed', 'suppressed']) {
+      db.push_dispatch_log.push({
+        workspace_id: WS, user_id: ME, conversation_id: 'conv-1', notification_type: 'new_message',
+        dedupe_key: `earlier-${db.push_dispatch_log.length}`, status, created_at: at,
+      });
+    }
+    for (const id of ['m-1', 'm-2', 'm-3']) await say('conv-1', id);
+    expect(mine()).toEqual(['m-1', 'm-2']);
   });
 });
 

@@ -179,5 +179,8 @@ the APNs key are read from the server environment only.
   wrong project is a failed send, and its reason is kept in
   `push_dispatch_log.error`.
 - Super Admin → Notifications → Policy sets the most notifications one person
-  gets in a minute; what is past it is logged as `suppressed` (`throttled`) and
-  not sent. Call rings are not counted.
+  gets in a minute (sends that failed do not count). Past it a repeat is logged
+  as `suppressed` (`throttled`) and not sent: one more of the same kind about
+  the same conversation. Never held back: a call's ring (not counted), a
+  colleague's missed call, a callback request, and the first notification of its
+  kind about a conversation in that minute.

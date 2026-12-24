@@ -17,8 +17,9 @@
  *    dedupe_key = `${type}:${messageId}`) with a UNIQUE index: a provider
  *    re-delivery or an internal retry produces zero extra visible
  *    notifications.
- *  • Bounded per person: past the Super Admin's ceiling a minute, an event is
- *    recorded as suppressed and not sent (claimDispatch).
+ *  • Bounded per person: past the Super Admin's ceiling a minute, one more of
+ *    what they were already told of is recorded as suppressed and not sent; a
+ *    call, and the first word of a conversation, always go (claimDispatch).
  *  • Multi-device fanout with independent failures: a dead token on one phone
  *    is disabled and never blocks the others.
  *  • Payloads carry identifiers only — routing hints, never authorization.
@@ -1216,15 +1217,24 @@ interface Outgoing {
 /** How far back `throttle_per_user_per_minute` looks. */
 const THROTTLE_WINDOW_MS = 60_000;
 
+/** Somebody called and got no answer: said once per call, so no ceiling holds it back. */
+const NEVER_THROTTLED: ReadonlySet<PushEventType> = new Set<PushEventType>(['team_call_missed', 'callback_request']);
+
 /**
  * Takes this event for this person: true when it is theirs to be sent now.
  *
  * The row is the idempotency gate (its UNIQUE index refuses the second
  * attempt), and the ceiling of notifications per person per minute (Super
  * Admin → Notifications → Policy) is read before it: an event past it is
- * written down as suppressed and not sent. Suppressed rows do not count, so
- * a steady stream still gets the ceiling's number through each minute. A
- * count that fails sends.
+ * written down as suppressed and not sent. Only what went to a phone counts,
+ * so a steady stream still gets the ceiling's number through each minute, and
+ * a minute of failed sends holds nothing back.
+ *
+ * Past the ceiling only a repeat is held: something of the same kind, about
+ * the same conversation, was sent in that minute. One talkative visitor never
+ * keeps another one's first message, a chat just assigned or a colleague's
+ * first word from the phone. A missed call always goes. A count that fails
+ * sends.
  */
 async function claimDispatch(
   config: ServerConfig,
@@ -1241,14 +1251,19 @@ async function claimDispatch(
   const sb = getServiceClient(config);
   const ceiling = Number(policy.throttle_per_user_per_minute);
   let throttled = false;
-  if (ceiling > 0) {
-    const { count, error } = await sb
+  if (ceiling > 0 && !NEVER_THROTTLED.has(row.notification_type)) {
+    const lastMinute = () => sb
       .from('push_dispatch_log')
       .select('id', { count: 'exact', head: true })
       .eq('user_id', row.user_id)
-      .neq('status', 'suppressed')
+      .in('status', ['attempted', 'sent'])
       .gt('created_at', new Date(Date.now() - THROTTLE_WINDOW_MS).toISOString());
-    throttled = !error && (count ?? 0) >= ceiling;
+    const all = await lastMinute();
+    if (!all.error && (all.count ?? 0) >= ceiling) {
+      const alike = lastMinute().eq('notification_type', row.notification_type);
+      const told = await (row.conversation_id ? alike.eq('conversation_id', row.conversation_id) : alike);
+      throttled = !told.error && (told.count ?? 0) > 0;
+    }
   }
   const { error } = await sb.from('push_dispatch_log').insert({
     ...row,

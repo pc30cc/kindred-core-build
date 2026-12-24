@@ -308,7 +308,7 @@ suite('289f — Email Inbox replies queued once, with their files checked (real 
 
     const first = await receive(root, {});
     expect(first).toMatchObject({ status: 200, json: { is_new_message: true } });
-    expect((await receive(root, {})).json).toEqual({ ...first.json, is_new_message: false });
+    expect((await receive(root, {})).json).toEqual({ ...first.json, is_new_message: false, stored_attachments: [] });
     // An answer that cites the long id, by either header, is in the same thread.
     expect((await receive(own, { in_reply_to: root, references: [root] })).json).toMatchObject({ thread_id: first.json!.thread_id, is_new_message: true });
     expect((await receive('<short@example.test>', { in_reply_to: own }, { reply_only: true })).json).toMatchObject({ thread_id: first.json!.thread_id });

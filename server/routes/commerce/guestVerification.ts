@@ -3,7 +3,7 @@
  * workspace session). Rate-limited harder than public product lookups
  * (spec §47 — order/customer endpoints need stricter limits).
  */
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import type { ServerConfig } from '../../config.js';
@@ -15,8 +15,8 @@ import { withoutWidgetShimKeys } from './widgetBody.js';
 
 export const commerceGuestVerificationRouter = Router();
 
-function serverConfigOf(req: any): ServerConfig {
-  return req.serverConfig as ServerConfig;
+function serverConfigOf(req: Request): ServerConfig {
+  return (req as Request & { serverConfig: ServerConfig }).serverConfig;
 }
 
 const strictLimiter = rateLimit({ windowMs: 15 * 60_000, max: 5, standardHeaders: true, legacyHeaders: false });

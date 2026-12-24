@@ -63,8 +63,8 @@ export function startAutoActionsCache(config: ServerConfig): void {
   // First refresh shortly after boot so we don't race the ticker.
   setTimeout(() => void refreshNow(config), 5_000);
   refreshTimer = setInterval(() => void refreshNow(config), REFRESH_MS);
-  if (typeof (refreshTimer as any)?.unref === 'function') {
-    (refreshTimer as any).unref();
+  if (typeof refreshTimer?.unref === 'function') {
+    refreshTimer.unref();
   }
 }
 
@@ -93,9 +93,9 @@ async function refreshNow(config: ServerConfig): Promise<void> {
         workspace_id: workspaceOfScope(row.details),
       }));
       lastRefreshAt = Date.now();
-    } catch (err: any) {
+    } catch (err) {
       emitLog(config, 'warn', 'auto_action_cache_refresh_threw', {
-        error: err?.message || 'unknown',
+        error: (err as { message?: string } | null)?.message || 'unknown',
       });
     } finally {
       refreshing = null;

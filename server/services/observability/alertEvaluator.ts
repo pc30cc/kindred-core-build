@@ -28,7 +28,7 @@ type AlertRuleKind =
   | 'process_ratio'
   | 'combined';
 
-interface AlertRuleRow {
+export interface AlertRuleRow {
   id: string;
   slug: string;
   kind: AlertRuleKind;
@@ -391,7 +391,7 @@ async function applyRuleResult(
       // Severity escalation/de-escalation updates the SAME incident and
       // records a snapshot of the transition for the audit trail.
       const baseDetails = (open.details && typeof open.details === 'object' ? open.details : {}) as Record<string, unknown>;
-      const priorTransitions = Array.isArray((baseDetails as any).transitions) ? ((baseDetails as any).transitions as unknown[]) : [];
+      const priorTransitions = Array.isArray(baseDetails.transitions) ? (baseDetails.transitions as unknown[]) : [];
       const severityDetails = {
         ...baseDetails,
         transitions: [
@@ -476,7 +476,7 @@ export async function evaluateAlertRulesInMemory(config: ServerConfig): Promise<
   if (settingsError) {
     console.error('[alertEvaluator] failed to read perf_memory_budget_mb, using default budget:', settingsError.message);
   }
-  const budgetBytes = (Number((settingsRow as any)?.perf_memory_budget_mb) || 512) * 1024 * 1024;
+  const budgetBytes = (Number(settingsRow?.perf_memory_budget_mb) || 512) * 1024 * 1024;
 
   const { data: rules, error: rulesError } = await sb.from('alert_rules').select('*');
   if (rulesError) throw new Error(rulesError.message);

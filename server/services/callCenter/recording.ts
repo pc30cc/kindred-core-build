@@ -89,7 +89,7 @@ export async function computeRecordingCapability(
   try {
     const r = await resolveEffectiveCallProvider(config, workspaceId);
     providerId = r.id;
-    const p: any = r.provider;
+    const p = r.provider;
     // Source of truth: provider.supportsRecording(). Method existence is NOT enough.
     if (typeof p.supportsRecording === 'function') {
       try { provider_supported = !!p.supportsRecording(); } catch { provider_supported = false; }

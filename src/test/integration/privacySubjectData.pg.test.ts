@@ -645,7 +645,7 @@ suite('privacy jobs cover the subject, whole and alone (real PostgreSQL)', () =>
     const others = [await log('held@example.com'), await log('guest@example.com')];
 
     const { resolveSubject } = await import('../../../server/services/privacy/identity.js');
-    expect((await resolveSubject(config, ws, 'contact', guest)).emails).toEqual(['guest@example.com']);
+    expect((await resolveSubject(config, ws, 'contact', guest)).emails).toEqual(['guest@example.com', 'Guest@example.com']);
     expect((await resolveSubject(config, ws, 'contact', held)).emails).toEqual([' Held@example.com ']);
     const exported = await exportOf('contact', typist);
     expect(exported.json('email_logs.json').map((r) => r.id).sort()).toEqual([...typed].sort());

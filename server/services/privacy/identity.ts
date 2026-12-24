@@ -8,7 +8,7 @@
 
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { findHolders, otherKey, sameIdentifier, unverifiedKey } from '../widget/claimedIdentity.js';
+import { findHolders, otherKey, unverifiedKey } from '../widget/claimedIdentity.js';
 import type {
   PrivacySubjectType,
   ResolvedSubject,
@@ -28,10 +28,11 @@ async function notedEmails(
 ): Promise<string[]> {
   const { data, error } = await sb.from('contacts').select('metadata').eq('workspace_id', workspaceId).in('id', contactIds);
   if (error) throw new Error(`the contacts' noted addresses were not read: ${error.message}`);
+  // Another spelling of an address counts: the rows are found by the exact one.
   const out: string[] = [];
   for (const { metadata } of (data || []) as Array<{ metadata: Record<string, unknown> | null }>) {
     for (const value of [metadata?.[unverifiedKey('email')], metadata?.[otherKey('email')]]) {
-      if (typeof value !== 'string' || !value.trim() || [...known, ...out].some((e) => sameIdentifier('email', e, value))) continue;
+      if (typeof value !== 'string' || !value.trim() || known.includes(value) || out.includes(value)) continue;
       const { email: holder } = await findHolders(sb, workspaceId, value, null);
       if (!holder || contactIds.includes(holder.id)) out.push(value);
     }

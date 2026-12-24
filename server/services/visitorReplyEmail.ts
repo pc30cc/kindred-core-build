@@ -259,7 +259,8 @@ const LINK = new RegExp([
 function nameForMail(value: unknown): string | null {
   const name = String(value ?? '').replace(UNSEEN_TO_DROP, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
   // Read as such a program does: without the unseen, full-width forms as the plain ones.
-  if (!name || LINK.test(name.replace(UNSEEN, '').normalize('NFKC'))) return null;
+  const read = name.replace(UNSEEN, '').normalize('NFKC');
+  if (!read.trim() || LINK.test(read)) return null;
   const letters = [...name];
   return letters.length > NAME_MAX ? `${letters.slice(0, NAME_MAX - 1).join('').trimEnd()}…` : name;
 }

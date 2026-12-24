@@ -325,6 +325,7 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     ]) expect(await named(shop), shop).toBe(shop);
     // What turns the line round, or is not seen at all, goes.
     expect(await named('\u202eتست\u2066 Shop\u2069\u200f')).toBe('تست Shop');
+    expect(await named('\u200c \u200d')).toBe('Acme');
     const long = await named('ب'.repeat(200));
     expect([...long]).toHaveLength(60);
     expect(long.endsWith('…')).toBe(true);

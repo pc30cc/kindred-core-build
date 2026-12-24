@@ -58,6 +58,12 @@ function block(form: { ip: HTMLInputElement; reason: HTMLInputElement }, ip: str
 }
 
 describe('blocking an address', () => {
+  it('one typed in Persian digits is sent in Latin ones', async () => {
+    answer = { status: 200, body: {} };
+    block(await openBlockedTab(), ' ۱۰.۲۰.۳۰.۴۰ ');
+    await waitFor(() => expect(posted).toEqual([{ ip: '10.20.30.40', reason: 'abuse' }]));
+  });
+
   it('a range is refused in words, and what was typed stays', async () => {
     answer = { status: 400, body: { error: 'invalid_ip' } };
     const form = await openBlockedTab();

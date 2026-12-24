@@ -15,7 +15,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useAdminAuditLogs, type AdminAuditLogRow } from '@/hooks/useAdmin';
 import { formatDateTime } from '@/lib/date';
 import { useTranslation } from '@/i18n';
-import { trailActionWords, trailEntityWords, trailRequest } from '@/lib/adminTrailWords';
+import { toAsciiDigits } from '@/lib/asciiDigits';
+import { trailActionWords, trailCodesFor, trailEntityWords, trailOptions, trailRequest } from '@/lib/adminTrailWords';
 import { ChevronDown, ChevronLeft, ChevronRight, RotateCcw, Search, FileText, History, Filter, ListChecks, Activity } from 'lucide-react';
 import { AdminPageHeader, AdminPanel, StatTile, StatusPill } from '@/components/admin/AdminUi';
 import { LoadFailed } from '@/components/admin/LoadFailed';
@@ -23,6 +24,7 @@ import { SkeletonTable } from '@/components/common/Skeletons';
 
 const PAGE_SIZE = 25;
 const ALL = '__all__';
+const NO_SEARCH = { search: '', searchActions: '', searchEntityTypes: '' };
 
 /** create/update/delete/other → semantic badge tone. Never a raw enum. */
 function actionTone(action: string): string {
@@ -79,7 +81,8 @@ function dayStart(day: string, addDays = 0): string {
 export default function AdminAuditLogsPage() {
   const { t } = useTranslation();
   const [page, setPage] = useState(0);
-  const [search, setSearch] = useState('');
+  // What was typed, and the rows' own names whose words here hold it.
+  const [{ search, searchActions, searchEntityTypes }, setSearch] = useState(NO_SEARCH);
   const [searchInput, setSearchInput] = useState('');
   const [action, setAction] = useState('');
   const [entityType, setEntityType] = useState('');
@@ -88,7 +91,7 @@ export default function AdminAuditLogsPage() {
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const { data, isLoading, isFetching, isError, refetch } = useAdminAuditLogs({
-    limit: PAGE_SIZE, offset: page * PAGE_SIZE, search, action, entityType,
+    limit: PAGE_SIZE, offset: page * PAGE_SIZE, search, searchActions, searchEntityTypes, action, entityType,
     // Both chosen days are part of the range, in this browser's time zone.
     from: dayStart(from), to: dayStart(to, 1),
   });
@@ -97,6 +100,8 @@ export default function AdminAuditLogsPage() {
   const failed = isError && !data;
   const logs = useMemo(() => data?.logs ?? [], [data?.logs]);
   const total = data?.total ?? 0;
+  const actionOptions = useMemo(() => trailOptions(data?.facets.actions ?? [], (a) => trailActionWords(t, a)), [data?.facets.actions, t]);
+  const entityOptions = useMemo(() => trailOptions(data?.facets.entityTypes ?? [], (e) => trailEntityWords(t, e)), [data?.facets.entityTypes, t]);
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const hasFilters = !!(search || action || entityType || from || to);
 
@@ -108,13 +113,17 @@ export default function AdminAuditLogsPage() {
 
   // Leaving the box with the search it already shows keeps the page.
   const applySearch = () => {
-    const next = searchInput.trim();
+    const next = toAsciiDigits(searchInput).trim();
     if (next === search) return;
-    setSearch(next);
+    setSearch({
+      search: next,
+      searchActions: trailCodesFor(next, actionOptions).join(','),
+      searchEntityTypes: trailCodesFor(next, entityOptions).join(','),
+    });
     setPage(0);
   };
   const reset = () => {
-    setSearch(''); setSearchInput(''); setAction(''); setEntityType(''); setFrom(''); setTo(''); setPage(0);
+    setSearch(NO_SEARCH); setSearchInput(''); setAction(''); setEntityType(''); setFrom(''); setTo(''); setPage(0);
   };
 
   const pageLabel = t('admin.audit.pageOf', { current: page + 1, total: pageCount });
@@ -170,8 +179,8 @@ export default function AdminAuditLogsPage() {
             <SelectTrigger aria-label={t('admin.audit.filters.action')}><SelectValue placeholder={t('admin.audit.filters.action')} /></SelectTrigger>
             <SelectContent className="max-h-72">
               <SelectItem value={ALL}>{t('admin.audit.filters.allActions')}</SelectItem>
-              {(data?.facets.actions ?? []).map((a) => (
-                <SelectItem key={a} value={a}>{trailActionWords(t, a)}</SelectItem>
+              {actionOptions.map(({ words, codes }) => (
+                <SelectItem key={words} value={codes.join(',')}>{words}</SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -180,8 +189,8 @@ export default function AdminAuditLogsPage() {
             <SelectTrigger aria-label={t('admin.audit.filters.entity')}><SelectValue placeholder={t('admin.audit.filters.entity')} /></SelectTrigger>
             <SelectContent className="max-h-72">
               <SelectItem value={ALL}>{t('admin.audit.filters.allEntities')}</SelectItem>
-              {(data?.facets.entityTypes ?? []).map((e) => (
-                <SelectItem key={e} value={e}>{trailEntityWords(t, e)}</SelectItem>
+              {entityOptions.map(({ words, codes }) => (
+                <SelectItem key={words} value={codes.join(',')}>{words}</SelectItem>
               ))}
             </SelectContent>
           </Select>

@@ -19,6 +19,7 @@ import {
   useResolveSecurityEvent,
 } from '@/hooks/useSecurity';
 import { toast } from '@/lib/toast';
+import { toAsciiDigits } from '@/lib/asciiDigits';
 import { useTranslation, type TranslationKey } from '@/i18n';
 
 const severityTone: Record<string, 'info' | 'warning' | 'danger'> = {
@@ -51,7 +52,7 @@ export default function AdminSecurityPage() {
       toast.error(t('admin.security.blocklist.bothNeeded'));
       return;
     }
-    blockIP.mutate({ ip: blockIPInput.trim(), reason: blockReason.trim() }, {
+    blockIP.mutate({ ip: toAsciiDigits(blockIPInput).trim(), reason: blockReason.trim() }, {
       onSuccess: () => {
         setBlockIPInput('');
         setBlockReason('');

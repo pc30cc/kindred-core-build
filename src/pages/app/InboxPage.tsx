@@ -119,6 +119,7 @@ import { isBotProvider } from '../../../shared/channels/botProviders';
 import { isPlaceholderSubject } from '../../../shared/conversationSubject';
 import { MessageReactionChips, ReactionPickerButton } from '@/components/inbox/MessageReactions';
 import { PreviewWords } from '@/components/inbox/PreviewWords';
+import { ToastsBelow } from '@/components/ui/toast-place';
 import { MIN_DETAILS_WIDTH, MIN_LIST_WIDTH, useInboxColumns } from '@/hooks/useInboxColumns';
 import { ActiveCallWatch } from '@/features/calls/ActiveCallWatch';
 import { getUnconfirmedIdentifier } from '@/features/contacts/utils';
@@ -1720,6 +1721,7 @@ export default function InboxPage() {
 
         </div>
 
+        <ToastsBelow />
         {/* Conversation items */}
         <ScrollArea
           data-inbox="rows"
@@ -2466,6 +2468,7 @@ export default function InboxPage() {
               </div>
             </div>
 
+            <ToastsBelow />
             {/* ── Messages Area ──
                 Operator UI convention: "you" (agent/AI) align RIGHT, visitor LEFT.
                 Mirrors WhatsApp/Intercom/Crisp behavior so operators read their

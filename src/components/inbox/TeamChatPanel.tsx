@@ -52,6 +52,7 @@ import { teamCallAllowed, type TeamCallKind } from '@/lib/planAccess';
 import { useTeamCall } from '@/features/teamCalls/teamCallState';
 import { teamChatCallOf } from '@/features/teamCalls/teamCallLog';
 import { TeamCallLogBubble, TeamCallLogPreview } from '@/components/inbox/TeamCallLogBubble';
+import { ToastsBelow } from '@/components/ui/toast-place';
 import { useInboxColumns } from '@/hooks/useInboxColumns';
 
 const ALLOWED_TEAM_MIMES = new Set([
@@ -259,6 +260,7 @@ export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
           </div>
         </div>
 
+        <ToastsBelow />
         <ScrollArea data-inbox="rows" className="flex-1 [&>div>div]:!block">
           {isLoading ? (
             <div className="p-3 space-y-2" dir={dir}>
@@ -428,6 +430,7 @@ export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
               </span>
             </div>
 
+            <ToastsBelow />
             <ScrollArea className="flex-1">
               <div ref={attachRows} className="px-4 py-4 space-y-1.5 max-w-3xl mx-auto">
                 {hasOlder && (

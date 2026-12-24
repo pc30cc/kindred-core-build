@@ -181,11 +181,16 @@ export function I18nProvider({ children, initialLocale: initialLocaleProp, initi
   // (two switches in a row, the slower chunk last) is dropped, never shown
   // with the newer language's direction.
   const requestedLocale = useRef(initialLocale);
+  const onItsWay = useRef(false);
 
   const loadLocale = useCallback(async (newLocale: Locale) => {
+    // Every reader of the panel's languages asks for the same switch.
+    if (onItsWay.current && requestedLocale.current === newLocale) return;
     requestedLocale.current = newLocale;
+    onItsWay.current = true;
     const messages = await loadLocaleMessages(newLocale);
     if (requestedLocale.current !== newLocale) return;
+    onItsWay.current = false;
     // Before the render that shows it: dates are written while it runs.
     setAppDateLocale(newLocale);
     setShown({ locale: newLocale, translations: messages });

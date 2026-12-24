@@ -24,7 +24,9 @@
  *   S13 a recording put on hold while the job runs stays, and is due when the
  *       hold is lifted;
  *   S14 a job that is worked on says so;
- *   S15 an account's own erasure clears its phone number.
+ *   S15 an account's own erasure is the deletion of the account: the sign-in,
+ *       the memberships, the phone and the devices go with the profile, and an
+ *       owner is refused with nothing changed.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -627,13 +629,40 @@ suite('privacy jobs cover the subject, whole and alone (real PostgreSQL)', () =>
     }, { timeout: 20_000 });
   });
 
-  it('S15 erasing one\'s own account clears the phone number too', async () => {
+  const ownErasure = async (user: string) => {
+    const { runAnonymize } = await import('../../../server/services/privacy/anonymizer.js');
+    return runAnonymize(config, { ...await jobFor('contact', randomUUID(), 'delete'), workspace_id: null, subject_type: 'user', subject_id: user } as PrivacyJobRow);
+  };
+
+  it('S15 erasing one\'s own account deletes the account, and a second run finds it done', async () => {
     const user = randomUUID();
     await q(`INSERT INTO public.profiles (id, email, full_name, phone) VALUES ($1, 'user@test.local', 'User', '+989120000009')`, [user]);
     await q(`INSERT INTO public.user_phone_verifications (user_id, phone_e164) VALUES ($1, '+989120000009')`, [user]);
-    const { runAnonymize } = await import('../../../server/services/privacy/anonymizer.js');
-    await runAnonymize(config, { ...await jobFor('contact', randomUUID(), 'delete'), workspace_id: null, subject_type: 'user', subject_id: user } as PrivacyJobRow);
-    expect(await q('SELECT full_name, phone FROM public.profiles WHERE id = $1', [user])).toEqual([{ full_name: null, phone: null }]);
-    expect(await q('SELECT 1 FROM public.user_phone_verifications WHERE user_id = $1', [user])).toEqual([]);
+    await q(`INSERT INTO public.user_credentials (user_id) VALUES ($1)`, [user]);
+    await q(`INSERT INTO public.auth_sessions (token_hash, user_id, email, ip_address, expires_at) VALUES ($1, $2, 'user@test.local', '192.0.2.7', now() + interval '1 day')`, [`h-${user}`, user]);
+    await q(`INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'agent')`, [ws, user]);
+    await q(`INSERT INTO public.mobile_push_devices (user_id, platform, device_id, workspace_id, push_token) VALUES ($1, 'ios', 'dev-s15', $2, 'tok-s15')`, [user, ws]);
+    const [chat] = await q(`INSERT INTO public.conversations (workspace_id, assigned_to, status) VALUES ($1, $2, 'open') RETURNING id`, [ws, user]);
+
+    expect(await ownErasure(user)).toMatchObject({ accounts_deleted: 1 });
+
+    expect(await q('SELECT 1 FROM public.profiles WHERE id = $1', [user])).toEqual([]);
+    for (const table of ['user_phone_verifications', 'user_credentials', 'auth_sessions', 'workspace_members', 'mobile_push_devices']) {
+      expect(await q(`SELECT 1 FROM public.${table} WHERE user_id = $1`, [user]), table).toEqual([]);
+    }
+    expect(await one('conversations', String(chat.id))).toMatchObject({ status: 'open' });
+    expect(await q('SELECT 1 FROM public.conversations WHERE assigned_to = $1', [user])).toEqual([]);
+    // Their files: the deletion worker's.
+    expect(await q('SELECT status FROM public.user_deletion_jobs WHERE user_id = $1', [user])).toEqual([{ status: 'purging_user' }]);
+
+    expect(await ownErasure(user)).toMatchObject({ accounts_deleted: 1 });
+  });
+
+  it('S15 someone who owns a workspace is refused, and nothing of theirs changes', async () => {
+    const user = randomUUID();
+    await q(`INSERT INTO public.profiles (id, email, full_name) VALUES ($1, 'owner15@test.local', 'Owner')`, [user]);
+    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Theirs', $2, $3)`, [randomUUID(), `s15-${user.slice(0, 8)}`, user]);
+    await expect(ownErasure(user)).rejects.toThrow(/owns_workspaces/);
+    expect(await q('SELECT full_name, email FROM public.profiles WHERE id = $1', [user])).toEqual([{ full_name: 'Owner', email: 'owner15@test.local' }]);
   });
 });

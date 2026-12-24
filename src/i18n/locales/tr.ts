@@ -746,6 +746,8 @@ const tr: TranslationKeys = {
   },
   common: {
     retry: 'Tekrar dene',
+    serverUnreachable: 'Sunucuya ulaşılamıyor',
+    serverUnreachableHint: 'İnternet bağlantınızı kontrol edin. Denemeye devam ediyoruz.',
     loading: 'Yükleniyor...',
     error: 'Bir hata oluştu',
     save: 'Kaydet',
@@ -7821,6 +7823,7 @@ const tr: TranslationKeys = {
       saveChanges: 'Değişiklikleri kaydet',
       userUpdated: 'Kullanıcı güncellendi.',
       userUpdateFailed: 'Kullanıcı güncellenemedi.',
+      phoneNotSaved: 'Diğer değişiklikler kaydedildi, ancak telefon numarası kaydedilmedi: {{reason}}',
       markEmailVerified: 'E-postayı doğrulanmış işaretle',
       markEmailUnverified: 'E-posta doğrulamasını kaldır',
       emailVerificationUpdated: 'E-posta doğrulama durumu güncellendi.',
@@ -8408,7 +8411,7 @@ const tr: TranslationKeys = {
       historyTitle: 'Taleplerim',
       historyDescription: 'Geçmiş dışa aktarma ve silme taleplerinizin durumu.',
       ownsAccountTitle: 'Hesap silinemez',
-      ownsAccountDescription: 'Bir veya daha fazla hesabın sahibisiniz. Hesabınızı silmeden önce sahipliği başka bir üyeye devredin.',
+      ownsAccountDescription: 'Bir veya daha fazla çalışma alanının sahibisiniz. Hesabınızı silmeden önce sahipliği başka bir üyeye devredin.',
     },
     contact: {
       title: 'Gizlilik işlemleri',

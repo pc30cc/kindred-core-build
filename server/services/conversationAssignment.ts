@@ -26,6 +26,7 @@ import { getServiceClient } from '../supabase.js';
 import { isRoutableChatRole } from '../../shared/chatRoles.js';
 import { isSeatLocked } from '../lib/workspaceAuth.js';
 import { supervisesInbox } from '../lib/inboxAccess.js';
+import { isAccountBlocked } from './auth/blockedAccounts.js';
 import { mustDb } from '../utils/mustDb.js';
 import { recordAuditAndEvent } from './conversationEvents.js';
 import { patchConversationMetadata } from './conversationMetadata.js';
@@ -56,10 +57,10 @@ export type TargetCheck =
 
 /**
  * Whether a conversation may be given to `target` by hand: a member of the
- * workspace, not suspended, seat not paused, and — unless the caller takes
- * it themselves (their own Inbox role already let them in) — a member who
- * receives chats. Read fresh, not from routing's 30 s cache: a ban applies
- * at once.
+ * workspace, not suspended (a blocked account reads as suspended), seat not
+ * paused, and — unless the caller takes it themselves (their own Inbox role
+ * already let them in) — a member who receives chats. Read fresh, not from
+ * routing's 30 s cache: a ban applies at once.
  */
 export async function checkAssignmentTarget(
   config: ServerConfig,
@@ -76,7 +77,7 @@ export async function checkAssignmentTarget(
   if (error) return { ok: false, status: 500, body: { error: 'Authorization check failed' } };
   const member = data as { role?: string | null; suspended_at?: string | null } | null;
   if (!member) return { ok: false, status: 400, body: { error: 'invalid_target', reason: 'not_a_member' } };
-  if (member.suspended_at) return { ok: false, status: 400, body: { error: 'invalid_target', reason: 'suspended' } };
+  if (member.suspended_at || await isAccountBlocked(config, target)) return { ok: false, status: 400, body: { error: 'invalid_target', reason: 'suspended' } };
   if (target !== actorId && !isRoutableChatRole(member.role)) {
     return { ok: false, status: 400, body: { error: 'invalid_target', reason: 'not_a_chat_operator' } };
   }

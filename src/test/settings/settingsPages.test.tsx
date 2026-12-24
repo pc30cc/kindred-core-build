@@ -10,6 +10,7 @@
  *   - Integrations: a channel that is a plugin leads to its page; "copied" is
  *     said once it is.
  *   - A change that was refused says so: canned responses, a privacy request.
+ *   - Privacy: a session that ended with the account is asked for again.
  *   - Notifications: settings that could not be read are not a skeleton.
  *   - Providers: the call permissions table is there once, and nothing is
  *     offered that the platform does not do. The page is in the panel's
@@ -31,7 +32,8 @@ const toast = vi.hoisted(() => vi.fn());
 vi.mock('@/hooks/use-toast', () => ({ toast, useToast: () => ({ toast }) }));
 const sonner = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('@/lib/toast', () => ({ toast: sonner }));
-vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
+const refreshSession = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1' }, refreshSession }) }));
 vi.mock('@/hooks/useWorkspace', () => {
   const workspace = { id: 'ws-1', name: 'Acme', slug: 'acme' };
   return {
@@ -166,6 +168,19 @@ describe('a list that could not be read', () => {
     mount(<Page />);
     expect(await screen.findByText(en.privacy.requests.loadFailed)).toBeTruthy();
     expect(screen.queryByText(en.privacy.requests.empty)).toBeNull();
+  });
+});
+
+describe('Privacy: an account that was deleted', () => {
+  it('the session went with it, so the page asks whose it is now', async () => {
+    answers['/api/privacy/jobs'] = { status: 500, body: { error: 'x' } };
+    mount(<PrivacyPage />);
+    await screen.findByText(en.privacy.requests.loadFailed);
+    expect(refreshSession).not.toHaveBeenCalled();
+    cleanup();
+    answers['/api/privacy/jobs'] = { status: 401, body: { error: 'Not authenticated' } };
+    mount(<PrivacyPage />);
+    await waitFor(() => expect(refreshSession).toHaveBeenCalledTimes(1));
   });
 });
 

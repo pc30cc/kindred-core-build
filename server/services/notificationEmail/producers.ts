@@ -25,6 +25,7 @@ import { isMemberLocked } from '../billing/locks/predicates.js';
 import { billingRecipient, formatBillingMoney } from '../billing/account/notify.js';
 import { operatorLocales, operatorMailLocale, type OperatorLocale } from '../operatorLocale.js';
 import { operatorSystemText } from '../operatorSystemText.js';
+import { blockedAccounts } from '../auth/blockedAccounts.js';
 import { getPlatformEditionOrNull } from '../platformRegion.js';
 import { ANON_CONTACT_NAME } from '../widget/anonymousContact.js';
 import { isPlaceholderSubject } from '../../../shared/conversationSubject.js';
@@ -42,9 +43,9 @@ function slices<T>(items: T[], size: number): T[][] {
 
 /**
  * Every operator who may hear about this workspace, honouring the audience
- * (the unread digest only to roles with an Inbox). Suspended members and
- * members whose seat the plan has paused (simple billing phase 4) hear
- * nothing.
+ * (the unread digest only to roles with an Inbox). Suspended members, blocked
+ * accounts and members whose seat the plan has paused (simple billing phase
+ * 4) hear nothing.
  */
 export async function audienceFor(
   config: ServerConfig,
@@ -65,10 +66,10 @@ export async function audienceFor(
   const rows = (data ?? []) as Array<{ user_id: string; role: string | null }>;
   const audience = NOTIFICATION_EMAILS[type].audience;
   const skip = new Set(exclude);
-  const locks = await resolveLockState(config, workspaceId, ['member']);
+  const [locks, blocked] = await Promise.all([resolveLockState(config, workspaceId, ['member']), blockedAccounts(config)]);
 
   return rows
-    .filter((r) => !skip.has(String(r.user_id)))
+    .filter((r) => !skip.has(String(r.user_id)) && !blocked.has(String(r.user_id)))
     .filter((r) => !isMemberLocked(locks, String(r.user_id)))
     .filter((r) => audience !== 'admins' || ['owner', 'admin'].includes(String(r.role ?? '')))
     .filter((r) => audience !== 'inbox' || canUseInbox(r.role))

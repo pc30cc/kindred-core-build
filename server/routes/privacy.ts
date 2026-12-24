@@ -180,10 +180,13 @@ privacyRouter.post('/jobs', async (req, res) => {
   // ─── Self-delete ownership guard (user-subject) ──────────────
   if (body.action === 'delete' && body.subject_type === 'user') {
     const sb = getServiceClient(config);
-    const { data: ownedAccounts } = await sb.from('accounts').select('id').eq('owner_id', me.userId).limit(1);
-    if (ownedAccounts && ownedAccounts.length > 0) {
+    // The rule of the deletion itself (delete_own_account): a workspace is a
+    // company's data and is handed over first.
+    const { data: owned, error: ownedError } = await sb.from('workspaces').select('id').eq('owner_id', me.userId).limit(1);
+    if (ownedError) return res.status(500).json({ error: 'workspaces_unreadable' });
+    if (owned?.length) {
       return res.status(409).json({
-        error: 'Cannot self-delete while owning an account. Transfer ownership first.',
+        error: 'Cannot self-delete while owning a workspace. Transfer ownership first.',
         code: 'OWNS_ACCOUNT',
       });
     }

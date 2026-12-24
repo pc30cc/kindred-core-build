@@ -44,6 +44,7 @@ import { readWithColumnFallback } from '../../lib/missingColumn.js';
 import { isRoutableChatRole } from '../../../shared/chatRoles.js';
 import { resolveLockState } from '../billing/locks/state.js';
 import { isMemberLocked } from '../billing/locks/predicates.js';
+import { blockedAccounts } from '../auth/blockedAccounts.js';
 
 const DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
 type DayKey = (typeof DAY_KEYS)[number];
@@ -265,19 +266,21 @@ export interface ChatMemberRow {
 
 /**
  * The members who count for the widget's online/offline: a role that
- * receives chats, not suspended, "Receive chats automatically" on, and a
- * seat the plan has not paused (the shared 60 s lock state; unreadable =
- * nobody paused).
+ * receives chats, not suspended, an account the platform has not blocked,
+ * "Receive chats automatically" on, and a seat the plan has not paused (the
+ * shared 60 s lock state; unreadable = nobody paused).
  */
 export async function chatReceivingMemberIds(
   config: ServerConfig,
   workspaceId: string,
   rows: ChatMemberRow[],
 ): Promise<string[]> {
-  const ids = rows
+  const receiving = rows
     .filter((r) => !!r.user_id && !r.suspended_at && r.receives_chats !== false && isRoutableChatRole(r.role))
     .map((r) => r.user_id as string);
-  if (!ids.length) return ids;
+  if (!receiving.length) return receiving;
+  const blocked = await blockedAccounts(config);
+  const ids = receiving.filter((id) => !blocked.has(id));
   const state = await resolveLockState(config, workspaceId, ['member']).catch(() => null);
   if (!state?.member?.locked) return ids;
   return ids.filter((id) => !isMemberLocked(state, id));

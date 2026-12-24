@@ -234,6 +234,7 @@ export function useEntitlementDiagnostics() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setError(null);
     fetchEntitlementDiagnostics()
       .then((r) => { if (!cancelled) setData(r); })
       .catch((e) => { if (!cancelled) setError(e?.message || String(e)); })

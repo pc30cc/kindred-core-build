@@ -5,6 +5,7 @@ import type { Room } from 'livekit-client';
 import {
   CALL_AUDIO_MAX_BITRATE,
   callRoomOptions,
+  leaveWithPage,
   precaptureLocalMedia,
   publishPrecaptured,
 } from '@/lib/livekit-tuning';
@@ -36,6 +37,30 @@ describe('callRoomOptions', () => {
       red: true,
       audioPreset: { maxBitrate: CALL_AUDIO_MAX_BITRATE },
     });
+  });
+});
+
+describe('leaving the page during a call', () => {
+  const page = (event: string) => window.dispatchEvent(new Event(event));
+
+  it('the room stays while the browser asks, and is left once the page goes', () => {
+    // LiveKit's own way leaves on beforeunload: whoever answered "stay" had no call any more.
+    expect(callRoomOptions().disconnectOnPageLeave).toBe(false);
+    const disconnect = vi.fn(async () => undefined);
+    leaveWithPage({ on: vi.fn(), disconnect } as unknown as Room);
+    page('beforeunload');
+    expect(disconnect).not.toHaveBeenCalled();
+    page('pagehide');
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('a room that is over is not left again', () => {
+    const disconnect = vi.fn(async () => undefined);
+    const over: Array<() => void> = [];
+    leaveWithPage({ on: (_event: string, fn: () => void) => { over.push(fn); }, disconnect } as unknown as Room);
+    over.forEach((fn) => fn());
+    page('pagehide');
+    expect(disconnect).not.toHaveBeenCalled();
   });
 });
 
@@ -145,7 +170,7 @@ describe('the website widgets carry the same room tuning', () => {
   });
 
   it('the operator surfaces build their room from callRoomOptions', () => {
-    expect(read('src/hooks/useLiveKitCall.ts')).toContain('new Room(callRoomOptions())');
-    expect(read('src/components/call-center/OperatorMediaConsole.tsx')).toContain('new LK.Room(callRoomOptions())');
+    expect(read('src/hooks/useLiveKitCall.ts')).toContain('new Room(callRoomOptions());\n    leaveWithPage(room);');
+    expect(read('src/components/call-center/OperatorMediaConsole.tsx')).toContain('new LK.Room(callRoomOptions());\n      leaveWithPage(room);');
   });
 });

@@ -35,7 +35,7 @@ import { useEffect, useId, useMemo, useRef, useState, useCallback } from 'react'
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { loadLiveKitClient } from '@/lib/livekit-loader';
-import { callRoomOptions, precaptureLocalMedia, publishPrecaptured } from '@/lib/livekit-tuning';
+import { callRoomOptions, leaveWithPage, precaptureLocalMedia, publishPrecaptured } from '@/lib/livekit-tuning';
 import {
   Mic, MicOff, Video as VideoIcon, VideoOff, PhoneOff, Loader2,
   AlertTriangle, Wifi, WifiOff, RefreshCw, ShieldCheck, ChevronDown, ChevronUp,
@@ -487,6 +487,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       if (cancelled) return;
 
       const room = new LK.Room(callRoomOptions());
+      leaveWithPage(room);
       roomRef.current = room;
       // End pressed, or the console gone, while this is still on its way: no
       // device opens after that.

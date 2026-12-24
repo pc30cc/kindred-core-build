@@ -26,6 +26,7 @@ import type {
   LocalTrack,
   LocalTrackPublication,
   Room,
+  RoomEvent,
   RoomOptions,
   TrackPublishOptions,
 } from 'livekit-client';
@@ -37,6 +38,10 @@ export function callRoomOptions(): RoomOptions {
   return {
     adaptiveStream: { pixelDensity: 'screen' },
     dynacast: true,
+    // LiveKit would leave the room on `beforeunload` already, before the
+    // person has answered the browser's question (OperatorCallContext,
+    // DeskCallContext): staying would find the call cut. `leaveWithPage` does it.
+    disconnectOnPageLeave: false,
     publishDefaults: {
       videoCodec: 'vp8',
       dtx: true,
@@ -44,6 +49,13 @@ export function callRoomOptions(): RoomOptions {
       audioPreset: { maxBitrate: CALL_AUDIO_MAX_BITRATE },
     },
   };
+}
+
+/** Leaves the room when the page really goes, so the other side hears of it at once. */
+export function leaveWithPage(room: Room): void {
+  const leave = () => { void room.disconnect(); };
+  window.addEventListener('pagehide', leave);
+  room.on('disconnected' as RoomEvent.Disconnected, () => window.removeEventListener('pagehide', leave));
 }
 
 export interface PrecapturedMedia {

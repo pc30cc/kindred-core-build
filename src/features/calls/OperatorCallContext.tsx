@@ -640,10 +640,11 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
   const inCallSessionId = inCall ? surfaceCallId : null;
   useEffect(() => (inCallSessionId ? holdDeskCall(inCallSessionId) : undefined), [inCallSessionId]);
   // What this side turned off stays off when it comes back to the call.
-  const { micEnabled, cameraEnabled } = live;
+  // Only while the room is up: leaving it takes both tracks away.
+  const { micEnabled, cameraEnabled, state: liveState } = live;
   useEffect(() => {
-    if (inCallSessionId && surface.phase === 'connected') keepDeskCallMedia(inCallSessionId, { mic: micEnabled, cam: cameraEnabled });
-  }, [inCallSessionId, surface.phase, micEnabled, cameraEnabled]);
+    if (inCallSessionId && surface.phase === 'connected' && liveState === 'connected') keepDeskCallMedia(inCallSessionId, { mic: micEnabled, cam: cameraEnabled });
+  }, [inCallSessionId, surface.phase, liveState, micEnabled, cameraEnabled]);
   const putAway = useCallback(() => setLeft(null), []);
   const goBack = useCallback((invitation: CallInvitation) => {
     setLeft(null);

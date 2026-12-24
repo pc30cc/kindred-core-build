@@ -31,7 +31,7 @@ import {
   type VideoCaptureOptions,
 } from 'livekit-client';
 import { computeCanSwitchCamera, enumerateCameras, type CameraDevice, type CameraFacing } from '@/features/calls/cameraFacing';
-import { callRoomOptions, precaptureLocalMedia, publishPrecaptured } from '@/lib/livekit-tuning';
+import { callRoomOptions, leaveWithPage, precaptureLocalMedia, publishPrecaptured } from '@/lib/livekit-tuning';
 import { remoteDevices, type RemoteDevices } from '@/features/calls/remoteDevices';
 
 /**
@@ -398,6 +398,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
     setError(null);
     setState('connecting');
     const room = new Room(callRoomOptions());
+    leaveWithPage(room);
     // Open the devices now, while the room connects (one prompt, no wait for
     // the handshake). Whatever is not published is stopped on every exit.
     const capturePreset = presetForQuality(videoQualityRef.current);

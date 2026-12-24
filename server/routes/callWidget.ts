@@ -42,7 +42,7 @@ import {
   checkPlanMonthlyMinutesCeiling,
   planMinutesDenialBody,
 } from '../services/calls/monthlyMinutesLimit.js';
-import { publishQueueEvent, publishCallEvent } from '../services/callCenter/realtime.js';
+import { publishQueueEvent } from '../services/callCenter/realtime.js';
 import { buildClientConnectInfo } from '../services/callCenter/connectInfo.js';
 import { buildTokenNetworkBundle } from '../services/calls/participantToken.js';
 import { computeRecordingCapability } from '../services/callCenter/recording.js';
@@ -1542,7 +1542,6 @@ callWidgetRouter.post('/calls/:id/cancel', async (req, res) => {
     callSessionId: req.params.id,
     reason: wasConnected ? 'ended' : 'cancelled',
   });
-  await publishCallEvent(config, session.workspace_id, req.params.id, wasConnected ? 'call_ended' : 'call_cancelled', { duration_seconds: wasConnected ? duration : null });
   clearActiveCallCookie(res, req);
   res.json({ ok: true });
 });

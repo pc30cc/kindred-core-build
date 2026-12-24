@@ -48,6 +48,17 @@ decline, or hang up — it never starts a call.
   disconnected event) all funnel through the same end-call API so
   the visitor and the system message stay consistent.
 
+## The call center's desk
+
+The desk re-reads its live lists on timers (calls and the line every 5 s,
+callbacks 10 s, operators 15 s), and at once when the server says
+something of them changed: `publishQueueEvent`
+(`server/services/callCenter/realtime.ts`) sends an `event` envelope of
+kind `call_center` on `ws:<ws>:operators`, the presence channel every
+open panel has joined, and `refreshCallCenter`
+(`src/features/calls/callCenterLive.ts`) invalidates the lists on screen.
+Members of any role are on that channel, so an event carries ids only.
+
 ## Widget runtime call flow
 
 `public/widget/runtime.js`:

@@ -4,7 +4,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { resolvePublisher } from '../realtime/resolvePublisher.js';
+import { publishQueueEvent } from '../callCenter/realtime.js';
 import { notifyCallbackRequest } from '../push/index.js';
 
 export type CallbackChannel = 'audio' | 'video';
@@ -52,24 +52,6 @@ export interface CreateCallbackInput {
   scheduledFor?: string | null;
 }
 
-function channelName(workspaceId: string): string {
-  return `ws:${workspaceId}:queue`;
-}
-
-async function publishCallbackEvent(
-  config: ServerConfig,
-  workspaceId: string,
-  payload: Record<string, unknown>,
-): Promise<void> {
-  try {
-    const publisher = await resolvePublisher(config, workspaceId);
-    await publisher.publish(channelName(workspaceId), {
-      type: 'event',
-      payload: { kind: 'call_callback', ...payload },
-    } as Parameters<typeof publisher.publish>[1]);
-  } catch {/* best-effort */}
-}
-
 export async function createCallbackRequest(
   config: ServerConfig,
   input: CreateCallbackInput,
@@ -112,11 +94,7 @@ export async function createCallbackRequest(
     .select('*')
     .single();
   if (error || !data) throw new Error(error?.message || 'callback_create_failed');
-  await publishCallbackEvent(config, input.workspaceId, {
-    type: 'requested',
-    callback_id: data.id,
-    channel: input.channel,
-  });
+  await publishQueueEvent(config, input.workspaceId, 'callback_requested', { callback_id: data.id });
   const meta = (input.metadata ?? {}) as Record<string, unknown>;
   void notifyCallbackRequest(config, {
     workspaceId: input.workspaceId,
@@ -169,11 +147,7 @@ export async function updateCallbackStatus(
     .maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) return null;
-  await publishCallbackEvent(config, workspaceId, {
-    type: 'status_changed',
-    callback_id: callbackId,
-    status: next,
-  });
+  await publishQueueEvent(config, workspaceId, 'callback_changed', { callback_id: callbackId });
   return data as CallbackRequestRow;
 }
 

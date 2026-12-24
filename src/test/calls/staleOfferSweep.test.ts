@@ -35,14 +35,11 @@ const client = {
   },
 };
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => client }));
-vi.mock('../../../server/services/callCenter/realtime.js', () => ({ publishQueueEvent: async () => {}, publishCallEvent: async () => {} }));
+vi.mock('../../../server/services/callCenter/realtime.js', () => ({
+  publishQueueEvent: async (_c: unknown, _ws: string, event: string, ids: Record<string, unknown>) => { h.events.push({ event, ...ids }); },
+}));
 vi.mock('../../../server/services/push/callRing.js', () => ({ cancelRing: async () => {} }));
 vi.mock('../../../server/services/conversationEvents.js', () => ({ recordConversationEvent: async () => {} }));
-vi.mock('../../../server/services/realtime/resolvePublisher.js', () => ({
-  resolvePublisher: async () => ({
-    publish: async (_channel: string, envelope: { payload: Record<string, unknown> }) => { h.events.push(envelope.payload); },
-  }),
-}));
 
 const { reapStaleOffers } = await import('../../../server/services/calls/queue.js');
 
@@ -75,9 +72,7 @@ describe('the sweep of offers nobody took', () => {
     expect(await reapStaleOffers({} as never)).toEqual({ requeued: 1, missed: 1 });
     expect(entry('again')).toMatchObject({ state: 'queued', offered_to_user_id: null, missed_offer_count: 1 });
     expect(entry('third')).toMatchObject({ state: 'missed', ended_reason: 'no_answer', missed_offer_count: 3 });
-    expect(h.events).toEqual([
-      expect.objectContaining({ type: 'requeued', entry_id: 'again' }), expect.objectContaining({ type: 'missed', entry_id: 'third' }),
-    ]);
+    expect(h.events).toEqual([{ event: 'queue_changed', entry_id: 'again' }, { event: 'queue_changed', entry_id: 'third' }]);
   });
 
   for (const [misses, what] of [[0, 'about to go back to the line'], [2, 'about to be missed']] as const) {

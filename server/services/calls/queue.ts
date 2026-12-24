@@ -7,23 +7,17 @@
  *   queued → expired                (passed expires_at without offer)
  *   offered → accepted | cancelled | expired
  *
- * Realtime fan-out: every transition publishes through the existing
- * conversation event bus on a channel named `ws:{workspace}:queue`.
- * The widget runtime + operator inbox both already speak this transport
- * (centrifugo/supabase/polling) — no new socket needed.
+ * Realtime: every transition tells the operators' panels that the line
+ * changed (callCenter/realtime.ts), and the call center's desk reads it
+ * again. The visitor's side polls its own entry.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { resolvePublisher } from '../realtime/resolvePublisher.js';
-import type { ConversationEventEnvelope } from '../realtime/publishers/types.js';
 import { loadEffectiveCallChannels, loadCallControlPlane } from './controlPlane.js';
 import { recordConversationEvent } from '../conversationEvents.js';
 import { cancelRing } from '../push/callRing.js';
 import { CALL_CENTER_ENTRY_SOURCES } from '../../../shared/callCenter/entrySources.js';
-import {
-  publishCallEvent as publishCallCenterCallEvent,
-  publishQueueEvent as publishCallCenterQueueEvent,
-} from '../callCenter/realtime.js';
+import { publishQueueEvent } from '../callCenter/realtime.js';
 
 export type QueueChannel = 'audio' | 'video';
 export type QueueState =
@@ -73,26 +67,6 @@ export interface EnqueueInput {
   requestedBy?: 'visitor' | 'operator';
   priority?: number;
   metadata?: Record<string, unknown>;
-}
-
-function queueChannel(workspaceId: string): string {
-  return `ws:${workspaceId}:queue`;
-}
-
-async function publishQueueEvent(
-  config: ServerConfig,
-  workspaceId: string,
-  payload: Record<string, unknown>,
-): Promise<void> {
-  try {
-    const publisher = await resolvePublisher(config, workspaceId);
-    await publisher.publish(queueChannel(workspaceId), {
-      type: 'event',
-      payload: { kind: 'call_queue', ...payload },
-    } as ConversationEventEnvelope);
-  } catch {
-    // Realtime is best-effort; clients also re-poll the queue endpoint.
-  }
 }
 
 /** Best-effort timeline write so call lifecycle shows up in conversation history. */
@@ -169,11 +143,7 @@ export async function enqueueCall(
   }
   if (error || !data) throw new Error(error?.message || 'enqueue_failed');
 
-  await publishQueueEvent(config, input.workspaceId, {
-    type: 'queued',
-    entry_id: data.id,
-    channel: input.channel,
-  });
+  await publishQueueEvent(config, input.workspaceId, 'queue_changed', { entry_id: data.id });
   await writeTimelineEvent(config, data as QueueEntry, 'call_queued', { entry_id: data.id });
   return data as QueueEntry;
 }
@@ -202,12 +172,7 @@ export async function offerEntry(
     .select('*')
     .single();
   if (error || !data) throw new Error(error?.message || 'offer_failed');
-  await publishQueueEvent(config, data.workspace_id, {
-    type: 'offered',
-    entry_id: entryId,
-    operator_id: operatorUserId,
-    expires_at: expiresIso,
-  });
+  await publishQueueEvent(config, data.workspace_id, 'queue_changed', { entry_id: entryId });
   await writeTimelineEvent(config, data as QueueEntry, 'call_offered', {
     entry_id: entryId,
     operator_id: operatorUserId,
@@ -246,11 +211,7 @@ export async function acceptEntry(
     .select('*')
     .single();
   if (error || !data) throw new Error(error?.message || 'accept_failed');
-  await publishQueueEvent(config, data.workspace_id, {
-    type: 'accepted',
-    entry_id: entryId,
-    call_session_id: callSessionId,
-  });
+  await publishQueueEvent(config, data.workspace_id, 'queue_changed', { entry_id: entryId });
   await writeTimelineEvent(config, data as QueueEntry, 'call_accepted', {
     entry_id: entryId,
     call_session_id: callSessionId,
@@ -286,11 +247,7 @@ export async function cancelEntry(
     .maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) return null;
-  await publishQueueEvent(config, data.workspace_id, {
-    type: 'cancelled',
-    entry_id: entryId,
-    reason,
-  });
+  await publishQueueEvent(config, data.workspace_id, 'queue_changed', { entry_id: entryId });
   await writeTimelineEvent(config, data as QueueEntry, 'call_cancelled', {
     entry_id: entryId,
     reason,
@@ -317,10 +274,7 @@ export async function expireStaleEntries(
   for (const row of data) {
     // The call waiting behind the entry is missed with it (calls-2).
     await missCallOfEntry(config, row as Pick<QueueEntry, 'workspace_id' | 'call_session_id'>, 'queue_timeout');
-    await publishQueueEvent(config, row.workspace_id, {
-      type: 'expired',
-      entry_id: row.id,
-    });
+    await publishQueueEvent(config, row.workspace_id, 'queue_changed', { entry_id: row.id });
     await writeTimelineEvent(
       config,
       row as Pick<QueueEntry, 'workspace_id' | 'conversation_id' | 'channel'>,
@@ -403,8 +357,7 @@ export async function missUnansweredCalls(
         payload: { reason: args.reason },
       });
     } catch {/* best-effort */}
-    await publishCallCenterCallEvent(config, row.workspace_id, row.id, 'call_missed', { call_id: row.id, reason: args.reason });
-    await publishCallCenterQueueEvent(config, row.workspace_id, 'call_missed', { call_id: row.id });
+    await publishQueueEvent(config, row.workspace_id, 'call_missed', { call_id: row.id });
   }
   return rows;
 }
@@ -488,7 +441,7 @@ export async function reapStaleOffers(config: ServerConfig): Promise<{ requeued:
       if (u) {
         missed++;
         await missCallOfEntry(config, e, slaBreach ? 'sla_breach' : 'no_answer');
-        await publishQueueEvent(config, e.workspace_id, { type: 'missed', entry_id: e.id });
+        await publishQueueEvent(config, e.workspace_id, 'queue_changed', { entry_id: e.id });
         await writeTimelineEvent(config, u as QueueEntry, 'call_missed', { entry_id: e.id, reason: (u as QueueEntry).ended_reason });
       }
     } else {
@@ -508,7 +461,7 @@ export async function reapStaleOffers(config: ServerConfig): Promise<{ requeued:
         .maybeSingle();
       if (u) {
         requeued++;
-        await publishQueueEvent(config, e.workspace_id, { type: 'requeued', entry_id: e.id });
+        await publishQueueEvent(config, e.workspace_id, 'queue_changed', { entry_id: e.id });
       }
     }
   }
@@ -544,11 +497,7 @@ export async function markEntryAsCallback(
     .select('*')
     .maybeSingle();
   if (data) {
-    await publishQueueEvent(config, (data as QueueEntry).workspace_id, {
-      type: 'callback_requested',
-      entry_id: entryId,
-      callback_request_id: callbackRequestId,
-    });
+    await publishQueueEvent(config, (data as QueueEntry).workspace_id, 'queue_changed', { entry_id: entryId });
     await writeTimelineEvent(config, data as QueueEntry, 'callback_requested', {
       entry_id: entryId,
       callback_request_id: callbackRequestId,

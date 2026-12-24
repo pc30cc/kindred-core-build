@@ -22,7 +22,7 @@ import {
 import type { WorkspaceCallCenterSettings, PlatformCallCenterSettings } from '../services/callCenter/settings.js';
 import { isGlobalAdmin } from '../middleware/adminBypass.js';
 import { resolveEffectiveCallProvider } from '../services/calls/providerResolver.js';
-import { publishQueueEvent, publishCallEvent } from '../services/callCenter/realtime.js';
+import { publishQueueEvent } from '../services/callCenter/realtime.js';
 import { areHiddenFromEachOther, hiddenMembersFor } from '../services/teamVisibility.js';
 import { buildClientConnectInfo } from '../services/callCenter/connectInfo.js';
 import { buildTokenNetworkBundle } from '../services/calls/participantToken.js';
@@ -843,7 +843,6 @@ async function transitionCall(
     call_session_id: callId, event_type: eventType, actor_type: 'operator', actor_id: actorId, payload: patch,
   });
   await publishQueueEvent(config, wid, eventType, { call_id: callId });
-  await publishCallEvent(config, wid, callId, eventType, { call_id: callId });
 
   // Stop the phones that are ringing for this call. Which phones depends on
   // what just happened, and getting that wrong is the difference between a

@@ -46,7 +46,10 @@ export type OperatorEventKind =
   // A member read the visitor's messages: `seen_at` (ISO), so the Inbox's
   // unread number drops the chat (server/services/inboxUnread.ts). Operators
   // only, never on the conversation channel, no names.
-  | 'conversation_seen';
+  | 'conversation_seen'
+  // On the operators' channel: something of the call center changed (`event`),
+  // with ids only (call_id, callback_id, entry_id) and no conversation_id.
+  | 'call_center';
 
 export interface OperatorEventPayload {
   kind: OperatorEventKind;

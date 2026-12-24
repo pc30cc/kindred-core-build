@@ -1,10 +1,17 @@
 /**
- * Call Center realtime publish — uses the existing publisher abstraction
- * to fan out queue/call events on dedicated channels.
+ * Call centre events for the operators' panels: a call, a callback, the line
+ * or an operator's status changed. The desk then reads it again at once,
+ * instead of at its next poll; the polls go on (an event is best-effort).
+ *
+ * They travel on the operators' channel (`ws:<ws>:operators`), the one every
+ * open panel has joined whatever the member's role
+ * (src/hooks/useOperatorPresenceChannel.ts). So an event says what changed
+ * and names ids only: who called, and who took it, is read over REST with
+ * the reader's own rights (two members may be hidden from each other).
  */
 import type { ServerConfig } from '../../config.js';
 import { resolvePublisher } from '../realtime/resolvePublisher.js';
-import type { ConversationEventEnvelope } from '../realtime/publishers/types.js';
+import { buildOperatorPresenceChannelName } from '../realtime/types.js';
 
 export type CallCenterEventType =
   | 'call_requested'
@@ -17,6 +24,8 @@ export type CallCenterEventType =
   | 'call_started'
   | 'call_ended'
   | 'callback_requested'
+  | 'callback_changed'
+  | 'queue_changed'
   | 'agent_status_changed'
   | 'call_assigned'
   | 'call_routed'
@@ -24,12 +33,8 @@ export type CallCenterEventType =
   | 'call_transfer_failed'
   | 'agent_presence_updated';
 
-function queueChannel(workspaceId: string) {
-  return `ws:${workspaceId}:call-center:queue`;
-}
-function callChannel(workspaceId: string, callId: string) {
-  return `ws:${workspaceId}:call:${callId}`;
-}
+/** All an event may name. */
+const EVENT_IDS = ['call_id', 'callback_id', 'entry_id'] as const;
 
 export async function publishQueueEvent(
   config: ServerConfig,
@@ -38,26 +43,11 @@ export async function publishQueueEvent(
   payload: Record<string, unknown>,
 ) {
   try {
+    const ids = Object.fromEntries(EVENT_IDS.filter((k) => payload[k] != null).map((k) => [k, payload[k]]));
     const pub = await resolvePublisher(config, workspaceId);
-    await pub.publish(queueChannel(workspaceId), {
-      type: 'message',
-      payload: { kind: 'call_center', event: type, ...payload },
-    } as ConversationEventEnvelope);
-  } catch {/* polling fallback */}
-}
-
-export async function publishCallEvent(
-  config: ServerConfig,
-  workspaceId: string,
-  callId: string,
-  type: CallCenterEventType,
-  payload: Record<string, unknown>,
-) {
-  try {
-    const pub = await resolvePublisher(config, workspaceId);
-    await pub.publish(callChannel(workspaceId, callId), {
-      type: 'message',
-      payload: { kind: 'call_center', event: type, ...payload },
-    } as ConversationEventEnvelope);
+    await pub.publish(buildOperatorPresenceChannelName(workspaceId), {
+      type: 'event',
+      payload: { kind: 'call_center', event: type, workspace_id: workspaceId, ...ids },
+    });
   } catch {/* polling fallback */}
 }

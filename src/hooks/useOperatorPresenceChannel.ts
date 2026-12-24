@@ -11,16 +11,22 @@
  * customer-facing availability is computed from manual status + personal
  * schedule and never from this subscription.
  *
+ * The channel also tells the panel what changed in the call center
+ * (server/services/callCenter/realtime.ts): refreshCallCenter.
+ *
  * When the resolved provider is not Centrifugo (polling / disabled /
  * Supabase, which does not advertise presence), this hook is a no-op and the
  * server keeps using the `operator_presence_live` database fallback fed by
  * `useOperatorHeartbeat`.
  */
 import { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { refreshCallCenter } from '@/features/calls/callCenterLive';
 import { resolveClientRealtimeProvider } from '@/realtime';
 import type { RealtimeSubscription } from '@/realtime';
 
 export function useOperatorPresenceChannel(workspaceId: string | undefined) {
+  const qc = useQueryClient();
   useEffect(() => {
     if (!workspaceId) return;
     let disposed = false;
@@ -60,7 +66,8 @@ export function useOperatorPresenceChannel(workspaceId: string | undefined) {
         if (provider.vendor !== 'centrifugo') return; // DB fallback handles it
         if (disposed) return;
         const s = await provider.subscribe(channel, {
-          onStatus: (status: string) => {
+          onEvent: (payload) => refreshCallCenter(qc, workspaceId, payload),
+          onStatus: (status) => {
             if (disposed) return;
             if (status === 'open') { attempt = 0; return; }
             if (status === 'error' || status === 'closed') {
@@ -70,7 +77,7 @@ export function useOperatorPresenceChannel(workspaceId: string | undefined) {
               scheduleRetry();
             }
           },
-        } as any);
+        });
         if (disposed) {
           s.unsubscribe();
           return;
@@ -108,6 +115,6 @@ export function useOperatorPresenceChannel(workspaceId: string | undefined) {
       window.removeEventListener('pagehide', leave);
       leave();
     };
-  }, [workspaceId]);
+  }, [workspaceId, qc]);
 }
 

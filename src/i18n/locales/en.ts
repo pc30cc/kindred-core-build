@@ -8538,6 +8538,7 @@ const en = {
     },
   },
   aiAgent: {
+    loadFailed: 'This could not be loaded.',
     persona: {
       title: 'Personality & behavior',
       subtitle: 'Who your assistant is, how it talks and when it answers. The settings at the top are enough for most shops.',
@@ -9076,6 +9077,7 @@ const en = {
         addDefaults: 'Add defaults',
         empty: 'No internal tools yet. Click {{action}} to seed them.',
         seeded: 'Added {{count}} internal tools',
+        seededPartly: 'Added {{count}} internal tools; {{failed}} could not be added',
       },
       mcp: {
         title: 'MCP servers',
@@ -9150,11 +9152,11 @@ const en = {
         validation_failed: 'validation_failed',
       },
       error: {
-        owner_or_admin_required: 'owner_or_admin_required',
-        high_risk_confirmation_required: 'high_risk_confirmation_required',
-        invalid_params: 'invalid_params',
-        not_found: 'not_found',
-        network_error: 'network_error',
+        owner_or_admin_required: 'Only the workspace owner and admins can do this.',
+        high_risk_confirmation_required: 'Turning on a high-risk tool needs your confirmation.',
+        invalid_params: 'The details are not valid. Check the name and the address.',
+        not_found: 'This item was not found; it may have been removed already.',
+        network_error: "The server could not be reached. Check your connection and try again.",
       },
       internalTool: {
         search_kb: 'Search the workspace knowledge base',
@@ -10516,6 +10518,9 @@ const en = {
           passed: 'Test passed',
           failed: 'Test failed',
           errored: 'The test ended with an error',
+          notRun: 'The test was not run',
+          deleteFailed: 'The test case was not deleted',
+          seedFailed: 'The recommended tests were not added',
           bulkTitle: '{{passed}} of {{total}} tests passed',
           bulkDesc: '{{failed}} failed, {{errored}} ended with an error.',
           bulkCapped: 'Only the first {{max}} of {{enabled}} enabled tests were run.',
@@ -11139,6 +11144,8 @@ const en = {
           created: 'Test case created',
           createdDesc: 'ID {{id}}',
           acceptFailed: 'The suggestion was not accepted',
+          rejectFailed: 'The suggestion was not rejected',
+          deleteFailed: 'The suggestion was not deleted',
           rejected: 'Suggestion rejected',
           deleted: 'Suggestion deleted',
         },

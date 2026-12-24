@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { aiAgentApi, type ToolRecord, type ToolServerRecord } from '@/lib/ai-agent-api';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { AiPageHeader } from '@/components/ai-agent/AiPageHeader';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -16,6 +17,7 @@ import { Plug, ShieldAlert, Loader2, Trash2, Beaker, Lock } from 'lucide-react';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 type ToolPatch = Partial<ToolRecord> & { confirm_high_risk?: boolean };
+type NewServerInput = { name: string; endpoint_url: string; auth_type: ToolServerRecord['auth_type'] };
 type NewToolInput = Partial<ToolRecord> & { name: string; tool_type: ToolRecord['tool_type'] };
 
 // The codes the server sends, shown as words; a code not listed here shows as it is.
@@ -88,6 +90,19 @@ function withSlot(text: string, name: string, slot: ReactNode): ReactNode {
   return <>{text.slice(0, at)}{slot}{text.slice(at + marker.length)}</>;
 }
 
+/** An add form keeps what was typed until the server took it; the refusal's toast is the mutation's. */
+function useAddForm() {
+  const [busy, setBusy] = useState(false);
+  const submit = async (create: () => Promise<unknown>, clear: () => void) => {
+    setBusy(true);
+    try {
+      await create();
+      clear();
+    } catch { /* said by the mutation's onError */ } finally { setBusy(false); }
+  };
+  return { busy, submit };
+}
+
 export default function IntegrationsPage() {
   const { workspace } = useActiveWorkspace();
   const wsId = workspace?.id;
@@ -111,6 +126,7 @@ export default function IntegrationsPage() {
   const deleteTool = useMutation({
     mutationFn: (id: string) => aiAgentApi.deleteTool(id),
     onSuccess: () => { refreshAll(); toast({ title: t('aiAgent.integrations.toast.toolRemoved') }); },
+    onError: (e) => toast({ title: t('aiAgent.integrations.toast.failed'), description: errorText(t, e), variant: 'destructive' }),
   });
   const createTool = useMutation({
     mutationFn: (input: NewToolInput) => aiAgentApi.createTool({ workspaceId: wsId!, ...input }),
@@ -118,19 +134,39 @@ export default function IntegrationsPage() {
     onError: (e) => toast({ title: t('aiAgent.integrations.toast.failed'), description: errorText(t, e), variant: 'destructive' }),
   });
 
+  const createServer = useMutation({
+    mutationFn: (input: NewServerInput) => aiAgentApi.createToolServer({ workspaceId: wsId!, server_type: 'mcp', ...input }),
+    onSuccess: refreshAll,
+    onError: (e) => toast({ title: t('aiAgent.integrations.toast.failed'), description: errorText(t, e), variant: 'destructive' }),
+  });
+
   const seedInternal = async () => {
     const list = tools.data?.defaultInternalTools || [];
     const existing = new Set((tools.data?.items || []).filter((tool) => tool.tool_type === 'internal').map((tool) => tool.name));
     let added = 0;
+    let failed = 0;
+    let lastError: unknown = null;
     for (const d of list) {
       if (existing.has(d.name)) continue;
       try {
         await aiAgentApi.createTool({ workspaceId: wsId!, name: d.name, description: d.description, tool_type: 'internal', risk_level: d.risk_level, enabled: false });
         added++;
-      } catch { /* keep going */ }
+      } catch (e) {
+        // The others are still tried; the toast says how many were refused, and why.
+        failed++;
+        lastError = e;
+      }
     }
     refreshAll();
-    toast({ title: t('aiAgent.integrations.internal.seeded', { count: added }) });
+    if (failed > 0) {
+      toast({
+        title: t('aiAgent.integrations.internal.seededPartly', { count: added, failed }),
+        description: errorText(t, lastError),
+        variant: 'destructive',
+      });
+    } else {
+      toast({ title: t('aiAgent.integrations.internal.seeded', { count: added }) });
+    }
   };
 
   const defaultDescriptions = new Map((tools.data?.defaultInternalTools || []).map((d) => [d.name, d.description]));
@@ -160,12 +196,14 @@ export default function IntegrationsPage() {
             <CardDescription>{t('aiAgent.integrations.internal.desc')}</CardDescription>
           </div>
           {internalTools.length === 0 && (
-            <Button size="sm" onClick={seedInternal} disabled={!wsId}>{t('aiAgent.integrations.internal.addDefaults')}</Button>
+            <Button size="sm" onClick={seedInternal} disabled={!tools.data}>{t('aiAgent.integrations.internal.addDefaults')}</Button>
           )}
         </CardHeader>
         <CardContent>
           {tools.isLoading ? (
             <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+          ) : tools.isError && !tools.data ? (
+            <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => tools.refetch()} />
           ) : internalTools.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               {withSlot(t('aiAgent.integrations.internal.empty'), 'action', <em className="rtl:not-italic">{t('aiAgent.integrations.internal.addDefaults')}</em>)}
@@ -187,9 +225,11 @@ export default function IntegrationsPage() {
           <CardDescription>{t('aiAgent.integrations.mcp.desc')}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <NewServerForm onCreate={(input) => aiAgentApi.createToolServer({ workspaceId: wsId!, server_type: 'mcp', ...input }).then(() => refreshAll())} />
+          <NewServerForm onCreate={createServer.mutateAsync} />
           {servers.isLoading ? (
             <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+          ) : servers.isError && !servers.data ? (
+            <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => servers.refetch()} />
           ) : mcpServers.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('aiAgent.integrations.mcp.empty')}</p>
           ) : (
@@ -207,7 +247,7 @@ export default function IntegrationsPage() {
           <CardDescription>{t('aiAgent.integrations.webhook.desc')}</CardDescription>
         </CardHeader>
         <CardContent>
-          <NewWebhookToolForm onCreate={(input) => createTool.mutate(input)} />
+          <NewWebhookToolForm onCreate={createTool.mutateAsync} />
           {webhookTools.length > 0 && (
             <div className="divide-y mt-4">
               {webhookTools.map((tool) => (
@@ -269,8 +309,9 @@ function ToolRow({ tool, defaultDescription, onToggle, onDelete }: { tool: ToolR
   );
 }
 
-function NewServerForm({ onCreate }: { onCreate: (input: { name: string; endpoint_url: string; auth_type: ToolServerRecord['auth_type'] }) => void }) {
+function NewServerForm({ onCreate }: { onCreate: (input: NewServerInput) => Promise<unknown> }) {
   const { t } = useTranslation();
+  const { busy, submit } = useAddForm();
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [auth, setAuth] = useState<'none' | 'bearer' | 'api_key'>('none');
@@ -295,7 +336,7 @@ function NewServerForm({ onCreate }: { onCreate: (input: { name: string; endpoin
           </SelectContent>
         </Select>
       </div>
-      <Button disabled={!name || !url} onClick={() => { onCreate({ name, endpoint_url: url, auth_type: auth }); setName(''); setUrl(''); setAuth('none'); }}>{t('aiAgent.integrations.form.add')}</Button>
+      <Button disabled={!name || !url || busy} onClick={() => submit(() => onCreate({ name, endpoint_url: url, auth_type: auth }), () => { setName(''); setUrl(''); setAuth('none'); })}>{t('aiAgent.integrations.form.add')}</Button>
     </div>
   );
 }
@@ -321,8 +362,12 @@ function ServerRow({ server, onChange }: { server: ToolServerRecord; onChange: (
   };
   const remove = async () => {
     if (!window.confirm(t('aiAgent.integrations.server.confirmRemove', { name: server.name }))) return;
-    await aiAgentApi.deleteToolServer(server.id);
-    onChange();
+    try {
+      await aiAgentApi.deleteToolServer(server.id);
+      onChange();
+    } catch (e) {
+      toast({ title: t('aiAgent.integrations.toast.failed'), description: errorText(t, e), variant: 'destructive' });
+    }
   };
   return (
     <div className="py-3 flex items-center gap-3">
@@ -344,8 +389,9 @@ function ServerRow({ server, onChange }: { server: ToolServerRecord; onChange: (
   );
 }
 
-function NewWebhookToolForm({ onCreate }: { onCreate: (input: NewToolInput) => void }) {
+function NewWebhookToolForm({ onCreate }: { onCreate: (input: NewToolInput) => Promise<unknown> }) {
   const { t } = useTranslation();
+  const { busy, submit } = useAddForm();
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [risk, setRisk] = useState<'low' | 'medium' | 'high'>('low');
@@ -370,7 +416,7 @@ function NewWebhookToolForm({ onCreate }: { onCreate: (input: NewToolInput) => v
           </SelectContent>
         </Select>
       </div>
-      <Button disabled={!name || !url} onClick={() => { onCreate({ name, tool_type: 'webhook', config_json: { url }, risk_level: risk, enabled: false }); setName(''); setUrl(''); setRisk('low'); }}>{t('aiAgent.integrations.form.add')}</Button>
+      <Button disabled={!name || !url || busy} onClick={() => submit(() => onCreate({ name, tool_type: 'webhook', config_json: { url }, risk_level: risk, enabled: false }), () => { setName(''); setUrl(''); setRisk('low'); })}>{t('aiAgent.integrations.form.add')}</Button>
     </div>
   );
 }

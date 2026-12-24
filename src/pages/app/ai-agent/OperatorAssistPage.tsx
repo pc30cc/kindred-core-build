@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Loader2, Sparkles, TrendingUp, ThumbsUp, ThumbsDown, MessageSquare, ArrowUpRight } from 'lucide-react';
 import { toast } from '@/lib/toast';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useTranslation } from '@/i18n';
 import { AiPageHeader } from '@/components/ai-agent/AiPageHeader';
 
@@ -18,7 +19,7 @@ export default function OperatorAssistPage() {
   const navigate = useNavigate();
   const wsPath = useWorkspacePath();
   const wsId = workspace?.id;
-  const { data, isLoading } = useAiAgentSettings(wsId);
+  const { data, isLoading, isError, refetch } = useAiAgentSettings(wsId);
   const update = useUpdateAiAgentSettings(wsId);
   const { t, dir } = useTranslation();
   const tr = (k: string, fb: string) => {
@@ -50,6 +51,9 @@ export default function OperatorAssistPage() {
   if (isLoading) {
     return <div className="flex justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
   }
+
+  // Never the defaults in place of settings that were not read: a save would store them.
+  if (isError && !data) return <LoadFailed title={t('aiAgent.loadFailed')} onRetry={refetch} />;
 
   const onSave = async () => {
     try {
@@ -110,6 +114,8 @@ export default function OperatorAssistPage() {
         <CardContent>
           {analytics.isLoading ? (
             <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+          ) : analytics.isError && !analytics.data ? (
+            <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => analytics.refetch()} />
           ) : sum ? (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <Stat icon={MessageSquare} tone="bg-primary/10 text-primary ring-primary/20" label={tr('stat.suggestions', 'Suggestions')} value={String(sum.total_suggestions || 0)} />

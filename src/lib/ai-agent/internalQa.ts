@@ -350,7 +350,11 @@ export const internalQaApi = {
     jsonFetch(`/api/ai-agent/debug/run-test`, { method: 'POST', body: JSON.stringify(input) }) as Promise<Record<string, unknown>>,
   // ─── E9 — Suggested regression test cases ───
   listSuggestedTestCases: (workspaceId: string, status: SuggestedTestCaseStatus | 'all' = 'pending') =>
-    jsonFetch(`/api/ai-agent/suggested-test-cases?workspaceId=${workspaceId}&status=${status}`) as Promise<{ items: SuggestedTestCase[] }>,
+    jsonFetch(`/api/ai-agent/suggested-test-cases?workspaceId=${workspaceId}&status=${status}`) as Promise<{
+      items: SuggestedTestCase[];
+      /** Totals of the whole workspace, whatever `status` was asked; null when they could not be read. */
+      counts?: { pending: number; converted: number; rejected: number } | null;
+    }>,
   suggestTestCaseFromFeedback: (feedbackId: string) =>
     jsonFetch(`/api/ai-agent/suggested-test-cases/from-feedback/${feedbackId}`, { method: 'POST' }) as Promise<{ ok: boolean; suggestion: SuggestedTestCase }>,
   suggestTestCaseFromTestRun: (runId: string) =>

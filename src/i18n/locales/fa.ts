@@ -8519,6 +8519,7 @@ const fa: TranslationKeys = {
     },
   },
   aiAgent: {
+    loadFailed: 'بارگذاری انجام نشد.',
     persona: {
       title: 'شخصیت و رفتار',
       subtitle: 'دستیار شما کیست، چطور حرف می‌زند و چه زمانی پاسخ می‌دهد. برای بیشتر فروشگاه‌ها تنظیمات بالای صفحه کافی است.',
@@ -9057,6 +9058,7 @@ const fa: TranslationKeys = {
         addDefaults: 'افزودن ابزارهای آماده',
         empty: 'هنوز هیچ ابزار داخلی ندارید. روی «{{action}}» بزنید تا اضافه شوند.',
         seeded: '{{count}} ابزار داخلی اضافه شد',
+        seededPartly: '{{count}} ابزار داخلی اضافه شد؛ {{failed}} ابزار اضافه نشد',
       },
       mcp: {
         title: 'سرورهای MCP',
@@ -10497,6 +10499,9 @@ const fa: TranslationKeys = {
           passed: 'آزمون موفق بود',
           failed: 'آزمون ناموفق بود',
           errored: 'آزمون با خطا متوقف شد',
+          notRun: 'آزمون اجرا نشد',
+          deleteFailed: 'سناریوی آزمون حذف نشد',
+          seedFailed: 'سناریوهای توصیه‌شده اضافه نشدند',
           bulkTitle: '{{passed}} از {{total}} آزمون موفق بود',
           bulkDesc: '{{failed}} ناموفق، {{errored}} با خطا.',
           bulkCapped: 'فقط {{max}} سناریوی اول از {{enabled}} سناریوی فعال اجرا شد.',
@@ -11120,6 +11125,8 @@ const fa: TranslationKeys = {
           created: 'سناریوی آزمون ساخته شد',
           createdDesc: 'شناسه {{id}}',
           acceptFailed: 'پیشنهاد پذیرفته نشد',
+          rejectFailed: 'پیشنهاد رد نشد',
+          deleteFailed: 'پیشنهاد حذف نشد',
           rejected: 'پیشنهاد رد شد',
           deleted: 'پیشنهاد حذف شد',
         },

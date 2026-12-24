@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/use-toast';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/utils';
 import {
@@ -135,6 +136,7 @@ export default function OverviewPage() {
     return <div className="flex justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
   }
   const data = overview.data;
+  if (!data && overview.isError) return <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => overview.refetch()} />;
   if (!data) return <p className="text-sm text-muted-foreground">{tr('noData', 'No data available yet.')}</p>;
   const c = data.counts;
   // Live only when the agent is on, in a mode that answers visitors, and has

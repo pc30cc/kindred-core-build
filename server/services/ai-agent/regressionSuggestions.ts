@@ -17,6 +17,7 @@
  *    by normalized `(input_message, expected_behavior)`.
  */
 import { redactString, redactDeep } from './testHarness.js';
+import type { getServiceClient } from '../../supabase.js';
 import { reasonWithoutModelNames } from '../ai/modelNames.js';
 
 export type SuggestedSourceType = 'operator_assist_feedback' | 'test_run' | 'manual';
@@ -327,6 +328,23 @@ export async function listSuggestedCases(
   const { data, error } = await q;
   if (error) throw new Error(error.message);
   return (data || []) as SuggestedTestCaseRow[];
+}
+
+/** How many suggestions the workspace has in each state; null when it could not be read. */
+export async function countSuggestedCases(
+  sb: ReturnType<typeof getServiceClient>,
+  workspaceId: string,
+): Promise<{ pending: number; converted: number; rejected: number } | null> {
+  const count = async (status: SuggestedStatus) => {
+    const { count: rows, error } = await sb
+      .from('ai_agent_suggested_test_cases')
+      .select('id', { count: 'exact', head: true })
+      .eq('workspace_id', workspaceId)
+      .eq('status', status);
+    return error ? null : rows ?? null;
+  };
+  const [pending, converted, rejected] = await Promise.all([count('pending'), count('converted'), count('rejected')]);
+  return pending === null || converted === null || rejected === null ? null : { pending, converted, rejected };
 }
 
 /**

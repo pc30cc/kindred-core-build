@@ -8521,6 +8521,7 @@ const tr: TranslationKeys = {
     },
   },
   aiAgent: {
+    loadFailed: 'Yüklenemedi.',
     persona: {
       title: 'Kişilik ve davranış',
       subtitle: 'Asistanınızın kim olduğu, nasıl konuştuğu ve ne zaman yanıt verdiği. Çoğu mağaza için üstteki ayarlar yeterli.',
@@ -9059,6 +9060,7 @@ const tr: TranslationKeys = {
         addDefaults: 'Hazır araçları ekle',
         empty: 'Henüz dahili araç yok. Eklemek için “{{action}}” düğmesine tıklayın.',
         seeded: '{{count}} dahili araç eklendi',
+        seededPartly: '{{count}} dahili araç eklendi; {{failed}} araç eklenemedi',
       },
       mcp: {
         title: 'MCP sunucuları',
@@ -10499,6 +10501,9 @@ const tr: TranslationKeys = {
           passed: 'Test başarılı',
           failed: 'Test başarısız',
           errored: 'Test bir hatayla sona erdi',
+          notRun: 'Test çalıştırılmadı',
+          deleteFailed: 'Test senaryosu silinemedi',
+          seedFailed: 'Önerilen senaryolar eklenemedi',
           bulkTitle: '{{total}} testten {{passed}} tanesi başarılı',
           bulkDesc: '{{failed}} başarısız, {{errored}} hatayla sona erdi.',
           bulkCapped: '{{enabled}} etkin testten yalnızca ilk {{max}} tanesi çalıştırıldı.',
@@ -11122,6 +11127,8 @@ const tr: TranslationKeys = {
           created: 'Test senaryosu oluşturuldu',
           createdDesc: 'Kimlik {{id}}',
           acceptFailed: 'Öneri kabul edilemedi',
+          rejectFailed: 'Öneri reddedilemedi',
+          deleteFailed: 'Öneri silinemedi',
           rejected: 'Öneri reddedildi',
           deleted: 'Öneri silindi',
         },

@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { aiAgentApi, type TestCase, type TestRun } from '@/lib/ai-agent-api';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -156,6 +157,7 @@ export default function TestCasesPage() {
   const deleteMut = useMutation({
     mutationFn: (id: string) => aiAgentApi.deleteTestCase(id),
     onSuccess: () => { invalidateAll(); toast({ title: t('aiAgent.adv.testCases.toast.deleted') }); },
+    onError: (e: unknown) => toast({ title: t('aiAgent.adv.testCases.toast.deleteFailed'), description: labels.error(e), variant: 'destructive' }),
   });
   const runMut = useMutation({
     mutationFn: (id: string) => aiAgentApi.runTestCase(id),
@@ -172,6 +174,7 @@ export default function TestCasesPage() {
         variant: status === 'passed' ? 'default' : 'destructive',
       });
     },
+    onError: (e: unknown) => toast({ title: t('aiAgent.adv.testCases.toast.notRun'), description: labels.error(e), variant: 'destructive' }),
   });
   const bulkMut = useMutation({
     mutationFn: () => aiAgentApi.runBulkTests(wsId!),
@@ -203,6 +206,7 @@ export default function TestCasesPage() {
         description: reasons.length ? `${skipped} ${labels.list(reasons)}` : skipped,
       });
     },
+    onError: (e: unknown) => toast({ title: t('aiAgent.adv.testCases.toast.seedFailed'), description: labels.error(e), variant: 'destructive' }),
   });
 
   const summary = summaryQ.data;
@@ -255,6 +259,8 @@ export default function TestCasesPage() {
         <CardContent className="p-0">
           {casesQ.isLoading ? (
             <div className="p-6 text-muted-foreground">{t('aiAgent.adv.testCases.loading')}</div>
+          ) : casesQ.isError && !casesQ.data ? (
+            <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => casesQ.refetch()} />
           ) : !casesQ.data?.items?.length ? (
             <div className="p-6 text-sm text-muted-foreground">{t('aiAgent.adv.testCases.empty', { seed: seedLabel })}</div>
           ) : (

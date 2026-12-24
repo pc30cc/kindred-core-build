@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useAiAgentAnalytics, useAiAgentRuns } from '@/hooks/useAiAgent';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useTranslation } from '@/i18n';
 import { aiAgentApi } from '@/lib/ai-agent-api';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -18,8 +19,8 @@ function humanizeCode(code: string): string {
 export default function AnalyticsPage() {
   const { workspace } = useActiveWorkspace();
   const { t, dir } = useTranslation();
-  const { data: stats, isLoading: l1 } = useAiAgentAnalytics(workspace?.id);
-  const { data: runsData, isLoading: l2 } = useAiAgentRuns(workspace?.id);
+  const statsQ = useAiAgentAnalytics(workspace?.id);
+  const runsQ = useAiAgentRuns(workspace?.id);
   const overview = useQuery({
     queryKey: ['ai-overview', workspace?.id],
     queryFn: () => aiAgentApi.getOverview(workspace!.id),
@@ -27,8 +28,17 @@ export default function AnalyticsPage() {
     staleTime: 30_000,
   });
 
-  if (l1 || l2 || overview.isLoading) {
+  const { data: stats } = statsQ;
+  const { data: runsData } = runsQ;
+
+  if (statsQ.isLoading || runsQ.isLoading || overview.isLoading) {
     return <div className="flex items-center justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+  }
+
+  // A figure that could not be read is not a zero.
+  const failed = [statsQ, runsQ, overview].filter((q) => q.isError && !q.data);
+  if (failed.length > 0) {
+    return <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => Promise.all(failed.map((q) => q.refetch()))} />;
   }
 
   const runs = runsData?.runs || [];

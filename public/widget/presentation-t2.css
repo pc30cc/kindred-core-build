@@ -880,6 +880,8 @@ a.wy-powered:hover { color: var(--ink-2); }
 /* ─── Composer: a white box, the text on top, tools below ───────────── */
 .composer-zone { position: relative; z-index: 2; flex: none; }
 .input-bar { position: relative; display: flex; padding: 6px 12px 0; }
+/* No credit line under it (a plan that hides it): its own room to the edge. */
+.cmp:not(:has(.wy-footer)) { padding-bottom: 10px; }
 /* Core shows the bar with an inline display:flex; the box fills it. */
 .input-wrap {
   display: flex;

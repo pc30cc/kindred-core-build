@@ -1246,7 +1246,7 @@
       vm = vm || {};
       var online = vm.online !== false;
       var op = vm.operator && vm.operator.name ? vm.operator : null;
-      var avatar = op ? avatarHtml(op.name, op.avatar, 40, { pr: op.online ? 'on' : (online ? '' : 'off') })
+      var avatar = op ? avatarHtml(op.name, op.avatar, 40, { pr: op.online && online ? 'on' : (online ? '' : 'off') })
         : storeAvatarHtml(40, online ? '' : 'off');
       // Someone answering: the workspace on top, their name under it. The
       // line's words in a box of their own (a long name ends in an ellipsis,

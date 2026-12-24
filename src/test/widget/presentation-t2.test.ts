@@ -114,6 +114,15 @@ const CSAT = (closedId: string, over: Vm = {}): Vm => ({
   closedId, name: 'سارا', avatar: null, rating: 0, comment: '', state: 'ask', transcript: null, ...over,
 });
 
+describe('t2: the chat header\'s dot', () => {
+  it('an operator\'s dot is on only while the team is online', () => {
+    const r = make();
+    const dot = (online: boolean) => parse((r.chatHeaderHtml as Fn)({ online, operator: { name: 'سارا', online: true } })).querySelector('.av .pr');
+    expect(dot(true)!.classList.contains('off')).toBe(false);
+    expect(dot(false)!.classList.contains('off')).toBe(true);
+  });
+});
+
 describe('t2: registration', () => {
   it('registers under the registry key with id t2 and the shared contract', () => {
     const reg = (window as unknown as { __gs_presentation_registry: { resolve: (id: string) => { globalKey: string; id: string } } })

@@ -747,6 +747,8 @@ button.cd:hover {
 /* ─── Composer: one box, emoji and attach at the start, one round action ─ */
 .cmp { flex: none; padding: 8px 12px 0; background: #fff; }
 .input-bar { display: flex; }
+/* No credit line under it (a plan that hides it): its own room to the edge. */
+.cmp:not(:has(.wy-footer)) { padding-bottom: 10px; }
 .cbox {
   flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 11px 6px 5px; border-radius: 20px;
   background: #fff; box-shadow: 0 0 0 1px var(--line-2), 0 6px 16px -12px rgba(15, 18, 23, .25); transition: box-shadow .2s;

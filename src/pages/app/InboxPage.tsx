@@ -84,6 +84,7 @@ import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { nameInitials } from '@/lib/nameInitials';
 import { MessageAttachmentView, humanSize } from '@/components/inbox/MessageAttachmentView';
 import { ChannelBadge, ChannelIdentityCard, resolveChannelKey } from '@/components/inbox/ChannelBadge';
+import { ChannelDeliveryFailed, ChannelOffNotice } from '@/components/inbox/ChannelDelivery';
 import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
 import { ContactDrawer } from '@/features/contacts/ContactDrawer';
 import { threadOnScreen, useKeepThreadSeen } from '@/features/notifications/keepThreadSeen';
@@ -112,6 +113,7 @@ import { SystemNoticeRow } from '@/components/inbox/SystemNoticeRow';
 // English placeholder subjects ("New conversation", "Offline message") show
 // as the localized "untitled" instead; the list is shared with the server's
 // emails.
+import { isBotProvider } from '../../../shared/channels/botProviders';
 import { isPlaceholderSubject } from '../../../shared/conversationSubject';
 import { MessageReactionChips, ReactionPickerButton } from '@/components/inbox/MessageReactions';
 
@@ -518,6 +520,7 @@ export default function InboxPage() {
     loadOlder: loadOlderMessages,
     isError: threadFailed,
     refetch: readThreadAgain,
+    channelOff,
   } = useConversationMessages(selectedLocked ? undefined : (selectedId ?? undefined));
   // Reacting to a visitor's message (the server marks which: `can_react`).
   const react = useMessageReaction(selectedId ?? undefined, workspace?.id, () => {
@@ -724,6 +727,8 @@ export default function InboxPage() {
 
   /* Human Guidance UX — guidance surfaces (composer mode switch + sidebar
      viewer) exist only while the AI still owns the conversation. */
+  /** Where its messages come from (`widget` when nothing says otherwise). */
+  const selectedChannel = resolveChannelKey(selected?.metadata);
   const aiManagedConversation = metaOf(selected).ai_state === 'ai_managed';
 
 
@@ -2733,6 +2738,7 @@ export default function InboxPage() {
                           )}
                         </div>
                       )}
+                      {isAgent && <ChannelDeliveryFailed metadata={metaOf(msg)} t={t} dir={dir as 'ltr' | 'rtl'} />}
                       {/* Inside a streak the strip is on its last bubble; the
                           visitor's "Seen" stays on the message they read. */}
                       {!showMeta && msg.id === seenMessageId && (
@@ -2823,6 +2829,15 @@ export default function InboxPage() {
                   <Bot className="w-3.5 h-3.5" />
                   {t('inbox.guidance.modeGuide')}
                 </div>
+              )}
+
+              {channelOff && (
+                <ChannelOffNotice
+                  channel={selectedChannel}
+                  role={wsRole}
+                  t={t}
+                  dir={dir as 'ltr' | 'rtl'}
+                />
               )}
 
               {selectedId && aiManagedConversation ? (
@@ -3126,7 +3141,8 @@ export default function InboxPage() {
 
 
           {/* Invitation-first call entry point (replaces legacy queue dock + panel) */}
-          {workspace?.id && selectedId && (
+          {/* An invitation is a card in the website's chat: there is none to show it on a channel's side. */}
+          {workspace?.id && selectedId && !isBotProvider(selectedChannel) && (
             <div data-inbox="info-call" className="p-2.5 border-b border-border bg-card/40">
               <SidebarCallCard
                 workspaceId={workspace.id}

@@ -481,6 +481,8 @@ export const conversationsApi = {
     messages: unknown[];
     sync?: { mode: 'full' | 'delta'; cursor: string | null } | null;
     older: { before: string; before_id: string } | null;
+    /** Newest page only: the conversation's channel takes no replies now. */
+    channel_disconnected?: boolean;
   }> {
     const params = new URLSearchParams();
     if (opts.limit) params.set('limit', String(opts.limit));

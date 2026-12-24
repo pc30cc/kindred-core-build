@@ -8394,7 +8394,7 @@ const fa: TranslationKeys = {
       historyTitle: 'درخواست‌های من',
       historyDescription: 'وضعیت درخواست‌های قبلی شما برای دریافت یا حذف داده.',
       ownsAccountTitle: 'امکان حذف حساب وجود ندارد',
-      ownsAccountDescription: 'شما مالک یک یا چند اکانت هستید. ابتدا مالکیت را به عضو دیگری منتقل کنید.',
+      ownsAccountDescription: 'شما مالک یک یا چند فضای کاری هستید. ابتدا مالکیت را به عضو دیگری منتقل کنید.',
     },
     contact: {
       title: 'اقدامات حریم خصوصی',

@@ -15,6 +15,9 @@
  *   - a deletion that fails half way leaves every row as it was;
  *   - their open chats, and only those, are released to routing in every
  *     workspace they were in, which the answer names (413), on both paths;
+ *   - after a person's own deletion the audit log and the security events keep
+ *     their rows without the network address, and the events without the e-mail
+ *     address (413);
  *   - a row of the audit log may name nobody (413b);
  *   - admin_delete_user goes through the same definition and answers as before;
  *   - the grants, and a second run of the file.
@@ -143,8 +146,27 @@ suite('316 — delete_own_account', () => {
     // Shared with the whole workspace: the reply stays, without an author.
     expect(await one(`SELECT workspace_id, created_by, body, is_active FROM public.canned_responses WHERE id = $1`, [reply]))
       .toEqual({ workspace_id: workspace, created_by: null, body: 'Nine to five', is_active: true });
-    // A record of who acted: nothing in it changes.
-    for (const row of audits) expect(await one(`SELECT * FROM public.audit_logs WHERE id = $1`, [row.id])).toEqual(row);
+    // A record of who acted: only a person's own deletion takes the network
+    // address out of it, as the privacy page says.
+    const kept = by === 'a Super Admin' ? {} : { ip_address: null };
+    for (const row of audits) expect(await one(`SELECT * FROM public.audit_logs WHERE id = $1`, [row.id])).toEqual({ ...row, ...kept });
+  });
+
+  it('the security events keep their rows without what names the person', async () => {
+    const [member, other] = [await makeUser(), await makeUser()];
+    const email = String((await one(`SELECT email FROM public.profiles WHERE id = $1`, [member])).email);
+    const event = async (type: string, user: string | null, mail: string | null, metadata: unknown): Promise<string> => String((await one(
+      `INSERT INTO public.security_events (event_type, user_id, user_email, metadata, ip_address) VALUES ($1, $2, $3, $4, '192.0.2.7') RETURNING id`,
+      [type, user, mail, JSON.stringify(metadata)])).id);
+    const theirs = await event('login_success', member, email, { userId: member, email, client: 'web' });
+    const failed = await event('login_failed', null, email.toUpperCase(), { email });
+    const elses = await event('login_success', other, 'x@test.local', { userId: other });
+    const read = (id: string) => one(`SELECT event_type, user_id, user_email, metadata, ip_address FROM public.security_events WHERE id = $1`, [id]);
+
+    expect(await deleteOwn(member)).toMatchObject({ ok: true });
+    expect(await read(theirs)).toEqual({ event_type: 'login_success', user_id: null, user_email: null, metadata: { client: 'web' }, ip_address: null });
+    expect(await read(failed)).toEqual({ event_type: 'login_failed', user_id: null, user_email: null, metadata: {}, ip_address: '192.0.2.7' });
+    expect(await read(elses)).toEqual({ event_type: 'login_success', user_id: other, user_email: 'x@test.local', metadata: { userId: other }, ip_address: '192.0.2.7' });
   });
 
   it.each(['their own account', 'a Super Admin'])('deleted by %s: their open chats are released in every workspace they were in, and the answer says which', async (by) => {

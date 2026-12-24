@@ -8396,7 +8396,7 @@ const tr: TranslationKeys = {
       historyTitle: 'Taleplerim',
       historyDescription: 'Geçmiş dışa aktarma ve silme taleplerinizin durumu.',
       ownsAccountTitle: 'Hesap silinemez',
-      ownsAccountDescription: 'Bir veya daha fazla hesabın sahibisiniz. Hesabınızı silmeden önce sahipliği başka bir üyeye devredin.',
+      ownsAccountDescription: 'Bir veya daha fazla çalışma alanının sahibisiniz. Hesabınızı silmeden önce sahipliği başka bir üyeye devredin.',
     },
     contact: {
       title: 'Gizlilik işlemleri',

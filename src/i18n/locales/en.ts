@@ -8413,7 +8413,7 @@ const en = {
       historyTitle: 'My requests',
       historyDescription: 'Status of your past export and deletion requests.',
       ownsAccountTitle: 'Cannot delete account',
-      ownsAccountDescription: 'You own one or more accounts. Transfer ownership to another member before deleting your account.',
+      ownsAccountDescription: 'You own one or more workspaces. Transfer ownership to another member before deleting your account.',
     },
     contact: {
       title: 'Privacy actions',

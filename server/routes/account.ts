@@ -1043,8 +1043,9 @@ accountRouter.get('/provider-defaults', async (req, res) => {
  * reference to them (`conversations.assigned_to`, `canned_responses.created_by`,
  * …) is cleared, so a customer's thread and the team's saved replies survive
  * the operator who happened to write them, unattributed, and the audit log
- * keeps its rows as they were written (migration 316b). Their open chats go
- * back to routing, as a removed member's do (migration 413).
+ * keeps its rows and the id in them (migration 316b), without the network
+ * address. Their open chats go back to routing, as a removed member's do
+ * (migration 413).
  *
  * THEIR FILES (users/<id>/ in storage: the photo, the exports of their data)
  * go through a job that transaction leaves the deletion worker (migration

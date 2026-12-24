@@ -15,10 +15,17 @@
 --   "workspaces_left": [{"workspace_id": …, "released_conversation_ids": […]}, …]
 --
 -- (one entry per workspace, also when nothing was released there: a seat is
--- free). delete_own_account takes the
--- routing locks of the person's workspaces before their own row, the order
--- routing itself takes them in. admin_delete_user passes the answer on as it
--- is and is not replaced.
+-- free). delete_own_account takes the routing locks of the person's workspaces
+-- before their own row, the order routing itself takes them in.
+-- admin_delete_user passes the answer on as it is and is not replaced.
+--
+-- delete_own_account also does what the privacy page tells the person: the
+-- audit log and the security events keep their rows, without the network
+-- address they acted from and, in the security events, without their e-mail
+-- address. The audit log keeps the id (316b), which names nobody any more. An
+-- event that only names their e-mail address keeps its network address: a
+-- failed sign-in need not be theirs. A Super Admin's deletion leaves both as
+-- they are, for their retention policies.
 --
 -- The function's list of append-only records also names audit_logs, whose
 -- rows keep the id they were written with (316b). It changes nothing while
@@ -215,6 +222,14 @@ BEGIN
 
   SELECT max(lease_expires_at) + interval '10 minutes' INTO _uploads_end
     FROM owner_write_leases WHERE owner_kind = 'user' AND owner_id = _user_id;
+
+  UPDATE audit_logs SET ip_address = NULL WHERE user_id = _user_id AND ip_address IS NOT NULL;
+  UPDATE security_events e
+     SET ip_address = CASE WHEN e.user_id = _user_id THEN NULL ELSE e.ip_address END,
+         user_email = NULL,
+         metadata = CASE WHEN jsonb_typeof(e.metadata) = 'object' THEN e.metadata - 'email' - 'userId' ELSE e.metadata END
+   WHERE e.user_id = _user_id
+      OR lower(e.user_email) = (SELECT lower(p.email) FROM profiles p WHERE p.id = _user_id);
 
   _rows := _delete_user_rows(_user_id);
 

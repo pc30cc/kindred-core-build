@@ -69,6 +69,7 @@ import { getWidgetAssetName, getManifestDiagnostics } from '../services/widget/m
 import { attachmentPreviewKind, type AttachmentPreviewKind } from '../services/attachmentPreviewKind.js';
 import {
   DEFAULT_WIDGET_SETTINGS,
+  aiAgentWhileTeamIs,
   bootstrapAvailability,
   getQuotaFull,
   getWidgetPlatformSnapshot,
@@ -654,7 +655,10 @@ widgetRouter.get('/availability', widgetRateLimit('poll'), async (req: Request, 
     ]);
     const locale = typeof req.query.locale === 'string' && req.query.locale ? req.query.locale.slice(0, 10) : 'en';
     const availability = await bootstrapAvailability(config, workspaceId, snap, locale, new Date(), quotaFull);
-    return res.json({ availability });
+    // Additive: whether the AI answers with the team as it is now, only for a
+    // workspace where that depends on it ("when operators are offline").
+    const aiAgent = await aiAgentWhileTeamIs(config, snap, () => availability.state);
+    return res.json({ availability, ...(aiAgent ? { ai_agent: aiAgent } : {}) });
   } catch (err) {
     if (err instanceof WidgetConfigBusyError) {
       res.set('Retry-After', '1');

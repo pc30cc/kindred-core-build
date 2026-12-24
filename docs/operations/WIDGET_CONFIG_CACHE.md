@@ -43,7 +43,9 @@ budget), `server/lib/cacheBus.ts` (cross-node invalidation),
 Computed **per request**, never cached: availability at the current time
 (business hours and personal schedules switch exactly on time), the team's
 online dots, the smart rules' `end_at` filter, the platform AI kill switch
-(15 s cache of its own), content-hashed asset URLs (2 s manifest cache),
+(15 s cache of its own), whether an AI that answers only while the team is
+away answers now (`aiAgent`, from that availability; an open page hears it as
+`ai_agent` in GET /availability), content-hashed asset URLs (2 s manifest cache),
 `apiBase` / `assetBase` from the request, the locale clamp, and everything about
 the visitor: token, cookies, origin checks.
 

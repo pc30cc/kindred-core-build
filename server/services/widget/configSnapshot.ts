@@ -89,7 +89,7 @@ import {
 } from './entitlements.js';
 import { loadPublishedSmartRules, isSmartRuleUnexpired, type PublicSmartRule } from './smartEngagement.js';
 import { resolveEffectiveAiNudgePolicy } from './aiNudge/policy.js';
-import { businessHoursAllowedOf, resolveAvailability, resolveConversationQuotaFull, snapshotToWirePayload } from './availability.js';
+import { businessHoursAllowedOf, resolveAvailability, resolveConversationQuotaFull, snapshotToWirePayload, type AvailabilitySnapshot } from './availability.js';
 import {
   chatReceivingMemberIds,
   listCustomerAvailableOperators,
@@ -326,6 +326,30 @@ function aiAgentDisabledByPlatform(platform: PlatformAiAgentSettings | null): Wi
     disabledMessage: platform?.disabled_message || null,
     handoffPrechatMessageLocalized: {},
   };
+}
+
+/**
+ * The AI Agent as this request's visitor meets it. The snapshot knows the
+ * settings; the answer to "does the AI answer now?" also needs the team's
+ * state at this moment, so it is given here and never memoised: in the mode
+ * "auto-reply when operators are offline" (runtimePolicy.ts, intro.ts) the AI
+ * is silent while the team is online, and the widget then behaves as with an
+ * AI that never answers visitors (the first form, or the queue, at once).
+ * The platform's switch is read per request too: the snapshot may be minutes
+ * old, a kill switch must not wait for it.
+ */
+function aiAgentNow(
+  info: WidgetAiAgentInfo,
+  aiPlatform: PlatformAiAgentSettings | null,
+  teamState: AvailabilitySnapshot['state'],
+): WidgetAiAgentInfo {
+  if (aiPlatform && aiPlatform.ai_agent_enabled === false) return aiAgentDisabledByPlatform(aiPlatform);
+  if (!answersOnlyWhileAway(info) || teamState === 'offline') return info;
+  return { ...info, suppressGreeting: false, visitorFacing: false, introCapable: false, reason: 'operators_online' };
+}
+
+function answersOnlyWhileAway(info: WidgetAiAgentInfo): boolean {
+  return info.mode === 'auto_reply_when_offline';
 }
 
 export interface TeamProfile {
@@ -1121,12 +1145,10 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   };
 
   // The platform switches are read per request (15 s cache): the snapshot
-  // may be minutes old, a kill switch must not wait for it.
+  // may be minutes old, a kill switch must not wait for it (aiAgentNow too).
   const aiProactiveSnapshot: PublicAiProactive = aiPlatform?.ai_proactive_nudge_enabled !== true
     ? { enabled: false, mode: 'off' }
     : { ...snap.aiProactive };
-  const platformDisabled = !!aiPlatform && aiPlatform.ai_agent_enabled === false;
-  const aiAgentInfo: WidgetAiAgentInfo = platformDisabled ? aiAgentDisabledByPlatform(aiPlatform) : snap.aiAgent;
 
   // The team, with who of it is online; named below, in the widget's language.
   let teamOnline: Array<{ profile: TeamProfile; online: boolean }> = [];
@@ -1284,6 +1306,16 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     const brandAssets = await resolveBrandAssets(config, { edition, base: assetBase }).catch(() => null);
     if (brandAssets?.source === 'custom') (poweredBy as typeof poweredBy & { logo?: string }).logo = brandAssets.logo.light;
   }
+  const availability = await resolveAvailability(config, {
+    workspaceId,
+    locale: effectiveLocale,
+    // The raw row (not the entitlement-applied `ws`, whose other columns
+    // the resolver does not read), with the plan's business-hours answer.
+    settingsRow: widget,
+    businessHoursAllowed: businessHoursAllowedOf(snap.entitlements),
+    availabilityPrefs: snap.availabilityPrefs,
+    now,
+  });
   // Dates: Jalali in Tehran time for Persian in the Iranian edition (as
   // before); Gregorian in the visitor's own zone in the International one.
   const dateHints = widgetDateHints(edition);
@@ -1396,19 +1428,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // `quota_full` (phase 4) only while billing locks are on: the monthly
     // chat quota is full, so a new conversation goes to the
     // leave-a-message form (see resolveConversationQuotaFull).
-    availability: snapshotToWirePayload(
-      await resolveAvailability(config, {
-        workspaceId,
-        locale: effectiveLocale,
-        // The raw row (not the entitlement-applied `ws`, whose other columns
-        // the resolver does not read), with the plan's business-hours answer.
-        settingsRow: widget,
-        businessHoursAllowed: businessHoursAllowedOf(snap.entitlements),
-        availabilityPrefs: snap.availabilityPrefs,
-        now,
-      }),
-      { quota_full: quotaFull },
-    ),
+    availability: snapshotToWirePayload(availability, { quota_full: quotaFull }),
     // Phase 6a — Attachment config exposed to the widget runtime.
     // The widget enforces these as a UX guard; the backend re-validates.
     attachments: {
@@ -1518,7 +1538,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // Phase 4 — AI Agent snapshot. Used by the widget runtime to decide
     // whether to suppress the generic welcome greeting (the AI intro will
     // take its place after pre-chat).
-    aiAgent: aiAgentInfo,
+    aiAgent: aiAgentNow(snap.aiAgent, aiPlatform, availability.state),
   };
 
   return { status: 200, body: widgetConfig };
@@ -1583,6 +1603,26 @@ export async function bootstrapAvailability(
     now,
   });
   return snapshotToWirePayload(availability, { quota_full: quotaFull });
+}
+
+/** What a page's `aiAgent` changes to when the team comes or goes (GET /availability). */
+export type WidgetAiAgentChange = Pick<WidgetAiAgentInfo, 'suppressGreeting' | 'visitorFacing' | 'introCapable'>;
+
+/**
+ * Whether the AI speaks to visitors with the team in `teamState` (asked only
+ * when it matters), for a page that is already open: the same answer /config
+ * gives, null when it does not depend on the team (the page keeps what it was
+ * given).
+ */
+export async function aiAgentWhileTeamIs(
+  config: ServerConfig,
+  snap: WorkspaceWidgetSnapshot,
+  teamState: () => AvailabilitySnapshot['state'] | Promise<AvailabilitySnapshot['state']>,
+): Promise<WidgetAiAgentChange | null> {
+  if (!answersOnlyWhileAway(snap.aiAgent)) return null;
+  const [aiPlatform, state] = await Promise.all([getPlatformAiAgentSettings(config).catch(() => null), teamState()]);
+  const { suppressGreeting, visitorFacing, introCapable } = aiAgentNow(snap.aiAgent, aiPlatform, state);
+  return { suppressGreeting, visitorFacing, introCapable };
 }
 
 // ═══════════════════════════════════════════════════════════════════════

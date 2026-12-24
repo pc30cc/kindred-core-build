@@ -3477,7 +3477,12 @@
       ctx.fetchWith(ctx.apiBase + '/api/widget/availability?workspace_id=' + encodeURIComponent(ctx.workspaceId) +
         '&locale=' + encodeURIComponent(ctx.locale || 'en'), {})
         .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (j) { fetching = false; if (j && j.availability) apply(j.availability); })
+        .then(function (j) {
+          fetching = false;
+          // An AI that answers only while the team is away comes and goes with it.
+          if (j && j.ai_agent && ctx.config.aiAgent) Object.assign(ctx.config.aiAgent, j.ai_agent);
+          if (j && j.availability) apply(j.availability);
+        })
         .catch(function () { fetching = false; });
     }
     /** A fresh answer: the state, the offline mode, the labels and the offline message as the server has them now. */
@@ -9975,10 +9980,11 @@
     var DEPT_RETRY_MS = 15000;
     var deptRetryTimer = null;
     var deptRetrying = false;
-    function visitorWriting() {
-      return !!(msgInput && msgInput.value.trim()) || !!body && Array.prototype.some.call(
+    function formTyped() {
+      return !!body && Array.prototype.some.call(
         body.querySelectorAll('[data-fb], [data-prechat]'), function (el) { return el.value !== (el.defaultValue || ''); });
     }
+    function visitorWriting() { return !!(msgInput && msgInput.value.trim()) || formTyped(); }
     /** The chat already has a thread (a new tab of an open conversation: its department was given with its first message). */
     function chatBegun() {
       return !!(chatStore.get().conversationId || (chatStore.get().messages || []).length);
@@ -11690,12 +11696,12 @@
     });
 
     // Re-render body when presence flips so fallback/normal swap takes effect.
-    // Never under a visitor typing into the leave-a-message form: it stays
-    // (the server takes the message whatever the team's state by then).
-    // (Any other repaint keeps what is typed: renderContactFallback.)
+    // Never under a visitor typing into a form (the leave-a-message or the
+    // first one): it stays (the server takes it whatever the team's state by
+    // then). (Any other repaint keeps what is typed: renderContactFallback.)
     presenceStore.subscribe(function () {
       var at = shellStore.get().activeTab;
-      if (at === 'chat' && body && Array.prototype.some.call(body.querySelectorAll('[data-fb]'), function (el) { return el.value !== (el.defaultValue || ''); })) return;
+      if (at === 'chat' && formTyped()) return;
       if (at === 'chat' || at === 'home') renderBody();
     });
 

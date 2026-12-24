@@ -32,6 +32,9 @@ export interface TimeZoneSelectProps {
 export function TimeZoneSelect({ value, onChange, locale, labels, disabled, id }: TimeZoneSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  // The option Enter picks: the first match of what is typed, until the arrow
+  // keys (or the pointer) move it. '' leaves the choice to cmdk (the first one).
+  const [highlighted, setHighlighted] = useState('');
   const entries = useMemo(() => timeZoneEntries(locale), [locale]);
   const byId = useMemo(() => new Map(entries.map((e) => [e.id, e])), [entries]);
   // A stored zone the browser does not list (an old alias) is still shown.
@@ -41,6 +44,12 @@ export function TimeZoneSelect({ value, onChange, locale, labels, disabled, id }
     () => (query ? [] : SUGGESTED_TIME_ZONES.map((z) => byId.get(z)).filter((e): e is TimeZoneEntry => Boolean(e))),
     [byId, query],
   );
+
+  const search = (text: string) => {
+    const first = text ? filterTimeZones(entries, text)[0] : undefined;
+    setQuery(text);
+    setHighlighted(first ? `a-${first.id}` : '');
+  };
 
   const choose = (zone: string) => {
     onChange(zone);
@@ -66,7 +75,7 @@ export function TimeZoneSelect({ value, onChange, locale, labels, disabled, id }
   );
 
   return (
-    <PopoverPrimitive.Root open={open} onOpenChange={(o) => { setOpen(o); if (!o) setQuery(''); }}>
+    <PopoverPrimitive.Root open={open} onOpenChange={(o) => { setOpen(o); search(''); }}>
       <PopoverPrimitive.Trigger asChild>
         <button
           type="button"
@@ -88,22 +97,16 @@ export function TimeZoneSelect({ value, onChange, locale, labels, disabled, id }
         style={{ width: 'var(--radix-popper-anchor-width)' }}
         onOpenAutoFocus={(e) => e.preventDefault()}
       >
-        <Command shouldFilter={false} className="rounded-xl">
+        <Command shouldFilter={false} value={highlighted} onValueChange={setHighlighted} className="rounded-xl">
           <div className="flex items-center gap-2 border-b border-border px-3">
             <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
             <input
               autoFocus
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => search(e.target.value)}
               placeholder={labels.search}
               data-testid="timezone-search"
               className="h-11 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && visible.length > 0 && query) {
-                  e.preventDefault();
-                  choose(visible[0].id);
-                }
-              }}
             />
           </div>
           <CommandList className="max-h-72">

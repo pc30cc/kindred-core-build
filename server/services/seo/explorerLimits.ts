@@ -33,11 +33,12 @@ export const SEO_EXPLORER_PLAN_KEYS = [
 
 export interface ResolvedSeoExplorerLimits {
   limits: SeoExplorerLimits;
+  unlimited: string[];
   planSlug: string | null;
   planName: string | null;
 }
 
 export async function resolveExplorerLimits(config: ServerConfig, workspaceId: string): Promise<ResolvedSeoExplorerLimits> {
   const info = await readServicePlanInfo(config, workspaceId);
-  return { ...servicePlanIdentity(info), limits: registryLimits(info, SEO_EXPLORER_PLAN_KEYS) };
+  return { ...servicePlanIdentity(info), ...registryLimits(info, SEO_EXPLORER_PLAN_KEYS) };
 }

@@ -9,7 +9,7 @@
  * a late answer starts no run (OnboardingHost).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { useTranslation } from '@/i18n';
 import { API_BASE } from '@/lib/apiBase';
 import { authFetch } from '@/lib/authFetch';

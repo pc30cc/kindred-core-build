@@ -25,11 +25,12 @@ export const BRAND_RADAR_PLAN_KEYS = [
 
 export interface ResolvedBrandRadarLimits {
   limits: BrandRadarLimits;
+  unlimited: string[];
   planSlug: string | null;
   planName: string | null;
 }
 
 export async function resolveBrandRadarLimits(config: ServerConfig, workspaceId: string): Promise<ResolvedBrandRadarLimits> {
   const info = await readServicePlanInfo(config, workspaceId);
-  return { ...servicePlanIdentity(info), limits: registryLimits(info, BRAND_RADAR_PLAN_KEYS) };
+  return { ...servicePlanIdentity(info), ...registryLimits(info, BRAND_RADAR_PLAN_KEYS) };
 }

@@ -1,7 +1,8 @@
 /**
  * A sentence for a refused or failed settings request, in the panel's
  * language: the codes and server messages the settings pages get back
- * (uploads, Settings → Domains, the workspace's name) never reach a toast as
+ * (uploads, Settings → Domains, the workspace's name, its members and
+ * departments) never reach a toast as
  * they are ("file_too_large", "HTTP 403", "Request failed: 500").
  */
 import type { TranslationKey } from '@/i18n';
@@ -27,6 +28,14 @@ const BY_CODE: Record<string, TranslationKey> = {
   'not a member of this workspace': 'settings.errors.forbidden',
   forbidden: 'settings.errors.forbidden',
   'domain not found': 'settings.errors.notFound',
+  // The team pages: members (server/routes/workspaceMembers.ts) and departments.
+  forbidden_role_escalation: 'staffAccess.adminsByOwner',
+  member_not_found: 'settings.errors.memberGone',
+  target_not_a_workspace_member: 'settings.errors.memberGone',
+  not_workspace_members: 'settings.errors.memberGone',
+  department_not_found: 'settings.errors.departmentGone',
+  department_not_in_workspace: 'settings.errors.departmentGone',
+  department_in_pending_invitation: 'teamDept.toastDeptInvited',
 };
 
 /** The domain checks' codes (server/utils/workspaceDomainInput.ts). */

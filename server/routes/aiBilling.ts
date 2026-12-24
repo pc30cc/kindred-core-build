@@ -11,8 +11,9 @@
  *      every mutation audited, gated by router-level middleware.
  */
 
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { readRows, readRowsByKey, keyPage } from '../lib/pagedRows.js';
@@ -27,8 +28,10 @@ import { getBillingDegradation } from '../services/ai-billing/degrade.js';
 import { getAiBillingRecoveryStatus } from '../services/ai-billing/recoveryTicker.js';
 import { editionErrorResponse, getPlatformEdition } from '../services/billing/edition.js';
 import { isCurrencyAllowedInEdition } from '../../shared/edition.js';
+import { modelKindOf } from '../../shared/ai/modelCatalog.js';
 import { AI_MODEL_ROUTING_KEY, readStoredRouting } from '../../shared/ai/modelRouting.js';
 import { planAiAllowance } from '../../shared/planLimits.js';
+import { readCountedPage } from '../lib/pageParams.js';
 
 export const aiBillingRouter = Router();
 
@@ -78,6 +81,11 @@ function unitPrice(value: string | number): string | null {
 /** An amount of credit: NUMERIC(24,6), like every amount of the wallet. */
 const positiveAmount = (value: string | number) => positiveDecimal(value, 18, D.toStoredIrr);
 
+/** A body that does not read: the code, and which fields it is about. */
+function invalidInput(res: Response, error: z.ZodError) {
+  return res.status(400).json({ error: 'invalid_input', fields: error.flatten().fieldErrors });
+}
+
 /** The current UTC calendar month, the cycle the admin health counts read. */
 function cycleStart(): string {
   const d = new Date();
@@ -99,12 +107,11 @@ aiBillingRouter.get('/workspaces/:workspaceId/history', async (req, res) => {
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 200);
   const offset = Math.max(Number(req.query.offset) || 0, 0);
-  const { data, count, error } = await sb
+  const { data, count, error } = await readCountedPage(sb
     .from('workspace_ai_ledger')
     .select('id, entry_type, amount, billing_cycle_id, created_at, run_id', { count: 'exact' })
     .eq('workspace_id', req.params.workspaceId)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
+    .order('created_at', { ascending: false }), offset, limit);
   if (error) return res.status(500).json({ error: 'history_unavailable' });
   res.json({ entries: data || [], total: count ?? 0, limit, offset });
 });
@@ -255,6 +262,17 @@ interface PlanAllowanceRow {
 }
 
 /**
+ * Whether a rate card holds every component its model is billed on: an
+ * embedding model's one, a chat model's input and output (the rule of the
+ * models screen, server/services/ai/catalog.ts isPriced). Usage a card has no
+ * component for is recorded at zero.
+ */
+function pricesItsModel(provider: string, model: string, components: Array<{ component_type?: string }>): boolean {
+  const needed = modelKindOf(provider, model) === 'embedding' ? ['EMBEDDING_TOKENS'] : ['INPUT_TOKENS', 'OUTPUT_TOKENS'];
+  return needed.every((type) => components.some((c) => c.component_type === type));
+}
+
+/**
  * ACTIVE PRICING COVERAGE — the ENFORCED readiness gate.
  *
  * Enumerates every provider/model that runtime can actually bill, next to the
@@ -291,7 +309,9 @@ aiBillingRouter.get('/admin/pricing/coverage', async (req, res) => {
   const [cards, fx, policies, models, routingRow, used, plans] = reads;
 
   const cardRows = (cards.data || []) as RateCardRow[];
-  const priced = new Set(cardRows.map((c) => `${c.provider}/${c.model_key}`));
+  const priced = new Set(cardRows
+    .filter((c) => pricesItsModel(c.provider, c.model_key, c.ai_rate_card_components || []))
+    .map((c) => `${c.provider}/${c.model_key}`));
   // Every billable path runtime has actually taken, plus the configured catalog.
   const runtimePaths = new Map<string, { provider: string; model: string; source: string }>();
   const add = (provider: string | null, model: string | null, source: string) => {
@@ -359,27 +379,30 @@ const rateCardSchema = z.object({
   modelKey: z.string().min(1).max(160),
   currency: z.string().min(3).max(8).default('USD'),
   notes: z.string().max(500).optional(),
-  components: z
-    .array(
-      z.object({
-        component_type: z.string().min(1).max(60),
-        unit: z.string().min(1).max(20).default('TOKEN'),
-        unit_amount: z.union([z.string(), z.number()]),
-        per_units: z.union([z.string(), z.number()]).default(1_000_000),
-      }),
-    )
-    .min(1),
+  components: boundedArray(
+    z.object({
+      component_type: z.string().min(1).max(60),
+      unit: z.string().min(1).max(20).default('TOKEN'),
+      unit_amount: z.union([z.string(), z.number()]),
+      per_units: z.union([z.string(), z.number()]).default(1_000_000),
+    }),
+    100,
+    1,
+  ),
 });
 
 aiBillingRouter.post('/admin/pricing/rate-cards', async (req, res) => {
   const parsed = rateCardSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  if (!parsed.success) return invalidInput(res, parsed.error);
   const components: Array<Record<string, string>> = [];
   for (const c of parsed.data.components) {
     const unit_amount = unitPrice(c.unit_amount);
     const per_units = positiveDecimal(c.per_units, 18, D.toStoredIrr);
     if (!unit_amount || !per_units) return res.status(400).json({ error: 'invalid_price' });
     components.push({ ...c, unit_amount, per_units });
+  }
+  if (!pricesItsModel(parsed.data.provider, parsed.data.modelKey, parsed.data.components)) {
+    return res.status(400).json({ error: 'invalid_input', fields: { components: ['a price is missing for this kind of model'] } });
   }
   const sb = getServiceClient(cfg(req));
   const { data, error } = await sb.rpc('ai_publish_rate_card', {
@@ -465,7 +488,7 @@ aiBillingRouter.post('/admin/pricing/exchange-rates', async (req, res) => {
     rate: z.union([z.string(), z.number()]),
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  if (!parsed.success) return invalidInput(res, parsed.error);
   const rate = positiveDecimal(parsed.data.rate, 12, D.toString); // NUMERIC(24,12)
   if (!rate) return res.status(400).json({ error: 'invalid_rate' });
   try {
@@ -497,7 +520,7 @@ aiBillingRouter.post('/admin/pricing/sell-policies', async (req, res) => {
     overagePolicy: z.enum(['CAP_AND_ABSORB', 'HALT_BILLABLE_EXECUTION']).default('CAP_AND_ABSORB'),
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  if (!parsed.success) return invalidInput(res, parsed.error);
   if (parsed.data.scope === 'WORKSPACE' && !parsed.data.workspaceId) {
     return res.status(400).json({ error: 'workspaceId required for workspace scope' });
   }
@@ -716,7 +739,7 @@ aiBillingRouter.post('/admin/workspaces/:workspaceId/credit', async (req, res) =
     commandKey: z.string().min(6).max(120),
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  if (!parsed.success) return invalidInput(res, parsed.error);
   // Credit is only given here: there is no taking it back with a minus sign.
   const amount = positiveAmount(parsed.data.amount);
   if (!amount) return res.status(400).json({ error: 'invalid_amount' });
@@ -751,7 +774,7 @@ aiBillingRouter.post('/admin/runs/:runId/refund', async (req, res) => {
     commandKey: z.string().min(6).max(120),
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  if (!parsed.success) return invalidInput(res, parsed.error);
   const amount = positiveAmount(parsed.data.amount);
   if (!amount) return res.status(400).json({ error: 'invalid_amount' });
   try {

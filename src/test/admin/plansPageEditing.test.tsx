@@ -70,7 +70,7 @@ vi.mock('@/hooks/useEntitlements', async () => {
     limits: { max_contacts: { value: 7, source: 'override' } }, usage: null, raw: { entitlements: {}, limits: {} },
   };
   const idle = { data: null, loading: false, error: null, reload: () => {} };
-  const caps = registry.filter((c) => c.key === 'max_contacts');
+  const caps = registry.filter((c) => ['max_contacts', 'included_ai_allowance_irr'].includes(c.key));
   return {
     useCapabilityCatalog: () => ({ capabilities: caps, loading: false, error: null }),
     useWorkspaceEffectiveEntitlements: (id: string | null) => (id ? { ...idle, data: effective } : idle),
@@ -197,6 +197,20 @@ describe('plan limits', () => {
     save(dialog);
     await waitFor(() => expect(m.toastError).toHaveBeenCalledWith(p.console.invalidLimit));
     expect(m.update).not.toHaveBeenCalled();
+  });
+
+  it.each(['iran', 'international'])('a -1 stored as the AI credit is saved as the nothing it grants (%s)', async (edition) => {
+    localStorage.setItem('wy-edition', edition);
+    __resetEditionForTests();
+    const { limits } = PLAN;
+    PLAN.limits = { ...limits, included_ai_allowance_irr: -1 } as typeof limits;
+    try {
+      save(await openEditor());
+      await waitFor(() => expect(m.update).toHaveBeenCalledTimes(1));
+    } finally {
+      PLAN.limits = limits;
+    }
+    expect(m.update.mock.calls[0][0].limits).toEqual({ max_contacts: 5, included_ai_allowance_irr: 0 });
   });
 });
 

@@ -108,7 +108,7 @@ import {
   planPriceUnitLabel,
 } from '@/lib/planPrice';
 import { tomanLabel } from '@/lib/money';
-import { AI_ALLOWANCE_LIMIT_KEY, isTomanLimit, limitFieldText, limitOverrideValue, limitValueText } from '@/lib/aiCreditLimit';
+import { AI_ALLOWANCE_LIMIT_KEY, isTomanLimit, limitFieldText, limitOverrideValue, limitShowsUnlimited, limitValueText } from '@/lib/aiCreditLimit';
 import { useEdition } from '@/hooks/useEdition';
 
 // ─── Constants ───
@@ -365,6 +365,10 @@ function buildFormFromRegistry(
   // granted: ai_allowance.IRR. Without this a plan whose limit was never
   // written showed the default 0, and saving it wiped the plan's credit.
   if (typeof storedAiAllowance.IRR === 'number' && knownKeys.has(AI_ALLOWANCE_LIMIT_KEY)) limits[AI_ALLOWANCE_LIMIT_KEY] = storedAiAllowance.IRR;
+  // An amount is never negative: a -1 stored before that rule grants nothing, and
+  // the plan can still be saved.
+  if (Number(limits[AI_ALLOWANCE_LIMIT_KEY]) < 0) limits[AI_ALLOWANCE_LIMIT_KEY] = 0;
+  if (storedAiAllowance.IRR < 0) storedAiAllowance.IRR = 0;
   const retention = plan?.locked_data_retention_days;
   return {
     name: plan?.name || '',
@@ -537,9 +541,10 @@ function PlanFormDialog({
       toast.error(t('admin.plans.validation.invalidPrice'));
       return;
     }
-    if (byType.limit.some((cap) => cap.key in limitDrafts && typedLimitValue(cap.key, limitDrafts[cap.key], edition.isIran) === null)) {
+    const badLimit = byType.limit.find((cap) => cap.key in limitDrafts && typedLimitValue(cap.key, limitDrafts[cap.key], edition.isIran) === null);
+    if (badLimit) {
       setActiveSection('limits');
-      toast.error(t('admin.plans.console.invalidLimit'));
+      toast.error(t(badLimit.key === AI_ALLOWANCE_LIMIT_KEY ? 'admin.plans.form.creditNotUnlimited' : 'admin.plans.console.invalidLimit'));
       return;
     }
     if (Object.entries(form.ai_allowance).some(([cur, text]) => aiAllowanceValue(text, cur) === null)) {
@@ -891,6 +896,7 @@ function PlanFormDialog({
                           onChange={(text) => setLimit(cap.key, text)}
                         />
                         {capText(cap, locale) && <p className="text-[10px] text-muted-foreground">{capText(cap, locale)}</p>}
+                        {cap.key === AI_ALLOWANCE_LIMIT_KEY && <p className="text-[10px] text-muted-foreground">{t('admin.plans.form.creditNotUnlimited')}</p>}
                       </div>
                     ))}
                   </div>
@@ -1124,11 +1130,12 @@ function typedLimitValue(limitKey: string, text: string, isIran: boolean): numbe
 }
 
 /**
- * A limit in the plan form: a whole number, or -1 for unlimited. The monthly
- * AI credit of the Iranian edition is stored in Rial and typed in Toman (÷10
- * shown, ×10 saved, so 15 Rial reads 1.5). It is a text field, because a
- * number field reports a half typed "-1" as empty; the text stays as typed,
- * and what is no limit is marked invalid and is not saved.
+ * A limit in the plan form: a whole number, or -1 for unlimited (never the
+ * monthly AI credit, an amount). That credit in the Iranian edition is stored
+ * in Rial and typed in Toman (÷10 shown, ×10 saved, so 15 Rial reads 1.5). It
+ * is a text field, because a number field reports a half typed "-1" as empty;
+ * the text stays as typed, and what is no limit is marked invalid and is not
+ * saved.
  */
 function LimitInput({
   limitKey,
@@ -1334,7 +1341,7 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
     }
     const n = limitOverrideValue(key, trimmed, isIran);
     if (n === null) {
-      toast.error(t('admin.plans.console.invalidLimit'));
+      toast.error(t(key === AI_ALLOWANCE_LIMIT_KEY ? 'admin.plans.form.creditNotUnlimited' : 'admin.plans.console.invalidLimit'));
       return;
     }
     setBusy(`limit:${key}`);
@@ -1567,7 +1574,7 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
                   const val = eff?.value;
                   const tomanLimit = isTomanLimit(cap.key, isIran);
                   const display =
-                    val === -1
+                    limitShowsUnlimited(cap.key, val)
                       ? t('admin.plans.unlimited')
                       : val == null
                         ? '—'
@@ -1622,7 +1629,7 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
                             inputMode={tomanLimit ? 'decimal' : undefined}
                             dir={tomanLimit ? 'ltr' : undefined}
                             step={tomanLimit ? undefined : 1}
-                            min={tomanLimit ? undefined : -1}
+                            min={tomanLimit ? undefined : cap.key === AI_ALLOWANCE_LIMIT_KEY ? 0 : -1}
                             aria-label={tomanLimit ? `${capName(cap, locale)} (${tomanLabel(locale)})` : undefined}
                             className="h-7 w-24 text-xs font-mono"
                             placeholder={ov ? fieldText(ov.value) : typeof val === 'number' ? fieldText(val) : ''}
@@ -1897,7 +1904,7 @@ function PlanCard({
   const limitText = (cap: CapabilityDefinition, raw: unknown): string => {
     if (raw == null) return '—';
     const value = Number(raw);
-    if (value === -1) return t('admin.plans.unlimited');
+    if (limitShowsUnlimited(cap.key, value)) return t('admin.plans.unlimited');
     const text = limitValueText(cap.key, value, locale, isIran);
     return cap.unit && !UNITS_IN_NAME.has(cap.unit) && !isTomanLimit(cap.key, isIran) ? `${text} ${capabilityUnitLabel(cap.unit, locale)}` : text;
   };

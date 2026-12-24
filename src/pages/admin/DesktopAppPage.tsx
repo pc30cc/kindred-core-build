@@ -8,11 +8,11 @@
  * installed copies without shipping a new build.
  *
  * Editing model: one draft held here, tabs mutate it through `set`, and a
- * single sticky bar saves. A tab switch never loses an unsaved edit, and the
- * server's normalized row replaces the draft on success so what is shown is
- * always what was stored.
+ * single sticky bar saves what was changed (useSettingsDraft). Neither a tab
+ * switch nor a newer row read behind the page loses an unsaved edit, and after
+ * a save the server's normalized values are what is shown.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
   Monitor, Download, SlidersHorizontal, Loader2, Megaphone, Activity, GitBranch, Tag, ShieldCheck, RefreshCw,
 } from 'lucide-react';
@@ -21,6 +21,7 @@ import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AdminPageHeader, AdminTabsList, AdminTabsTrigger, StatTile, StatusPill } from '@/components/admin/AdminUi';
 import { toast } from '@/hooks/use-toast';
+import { useSettingsDraft } from '@/hooks/useSettingsDraft';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
   useDesktopAppSettings,
@@ -45,28 +46,15 @@ export default function DesktopAppPage() {
   const save = useSaveDesktopAppSettings();
 
   const [tab, setTab] = useState<string>('updates');
-  const [draft, setDraft] = useState<DesktopAppSettings | null>(null);
 
-  // The saved row is authoritative: adopt it on load and after every save, so
-  // a value the server normalized (trimmed, defaulted) is what stays on screen.
-  useEffect(() => {
-    if (data?.settings) setDraft(data.settings);
-  }, [data?.settings]);
-
-  const dirty = useMemo(() => {
-    if (!draft || !data?.settings) return false;
-    return JSON.stringify(draft) !== JSON.stringify(data.settings);
-  }, [draft, data?.settings]);
-
-  const set = (patch: Partial<DesktopAppSettings>) =>
-    setDraft((previous) => (previous ? { ...previous, ...patch } : previous));
+  // `updated_at` is owned by the database.
+  const { draft, set, changes, dirty, adoptSaved, discard } = useSettingsDraft<DesktopAppSettings>(data?.settings, ['updated_at']);
 
   const onSave = async () => {
     if (!draft) return;
-    // `updated_at` is owned by the database — sending it back would fight it.
-    const { updated_at, ...payload } = draft;
     try {
-      await save.mutateAsync(payload);
+      const answer = await save.mutateAsync(changes);
+      adoptSaved(draft, answer.settings);
       toast({ title: t('admin.desktopApp.common.saved') });
     } catch (e) {
       toast({
@@ -186,7 +174,7 @@ export default function DesktopAppPage() {
               {t('admin.desktopApp.common.unsaved')}
             </p>
             <div className="ms-auto flex items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setDraft(data.settings)}>
+              <Button variant="ghost" size="sm" onClick={discard}>
                 {t('admin.desktopApp.common.discard')}
               </Button>
               <Button size="sm" onClick={onSave} disabled={save.isPending}>

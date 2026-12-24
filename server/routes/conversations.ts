@@ -21,6 +21,7 @@
 
 import { Router } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { databaseSettings } from '../db/pool.js';
@@ -1171,7 +1172,7 @@ const patchConversationSchema = z.object({
   assigned_to: z.string().uuid().nullable().optional(),
   /** With `assigned_to`: the assignee the panel showed (null = nobody). */
   expected_assigned_to: z.string().uuid().nullable().optional(),
-  tags: z.array(z.string().min(1).max(50)).max(20).optional(),
+  tags: boundedArray(z.string().min(1).max(50), 20).optional(),
 }).refine(
   d => d.status !== undefined || d.priority !== undefined
     || d.assigned_to !== undefined || d.tags !== undefined,

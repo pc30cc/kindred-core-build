@@ -18,6 +18,7 @@ import {
 import { aiAgentFileKey } from '../../storage/keys.js';
 import { chunkText } from '../knowledgeIndex/chunker.js';
 import { indexSource, getEmbedderForWorkspace, type IndexSourceResult } from '../knowledgeIndex/indexer.js';
+import { enqueueKnowledgeBaseCatchup } from '../knowledgeIndex/kbEvents.js';
 import { resolveAiAgentDataLimits } from '../limits.js';
 import { ANSWERING_SOURCE_STATUSES } from '../sourcePolicy.js';
 import { checkStorageUpload } from '../../billing/planStops.js';
@@ -266,6 +267,8 @@ async function markFileSourceFailedIfStillSyncing(
 
 export interface ResolvedFileLimits {
   maxFiles: number;
+  /** The plan does not limit the number of files. */
+  maxFilesUnlimited: boolean;
   maxFileSizeMB: number;
   effectiveMaxFileSizeMB: number;
   storageProvider: string | null;
@@ -278,7 +281,7 @@ export interface ResolvedFileLimits {
 export async function resolveFileLimits(
   config: ServerConfig, workspaceId: string,
 ): Promise<ResolvedFileLimits> {
-  const { limits } = await resolveAiAgentDataLimits(config, workspaceId);
+  const { limits, unlimited } = await resolveAiAgentDataLimits(config, workspaceId);
   const storage = await resolveStorageConfig(config, workspaceId);
   const providerCap = storage?.maxFileSizeMB || HARD_FILE_CAP_MB;
   const maxFileSizeMB = underPlanLimit(Math.min(providerCap, HARD_FILE_CAP_MB), limits.ai_kb_file_size_mb);
@@ -286,6 +289,7 @@ export async function resolveFileLimits(
   const readiness = checkStorageReadiness(storage);
   return {
     maxFiles: limits.ai_kb_file_count,
+    maxFilesUnlimited: unlimited.includes('ai_kb_file_count'),
     maxFileSizeMB,
     effectiveMaxFileSizeMB,
     storageProvider: storage?.provider || null,
@@ -792,6 +796,10 @@ async function finalizeIndex(
     });
     throw new IngestError(code, 400, `final_update_lost_race:${curStatus || 'unknown'}`);
   }
+
+  // What the provider or the AI credit left without a vector is embedded from
+  // the stored text by the worker's next pass; the file is not read again.
+  if (indexed.embeddingFailures > 0) await enqueueKnowledgeBaseCatchup(config, workspaceId);
 
   return {
     source: updated,

@@ -34,6 +34,9 @@ const PHRASES = [
 ];
 const SMALL_TALK = new RegExp(`^(?:(?:${PHRASES.join('|')})(?: |$))+$`, 'u');
 
+/** One of these says yes to what was asked or offered. "OK" does not: it closes a topic as often. */
+const YES = /(?:^| )(?:yes|yeah|yep|yup|sure|please|بله|بلی|آره|اره|حتما|evet|olur)(?: |$)/u;
+
 function plain(text: string): string {
   return lowerCaseText(text)
     .normalize('NFD').replace(/[\u0300-\u036f\u064b-\u0652]/g, '').normalize('NFC')
@@ -50,4 +53,13 @@ export function isPlainSmallTalk(text: string | null | undefined): boolean {
   const said = plain(message);
   // Nothing to look up either: an emoji, a "?".
   return said === '' || (said.length <= 80 && SMALL_TALK.test(said));
+}
+
+/**
+ * Small talk that leaves nothing open: a greeting, a thank-you, a goodbye. A
+ * "yes" does: it carries on what the AI asked or offered ("shall I bring in a
+ * colleague?").
+ */
+export function asksNothing(text: string | null | undefined): boolean {
+  return isPlainSmallTalk(text) && !YES.test(plain(String(text || '')));
 }

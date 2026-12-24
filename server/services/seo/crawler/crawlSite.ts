@@ -58,7 +58,7 @@ export interface CrawlSiteArgs {
 }
 
 /** The limit that left a part of the site unseen (`seo_crawls.truncated_by`), null when none did. */
-export type TruncationReason = 'max_pages' | 'max_depth' | 'max_duration' | 'max_total_bytes' | null;
+export type TruncationReason = 'max_pages' | 'max_depth' | 'max_duration' | 'max_total_bytes' | 'max_sitemaps' | null;
 
 export interface SitemapCoverage {
   sitemapCount: number;
@@ -194,17 +194,23 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   let firstFailure: string | null = null;
   let cancelled = false;
   let truncatedBy: TruncationReason = found.truncatedBy;
+  let progress = 0;
 
   while (queue.length && pagesCrawled < limits.seo_max_pages_per_crawl) {
     if (Date.now() > deadline) { truncatedBy = 'max_duration'; break; }
     if (totalBytes > limits.seo_max_total_bytes) { truncatedBy = 'max_total_bytes'; break; }
 
+    // Against the pages found so far: a plan's number may be far above the
+    // site's own. It does not go back when more are found.
+    const total = Math.min(limits.seo_max_pages_per_crawl, pagesCrawled + queue.length);
+    progress = Math.max(progress, Math.round((pagesCrawled / total) * 90));
+
     const hb = await heartbeatJob(args.config, {
       jobId: args.jobId,
       workerId: args.workerId,
       lockTtlSeconds: 120,
-      progress: Math.min(90, Math.round((pagesCrawled / Math.max(1, limits.seo_max_pages_per_crawl)) * 90)),
-      progressStage: `crawling:${pagesCrawled}/${limits.seo_max_pages_per_crawl}`,
+      progress,
+      progressStage: `crawling:${pagesCrawled}/${total}`,
       status: 'processing',
       run: { table: 'seo_crawls', id: args.crawlId, figures: { pages_crawled: pagesCrawled, pages_discovered: seen.size } },
     });
@@ -250,7 +256,8 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
     if (limits.seo_crawl_delay_ms > 0 && queue.length) await sleep(limits.seo_crawl_delay_ms);
   }
 
-  if (!cancelled && truncatedBy === null) {
+  // The plan's limits are named before the one of the sitemaps.
+  if (!cancelled && (truncatedBy === null || truncatedBy === 'max_sitemaps')) {
     if (queue.length > 0 || [...leftOut.values()].includes('max_pages')) truncatedBy = 'max_pages';
     else if (leftOut.size > 0) truncatedBy = 'max_depth';
   }
@@ -445,7 +452,7 @@ async function processPage(
     has_structured_data: parsed.structuredData.has,
     structured_data_types: parsed.structuredData.types,
     structured_data_errors: parsed.structuredData.errors,
-    html_size_bytes: parsed.htmlSizeBytes,
+    html_size_bytes: res.contentLength ?? parsed.htmlSizeBytes,
     is_https: isHttps,
     has_mixed_content: hasMixedContent,
     crawled_at: new Date().toISOString(),

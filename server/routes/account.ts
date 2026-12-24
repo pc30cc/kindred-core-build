@@ -201,7 +201,8 @@ accountRouter.patch('/me', async (req, res) => {
         .update({ phone: parsed.data.phone || null })
         .eq('id', user.id);
       if (phoneErr) {
-        return res.status(400).json({ error: phoneErr.message });
+        console.error('[account] phone update failed:', phoneErr.message);
+        return res.status(500).json({ error: 'profile_update_failed' });
       }
     }
     // The name shows in the widget's team stack.
@@ -459,7 +460,7 @@ accountRouter.post('/change-password', async (req, res) => {
       newHash = await hashPassword(parsed.data.newPassword);
     } catch (err) {
       if (err instanceof InvalidPasswordError) {
-        return res.status(400).json({ error: err.message });
+        return res.status(400).json({ error: err.message, code: err.code });
       }
       throw err;
     }

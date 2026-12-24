@@ -17,6 +17,7 @@
 import { Router } from 'express';
 import type { Request } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
@@ -39,7 +40,7 @@ import { firebaseClientFields, firebaseProjectsMatch } from '../services/mobileA
 import { androidLanguageMaintenanceFields } from '../services/mobileApp/androidMaintenance.js';
 import { readShippedAndroidRelease, withShippedVersion } from '../services/mobileApp/androidRelease.js';
 import { adminAppReviewRouter } from './adminAppReview.js';
-import { invalidInput } from './adminDesktopApp.js';
+import { invalidInput, OPTIONAL_HTTPS } from './adminDesktopApp.js';
 
 export const adminMobileAppRouter = Router();
 
@@ -57,6 +58,9 @@ const HTTPS_URL = z
   .refine((v) => v === '' || /^https:\/\//i.test(v), 'https required')
   .transform((v) => (v === '' ? null : v))
   .nullable();
+
+/** A promotion: its link and picture are https, as the app takes no other (mobilePromotions.ts creativeFor). */
+const PROMOTION = z.object({ cta_url: OPTIONAL_HTTPS.optional(), image_url: OPTIONAL_HTTPS.optional() }).passthrough();
 
 /** A link an operator can be sent to for help: a page (https), an email or a phone number. */
 const SUPPORT_LINK = z
@@ -87,11 +91,11 @@ const settingsSchema = z.object({
   build_number: z.coerce.number().int().min(1).max(2_000_000_000).optional(),
   minimum_os_version: z.string().trim().max(10).regex(/^\d+(\.\d+)?$/).optional(),
   device_family: z.enum(['iphone', 'universal']).optional(),
-  orientations: z.array(z.enum(['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right'])).max(4).optional(),
+  orientations: boundedArray(z.enum(['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']), 4).optional(),
   requires_full_screen: z.boolean().optional(),
   supports_dark_mode: z.boolean().optional(),
   url_scheme: z.string().trim().max(60).regex(/^[a-z][a-z0-9+.-]*$/i).nullable().optional(),
-  associated_domains: z.array(z.string().trim().max(255)).max(20).optional(),
+  associated_domains: boundedArray(z.string().trim().max(255), 20).optional(),
   build_configuration: z.string().trim().max(40).optional(),
   automatic_signing: z.boolean().optional(),
   provisioning_profile: z.string().trim().max(200).nullable().optional(),
@@ -121,7 +125,7 @@ const settingsSchema = z.object({
   att_enabled: z.boolean().optional(),
   collects_data: z.boolean().optional(),
   uses_idfa: z.boolean().optional(),
-  third_party_sdks: z.array(z.string().trim().max(120)).max(50).optional(),
+  third_party_sdks: boundedArray(z.string().trim().max(120), 50).optional(),
   privacy_manifest: z.record(z.unknown()).optional(),
   data_collection: z.record(z.unknown()).optional(),
 
@@ -136,8 +140,8 @@ const settingsSchema = z.object({
   contains_third_party_content: z.boolean().optional(),
 
   ads_enabled: z.boolean().optional(),
-  ads_banner: z.record(z.unknown()).optional(),
-  ads_fullscreen: z.record(z.unknown()).optional(),
+  ads_banner: PROMOTION.optional(),
+  ads_fullscreen: PROMOTION.optional(),
   ads_min_interval_minutes: z.coerce.number().int().min(0).max(10_080).optional(),
   ads_max_per_day: z.coerce.number().int().min(0).max(20).optional(),
   ads_start_after_launches: z.coerce.number().int().min(0).max(50).optional(),
@@ -205,7 +209,13 @@ const settingsSchema = z.object({
     .object({ fa: WEBSITE_LABEL, en: WEBSITE_LABEL, tr: WEBSITE_LABEL })
     .transform((m) => Object.fromEntries(Object.entries(m).filter(([, v]) => v)) as Record<string, string>)
     .optional(),
-}).refine(
+});
+
+type RelatedValues = Partial<Pick<z.infer<typeof settingsSchema>,
+  'android_min_sdk' | 'android_target_sdk' | 'android_firebase_app_id' | 'android_firebase_sender_id'>>;
+
+/** The rules between two values of the row, over the pairs a patch touches. */
+const relatedValuesSchema = z.custom<RelatedValues>().refine(
   (v) => v.android_min_sdk === undefined || v.android_target_sdk === undefined || v.android_min_sdk <= v.android_target_sdk,
   { message: 'minimum SDK above target SDK', path: ['android_min_sdk'] },
 ).refine(
@@ -214,6 +224,14 @@ const settingsSchema = z.object({
   (v) => firebaseProjectsMatch(v.android_firebase_app_id, v.android_firebase_sender_id),
   { message: 'app id and project number are from different Firebase projects', path: ['android_firebase_sender_id'] },
 );
+
+function relatedValues(patch: RelatedValues, merged: RelatedValues): RelatedValues {
+  const { android_min_sdk, android_target_sdk, android_firebase_app_id, android_firebase_sender_id } = merged;
+  return {
+    ...('android_min_sdk' in patch || 'android_target_sdk' in patch ? { android_min_sdk, android_target_sdk } : {}),
+    ...('android_firebase_app_id' in patch || 'android_firebase_sender_id' in patch ? { android_firebase_app_id, android_firebase_sender_id } : {}),
+  };
+}
 
 /**
  * The readiness verdicts for the CURRENT settings. Computed on every read so
@@ -324,6 +342,9 @@ adminMobileAppRouter.put('/settings', async (req, res) => {
       readShippedAndroidRelease(edition),
     );
     const existing = await readEditionSettingsRow(config, 'mobile_app_settings', edition);
+    // A patch may hold one value of a pair: it is checked beside the stored other one.
+    const related = relatedValuesSchema.safeParse(relatedValues(parsed.data, normalize({ ...existing, ...parsed.data }, edition)));
+    if (!related.success) return res.status(400).json(invalidInput(related.error));
     const { data, error } = await saveEditionSettingsRow(
       config, 'mobile_app_settings', edition, existing, payload, mobileInsertDefaults(edition),
     );

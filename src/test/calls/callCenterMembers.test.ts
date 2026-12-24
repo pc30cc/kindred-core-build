@@ -28,6 +28,7 @@ const h = vi.hoisted(() => ({
   events: [] as Array<{ type: string; payload: Record<string, unknown> }>,
   disconnected: [] as string[],
   leftRooms: [] as string[],
+  roomDown: '',
 }));
 
 const paged = (rows: unknown[]) => ({ range: async (from: number, to: number) => ({ data: rows.slice(from, to + 1), error: null }) });
@@ -79,7 +80,12 @@ vi.mock('../../../server/services/realtime/memberConnections.js', () => ({
 }));
 vi.mock('../../../server/services/calls/providerResolver.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/calls/providerResolver.js')>()),
-  resolveCallProvider: () => ({ revokeParticipant: async (_c: unknown, room: string, identity: string) => { h.leftRooms.push(`${room} ${identity.split(':')[0]}`); } }),
+  resolveCallProvider: () => ({
+    revokeParticipant: async (_c: unknown, room: string, identity: string) => {
+      h.leftRooms.push(`${room} ${identity}`);
+      if (room === h.roomDown) throw new Error('room_unreachable');
+    },
+  }),
 }));
 
 const WS = '22222222-2222-4222-8222-222222222222';
@@ -93,6 +99,7 @@ const { callCenterRouter } = await import('../../../server/routes/callCenter.js'
 const { workspaceDepartmentsRouter } = await import('../../../server/routes/workspaceDepartments.js');
 const { workspaceMembersRouter } = await import('../../../server/routes/workspaceMembers.js');
 const { pickAgentForDepartment, routeIncomingCall } = await import('../../../server/services/callCenter/routing.js');
+const { memberParticipantIdentity } = await import('../../../server/services/calls/operatorIdentity.js');
 const { ringOperators, cancelRing } = await import('../../../server/services/push/callRing.js');
 const { loadPublicCallPresence, invalidatePublicCallPresence } = await import('../../../server/services/callCenter/publicPresence.js');
 const { clearLockStateCache } = await import('../../../server/services/billing/locks/state.js');
@@ -126,7 +133,7 @@ const ringTokens = () => h.rung.map((r) => r.token).sort();
 
 beforeEach(() => {
   h.rung.length = 0; h.events.length = 0; h.paused = [];
-  h.disconnected.length = 0; h.leftRooms.length = 0;
+  h.disconnected.length = 0; h.leftRooms.length = 0; h.roomDown = '';
   clearLockStateCache();
   invalidatePublicCallPresence();
   db.call_center_settings = [{ id: 'cc1', workspace_id: WS, enabled: true, routing_mode: 'least_busy' }];
@@ -215,16 +222,34 @@ describe('a member who cannot answer is out of the call centre', () => {
       return out;
     };
     const statusOf = (user: string) => db.call_center_agent_presence.find((p) => p.user_id === user)!.status;
-    waitingCall({ state: 'active', assigned_agent_id: BOB, provider: 'livekit', provider_room_id: 'bobs-room' });
-    waitingCall({ state: 'ended', assigned_agent_id: BOB, provider: 'livekit', provider_room_id: 'over' });
-    waitingCall({ state: 'active', assigned_agent_id: ANN, provider: 'livekit', provider_room_id: 'anns-room' });
-    waitingCall({ state: 'active', assigned_agent_id: BOB, provider: 'livekit', provider_room_id: 'elsewhere', workspace_id: 'another-workspace' });
+    const room = (name: string, agent: string, extra: Row = {}) =>
+      waitingCall({ state: 'active', assigned_agent_id: agent, provider: 'livekit', provider_room_id: name, ...extra });
+    const joined = (call: string, user: string, identity: string) =>
+      (db.call_participants ||= []).push({ id: `p-${call}-${identity}`, call_session_id: call, participant_id: user, provider_participant_id: identity });
+    const inRoom = (call: string, name: string) =>
+      (['operator', 'admin', 'internal'] as const).map((type) => `${name} ${memberParticipantIdentity(CONFIG as never, call, type, BOB)}`);
+    const own = room('bobs-room', BOB);
+    // In a colleague's call to listen, and in one from before the opaque reference.
+    const listening = room('anns-room', ANN);
+    joined(listening, BOB, memberParticipantIdentity(CONFIG as never, listening, 'admin', BOB));
+    joined(listening, ANN, memberParticipantIdentity(CONFIG as never, listening, 'operator', ANN));
+    const older = room('older-room', ANN);
+    joined(older, BOB, `internal:${BOB}`);
+    // Not theirs, over, or of another workspace.
+    room('anns-other-room', ANN);
+    joined(room('over', BOB, { state: 'ended' }), BOB, `operator:${BOB}`);
+    joined(room('elsewhere', BOB, { workspace_id: 'another-workspace' }), BOB, `operator:${BOB}`);
+    h.roomDown = 'bobs-room';
     expect(await patch(true)).toEqual({ status: 200, body: { ok: true, suspended: true } });
     expect(statusOf(BOB)).toBe('offline');
     expect(statusOf(ANN)).toBe('available');
     // Their live connections and their part of a live call end with it.
     expect(h.disconnected).toEqual([BOB]);
-    await vi.waitFor(() => expect(h.leftRooms).toEqual(['bobs-room operator']));
+    // Under every identity they can have in a room, and one that cannot be
+    // reached holds up no other.
+    await vi.waitFor(() => expect([...h.leftRooms].sort()).toEqual([
+      ...inRoom(own, 'bobs-room'), ...inRoom(listening, 'anns-room'), ...inRoom(older, 'older-room'), `older-room internal:${BOB}`,
+    ].sort()));
     expect((await patch(false)).status).toBe(200);
     expect(h.disconnected).toEqual([BOB]);
     expect(statusOf(BOB)).toBe('offline');

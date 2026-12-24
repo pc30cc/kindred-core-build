@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Loader2, XCircle } from 'lucide-react';
 import { useTranslation } from '@/i18n';
+import { readableError } from '@/lib/errorText';
 import { Button } from '@/components/ui/button';
 import { redeemImpersonationToken } from '@/lib/impersonationApi';
 
@@ -32,7 +33,7 @@ export default function ImpersonatePage() {
         window.location.replace(redirect || '/app');
       })
       .catch((err: unknown) => {
-        setError(err instanceof Error && err.message ? err.message : t('impersonation.failedHint'));
+        setError(readableError(err, t('impersonation.failedHint')));
       });
   }, [searchParams, t]);
 
@@ -43,7 +44,9 @@ export default function ImpersonatePage() {
           <XCircle className="mx-auto h-10 w-10 text-destructive" />
           <h1 className="text-lg font-semibold">{t('impersonation.failedTitle')}</h1>
           <p className="text-sm text-muted-foreground">{error}</p>
-          <p className="text-xs text-muted-foreground">{t('impersonation.failedHint')}</p>
+          {error !== t('impersonation.failedHint') && (
+            <p className="text-xs text-muted-foreground">{t('impersonation.failedHint')}</p>
+          )}
           <Button onClick={() => window.location.replace('/admin/users')}>{t('impersonation.backToUsers')}</Button>
         </div>
       ) : (

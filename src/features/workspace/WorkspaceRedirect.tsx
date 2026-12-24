@@ -7,6 +7,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { useWorkspaces } from '@/hooks/useWorkspace';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useTranslation } from '@/i18n';
+import { readableError } from '@/lib/errorText';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -87,7 +88,7 @@ export function WorkspaceRedirect() {
             setAskWebsite(true);
             setError(settingsErrorMessage(err, t));
           } else {
-            setError(raw || t('workspaceRedirect.createFailed'));
+            setError(readableError(err, t('workspaceRedirect.createFailed')));
           }
         } finally {
 

@@ -111,13 +111,18 @@ The Channels Worker polls IMAP (`yahoo_poll_inbox`, every 75 s;
   every mail read. When newer mail is still waiting, the next poll follows
   after 5 s, so a backlog is worked off in turns with every other channel's
   jobs. A connection lost half-way keeps what was read before it.
-- **One mail never stops a mailbox.** A mail Core could not store for a passing
-  reason (a 5xx, no answer) holds the checkpoint and is read again. One that can
-  never be stored is passed over: the parser refuses its bytes, or the database
-  refuses what it says (`mail_not_storable`, 422). The worker's log line says
-  how many and which UIDs, never what is in them. A message id over 1,000 bytes
-  is stored as one made from it (`<sha256@long-id.invalid>`), wherever it is
-  named, because the unique indexes take no longer ones.
+- **One mail never stops a mailbox.** A mail that could not be stored for a
+  passing reason (Core or the storage did not answer, a 5xx) holds its folder's
+  checkpoint back, and the next poll reads it again: 12 polls at most
+  (`worker/channels/yahooMail.ts`), counted per mail in the job, next to the
+  checkpoint. One the database refuses for what it says (`mail_not_storable`,
+  422), one the parser refuses and one that ran out of tries are passed; a row
+  without content stands in the thread for each, and the Worker's log names the
+  mailbox and the UID, never what is in the mail. Few mails come to that: NULs
+  leave the texts, ids and addresses, a time later than now is now, and a
+  message id over 1,000 bytes is stored as one made from it
+  (`<sha256@long-id.invalid>`), wherever it is named, because the unique
+  indexes take no longer ones.
 - **The spam folder** has its own checkpoint. Only replies are read from it;
   the headers of up to 250 mails are looked at in one poll.
 - **A checkpoint is two numbers:** the folder's last UID and the UIDVALIDITY it
@@ -126,6 +131,11 @@ The Channels Worker polls IMAP (`yahoo_poll_inbox`, every 75 s;
   anew, its old checkpoint says nothing and the folder is read as at the first
   poll: its newest 25 mails, those already stored recognised by their
   Message-ID.
+- **Files** follow the mail one by one, once per message, name and content id
+  (`/internal/channels/yahoo/attachment-ingest`), also when Core knew the mail
+  already. A file that ran out of tries, that Core refuses or that the plan's
+  storage has no room for keeps a row without a `storage_key` (migration 414),
+  and the thread shows its name as not saved.
 - **A mail's files** are kept whatever their type, received or attached to a
   mail being written (Word, Excel, HEIC, an unknown one). In the storage a type
   outside its own list is `application/octet-stream`, and a page or a script is

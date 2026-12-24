@@ -259,6 +259,8 @@ export function decideStrategy(input: StrategyInput): StrategyDecision {
   //    to ASSERT depends on the grounding available for this turn.
   const { answerMin, caveatMin } = thresholdsForStyle(settings.escalation_style);
   const allowCaveat = settings.allow_answer_with_caveat !== false;
+  // A distant neighbour of an open search is no evidence, in any style.
+  const nearestOnly = input.openSearch === true && strength === 'weak';
 
   // 2. Conflicting sources must never yield a confidently stated value.
   if (conflictResult.conflictDetected && allowCaveat
@@ -295,7 +297,7 @@ export function decideStrategy(input: StrategyInput): StrategyDecision {
   //    never reach the weak band (below 0.45), so they are unchanged. The
   //    weak case keeps its reason, so an owner's low_confidence routing rule
   //    (runtime/routingRuntime.ts) still sees it.
-  if ((strength === 'medium' || strength === 'weak') && topScore >= caveatMin && allowCaveat) {
+  if ((strength === 'medium' || strength === 'weak') && !nearestOnly && topScore >= caveatMin && allowCaveat) {
     return {
       decisionType: 'answer_with_caveat',
       reason: strength === 'medium' ? 'medium_kb_match' : 'weak_evidence_only',
@@ -339,7 +341,6 @@ export function decideStrategy(input: StrategyInput): StrategyDecision {
   // optimization only (see BUSINESS_EVIDENCE_REASONS in ./retrievalDecision.ts).
   // A retrieval ATTEMPT is an execution signal and is deliberately not used
   // here: retrieval may be speculative. Only real evidence counts.
-  const nearestOnly = input.openSearch === true && strength === 'weak';
   const requiresBusinessKnowledge =
     (sources.length > 0 && !nearestOnly)
     || input.businessSignalDetected === true;

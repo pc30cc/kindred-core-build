@@ -17,6 +17,7 @@ import { formatDateTime } from '@/lib/date';
 import { useTranslation } from '@/i18n';
 import { ChevronDown, ChevronLeft, ChevronRight, RotateCcw, Search, FileText, History, Filter, ListChecks, Activity } from 'lucide-react';
 import { AdminPageHeader, AdminPanel, StatTile, StatusPill } from '@/components/admin/AdminUi';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { SkeletonTable } from '@/components/common/Skeletons';
 
 const PAGE_SIZE = 25;
@@ -67,12 +68,14 @@ export default function AdminAuditLogsPage() {
   const [to, setTo] = useState('');
   const [expanded, setExpanded] = useState<string | null>(null);
 
-  const { data, isLoading, isFetching } = useAdminAuditLogs({
+  const { data, isLoading, isFetching, isError, refetch } = useAdminAuditLogs({
     limit: PAGE_SIZE, offset: page * PAGE_SIZE, search, action, entityType,
     // Both chosen days are part of the range, in this browser's time zone.
     from: dayStart(from), to: dayStart(to, 1),
   });
 
+  // Rows that were not read are not an empty trail.
+  const failed = isError && !data;
   const logs = useMemo(() => data?.logs ?? [], [data?.logs]);
   const total = data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -84,7 +87,13 @@ export default function AdminAuditLogsPage() {
     return [...byAction.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
   }, [logs]);
 
-  const applySearch = () => { setSearch(searchInput.trim()); setPage(0); };
+  // Leaving the box with the search it already shows keeps the page.
+  const applySearch = () => {
+    const next = searchInput.trim();
+    if (next === search) return;
+    setSearch(next);
+    setPage(0);
+  };
   const reset = () => {
     setSearch(''); setSearchInput(''); setAction(''); setEntityType(''); setFrom(''); setTo(''); setPage(0);
   };
@@ -97,13 +106,13 @@ export default function AdminAuditLogsPage() {
         icon={History}
         title={t('admin.audit.title')}
         description={t('admin.audit.subtitle')}
-        meta={<StatusPill tone="neutral">{t('admin.audit.resultCount', { count: total })}</StatusPill>}
+        meta={failed ? undefined : <StatusPill tone="neutral">{t('admin.audit.resultCount', { count: total })}</StatusPill>}
       />
 
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <StatTile icon={ListChecks} label={t('admin.audit.title')} value={total.toLocaleString()} loading={isLoading} />
-        <StatTile icon={FileText} tone="sky" label={t('adminPages.auditSupport.audit.onPage')} value={logs.length.toLocaleString()} loading={isLoading} />
-        <StatTile icon={Activity} tone="violet" label={t('adminPages.auditSupport.audit.page')} value={`${page + 1} / ${pageCount}`} loading={isLoading} />
+        <StatTile icon={ListChecks} label={t('admin.audit.title')} value={failed ? '—' : total.toLocaleString()} loading={isLoading} />
+        <StatTile icon={FileText} tone="sky" label={t('adminPages.auditSupport.audit.onPage')} value={failed ? '—' : logs.length.toLocaleString()} loading={isLoading} />
+        <StatTile icon={Activity} tone="violet" label={t('adminPages.auditSupport.audit.page')} value={failed ? '—' : `${page + 1} / ${pageCount}`} loading={isLoading} />
         <StatTile
           icon={Filter}
           tone={hasFilters ? 'warning' : 'neutral'}
@@ -183,7 +192,7 @@ export default function AdminAuditLogsPage() {
         title={t('adminPages.auditSupport.audit.listTitle')}
         description={t('adminPages.auditSupport.audit.listHint')}
         action={isFetching && !isLoading ? <span className="text-xs text-muted-foreground">…</span> : undefined}
-        footer={(
+        footer={failed ? undefined : (
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span className="text-muted-foreground">{t('admin.audit.resultCount', { count: total })}</span>
             <div className="flex items-center gap-2">
@@ -200,6 +209,8 @@ export default function AdminAuditLogsPage() {
       >
         {isLoading ? (
           <div className="p-4"><SkeletonTable rows={8} columns={6} /></div>
+        ) : failed ? (
+          <div className="p-4"><LoadFailed onRetry={() => void refetch()} /></div>
         ) : (
           <Table className="admin-table-cards">
             <TableHeader>

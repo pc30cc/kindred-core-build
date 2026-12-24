@@ -438,6 +438,26 @@ describe('a crawl that a limit cut short', () => {
     expect((await audit()).crawl).toMatchObject({ pages_crawled: 2, truncated_by: 'max_pages' });
   });
 
+  it('a site with more sitemaps than are read is seen in part, for the limit that counts most', async () => {
+    const files = Array.from({ length: 21 }, (_, i) => at(`/s${i}.xml`));
+    network = {
+      ...wholeSite(),
+      [at('/robots.txt')]: text(files.map((url) => `Sitemap: ${url}`).join('\n')),
+      ...Object.fromEntries(files.map((url) => [url, sitemap(at('/a'))])),
+    };
+    limits.seo_max_depth = 5;
+    const part = await audit();
+    expect(part.crawl).toMatchObject({ status: 'completed', pages_crawled: 4, truncated_by: 'max_sitemaps' });
+    // What it did not read may name a page: none is taken for removed.
+    network[at('/b')] = page('Page B');
+    const later = await audit();
+    expect(removed(later.id)).toBe(0);
+    expect(active()[at('/c')]).toBe(true);
+
+    limits.seo_max_pages_per_crawl = 2;
+    expect((await audit()).crawl.truncated_by).toBe('max_pages');
+  });
+
   it('an address robots.txt closes is not a part that was left out', async () => {
     network = { ...wholeSite(), [at('/robots.txt')]: text('User-agent: *\nDisallow: /cart\n'), [at('/c')]: page('Page C', '/cart?add=1') };
     limits.seo_max_depth = 2;

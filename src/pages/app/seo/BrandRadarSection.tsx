@@ -42,6 +42,8 @@ import {
 } from '@/hooks/useBrandRadar';
 import { useAnalyticsRange, type RangePreset } from '@/hooks/useAnalyticsRange';
 import { BrandRadarApiError } from '@/lib/brandRadar-api';
+import { limitLabel } from '@/lib/planLimitLabel';
+import { limitReached } from '../../../../shared/planLimits';
 import { GradientStatCard } from './SeoPage';
 
 // ─── Formatting ───────────────────────────────────────────────────────
@@ -497,9 +499,10 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
     setInitialized(true);
   }, [initialized, settings]);
 
+  const competitorsFull = limitReached(competitorNames.length, maxCompetitors);
   const addCompetitor = () => {
     const name = competitorInput.trim();
-    if (!name || competitorNames.includes(name) || competitorNames.length >= maxCompetitors) return;
+    if (!name || competitorNames.includes(name) || competitorsFull) return;
     setCompetitorNames((prev) => [...prev, name]);
     setCompetitorInput('');
   };
@@ -528,7 +531,7 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium text-muted-foreground">{t('seo.brandRadar.settings.competitorsLabel' as any, { current: competitorNames.length, max: maxCompetitors } as any)}</label>
+            <label className="text-xs font-medium text-muted-foreground">{t('seo.brandRadar.settings.competitorsLabel' as any, { current: competitorNames.length, max: limitLabel(limitsData, 'brand_radar_max_competitors', t('seo.limits.unlimited')) } as any)}</label>
             <div className="flex flex-wrap gap-1.5">
               {competitorNames.map((c) => (
                 <Badge key={c} variant="outline" className="gap-1 pe-1">
@@ -544,9 +547,9 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
                 onChange={(e) => setCompetitorInput(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCompetitor(); } }}
                 placeholder={t('seo.brandRadar.settings.competitorPlaceholder' as any)}
-                disabled={competitorNames.length >= maxCompetitors}
+                disabled={competitorsFull}
               />
-              <Button size="sm" variant="outline" onClick={addCompetitor} disabled={!competitorInput.trim() || competitorNames.length >= maxCompetitors}>
+              <Button size="sm" variant="outline" onClick={addCompetitor} disabled={!competitorInput.trim() || competitorsFull}>
                 <Plus className="h-3.5 w-3.5" />
               </Button>
             </div>
@@ -569,12 +572,12 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
         </CardContent>
       </Card>
 
-      <TopicsSettingsCard workspaceId={workspaceId} maxTopics={limitsData?.limits.brand_radar_max_topics ?? 0} />
+      <TopicsSettingsCard workspaceId={workspaceId} maxTopics={limitsData?.limits.brand_radar_max_topics ?? 0} maxTopicsLabel={limitLabel(limitsData, 'brand_radar_max_topics', t('seo.limits.unlimited'))} />
     </div>
   );
 }
 
-function TopicsSettingsCard({ workspaceId, maxTopics }: { workspaceId: string; maxTopics: number }) {
+function TopicsSettingsCard({ workspaceId, maxTopics, maxTopicsLabel }: { workspaceId: string; maxTopics: number; maxTopicsLabel: string | number }) {
   const { t } = useTranslation();
   const { data, isLoading } = useBrandRadarTopics(workspaceId);
   const deleteTopic = useDeleteTopic(workspaceId);
@@ -585,9 +588,9 @@ function TopicsSettingsCard({ workspaceId, maxTopics }: { workspaceId: string; m
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
         <div>
           <CardTitle className="text-base">{t('seo.brandRadar.settings.topicsTitle' as any)}</CardTitle>
-          <CardDescription>{t('seo.brandRadar.settings.topicsDescription' as any, { current: topics.length, max: maxTopics } as any)}</CardDescription>
+          <CardDescription>{t('seo.brandRadar.settings.topicsDescription' as any, { current: topics.length, max: maxTopicsLabel } as any)}</CardDescription>
         </div>
-        <CreateTopicDialog workspaceId={workspaceId} disabled={topics.length >= maxTopics} />
+        <CreateTopicDialog workspaceId={workspaceId} disabled={limitReached(topics.length, maxTopics)} />
       </CardHeader>
       <CardContent>
         {isLoading ? (

@@ -13,7 +13,7 @@
  */
 import { CAPABILITY_REGISTRY, getCapability, type CapabilityDefinition } from './capabilityRegistry.js';
 import type { BillingPlanRow, WorkspacePlanInfo, WorkspaceSubscriptionRow } from '../../middleware/featureGating.js';
-import { STORAGE_LIMIT_KEY, storageLimitMb } from '../../../shared/planLimits.js';
+import { SELF_HOST_UNLIMITED_PLAN, STORAGE_LIMIT_KEY, storageLimitMb } from '../../../shared/planLimits.js';
 
 export type EffectiveSource = 'override' | 'plan' | 'default';
 
@@ -211,7 +211,7 @@ export function unlimitedEntitlements() {
     else out.limits[cap.key] = { value: -1, source: 'default', unit: cap.unit };
   }
   return {
-    plan: { id: 'self-host-unlimited', name: 'Unlimited', slug: 'self-host-unlimited', description: null, is_free: false, localized: null },
+    plan: { id: SELF_HOST_UNLIMITED_PLAN, name: 'Unlimited', slug: SELF_HOST_UNLIMITED_PLAN, description: null, is_free: false, localized: null },
     subscription: null,
     ...out,
     usage: null,

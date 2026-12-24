@@ -45,6 +45,8 @@ export interface FakeServiceDb {
   honourOr?: boolean;
   /** Inserts into a table that answer this error, its reads and other writes going on. */
   failInserts?: Record<string, { code: string; message: string }>;
+  /** Updates of a table that fail before one goes through. */
+  failUpdates?: Record<string, number>;
   /** Columns a table does not have yet (a database before their migration): a write naming one answers 42703. */
   missingColumns?: Record<string, string[]>;
 }
@@ -197,6 +199,10 @@ export function fakeServiceClient(db: FakeServiceDb) {
         db.tables[table] = (db.tables[table] || []).filter((r) => !gone.has(r));
         for (const row of rows) db.deletes.push({ table, row });
         return { data: returning ? rows.map((r) => ({ ...r })) : null, error: null };
+      }
+      if (db.failUpdates?.[table]) {
+        db.failUpdates[table] -= 1;
+        return { data: null, error: { code: 'XX000', message: `${table} unavailable`, details: null } };
       }
       for (const r of rows) Object.assign(r, db.beforeUpdate?.(table, r, patch) ?? patch);
       return { data: returning ? rows.map((r) => ({ ...r })) : null, error: null };

@@ -51,6 +51,8 @@ export interface DateRangeParams {
 export interface BotAnalyticsLimits {
   planSlug: string | null;
   planName: string | null;
+  /** The keys of `limits` the plan does not limit; their number is the most the platform does. */
+  unlimited?: string[];
   limits: { bot_analytics_max_log_lines: number; [key: string]: number };
 }
 

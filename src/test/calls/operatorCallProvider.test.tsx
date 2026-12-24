@@ -5,6 +5,7 @@
  *  - the call is always on screen somewhere: docked in its own
  *    conversation's card, else in the window, whatever is opened meanwhile;
  *  - a hang-up is over in seconds even when the server does not answer;
+ *  - signing out hangs up first, or takes the invitation back;
  *  - a call this side cannot join is ended for the visitor too;
  *  - a call is on once the visitor is in it, and over when they do not come;
  *  - a waiting invitation is followed wherever the operator is, over a
@@ -76,6 +77,7 @@ vi.mock('@/lib/entitlements-api', () => ({ fetchLimitUsage: async () => ({ usage
 import { OperatorCallProvider, useOperatorCall, type OperatorCallContextValue } from '@/features/calls/OperatorCallContext';
 import { FloatingOperatorCallWindow } from '@/features/calls/FloatingOperatorCallWindow';
 import { SidebarCallCard } from '@/components/inbox/SidebarCallCard';
+import { runBeforeSignOut } from '@/features/auth/beforeSignOut';
 import { emitInvitationChanged } from '@/lib/call-invitations-events';
 
 const SUMMARY = { ended_by: 'operator', end_reason: 'operator_ended', duration_seconds: 5, ended_at: '2026-12-01T00:00:00Z' };
@@ -217,6 +219,50 @@ describe('a hang-up', () => {
     expect(h.end).toHaveBeenCalledWith('call-1', 'operator_ended');
     expect(h.token).not.toHaveBeenCalled();
     expect(h.connect).not.toHaveBeenCalled();
+  });
+});
+
+describe('signing out during the call', () => {
+  it('hangs up first, while the session still may; nothing is ended once it is over', async () => {
+    await joined();
+    await act(async () => { await runBeforeSignOut(); });
+    expect(h.end.mock.calls).toEqual([['call-1', 'operator_ended']]);
+    expect(api.surface.phase).toBe('idle');
+    await act(async () => { await runBeforeSignOut(); });
+    expect(h.end).toHaveBeenCalledTimes(1);
+  });
+
+  it('a call still being joined: the sign-out waits for its end', async () => {
+    h.token.mockReturnValue(new Promise(() => {}));
+    let ended: (v: unknown) => void = () => {};
+    h.end.mockReturnValue(new Promise((r) => { ended = r; }));
+    await joined();
+    expect(api.surface.phase).toBe('connecting');
+    const out = vi.fn();
+    await act(async () => { void runBeforeSignOut().then(out); });
+    expect(h.end.mock.calls).toEqual([['call-1', 'operator_ended']]);
+    expect(out).not.toHaveBeenCalled();
+    await act(async () => { ended(SUMMARY); });
+    expect(out).toHaveBeenCalledTimes(1);
+  });
+
+  it('a call still being looked up: ended once it is known, before the sign-out', async () => {
+    let found: (v: unknown) => void = () => {};
+    h.getInvitation.mockReturnValue(new Promise((r) => { found = r; }));
+    await joined();
+    let endedBefore: number | null = null;
+    await act(async () => { void runBeforeSignOut().then(() => { endedBefore = h.end.mock.calls.length; }); });
+    expect(endedBefore).toBeNull();
+    await act(async () => { found({ invitation: JOINED }); });
+    expect(h.end.mock.calls).toEqual([['call-1', 'operator_ended']]);
+    expect(endedBefore).toBe(1);
+  });
+
+  it('an invitation the visitor has not answered is taken back', async () => {
+    await invited();
+    await act(async () => { await runBeforeSignOut(); });
+    expect(h.cancel.mock.calls).toEqual([['inv-1']]);
+    expect(h.end).not.toHaveBeenCalled();
   });
 });
 

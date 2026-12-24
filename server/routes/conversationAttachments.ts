@@ -35,8 +35,9 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
-import { uploadFile, deleteFile, downloadFileRange, resolveStorageConfig } from '../services/storage/index.js';
+import { uploadFile, downloadFileRange, resolveStorageConfig } from '../services/storage/index.js';
 import { chatAttachmentKey } from '../services/storage/keys.js';
+import { markAttachmentUploaded, removeStoredFile } from '../services/attachmentStored.js';
 import { attachmentDisplayName, attachmentKeyName } from '../services/attachmentFileName.js';
 import { requireLimit } from '../middleware/featureGating.js';
 import { setTrustedGateWorkspaceId } from '../middleware/gateWorkspace.js';
@@ -318,20 +319,9 @@ conversationAttachmentsRouter.post('/:id/upload', async (req, res) => {
       return res.status(502).json({ error: result.error || 'Upload failed' });
     }
 
-    const { data: kept, error: keepError } = await sb.from('conversation_attachments')
-      .update({
-        status: 'uploaded',
-        finalized_at: new Date().toISOString(),
-        ...(result.provider ? { storage_provider: result.provider } : {}),
-      })
-      .eq('id', row.id)
-      .select('id');
     // Taken out of the composer (or its conversation deleted) while the file
-    // was on its way: with no row left, the file goes too.
-    if (!keepError && Array.isArray(kept) && kept.length === 0) await removeStoredFile(config, row);
-    // A row that still says "uploading" can never be sent with a message.
-    if (keepError) {
-      console.error('[conversationAttachments/upload] row not saved:', keepError.message);
+    // was on its way is no error: nobody waits for it.
+    if (await markAttachmentUploaded(config, row, result.provider) === 'failed') {
       return res.status(500).json({ error: 'Upload failed' });
     }
 
@@ -341,17 +331,6 @@ conversationAttachmentsRouter.post('/:id/upload', async (req, res) => {
     return res.status(500).json({ error: (err instanceof Error ? err.message : '') || 'Internal error' });
   }
 });
-
-/**
- * The stored file of a row that is gone. The row was the only thing that named
- * it, and its size counts in the workspace's storage until it is deleted.
- * Never throws: a file storage will not delete is logged.
- */
-async function removeStoredFile(config: ServerConfig, row: { id: string; workspace_id: string; storage_path: string }): Promise<void> {
-  const result = await deleteFile(config, row.workspace_id, row.storage_path)
-    .catch((err: unknown) => ({ success: false, error: err instanceof Error ? err.message : 'delete failed' }));
-  if (!result.success) console.warn('[conversationAttachments] the file of deleted attachment', row.id, 'could not be deleted:', result.error);
-}
 
 // ═══════════════════════════════════════════════════════════════════
 // DELETE /:id  — the uploader takes back a file no message carries yet:

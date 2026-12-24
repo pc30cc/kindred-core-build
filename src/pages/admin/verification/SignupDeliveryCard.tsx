@@ -17,6 +17,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { MailCheck } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import { adminFetch } from '@/hooks/useAdmin';
+import { SettingsUnread } from '@/features/providers/SettingsUnread';
 import { useTranslation, type TranslationKey } from '@/i18n';
 
 type Method = 'link' | 'otp';
@@ -30,7 +31,7 @@ export default function SignupDeliveryCard() {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const { data: settings, isLoading } = useQuery({
+  const { data: settings, isLoading, isError, refetch } = useQuery({
     queryKey: ['platform_settings'],
     queryFn: async () => {
       const body = await adminFetch<{ settings: Record<string, unknown> | null }>('/api/admin/management/platform-settings');
@@ -38,12 +39,13 @@ export default function SignupDeliveryCard() {
     },
   });
 
+  // The cards of this page share one read: another card's save never
+  // overwrites a choice made here and not saved yet.
   useEffect(() => {
-    if (!settings) return;
+    if (!settings || dirty) return;
     setMethod(settings.signup_verification_method === 'otp' ? 'otp' : 'link');
     setGate(settings.signup_verification_gate === 'after' ? 'after' : 'before');
-    setDirty(false);
-  }, [settings]);
+  }, [settings, dirty]);
 
   const save = async () => {
     setSaving(true);
@@ -99,11 +101,13 @@ export default function SignupDeliveryCard() {
             <Skeleton className="h-16 w-full" />
             <Skeleton className="h-16 w-full" />
           </div>
+        ) : isError && settings === undefined ? (
+          <SettingsUnread failed onRetry={() => void refetch()} />
         ) : (
           <div className="grid gap-5 md:grid-cols-2">
             <div className="grid gap-1.5">
               <Label>{t('admin.brandingPage.settings.general.signupMethod' as TranslationKey)}</Label>
-              <Select value={method} onValueChange={(v) => { setMethod(v as Method); setDirty(true); }}>
+              <Select value={method} disabled={saving} onValueChange={(v) => { setMethod(v as Method); setDirty(true); }}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="link">{t('admin.brandingPage.settings.general.signupMethodLink' as TranslationKey)}</SelectItem>
@@ -118,7 +122,7 @@ export default function SignupDeliveryCard() {
             </div>
             <div className="grid gap-1.5">
               <Label>{t('admin.brandingPage.settings.general.signupGate' as TranslationKey)}</Label>
-              <Select value={gate} onValueChange={(v) => { setGate(v as Gate); setDirty(true); }}>
+              <Select value={gate} disabled={saving} onValueChange={(v) => { setGate(v as Gate); setDirty(true); }}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="before">{t('admin.brandingPage.settings.general.signupGateBefore' as TranslationKey)}</SelectItem>

@@ -13,6 +13,7 @@ import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { RecordingTimeline } from '@/components/recordings/RecordingTimeline';
 import { useTranslation } from '@/i18n';
+import { readableError } from '@/lib/errorText';
 import {
   callEventLabel, callStateLabel, endReasonLabel, isVideoRecording, recordingStateLabel, recordingTypeLabel,
 } from '@/features/calls/callLabels';
@@ -218,7 +219,7 @@ function RecordingsPanel({ workspaceId, callId, callType }: { workspaceId: strin
     callCenterApi
       .listCallRecordings(workspaceId, callId)
       .then((r) => { if (!cancelled) setState({ loading: false, error: null, recordings: r.recordings }); })
-      .catch((e) => { if (!cancelled) setState({ loading: false, error: String(e?.message || e), recordings: null }); });
+      .catch((e) => { if (!cancelled) setState({ loading: false, error: readableError(e), recordings: null }); });
     return () => { cancelled = true; };
   }, [workspaceId, callId]);
 

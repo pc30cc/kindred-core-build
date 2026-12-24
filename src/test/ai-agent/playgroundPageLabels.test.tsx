@@ -92,6 +92,22 @@ describe('the Playground names what the assistant reads and decides', { timeout:
     for (const reason of REASONS) expect(source).toContain(`'${reason}'`);
   });
 
+  it.each(['en', 'fa', 'tr'] as const)('a failed test is told in a sentence in %s, whatever code it answered', async (locale) => {
+    const words = LANGS[locale].aiAgent.playground;
+    mount(locale);
+    fireEvent.change(screen.getByPlaceholderText(words.reply.questionPlaceholder), { target: { value: '?' } });
+    const run = screen.getByText(words.reply.run).closest('button')!;
+    for (const [code, sentence] of [
+      ['playground_rate_limited', words.error.playground_rate_limited], ['network_error', words.error.network_error],
+      ['some_new_code', words.failed], ['HTTP 502', words.failed],
+    ]) {
+      api.playground.mockRejectedValue(new Error(code));
+      fireEvent.click(run);
+      expect(await screen.findByText(sentence), code).toBeTruthy();
+      expect(document.body.textContent, code).not.toContain(code);
+    }
+  });
+
   it.each(['en', 'fa', 'tr'] as const)('every reason is a sentence in %s', async (locale) => {
     const analyse = await openAnalysis(locale);
     for (const reason of REASONS) {

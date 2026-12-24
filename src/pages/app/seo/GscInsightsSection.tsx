@@ -44,6 +44,7 @@ import { ArtBarList } from '@/themes/art/charts/ArtBarList';
 import type { ArtChartKit } from '@/themes/art/charts/kit';
 import { prettyUrl } from '@/lib/prettyUrl';
 import { unread } from './unread';
+import { limitReached } from '../../../../shared/planLimits';
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip,
 } from 'recharts';
@@ -345,7 +346,7 @@ function GscPropertyBar({
         {connectionEmail && <span className="hidden truncate text-xs text-muted-foreground sm:inline">{connectionEmail}</span>}
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        {properties.length < maxProps && linkable.length > 0 && (
+        {!limitReached(properties.length, maxProps) && linkable.length > 0 && (
           // Holds no choice of its own: a site that was not linked is not shown as picked.
           <Select
             value=""

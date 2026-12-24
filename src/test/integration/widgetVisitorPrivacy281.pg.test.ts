@@ -179,6 +179,8 @@ suite('281 — visitor privacy: consent, the forms\' line, retention (real Postg
     await q(`INSERT INTO public.visitor_sessions (id, workspace_id, visitor_id, last_seen_at) VALUES ($1, $2, 'v-ancient', now() - interval '900 days')`, [id, wsDefault]);
     const { runPolicy } = await import('../../../server/services/retention/retentionService.js');
     expect(await runPolicy(config, 'visitor_sessions', { triggeredBy: 'test' })).toMatchObject({ status: 'skipped' });
+    // Its dry run counts all the same: that is what is read before enabling it.
+    expect(await runPolicy(config, 'visitor_sessions', { dryRun: true, triggeredBy: 'test' })).toMatchObject({ status: 'completed', rowsMatched: 3, rowsDeleted: 0 });
     await expect(q(`SELECT public.visitor_data_retention_delete_batch('visitor_sessions', 100)`)).rejects.toThrow(/retention_policy_disabled/);
     expect(await n(`SELECT count(*) AS n FROM public.visitor_sessions WHERE id = $1`, [id])).toBe(1);
     await q(`UPDATE public.data_retention_policies SET enabled = true WHERE policy_key = 'visitor_sessions'`);

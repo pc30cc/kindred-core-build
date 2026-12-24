@@ -48,7 +48,12 @@ vi.mock("@supabase/supabase-js", () => ({
 
 import {
   requireLimit, requireFeature, clearEntitlementCache, checkEntitlementFromDB, checkModuleAccess, checkChannelAccess,
+  getWorkspacePlanInfo,
 } from "../../../server/middleware/featureGating";
+import type { ServerConfig } from "../../../server/config";
+import { resolveAiKbLimits } from "../../../server/services/ai-kb/limits";
+import { resolveSeoLimits } from "../../../server/services/seo/limits";
+import { resolveRankTrackingLimits } from "../../../server/services/seo/rankTrackingLimits";
 import { checkPlanConcurrencyCeiling } from "../../../server/services/calls/concurrencyLimit";
 import { checkPlanMonthlyMinutesCeiling } from "../../../server/services/calls/monthlyMinutesLimit";
 import { resolveEffectiveRecordingRetentionDays } from "../../../server/services/recordings/recordingRetention";
@@ -286,5 +291,16 @@ describe("SELF_HOST_BILLING_MODE reaches every check, whoever asks", () => {
     expect(got.minutes.allowed).toBe(false);
     expect(got.retention).toEqual({ days: 7, source: "workspace_or_plan" });
     expect(rpcMock).toHaveBeenCalled();
+  });
+
+  it("unlimited: the services that enforce their own limits have none", async () => {
+    vi.stubEnv("SELF_HOST_BILLING_MODE", "unlimited");
+    const services = config as unknown as ServerConfig;
+    expect((await getWorkspacePlanInfo(URL_, KEY, "shu-m")).limits.max_contacts).toBe(-1);
+    const rank = await resolveRankTrackingLimits(services, "shu-m");
+    expect(rank.unlimited).toContain("seo_rank_tracking_max_keywords");
+    expect(rank.limits.seo_rank_tracking_max_keywords).toBeGreaterThan(1_000);
+    expect((await resolveSeoLimits(services, "shu-m")).limits.seo_max_duration_seconds).toBe(3600);
+    expect((await resolveAiKbLimits(services, "shu-m")).unlimited).toEqual(["maxPages", "maxDepth", "jobsPerMonth"]);
   });
 });

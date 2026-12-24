@@ -834,6 +834,17 @@ instead (below).
   `/admin/billing` redirects to `finance?tab=accounts`. Plans, prices and
   Billing settings stay in Plans (`/admin/plans`), whose tabs follow
   `?tab=`; `?tab=assign&workspace=<id>` preselects the workspace to assign.
+  The assign form shows the running plan and the new end, takes a length and
+  an end date, and asks first when the running period is cut or was paid for.
+- **Change trail.** The last tab lists who changed which money setting, with
+  the old and new value of the changed fields (`recordAdminChange`,
+  `server/services/auditLog.ts`): plans (`admin.plan.*`, assign and revoke
+  included), gateways and their credentials (`admin.gateway.updated`,
+  `admin.gateway_credentials.updated`; a credential only says `changed`), the
+  billing settings, card to card and the locks switch, the plan a new
+  workspace starts on (`admin.signup_plan.updated`) and the AI billing's mode,
+  rate and multiplier (`admin.ai_billing.*`). A row that cannot be written
+  never fails the change.
 - **API** (`/api/admin/simple-billing`, `server/routes/adminSimpleBilling.ts`,
   every input checked with zod; client `src/lib/adminSimpleBillingApi.ts`,
   types in `shared/simpleBillingAdmin.ts`): `GET accounts`,

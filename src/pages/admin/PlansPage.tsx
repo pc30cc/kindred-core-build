@@ -2209,7 +2209,7 @@ export default function AdminPlansPage() {
   const [pending, setPending] = useState<
     | { kind: 'deactivate'; plan: AdminPlan }
     | { kind: 'revoke'; sub: AdminSubscription }
-    | { kind: 'assign'; assignment: Assignment; question: string }
+    | { kind: 'assign'; assignment: Assignment; question: string; warnings: string[] }
     | null
   >(null);
   // What the dialog shows: the last action, kept while it animates closed (pending is cleared at once).
@@ -2355,19 +2355,18 @@ export default function AdminPlansPage() {
       interval: assignForm.interval,
       expiresAt: chosenEnd,
     };
-    const reasons = [
+    const warnings = [
       ...(subscriptions === undefined ? [t('admin.plans.assign.unknown')] : []),
       ...(endsEarlier(running, runningIsFree, newEnd) ? [t('admin.plans.assign.confirmEarlier')] : []),
       ...(running?.paid ? [t('admin.plans.assign.confirmPaid')] : []),
     ];
-    if (!reasons.length) return void runAssign(assignment);
+    if (!warnings.length) return void runAssign(assignment);
     const plan = planById.get(assignment.planId);
     const question = [
       ...(running ? [runningText] : []),
       t('admin.plans.assign.confirmNew', { plan: planName(plan, locale), end: dateText(newEnd) }),
-      ...reasons,
     ].join(' ');
-    setPending({ kind: 'assign', assignment, question });
+    setPending({ kind: 'assign', assignment, question, warnings });
   }
 
   async function runAssign(assignment: Assignment) {
@@ -2779,6 +2778,7 @@ export default function AdminPlansPage() {
                 ? confirmShown.question
                 : ''
         }
+        warnings={confirmShown?.kind === 'assign' ? confirmShown.warnings : []}
         destructive
         onConfirm={confirmPending}
       />

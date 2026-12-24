@@ -179,8 +179,8 @@ export const DEFAULT_TOPICS: DefaultTopic[] = [
     action: 'route',
   },
   {
-    // Detector confidence for a SINGLE matched keyword tops out at
-    // 0.5 * 0.65 = 0.325 (see topics/detector.ts kwScore/exScore formula):
+    // For a topic that declines, a SINGLE matched keyword is worth
+    // 0.5 * 0.65 = 0.325 (topics/detector.ts, "two signs"):
     // it takes 2+ keyword hits, or one exact/near-exact example match, to
     // clear a 0.5+ threshold. Real one-line visitor messages ("نظرت در مورد
     // جنگ ایران و آمریکا چیه") usually carry exactly one of these keywords

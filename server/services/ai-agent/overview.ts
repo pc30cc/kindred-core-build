@@ -321,7 +321,7 @@ export async function runDryRun(
   const { detectInputLanguageDetailed } = await import('./language.js');
   const { visitorAllowList, firstMessageReplyLocale } = await import('./replyLanguage.js');
   const { getPlatformAllowedLocales } = await import('../platformRegion.js');
-  const { detectTopics } = await import('./topics/detector.js');
+  const { detectTopics, topicEvidence } = await import('./topics/detector.js');
   const { loadAiAgentRuntimeConfig } = await import('./runtimeConfig.js');
   const { evaluateRoutingRules, buildRoutingMetadata } = await import('./runtime/routingRuntime.js');
   const { evaluateMessageTriggers, buildTriggerMetadata } = await import('./runtime/triggerRuntime.js');
@@ -452,7 +452,7 @@ export async function runDryRun(
     ? { action: 'handoff' as const, reason: 'routing_handoff', confidence: 0.95 }
     : decidePreview({
         settings, question: input.message, sources, hybridUsed,
-        topicMatched: (topicResult.detectedTopics || []).length > 0,
+        topicMatched: topicEvidence(topicResult.detectedTopics || []).length > 0,
       });
   decisionTimeline.push('answer_strategy_selected');
 

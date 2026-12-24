@@ -16,7 +16,7 @@ import { detectInputLanguage } from './language.js';
 import { visitorAllowList } from './replyLanguage.js';
 import { getPlatformAllowedLocales } from '../platformRegion.js';
 import { loadAiAgentRuntimeConfig, type ExtendedInstructions, type GuidanceRule } from './runtimeConfig.js';
-import { detectTopics } from './topics/detector.js';
+import { detectTopics, topicEvidence } from './topics/detector.js';
 import { loadWorkspaceContext, type WorkspaceContext } from './workspaceContext.js';
 
 export function workspacePromptOptions(workspace: {
@@ -72,7 +72,7 @@ export async function loadPromptInputs(
     loadWorkspaceContext(config, workspaceId).catch(() => null),
     getPlatformAllowedLocales(config),
   ]);
-  const topics = detectTopics(message, runtime?.topics || []).detectedTopics;
+  const topics = topicEvidence(detectTopics(message, runtime?.topics || []).detectedTopics);
   return {
     promptOptions: workspacePromptOptions({
       settings, locale, name, pages, runtime, topicSlug: topics[0]?.slug || null,

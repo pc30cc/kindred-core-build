@@ -39,6 +39,8 @@ export interface DetectedTopic {
   matchedExamples: string[];
   action: TopicAction;
   actionJson: Record<string, unknown>;
+  /** A label found by one plain sign ("question", "hello"): it names the turn and changes nothing the visitor gets (topicEvidence). */
+  labelAlone?: boolean;
 }
 
 export interface DetectionResult {

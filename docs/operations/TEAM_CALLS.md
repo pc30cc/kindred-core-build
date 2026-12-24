@@ -255,8 +255,10 @@ uncounted time.
   scene; the VoIP token is uploaded with the device (`voip_token`), without
   needing notification permission; released on sign-out.
 - Every VoIP push is reported to CallKit synchronously, before the
-  completion handler returns. One that is not a valid, unexpired colleague
-  ring for the signed-in user is reported and ended at once.
+  completion handler returns. One that is not a valid colleague ring for the
+  signed-in user is reported and ended at once. A ring lasts 45 s from its
+  arrival by the phone's own clock, never by comparing `expires_at` with it;
+  the server, read at once and every 2 s, ends it sooner.
 - `CallManager` (one, app-wide) owns the CXProvider (video, one call, generic
   handle = call id, recents off, the brand mark as icon), the CXCallController
   for outgoing calls, the polling and the LiveKit room; the call screen is

@@ -81,7 +81,7 @@ export interface InviteEmailInput {
   link: string;
   /** ISO instant; rendered in the recipient locale's calendar. */
   expiresAt?: string | null;
-  /** IANA timezone of the workspace/site; the environment zone when absent. */
+  /** IANA time zone the end is told in (the edition's); the environment zone when absent. */
   timeZone?: string | null;
   /**
    * The Persian calendar: Jalali in the Iranian edition (the default, as
@@ -99,7 +99,8 @@ const CALENDAR_TAG: Record<NotificationLocale, string> = {
 /**
  * Locale-correct expiry wording. The CALENDAR follows the locale (Jalali for
  * Persian in the Iranian edition, Gregorian for Persian in the International
- * one); the CLOCK follows the configured timezone, never the language.
+ * one); the CLOCK follows the configured timezone, never the language. UTC is
+ * nobody's own clock, so an end told in it says so.
  */
 export function formatExpiry(
   locale: unknown,
@@ -117,6 +118,7 @@ export function formatExpiry(
       year: 'numeric', month: 'long', day: 'numeric',
       hour: '2-digit', minute: '2-digit',
       ...(timeZone ? { timeZone } : {}),
+      ...(timeZone === 'UTC' ? { timeZoneName: 'short' as const } : {}),
     }).format(d);
   } catch {
     return d.toISOString();

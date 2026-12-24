@@ -202,6 +202,31 @@ final class EmailReaderTests: XCTestCase {
         XCTAssertEqual(MailCss.scope(css, scope: "m0"), "@font-face{font-family:Brand;src:url(https://x.example/b.woff2)}")
     }
 
+    /// What is read is what is written: nothing done to a rule afterwards may
+    /// change where it ends. Case for case Android's `EmailReaderTest`.
+    func testARuleEndsForTheBrowserWhereItEndedHere() {
+        let hide = ".w-hd{display:none}"
+        // `</` is written with an escape, and a NUL becomes a letter: both can make `url(` another function.
+        XCTAssertEqual(MailCss.scope("a{x:</url(a\")}b{y:\")}\(hide)x{\"}", scope: "m0"), ".m0 \(hide)")
+        XCTAssertEqual(MailCss.scope("a{x:\0url(a\")}b{y:\")}\(hide)x{\"}", scope: "m0"), ".m0 \(hide)")
+        // A hex escape takes the blank after it along: this is `url(` too.
+        XCTAssertEqual(MailCss.scope("a{x:\\75 rl(a\")}\(hide)x{\")}", scope: "m0"), "")
+        XCTAssertEqual(MailCss.scope("a{x:ur\\6c (a\")}\(hide)x{\")}", scope: "m0"), "")
+        // A width goes only when it is the whole declaration.
+        let joined = "a{;min-width:5pxurl(a\")}\(hide)x{\")}"
+        XCTAssertEqual(MailCss.scope(joined, scope: "m0"), ".m0 \(joined)")
+        XCTAssertEqual(MailCss.scope("a{min-width:600px;color:red}", scope: "m0"), ".m0 a{;color:red}")
+        // An escaped blank before the bracket or a comma.
+        XCTAssertEqual(MailCss.scope("@keyframes x\\ {from{top:0}\(hide)}", scope: "m0"), "")
+        XCTAssertEqual(MailCss.scope("p\\ ,td{color:red}p\\ {color:red}", scope: "m0"), ".m0 td{color:red}")
+    }
+
+    /// A popover is drawn above everything on the page, whatever box it stands in.
+    func testAMailBringsNothingTheBrowserDrawsAboveThePage() {
+        XCTAssertEqual(EmailReader.sanitize("<div popover id=p>x</div>", attachments: []), "<div id=\"p\">x</div>")
+        XCTAssertEqual(EmailReader.sanitize("<div POPOVER='hint'>x</div>", attachments: []), "<div>x</div>")
+    }
+
     func testTextOfAMailIsNeverMarkupWhateverStandsBesideIt() {
         // An Arabic number sign joins what follows it into one character.
         XCTAssertEqual(EmailReader.escape("\u{0600}<b>\u{0301}&\u{0600}\""), "\u{0600}&lt;b&gt;\u{0301}&amp;\u{0600}&quot;")

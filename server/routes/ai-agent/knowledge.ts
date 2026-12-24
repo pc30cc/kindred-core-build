@@ -17,6 +17,7 @@ import { routeParam } from '../../lib/routeParams.js';
 import { requireModule } from '../../middleware/featureGating.js';
 import { getSourceHealth, type HealthSourceType } from '../../services/ai-agent/sourceHealth.js';
 import { syncKnowledgeSource, rebuildWorkspaceIndex, getKnowledgeIndexStatus } from '../../services/ai-agent/knowledgeIndex/sync.js';
+import { enqueueKnowledgeBaseCatchup } from '../../services/ai-agent/knowledgeIndex/kbEvents.js';
 import { buildTrainOverview, listChunks, rebuildSingleSource } from '../../services/ai-agent/train.js';
 import { resolveAiAgentDataLimits, countSourceJobsThisMonth } from '../../services/ai-agent/limits.js';
 import { queueWebsiteCrawl, cancelSourceSyncJob, type QueuedWebsiteCrawl } from '../../services/ai-agent/sourceJobs.js';
@@ -336,6 +337,9 @@ knowledgeRouter.post('/knowledge-index/rebuild', async (req: Request, res: Respo
   }
   try {
     const summary = await rebuildWorkspaceIndex(config, workspaceId);
+    // What it could not finish (its budget, a provider that is down) is gone
+    // on with by the worker.
+    if (!summary.ok || summary.embeddingsPending > 0) await enqueueKnowledgeBaseCatchup(config, workspaceId);
     return res.json(summary);
   } catch (err) {
     return res.status(500).json({ error: 'rebuild_failed', details: errorMessage(err) });

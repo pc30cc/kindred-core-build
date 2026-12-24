@@ -17,7 +17,7 @@
  * ── Read-path precedence (NO provider lookup ever happens here) ───────────
  *   1. persisted `visitor_sessions.geo_*`      → authoritative
  *   2. `geo_ip_cache`      (ip_hash keyed, TTL) → canonical cache
- *   3. `visitor_geo_cache` (ip_hash keyed, TTL) → legacy cache
+ *   3. `visitor_geo_cache` (ip_hash keyed, TTL) → earlier versions' cache, no longer written
  *   4. legacy `visitor_sessions.country/city`   → compatibility only
  *   5. unavailable
  *
@@ -29,7 +29,9 @@
  * Caches are keyed on `ip_hash`, so two different visitors only ever share a
  * cache entry when they genuinely share an IP.
  */
+import { createHmac } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
+import { platformSigningSecret } from '../../lib/platformSecret.js';
 import { getServiceClient } from '../../supabase.js';
 import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
 import { maskIp } from '../../utils/clientIp.js';
@@ -115,10 +117,10 @@ export interface IpCacheRow {
 export interface VisitorNetworkIp {
   /** Real address. Non-null ONLY for owner/admin with the plan capability. */
   raw: string | null;
-  /** What the UI may render: raw, masked, hash-anchored placeholder, or ''. */
+  /** What the UI may render: raw, masked, a stable placeholder, or ''. */
   display: string;
-  /** sha256-derived hash. Never exposed when the plan lacks the capability. */
-  hash: string | null;
+  /** Always null: the stored hash stays on the server. The field stays for clients that name it. */
+  hash: null;
   /** true when the plan does not include `contact_ip_visibility`. */
   locked: boolean;
   can_view_raw: boolean;
@@ -148,12 +150,14 @@ export interface VisitorNetworkProfile {
 //   plan lacks `contact_ip_visibility` → nothing at all leaves the server
 //                                        (no raw, no mask, no hash)
 //   entitled + owner/admin             → raw IP when it was persisted,
-//                                        else a stable hash placeholder
+//                                        else a stable placeholder
 //   entitled + any other member        → masked IP ("185.23.xxx.xxx") when raw
-//                                        was persisted, else hash placeholder
+//                                        was persisted, else the placeholder
+//
+// The stored `ip_hash` itself leaves the server for nobody.
 //
 // `store_raw_ip = false` means no raw IP was ever written, so even an owner
-// only ever sees the masked/hash form. Privacy and entitlement are therefore
+// only ever sees the placeholder. Privacy and entitlement are therefore
 // independent gates and both are enforced here, server-side.
 // ────────────────────────────────────────────────────────────────────────────
 
@@ -178,6 +182,7 @@ export async function resolveIpVisibilityPolicy(
       config.supabaseServiceRoleKey,
       workspaceId,
       'contact_ip_visibility',
+      { selfHostBillingUnlimited: config.selfHostBillingUnlimited === true },
     );
     entitled = r.allowed === true;
   } catch {
@@ -186,10 +191,15 @@ export async function resolveIpVisibilityPolicy(
   return { entitled, canViewRaw: entitled && isAdminWorkspaceRole(viewerRole) };
 }
 
-/** Stable, non-reversible placeholder derived from the hash (e.g. "a1b2·c3d4"). */
+/**
+ * Stable placeholder of an address nobody may read (e.g. "a1b2·c3d4"): the
+ * same for the same stored hash, derived from it with the platform's secret so
+ * it is not a part of the hash, whenever that was written.
+ */
 export function hashPlaceholder(ipHash: string | null | undefined): string {
   if (!ipHash) return '—';
-  return `${ipHash.slice(0, 4)}·${ipHash.slice(4, 8)}`;
+  const code = createHmac('sha256', platformSigningSecret()).update(`visitor-ip-placeholder:v1|${ipHash}`).digest('hex');
+  return `${code.slice(0, 4)}·${code.slice(4, 8)}`;
 }
 
 export function buildIpView(
@@ -205,7 +215,7 @@ export function buildIpView(
     return {
       raw,
       display: raw ?? hashPlaceholder(hash),
-      hash,
+      hash: null,
       locked: false,
       can_view_raw: true,
     };
@@ -213,7 +223,7 @@ export function buildIpView(
   return {
     raw: null,
     display: raw ? maskIp(raw) : hashPlaceholder(hash),
-    hash,
+    hash: null,
     locked: false,
     can_view_raw: false,
   };
@@ -449,6 +459,63 @@ export async function resolveNetworkProfile(
 }
 
 /**
+ * The rows of a newest-first read, by the contact (or visitor) they belong to,
+ * reaching EVERY key asked for. The data layer stops a read at
+ * DATABASE_MAX_ROWS (1000) without a word, and a few busy keys can fill that:
+ * each round asks again for the keys no row has come for, and one that brings
+ * no new key is the last. A key's first row is its newest; the older ones may
+ * be cut off.
+ */
+async function newestRowsPerKey<T>(
+  keys: string[],
+  keyOf: (row: T) => string | null | undefined,
+  read: Parameters<typeof selectInChunks>[1],
+  label: string,
+): Promise<Map<string, T[]>> {
+  const out = new Map<string, T[]>();
+  let pending = Array.from(new Set(keys.filter(Boolean)));
+  while (pending.length) {
+    for (const row of await selectInChunks<T>(pending, read, label)) {
+      const key = keyOf(row);
+      if (!key) continue;
+      const rows = out.get(key);
+      if (rows) rows.push(row);
+      else out.set(key, [row]);
+    }
+    const left = pending.filter((key) => !out.has(key));
+    if (left.length === pending.length) break;
+    pending = left;
+  }
+  return out;
+}
+
+/** The newest session of each contact (or visitor); with `withIp`, the newest that carries an ip_hash. */
+async function newestSessionPer(
+  config: ServerConfig,
+  workspaceId: string,
+  column: 'contact_id' | 'visitor_id',
+  keys: string[],
+  opts: { withIp?: boolean } = {},
+): Promise<Map<string, string>> {
+  const sb = getServiceClient(config);
+  const rows = await newestRowsPerKey<{ id: string; contact_id?: string | null; visitor_id?: string | null }>(
+    keys,
+    (row) => row[column],
+    (chunk) => {
+      const sessions = sb
+        .from('visitor_sessions')
+        .select('id, contact_id, visitor_id, last_seen_at')
+        .eq('workspace_id', workspaceId)
+        .in(column, chunk);
+      return (opts.withIp ? sessions.not('ip_hash', 'is', null) : sessions)
+        .order('last_seen_at', { ascending: false });
+    },
+    `visitors.networkProfile newest session per ${column}`,
+  );
+  return new Map(Array.from(rows, ([key, [newest]]) => [key, newest.id]));
+}
+
+/**
  * Batch conversation → canonical network profile.
  *
  * Inbox used to do this client-side (a direct `visitor_sessions` read that
@@ -462,10 +529,9 @@ export async function resolveNetworkProfile(
  * exact session that produced the thread, never the contact's newest one.
  * The contact-level lookup survives ONLY as a compatibility fallback for
  * legacy rows written before the column existed (those carry no session id at
- * all), and it is capped to one batched query.
+ * all), and it is batched.
  *
- * Cost: at most three queries total, independent of the number of
- * conversations on the page.
+ * Cost: a few batched reads, never one per conversation on the page.
  */
 /**
  * Canonical conversation → visitor_session mapping.
@@ -476,7 +542,7 @@ export async function resolveNetworkProfile(
  * `visitor_session_id` first; the contact's newest session ONLY as a legacy
  * compatibility fallback for rows written before that column existed.
  *
- * Cost: at most two queries, independent of the number of conversations.
+ * Cost: a few batched reads, never one per conversation.
  */
 export async function resolveConversationSessionIds(
   config: ServerConfig,
@@ -511,18 +577,7 @@ export async function resolveConversationSessionIds(
     ),
   );
   if (orphanContactIds.length) {
-    const { data: sessions } = await sb
-      .from('visitor_sessions')
-      .select('id, contact_id, last_seen_at')
-      .eq('workspace_id', workspaceId)
-      .in('contact_id', orphanContactIds)
-      .order('last_seen_at', { ascending: false })
-      .limit(500);
-    const latestByContact = new Map<string, string>();
-    for (const s of (sessions ?? []) as Array<{ id: string; contact_id: string | null }>) {
-      if (!s.contact_id || latestByContact.has(s.contact_id)) continue;
-      latestByContact.set(s.contact_id, s.id);
-    }
+    const latestByContact = await newestSessionPer(config, workspaceId, 'contact_id', orphanContactIds);
     for (const c of rows) {
       if (c.visitor_session_id || !c.contact_id) continue;
       const sid = latestByContact.get(c.contact_id);
@@ -599,6 +654,9 @@ export async function resolveContactNetworkProfile(
   return resolveNetworkProfile(config, workspaceId, sessionId, policy);
 }
 
+/** Newest conversations of a contact whose visit is tried: a visit may be gone, its conversation stays. */
+const CONVERSATIONS_TRIED = 5;
+
 /**
  * The session behind a contact that no visitor_session points back to.
  *
@@ -632,16 +690,21 @@ export async function resolveUnlinkedContactSessionIds(
     candidates.set(contactId, list);
   };
 
-  // Plain filters only (no .not/.limit), so every caller's client can answer it;
-  // rows without a session are skipped here.
-  const { data: convos } = await sb
-    .from('conversations')
-    .select('contact_id, visitor_session_id, updated_at')
-    .eq('workspace_id', workspaceId)
-    .in('contact_id', ids)
-    .order('updated_at', { ascending: false });
-  for (const c of (convos ?? []) as Array<{ contact_id: string; visitor_session_id: string | null }>) {
-    if (c.visitor_session_id) add(c.contact_id, c.visitor_session_id);
+  const convos = await newestRowsPerKey<{ contact_id: string; visitor_session_id: string | null }>(
+    ids,
+    (c) => c.contact_id,
+    (chunk) =>
+      sb
+        .from('conversations')
+        .select('contact_id, visitor_session_id, updated_at')
+        .eq('workspace_id', workspaceId)
+        .in('contact_id', chunk)
+        .not('visitor_session_id', 'is', null)
+        .order('updated_at', { ascending: false }),
+    'visitors.networkProfile conversations per contact',
+  );
+  for (const [contactId, list] of convos) {
+    for (const c of list.slice(0, CONVERSATIONS_TRIED)) add(contactId, c.visitor_session_id);
   }
 
   const { data: contactsRaw } = await sb
@@ -657,28 +720,21 @@ export async function resolveUnlinkedContactSessionIds(
     if (typeof v === 'string' && v) visitorOf.set(c.id, v);
   }
   if (visitorOf.size) {
-    const { data: byVisitor } = await sb
-      .from('visitor_sessions')
-      .select('id, visitor_id, last_seen_at')
-      .eq('workspace_id', workspaceId)
-      .in('visitor_id', Array.from(new Set(visitorOf.values())))
-      .order('last_seen_at', { ascending: false });
-    const newestByVisitor = new Map<string, string>();
-    for (const s of (byVisitor ?? []) as Array<{ id: string; visitor_id: string }>) {
-      if (!newestByVisitor.has(s.visitor_id)) newestByVisitor.set(s.visitor_id, s.id);
-    }
+    const newestByVisitor = await newestSessionPer(config, workspaceId, 'visitor_id', Array.from(visitorOf.values()));
     for (const [contactId, visitorId] of visitorOf) add(contactId, newestByVisitor.get(visitorId));
   }
   for (const c of contacts) add(c.id, c.metadata?.session_id);
 
   const all = Array.from(new Set(Array.from(candidates.values()).flat()));
   if (!all.length) return out;
-  const { data: sessions } = await sb
-    .from('visitor_sessions')
-    .select('id')
-    .eq('workspace_id', workspaceId)
-    .in('id', all);
-  const known = new Set(((sessions ?? []) as Array<{ id: string }>).map((s) => s.id));
+  const sessions = await selectInChunks<{ id: string }>(all, (chunk) =>
+    sb
+      .from('visitor_sessions')
+      .select('id')
+      .eq('workspace_id', workspaceId)
+      .in('id', chunk),
+  'visitors.networkProfile sessions on record');
+  const known = new Set(sessions.map((s) => s.id));
   for (const [contactId, list] of candidates) {
     const first = list.find((id) => known.has(id));
     if (first) out.set(contactId, first);
@@ -689,12 +745,11 @@ export async function resolveUnlinkedContactSessionIds(
 /**
  * Batch sibling of {@link resolveContactNetworkProfile} for LIST surfaces
  * (Contacts). Mirrors its "prefer the newest session with an ip_hash, else
- * the newest session at all" preference per contact, but does it with ONE
- * `visitor_sessions` query across every requested contact instead of up to
- * two queries PER contact — same reasoning as resolveConversationSessionIds's
- * in-memory reduction below. The actual geo/IP resolution is delegated
- * entirely to resolveNetworkProfiles, so a Contacts row can never disagree
- * with Inbox/Visitors/Call Center about the same visit.
+ * the newest session at all" preference per contact, but with batched
+ * `visitor_sessions` reads across the requested contacts (newestSessionPer)
+ * instead of up to two queries PER contact. The actual geo/IP resolution is
+ * delegated entirely to resolveNetworkProfiles, so a Contacts row can never
+ * disagree with Inbox/Visitors/Call Center about the same visit.
  */
 export async function resolveContactsNetworkProfiles(
   config: ServerConfig,
@@ -705,29 +760,10 @@ export async function resolveContactsNetworkProfiles(
   const out = new Map<string, VisitorNetworkProfile>();
   const ids = Array.from(new Set(contactIds.filter(Boolean)));
   if (!ids.length) return out;
-  const sb = getServiceClient(config);
 
-  const { data: sessions } = await sb
-    .from('visitor_sessions')
-    .select('id, contact_id, ip_hash, last_seen_at')
-    .eq('workspace_id', workspaceId)
-    .in('contact_id', ids)
-    .order('last_seen_at', { ascending: false });
-
-  // Rows arrive newest-first, so the first time we see a contact_id (with or
-  // without ip_hash) is already its newest / newest-with-ip session.
-  const newestOverall = new Map<string, string>();
-  const newestWithIp = new Map<string, string>();
-  for (const s of (sessions ?? []) as Array<{ id: string; contact_id: string | null; ip_hash: string | null }>) {
-    if (!s.contact_id) continue;
-    if (!newestOverall.has(s.contact_id)) newestOverall.set(s.contact_id, s.id);
-    if (s.ip_hash && !newestWithIp.has(s.contact_id)) newestWithIp.set(s.contact_id, s.id);
-  }
-  const bestSessionByContact = new Map<string, string>();
-  for (const cid of ids) {
-    const best = newestWithIp.get(cid) ?? newestOverall.get(cid);
-    if (best) bestSessionByContact.set(cid, best);
-  }
+  const bestSessionByContact = await newestSessionPer(config, workspaceId, 'contact_id', ids, { withIp: true });
+  const withoutIp = ids.filter((cid) => !bestSessionByContact.has(cid));
+  for (const [cid, sid] of await newestSessionPer(config, workspaceId, 'contact_id', withoutIp)) bestSessionByContact.set(cid, sid);
   // Contacts no session points back to: their conversation's session, or the one on record.
   const unlinked = ids.filter((cid) => !bestSessionByContact.has(cid));
   if (unlinked.length) {

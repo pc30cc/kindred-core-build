@@ -34,6 +34,11 @@
  * storage scope is done+verified — enforced structurally by the state
  * machine order above, not by a best-effort ordering guess.
  *
+ * A person who deletes their OWN account (DELETE /api/account) starts at
+ * purging_user: delete_own_account (317c) writes the job, with requested_by =
+ * user_id, in the transaction that deletes their rows. They own no workspace
+ * and no row is left, so the job removes their files and the CDN's copies.
+ *
  * Claiming, fencing, heartbeat, tickRunning, retry/backoff and
  * multi-worker safety mirror workspaceDeletion/worker.ts exactly — see
  * that module's doc comment for the full rationale, unchanged here.
@@ -332,10 +337,16 @@ async function purgeUser(config: ServerConfig, job: UserDeletionJobRow): Promise
     return;
   }
 
-  const { data, error } = await sb.rpc('admin_delete_user', {
-    _actor_user_id: actorOf(job),
-    _user_id: job.user_id,
-  });
+  // Asked for by the person themselves: delete_own_account (317c) deleted
+  // their rows in the transaction that wrote this job. Only their files were
+  // left to it.
+  const ownDeletion = job.requested_by === job.user_id;
+  const { data, error } = ownDeletion
+    ? { data: null, error: null }
+    : await sb.rpc('admin_delete_user', {
+      _actor_user_id: actorOf(job),
+      _user_id: job.user_id,
+    });
   if (error) {
     // Only a read that worked and found no profile says the purge is done.
     const { data: stillExists, error: readError } = await sb.from('profiles').select('id').eq('id', job.user_id).maybeSingle();

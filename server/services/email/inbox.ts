@@ -127,6 +127,8 @@ interface EmailMessageRow {
   external_message_id: string;
   direction: 'inbound' | 'outbound';
   from_address: string;
+  /** Since migration 383; absent before it. */
+  reply_to_addresses?: unknown;
   to_addresses: unknown;
   cc_addresses: unknown;
   bcc_addresses: unknown;
@@ -144,6 +146,8 @@ export interface EmailMessageView {
   externalMessageId: string;
   direction: 'inbound' | 'outbound';
   fromAddress: string;
+  /** Where the mail asks to be answered (Reply-To); empty when it names nowhere else. */
+  replyToAddresses: unknown;
   toAddresses: unknown;
   ccAddresses: unknown;
   bccAddresses: unknown;
@@ -421,7 +425,8 @@ export async function getThread(
 
   const { data: messages, error: messagesError } = await sb
     .from('email_messages')
-    .select('id, external_message_id, direction, from_address, to_addresses, cc_addresses, bcc_addresses, text_body, html_body, snippet, is_read, delivery_status, delivery_error, sent_at')
+    // Every column, so a database without 383's reply_to_addresses still answers.
+    .select('*')
     .eq('thread_id', threadId)
     .order('sent_at', { ascending: true });
   if (messagesError) throw new EmailInboxError('email_provider_error', messagesError.message);
@@ -447,6 +452,7 @@ export async function getThread(
       externalMessageId: m.external_message_id,
       direction: m.direction,
       fromAddress: m.from_address,
+      replyToAddresses: m.reply_to_addresses ?? [],
       toAddresses: m.to_addresses,
       ccAddresses: m.cc_addresses,
       bccAddresses: m.bcc_addresses,
@@ -758,8 +764,10 @@ export function sanitizeEmailSubject(subject: string): string {
   return String(subject ?? '').replace(/[\r\n\0]+/g, ' ');
 }
 
+/** The answer's subject. A mail without a subject is answered without one. */
 export function subjectWithReplyPrefix(subject: string): string {
   const clean = sanitizeEmailSubject(subject);
+  if (!clean.trim()) return '';
   return /^re:/i.test(clean.trim()) ? clean : `Re: ${clean}`;
 }
 
@@ -896,7 +904,8 @@ export async function composeReply(
           integration_id: integration.id,
           provider: integration.provider,
           external_thread_id: isGmail ? `pending-${messageId}` : messageId,
-          subject,
+          // Null when there is none, as a received mail's is kept.
+          subject: subject.trim() ? subject : null,
           participants: input.to.map((email) => ({ email })),
           last_message_at: sentAt,
           is_read: true,

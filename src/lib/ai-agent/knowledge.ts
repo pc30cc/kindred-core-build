@@ -134,12 +134,16 @@ export interface KnowledgeIndexStatus {
 
 export interface KnowledgeIndexRebuildResult {
   ok: boolean;
+  terminalState?: 'completed' | 'deferred_provider_unavailable' | 'failed';
+  errorCode?: string;
   chunksCreated: number;
   chunksUpdated: number;
   chunksSkipped: number;
   chunksDeleted: number;
   embeddingsGenerated: number;
   embeddingFailures: number;
+  /** Chunks without a vector that a later pass embeds. */
+  embeddingsPending?: number;
   embeddingProvider: string;
   embeddingModel: string;
   embeddingBudget: number;

@@ -1,4 +1,5 @@
 using System.Globalization;
+using Webyar.Core.Config;
 using Webyar.Core.Inbox;
 using Webyar.Core.Localization;
 
@@ -81,7 +82,7 @@ public static class AnalyticsSections
 
     public static string RangeKey(this AnalyticsRange range) => $"waRange{(int)range}";
 
-    /// <summary>YYYY-MM-DD bounds, in UTC as the server counts days.</summary>
+    /// <summary>YYYY-MM-DD bounds, in the brand's zone as the server counts days.</summary>
     public static (string Start, string End) Bounds(this AnalyticsRange range, DateTimeOffset now) => Bounds(range, now, 0);
 
     /// <summary>The same number of days just before, for "compared with the period before".</summary>
@@ -89,7 +90,7 @@ public static class AnalyticsSections
 
     private static (string, string) Bounds(AnalyticsRange range, DateTimeOffset now, int offset)
     {
-        var end = now.UtcDateTime.Date.AddDays(-offset);
+        var end = now.ToOffset(TimeSpan.FromMinutes(Brand.AnalyticsUtcOffsetMinutes)).Date.AddDays(-offset);
         var start = end.AddDays(-((int)range - 1));
         return (Day(start), Day(end));
     }
@@ -130,7 +131,7 @@ public static class AnalyticsFormat
     public static double? Change(double? now, double? before) =>
         now is { } n && before is { } b && b > 0 ? (n - b) / b : null;
 
-    /// <summary>A server day (YYYY-MM-DD), as a UTC date.</summary>
+    /// <summary>A server day (YYYY-MM-DD), as that date at midnight UTC.</summary>
     public static DateTime? ParseDay(string? text) =>
         DateTime.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d)
             ? DateTime.SpecifyKind(d, DateTimeKind.Utc)

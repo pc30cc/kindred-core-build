@@ -18,8 +18,9 @@ import { getServiceClient } from '../../supabase.js';
 import { recordSourceSyncLog } from './sourceSyncLog.js';
 import {
   claimNextSourceSyncJob, completeSourceSyncJob, failSourceSyncJob,
-  cancelSourceSyncJob, renewSourceSyncJobLease, type SourceSyncJob,
+  cancelSourceSyncJob, renewSourceSyncJobLease, releaseStrandedSources, type SourceSyncJob,
 } from './sourceJobs.js';
+import { ANSWERING_SOURCE_STATUSES } from './sourcePolicy.js';
 import { resolveAiAgentDataLimits } from './limits.js';
 import { crawlWebsiteSource } from './crawler/crawlWebsiteSource.js';
 import { normalizeHost, DEFAULT_INCLUDE, DEFAULT_EXCLUDE } from './crawler/urlRules.js';
@@ -36,6 +37,10 @@ function clampInt(v: string | undefined, def: number, min: number, max: number):
   if (!Number.isFinite(n)) return def;
   return Math.min(max, Math.max(min, n));
 }
+
+/** How often an idle worker looks for sources a stopped one left syncing. */
+const STRANDED_CHECK_MS = 5 * 60_000;
+let strandedCheckedAt = 0;
 
 let started = false;
 let stopping = false;
@@ -104,13 +109,23 @@ export async function processOne(
   const job = await claimNextSourceSyncJob(config, {
     workerId: WORKER_ID, lockTtlSeconds: LOCK_TTL_SECONDS, jobTypes: opts.jobTypes,
   });
-  if (!job) return { processed: false };
+  if (!job) {
+    if (Date.now() - strandedCheckedAt >= STRANDED_CHECK_MS) {
+      strandedCheckedAt = Date.now();
+      await releaseStrandedSources(config);
+    }
+    return { processed: false };
+  }
   console.log('[ai-kb worker] source job claimed', { workerId: WORKER_ID, jobId: job.id, workspaceId: job.workspace_id, sourceId: job.source_id });
   const stopHeartbeat = startLeaseHeartbeat(config, job.id);
   try {
     await runJob(config, job);
     return { processed: true };
   } catch (e: unknown) {
+    if (e instanceof SyncStopped) {
+      await endStoppedSync(config, job, e.reason);
+      return { processed: true };
+    }
     const msg = (e instanceof Error && e.message) || 'worker_error';
     console.warn('[ai-kb worker] source job failed', { jobId: job.id, error: msg });
     const r = await failSourceSyncJob(config, { jobId: job.id, error: msg, retryable: true, workerId: WORKER_ID });
@@ -152,6 +167,61 @@ export function startLeaseHeartbeat(
   return () => clearInterval(timer);
 }
 
+type StopReason = 'source_deleted' | 'source_paused' | 'job_not_held';
+
+/** A sync ended by what happened to its source or its job, not by a failure. */
+class SyncStopped extends Error {
+  constructor(readonly reason: StopReason) { super(reason); }
+}
+
+/**
+ * Why this website sync must not go on, or null: its source was paused or
+ * deleted, or its job was cancelled or taken over by another worker. A row
+ * that cannot be read stops nothing.
+ */
+async function syncStopReason(config: ServerConfig, job: SourceSyncJob): Promise<StopReason | null> {
+  const sb = getServiceClient(config);
+  const [source, held] = await Promise.all([
+    sb.from('ai_data_sources').select('status').eq('id', job.source_id).maybeSingle(),
+    sb.from('ai_source_sync_jobs').select('status, locked_by').eq('id', job.id).maybeSingle(),
+  ]);
+  if (source.error || held.error) return null;
+  const status = (source.data as { status: string } | null)?.status;
+  if (!status || status === 'deleted') return 'source_deleted';
+  if (status === 'paused') return 'source_paused';
+  const row = held.data as { status: string; locked_by: string | null } | null;
+  return row?.status === 'running' && row.locked_by === WORKER_ID ? null : 'job_not_held';
+}
+
+/**
+ * How a sync ends whose write found no source to answer for: as its owner put
+ * the source. When that cannot be told (it was resumed since, or the read
+ * failed) nothing is retired and the job is tried again.
+ */
+async function sourceNotWritten(config: ServerConfig, job: SourceSyncJob): Promise<Error> {
+  const reason = await syncStopReason(config, job);
+  return reason ? new SyncStopped(reason) : new Error('source_status_changed');
+}
+
+/**
+ * Leaves a source as its owner put it: what the sync wrote after a pause or a
+ * delete goes the way of the source's other chunks, and the job is cancelled.
+ * A job this worker no longer holds is left to the one that does, or to the
+ * cancel that ended it.
+ */
+async function endStoppedSync(config: ServerConfig, job: SourceSyncJob, reason: StopReason): Promise<void> {
+  console.log('[ai-kb worker] source job stopped', { jobId: job.id, sourceId: job.source_id, reason });
+  if (reason === 'job_not_held') return;
+  const sb = getServiceClient(config);
+  const chunks = sb.from('ai_knowledge_chunks')
+    .update({ status: reason === 'source_paused' ? 'stale' : 'deleted' })
+    .eq('workspace_id', job.workspace_id)
+    .eq('source_type', 'web_page')
+    .like('source_id', `${job.source_id}:%`);
+  await (reason === 'source_paused' ? chunks.eq('status', 'active') : chunks.neq('status', 'deleted'));
+  await cancelSourceSyncJob(config, { jobId: job.id });
+}
+
 async function runJob(config: ServerConfig, job: SourceSyncJob): Promise<void> {
   // Dispatch by job_type. file_ingest jobs do parse+index; legacy jobs crawl.
   if (job.job_type === 'file_ingest') {
@@ -166,8 +236,9 @@ async function runJob(config: ServerConfig, job: SourceSyncJob): Promise<void> {
     .eq('id', job.source_id)
     .maybeSingle();
   if (!source) throw new Error('source_not_found');
-  if (source.status === 'deleted') throw new Error('source_deleted');
   if (source.workspace_id !== job.workspace_id) throw new Error('workspace_mismatch');
+  if (source.status === 'deleted') throw new SyncStopped('source_deleted');
+  if (source.status === 'paused') throw new SyncStopped('source_paused');
 
   // Resolve workspace registered domain (must exist for any website crawl).
   const { data: domainRow } = await sb
@@ -187,7 +258,13 @@ async function runJob(config: ServerConfig, job: SourceSyncJob): Promise<void> {
   const maxPages = Math.max(1, Math.min(source.max_pages || 50, limits.ai_kb_max_pages));
   const maxDepth = Math.max(1, Math.min(source.crawl_depth || 2, limits.ai_kb_max_depth));
 
-  await sb.from('ai_data_sources').update({ status: 'syncing', last_error: null }).eq('id', source.id);
+  // last_error stays until the sync succeeds: a cancel must find it as it was.
+  const { data: begun, error: beginError } = await sb.from('ai_data_sources')
+    .update({ status: 'syncing' })
+    .eq('id', source.id).in('status', [...ANSWERING_SOURCE_STATUSES])
+    .select('id').maybeSingle();
+  if (beginError) throw new Error(beginError.message);
+  if (!begun) throw await sourceNotWritten(config, job);
   await recordSourceSyncLog(config, {
     workspaceId: job.workspace_id,
     sourceId: source.id,
@@ -210,25 +287,35 @@ async function runJob(config: ServerConfig, job: SourceSyncJob): Promise<void> {
     maxDepth,
     workerId: WORKER_ID,
     jobId: job.id,
+    stopReason: () => syncStopReason(config, job),
   });
+  const stopped = await syncStopReason(config, job);
+  if (stopped) throw new SyncStopped(stopped);
 
-  const fatal = summary.pages_fetched === 0 && summary.errors.length > 0;
-  const newStatus = fatal ? 'failed' : 'active';
-  await sb.from('ai_data_sources').update({
-    status: newStatus,
-    last_synced_at: new Date().toISOString(),
-    pages_found: summary.pages_seen,
-    chunks_created: summary.chunks_created,
-    embedded_chunks: summary.embedded_chunks,
-    last_warning: summary.warnings[0] || null,
-    last_error: fatal ? (summary.errors[0] || 'crawl_failed') : null,
-  }).eq('id', source.id);
+  // Nothing could be read, or the AI credit ended before the site did: the
+  // sync did not succeed, and what is known of the site stays in use.
+  const failure = summary.billing_denied ? 'ai_billing_denied'
+    : summary.pages_fetched === 0 && summary.errors.length > 0 ? summary.errors[0]
+    : null;
+  if (!failure) {
+    const { data: settled, error: settleError } = await sb.from('ai_data_sources').update({
+      status: 'active',
+      last_synced_at: new Date().toISOString(),
+      pages_found: summary.pages_seen,
+      chunks_created: summary.chunks_created,
+      embedded_chunks: summary.embedded_chunks,
+      last_warning: summary.warnings[0] || null,
+      last_error: null,
+    }).eq('id', source.id).in('status', [...ANSWERING_SOURCE_STATUSES]).select('id').maybeSingle();
+    if (settleError) throw new Error(settleError.message);
+    if (!settled) throw await sourceNotWritten(config, job);
+  }
 
   await recordSourceSyncLog(config, {
     workspaceId: job.workspace_id,
     sourceId: source.id,
-    status: fatal ? 'failed' : 'completed',
-    message: fatal ? `Crawl failed: ${summary.errors[0] || 'unknown'}` : 'Sync completed',
+    status: failure ? 'failed' : 'completed',
+    message: failure ? `Crawl failed: ${summary.billing_denied ? summary.errors[summary.errors.length - 1] : failure}` : 'Sync completed',
     pagesFound: summary.pages_seen,
     chunksCreated: summary.chunks_created,
     embeddedChunks: summary.embedded_chunks,
@@ -242,6 +329,14 @@ async function runJob(config: ServerConfig, job: SourceSyncJob): Promise<void> {
       pages_failed: summary.pages_failed,
     },
   }, sb);
+
+  if (failure) {
+    // Lets the source go too, with the error (sourceJobs.ts). Not retried on
+    // its own: neither a site that is down nor the credit is back in seconds.
+    await failSourceSyncJob(config, { jobId: job.id, error: failure, retryable: false, workerId: WORKER_ID });
+    console.warn('[ai-kb worker] source job failed', { jobId: job.id, sourceId: source.id, error: failure });
+    return;
+  }
 
   const compRes = await completeSourceSyncJob(config, {
     jobId: job.id,

@@ -70,10 +70,10 @@ vi.mock('../../../server/services/storage/userScopes.js', () => ({
 
 type Row = Record<string, unknown>;
 const db: Record<string, Row[]> = {};
+/** Tables whose reads answer an error. */
+const failingTables = new Set<string>();
 const rpcCalls: Array<{ fn: string; args: unknown }> = [];
 const fromCalls: string[] = [];
-/** Tables whose single-row reads fail. */
-const failingReads = new Set<string>();
 let rpcHandlers: Record<string, (args: unknown) => { data?: unknown; error?: { message: string } | null }> = {};
 
 /**
@@ -124,8 +124,8 @@ function makeBuilder(table: string) {
       return builder;
     },
     then(resolve: (v: { data: unknown; error: { message: string } | null }) => void) {
-      if (single && failingReads.has(table)) {
-        resolve({ data: null, error: { message: 'connection reset' } });
+      if (failingTables.has(table)) {
+        resolve({ data: null, error: { message: `${table} unreadable` } });
         return;
       }
       let matched = rows.filter((r) => filters.every((f) => f(r)));
@@ -224,9 +224,9 @@ afterAll(() => {
 
 beforeEach(async () => {
   for (const key of Object.keys(db)) delete db[key];
+  failingTables.clear();
   rpcCalls.length = 0;
   fromCalls.length = 0;
-  failingReads.clear();
   rpcHandlers = {};
   // Fifth corrective pass, P0 #1: hasActiveOwnerWriteLeases() now calls the
   // has_active_owner_write_leases RPC (DB-time-authoritative, grace-extended
@@ -639,13 +639,33 @@ describe('purging_user (via a single tick) — multi-provider storage_scopes cle
     expect(currentJobRow().status).toBe('completed');
   });
 
-  it('does not call the account gone when the check itself failed: it retries', async () => {
-    const job = baseJob({ status: 'purging_user' });
+  // delete_own_account (317c) writes this job when a person deletes their own
+  // account: their rows went in that transaction.
+  it('a job the person asked for themselves removes their files and purges the CDN, with no rows left to delete', async () => {
+    const job = baseJob({ status: 'purging_user', requested_by: USER_A, user_email: null });
+    db.user_deletion_jobs = [job as unknown as Row];
+    db.profiles = [];
+    rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
+    runScopeCleanupTickMock.mockResolvedValueOnce({ kind: 'advance' });
+    purgeOwnerFromCdnMock.mockClear();
+
+    workerMod.startUserDeletionWorker({} as never);
+    await flush();
+
+    expect(runScopeCleanupTickMock.mock.lastCall?.[0].prefix).toBe(`users/${USER_A}/`);
+    expect(rpcCalls.filter((c) => c.fn === 'admin_delete_user')).toHaveLength(0);
+    expect(purgeOwnerFromCdnMock).toHaveBeenCalledWith(expect.anything(), `users/${USER_A}/`);
+    expect(currentJobRow().status).toBe('completed');
+  });
+
+  it('a purge that failed is not taken for done when the profile cannot be read', async () => {
+    const job = baseJob({ status: 'purging_user', attempt_count: 0 });
     db.user_deletion_jobs = [job as unknown as Row];
     db.profiles = [{ id: USER_A }];
-    failingReads.add('profiles');
+    failingTables.add('profiles');
     rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
-    rpcHandlers.admin_delete_user = () => ({ data: null, error: { message: 'connection reset' } });
+    rpcHandlers.admin_delete_user = () => ({ data: null, error: { message: 'statement timeout' } });
+    runScopeCleanupTickMock.mockResolvedValueOnce({ kind: 'advance' });
 
     workerMod.startUserDeletionWorker({} as never);
     await flush();
@@ -667,6 +687,20 @@ describe('purging_user (via a single tick) — multi-provider storage_scopes cle
       await flush();
       expect(rpcCalls.find((c) => c.fn === fn)?.args).toMatchObject({ _actor_user_id: 'admin-2' });
     }
+  });
+
+  it('a deletion the person asked for themselves stays theirs when an admin retries it: only files are left to it', async () => {
+    const job = baseJob({ status: 'purging_user', requested_by: USER_A, retried_by: 'admin-2', user_email: null });
+    db.user_deletion_jobs = [job as unknown as Row];
+    db.profiles = [];
+    rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
+    runScopeCleanupTickMock.mockResolvedValueOnce({ kind: 'advance' });
+
+    workerMod.startUserDeletionWorker({} as never);
+    await flush();
+
+    expect(rpcCalls.filter((c) => c.fn === 'admin_delete_user')).toHaveLength(0);
+    expect(currentJobRow().status).toBe('completed');
   });
 
   it('real failure: admin_delete_user errors and the profile still exists — retries with backoff, not a terminal failure', async () => {

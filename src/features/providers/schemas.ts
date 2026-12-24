@@ -1963,7 +1963,7 @@ export const PROVIDER_SCHEMAS: Record<string, ProviderTypeSchema> = {
   },
   captcha: {
     type: 'captcha', label: 'Captcha / Abuse', icon: 'ShieldAlert',
-    description: 'Bot protection and abuse prevention',
+    description: 'Bot protection and abuse prevention. Not used yet: no page shows a captcha.',
     vendors: captchaVendors, allowWorkspaceOverride: false,
   },
   cdn: {

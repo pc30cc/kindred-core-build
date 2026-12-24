@@ -28,6 +28,8 @@ const ROWS = [
   { external_id: '11', canonical_url: NOVA },
   { external_id: '17', canonical_url: POWERBANK },
 ];
+/** In the index, but older than the slice of it that is loaded for repairs. */
+const OLDER = [{ external_id: '550', canonical_url: 'https://p.webyar.ai/product/p-550/' }];
 
 let connection: { id: string; workspace_id: string; store_id: string; provider_type: string } | null = { id: CONN, workspace_id: WS, store_id: STORE, provider_type: 'woocommerce' };
 const seen = { exactLookups: 0, catalogueLoads: 0 };
@@ -35,25 +37,25 @@ const seen = { exactLookups: 0, catalogueLoads: 0 };
 function fakeClient() {
   type Result = { data: unknown; error: null };
   interface Builder {
-    _in: string[] | null;
+    _in: string[] | null; _col: string;
     select: () => Builder; eq: () => Builder; is: () => Builder; not: () => Builder; order: () => Builder; limit: () => Builder;
     in: (col: string, values: string[]) => Builder;
     then: (resolve: (r: Result) => unknown) => unknown;
   }
   const make = () => {
     const b: Builder = {
-      _in: null as string[] | null,
+      _in: null as string[] | null, _col: '',
       select: () => b,
       eq: () => b,
       is: () => b,
       not: () => b,
       order: () => b,
       limit: () => b,
-      in: (_col: string, values: string[]) => { b._in = values; return b; },
+      in: (col: string, values: string[]) => { b._in = values; b._col = col; return b; },
       then: (resolve) => {
         if (b._in) {
           seen.exactLookups += 1;
-          return resolve({ data: ROWS.filter((r) => b._in!.includes(r.canonical_url)).map((r) => ({ canonical_url: r.canonical_url })), error: null });
+          return resolve({ data: [...ROWS, ...OLDER].filter((r) => b._in!.includes(r[b._col as 'canonical_url' | 'external_id'])), error: null });
         }
         seen.catalogueLoads += 1;
         return resolve({ data: ROWS, error: null });
@@ -71,10 +73,10 @@ vi.mock('../../../server/services/commerce/gateway.js', () => ({
   resolveConversationConnection: async () => connection,
 }));
 
-const { verifyStoreLinks } = await import('../../../server/services/ai-agent/commerce-tools/answerLinks.js');
+const { verifyStoreLinks, repairCommerceLinks } = await import('../../../server/services/ai-agent/commerce-tools/answerLinks.js');
 
 const CONFIG = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k' } as unknown as Parameters<typeof verifyStoreLinks>[0];
-const verify = (text: string) => verifyStoreLinks(CONFIG, WS, text);
+const verify = (text: string, opts: Parameters<typeof verifyStoreLinks>[3] = {}) => verifyStoreLinks(CONFIG, WS, text, opts);
 
 beforeEach(() => {
   connection = { id: CONN, workspace_id: WS, store_id: STORE, provider_type: 'woocommerce' };
@@ -176,5 +178,29 @@ describe('links that are not the shop’s', () => {
 
     expect(await verify(answer)).toBe(answer);
     expect(seen.exactLookups + seen.catalogueLoads).toBe(0);
+  });
+});
+
+describe('a link that is right stays right', () => {
+  it('a product the loaded slice does not hold, by its id or its own address', async () => {
+    expect(await verify('ببینید: https://p.webyar.ai/?p=550')).toBe('ببینید: https://p.webyar.ai/product/p-550/');
+    expect(await verify('https://p.webyar.ai/product/p-550/ و https://p.webyar.ai/?p=11'))
+      .toBe(`https://p.webyar.ai/product/p-550/ و ${NOVA}`);
+  });
+
+  it('a link this turn’s tools gave, not in the index yet', async () => {
+    const text = 'https://p.webyar.ai/?p=999';
+    expect(await verify(text, { allowedUrls: [text] })).toBe(text);
+  });
+
+  it('a page of the shop’s site that is no product, when the model was given it', async () => {
+    const text = 'شرایط ارسال: https://p.webyar.ai/shipping-policy.';
+    const knownPages = ['https://p.webyar.ai/shipping-policy/', null];
+    expect(await verify(text, { knownPages })).toBe(text);
+    expect(seen).toEqual({ exactLookups: 0, catalogueLoads: 0 });
+    expect(await verify(`${text} https://p.webyar.ai/product/nova-12`, { knownPages })).toBe(`${text} `);
+    expect(repairCommerceLinks(text, [NOVA], knownPages)).toBe(text);
+    connection!.provider_type = 'opencart';
+    expect(await verify(text, { knownPages, allowedUrls: [NOVA] })).toBe(text);
   });
 });

@@ -278,7 +278,7 @@ export default function SettingsNotificationsPage() {
   // permission that means nothing inside a native app.
   const isNativeShell = notificationPlatform() === 'mobile';
 
-  const { data, isLoading, isError, error } = useQuery({
+  const { data, isLoading, isError, isFetching, refetch } = useQuery({
     queryKey: ['notification-prefs'],
     queryFn: fetchNotificationPrefs,
   });
@@ -338,20 +338,24 @@ export default function SettingsNotificationsPage() {
     );
   }, [mutation.isPending, savingKey, t]);
 
+  // Only when there is nothing to show: a later read that fails leaves the form.
+  if (isError && !prefs) {
+    return (
+      <Card role="alert" className="flex flex-wrap items-center gap-3 border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive">
+        {t('notifications.loadFailed')}
+        <Button variant="outline" size="sm" disabled={isFetching} onClick={() => void refetch()}>
+          {t('common.retry')}
+        </Button>
+      </Card>
+    );
+  }
+
   if (isLoading || !prefs) {
     return (
       <div className="space-y-5">
         <SkeletonCard lines={4} />
         <SkeletonCard lines={4} />
       </div>
-    );
-  }
-
-  if (isError) {
-    return (
-      <Card className="border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive">
-        {(error as Error)?.message || t('notifications.loadFailed')}
-      </Card>
     );
   }
 

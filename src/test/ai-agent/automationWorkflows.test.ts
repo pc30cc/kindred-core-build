@@ -86,6 +86,8 @@ describe('C15 — Workflows: evaluateWorkflows() (pure)', () => {
 // ─── executeMatchedWorkflows: safe execution / stop-AI / handoff / blocked ───
 let fakeSb: ReturnType<typeof makeFakeSupabase>;
 const insertAiMessageCalls: any[] = [];
+let insertFails = false;
+let commitFails = false;
 const markNeedsHumanCalls: any[] = [];
 const markHandoffRequestedCalls: any[] = [];
 
@@ -93,6 +95,7 @@ vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeSb }
 vi.mock('../../../server/services/ai-agent/responder.js', () => ({
   insertAiMessage: async (_config: any, input: any) => {
     insertAiMessageCalls.push(input);
+    if (insertFails) return { id: null, error: 'insert failed' };
     return { id: `msg-${insertAiMessageCalls.length}` };
   },
   deriveAgentDisplay: (settings: any) => ({ agentName: settings.agent_name || 'AI Assistant', agentLogoUrl: null }),
@@ -110,6 +113,7 @@ vi.mock('../../../server/services/ai-agent/handoffState.js', async (importOrigin
     // these suites keep asserting on handoff side effects.
     commitNeedsHuman: async (_config: any, input: any) => {
       markNeedsHumanCalls.push(input);
+      if (commitFails) return { ok: false, routingDeferred: false };
       return { ok: true, routingDeferred: false };
     },
     routeAfterHandoff: async () => {},
@@ -140,9 +144,11 @@ function execCtx(overrides: Record<string, any> = {}) {
 
 beforeEach(() => {
   insertAiMessageCalls.length = 0;
+  insertFails = false;
+  commitFails = false;
   markNeedsHumanCalls.length = 0;
   markHandoffRequestedCalls.length = 0;
-  fakeSb = makeFakeSupabase({ conversations: [{ id: 'conv-1', metadata: {} }] });
+  fakeSb = makeFakeSupabase({ conversations: [{ id: 'conv-1', workspace_id: 'ws-1', metadata: {} }] });
 });
 
 describe('C15 — Workflows: executeMatchedWorkflows() (real IO, mocked at true boundaries)', () => {
@@ -190,5 +196,86 @@ describe('C15 — Workflows: executeMatchedWorkflows() (real IO, mocked at true 
     const exec = await executeMatchedWorkflows(execCtx(), matchResult, evalCtx({ runtimeConfig: { workflows: [wf] } }));
     expect(insertAiMessageCalls).toHaveLength(0);
     expect(exec.handoffExecuted).toBe(true); // still reported true (already in handoff state)
+  });
+});
+
+describe('a step that could not be done is not reported as done', () => {
+  const run = async (steps: unknown[]) => {
+    const ctx = evalCtx({ runtimeConfig: { workflows: [workflow({ steps_json: steps })] } });
+    return executeMatchedWorkflows(execCtx(), evaluateWorkflows(ctx, 'visitor_first_message'), ctx);
+  };
+  const conversation = () => fakeSb.__store.conversations[0];
+  /** The next writes to conversations answer an error, or run `before` first. */
+  const onConversations = (wrap: (builder: ReturnType<typeof fakeSb.from>) => unknown) => {
+    const from = fakeSb.from;
+    fakeSb.from = ((table: string) => (table === 'conversations' ? wrap(from(table)) : from(table))) as typeof from;
+  };
+  const failing = { data: null, error: { message: 'database is away' } };
+  const failingBuilder = () => {
+    const b: object = new Proxy({}, { get: (_t, k) => (k === 'then' ? (done: (r: typeof failing) => unknown) => done(failing) : k === 'maybeSingle' ? async () => failing : () => b) });
+    return b;
+  };
+
+  it('a handoff that was not saved leaves the chat with the AI, and may run again', async () => {
+    commitFails = true;
+    const exec = await run([{ type: 'handoff' }]);
+    expect(exec).toMatchObject({ handoffExecuted: false, stopAi: false, executedActions: [], executedDedupKeys: [] });
+    expect(exec.skippedActions[0].reason).toBe('handoff_commit_failed');
+    expect(insertAiMessageCalls).toHaveLength(0);
+  });
+
+  it('a question that was not saved does not stop the AI', async () => {
+    insertFails = true;
+    const exec = await run([{ type: 'ask_question', message: 'Which plan?' }]);
+    expect(exec).toMatchObject({ stopAi: false, executedActions: [], executedDedupKeys: [] });
+    expect(exec.skippedActions[0].reason).toBe('send_message_failed');
+  });
+
+  it('a priority that was not saved', async () => {
+    onConversations(failingBuilder);
+    const exec = await run([{ type: 'mark_priority', priority: 'urgent' }]);
+    expect(exec).toMatchObject({ priorityUpdated: false, executedActions: [] });
+    expect(exec.skippedActions[0].reason).toBe('mark_priority_failed');
+  });
+
+  it('tags that could not be read are not replaced', async () => {
+    conversation().tags = ['old'];
+    onConversations(failingBuilder);
+    const exec = await run([{ type: 'add_tag', tag: 'vip' }]);
+    expect(exec.executedActions).toEqual([]);
+    expect(conversation().tags).toEqual(['old']);
+  });
+
+  it('a tag somebody adds at the same moment is kept', async () => {
+    conversation().tags = ['old'];
+    let raced = false;
+    onConversations((b) => {
+      const update = b.update;
+      b.update = (patch: Record<string, unknown>) => {
+        if (patch.tags && !raced) { raced = true; conversation().tags = ['old', 'operator']; }
+        return update(patch);
+      };
+      return b;
+    });
+    const exec = await run([{ type: 'add_tag', tag: 'vip' }]);
+    expect(exec.executedActions).toHaveLength(1);
+    expect(conversation().tags).toEqual(['old', 'operator', 'vip']);
+  });
+
+  it('remembering the run touches only its own keys', async () => {
+    onConversations((b) => {
+      const read = b.maybeSingle;
+      b.maybeSingle = async () => {
+        const r = await read();
+        const copy = r.data ? { data: JSON.parse(JSON.stringify(r.data)), error: null } : r;
+        // The widget writes keys of its own right after the read.
+        conversation().metadata = { ...conversation().metadata, routing_department: 'd1', visitor_id: 'v1' };
+        return copy;
+      };
+      return b;
+    });
+    const exec = await run([{ type: 'send_message', message: 'hello' }]);
+    expect(exec.executedDedupKeys).toHaveLength(1);
+    expect(conversation().metadata).toMatchObject({ routing_department: 'd1', visitor_id: 'v1', ai_workflow_executed_keys: exec.executedDedupKeys });
   });
 });

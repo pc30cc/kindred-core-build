@@ -71,14 +71,26 @@ export function isLearnedQnaSourceAllowed(row: LearnedQnaEligibilityRow, workspa
   return row.workspace_id === workspaceId && row.status === 'approved';
 }
 
-/** ai_data_sources (source_type='file'): workspace-scoped, active, and actually a file row. */
+/**
+ * The statuses in which a file or a website answers from what it has. Its
+ * chunks carry their own status, so a source that is being synced, or whose
+ * last sync failed, goes on with what earlier syncs learned; one that is
+ * 'paused' or 'deleted' says nothing.
+ */
+export const ANSWERING_SOURCE_STATUSES = ['active', 'syncing', 'failed'] as const;
+
+export function isAnsweringSourceStatus(status: string | null | undefined): boolean {
+  return (ANSWERING_SOURCE_STATUSES as readonly string[]).includes(status || '');
+}
+
+/** ai_data_sources (source_type='file'): workspace-scoped, neither paused nor deleted, and actually a file row. */
 export function isFileSourceAllowed(row: DataSourceEligibilityRow, workspaceId: string): boolean {
-  return row.workspace_id === workspaceId && row.status === 'active' && row.source_type === 'file';
+  return row.workspace_id === workspaceId && isAnsweringSourceStatus(row.status) && row.source_type === 'file';
 }
 
 /** ai_data_sources (source_type='website'), the parent row for web_page chunks. */
 export function isWebsiteSourceAllowed(row: DataSourceEligibilityRow, workspaceId: string): boolean {
-  return row.workspace_id === workspaceId && row.status === 'active' && row.source_type === 'website';
+  return row.workspace_id === workspaceId && isAnsweringSourceStatus(row.status) && row.source_type === 'website';
 }
 
 /**

@@ -43,6 +43,7 @@ private actor MailServer: EmailAPI {
         self.changes = changes
         if let next = changes.historyId { historyId = next }
     }
+    func set(mailboxes: [EmailMailbox]) { self.mailboxes = mailboxes }
     func set(pageSize: Int) { self.pageSize = pageSize }
     func failList(_ error: APIError?) { listFailure = error }
     func failWrites(_ error: APIError?) { writeFailure = error }
@@ -201,11 +202,49 @@ final class EmailInboxModelTests: XCTestCase {
 
     func testNoMailboxConnectedIsASetupStepNotAFailure() async {
         let server = MailServer()
+        await server.set(mailboxes: [])
         await server.failList(.server(status: 409, message: "email_not_connected"))
         let model = EmailInboxModel(api: server)
         await model.bind("w1")
         XCTAssertTrue(model.notConnected)
         XCTAssertEqual(model.state, .loaded([]))
+    }
+
+    /// With none connected the server's list is an empty page, not a refusal.
+    func testWithNoMailboxTheSetupStepIsShownAndTheMailOnceThereIsOne() async {
+        let server = MailServer()
+        let mailboxes = await server.mailboxes
+        await server.set(mailboxes: [])
+        let model = EmailInboxModel(api: server)
+        await model.bind("w1")
+        XCTAssertTrue(model.notConnected)
+        XCTAssertEqual(model.state, .loaded([]))
+        await model.refresh()
+        XCTAssertTrue(model.notConnected)
+        XCTAssertFalse(model.refreshing)
+
+        // Connected on the web, and back in the app.
+        await server.set(mailboxes: mailboxes)
+        await server.set(threads: [thread("t1")])
+        await model.refreshMailboxes()
+        XCTAssertFalse(model.notConnected)
+        XCTAssertEqual(model.provider, "gmail")
+        XCTAssertEqual(model.state.threads?.map(\.id), ["t1"])
+
+        // Disconnected: nothing read from it stays.
+        await server.set(mailboxes: [])
+        await model.refreshMailboxes()
+        XCTAssertTrue(model.notConnected)
+        XCTAssertEqual(model.state, .loaded([]))
+    }
+
+    func testAFilterThatCannotBeReadKeepsNoneOfTheLastViewsRows() async {
+        let (model, server) = await bound([thread("t1", unread: true), thread("t2", minutesAgo: 5)])
+        await server.failList(.server(status: 500, message: nil))
+        await model.selectFilter(.unread)
+        guard case .failed = model.state else { return XCTFail("\(model.state)") }
+        await model.load(showSkeleton: false, keepTail: true)
+        XCTAssertEqual(model.state.threads?.map(\.id), ["t1"])
     }
 
     func testAFailureIsSaid() async {
@@ -439,6 +478,17 @@ final class EmailComposeModelTests: XCTestCase {
             .reply, thread: thread("t1", people: ["shop@acme.com", "Deniz <deniz@x.com>"]), messages: sentOnly, mailbox: "shop@acme.com", language: .en
         )
         XCTAssertEqual(prefill.to, ["deniz@x.com"])
+    }
+
+    /// The server names only the sender of a thread nobody has answered.
+    func testAThreadNobodyHasAnsweredIsFollowedUpWithWhoeverItWentTo() {
+        let sentOnly = [mail("m1", from: "shop@acme.com", to: ["Deniz <deniz@x.com>", "shop@acme.com"], cc: ["ali@x.com"], outbound: true)]
+        let ours = thread("t1", people: ["shop@acme.com"])
+        let reply = EmailComposeModel.prefill(.reply, thread: ours, messages: sentOnly, mailbox: "shop@acme.com", language: .en)
+        XCTAssertEqual(reply.to, ["deniz@x.com"])
+        let all = EmailComposeModel.prefill(.replyAll, thread: ours, messages: sentOnly, mailbox: "shop@acme.com", language: .en)
+        XCTAssertEqual(all.to, ["deniz@x.com"])
+        XCTAssertEqual(all.cc, ["ali@x.com"])
     }
 
     func testForwardIsANewThreadWithTheMailUnderneath() {

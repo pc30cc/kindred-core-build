@@ -101,8 +101,8 @@ let claimResponseOverride: RpcResponse | null = null;
 let renewResponseOverride: RpcResponse | null = null;
 let adminDeleteResponse: RpcResponse = { data: null, error: null };
 let claimTokenCounter = 0;
-/** Tables whose single-row reads fail. */
-const failingReads = new Set<string>();
+/** Tables whose single-row reads answer an error. */
+const failingTables = new Set<string>();
 
 /**
  * `.from('workspace_deletion_jobs').update(patch).eq('id', x).eq('lease_token', y).select('id')`
@@ -138,7 +138,7 @@ function makeBuilder(table: string) {
         },
         limit: (_n: number) => chain,
         maybeSingle: async () => {
-          if (failingReads.has(table)) return { data: null, error: { message: 'connection reset' } };
+          if (failingTables.has(table)) return { data: null, error: { message: `${table} unreadable` } };
           const matched = rows.filter((r) => filters.every((f) => f(r)));
           return { data: matched[0] ?? null, error: null };
         },
@@ -270,6 +270,7 @@ function currentJobRow(): Row {
 
 beforeEach(() => {
   for (const key of Object.keys(db)) delete db[key];
+  failingTables.clear();
   resolveOwnerCdnMock.mockClear();
   purgeOwnerFromCdnMock.mockClear();
   runScopeCleanupTickMock.mockReset();
@@ -283,7 +284,6 @@ beforeEach(() => {
   renewResponseOverride = null;
   adminDeleteResponse = { data: null, error: null };
   claimTokenCounter = 0;
-  failingReads.clear();
 });
 
 function callSessionRow(overrides: Partial<Row> = {}): Row {
@@ -890,6 +890,18 @@ describe('runDbCleanup', () => {
     expect(row.error_message).toMatch(/not authorized/);
   });
 
+  it('retries when the RPC errors and the workspace cannot be read: a failed read never means it is gone', async () => {
+    adminDeleteResponse = { data: null, error: { message: 'statement timeout' } };
+    db.workspace_deletion_jobs = [baseJob({ status: 'db_cleanup', attempt_count: 1 })];
+    db.workspaces = [{ id: WS_A }];
+    failingTables.add('workspaces');
+
+    await runDbCleanup({} as never, baseJob({ status: 'db_cleanup', attempt_count: 1 }));
+
+    expect(currentJobRow()).toMatchObject({ status: 'db_cleanup', attempt_count: 2 });
+    expect(purgeOwnerFromCdnMock).not.toHaveBeenCalled();
+  });
+
   it('terminally fails when the RPC errors, the workspace row still exists, and attempt_count is already exhausted', async () => {
     adminDeleteResponse = { data: null, error: { message: 'not authorized' } };
     db.workspace_deletion_jobs = [baseJob({ status: 'db_cleanup', attempt_count: 4 })];
@@ -911,19 +923,6 @@ describe('runDbCleanup', () => {
 
     const row = currentJobRow();
     expect(row.status).toBe('completed');
-  });
-
-  it('does not call the workspace gone when the check itself failed: it retries', async () => {
-    adminDeleteResponse = { data: null, error: { message: 'connection reset' } };
-    failingReads.add('workspaces');
-    db.workspace_deletion_jobs = [baseJob({ status: 'db_cleanup' })];
-    db.workspaces = [{ id: WS_A }];
-
-    await runDbCleanup({} as never, baseJob({ status: 'db_cleanup' }));
-
-    expect(currentJobRow().status).toBe('db_cleanup');
-    expect(currentJobRow().attempt_count).toBe(1);
-    expect(purgeOwnerFromCdnMock).not.toHaveBeenCalled();
   });
 
   it('acts for the admin who retried the job', async () => {

@@ -263,7 +263,10 @@ async function tickPerformanceAudit(config: ReturnType<typeof loadConfig>, sb: R
     const failed = await failJob(config, { jobId, errorMessage: message, errorCategory: category, retryable, workerId: WORKER_ID });
     if (!ownedFailure(failed)) return;
     await sb.from('seo_performance_audits').update({ status: 'failed', error_message: message.slice(0, 1000), error_category: category, finished_at: new Date().toISOString() }).eq('job_id', jobId).in('status', ['queued', 'running', 'processing']);
-    await sb.from('seo_performance_results').update({ status: 'unavailable' }).eq('audit_id', (audit as SeoPerformanceAuditRow).id).eq('status', 'pending');
+    // A job that is queued again still has these pages to audit.
+    if (failed.finalStatus !== 'queued') {
+      await sb.from('seo_performance_results').update({ status: 'unavailable' }).eq('audit_id', (audit as SeoPerformanceAuditRow).id).eq('status', 'pending');
+    }
   }
 }
 
@@ -319,7 +322,7 @@ async function tickExplorerCompetitorScan(config: ReturnType<typeof loadConfig>,
 }
 
 /** One poll of the SEO queue. Resolves true when a job was claimed. */
-async function tick(config: ReturnType<typeof loadConfig>): Promise<boolean> {
+export async function tick(config: ReturnType<typeof loadConfig>): Promise<boolean> {
   if (shuttingDown) return false;
   // Every slot busy: counts as work, so the poll does not back off meanwhile.
   if (inFlight >= MAX_CONCURRENT_JOBS) return true;

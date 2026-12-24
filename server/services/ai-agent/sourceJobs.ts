@@ -12,6 +12,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { countSourceJobsThisMonth, resolveAiAgentDataLimits } from './limits.js';
+import { ANSWERING_SOURCE_STATUSES } from './sourcePolicy.js';
 
 export type SourceJobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
 
@@ -38,6 +39,71 @@ export interface SourceSyncJob {
 
 /** The queue place a job has unless it is given another (the column's default). */
 const DEFAULT_PRIORITY = 100;
+
+type ServiceClient = ReturnType<typeof getServiceClient>;
+interface EndedJob { source_id: string; workspace_id: string }
+
+/**
+ * A job that ended without success lets its source go, in the same step.
+ * After a failure the source is 'active' when it had synced before (its
+ * chunks answer on, sourcePolicy.ts), else 'failed'; last_error says why.
+ * After a cancel it is what it was: last_error is kept while a sync runs, so
+ * it still tells. A source paused or deleted meanwhile stays so, and one
+ * with another job queued or running is that job's.
+ */
+async function releaseSource(sb: ServiceClient, job: EndedJob, end: { error: string } | 'cancelled'): Promise<void> {
+  const { data: live, error: liveError } = await sb
+    .from('ai_source_sync_jobs').select('id')
+    .eq('source_id', job.source_id).in('status', ['queued', 'running']).limit(1);
+  if (liveError || live?.length) return;
+  const { data } = await sb
+    .from('ai_data_sources').select('source_type, last_synced_at, last_error, metadata')
+    .eq('id', job.source_id).eq('workspace_id', job.workspace_id).maybeSingle();
+  const source = data as {
+    source_type: string; last_synced_at: string | null; last_error: string | null; metadata: Record<string, unknown> | null;
+  } | null;
+  if (!source) return;
+  const isFile = source.source_type === 'file';
+  // A new website waits as 'active'; a new file has nothing until its first sync.
+  const lastError = end === 'cancelled'
+    ? source.last_error ?? (isFile && !source.last_synced_at ? 'sync_cancelled' : null)
+    : end.error.slice(0, 1000);
+  await sb.from('ai_data_sources').update({
+    status: source.last_synced_at || !lastError ? 'active' : 'failed',
+    last_error: lastError,
+    // The files page waits on its own copy of the job's status.
+    ...(isFile ? { metadata: { ...(source.metadata || {}), job_status: end === 'cancelled' ? 'cancelled' : 'failed' } } : {}),
+  })
+    .eq('id', job.source_id).eq('workspace_id', job.workspace_id)
+    .in('status', end === 'cancelled' ? ['syncing'] : [...ANSWERING_SOURCE_STATUSES]);
+}
+
+/** How long a source may be 'syncing' with no job before it is let go: longer than an upload takes to queue its job. */
+const STRANDED_AFTER_MS = 15 * 60_000;
+
+/**
+ * Lets go the sources that are 'syncing' with no job behind them: the worker
+ * stopped between the job's end and its source's, or the job was never
+ * queued. The worker looks now and then while it has nothing to do.
+ */
+export async function releaseStrandedSources(config: ServerConfig): Promise<void> {
+  const sb = getServiceClient(config);
+  const { data: stranded } = await sb
+    .from('ai_data_sources').select('id, workspace_id')
+    .eq('status', 'syncing')
+    .lt('updated_at', new Date(Date.now() - STRANDED_AFTER_MS).toISOString())
+    .order('updated_at', { ascending: true })
+    .limit(200);
+  for (const source of (stranded || []) as Array<{ id: string; workspace_id: string }>) {
+    const { data } = await sb
+      .from('ai_source_sync_jobs').select('status, last_error')
+      .eq('source_id', source.id)
+      .order('created_at', { ascending: false }).limit(1).maybeSingle();
+    const last = data as { status: string; last_error: string | null } | null;
+    await releaseSource(sb, { source_id: source.id, workspace_id: source.workspace_id },
+      last?.status === 'cancelled' ? 'cancelled' : { error: last?.last_error || 'sync_interrupted' });
+  }
+}
 
 export async function enqueueSourceSyncJob(
   config: ServerConfig,
@@ -173,11 +239,12 @@ export async function claimNextSourceSyncJob(
   if (!cand) return null;
   if (cand.attempts >= cand.max_attempts) {
     // Burn the row out so we don't keep looping.
-    await sb.from('ai_source_sync_jobs').update({
+    const { data: burnt } = await sb.from('ai_source_sync_jobs').update({
       status: 'failed',
       finished_at: nowIso,
       last_error: 'max_attempts_exceeded',
-    }).eq('id', cand.id).in('status', ['queued', 'running']);
+    }).eq('id', cand.id).in('status', ['queued', 'running']).select('source_id, workspace_id').maybeSingle();
+    if (burnt) await releaseSource(sb, burnt as EndedJob, { error: 'max_attempts_exceeded' });
     return null;
   }
 
@@ -276,8 +343,12 @@ export async function failSourceSyncJob(
   q = args.workerId
     ? q.eq('status', 'running').eq('locked_by', args.workerId)
     : q.in('status', ['running', 'queued']);
-  const { data: updated } = await q.select('id, status').maybeSingle();
-  if (updated) return { updated: true, finalStatus: (updated as { status: string }).status };
+  const { data } = await q.select('id, status, source_id, workspace_id').maybeSingle();
+  const updated = data as ({ status: string } & EndedJob) | null;
+  if (updated) {
+    if (updated.status === 'failed') await releaseSource(sb, updated, { error: args.error || 'unknown_error' });
+    return { updated: true, finalStatus: updated.status };
+  }
   const { data: cur } = await sb
     .from('ai_source_sync_jobs').select('status').eq('id', args.jobId).maybeSingle();
   return { updated: false, finalStatus: (cur as { status?: string } | null)?.status };
@@ -288,8 +359,9 @@ export async function cancelSourceSyncJob(
   args: { jobId: string },
 ): Promise<void> {
   const sb = getServiceClient(config);
-  await sb.from('ai_source_sync_jobs').update({
+  const { data } = await sb.from('ai_source_sync_jobs').update({
     status: 'cancelled',
     finished_at: new Date().toISOString(),
-  }).eq('id', args.jobId).in('status', ['queued', 'running']);
+  }).eq('id', args.jobId).in('status', ['queued', 'running']).select('source_id, workspace_id').maybeSingle();
+  if (data) await releaseSource(sb, data as EndedJob, 'cancelled');
 }

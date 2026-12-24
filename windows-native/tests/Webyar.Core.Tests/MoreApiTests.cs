@@ -51,6 +51,14 @@ public class MoreApiTests
     }
 
     [Fact]
+    public async Task A_mail_without_a_subject_is_sent_with_an_empty_one()
+    {
+        var (api, http) = Make((_, _) => (HttpStatusCode.OK, "{}"));
+        await api.SendEmailAsync("w1", null, ["a@b.c"], string.Empty, "hello", "req-1");
+        Assert.Contains("\"subject\":\"\"", http.Requests[0].Body);
+    }
+
+    [Fact]
     public async Task Members_notes_and_colleagues_decode()
     {
         var (api, http) = Make((req, _) => req.RequestUri!.AbsolutePath switch

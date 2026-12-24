@@ -12,6 +12,8 @@
  *   - /yahoo/outbound-result never turns a 'sent' reply into 'failed';
  *   - /yahoo/upsert-thread-message keeps a spam-folder message only when it
  *     answers one of the mailbox's threads;
+ *   - a stored mail keeps where it asks to be answered (383), and a database
+ *     without that column still stores and shows the mail;
  *   - /mail/outbound-attachment serves only a file of that very message.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
@@ -250,6 +252,30 @@ suite('289f — Email Inbox replies queued once, with their files checked (real 
     });
     expect(answer.json).toMatchObject({ thread_id: ours.thread_id, is_new_message: true });
     expect(await q(`SELECT 1 FROM public.email_messages WHERE external_message_id = '<spam-1@spam.test>'`)).toHaveLength(0);
+  });
+
+  it('keeps where a mail asks to be answered, and works without the column (383)', async () => {
+    const receive = async (id: string) => {
+      const res = await post('/yahoo/upsert-thread-message', {
+        integration_id: integration, workspace_id: ws, subject: 'Contact form',
+        message: { external_message_id: id, from_address: 'forms@site.test', reply_to_addresses: ['sara@example.test'], text_body: 'hi', sent_at: new Date().toISOString() },
+      });
+      expect(res.json).toMatchObject({ is_new_message: true });
+      const { messages } = await inbox.getThread(config, ws, String(res.json!.thread_id), 'yahoo');
+      expect(messages).toHaveLength(1);
+      return messages[0];
+    };
+    expect(await receive('<form-1@site.test>')).toMatchObject({ fromAddress: 'forms@site.test', replyToAddresses: [{ email: 'sara@example.test' }] });
+
+    await q(`ALTER TABLE public.email_messages DROP COLUMN reply_to_addresses`);
+    try {
+      expect(await receive('<form-2@site.test>')).toMatchObject({ fromAddress: 'forms@site.test', replyToAddresses: [] });
+    } finally {
+      const sql = readFileSync(resolve(process.cwd(), 'database/migrations/383_email_message_reply_to.sql'), 'utf8');
+      await applyMigrationSql(chain.db, sql);
+      await applyMigrationSql(chain.db, sql);
+    }
+    expect(await receive('<form-3@site.test>')).toMatchObject({ replyToAddresses: [{ email: 'sara@example.test' }] });
   });
 
   it('the spam folder has a watermark of its own on the poll loop', async () => {

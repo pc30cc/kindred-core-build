@@ -15,6 +15,7 @@ import { articleToTelegramText } from '../../../server/services/channels/telegra
 import { sanitizeCommerceText } from '../../../server/services/commerce/sanitize.js';
 import { kbReadingMinutes, kbSnippet } from '../../../server/services/knowledge-base/widgetSuggest.js';
 import { sanitizeSmartText } from '../../../server/services/widget/smartEngagement.js';
+import { sanitizeSmartText as previewSmartText } from '../../lib/widget/smartRules';
 import { botHtmlToPlainText, botHtmlToWhatsAppText } from '../../../shared/channels/botProviders.js';
 import { ARTICLE, MARKDOWN_ARTICLE, expectQuickUpTo, full } from './fixtures.js';
 
@@ -57,6 +58,11 @@ describe('ordinary articles and shop texts', () => {
     expect(kbSnippet('<b>کوتاه</b>  است', ['x'])).toBe('کوتاه است');
     expect(kbReadingMinutes(`<p>${'word '.repeat(450)}</p>`)).toBe(2);
     expect(sanitizeSmartText('سلام <b>دوست</b> <script>x</script>< style >y</ style > من')).toBe('سلام دوست  من');
+    // The panel's preview takes out what the server does.
+    for (const text of [
+      'سلام <b>دوست</b> <script>x</script>< style >y</ style > من', 'سایز 5 < 6 و 7 > 3', 'a <img src=x onerror=y> b', 'x onclick = y javascript:z\0',
+      '<script>never closed', '< / script > <', 'a\n<style\n>p{}</style\n>b', 'x'.repeat(900),
+    ]) expect(previewSmartText(text)).toBe(sanitizeSmartText(text));
   });
 });
 
@@ -77,6 +83,7 @@ describe('the largest text, whatever it holds', () => {
     ['a snippet', 500_000, (text) => kbSnippet(text, ['سلام']), ARTICLE_PIECES],
     ['a shop text', 512 * 1024, (text) => sanitizeCommerceText(text, 200), SHOP_PIECES],
     ['a smart action', 500_000, (text) => sanitizeSmartText(text), SMART_PIECES],
+    ['a smart action in the panel', 500_000, previewSmartText, SMART_PIECES],
   ])('%s, %i characters', async (_name, size, read, pieces) => {
     for (const piece of pieces) await expectQuickUpTo(size, (part) => full(piece, part), read, piece);
   }, 60_000);

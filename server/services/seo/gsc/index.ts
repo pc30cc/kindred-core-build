@@ -6,7 +6,8 @@
  * per-workspace OAuth connection instead of a platform-singleton API key.
  *
  * Storage:
- *   - `seo_gsc_oauth_states`   short-lived CSRF token for the consent flow.
+ *   - `seo_gsc_oauth_states`   short-lived, single-use token of a consent, bound
+ *                              to the member and workspace it was started for.
  *   - `seo_gsc_connections`    one Google account link per workspace. The
  *                              refresh token is stored as an AES-256-GCM
  *                              envelope (server/lib/pluginCrypto.ts) — the
@@ -31,12 +32,25 @@ import { buildGoogleAuthUrl, createGoogleAdapter, type GoogleAdapter, type Googl
 import {
   GscError,
   type GscConnectionInfo,
+  type GscErrorCode,
   type GscPropertyInfo,
   type GscSearchAnalyticsQuery,
   type GscSearchAnalyticsResult,
 } from './types.js';
 
 const OAUTH_STATE_TTL_MS = 15 * 60 * 1000;
+
+/** How long a stored Search Analytics result stays at least; longer when the plan refreshes less often. */
+const QUERY_CACHE_KEEP_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * Failures that pass on their own. They fail the call that met them and are
+ * never written on the connection: the grant is still good, and a connection
+ * that reads as broken asks the owner to go through Google's consent again.
+ */
+const PASSING_FAILURES: ReadonlySet<string> = new Set<GscErrorCode>([
+  'gsc_timeout', 'gsc_network_error', 'gsc_rate_limited', 'gsc_provider_error',
+]);
 
 export function isGscPlatformConfigured(): boolean {
   return getGoogleOAuthConfig() !== null;
@@ -76,37 +90,68 @@ export async function startGscOAuth(
   return { url: buildGoogleAuthUrl(cfg, token) };
 }
 
-export interface OAuthCallbackResult {
-  workspaceId: string;
+interface OAuthStateRow {
+  workspace_id: string;
+  initiated_by: string | null;
+  consumed_at: string | null;
+  expires_at: string;
 }
 
-/** Handles Google's redirect back. Fails closed on any state mismatch/expiry/reuse. */
-export async function handleGscOAuthCallback(
-  config: ServerConfig,
-  code: string,
-  state: string,
-): Promise<OAuthCallbackResult> {
-  const sb = getServiceClient(config);
-  const { data: stateRow, error: stateError } = await sb
+async function loadOAuthState(config: ServerConfig, state: string): Promise<OAuthStateRow | null> {
+  if (!state) return null;
+  const { data, error } = await getServiceClient(config)
     .from('seo_gsc_oauth_states')
-    .select('token, workspace_id, initiated_by, consumed_at, expires_at')
+    .select('workspace_id, initiated_by, consumed_at, expires_at')
     .eq('token', state)
     .maybeSingle();
-  if (stateError || !stateRow) throw new GscError('gsc_invalid_state');
-  if (stateRow.consumed_at) throw new GscError('gsc_invalid_state');
-  if (new Date(stateRow.expires_at as string).getTime() < Date.now()) throw new GscError('gsc_invalid_state');
+  return error ? null : (data as OAuthStateRow | null);
+}
 
-  // Consume atomically-enough: mark used before doing anything else, so a
-  // retried/duplicated callback can never replay the same code twice.
+function isUsable(row: OAuthStateRow): boolean {
+  return !row.consumed_at && new Date(row.expires_at).getTime() >= Date.now();
+}
+
+/**
+ * The workspace a consent was started for, and whether its state can still be
+ * finished; null for an unknown state. It connects nothing: it tells the
+ * callback which workspace's page the browser goes back to.
+ */
+export async function readGscOAuthState(
+  config: ServerConfig,
+  state: string,
+): Promise<{ workspaceId: string; usable: boolean } | null> {
+  const row = await loadOAuthState(config, state);
+  return row && { workspaceId: row.workspace_id, usable: isUsable(row) };
+}
+
+/**
+ * Finishes a Search Console connect with the code Google handed back. A
+ * consent belongs to the member who started it and to the workspace it was
+ * started for: the state is used up only by that member, signed in, in that
+ * workspace. Fails closed on any other state (unknown, used, expired).
+ */
+export async function completeGscOAuth(
+  config: ServerConfig,
+  workspaceId: string,
+  userId: string,
+  code: string,
+  state: string,
+): Promise<void> {
+  const row = await loadOAuthState(config, state);
+  if (!row || !isUsable(row) || !userId || row.initiated_by !== userId || row.workspace_id !== workspaceId) {
+    throw new GscError('gsc_invalid_state');
+  }
+
+  const sb = getServiceClient(config);
+  // Mark used before doing anything else, so a retried or duplicated
+  // completion can never replay the same code twice.
   const { error: consumeError, count } = await sb
     .from('seo_gsc_oauth_states')
     .update({ consumed_at: new Date().toISOString() }, { count: 'exact' })
     .eq('token', state)
+    .eq('initiated_by', userId)
     .is('consumed_at', null);
   if (consumeError || !count) throw new GscError('gsc_invalid_state');
-
-  const workspaceId = stateRow.workspace_id as string;
-  const initiatedBy = stateRow.initiated_by as string;
 
   const ga = adapter();
   const tokens = await ga.exchangeCodeForTokens(code);
@@ -138,7 +183,7 @@ export async function handleGscOAuthCallback(
       refresh_token_envelope: envelope,
       status: 'active',
       last_error: null,
-      connected_by: initiatedBy,
+      connected_by: userId,
       updated_at: new Date().toISOString(),
     },
     { onConflict: 'workspace_id' },
@@ -146,7 +191,6 @@ export async function handleGscOAuthCallback(
   if (upsertError) throw new GscError('gsc_provider_error');
 
   accessTokenCache.delete(workspaceId);
-  return { workspaceId };
 }
 
 // ─── Connection status / disconnect ────────────────────────────────────
@@ -174,11 +218,15 @@ async function loadConnectionRow(config: ServerConfig, workspaceId: string): Pro
 export async function getConnectionInfo(config: ServerConfig, workspaceId: string): Promise<GscConnectionInfo> {
   const row = await loadConnectionRow(config, workspaceId);
   if (!row) return { connected: false, googleAccountEmail: null, status: null, lastError: null, connectedAt: null };
+  // A row marked for a failure that has passed (they used to be stored) is a
+  // working connection: its next call refreshes the token and clears the mark.
+  const passed = row.status === 'error' && PASSING_FAILURES.has(row.last_error || '');
+  const status = passed ? 'active' : row.status;
   return {
-    connected: row.status === 'active',
+    connected: status === 'active',
     googleAccountEmail: row.google_account_email,
-    status: row.status,
-    lastError: row.last_error,
+    status,
+    lastError: passed ? null : row.last_error,
     connectedAt: row.created_at,
   };
 }
@@ -230,7 +278,6 @@ async function getAccessToken(config: ServerConfig, workspaceId: string, row: St
     }
     return tokens.accessToken;
   } catch (err) {
-    const sb = getServiceClient(config);
     const revoked = err instanceof GscError && err.code === 'gsc_token_revoked';
     // Every user-facing "authentication failed" toast on an ALREADY-connected
     // workspace traces back to this one refresh call — logging it here (code
@@ -238,7 +285,8 @@ async function getAccessToken(config: ServerConfig, workspaceId: string, row: St
     // never the refresh token itself) is what makes that debuggable instead
     // of guesswork from the generic error a browser sees.
     console.error(`[gsc] token refresh failed for workspace ${workspaceId}: ${err instanceof GscError ? err.code : `unknown_error (${(err as Error)?.message || 'no message'})`}`);
-    await sb
+    if (err instanceof GscError && PASSING_FAILURES.has(err.code)) throw err;
+    await getServiceClient(config)
       .from('seo_gsc_connections')
       .update({
         status: revoked ? 'revoked' : 'error',
@@ -261,9 +309,9 @@ async function resolveActiveConnection(config: ServerConfig, workspaceId: string
   // closed without retrying is correct.
   //
   // `error` is NOT the same kind of terminal state: getAccessToken sets it
-  // on ANY refresh failure, including a platform misconfiguration (e.g. a
-  // wrong GOOGLE_OAUTH_CLIENT_SECRET) that an operator may have since
-  // fixed, or a transient network blip. Short-circuiting here without
+  // when Google refuses the client or the stored token cannot be read, e.g. a
+  // platform misconfiguration (a wrong GOOGLE_OAUTH_CLIENT_SECRET) that an
+  // operator may have since fixed. Short-circuiting here without
   // retrying used to permanently brick the connection — a stale `error`
   // status from one bad attempt kept every future call failing with the
   // exact same code forever, even after the real cause was fixed, with no
@@ -398,9 +446,10 @@ export async function querySearchAnalytics(
   const queryHash = normalizedQueryHash(query);
   const sb = getServiceClient(config);
 
+  const { limits } = await resolveGscLimits(config, workspaceId);
+  const ttlMs = Math.max(1, limits.seo_gsc_sync_frequency_hours) * 60 * 60 * 1000;
+
   if (!opts.forceRefresh) {
-    const { limits } = await resolveGscLimits(config, workspaceId);
-    const ttlMs = Math.max(1, limits.seo_gsc_sync_frequency_hours) * 60 * 60 * 1000;
     const { data: cachedRow } = await sb
       .from('seo_gsc_query_cache')
       .select('rows, response_aggregation_type, fetched_at')
@@ -427,7 +476,7 @@ export async function querySearchAnalytics(
   });
 
   const fetchedAt = new Date().toISOString();
-  await sb.from('seo_gsc_query_cache').upsert(
+  const { error: cacheError } = await sb.from('seo_gsc_query_cache').upsert(
     {
       property_id: propertyId,
       query_hash: queryHash,
@@ -438,6 +487,16 @@ export async function querySearchAnalytics(
     },
     { onConflict: 'property_id,query_hash' },
   );
+  // The pages' date window moves every day, so yesterday's results are never
+  // asked for again: those too old to be served leave with each new one.
+  const { error: pruneError } = await sb
+    .from('seo_gsc_query_cache')
+    .delete()
+    .eq('property_id', propertyId)
+    .lt('fetched_at', new Date(Date.now() - Math.max(QUERY_CACHE_KEEP_MS, ttlMs)).toISOString());
+  if (cacheError || pruneError) {
+    console.error(`[gsc] query cache of property ${propertyId} not updated: ${(cacheError || pruneError)?.message}`);
+  }
 
   return { rows: result.rows, responseAggregationType: result.responseAggregationType, cached: false, fetchedAt };
 }

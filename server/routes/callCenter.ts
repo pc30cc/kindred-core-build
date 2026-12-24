@@ -802,7 +802,8 @@ callCenterRouter.get('/calls/:id', async (req, res) => {
   // The call's story for operators: not the server's own bookkeeping (LiveKit's room and
   // participant events, stored as lk.*, whom the router picked, the assignment every accept also records).
   const timeline = (events || []).filter((e) => !isInternalCallEvent((e as { event_type?: string | null }).event_type));
-  res.json({ call, events: timeline, rating: rating || null });
+  // `server_time`: the console counts the call's time from `connected_at` on the operator's own clock.
+  res.json({ call, events: timeline, rating: rating || null, server_time: new Date().toISOString() });
 });
 
 /** Events the server records for itself and operators never need to read. */

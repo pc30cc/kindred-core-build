@@ -462,6 +462,8 @@ export interface CallSession {
   /** The site the widget ran on (the request's Origin); `page_url` is linked only on it. */
   origin?: string | null;
   created_at: string;
+  /** When the visitor was first in the call. Not on every projection. */
+  connected_at?: string | null;
   ended_at: string | null;
   duration_seconds: number | null;
   end_reason: string | null;
@@ -678,6 +680,8 @@ export const callCenterApi = {
       call: CallSession;
       events: CallEvent[];
       rating: { rating: number; comment: string | null; created_at: string } | null;
+      /** The server's time of the answer (absent from an older backend). */
+      server_time?: string;
     }>(
       `/api/call-center/calls/${callId}?workspaceId=${encodeURIComponent(workspaceId)}`,
     ),

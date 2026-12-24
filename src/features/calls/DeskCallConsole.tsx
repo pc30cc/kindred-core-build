@@ -32,7 +32,7 @@ function endedReasonOf(call: { state: string; end_reason?: string | null } | und
 export function DeskCallConsole({ call, onToken, onOver, onAttention }: DeskCallConsoleProps) {
   const { workspaceId, callId } = call;
   const qc = useQueryClient();
-  const { data: detail } = useCallCenterCall(workspaceId, callId);
+  const { data: detail, dataUpdatedAt } = useCallCenterCall(workspaceId, callId);
   const { data: settings } = useCallCenterSettings(workspaceId);
   const row = detail?.call;
   const isOn = !!row && ['active', 'ringing', 'connecting'].includes(row.state);
@@ -40,6 +40,9 @@ export function DeskCallConsole({ call, onToken, onOver, onAttention }: DeskCall
   const transferEnabled = (settings as { platform?: { call_transfer_enabled?: boolean } } | undefined)
     ?.platform?.call_transfer_enabled !== false;
   const endedReason = endedReasonOf(row);
+  // The server's time of it, on this computer's clock (which may be off).
+  const ahead = detail?.server_time && dataUpdatedAt ? dataUpdatedAt - Date.parse(detail.server_time) : 0;
+  const connectedAt = row?.connected_at ? Date.parse(row.connected_at) + ahead : null;
 
   // Faster status sync while on a call.
   useEffect(() => {
@@ -88,6 +91,7 @@ export function DeskCallConsole({ call, onToken, onOver, onAttention }: DeskCall
       connect={call.connect}
       token={call.token}
       visitorName={row ? row.visitor_name || row.visitor_email || row.visitor_phone || null : call.visitorName}
+      connectedAt={connectedAt}
       onEnd={end}
       onReconnect={reconnect}
       externalEndedReason={endedReason}

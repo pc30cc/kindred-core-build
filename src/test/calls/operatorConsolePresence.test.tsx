@@ -74,7 +74,7 @@ const moved = vi.fn();
 const onReconnect = vi.fn(async () => ({ token: 'token-2', connect }));
 
 beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { cleanup(); vi.useRealTimers(); lk.rooms = []; lk.already = []; lk.refused = {}; lk.opening = null; lk.published = []; lk.captured = []; lk.turned = []; callType = 'audio'; ending = async () => {}; closed.mockClear(); asks.mockClear(); moved.mockClear(); onReconnect.mockClear(); });
+afterEach(() => { cleanup(); sessionStorage.clear(); vi.useRealTimers(); lk.rooms = []; lk.already = []; lk.refused = {}; lk.opening = null; lk.published = []; lk.captured = []; lk.turned = []; callType = 'audio'; ending = async () => {}; closed.mockClear(); asks.mockClear(); moved.mockClear(); onReconnect.mockClear(); });
 
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const room = () => lk.rooms[lk.rooms.length - 1] as FakeRoom;

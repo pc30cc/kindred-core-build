@@ -199,7 +199,7 @@ export function useUpdateWidgetPlatformSettings() {
       } catch {
         throw new Error(`Unexpected response (HTTP ${res.status}). Body: ${raw.slice(0, 160)}`);
       }
-      if (!res.ok) throw new Error(json?.error || `Update failed: ${res.status}`);
+      if (!res.ok) throw Object.assign(new Error(json?.error || `Update failed: ${res.status}`), { status: res.status, body: json });
       return json?.settings;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: QUERY_KEY }),

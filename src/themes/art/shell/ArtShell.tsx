@@ -7,6 +7,7 @@ import DegradedModeBanner from '@/components/realtime/DegradedModeBanner';
 import { MobileBottomNav } from '@/components/layout/MobileBottomNav';
 import { PlanStatusBanner } from '@/components/layout/PlanStatusBanner';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { ToastsBelow } from '@/components/ui/toast-place';
 import { ArtHeader } from './ArtHeader';
 import { ArtContextBar } from './ArtContextBar';
 import { ArtDrawer } from './ArtDrawer';
@@ -143,6 +144,7 @@ export function ArtShell({
             holds it under the top menu. Beside the side menu every tab is a
             view in the menu (or the strip above), so the slot stays hidden. */}
         {sideLayout && <div id="topbar-page-slot" hidden />}
+        <ToastsBelow />
         <DegradedModeBanner />
 
         <div data-shell="frame" className="relative flex min-h-0 flex-1 flex-col">

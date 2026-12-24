@@ -292,8 +292,8 @@ export default function ContactDetailPage() {
           size="sm"
         />
         <div className="min-w-0 flex-1">
-          <h1 className="text-sm font-semibold text-foreground truncate leading-tight">{getDisplayName(contact, t, networkProfile?.geo, locale)}</h1>
-          <p className="text-[11px] text-muted-foreground truncate" data-latin-digits="">
+          <h1 dir="auto" className="text-sm font-semibold text-foreground truncate leading-tight">{getDisplayName(contact, t, networkProfile?.geo, locale)}</h1>
+          <p dir="auto" className="text-[11px] text-muted-foreground truncate" data-latin-digits="">
             {[company, contact.email, contact.phone].filter(Boolean).join(' · ') || '—'}
           </p>
         </div>
@@ -474,7 +474,7 @@ export default function ContactDetailPage() {
                                 onClick={() => navigate(`/${wsSlug}/inbox?c=${conv.id}`)}
                                 title={t('contacts.openConversation')}
                               >
-                                <p className="font-medium text-sm text-foreground line-clamp-1">
+                                <p dir="auto" className="font-medium text-sm text-foreground line-clamp-1">
                                   {conversationTitle(conv, t)}
                                 </p>
                                 {(() => {
@@ -485,7 +485,7 @@ export default function ContactDetailPage() {
                                     conv.last_message_meta as SystemMessageMeta | null, t,
                                   ) ?? conv.last_message_body;
                                   return preview ? (
-                                    <p className="text-xs text-muted-foreground line-clamp-1 mt-1">
+                                    <p dir="auto" className="text-xs text-muted-foreground line-clamp-1 mt-1">
                                       {preview}
                                     </p>
                                   ) : null;
@@ -596,10 +596,10 @@ export default function ContactDetailPage() {
                                       <Timer className="w-3 h-3" />
                                       {t('contacts.callDuration')}: {formatDuration(call.duration_seconds)}
                                     </span>
-                                    <span className="inline-flex items-center gap-1">
+                                    {call.wait_seconds != null && <span className="inline-flex items-center gap-1">
                                       <Hourglass className="w-3 h-3" />
                                       {t('contacts.callWait')}: {formatDuration(call.wait_seconds)}
-                                    </span>
+                                    </span>}
                                     <span className="inline-flex items-center gap-1">
                                       <UserIcon className="w-3 h-3" />
                                       {call.agent_name || t('contacts.callNoAgent')}
@@ -702,7 +702,7 @@ function Row({ icon: Icon, label, value, latin }: { icon: React.ElementType; lab
       </div>
       <div className="flex-1 min-w-0">
         <p className="text-[10px] uppercase tracking-wide text-muted-foreground font-semibold">{label}</p>
-        <p className="text-sm text-foreground truncate" data-latin-digits={latin && value ? '' : undefined}>{value || '—'}</p>
+        <p dir={latin && value ? 'auto' : undefined} className="text-sm text-foreground truncate" data-latin-digits={latin && value ? '' : undefined}>{value || '—'}</p>
       </div>
     </div>
   );

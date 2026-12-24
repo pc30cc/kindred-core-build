@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { API_BASE } from '@/lib/api';
 import type { PricingGroup } from '../../shared/pricingGroup';
-import type { AssignmentInterval } from '../../shared/planAssignment';
+import { SUBSCRIPTION_CHANGED, type AssignmentInterval } from '../../shared/planAssignment';
 
 async function plansFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -193,10 +193,13 @@ export function useDeletePlan() {
   });
 }
 
+/** Assign or revoke was refused: the workspace's subscription is no longer the one sent as `seen` (shared/planAssignment.ts). */
+export const isSubscriptionChanged = (e: unknown): boolean => e instanceof Error && e.message === SUBSCRIPTION_CHANGED;
+
 export function useAssignPlan() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: { workspaceId: string; planId: string; status?: string; expiresAt?: string; interval?: AssignmentInterval }) =>
+    mutationFn: (data: { workspaceId: string; planId: string; status?: string; expiresAt?: string; interval?: AssignmentInterval; seen?: string }) =>
       plansFetch<{ subscription: SubscriptionRow }>('/api/plans/admin/assign', {
         method: 'POST',
         body: JSON.stringify(data),
@@ -211,8 +214,8 @@ export function useAssignPlan() {
 export function useRevokePlan() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (workspaceId: string) =>
-      plansFetch('/api/plans/admin/revoke', { method: 'POST', body: JSON.stringify({ workspaceId }) }),
+    mutationFn: (data: { workspaceId: string; seen?: string }) =>
+      plansFetch('/api/plans/admin/revoke', { method: 'POST', body: JSON.stringify(data) }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin-subscriptions'] });
       qc.invalidateQueries({ queryKey: ['workspace-plan'] });

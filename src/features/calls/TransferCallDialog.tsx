@@ -27,6 +27,7 @@ import {
 } from '@/hooks/useCallCenter';
 import { useAuth } from '@/features/auth/AuthContext';
 import type { CallCenterAgentPresence, CallCenterPresenceStatus } from '@/lib/call-center-api';
+import { agentLabel } from '@/features/calls/handOver';
 import { TONE_DOT, type Tone } from '@/features/calls/callCenterUi';
 
 /** Presence → the module's shared status vocabulary. */
@@ -36,10 +37,6 @@ const PRESENCE_TONE: Record<CallCenterPresenceStatus | string, Tone> = {
   away: 'warning',
   offline: 'neutral',
 };
-
-function agentLabel(p: CallCenterAgentPresence): string {
-  return p.full_name?.trim() || p.email?.trim() || p.user_id.slice(0, 8);
-}
 
 export function TransferCallDialog({
   workspaceId,
@@ -168,7 +165,7 @@ export function TransferCallDialog({
                   >
                     <span className={cn('h-2 w-2 shrink-0 rounded-full', TONE_DOT[PRESENCE_TONE[a.status] || 'neutral'])} />
                     <span className="flex-1 min-w-0">
-                      <span className="block text-sm font-medium truncate">{agentLabel(a)}</span>
+                      <span dir="auto" className="block text-sm font-medium truncate">{agentLabel(a)}</span>
                       <span className="block text-[11px] text-muted-foreground">
                         {t(`callCenter.overview.presence.${a.status === 'busy' ? 'onCallBusy' : a.status}` as never)}
                         {a.active_call_count > 0 && ` · ${a.active_call_count}`}
@@ -204,7 +201,7 @@ export function TransferCallDialog({
                       style={{ background: d.color || 'hsl(var(--primary))' }}
                     />
                     <span className="flex-1 min-w-0">
-                      <span className="block text-sm font-medium truncate">{d.name}</span>
+                      <span dir="auto" className="block text-sm font-medium truncate">{d.name}</span>
                       {d.description && (
                         <span className="block text-[11px] text-muted-foreground truncate">{d.description}</span>
                       )}

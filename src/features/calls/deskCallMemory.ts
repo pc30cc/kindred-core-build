@@ -41,13 +41,22 @@ export function keepDeskCallMedia(callId: string, media: DeskCallMedia): void {
 // ── Waiting calls put away on this desk ─────────────────────────────────────
 
 const PUT_AWAY_KEY = 'desk-calls-put-away';
-/** Calls the operator declined for themselves only: they still ring for the others. */
+/**
+ * Calls the operator declined for themselves only: they still ring for the
+ * others. An id is a waiting call; an offer (`handOverOffer`) is one hand-over
+ * of a call in progress, so a later one of the same call is news again.
+ */
 export function callsPutAway(): string[] {
   const kept = read(tab, PUT_AWAY_KEY);
   return Array.isArray(kept) ? kept.filter((id): id is string => typeof id === 'string') : [];
 }
 export function keepCallsPutAway(ids: string[]): void {
   write(tab, PUT_AWAY_KEY, ids.length ? ids.slice(-100) : null);
+}
+
+/** One hand-over of a call in progress: the call, and since when it is offered. */
+export function handOverOffer(callId: string, since: string | null | undefined): string {
+  return `${callId}@${Date.parse(since ?? '') || ''}`;
 }
 
 // ── The call this browser is in ─────────────────────────────────────────────

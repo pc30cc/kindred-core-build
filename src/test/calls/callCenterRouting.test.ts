@@ -536,3 +536,13 @@ describe('a call in progress handed over', () => {
     expect(callRow(id).transfer_from_agent_id).toBe(CAN);
   });
 });
+
+describe('the platform limits', () => {
+  it('a number the field does not hold is refused with the field, before it is stored', async () => {
+    const save = (body: Dict) => as(PLATFORM_ADMIN).put<Dict>('/api/call-center/admin/platform', body);
+    const big = await save({ max_callback_requests_per_month: 9_000_000_000 });
+    expect([big.status, big.body.fields]).toEqual([400, [{ field: 'max_callback_requests_per_month', code: 'too_big', limit: 2_147_483_647 }]]);
+    const minus = await save({ max_queue_size_per_workspace: -1 });
+    expect([minus.status, minus.body.fields]).toEqual([400, [{ field: 'max_queue_size_per_workspace', code: 'too_small', limit: 0 }]]);
+  });
+});

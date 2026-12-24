@@ -49,7 +49,7 @@ import { mintPlaybackToken } from '../services/calls/recordingPlaybackToken.js';
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
 import { CALL_PLAN_UNREADABLE_BODY } from '../services/calls/planAnswers.js';
 import { checkModuleAccess } from '../middleware/featureGating.js';
-import { uploadFile, deleteFile, resolveStorageConfig, resolveGlobalStorageConfig, uploadWithConfig, deleteWithConfig, getFileUrlWithConfig } from '../services/storage/index.js';
+import { uploadFile, deleteFile, resolveStorageConfig, resolveGlobalStorageConfig, uploadPlatformFile, deletePlatformFile, getFileUrlWithConfig } from '../services/storage/index.js';
 import { callCenterAvatarKey, platformCallCenterRingbackKey } from '../services/storage/keys.js';
 import { storageUploadAllowed } from '../services/billing/planStops.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
@@ -67,6 +67,7 @@ import {
   assignCallToAgent, transferCall, RoutingException,
 } from '../services/callCenter/routing.js';
 import { refuseHandOver } from '../services/callCenter/handOvers.js';
+import { callWaitSeconds, type CallWaitTimes } from '../services/calls/callWait.js';
 import { usedUpCallMinutes } from '../services/callCenter/monthMinutes.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { callActionRefusal } from '../services/calls/permissions.js';
@@ -117,6 +118,7 @@ import { callCenterDayStart, servedToday } from '../services/callCenter/callDay.
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { MAX_OFFSET, wholeNumberIn } from '../lib/pageParams.js';
 import { normalizeCallLauncherStyle, normalizeCallWidgetPosition } from '../../shared/callLauncherStyles.js';
+import { refusedFieldsOf } from '../lib/refusedFields.js';
 
 export const callCenterRouter = Router();
 
@@ -785,6 +787,7 @@ callCenterRouter.get('/calls', async (req, res) => {
     for (const c of calls) {
       const r = map.get(c.id);
       c.rating = r ? { rating: r.rating, comment: r.comment, created_at: r.created_at } : null;
+      c.wait_seconds = callWaitSeconds(c as CallWaitTimes);
     }
   }
   res.json({ calls });
@@ -814,7 +817,7 @@ callCenterRouter.get('/calls/:id', async (req, res) => {
   // participant events, stored as lk.*, whom the router picked, the assignment every accept also records).
   const timeline = (events || []).filter((e) => !isInternalCallEvent((e as { event_type?: string | null }).event_type));
   // `server_time`: the console counts the call's time from `connected_at` on the operator's own clock.
-  res.json({ call, events: timeline, rating: rating || null, server_time: new Date().toISOString() });
+  res.json({ call: { ...call, wait_seconds: callWaitSeconds(call) }, events: timeline, rating: rating || null, server_time: new Date().toISOString() });
 });
 
 /** Events the server records for itself and operators never need to read. */
@@ -1311,10 +1314,10 @@ callCenterRouter.post('/calls/:id/reject', async (req, res) => {
     // ended with /end, which counts its minutes and closes its room. The one a
     // colleague hands to them is refused: it is the others' from then on.
     if (!isUnansweredCall(existing)) {
-      if (existing.assigned_agent_id === ctx.userId
-        && await refuseHandOver(ctx.config, { workspaceId: wid, callSessionId: req.params.id, userId: ctx.userId })) {
-        return res.json({ ok: true });
-      }
+      const offeredSince = existing.assigned_agent_id === ctx.userId
+        ? await refuseHandOver(ctx.config, { workspaceId: wid, callSessionId: req.params.id, userId: ctx.userId })
+        : null;
+      if (offeredSince) return res.json({ ok: true, offered_since: offeredSince });
       return res.status(409).json({ error: 'call_already_accepted' });
     }
     const removed = await removeCallFromQueue(ctx.config, wid, req.params.id, ctx.userId, {
@@ -2089,6 +2092,8 @@ callCenterRouter.get('/admin/platform', async (req, res) => {
   });
 });
 
+/** A whole number its integer column holds. */
+const platformCount = z.number().int().min(0).max(2_147_483_647).optional();
 const platformPatchSchema = z.object({
   call_center_enabled: z.boolean().optional(),
   voice_calls_enabled: z.boolean().optional(),
@@ -2099,11 +2104,11 @@ const platformPatchSchema = z.object({
   call_transfer_enabled: z.boolean().optional(),
   departments_enabled: z.boolean().optional(),
   advanced_routing_enabled: z.boolean().optional(),
-  max_concurrent_calls_per_workspace: z.number().int().min(0).optional(),
-  max_queue_size_per_workspace: z.number().int().min(0).optional(),
-  max_monthly_call_minutes_per_workspace: z.number().int().min(0).optional(),
-  max_callback_requests_per_month: z.number().int().min(0).optional(),
-  max_recording_storage_mb: z.number().int().min(0).optional(),
+  max_concurrent_calls_per_workspace: platformCount,
+  max_queue_size_per_workspace: platformCount,
+  max_monthly_call_minutes_per_workspace: platformCount,
+  max_callback_requests_per_month: platformCount,
+  max_recording_storage_mb: platformCount,
   disabled_message: z.record(z.unknown()).optional(),
   widget_default_locale: z.enum(['en', 'fa', 'tr']).optional(),
   widget_available_locales: boundedArray(z.enum(['en', 'fa', 'tr']), 3, 1).optional(),
@@ -2119,23 +2124,23 @@ const platformPatchSchema = z.object({
   ringback_queue_audio_paths: z.record(z.string()).nullable().optional(),
   queue_show_position: z.boolean().optional(),
   queue_show_eta: z.boolean().optional(),
-  queue_eta_seconds_per_position: z.number().int().min(0).optional(),
-  queue_offer_callback_after_seconds: z.number().int().min(0).optional(),
+  queue_eta_seconds_per_position: platformCount,
+  queue_offer_callback_after_seconds: platformCount,
   operator_new_call_sound_enabled: z.boolean().optional(),
   callback_show_when_online: z.boolean().optional(),
-  callback_min_seconds_between_requests: z.number().int().min(0).optional(),
-  callback_max_per_ip_per_hour: z.number().int().min(0).optional(),
+  callback_min_seconds_between_requests: platformCount,
+  callback_max_per_ip_per_hour: platformCount,
   callback_require_contact: z.boolean().optional(),
-  callback_min_message_length: z.number().int().min(0).optional(),
+  callback_min_message_length: platformCount,
   callback_honeypot_enabled: z.boolean().optional(),
-  callback_min_form_seconds: z.number().int().min(0).optional(),
+  callback_min_form_seconds: platformCount,
 });
 
 callCenterRouter.put('/admin/platform', async (req, res) => {
   const ctx = await requireGlobalAdmin(req, res);
   if (!ctx) return;
   const parsed = platformPatchSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten() });
+  if (!parsed.success) return res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten(), fields: refusedFieldsOf(parsed.error) });
   const updated = await updatePlatformCallCenterSettings(ctx.config, parsed.data);
   // Audit-on-save (best-effort, no new audit system)
   try {
@@ -2184,10 +2189,10 @@ callCenterRouter.post('/admin/platform/ringback-audio', async (req, res) => {
   // platformCallCenterRingbackKey() builder. This object is genuinely
   // platform-owned (a global admin setting, not tied to any workspace) —
   // the previous all-zero-UUID sentinel workspaceId was dead code
-  // (uploadWithConfig() never reads it for key construction or scope
+  // (the upload never reads it for key construction or scope
   // enforcement) and is removed rather than perpetuated.
   const fileKey = platformCallCenterRingbackKey({ slot, fileName: `${slot}.${ext}` });
-  const uploaded = await uploadWithConfig(storage, { fileKey, data: buffer, contentType: input.contentType });
+  const uploaded = await uploadPlatformFile(ctx.config, storage, { fileKey, data: buffer, contentType: input.contentType });
   // The link is derived, never persisted — see resolvePlatformRingbackUrls.
   const url = getFileUrlWithConfig(storage, fileKey);
   if (!uploaded.success || !url) return res.status(500).json({ error: 'audio_upload_failed', details: uploaded.error });
@@ -2213,7 +2218,7 @@ callCenterRouter.post('/admin/platform/ringback-audio', async (req, res) => {
   }
   const updated = await updatePlatformCallCenterSettings(ctx.config, patch);
   if (previousPath && previousPath !== fileKey) {
-    try { await deleteWithConfig(storage, previousPath); } catch { /* best-effort */ }
+    try { await deletePlatformFile(ctx.config, storage, previousPath); } catch { /* best-effort */ }
   }
   res.json({ settings: { ...updated, ringback_music_url: (await resolvePlatformRingbackUrls(ctx.config, updated)).music_url }, url, file_key: fileKey });
 });

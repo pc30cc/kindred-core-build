@@ -131,6 +131,18 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('their words', () => {
+  it('a name takes its own direction in the list, the header and the details; an address reads from its start', async () => {
+    const contact = { name: 'Is that Alexander Montgomery?', email: 'alexander.montgomery@example.com' };
+    net.listed = [row('A', { contacts: contact })];
+    await visit('/shop/inbox?status=all&c=A');
+    const holding = (text: string) => [...container.querySelectorAll<HTMLElement>('.truncate')].filter((el) => el.textContent === text && !el.querySelector('.truncate'));
+    // The row, the thread's header and the details beside it.
+    expect(holding(contact.name).length).toBeGreaterThanOrEqual(3);
+    expect(holding(contact.email).length).toBeGreaterThanOrEqual(2);
+    for (const el of holding(contact.name)) expect(el.getAttribute('dir')).toBe('auto');
+    for (const el of holding(contact.email)) expect(el.getAttribute('dir')).toBe('ltr');
+  });
+
   it('in the list take their own direction, beside the panel\'s "You:"', async () => {
     net.listed = [
       row('A', { last_message: last({ body: 'Hello, is anybody there?' }) }),

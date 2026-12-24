@@ -239,6 +239,14 @@ describe('admin security dashboard — authorization', () => {
     expect(db.ips).toHaveLength(0);
   });
 
+  it('the address the request comes from is never blocked, in any spelling', async () => {
+    for (const ip of ['127.0.0.1', '::ffff:127.0.0.1', '::ffff:7f00:1']) {
+      const r = await call('POST', '/api/admin/security/blocked-ips', { cookieToken: ADMIN_TOKEN, body: { ip, reason: 'abuse' } });
+      expect(r).toEqual({ status: 409, json: { error: 'cannot_block_own_ip' } });
+    }
+    expect(db.ips).toHaveLength(0);
+  });
+
   it('an address that is on the list already is a 409 that says so', async () => {
     const block = () => call('POST', '/api/admin/security/blocked-ips', { cookieToken: ADMIN_TOKEN, body: { ip: '9.9.9.9', reason: 'abuse' } });
     expect((await block()).status).toBe(200);

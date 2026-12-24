@@ -18,6 +18,8 @@ import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { invalidatePlatformPublicConfig } from '../services/platformPublicConfig.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { refusedFieldsOf } from '../lib/refusedFields.js';
+import { isWebAddress } from '../../shared/platformFields.js';
 import {
   runAlertCycle,
   readAlertFlags,
@@ -65,17 +67,21 @@ adminAlertsRouter.patch('/rules/:id', async (req, res) => {
 
     const parsed = RuleUpdateSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: parsed.error.flatten() });
-    }
-    if (
-      parsed.data.warn_threshold != null &&
-      parsed.data.critical_threshold != null &&
-      parsed.data.critical_threshold < parsed.data.warn_threshold
-    ) {
-      return res.status(400).json({ error: 'critical_threshold must be >= warn_threshold' });
+      return res.status(400).json({ error: 'Invalid input', fields: refusedFieldsOf(parsed.error) });
     }
 
     const sb = getServiceClient(config);
+    const { warn_threshold: warn, critical_threshold: critical } = parsed.data;
+    if (warn !== undefined || critical !== undefined) {
+      // The page saves one limit at a time: the other is the stored one.
+      const { data: rule, error: readError } = await sb.from('alert_rules').select('warn_threshold, critical_threshold').eq('id', id).maybeSingle();
+      if (readError) return res.status(500).json({ error: readError.message });
+      if (!rule) return res.status(404).json({ error: 'Rule not found' });
+      if (Number(critical ?? rule.critical_threshold) < Number(warn ?? rule.warn_threshold)) {
+        const field = critical !== undefined ? 'critical_threshold' : 'warn_threshold';
+        return res.status(400).json({ error: 'Invalid input', fields: [{ field, code: 'threshold_order' }] });
+      }
+    }
     const { data, error } = await sb
       .from('alert_rules')
       .update(parsed.data)
@@ -161,7 +167,7 @@ const WebhookSchema = z.object({
     .string()
     .trim()
     .max(2048)
-    .regex(/^https?:\/\//, 'Must start with http:// or https://')
+    .refine(isWebAddress, 'web_address')
     .nullable()
     .or(z.literal(''))
     .optional(),
@@ -173,7 +179,7 @@ adminAlertsRouter.put('/webhook', async (req, res) => {
     const config: ServerConfig = (req as unknown as AdminAlertsRequest).serverConfig;
     const parsed = WebhookSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: parsed.error.flatten() });
+      return res.status(400).json({ error: 'Invalid input', fields: refusedFieldsOf(parsed.error) });
     }
     const sb = getServiceClient(config);
     // A field the request leaves out stays as saved; null or '' clears it.

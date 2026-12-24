@@ -37,7 +37,7 @@ vi.mock('../../../server/services/storage/writerLease.js', () => ({
 
 const { readStoragePool, isReplicaSynchronized, writeStoragePool, normalizePool, StoragePoolConflictError } =
   await import('../../../server/services/storage/pool.js');
-const { syncStorageReplica, uploadForOwner } =
+const { syncStorageReplica, uploadForOwner, uploadPlatformFile, deletePlatformFile, resolveGlobalStorageConfig } =
   await import('../../../server/services/storage/index.js');
 const { adminStorageProvidersRouter, __resetStorageAdminRateLimit } =
   await import('../../../server/routes/adminStorageProviders.js');
@@ -275,6 +275,84 @@ describe('a failed mirrored write invalidates promotion readiness', () => {
     const pool = await readStoragePool(serverConfig);
     expect(isReplicaSynchronized(pool, 's3')).toBe(false);
     expect(pool.providers.s3.dirtyReason).toMatch(/replication_unresolved/);
+  });
+});
+
+describe('a file of the platform itself', () => {
+  const LOGO = 'platform/brand/x-logo.svg';
+  const synced = async () => isReplicaSynchronized(await readStoragePool(serverConfig), 's3');
+  const upload = async (fileKey: string, mirror?: 'copy' | 'mark') =>
+    uploadPlatformFile(serverConfig, (await resolveGlobalStorageConfig(serverConfig))!, { fileKey, data: Buffer.from('x'), contentType: 'image/svg+xml', mirror });
+
+  beforeEach(async () => {
+    fs.mkdirSync(path.join(primaryDir, 'platform'), { recursive: true });
+    fs.writeFileSync(path.join(primaryDir, 'platform/old.txt'), 'x');
+    expect((await fullSync('s3')).report?.markedSynchronized).toBe(true);
+  });
+
+  it('a logo reaches the mirrors, which stay proven', async () => {
+    expect((await upload(LOGO)).success).toBe(true);
+    expect(mirrorObjects.has(LOGO)).toBe(true);
+    expect(await synced()).toBe(true);
+  });
+
+  it('a logo a mirror did not take leaves it behind', async () => {
+    mirrorWritable = false;
+    expect((await upload(LOGO)).success).toBe(true);
+    expect(await synced()).toBe(false);
+  });
+
+  it('a database backup is not sent twice: the mirrors are behind until a full sync', async () => {
+    expect((await upload('backups/database/one.dump.enc', 'mark')).success).toBe(true);
+    expect(mirrorObjects.has('backups/database/one.dump.enc')).toBe(false);
+    expect(await synced()).toBe(false);
+    await new Promise((r) => setTimeout(r, 5)); // the walk begins after the gap was recorded
+    expect((await fullSync('s3')).report?.markedSynchronized).toBe(true);
+    expect(mirrorObjects.has('backups/database/one.dump.enc')).toBe(true);
+  });
+
+  it('a backup on another vendor of the pool takes nothing from a mirror', async () => {
+    await uploadPlatformFile(serverConfig, { provider: 's3', bucket: 'mirror', region: 'us-east-1', accessKeyId: 'ak', secretAccessKey: 'sk' },
+      { fileKey: 'backups/database/two.dump.enc', data: Buffer.from('x'), contentType: 'application/octet-stream', mirror: 'mark' });
+    expect(await synced()).toBe(true);
+  });
+
+  it('a logo that goes is taken from the mirrors when deletes are mirrored', async () => {
+    await upload(LOGO);
+    const storage = (await resolveGlobalStorageConfig(serverConfig))!;
+    await deletePlatformFile(serverConfig, storage, LOGO);
+    expect(mirrorObjects.has(LOGO)).toBe(true);
+    await call('put', '/replication', {}, { enabled: true, mirrorDeletes: true });
+    await upload(LOGO);
+    await deletePlatformFile(serverConfig, storage, LOGO);
+    expect(mirrorObjects.has(LOGO)).toBe(false);
+  });
+});
+
+describe('a proof ends with what it said', () => {
+  const seedFile = (name: string) => {
+    fs.mkdirSync(path.join(primaryDir, `workspace/${WS}/attachments`), { recursive: true });
+    fs.writeFileSync(path.join(primaryDir, `workspace/${WS}/attachments/${name}`), 'x');
+  };
+
+  it('a full sync in which copies failed takes it away', async () => {
+    seedFile('old.txt');
+    expect((await fullSync('s3')).report?.markedSynchronized).toBe(true);
+    seedFile('written-elsewhere.txt');
+    mirrorWritable = false;
+    expect((await fullSync('s3')).report?.total.failed).toBe(1);
+    expect(isReplicaSynchronized(await readStoragePool(serverConfig), 's3')).toBe(false);
+  });
+
+  it.each([
+    ['mirroring is off', () => call('put', '/replication', {}, { enabled: false })],
+    ['the vendor is switched off', () => call('patch', '/:providerName', { providerName: 's3' }, { enabled: false })],
+  ])('proven while %s: the next upload takes it away', async (_name, off) => {
+    seedFile('old.txt');
+    await off();
+    expect((await fullSync('s3')).report?.markedSynchronized).toBe(true);
+    expect((await uploadToOwner('new.txt')).success).toBe(true);
+    expect(isReplicaSynchronized(await readStoragePool(serverConfig), 's3')).toBe(false);
   });
 });
 

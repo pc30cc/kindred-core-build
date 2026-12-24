@@ -48,7 +48,7 @@ describe('Super Admin dashboard', () => {
       'useAdminProfiles',
       'useAdminWorkspaces',
       'useAdminAuditLogs',
-      'useAdminProviderConfigs',
+      'useProviderStates',
       'useAdminFeatureFlags',
     ].forEach((sourceName) => expect(source).toContain(sourceName));
 

@@ -24,7 +24,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw Object.assign(new Error(body.error || `API error: ${res.status}`), { status: res.status, code: body.code });
+    throw Object.assign(new Error(body.error || `API error: ${res.status}`), { status: res.status, code: body.code, body });
   }
   return res.json();
 }
@@ -1366,7 +1366,7 @@ export function getSeoStorageMetrics() {
 }
 
 export function runSeoStorageBackfill(maxCrawls = 25) {
-  return retentionJson<{ result: { crawlsProcessed: number; urlsCreated: number; membershipsCreated: number } }>(
+  return retentionJson<{ result: { crawlsProcessed: number; crawlsRemaining: number; observationsCreated: number } }>(
     '/seo-storage/backfill',
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ maxCrawls }) },
   );

@@ -168,6 +168,9 @@
   var state = 'idle';
   // The other side has been in this call's room (see emitRemote).
   var peerSeen = false;
+  // Runs while they are here without a microphone; `peerQuiet`: it never came.
+  var quietTimer = null;
+  var peerQuiet = false;
   var lastRemote = { audio: null, video: null, audioTrack: null, videoTrack: null };
   var lastLocalVideo = null;
   var micEnabled = false;
@@ -196,10 +199,18 @@
     emitter.emit('state', state);
   }
 
+  function stopQuiet() {
+    clearTimeout(quietTimer);
+    quietTimer = null;
+    peerQuiet = false;
+  }
+
   // What the other side sends, and whether they are there: `peer` is 'none'
   // (not in the room yet), 'in' or 'left'; `muted` their microphone switched
-  // off. A camera switched off leaves its (black) track on the room: it is no
-  // picture, so `video` is null and `cameraOff` says why.
+  // off, or never opened in the 6 s it has (as src/features/calls/
+  // remoteDevices.ts in the panel). A camera switched off leaves its (black)
+  // track on the room: it is no picture, so `video` is null and `cameraOff`
+  // says why.
   function emitRemote(LK) {
     var firstAudio = null, firstVideo = null;
     var firstAudioTrack = null, firstVideoTrack = null;
@@ -224,13 +235,15 @@
       });
     }
     if (here) peerSeen = true;
+    if (!here || mics) stopQuiet();
+    else if (!quietTimer) quietTimer = setTimeout(function () { peerQuiet = true; emitRemote(LK); }, 6000);
     lastRemote = {
       audio: firstAudio,
       video: firstVideo,
       audioTrack: firstAudioTrack,
       videoTrack: firstVideoTrack,
       peer: here ? 'in' : peerSeen ? 'left' : 'none',
-      muted: mics > 0 && mics === micsOff,
+      muted: mics ? mics === micsOff : peerQuiet,
       cameraOff: here > 0 && !camerasOn,
     };
     try {
@@ -277,6 +290,7 @@
       try { room.disconnect(); } catch (_) { /* ignore */ }
     }
     room = null;
+    stopQuiet();
     connecting = false;
     micEnabled = false;
     cameraEnabled = false;

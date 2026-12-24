@@ -25,6 +25,8 @@ import {
 } from '../realtime/publish.js';
 import { isBotProvider } from '../../../shared/channels/botProviders.js';
 import { recordConversationEvent } from '../conversationEvents.js';
+import { reopenForOperator } from '../conversationReopen.js';
+import { conversationLockedBody, conversationLockedNow } from '../contactChatLocks.js';
 
 export type InvitationChannel = 'audio' | 'video';
 export type InvitationStatus =
@@ -111,11 +113,15 @@ async function loadConversationContext(
   contact_id: string | null;
   visitor_session_id: string | null;
   provider: string | null;
+  status: string | null;
+  spam: boolean;
+  created_at: string | null;
+  updated_at: string | null;
 } | null> {
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('conversations')
-    .select('id, workspace_id, contact_id, visitor_session_id, metadata')
+    .select('id, workspace_id, contact_id, visitor_session_id, metadata, status, is_spam, created_at, updated_at')
     .eq('id', conversationId)
     .maybeSingle();
   if (error || !data) return null;
@@ -124,7 +130,16 @@ async function loadConversationContext(
     contact_id: (data.contact_id as string | null) ?? null,
     visitor_session_id: (data.visitor_session_id as string | null) ?? null,
     provider: String((data.metadata as Record<string, unknown> | null)?.channel ?? '') || null,
+    status: (data.status as string | null) ?? null,
+    spam: data.is_spam === true,
+    created_at: (data.created_at as string | null) ?? null,
+    updated_at: (data.updated_at as string | null) ?? null,
   };
+}
+
+/** What ends an open invitation with it: the conversation was resolved, closed or marked as spam. */
+function conversationEnded(conv: { status: string | null; spam: boolean }): boolean {
+  return conv.spam || conv.status === 'resolved' || conv.status === 'closed';
 }
 
 /**
@@ -167,7 +182,7 @@ export async function createInvitation(
   },
 ): Promise<
   | { ok: true; invitation: CallInvitationRow }
-  | { ok: false; reason: string }
+  | { ok: false; reason: string; locked?: ReturnType<typeof conversationLockedBody> }
 > {
   const sb = getServiceClient(config);
 
@@ -179,6 +194,24 @@ export async function createInvitation(
   // The invitation is a card in the website's chat. Someone who writes from
   // Telegram, WhatsApp, … would never see it.
   if (ctx.provider && isBotProvider(ctx.provider)) return { ok: false, reason: 'channel_has_no_calls' };
+  // A chat the plan's data_retention_days locks takes no invitation, as it
+  // takes no reply: reopened, it would be out of the lock.
+  const lock = await conversationLockedNow(config, input.workspaceId, ctx);
+  if (lock.locked) return { ok: false, reason: 'conversation_locked', locked: conversationLockedBody(lock.state) };
+  // Calling the visitor continues a finished conversation, as a reply into
+  // it does: it is open again before the card is in it.
+  if (conversationEnded(ctx)) {
+    const reopened = !ctx.spam && await reopenForOperator(config, {
+      workspaceId: input.workspaceId,
+      conversationId: input.conversationId,
+      actorId: input.operatorUserId,
+      messageId: null,
+      from: ctx.status as 'closed' | 'resolved',
+      reason: 'manually_reopened',
+      source: 'call_invitation',
+    });
+    if (!reopened) return { ok: false, reason: 'conversation_ended' };
+  }
 
   // Cancel any other pending invitations on this conversation so the
   // visitor only ever sees one active card at a time: the earlier card and
@@ -464,6 +497,41 @@ export async function withdrawInvitationsOfMember(
   for (const { id } of (data ?? []) as Array<{ id: string }>) await cancelInvitation(config, id, null, 'operator_gone');
 }
 
+/**
+ * The open invitations of conversations that just ended (resolved, closed or
+ * marked as spam): both sides' cards say so at once. Called wherever a
+ * conversation ends, once that is saved; the end stands whatever happens
+ * here, so it never throws. A call already joined is nobody's open invitation
+ * and goes on. (The close for quiet waits for an open invitation, migration
+ * 284, so it has none to withdraw.)
+ */
+export async function withdrawInvitationsOfConversations(
+  config: ServerConfig,
+  workspaceId: string,
+  conversationIds: string[],
+): Promise<void> {
+  if (conversationIds.length === 0) return;
+  try {
+    // One conversation is asked for by its id; a contact's many are picked
+    // from the workspace's open invitations, which are minutes old at most.
+    let query = getServiceClient(config)
+      .from('call_invitations')
+      .select('id, conversation_id')
+      .eq('workspace_id', workspaceId)
+      .eq('status', 'pending')
+      .gt('expires_at', new Date().toISOString());
+    if (conversationIds.length === 1) query = query.eq('conversation_id', conversationIds[0]);
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    const ended = new Set(conversationIds);
+    for (const inv of (data ?? []) as Array<{ id: string; conversation_id: string }>) {
+      if (ended.has(inv.conversation_id)) await cancelInvitation(config, inv.id, null, 'conversation_ended');
+    }
+  } catch (err) {
+    console.warn('[invitations] not withdrawn with their conversation:', err?.message || err);
+  }
+}
+
 export async function declineInvitation(
   config: ServerConfig,
   invitationId: string,
@@ -613,7 +681,7 @@ export async function getInvitationById(
  *   { ok: true, invitation }              ready to mint provider room/token
  *   { ok: false, reason: 'not_found' }    invitation row missing
  *   { ok: false, reason: 'expired' }      TTL passed (also flips DB row)
- *   { ok: false, reason: 'cancelled' }    operator cancelled
+ *   { ok: false, reason: 'cancelled' }    withdrawn, or its conversation ended
  *   { ok: false, reason: 'declined' }     visitor previously declined
  *   { ok: false, reason: 'already_joined' } a call_session is already linked
  */
@@ -645,6 +713,19 @@ export async function validateInvitationForJoin(
       await syncCardForStatus(config, updated as CallInvitationRow);
     }
     return { ok: false, reason: 'expired' };
+  }
+  // Only a live conversation's invitation is open. One that outlived its
+  // conversation (it was not withdrawn with it) is withdrawn now.
+  const { data: conv, error: convErr } = await getServiceClient(config)
+    .from('conversations')
+    .select('status, is_spam')
+    .eq('id', inv.conversation_id)
+    .eq('workspace_id', inv.workspace_id)
+    .maybeSingle();
+  if (convErr) throw new Error(`call invitation's conversation not read: ${convErr.message}`);
+  if (!conv || conversationEnded({ status: (conv.status as string | null) ?? null, spam: conv.is_spam === true })) {
+    await cancelInvitation(config, inv.id, null, 'conversation_ended');
+    return { ok: false, reason: 'cancelled' };
   }
   return { ok: true, invitation: inv };
 }

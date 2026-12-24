@@ -185,6 +185,51 @@ describe('V-07: what the visitor read where it landed is read for the server too
     expect(sent[sent.length - 1].body).toMatchObject({ shown_at: at });
   });
 
+  it('a page that goes away takes a waiting marker with it, once, with the newest line shown', async () => {
+    const inits: RequestInit[] = [];
+    const h = boot({
+      realtime: true, hint: { tab: 'chat', conversationId: 'c1' }, conversations: [{ id: 'c1', status: 'open' }], history: { c1: [] },
+      api: (url, init) => { if (url.includes('/conversations/c1/read')) inits.push(init!); return undefined; },
+    });
+    await flush(40);
+    h.runtime.__test.setConnectionState('online');
+    await flush(5);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    // Nothing waits: leaving says nothing.
+    inits.length = 0;
+    window.dispatchEvent(new Event('pagehide'));
+    expect(inits).toEqual([]);
+    h.emitMessages([{ ...reply('op-1'), time: '2026-01-01T10:00:00.000Z' }]);
+    window.dispatchEvent(new Event('pagehide'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(inits).toHaveLength(1);
+    expect(inits[0].keepalive).toBe(true);
+    expect(JSON.parse(String(inits[0].body))).toMatchObject({ shown_at: '2026-01-01T10:00:00.000Z' });
+    // The timer that waited does not send it again.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(inits).toHaveLength(1);
+  });
+
+  it('the page going to the background sends it too; a reply that comes there is not read by leaving', async () => {
+    const h = boot({ realtime: true, hint: { tab: 'chat', conversationId: 'c1' }, conversations: [{ id: 'c1', status: 'open' }], history: { c1: [] } });
+    await flush(40);
+    h.runtime.__test.setConnectionState('online');
+    await flush(5);
+    const before = reads(h);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    h.emitMessages([reply('op-1')]);
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads(h)).toBe(before + 1);
+    h.emitMessages([reply('op-2')]);
+    window.dispatchEvent(new Event('pagehide'));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads(h)).toBe(before + 1);
+    h.runtime.close();
+    hidden.mockRestore();
+  });
+
   it('replies that came while the panel was closed are read when it opens again', async () => {
     // The visitor has written in it (a thread without a visitor line opens by itself on a reply).
     const history = { c1: [{ id: 'v-1', role: 'visitor', sender_type: 'visitor', text: 'سلام', time: iso(60_000) }] };

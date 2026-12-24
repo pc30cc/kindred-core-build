@@ -4,8 +4,14 @@ import { useI18n } from "@/i18n";
 
 type ToasterProps = React.ComponentProps<typeof Sonner>;
 
-/** The panel's header (60px, Art's 64px) and a little air. */
-const TOP_OFFSET = { top: "72px" };
+/**
+ * Below the panel's header (60px, Art's 64px) with a little air, or on a phone
+ * below the header of what is open, and below the other kind of toasts while
+ * they show something (toast-place.tsx).
+ */
+const topOffset = (header: string) => ({ top: `calc(var(--toast-top, ${header}) + var(--toast-room, 16px))` });
+const TOP_OFFSET = topOffset("56px");
+const PHONE_TOP_OFFSET = topOffset("calc(env(safe-area-inset-top, 0px) + 56px)");
 
 const Toaster = ({ ...props }: ToasterProps) => {
   const { theme = "system" } = useTheme();
@@ -21,7 +27,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
       // composer's Send button and the phone's bar are.
       position={isRtl ? "top-left" : "top-right"}
       offset={TOP_OFFSET}
-      mobileOffset={{ top: `calc(env(safe-area-inset-top, 0px) + ${TOP_OFFSET.top})` }}
+      mobileOffset={PHONE_TOP_OFFSET}
       className="toaster group"
       toastOptions={{
         classNames: {

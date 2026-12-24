@@ -164,7 +164,7 @@ export const STORAGE_CATEGORY_POLICY: Record<StorageCategory, StorageCategoryPol
   },
   platform_call_center_ringback: {
     countsTowardQuota: false, retention: 'indefinite', visibility: 'private', ownerKind: 'platform', wired: true,
-    notes: 'server/routes/callCenter.ts ringback-audio upload -> uploadWithConfig() via platformCallCenterRingbackKey() (workspace-first storage finalization audit). The previously-tracked all-zero-UUID workspaceId sentinel was removed — it was inert dead code (uploadWithConfig() never read it) and is no longer passed at all. Never logs regardless — uploadWithConfig has no logging path at all — so quota exclusion is correct by omission, not by owner.kind gating.',
+    notes: 'server/routes/callCenter.ts ringback-audio upload -> uploadPlatformFile() (uploadWithConfig() plus the mirrors) via platformCallCenterRingbackKey() (workspace-first storage finalization audit). The previously-tracked all-zero-UUID workspaceId sentinel was removed — it was inert dead code (uploadWithConfig() never read it) and is no longer passed at all. Never logs regardless — uploadWithConfig has no logging path at all — so quota exclusion is correct by omission, not by owner.kind gating.',
   },
   platform_asset: {
     countsTowardQuota: false, retention: 'indefinite', visibility: 'private', ownerKind: 'platform', wired: true,

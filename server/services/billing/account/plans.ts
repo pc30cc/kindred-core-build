@@ -1010,7 +1010,8 @@ export async function accountPlanState(config: ServerConfig, workspaceId: string
 /**
  * After a Super Admin assigned or revoked a plan (which replaces the running
  * period directly): a prepayment for the old period's next one returns to the
- * balance and a scheduled change is dropped (billing_account_admin_replaced).
+ * balance, a scheduled change is dropped, and what is left of the old
+ * period's monthly AI credit ends (billing_account_admin_replaced).
  * Never throws: the assignment itself is done.
  */
 export async function afterAdminAssignment(config: ServerConfig, workspaceId: string): Promise<void> {

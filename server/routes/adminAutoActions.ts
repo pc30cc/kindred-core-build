@@ -21,6 +21,7 @@ import {
   overrideActiveAction,
 } from '../services/observability/autoActions.js';
 import { workspaceOfScope } from '../services/observability/autoActionsCache.js';
+import { refusedFieldsOf } from '../lib/refusedFields.js';
 
 export const adminAutoActionsRouter = Router();
 
@@ -54,7 +55,7 @@ adminAutoActionsRouter.patch('/definitions/:id', async (req, res) => {
 
     const parsed = DefUpdateSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: parsed.error.flatten() });
+      return res.status(400).json({ error: 'Invalid input', fields: refusedFieldsOf(parsed.error) });
     }
     const sb = getServiceClient(config);
     const { data, error } = await sb

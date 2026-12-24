@@ -437,7 +437,7 @@ export interface FakeRoom {
   on(event: string, fn: (...args: unknown[]) => void): FakeRoom;
   emit(event: string, ...args: unknown[]): void;
   /** A remote participant joins with an audio track (+ video): in the room, then ParticipantConnected. */
-  join(identity: string, opts?: { video?: boolean }): FakeParticipant;
+  join(identity: string, opts?: { video?: boolean; mic?: boolean }): FakeParticipant;
   /** A remote participant's microphone or camera goes off (`on` false) or on: LiveKit mutes the track, which stays in the room. */
   mute(identity: string, kind: 'audio' | 'video', on?: boolean): void;
   /** A remote participant leaves: out of the room, then ParticipantDisconnected. */
@@ -582,8 +582,8 @@ export function installFakeLiveKit(win: Mounted['win'], init: Partial<FakeLiveKi
       this.connected = true;
       return Promise.resolve();
     }
-    join(identity: string, opts: { video?: boolean } = {}) {
-      const p = participant(identity, opts.video ? ['audio', 'video'] : ['audio']);
+    join(identity: string, opts: { video?: boolean; mic?: boolean } = {}) {
+      const p = participant(identity, [...(opts.mic === false ? [] : ['audio' as const]), ...(opts.video ? ['video' as const] : [])]);
       this.remoteParticipants.set(identity, p);
       this.emit(ROOM_EVENTS.ParticipantConnected, p);
       return p;

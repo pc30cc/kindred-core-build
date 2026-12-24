@@ -143,7 +143,7 @@ export function UserMenu() {
           <p className="max-w-[150px] truncate text-sm font-bold text-foreground">
             {(t('nav.userProfile') as string) || 'User profile'}
           </p>
-          <p className="max-w-[150px] truncate text-[11px] text-muted-foreground">{userName}</p>
+          <p dir="auto" className="max-w-[150px] truncate text-[11px] text-muted-foreground">{userName}</p>
         </div>
         <ChevronDown strokeWidth={3} className={cn('h-6 w-6 text-foreground transition-transform', open && 'rotate-180')} />
       </button>
@@ -157,7 +157,7 @@ export function UserMenu() {
               <OperatorAvatarFallback />
             </Avatar>
             <div className="min-w-0">
-              <p className="truncate text-sm font-bold text-foreground">{userName}</p>
+              <p dir="auto" className="truncate text-sm font-bold text-foreground">{userName}</p>
               <p className="truncate text-xs text-muted-foreground" dir="ltr">{userEmail}</p>
             </div>
           </div>

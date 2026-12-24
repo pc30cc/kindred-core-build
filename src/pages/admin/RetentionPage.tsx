@@ -275,7 +275,7 @@ export default function RetentionPage() {
                   setBusy('backfill');
                   try {
                     const { result } = await runSeoStorageBackfill(25);
-                    toast.success(t('admin.retention.seo.backfillDone' as TranslationKey, { crawls: result.crawlsProcessed, urls: result.urlsCreated }));
+                    toast.success(t('admin.retention.seo.backfillDone' as TranslationKey, { crawls: result.crawlsProcessed, pages: result.observationsCreated }));
                     await loadMetrics();
                   } catch { toast.error(t('admin.retention.seo.backfillFailed' as TranslationKey)); }
                   finally { setBusy(null); }

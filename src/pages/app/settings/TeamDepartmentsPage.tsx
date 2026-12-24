@@ -491,7 +491,7 @@ export default function TeamDepartmentsPage() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-foreground truncate">
+                        <span dir="auto" className="text-sm font-medium text-foreground truncate">
                           {m.profile?.full_name || '—'}
                         </span>
                         {isCurrent && <Badge variant="outline" className="text-[9px] px-1.5 py-0">{t('teamDept.youBadge')}</Badge>}
@@ -503,7 +503,7 @@ export default function TeamDepartmentsPage() {
                         )}
                         {isSeatLocked(m) && <SeatLockedBadge />}
                       </div>
-                      <p className="text-xs text-muted-foreground truncate">{m.profile?.email}</p>
+                      <p dir="ltr" className="text-xs text-muted-foreground truncate">{m.profile?.email}</p>
                     </div>
 
                     {/* Department membership. A phone: a line of its own, as the owner and you have no menu. */}
@@ -942,8 +942,8 @@ function DeptMembersDialog({
                 <Checkbox checked={sel.has(m.user_id)} onCheckedChange={() => toggle(m.user_id)} />
                 <OperatorAvatar src={m.avatar_url} className="h-7 w-7" tone="tint" />
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm text-foreground truncate">{m.full_name || m.email}</div>
-                  <div className="text-xs text-muted-foreground truncate">{m.email}</div>
+                  <div dir="auto" className="text-sm text-foreground truncate">{m.full_name || m.email}</div>
+                  <div dir="ltr" className="text-xs text-muted-foreground truncate">{m.email}</div>
                 </div>
               </label>
             ))

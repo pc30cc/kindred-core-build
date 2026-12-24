@@ -2,7 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useCallCenterCallLog, useCallCenterCall, useCallCenterCapabilities } from '@/hooks/useCallCenter';
 import { Card } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -19,6 +23,7 @@ import { readableError } from '@/lib/errorText';
 import {
   callActionErrorMessage, callEventLabel, callStateLabel, endReasonLabel, isVideoRecording, recordingStateLabel, recordingTypeLabel,
 } from '@/features/calls/callLabels';
+import { useColleagueName } from '@/features/calls/handOver';
 import {
   EmptyState, LoadMoreRow, MetricTile, Panel, PanelSkeleton, SectionHeading, StatusChip, type Tone,
 } from '@/features/calls/callCenterUi';
@@ -400,6 +405,33 @@ function stateTone(s: string): Tone {
   return 'neutral';
 }
 
+/** Ending a call a colleague is in cuts them off too: asked first, by their name. */
+function EndColleaguesCallDialog({ workspaceId, agentId, onCancel, onEnd }: {
+  workspaceId: string | undefined;
+  agentId: string;
+  onCancel: () => void;
+  onEnd: () => void;
+}) {
+  const { t } = useTranslation();
+  const name = useColleagueName(workspaceId, agentId);
+  return (
+    <AlertDialog open onOpenChange={(open) => { if (!open) onCancel(); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle className="break-words">{t('callCenter.calls.endColleagueTitle', { name })}</AlertDialogTitle>
+          <AlertDialogDescription>{t('callCenter.calls.endColleagueBody')}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t('callCenter.common.cancel')}</AlertDialogCancel>
+          <AlertDialogAction className={buttonVariants({ variant: 'destructive' })} onClick={onEnd}>
+            {t('callCenter.calls.endCall')}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 export default function CallsPage() {
   const { t, locale } = useTranslation();
   const { workspace } = useActiveWorkspace();
@@ -434,6 +466,8 @@ export default function CallsPage() {
   const { data: detail } = useCallCenterCall(workspace?.id, selected);
 
   const [ending, setEnding] = useState(false);
+  /** A colleague's call a lead asked to end: the question names the colleague first. */
+  const [askEnd, setAskEnd] = useState<{ callId: string; agentId: string } | null>(null);
   async function endCall(id: string) {
     if (!workspace) return;
     setEnding(true);
@@ -714,7 +748,7 @@ export default function CallsPage() {
                       size="xs"
                     />
                     <div className="min-w-0">
-                      <div className="font-medium truncate">{display}</div>
+                      <div dir="auto" className="font-medium truncate">{display}</div>
                       <VisitorNetworkInline
                         profile={net}
                         t={t}
@@ -746,7 +780,7 @@ export default function CallsPage() {
                     <span className="text-xs text-muted-foreground">—</span>
                   )}
                 </td>
-                <td className="py-2 px-3 text-xs text-muted-foreground truncate max-w-[200px]">{c.page_title || c.page_url || '—'}</td>
+                <td dir="auto" className="py-2 px-3 text-xs text-muted-foreground truncate max-w-[200px]">{c.page_title || c.page_url || '—'}</td>
                 <td className="py-2 px-3 text-xs text-muted-foreground">{new Date(c.created_at).toLocaleString()}</td>
               </tr>
               );
@@ -776,6 +810,15 @@ export default function CallsPage() {
         label={t('callCenter.common.loadMore')}
       />
 
+      {askEnd && (
+        <EndColleaguesCallDialog
+          workspaceId={workspace?.id}
+          agentId={askEnd.agentId}
+          onCancel={() => setAskEnd(null)}
+          onEnd={() => { setAskEnd(null); void endCall(askEnd.callId); }}
+        />
+      )}
+
       <Sheet open={!!selected} onOpenChange={(o) => !o && setSelected(null)}>
         <SheetContent className="w-[480px] sm:max-w-[480px] overflow-y-auto">
           <SheetHeader><SheetTitle>{t('callCenter.calls.callDetail')}</SheetTitle></SheetHeader>
@@ -802,7 +845,7 @@ export default function CallsPage() {
                   <div className="text-xs text-muted-foreground">{t('callCenter.calls.headers.page')}</div>
                   {/* The title is the visitor's to write: plain text. The link
                       reads where it really goes (visitorPageUrl.ts). */}
-                  {detail.call.page_title && <div className="truncate">{detail.call.page_title}</div>}
+                  {detail.call.page_title && <div dir="auto" className="truncate">{detail.call.page_title}</div>}
                   <a href={detailPage.href} target="_blank" rel="noreferrer" dir="ltr" title={detailPage.href} className="underline truncate block">{pageLinkLabel(detailPage)}</a>
                 </div>
               )}
@@ -881,7 +924,11 @@ export default function CallsPage() {
                 </Button>
                 {mayOperate && ['active', 'ringing', 'connecting'].includes(detail.call.state)
                   && (mayEndForAll || !detail.call.assigned_agent_id || detail.call.assigned_agent_id === user?.id) && (
-                  <Button variant="destructive" size="sm" onClick={() => void endCall(detail.call.id)} disabled={ending}>{t('callCenter.calls.endCall')}</Button>
+                  <Button variant="destructive" size="sm" disabled={ending} onClick={() => {
+                    const agentId = detail.call.assigned_agent_id;
+                    if (agentId && agentId !== user?.id) setAskEnd({ callId: detail.call.id, agentId });
+                    else void endCall(detail.call.id);
+                  }}>{t('callCenter.calls.endCall')}</Button>
                 )}
               </div>
               <div>

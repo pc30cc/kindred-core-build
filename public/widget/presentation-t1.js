@@ -429,7 +429,7 @@
       return '<div class="qna-suggestions" data-qna><div class="sr-only">' + esc(t('qnaTitle')) + '</div><div class="chips">' +
         visible.map(function (q) {
           var text = (q && q.question) ? String(q.question) : '';
-          return text ? '<button type="button" class="chip" data-qna-question="' + esc(text) + '">' + esc(text) + '</button>' : '';
+          return text ? '<button type="button" class="chip" data-qna-question="' + esc(text) + '" dir="auto">' + esc(text) + '</button>' : '';
         }).join('') +
         (!qnaState.expanded && remaining > 0
           ? '<button type="button" class="chip" data-qna-more>' + esc(t('qnaMore')) +
@@ -456,7 +456,7 @@
       var topics = (Array.isArray(vm.topics) ? vm.topics : []).filter(function (x) { return x && x.label; }).slice(0, 4);
       var chips = topics.length
         ? '<div class="chips topics">' + topics.map(function (x) {
-            return '<button type="button" class="chip" data-topic="' + esc(x.label) + '">' + esc(x.label) + '</button>';
+            return '<button type="button" class="chip" data-topic="' + esc(x.label) + '" dir="auto">' + esc(x.label) + '</button>';
           }).join('') + '</div>'
         : (vm.qna && vm.qna.questions && vm.qna.questions.length ? qnaChipsHtml(vm.qna) : '');
       // Both status lines: the stylesheet shows the one the chat header's
@@ -595,7 +595,7 @@
         var waitLine = wait === 1 ? t('ciWaitOneMinute') : wait > 1 ? String(t('ciWaitMinutes')).replace('{m}', digits(wait)) : '';
         body = '<div class="ci-body"><div>' + esc(t(video ? 'ciBodyVideo' : 'ciBodyAudio')) + '</div>' +
             (waitLine ? '<div class="ci-wait">' + esc(waitLine) + '</div>' : '') + '</div>' +
-          '<div class="ci-meta" aria-live="polite"><span class="ci-pulse" aria-hidden="true"></span>' +
+          '<div class="ci-meta"><span class="ci-pulse" aria-hidden="true"></span>' +
             esc(fmtInvitationRemaining(meta.expires_at)) + '</div>';
       } else {
         // A string or nothing: a status such as 'toString' must not print Object.prototype.
@@ -777,7 +777,7 @@
         // The AI's sparkle, read as the word for the AI (owner, 2026-10-23).
         var aiMeta = (isAi && isLast)
           ? '<span class="msg-ai-badge" role="img" aria-label="' + esc(tf('wyAiShort', 'AI')) + '">' + svg(D.ai, 13, 1.7) + '</span>' +
-            (m.senderName ? '<span class="msg-sender">' + esc(m.senderName) + '</span>' : '')
+            (m.senderName ? '<span class="msg-sender" dir="auto">' + esc(m.senderName) + '</span>' : '')
           : '';
         var timeStr = formatMsgTime(m.time);
         var metaHtml = isLast && (timeStr || statusHtml || aiMeta)
@@ -801,7 +801,7 @@
               (isRevealing ? esc(displayText) : escLinked(displayText)) + '</span>'
           : '';
         var quoted = quoteText
-          ? '<span class="msg-quote">' + (quoteAuthor ? '<b>' + esc(quoteAuthor) + '</b>' : '') + esc(String(quoteText)) + '</span>'
+          ? '<span class="msg-quote" dir="' + ((m.replyTo && m.replyTo.dir) || 'auto') + '">' + (quoteAuthor ? '<b>' + esc(quoteAuthor) + '</b>' : '') + esc(String(quoteText)) + '</span>'
           : '';
         var actionsHtml = hasText
           ? '<span class="msg-actions">' +
@@ -881,10 +881,10 @@
       '</div></div>';
     }
 
-    /** Who a screen is about: [avatar] title / subtitle. */
-    function whoHtml(avatar, title, subtitle) {
-      return '<div class="who">' + (avatar || '') + '<span class="who-x"><span class="hn">' + esc(title) + '</span>' +
-        (subtitle ? '<span class="hs">' + esc(subtitle) + '</span>' : '') + '</span></div>';
+    /** Who a screen is about: [avatar] title / subtitle (`named`: a person's name alone, read by its first letter). */
+    function whoHtml(avatar, title, subtitle, named) {
+      return '<div class="who">' + (avatar || '') + '<span class="who-x"><span class="hn" dir="auto">' + esc(title) + '</span>' +
+        (subtitle ? '<span class="hs"' + (named ? ' dir="auto"' : '') + '>' + esc(subtitle) + '</span>' : '') + '</span></div>';
     }
     /** A 68px screen header: back, who; the shell's close sits at its end. */
     function headHtml(cls, back, who) {
@@ -984,7 +984,7 @@
       var sub = op && workspaceName && workspaceName != op.name && op.name;
       // A past one (history): who answered and when, no presence.
       return (online ? '' : '<i class="away" hidden></i>') + backButtonHtml(vm.back) + whoHtml(op ? avatarHtml(op, 's40', vm.past ? null : op.online != null ? !!op.online && online : online) : who && who.online ? avatarHtml(who, 's40', true) : wsAvatar('s40', vm.past ? null : online),
-          workspaceName || (op ? op.name : ''), vm.past ? [sub, vm.when].filter(Boolean).join(' · ') : sub || status) +
+          workspaceName || (op ? op.name : ''), vm.past ? [sub, vm.when].filter(Boolean).join(' · ') : sub || status, sub && !vm.past) +
         // The menu (`vm.menu`) only once Core's late module drew it a list.
         (vm.menu ? x('chatMenuHtml', [vm.menu]) : '') +
         '<div class="presence sr-only" data-presence aria-live="polite"><span data-presence-dot></span>' +
@@ -1114,8 +1114,8 @@
     }
     function previewHtml(c) {
       var unread = Number(c.unreadCount) || 0;
-      return '<span class="l2' + (unread ? ' u' : '') + '"><em>' + (c.lastFromVisitor ? esc(tf('you', 'You')) + ': ' : '') +
-        esc(c.preview || tf('wyNoPreview', '…')) + '</em>' +
+      return '<span class="l2' + (unread ? ' u' : '') + '">' + (c.lastFromVisitor ? '<i>' + esc(tf('you', 'You')) + ': </i>' : '') +
+        '<em dir="' + (c.previewDir || 'auto') + '">' + esc(c.preview || tf('wyNoPreview', '…')) + '</em>' +
         (unread ? '<span class="nb">' + esc(fmtBadge(unread)) + '</span>' : '') +
         '</span>';
     }
@@ -1126,7 +1126,7 @@
     }
     /** A conversation's avatar, name, time and preview (home card, history row). */
     function convInner(c, size) {
-      return convAvatar(c, size) + '<span class="lx"><span class="l1"><span class="nm">' + esc(convName(c)) + '</span>' +
+      return convAvatar(c, size) + '<span class="lx"><span class="l1"><span class="nm" dir="auto">' + esc(convName(c)) + '</span>' +
         (c.timeLabel ? '<span class="tm-s">' + esc(c.timeLabel) + '</span>' : '') + '</span>' + previewHtml(c) + '</span>';
     }
     /** One conversation (the compact flag of older callers draws the same row). */
@@ -1183,7 +1183,7 @@
             '<input class="kb-search" data-kb-search type="search" enterkeyhint="search" autocomplete="off" spellcheck="false" aria-label="' +
               esc(ph) + '" placeholder="' + esc(ph) + '"></label>' +
           (rows.length ? '<div class="ls">' + rows.map(function (a) {
-            return '<button type="button" class="li home-chip" data-home-article="' + esc(a.slug || '') + '"><span class="lx">' + esc(a.title || '') + '</span>' + chevHtml() + '</button>';
+            return '<button type="button" class="li home-chip" data-home-article="' + esc(a.slug || '') + '"><span class="lx" dir="auto">' + esc(a.title || '') + '</span>' + chevHtml() + '</button>';
           }).join('') + '</div>' : '') +
         '</div>';
       }
@@ -1223,7 +1223,7 @@
     }
     function kbArticleItemHtml(a) {
       return '<button type="button" class="li kb-article" data-kb-action="open" data-kb-slug="' + esc(a.slug) + '">' +
-        '<span class="lx kb-article-title">' + esc(a.title) + '</span>' + chevHtml() + '</button>';
+        '<span class="lx kb-article-title" dir="auto">' + esc(a.title) + '</span>' + chevHtml() + '</button>';
     }
     function catIcon(icon) {
       var key = String(icon || '').toLowerCase();
@@ -1262,7 +1262,7 @@
       return (cats.length
         ? '<div class="cd cats">' + cats.map(function (c) {
             return '<button type="button" class="li" data-kb-category="' + esc(c.id) + '"><span class="lt">' + catIcon(c.icon) + '</span>' +
-              '<span class="lx"><span class="l1">' + esc(c.name) + '</span><span class="l3">' + esc(fill(L('count'), { n: fmtNum(c.count) })) + '</span></span>' +
+              '<span class="lx"><span class="l1" dir="auto">' + esc(c.name) + '</span><span class="l3">' + esc(fill(L('count'), { n: fmtNum(c.count) })) + '</span></span>' +
               chevHtml() + '</button>';
           }).join('') + '</div>'
         : '') +
@@ -1298,7 +1298,7 @@
       if (a.readingMinutes) meta.push(fill(L('readT'), { n: fmtNum(a.readingMinutes) }));
       if (a.updatedAt && relTime(a.updatedAt)) meta.push(fill(L('updated'), { time: relTime(a.updatedAt) }));
       return '<div class="art">' +
-        '<h1>' + esc(a.title || '') + '</h1>' +
+        '<h1 dir="auto">' + esc(a.title || '') + '</h1>' +
         (meta.length ? '<p class="am">' + (by ? avatarHtml({ name: by }, 's24') : '') + meta.map(esc).join('<span class="dot" aria-hidden="true">·</span>') + '</p>' : '') +
         '<div class="kb-article-body">' + (a.contentHtml || '') + '</div>' +
       '</div>';

@@ -458,7 +458,7 @@ export default function VisitorsPage() {
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2 mb-0.5">
-                            <span className="text-sm font-medium text-foreground truncate">{name}</span>
+                            <span dir="auto" className="text-sm font-medium text-foreground truncate">{name}</span>
                             {v.conversation && (
                               <Badge variant="outline" className="text-[10px] px-1.5 py-0 shrink-0">
                                 {t('inbox.title') /* generic chip */}

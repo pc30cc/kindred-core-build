@@ -15,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useAdminAuditLogs, type AdminAuditLogRow } from '@/hooks/useAdmin';
 import { formatDateTime } from '@/lib/date';
 import { useTranslation } from '@/i18n';
+import { trailActionWords, trailEntityWords, trailRequest } from '@/lib/adminTrailWords';
 import { ChevronDown, ChevronLeft, ChevronRight, RotateCcw, Search, FileText, History, Filter, ListChecks, Activity } from 'lucide-react';
 import { AdminPageHeader, AdminPanel, StatTile, StatusPill } from '@/components/admin/AdminUi';
 import { LoadFailed } from '@/components/admin/LoadFailed';
@@ -32,11 +33,6 @@ function actionTone(action: string): string {
   return 'bg-muted text-muted-foreground border-border';
 }
 
-function humanize(value: string | null | undefined): string {
-  if (!value) return '—';
-  return value.replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
 function DiffBlock({ label, value }: { label: string; value: unknown }) {
   if (value === null || value === undefined) return null;
   return (
@@ -45,6 +41,29 @@ function DiffBlock({ label, value }: { label: string; value: unknown }) {
       <pre className="text-xs bg-muted/50 rounded-md p-3 overflow-x-auto max-h-56 text-foreground/90" dir="ltr">
         {JSON.stringify(value, null, 2)}
       </pre>
+    </div>
+  );
+}
+
+/** A row that only says what was sent: the names of the fields, and the request for whoever looks closer. */
+function RequestBlock({ sent }: { sent: NonNullable<ReturnType<typeof trailRequest>> }) {
+  const { t } = useTranslation();
+  return (
+    <div className="min-w-0 flex-1 space-y-3 text-xs">
+      {sent.fields.length > 0 && (
+        <div>
+          <p className="mb-1 font-medium text-muted-foreground">{t('adminPages.auditSupport.audit.trail.fields')}</p>
+          <div className="flex flex-wrap gap-1" dir="ltr">
+            {sent.fields.map((f) => <Badge key={f} variant="outline" className="font-mono text-[11px] font-normal">{f}</Badge>)}
+          </div>
+        </div>
+      )}
+      <div>
+        <p className="mb-1 font-medium text-muted-foreground">{t('adminPages.auditSupport.audit.trail.request')}</p>
+        <p className="font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]" dir="ltr">
+          {[sent.request, ...sent.ids.map(([k, id]) => `${k}: ${id}`)].join(' · ')}
+        </p>
+      </div>
     </div>
   );
 }
@@ -133,16 +152,18 @@ export default function AdminAuditLogsPage() {
         )}
       >
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
-          <div className="relative sm:col-span-2">
-            <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <div className="flex gap-2 sm:col-span-2" role="search">
             <Input
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && applySearch()}
               onBlur={applySearch}
               placeholder={t('admin.audit.searchPlaceholder')}
-              className="ps-9"
+              className="min-w-0 flex-1"
             />
+            <Button variant="outline" size="icon" className="h-10 w-10 shrink-0" onClick={applySearch} aria-label={t('admin.audit.searchGo')} title={t('admin.audit.searchGo')}>
+              <Search className="h-4 w-4" />
+            </Button>
           </div>
 
           <Select value={action || ALL} onValueChange={(v) => { setAction(v === ALL ? '' : v); setPage(0); }}>
@@ -150,7 +171,7 @@ export default function AdminAuditLogsPage() {
             <SelectContent className="max-h-72">
               <SelectItem value={ALL}>{t('admin.audit.filters.allActions')}</SelectItem>
               {(data?.facets.actions ?? []).map((a) => (
-                <SelectItem key={a} value={a}>{humanize(a)}</SelectItem>
+                <SelectItem key={a} value={a}>{trailActionWords(t, a)}</SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -160,7 +181,7 @@ export default function AdminAuditLogsPage() {
             <SelectContent className="max-h-72">
               <SelectItem value={ALL}>{t('admin.audit.filters.allEntities')}</SelectItem>
               {(data?.facets.entityTypes ?? []).map((e) => (
-                <SelectItem key={e} value={e}>{humanize(e)}</SelectItem>
+                <SelectItem key={e} value={e}>{trailEntityWords(t, e)}</SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -178,7 +199,7 @@ export default function AdminAuditLogsPage() {
           <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t pt-3">
             {summary.map(([a, n]) => (
               <Badge key={a} variant="outline" className={`text-xs ${actionTone(a)}`}>
-                {humanize(a)} · {n}
+                {trailActionWords(t, a)} · {n}
               </Badge>
             ))}
           </div>
@@ -236,6 +257,7 @@ export default function AdminAuditLogsPage() {
               {logs.map((l: AdminAuditLogRow) => {
                 const open = expanded === l.id;
                 const hasDiff = !!(l.old_value || l.new_value);
+                const sent = trailRequest(l.new_value);
                 return (
                   <Fragment key={l.id}>
                     <TableRow
@@ -248,13 +270,13 @@ export default function AdminAuditLogsPage() {
                       </TableCell>
                       <TableCell data-primary>
                         <span className="flex w-full items-center justify-between gap-2">
-                          <Badge variant="outline" className={`whitespace-nowrap text-xs ${actionTone(l.action)}`}>{humanize(l.action)}</Badge>
+                          <Badge variant="outline" className={`whitespace-nowrap text-xs ${actionTone(l.action)}`}>{trailActionWords(t, l.action)}</Badge>
                           {hasDiff && <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform md:hidden ${open ? 'rotate-180' : ''}`} />}
                         </span>
                       </TableCell>
                       <TableCell data-label={t('admin.audit.entity')} className="text-sm text-foreground/90">
                         <span className="flex flex-col items-end md:items-start">
-                          <span>{humanize(l.entity_type)}</span>
+                          <span>{trailEntityWords(t, l.entity_type)}</span>
                           {l.entity_id && <span className="font-mono text-[11px] text-muted-foreground" dir="ltr">{l.entity_id.slice(0, 8)}</span>}
                         </span>
                       </TableCell>
@@ -282,8 +304,12 @@ export default function AdminAuditLogsPage() {
                       <TableRow className="bg-muted/20 hover:bg-muted/20">
                         <TableCell colSpan={7}>
                           <div className="flex min-w-0 flex-col gap-4 py-2 md:flex-row">
-                            <DiffBlock label={t('admin.audit.before')} value={l.old_value} />
-                            <DiffBlock label={t('admin.audit.after')} value={l.new_value} />
+                            {sent ? <RequestBlock sent={sent} /> : (
+                              <>
+                                <DiffBlock label={t('admin.audit.before')} value={l.old_value} />
+                                <DiffBlock label={t('admin.audit.after')} value={l.new_value} />
+                              </>
+                            )}
                           </div>
                         </TableCell>
                       </TableRow>

@@ -39,6 +39,7 @@ import {
   downloadWithConfig,
   storageConfigFromRecord,
   SUPPORTED_STORAGE_PROVIDERS,
+  uploadPlatformFile,
   uploadWithConfig,
   type StorageConfig,
 } from '../storage/index.js';
@@ -836,10 +837,11 @@ async function executeBackup(ctx: RunContext): Promise<DatabaseBackupRow> {
       const file = `${run.backup_id}.dump.enc`;
       if (ctx.destination === 'storage') {
         const key = `${STORAGE_PREFIX}/${file}`;
-        const result = await uploadWithConfig(ctx.storage!, {
+        const result = await uploadPlatformFile(config, ctx.storage!, {
           fileKey: key,
           data: await fs.readFile(encPath),
           contentType: 'application/octet-stream',
+          mirror: 'mark',
         });
         if (!result.success) {
           throw new DatabaseBackupError('storage_upload_failed', 502, sanitizeBackupError(result.error ?? '', secrets));

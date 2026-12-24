@@ -17,7 +17,7 @@ import { issueReauthToken, consumeReauthToken } from '../services/privacy/reauth
 import { writePrivacyAudit } from '../services/privacy/audit.js';
 import { readLegacyArtifact } from '../services/privacy/artifactStore.js';
 import { purgeOne, type ExpiredJobRow } from '../services/privacy/expirySweep.js';
-import { resolvePrivacyStoragePolicy } from '../services/privacy/storageResolver.js';
+import { PrivacyStorageNotConfigured, resolvePrivacyStoragePolicy } from '../services/privacy/storageResolver.js';
 import { downloadWithConfig, isWorkspaceWritable, isUserWritable } from '../services/storage/index.js';
 import type { PrivacyAction, PrivacySubjectType } from '../services/privacy/types.js';
 import { requireUser as requireSessionUser, authorizeWorkspaceAccessFor } from '../lib/workspaceAuth.js';
@@ -157,6 +157,22 @@ privacyRouter.post('/jobs', async (req, res) => {
   }
   if (body.subject_type === 'user' && !(await isUserWritable(config, body.subject_id))) {
     return res.status(409).json({ error: 'Account is being deleted; new privacy jobs are disabled' });
+  }
+
+  // ─── Somewhere to put the export ──────────────────────────────
+  // An export that no storage is set for ends in the worker without a file:
+  // said now, before the password step and the hourly allowance are spent.
+  // A setting that could not be read is not a "no": the request is taken and
+  // the worker asks again.
+  if (body.action === 'export') {
+    try {
+      await resolvePrivacyStoragePolicy(config, body.workspace_id ?? null);
+    } catch (e) {
+      if (e instanceof PrivacyStorageNotConfigured) {
+        console.error('[privacy] export refused: no storage for it', { workspaceId: body.workspace_id ?? null, reason: e.message });
+        return res.status(409).json({ error: 'Exports are not available right now', code: 'EXPORT_UNAVAILABLE' });
+      }
+    }
   }
 
   // ─── Reauth requirement ───────────────────────────────────────

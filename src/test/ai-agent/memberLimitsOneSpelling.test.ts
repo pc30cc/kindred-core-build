@@ -50,6 +50,11 @@ vi.mock('../../../server/services/auth/identity.js', async (importOriginal) => (
   findIdentityById: async (_c: unknown, id: string) => ({ id, email: null }),
 }));
 vi.mock('../../../server/services/privacy/identity.js', () => ({ resolveSubject: async () => ({ contact_ids: [], visitor_ids: [], emails: [] }) }));
+// An export is counted only where its file has a place to go.
+vi.mock('../../../server/services/privacy/storageResolver.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/services/privacy/storageResolver.js')>()),
+  resolvePrivacyStoragePolicy: async () => ({ provider: 'local', config: { provider: 'local' }, source: 'platform_default', allowAttachmentFallback: false }),
+}));
 vi.mock('../../../server/services/privacy/audit.js', () => ({ writePrivacyAudit: async () => undefined }));
 vi.mock('../../../server/services/storage/index.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/storage/index.js')>()),

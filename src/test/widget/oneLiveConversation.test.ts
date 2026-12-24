@@ -21,6 +21,9 @@
  *   /offline-messages the away thread's first message goes on in the live
  *                     conversation.
  *   /poll             without an id, only a live conversation.
+ *   the read marker   covers what the widget showed (`shown_at`), never later
+ *                     than now and never back; a widget that does not say has
+ *                     seen everything up to now.
  *   the race          a message within 60 s of an inactivity close (migration
  *                     284), named or caught by the touch, goes back into that
  *                     conversation as it was; an operator's close, or one
@@ -1047,5 +1050,40 @@ describe('a message racing the inactivity close (migration 284) goes back into t
     expect(res.body).toMatchObject({ conversation_id: live.id, continued: true });
     expect(live.status).toBe('pending');
     expect(state.lifecycle).toEqual([expect.objectContaining({ conversationId: live.id, knownStatus: 'pending' })]);
+  });
+});
+
+describe('POST /conversations/:id/read: the marker covers what the widget showed', () => {
+  const markers = () => (state.db.tables.widget_conversation_reads ??= []);
+  const read = async (id: unknown, body: Row) => {
+    expect((await call('POST', `/api/widget/conversations/${id}/read`, body)).status).toBe(200);
+    const row = markers()[markers().length - 1];
+    expect(Math.abs(Date.now() - Date.parse(String(row.updated_at)))).toBeLessThan(5000);
+    expect(state.operatorEvents.at(-1)).toMatchObject({ kind: 'visitor_read', visitor_last_read_at: row.last_read_at });
+    return Date.parse(String(row.last_read_at));
+  };
+
+  it('a reply stored after the newest line shown is not covered', async () => {
+    const live = conversation();
+    const shown = message(live.id, 'agent');
+    const missed = message(live.id, 'agent');
+    const at = await read(live.id, { shown_at: shown.created_at });
+    expect(at).toBe(Date.parse(String(shown.created_at)));
+    expect(at).toBeLessThan(Date.parse(String(missed.created_at)));
+  });
+
+  it('never later than now; without a time, or with none that reads, it is now', async () => {
+    const live = conversation();
+    for (const body of [{ shown_at: new Date(Date.now() + 3_600_000).toISOString() }, {}, { shown_at: 'soon' }, { shown_at: 5 }] as Row[]) {
+      expect(Math.abs(Date.now() - await read(live.id, body))).toBeLessThan(5000);
+    }
+  });
+
+  it('never back: another tab that shows less leaves it where it is', async () => {
+    const live = conversation();
+    const before = tick();
+    const later = tick();
+    markers().push({ workspace_id: WS, conversation_id: live.id, visitor_id: VISITOR, last_read_at: later, updated_at: later });
+    expect(await read(live.id, { shown_at: before })).toBe(Date.parse(later));
   });
 });

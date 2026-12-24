@@ -70,6 +70,11 @@ vi.mock('../../../server/supabase.js', () => ({
   }),
 }));
 
+const disconnected: string[] = [];
+vi.mock('../../../server/services/realtime/memberConnections.js', () => ({
+  disconnectMember: async (_c: unknown, userId: string) => { disconnected.push(userId); return true; },
+}));
+
 const { authSecurityRouter } = await import('../../../server/routes/auth.js');
 
 const app = express();
@@ -120,6 +125,7 @@ let SESSION_ID: string;
 beforeEach(() => {
   for (const key of Object.keys(db)) delete db[key];
   forceSessionsUpdateError = false;
+  disconnected.length = 0;
   SESSION_ID = crypto.randomUUID();
   db.auth_sessions = [
     {
@@ -142,6 +148,8 @@ describe('revokeSession() — real server-side DB error path', () => {
     expect(res.setCookie.some((c) => c.startsWith('gs_session=;'))).toBe(true);
     expect(db.auth_sessions[0].revoked_at).not.toBeNull();
     expect(db.auth_sessions[0].revoke_reason).toBe('logout');
+    // Another tab of this session does not hold the person's realtime presence.
+    expect(disconnected).toEqual([USER_ID]);
   });
 
   it('2. missing/invalid session -> idempotent 200 + cookie cleared', async () => {
@@ -159,6 +167,7 @@ describe('revokeSession() — real server-side DB error path', () => {
     expect(res.status).toBeGreaterThanOrEqual(500);
     expect(res.json.success).toBeUndefined();
     expect(res.setCookie.some((c) => c.startsWith('gs_session=;'))).toBe(false);
+    expect(disconnected).toEqual([]);
   });
 
   it('4. a failed revoke leaves the session still valid', async () => {

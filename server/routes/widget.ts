@@ -1387,7 +1387,10 @@ widgetRouter.get('/conversations', widgetRateLimit('poll'), async (req: Request,
 // ═══════════════════════════════════════════════
 // POST /conversations/:id/read — visitor read marker
 // ───────────────────────────────────────────────
-// Sets last_read_at=now() for (conversation, cookie-derived visitor).
+// Sets last_read_at for (conversation, cookie-derived visitor): the time of
+// the newest line the widget shows (`shown_at`, the server's own time of that
+// row), never later than now and never back. A widget that does not say
+// (a cached older one) has seen everything up to now. updated_at is when.
 // Ownership is re-verified against the visitor's own sessions/contact so a
 // visitor cannot mark somebody else's thread as read.
 // ═══════════════════════════════════════════════
@@ -1411,7 +1414,20 @@ widgetRouter.post('/conversations/:id/read', widgetRateLimit('poll'), async (req
     const owns = await ownedConversation(config, req, workspaceId);
     if (!owns) return res.status(404).json({ error: 'not found' });
 
-    const readAt = new Date().toISOString();
+    const now = Date.now();
+    const shownAt = typeof req.body?.shown_at === 'string' ? Date.parse(req.body.shown_at) : NaN;
+    let read = shownAt > 0 && shownAt < now ? shownAt : now;
+    if (read < now) {
+      const { data: before, error: beforeError } = await supabase
+        .from('widget_conversation_reads')
+        .select('last_read_at')
+        .eq('conversation_id', conversationId)
+        .eq('visitor_id', visitorId)
+        .maybeSingle();
+      if (beforeError) throw beforeError;
+      read = Math.max(read, Date.parse(before?.last_read_at ?? '') || 0);
+    }
+    const readAt = new Date(read).toISOString();
     const { error: readError } = await supabase
       .from('widget_conversation_reads')
       .upsert({
@@ -1419,7 +1435,7 @@ widgetRouter.post('/conversations/:id/read', widgetRateLimit('poll'), async (req
         conversation_id: conversationId,
         visitor_id: visitorId,
         last_read_at: readAt,
-        updated_at: readAt,
+        updated_at: new Date(now).toISOString(),
       }, { onConflict: 'conversation_id,visitor_id' });
     // The operator's "Seen" follows live (services/visitorReadReceipts.ts).
     if (!readError) void publishVisitorRead(config, { workspaceId, conversationId, readAt });
@@ -2297,6 +2313,8 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
     // (verifyConversationOwnership reads it from the request).
     if (convId) {
       const ownership = await verifyConversationOwnership(config, convId, workspaceId, null, null, req);
+      // A read that failed starts no second thread: the widget sends the message again.
+      if (ownership.failed) return res.status(500).json({ error: 'Message send failed', code: 'MESSAGE_PERSIST_FAILED' });
       if (!ownership.valid) {
         convId = null; // Will create new conversation
         namedUnusable = true;
@@ -4983,6 +5001,7 @@ widgetRouter.post('/ai-agent/intro', widgetRateLimit('message'), async (req: Req
     let conversationId = parsed.data.conversation_id || null;
     if (conversationId) {
       const owned = await verifyConversationOwnership(config, conversationId, workspaceId, null, null, req);
+      if (owned.failed) return res.json({ sent: false, reason: 'intro_failed' });
       if (!owned.valid || !isLiveConversationStatus(owned.conversation?.status)) conversationId = null;
     }
     // The session the body names only when it is the signed visitor's own

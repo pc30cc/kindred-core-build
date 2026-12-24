@@ -93,6 +93,7 @@ import { resolveActiveTransport } from '../services/realtime/activeTransport.js'
 import { recordRealtimeProviderAudit } from '../services/realtime/providerAudit.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
 import { INBOX_NOT_ALLOWED, mayUseInbox } from '../lib/inboxAccess.js';
+import { isLoginAsUserRequest } from '../services/auth/requestSession.js';
 
 export const realtimeRouter = Router();
 
@@ -781,14 +782,18 @@ const operatorSubscribeSchema = z.object({
  * envelopes hold the text): only roles with an Inbox (shared/chatRoles.ts),
  * else 403 `inbox_not_allowed`, as the Inbox's routes answer.
  */
-async function authorizeOperator(req: Request, res: Response, _config: ServerConfig, workspaceId: string, opts: { inbox?: boolean } = {}) {
+async function authorizeOperator(req: Request, res: Response, config: ServerConfig, workspaceId: string, opts: { inbox?: boolean } = {}) {
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return null;
   if (opts.inbox && !mayUseInbox(auth)) {
     res.status(403).json(INBOX_NOT_ALLOWED);
     return null;
   }
-  return { id: auth.userId };
+  // Operator presence reads `op_<user>` as that person being here. A Super
+  // Admin looking at their panel ("Login as user") gets the same channels
+  // under a name presence does not read.
+  const subject = `${(await isLoginAsUserRequest(config, req)) ? 'view' : 'op'}_${auth.userId}`;
+  return { id: auth.userId, subject };
 }
 
 realtimeRouter.post('/operator-connect', perfHttpMiddleware('realtime.operator_connect'), async (req, res) => {
@@ -798,7 +803,7 @@ realtimeRouter.post('/operator-connect', perfHttpMiddleware('realtime.operator_c
     if (!parsed.success) return res.status(400).json({ error: 'Invalid request' });
     const user = await authorizeOperator(req, res, config, parsed.data.workspace_id);
     if (!user) return;
-    const subjectId = `op_${user.id}`;
+    const subjectId = user.subject;
     const platform = await loadWidgetPlatformRuntimeSettings(config);
     const tokenTtlMs = platform.realtime.tokenTtlSeconds * 1000;
 
@@ -919,7 +924,7 @@ realtimeRouter.post('/operator-reconnect-signal', async (req, res) => {
     if (!parsed.success) return res.status(400).json({ error: 'Invalid request' });
     const user = await authorizeOperator(req, res, config, parsed.data.workspace_id);
     if (!user) return;
-    const subjectId = `op_${user.id}`;
+    const subjectId = user.subject;
 
     const { duplicate, hadPriorGrant } = getMonitoringCollector().validateReconnect(
       parsed.data.workspace_id,
@@ -987,7 +992,7 @@ realtimeRouter.post('/operator-subscribe', async (req, res) => {
     }
     const platform = await loadWidgetPlatformRuntimeSettings(config);
     const tk = driver.issueSubscriptionToken({
-      sub: `op_${user.id}`, channel, workspaceId: parsed.data.workspace_id,
+      sub: user.subject, channel, workspaceId: parsed.data.workspace_id,
       expiresInSeconds: platform.realtime.tokenTtlSeconds,
     });
     emitMetric(config, {
@@ -1044,7 +1049,7 @@ realtimeRouter.post('/operator-presence-subscribe', async (req, res) => {
     if (!driver) return res.json({ vendor: 'polling_builtin' });
     const platform = await loadWidgetPlatformRuntimeSettings(config);
     const tk = driver.issueSubscriptionToken({
-      sub: `op_${user.id}`,
+      sub: user.subject,
       channel,
       workspaceId: parsed.data.workspace_id,
       expiresInSeconds: platform.realtime.tokenTtlSeconds,
@@ -1086,7 +1091,7 @@ realtimeRouter.post('/operator-user-subscribe', async (req, res) => {
     if (!driver) return res.json({ vendor: 'polling_builtin' });
     const platform = await loadWidgetPlatformRuntimeSettings(config);
     const tk = driver.issueSubscriptionToken({
-      sub: `op_${user.id}`,
+      sub: user.subject,
       channel,
       workspaceId: parsed.data.workspace_id,
       expiresInSeconds: platform.realtime.tokenTtlSeconds,
@@ -1129,7 +1134,7 @@ realtimeRouter.post('/operator-inbox-subscribe', async (req, res) => {
     if (!driver) return res.json({ vendor: 'polling_builtin' });
     const platform = await loadWidgetPlatformRuntimeSettings(config);
     const tk = driver.issueSubscriptionToken({
-      sub: `op_${user.id}`, channel, workspaceId: parsed.data.workspace_id,
+      sub: user.subject, channel, workspaceId: parsed.data.workspace_id,
       expiresInSeconds: platform.realtime.tokenTtlSeconds,
     });
     return res.json({ vendor: 'centrifugo', channel, token: tk.token, expires_at: tk.expires_at });
@@ -1173,7 +1178,7 @@ realtimeRouter.post('/operator-visitors-subscribe', async (req, res) => {
     if (!driver) return res.json({ vendor: 'polling_builtin' });
     const platform = await loadWidgetPlatformRuntimeSettings(config);
     const tk = driver.issueSubscriptionToken({
-      sub: `op_${user.id}`, channel, workspaceId: parsed.data.workspace_id,
+      sub: user.subject, channel, workspaceId: parsed.data.workspace_id,
       expiresInSeconds: platform.realtime.tokenTtlSeconds,
     });
     return res.json({ vendor: 'centrifugo', channel, token: tk.token, expires_at: tk.expires_at });

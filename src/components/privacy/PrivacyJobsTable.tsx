@@ -109,7 +109,7 @@ export function PrivacyJobsTable({ jobs, isLoading, isError, showActor = false }
             <TableRow key={j.id}>
               <TableCell className="font-medium capitalize">
                 {t(`privacy.action.${j.action}` as TranslationKey)}
-                <span className="ms-1 text-xs text-muted-foreground">({j.subject_type})</span>
+                <span className="ms-1 text-xs text-muted-foreground">({t(`privacy.subjectType.${j.subject_type}` as TranslationKey)})</span>
               </TableCell>
               <TableCell className="text-sm">{subject}</TableCell>
               {showActor && (

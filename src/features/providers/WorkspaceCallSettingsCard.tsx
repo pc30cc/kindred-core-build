@@ -53,6 +53,7 @@ export function WorkspaceCallSettingsCard({ workspaceId }: { workspaceId: string
     const id = ++loadId.current;
     const isCurrent = () => loadId.current === id;
     setData(null);
+    setSaving(null);
     setLoadError(null);
     setLoading(true);
     try {
@@ -70,17 +71,19 @@ export function WorkspaceCallSettingsCard({ workspaceId }: { workspaceId: string
 
   async function toggle(row: CallToggleRow, value: boolean) {
     if (!data) return;
+    // What comes back belongs to what the card shows now, not to a workspace opened since.
+    const shown = loadId.current;
     setSaving(row.key);
     const prev = data.overrides[row.key];
     setData({ ...data, overrides: { ...data.overrides, [row.key]: value } });
     try {
       const r = await updateWorkspaceCallSettings(workspaceId, { [row.key]: value } as Partial<WorkspaceCallOverrides>);
-      setData(prev2 => prev2 ? { ...prev2, overrides: r.overrides, effective: r.effective } : prev2);
+      if (loadId.current === shown) setData(prev2 => prev2 ? { ...prev2, overrides: r.overrides, effective: r.effective } : prev2);
     } catch (e) {
-      setData(d => d && ({ ...d, overrides: { ...d.overrides, [row.key]: prev } }));
+      if (loadId.current === shown) setData(d => d && ({ ...d, overrides: { ...d.overrides, [row.key]: prev } }));
       toast({ title: t('settings.providersPage.saveFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' });
     } finally {
-      setSaving(null);
+      if (loadId.current === shown) setSaving(null);
     }
   }
 
@@ -157,16 +160,17 @@ export function WorkspaceCallSettingsCard({ workspaceId }: { workspaceId: string
             <Select
               value={data.overrides.default_video_quality || 'auto'}
               onValueChange={(v) => {
+                const shown = loadId.current;
                 setSaving('default_video_quality');
                 const prev = data.overrides.default_video_quality;
                 setData({ ...data, overrides: { ...data.overrides, default_video_quality: v as WorkspaceCallOverrides['default_video_quality'] } });
                 updateWorkspaceCallSettings(workspaceId, { default_video_quality: v as WorkspaceCallOverrides['default_video_quality'] })
-                  .then((r) => setData(p => p ? { ...p, overrides: r.overrides, effective: r.effective } : p))
+                  .then((r) => loadId.current === shown && setData(p => p ? { ...p, overrides: r.overrides, effective: r.effective } : p))
                   .catch((e) => {
-                    setData(d => d && ({ ...d, overrides: { ...d.overrides, default_video_quality: prev } }));
+                    if (loadId.current === shown) setData(d => d && ({ ...d, overrides: { ...d.overrides, default_video_quality: prev } }));
                     toast({ title: t('settings.providersPage.saveFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' });
                   })
-                  .finally(() => setSaving(null));
+                  .finally(() => { if (loadId.current === shown) setSaving(null); });
               }}
             >
               <SelectTrigger id="call-video-quality" className="w-[140px]"><SelectValue /></SelectTrigger>

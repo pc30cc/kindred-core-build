@@ -10,7 +10,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 
-vi.mock('@/i18n', () => ({ useTranslation: () => ({ t: (k: string) => k, locale: 'en', dir: 'ltr' }) }));
+vi.mock('@/i18n', () => ({ useTranslation: () => ({ t: (k: string, v?: { name?: string }) => (v?.name ? `${k} ${v.name}` : k), locale: 'en', dir: 'ltr' }) }));
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u-owner' } }) }));
 vi.mock('@/hooks/useWorkspace', () => ({
   useActiveWorkspace: () => ({ workspace: { id: 'ws-1' } }),
@@ -18,7 +18,9 @@ vi.mock('@/hooks/useWorkspace', () => ({
 }));
 const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
 vi.mock('@/lib/toast', () => ({ toast }));
-vi.mock('@/features/invitations/InvitationManagement', () => ({ InvitationManagement: () => null }));
+vi.mock('@/features/invitations/InvitationManagement', () => ({
+  InvitationManagement: ({ onCreateDepartment }: { onCreateDepartment?: () => void }) => <button onClick={onCreateDepartment}>first department</button>,
+}));
 vi.mock('@/components/members/MemberChatRouting', () => ({ ChatReceiversNote: () => null, MemberChatRoutingControls: () => null }));
 vi.mock('@/components/members/SeatLocked', () => ({ SeatLockedBadge: () => null, SeatLockedSummary: () => null }));
 vi.mock('@/hooks/useCallCenter', () => ({
@@ -88,6 +90,44 @@ async function mount() {
   await screen.findByText('Sara');
   await screen.findByText('Sales', { selector: '*' });
 }
+
+async function chooseOnSara(item: string) {
+  const menu = (await screen.findAllByRole('button', { hidden: true })).find((b) => b.getAttribute('aria-haspopup') === 'menu')!;
+  fireEvent.keyDown(menu, { key: 'Enter' });
+  fireEvent.click(await screen.findByText(item));
+}
+
+describe('removing and suspending a member', () => {
+  const changes = () => vi.mocked(fetch).mock.calls.filter(([, init]) => ['DELETE', 'PATCH'].includes(init?.method ?? ''))
+    .map(([url, init]) => `${init?.method} ${String(url).split('?')[0]}`);
+
+  for (const [item, title, confirm, sent] of [
+    ['teamDept.removeMember', 'memberRemove.confirmTitle Sara', 'memberRemove.confirm', 'DELETE /api/workspace-members/m-1'],
+    ['memberBan.banAction', 'memberBan.confirmTitle Sara', 'memberBan.confirm', 'PATCH /api/workspace-members/m-1/suspension'],
+  ]) {
+    it(`${item}: asks first, by name, and does nothing without a yes`, async () => {
+      await mount();
+      await chooseOnSara(item);
+      expect(await screen.findByRole('alertdialog', { name: title })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'memberBan.cancel' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(changes()).toEqual([]);
+
+      await chooseOnSara(item);
+      fireEvent.click(await screen.findByRole('button', { name: confirm }));
+      await waitFor(() => expect(changes()).toEqual([sent]));
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+  }
+});
+
+describe('an invitation that needs the first department', () => {
+  it('opens the form for one', async () => {
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'first department' }));
+    expect(await screen.findByRole('dialog', { name: 'teamDept.dlgNewDept' })).toBeTruthy();
+  });
+});
 
 describe("a member's departments on the team list", () => {
   it('follow an assignment from the member\'s dialog', async () => {
@@ -167,9 +207,8 @@ describe('a refusal, in words', () => {
     await mount();
     fireEvent.click(screen.getByRole('switch'));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('settings.errors.departmentGone'));
-    const menu = screen.getAllByRole('button').find((b) => b.getAttribute('aria-haspopup') === 'menu')!;
-    fireEvent.keyDown(menu, { key: 'Enter' });
-    fireEvent.click(await screen.findByText('memberBan.banAction'));
+    await chooseOnSara('memberBan.banAction');
+    fireEvent.click(await screen.findByRole('button', { name: 'memberBan.confirm' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('settings.errors.forbidden'));
   });
 });

@@ -5,29 +5,54 @@
  * the active locale is `fa`. Rather than touching hundreds of call sites, we
  * transliterate rendered text nodes in place and keep them in sync with a
  * MutationObserver. Input values, code blocks and anything explicitly opted
- * out with `data-latin-digits` are left untouched.
+ * out with `data-latin-digits` are left untouched, and so is what people copy
+ * out of a text: e-mail and web addresses, IPs and ids.
  */
 
 const FA_DIGITS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
 const ASCII_DIGIT_RE = /[0-9]/g;
 /**
- * Bidi-isolated runs (FSI…PDI) are foreign-direction literals — visitor
- * codes, IPs, city names — and must keep their Latin digits.
+ * What keeps its Latin digits inside a text, because people copy it. In order:
+ *   - a bidi-isolated run (FSI…PDI): a foreign-direction literal, such as a
+ *     visitor code, an IP or a city name,
+ *   - a web address, an e-mail address, a uuid, a prefixed id (`ws_f8ff74d4`),
+ *   - a run with colons or dots, when isAddress() says it is an address.
  */
-const ISOLATE_RE = /\u2068[^\u2069]*\u2069/g;
+const LITERAL_RE = new RegExp(`(${[
+  '\\u2068[^\\u2069]*\\u2069',
+  'https?://\\S+',
+  '[\\w.%+-]{1,64}@[\\w-]+(?:\\.[\\w-]+)+',
+  '[\\da-f]{8}(?:-[\\da-f]{4}){3}-[\\da-f]{12}',
+  '\\b[a-z][a-z\\d]{0,19}_[\\w-]+',
+].join('|')})|${[
+  '[\\da-f]{0,4}(?::[\\da-f]{0,4}){2,7}',
+  '[a-z\\d][a-z\\d-]{0,62}(?:\\.[a-z\\d][a-z\\d-]{0,62})+(?:[:/?#]\\S*)?',
+].join('|')}`, 'gi');
+/** No literal is without one of these: most texts need no closer look. */
+const MAYBE_LITERAL_RE = /[@:._\-\u2068]/;
+const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}(?![\w.-])/;
+const HOST_RE = /^[^:/?#]*[a-z][^:/?#]*\.(?:[a-z]{2,}|xn--[a-z\d-]+)(?:[:/?#]|$)/i;
+
+/** An IP or a site's address, and not a time (12:30:45), a version (1.9.2) or a number (12.5). */
+function isAddress(run: string): boolean {
+  if (/^[\da-f:]+$/i.test(run)) return run.includes('::') || run.split(':').length === 8;
+  return IPV4_RE.test(run) || HOST_RE.test(run);
+}
+
+const digitsOf = (text: string) => text.replace(ASCII_DIGIT_RE, (d) => FA_DIGITS[Number(d)]);
 
 export function toPersianDigits(value: string): string {
+  if (!MAYBE_LITERAL_RE.test(value)) return digitsOf(value);
   let out = '';
   let last = 0;
-  ISOLATE_RE.lastIndex = 0;
+  LITERAL_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
-  while ((m = ISOLATE_RE.exec(value))) {
-    out += value.slice(last, m.index).replace(ASCII_DIGIT_RE, (d) => FA_DIGITS[Number(d)]);
-    out += m[0];
+  while ((m = LITERAL_RE.exec(value))) {
+    out += digitsOf(value.slice(last, m.index));
+    out += m[1] || isAddress(m[0]) ? m[0] : digitsOf(m[0]);
     last = m.index + m[0].length;
   }
-  out += value.slice(last).replace(ASCII_DIGIT_RE, (d) => FA_DIGITS[Number(d)]);
-  return out;
+  return out + digitsOf(value.slice(last));
 }
 
 /** Persian (۰–۹) and Arabic-Indic (٠–٩) digits as Latin ones; everything else as it is. */

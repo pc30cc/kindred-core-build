@@ -3,7 +3,7 @@
  * beside them, carry that name for a screen reader.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ListField, SelectField, SwitchField, TextAreaField, TextField } from '@/components/admin/settings/SettingsFields';
@@ -32,6 +32,15 @@ describe('names for a screen reader', () => {
   it('the account button, whose texts are hidden on a phone', () => {
     show(<UserMenu />);
     expect(screen.getByRole('button').getAttribute('aria-label')).toMatch(/^nav\.userProfile, Sam Example/);
+  });
+
+  it('Escape closes the account menu', () => {
+    show(<UserMenu />);
+    const button = screen.getByRole('button');
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('the way back from settings, in the classic look too', () => {

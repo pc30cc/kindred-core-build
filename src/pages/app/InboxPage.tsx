@@ -58,6 +58,7 @@ import {
   readSendActionPref, writeSendActionPref, type PostSendAction,
 } from '@/lib/send-action-pref';
 import { cn } from '@/lib/utils';
+import { copyText } from '@/lib/clipboard';
 import { VisitorNetworkCard } from '@/features/visitors/VisitorNetworkCard';
 import { contactDisplayName, isAnonymousContact } from '@/lib/contact-display';
 import { localizedCountryName } from '@/lib/geo/countryLocalization';
@@ -162,6 +163,12 @@ interface ConversationMeta {
   /** Why a closed conversation was closed: 'inactivity' (the timer) or 'operator'. */
   closed_reason?: string;
   [key: string]: unknown;
+}
+
+/** Copies and says so, or says that the browser did not let it. */
+async function copyWithToast(text: string, copied: string, failed: string): Promise<void> {
+  if (await copyText(text)) toast({ title: copied });
+  else toast({ title: failed, variant: 'destructive' });
 }
 
 /** The message of a thrown error, if it has one. */
@@ -2679,7 +2686,7 @@ export default function InboxPage() {
                           <CornerUpLeft className="w-3.5 h-3.5" />
                         </button>
                         <button
-                          onClick={() => { navigator.clipboard.writeText(msg.body); toast({ title: t('inbox.copied') || 'Copied to clipboard' }); }}
+                          onClick={() => { void copyWithToast(msg.body, t('inbox.copied'), t('common.copyFailed')); }}
                           className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-muted/60"
                           aria-label={t('inbox.copy') || 'Copy message'}
                           title={t('inbox.copy') || 'Copy message'}
@@ -3319,7 +3326,7 @@ export default function InboxPage() {
                       <Mail className="w-4 h-4 text-primary shrink-0" />
                       <span data-latin-digits="" className="text-[12.5px] text-foreground truncate flex-1 font-medium" dir="ltr">{selected.contacts.email}</span>
                       <button
-                        onClick={() => { navigator.clipboard.writeText(selected.contacts?.email || ''); toast({ title: t('inbox.copiedShort') || 'Copied!' }); }}
+                        onClick={() => { void copyWithToast(selected.contacts?.email || '', t('inbox.copiedShort'), t('common.copyFailed')); }}
                         className="opacity-0 group-hover/row:opacity-100 text-muted-foreground hover:text-foreground"
                       >
                         <Copy className="w-3.5 h-3.5" />

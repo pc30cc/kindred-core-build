@@ -35,10 +35,9 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('disconnectMember', () => {
-  it('closes the member\'s connections once, with a code that asks the client back', async () => {
+  it('closes the member\'s connections once, a "Login as user" one included, with a code that asks the client back', async () => {
     expect(await disconnectMember(config, 'u1')).toBe(true);
-    expect(sent).toHaveLength(1);
-    expect(sent[0].body).toMatchObject({ method: 'disconnect', params: { user: 'op_u1' } });
+    expect(sent.map((s) => [s.body.method, s.body.params.user])).toEqual([['disconnect', 'op_u1'], ['disconnect', 'view_u1']]);
     const { code } = sent[0].body.params.disconnect;
     expect(code >= 4000 && code < 4500).toBe(true);
   });
@@ -46,13 +45,13 @@ describe('disconnectMember', () => {
   it('asks another node when the first does not answer', async () => {
     down = ['http://one.test/api'];
     expect(await disconnectMember(config, 'u1')).toBe(true);
-    expect(sent.map((s) => s.url)).toEqual(['http://two.test/api']);
+    expect(new Set(sent.map((s) => s.url))).toEqual(new Set(['http://two.test/api']));
   });
 
   it('still closes a connection opened just before the platform was saved onto polling', async () => {
     cfg.value = { ...cfg.value, vendor: 'polling_builtin', saved_at: Date.now() - 60_000 };
     expect(await disconnectMember(config, 'u1')).toBe(true);
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(2);
   });
 
   it('sends nothing on another transport, and never throws', async () => {

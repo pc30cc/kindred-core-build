@@ -410,12 +410,13 @@ describe('the chat bar while the details are asked, and on the saved details', (
     expect(bar2(h)).toEqual({ ...STORE, face: 'workspace c4' });
   });
 
-  it('away: the store\'s own tile', async () => {
-    // (A capture: "show only the offline message" shows that message alone, no form.)
+  it('away: no question before the leave-a-message form (it asks for the details itself), on the store\'s own tile', async () => {
     const h = start({ config: { availability: { state: 'offline', offline_mode: 'capture_message' } } });
     await toChat(h);
-    expect(box(h)).not.toBeNull();
-    expect(bar2(h)).toEqual({ face: 'workspace c4', title: 'فروشگاه نیلوفر', status: 'آفلاین · پاسخ همین‌جا' });
+    expect(box(h)).toBeNull();
+    expect(h.q('[data-fb="message"]')).not.toBeNull();
+    expect(h.q('.wy-view-fallback .av.c4')).not.toBeNull();
+    expect(h.q('.wy-view-fallback')!.textContent).toContain('آفلاین · پاسخ همین‌جا');
   });
 
   it('t2 draws no lead in its bar: its view-model has no `prechat`, so the pre-chat repaints nothing there', async () => {

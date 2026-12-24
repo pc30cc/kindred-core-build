@@ -33,6 +33,7 @@ function firstStepWith(password: string) {
       <I18nProvider initialLocale="en" initialTranslations={en}><SignupPage /></I18nProvider>
     </MemoryRouter>,
   );
+  fireEvent.change(container.querySelector('#email')!, { target: { value: 'sara@example.com' } });
   fireEvent.change(container.querySelector('#password')!, { target: { value: password } });
   const strength = screen.getByText(new RegExp(en.auth.passwordStrength)).textContent;
   fireEvent.submit(container.querySelector('form')!);

@@ -120,7 +120,7 @@ enum EmailReader {
             body(&out, latest, language: language, scope: scopeOf(messages.count - 1))
         } else {
             out += "<div class=\"w-b\" dir=\"auto\"><pre class=\"w-t\">"
-                + escape(EmailBody.plainText(from: snippet ?? ""))
+                + escape(EmailBody.withoutEntities(snippet ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
                 + "</pre></div>"
         }
 
@@ -203,7 +203,7 @@ enum EmailReader {
             out += sanitize(html, attachments: m.attachments ?? [], scope: scope)
         } else {
             let text = m.textBody.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-                ?? EmailBody.plainText(from: m.snippet ?? "")
+                ?? EmailBody.withoutEntities(m.snippet ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let split = EmailBody.splitQuoted(text)
             out += "<pre class=\"w-t\">" + escape(split.fresh) + "</pre>"
             if let quoted = split.quoted {
@@ -270,12 +270,14 @@ enum EmailReader {
         return "\(Format.dayHeader(at, locale: language.locale)) · \(Format.bubbleTime(at, locale: language.locale))"
     }
 
-    /// The first words, on one line. Gmail's snippets arrive HTML-escaped ("We&#39;re").
+    /// The first words, on one line. A snippet and a text body are plain text:
+    /// "Sara <sara@x.com> wrote" keeps its address. An older server sends
+    /// Gmail's snippets HTML-escaped ("We&#39;re").
     private static func snippetOf(_ m: EmailMessageView) -> String {
-        let raw = [m.snippet, m.textBody].compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let raw = [m.snippet.map(EmailBody.withoutEntities), m.textBody].compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             ?? m.htmlBody.map(EmailBody.plainText(from:))
             ?? ""
-        let flat = EmailBody.plainText(from: raw)
+        let flat = raw
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
         return String(flat.prefix(200))

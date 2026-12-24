@@ -444,37 +444,49 @@ turn comes) mails the visitor only when:
 - the visitor wrote in that conversation, and a person's reply (never the
   AI's) is newer than all they read or wrote in it and has waited five
   minutes itself (a look noted for an earlier reply, seen since, is put off
-  until then);
+  until then) and is not older than a day;
 - they were not mailed about it since they were last there, unless a day has
   passed: a run of replies is one mail;
-- the contact has an address (not a reserved one such as `example.com`; the
-  one the visitor typed also when another contact of the workspace holds it)
-  that has not pressed "stop" for this workspace (`visitor_email_optouts`, the
-  address's SHA-256);
+- the contact has an address (not a reserved one such as `example.com`) that
+  has not pressed "stop" for this workspace (`visitor_email_optouts`, the
+  address's SHA-256). One the visitor typed in this chat is mailed also when
+  another contact of the workspace holds it, proven or not: it is mostly one
+  person on two devices, and the mail names only the workspace and its site,
+  carries no text of the chat and has the stop link. One the team took off the
+  contact is not mailed, and only the visitor typing it again, or a proof,
+  brings it back;
 - the workspace has a site: its verified domains or the widget's allowed
   domains. The page the visitor was on only picks which of them is named;
 - fewer than 5 such mails went to the address in a day (over the platform)
   and fewer than 300 from the workspace.
 
 A visitor's address is not verified, so the mail holds nothing the visitor or
-the operator typed: the workspace's name (60 characters at most; the site's
-name in its place when it holds a link), the site (a Persian domain in Persian
-letters, never as `xn--…`) and its address. It is in
+the operator typed: a name (60 characters at most), the site and its address.
+The name is the widget's brand name, else the workspace's name, else the site;
+one that a mail program would turn into a link (`t.me/…`, `name.com`) is passed
+over, a Persian acronym or `Ltd.Şti.` is not. A Persian domain is written in
+Persian letters; one with a vowel mark, with Turkish letters or in another
+script stays `xn--…`, and so does the address in the mail's text part. It is in
 the widget's fixed language, else the visitor's, else the workspace's, as far
 as the edition offers it. "Stop these emails" and the mailbox's one-click
 button open `/api/visitor-email/unsubscribe/:token` (GET asks, POST does it).
 The thread is tied to the visitor's browser: opened on another device, the
 site does not show it, which the mail says. One that cannot be read or queued
-just now is looked at again five minutes later; a queued mail no provider takes
-for six hours is dropped.
+just now is looked at again five minutes later, also when the database was
+away or the backend was stopped with it in hand (migration 436: a conversation
+is held for five minutes, not cleared, when its turn comes). A queued mail that
+no provider takes is tried at 0, 1, 6, 21, 81 and 261 minutes; after the last
+one, 4 h 21 min in, it is `failed` in `email_outbox` (the next would be past
+its limit of six hours).
 
 `VISITOR_EMAIL_FEATURES_ENABLED` (`shared/visitorEmail.ts`) stays off and is
 unrelated: the transcript by email and the away thread's email step.
 
 **Rollout.** Apply 310 by hand on WebYar before the merge (RESPOK: its
 migrator). Before it the backend notes nothing and saving the switch answers
-409. Only replies written after both are live are mailed. To stop it for one
-workspace use the switch; for all,
+409. Only replies written after both are live are mailed. 436 is applied before
+the deploy of its code; each works without the other, as before it. To stop it
+for one workspace use the switch; for all,
 `UPDATE widget_settings SET visitor_reply_email = false`.
 
 ## Headers and unsubscribe

@@ -11,8 +11,10 @@
  *     never wrote, has no real address, pressed "stop", or whose workspace
  *     turned it off, names no site, or is another channel's customer; nor
  *     for the AI's answer or an internal row;
- *   - a claim is taken once; the per-address limit holds; the link asks on
- *     GET and stops on POST; the setting saves; 310 runs twice, server-only.
+ *   - a claim is taken once, and held until it is settled (436): one that
+ *     could not even be noted again is looked at later; the per-address limit
+ *     holds; the link asks on GET and stops on POST; the setting saves; 310
+ *     and 436 run twice, server-only.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -35,11 +37,11 @@ interface Mail {
 
 type Opts = { dedupeKey?: string; expiresAt?: Date };
 const state = vi.hoisted(() => ({
-  queued: [] as Array<{ request: unknown; opts: Opts }>, locales: ['en', 'fa', 'tr'], outbox: true, onMail: null as null | (() => void),
+  queued: [] as Array<{ request: unknown; opts: Opts }>, locales: ['en', 'fa', 'tr'], outbox: true, onMail: null as null | (() => unknown),
 }));
 vi.mock('../../../server/services/email/outbox.js', () => ({
   enqueueEmail: async (_c: unknown, req: unknown, opts: Opts) => {
-    state.onMail?.();
+    await state.onMail?.();
     if (!state.outbox) return { queued: false, error: 'outbox_unavailable' };
     state.queued.push({ request: req, opts });
     return { queued: true, id: 'q' };
@@ -105,8 +107,9 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     for (let i = 0; i < 80 && !(await noticeOf(cid)); i++) await new Promise((r) => setTimeout(r, 25));
     return noticeOf(cid);
   };
-  /** The five minutes are over. */
-  const later = () => q(`UPDATE public.visitor_reply_notices SET due_at = now() - interval '1 second' WHERE due_at IS NOT NULL`);
+  /** The five minutes are over, of what is noted and of what a backend holds. */
+  const later = () => q(`UPDATE public.visitor_reply_notices
+    SET due_at = due_at - interval '301 seconds', claimed_until = claimed_until - interval '301 seconds'`);
   /** One pass, five minutes from now. */
   const passLater = () => svc.runVisitorReplyEmailOnce(config, Date.now() + (svc.REPLY_NOTICE_DELAY_SECONDS + 1) * 1000);
   /** A reply written in the database and due, then one pass. */
@@ -150,6 +153,7 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     svc = await import('../../../server/services/visitorReplyEmail.js');
     const { conversationsRouter } = await import('../../../server/routes/conversations.js');
     const { widgetSettingsRouter } = await import('../../../server/routes/widgetSettings.js');
+    const { contactsRouter } = await import('../../../server/routes/contacts.js');
     const { visitorEmailUnsubscribeRouter } = await import('../../../server/routes/visitorEmailUnsubscribe.js');
     const { createSession } = await import('../../../server/services/auth/sessions.js');
     const { invalidateRegisteredWebsiteCache } = await import('../../../server/services/callCenter/callWidgetDomains.js');
@@ -160,6 +164,7 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     app.use((req, _res, next) => { Object.assign(req, { serverConfig: config }); next(); });
     app.use('/api/conversations', conversationsRouter);
     app.use('/api/widget-settings', widgetSettingsRouter);
+    app.use('/api/contacts', contactsRouter);
     app.use('/api/visitor-email/unsubscribe', visitorEmailUnsubscribeRouter);
     token = (await createSession(config as never, { userId: owner, email: 'o@mail.io' })).token;
   }, 600_000);
@@ -224,6 +229,17 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     expect(await passFor(before)).toEqual({ queued: 1 });
   });
 
+  it('a visitor who came back and read up to the reply they were told of is told of the next one', async () => {
+    // The marker names the newest line shown (older than the mail about it);
+    // when it was written says they were there since.
+    const cid = await visitorChat();
+    expect(await passFor(cid, '9 minutes')).toEqual({ queued: 1 });
+    await q(`UPDATE public.visitor_reply_notices SET last_sent_at = now() - interval '8 minutes' WHERE conversation_id = $1`, [cid]);
+    await q(`INSERT INTO public.widget_conversation_reads (workspace_id, conversation_id, visitor_id, last_read_at, updated_at)
+             VALUES ($1, $2, 'v', now() - interval '9 minutes', now() - interval '7 minutes')`, [ws, cid]);
+    expect(await passFor(cid)).toEqual({ queued: 1 });
+  });
+
   it('a new reply in a chat that goes on waits its own five minutes', async () => {
     const cid = await visitorChat();
     // Answered, read and written in again; then the next reply, ten seconds
@@ -264,6 +280,42 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     expect(mails()[0].to).toBe('sara@mail.io');
   });
 
+  it('an address the team took off the contact is mailed no more, until the visitor gives it again', async () => {
+    const { storeMessageIdentity } = await import('../../../server/services/widget/messageIdentity.js');
+    const { mergeVisitorIdentity } = await import('../../../server/services/widget/identityMerge.js');
+    const { getServiceClient } = await import('../../../server/supabase.js');
+    const sb = getServiceClient(config);
+    const cid = await visitorChat({ email: 'gone@mail.io' });
+    const [{ contact_id: id }] = await q('SELECT contact_id FROM public.conversations WHERE id = $1', [cid]);
+    const visitorId = `v-${id}`;
+    const typed = { visitor_id: visitorId, source: 'widget', unverified_email: 'gone@mail.io', other_email: 'Gone@mail.io', unverified_phone: '+989120000001' };
+    await q('UPDATE public.contacts SET metadata = $2::jsonb WHERE id = $1', [id, JSON.stringify(typed)]);
+    const edit = (body: Row) => request(app).patch(`/api/contacts/${id}`).set({ Authorization: `Bearer ${token}` }).send(body);
+    const stored = async () => (await q('SELECT email, metadata FROM public.contacts WHERE id = $1', [id]))[0] as { email: string | null; metadata: Row };
+
+    // The page sends every field: one that stays as it is changes no claim.
+    expect((await edit({ name: 'Ali', email: 'gone@mail.io', phone: null })).status).toBe(200);
+    expect((await stored()).metadata).toEqual(typed);
+    // Another address in its place, then none.
+    expect((await edit({ email: 'instead@mail.io' })).status).toBe(200);
+    const emptied = await edit({ email: null, metadata: { company: 'Acme' } });
+    expect(emptied.status, JSON.stringify(emptied.body)).toBe(200);
+    const after = await stored();
+    expect(after.email).toBeNull();
+    expect(after.metadata).toMatchObject({ company: 'Acme', visitor_id: visitorId, unverified_phone: '+989120000001' });
+    expect(JSON.stringify(after.metadata)).not.toMatch(/gone@|instead@/i);
+    expect(await passFor(cid)).toEqual({ no_email: 1 });
+
+    // What a site sends with every message (identify()) does not bring it back; another address is news.
+    const message1 = (email: string) => storeMessageIdentity(config, sb, { workspaceId: ws, visitorId, details: { email } });
+    await message1('Gone@Mail.io');
+    await message1('instead@mail.io');
+    expect(await stored()).toEqual(after);
+    await mergeVisitorIdentity(config, sb, { workspaceId: ws, visitorId, identity: { email: 'gone@mail.io' }, method: 'prechat' });
+    expect(await stored()).toMatchObject({ email: 'gone@mail.io', metadata: { unverified_email: 'gone@mail.io' } });
+    expect(await passFor(cid)).toEqual({ queued: 1 });
+  });
+
   it('the workspace\'s name is one short line that is no link; a Persian domain reads as it is written', async () => {
     const named = async (brand: string | null) => {
       await q('UPDATE public.widget_settings SET brand_name = $2 WHERE workspace_id = $1', [ws, brand]);
@@ -274,6 +326,17 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     expect(await named('فروشگاه\n  آکمه')).toBe('فروشگاه آکمه');
     expect(await named('Your bank account is blocked, open www.evil.test now')).toBe('Acme');
     expect(await named('evil.test')).toBe('Acme');
+    for (const link of [
+      'جایزه‌ی شما آماده است t.me/free_gift', 'Claim it at g.co/win', 'همین حالا x.coرا باز کنید', 'site\u200b.\u200bcom', 'سایت\u200c.com',
+      'open evil．com', 'xn--mgb.xn--mgba3a4f16a', 'فروشگاه.ایران/جایزه', 'http://a', '192.0.2.7 /win', 'write to a@b.io',
+    ]) expect(await named(link), link).toBe('Acme');
+    // Acronyms and a full stop are no link.
+    for (const shop of [
+      'ام.دی.اف ایران', 'آی.تی شاپ', 'پی.سی مارکت', 'Yılmaz Ltd.Şti.', 'Yılmaz Tekstil Ltd.Şti.', 'Dr. Ali & Co.', 'No.1 Shop', 'H&M 2.0', 'می‌خرم ❤️',
+    ]) expect(await named(shop), shop).toBe(shop);
+    // What turns the line round, or is not seen at all, goes.
+    expect(await named('\u202eتست\u2066 Shop\u2069\u200f')).toBe('تست Shop');
+    expect(await named('\u200c \u200d')).toBe('Acme');
     const long = await named('ب'.repeat(200));
     expect([...long]).toHaveLength(60);
     expect(long.endsWith('…')).toBe(true);
@@ -380,6 +443,103 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     expect(left).toBeLessThan(24 * 60 * 60_000);
   });
 
+  it('one that could neither be mailed nor noted again is looked at later, and one settled is not', async () => {
+    const cid = await visitorChat();
+    await message(cid, 'agent', '6 minutes');
+    await svc.noteReplyForVisitor(config, { workspaceId: ws, conversationId: cid });
+    await later();
+    // The database goes away while the mail is being queued.
+    state.outbox = false;
+    state.onMail = () => q('ALTER TABLE public.visitor_reply_notices RENAME TO notices_away');
+    try {
+      expect(await svc.runVisitorReplyEmailOnce(config)).toEqual({ error: 1 });
+    } finally {
+      await q('ALTER TABLE public.notices_away RENAME TO visitor_reply_notices');
+    }
+    state.outbox = true;
+    state.onMail = null;
+    // Held for five minutes; then its turn comes again.
+    expect(await svc.runVisitorReplyEmailOnce(config)).toEqual({});
+    await later();
+    expect(await svc.runVisitorReplyEmailOnce(config)).toEqual({ queued: 1 });
+    await later();
+    expect(await svc.runVisitorReplyEmailOnce(config)).toEqual({});
+    // A reply written while the conversation is held is noted beside it.
+    state.onMail = () => svc.noteReplyForVisitor(config, { workspaceId: ws, conversationId: cid });
+    await q('UPDATE public.visitor_reply_notices SET last_sent_at = NULL');
+    expect(await passFor(cid)).toEqual({ queued: 1 });
+    expect((await noticeOf(cid)).due_at).not.toBeNull();
+  });
+
+  it('a reply older than a day is given up: what fails for good is not tried for ever', async () => {
+    state.outbox = false;
+    const cid = await visitorChat();
+    await q(`UPDATE public.conversation_messages SET created_at = now() - interval '2 days' WHERE conversation_id = $1`, [cid]);
+    expect(await passFor(cid, '23 hours')).toEqual({ error: 1 });
+    await q(`UPDATE public.conversation_messages SET created_at = now() - interval '25 hours' WHERE conversation_id = $1 AND sender_type = 'agent'`, [cid]);
+    await later();
+    expect(await svc.runVisitorReplyEmailOnce(config)).toEqual({ given_up: 1 });
+    await later();
+    expect(await svc.runVisitorReplyEmailOnce(config)).toEqual({});
+  });
+
+  it('a reply whose five minutes end while a pass runs is mailed in that pass', async () => {
+    for (const ago of ['6 minutes', '299 seconds']) {
+      const cid = await visitorChat();
+      await message(cid, 'agent', ago);
+      await svc.noteReplyForVisitor(config, { workspaceId: ws, conversationId: cid });
+      await q(`UPDATE public.visitor_reply_notices SET due_at = now() - $2::interval WHERE conversation_id = $1`, [cid, ago === '6 minutes' ? '1 minute' : '1 second']);
+    }
+    state.onMail = () => new Promise((r) => setTimeout(r, 1_200));
+    expect(await svc.runVisitorReplyEmailOnce(config)).toEqual({ queued: 2 });
+  });
+
+  it('before 436 the code claims as 310 does; the code of 310 never takes a held row', async () => {
+    const cid = await visitorChat();
+    await q('ALTER FUNCTION public.visitor_reply_notice_take(integer, integer) RENAME TO take_away');
+    await q('ALTER TABLE public.visitor_reply_notices RENAME COLUMN claimed_until TO claimed_away');
+    try {
+      await message(cid, 'agent', '6 minutes');
+      await svc.noteReplyForVisitor(config, { workspaceId: ws, conversationId: cid });
+      await q(`UPDATE public.visitor_reply_notices SET due_at = now()`);
+      expect(await svc.runVisitorReplyEmailOnce(config)).toEqual({ queued: 1 });
+      expect(await noticeOf(cid)).toMatchObject({ due_at: null });
+    } finally {
+      await q('ALTER TABLE public.visitor_reply_notices RENAME COLUMN claimed_away TO claimed_until');
+      await q('ALTER FUNCTION public.take_away(integer, integer) RENAME TO visitor_reply_notice_take');
+    }
+    await q(`UPDATE public.visitor_reply_notices SET claimed_until = now() - interval '1 minute'`);
+    expect(await q('SELECT * FROM public.visitor_reply_notice_claim(50)')).toEqual([]);
+    expect(await q('SELECT conversation_id FROM public.visitor_reply_notice_take(50, 300)')).toEqual([{ conversation_id: cid }]);
+    expect(await q('SELECT * FROM public.visitor_reply_notice_take(50, 300)')).toEqual([]);
+  });
+
+  it('the stop waits for the conversation in hand for a while, not without end', async () => {
+    const cid = await visitorChat();
+    await message(cid, 'agent', '6 minutes');
+    await svc.noteReplyForVisitor(config, { workspaceId: ws, conversationId: cid });
+    await later();
+    let release = () => undefined as void;
+    let began = false;
+    state.onMail = () => { began = true; return new Promise<void>((r) => { release = r; }); };
+    vi.useFakeTimers({ toFake: ['setInterval', 'setTimeout', 'clearInterval'] });
+    try {
+      svc.startVisitorReplyEmailTicker(config);
+      vi.advanceTimersByTime(60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    for (let i = 0; i < 200 && !began; i++) await new Promise((r) => setTimeout(r, 25));
+    const outcome = await Promise.race([
+      svc.shutdownVisitorReplyEmailTicker(50).then(() => 'stopped'),
+      new Promise((r) => setTimeout(() => r('still waiting'), 2_000)),
+    ]);
+    release();
+    await svc.shutdownVisitorReplyEmailTicker();
+    expect(outcome).toBe('stopped');
+    expect(mails()).toHaveLength(1);
+  });
+
   it('a backend told to stop finishes the conversation in hand and leaves the others due', async () => {
     for (let i = 0; i < 3; i++) {
       const cid = await visitorChat();
@@ -409,9 +569,9 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     await svc.shutdownVisitorReplyEmailTicker();
   });
 
-  it('310 runs a second time without a change, and its tables and functions are the server\'s alone', async () => {
+  it('310 and 436 run a second time without a change, and their tables and functions are the server\'s alone', async () => {
     await q(`UPDATE public.email_templates SET subject = 'EDITED' WHERE slug = 'visitor_reply_notice' AND edition = 'iran' AND locale = 'fa'`);
-    await applyMigrationSql(db, readFileSync(resolve(DIR, FILE), 'utf8'));
+    for (const file of [FILE, '436_visitor_reply_notice_hold.sql']) await applyMigrationSql(db, readFileSync(resolve(DIR, file), 'utf8'));
     const rows = await q(`SELECT edition, locale, subject FROM public.email_templates WHERE slug = 'visitor_reply_notice'`);
     expect(rows).toHaveLength(6);
     expect(rows.filter((r) => r.subject === 'EDITED')).toHaveLength(1);
@@ -419,8 +579,9 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
       const [can] = await q(`SELECT has_table_privilege($1, 'public.visitor_reply_notices', 'select') AS a,
         has_table_privilege($1, 'public.visitor_email_optouts', 'select') AS b,
         has_function_privilege($1, 'public.visitor_reply_notice_claim(integer)', 'execute') AS c,
-        has_function_privilege($1, 'public.visitor_reply_notice_schedule(uuid, uuid, integer)', 'execute') AS d`, [role]);
-      expect(Object.values(can)).toEqual(Array(4).fill(role === 'service_role'));
+        has_function_privilege($1, 'public.visitor_reply_notice_schedule(uuid, uuid, integer)', 'execute') AS d,
+        has_function_privilege($1, 'public.visitor_reply_notice_take(integer, integer)', 'execute') AS e`, [role]);
+      expect(Object.values(can)).toEqual(Array(5).fill(role === 'service_role'));
     }
   });
 });

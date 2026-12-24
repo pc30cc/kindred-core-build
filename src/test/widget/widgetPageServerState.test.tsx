@@ -17,6 +17,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
+import { resolveWidgetUrls, widgetCspLines } from '@/lib/widgetEmbed';
 
 const WS = { id: 'ws-1', name: 'Acme', slug: 'acme' };
 const active = { workspace: WS };
@@ -224,8 +225,24 @@ describe('Install: the code names the platform\'s API address', () => {
   it('both versions, once the addresses are known', async () => {
     const view = mount();
     await open(en.widgetPage.tabs.install);
-    await until(() => expect(copies()).toHaveLength(2));
+    await until(() => expect(copies()).toHaveLength(3));
     expect(snippets(view)).toContain('https://api.test');
+    // What a site with a Content-Security-Policy adds, from the same addresses.
+    const csp = screen.getByTestId('widget-csp').textContent!;
+    expect(csp).toContain("style-src https://cdn.test 'unsafe-inline';");
+    expect(csp).toContain('connect-src https://cdn.test https://api.test ');
+  });
+
+  it.each(['webyar.ai', 'respok.app'])('the Content-Security-Policy lines name the hosts the panel runs with (%s)', (domain) => {
+    const urls = resolveWidgetUrls({ widget_loader_base_url: `https://app.${domain}`, widget_api_base_url: `https://api.${domain}/` });
+    expect(widgetCspLines(urls).split('\n')).toEqual([
+      `script-src https://app.${domain};`,
+      `style-src https://app.${domain} 'unsafe-inline';`,
+      `font-src https://app.${domain};`,
+      'img-src https: data: blob:;',
+      'media-src https: blob:;',
+      `connect-src https://app.${domain} https://api.${domain} wss://*.${domain};`,
+    ]);
   });
 
   for (const state of ['down', 'html'] as const) {
@@ -239,7 +256,7 @@ describe('Install: the code names the platform\'s API address', () => {
       expect(snippets(view)).not.toContain('example.com');
       server.platform = 'ok';
       fireEvent.click(buttons(en.widgetPage.loadFailed.retry)[0]);
-      await until(() => expect(copies()).toHaveLength(2));
+      await until(() => expect(copies()).toHaveLength(3));
     });
   }
 

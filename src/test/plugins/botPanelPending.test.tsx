@@ -9,6 +9,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
+import fa from '@/i18n/locales/fa';
 
 const toast = vi.hoisted(() => vi.fn());
 vi.mock('@/hooks/use-toast', () => ({ toast }));
@@ -115,4 +116,18 @@ it('diagnostics while the channel worker is away: says so in the panel\'s words'
   vi.stubGlobal('fetch', vi.fn(async () => answer(503, { error: 'channels_worker_offline' })));
   fireEvent.click(run);
   await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: en.plugins.telegram.workerOffline })));
+});
+
+it.each([
+  ['instagram', fa.plugins.instagram.pageId],
+  ['whatsapp', fa.plugins.whatsapp.businessAccountId],
+] as const)('%s: a field that may stay empty says so in the panel\'s language', async (provider, field) => {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <I18nProvider initialLocale="fa" initialTranslations={fa}>
+        <MemoryRouter><TelegramConfigPanel workspaceId="ws-1" section="connection" provider={provider} /></MemoryRouter>
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByLabelText(field)).toHaveAttribute('placeholder', '(اختیاری)');
 });

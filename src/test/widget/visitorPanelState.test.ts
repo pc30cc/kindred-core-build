@@ -159,6 +159,32 @@ describe('V-07: what the visitor read where it landed is read for the server too
     expect(h.unread.every((n) => n === 0)).toBe(true);
   });
 
+  it('the marker names the newest line shown by the server\'s time, never one of the visitor\'s own', async () => {
+    const h = boot({ realtime: true, hint: { tab: 'chat', conversationId: 'c1' }, conversations: [{ id: 'c1', status: 'open' }], history: { c1: [] } });
+    await flush(40);
+    h.runtime.__test.setConnectionState('online');
+    await flush(5);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    h.emitMessages([
+      { ...reply('op-1'), time: '2026-01-01T10:00:00.123456+00:00' },
+      { id: 'v-9', conversation_id: 'c1', role: 'visitor', sender_type: 'contact', text: 'سلام', time: '2026-01-01T10:00:05.000Z' },
+    ]);
+    await vi.advanceTimersByTimeAsync(5000);
+    const sent = h.posts.filter((p) => p.url.includes('/conversations/c1/read'));
+    expect(sent[sent.length - 1].body).toMatchObject({ shown_at: '2026-01-01T10:00:00.123Z' });
+  });
+
+  it('with none of the team\'s on screen, the marker is the visitor\'s own newest line: an answer that has not come is not read', async () => {
+    const at = iso(60_000);
+    const h = boot({ realtime: true, hint: { tab: 'chat', conversationId: 'c1' }, conversations: [{ id: 'c1', status: 'open', unreadCount: 1 }], history: { c1: [{ id: 'v-1', role: 'visitor', sender_type: 'contact', text: 'سلام', time: at }] } });
+    await flush(40);
+    h.runtime.__test.openConversation('c1');
+    await flush(40);
+    const sent = h.posts.filter((p) => p.url.includes('/conversations/c1/read'));
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent[sent.length - 1].body).toMatchObject({ shown_at: at });
+  });
+
   it('replies that came while the panel was closed are read when it opens again', async () => {
     // The visitor has written in it (a thread without a visitor line opens by itself on a reply).
     const history = { c1: [{ id: 'v-1', role: 'visitor', sender_type: 'visitor', text: 'سلام', time: iso(60_000) }] };
@@ -287,6 +313,20 @@ describe('V-13: the department picker', () => {
       expect(away.classList.contains('is-offline')).toBe(true);
       expect(away.textContent).toContain('اکنون آفلاین');
       expect(h.q('[data-dept-id="d-sales"]')!.textContent).not.toContain('آفلاین');
+    });
+  }
+
+  for (const renderer of ['default', 't1', 't2'] as const) {
+    it(`${renderer}: a page as the others: the shop's name, and a way back to the home`, async () => {
+      const h = boot({ renderer, api });
+      await flush(40);
+      h.runtime.setTab('chat');
+      await flush(20);
+      expect(h.q('.wy-view .wy-head')!.textContent).toContain('فروشگاه نیلوفر');
+      click(h.q('.wy-view .wy-head [data-view-back="home"]'));
+      await flush(20);
+      expect(h.q('.dept-picker')).toBeNull();
+      expect(h.q('.home-root')).not.toBeNull();
     });
   }
 

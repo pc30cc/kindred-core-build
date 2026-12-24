@@ -10,10 +10,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, fakeClient } from '../callWidget/fakeDb';
 
 type Row = Record<string, unknown>;
-const reads = vi.hoisted(() => ({ fail: false }));
+const reads = vi.hoisted(() => ({ fail: null as null | { message: string; code?: string } }));
 const told = vi.hoisted(() => [] as Array<{ to: 'visitor' | 'operators'; invitation: unknown; status: unknown }>);
 
-const failingRead = { from: () => failingRead, select: () => failingRead, eq: () => failingRead, maybeSingle: async () => ({ data: null, error: { message: 'timeout' } }) };
+const failingRead = { from: () => failingRead, select: () => failingRead, eq: () => failingRead, maybeSingle: async () => ({ data: null, error: reads.fail }) };
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => (reads.fail ? failingRead : fakeClient) }));
 vi.mock('../../../server/services/realtime/publish.js', () => ({
   buildMessageEnvelope: (m: unknown) => m,
@@ -36,7 +36,7 @@ const cardOf = (invitationId: string) => db.conversation_messages
   .map((m) => m.metadata as Row).find((m) => m.invitation_id === invitationId)!;
 
 beforeEach(() => {
-  reads.fail = false;
+  reads.fail = null;
   told.length = 0;
   db.conversations = ['conv-1', 'conv-2'].map((id) => ({ id, workspace_id: 'ws-1', contact_id: null, visitor_session_id: null }));
   db.profiles = [];
@@ -82,6 +82,9 @@ it('an invitation that cannot be read is an error, one that is gone is null', as
   const { id } = await invite('op-1');
   expect(await getInvitationById({} as never, id)).toMatchObject({ id, status: 'pending' });
   expect(await getInvitationById({} as never, 'gone')).toBeNull();
-  reads.fail = true;
+  reads.fail = { message: 'timeout' };
   await expect(getInvitationById({} as never, id)).rejects.toThrow('timeout');
+  // An id the database cannot take for one names no invitation.
+  reads.fail = { code: '22P02', message: 'invalid input syntax for type uuid: "abc"' };
+  expect(await getInvitationById({} as never, 'abc')).toBeNull();
 });

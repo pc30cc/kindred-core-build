@@ -20,6 +20,7 @@ import { canonicalPassword } from '@/lib/latinKeyboard';
 import { AdminPhoneVerificationCard } from '@/features/phone-verification/AdminPhoneVerificationCard';
 import { AdminPhoneField } from '@/features/phone-verification/AdminPhoneField';
 import { WHOLE_NUMBER, phoneSaveError } from '@/features/phone-verification/status';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { PhoneStatusCell } from '@/features/phone-verification/PhoneStatusCell';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
@@ -58,6 +59,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { formatPattern as format, formatRelative } from '@/lib/date';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
+import { copyText } from '@/lib/clipboard';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import UserBillingAccountsCard from '@/components/admin/UserBillingAccountsCard';
 import { assignExpiresAt, assignExpiryPrefill, type ExpiryPrefill } from './assignPlanExpiry';
@@ -206,9 +208,9 @@ export default function AdminUsersPage() {
 
   const clearFilters = () => update({ q: null, phone: null });
 
-  const copyEmail = (email: string) => {
-    navigator.clipboard.writeText(email);
-    toast.success(t('admin.users.copied'));
+  const copyEmail = async (email: string) => {
+    if (await copyText(email)) toast.success(t('admin.users.copied'));
+    else toast.error(t('common.copyFailed'));
   };
 
   if (selectedUserId) {
@@ -567,9 +569,9 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
 
   const isBanned = !!(authStatus?.banned_until && new Date(authStatus.banned_until) > new Date());
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    toast.success(t('admin.users.copied'));
+  const copyToClipboard = async (text: string) => {
+    if (await copyText(text)) toast.success(t('admin.users.copied'));
+    else toast.error(t('common.copyFailed'));
   };
 
   const handleSendResetLink = async () => {
@@ -677,7 +679,11 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       refetch();
       refetchStatus();
     } catch (err) {
-      toast.error(err.message || t('admin.users.userUpdateFailed'));
+      toast.error(
+        err.code === 'email_in_use' ? t('admin.users.emailInUse')
+          : err.code === 'invalid_email' ? t('auth.emailInvalid')
+            : settingsErrorMessage(err, t),
+      );
     } finally {
       setEditLoading(false);
     }
@@ -1669,7 +1675,8 @@ function UserMessagesCard({ userId }: { userId: string }) {
               </TabsTrigger>
             </TabsList>
 
-            <TabsContent value="emails" className="mt-3">
+            <TabsContent value="emails" className="mt-3 space-y-3">
+              <p className="text-xs text-muted-foreground">{t('admin.users.messagesEmailsNote')}</p>
               {data.emails.length === 0 ? (
                 <p className="py-6 text-center text-sm text-muted-foreground">{t('admin.users.messagesNoEmails')}</p>
               ) : (

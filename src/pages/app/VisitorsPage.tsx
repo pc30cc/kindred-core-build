@@ -49,22 +49,15 @@ export default function VisitorsPage() {
     setWarming(true);
     try {
       const r = await warmVisitorGeo(wsId, { lookback_days: 7, limit: 100 });
-      if (r.status === 'noop') {
-        toast({
-          title: t('visitors.warmGeoCta'),
-          description: t('visitors.warmGeoNoop', { state: r.reason ?? 'unknown' }),
-        });
-      } else {
-        toast({
-          title: t('visitors.warmGeoCta'),
-          description: t('visitors.warmGeoDone', {
-            enriched: String(r.enriched), cached: String(r.cached),
-            centroid: String(r.centroid), skipped: String(r.skipped),
-          }),
-        });
-        qc.invalidateQueries({ queryKey: ['visitor-intel-live', wsId] });
-        qc.invalidateQueries({ queryKey: ['visitor-intel-map', wsId] });
-      }
+      toast({
+        title: t('visitors.warmGeoCta'),
+        description: t('visitors.warmGeoDone', {
+          enriched: String(r.enriched), cached: String(r.cached),
+          centroid: String(r.centroid), skipped: String(r.skipped),
+        }),
+      });
+      qc.invalidateQueries({ queryKey: ['visitor-intel-live', wsId] });
+      qc.invalidateQueries({ queryKey: ['visitor-intel-map', wsId] });
     } catch (err: unknown) {
       const msg = String((err as { message?: unknown } | null)?.message || '');
       toast({

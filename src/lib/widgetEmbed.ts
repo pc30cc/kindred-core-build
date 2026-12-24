@@ -133,6 +133,28 @@ export function resolveWidgetUrls(
   };
 }
 
+/**
+ * What a site with a Content-Security-Policy adds to it for the chat widget,
+ * one directive a line, from the platform's own addresses. The launcher's
+ * rules are inline styles ('unsafe-inline'); pictures and voice notes come
+ * from the platform's storage; the live chat's socket is on another host of
+ * the API's domain.
+ */
+export function widgetCspLines(urls: Pick<ResolvedWidgetUrls, 'loaderBase' | 'assetBase' | 'apiBase'>): string {
+  const files = [...new Set([originOf(urls.loaderBase), originOf(urls.assetBase)].filter(Boolean))].join(' ');
+  const api = originOf(urls.apiBase) ?? '';
+  const host = api ? new URL(api).hostname : '';
+  const domain = host.split('.').length > 2 ? host.slice(host.indexOf('.') + 1) : host;
+  return [
+    `script-src ${files};`,
+    `style-src ${files} 'unsafe-inline';`,
+    `font-src ${files};`,
+    'img-src https: data: blob:;',
+    'media-src https: blob:;',
+    `connect-src ${files} ${api} wss://*.${domain};`,
+  ].join('\n');
+}
+
 export interface BuildEmbedOptions {
   variant: 'window' | 'script';
   workspaceId: string | null | undefined;

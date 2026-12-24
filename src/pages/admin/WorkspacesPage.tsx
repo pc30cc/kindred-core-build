@@ -40,6 +40,7 @@ import { PhoneStatusCell } from '@/features/phone-verification/PhoneStatusCell';
 import { AdminPhoneVerificationCard } from '@/features/phone-verification/AdminPhoneVerificationCard';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
+import { copyText } from '@/lib/clipboard';
 import { formatRelative } from '@/lib/date';
 import WorkspaceBillingSummary from '@/components/admin/WorkspaceBillingSummary';
 import { Field, HeaderFigure, Section, StatusPill, SummaryCard, type Tone } from '@/components/admin/AdminUi';
@@ -85,9 +86,9 @@ function useRoleLabel() {
 
 function useCopy() {
   const { t } = useTranslation();
-  return (text: string) => {
-    navigator.clipboard.writeText(text);
-    toast.success(t('admin.workspacesPage.member.copied'));
+  return async (text: string) => {
+    if (await copyText(text)) toast.success(t('admin.workspacesPage.member.copied'));
+    else toast.error(t('common.copyFailed'));
   };
 }
 

@@ -373,7 +373,7 @@ knowledgeRouter.post('/knowledge-index/sync-source', async (req: Request, res: R
   const parsed = syncSourceSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params' });
   const { workspaceId, sourceType, sourceId } = parsed.data;
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeMember(req, res, config, workspaceId, { write: true });
   if (!auth) return;
   // Best-effort; never throws.
   await syncKnowledgeSource(config, { workspaceId, sourceType, sourceId });

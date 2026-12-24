@@ -591,7 +591,7 @@ export function TelegramConfigPanel({
                   id="ig-page-id"
                   dir="ltr"
                   autoComplete="off"
-                  placeholder="(optional)"
+                  placeholder={`(${t('adminProviders.form.optional')})`}
                   value={igPageId}
                   onChange={(e) => setIgPageId(e.target.value)}
                 />
@@ -635,7 +635,7 @@ export function TelegramConfigPanel({
                   id="wa-waba"
                   dir="ltr"
                   autoComplete="off"
-                  placeholder="(optional)"
+                  placeholder={`(${t('adminProviders.form.optional')})`}
                   value={businessAccountId}
                   onChange={(e) => setBusinessAccountId(e.target.value)}
                 />

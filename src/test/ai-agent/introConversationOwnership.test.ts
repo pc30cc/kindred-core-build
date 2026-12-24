@@ -24,7 +24,7 @@ const WS_ID = '11111111-1111-4111-8111-111111111111';
 const OTHER_WS = '22222222-2222-4222-8222-222222222222';
 const MY_SESSION = '33333333-3333-4333-8333-333333333333';
 const MY_VISITOR = '44444444-4444-4444-8444-444444444444';
-const store = vi.hoisted(() => ({ conversations: [] as Conversation[], greeted: [] as string[] }));
+const store = vi.hoisted(() => ({ conversations: [] as Conversation[], greeted: [] as string[], ownershipReadFails: false }));
 
 type Result = { data: unknown; error: null };
 
@@ -72,6 +72,7 @@ vi.mock('../../../server/services/widget/security.js', () => ({
   // The real rule, reduced to the session match: this workspace's, and the
   // signed visitor's own session (a body session_id proves nothing).
   verifyConversationOwnership: async (_config: unknown, conversationId: string, workspaceId: string) => {
+    if (store.ownershipReadFails) return { valid: false, conversation: null, failed: true };
     const conv = store.conversations.find((c) => c.id === conversationId);
     return conv && conv.workspace_id === workspaceId && conv.visitor_session_id === '33333333-3333-4333-8333-333333333333'
       ? { valid: true, conversation: conv } : { valid: false, conversation: null };
@@ -161,6 +162,7 @@ function conversation(c: Partial<Conversation>): string {
 beforeEach(() => {
   store.conversations = [];
   store.greeted = [];
+  store.ownershipReadFails = false;
 });
 
 describe('the AI greeting goes only into the visitor\'s own conversation', () => {
@@ -193,6 +195,14 @@ describe('the AI greeting goes only into the visitor\'s own conversation', () =>
     const res = await intro({ conversation_id: closed });
     expect(store.greeted).not.toContain(closed);
     expect(res.body.conversationId).not.toBe(closed);
+  });
+
+  it('a conversation that could not be read: no greeting, and no second conversation', async () => {
+    const mine = conversation({ visitor_session_id: MY_SESSION });
+    store.ownershipReadFails = true;
+    expect((await intro({ conversation_id: mine })).body).toEqual({ sent: false, reason: 'intro_failed' });
+    expect(store.greeted).toEqual([]);
+    expect(store.conversations).toHaveLength(1);
   });
 });
 

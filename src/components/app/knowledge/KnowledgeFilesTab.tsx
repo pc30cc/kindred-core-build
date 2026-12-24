@@ -9,6 +9,8 @@ import { toast } from '@/hooks/use-toast';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { searchable, textMatcher } from '@/lib/searchText';
+import { formatFileSize, formatMb } from '@/lib/storageUnits';
 import { lastSyncFailure } from '@/pages/app/ai-agent/syncErrorText';
 import { FileText, Loader2, RefreshCw, Pause, Play, Trash2, Upload, AlertTriangle, Eye, ScrollText, Search } from 'lucide-react';
 
@@ -18,9 +20,7 @@ const SUPPORTED_EXT = ['txt', 'md', 'markdown', 'csv', 'pdf'];
 /** What the panel reads of a file source's metadata (server/services/ai-agent/files/fileIngestion.ts). */
 interface FileSourceMetadata {
   size_bytes?: number | null;
-  storage_provider?: string | null;
   job_status?: string | null;
-  parser?: string | null;
   page_count?: number | null;
   parse_error?: string | null;
   warnings?: string[];
@@ -39,13 +39,6 @@ function inferMime(file: File): string {
   }
 }
 
-function fmtBytes(n?: number | null) {
-  if (n === null || n === undefined) return '—';
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(2)} MB`;
-}
-
 /**
  * Knowledge Base — Files tab. Uploads TXT/MD/CSV/PDF sources that only feed
  * AI retrieval (no public rendering, unlike Articles) — same `ai_agent_sources`
@@ -55,7 +48,7 @@ function fmtBytes(n?: number | null) {
 export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boolean }) {
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id;
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
   const tr = (k: string, fb: string, vars?: Record<string, string>) => {
     const v = t(`knowledgeBase.files.${k}` as never, vars) as unknown as string;
     return !v || v === `knowledgeBase.files.${k}` ? fb : v;
@@ -115,7 +108,7 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
   async function handleFiles(files: FileList | null) {
     if (!wsId || !files || !files.length) return;
     if (limits && !limits.storageReady) {
-      toast({ title: tr('storageNotReady', 'Storage not ready'), description: errorLabel(limits.storageError || 'storage_not_ready'), variant: 'destructive' });
+      toast({ title: tr('storageNotReadyTitle', 'Files cannot be uploaded right now'), description: tr('storageNotReadyHint', 'Please try again later. If it stays this way, contact support.'), variant: 'destructive' });
       return;
     }
     setUploading(true);
@@ -134,8 +127,8 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
         const mime = inferMime(file);
         const tagged = file.type ? file : new File([file], file.name, { type: mime });
         try {
-          const r = await aiAgentApi.uploadAiFile(wsId, tagged);
-          toast({ title: tr('queued', 'Queued: {{name}}', { name: file.name }), description: tr('queuedHint', 'Job {{id}}… running in background', { id: r.jobId.slice(0, 8) }) });
+          await aiAgentApi.uploadAiFile(wsId, tagged);
+          toast({ title: tr('queued', 'Queued: {{name}}', { name: file.name }), description: tr('queuedHint', 'The file is being read in the background.') });
         } catch (e) {
           toast({ title: tr('uploadFailed', 'Upload failed: {{name}}', { name: file.name }), description: errorLabel((e as Error)?.message), variant: 'destructive' });
         }
@@ -193,7 +186,7 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
         if ((m.job_status || '') !== statusFilter) return false;
       } else if (s.status !== statusFilter) return false;
     }
-    if (search.trim() && !(s.name || '').toLowerCase().includes(search.trim().toLowerCase())) return false;
+    if (search.trim() && !textMatcher(search)(searchable(s.name || ''))) return false;
     return true;
   });
 
@@ -201,7 +194,7 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
     <div className="space-y-6" dir={dir}>
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <p className="text-sm text-muted-foreground max-w-2xl">
-          {tr('subtitle', 'Upload TXT, Markdown, CSV, or PDF files to train the AI. Files are stored in your active storage provider under this workspace.')}
+          {tr('subtitle', 'Upload TXT, Markdown, CSV, or PDF files to train the AI.')}
         </p>
         {!readOnly && <div className="flex items-center gap-2">
           <input
@@ -223,11 +216,7 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
         <Card>
           <CardContent className="p-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
             <div><span className="text-muted-foreground">{tr('stat.files', 'Files')}:</span> <strong>{limits.used}/{limits.maxFilesUnlimited ? t('aiAgent.kbBuilder.plan.unlimited') : limits.maxFiles}</strong></div>
-            <div><span className="text-muted-foreground">{tr('stat.maxSize', 'Max size')}:</span> <strong>{limits.effectiveMaxFileSizeMB} MB</strong></div>
-            <div><span className="text-muted-foreground">{tr('stat.storageProvider', 'Storage provider')}:</span> <strong>{limits.storageProvider || tr('stat.notConfigured', 'not configured')}</strong></div>
-            {limits.storageReady
-              ? <Badge variant="default">{tr('stat.storageReady', 'storage ready')}</Badge>
-              : <Badge variant="destructive">{errorLabel(limits.storageError || 'storage_not_ready')}</Badge>}
+            <div><span className="text-muted-foreground">{tr('stat.maxSize', 'Max size')}:</span> <strong>{formatMb(limits.effectiveMaxFileSizeMB, locale)}</strong></div>
             {limits.bypass && <Badge variant="secondary">{tr('stat.adminBypass', 'admin bypass')}</Badge>}
           </CardContent>
         </Card>
@@ -238,9 +227,9 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
           <CardContent className="p-4 text-sm flex items-start gap-2">
             <AlertTriangle className="h-4 w-4 text-destructive mt-0.5 shrink-0" />
             <div>
-              <p className="font-medium text-destructive">{tr('storageNotReadyTitle', 'Storage provider is not ready')}</p>
+              <p className="font-medium text-destructive">{tr('storageNotReadyTitle', 'Files cannot be uploaded right now')}</p>
               <p className="text-muted-foreground mt-0.5">
-                {errorLabel(limits.storageError || 'storage_not_ready')} {tr('storageNotReadyHint', 'Configure the active Storage Provider in admin settings before uploading AI files.')}
+                {tr('storageNotReadyHint', 'Please try again later. If it stays this way, contact support.')}
               </p>
             </div>
           </CardContent>
@@ -301,6 +290,9 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
             </Select>
             <span className="text-xs text-muted-foreground ms-auto">{tr('countOf', '{{shown}} of {{total}}', { shown: String(filteredItems.length), total: String(items.length) })}</span>
           </div>
+          {filteredItems.length === 0 && (
+            <p className="text-center text-sm text-muted-foreground py-4">{tr('noMatch', 'No file matches your search or filter.')}</p>
+          )}
           {filteredItems.map((s) => {
             const m = (s.metadata || {}) as FileSourceMetadata;
             const statusVariant = s.status === 'active' ? 'default' : s.status === 'failed' ? 'destructive' : 'secondary';
@@ -315,15 +307,13 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
                     <div className="flex items-center gap-2 flex-wrap">
                       <p className="text-sm font-medium truncate">{s.name}</p>
                       <Badge variant={statusVariant}>{tr(`status.${s.status}`, s.status)}</Badge>
-                      {jobStatus && jobStatus !== 'completed' && (
-                        <Badge variant={jobStatus === 'failed' ? 'destructive' : 'outline'}>{tr('job', 'job: {{status}}', { status: jobStatus })}</Badge>
+                      {jobStatus && jobStatus !== 'completed' && jobStatus !== s.status && (
+                        <Badge variant={jobStatus === 'failed' ? 'destructive' : 'outline'}>{tr(`status.${jobStatus}`, jobStatus)}</Badge>
                       )}
-                      {m.parser && <Badge variant="outline">{m.parser}</Badge>}
                       {m.page_count ? <Badge variant="outline">{tr('pages', '{{count}} pages', { count: String(m.page_count) })}</Badge> : null}
-                      {m.storage_provider && <Badge variant="outline">{m.storage_provider}</Badge>}
                     </div>
                     <p className="text-[11px] text-muted-foreground mt-0.5">
-                      {fmtBytes(m.size_bytes)} · {tr('chunks', '{{count}} chunks', { count: String(s.chunks_created ?? 0) })} · {tr('embedded', '{{count}} embedded', { count: String(s.embedded_chunks ?? 0) })}
+                      {m.size_bytes == null ? '—' : formatFileSize(m.size_bytes, locale)} · {tr('chunks', '{{count}} chunks', { count: String(s.chunks_created ?? 0) })} · {tr('embedded', '{{count}} embedded', { count: String(s.embedded_chunks ?? 0) })}
                       {s.last_synced_at ? ` · ${tr('indexedAt', 'indexed {{date}}', { date: new Date(s.last_synced_at).toLocaleString() })}` : ''}
                     </p>
                     {failure && (
@@ -367,7 +357,7 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
             <DialogTitle>{tr('previewTitle', 'Preview · {{name}}', { name: previewData?.file_name || '…' })}</DialogTitle>
             <DialogDescription>
               {previewData ? (
-                <>{tr('status.label', 'Status')}: {tr(`status.${previewData.status}`, previewData.status)}{previewData.parser ? ` · ${previewData.parser}` : ''}{previewData.page_count ? ` · ${tr('pages', '{{count}} pages', { count: String(previewData.page_count) })}` : ''}{previewData.text_length ? ` · ${tr('charsTotal', '{{count}} chars total', { count: String(previewData.text_length) })}` : ''}</>
+                <>{tr('status.label', 'Status')}: {tr(`status.${previewData.status}`, previewData.status)}{previewData.page_count ? ` · ${tr('pages', '{{count}} pages', { count: String(previewData.page_count) })}` : ''}{previewData.text_length ? ` · ${tr('charsTotal', '{{count}} chars total', { count: String(previewData.text_length) })}` : ''}</>
               ) : tr('loading', 'Loading…')}
             </DialogDescription>
           </DialogHeader>
@@ -408,7 +398,6 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
                         <Badge variant={j.status === 'failed' ? 'destructive' : j.status === 'completed' ? 'default' : 'secondary'}>
                           {tr(`status.${j.status}`, j.status)}
                         </Badge>
-                        <code className="text-[10px]">{j.id.slice(0, 8)}</code>
                         <span className="text-muted-foreground">{tr('attempts', 'attempts:{{n}}', { n: String(j.attempts) })}</span>
                         <span className="text-muted-foreground ms-auto">{new Date(j.created_at).toLocaleString()}</span>
                       </div>
@@ -419,15 +408,20 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
               <div>
                 <h4 className="text-xs font-medium text-muted-foreground mb-1.5">{tr('events', 'Events')}</h4>
                 <div className="space-y-1">
-                  {logsData.items.map((l) => (
+                  {logsData.items.map((l) => {
+                    // The event in words, and why when the file's own errors have words for it:
+                    // the message itself is the server's note.
+                    const reason = l.message ? tr(`error.${l.message}`, '') : '';
+                    return (
                     <div key={l.id} className="text-xs border-b border-border/40 pb-1">
                       <div className="flex items-center gap-2">
-                        <Badge variant="outline" className="text-[10px]">{l.status}</Badge>
+                        <Badge variant="outline" className="text-[10px]">{tr(`event.${l.status}`, l.status)}</Badge>
                         <span className="text-muted-foreground ms-auto">{new Date(l.created_at).toLocaleString()}</span>
                       </div>
-                      {l.message && <p className="text-muted-foreground mt-0.5">{l.message}</p>}
+                      {reason && <p className="text-muted-foreground mt-0.5">{reason}</p>}
                     </div>
-                  ))}
+                    );
+                  })}
                   {logsData.items.length === 0 && <p className="text-xs text-muted-foreground">{tr('noEvents', 'No events yet.')}</p>}
                 </div>
               </div>

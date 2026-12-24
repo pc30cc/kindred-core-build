@@ -617,6 +617,13 @@ const UNAVAILABLE: Record<Locale, { title: string; text: string }> = {
   tr: { title: 'Yardım merkezine şu anda ulaşılamıyor', text: 'Lütfen biraz sonra yeniden deneyin.' },
 };
 
+/** An unknown article address: said, with the way back to the list (HelpNotFound.tsx in the app). */
+const ARTICLE_NOT_FOUND: Record<Locale, { title: string; text: string; back: string }> = {
+  en: { title: 'Article not found', text: 'It may have been removed or its address may have changed.', back: 'All articles' },
+  fa: { title: 'این مقاله پیدا نشد', text: 'شاید حذف شده یا نشانی آن تغییر کرده باشد.', back: 'همهٔ مقاله‌ها' },
+  tr: { title: 'Makale bulunamadı', text: 'Kaldırılmış veya adresi değişmiş olabilir.', back: 'Tüm makaleler' },
+};
+
 /** The help page of a read that failed (kbUnavailable). */
 function sendUnavailablePage(req: Request, res: Response, locale: Locale, what: string, error: ReadError): Response {
   const { title, text } = UNAVAILABLE[locale];
@@ -932,12 +939,13 @@ publicKbRouter.get('/help/:locale/a/:slug', async (req: Request, res: Response) 
 
 
   if (!article) return res.status(404).send(renderShell({
-    title: 'Article not found',
+    title: ARTICLE_NOT_FOUND[locale].title,
     description: '',
     canonical: `${getRequestHostUrl(req)}/help/${locale}/a/${req.params.slug}`,
     locale,
     hreflangs: [],
-    bodyHtml: '<h1>Article not found</h1>',
+    bodyHtml: `<h1>${escapeHtml(ARTICLE_NOT_FOUND[locale].title)}</h1><p>${escapeHtml(ARTICLE_NOT_FOUND[locale].text)}</p>
+      <p><a href="/help/${locale}">${escapeHtml(ARTICLE_NOT_FOUND[locale].back)}</a></p>`,
     brand: await helpCenterBrand(config, workspaceId, locale),
     status: 404,
   }));

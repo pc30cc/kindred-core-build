@@ -11,6 +11,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { TeamNewsMark } from '@/components/layout/TeamNewsMark';
 import type { ArtNavItem } from './useArtNav';
 import { artCount, artMenuContent, artMenuItem } from './styles';
 
@@ -34,6 +35,7 @@ function PillBody({ item }: { item: ArtNavItem }) {
   return (
     <>
       <span>{item.label}</span>
+      {item.teamNews && <TeamNewsMark label={item.teamNews} />}
       <Count value={item.badge} />
     </>
   );
@@ -102,7 +104,7 @@ export function ArtPrimaryNav({
   // then wears its name, so the bar still says where the member is.
   const activeTool = tools.find((item) => item.active);
   // What the measurements depend on (not which page is open).
-  const signature = [...items, ...tools].map((item) => `${item.key}:${item.label}:${item.badge ?? 0}`).join('|');
+  const signature = [...items, ...tools].map((item) => `${item.key}:${item.label}:${item.badge ?? 0}:${item.teamNews ?? ''}`).join('|');
 
   useLayoutEffect(() => {
     const nav = navRef.current;
@@ -150,6 +152,7 @@ export function ArtPrimaryNav({
       <Link to={item.to} aria-current={item.active ? 'page' : undefined}>
         <item.icon />
         <span className="flex-1">{item.label}</span>
+        {item.teamNews && <TeamNewsMark label={item.teamNews} />}
         <Count value={item.badge} />
       </Link>
     </DropdownMenuItem>

@@ -60,10 +60,15 @@ export function assignmentForViewer(
 }
 
 /** Whether the operator's preferences let an assignment alert through at all. */
-export function assignmentAlertAllowed(prefs: NotificationPrefs | null | undefined, now: Date = new Date()): boolean {
+export function assignmentAlertAllowed(
+  prefs: NotificationPrefs | null | undefined,
+  now: Date = new Date(),
+  /** The switch of this kind of alert (the team chat has its own). */
+  kind: 'push_assignments' | 'push_team_chat' = 'push_assignments',
+): boolean {
   if (!prefs) return true;
   if (prefs.disable_all) return false;
-  if (prefs.push_assignments === false) return false;
+  if (prefs[kind] === false) return false;
   return !isWithinQuietHours(prefs, now);
 }
 

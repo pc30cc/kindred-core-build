@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
@@ -32,7 +32,6 @@ import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 import { isReadOnlyRole } from '../../../shared/readOnlyRole';
 import { cn } from '@/lib/utils';
 import { downloadCsvText } from '@/lib/csvDownload';
-import { toLatinDigits } from '@/lib/persian-digits';
 import { toast } from '@/hooks/use-toast';
 import { ContactImportWizard } from '@/features/contacts/ContactImportWizard';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
@@ -42,7 +41,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import {
   contactSaveError, getDisplayName, timeAgo,
   getCompanyFromMetadata, getLocalizedLocation, getScoreFromMetadata,
-  exportContactsToCSV,
+  exportContactsToCSV, matchContacts,
 } from '@/features/contacts/utils';
 
 import { NETWORK_BATCH_MAX, useVisitorNetworkBatchByContact } from '@/hooks/useVisitorNetwork';
@@ -109,17 +108,12 @@ export default function ContactsPage() {
 
   const filtered = useMemo(() => {
     if (!contacts) return [];
+    const matches = search.trim() ? matchContacts(search) : null;
     let list = contacts.filter((c) => {
       if (filterHasEmail && !c.email) return false;
       if (filterHasPhone && !c.phone) return false;
       if (filterTag && !(c.tags ?? []).includes(filterTag)) return false;
-      if (search) {
-        // Phones are stored with Latin digits, whatever the keyboard typed.
-        const q = toLatinDigits(search).toLowerCase();
-        const haystack = toLatinDigits([c.name, c.email, c.phone, getCompanyFromMetadata(c)]
-          .filter(Boolean).join(' ')).toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
+      if (matches && !matches(c)) return false;
       return true;
     });
 
@@ -149,17 +143,44 @@ export default function ContactsPage() {
   // the session profile) did. Resolve the SAME network profile for every row
   // on screen — one batched request, never one per row. A list that fits in
   // one request is asked for whole, so searching it asks for nothing; of a
-  // longer one, the first rows of the search once the typing rests.
+  // longer one, the rows around those on the screen, once the typing and the
+  // scrolling rest.
   const [rested, setRested] = useState(filtered);
   useEffect(() => {
     const timer = setTimeout(() => setRested(filtered), 400);
     return () => clearTimeout(timer);
   }, [filtered]);
+  const rowsRef = useRef<HTMLTableSectionElement>(null);
+  const [firstAsked, setFirstAsked] = useState(0);
+  const long = (contacts?.length ?? 0) > NETWORK_BATCH_MAX;
+  useEffect(() => {
+    if (!long) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const measure = () => {
+      const box = rowsRef.current?.getBoundingClientRect();
+      const first = box?.height ? Math.floor((Math.max(0, -box.top) / box.height) * rested.length) : 0;
+      // Half a batch at a time: the rows below the first one are in it too.
+      const step = Math.ceil(NETWORK_BATCH_MAX / 2);
+      setFirstAsked(Math.floor(first / step) * step);
+    };
+    const onScroll = () => {
+      clearTimeout(timer);
+      timer = setTimeout(measure, 200);
+    };
+    measure();
+    // Captured: whichever box scrolls the table.
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('scroll', onScroll, { capture: true });
+    };
+  }, [long, rested]);
   const visibleContactIds = useMemo(() => {
     const open = (contacts ?? []).filter((c) => !c.locked);
     if (open.length <= NETWORK_BATCH_MAX) return open.map((c) => c.id);
-    return (rested.length ? rested : filtered).filter((c) => !c.locked).slice(0, NETWORK_BATCH_MAX).map((c) => c.id);
-  }, [contacts, filtered, rested]);
+    return (rested.length ? rested : filtered).slice(firstAsked, firstAsked + NETWORK_BATCH_MAX).filter((c) => !c.locked).map((c) => c.id);
+  }, [contacts, filtered, rested, firstAsked]);
+  const asked = useMemo(() => new Set(visibleContactIds), [visibleContactIds]);
   const {
     data: networkByContact, isPending: networkPending, isPlaceholderData: networkStale,
   } = useVisitorNetworkBatchByContact(workspace?.id, visibleContactIds);
@@ -168,7 +189,7 @@ export default function ContactsPage() {
   // swap on every load, so hold those cells in a skeleton until it settles.
   // While another batch is on its way, only the rows not known yet wait.
   const identityLoading = (id: string) =>
-    visibleContactIds.length > 0 && (networkPending || (networkStale && !networkByContact?.[id]));
+    asked.has(id) && (networkPending || (networkStale && !networkByContact?.[id]));
 
   const toggleSort = (key: SortKey) => {
     if (sortBy === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -496,7 +517,7 @@ export default function ContactsPage() {
                 <th data-col="preview" className="w-16 text-center p-3 font-semibold">{t('contacts.colPreview')}</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody ref={rowsRef}>
               {filtered.map((c) => {
                 if (c.locked) {
                   return (
@@ -556,7 +577,10 @@ export default function ContactsPage() {
                         )}
                       </div>
                     </td>
-                    <td data-col="email" className="p-3 text-muted-foreground truncate max-w-[200px]" data-latin-digits="">{c.email || '—'}</td>
+                    <td data-col="email" className="p-3 text-muted-foreground max-w-[200px]">
+                      {/* Left to right: a long address is cut at its end. */}
+                      <span dir="ltr" className="block truncate rtl:text-right" data-latin-digits="">{c.email || '—'}</span>
+                    </td>
                     <td data-col="source" className="p-3">
                       <SourceBadge info={channels?.[c.id]} metadata={(c as { metadata?: Record<string, unknown> | null }).metadata} t={t} />
                     </td>
@@ -568,8 +592,11 @@ export default function ContactsPage() {
                           {loc.flag && <span>{loc.flag}</span>}
                           <span className="truncate">{loc.label}</span>
                         </div>
-                      ) : (
+                      ) : asked.has(c.id) || net ? (
                         <span className="text-muted-foreground/50 italic text-xs">{t('contacts.unknown')}</span>
+                      ) : (
+                        // Not asked yet: unknown to the list, not to the server.
+                        <span className="text-muted-foreground/50">…</span>
                       )}
                     </td>
 

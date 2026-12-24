@@ -15,12 +15,31 @@ export interface KbCategory {
   description?: string | null;
   icon?: string | null;
   sort_order?: number | null;
+  /** Its published articles; missing when the server could not count them. */
+  article_count?: number;
 }
 
 export interface KbArticleSummary {
   title: string;
   slug: string;
   excerpt?: string | null;
+}
+
+/** An article in a list of the whole help center. */
+export interface KbListedArticle extends KbArticleSummary {
+  id: string;
+  category_id?: string | null;
+}
+
+/** What the front page shows. */
+export interface KbIndex {
+  categories: KbCategory[];
+  /** The first page of the published articles, those of a category among them. */
+  articles: KbListedArticle[];
+  /** Where the next page starts; null when `articles` are all of them. */
+  nextOffset: number | null;
+  /** All published articles. */
+  total: number;
 }
 
 export interface KbArticle extends KbArticleSummary {
@@ -111,6 +130,33 @@ export async function fetchKbCategories(locale: string): Promise<KbCategory[]> {
   if (!workspace_id) return [];
   const data = await read<{ categories?: KbCategory[] }>(buildUrl('/api/widget/kb/categories', { workspace_id, locale }));
   return data?.categories || [];
+}
+
+/** The categories and the first articles, one read. */
+export async function fetchKbIndex(locale: string): Promise<KbIndex> {
+  const workspace_id = await resolveWorkspaceId();
+  if (!workspace_id) return { categories: [], articles: [], nextOffset: null, total: 0 };
+  const data = await read<{ categories?: KbCategory[]; articles?: KbListedArticle[]; article_total?: number }>(
+    buildUrl('/api/widget/kb/categories', { workspace_id, locale }),
+  );
+  const articles = data?.articles || [];
+  const total = data?.article_total ?? articles.length;
+  return {
+    categories: data?.categories || [],
+    articles,
+    nextOffset: total > articles.length ? articles.length : null,
+    total,
+  };
+}
+
+/** The page of published articles that starts at `offset`. */
+export async function fetchKbArticlesPage(locale: string, offset: number): Promise<{ articles: KbListedArticle[]; nextOffset: number | null }> {
+  const workspace_id = await resolveWorkspaceId();
+  if (!workspace_id) return { articles: [], nextOffset: null };
+  const data = await read<{ articles?: KbListedArticle[]; next_offset?: number | null }>(
+    buildUrl('/api/widget/kb/articles', { workspace_id, locale, offset, limit: 100 }),
+  );
+  return { articles: data?.articles || [], nextOffset: data?.next_offset ?? null };
 }
 
 /** A category's articles; the server reads the workspace from the host. */

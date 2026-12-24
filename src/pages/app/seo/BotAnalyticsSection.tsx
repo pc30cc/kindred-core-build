@@ -172,7 +172,7 @@ function OverviewChartTooltip({ active, payload, label }: ChartTooltipProps) {
   if (!active || !payload?.length) return null;
   return (
     <div className="rounded-lg border border-border/60 bg-popover px-3 py-2 shadow-lg">
-      <p className="mb-1 text-xs font-medium text-foreground">{label}</p>
+      <p className="mb-1 text-xs font-medium text-foreground">{f.day(label, 'tooltip')}</p>
       <div className="flex items-center gap-2 text-xs">
         <span className="h-2 w-2 rounded-full" style={{ backgroundColor: payload[0]?.color }} />
         <span className="text-muted-foreground">{t('seo.botAnalytics.column.visits')}</span>
@@ -232,7 +232,7 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
                       </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} className="stroke-border/40" />
-                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickLine={false} axisLine={false} tickFormatter={(d: string) => d.slice(5)} />
+                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickLine={false} axisLine={false} tickFormatter={(d: string) => f.day(d)} />
                     <YAxis tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickLine={false} axisLine={false} width={40} />
                     <ReTooltip content={<OverviewChartTooltip />} />
                     <Area type="monotone" dataKey="visits" stroke="hsl(var(--primary))" strokeWidth={2.5} fill="url(#botVisitsFill)" />
@@ -378,7 +378,7 @@ function CrawledPagesView({ workspaceId, range }: { workspaceId: string; range: 
           <TableBody>
             {data.rows.map((r) => (
               <TableRow key={r.path}>
-                <TableCell className="max-w-[320px] truncate font-medium" dir="ltr" title={prettyUrl(r.path)}>{prettyUrl(r.path)}</TableCell>
+                <TableCell className="max-w-[320px] truncate font-medium" dir="ltr" data-latin-digits title={prettyUrl(r.path)}>{prettyUrl(r.path)}</TableCell>
                 <TableCell className="text-muted-foreground">{r.topBot}</TableCell>
                 <TableCell className="text-end tabular-nums text-muted-foreground">{f.compact(r.uniqueBots)}</TableCell>
                 <TableCell className="text-end tabular-nums">{f.compact(r.visits)}</TableCell>

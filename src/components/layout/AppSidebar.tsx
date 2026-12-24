@@ -32,7 +32,8 @@ import { useWorkspaceCapacity } from '@/features/workspace/useWorkspaceCapacity'
 import { useQuery } from '@tanstack/react-query';
 import { useBranding } from '@/hooks/useBranding';
 import { useInboxCounts, useInboxUnread } from '@/hooks/useConversations';
-import { useColleagues } from '@/hooks/useTeamChat';
+import { useColleagues, useTeamNews } from '@/hooks/useTeamChat';
+import { TeamNewsMark } from '@/components/layout/TeamNewsMark';
 import { useWorkspaceSections } from '@/hooks/useWorkspaceSections';
 import {
   aiQueueVisible,
@@ -40,6 +41,7 @@ import {
   colleaguesQueueVisible,
   needsHumanQueueVisible,
   teamChatPageVisible,
+  teamNewsVisible,
 } from '@/lib/planAccess';
 import { PlanStatusBanner } from '@/components/layout/PlanStatusBanner';
 import { navItemActive } from '@/components/layout/navActive';
@@ -51,14 +53,15 @@ import { pluginsApi } from '@/lib/plugins-api';
 import { channelLabel, type ChannelKey } from '@/components/inbox/ChannelBadge';
 import { useBridgeSettings } from '@/features/widget-bridge/hooks';
 
-/** Colorful icon chip shared by every sidebar entry; `dot` marks news on a collapsed rail. */
+/** Colorful icon chip shared by every sidebar entry; `dot` marks news on a collapsed rail, `teamDot` the colleagues'. */
 function NavChip({
   icon: Icon,
   accent,
   active,
   collapsed,
   dot = false,
-}: { icon: React.ElementType; accent: AiAccent; active: boolean; collapsed: boolean; dot?: boolean }) {
+  teamDot = false,
+}: { icon: React.ElementType; accent: AiAccent; active: boolean; collapsed: boolean; dot?: boolean; teamDot?: boolean }) {
   const a = AI_ACCENT[accent];
   return (
     <span
@@ -75,6 +78,7 @@ function NavChip({
       {active && <span aria-hidden data-shell-decor className={cn('absolute inset-0 -z-10 rounded-xl blur-md opacity-60', a.glow)} />}
       <Icon className={collapsed ? 'h-[19px] w-[19px]' : 'h-[17px] w-[17px]'} strokeWidth={2} />
       {dot && <span data-nav-dot aria-hidden className="absolute -top-0.5 -end-0.5 h-2.5 w-2.5 rounded-full bg-primary ring-2 ring-sidebar" />}
+      {teamDot && <span data-team-news aria-hidden className="absolute -bottom-0.5 -end-0.5 h-2.5 w-2.5 rounded-full bg-success ring-2 ring-sidebar" />}
     </span>
   );
 }
@@ -131,7 +135,11 @@ export function AppSidebar({
   // Inbox, a dot on its chip when the rail is collapsed.
   const { data: inboxUnread } = useInboxUnread(inboxData ? workspace?.id : undefined);
   const unreadChats = inboxUnread?.conversations ?? 0;
-  const inboxLabel = unreadChats > 0 ? `${t('nav.inbox')} (${unreadChats} ${t('inbox.unread')})` : t('nav.inbox');
+  const teamNews = useTeamNews(teamNewsVisible(sections) ? workspace?.id : undefined);
+  const inboxLabel = [
+    unreadChats > 0 ? `${t('nav.inbox')} (${unreadChats} ${t('inbox.unread')})` : t('nav.inbox'),
+    ...(teamNews ? [t('notifications.teamMessage')] : []),
+  ].join(' · ');
   const { plan } = sections;
   const entsReady = sections.ready;
   // The queues inside the inbox follow the same rules as the inbox's own tabs.
@@ -486,7 +494,7 @@ export function AppSidebar({
           data-tour="nav-inbox"
           data-active={isActive('/inbox')}
           title={collapsed ? undefined : t('nav.inbox')}
-          aria-label={collapsed || unreadChats > 0 ? inboxLabel : undefined}
+          aria-label={collapsed || unreadChats > 0 || teamNews ? inboxLabel : undefined}
           className={cn(
             'group flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-all',
             isActive('/inbox')
@@ -495,8 +503,9 @@ export function AppSidebar({
             collapsed && 'justify-center px-0'
           )}
         >
-          <NavChip icon={Inbox} accent="emerald" active={isActive('/inbox')} collapsed={collapsed} dot={collapsed && unreadChats > 0} />
-          {!collapsed && <span className="flex-1">{t('nav.inbox')}</span>}
+          <NavChip icon={Inbox} accent="emerald" active={isActive('/inbox')} collapsed={collapsed} dot={collapsed && unreadChats > 0} teamDot={collapsed && teamNews} />
+          {!collapsed && <span className="flex-1 whitespace-nowrap">{t('nav.inbox')}</span>}
+          {!collapsed && teamNews && <TeamNewsMark label={t('notifications.teamMessage')} className="-mx-1.5" />}
           {!collapsed && unreadChats > 0 && (
             <span data-nav-count className="ms-auto bg-primary text-primary-foreground text-[10px] font-bold rounded-full min-w-[18px] h-[18px] px-1 flex items-center justify-center tabular-nums">
               {unreadChats > 99 ? '99+' : unreadChats}

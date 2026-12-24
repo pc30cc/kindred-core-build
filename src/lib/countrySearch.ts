@@ -5,19 +5,7 @@
  * code or calling code.
  */
 import { DIAL_COUNTRIES, MAIN_FOR_DIAL, type DialCountry } from './dialCountries';
-
-/** Lower case, no accents, Persian/Arabic letter forms unified: "Türkiye" ≈ "turkiye", "ي" ≈ "ی". */
-export function foldForSearch(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '')
-    .replace(/ı/g, 'i')
-    .replace(/[يى]/g, 'ی')
-    .replace(/ك/g, 'ک')
-    .replace(/[‌‏‎]/g, '')
-    .toLowerCase()
-    .trim();
-}
+import { foldForSearch } from './searchText';
 
 function displayNames(locale: string): Intl.DisplayNames | null {
   try {

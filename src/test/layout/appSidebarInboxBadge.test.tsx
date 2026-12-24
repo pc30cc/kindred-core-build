@@ -18,6 +18,7 @@ import { inboxAllowed } from '@/lib/inboxAccess';
 const nav = vi.hoisted(() => ({
   role: 'agent' as string,
   unread: 0,
+  teamNews: false,
   unreadFor: [] as Array<string | undefined>,
 }));
 
@@ -42,7 +43,7 @@ vi.mock('@/features/workspace/useWorkspaceCapacity', () => ({ useWorkspaceCapaci
 vi.mock('@/features/workspace/CreateWorkspaceDialog', () => ({ CreateWorkspaceDialog: () => null }));
 vi.mock('@/components/layout/PlanStatusBanner', () => ({ PlanStatusBanner: () => null }));
 vi.mock('@/features/widget-bridge/hooks', () => ({ useBridgeSettings: () => ({ data: undefined, error: null }) }));
-vi.mock('@/hooks/useTeamChat', () => ({ useColleagues: () => ({ data: undefined }) }));
+vi.mock('@/hooks/useTeamChat', () => ({ useColleagues: () => ({ data: undefined }), useTeamNews: (ws: string | undefined) => !!ws && nav.teamNews }));
 vi.mock('@/hooks/useConversations', () => ({
   useInboxCounts: () => ({ data: undefined }),
   useInboxUnread: (ws: string | undefined) => {
@@ -54,7 +55,7 @@ vi.mock('@/hooks/useConversations', () => ({
 vi.mock('@/hooks/useWorkspaceSections', () => ({
   useWorkspaceSections: () => {
     const ctx = {
-      plan: planAccessOf(null, false),
+      plan: { ...planAccessOf(null, false), feature: () => true },
       isAdmin: nav.role === 'owner' || nav.role === 'admin',
       inboxAllowed: inboxAllowed(nav.role),
       aiSurface: null,
@@ -84,6 +85,7 @@ function sidebar({ collapsed = false, at = '/acme' }: { collapsed?: boolean; at?
 beforeEach(() => {
   nav.role = 'agent';
   nav.unread = 0;
+  nav.teamNews = false;
   nav.unreadFor = [];
   // The workspace's domain is read over the network: no answer here.
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
@@ -122,6 +124,22 @@ describe('the sidebar\'s Inbox badge', () => {
     cleanup();
     inbox = sidebar({ collapsed: true })!;
     expect(inbox.querySelector('[data-nav-dot]')).toBeNull();
+  });
+
+  it('carries the colleagues\' own mark beside the count, never inside it', () => {
+    nav.unread = 3;
+    expect(sidebar()!.querySelector('[data-team-news]')).toBeNull();
+    cleanup();
+    nav.teamNews = true;
+    const open = sidebar()!;
+    expect(open.querySelector('[data-team-news]')).not.toBeNull();
+    expect(open.querySelector('[data-nav-count]')!.textContent).toBe('3');
+    expect(open.getAttribute('aria-label')).toBe('nav.inbox (3 inbox.unread) · notifications.teamMessage');
+    cleanup();
+    nav.unread = 0;
+    const rail = sidebar({ collapsed: true })!;
+    expect(rail.querySelector('[data-team-news]')).not.toBeNull();
+    expect(rail.querySelector('[data-nav-dot]')).toBeNull();
   });
 
   it('names the number in the link\'s label', () => {

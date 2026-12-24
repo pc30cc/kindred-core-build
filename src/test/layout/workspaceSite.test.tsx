@@ -36,7 +36,7 @@ vi.mock('@/features/workspace/useWorkspaceCapacity', () => ({ useWorkspaceCapaci
 vi.mock('@/features/workspace/CreateWorkspaceDialog', () => ({ CreateWorkspaceDialog: () => null }));
 vi.mock('@/components/layout/PlanStatusBanner', () => ({ PlanStatusBanner: () => null }));
 vi.mock('@/features/widget-bridge/hooks', () => ({ useBridgeSettings: () => ({ data: undefined, error: null }) }));
-vi.mock('@/hooks/useTeamChat', () => ({ useColleagues: () => ({ data: undefined }) }));
+vi.mock('@/hooks/useTeamChat', () => ({ useColleagues: () => ({ data: undefined }), useTeamNews: () => false }));
 vi.mock('@/hooks/useConversations', () => ({
   useInboxCounts: () => ({ data: undefined }),
   useInboxUnread: () => ({ data: undefined }),

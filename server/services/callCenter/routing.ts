@@ -8,7 +8,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { publishCallEvent, publishQueueEvent } from './realtime.js';
+import { publishQueueEvent } from './realtime.js';
 import { ringOperators } from '../push/callRing.js';
 import {
   CALL_CENTER_ENTRY_SOURCES,
@@ -422,12 +422,7 @@ export async function assignCallToAgent(
     actor_id: args.actorId,
     payload: { agent_id: args.agentId, reason: args.reason || null },
   });
-  await publishCallEvent(config, args.workspaceId, args.callSessionId, 'call_assigned', {
-    call_id: args.callSessionId, agent_id: args.agentId,
-  });
-  await publishQueueEvent(config, args.workspaceId, 'call_assigned', {
-    call_id: args.callSessionId, agent_id: args.agentId,
-  });
+  await publishQueueEvent(config, args.workspaceId, 'call_assigned', { call_id: args.callSessionId });
   // The agent it was handed to hears about it the way a routed call tells
   // them — their phone rings — unless they handed it to themselves, or the
   // caller is no longer on the line.
@@ -554,9 +549,7 @@ export async function routeIncomingCall(
       reason: routingReason,
     },
   });
-  await publishQueueEvent(config, args.workspaceId, 'call_routed', {
-    call_id: args.callSessionId, department_id: departmentId, agent_id: agentId,
-  });
+  await publishQueueEvent(config, args.workspaceId, 'call_routed', { call_id: args.callSessionId });
 
   // Ring the phones the same way the console was just told to light up: one
   // agent when the router picked one, every available agent on broadcast.
@@ -652,7 +645,7 @@ export async function passOnUnansweredPicks(config: ServerConfig, now: number = 
       actor_id: null,
       payload: { agent_id: null, previous_agent_id: entry.assigned_agent_id, reason: 'pick_unanswered' },
     });
-    await publishQueueEvent(config, entry.workspace_id, 'call_routed', { call_id: entry.call_session_id, agent_id: null });
+    await publishQueueEvent(config, entry.workspace_id, 'call_routed', { call_id: entry.call_session_id });
     // Their own phone was rung when the call was routed to them.
     void ringOperators(config, {
       workspaceId: entry.workspace_id,
@@ -779,12 +772,7 @@ export async function transferCall(
         to_department_id: departmentId,
       },
     });
-    await publishCallEvent(config, args.workspaceId, args.callSessionId, 'call_transferred', {
-      call_id: args.callSessionId, agent_id: assignedAgentId, department_id: departmentId,
-    });
-    await publishQueueEvent(config, args.workspaceId, 'call_transferred', {
-      call_id: args.callSessionId, agent_id: assignedAgentId, department_id: departmentId,
-    });
+    await publishQueueEvent(config, args.workspaceId, 'call_transferred', { call_id: args.callSessionId });
     // Rings whoever it was transferred to: an agent by name, the one the
     // department's routing just picked, or every available agent when it
     // picked nobody (broadcast, or nobody of the department is free), but the

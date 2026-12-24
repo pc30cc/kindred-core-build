@@ -101,8 +101,9 @@ const DEFAULT_LIVEKIT_CONFIG: LiveKitConfig = {
 
 let cache: { value: LiveKitConfig; loadedAt: number } | null = null;
 
+/** The next load reads again; the value stays as the last known one, for a read that fails. */
 export function invalidateLiveKitConfigCache(): void {
-  cache = null;
+  if (cache) cache = { value: cache.value, loadedAt: 0 };
 }
 
 function asString(v: unknown): string | null {
@@ -158,19 +159,31 @@ export function providesOwnRelay(cfg: LiveKitConfig): boolean {
   return cfg.enabled && cfg.turn_domain !== null;
 }
 
+/**
+ * A read that failed is not "nothing is stored". It answers with the last
+ * settings read, else the defaults, and is never kept: the next call reads
+ * again. With `strict` it throws instead: a save merges into what it reads,
+ * and the Super Admin must see what is stored.
+ */
 export async function loadLiveKitConfig(
   config: ServerConfig,
   forceRefresh = false,
+  opts: { strict?: boolean } = {},
 ): Promise<LiveKitConfig> {
   if (!forceRefresh && cache && Date.now() - cache.loadedAt < CACHE_TTL_MS) {
     return cache.value;
   }
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from('app_runtime_config')
     .select('value')
     .eq('key', RUNTIME_KEY)
     .maybeSingle();
+  if (error) {
+    if (opts.strict) throw new Error(error.message);
+    console.warn('[calls] the LiveKit settings could not be read:', error.message);
+    return cache?.value ?? { ...DEFAULT_LIVEKIT_CONFIG };
+  }
 
   const value = normalizeConfig((data?.value as unknown) ?? DEFAULT_LIVEKIT_CONFIG);
   cache = { value, loadedAt: Date.now() };
@@ -199,7 +212,7 @@ export async function saveLiveKitConfig(
     recording_storage: Partial<LiveKitRecordingStorage>;
   }>,
 ): Promise<LiveKitConfig> {
-  const current = await loadLiveKitConfig(config, true);
+  const current = await loadLiveKitConfig(config, true, { strict: true });
   const next: LiveKitConfig = {
     ...current,
     ...('enabled' in patch ? { enabled: !!patch.enabled } : {}),
@@ -257,7 +270,6 @@ export async function saveLiveKitConfig(
       { onConflict: 'key' },
     );
   if (error) throw new Error(error.message);
-  invalidateLiveKitConfigCache();
   cache = { value: next, loadedAt: Date.now() };
   return next;
 }

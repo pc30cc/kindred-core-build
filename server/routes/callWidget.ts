@@ -28,7 +28,7 @@ import { issuePresenceTicket, readPresenceTicket } from '../services/callCenter/
 import { callWidgetOriginAllowed } from '../services/callCenter/callWidgetDomains.js';
 import { takeAnonymousCallBootstrap } from '../services/widget/security.js';
 import { resolveEffectiveCallProvider, resolveCallProvider } from '../services/calls/providerResolver.js';
-import { clearInCall } from '../services/calls/availability.js';
+import { clearInCallOf } from '../services/calls/availability.js';
 import { LIVE_CALL_STATES, isLiveCallState, isTerminalCallState, syncAgentActiveCallCount } from '../services/calls/callStateGuards.js';
 import { cancelEntry } from '../services/calls/queue.js';
 import { clientAddressKey, takeCallRequest, giveBackCallRequest, mayRingForVisitor } from '../services/calls/callRequestLimiter.js';
@@ -45,7 +45,7 @@ import {
   planMinutesDenialBody,
 } from '../services/calls/monthlyMinutesLimit.js';
 import { resolveUsage } from '../services/billing/usageResolvers.js';
-import { publishQueueEvent, publishCallEvent } from '../services/callCenter/realtime.js';
+import { publishQueueEvent } from '../services/callCenter/realtime.js';
 import { buildClientConnectInfo } from '../services/callCenter/connectInfo.js';
 import { buildTokenNetworkBundle } from '../services/calls/participantToken.js';
 import { computeRecordingCapability } from '../services/callCenter/recording.js';
@@ -1586,11 +1586,9 @@ callWidgetRouter.post('/calls/:id/cancel', async (req, res) => {
     } catch { /* best-effort: the room's own empty timeout closes it */ }
   }
   // The operator who held it is free again (their busy lock and their count).
+  void clearInCallOf(config, session.workspace_id, req.params.id);
   const heldBy = (prev.assigned_agent_id as string | null) || null;
-  if (heldBy) {
-    void clearInCall(config, session.workspace_id, heldBy).catch(() => {});
-    void syncAgentActiveCallCount(config, session.workspace_id, heldBy);
-  }
+  if (heldBy) void syncAgentActiveCallCount(config, session.workspace_id, heldBy);
   await sb.from('call_events').insert({
     call_session_id: req.params.id, event_type: wasConnected ? 'call_ended' : 'call_cancelled', actor_type: 'visitor',
     payload: { reason: wasConnected ? 'visitor_hangup' : 'visitor_cancelled', duration_seconds: wasConnected ? duration : null },
@@ -1603,7 +1601,6 @@ callWidgetRouter.post('/calls/:id/cancel', async (req, res) => {
     callSessionId: req.params.id,
     reason: wasConnected ? 'ended' : 'cancelled',
   });
-  await publishCallEvent(config, session.workspace_id, req.params.id, wasConnected ? 'call_ended' : 'call_cancelled', { duration_seconds: wasConnected ? duration : null });
   clearActiveCallCookie(res, req);
   res.json({ ok: true });
 });

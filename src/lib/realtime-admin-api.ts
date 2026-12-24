@@ -102,8 +102,12 @@ export const realtimeAdminApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error || 'Save failed');
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      // A refused topology names what is wrong with it: say so, not only "refused".
+      const reasons = Array.isArray(json.preflight?.errors) ? json.preflight.errors.join('; ') : '';
+      throw new Error([json.error || `Save failed: ${res.status}`, reasons].filter(Boolean).join(': '));
+    }
     return json.config as RealtimeAdminConfig;
   },
 
@@ -111,7 +115,11 @@ export const realtimeAdminApi = {
     const res = await fetch(`${API_BASE}/api/realtime/admin/test`, {credentials: 'include', 
       method: 'POST',
     });
-    return res.json();
+    const json = await res.json().catch(() => ({}));
+    // A probe that ran answers with its status, a failed one too; anything
+    // else is not a result.
+    if (!json.status) throw new Error(json.error || `Test failed: ${res.status}`);
+    return json;
   },
 
   async resolved(): Promise<unknown> {
@@ -121,7 +129,7 @@ export const realtimeAdminApi = {
 
   async audit(): Promise<RealtimeAdminAuditEntry[]> {
     const res = await fetch(`${API_BASE}/api/realtime/admin/audit`, {credentials: 'include', headers: {} });
-    if (!res.ok) return [];
+    if (!res.ok) throw new Error(`Load failed: ${res.status}`);
     const json = await res.json();
     return (json.entries ?? []) as RealtimeAdminAuditEntry[];
   },
@@ -190,6 +198,7 @@ export const realtimeAdminApi = {
       credentials: 'include',
       method: 'POST',
     });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Test failed: ${res.status}`);
     return res.json();
   },
 
@@ -198,6 +207,7 @@ export const realtimeAdminApi = {
       credentials: 'include',
       method: 'POST',
     });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Test failed: ${res.status}`);
     return res.json();
   },
 

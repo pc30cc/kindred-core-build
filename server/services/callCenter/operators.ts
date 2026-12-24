@@ -3,8 +3,9 @@
  * operator role (`requireCallOperator`, support agents included) who can act
  * on the workspace, that is neither suspended, nor on a seat the plan paused
  * (authorizeWorkspaceAccess refuses both), nor signed out for good by a block
- * of their account: a call given to one of them could not be answered. Routing, the ring, assign and transfer
- * (departments.ts `assertAssignableAgent`) and the public presence follow it.
+ * of their account: a call given to one of them could not be answered. Routing,
+ * the ring, assign and transfer (departments.ts `assertAssignableAgent`) and
+ * the public presence follow it.
  *
  * Throws when the members cannot be read. An unreadable seat state pauses
  * nobody, as everywhere (billing/locks/state.ts).

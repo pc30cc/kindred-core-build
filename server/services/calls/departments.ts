@@ -15,7 +15,9 @@
  *
  * A read that failed is never cached: until the next one succeeds the last
  * answer stands, however old, so a short database fault does not empty a
- * department or the team. With no earlier answer it reads as none.
+ * department or the team. With no earlier answer it reads as none. Not so
+ * for chat routing (`known`): it takes a chat from its operator, or gives a
+ * department's chat to the team, on such a "none", so it is told instead.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
@@ -46,7 +48,6 @@ interface CacheEntry<T> { value: T; ts: number }
 const deptCache = new Map<string, CacheEntry<DepartmentRow[]>>();
 const memberCache = new Map<string, CacheEntry<string[]>>(); // key = department_id
 const generalCache = new Map<string, CacheEntry<string[]>>(); // key = workspace_id
-const fallbackCache = new Map<string, CacheEntry<FallbackPolicy>>(); // key = workspace_id
 const memberRowsCache = new Map<string, CacheEntry<MemberRow[]>>(); // key = workspace_id
 
 interface MemberRow {
@@ -61,11 +62,21 @@ function fresh(e: CacheEntry<unknown>): boolean {
   return Date.now() - e.ts < CACHE_TTL_MS;
 }
 
+/**
+ * The lookup's value, unless it failed and there is no earlier answer: then
+ * it throws. (Every answer is remembered and a failed read is not, so a
+ * lookup that leaves no entry has never been answered.)
+ */
+async function known<T>(cache: ReadonlyMap<string, CacheEntry<T>>, key: string, lookup: Promise<T>): Promise<T> {
+  const value = await lookup;
+  if (!cache.has(key)) throw new Error('routing lookup unavailable');
+  return value;
+}
+
 /** Drop all cached lookups for a workspace. Call from mutation routes. */
 export function invalidateDepartmentCache(workspaceId: string): void {
   deptCache.delete(workspaceId);
   generalCache.delete(workspaceId);
-  fallbackCache.delete(workspaceId);
   memberRowsCache.delete(workspaceId);
   // Department-member cache keyed by department_id — clear pessimistically.
   for (const k of Array.from(memberCache.keys())) memberCache.delete(k);
@@ -95,6 +106,11 @@ export async function resolveDepartments(
   const value = (data ?? []) as DepartmentRow[];
   deptCache.set(workspaceId, { value, ts: Date.now() });
   return value;
+}
+
+/** resolveDepartments, throwing when nothing is known of them (see `known`). */
+export async function resolveKnownDepartments(config: ServerConfig, workspaceId: string): Promise<DepartmentRow[]> {
+  return known(deptCache, workspaceId, resolveDepartments(config, workspaceId));
 }
 
 /** Return user_ids belonging to a specific department. */
@@ -230,8 +246,8 @@ async function routableMembers(
  * Returning [] means the workspace truly has no members.
  *
  * Suspended members, blocked accounts and members whose seat the plan has
- * paused are never candidates (routableMembers); a department or pool left with nobody else
- * falls through to the next step, as an empty one does.
+ * paused are never candidates (routableMembers); a department or pool left
+ * with nobody else falls through to the next step, as an empty one does.
  */
 export async function resolveRoutingCandidates(
   config: ServerConfig,
@@ -275,35 +291,38 @@ export async function resolveRoutingCandidates(
  *               enabled and takes chats; null otherwise.
  *
  * Calls keep resolveRoutingCandidates above: their pool is unchanged.
+ * Throws when the members or the departments could not be read (see `known`).
  */
 export async function resolveChatRoutingPool(
   config: ServerConfig,
   workspaceId: string,
   departmentId?: string | null,
 ): Promise<{ team: string[]; department: string[] | null }> {
-  const rows = await resolveMemberRows(config, workspaceId);
+  const rows = await known(memberRowsCache, workspaceId, resolveMemberRows(config, workspaceId));
   const receiving = rows
     .filter((r) => !r.suspended && r.receives_chats && isRoutableChatRole(r.role))
     .map((r) => r.user_id);
   const team = await routableMembers(config, workspaceId, receiving);
   if (!departmentId) return { team, department: null };
-  const dept = (await resolveDepartments(config, workspaceId))
+  const dept = (await resolveKnownDepartments(config, workspaceId))
     .find((d) => d.id === departmentId && departmentSupportsChannel(d, 'chat'));
   if (!dept) return { team, department: null };
-  const inDept = new Set(await resolveDepartmentMembers(config, dept.id));
+  const inDept = new Set(await known(memberCache, dept.id, resolveDepartmentMembers(config, dept.id)));
   return { team, department: team.filter((id) => inDept.has(id)) };
 }
 
 /**
  * One member's chat-routing row (role, suspension, switch), from the same
- * cache. A blocked account reads as suspended: it cannot act here either.
+ * cache; null: not a member. A blocked account reads as suspended: it cannot
+ * act here either. Throws when the members could not be read.
  */
 export async function resolveChatRoutingMember(
   config: ServerConfig,
   workspaceId: string,
   userId: string,
 ): Promise<{ role: string | null; suspended: boolean; receivesChats: boolean } | null> {
-  const row = (await resolveMemberRows(config, workspaceId)).find((r) => r.user_id === userId);
+  const rows = await known(memberRowsCache, workspaceId, resolveMemberRows(config, workspaceId));
+  const row = rows.find((r) => r.user_id === userId);
   if (!row) return null;
   const suspended = row.suspended || await isAccountBlocked(config, userId);
   return { role: row.role, suspended, receivesChats: row.receives_chats };
@@ -313,6 +332,7 @@ export async function resolveChatRoutingMember(
 // Phase 8H Completion — Fallback policy, widget visibility, diagnostics.
 // ---------------------------------------------------------------------------
 
+/** The platform's: one policy for every workspace, set by the Super Admin (globalAdvancedRouting.ts). */
 export interface FallbackPolicy {
   owner_fallback_enabled: boolean;
   owner_fallback_for_chat: boolean;
@@ -328,61 +348,6 @@ export const DEFAULT_FALLBACK_POLICY: FallbackPolicy = {
   owner_fallback_for_video: true,
   general_pool_enabled: true,
 };
-
-/** Persisted on workspace_provider_settings keyed by ('department_routing'). */
-export async function loadFallbackPolicy(
-  config: ServerConfig,
-  workspaceId: string,
-): Promise<FallbackPolicy> {
-  const hit = fallbackCache.get(workspaceId);
-  if (hit && fresh(hit)) return hit.value;
-  const stored = await readFallbackPolicy(config, workspaceId);
-  if (stored.error) return hit?.value ?? DEFAULT_FALLBACK_POLICY;
-  fallbackCache.set(workspaceId, { value: stored.value, ts: Date.now() });
-  return stored.value;
-}
-
-async function readFallbackPolicy(
-  config: ServerConfig,
-  workspaceId: string,
-): Promise<{ value: FallbackPolicy; error: { message: string } | null }> {
-  const { data, error } = await getServiceClient(config)
-    .from('workspace_provider_settings')
-    .select('config')
-    .eq('workspace_id', workspaceId)
-    .eq('provider_type', 'department_routing')
-    .maybeSingle();
-  const cfg = (data?.config as Partial<FallbackPolicy>) || {};
-  return { value: { ...DEFAULT_FALLBACK_POLICY, ...cfg }, error };
-}
-
-export async function saveFallbackPolicy(
-  config: ServerConfig,
-  workspaceId: string,
-  patch: Partial<FallbackPolicy>,
-): Promise<FallbackPolicy> {
-  const sb = getServiceClient(config);
-  // The stored policy itself: a patch laid over a guess would write the guess.
-  const current = await readFallbackPolicy(config, workspaceId);
-  if (current.error) throw new Error(current.error.message);
-  const merged: FallbackPolicy = { ...current.value, ...patch };
-  const { error } = await sb
-    .from('workspace_provider_settings')
-    .upsert(
-      {
-        workspace_id: workspaceId,
-        provider_type: 'department_routing',
-        provider_name: 'department_routing',
-        enabled: true,
-        config: merged,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'workspace_id,provider_type' },
-    );
-  if (error) throw new Error(error.message);
-  fallbackCache.set(workspaceId, { value: merged, ts: Date.now() });
-  return merged;
-}
 
 export function ownerFallbackAllowed(
   policy: FallbackPolicy,
@@ -594,12 +559,13 @@ export async function buildDepartmentDiagnostics(
   config: ServerConfig,
   workspaceId: string,
   channel: DepartmentChannel,
+  /** The policy in force: the platform's (globalAdvancedRouting.ts). */
+  fallback: FallbackPolicy,
 ): Promise<DepartmentDiagnostics> {
-  const [departments, visible, generalPool, fallback, ownerId] = await Promise.all([
+  const [departments, visible, generalPool, ownerId] = await Promise.all([
     resolveDepartments(config, workspaceId),
     resolveWidgetVisibleDepartments(config, workspaceId, channel),
     resolveGeneralPool(config, workspaceId),
-    loadFallbackPolicy(config, workspaceId),
     resolveWorkspaceOwnerId(config, workspaceId),
   ]);
   const visibleIds = new Set(visible.map((v) => v.id));

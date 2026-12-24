@@ -20,7 +20,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => h.db }));
-vi.mock('../../../server/services/calls/availability.js', () => ({ markInCall: async () => {}, clearInCall: async () => {} }));
+vi.mock('../../../server/services/calls/availability.js', () => ({ markInCall: async () => {}, clearInCall: async () => {}, clearInCallOf: async () => {} }));
 vi.mock('../../../server/services/calls/metrics.js', () => ({ emitCallMetric: () => {} }));
 vi.mock('../../../server/services/calls/providerResolver.js', () => ({
   resolveCallProvider: () => ({ closeRoom: async (_c: unknown, id: string) => { h.closed.push(id); } }),

@@ -52,6 +52,7 @@ import com.platform.app.core.model.MessageAttachment
 import com.platform.app.core.model.SayNowVoice
 import com.platform.app.core.model.SenderType
 import com.platform.app.core.sync.UnsentFile
+import com.platform.app.i18n.ChannelDelivery
 import com.platform.app.i18n.Format
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
@@ -421,6 +422,12 @@ private fun Transcript(
                 SystemRow(row.message, language)
             } else {
                 val message = row.message
+                // The server has it, and the customer's channel did not take it.
+                val undelivered = if (message.senderType.isOutgoing) {
+                    ChannelDelivery.failureText(message.metadata, language)
+                } else {
+                    null
+                }
                 MessageBubble(
                     id = message.id,
                     outgoing = message.senderType.isOutgoing,
@@ -449,11 +456,12 @@ private fun Transcript(
                     bare = message.isAttachmentOnly &&
                         message.attachments.orEmpty().all { it.resolvedKind == MessageAttachment.Kind.IMAGE },
                     status = when (message.delivery) {
-                        Message.Delivery.SENT -> null
+                        Message.Delivery.SENT -> undelivered
                         Message.Delivery.PENDING -> StrAndroid.messageSending(language)
                         Message.Delivery.FAILED -> StrAndroid.messageNotSent(language)
                     },
-                    statusIsError = message.delivery == Message.Delivery.FAILED,
+                    statusIsError = message.delivery == Message.Delivery.FAILED ||
+                        (message.delivery == Message.Delivery.SENT && undelivered != null),
                     statusActions = if (message.delivery == Message.Delivery.FAILED) {
                         listOf(
                             Str.retry(language) to { onRetry(message) },

@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { API_BASE } from '@/lib/api';
 import type { PricingGroup } from '../../shared/pricingGroup';
+import type { AssignmentInterval } from '../../shared/planAssignment';
 
 async function plansFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -52,6 +53,9 @@ export interface SubscriptionRow {
   current_period_end?: string | null;
   trial_end?: string | null;
   cancel_at_period_end?: boolean | null;
+  billing_interval?: string | null;
+  /** What wrote the period: `{ source, change }` (admin list only). */
+  metadata?: Record<string, unknown> | null;
   billing_plans?: { id: string; name: string; slug: string } | null;
   /** The workspace (admin list only; null when it is gone, missing when the server could not read it). */
   workspace?: { id: string; name: string | null; slug: string | null; logo_url: string | null } | null;
@@ -192,7 +196,7 @@ export function useDeletePlan() {
 export function useAssignPlan() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: { workspaceId: string; planId: string; status?: string; expiresAt?: string }) =>
+    mutationFn: (data: { workspaceId: string; planId: string; status?: string; expiresAt?: string; interval?: AssignmentInterval }) =>
       plansFetch<{ subscription: SubscriptionRow }>('/api/plans/admin/assign', {
         method: 'POST',
         body: JSON.stringify(data),

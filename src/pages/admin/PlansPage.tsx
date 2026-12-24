@@ -38,6 +38,8 @@ import {
 } from '@/hooks/usePlans';
 import type { PlanRow, SubscriptionRow } from '@/hooks/usePlans';
 import { PRICING_GROUPS, pricingGroupOf, type PricingGroup } from '../../../shared/pricingGroup';
+import { adminAssignmentEnd, type AssignmentInterval } from '../../../shared/planAssignment';
+import { assignExpiresAt, endsEarlier, runningPeriod } from './assignPlanExpiry';
 import { useAdminWorkspaces } from '@/hooks/useAdmin';
 import { fetchPlatformPublicConfig } from '@/lib/platformPublicConfig';
 import {
@@ -152,6 +154,15 @@ type AdminPlan = PlanRow;
 
 /** A `workspace_subscriptions` row with its plan, as /admin/subscriptions returns it. */
 type AdminSubscription = SubscriptionRow;
+
+/** What the assign form sends; `expiresAt` missing: one interval from now. */
+interface Assignment {
+  workspaceId: string;
+  planId: string;
+  interval: AssignmentInterval;
+  expiresAt?: string;
+}
+const EMPTY_ASSIGN_FORM = { workspaceId: '', planId: '', interval: 'monthly' as AssignmentInterval, endsOn: '' };
 
 /** The message of a thrown error, if it has one. */
 function errorText(e: unknown): string | undefined {
@@ -2166,7 +2177,7 @@ export default function AdminPlansPage() {
   const edition = useEdition();
   const shownCurrencies = CURRENCIES.filter((cur) => edition.allowsCurrency(cur));
   const { data: plans, isLoading } = useAdminPlans();
-  const { data: subscriptions } = useAdminSubscriptions();
+  const { data: subscriptions, isError: subscriptionsFailed } = useAdminSubscriptions();
   const { data: workspaces } = useAdminWorkspaces();
   const { data: platformConfig } = usePlatformLocales();
   const deletePlan = useDeletePlan();
@@ -2189,8 +2200,13 @@ export default function AdminPlansPage() {
 
   const [editPlan, setEditPlan] = useState<AdminPlan | null>(null);
   const [showCreate, setShowCreate] = useState(false);
-  /** The action waiting for the admin's confirmation: a plan to deactivate or a subscription to revoke. */
-  const [pending, setPending] = useState<{ kind: 'deactivate'; plan: AdminPlan } | { kind: 'revoke'; sub: AdminSubscription } | null>(null);
+  /** The action waiting for the admin's confirmation: a plan to deactivate, a subscription to revoke, or an assignment over a running period. */
+  const [pending, setPending] = useState<
+    | { kind: 'deactivate'; plan: AdminPlan }
+    | { kind: 'revoke'; sub: AdminSubscription }
+    | { kind: 'assign'; assignment: Assignment; question: string }
+    | null
+  >(null);
   // What the dialog shows: the last action, kept while it animates closed (pending is cleared at once).
   const [shownPending, setShownPending] = useState(pending);
   if (pending && pending !== shownPending) setShownPending(pending);
@@ -2212,7 +2228,7 @@ export default function AdminPlansPage() {
     if (next !== 'assign') params.delete('workspace');
     setSearchParams(params, { replace: true });
   };
-  const [assignForm, setAssignForm] = useState({ workspaceId: linkedWorkspaceId, planId: '' });
+  const [assignForm, setAssignForm] = useState({ ...EMPTY_ASSIGN_FORM, workspaceId: linkedWorkspaceId });
   useEffect(() => {
     if (linkedWorkspaceId) setAssignForm((f) => ({ ...f, workspaceId: linkedWorkspaceId }));
   }, [linkedWorkspaceId]);
@@ -2311,12 +2327,49 @@ export default function AdminPlansPage() {
     }
   }
 
-  async function handleAssign() {
-    if (!assignForm.workspaceId || !assignForm.planId) return;
+  // The assign form: the period it would replace, and the one it would open.
+  const dateText = (d: Date) => d.toLocaleDateString(locale);
+  const assignSub = subList.find((sub) => sub.workspace_id === assignForm.workspaceId);
+  const runningIsFree = Boolean(assignSub?.plan_id && planById.get(assignSub.plan_id)?.is_free);
+  const running = runningPeriod(assignSub, runningIsFree);
+  const runningText = !running || !assignSub
+    ? t('admin.plans.assign.noneRunning')
+    : running.end
+      ? t('admin.plans.assign.running', { plan: subPlanName(assignSub), end: dateText(running.end) })
+      : t('admin.plans.assign.runningOpen', { plan: subPlanName(assignSub) });
+  const chosenEnd = assignExpiresAt(assignForm.endsOn, null);
+  const newEnd = chosenEnd ? new Date(chosenEnd) : adminAssignmentEnd(new Date(), assignForm.interval);
+  const newEndPassed = !(newEnd.getTime() > Date.now());
+
+  /** Asks first when the assignment would cut a running period, or replace one the customer paid for. */
+  function handleAssign() {
+    if (!assignForm.workspaceId || !assignForm.planId || newEndPassed) return;
+    const assignment: Assignment = {
+      workspaceId: assignForm.workspaceId,
+      planId: assignForm.planId,
+      interval: assignForm.interval,
+      expiresAt: chosenEnd,
+    };
+    const reasons = [
+      ...(subscriptions === undefined ? [t('admin.plans.assign.unknown')] : []),
+      ...(endsEarlier(running, runningIsFree, newEnd) ? [t('admin.plans.assign.confirmEarlier')] : []),
+      ...(running?.paid ? [t('admin.plans.assign.confirmPaid')] : []),
+    ];
+    if (!reasons.length) return void runAssign(assignment);
+    const plan = planById.get(assignment.planId);
+    const question = [
+      ...(running ? [runningText] : []),
+      t('admin.plans.assign.confirmNew', { plan: planName(plan, locale), end: dateText(newEnd) }),
+      ...reasons,
+    ].join(' ');
+    setPending({ kind: 'assign', assignment, question });
+  }
+
+  async function runAssign(assignment: Assignment) {
     try {
-      await assignPlan.mutateAsync({ workspaceId: assignForm.workspaceId, planId: assignForm.planId });
+      await assignPlan.mutateAsync(assignment);
       toast.success(t('admin.plans.messages.assigned'));
-      setAssignForm({ workspaceId: '', planId: '' });
+      setAssignForm(EMPTY_ASSIGN_FORM);
       if (linkedWorkspaceId) {
         const params = new URLSearchParams(searchParams);
         params.delete('workspace');
@@ -2341,9 +2394,15 @@ export default function AdminPlansPage() {
     setPending(null);
     if (action?.kind === 'deactivate') void handleDelete(action.plan.id);
     if (action?.kind === 'revoke') void handleRevoke(action.sub.workspace_id);
+    if (action?.kind === 'assign') void runAssign(action.assignment);
   }
 
   const confirmShown = pending ?? shownPending;
+  const confirmTitles = {
+    deactivate: t('admin.plans.confirmDeactivate'),
+    revoke: t('admin.plans.confirmRevoke'),
+    assign: t('admin.plans.assign.confirmTitle'),
+  };
   const activePlans = planList.filter((p) => p.is_active).length;
   const hiddenPlans = planList.filter((p) => p.is_hidden).length;
   const paidPlans = planList.filter((p) => !p.is_free).length;
@@ -2619,7 +2678,7 @@ export default function AdminPlansPage() {
 
         <TabsContent value="assign">
           <AdminPanel icon={Shield} title={t('admin.plans.assign.title')} description={t('admin.plans.assign.description')}>
-            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+            <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
               <div className="min-w-0 space-y-1.5">
                 <WorkspacePicker
                   value={assignForm.workspaceId}
@@ -2644,10 +2703,43 @@ export default function AdminPlansPage() {
                   </SelectContent>
                 </Select>
               </div>
+              <div className="min-w-0 space-y-1.5">
+                <Label htmlFor="assign-interval">{t('admin.plans.assign.interval')}</Label>
+                <Select
+                  value={assignForm.interval}
+                  onValueChange={(v) => setAssignForm((f) => ({ ...f, interval: v as AssignmentInterval }))}
+                >
+                  <SelectTrigger id="assign-interval">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="monthly">{t('admin.plans.monthly')}</SelectItem>
+                    <SelectItem value="yearly">{t('admin.plans.yearly')}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="min-w-0 space-y-1.5">
+                <Label htmlFor="assign-ends-on">{t('admin.plans.assign.endsOn')}</Label>
+                <Input
+                  id="assign-ends-on"
+                  type="date"
+                  dir="ltr"
+                  value={assignForm.endsOn}
+                  onChange={(e) => setAssignForm((f) => ({ ...f, endsOn: e.target.value }))}
+                />
+              </div>
+              <div className="min-w-0 space-y-1 text-xs text-muted-foreground">
+                {assignForm.workspaceId && (subscriptions
+                  ? <p>{runningText}</p>
+                  : subscriptionsFailed && <p className="text-destructive">{t('admin.plans.assign.unknown')}</p>)}
+                {newEndPassed
+                  ? <p className="text-destructive">{t('admin.plans.assign.endPassed')}</p>
+                  : <p>{t('admin.plans.assign.newEnd', { end: dateText(newEnd) })}</p>}
+              </div>
               <Button
-                className="w-full sm:w-auto"
+                className="w-full sm:w-auto sm:justify-self-end"
                 onClick={handleAssign}
-                disabled={!assignForm.workspaceId || !assignForm.planId || assignPlan.isPending}
+                disabled={!assignForm.workspaceId || !assignForm.planId || newEndPassed || assignPlan.isPending}
               >
                 {assignPlan.isPending ? (
                   <Loader2 className="w-4 h-4 animate-spin me-2" />
@@ -2672,13 +2764,15 @@ export default function AdminPlansPage() {
       <ConfirmDialog
         open={pending !== null}
         onOpenChange={(v) => !v && setPending(null)}
-        title={confirmShown?.kind === 'revoke' ? t('admin.plans.confirmRevoke') : t('admin.plans.confirmDeactivate')}
+        title={confirmTitles[confirmShown?.kind ?? 'deactivate']}
         description={
           confirmShown?.kind === 'revoke'
             ? `${subWorkspace(confirmShown.sub).name || confirmShown.sub.workspace_id} · ${subPlanName(confirmShown.sub)}`
             : confirmShown?.kind === 'deactivate'
               ? planName(confirmShown.plan, locale)
-              : ''
+              : confirmShown?.kind === 'assign'
+                ? confirmShown.question
+                : ''
         }
         destructive
         onConfirm={confirmPending}

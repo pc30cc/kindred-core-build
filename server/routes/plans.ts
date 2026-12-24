@@ -31,6 +31,7 @@ import { authorizeWorkspaceAccess, requirePlatformAdmin } from '../lib/workspace
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { entitlementsForEdition, isChannelAllowedInEdition, isCurrencyAllowedInEdition, type Edition } from '../../shared/edition.js';
 import { PLAN_RETENTION_DAYS } from '../../shared/simpleBillingAdmin.js';
+import { adminAssignmentEnd } from '../../shared/planAssignment.js';
 import { AI_CREDIT_LIMIT_KEY, AI_CREDIT_NOT_UNLIMITED, FALLBACK_CONVERSATION_BASIS, aiCreditOf, planAiAllowance } from '../../shared/planLimits.js';
 import { publicConversationBasis } from '../services/ai/conversationPricing.js';
 import { PLAN_COLUMNS_305, PRICING_GROUPS, pricingGroupOf } from '../../shared/pricingGroup.js';
@@ -716,24 +717,6 @@ plansRouter.delete('/admin/:planId', async (req, res) => {
 // ═══════════════════════════════════════════════════════════
 // ADMIN: Subscription management
 // ═══════════════════════════════════════════════════════════
-
-/**
- * The end of an assignment with no `expiresAt`: one month (or one year) on,
- * at the same time of day; the day overflows the way JavaScript's Date.UTC
- * does (31 Jan + 1 month = 3 Mar), as billing v2's admin grant did.
- */
-export function adminAssignmentEnd(start: Date, interval: 'monthly' | 'yearly'): Date {
-  return new Date(
-    Date.UTC(
-      start.getUTCFullYear() + (interval === 'yearly' ? 1 : 0),
-      start.getUTCMonth() + (interval === 'yearly' ? 0 : 1),
-      start.getUTCDate(),
-      start.getUTCHours(),
-      start.getUTCMinutes(),
-      start.getUTCSeconds(),
-    ),
-  );
-}
 
 const assignSchema = z.object({
   workspaceId: z.string().uuid(),

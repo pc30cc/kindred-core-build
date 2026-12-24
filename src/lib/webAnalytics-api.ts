@@ -10,7 +10,7 @@ export class WebAnalyticsApiError extends Error {
   status: number;
   code: string;
   upgradeRequired?: boolean;
-  constructor(status: number, body: any) {
+  constructor(status: number, body: { error?: unknown; upgrade_required?: unknown } | null) {
     const code = typeof body?.error === 'string' ? body.error : 'web_analytics_request_failed';
     super(code);
     this.name = 'WebAnalyticsApiError';
@@ -28,11 +28,11 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   });
   const text = await res.text();
   const body = text ? safeJson(text) : null;
-  if (!res.ok) throw new WebAnalyticsApiError(res.status, body);
+  if (!res.ok) throw new WebAnalyticsApiError(res.status, body as ConstructorParameters<typeof WebAnalyticsApiError>[1]);
   return body as T;
 }
 
-function safeJson(t: string): any {
+function safeJson(t: string): unknown {
   try { return JSON.parse(t); } catch { return null; }
 }
 

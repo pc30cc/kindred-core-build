@@ -112,7 +112,7 @@ test.describe('admin verification page — authenticated (E2E_FULL_STACK=1)', ()
     await seedSessionCookie(context, runtime.superAdmin.token, runtime.ports.proxy);
     await page.goto('/admin/verification', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('heading', { name: 'Verification & OTP' })).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText('Dormant — no consumer enabled')).toBeVisible();
+    await expect(page.getByText('No purpose is active', { exact: true })).toBeVisible();
     await expect(page.getByRole('tab', { name: 'Purposes' })).toBeVisible();
   });
 

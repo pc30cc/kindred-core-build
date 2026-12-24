@@ -105,6 +105,22 @@ describe('InvitePage transport recovery and request-id hygiene', () => {
     expect(calls[3].requestId).not.toBe(firstId);
   });
 
+  it('shows an end date only for an invitation that ends', async () => {
+    const open = async (days: number) => {
+      const expires_at = new Date(Date.now() + days * 86_400_000).toISOString();
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ...PREVIEW_OK, preview: { ...PREVIEW_OK.preview, expires_at } })));
+      window.history.replaceState(null, '', `/invite#token=${encodeURIComponent(TOKEN)}&p=m`);
+      const view = render(<InvitePage />);
+      await screen.findByRole('button', { name: /send code/i });
+      const shown = !!screen.queryByText(en.invite.expiresAt, { exact: false });
+      view.unmount();
+      return shown;
+    };
+    expect(await open(30)).toBe(true);
+    // "No expiry" is stored 100 years ahead.
+    expect(await open(100 * 365)).toBe(false);
+  });
+
   it('never retains a raw token, password or OTP code inside the request-id book', async () => {
     const fetchMock = vi.fn(async (_url: string, init: any) => {
       const body = JSON.parse(init.body);

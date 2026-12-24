@@ -20,6 +20,7 @@ import {
 } from '../services/calls/queue.js';
 import { resolveUserCallPermissions } from '../services/calls/permissions.js';
 import { authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
+import { refusalCode } from '../middleware/failureAnswers.js';
 
 export const callQueueRouter = Router();
 
@@ -63,7 +64,7 @@ callQueueRouter.post('/:workspaceId/:entryId/offer', async (req, res) => {
     const updated = await offerEntry(config, entryId, auth.userId);
     res.json({ entry: updated });
   } catch (e: unknown) {
-    res.status(409).json({ error: (e as { message?: string } | null | undefined)?.message || 'offer_failed' });
+    res.status(409).json({ error: refusalCode(e, 'offer_failed') });
   }
 });
 
@@ -87,7 +88,7 @@ callQueueRouter.post('/:workspaceId/:entryId/accept', async (req, res) => {
     const updated = await acceptEntry(config, workspaceId, entryId, body.data.call_session_id ?? null);
     res.json({ entry: updated });
   } catch (e: unknown) {
-    res.status(409).json({ error: (e as { message?: string } | null | undefined)?.message || 'accept_failed' });
+    res.status(409).json({ error: refusalCode(e, 'accept_failed') });
   }
 });
 

@@ -208,6 +208,25 @@ describe('a channel follows the socket and the server', () => {
     expect(visitors.said).toEqual(['connecting', 'open']);
   });
 
+  it('refused with "permission denied", negotiates the connection once more, then only tries again', async () => {
+    const { listen } = await panel();
+    FakeSocket.refuseSubscribe = { code: 103, message: 'permission denied' };
+    const { said } = await listen(INBOX);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(askedFor('operator-connect')).toBe(1);
+    expect(sockets()).toHaveLength(2);
+    // Still refused as the person signed in now: that socket stays.
+    last().open();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(last().sent.find((f) => f.connect)!.connect!.token).not.toBe('conn-0');
+    expect(askedFor('operator-connect')).toBe(1);
+    expect(sockets()).toHaveLength(2);
+    expect(last().joins(INBOX).length).toBeGreaterThan(3);
+    FakeSocket.refuseSubscribe = null;
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(said[said.length - 1]).toBe('open');
+  });
+
   it('takes a 403 as final on that socket, and asks once more on the next one', async () => {
     const { listen } = await panel();
     await listen(VISITORS);

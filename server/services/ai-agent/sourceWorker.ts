@@ -23,6 +23,7 @@ import {
 import { ANSWERING_SOURCE_STATUSES } from './sourcePolicy.js';
 import { resolveAiAgentDataLimits } from './limits.js';
 import { crawlWebsiteSource } from './crawler/crawlWebsiteSource.js';
+import { enqueueKnowledgeBaseCatchup } from './knowledgeIndex/kbEvents.js';
 import { normalizeHost, DEFAULT_INCLUDE, DEFAULT_EXCLUDE } from './crawler/urlRules.js';
 import { runFileIngestJob, IngestError, logFileEvent } from './files/fileIngestion.js';
 import { underPlanLimit } from '../../../shared/planLimits.js';
@@ -334,11 +335,18 @@ async function runJob(config: ServerConfig, job: SourceSyncJob): Promise<void> {
     },
   }, sb);
 
+  // What the provider or the AI credit left without a vector is embedded from
+  // the stored text by the worker's next pass, once the source is let go.
+  const embedTheRest = async () => {
+    if (summary.embedding_failures > 0) await enqueueKnowledgeBaseCatchup(config, job.workspace_id);
+  };
+
   if (failure) {
     // Lets the source go too, with the error (sourceJobs.ts). Not retried on
     // its own: neither a site that is down nor the credit is back in seconds.
     await failSourceSyncJob(config, { jobId: job.id, error: failure, retryable: false, workerId: WORKER_ID });
     console.warn('[ai-kb worker] source job failed', { jobId: job.id, sourceId: source.id, error: failure });
+    await embedTheRest();
     return;
   }
 
@@ -359,6 +367,7 @@ async function runJob(config: ServerConfig, job: SourceSyncJob): Promise<void> {
       jobId: job.id, finalStatus: compRes.finalStatus,
     });
   }
+  await embedTheRest();
 
   console.log('[ai-kb worker] source job completed', {
     workerId: WORKER_ID, jobId: job.id, sourceId: source.id,

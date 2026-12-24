@@ -26,9 +26,11 @@ const sbMock = {
         return { data: null, error: null };
       },
       update: (patch: any) => ({
-        eq: async () => {
+        eq: () => {
           state.updates.push({ table, patch });
-          return { data: null, error: state.keepFails && patch.status === "uploaded" ? { message: "write failed" } : null };
+          const failed = state.keepFails && patch.status === "uploaded";
+          const answer = failed ? { data: null, error: { message: "write failed" } } : { data: [state.attachmentRow], error: null };
+          return Object.assign(Promise.resolve(answer), { select: async () => answer });
         },
       }),
     };
@@ -57,11 +59,13 @@ vi.mock("../../../server/services/billing/usageResolvers.js", () => ({
   usageFnForLimit: () => () => 0,
 }));
 
-const { uploadFileMock } = vi.hoisted(() => ({
+const { uploadFileMock, deleteFileMock } = vi.hoisted(() => ({
   uploadFileMock: vi.fn(async () => ({ success: true })),
+  deleteFileMock: vi.fn(async () => ({ success: true })),
 }));
 vi.mock("../../../server/services/storage/index.js", () => ({
   uploadFile: uploadFileMock,
+  deleteFile: deleteFileMock,
   downloadFile: vi.fn(),
 }));
 
@@ -121,6 +125,7 @@ describe("widgetAttachments POST /:id/upload — entitlement cleanup", () => {
     state.gateAllow = true;
     state.keepFails = false;
     uploadFileMock.mockReset();
+    deleteFileMock.mockClear();
     uploadFileMock.mockImplementation(async () => ({ success: true }));
   });
 
@@ -156,6 +161,8 @@ describe("widgetAttachments POST /:id/upload — entitlement cleanup", () => {
     const { req, res, get } = makeReqRes({ data: Buffer.from("hello world!").toString("base64") });
     await getHandler("post", "/:id/upload")(req, res, () => {});
     expect(get()).toEqual({ statusCode: 500, jsonBody: { error: "Upload failed" } });
-    expect(state.updates.at(-1)?.patch.status).toBe("failed");
+    // Tried twice; the file is taken out again, and the row still waits for it.
+    expect(state.updates.map((u) => u.patch.status)).toEqual(["uploaded", "uploaded"]);
+    expect(deleteFileMock).toHaveBeenCalledTimes(1);
   });
 });

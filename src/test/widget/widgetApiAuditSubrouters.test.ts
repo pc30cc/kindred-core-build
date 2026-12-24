@@ -43,6 +43,10 @@ const state = vi.hoisted(() => ({
   rateCategories: [] as string[],
   callbacks: [] as Array<Record<string, unknown>>,
   uploads: 0,
+  /** Files deleted from storage. */
+  deleted: [] as string[],
+  /** What happens elsewhere while the bytes are on their way, once. */
+  whileUploading: null as null | (() => void),
 }));
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeServiceClient(state.db) }));
@@ -77,7 +81,8 @@ vi.mock('../../../server/services/widget/planGate.js', async (orig) => ({
   widgetPlanDenied: async () => new Set<string>(),
 }));
 vi.mock('../../../server/services/storage/index.js', () => ({
-  uploadFile: async () => { state.uploads += 1; return { success: true }; },
+  uploadFile: async () => { state.uploads += 1; state.whileUploading?.(); state.whileUploading = null; return { success: true }; },
+  deleteFile: async (_config: unknown, _workspaceId: string, key: string) => { state.deleted.push(key); return { success: true }; },
   downloadFile: async () => ({ success: true, data: Buffer.from('file-bytes') }),
   resolveStorageConfig: async () => ({ provider: 'local' }),
 }));
@@ -266,6 +271,26 @@ describe('widgetapi-5 — a file no conversation holds is its uploader’s only'
     state.visitor = VISITOR;
     expect((await call('POST', `/api/widget/attachments/${row.id}/upload`, { data: 'AAAA' })).status).toBe(200);
     expect(state.uploads).toBe(1);
+  });
+
+  it('an upload is one only once its row says so, and one that is not leaves no file', async () => {
+    state.visitor = VISITOR;
+    state.deleted = [];
+    const row = attachment({ status: 'uploading' });
+    const send = () => call('POST', `/api/widget/attachments/${row.id}/upload`, { data: 'AAAA' });
+    state.db.failUpdates = { conversation_attachments: 2 };
+    expect(await send()).toMatchObject({ status: 500, body: { error: 'Upload failed' } });
+    expect(row.status).toBe('uploading');
+    expect(state.deleted).toEqual([row.storage_path]);
+    // The same upload again, and a write that failed only once.
+    state.db.failUpdates = { conversation_attachments: 1 };
+    expect(await send()).toMatchObject({ status: 200, body: { status: 'uploaded' } });
+    expect(row.status).toBe('uploaded');
+    // Its row went while the file was on its way.
+    const gone = attachment({ status: 'uploading' });
+    state.whileUploading = () => { state.db.tables.conversation_attachments = state.db.tables.conversation_attachments.filter((a) => a !== gone); };
+    expect(await call('POST', `/api/widget/attachments/${gone.id}/upload`, { data: 'AAAA' })).toMatchObject({ status: 404 });
+    expect(state.deleted).toEqual([row.storage_path, gone.storage_path]);
   });
 
   it('the upload’s body is read after those checks, and only as much as the reserved file takes', async () => {

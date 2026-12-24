@@ -1,10 +1,11 @@
-import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { DirectionProvider } from '@radix-ui/react-direction';
 import { isNativePlatform } from '@/lib/native';
 
 import type { Locale, Direction } from './config';
 import { DEFAULT_LOCALE, LOCALE_CONFIG, DEFAULT_FALLBACK_CHAINS, LOCALE_CHOICE_KEY, LOCALE_STORAGE_KEY, getChosenLocale } from './config';
 import en, { type TranslationKeys } from './locales/en';
+import { setMessagesNow } from './messagesNow';
 import { loadFontsForLocale } from '@/lib/fonts';
 import { installPersianDigits, uninstallPersianDigits } from '@/lib/persian-digits';
 import { installLocalizedDateDefaults, setAppDateLocale } from '@/lib/date';
@@ -146,6 +147,8 @@ export function I18nProvider({ children, initialLocale: initialLocaleProp, initi
   const [chosenLocale, setChosenLocale] = useState<Locale | null>(null);
   const [translations, setTranslations] = useState<TranslationKeys>(initialTranslations ?? en);
   const [fallbackTranslations] = useState<TranslationKeys>(en);
+  // Before the page's own effects run: one of them may already show a toast.
+  useLayoutEffect(() => setMessagesNow(translations), [translations]);
   const [isLoading, setIsLoading] = useState(!initialTranslations && initialLocale !== 'en');
 
   const dir = LOCALE_CONFIG[locale].dir;

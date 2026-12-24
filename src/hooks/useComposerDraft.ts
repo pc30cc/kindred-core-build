@@ -10,6 +10,7 @@ import { toast } from '@/hooks/use-toast';
 import { useTranslation } from '@/i18n';
 import { useAuth } from '@/features/auth/AuthContext';
 import { conversationsApi } from '@/lib/conversations-api';
+import { readableError } from '@/lib/errorText';
 import { humanSize } from '@/components/inbox/MessageAttachmentView';
 import {
   composerDraft, NO_ATTACHMENT, subscribeComposerDrafts, takeComposerDraft, updateComposerDraft,
@@ -68,7 +69,7 @@ export function useComposerDraft({ allowedMimes, ...of }: DraftOf<'inbox' | 'tea
     if (!allowedMimes.has(file.type)) {
       toast({
         title: t('inbox.attachInvalidType') || 'File type not allowed',
-        description: file.type || 'unknown',
+        description: file.type || undefined,
         variant: 'destructive',
       });
       return;
@@ -116,11 +117,12 @@ export function useComposerDraft({ allowedMimes, ...of }: DraftOf<'inbox' | 'tea
       patch({ status: 'ready', progress: 100 });
     } catch (e) {
       if (!current()) return;
-      const reason = (e as { message?: string } | null)?.message || '';
-      patch({ status: 'error', error: reason || t('inbox.attachUploadFailed') || 'Upload failed' });
+      const failed = t('inbox.attachUploadFailed');
+      const reason = readableError(e, failed);
+      patch({ status: 'error', error: reason });
       toast({
-        title: t('inbox.attachUploadFailed') || 'Upload failed',
-        description: reason,
+        title: failed,
+        description: reason === failed ? undefined : reason,
         variant: 'destructive',
       });
     }

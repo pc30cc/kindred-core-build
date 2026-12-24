@@ -18,7 +18,11 @@
  *     it once there is credit; the wait costs no attempt;
  *   · a text the provider refuses for good keeps neither its neighbours nor
  *     the rest of the rebuild waiting, and what was deleted leaves the index
- *     whatever becomes of the vectors.
+ *     whatever becomes of the vectors;
+ *   · what an uploaded file, a page of a website or an approved answer has
+ *     stored without a vector is embedded by a rebuild too, from the stored
+ *     text, once, within the same budget and credit; one that is being read
+ *     right now waits.
  *
  * Driven by TEST_DATABASE_URL; skipped without it. Needs pgvector, as CI's
  * integration job has.
@@ -45,6 +49,8 @@ const embed = vi.hoisted(() => ({
   noCredit: false,
   calls: 0,
   texts: [] as string[],
+  /** What happens elsewhere while the provider works. */
+  meanwhile: null as null | (() => Promise<unknown>),
   /** A direction of its own for each text. */
   seen: new Map<string, number>(),
   axis(text: string): number {
@@ -67,6 +73,7 @@ vi.mock('../../../server/services/ai-agent/embeddings/index.js', async (orig) =>
         throw new AiRuntimeError('provider_error', 'refused', { providerStatus: embed.refusal.status, errorClass: embed.refusal.errorClass });
       }
       embed.texts.push(...texts);
+      await embed.meanwhile?.();
       return texts.map((t) => Array.from({ length: embed.size }, (_, i) => (i === embed.axis(t) ? 1 : 0)));
     },
   }),
@@ -135,7 +142,7 @@ suite('the knowledge index keeps the vector of the text it holds', { timeout: 12
 
   beforeEach((ctx) => {
     if (!hasVector) ctx.skip();
-    Object.assign(embed, { refuses: null, refusal: null, scope: 'platform', size: 1536, noCredit: false, calls: 0, texts: [] });
+    Object.assign(embed, { refuses: null, refusal: null, scope: 'platform', size: 1536, noCredit: false, calls: 0, texts: [], meanwhile: null });
   });
 
   afterAll(async () => {
@@ -376,5 +383,126 @@ suite('the knowledge index keeps the vector of the text it holds', { timeout: 12
       expect(embed.calls).toBe(3 * calls);
       Object.assign(embed, { refuses: null, refusal: null, size: 1536 });
     }
+  });
+
+  describe('an uploaded file and a website whose text was stored without a vector', () => {
+    /** One of each, read while the provider was down. The file has two chunks, the site two pages. */
+    const readWhileDown = async (w: string, status = 'active') => {
+      const [file, site] = [randomUUID(), randomUUID()];
+      for (const [id, type] of [[file, 'file'], [site, 'website']]) {
+        await q(`INSERT INTO public.ai_data_sources (id, workspace_id, source_type, name, status, chunks_created) VALUES ($1, $2, $3, $3, $4, 2)`, [id, w, type, status]);
+      }
+      embed.refuses = /./;
+      await index(file, ['file one', 'file two'], { workspaceId: w });
+      await index(`${site}:p1`, ['page one'], { workspaceId: w, sourceType: 'web_page' });
+      await index(`${site}:p2`, ['page two'], { workspaceId: w, sourceType: 'web_page' });
+      Object.assign(embed, { refuses: null, calls: 0, texts: [] });
+      return { file, site };
+    };
+    const vectors = async (w: string) => Object.fromEntries((await q(
+      `SELECT content, embedding::text AS embedding FROM public.ai_knowledge_chunks WHERE workspace_id = $1`, [w],
+    )).map((r) => {
+      const axis = r.embedding ? (JSON.parse(String(r.embedding)) as number[]).indexOf(1) : -1;
+      return [r.content, [...embed.seen].find(([, a]) => a === axis)?.[0] ?? null];
+    }));
+    const none = { 'file one': null, 'file two': null, 'page one': null, 'page two': null };
+    const all = { 'file one': 'file one', 'file two': 'file two', 'page one': 'page one', 'page two': 'page two' };
+
+    it('get it on the next pass, once, and say how many they have', async () => {
+      const { rebuildWorkspaceIndex } = await sync();
+      const w = await workspace();
+      const { file, site } = await readWhileDown(w);
+      expect(await rebuildWorkspaceIndex(config, w)).toMatchObject({ ok: true, terminalState: 'completed', embeddingsGenerated: 4, embeddingsPending: 0, chunksUpdated: 4 });
+      expect(await vectors(w)).toEqual(all);
+      expect([...embed.texts].sort()).toEqual(Object.keys(all));
+      expect(await q(`SELECT id, embedded_chunks FROM public.ai_data_sources WHERE workspace_id = $1 ORDER BY source_type`, [w]))
+        .toEqual([{ id: file, embedded_chunks: 2 }, { id: site, embedded_chunks: 2 }]);
+      expect(await rebuildWorkspaceIndex(config, w)).toMatchObject({ ok: true, embeddingsGenerated: 0 });
+      expect(embed.texts).toHaveLength(4);
+      // Nor when the source is read again.
+      expect(await index(file, ['file one', 'file two'], { workspaceId: w })).toMatchObject({ chunksSkipped: 2, embeddingsGenerated: 0 });
+    });
+
+    it('wait for the provider, the AI credit and the budget like the rest', async () => {
+      const { rebuildWorkspaceIndex } = await sync();
+      const w = await workspace();
+      await q(`INSERT INTO public.workspace_limit_overrides (workspace_id, limit_key, limit_value) VALUES ($1, 'ai_knowledge_chunks_embedded', 3)`, [w]);
+      await readWhileDown(w);
+      embed.refuses = /./;
+      expect(await rebuildWorkspaceIndex(config, w)).toMatchObject({ ok: false, terminalState: 'deferred_provider_unavailable', embeddingFailures: 3, embeddingsPending: 1 });
+      Object.assign(embed, { refuses: null, noCredit: true });
+      expect(await rebuildWorkspaceIndex(config, w)).toMatchObject({ ok: false, terminalState: 'deferred_ai_credit', embeddingsGenerated: 0, embeddingsPending: 4 });
+      expect(await vectors(w)).toEqual(none);
+      embed.noCredit = false;
+      expect(await rebuildWorkspaceIndex(config, w)).toMatchObject({ ok: true, embeddingsGenerated: 3, embeddingsPending: 1 });
+      expect(await rebuildWorkspaceIndex(config, w)).toMatchObject({ ok: true, embeddingsGenerated: 1, embeddingsPending: 0 });
+      expect(await vectors(w)).toEqual(all);
+      expect(embed.texts).toHaveLength(4);
+    });
+
+    it('hold nothing up when the provider refuses a text of theirs for good', async () => {
+      const { rebuildWorkspaceIndex } = await sync();
+      const w = await workspace();
+      await readWhileDown(w);
+      Object.assign(embed, { refuses: /two/, refusal: { status: 400, errorClass: 'bad_request' } });
+      expect(await rebuildWorkspaceIndex(config, w)).toMatchObject({ ok: true, terminalState: 'completed', embeddingsGenerated: 2, embeddingsRefused: 2, embeddingsPending: 0 });
+      expect(await vectors(w)).toEqual({ ...none, 'file one': 'file one', 'page one': 'page one' });
+    });
+
+    it('are left to the job that is reading them, and to nobody while they are paused', async () => {
+      const { rebuildWorkspaceIndex } = await sync();
+      const reading = await workspace();
+      await readWhileDown(reading, 'syncing');
+      expect(await rebuildWorkspaceIndex(config, reading)).toMatchObject({ ok: true, embeddingsGenerated: 0, embeddingsPending: 4 });
+      const paused = await workspace();
+      await readWhileDown(paused, 'paused');
+      expect(await rebuildWorkspaceIndex(config, paused)).toMatchObject({ ok: true, embeddingsGenerated: 0, embeddingsPending: 0 });
+      expect(embed.calls).toBe(0);
+    });
+
+    it('get it once when two passes are asked for at the same time', async () => {
+      const { rebuildWorkspaceIndex } = await sync();
+      const w = await workspace();
+      await readWhileDown(w);
+      const both = await Promise.all([rebuildWorkspaceIndex(config, w), rebuildWorkspaceIndex(config, w)]);
+      expect(both.map((r) => r.embeddingsGenerated)).toEqual([4, 0]);
+      expect(await vectors(w)).toEqual(all);
+      expect(embed.texts).toHaveLength(4);
+    });
+
+    it('are counted by a pass that leaves them to the worker', async () => {
+      const { rebuildWorkspaceIndex } = await sync();
+      const w = await workspace();
+      await readWhileDown(w);
+      expect(await rebuildWorkspaceIndex(config, w, { embedStored: false })).toMatchObject({ ok: true, embeddingsGenerated: 0, embeddingsPending: 4 });
+      expect(embed.calls).toBe(0);
+    });
+
+    it('nor does an approved answer stay without one; an answer nobody approved waits for that', async () => {
+      const { rebuildWorkspaceIndex } = await sync();
+      const w = await workspace();
+      embed.refuses = /./;
+      for (const status of ['approved', 'pending']) {
+        const id = randomUUID();
+        await q(`INSERT INTO public.ai_agent_learning_candidates (id, workspace_id, status, question_text, normalized_question, answer_text) VALUES ($1, $2, $3, 'Q', 'q', 'A')`, [id, w, status]);
+        await index(id, [status], { workspaceId: w, sourceType: 'learned_qna' });
+      }
+      Object.assign(embed, { refuses: null, calls: 0, texts: [] });
+      expect(await rebuildWorkspaceIndex(config, w)).toMatchObject({ ok: true, embeddingsGenerated: 1, embeddingsPending: 0 });
+      expect(await vectors(w)).toEqual({ approved: 'approved', pending: null });
+    });
+
+    it('never get the vector of a text that changed meanwhile', async () => {
+      const { rebuildWorkspaceIndex } = await sync();
+      const w = await workspace();
+      await readWhileDown(w);
+      embed.meanwhile = async () => {
+        if (!embed.texts.includes('file one')) return; // a page's turn: the file is read after it
+        embed.meanwhile = null;
+        await q(`UPDATE public.ai_knowledge_chunks SET content = 'file one, new', content_hash = 'new' WHERE workspace_id = $1 AND content = 'file one'`, [w]);
+      };
+      await rebuildWorkspaceIndex(config, w);
+      expect(await vectors(w)).toEqual({ 'file one, new': null, 'file two': 'file two', 'page one': 'page one', 'page two': 'page two' });
+    });
   });
 });

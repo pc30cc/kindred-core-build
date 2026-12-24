@@ -54,6 +54,7 @@ import { authorizeMember, isOwnerOrAdmin, requireWorkspace, redactDeep } from '.
 import { memberLimitKey } from '../../lib/workspaceId.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 import { errorMessage } from '../../lib/errorMessage.js';
+import { refusalCode } from '../../middleware/failureAnswers.js';
 
 export const internalQaRouter: Router = express.Router();
 
@@ -1059,7 +1060,7 @@ internalQaRouter.patch('/regression/schedules/:id', async (req: Request, res: Re
     const item = await e10_updateSchedule(config, id, req.body || {}, auth.userId);
     return res.json({ item });
   } catch (e) {
-    return res.status(400).json({ error: 'update_failed', details: errorMessage(e) });
+    return res.status(400).json({ error: 'update_failed', details: refusalCode(e, 'update_failed') });
   }
 });
 

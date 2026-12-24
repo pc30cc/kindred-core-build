@@ -13,6 +13,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useWorkspaces } from '@/hooks/useWorkspace';
 import { useTranslation } from '@/i18n';
+import { readableError } from '@/lib/errorText';
 import { API_BASE } from '@/lib/apiBase';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -96,7 +97,7 @@ export default function CommerceAuthorizePage() {
       });
       window.location.href = result.redirectUrl;
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('commerceAuthorize.genericError'));
+      setError(readableError(err, t('commerceAuthorize.genericError')));
       setSubmitting(false);
     }
   };

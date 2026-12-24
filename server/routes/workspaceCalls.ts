@@ -30,6 +30,7 @@ import {
   type CallPermissionKey,
 } from '../../shared/callPermissions.js';
 import { authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
+import { answerWriteFailure } from '../middleware/failureAnswers.js';
 
 export const workspaceCallsRouter = Router();
 
@@ -97,8 +98,8 @@ workspaceCallsRouter.put('/:workspaceId/settings', async (req, res) => {
     const merged = await saveWorkspaceCallOverrides(config, workspaceId, patch);
     const effective = await loadEffectiveCallChannels(config, workspaceId);
     res.json({ overrides: merged, effective });
-  } catch (err) {
-    res.status(400).json({ error: (err instanceof Error && err.message) || 'update_failed' });
+  } catch (err: unknown) {
+    answerWriteFailure(res, err, 'update_failed');
   }
 });
 
@@ -184,7 +185,7 @@ workspaceCallsRouter.put('/:workspaceId/role-permissions', async (req, res) => {
     }
     invalidatePermissionCache(workspaceId);
     res.json({ ok: true });
-  } catch (err) {
-    res.status(400).json({ error: (err instanceof Error && err.message) || 'update_failed' });
+  } catch (err: unknown) {
+    answerWriteFailure(res, err, 'update_failed');
   }
 });

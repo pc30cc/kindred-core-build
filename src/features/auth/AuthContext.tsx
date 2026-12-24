@@ -1,8 +1,10 @@
 import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import type { AuthProvider, AuthSession, AuthUser } from '@/types/providers';
 import { selfHostedAuthProvider } from '@/providers/selfHosted/auth';
+import { runBeforeSignOut } from '@/features/auth/beforeSignOut';
 import { unregisterNativePush } from '@/lib/push/nativePush';
 import { toast } from '@/lib/toast';
+import { readableError } from '@/lib/errorText';
 import { clearEmailCache } from '@/lib/emailCache';
 import { useSessionAcrossTabs } from './useSessionAcrossTabs';
 
@@ -101,6 +103,7 @@ export function AuthContextProvider({
     // Native only: retire THIS device's push token first, while the session
     // is still valid, so a signed-out phone stops receiving notifications.
     await unregisterNativePush();
+    await runBeforeSignOut();
 
     // Only clear local session state when the provider actually confirms
     // the server-side session is gone — otherwise a real gs_session cookie
@@ -109,7 +112,7 @@ export function AuthContextProvider({
     // non-2xx response or a network failure is never treated as success).
     const { error } = await provider.signOut();
     if (error) {
-      toast.error(error.message || 'Failed to sign out. Please try again.');
+      toast.error(readableError(error));
       return;
     }
     // Mailbox copies kept on this device belong to the signed-in user only.

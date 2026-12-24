@@ -738,7 +738,10 @@ export async function recordSyncedModels(
   now: string = new Date().toISOString(),
 ): Promise<{ added: number; seen: number }> {
   const existing = new Set((await readCatalogModels(config)).filter((m) => m.provider === provider).map((m) => m.model_key));
-  const valid = models.filter((m) => isValidModelId(m.id)).slice(0, 2000);
+  // A list may name a model twice; its first entry is the one kept.
+  const listed = new Map<string, (typeof models)[number]>();
+  for (const m of models) if (isValidModelId(m.id) && !listed.has(m.id)) listed.set(m.id, m);
+  const valid = [...listed.values()].slice(0, 2000);
   const fresh = valid.filter((m) => !existing.has(m.id)).map((m) => {
     const caps: ModelCapabilities = {};
     if (Number.isInteger(m.contextWindow) && (m.contextWindow as number) > 0) caps.context_window = m.contextWindow;

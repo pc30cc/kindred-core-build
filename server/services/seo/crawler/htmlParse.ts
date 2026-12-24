@@ -12,6 +12,7 @@ import {
   attributesOf, decodeEntities, elements, removeElements, replaceTags, splitPage, startTags, stripTags,
 } from '../../../../shared/markupScan.js';
 import { declaredLang, linkBase } from '../../ai-agent/crawler/extractText.js';
+import { declaredCharset } from '../../ai-agent/crawler/pageText.js';
 
 export interface ParsedLink {
   href: string;
@@ -58,16 +59,6 @@ function metaNames(meta: Attributes): string[] {
 
 function metaContent(metas: Attributes[], wanted: string): string | null {
   return metas.find((meta) => metaNames(meta).includes(wanted) && meta.has('content'))?.get('content')?.trim() ?? null;
-}
-
-/** `<meta charset="utf-8">`, or the charset an older `http-equiv="content-type"` names in its content. */
-function declaredCharset(metas: Attributes[]): string | null {
-  for (const meta of metas) {
-    const older = meta.get('http-equiv')?.toLowerCase() === 'content-type' ? meta.get('content') : undefined;
-    const charset = meta.get('charset') || /\bcharset\s*=\s*["']?([\w-]+)/i.exec(older ?? '')?.[1];
-    if (charset) return charset.trim().toLowerCase();
-  }
-  return null;
 }
 
 function plainText(html: string): string {

@@ -58,7 +58,7 @@ export interface CrawlSiteArgs {
 }
 
 /** The limit that left a part of the site unseen (`seo_crawls.truncated_by`), null when none did. */
-export type TruncationReason = 'max_pages' | 'max_depth' | 'max_duration' | 'max_total_bytes' | null;
+export type TruncationReason = 'max_pages' | 'max_depth' | 'max_duration' | 'max_total_bytes' | 'max_sitemaps' | null;
 
 export interface SitemapCoverage {
   sitemapCount: number;
@@ -249,7 +249,8 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
     if (limits.seo_crawl_delay_ms > 0 && queue.length) await sleep(limits.seo_crawl_delay_ms);
   }
 
-  if (!cancelled && truncatedBy === null) {
+  // The plan's limits are named before the one of the sitemaps.
+  if (!cancelled && (truncatedBy === null || truncatedBy === 'max_sitemaps')) {
     if (queue.length > 0 || [...leftOut.values()].includes('max_pages')) truncatedBy = 'max_pages';
     else if (leftOut.size > 0) truncatedBy = 'max_depth';
   }
@@ -444,7 +445,7 @@ async function processPage(
     has_structured_data: parsed.structuredData.has,
     structured_data_types: parsed.structuredData.types,
     structured_data_errors: parsed.structuredData.errors,
-    html_size_bytes: parsed.htmlSizeBytes,
+    html_size_bytes: res.contentLength ?? parsed.htmlSizeBytes,
     is_https: isHttps,
     has_mixed_content: hasMixedContent,
     crawled_at: new Date().toISOString(),

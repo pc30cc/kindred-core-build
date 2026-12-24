@@ -1109,7 +1109,7 @@ export default function InboxPage() {
         toast({
           variant: 'destructive',
           title: t('inbox.sendActionBlocked') || 'Status was not changed',
-          description: String(res.post_send.blocked),
+          description: res.post_send.blocked === 'customer_replied' ? t('inbox.sendActionCustomerReplied') : undefined,
         });
       }
     } catch (err) {

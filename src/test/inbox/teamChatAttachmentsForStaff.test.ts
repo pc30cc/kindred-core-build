@@ -23,6 +23,8 @@ const state = vi.hoisted(() => ({
   nextId: 1,
   /** Files deleted from storage, `<workspace>:<key>`. */
   deleted: [] as string[],
+  /** Updates that fail before one goes through. */
+  failUpdates: 0,
 }));
 
 /** Just enough of the supabase-js builder for these routes, over state.tables. */
@@ -64,8 +66,11 @@ function fakeClient() {
         delete: () => { op = 'delete'; return b; },
         maybeSingle: async () => ({ data: run()[0] ?? null, error: null }),
         single: async () => ({ data: run()[0] ?? null, error: null }),
-        then: (ok: (v: unknown) => unknown, ko?: (e: unknown) => unknown) =>
-          Promise.resolve({ data: run(), error: null }).then(ok, ko),
+        then: (ok: (v: unknown) => unknown, ko?: (e: unknown) => unknown) => {
+          const failed = op === 'update' && state.failUpdates > 0;
+          if (failed) state.failUpdates -= 1;
+          return Promise.resolve(failed ? { data: null, error: { message: 'db down' } } : { data: run(), error: null }).then(ok, ko);
+        },
       };
       return b;
     },
@@ -126,6 +131,7 @@ beforeEach(() => {
   asStaff();
   state.nextId = 1;
   state.deleted = [];
+  state.failUpdates = 0;
   state.tables = {
     conversations: [{ id: CONV, workspace_id: WS }],
     conversation_attachments: [
@@ -170,6 +176,24 @@ describe('team-chat attachments for staff without an Inbox', () => {
     const refused = await request(app()).post('/api/conversation-attachments/att-inbox/upload').send({ workspace_id: WS, data });
     expect(refused.status).toBe(403);
     expect(refused.body.error).toBe('inbox_not_allowed');
+  });
+
+  it('an upload is one only once its row says so, and one that is not leaves no file', async () => {
+    const send = () => request(app()).post('/api/conversation-attachments/att-mine/upload')
+      .send({ workspace_id: WS, data: Buffer.from('bytes').toString('base64') });
+    const row = () => state.tables.conversation_attachments.find((r) => r.id === 'att-mine')!;
+    state.failUpdates = 2;
+    const failed = await send();
+    expect(failed.status).toBe(500);
+    expect(failed.body).toEqual({ error: 'Upload failed' });
+    expect(row().status).toBe('uploading');
+    expect(state.deleted).toEqual([`${WS}:${row().storage_path}`]);
+    // The same upload again, and a write that failed only once.
+    state.failUpdates = 1;
+    const sent = await send();
+    expect(sent.status).toBe(200);
+    expect(row()).toMatchObject({ status: 'uploaded', storage_provider: 'local' });
+    expect(state.deleted).toHaveLength(1);
   });
 
   it('deletes its own team-chat file, but not a conversation\'s', async () => {

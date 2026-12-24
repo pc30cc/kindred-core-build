@@ -344,7 +344,7 @@ export async function runDryRun(
   const { data: topicRows } = await sb
     .from('ai_agent_topics').select('*')
     .eq('workspace_id', input.workspaceId).eq('enabled', true);
-  const topicResult = detectTopics(input.message, (topicRows || []) as TopicRecord[]);
+  const topicResult = detectTopics(input.message, (topicRows || []) as TopicRecord[], allowList);
   if (topicResult.detectedTopics?.length) decisionTimeline.push('topics_detected');
 
   // Routing — use the same C2 evaluator as the runtime engine.

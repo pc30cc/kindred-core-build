@@ -59,6 +59,10 @@ const TR = [
   'kac tl',
   'ürün geldi ama bozuk',
   'SİPARİŞ NEREDE',
+  'canli destek',
+  'el cantasi bos mu',
+  'telefon numaraniz',
+  'anladim',
 ];
 
 const EN = [
@@ -88,6 +92,7 @@ const EN = [
   'Is it in stock?',
   "Don't you ship on Sundays?",
   'which size should I get',
+  'too expensive',
 ];
 
 const OTHER = [
@@ -119,6 +124,7 @@ const OTHER = [
   "Je n'ai pas reçu ma commande",
   'Quiero cambiar la dirección de envío',
   '¿Hacen envíos a España?',
+  'Wo bleibt mein Paket?',
 ];
 
 const UNKNOWN = [
@@ -133,6 +139,9 @@ const UNKNOWN = [
   'iPhone 15 Pro',
   'Nike Air Max 270',
   'La Mer',
+  'El Paso',
+  'Los Angeles',
+  'Paket?',
   'Müller',
   '👍',
   'John Smith',

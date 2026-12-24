@@ -110,8 +110,9 @@ export function exampleHit(textNorm: string, exNorm: string): boolean {
 }
 
 
-export function detectTopics(message: string, topics: TopicRecord[]): DetectionResult {
-  const language = detectInputLanguage(message);
+/** `allowedLocales`: the languages the workspace answers in, for the message's own (language.ts DetectOptions). */
+export function detectTopics(message: string, topics: TopicRecord[], allowedLocales?: readonly string[]): DetectionResult {
+  const language = detectInputLanguage(message, { allowedLocales });
   const textNorm = normalize(message);
   const out: DetectedTopic[] = [];
 

@@ -40,7 +40,9 @@ const TURKISH = words(`
   calisma calisiyor calismiyor acik kapali saatleri saat saatte gunde haftada
   almak alabilir vermek gormek bakmak yapmak etmek ettim etti edin yaptim geldi gelmedi gelir gelecek gelsin ulasmadi ulasti ulasabilirim
   istiyorum istiyoruz isterim istemiyorum lazim gerek gerekli gerekiyor mumkun hakkinda ilgili dolayi karsi
-  guzel kolay iyiyim iyiyiz bozuk eksik yanlis hatali kirik hasarli
+  guzel kolay iyiyim iyiyiz bozuk eksik yanlis hata hatasi hatali kirik hasarli gecersiz bos
+  peki anladim anlamadim naber gorusuruz hayirli canli insanla numaraniz sepet sepete sepetim randevu randevum olmak
+  siyah beyaz kirmizi mavi yesil teklif toptan satis
   kadin erkek cocuk ayakkabi canta elbise almanyaya yurtdisi yurtdisina turkce turkiye
 `);
 
@@ -74,7 +76,7 @@ const ENGLISH = words(`
   know tell show find found look looking think give get gets getting got make made take takes took use using used work works working worked
   like love great nice better best bad same different other another
   password accounts subscription subscribe address phone number late early
-  let lot lots able
+  let lot lots able expensive located website
 `);
 
 /** English words other languages or product names have too: several together say English. */
@@ -83,13 +85,13 @@ const ENGLISH_WEAK = words('a i in on to do me no not can at an be or as if by s
 /** German, French, Spanish, Portuguese and Italian, folded. */
 const OTHER = words(`
   ich ist sind nicht und oder aber wo wie wann warum welche welcher welches haben habe kann kannst konnen konnte mochte mochten bitte danke hallo guten gruss
-  brauche sprechen hilfe ware adresse heute morgen geliefert paket
+  brauche sprechen hilfe ware adresse heute morgen geliefert
   mein meine meinen meiner ihre ihr ihnen sie wir uns euch dieser diese dieses eine einen einem einer kein keine mit fur nach von zum zur noch schon gibt auch wurde werden wird
-  bestellung bestellen lieferung liefern versand versandkosten rechnung zahlung bezahlen kostet kosten ruckgabe zuruck geld grosse farbe vielen dank
+  bestellung bestellen lieferung lieferzeit liefern versand versandkosten rechnung zahlung bezahlen kostet kosten ruckgabe zuruck geld grosse farbe vielen dank
   parler personne aide produit adresse bientot recu recevoir
   je vous nous sont mes votre vos notre une avec dans pour sans mais pas quand quel quelle quels quelles combien comment pourquoi que qui
   bonjour bonsoir merci commande commander livraison livrer livrez colis paiement remboursement taille couleur coute puis voudrais voulez avez suis ete etre cette ces
-  el los las unos unas esta este estos donde cuando cuanto cuantos cuanta porque quiero quisiera puedo puede pueden tiene tienen tengo hay hola gracias buenos buenas dias tardes
+  unos unas esta este estos donde cuando cuanto cuantos cuanta porque quiero quisiera puedo puede pueden tiene tienen tengo hay hola gracias buenos buenas dias tardes
   pedido pedidos envio envios enviar entrega devolucion reembolso precio precios cuesta talla pagar pago muy tienda
   meu minha meus minhas seu sua voce voces nao obrigado obrigada quanto onde custa fazer encomenda entregam ola bom boa
   hablar necesito ayuda devolver producto direccion recibido llega falar preciso ajuda produto
@@ -97,7 +99,7 @@ const OTHER = words(`
 `);
 
 /** Their articles and prepositions: names and brands carry them ("La Casa de Papel"). */
-const OTHER_WEAK = words('la le les los las der die das den dem des du de del il lo un une et est es mi con por en que tu mon ma sur como para');
+const OTHER_WEAK = words('la le les el los las paket der die das den dem des du de del il lo un une et est es mi con por en que tu mon ma sur como para');
 
 /** Letters no other of these languages writes. */
 const TURKISH_LETTER = /[ğĞşŞıİ]/;

@@ -193,7 +193,7 @@ export async function runContextStage(
   let humanRequestFromTopics = false;
   if (runtimeCfg && runtimeCfg.topics.length) {
     try {
-      const det = detectTopics(question, runtimeCfg.topics);
+      const det = detectTopics(question, runtimeCfg.topics, allowList);
       const top = det.detectedTopics[0] || null;
       topTopicSlug = top?.slug || null;
       topTopicAction = top?.action || null;

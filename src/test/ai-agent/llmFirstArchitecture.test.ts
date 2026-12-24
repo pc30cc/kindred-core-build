@@ -478,6 +478,24 @@ describe('Page context present is not a business-knowledge requirement', () => {
     expect(markNeedsHumanCalls.length).toBe(0);
   });
 
+  it('D-B2 — the indexed page ranks first whatever is asked on it, and is no proof of an answer', async () => {
+    settingsFixture = { ...settingsFixture, handoff_when_no_kb_match: true, handoff_on_low_confidence: true };
+    const page = makeHybridSource({ id: 'page', source_id: 'page', source_type: 'web_page', content: 'THIS PAGE', final_score: 0.76, page_share: 0.55, url_boost: 1 });
+    hybridImpl = async () => makeHybridResult({ sources: [page] });
+    expect((await askOnPage('اسمت چیه؟')).action).toBe('replied');
+    expect(strategyMeta()).toMatchObject({ requires_business_knowledge: false, grounding_mode: 'unverified', retrieval_strength: 'weak' });
+    // What it says is still in front of the model, as what it is.
+    expect(lastPromptText()).toContain('THIS PAGE');
+    expect(lastPromptText()).toContain('a loose match');
+    expect(lastPromptText()).not.toContain('Verified business information for this question is present');
+    expect(markNeedsHumanCalls.length).toBe(0);
+
+    logRunCalls.length = 0;
+    hybridImpl = async () => makeHybridResult({ sources: [page, makeHybridSource({ final_score: 0.74 })] });
+    await askOnPage('Do you ship to Canada?');
+    expect(strategyMeta()).toMatchObject({ requires_business_knowledge: true, grounding_mode: 'grounded' });
+  });
+
   it('D-C — "ممنون" on /pricing stays conversational', async () => {
     const result = await askOnPage('ممنون');
     expect(result.action).toBe('replied');

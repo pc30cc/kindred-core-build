@@ -70,7 +70,7 @@ beforeEach(() => {
 describe('the prompt of a test is the prompt of a visitor’s turn', () => {
   it('a source that is only a weak match is not presented as part of an answer', async () => {
     await turn('…', { sources: [article(0.29)] });
-    expect(h.prompts[0]).toContain('No verified business information was retrieved for this turn.');
+    expect(h.prompts[0]).toContain('The sources above are a loose match');
     expect(h.prompts[0]).not.toContain('only partially cover');
   });
   it('a source that answers the question is presented as verified', async () => {

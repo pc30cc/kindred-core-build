@@ -84,7 +84,8 @@ export interface StrategyInput {
    * The knowledge was searched though nothing says the message is about the
    * business (retrievalDecision.ts, 'open_question'). A search by meaning
    * always has a nearest passage: a weak one is then no evidence, neither
-   * that the turn is about the business nor that its answer is uncertain.
+   * that the turn is about the business nor that its answer is uncertain. The
+   * page the visitor is on is none either: it ranks first whatever they ask.
    */
   openSearch?: boolean;
   /**
@@ -184,6 +185,11 @@ function classifyRetrieval(
   return { strength: 'none', topScore };
 }
 
+/** The sources as the message alone finds them, best first. */
+function withoutPageShare(sources: RetrievedSource[]): RetrievedSource[] {
+  return sources.map((s) => ({ ...s, score: s.score - (s.page_share || 0) })).sort((a, b) => b.score - a.score);
+}
+
 /**
  * LLM-first architecture. This function answers exactly ONE question —
  * "how much trusted business evidence does this turn have?" — and then
@@ -205,7 +211,7 @@ function classifyRetrieval(
 export function decideStrategy(input: StrategyInput): StrategyDecision {
   const { settings, question, sources } = input;
   const sourceTypesUsed = Array.from(new Set(sources.map((s) => s.kind)));
-  const { strength, topScore } = classifyRetrieval(sources, input.hybridUsed);
+  const { strength, topScore } = classifyRetrieval(input.openSearch ? withoutPageShare(sources) : sources, input.hybridUsed);
   const conflictResult = detectSourceConflicts(
     sources.map((s) => ({ id: s.id, title: s.title, content: s.content, excerpt: s.excerpt })),
     question,

@@ -202,7 +202,7 @@ describe('the draft is asked for with the strategy of a visitor’s turn', () =>
     h.sources = [makeHybridSource({ final_score: 0.29, keyword_score: 0.29, vector_score: 0.29 })];
     await draftLanguage('fa');
     h.sources = null;
-    expect(h.userPrompts[0]).toContain('No verified business information was retrieved for this turn.');
+    expect(h.userPrompts[0]).toContain('The sources above are a loose match');
     expect(h.userPrompts[0]).not.toContain('only partially cover');
   });
 });

@@ -33,6 +33,7 @@ import { toast } from '@/hooks/use-toast';
 import { Loader2, CheckCircle2, XCircle, RefreshCw, Download } from 'lucide-react';
 import { COMMERCE_PLUGIN_DOWNLOADS } from './pluginDownloads';
 import { PreviousPluginNotice } from './PreviousPluginNotice';
+import { capabilityLabel, shopCheckText, type ShopCheck } from './shopWords';
 
 /** This build's edition of the plugin (./pluginDownloads.ts). */
 const PLUGIN_DOWNLOAD_PATH = COMMERCE_PLUGIN_DOWNLOADS.wooCommerceZip;
@@ -113,8 +114,19 @@ export function WooCommerceConfigPanel({ workspaceId }: { workspaceId: string })
     if (!workspaceId || !connection) return;
     setBusyAction(actionLabel);
     try {
-      await api(`/api/workspaces/${workspaceId}/commerce/connections/${connection.id}/${path}`, { method: 'POST' });
-      toast({ title: t('plugins.woocommerce.toast.doneTitle'), description: t('plugins.woocommerce.toast.requested', { action: actionLabel }) });
+      const answer = await api<Partial<ShopCheck>>(`/api/workspaces/${workspaceId}/commerce/connections/${connection.id}/${path}`, { method: 'POST' });
+      if (path !== 'test') {
+        toast({ title: t('plugins.woocommerce.toast.doneTitle'), description: t('plugins.woocommerce.toast.requested', { action: actionLabel }) });
+      } else if (answer.ok) {
+        toast({ title: t('plugins.shop.checkPassed') });
+      } else {
+        // The check ran; what it found is no success.
+        toast({
+          title: t('plugins.shop.checkFailed'),
+          description: shopCheckText(t, { health: answer.health ?? '', lastErrorCode: answer.lastErrorCode ?? null }),
+          variant: 'destructive',
+        });
+      }
       invalidate();
     } catch (err) {
       toast({
@@ -234,8 +246,8 @@ export function WooCommerceConfigPanel({ workspaceId }: { workspaceId: string })
             }
           </div>
           {connection.last_error_code && (
-            <div className="text-destructive">
-              {t('plugins.woocommerce.connection.lastError', { code: connection.last_error_code })}
+            <div className="text-destructive" title={connection.last_error_code}>
+              {t('plugins.woocommerce.connection.lastError', { code: shopCheckText(t, { health: connection.health, lastErrorCode: connection.last_error_code }) })}
             </div>
           )}
         </CardContent>
@@ -244,12 +256,12 @@ export function WooCommerceConfigPanel({ workspaceId }: { workspaceId: string })
       <Card>
         <CardHeader><CardTitle>{t('plugins.woocommerce.capabilitiesTitle')}</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-2 gap-2 text-sm">
-          {['products.read', 'availability.read', 'orders.read', 'tracking.read', 'customer_context'].map((cap) => (
-            <div key={cap} className="flex items-center gap-2" dir="ltr">
+          {(['products.read', 'availability.read', 'orders.read', 'tracking.read', 'customer_context'] as const).map((cap) => (
+            <div key={cap} className="flex items-center gap-2">
               {connection.capabilities.includes(cap)
                 ? <CheckCircle2 className="h-4 w-4 text-green-600" />
                 : <XCircle className="h-4 w-4 text-muted-foreground" />}
-              {cap}
+              {capabilityLabel(t, cap)}
             </div>
           ))}
         </CardContent>

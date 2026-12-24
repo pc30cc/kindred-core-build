@@ -10,15 +10,16 @@
  * shipping a new build.
  *
  * Editing model (same as the Windows page, DesktopAppPage): one draft held
- * here, tabs mutate it through `set`, and a single sticky bar saves. A tab
- * switch never loses an unsaved edit, Save stays disabled while any field
- * breaks a server rule (and says which), and the server's normalized row
- * replaces the draft on success so what is shown is always what was stored.
+ * here (useSettingsDraft), tabs mutate it through `set`, and a single sticky
+ * bar saves what was changed. Neither a tab switch nor a newer row read behind
+ * the page loses an unsaved edit, Save stays disabled while any field breaks a
+ * server rule (and says which), and after a save the server's normalized
+ * values are what is shown.
  *
  * Ads, announcements, live usage and broadcasts are shared with the Windows
  * app and save on their own; here they are scoped to `platform="macos"`.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Apple, LayoutDashboard, Download, SlidersHorizontal, AppWindowMac, Wrench, Megaphone, Activity,
   Loader2, AlertCircle,
@@ -28,6 +29,7 @@ import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AdminPageHeader, AdminTabsList, AdminTabsTrigger, StatusPill } from '@/components/admin/AdminUi';
 import { toast } from '@/hooks/use-toast';
+import { useSettingsDraft } from '@/hooks/useSettingsDraft';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
   useMacosAppSettings,
@@ -59,31 +61,18 @@ export default function MacosAppPage() {
   const save = useSaveMacosAppSettings();
 
   const [tab, setTab] = useState<MacosTab>('overview');
-  const [draft, setDraft] = useState<MacosAppSettings | null>(null);
 
-  // The saved row is authoritative: adopt it on load and after every save, so
-  // a value the server normalized (trimmed, defaulted) is what stays on screen.
-  useEffect(() => {
-    if (data?.settings) setDraft(data.settings);
-  }, [data?.settings]);
-
-  const dirty = useMemo(() => {
-    if (!draft || !data?.settings) return false;
-    return JSON.stringify(draft) !== JSON.stringify(data.settings);
-  }, [draft, data?.settings]);
+  // `updated_at` is owned by the database.
+  const { draft, set, changes, dirty, adoptSaved, discard } = useSettingsDraft<MacosAppSettings>(data?.settings, ['updated_at']);
 
   const problems = useMemo(() => (draft ? macosProblems(draft) : []), [draft]);
   const tabsWithProblems = useMemo(() => new Set(problems.map((p) => p.tab)), [problems]);
 
-  const set = (patch: Partial<MacosAppSettings>) =>
-    setDraft((previous) => (previous ? { ...previous, ...patch } : previous));
-
   const onSave = async () => {
     if (!draft || problems.length > 0) return;
-    // `updated_at` is owned by the database — sending it back would fight it.
-    const { updated_at, ...payload } = draft;
     try {
-      await save.mutateAsync(payload);
+      const answer = await save.mutateAsync(changes);
+      adoptSaved(draft, answer.settings);
       toast({ title: t('admin.macosApp.common.saved') });
     } catch (e) {
       toast({
@@ -212,7 +201,7 @@ export default function MacosAppPage() {
               </p>
             )}
             <div className="ms-auto flex items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setDraft(saved)}>
+              <Button variant="ghost" size="sm" onClick={discard}>
                 {t('admin.macosApp.common.discard')}
               </Button>
               <Button

@@ -33,6 +33,7 @@ import { toast } from '@/hooks/use-toast';
 import { useEdition } from '@/hooks/useEdition';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { SettingsSection, FieldGrid, TextField, TextAreaField, SwitchField } from '@/components/admin/settings/SettingsFields';
+import { isValidUrl, normalizeUrl } from '@/components/admin/settings/links';
 import {
   useAdminPlanOptions,
   useDeleteDesktopCampaign,
@@ -46,6 +47,8 @@ import {
   type DesktopPlatform,
 } from '@/hooks/useDesktopApp';
 import { PlatformBadge, PlatformTargetPicker } from '@/components/admin/desktop/DesktopPlatformTargets';
+import { LoadFailed } from '@/components/admin/LoadFailed';
+import { fromLocalInput, toLocalInput } from '@/lib/localDateTime';
 import { cn } from '@/lib/utils';
 
 const AD_PLACEMENTS: DesktopPlacement[] = ['inbox_list', 'colleagues_list', 'contacts_list', 'chat_empty', 'settings'];
@@ -78,28 +81,31 @@ const blank = (kind: 'ad' | 'announcement', platform?: DesktopPlatform): Desktop
   ends_at: null,
 });
 
-/** ISO ↔ the value of an <input type="datetime-local"> in the admin's own time zone. */
-const toLocalInput = (iso: string | null) => {
-  if (!iso) return '';
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
-const fromLocalInput = (value: string) => (value ? new Date(value).toISOString() : null);
-
 /** Same limits as the server's campaignSchema (server/routes/adminDesktopApp.ts). */
 const LIMITS = { name: 200, title: 200, body: 2000, cta_label: 60 } as const;
 
-/** "webyar.ai/x" → "https://webyar.ai/x", as the server does; other schemes are left for validation to refuse. */
-const normalizeUrl = (value: string | null) => {
-  const v = (value ?? '').trim();
-  if (!v) return null;
-  return /^[a-z][a-z0-9+.-]*:/i.test(v) ? v : `https://${v.replace(/^\/+/, '')}`;
-};
-const isValidUrl = (value: string | null) => {
-  const v = normalizeUrl(value);
-  return !v || /^https:\/\/[^\s/?#]+\.[^\s]+$/i.test(v);
-};
+/**
+ * -100 to 100. The text stays as it is typed (a lone "-" is no number yet and
+ * changes nothing); leaving the field shows the priority in use.
+ */
+function PriorityField({ value, onChange }: { value: number; onChange: (priority: number) => void }) {
+  const { t } = useTranslation();
+  const [typed, setTyped] = useState<string | null>(null);
+  return (
+    <TextField
+      type="number"
+      label={t('admin.desktopApp.campaigns.priority')}
+      hint={t('admin.desktopApp.campaigns.priorityHint')}
+      value={typed ?? String(value)}
+      dir="ltr"
+      onChange={(v) => {
+        setTyped(v);
+        if (v !== '' && Number.isInteger(Number(v))) onChange(Math.max(-100, Math.min(100, Number(v))));
+      }}
+      onBlur={() => setTyped(null)}
+    />
+  );
+}
 
 /** First reason the form can't be saved yet, as a translation key. */
 function problemOf(input: DesktopCampaignInput): TranslationKey | null {
@@ -128,7 +134,7 @@ function useFallbackLocales(): readonly CampaignLocale[] {
 export function DesktopCampaignsTab({ platform }: { platform?: DesktopPlatform } = {}) {
   const { t, locale } = useTranslation();
   const fallback = useFallbackLocales();
-  const { data, isLoading } = useDesktopCampaigns(platform);
+  const { data, isError, refetch } = useDesktopCampaigns(platform);
   const plans = useAdminPlanOptions();
   const save = useSaveDesktopCampaign();
   const remove = useDeleteDesktopCampaign();
@@ -180,6 +186,10 @@ export function DesktopCampaignsTab({ platform }: { platform?: DesktopPlatform }
     }
   };
 
+  if (isError && !data) {
+    return <LoadFailed message={t('admin.desktopApp.common.loadFailed')} onRetry={() => { void refetch(); }} />;
+  }
+
   const campaigns = data?.campaigns ?? [];
   const ads = campaigns.filter((c) => c.kind === 'ad');
   const announcements = campaigns.filter((c) => c.kind === 'announcement');
@@ -202,7 +212,7 @@ export function DesktopCampaignsTab({ platform }: { platform?: DesktopPlatform }
         </Button>
       }
     >
-      {isLoading ? (
+      {!data ? (
         <Skeleton className="h-24 w-full" />
       ) : items.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
@@ -340,9 +350,17 @@ export function DesktopCampaignsTab({ platform }: { platform?: DesktopPlatform }
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               onClick={async () => {
+                // The click has closed the dialog already.
                 if (!deleting) return;
-                await remove.mutateAsync(deleting.id);
-                setDeleting(null);
+                try {
+                  await remove.mutateAsync(deleting.id);
+                } catch (e) {
+                  toast({
+                    title: t('admin.desktopApp.common.deleteFailed'),
+                    description: e instanceof Error ? e.message : undefined,
+                    variant: 'destructive',
+                  });
+                }
               }}
             >
               {t('admin.desktopApp.campaigns.delete')}
@@ -414,14 +432,7 @@ function CampaignEditor({
             </Select>
           </div>
         ) : (
-          <TextField
-            type="number"
-            label={t('admin.desktopApp.campaigns.priority')}
-            hint={t('admin.desktopApp.campaigns.priorityHint')}
-            value={String(value.priority)}
-            dir="ltr"
-            onChange={(v) => set({ priority: Math.max(-100, Math.min(100, Number(v) || 0)) })}
-          />
+          <PriorityField value={value.priority} onChange={(priority) => set({ priority })} />
         )}
       </FieldGrid>
 

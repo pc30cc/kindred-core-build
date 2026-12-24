@@ -67,6 +67,7 @@ import {
   getManifestDiagnostics,
 } from '../services/widget/manifest.js';
 import { resolveCallProvider } from '../services/calls/providerResolver.js';
+import { readCountedPage } from '../lib/pageParams.js';
 
 export const adminCallsRouter = Router();
 
@@ -567,8 +568,7 @@ adminCallsRouter.get('/recordings', async (req, res) => {
       'id, call_session_id, provider, recording_type, storage_provider, storage_path, duration_seconds, size_bytes, retention_policy, retention_expires_at, legal_hold, created_at, call_sessions!inner(workspace_id)',
       { count: 'exact' },
     )
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
+    .order('created_at', { ascending: false });
 
   if (workspace_id) {
     q = q.eq('call_sessions.workspace_id', workspace_id);
@@ -580,7 +580,7 @@ adminCallsRouter.get('/recordings', async (req, res) => {
   if (status === 'expires_at') q = q.not('retention_expires_at', 'is', null).eq('legal_hold', false).gt('retention_expires_at', new Date().toISOString());
   if (status === 'expired') q = q.not('retention_expires_at', 'is', null).eq('legal_hold', false).lte('retention_expires_at', new Date().toISOString());
 
-  const { data, error, count } = await q;
+  const { data, error, count } = await readCountedPage(q, offset, limit);
   if (error) return res.status(500).json({ error: error.message });
   const rows = (data || []) as unknown as CallRecordingRow[];
   const items = rows.map((r) => ({

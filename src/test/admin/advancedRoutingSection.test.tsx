@@ -183,6 +183,10 @@ describe('AdvancedRoutingSection', () => {
       fireEvent.click(sw);
       await waitFor(() => expect(platformPatches).toEqual([{ id: platform.id, inactivity_close_enabled: false }]));
       await waitFor(() => expect(switchNamed('Close quiet conversations automatically').getAttribute('aria-checked')).toBe('false'));
+      // The rules above it say that they were not read, and are read again.
+      routingReadFails = false;
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(document.querySelectorAll('[role="switch"]').length).toBeGreaterThan(1));
     });
 
     it('an earlier save refused after a later one succeeded: undone and said, never left showing', async () => {

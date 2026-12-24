@@ -141,8 +141,9 @@ export function desktopInsertDefaults(edition: Edition): Partial<DesktopAppSetti
  * unknown one) gets them untouched. In the International edition the RESPOK
  * app is served nothing of WebYar's: a feed that still points at WebYar (a
  * database cloned from WebYar's, or the default) becomes RESPOK's, and a
- * download link or release notes naming WebYar are dropped. Saving the
- * Super Admin page then stores the clean values.
+ * download link or release notes naming WebYar are dropped. The row itself
+ * keeps its value until that field is saved: the Super Admin page sends only
+ * what was changed.
  */
 export function desktopSettingsForEdition(s: DesktopAppSettings, edition: Edition | null): DesktopAppSettings {
   if (edition !== 'international') return s;

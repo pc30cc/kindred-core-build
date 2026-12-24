@@ -12,6 +12,7 @@ import { resolveRankTrackingLimits } from './rankTrackingLimits.js';
 import { checkOneKeyword, MANUAL_RANK_CHECK_COOLDOWN_HOURS } from './rankTrackingTicker.js';
 import { cooldownRetryAfterSeconds } from './cooldown.js';
 import { readRows } from '../../lib/pagedRows.js';
+import { readCountedPage } from '../../lib/pageParams.js';
 
 export type TrackedKeywordLimitReason =
   | 'module_not_available'
@@ -157,13 +158,12 @@ export async function listTrackedKeywordsForSite(
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
   const offset = Math.max(opts.offset ?? 0, 0);
-  const { data, count, error } = await sb
+  const { data, count, error } = await readCountedPage(sb
     .from('seo_tracked_keywords')
     .select('*', { count: 'exact' })
     .eq('workspace_id', workspaceId)
     .eq('website_id', siteId)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
+    .order('created_at', { ascending: false }), offset, limit);
   if (error) throw new Error(`list_tracked_keywords_failed: ${error.message}`);
   return { keywords: (data || []) as SeoTrackedKeywordRow[], total: count || 0 };
 }

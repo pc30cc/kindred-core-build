@@ -183,4 +183,12 @@ describe('SystemPage — Realtime and Performance cards distinguish error from e
     // once the error branch is active.
     expect(screen.queryByText(en.admin.system.metrics.tokens)).toBeNull();
   });
+
+  it('never says healthy of a service nothing checked', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => baselineRoute(String(url)) ?? jsonFail());
+    renderPage();
+    await screen.findByText(en.admin.system.metricsUnavailable);
+    // The one "Healthy" left names the count of healthy workspaces.
+    expect(screen.getAllByText(en.admin.common.healthy)).toHaveLength(1);
+  });
 });

@@ -15,11 +15,11 @@
  * component under either platform.
  *
  * Editing model: one draft held here, sections mutate it through `set`, and a
- * single sticky bar saves. A tab switch never loses an unsaved edit, and the
- * server's normalized row replaces the draft on success so what is shown is
- * always what was stored.
+ * single sticky bar saves what was changed (useSettingsDraft). Neither a tab
+ * switch nor a newer row read behind the page loses an unsaved edit, and after
+ * a save the server's normalized values are what is shown.
  */
-import { useEffect, useMemo, useState, type SVGProps } from 'react';
+import { useState, type SVGProps } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Smartphone, Fingerprint, Hammer, ToggleRight, ShieldCheck, ClipboardCheck,
@@ -29,7 +29,9 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AdminPageHeader, AdminTabsList, AdminTabsTrigger, StatusPill } from '@/components/admin/AdminUi';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { toast } from '@/hooks/use-toast';
+import { useSettingsDraft } from '@/hooks/useSettingsDraft';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
   useMobileAppSettings,
@@ -98,7 +100,7 @@ const PLATFORMS = [
 
 export default function MobileAppPage() {
   const { t } = useTranslation();
-  const { data, isLoading, error } = useMobileAppSettings();
+  const { data, isLoading, error, refetch } = useMobileAppSettings();
   const save = useSaveMobileAppSettings();
 
   // The platform rides in the URL, so a link can open the Android side.
@@ -117,29 +119,15 @@ export default function MobileAppPage() {
       { replace: true },
     );
   };
-  const [draft, setDraft] = useState<MobileAppSettings | null>(null);
 
-  // The saved row is authoritative: adopt it on load and after every save, so
-  // a value the server normalized (trimmed, defaulted) is what stays on screen.
-  useEffect(() => {
-    if (data?.settings) setDraft(data.settings);
-  }, [data?.settings]);
-
-  const dirty = useMemo(() => {
-    if (!draft || !data?.settings) return false;
-    return JSON.stringify(draft) !== JSON.stringify(data.settings);
-  }, [draft, data?.settings]);
-
-  const set = (patch: Partial<MobileAppSettings>) =>
-    setDraft((previous) => (previous ? { ...previous, ...patch } : previous));
+  // `checklist` is owned by the acknowledge endpoint and `updated_at` by the database.
+  const { draft, set, changes, dirty, adoptSaved, discard } = useSettingsDraft<MobileAppSettings>(data?.settings, ['checklist', 'updated_at']);
 
   const onSave = async () => {
     if (!draft) return;
-    // `checklist` is owned by the acknowledge endpoint and `updated_at` by the
-    // database — sending either back would fight them.
-    const { checklist, updated_at, ...payload } = draft;
     try {
-      await save.mutateAsync(payload);
+      const answer = await save.mutateAsync(changes);
+      adoptSaved(draft, answer.settings);
       toast({ title: t('admin.mobileApp.common.saved') });
     } catch (e) {
       toast({
@@ -149,6 +137,8 @@ export default function MobileAppPage() {
       });
     }
   };
+
+  if (error && !data) return <LoadFailed message={t('admin.mobileApp.common.loadFailed')} onRetry={() => { void refetch(); }} />;
 
   if (isLoading || !draft || !data) {
     return (
@@ -308,7 +298,7 @@ export default function MobileAppPage() {
               {t('admin.mobileApp.common.unsaved')}
             </p>
             <div className="ms-auto flex items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setDraft(data.settings)}>
+              <Button variant="ghost" size="sm" onClick={discard}>
                 {t('admin.mobileApp.common.discard')}
               </Button>
               <Button size="sm" onClick={onSave} disabled={save.isPending}>

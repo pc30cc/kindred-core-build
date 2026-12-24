@@ -3655,6 +3655,7 @@ const tr: TranslationKeys = {
     subtitle: 'Tüm çalışma alanlarında sağlayıcı maliyeti, kâr marjı, fiyatlandırma ve fatura sağlığı.',
     enforced: 'Zorunlu mod',
     modeSaved: 'Faturalandırma modu güncellendi',
+    checkFields: 'Kaydedilmedi. Şunları denetleyin: {{fields}}',
     published: 'Yayınlandı',
     publish: 'Yayınla',
     current: 'Mevcut',
@@ -3685,6 +3686,10 @@ const tr: TranslationKeys = {
       agent_playground: 'Asistan deneme alanı',
       agent_test_harness: 'Asistan test çalıştırması',
       assistant_describe_business: 'İşletme tanımı (asistan kurulumu)',
+      agent_reply_now: 'Operatörün istediği asistan yanıtı',
+      operator_say_now: 'Operatör mesajının AI ile gönderilmesi',
+      ai_agent_topic_guard: 'Konu dışı soru denetimi',
+      brand_radar_ai_visibility: 'Marka Radarı AI görünürlüğü',
     },
 
     status: 'Durum',
@@ -5529,7 +5534,7 @@ const tr: TranslationKeys = {
         backgroundRemoteHint: 'Bir bildirimin, başlık gösterilmeden önce uygulamayı senkronizasyon için uyandırmasına izin verir.',
         backgroundFetch: 'Arka planda getirme',
         backgroundFetchHint: 'Yalnızca uygulama gerçekten düzenli arka plan işi yapıyorsa açın; Apple kontrol eder.',
-        pushNotConfigured: 'Push uygulama için etkin ancak bu sunucuda Firebase kimlik bilgisi yok, bu yüzden bildirim iletilemez. Arka uçta FIREBASE_SERVICE_ACCOUNT_JSON değerini ayarlayın.',
+        pushNotConfigured: 'Uygulama için bildirimler açık, ancak bu sunucu yayımlanan uygulamaya bildirim gönderemiyor: APNs anahtarı eksik, okunamıyor veya Sandbox\'a ayarlı. Arka uçta APNS_KEY_ID, APNS_TEAM_ID, APNS_PRIVATE_KEY ve APNS_BUNDLE_ID değerlerini ayarlayın ve APNS_ENVIRONMENT değerini sandbox yapmayın.',
         device: 'Cihaz erişimi',
         deviceHint: 'Etkinleştirdiğiniz her biri için Gizlilik sekmesinde bir amaç metni gerekir.',
         camera: 'Kamera',
@@ -6354,6 +6359,7 @@ const tr: TranslationKeys = {
       common: {
         saved: 'Kaydedildi',
         saveFailed: 'Kaydetme başarısız',
+        deleteFailed: 'Silinemedi',
         loadFailed: 'Masaüstü uygulaması ayarları yüklenemedi.',
         unsaved: 'Kaydedilmemiş değişiklikleriniz var.',
         discard: 'Vazgeç',
@@ -6969,8 +6975,8 @@ const tr: TranslationKeys = {
       identity: { title: 'Görsel kimlik', description: 'Tüm platform için logo, simge ve renkler.', saved: 'Görsel kimlik kaydedildi', logoLight: 'Açık zemin için logo', logoLightHint: 'Panelde, sohbet ve arama widget’larının hazırlayan bilgisinde, yardım merkezinde ve e-postalarda gösterilir. SVG, PNG veya WebP, en fazla 2 MB. SVG’deki yazıları dış hatlara çevirin.', logoDark: 'Koyu zemin için logo', logoDarkHint: 'İsteğe bağlı. Yoksa koyu zeminde de açık logo kullanılır.', symbol: 'Simge', symbolHint: 'Kare işaret: tarayıcı sekmesi, ana ekran simgesi ve bildirimler. Simgeler bu dosyadan üretilir.', emailNote: 'E-postalar logonun bir PNG kopyasını alır; aynı dosyadan burada üretilir.', upload: 'Yükle', replace: 'Değiştir', reset: 'Markanın varsayılanına dön', kitDefault: 'Markanın varsayılanı', onLight: 'Açık zeminde', onDark: 'Koyu zeminde', assetSaved: 'Kaydedildi. Her yerde değişir.', assetReset: 'Markanın varsayılanına dönüldü.', assetFailed: 'Bu dosya kullanılamıyor', errorTooLarge: 'Dosya 2 MB’tan büyük.', errorType: 'Yalnızca SVG, PNG veya WebP.', errorSvg: 'Bu SVG betik ya da başka dosyalara bağlantı içeriyor. Sade bir SVG olarak yeniden dışa aktarın.', errorSvgSize: 'Bu SVG’nin boyutu yok (viewBox ya da genişlik ve yükseklik).', errorUnreadable: 'Tarayıcı bu görseli okuyamadı.', errorNeedsLight: 'Önce açık zemin logosunu yükleyin.', errorDarkShape: 'Koyu zemin logosu, açık zemin logosuyla aynı biçimde olmalı (aynı en-boy oranı).', errorNoStorage: 'Platform depolaması henüz ayarlanmadı (Süper Yönetici → Sağlayıcılar → Depolama).', errorGeneric: 'Tekrar deneyin.', usesLightLogo: 'Açık zemin logosu kullanılıyor', darkLogoReset: 'Koyu zemin logosunun biçimi farklıydı; koyu zeminde de artık bu logo kullanılıyor. Aynı biçimde bir koyu logo yükleyin.', legacyTitle: 'Yüklemelerden önce ayarlanan adresler', legacyHintUnused: 'Bu sürüm bu adresi kullanmaz: yerine markanın varsayılan simgesi ya da yüklenen simge gösterilir. Temizleyebilirsiniz.', legacyHint: 'Simge yüklenmeyen her yerde bu adres hâlâ markanın varsayılan simgesinin yerini alır. Varsayılanı kullanmak için temizleyin.', legacyLogoUrl: 'Logo adresi', legacyFaviconUrl: 'Sekme simgesi (favicon) adresi', legacyPwaIconUrl: 'Uygulama simgesi adresi', legacyClear: 'Temizle', legacyCleared: 'Adres temizlendi', primaryColor: 'Ana renk', secondaryColor: 'İkincil renk', pwaSectionTitle: 'İlerlemeli Web Uygulaması (PWA)', pwaSectionDesc: 'Etkinleştirildiğinde ziyaretçiler mobil web sürümünü telefonlarının ana ekranına yükleyebilir.', pwaEnabled: 'Ana ekrana yüklemeyi etkinleştir', pwaEnabledDesc: 'Kapalıyken manifest ve service worker ziyaretçiler için yüklenmez.', pwaShortName: 'Kısa ad', pwaShortNameHint: 'Ana ekranda simgenin altında gösterilir; yaklaşık 12 karakter veya daha az önerilir.', pwaShortNamePlaceholder: 'Platformunuz', pwaBackgroundColor: 'Arka plan rengi (açılış ekranı)', preview: 'Önizleme' },
       settings: {
         saved: 'Platform ayarları kaydedildi',
-        tabs: { general: 'Genel', region: 'Ülke / bölge', languages: 'Diller', billing: 'Ödeme altyapıları', localized: 'Yerelleştirilmiş metin' },
-        general: { signupVerification: 'Kayıt e-posta doğrulaması', signupVerificationHint: 'Doğrulamanın nasıl gönderileceğini ve ne zaman gerekli olduğunu seçin.', signupMethod: 'Gönderim yöntemi', signupMethodLink: 'Doğrulama bağlantısı gönder', signupMethodOtp: '6 haneli kod gönder', signupMethodLinkHint: 'Kullanıcı e-postadaki bağlantıya tıklar.', signupMethodOtpHint: 'Bağlantı gönderilmez; kullanıcı kodu yazar.', signupGate: 'Doğrulama zamanı', signupGateBefore: 'Çalışma alanına girmeden önce', signupGateAfter: 'Çalışma alanına girdikten sonra', signupGateBeforeHint: 'E-posta doğrulanana kadar çalışma alanı oluşturulmaz.', signupGateAfterHint: 'Kullanıcı hemen girer; alttaki çubuk doğrulamayı hatırlatır.', title: 'Genel ayarlar', description: 'Panelin dili, saat dilimi ve bakım için temel platform ayarları.', defaultLanguage: 'Varsayılan dil', defaultLanguageHint: 'Panel, giriş sayfaları ve Süper Yönetici bu dilde açılır. Dil seçici gösteriliyorsa, orada başka bir dil seçen kişi kendi seçtiğini görür. Burada seçilen dil etkin değilse Diller bölümünde etkinleştirilir. Marka dille değişmez.', defaultApplied: 'Panel artık sizin için de şu dilde açılıyor: {{language}}. Dil seçiciden başka bir dil seçenler kendi seçimlerini görmeye devam eder.', defaultAppliedAll: 'Artık herkes, siz de dahil, paneli şu dilde görüyor: {{language}}.', timezone: 'Saat dilimi', timezoneHint: 'Platformun kendi saat dilimi; başka bir saat dilimi belirtilmeyen yerlerde kullanılır (örneğin zamanlanmış yapay zekâ regresyon çalıştırmaları). Çalışma alanları kendi mesai saati dilimlerini korur.', timezoneSearch: 'Şehir, bölge veya fark arayın', timezoneNoResults: 'Saat dilimi bulunamadı', timezoneSuggested: 'Önerilen', timezoneAll: 'Tüm saat dilimleri', siteMode: 'Dil seçici', siteModeHint: 'Panelde ve giriş sayfalarında dil seçicinin gösterilip gösterilmeyeceği.', multiLanguage: 'Gösterilsin (etkin diller arasından seçilir)', singleLanguage: 'Gizlensin (herkes varsayılan dili görür)', maintenanceMode: 'Bakım modu', maintenanceModeHint: 'Etkinleştirildiğinde ziyaretçiler bakım sayfasını görür', maintenanceMessage: 'Bakım mesajı', maintenancePlaceholder: 'Sistemlerimizi güncelliyoruz. Lütfen kısa süre sonra tekrar deneyin.' },
+        tabs: { general: 'Genel', region: 'Ülke / bölge', languages: 'Diller', localized: 'Yerelleştirilmiş metin' },
+        general: { signupVerification: 'Kayıt e-posta doğrulaması', signupVerificationHint: 'Doğrulamanın nasıl gönderileceğini ve ne zaman gerekli olduğunu seçin.', signupMethod: 'Gönderim yöntemi', signupMethodLink: 'Doğrulama bağlantısı gönder', signupMethodOtp: '6 haneli kod gönder', signupMethodLinkHint: 'Kullanıcı e-postadaki bağlantıya tıklar.', signupMethodOtpHint: 'Bağlantı gönderilmez; kullanıcı kodu yazar.', signupGate: 'Doğrulama zamanı', signupGateBefore: 'Çalışma alanına girmeden önce', signupGateAfter: 'Çalışma alanına girdikten sonra', signupGateBeforeHint: 'E-posta doğrulanana kadar çalışma alanı oluşturulmaz.', signupGateAfterHint: 'Kullanıcı hemen girer; alttaki çubuk doğrulamayı hatırlatır.', title: 'Genel ayarlar', description: 'Panelin dili ve saat dilimi için temel platform ayarları.', defaultLanguage: 'Varsayılan dil', defaultLanguageHint: 'Panel, giriş sayfaları ve Süper Yönetici bu dilde açılır. Dil seçici gösteriliyorsa, orada başka bir dil seçen kişi kendi seçtiğini görür. Burada seçilen dil etkin değilse Diller bölümünde etkinleştirilir. Marka dille değişmez.', defaultApplied: 'Panel artık sizin için de şu dilde açılıyor: {{language}}. Dil seçiciden başka bir dil seçenler kendi seçimlerini görmeye devam eder.', defaultAppliedAll: 'Artık herkes, siz de dahil, paneli şu dilde görüyor: {{language}}.', timezone: 'Saat dilimi', timezoneHint: 'Platformun kendi saat dilimi; başka bir saat dilimi belirtilmeyen yerlerde kullanılır (örneğin zamanlanmış yapay zekâ regresyon çalıştırmaları). Çalışma alanları kendi mesai saati dilimlerini korur.', timezoneSearch: 'Şehir, bölge veya fark arayın', timezoneNoResults: 'Saat dilimi bulunamadı', timezoneSuggested: 'Önerilen', timezoneAll: 'Tüm saat dilimleri', siteMode: 'Dil seçici', siteModeHint: 'Panelde ve giriş sayfalarında dil seçicinin gösterilip gösterilmeyeceği.', multiLanguage: 'Gösterilsin (etkin diller arasından seçilir)', singleLanguage: 'Gizlensin (herkes varsayılan dili görür)' },
         region: {
           title: 'Ülke / bölge yerel ayarı',
           description: 'Fiyat, fatura ve gelirlerin para birimini, ödeme altyapılarını ve ziyaretçilerle müşterilere sunulan dilleri belirler. Türkiye ve Küresel her yerde tek bir dil sabitler. İran\'da ziyaretçiler ve müşteriler Farsça görür; paneli başka dillerde de göstermek için bu dilleri Diller bölümünde etkinleştirin, ardından varsayılan dili ve dil seçiciyi Genel bölümünde seçin.',
@@ -6983,7 +6989,6 @@ const tr: TranslationKeys = {
           },
         },
         languages: { title: 'Etkin diller', description: 'Panelin gösterilebileceği diller. Etkinleştirdikten sonra varsayılan dili ve dil seçiciyi Genel bölümünde seçin; dil seçici gizliyse herkes yalnızca varsayılan dili görür.', descriptionMulti: 'Platformun dilleri: hem panel (giriş sayfaları ve Süper Yönetici dahil) hem de ziyaretçilerin ve müşterilerin okuduğu her şey (sohbet widget\'ı, yapay zekâ yanıtları, Telegram, e-postalar, bilgi bankası). Yalnızca paneli sınırlamak için Genel bölümünde Dil seçiciyi Gizlensin olarak ayarlayıp varsayılan dili seçin: panel yalnızca o dilde gösterilir, ziyaretçiler ise burada etkin olan tüm dilleri kullanmaya devam eder.', descriptionPinned: 'Ülke / bölge modu, panel ile ziyaretçiler ve müşteriler için tek bir dil sabitler.', iranNote: 'Marka, Toman ve İran ödeme altyapıları panelin dili ne olursa olsun aynı kalır. Bunlar panelin dilleridir (giriş sayfaları ve Süper Yönetici dahil); ziyaretçilerin ve müşterilerin okuduğu her şey (sohbet widget\'ı, yapay zekâ yanıtları, Telegram, e-postalar, bilgi bankası) Farsça kalır.', textOnly: 'yalnızca marka metni', locked: 'Dil seçimi ülke / bölge modu tarafından {{languages}} olarak kilitlendi. Dilleri düzenlemek için çok bölgeli moda geçin.' },
-        billing: { title: 'Dil başına ödeme altyapısı', description: 'Her etkin dile varsayılan bir ödeme altyapısı atayın. Ödemeler seçilen dile göre otomatik yönlendirilir.', language: 'Dil', gateway: 'Ödeme altyapısı', none: 'Ödeme altyapısı yok' },
         localized: {
           title: 'Yerelleştirilmiş marka', description: 'Her etkin dil için platform metni ve SEO meta verileri.', saved: '{{locale}} marka metni kaydedildi', saveLocale: '{{locale}} dilini kaydet', placeholder: '{{field}} girin',
           fields: {
@@ -7105,7 +7110,6 @@ const tr: TranslationKeys = {
     system: {
       title: 'Sistem Genel Bakışı', activeAlerts: 'Etkin uyarılar ({{count}})', viewAll: 'Tümünü gör', activeActions: 'Etkin otomatik işlemler ({{count}})', manage: 'Yönet', trigger: 'Tetikleyici', expires: 'Bitiş',
       metrics: { tokens: 'Üretilen belirteçler', rejects: 'Kanal retleri', typing: 'Atılan yazma olayları', polling: 'Yoklama yedeği' },
-      health: { title: 'Sistem sağlığı', database: 'Veritabanı', auth: 'Kimlik doğrulama servisi', realtime: 'Gerçek zamanlı', storage: 'Depolama', edge: 'Edge işlevleri' },
       realtimeHour: 'Gerçek zamanlı (son saat)', performanceHour: 'Performans (son saat)', drillDown: 'Ayrıntılar', noPerformance: 'Henüz ölçümlenmiş istek yok.', metricsUnavailable: 'Canlı izleme geçici olarak kullanılamıyor.', performanceUnavailable: 'Performans verileri geçici olarak kullanılamıyor.', eventLoopLag: 'Olay döngüsü gecikmesi', heap: 'Heap belleği', runtimeConfig: 'Çalışma zamanı yapılandırması', noRuntimeConfig: 'Çalışma zamanı yapılandırma girdisi yok', secretsHidden: '{{count}} gizli', reliabilityDay: 'Güvenilirlik ve sağlık (24 sa)', uptime: 'Çalışma süresi', degradedMinutes: 'Düşük performans dakikaları', failovers: 'Yedek geçişleri', criticalAlerts: 'Kritik uyarılar', workspaceHealth: 'Çalışma alanı sağlığı', warning: 'Uyarı', atRisk: 'Risk altında',
       degraded: { title: 'Sistem düşük performanslı olarak işaretlendi', description: '{{trigger}} tarafından tetiklendi · yalnızca bilgilendirme; hiçbir işlev engellenmedi.', criticalAlert: 'kritik uyarı', until: 'Bitiş' },
       policy: { title: 'Etkin istemci politikası', description: 'Operatör ve widget bağlantılarına gömülü anlık görüntü. Bu değer değiştiğinde istemciler aktarımı sıfırlar:', provider: 'Etkin sağlayıcı', epoch: 'Yedek geçiş dönemi', version: 'Politika sürümü', backoff: 'Geri çekilme çarpanı', forcePolling: 'Yoklamayı zorla', forced: 'Zorunlu', auto: 'Otomatik', typing: 'Yazma baskılama', suppressed: 'Baskılandı', allowed: 'İzin verildi', degradedLabel: 'Düşük performans', locked: 'Kilitli' },
@@ -7336,6 +7340,7 @@ const tr: TranslationKeys = {
         noPolicy: 'Bu tablo için saklama politikası tanımlı değil.',
         previewEmpty: 'Silmeye uygun ay yok.',
         previewFailed: 'Deneme çalışması yapılamadı.',
+        previewDisabled: 'Bu politika kapalı, bu yüzden ayları denetlenmedi. Görmek için açın.',
         previewTitle: 'Uygun olacak aylar (yalnızca deneme)',
         previewNote: 'Hiçbir şey silinmez. Otomatik temizlik kapalı.',
         summary: '{{key}} alanına göre · {{count}} bölüm · {{rows}} satır · {{size}}',
@@ -7405,6 +7410,8 @@ const tr: TranslationKeys = {
       dryRunDone: 'Deneme çalıştırması bitti — {{matched}} satır etkilenecekti. Hiçbir şey silinmedi.',
       runDone: 'Çalışma bitti — {{deleted}} satır silindi.',
       runFailed: 'Saklama çalıştırması başarısız oldu',
+      runPartial: 'Çalışma yarıda kaldı — {{deleted}} satır silindi, kalanlar duruyor.',
+      runSkipped: 'Hiçbir şey çalıştırılmadı: politika kapalı veya korumalı.',
       noRuns: 'Henüz kayıtlı çalışma yok',
       seo: {
         title: 'SEO depolama verimliliği',
@@ -8376,6 +8383,7 @@ const tr: TranslationKeys = {
         provider: 'Karo sağlayıcısı',
         urlTemplate: 'Karo URL şablonu',
         urlTemplateHint: 'ör. https://tiles.example.com/{z}/{x}/{y}.png',
+        unknownPlaceholder: 'Harita bu adresteki {{names}} alanını dolduramaz. Yalnızca {z}, {x}, {y}, {-y}, {s} ve {r} doldurulur; anahtarı kendi değeriyle yazın.',
         attribution: 'Atıf',
         minZoom: 'Min yakınlaştırma',
         maxZoom: 'Maks yakınlaştırma',
@@ -8395,7 +8403,7 @@ const tr: TranslationKeys = {
       },
       display: { title: 'Ziyaretçiler sayfasındaki harita', description: 'Yerleşik haritanın varsayılan boyutu ve başlangıç görünümü.', fillViewport: 'Görünüm yüksekliğini doldur', fillViewportHint: 'Etkin olduğunda harita kullanılabilir görünüm yüksekliğini doldurur; aksi halde aşağıdaki sabit yüksekliği kullanır.', height: 'Harita yüksekliği (px)', heightHint: 'Görünümü doldurma kapalıyken kullanılır. Önerilen: 480–800.', defaultLat: 'Varsayılan merkez enlemi', defaultLng: 'Varsayılan merkez boylamı', defaultZoom: 'Varsayılan yakınlaştırma', quickPresets: 'Hızlı ön ayarlar', quickPresetsHint: 'Taslak merkez ve yakınlaştırmayı ayarlamak için bir ön ayar seçin, ardından ayarları kaydedin.', livePreview: 'Canlı önizleme', previewHint: 'Taslak değerleri anında yansıtır. Kalıcı olması için ayarları kaydedin.', presets: { turkey: '🇹🇷 Türkiye', iran: '🇮🇷 İran', usa: '🇺🇸 ABD', europe: '🇪🇺 Avrupa', world: '🌍 Dünya' } },
       presence: { title: 'Gerçek zamanlı varlık', description: 'Ziyaretçiler sayfasının yeni oturumları ne kadar hızlı gösterdiğini denetler. Düşük değerler daha hızlıdır ancak daha çok istek üretir.', liveRefresh: 'Canlı yenileme (ms)', liveRefreshHint: 'Ziyaretçiler sayfası yoklaması. Önerilen: 3000–8000.', heartbeat: 'Widget sinyali (ms)', heartbeatHint: 'Her tarayıcının sunucuya ulaşma sıklığı. Önerilen: 10000–30000.', staleAfter: 'Çevrimdışı sayma süresi (ms)', staleAfterHint: 'Bu hareketsizlik süresinden sonra ziyaretçiyi çevrimdışı sayar. Önerilen: 45000–120000.', presets: { snappy: '⚡ Hızlı (3 sn / 10 sn / 45 sn)', balanced: '⚖️ Dengeli (5 sn / 15 sn / 60 sn)', economy: '🐢 Ekonomik (10 sn / 30 sn / 120 sn)' } },
-      preview: { empty: 'Karo URL’si yapılandırılmadı', emptyHint: 'Önizleme için yukarıdaki URL şablonunu girin.' },
+      preview: { empty: 'Karo URL’si yapılandırılmadı', badUrl: 'Bu karo URL’si gösterilemiyor', emptyHint: 'Önizleme için yukarıdaki URL şablonunu girin.' },
       diagnostics: {
         testIp: 'Test IP adresi',
         resolve: 'Çöz',

@@ -81,6 +81,8 @@ export default function PartitionsPanel({ policies }: { policies: RetentionPolic
   const doPreview = async (parentTable: string) => {
     const policy = policies.find((p) => p.table_name === parentTable);
     if (!policy) { toast.error(t('admin.retention.partitions.noPolicy')); return; }
+    // The preview names no month for a policy that is off: that is not "nothing to remove".
+    if (!policy.enabled) { toast.warning(t('admin.retention.partitions.previewDisabled')); return; }
     setBusy(`preview:${parentTable}`);
     try {
       const { candidates } = await previewPartitionRetention(policy.policy_key);

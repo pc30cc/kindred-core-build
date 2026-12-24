@@ -26,3 +26,22 @@ export function wholeNumberIn(value: unknown, fallback: number, min: number, max
 export function isPastLastRow(error: { code?: string } | null): boolean {
   return error?.code === 'PGRST103';
 }
+
+type CountedAnswer = { data: unknown; count: number | null; error: { code?: string } | null };
+
+/**
+ * One page of a counted list (`select(…, { count: 'exact' })`, filters and
+ * order set, no range yet). A page past the last row is empty and still tells
+ * how many rows the list has, so a person whose last page went away is shown
+ * the way back.
+ */
+export async function readCountedPage<R extends CountedAnswer>(
+  query: { range(from: number, to: number): PromiseLike<R> },
+  offset: number,
+  limit: number,
+): Promise<R> {
+  const page = await query.range(offset, offset + limit - 1);
+  if (!isPastLastRow(page.error)) return page;
+  const first = await query.range(0, 0);
+  return first.error ? first : { ...first, data: [] as R['data'] };
+}

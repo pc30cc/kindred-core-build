@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import {
   AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, StatTile,
 } from '@/components/admin/AdminUi';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -53,8 +54,8 @@ export default function BackupPage() {
 
   const [loading, setLoading] = useState(true);
   const [overview, setOverview] = useState<BackupOverviewDto | null>(null);
-  const [runs, setRuns] = useState<BackupRunDto[]>([]);
-  const [drills, setDrills] = useState<RestoreDrillDto[]>([]);
+  const [runs, setRuns] = useState<BackupRunDto[] | 'failed' | null>(null);
+  const [drills, setDrills] = useState<RestoreDrillDto[] | 'failed' | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -76,10 +77,10 @@ export default function BackupPage() {
   useEffect(() => { void load(); }, [load]);
 
   const loadRuns = useCallback(async () => {
-    try { setRuns((await listBackupRuns()).runs); } catch { /* surfaced by overview */ }
+    try { setRuns((await listBackupRuns()).runs); } catch { setRuns('failed'); }
   }, []);
   const loadDrills = useCallback(async () => {
-    try { setDrills((await listRestoreDrills()).drills); } catch { /* surfaced by overview */ }
+    try { setDrills((await listRestoreDrills()).drills); } catch { setDrills('failed'); }
   }, []);
 
   const queue = async (command: 'run_base_backup' | 'run_logical_backup' | 'verify_latest_backup') => {
@@ -140,7 +141,7 @@ export default function BackupPage() {
         icon={ShieldCheck}
         title={t('admin.backup.title' as never) as string}
         description={t('admin.backup.description' as never) as string}
-        meta={healthBadge(overview?.health)}
+        meta={overview ? healthBadge(overview.health) : undefined}
         actions={(
           <Button variant="outline" size="sm" className="gap-2" onClick={() => void load()} disabled={loading}>
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
@@ -185,7 +186,7 @@ export default function BackupPage() {
           tone={wal?.failed_count ? 'warning' : 'success'}
           label={t('admin.backup.walHealth' as never) as string}
           value={<span className="text-sm font-semibold" dir="ltr">{wal ? `${wal.archive_mode} · ${wal.wal_level}` : '—'}</span>}
-          hint={`${t('admin.backup.walArchived' as never, { count: wal?.archived_count ?? 0 }) as string}${wal?.failed_count ? ` · ${t('admin.backup.walFailed' as never, { count: wal.failed_count }) as string}` : ''}`}
+          hint={overview && `${t('admin.backup.walArchived' as never, { count: wal?.archived_count ?? 0 }) as string}${wal?.failed_count ? ` · ${t('admin.backup.walFailed' as never, { count: wal.failed_count }) as string}` : ''}`}
         />
         <StatTile
           icon={FlaskConical}
@@ -194,29 +195,29 @@ export default function BackupPage() {
           value={<span className="text-sm font-semibold">{fmtTime(lastDrill?.finished_at ?? null)}</span>}
           hint={lastDrill
             ? `${t(`admin.backup.drillKind.${lastDrill.drill_kind}` as never) as string} · ${t(`admin.backup.drillStatus.${lastDrill.status}` as never) as string}`
-            : (t('admin.backup.drillNever' as never) as string)}
+            : overview ? (t('admin.backup.drillNever' as never) as string) : undefined}
         />
       </div>
 
       {/* Protection readiness — the honest state of recovery, pillar by pillar. */}
-      <AdminPanel
+      {overview && <AdminPanel
         icon={ShieldCheck}
-        tone={overview?.readiness?.fully_protected ? 'success' : 'warning'}
+        tone={overview.readiness?.fully_protected ? 'success' : 'warning'}
         title={t('admin.backup.readinessTitle' as never) as string}
-        description={overview?.readiness?.fully_protected
+        description={overview.readiness?.fully_protected
           ? (t('admin.backup.readinessProtected' as never) as string)
           : (t('admin.backup.readinessNotProtected' as never) as string)}
-        className={overview?.readiness?.fully_protected ? undefined : 'border-amber-500/40'}
+        className={overview.readiness?.fully_protected ? undefined : 'border-amber-500/40'}
       >
         <div className="grid grid-cols-2 gap-2 lg:grid-cols-5">
           {(['local_wal', 'offsite_backup', 'full_restore', 'pitr', 'object_backup'] as const).map((pillar) => (
             <div key={pillar} className="flex min-w-0 flex-col gap-2 rounded-lg border bg-muted/20 p-3">
               <div className="text-xs text-muted-foreground">{t(`admin.backup.pillar.${pillar}` as never) as string}</div>
-              <div>{readinessBadge(overview?.readiness?.[pillar])}</div>
+              <div>{readinessBadge(overview.readiness?.[pillar])}</div>
             </div>
           ))}
         </div>
-      </AdminPanel>
+      </AdminPanel>}
 
       <div className="grid gap-6 xl:grid-cols-2">
         {/* Safe actions */}
@@ -270,7 +271,8 @@ export default function BackupPage() {
         </AdminTabsList>
 
         <TabsContent value="latest" className="mt-4 space-y-4">
-          {(overview?.latest ?? []).length === 0 && (
+          {!overview && <LoadFailed onRetry={() => void load()} />}
+          {overview?.latest.length === 0 && (
             <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">{t('admin.backup.noBackups' as never) as string}</p>
           )}
           <div className="grid gap-4 md:grid-cols-2">
@@ -321,7 +323,7 @@ export default function BackupPage() {
         </TabsContent>
 
         <TabsContent value="runs" className="mt-4">
-          {runs.length === 0
+          {runs === 'failed' ? <LoadFailed onRetry={() => void loadRuns()} /> : !runs ? <Skeleton className="h-40 rounded-xl" /> : runs.length === 0
             ? <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">{t('admin.backup.noBackups' as never) as string}</p>
             : (
               <AdminPanel icon={ListChecks} title={t('admin.backup.tabs.runs' as never) as string} flush>
@@ -362,7 +364,7 @@ export default function BackupPage() {
         </TabsContent>
 
         <TabsContent value="drills" className="mt-4">
-          {drills.length === 0
+          {drills === 'failed' ? <LoadFailed onRetry={() => void loadDrills()} /> : !drills ? <Skeleton className="h-40 rounded-xl" /> : drills.length === 0
             ? <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">{t('admin.backup.drillNever' as never) as string}</p>
             : (
               <div className="grid gap-4 md:grid-cols-2">

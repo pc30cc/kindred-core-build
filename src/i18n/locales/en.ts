@@ -3668,6 +3668,7 @@ const en = {
     subtitle: 'Provider cost, margin, pricing and billing health across all workspaces.',
     enforced: 'Enforced mode',
     modeSaved: 'Billing mode updated',
+    checkFields: 'Not saved. Check: {{fields}}',
     published: 'Published',
     publish: 'Publish',
     current: 'Current',
@@ -3698,6 +3699,10 @@ const en = {
       agent_playground: 'Agent playground',
       agent_test_harness: 'Agent test harness',
       assistant_describe_business: 'Business description (agent setup)',
+      agent_reply_now: 'Agent reply on demand (AI reply now)',
+      operator_say_now: 'Operator message sent through the AI',
+      ai_agent_topic_guard: 'Off-topic guard',
+      brand_radar_ai_visibility: 'Brand Radar AI visibility',
     },
 
     status: 'Status',
@@ -5542,7 +5547,7 @@ const en = {
         backgroundRemoteHint: 'Lets a notification wake the app to sync before the banner is shown.',
         backgroundFetch: 'Background fetch',
         backgroundFetchHint: 'Only enable if the app really does periodic background work; Apple checks.',
-        pushNotConfigured: 'Push is enabled for the app but this server has no Firebase credentials, so no notification can be delivered. Set FIREBASE_SERVICE_ACCOUNT_JSON on the backend.',
+        pushNotConfigured: 'Push is on for the app, but this server cannot reach Apple\'s push service for the published app: its APNs key is missing, unreadable or set to the sandbox. Set APNS_KEY_ID, APNS_TEAM_ID, APNS_PRIVATE_KEY and APNS_BUNDLE_ID on the backend, and do not set APNS_ENVIRONMENT to sandbox.',
         device: 'Device access',
         deviceHint: 'Each one you enable needs a purpose string on the Privacy tab.',
         camera: 'Camera',
@@ -6367,6 +6372,7 @@ const en = {
       common: {
         saved: 'Saved',
         saveFailed: 'Save failed',
+        deleteFailed: 'Could not delete it',
         loadFailed: 'Could not load the desktop app settings.',
         unsaved: 'You have unsaved changes.',
         discard: 'Discard',
@@ -6982,8 +6988,8 @@ const en = {
       identity: { title: 'Visual identity', description: 'Logo, symbol and colors for the whole platform.', saved: 'Visual identity saved', logoLight: 'Logo for light backgrounds', logoLightHint: 'Shown in the panel, in the chat and call widgets’ “Powered by” credit, in the help center and in emails. SVG, PNG or WebP, up to 2 MB. In an SVG, turn text into outlines.', logoDark: 'Logo for dark backgrounds', logoDarkHint: 'Optional. Without it, the light logo is used on dark backgrounds too.', symbol: 'Symbol', symbolHint: 'The square mark: the browser tab, the home-screen icon and notifications. The icons are made from this file.', emailNote: 'Emails get a PNG copy of the logo, made here from the same file.', upload: 'Upload', replace: 'Replace', reset: 'Reset to the brand’s default', kitDefault: 'The brand’s default', onLight: 'On light', onDark: 'On dark', assetSaved: 'Saved. It changes everywhere.', assetReset: 'Back to the brand’s default.', assetFailed: 'This file can’t be used', errorTooLarge: 'The file is larger than 2 MB.', errorType: 'Only SVG, PNG or WebP.', errorSvg: 'This SVG has scripts or links to other files. Export it again as a plain SVG.', errorSvgSize: 'This SVG has no size (a viewBox, or width and height).', errorUnreadable: 'The browser couldn’t read this image.', errorNeedsLight: 'Upload the light logo first.', errorDarkShape: 'The dark logo must have the light logo’s shape (the same width to height).', errorNoStorage: 'Platform storage isn’t set up yet (Super Admin → Providers → Storage).', errorGeneric: 'Try again.', usesLightLogo: 'Uses the light logo', darkLogoReset: 'The dark logo had another shape, so dark backgrounds now use this one too. Upload a dark logo of the same shape.', legacyTitle: 'Addresses set before uploads', legacyHintUnused: 'This edition does not use this address: the brand’s default icon, or the uploaded symbol, is shown instead. You can clear it.', legacyHint: 'Wherever no symbol is uploaded, this address still replaces the brand’s default icon. Clear it to use the default.', legacyLogoUrl: 'Logo address', legacyFaviconUrl: 'Favicon address', legacyPwaIconUrl: 'App icon address', legacyClear: 'Clear', legacyCleared: 'Address cleared', primaryColor: 'Primary color', secondaryColor: 'Secondary color', pwaSectionTitle: 'Progressive Web App (PWA)', pwaSectionDesc: 'When enabled, visitors can install the mobile web version to their phone’s home screen.', pwaEnabled: 'Enable install to home screen', pwaEnabledDesc: 'When off, the manifest and service worker are not loaded for visitors.', pwaShortName: 'Short name', pwaShortNameHint: 'Shown under the icon on the home screen; about 12 characters or fewer is recommended.', pwaShortNamePlaceholder: 'Your platform', pwaBackgroundColor: 'Background color (splash screen)', preview: 'Preview' },
       settings: {
         saved: 'Platform settings saved',
-        tabs: { general: 'General', region: 'Country / region', languages: 'Languages', billing: 'Payment gateways', localized: 'Localized text' },
-        general: { signupVerification: 'Signup email verification', signupVerificationHint: 'Choose how verification is delivered and when it is required.', signupMethod: 'Delivery method', signupMethodLink: 'Email a verification link', signupMethodOtp: 'Email a 6-digit code', signupMethodLinkHint: 'The user clicks a link in the email.', signupMethodOtpHint: 'No link is sent; the user types the code.', signupGate: 'When to verify', signupGateBefore: 'Before entering a workspace', signupGateAfter: 'After entering a workspace', signupGateBeforeHint: 'No workspace is created until the email is verified.', signupGateAfterHint: 'The user enters immediately; the bottom bar asks them to verify.', title: 'General settings', description: 'Core platform settings: the dashboard\'s language, timezone and maintenance.', defaultLanguage: 'Default language', defaultLanguageHint: 'The language the dashboard, its sign-in pages and Super Admin open in. When the language switcher is shown, someone who picks another language there sees theirs. A language chosen here that is not active is turned on under Languages. It never changes the brand.', defaultApplied: 'The dashboard now opens in {{language}}, for you too. People who picked another language in the switcher keep theirs.', defaultAppliedAll: 'Everyone now sees the dashboard in {{language}}, you too.', timezone: 'Time zone', timezoneHint: 'The platform\'s own time zone, used where nothing else names one (for example scheduled AI regression runs). Workspaces keep their own business-hours time zone.', timezoneSearch: 'Search a city, a zone or an offset', timezoneNoResults: 'No time zone found', timezoneSuggested: 'Suggested', timezoneAll: 'All time zones', siteMode: 'Language switcher', siteModeHint: 'Whether people see a language switcher in the dashboard and on its sign-in pages.', multiLanguage: 'Shown (pick among the active languages)', singleLanguage: 'Hidden (everyone sees the default language)', maintenanceMode: 'Maintenance mode', maintenanceModeHint: 'When enabled, visitors see a maintenance page', maintenanceMessage: 'Maintenance message', maintenancePlaceholder: "We're upgrading our systems. Please check back soon." },
+        tabs: { general: 'General', region: 'Country / region', languages: 'Languages', localized: 'Localized text' },
+        general: { signupVerification: 'Signup email verification', signupVerificationHint: 'Choose how verification is delivered and when it is required.', signupMethod: 'Delivery method', signupMethodLink: 'Email a verification link', signupMethodOtp: 'Email a 6-digit code', signupMethodLinkHint: 'The user clicks a link in the email.', signupMethodOtpHint: 'No link is sent; the user types the code.', signupGate: 'When to verify', signupGateBefore: 'Before entering a workspace', signupGateAfter: 'After entering a workspace', signupGateBeforeHint: 'No workspace is created until the email is verified.', signupGateAfterHint: 'The user enters immediately; the bottom bar asks them to verify.', title: 'General settings', description: 'Core platform settings: the dashboard\'s language and timezone.', defaultLanguage: 'Default language', defaultLanguageHint: 'The language the dashboard, its sign-in pages and Super Admin open in. When the language switcher is shown, someone who picks another language there sees theirs. A language chosen here that is not active is turned on under Languages. It never changes the brand.', defaultApplied: 'The dashboard now opens in {{language}}, for you too. People who picked another language in the switcher keep theirs.', defaultAppliedAll: 'Everyone now sees the dashboard in {{language}}, you too.', timezone: 'Time zone', timezoneHint: 'The platform\'s own time zone, used where nothing else names one (for example scheduled AI regression runs). Workspaces keep their own business-hours time zone.', timezoneSearch: 'Search a city, a zone or an offset', timezoneNoResults: 'No time zone found', timezoneSuggested: 'Suggested', timezoneAll: 'All time zones', siteMode: 'Language switcher', siteModeHint: 'Whether people see a language switcher in the dashboard and on its sign-in pages.', multiLanguage: 'Shown (pick among the active languages)', singleLanguage: 'Hidden (everyone sees the default language)' },
         region: {
           title: 'Country / region locale',
           description: 'Controls the currency of prices, invoices and revenue, the payment gateways, and the languages visitors and customers are served in. Türkiye and Global pin one language everywhere. In Iran visitors and customers are served in Persian; to show the dashboard in other languages too, enable them under Languages, then choose the default language and the language switcher under General.',
@@ -6996,7 +7002,6 @@ const en = {
           },
         },
         languages: { title: 'Active languages', description: 'The languages the dashboard can be shown in. Then choose the default language and the language switcher under General: with the switcher hidden, everyone sees the default language only.', descriptionMulti: 'The platform\'s languages: the dashboard (its sign-in pages and Super Admin included) and what visitors and customers read (the chat widget, AI replies, Telegram, e-mails, the knowledge base). To limit only the dashboard, set General → Language switcher to Hidden and choose its default language: the dashboard then shows that language only, while visitors keep every language enabled here.', descriptionPinned: 'The country / region mode pins one language for the dashboard and for visitors and customers alike.', iranNote: 'The brand, Toman and the Iranian gateways stay as they are whatever language the dashboard is in. These are the dashboard\'s languages (its sign-in pages and Super Admin included); what visitors and customers read (the chat widget, AI replies, Telegram, e-mails, the knowledge base) stays Persian.', textOnly: 'branding text only', locked: 'Language selection is locked to {{languages}} by the country / region mode. Switch to multi-region to edit languages.' },
-        billing: { title: 'Payment gateway per language', description: 'Assign a default payment gateway to each active language. Payments are routed automatically according to the selected language.', language: 'Language', gateway: 'Payment gateway', none: 'No payment gateway' },
         localized: {
           title: 'Localized branding', description: 'Platform text and SEO metadata for every active language.', saved: '{{locale}} branding saved', saveLocale: 'Save {{locale}}', placeholder: 'Enter {{field}}',
           fields: {
@@ -7118,7 +7123,6 @@ const en = {
     system: {
       title: 'System Overview', activeAlerts: 'Active alerts ({{count}})', viewAll: 'View all', activeActions: 'Active auto-actions ({{count}})', manage: 'Manage', trigger: 'Trigger', expires: 'Expires',
       metrics: { tokens: 'Tokens minted', rejects: 'Channel rejects', typing: 'Typing events dropped', polling: 'Polling fallback' },
-      health: { title: 'System health', database: 'Database', auth: 'Authentication service', realtime: 'Realtime', storage: 'Storage', edge: 'Edge functions' },
       realtimeHour: 'Realtime (last hour)', performanceHour: 'Performance (last hour)', drillDown: 'Details', noPerformance: 'No instrumented requests yet.', metricsUnavailable: 'Live monitoring is temporarily unavailable.', performanceUnavailable: 'Performance data is temporarily unavailable.', eventLoopLag: 'Event-loop lag', heap: 'Heap', runtimeConfig: 'Runtime configuration', noRuntimeConfig: 'No runtime configuration entries', secretsHidden: '{{count}} hidden', reliabilityDay: 'Reliability and health (24h)', uptime: 'Uptime', degradedMinutes: 'Degraded minutes', failovers: 'Failovers', criticalAlerts: 'Critical alerts', workspaceHealth: 'Workspace health', warning: 'Warning', atRisk: 'At risk',
       degraded: { title: 'System marked as degraded', description: 'Triggered by {{trigger}} · informational only; no functionality is blocked.', criticalAlert: 'critical alert', until: 'Until' },
       policy: { title: 'Effective client policy', description: 'Snapshot embedded in operator and widget handshakes. Clients reset transport when this value changes:', provider: 'Effective provider', epoch: 'Failover epoch', version: 'Policy version', backoff: 'Backoff multiplier', forcePolling: 'Force polling', forced: 'Forced', auto: 'Automatic', typing: 'Typing suppression', suppressed: 'Suppressed', allowed: 'Allowed', degradedLabel: 'Degraded', locked: 'Locked' },
@@ -7352,6 +7356,7 @@ const en = {
         noPolicy: 'No retention policy is defined for this table.',
         previewEmpty: 'No month is eligible for removal.',
         previewFailed: 'Could not run the dry run.',
+        previewDisabled: 'This policy is off, so its months were not checked. Turn it on to see them.',
         previewTitle: 'Months that would be eligible (dry run only)',
         previewNote: 'Nothing is deleted. Automatic cleanup is disabled.',
         summary: 'Split by {{key}} · {{count}} partitions · {{rows}} rows · {{size}}',
@@ -7421,6 +7426,8 @@ const en = {
       dryRunDone: 'Dry run finished — {{matched}} rows would be affected. Nothing was deleted.',
       runDone: 'Run finished — {{deleted}} rows deleted.',
       runFailed: 'Retention run failed',
+      runPartial: 'The run stopped early — {{deleted}} rows deleted, the rest is left.',
+      runSkipped: 'Nothing was run: the policy is off or protected.',
       noRuns: 'No runs recorded yet',
       seo: {
         title: 'SEO storage efficiency',
@@ -8393,6 +8400,7 @@ const en = {
         provider: 'Tile provider',
         urlTemplate: 'Tile URL template',
         urlTemplateHint: 'e.g. https://tiles.example.com/{z}/{x}/{y}.png',
+        unknownPlaceholder: 'The map cannot fill {{names}} in this address. It fills only {z}, {x}, {y}, {-y}, {s} and {r}; put a key in as its own value.',
         attribution: 'Attribution',
         minZoom: 'Min zoom',
         maxZoom: 'Max zoom',
@@ -8412,7 +8420,7 @@ const en = {
       },
       display: { title: 'Map display on the Visitors page', description: 'Default size and initial view for the embedded map.', fillViewport: 'Fill viewport height', fillViewportHint: 'When enabled, the map fills the available viewport. Otherwise it uses the fixed height below.', height: 'Map height (px)', heightHint: 'Used when viewport fill is off. Recommended: 480–800.', defaultLat: 'Default center latitude', defaultLng: 'Default center longitude', defaultZoom: 'Default zoom', quickPresets: 'Quick presets', quickPresetsHint: 'Choose a preset to update the draft center and zoom, then save the settings.', livePreview: 'Live preview', previewHint: 'Reflects draft values immediately. Save the settings to persist them.', presets: { turkey: '🇹🇷 Türkiye', iran: '🇮🇷 Iran', usa: '🇺🇸 United States', europe: '🇪🇺 Europe', world: '🌍 World' } },
       presence: { title: 'Realtime presence', description: 'Controls how quickly the Visitors page reflects new sessions. Lower values feel faster but make more requests.', liveRefresh: 'Live refresh (ms)', liveRefreshHint: 'Visitors-page polling. Recommended: 3000–8000.', heartbeat: 'Widget heartbeat (ms)', heartbeatHint: 'How often each browser pings the server. Recommended: 10000–30000.', staleAfter: 'Mark stale after (ms)', staleAfterHint: 'Mark a visitor offline after this much inactivity. Recommended: 45000–120000.', presets: { snappy: '⚡ Fast (3s / 10s / 45s)', balanced: '⚖️ Balanced (5s / 15s / 60s)', economy: '🐢 Economy (10s / 30s / 120s)' } },
-      preview: { empty: 'No tile URL configured', emptyHint: 'Enter the URL template above to see a preview.' },
+      preview: { empty: 'No tile URL configured', badUrl: 'This tile URL cannot be drawn', emptyHint: 'Enter the URL template above to see a preview.' },
       diagnostics: {
         testIp: 'Test IP address',
         resolve: 'Resolve',

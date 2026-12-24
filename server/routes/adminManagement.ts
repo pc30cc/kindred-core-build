@@ -38,6 +38,7 @@ import { fixedDomainIds, isWebsiteRegistered, type DomainRowKey } from '../servi
 import { invalidateSignupPolicyCache } from '../services/auth/signupPolicy.js';
 import { invalidateSignupPlanCache } from '../services/billing/signupPlan.js';
 import { isParseableDate } from '../lib/dateInput.js';
+import { readCountedPage } from '../lib/pageParams.js';
 import { ilikeExact } from '../utils/ilike.js';
 import {
   attachUserDetailFaces, attachUserListFaces, attachWorkspaceDetailFaces, attachWorkspaceListFaces,
@@ -538,9 +539,7 @@ adminManagementRouter.get('/audit-logs', async (req, res) => {
     query = query.or(`action.ilike.%${s}%,entity_type.ilike.%${s}%,ip_address.ilike.%${s}%`);
   }
 
-  const { data, error, count } = await query
-    .order('created_at', { ascending: false })
-    .range(q.offset, q.offset + q.limit - 1);
+  const { data, error, count } = await readCountedPage(query.order('created_at', { ascending: false }), q.offset, q.limit);
   if (error) return res.status(500).json({ error: error.message });
 
   const logs = data || [];
@@ -979,9 +978,6 @@ const platformSettingsSchema = z.object({
   site_mode: z.string().min(1).max(50).optional(),
   region_mode: z.string().min(1).max(50).optional(),
   region_currency: z.string().max(20).nullable().optional(),
-  maintenance_mode: z.boolean().optional(),
-  maintenance_message: z.string().max(2000).nullable().optional(),
-  locale_billing_providers: z.record(z.string()).optional(),
   // Signup verification policy — see server/services/auth/signupPolicy.ts.
   signup_verification_method: z.enum(['link', 'otp']).optional(),
   signup_verification_gate: z.enum(['before', 'after']).optional(),

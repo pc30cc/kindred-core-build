@@ -10,6 +10,7 @@ import { requestJobCancel, cancelQueuedJob, getJob, hasJobEnded } from '../jobs/
 import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
 import { resolveKeywordsLimits } from './keywordsLimits.js';
 import { startSeoRun } from './startRun.js';
+import { readCountedPage } from '../../lib/pageParams.js';
 
 export type KeywordRunLimitReason = 'workspace_concurrency_limit' | 'frequency_limit' | 'module_not_available' | 'too_many_keywords';
 
@@ -131,13 +132,12 @@ export async function listKeywordResearchRunsForSite(
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100);
   const offset = Math.max(opts.offset ?? 0, 0);
-  const { data, count, error } = await sb
+  const { data, count, error } = await readCountedPage(sb
     .from('seo_keyword_research_runs')
     .select('*', { count: 'exact' })
     .eq('workspace_id', workspaceId)
     .eq('website_id', siteId)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
+    .order('created_at', { ascending: false }), offset, limit);
   if (error) throw new Error(`list_keyword_runs_failed: ${error.message}`);
   return { runs: (data || []) as SeoKeywordResearchRunRow[], total: count || 0 };
 }
@@ -156,7 +156,7 @@ export async function listKeywordResults(config: ServerConfig, workspaceId: stri
   let query = sb.from('seo_keyword_results').select('*', { count: 'exact' }).eq('workspace_id', workspaceId).eq('run_id', runId);
   if (filters.seedOnly) query = query.eq('is_seed', true);
   if (filters.search) query = query.ilike('keyword', `%${filters.search}%`);
-  const { data, count, error } = await query.order('search_volume', { ascending: false, nullsFirst: false }).range(offset, offset + limit - 1);
+  const { data, count, error } = await readCountedPage(query.order('search_volume', { ascending: false, nullsFirst: false }), offset, limit);
   if (error) throw new Error(`list_keyword_results_failed: ${error.message}`);
   return { results: data || [], total: count || 0 };
 }

@@ -50,16 +50,18 @@ export function DirectoryPanel({ workspaceId, onPrepare, onStarted }: { workspac
     onSuccess: result => onPrepare(result.draft),
   });
   // A whole list in one automatic campaign: every site not messaged yet, or
-  // every site whose last send failed. One request id per click, so a retry
-  // after a lost answer never starts a second campaign.
-  const sendId = useRef<{ mode: string; id: string } | null>(null);
+  // every site whose last send failed. One request id per click, kept for its
+  // own list and mode until that click is answered: a retry after a lost
+  // answer never starts a second campaign, and another list never reads this one's.
+  const sendIds = useRef(new Map<string, string>());
   const send = useMutation({
-    mutationFn: (mode: 'new' | 'failed') => {
-      if (sendId.current?.mode !== mode) sendId.current = { mode, id: crypto.randomUUID() };
-      return bridgeRequest<{ batch: { id: string }; count: number }>(workspaceId, `/directory/${list!.key}/send`, 'POST', { mode, clientBatchId: sendId.current.id });
+    mutationFn: ({ key, mode }: { key: string; mode: 'new' | 'failed' }) => {
+      const clientBatchId = sendIds.current.get(`${key}:${mode}`) ?? crypto.randomUUID();
+      sendIds.current.set(`${key}:${mode}`, clientBatchId);
+      return bridgeRequest<{ batch: { id: string }; count: number }>(workspaceId, `/directory/${key}/send`, 'POST', { mode, clientBatchId });
     },
-    onSuccess: () => {
-      sendId.current = null;
+    onSuccess: (_result, { key, mode }) => {
+      sendIds.current.delete(`${key}:${mode}`);
       void qc.invalidateQueries({ queryKey: ['widget-bridge-directory'] });
       void qc.invalidateQueries({ queryKey: ['widget-bridge-batches'] });
       void qc.invalidateQueries({ queryKey: ['widget-bridge-contacts'] });
@@ -78,8 +80,8 @@ export function DirectoryPanel({ workspaceId, onPrepare, onStarted }: { workspac
     {list && <>
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="space-y-2 sm:col-span-2"><Label htmlFor="bridge-directory-list">{t('widgetBridge.directory.list')}</Label>
-          <select id="bridge-directory-list" className="h-10 w-full rounded-md border bg-background px-3" value={list.key}
-            onChange={event => { setPicked(event.target.value); prepare.reset(); }}>
+          <select id="bridge-directory-list" className="h-10 w-full rounded-md border bg-background px-3" value={list.key} disabled={send.isPending}
+            onChange={event => { setPicked(event.target.value); prepare.reset(); send.reset(); }}>
             {lists.data!.lists.map(value => <option key={value.key} value={value.key}>
               {value.label} · {number(value.total)} · {t('widgetBridge.directory.messaged')}: {number(value.messaged)}
             </option>)}
@@ -116,9 +118,9 @@ export function DirectoryPanel({ workspaceId, onPrepare, onStarted }: { workspac
       {list.provider && <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3">
         <p className="text-xs text-muted-foreground">{t('widgetBridge.directory.sendHelp')}</p>
         <div className="flex flex-wrap gap-3">
-          <Button disabled={send.isPending || bodyDirty || !list.body || list.total === list.messaged} onClick={() => send.mutate('new')}>
+          <Button disabled={send.isPending || bodyDirty || !list.body || list.total === list.messaged} onClick={() => send.mutate({ key: list.key, mode: 'new' })}>
             {t('widgetBridge.directory.sendAll', { count: number(list.total - list.messaged) })}</Button>
-          <Button variant="outline" disabled={send.isPending || bodyDirty || !list.body || !list.failed} onClick={() => send.mutate('failed')}>
+          <Button variant="outline" disabled={send.isPending || bodyDirty || !list.body || !list.failed} onClick={() => send.mutate({ key: list.key, mode: 'failed' })}>
             {t('widgetBridge.directory.resendFailed', { count: number(list.failed ?? 0) })}</Button>
         </div>
         {send.isSuccess && <p role="status" className="text-sm">{t('widgetBridge.directory.sendStarted', { count: number(send.data.count) })}</p>}

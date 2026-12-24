@@ -50,7 +50,7 @@ export function MobileCapabilitiesTab({
             onChange={(cap_background_fetch) => set({ cap_background_fetch })}
           />
         </FieldGrid>
-        {draft.cap_push_notifications && !environment.pushConfigured && (
+        {draft.cap_push_notifications && !(environment.apns.configured && environment.apns.environment === 'production') && (
           <p className="rounded-xl bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-400">
             {t('admin.mobileApp.capabilities.pushNotConfigured')}
           </p>

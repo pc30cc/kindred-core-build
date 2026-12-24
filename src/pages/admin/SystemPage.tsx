@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { AdminPageHeader, AdminPanel, StatTile, StatusPill } from '@/components/admin/AdminUi';
 import { useAdminRuntimeConfig } from '@/hooks/useAdmin';
 import {
-  CheckCircle, Activity, AlertTriangle, AlertOctagon, Gauge, Shield, Server, ArrowUpRight, Clock,
+  Activity, AlertTriangle, AlertOctagon, Gauge, Shield, Server, ArrowUpRight, Clock,
   Repeat, Siren, HeartPulse, Settings2, Radio,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -217,17 +217,6 @@ export default function AdminSystemPage() {
       <EffectivePolicyPanel />
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <AdminPanel icon={CheckCircle} tone="success" title={t('admin.system.health.title')} description={k('healthHint')}>
-          <ul className="divide-y">
-            {(['database', 'auth', 'realtime', 'storage', 'edge'] as const).map(s => (
-              <li key={s} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
-                <span className="text-sm text-foreground">{t(`admin.system.health.${s}` as const)}</span>
-                <StatusPill tone="success" icon={CheckCircle}>{t('admin.common.healthy')}</StatusPill>
-              </li>
-            ))}
-          </ul>
-        </AdminPanel>
-
         <AdminPanel
           icon={Radio}
           title={t('admin.system.realtimeHour')}
@@ -290,7 +279,7 @@ export default function AdminSystemPage() {
           )}
         </AdminPanel>
 
-        <AdminPanel icon={Settings2} tone="neutral" title={t('admin.system.runtimeConfig')} description={k('runtimeHint')}>
+        <AdminPanel className="lg:col-span-2" icon={Settings2} tone="neutral" title={t('admin.system.runtimeConfig')} description={k('runtimeHint')}>
           {config?.length === 0 && <p className="text-muted-foreground text-sm">{t('admin.system.noRuntimeConfig')}</p>}
           {/* The server leaves every credential out of these values and
               lists it in secretKeysSet: what is set shows, never its value. */}

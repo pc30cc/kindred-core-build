@@ -14,6 +14,7 @@ import { requestJobCancel, cancelQueuedJob, getJob, hasJobEnded } from '../jobs/
 import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
 import { resolveBacklinksLimits } from './backlinksLimits.js';
 import { startSeoRun } from './startRun.js';
+import { readCountedPage } from '../../lib/pageParams.js';
 
 export type BacklinkScanLimitReason = 'workspace_concurrency_limit' | 'frequency_limit' | 'module_not_available';
 
@@ -114,13 +115,12 @@ export async function listBacklinkScansForSite(
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100);
   const offset = Math.max(opts.offset ?? 0, 0);
-  const { data, count, error } = await sb
+  const { data, count, error } = await readCountedPage(sb
     .from('seo_backlink_scans')
     .select('*', { count: 'exact' })
     .eq('workspace_id', workspaceId)
     .eq('website_id', siteId)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
+    .order('created_at', { ascending: false }), offset, limit);
   if (error) throw new Error(`list_backlink_scans_failed: ${error.message}`);
   return { scans: (data || []) as SeoBacklinkScanRow[], total: count || 0 };
 }
@@ -141,7 +141,7 @@ export async function listBacklinks(config: ServerConfig, workspaceId: string, s
   if (filters.dofollowOnly) query = query.eq('is_dofollow', true);
   if (typeof filters.isNew === 'boolean') query = query.eq('is_new', filters.isNew);
   if (filters.search) query = query.ilike('source_domain', `%${filters.search}%`);
-  const { data, count, error } = await query.order('domain_rank', { ascending: false, nullsFirst: false }).range(offset, offset + limit - 1);
+  const { data, count, error } = await readCountedPage(query.order('domain_rank', { ascending: false, nullsFirst: false }), offset, limit);
   if (error) throw new Error(`list_backlinks_failed: ${error.message}`);
   return { backlinks: data || [], total: count || 0 };
 }

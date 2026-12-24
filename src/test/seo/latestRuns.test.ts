@@ -15,6 +15,7 @@ import { PERFORMANCE_ERROR_CODES } from '../../../server/services/seo/performanc
 let sb: ReturnType<typeof makeFakeSupabase>;
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => sb }));
 const { getLatestBacklinkScanForSite } = await import('../../../server/services/seo/backlinkService.js');
+const explorer = await import('../../../server/services/seo/siteExplorerService.js');
 
 const row = (id: string, status: string, day: number, workspace_id = 'ws') =>
   ({ id, status, workspace_id, website_id: 'site', created_at: `2026-12-${String(day).padStart(2, '0')}T00:00:00Z` });
@@ -38,6 +39,23 @@ describe('the newest run and the newest completed one', () => {
     expect(await read()).toEqual(['failed', 'good']);
     tables.seo_backlink_scans.push(row('new', 'completed', 4));
     expect(await read()).toEqual(['new', 'new']);
+  });
+});
+
+describe("a domain's lookups in Site Explorer", () => {
+  it.each([
+    ['seo_explorer_backlink_scans', explorer.getLatestExplorerBacklinkScanForDomain],
+    ['seo_explorer_keyword_scans', explorer.getLatestExplorerKeywordScanForDomain],
+    ['seo_explorer_competitor_scans', explorer.getLatestExplorerCompetitorScanForDomain],
+  ] as const)('%s: the newest is given with the last completed one of that domain and workspace', async (table, latestOf) => {
+    const lookup = (id: string, status: string, day: number, more: Record<string, unknown> = {}) => ({ ...row(id, status, day), target_domain: 'shop.example', ...more });
+    sb = makeFakeSupabase({ [table]: [
+      lookup('good', 'completed', 1), lookup('new', 'failed', 3),
+      lookup('other domain', 'completed', 2, { target_domain: 'other.example' }), lookup('other workspace', 'completed', 2, { workspace_id: 'other' }),
+    ] });
+    const { latest, completed } = await latestOf({} as never, 'ws', 'https://www.shop.example/page');
+    expect([latest?.id, completed?.id]).toEqual(['new', 'good']);
+    expect(await latestOf({} as never, 'ws', 'not a domain')).toEqual({ latest: null, completed: null });
   });
 });
 

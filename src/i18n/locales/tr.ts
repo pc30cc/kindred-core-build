@@ -13746,7 +13746,7 @@ const tr: TranslationKeys = {
         invalid_domain: 'Geçerli bir alan adı girin, örn. example.com',
         module_not_available: 'Site Explorer mevcut planınızda kullanılamıyor',
         workspace_concurrency_limit: 'Bu çalışma alanı eşzamanlı Site Explorer arama sınırına ulaştı',
-        frequency_limit: 'Bu alan adı çok yakın zamanda arandı — daha sonra tekrar deneyin',
+        frequency_limit: 'Bu alan adı çok yakın zamanda arandı.',
         generic: 'Bu Site Explorer araması tamamlanamadı. Lütfen tekrar deneyin.',
       },
       search: {
@@ -13768,6 +13768,10 @@ const tr: TranslationKeys = {
         competitorsDescription: 'Bu alan adıyla aynı anahtar kelimeler için sıralanan alan adlarını getirin.',
         analyze: 'Analiz Et',
         refresh: 'Yenile',
+      },
+      competitors: {
+        runningTitle: 'Rakip alan adları alınıyor…',
+        failedTitle: 'Rakip alan adlarının son aranması başarısız oldu',
       },
       progress: {
         fetching: 'Sağlayıcıdan veri alınıyor…',

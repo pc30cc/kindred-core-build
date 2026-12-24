@@ -758,7 +758,7 @@ export function getExplorerHistory(workspaceId: string) {
 }
 
 export function getLatestExplorerBacklinkScan(workspaceId: string, domain: string) {
-  return api<{ scan: SeoExplorerBacklinkScan | null }>(`/api/seo/${workspaceId}/explorer/backlink-scans/latest${qs({ domain })}`);
+  return api<{ scan: SeoExplorerBacklinkScan | null; completed?: SeoExplorerBacklinkScan | null }>(`/api/seo/${workspaceId}/explorer/backlink-scans/latest${qs({ domain })}`);
 }
 
 export function startExplorerBacklinkScan(workspaceId: string, domain: string) {
@@ -799,7 +799,7 @@ export function listExplorerTopPages(workspaceId: string, scanId: string, opts: 
 }
 
 export function getLatestExplorerKeywordScan(workspaceId: string, domain: string) {
-  return api<{ scan: SeoExplorerKeywordScan | null }>(`/api/seo/${workspaceId}/explorer/keyword-scans/latest${qs({ domain })}`);
+  return api<{ scan: SeoExplorerKeywordScan | null; completed?: SeoExplorerKeywordScan | null }>(`/api/seo/${workspaceId}/explorer/keyword-scans/latest${qs({ domain })}`);
 }
 
 export function startExplorerKeywordScan(workspaceId: string, domain: string) {
@@ -841,7 +841,7 @@ export interface SeoExplorerCompetitor {
 }
 
 export function getLatestExplorerCompetitorScan(workspaceId: string, domain: string) {
-  return api<{ scan: SeoExplorerCompetitorScan | null }>(`/api/seo/${workspaceId}/explorer/competitor-scans/latest${qs({ domain })}`);
+  return api<{ scan: SeoExplorerCompetitorScan | null; completed?: SeoExplorerCompetitorScan | null }>(`/api/seo/${workspaceId}/explorer/competitor-scans/latest${qs({ domain })}`);
 }
 
 export function startExplorerCompetitorScan(workspaceId: string, domain: string) {

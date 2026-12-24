@@ -13744,7 +13744,7 @@ const fa: TranslationKeys = {
         invalid_domain: 'یک دامنه معتبر وارد کنید، مثلاً example.com',
         module_not_available: 'کاوشگر سایت در پلن فعلی شما در دسترس نیست',
         workspace_concurrency_limit: 'این فضای کاری به حداکثر تعداد کاوش هم‌زمان رسیده است',
-        frequency_limit: 'این دامنه اخیراً بررسی شده — بعداً دوباره تلاش کنید',
+        frequency_limit: 'این دامنه اخیراً بررسی شده است.',
         generic: 'این کاوش انجام نشد. لطفاً دوباره تلاش کنید.',
       },
       search: {
@@ -13766,6 +13766,10 @@ const fa: TranslationKeys = {
         competitorsDescription: 'دامنه‌هایی که برای همین کلمات کلیدی این دامنه رتبه دارند را دریافت کنید.',
         analyze: 'بررسی',
         refresh: 'به‌روزرسانی',
+      },
+      competitors: {
+        runningTitle: 'در حال دریافت دامنه‌های رقیب…',
+        failedTitle: 'آخرین بررسی دامنه‌های رقیب ناموفق بود',
       },
       progress: {
         fetching: 'در حال دریافت داده از ارائه‌دهنده…',

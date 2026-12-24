@@ -13766,7 +13766,7 @@ const en = {
         invalid_domain: 'Enter a valid domain, e.g. example.com',
         module_not_available: 'Site Explorer is not available on your current plan',
         workspace_concurrency_limit: 'This workspace has reached its concurrent Site Explorer lookup limit',
-        frequency_limit: 'This domain was looked up too recently — try again later',
+        frequency_limit: 'This domain was looked up too recently.',
         generic: 'Could not complete this Site Explorer lookup. Please try again.',
       },
       search: {
@@ -13788,6 +13788,10 @@ const en = {
         competitorsDescription: 'Fetch the domains that rank for the same keywords as this domain.',
         analyze: 'Analyze',
         refresh: 'Refresh',
+      },
+      competitors: {
+        runningTitle: 'The competing domains are being looked up…',
+        failedTitle: 'The last lookup of competing domains failed',
       },
       progress: {
         fetching: 'Fetching data from the provider…',

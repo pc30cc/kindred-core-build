@@ -12,6 +12,7 @@ import { BotAnalyticsSection } from './BotAnalyticsSection';
 import { BrandRadarSection } from './BrandRadarSection';
 import { BacklinksCoverageNote, SearchMarketNote } from './SeoDataNotes';
 import { runFailureText } from './runFailure';
+import { NewerRunNote, RunNotice } from './RunNotice';
 import {
   useSeoSites, useSeoLimits, useLatestCrawl, useCrawlHistory, useStartCrawl, useCancelCrawl,
   useCrawlPages, useCrawlIssues, useIssueAffectedUrls, useCrawlLinks, useCrawlSitemaps,
@@ -448,67 +449,6 @@ function CrawlRunNotice({
       progressText={(crawl.progress_stage ? (t(`seo.stage.${crawl.progress_stage.split(':')[0]}` as TranslationKey) || crawl.progress_stage) : t('seo.stage.preparing'))
         + (crawl.pages_crawled > 0 ? ` · ${crawl.pages_crawled}` : '')}
       action={<Button variant="outline" size="sm" onClick={onCancel} disabled={cancelPending}>{t('seo.cancelCrawl')}</Button>}
-    />
-  );
-}
-
-/** What is said of a run that is not a result: over the whole page, or as a line above the last result. */
-function RunNotice({
-  banner, icon, title, description, progress, progressText, action,
-}: {
-  banner: boolean;
-  icon: React.ReactNode;
-  title: string;
-  description?: string;
-  progress?: number;
-  progressText?: string;
-  action?: React.ReactNode;
-}) {
-  const bar = progress !== undefined && (
-    <div className={banner ? 'max-w-sm space-y-1 pt-1' : 'w-full max-w-sm space-y-2'}>
-      <Progress value={progress} />
-      {progressText && <p className="text-xs text-muted-foreground">{progressText}</p>}
-    </div>
-  );
-  if (banner) {
-    return (
-      <Card role="status">
-        <CardContent className="flex flex-wrap items-center gap-3 p-4">
-          <span className="shrink-0 [&_svg]:h-5 [&_svg]:w-5">{icon}</span>
-          <div className="min-w-0 flex-1 basis-60 space-y-1">
-            <h3 className="text-sm font-semibold">{title}</h3>
-            {description && <p className="text-sm text-muted-foreground">{description}</p>}
-            {bar}
-          </div>
-          {action}
-        </CardContent>
-      </Card>
-    );
-  }
-  return (
-    <Card>
-      <CardContent className="flex flex-col items-center justify-center gap-4 py-16 text-center">
-        <span className="[&_svg]:h-10 [&_svg]:w-10">{icon}</span>
-        <h3 className="text-lg font-semibold">{title}</h3>
-        {description && <p className="max-w-md text-sm text-muted-foreground">{description}</p>}
-        {bar}
-        {action}
-      </CardContent>
-    </Card>
-  );
-}
-
-/** The line above the last result of a lookup while a newer one runs, or after a newer one that failed or was cancelled. */
-function NewerRunNote({ run, runningTitle, failedTitle }: { run: { status: SeoCrawl['status']; progress: number; error_category: string | null }; runningTitle: string; failedTitle: string }) {
-  const { t } = useTranslation();
-  const running = !TERMINAL_SEO_STATUSES.has(run.status);
-  return (
-    <RunNotice
-      banner
-      icon={running ? <RefreshCw className="animate-spin text-primary" /> : <XCircle className="text-destructive" />}
-      title={running ? runningTitle : failedTitle}
-      description={running ? t('seo.empty.lastResult') : `${runFailureText(t, run)} ${t('seo.empty.lastResult')}`}
-      progress={running ? run.progress : undefined}
     />
   );
 }
